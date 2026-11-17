@@ -24,7 +24,7 @@
 .workflow-head-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; min-width:0; padding:8px 12px; }
 .workflow-head-row.progress { padding-top:0; color:var(--color-ink-soft); font-size:var(--text-ui-sm); }
 .workflow-zoom { display:inline-flex; align-items:center; gap:2px; padding:0 2px; }
-.workflow-zoom button { border:0; background:transparent; padding:0 6px; height:22px; border-radius:4px; }
+.workflow-zoom button { border:0; background:transparent; padding:0 6px; min-height:22px; border-radius:4px; }
 .workflow-zoom span { min-width:36px; text-align:center; font-variant-numeric:tabular-nums; font-size:var(--text-2xs); }
 .workflow-progress { display:inline-flex; align-items:center; gap:3px; }
 .workflow-progress i { width:16px; height:3px; border-radius:2px; background:var(--color-line-strong); }
@@ -86,7 +86,7 @@
 .workflow-band-head em,.workflow-band-summary em { padding:0 5px; border:1px solid var(--color-line-strong); border-radius:3px; color:var(--color-ink-mute); font-style:normal; font-size:var(--text-2xs); font-variant-numeric:tabular-nums; }
 .workflow-band-head b,.workflow-band-summary b { font-weight:600; }
 .workflow-band-count { color:var(--color-ink-mute); font-size:var(--text-2xs); font-variant-numeric:tabular-nums; }
-.workflow-live-dot { width:6px; height:6px; border-radius:50%; background:var(--color-ink); animation:workflow-breathe 1.6s ease-in-out infinite; }
+.workflow-live-dot { inline-size:calc(6 * var(--ui-icon-unit)); block-size:calc(6 * var(--ui-icon-unit)); border-radius:50%; background:var(--color-ink); animation:workflow-breathe 1.6s ease-in-out infinite; }
 .workflow-live-dot.attention { background:var(--color-warn); animation:none; }
 .workflow-band-summary { position:absolute; box-sizing:border-box; display:flex; justify-content:space-between; align-items:center; padding:0 12px; border:1px dashed var(--color-line-strong); border-radius:8px; background:transparent; color:var(--color-ink-soft); font-size:var(--text-ui-sm); text-align:left; }
 .workflow-band-summary:hover { background:var(--color-surface-hover); }
@@ -140,7 +140,7 @@ button.workflow-card:hover { background:var(--color-raised); }
 .workflow-inspector-head { display:flex; align-items:center; gap:8px; min-width:0; padding:9px 12px 6px; }
 .workflow-inspector-head b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--text-ui-base); }
 .workflow-rounds { display:inline-flex; gap:5px; margin-left:auto; }
-.workflow-rounds button { width:8px; height:8px; padding:0; border:0; border-radius:50%; background:var(--color-line-strong); }
+.workflow-rounds button { inline-size:calc(8 * var(--ui-icon-unit)); block-size:calc(8 * var(--ui-icon-unit)); padding:0; border:0; border-radius:50%; background:var(--color-line-strong); }
 .workflow-rounds button[aria-pressed=true] { background:var(--color-ink); }
 .workflow-inspector-open { margin-left:auto; }
 .workflow-inspector-open ~ .workflow-inspector-close { margin-left:0; }
@@ -225,7 +225,7 @@ button.workflow-card:hover { background:var(--color-raised); }
 .workflow-run-requirement { margin:0 12px 8px; padding:6px 8px; max-height:120px; overflow-y:auto; border-radius:5px; background:var(--color-surface); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--color-ink-soft); font-size:var(--text-ui-sm); }
 /* 画布工具：浮在画布右下角 */
 .workflow-canvas-tools { position:absolute; right:16px; bottom:12px; z-index:3; display:flex; align-items:center; gap:2px; padding:2px; border:1px solid var(--color-line-strong); border-radius:6px; background:var(--color-surface); box-shadow:0 1px 4px rgb(0 0 0 / .18); color:var(--color-ink-soft); }
-.workflow-canvas-tools button { height:24px; padding:0 7px; border:0; border-radius:4px; background:transparent; font-size:var(--text-ui-sm); }
+.workflow-canvas-tools button { min-height:24px; padding:0 7px; border:0; border-radius:4px; background:transparent; font-size:var(--text-ui-sm); }
 .workflow-canvas-tools button:hover { background:var(--color-surface-hover); color:var(--color-ink); }
 .workflow-canvas-tools button[aria-pressed=true] { background:var(--color-raised); color:var(--color-ink); }
 .workflow-canvas-tools .workflow-zoom { height:24px; border:0; padding:0; }

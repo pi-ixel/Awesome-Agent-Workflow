@@ -29,7 +29,7 @@ function EntryStatusIcon({ status }: { readonly status: PlanEntry["status"] }) {
         aria-label="进行中"
         className="shrink-0 leading-4 text-info"
       >
-        <span className="inline-block size-1.5 animate-pulse rounded-full bg-current" />
+        <span className="inline-block ui-icon-6 animate-pulse rounded-full bg-current" />
       </span>
     );
   }
@@ -82,7 +82,7 @@ function PlanCardBase({ item }: { readonly item: PlanItem }) {
         <span
           className={`shrink-0 text-ink-ghost transition-transform ${isOpen ? "rotate-90" : ""}`}
         >
-          <ChevronRightIcon className="h-3 w-3" />
+          <ChevronRightIcon className="ui-icon-12" />
         </span>
         <span
           className={`shrink-0 ${allDone ? "text-ok-ink" : "text-ink-mute"}`}

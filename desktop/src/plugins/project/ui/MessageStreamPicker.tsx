@@ -147,7 +147,7 @@ export function MessageStreamPicker({
             {option.label}
             <CheckIcon
               aria-hidden="true"
-              className={`size-4 shrink-0 text-info ${value === option.value ? "" : "invisible"}`}
+              className={`ui-icon-16 shrink-0 text-info ${value === option.value ? "" : "invisible"}`}
             />
           </button>
           <div

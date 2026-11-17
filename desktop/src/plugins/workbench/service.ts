@@ -48,3 +48,7 @@ export interface WorkbenchService extends WorkbenchExit, WorkbenchLayout {
 }
 
 export { useWorkbenchLanguage } from "./ui/bindings/react.ts";
+export {
+  bindSecondaryWindowFontSize,
+  publishWorkbenchFontSize,
+} from "./appearance/windowFontSize.ts";

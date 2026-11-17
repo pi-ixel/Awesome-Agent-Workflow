@@ -478,7 +478,7 @@ export function StatusWord({ state, waiting, label }: { state: NodeState; waitin
   // 外层只带状态标记（小地图按它上色），不参与排版。
   return <span className={`workflow-status contents state-${state}${waiting ? " waiting" : ""}`}>
     <Badge tone={waiting ? "warn" : STATE_TONE[state]} compact>
-      <BadgeDot className={`h-1.5 w-1.5${state === "running" && !waiting ? " animate-pulse motion-reduce:animate-none" : ""}`} />
+      <BadgeDot className={`ui-icon-6${state === "running" && !waiting ? " animate-pulse motion-reduce:animate-none" : ""}`} />
       {label ?? STATE_LABEL[state]}
     </Badge>
   </span>;

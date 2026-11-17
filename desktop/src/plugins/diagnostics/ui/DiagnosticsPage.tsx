@@ -33,7 +33,7 @@ function DiagnosticsPage({
   return (
     <section aria-label="诊断" className="space-y-4">
       <header>
-        <h2 className="text-lg font-medium text-ink">诊断</h2>
+        <h2 className="text-ui-xl font-medium text-ink">诊断</h2>
         <p className="mt-1 text-sm text-ink-faint">
           运行日志的环形缓冲快照（2000 条，写满覆盖最旧）。
         </p>

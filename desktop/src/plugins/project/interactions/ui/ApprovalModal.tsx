@@ -78,7 +78,7 @@ export function ApprovalModal({ item }: { readonly item: PendingPermission }) {
             会话 {item.sessionId}
           </span>
         </div>
-        <h2 className="mt-2 text-base font-medium leading-relaxed text-ink">
+        <h2 className="mt-2 text-ui-lg font-medium leading-relaxed text-ink">
           {item.title.length > 0 ? item.title : item.toolCallId}
         </h2>
       </div>
