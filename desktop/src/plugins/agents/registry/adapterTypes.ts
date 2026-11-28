@@ -10,6 +10,13 @@ import type { SkillInstallation, SkillPackageManager } from "../../skills/types.
 import type { AcpProxyPolicy, HostAgentCommands, HostCommands } from "../../host/types.ts";
 import type { HostArchiveFiles } from "../../host/types.ts";
 import type { LoggerFactory } from "../../../shared/logging/logger.ts";
+import type { IsolatedConfiguration } from "../../../contracts/optimization/types.ts";
+
+export interface AgentSkillIsolation {
+  readonly provider: string;
+  launch(base: AgentLaunch, configuration: IsolatedConfiguration): AgentLaunch;
+  verify(request: (method: string, params: Record<string, unknown>) => Promise<unknown>, sessionId: string, expected: { name: string; path: string } | null, modelId: string): Promise<void>;
+}
 
 /** 一次 agent 启动的完整描述（transport 工厂的入参形状）。 */
 export interface AgentLaunch {
@@ -37,6 +44,7 @@ export interface AgentConfigurationContext {
 }
 
 export interface AgentAdapter {
+  readonly skillIsolation?: AgentSkillIsolation;
   readonly journalDiff?: boolean;
   readonly diagnosticPrivacy?: AcpDiagnosticPrivacy;
   readonly mcpManagement?: AgentMcpManagement;

@@ -24,6 +24,7 @@ export class DesktopAcpRuntime {
     );
     const connections = this.connections;
     this.service = {
+      openIsolated: connections.openIsolated.bind(connections),
       protocol: {
         get selection() { return connections.selection; },
         prepare: connections.prepare.bind(connections),

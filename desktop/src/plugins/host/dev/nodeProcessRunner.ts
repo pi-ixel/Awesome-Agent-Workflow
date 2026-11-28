@@ -23,6 +23,7 @@ interface ExecFileError extends Error {
 export function createNodeProcessRunner(): ProcessRunner {
   return {
     run(options: CliRunOptions): Promise<CliRunResult> {
+      if(options.signal?.aborted)return Promise.resolve({ok:false,code:-1,stdout:"",stderr:"命令已取消",failure:"cancelled",durationMs:0});
       const startedAt = Date.now();
       const [file, ...args] = options.command;
       if (typeof file !== "string" || file.length === 0) {
@@ -41,6 +42,7 @@ export function createNodeProcessRunner(): ProcessRunner {
           args,
           {
             cwd: options.cwd,
+            signal: options.signal,
             timeout: options.timeoutMs ?? 30_000,
             encoding: "utf8",
             // Windows 上不弹控制台窗口（与 Rust 端 CREATE_NO_WINDOW 对齐）
@@ -66,7 +68,7 @@ export function createNodeProcessRunner(): ProcessRunner {
               code: exitCode,
               stdout: stdout ?? "",
               stderr: stderr !== "" ? stderr : execError.message,
-              failure: classifyFailure(execError),
+              failure: options.signal?.aborted ? "cancelled" : classifyFailure(execError),
               durationMs: Date.now() - startedAt,
             });
           },

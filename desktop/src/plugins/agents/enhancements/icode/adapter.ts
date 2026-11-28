@@ -10,6 +10,7 @@ import { extractEditPayload } from "./editPayload.ts";
 import { readChrysArchive } from "./chrysArchive.ts";
 import { createChrysDialect } from "./chrysDialect.ts";
 import { icodeMcpManagement } from "./mcpManagement.ts";
+import { icodeSkillIsolation } from "./skillIsolation.ts";
 import { icodeDiagnosticPrivacy } from "./diagnosticPrivacy.ts";
 import type { LoggerFactory } from "../../../../shared/logging/logger.ts";
 
@@ -29,6 +30,7 @@ export function createChrysAgentAdapter(loggerFactory?: LoggerFactory): AgentAda
   return {
     maxConcurrentRequests: 5,
     id: "chrys",
+    skillIsolation: icodeSkillIsolation,
     mcpManagement: icodeMcpManagement,
     diagnosticPrivacy: icodeDiagnosticPrivacy,
     skillLibrary: "icode",

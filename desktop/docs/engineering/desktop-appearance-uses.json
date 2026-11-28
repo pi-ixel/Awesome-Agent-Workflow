@@ -379,5 +379,19 @@
   ],
   "shared/ui/markdown/deferredCodePlugin.ts": [
     "专用渲染依赖 · @streamdown/code"
+  ],
+  "plugins/optimization/ui/JobDetail.tsx": [
+    "PlanEditor · <input>",
+    "PlanEditor · <input>",
+    "PlanEditor · <textarea>",
+    "PlanEditor · <textarea>",
+    "PlanEditor · <textarea>",
+    "PlanEditor · <textarea>"
+  ],
+  "plugins/optimization/ui/OptimizationView.tsx": [
+    "NewOptimization · <input>",
+    "NewOptimization · <input>",
+    "NewOptimization · <input>",
+    "NewOptimization · <textarea>"
   ]
 }

@@ -1,4 +1,16 @@
 import type { AcpProtocolResources } from "./types.ts";
+import type { AcpSessionOptions, AcpSessionPort } from "./types.ts";
+import type { AgentAdapter, AgentLaunch } from "../agents/types.ts";
+
+export interface IsolatedSessionLease {
+  session: AcpSessionPort;
+  request(
+    this: void,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown>;
+  dispose(): Promise<void>;
+}
 
 import type {} from "cordis";
 
@@ -9,6 +21,11 @@ declare module "cordis" {
 }
 
 export interface AcpRuntimeService {
+  openIsolated?(
+    adapter: AgentAdapter,
+    launch: AgentLaunch,
+    options: AcpSessionOptions,
+  ): Promise<IsolatedSessionLease>;
   readonly protocol: AcpProtocolResources;
   shutdown(options?: { force?: boolean }): Promise<void>;
 }

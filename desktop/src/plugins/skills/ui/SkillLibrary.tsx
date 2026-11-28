@@ -13,6 +13,7 @@ import type {
   SkillCatalog,
   SkillProvider,
   SkillRemovalAction,
+  SkillQuery,
 } from "../../host/types.ts";
 import {
   ActionButton,
@@ -31,6 +32,7 @@ const buttonSize =
   "inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-ui-xs";
 
 type Props = {
+  optimize?: (skill: NativeSkill, query: SkillQuery) => void;
   library?: NativeSkillLibrary;
   provider: SkillProvider;
   storage: HostStorage;
@@ -505,6 +507,9 @@ function LibraryPage(
                       isToggling={changing.has(skillKey(skill))}
                       actions={{
                         ...actions,
+                        optimize: props.optimize
+                          ? (skill) => props.optimize?.(skill, scan.query)
+                          : undefined,
                         busy: busy || changing.has(skillKey(skill)),
                       }}
                       metadata={[
@@ -544,7 +549,12 @@ function LibraryPage(
           key={skillKey(detail)}
           skill={detail}
           catalog={catalog}
-          actions={actions}
+          actions={{
+            ...actions,
+            optimize: props.optimize
+              ? (skill) => props.optimize?.(skill, scan.query)
+              : undefined,
+          }}
           query={scan.query}
           readFiles={library?.files}
           message={reports.join("\n")}

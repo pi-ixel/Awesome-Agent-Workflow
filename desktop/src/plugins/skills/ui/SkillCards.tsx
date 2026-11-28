@@ -66,6 +66,7 @@ export function SkillGroup({
   );
 }
 export interface Actions {
+  optimize?: (skill: NativeSkill) => void;
   open: (skill: NativeSkill) => void;
   remove: (skill: NativeSkill, opener: HTMLButtonElement) => void;
   toggle: (skill: NativeSkill) => void;
@@ -99,6 +100,7 @@ export function ActionsRow({
   const button = "flex items-center gap-2.5 px-2 py-1.5 text-left";
   return (
     <div className="flex shrink-0 flex-wrap gap-1 border-t border-line pt-2 text-ui-sm sm:flex-col">
+      {actions.optimize && skill.kind === "directory" && !skill.isLink && !skill.disabledId && <ActionButton tone="ghost" className={button} onClick={() => actions.optimize?.(skill)} leadingIcon={<SkillIcon className="ui-icon-16" />}>优化技能</ActionButton>}
       <ActionButton
         tone="ghost"
         className={button}
@@ -189,6 +191,7 @@ export function SkillCard({
                     icon: <FileIcon className="ui-icon-16" />,
                     onSelect: () => onDetail(anchor),
                   },
+                  ...(actions.optimize && skill.kind === "directory" && !skill.isLink && !skill.disabledId ? [{ id: "optimize", label: "优化技能", icon: <SkillIcon className="ui-icon-16" />, onSelect: () => actions.optimize?.(skill) }] : []),
                 ],
                 { trigger: anchor },
               );

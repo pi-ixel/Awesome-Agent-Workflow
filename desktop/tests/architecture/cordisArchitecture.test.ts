@@ -20,6 +20,7 @@ const plugins = [
   "terminal",
   "workflow",
   "skills",
+  "optimization",
   "mcp",
   "account",
   "tools",
@@ -37,6 +38,7 @@ const uiOwners = [
   "git",
   "terminal",
   "workflow",
+  "optimization",
   "skills",
   "account",
   "tools",
@@ -244,6 +246,27 @@ it("keeps plugin names and dependency relations aligned with their production ow
     }
   }
   const optional = [
+    [
+      "optimization",
+      "登记退出检查与收尾",
+      "workbench",
+      "src/plugins/optimization/ui/workbench.tsx",
+      "workbench.registerExit",
+    ],
+    [
+      "skills",
+      "插件管理显示能力优化页",
+      "optimization",
+      "src/plugins/skills/ui/workbench.tsx",
+      "OptimizationPage: optimization.View",
+    ],
+    [
+      "optimization",
+      "优化页读取项目目录",
+      "project",
+      "src/plugins/optimization/ui/workbench.tsx",
+      "project.projects.workspace.getState()",
+    ],
     ...(["browser", "remoteProject", "visual", "workflow"] as const).map(
       (owner) =>
         [
@@ -724,6 +747,7 @@ it("keeps public models and shared utilities independent of plugin implementatio
     "acp",
     "browser",
     "mcp",
+    "optimization",
     "turnChanges",
   ]);
   expect(readdirSync(resolve("src/shared"))).not.toContain("diagnosticEvents");

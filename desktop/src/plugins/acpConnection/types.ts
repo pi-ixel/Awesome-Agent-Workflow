@@ -119,6 +119,7 @@ export interface AcpConnectionPoolPort {
 
 /** 不同启动配置共用同一份物理额度，会话和请求调度仍各自隔离。 */
 export interface AcpSharedConnectionPoolPort extends AcpConnectionPoolPort {
+  retireConfiguration?(key: string): Promise<void>;
   scope(
     key: string,
     connect: () => Promise<AcpConnectionPort>,

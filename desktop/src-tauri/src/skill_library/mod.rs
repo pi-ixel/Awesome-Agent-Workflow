@@ -104,6 +104,24 @@ pub struct Catalog {
     trash: Vec<changes::TrashItem>,
     warnings: Vec<String>,
 }
+pub(crate) fn optimization_target(
+    app: &AppHandle,
+    query: &Query,
+    path: &Path,
+    revision: &str,
+) -> std::result::Result<String, String> {
+    let loc = Locations::resolve(app)?;
+    let catalog = catalog::list(&loc, query).map_err(|e| e.to_string())?;
+    let entry = catalog
+        .entries
+        .iter()
+        .find(|entry| entry.path == path && entry.revision == revision)
+        .ok_or("技能已经变化，请刷新后重新选择")?;
+    if entry.kind != Kind::Directory || entry.is_link || entry.status != "正常" {
+        return Err("首版仅支持已启用的本地普通目录技能".into());
+    }
+    Ok(entry.name.clone())
+}
 fn children(path: &Path) -> Result<Vec<PathBuf>> {
     match fs::read_dir(path) {
         Ok(entries) => {

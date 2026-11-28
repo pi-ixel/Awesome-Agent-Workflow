@@ -7,6 +7,7 @@ import * as git from "../plugins/git/index.ts";
 import * as terminal from "../plugins/terminal/index.ts";
 import * as workflow from "../plugins/workflow/index.ts";
 import * as skills from "../plugins/skills/index.ts";
+import * as optimization from "../plugins/optimization/index.ts";
 import * as account from "../plugins/account/index.ts";
 import * as tools from "../plugins/tools/index.ts";
 import * as updates from "../plugins/updates/index.ts";
@@ -24,6 +25,7 @@ export async function installDesktopWorkbench(context: Context): Promise<void> {
   await git.installWorkbench(context);
   await terminal.installWorkbench(context);
   await workflow.installWorkbench(context);
+  await optimization.installWorkbench(context);
   await skills.installWorkbench(context);
   await account.installWorkbench(context);
   await tools.installWorkbench(context);

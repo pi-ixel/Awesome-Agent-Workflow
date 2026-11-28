@@ -76,6 +76,7 @@ export interface AgentsService {
   openTransport(
     adapter: AgentAdapter,
     launch: AgentLaunch,
+    options?: { isolated?: boolean },
   ): Promise<AcpTransport | null>;
   readHistoryEvidence?(adapter: AgentAdapter, sessionId: string, cwd: string): Promise<HistoryEvidence | null>;
   readArchive(adapter: AgentAdapter, sessionId: string, workspacePath: string): Promise<AcpSessionEvent[]>;

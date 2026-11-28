@@ -308,6 +308,18 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     };
   }
 
+  /** 临时独立配置的所有者释放后回收进程，仍共用同一物理额度。 */
+  retireConfiguration(key: string): Promise<void> {
+    return this.enqueue(async () => {
+      const slots = this.slots.filter((slot) => slot.config.key === key);
+      for (const slot of slots) {
+        if (slot.users > 0) throw new Error("独立会话尚未释放");
+        await this.remove(slot);
+      }
+      if (this.current.key !== key) this.configs.delete(key);
+    });
+  }
+
   private readySlots(
     config: Configuration,
     minimumProcessRevision = 0,
