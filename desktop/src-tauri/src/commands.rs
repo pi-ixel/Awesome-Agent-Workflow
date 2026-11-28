@@ -48,11 +48,35 @@ pub async fn run_command(
     cwd: Option<String>,
     timeout_ms: Option<u64>,
 ) -> Result<CliRunResult, String> {
+    run_command_with_cancel(program, args, cwd, timeout_ms, None).await
+}
+pub(crate) async fn run_command_with_cancel(
+    program: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    timeout_ms: Option<u64>,
+    cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<CliRunResult, String> {
     let started = Instant::now();
     let timeout = std::time::Duration::from_millis(timeout_ms.unwrap_or(30_000));
 
     if program.is_empty() {
         return Err("program 不能为空".to_string());
+    }
+    let is_cancelled = || {
+        cancelled
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+    };
+    if is_cancelled() {
+        return Ok(CliRunResult {
+            ok: false,
+            code: -1,
+            stdout: String::new(),
+            stderr: "命令已取消".into(),
+            failure: Some("cancelled".into()),
+            duration_ms: 0,
+        });
     }
 
     let mut command = tokio::process::Command::new(&program);
@@ -85,6 +109,15 @@ pub async fn run_command(
             });
         }
     };
+    #[cfg(windows)]
+    let _job = if cancelled.is_some() {
+        child
+            .id()
+            .and_then(crate::acp_process::assign_kill_on_close_job)
+            .map(CommandJob)
+    } else {
+        None
+    };
 
     // 并发读 stdout / stderr 并等待退出（读管道与 wait 并行，
     // 避免子进程写满管道缓冲区导致死锁）
@@ -99,8 +132,13 @@ pub async fn run_command(
         (stdout, stderr, status)
     };
 
-    match tokio::time::timeout(timeout, output).await {
-        Ok((stdout, stderr, Ok(status))) => Ok(CliRunResult {
+    let result = if cancelled.is_some() {
+        tokio::select! {result=tokio::time::timeout(timeout,output)=>Some(result),_=async{loop{if is_cancelled(){break;}tokio::time::sleep(std::time::Duration::from_millis(25)).await;}}=>None}
+    } else {
+        Some(tokio::time::timeout(timeout, output).await)
+    };
+    match result {
+        Some(Ok((stdout, stderr, Ok(status)))) => Ok(CliRunResult {
             ok: status.success(),
             code: status.code().unwrap_or(-1),
             stdout,
@@ -108,7 +146,7 @@ pub async fn run_command(
             failure: None,
             duration_ms: started.elapsed().as_millis() as u64,
         }),
-        Ok((_stdout, _stderr, Err(error))) => Ok(CliRunResult {
+        Some(Ok((_stdout, _stderr, Err(error)))) => Ok(CliRunResult {
             ok: false,
             code: -1,
             stdout: String::new(),
@@ -116,19 +154,47 @@ pub async fn run_command(
             failure: Some("spawn".to_string()),
             duration_ms: started.elapsed().as_millis() as u64,
         }),
-        Err(_) => {
+        _ => {
             // 超时：async 块被丢弃后借用释放，kill 再等待回收，
             // 避免留下孤儿进程（对齐 Python 参考的进程树终止纪律）
+            if let Some(pid) = child.id() {
+                crate::acp_process::send_tree_signal(pid, crate::acp_process::SignalStage::Force)
+                    .await;
+            }
             let _ = child.start_kill();
             let _ = child.wait().await;
             Ok(CliRunResult {
                 ok: false,
                 code: -1,
                 stdout: String::new(),
-                stderr: format!("命令执行超过 {}ms，已被终止", timeout.as_millis()),
-                failure: Some("timeout".to_string()),
+                stderr: if result.is_none() {
+                    "命令已取消，进程树已被终止".into()
+                } else {
+                    format!("命令执行超过 {}ms，已被终止", timeout.as_millis())
+                },
+                failure: Some(
+                    if result.is_none() {
+                        "cancelled"
+                    } else {
+                        "timeout"
+                    }
+                    .to_string(),
+                ),
                 duration_ms: started.elapsed().as_millis() as u64,
             })
+        }
+    }
+}
+#[cfg(windows)]
+struct CommandJob(usize);
+#[cfg(windows)]
+impl Drop for CommandJob {
+    fn drop(&mut self) {
+        unsafe {
+            unsafe extern "system" {
+                fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+            }
+            CloseHandle(self.0 as *mut core::ffi::c_void);
         }
     }
 }

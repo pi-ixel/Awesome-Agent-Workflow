@@ -18,6 +18,10 @@ import { createAcpSession } from "./channelSession.ts";
 import { readCatalogHistory } from "../catalog/catalogHistory.ts";
 import { diagnosticProbeFor } from "../protocol/diagnosticProbe.ts";
 import type { Logger } from "../../../shared/logging/logger.ts";
+import type { AgentLaunch } from "../../agents/types.ts";
+import type { IsolatedSessionLease } from "../service.ts";
+import type { AcpSessionOptions } from "../types.ts";
+import { bindAcpSession } from "./channelSession.ts";
 
 /** 每个运行时实例持有自己的连接池、Agent 选择与会话租约索引。 */
 export class RuntimeConnections implements AcpProtocolResources {
@@ -41,6 +45,36 @@ export class RuntimeConnections implements AcpProtocolResources {
   private readonly ordinary = new Set<AcpSessionPort>();
   private closing?: Promise<void>;
   private disposed = false;
+  private readonly isolated = new Set<() => Promise<void>>();
+  private sharedPool(factory: () => Promise<AcpConnectionPort>, key: string) {
+    return this.shared ??= this.base.createPool(factory, key);
+  }
+
+  async openIsolated(adapter: AgentAdapter, launch: AgentLaunch, options: AcpSessionOptions): Promise<IsolatedSessionLease> {
+    this.assertOpen();
+    const key = `isolated:${crypto.randomUUID()}`;
+    const factory = async () => {
+      const transport = await this.agents.openTransport(adapter, launch, { isolated: true });
+      if (!transport) throw new Error("当前环境无法启动独立 Agent");
+      try { return this.base.createConnection(transport, adapter.maxConcurrentRequests ?? 1, adapter.diagnosticPrivacy); }
+      catch (cause) { const cleanup = async () => { await transport.kill(); await transport.dispose?.(); }; try { await cleanup(); } catch (failure) { throw new AcpUnconfirmedCleanupError(failure, cleanup); } throw cause; }
+    };
+    this.shared = this.sharedPool(factory, key);
+    const pool = this.shared.scope(key, factory);
+    if (!pool.acquireChannel || !this.shared.retireConfiguration) throw new Error("当前运行时不支持独立配置回收");
+    const lease = await pool.acquireChannel({ background: true });
+    const { session } = bindAcpSession({ openChannel: () => lease }, { ...options, agentId: adapter.id, clientInfo: adapter.clientInfo, dialect: adapter.createDialect?.({}) }, this.logger);
+    let disposing: Promise<void> | undefined;
+    const dispose = () => disposing ??= (async () => {
+      try { await session.closeSession(); } finally {
+        await lease.release(() => Promise.resolve());
+        await this.shared?.retireConfiguration?.(key);
+        this.isolated.delete(dispose);
+      }
+    })();
+    this.isolated.add(dispose);
+    return { session, request: (method, params) => lease.port.request(method, params, { timeoutMs: 15000 }), dispose };
+  }
 
   constructor(
     private readonly base: AcpConnectionInternals,
@@ -146,7 +180,7 @@ export class RuntimeConnections implements AcpProtocolResources {
     const factory = this.factory(adapter, toolPaths, (event) =>
       this.preparationObservers.get(key)?.(event),
     );
-    if (!this.shared) this.shared = this.base.createPool(factory, key);
+    this.shared = this.sharedPool(factory, key);
     let pool = this.configurations.get(key);
     if (!pool) {
       pool = new AcpSessionPool(this.shared.scope(key, factory), this.logger);
@@ -454,6 +488,7 @@ export class RuntimeConnections implements AcpProtocolResources {
 
   async dispose(options?: { force?: boolean }): Promise<void> {
     this.disposed = true;
+    await Promise.all([...this.isolated].map((dispose) => dispose()));
     await this.close(options);
   }
 }

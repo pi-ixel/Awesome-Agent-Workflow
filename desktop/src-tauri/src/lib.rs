@@ -6,6 +6,8 @@ pub mod browser;
 mod commands;
 mod turn_changes;
 mod skill_library;
+mod optimization;
+mod command_cancellation;
 mod mcp_management;
 mod config_edit;
 mod codeagent_history;
@@ -318,10 +320,13 @@ pub fn run() {
             panel_git::panel_git_status,
             panel_git::panel_git_diff,
             commands::run_command,
+            command_cancellation::run_cancellable_command,
+            command_cancellation::cancel_command,
             commands::path_exists,
             commands::list_dir_names,
             commands::copy_dir,
             skill_library::skill_library_list,
+            optimization::optimization_act,
             skill_library::skill_library_candidates,
             skill_library::skill_library_change,
             skill_library::skill_library_toggle,

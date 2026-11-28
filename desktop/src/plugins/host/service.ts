@@ -1,4 +1,5 @@
 import type { BrowserHost } from "./browser/types.ts";
+import type { OptimizationHost } from "../../contracts/optimization/types.ts";
 import type { TurnChangesHost } from "../../contracts/turnChanges/types.ts";
 import type { McpManagementHost } from "../../contracts/mcp/management.ts";
 import type {
@@ -41,6 +42,7 @@ declare module "cordis" {
 }
 
 export interface HostService {
+  readonly optimization?: OptimizationHost;
   readonly turnChanges?: TurnChangesHost;
   readonly mcp?: McpManagementHost;
   /** 仅桌面端提供。 */

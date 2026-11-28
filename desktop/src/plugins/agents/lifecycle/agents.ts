@@ -254,9 +254,11 @@ export class DesktopAgents implements AgentsService {
   openTransport(
     adapter: AgentAdapter,
     launch: AgentLaunch,
+    options?: { isolated?: boolean },
   ): Promise<AcpTransport | null> {
     this.lifecycle.signal.throwIfAborted();
     return createAgentTransport(launch, {
+      isolated: options?.isolated,
       adapter,
       commands: this.commands,
       signal: this.lifecycle.signal,

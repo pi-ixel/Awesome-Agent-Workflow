@@ -382,18 +382,6 @@
     },
     "targets": []
   },
-  "plugins/project/conversation/changes/DiffContent.tsx": {
-    "definitions": {
-      "内容与专用绘制": [
-        "DiffContent",
-        "DiffViewport",
-        "DiffViewport/renderRows",
-        "DiffViewport/row",
-        "DiffViewport/row/gutter"
-      ]
-    },
-    "targets": []
-  },
   "plugins/project/conversation/changes/TurnChangesDock.tsx": {
     "definitions": {
       "状态与统计": ["Statistics", "TurnChangesReview/summary"],
@@ -1106,6 +1094,7 @@
     "targets": [
       "apply/Installer → (inline)",
       "apply/Sidebar/\"mcp\"/Icon → shared/ui/icons.tsx#PlugIcon",
+      "apply/Sidebar/\"optimization\"/Icon → shared/ui/icons.tsx#PuzzleIcon",
       "apply/Sidebar/\"skills\"/Icon → shared/ui/icons.tsx#SkillIcon",
       "apply/Source → (inline)",
       "apply/sidebar/\"plugin-management\"/Icon → shared/ui/icons.tsx#PuzzleIcon",
@@ -2101,6 +2090,41 @@
     "definitions": {
       "布局与操纵": ["MarkdownAppearance"]
     },
+    "targets": []
+  },
+  "plugins/optimization/index.ts": {
+    "definitions": { "布局与操纵": ["apply/View"] },
+    "targets": ["apply/View → (inline)"]
+  },
+  "plugins/optimization/ui/JobDetail.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["CandidateDiff"],
+      "布局与操纵": ["JobDetail"],
+      "编辑输入": ["PlanEditor"]
+    },
+    "targets": []
+  },
+  "plugins/optimization/ui/OptimizationView.tsx": {
+    "definitions": {
+      "编辑输入": ["NewOptimization"],
+      "布局与操纵": ["OptimizationPage", "OptimizationView"]
+    },
+    "targets": []
+  },
+  "shared/ui/DiffContent.tsx": {
+    "definitions": {
+      "内容与专用绘制": [
+        "DiffContent",
+        "DiffViewport",
+        "DiffViewport/renderRows",
+        "DiffViewport/row"
+      ],
+      "布局与操纵": ["DiffViewport/row/gutter"]
+    },
+    "targets": []
+  },
+  "plugins/optimization/ui/workbench.tsx": {
+    "definitions": { "布局与操纵": ["apply/CapabilityOptimizationPage"] },
     "targets": []
   }
 }

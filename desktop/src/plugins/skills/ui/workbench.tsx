@@ -36,9 +36,27 @@ export function apply(ctx: Context): void {
   ctx.inject(["project", "agents", "host"], (ctx) => {
     const { project, agents, host } = ctx;
     const navigation = createStore<{
-      page: "skills" | "mcp";
+      page: "skills" | "mcp" | "optimization";
       McpPage: ComponentType | null;
-    }>(() => ({ page: "skills", McpPage: null }));
+      OptimizationPage: ComponentType | null;
+    }>(() => ({ page: "skills", McpPage: null, OptimizationPage: null }));
+    ctx.inject(["optimization"], (ctx) => {
+      const { optimization } = ctx;
+      ctx.effect(() => {
+        navigation.setState({ OptimizationPage: optimization.View });
+        const dispose = optimization.onNavigate(() => {
+          navigation.setState({ page: "optimization" });
+          workbench.navigation.getState().openSidebar("plugin-management");
+        });
+        return () => {
+          dispose();
+          navigation.setState(({ page }) => ({
+            page: page === "optimization" ? "skills" : page,
+            OptimizationPage: null,
+          }));
+        };
+      }, "skills:optimization-page");
+    });
     ctx.inject(["mcp"], (ctx) => {
       const { mcp } = ctx;
       ctx.effect(() => {
@@ -51,16 +69,21 @@ export function apply(ctx: Context): void {
       }, "skills:mcp-page");
     });
     function Sidebar() {
-      const { page, McpPage } = useStore(navigation);
+      const { page, McpPage, OptimizationPage } = useStore(navigation);
       return (
         <nav aria-label="插件管理" className="space-y-1 p-3">
           {(
             [
               { label: "技能", Icon: SkillIcon, id: "skills" },
               { label: "MCP", Icon: PlugIcon, id: "mcp" },
+              { label: "能力优化", Icon: PuzzleIcon, id: "optimization" },
             ] as const
           )
-            .filter(({ id }) => id !== "mcp" || McpPage)
+            .filter(
+              ({ id }) =>
+                (id !== "mcp" || McpPage) &&
+                (id !== "optimization" || OptimizationPage),
+            )
             .map(({ label, Icon, id }) => (
               <NavigationRow
                 key={label}
@@ -89,10 +112,12 @@ export function apply(ctx: Context): void {
         Icon: PuzzleIcon,
         View: Sidebar,
         WorkArea: function SkillsWorkArea() {
-          const { page, McpPage } = useStore(navigation);
+          const { page, McpPage, OptimizationPage } = useStore(navigation);
           const configuration = useStore(agents.configuration);
           const adapter = agents.resolve(configuration.activeAgentId);
           if (page === "mcp" && McpPage) return <McpPage />;
+          if (page === "optimization" && OptimizationPage)
+            return <OptimizationPage />;
           if (!adapter?.skillLibrary) {
             return (
               <section
@@ -110,6 +135,9 @@ export function apply(ctx: Context): void {
               key={configuration.activeAgentId}
               provider={adapter.skillLibrary}
               knownProjects={knownProjects}
+              optimize={(skill, query) =>
+                ctx.optimization?.shortcut(skill, query)
+              }
               packages={adapter.skillPackages?.(
                 host.commands,
                 agents.buildLaunch(

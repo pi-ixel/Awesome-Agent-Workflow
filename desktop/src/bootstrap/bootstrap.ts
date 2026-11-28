@@ -16,6 +16,7 @@ import * as gitPlugin from "../plugins/git/index.ts";
 import * as terminalPlugin from "../plugins/terminal/index.ts";
 import * as workflowPlugin from "../plugins/workflow/index.ts";
 import * as skillsPlugin from "../plugins/skills/index.ts";
+import * as optimizationPlugin from "../plugins/optimization/index.ts";
 import * as mcpPlugin from "../plugins/mcp/index.ts";
 import * as accountPlugin from "../plugins/account/index.ts";
 import * as toolsPlugin from "../plugins/tools/index.ts";
@@ -90,6 +91,7 @@ export function createDesktopRuntime(
       await context.plugin(terminalPlugin);
       await context.plugin(workflowPlugin);
       await context.plugin(skillsPlugin);
+      await context.plugin(optimizationPlugin);
       await context.plugin(mcpPlugin);
       await context.plugin(accountPlugin);
       await context.plugin(toolsPlugin);
@@ -112,6 +114,7 @@ export function createDesktopRuntime(
         terminal: context.terminal,
         workflow: context.workflow,
         skills: context.skills,
+        optimization: context.optimization,
         account: context.account,
         updates: context.updates,
         remoteProject: context.remoteProject,
@@ -127,6 +130,11 @@ export function createDesktopRuntime(
       const errors: unknown[] = [];
       try {
         await ready;
+        try {
+          await context.optimization?.shutdown();
+        } catch (error) {
+          errors.push(error);
+        }
         try {
           await context.project?.shutdown(options);
         } catch (error) {

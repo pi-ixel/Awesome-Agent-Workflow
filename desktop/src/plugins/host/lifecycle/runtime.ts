@@ -11,6 +11,7 @@ import type { HostService } from "../service.ts";
 import { createTauriAcpProcessHost } from "../process/acpProcess.ts";
 import { createAccountHost } from "../adapters/account.ts";
 import { createMcpHost } from "../adapters/mcp.ts";
+import { createOptimizationHost } from "../adapters/optimization.ts";
 import { flushNativeConfiguration, webviewStorage } from "../storage/storage.ts";
 import { diagnosticsHost } from "../adapters/diagnostics.ts";
 import { createHostRuntime, isTauriEnv } from "../adapters/host.ts";
@@ -41,6 +42,7 @@ export class DesktopHost implements HostService {
   private bridge?: ReturnType<typeof createBridgeAcpClient>;
   readonly storage = webviewStorage;
   readonly mcp: HostService["mcp"];
+  readonly optimization: HostService["optimization"];
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
   readonly diagnostics = diagnosticsHost;
@@ -257,6 +259,7 @@ export class DesktopHost implements HostService {
 
   constructor(options: HostOptions = {}) {
     this.invoke = createInvoke((options.createLogger ?? createLogger)("host"));
+    this.optimization = isTauriEnv() ? createOptimizationHost((command, args) => this.resources.run(() => this.invoke(command, args))) : undefined;
     this.turnChanges = isTauriEnv()
       ? {
           request: (request) =>

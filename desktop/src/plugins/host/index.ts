@@ -17,6 +17,7 @@ export function apply(ctx: Context, options?: HostOptions): void {
     mcp: host.mcp,
     visualGuide: host.visualGuide,
     turnChanges: host.turnChanges,
+    optimization: host.optimization,
     diagnostics: host.diagnostics,
     registerExitDiagnostics: host.registerExitDiagnostics.bind(host),
     commands: host.commands,

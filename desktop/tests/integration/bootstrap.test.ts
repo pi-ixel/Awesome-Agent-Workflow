@@ -167,7 +167,7 @@ describe("Cordis desktop lifecycle", () => {
     expect(Object.keys(services.acpConnection).sort()).toEqual([
       "createConnection", "createPool", "createTransport", "diagnostics", "probe", "releaseConnection", "shutdown",
     ]);
-    expect(Object.keys(services.acpRuntime).sort()).toEqual(["protocol", "shutdown"]);
+    expect(Object.keys(services.acpRuntime).sort()).toEqual(["openIsolated", "protocol", "shutdown"]);
     const { protocol } = services.acpRuntime;
     expect(Object.keys(protocol).sort()).toEqual([
       "abortSwitch", "close", "commitSwitch", "has", "open", "openBackground", "openModelProbe", "prepare", "prepareSwitch",
@@ -199,12 +199,17 @@ describe("Cordis desktop lifecycle", () => {
       attachPreloading: () => () => {},
       close,
     });
-    const { acpConnection } = await runtime.ready;
+    const { acpConnection, optimization } = await runtime.ready;
     acpConnection.createConnection(pair.client, 3);
+    let finishOptimization!: () => void;
+    const optimizationGate=new Promise<void>(resolve=>{finishOptimization=resolve;});
+    const stopOptimization=vi.spyOn(optimization,"shutdown").mockReturnValue(optimizationGate);
     const shutdown = runtime.shutdown({ force: true });
     expect(runtime.shutdown()).toBe(shutdown);
-    await Promise.resolve();
-    expect(close).toHaveBeenCalledWith({ force: true });
+    await vi.waitFor(()=>expect(stopOptimization).toHaveBeenCalledOnce());
+    expect(close).not.toHaveBeenCalled();
+    finishOptimization();
+    await vi.waitFor(()=>expect(close).toHaveBeenCalledWith({ force: true }));
     expect(pair.client.isClosed).toBe(false);
     finish();
     await shutdown;
