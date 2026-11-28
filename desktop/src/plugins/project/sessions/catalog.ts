@@ -157,12 +157,20 @@ export function createSessionCatalog(
   hidden: (target: DeleteSessionTarget) => boolean = () => false,
   retainedSessions: (agent: string) => { project: string; sessionId: string }[] = () => [],
   localRecords: () => Iterable<SessionRecords["records"][number]> = () => [],
+  hasCrossProjectIdentity: (project: string, agent: string) => boolean = () => false,
 ) {
   const store = createStore<SessionCatalogState>()(() => emptyCatalog);
   const catalogCache = new Map<string, SessionCatalogState>();
   const externalSessions = new Set<string>();
+  const scheduledCrossProjectSessions = new Set<string>();
   const externalKey = (agent: string, path: string, id: string) =>
     JSON.stringify([sessionAgentId(agent) ?? agent, pathKey(path), id]);
+  const scheduledKey = (agent: string, id: string) =>
+    JSON.stringify([sessionAgentId(agent) ?? agent, id]);
+  const isExternal = ({ agentKey, workspacePath, sessionId }: DeleteSessionTarget) =>
+    externalSessions.has(externalKey(agentKey, workspacePath, sessionId)) ||
+    (hasCrossProjectIdentity(workspacePath, agentKey) &&
+      scheduledCrossProjectSessions.has(scheduledKey(agentKey, sessionId)));
   const visibleEntries = (
     agent: string,
     path: string,
@@ -174,15 +182,18 @@ export function createSessionCatalog(
       .map(({ sessionId }) => ({ id: sessionId, title: "会话", updatedAt: null }));
     return [...entries, ...missing].filter(
       (entry) =>
-        !externalSessions.has(externalKey(agent, path, entry.id)) &&
+        !isExternal({ agentKey: agent, workspacePath: path, sessionId: entry.id }) &&
         !hidden({ agentKey: agent, workspacePath: path, sessionId: entry.id }),
     );
   };
 
-  function excludeSessions(sessions: readonly SessionTarget[]): void {
+  function excludeSessions(sessions: readonly SessionTarget[], isScheduled = false): void {
     if (signal.aborted) return;
     for (const session of sessions) {
-      if (session.sessionId) externalSessions.add(externalKey(session.agentKey, session.workspacePath, session.sessionId));
+      if (!session.sessionId) continue;
+      externalSessions.add(externalKey(session.agentKey, session.workspacePath, session.sessionId));
+      if (isScheduled && hasCrossProjectIdentity(session.workspacePath, session.agentKey))
+        scheduledCrossProjectSessions.add(scheduledKey(session.agentKey, session.sessionId));
     }
     refreshVisibility();
   }
@@ -349,7 +360,6 @@ export function createSessionCatalog(
     resetCatalog,
     excludeSessions,
     refreshVisibility,
-    isExternal: (target: DeleteSessionTarget) =>
-      externalSessions.has(externalKey(target.agentKey, target.workspacePath, target.sessionId)),
+    isExternal,
   };
 }

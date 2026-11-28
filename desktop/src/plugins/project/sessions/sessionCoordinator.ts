@@ -1077,7 +1077,7 @@ export function createSessionCoordinator({
         if (event.type === "session_info_update" && event.sessionId === sessionId &&
             !runtime.pluginOpened && !runtime.scheduled &&
             indexes.ownerOf(runtime.workspacePath, runtime.agentKey, sessionId)) {
-          saveAgentListings(runtime, [event]);
+          void saveAgentListings(runtime, [event]);
         }
         const watchers = sessionId
           ? eventWatchers.get(
@@ -2197,8 +2197,9 @@ export function createSessionCoordinator({
   function saveAgentListings(
     { workspacePath, agentKey }: { workspacePath: string; agentKey: string },
     listed: readonly (Pick<SessionInfo, "sessionId" | "updatedAt"> & { title?: string | null })[],
-  ): void {
+  ): Promise<void> {
     const root = pathKey(projectFolderPath(workspacePath));
+    const requiresRegistration = indexes.requiresListingRegistration(workspacePath, agentKey);
     const isSharedRoot = knownWorkspacePaths(workspaceStore.getState()).some(
       (path) => pathKey(path) !== pathKey(workspacePath) && pathKey(projectFolderPath(path)) === root,
     );
@@ -2209,11 +2210,12 @@ export function createSessionCoordinator({
       const nativeTitle = agentSessionTitle(title);
       const timestamp = updatedAt ? Date.parse(updatedAt) : NaN;
       const activityTime = Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
-      return nativeTitle || activityTime ? [{ sessionId, title: nativeTitle, updatedAt: activityTime }] : [];
+      return requiresRegistration || nativeTitle || activityTime
+        ? [{ sessionId, title: nativeTitle, updatedAt: activityTime }] : [];
     });
-    void indexes.saveListings(workspacePath, agentKey, summaries).catch((error: unknown) =>
-      logger.warn("保存会话列表元数据失败", { reason: String(error) }),
-    );
+    return indexes.saveListings(workspacePath, agentKey, summaries).catch((error: unknown) => {
+      logger.warn("保存会话列表元数据失败", { reason: String(error) });
+    });
   }
 
   async function queryProjectCatalog(
@@ -2262,7 +2264,13 @@ export function createSessionCoordinator({
         );
         if (!listed) return null;
         const matches = (id: string) => isProjectSession(workspacePath, agentKey, id);
-        const scopedHistory = listed.filter(({ sessionId }) => matches(sessionId));
+        const requiresRegistration = indexes.requiresListingRegistration(workspacePath, agentKey);
+        const candidates = listed.filter(({ sessionId }) => matches(sessionId));
+        if (requiresRegistration) await saveAgentListings({ workspacePath, agentKey }, candidates);
+        if (!valid()) return null;
+        const scopedHistory = candidates.filter(({ sessionId }) =>
+          matches(sessionId) && (!requiresRegistration ||
+            !!indexes.ownerOf(workspacePath, agentKey, sessionId)));
         const entries = sessionListEntries(
           {
             sessionsByPath: catalogStore.getState().sessionsByPath,
@@ -2287,7 +2295,7 @@ export function createSessionCoordinator({
         });
         publishCatalog({ workspacePath, agentKey }, entries);
         setListStatus(workspacePath, agentKey, { state: "ready" });
-        saveAgentListings({ workspacePath, agentKey }, scopedHistory);
+        if (!requiresRegistration) void saveAgentListings({ workspacePath, agentKey }, scopedHistory);
         return scopedHistory;
       } catch (error) {
         if (!valid()) return null;

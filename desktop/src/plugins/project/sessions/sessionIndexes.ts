@@ -1,4 +1,4 @@
-import { isAbsolutePath, pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
+import { isAbsolutePath, pathKey, projectFolderPath, REMOTE_PROJECT_PREFIX } from "../../../shared/panelPaths.ts";
 import {
   sameSessionAgent,
   sessionAgentId,
@@ -89,6 +89,24 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
   } catch (error) {
     logger?.warn("读取会话项目归属失败", { error: String(error) });
   }
+  const crossProjectAgents = new Set(initial?.crossProjectAgentIds);
+  const requiresListingRegistration = (project: string, agent: string) =>
+    crossProjectAgents.has(sessionAgentId(agent) ?? agent) &&
+    !pathKey(projectFolderPath(project)).startsWith(REMOTE_PROJECT_PREFIX);
+  const crossProjectKey = (agent: string, id: string) => JSON.stringify([sessionAgentId(agent) ?? agent, id]);
+  const crossProjectOwners = new Map<string, string | null>();
+  const rememberOwner = (project: string, agent: string, id: string) => {
+    if (!requiresListingRegistration(project, agent)) return;
+    const key = crossProjectKey(agent, id);
+    const previous = crossProjectOwners.get(key);
+    if (previous === undefined) crossProjectOwners.set(key, project);
+    else if (previous !== null && pathKey(previous) !== pathKey(project))
+      crossProjectOwners.set(key, null);
+  };
+  for (const [key, project] of Object.entries(owners)) {
+    const identity = readOwnerKey(key);
+    if (identity) rememberOwner(project, identity[0], identity[2]);
+  }
   const legacyOwners = new Map<string, string>();
   for (const key of Object.keys(workingDirectories)) {
     try {
@@ -100,6 +118,10 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
     }
   }
   const ownerOf = (project: string, agent: string, id: string) => {
+    if (requiresListingRegistration(project, agent)) {
+      const known = crossProjectOwners.get(crossProjectKey(agent, id));
+      if (known) return known;
+    }
     const key = ownerKey(project, agent, id);
     return owners[key] ?? legacyOwners.get(key) ??
       retainedSessions(agent).find((entry) => ownerKey(entry.project, agent, entry.sessionId) === key)?.project;
@@ -114,6 +136,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
     },
     retainedSessions,
     metadata?.list,
+    requiresListingRegistration,
   );
   let writes = Promise.resolve();
   function claimSessionProject(project: string, agentKey: string, sessionId: string, cwd?: string): Promise<void> {
@@ -132,6 +155,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
           : undefined;
         await metadata.write(project, agentKey, sessionId, value);
         owners = { ...owners, [ownerKey(project, agentKey, sessionId)]: project };
+        rememberOwner(project, agentKey, sessionId);
         catalog.refreshVisibility();
         return;
       }
@@ -142,6 +166,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
       if (storage.setConfigurationItem) await storage.setConfigurationItem(ownersKey, value);
       else storage.setItem(ownersKey, value);
       owners = next;
+      rememberOwner(project, agentKey, sessionId);
       catalog.refreshVisibility();
     });
     writes = operation.catch(() => {});
@@ -169,14 +194,22 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
   }));
   return {
     catalog,
+    requiresListingRegistration,
     async saveListings(project: string, agentKey: string, sessions: readonly StoredListing[]) {
       if (!metadata || !sessions.length) return;
-      const saved = await metadata.saveListings(project, agentKey, sessions);
+      const registerUnseen = requiresListingRegistration(project, agentKey);
+      const eligible = registerUnseen ? sessions.filter(({ sessionId }) => {
+        const owner = ownerOf(project, agentKey, sessionId);
+        return !isOwnershipUncertain(project, agentKey, sessionId)
+          && (!owner || pathKey(owner) === pathKey(project));
+      }) : sessions;
+      const saved = await metadata.saveListings(project, agentKey, eligible, registerUnseen);
       if (scope.signal.aborted || !saved.length) return;
       owners = {
         ...owners,
         ...Object.fromEntries(saved.map(({ sessionId }) => [ownerKey(project, agentKey, sessionId), project])),
       };
+      for (const { sessionId } of saved) rememberOwner(project, agentKey, sessionId);
       catalog.refreshVisibility();
     },
     retainedSessions,

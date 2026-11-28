@@ -29,6 +29,7 @@ interface SessionRecord {
 export interface SessionRecords {
   readonly records: readonly SessionRecord[];
   readonly conflicts: readonly [string, string, string][];
+  readonly crossProjectAgentIds?: readonly string[];
 }
 
 type SessionChange =
@@ -102,10 +103,12 @@ export function createSessionMetadata(
   return {
     get,
     list: () => records.values(),
-    async saveListings(project: string, agent: string, sessions: readonly StoredListing[]) {
+    async saveListings(project: string, agent: string, sessions: readonly StoredListing[], registerUnseen = false) {
       const { agentId, project: projectPath } = owner(project, agent, "");
       const changed = sessions.filter(({ sessionId, title, updatedAt }) => {
-        const listing = get(projectPath, agentId, sessionId)?.metadata.listing;
+        const record = get(projectPath, agentId, sessionId);
+        if (registerUnseen && !record) return true;
+        const listing = record?.metadata.listing;
         return (title != null && title !== listing?.title) ||
           (updatedAt != null && updatedAt !== listing?.updatedAt);
       });
