@@ -2112,7 +2112,8 @@
         "DiffViewport",
         "DiffViewport/renderRows",
         "DiffViewport/row"
-      ]
+      ],
+      "布局与操纵": ["DiffViewport/row/gutter"]
     },
     "targets": []
   },
