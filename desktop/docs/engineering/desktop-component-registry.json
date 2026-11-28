@@ -376,6 +376,12 @@
       "import → ./McpView.tsx"
     ]
   },
+  "plugins/project/conversation/changes/DiffAnnotationReview.tsx": {
+    "definitions": {
+      "提示与确认": ["DiffAnnotationReview"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/changes/TurnChangesDock.tsx": {
     "definitions": {
       "状态与统计": ["Statistics", "TurnChangesReview/summary"],
