@@ -86,7 +86,7 @@ function PlanCardBase({ item }: { readonly item: PlanItem }) {
         onClick={() => {
           setIsOpen((current) => !current);
         }}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-ui-sm transition-colors hover:bg-surface"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-ui-sm transition-colors hover:bg-surface-hover"
       >
         <span
           className={`shrink-0 text-ink-ghost transition-transform ${isOpen ? "rotate-90" : ""}`}

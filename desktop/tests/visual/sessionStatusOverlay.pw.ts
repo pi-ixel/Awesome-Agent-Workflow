@@ -360,30 +360,40 @@ test("真实消息编辑器换肤和调字号时保持草稿、选区和插入�
   }
 });
 
-test("两种主题下，消息编辑区在悬停、键盘聚焦和输入时都没有描边", async ({ page }) => {
+test("浅色消息编辑区有稳定的白底细边，聚焦时不出现额外描边", async ({ page }) => {
   await page.goto("/tests/visual/sessionStatusOverlayFixture.html");
   const input = page.getByRole("textbox", { name: "消息输入框" });
   const card = page.locator(".composer-card");
-  async function checkSurface() {
+  async function checkSurface(warm: boolean) {
     for (const element of [input, card]) {
       for (const side of ["top", "right", "bottom", "left"])
         await expect(element).toHaveCSS("border-" + side + "-width", "0px");
-      await expect(element).toHaveCSS("box-shadow", "none");
       await expect(element).toHaveCSS("outline-style", "none");
+    }
+    await expect(input).toHaveCSS("box-shadow", "none");
+    if (warm) {
+      await expect(card).toHaveCSS("background-color", "rgb(255, 255, 255)");
+      const edge = await color(card, "--color-line");
+      expect(ratio(edge, await color(card, "background-color"))).toBeGreaterThan(1.2);
+      expect(await card.evaluate((el) => getComputedStyle(el).boxShadow))
+        .toContain(`rgb(${edge.slice(0, 3).join(", ")}) 0px 0px 0px 1px inset`);
+    } else {
+      await expect(card).toHaveCSS("box-shadow", "none");
+      expect(ratio(await color(card, "background-color"), await color(card, "--color-base"))).toBeGreaterThan(1.06);
     }
   }
   for (const warm of [true, false]) {
     await page.evaluate(value => document.documentElement.classList.toggle("theme-warm", value), warm);
     await input.evaluate((el: HTMLTextAreaElement) => el.blur());
     await page.mouse.move(0, 0);
-    await checkSurface();
+    await checkSurface(warm);
     await input.hover();
-    await checkSurface();
+    await checkSurface(warm);
     await input.press("Tab");
     await page.keyboard.press("Shift+Tab");
     await expect(input).toBeFocused();
     await input.fill("消息草稿");
-    await checkSurface();
+    await checkSurface(warm);
     await expect(input).toHaveValue("消息草稿");
   }
 });

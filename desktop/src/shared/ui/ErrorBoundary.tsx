@@ -26,7 +26,7 @@ interface FallbackProps {
 function StackDetails({ error }: { readonly error: Error }) {
   return (
     <Disclosure className="w-full" summary="技术细节">
-      <pre className="mt-1 max-h-48 overflow-auto rounded-control bg-base p-2 text-left font-mono text-2xs whitespace-pre-wrap break-words text-ink-ghost">
+      <pre className="mt-1 max-h-48 overflow-auto rounded-control bg-content-inset p-2 text-left font-mono text-2xs whitespace-pre-wrap break-words text-ink-ghost">
         {error.stack ?? error.message}
       </pre>
     </Disclosure>

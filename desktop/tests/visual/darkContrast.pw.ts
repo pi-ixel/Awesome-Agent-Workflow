@@ -139,7 +139,7 @@ for (const theme of ["dark", "warm"]) {
   });
 }
 
-test("warm theme keeps original control and focus values", async ({ page }) => {
+test("warm theme keeps control borders distinct on the light surfaces", async ({ page }) => {
   await page.goto("/tests/visual/darkContrastFixture.html?warm");
   await expect(page.getByTestId("surface")).toHaveCSS(
     "background-color",
@@ -151,7 +151,7 @@ test("warm theme keeps original control and focus values", async ({ page }) => {
   );
   await expect(page.getByRole("button", { name: "本地边框按钮" })).toHaveCSS(
     "border-top-color",
-    "rgb(227, 227, 227)",
+    "rgb(228, 228, 231)",
   );
   await expect(page.getByRole("button", { name: "不可用按钮" })).toHaveCSS(
     "opacity",
