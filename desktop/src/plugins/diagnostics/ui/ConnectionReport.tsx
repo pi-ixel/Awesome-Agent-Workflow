@@ -60,7 +60,7 @@ function RuntimeDetails({ row }: { row: RuntimeRow }) {
         )}
       </div>
       <Disclosure summary="运行详情">
-        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-control bg-base p-3 text-xs">
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-control bg-content-inset p-3 text-xs">
           {JSON.stringify(row, null, 2)}
         </pre>
       </Disclosure>

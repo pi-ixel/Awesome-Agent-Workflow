@@ -443,12 +443,9 @@ html.theme-warm {
  * 无需任何 JS 参与或双份样式。
  *
  * 默认值 = 暗夜（对齐 ZCode Zai dark：chrome 同底 #161616，卡片 #2b2b2b
- * 浮起，白 10% 描边分隔）；浅色 = Zai light 同源（#f8f8f8 底 + #f0f0f0
- * 侧栏 + 白卡片）。
+ * 浮起，白 10% 描边分隔）；浅色用白色内容区、浅灰侧栏和白色卡片。
  * 语义分层：
- * - base：内容区底 / sidebar：左列（窄栏 + 项目树，取 Zai 的
- *   background-win-alt：暗色比内容亮一档 #2b2b2b、浅色比内容深一档
- *   #ececee——两主题方向相反，以 ZCode 实测截图为准）/
+ * - base：内容区底 / sidebar：左列（窄栏 + 项目树，暗色 #2b2b2b、浅色 #f6f6f7）/
  *   surface：面板与卡片 / raised：浮起元素（输入框、chip）与行悬停
  * - line / line-strong：描边两级（对应原 neutral 系 800 与 700 / 600）
  * - ink·soft·mute·faint·ghost：文字五级（对应原 neutral 系 100 → 600）
@@ -533,6 +530,8 @@ html.theme-warm {
   --color-base: #161616; /* 内容区底：Zai dark background */
   --color-sidebar: #2b2b2b; /* 左列：Zai dark background-win-alt（实测 ZCode 暗色侧栏 = 输入框色） */
   --color-surface: #2b2b2b; /* 卡片 / 面板 / 输入卡：Zai dark card */
+  --color-surface-subtle: var(--color-surface); /* 无边框的行内确认和只读状态 */
+  --color-content-inset: var(--color-base); /* 面板内的输出区和日志 */
   --color-raised: #363636; /* 浮起元素 / 行悬停：Zai dark menu-hover / secondary */
 
   /* 暗夜常态边框统一使用输入框的柔和线色；焦点使用独立颜色。 */
@@ -801,17 +800,17 @@ html.theme-warm {
 }
 
 /**
- * 浅色主题（对齐 ZCode 的 Zai 浅色主题：#f8f8f8 底 + #f0f0f0 侧栏 +
- * 纯白卡片 + 黑 10% 描边；根元素挂 `theme-warm` 类即生效，类名沿用
- * 历史叫法）。
+ * 浅色主题由根元素的 `theme-warm` 类启用。
  */
 html.theme-warm {
-  --color-base: #f8f8f8; /* 内容区底：Zai light background */
-  --color-sidebar: #ececee; /* 左列：Zai light background-win-alt（实测 ZCode 浅色侧栏） */
+  --color-base: #ffffff; /* 内容区底 */
+  --color-sidebar: #f6f6f7; /* 左列：图标栏和项目树 */
   --color-surface: #ffffff; /* 卡片 / 面板：Zai light card */
+  --color-surface-subtle: var(--color-sidebar);
+  --color-content-inset: var(--color-surface-subtle);
   --color-raised: #dcdcdc; /* 浮起元素 / 行悬停（随窄栏档位下移，保持悬停可辨） */
 
-  --color-line: #e3e3e3; /* 常规描边（黑 10% 叠加等效） */
+  --color-line: #e4e4e7; /* 常规描边 */
   --color-line-strong: #d3d3d3; /* 强描边 / hover（黑 15%） */
   --color-line-muted: #c7c7c7;
   --color-control-line: #e3e3e3;
@@ -884,9 +883,7 @@ html.theme-warm {
   --usage-heatmap-3: color-mix(in oklab, #0b7fff 58%, var(--color-surface));
   --usage-heatmap-4: color-mix(in oklab, #0066dd 82%, var(--color-surface));
 
-  --color-selected: rgb(
-    13 13 13 / 0.05
-  ); /* 选中行 / 激活页签（Zai selected） */
+  --color-selected: #ebebee; /* 选中行 / 激活页签 */
 
   --color-ink: #262626; /* 主文字（neutral-800，Zai light foreground） */
   --color-ink-soft: #525252;
@@ -911,17 +908,14 @@ html.theme-warm {
   --color-tooltip-tag: #e6e6e6;
   --color-tooltip-tag-ink: #5c5c5c;
 
-  /* 行悬停 5% 洗色（zai-light --color-hover styles.css:533） */
-  --color-hover: rgb(13 13 13 / 0.05);
+  --color-hover: rgb(13 13 13 / 0.025);
 
   /* 右栏遮罩（与暗夜同值，出处见暗色块注释） */
   --color-scrim: rgb(0 0 0 / 0.25);
   --color-overlay-shade: #000;
   --color-media-ink: #fff;
 
-  /* 行悬停（ZCode bg-surface-hover，zai-light styles.css:539——此前缺失，
-     浅色主题会错用暗色 10% 白，必修） */
-  --color-surface-hover: rgba(13, 13, 13, 0.05);
+  --color-surface-hover: var(--color-hover);
 
   /* 右键/下拉菜单容器（zai-light :595） */
   --color-menu: #ffffff;
@@ -1402,6 +1396,13 @@ body::before {
   .turn-status-shimmer {
     animation: none;
   }
+}
+
+/* 白底输入卡的内描边不占布局空间，悬停和聚焦时也保留。 */
+html.theme-warm .composer-card {
+  box-shadow:
+    inset 0 0 0 1px var(--color-line),
+    0 1px 5px color-mix(in srgb, var(--color-overlay-shade) 6%, transparent);
 }
 
 /* 完整视图 floating surface（模型 a）：对话收成右下角浮窗输入条时，
