@@ -220,7 +220,7 @@ export class DesktopProject {
         archive: indexes.archiveView,
         groups: indexes.groups.snapshot,
         registerSessionGroups: () => indexes.groups.register(),
-        excludeSessionsFromCatalog: (sessions) => indexes.catalog.excludeSessions(sessions),
+        excludeSessionsFromCatalog: (sessions) => indexes.catalog.excludeSessions(sessions, true),
         dismissArchiveNotice: dismissNotice,
         archiveWithNotice,
         unarchiveSession,

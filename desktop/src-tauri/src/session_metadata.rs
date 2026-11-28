@@ -2,10 +2,12 @@ use crate::session_layout::{SessionIdentity, indexed_sessions};
 use crate::storage_preferences::{read_record, write_record};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tauri::Manager;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -100,6 +102,18 @@ fn source(owner: &SessionIdentity) -> Source {
     )
 }
 
+fn local_codeagent(agent: &str, root: &str) -> bool {
+    agent == "codeagent" && !root.starts_with("//aaw-remote/")
+}
+
+fn registration_root(owner: &SessionIdentity) -> String {
+    let root = root_key(owner);
+    if local_codeagent(&owner.agent_id, &root) {
+        return String::new();
+    }
+    root
+}
+
 fn hash(value: &impl Serialize) -> Result<String, String> {
     Ok(format!(
         "{:x}",
@@ -143,7 +157,7 @@ pub(crate) fn migration_lock(data: &Path) -> Result<File, String> {
 
 pub(crate) fn source_lock(data: &Path, owner: &SessionIdentity) -> Result<(File, File), String> {
     let migration = normal_access(data)?;
-    let key = hash(&(&owner.agent_id, root_key(owner)))?;
+    let key = hash(&(&owner.agent_id, registration_root(owner)))?;
     let file = lock_file(data, &format!("sessions-{key}.lock"))?;
     file.lock().map_err(|error| error.to_string())?;
     Ok((migration, file))
@@ -188,42 +202,185 @@ fn record(data: &Path, owner: SessionIdentity) -> Result<SessionRecord, String> 
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct SessionRecords {
     records: Vec<SessionRecord>,
     conflicts: BTreeSet<Source>,
+    cross_project_agent_ids: &'static [&'static str],
+}
+
+fn codeagent_display_records(
+    data: &Path,
+    history: &Path,
+    records: &mut Vec<SessionRecord>,
+    unassigned: &Unassigned,
+    conflicts: &mut BTreeSet<Source>,
+) {
+    let mut groups = BTreeMap::<String, Vec<usize>>::new();
+    for (index, record) in records.iter().enumerate() {
+        if local_codeagent(&record.owner.agent_id, &root_key(&record.owner)) {
+            groups
+                .entry(source(&record.owner).2)
+                .or_default()
+                .push(index);
+        }
+    }
+    groups.retain(|_, candidates| candidates.len() > 1);
+    if groups.is_empty() || !history.is_dir() {
+        return;
+    }
+    let preferences: Titles =
+        read_record(&data.join("configuration/preferences.json")).unwrap_or_default();
+    let tasks: serde_json::Value = preferences
+        .get("aaw-desktop/scheduled-tasks.v1")
+        .and_then(Option::as_deref)
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    let scheduled: BTreeSet<_> = tasks["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|run| {
+            let session = &run["session"];
+            let owner = SessionIdentity::new(
+                session["agentKey"].as_str()?,
+                session["workspacePath"].as_str()?,
+                Some(session["sessionId"].as_str()?),
+            )?;
+            local_codeagent(&owner.agent_id, &root_key(&owner)).then_some(owner.session_id?)
+        })
+        .collect();
+    let start = Instant::now();
+    let mut hidden = BTreeSet::new();
+    for (id, candidates) in groups {
+        if start.elapsed() > Duration::from_secs(3) {
+            break;
+        }
+        if scheduled.contains(&id)
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            continue;
+        }
+        let mut verified = Vec::new();
+        let mut incomplete = false;
+        for &index in &candidates {
+            let record = &records[index];
+            let primary = record.owner.primary_project();
+            let cwd = record.metadata.cwd.as_deref().unwrap_or(primary.as_ref());
+            match crate::codeagent_history::resolve(history, &id, cwd, start) {
+                Ok(Some(_)) => verified.push(index),
+                Ok(None) => {}
+                Err(_) => {
+                    incomplete = true;
+                    break;
+                }
+            }
+        }
+        let [winner] = verified.as_slice() else {
+            continue;
+        };
+        if incomplete {
+            continue;
+        }
+        let winner = *winner;
+        // 只投影已有且已核验的归属。读取失败或归属不唯一时保留原来的显示。
+        if records[winner].title.is_none()
+            && read_record::<Titles>(&records[winner].owner.directory(data).join("titles.json"))
+                .is_ok_and(|titles| !titles.contains_key(TITLE))
+        {
+            let mut manual = candidates
+                .iter()
+                .filter_map(|&index| records[index].title.as_deref());
+            let manual_title = manual
+                .next()
+                .map(|title| manual.all(|other| other == title).then_some(title));
+            let legacy = || {
+                let mut allow_unscoped = true;
+                for row in records
+                    .iter()
+                    .filter(|row| row.owner.session_id.as_deref() == Some(id.as_str()))
+                {
+                    if row.owner.agent_id == "codeagent"
+                        && !local_codeagent(&row.owner.agent_id, &root_key(&row.owner))
+                    {
+                        return None;
+                    }
+                    allow_unscoped &= row.owner.agent_id == "codeagent";
+                }
+                let mut titles = unassigned.records.iter().filter_map(|(key, value)| {
+                    let (agent, title_id) = key.strip_prefix("标题 ").and_then(title_address)?;
+                    (title_id == id
+                        && agent
+                            .as_deref()
+                            .map_or(allow_unscoped, |agent| agent == "codeagent"))
+                    .then(|| value.as_str())
+                    .flatten()
+                    .filter(|title| !title.trim().is_empty())
+                });
+                let title = titles.next()?;
+                titles.all(|other| other == title).then_some(title)
+            };
+            records[winner].title = manual_title.unwrap_or_else(legacy).map(str::to_owned);
+        }
+        conflicts.remove(&source(&records[winner].owner));
+        hidden.extend(candidates.into_iter().filter(|&index| index != winner));
+    }
+    let mut index = 0;
+    records.retain(|_| {
+        let keep = !hidden.contains(&index);
+        index += 1;
+        keep
+    });
+}
+
+fn read_session_records(data: &Path, history: Option<&Path>) -> Result<SessionRecords, String> {
+    let _migration = normal_access(data)?;
+    let unassigned: Unassigned = read_record(&unassigned_path(data))?;
+    let mut conflicts = unassigned.owners.clone();
+    let mut seen = BTreeSet::new();
+    let mut records = Vec::new();
+    for owner in memberships(data, None)? {
+        if deleted(data, &owner)? {
+            continue;
+        }
+        let key = source(&owner);
+        if !seen.insert(key.clone()) {
+            conflicts.insert(key.clone());
+        }
+        records.push(record(data, owner.clone()).unwrap_or_else(|error| {
+            eprintln!("无法读取会话元数据 {key:?}: {error}");
+            SessionRecord {
+                owner,
+                metadata: SessionMetadata::default(),
+                title: None,
+            }
+        }));
+    }
+    if let Some(history) = history {
+        codeagent_display_records(data, history, &mut records, &unassigned, &mut conflicts);
+    }
+    records.retain(|record| !conflicts.contains(&source(&record.owner)));
+    Ok(SessionRecords {
+        records,
+        conflicts,
+        cross_project_agent_ids: &["codeagent"],
+    })
 }
 
 #[tauri::command]
 pub async fn session_metadata_list(app: tauri::AppHandle) -> Result<SessionRecords, String> {
     let data = crate::storage_location::data_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _migration = normal_access(&data)?;
-        let unassigned: Unassigned = read_record(&unassigned_path(&data))?;
-        let mut conflicts = unassigned.owners;
-        let mut seen = BTreeSet::new();
-        let mut records = Vec::new();
-        for owner in memberships(&data, None)? {
-            if deleted(&data, &owner)? {
-                continue;
-            }
-            let key = source(&owner);
-            if !seen.insert(key.clone()) {
-                conflicts.insert(key.clone());
-            }
-            records.push(record(&data, owner.clone()).unwrap_or_else(|error| {
-                eprintln!("无法读取会话元数据 {key:?}: {error}");
-                SessionRecord {
-                    owner,
-                    metadata: SessionMetadata::default(),
-                    title: None,
-                }
-            }));
-        }
-        records.retain(|record| !conflicts.contains(&source(&record.owner)));
-        Ok(SessionRecords { records, conflicts })
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let history = app
+        .path()
+        .home_dir()
+        .ok()
+        .map(|home| home.join(".cac/projects"));
+    tauri::async_runtime::spawn_blocking(move || read_session_records(&data, history.as_deref()))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -258,13 +415,20 @@ fn update(
     if deleted(data, &owner)? {
         return Err("会话已彻底删除".into());
     }
-    // 同主目录的兄弟项目共享认领锁，确认时重新读盘。
     let key = source(&owner);
     let unassigned: Unassigned = read_record(&unassigned_path(data))?;
-    if unassigned.owners.contains(&key)
-        || memberships(data, Some(&owner.agent_id))?
-            .iter()
-            .any(|other| source(other) == key && other != &owner)
+    let registered = memberships(data, Some(&owner.agent_id))?;
+    let root = registration_root(&owner);
+    let existing_codeagent =
+        local_codeagent(&owner.agent_id, &key.1) && registered.contains(&owner);
+    // 旧登记保留原地址，跨项目互斥用于阻止新增登记。
+    if !existing_codeagent
+        && (unassigned.owners.contains(&key)
+            || registered.iter().any(|other| {
+                other != &owner
+                    && other.session_id == owner.session_id
+                    && registration_root(other) == root
+            }))
     {
         return Err("该会话属于其他项目或归属待核对".into());
     }
@@ -320,21 +484,36 @@ fn save_listings(
     sessions: Vec<ListedSession>,
 ) -> Result<Vec<ListedSession>, String> {
     let _lock = source_lock(data, &project)?;
-    let root = root_key(&project);
+    let root = registration_root(&project);
     let unassigned: Unassigned = read_record(&unassigned_path(data))?;
-    let foreign: BTreeSet<_> = memberships(data, Some(&project.agent_id))?
-        .into_iter()
-        .filter(|owner| owner.project != project.project && root_key(owner) == root)
-        .filter_map(|owner| owner.session_id)
-        .collect();
+    let (mut existing, mut foreign) = (BTreeSet::new(), BTreeSet::new());
+    for owner in memberships(data, Some(&project.agent_id))? {
+        if registration_root(&owner) != root {
+            continue;
+        }
+        if let Some(id) = owner.session_id {
+            if owner.project == project.project {
+                existing.insert(id);
+            } else {
+                foreign.insert(id);
+            }
+        }
+    }
+    let is_codeagent = local_codeagent(&project.agent_id, &root_key(&project));
     let mut saved = Vec::new();
     for session in sessions {
         let Some(owner) = SessionIdentity::new(
-            &project.agent_id, &project.project, Some(&session.session_id),
-        ) else { continue };
-        if foreign.contains(&session.session_id)
-            || unassigned.owners.contains(&source(&owner))
-            || deleted(data, &owner)?
+            &project.agent_id,
+            &project.project,
+            Some(&session.session_id),
+        ) else {
+            continue;
+        };
+        let existing_codeagent = is_codeagent && existing.contains(&session.session_id);
+        if deleted(data, &owner)?
+            || (!existing_codeagent
+                && (foreign.contains(&session.session_id)
+                    || unassigned.owners.contains(&source(&owner))))
         {
             continue;
         }
@@ -343,7 +522,9 @@ fn save_listings(
             let mut metadata: SessionMetadata = read_record(&target)?;
             let mut listing = metadata.listing.clone().unwrap_or_default();
             let timestamp = |value: &Option<String>| {
-                value.as_deref().and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                value
+                    .as_deref()
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
             };
             let incoming_time = timestamp(&session.listing.updated_at);
             let current_time = timestamp(&listing.updated_at);
@@ -360,7 +541,10 @@ fn save_listings(
                 metadata.listing = Some(listing.clone());
                 write_record(&target, &metadata)?;
             }
-            Ok::<_, String>(ListedSession { session_id: session.session_id, listing })
+            Ok::<_, String>(ListedSession {
+                session_id: session.session_id,
+                listing,
+            })
         })();
         match result {
             Ok(session) => saved.push(session),
@@ -902,5 +1086,106 @@ mod tests {
             Titles::from([("other".into(), Some("keep".into()))])
         );
         assert_eq!(migrate_legacy(data, None).unwrap(), 0);
+    }
+
+    #[test]
+    fn codeagent_open_and_background_listing_cannot_both_register_the_same_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let opened = SessionIdentity::new("codeagent", "D:/opened", Some("session")).unwrap();
+        let listed = SessionIdentity::new("codeagent", "D:/listed", None).unwrap();
+        let (opened, listed) = std::thread::scope(|scope| {
+            let claim = scope.spawn(|| update(data, opened, None).is_ok());
+            let save = scope.spawn(|| {
+                let row = ListedSession {
+                    session_id: "session".into(),
+                    listing: Listing::default(),
+                };
+                !save_listings(data, listed, vec![row]).unwrap().is_empty()
+            });
+            (claim.join().unwrap(), save.join().unwrap())
+        });
+        assert_ne!(opened, listed);
+        assert_eq!(memberships(data, Some("codeagent")).unwrap().len(), 1);
+        for root in ["D:/opened", "D:/listed"] {
+            update(data, owner(root, "session"), None).unwrap();
+        }
+    }
+
+    #[test]
+    fn codeagent_only_projects_verified_existing_history_and_preserves_titles_on_disk() {
+        let storage = tempfile::tempdir().unwrap();
+        let history = tempfile::tempdir().unwrap();
+        let data = storage.path();
+        let id = "session-id";
+        let correct = SessionIdentity::new("codeagent", "D:/correct", Some(id)).unwrap();
+        let wrong = SessionIdentity::new("codeagent", "D:/wrong", Some(id)).unwrap();
+        for owner in [&correct, &wrong] {
+            owner.ensure(data).unwrap();
+        }
+        write_record(
+            &unassigned_path(data),
+            &Unassigned {
+                records: BTreeMap::from([(
+                    format!("标题 aaw-desktop/session-title/{id}"),
+                    json!("旧标题"),
+                )]),
+                ..Unassigned::default()
+            },
+        )
+        .unwrap();
+        let view = || {
+            read_session_records(data, Some(history.path()))
+                .unwrap()
+                .records
+        };
+        assert_eq!(view().len(), 2);
+        let transcript = |cwd: &str| {
+            let project = history
+                .path()
+                .join(crate::codeagent_history::project_slug(cwd));
+            fs::create_dir_all(&project).unwrap();
+            fs::write(
+                project.join(format!("{id}.jsonl")),
+                format!(
+                    "{}\n",
+                    json!({"type":"system", "subtype":"init", "sessionId": id, "cwd": cwd})
+                ),
+            )
+            .unwrap();
+        };
+        transcript("D:/correct");
+        let rows = view();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].owner, correct);
+        assert_eq!(rows[0].title.as_deref(), Some("旧标题"));
+        assert_eq!(record(data, correct.clone()).unwrap().title, None);
+        assert!(wrong.directory(data).join("identity.json").is_file());
+        assert_eq!(memberships(data, Some("codeagent")).unwrap().len(), 2);
+        update(
+            data,
+            correct.clone(),
+            Some(SessionChange::Title(Some("手动标题".into()))),
+        )
+        .unwrap();
+        assert_eq!(view()[0].title.as_deref(), Some("手动标题"));
+        update(data, correct.clone(), Some(SessionChange::Title(None))).unwrap();
+        assert_eq!(view()[0].title, None);
+        let preferences = Titles::from([(
+            "aaw-desktop/scheduled-tasks.v1".into(),
+            Some(json!({
+                "runs": [{ "session": {
+                    "agentKey": "codeagent",
+                    "workspacePath": "D:/wrong",
+                    "sessionId": id
+                }}]
+            }).to_string()),
+        )]);
+        let preferences_path = data.join("configuration/preferences.json");
+        write_record(&preferences_path, &preferences).unwrap();
+        assert_eq!(view().len(), 2);
+        write_record(&preferences_path, &Titles::new()).unwrap();
+        transcript("D:/wrong");
+        assert_eq!(view().len(), 2);
     }
 }

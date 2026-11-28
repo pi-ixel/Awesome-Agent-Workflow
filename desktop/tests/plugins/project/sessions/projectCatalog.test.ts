@@ -9,6 +9,66 @@ import {
   sessionListEntries,
 } from "../../../../src/plugins/project/sessions/catalog.ts";
 
+it("CodeAgent 查到其他项目已有归属时，不再认领或显示该会话", async () => {
+  const project = "d:/known";
+  const other = "d:/other";
+  const agentKey = JSON.stringify(["codeagent", "launch-config"]);
+  const request = vi.spyOn(desktopManagedStorage, "request")
+    .mockResolvedValue([{ sessionId: "unseen" }]);
+  const indexes = createProjectSessionIndexes(webviewStorage, undefined, {
+    records: [{
+      agentId: "codeagent",
+      project,
+      sessionId: "registered",
+      title: "手动标题",
+      metadata: { archive: null, unread: false, cwd: null },
+    }],
+    conflicts: [],
+    crossProjectAgentIds: ["codeagent"],
+  });
+  try {
+    await expect(indexes.claimSessionProject(other, agentKey, "registered")).rejects
+      .toThrow("该会话属于其他项目");
+    await indexes.saveListings(other, agentKey, [{ sessionId: "registered" }, { sessionId: "unseen" }]);
+    expect(request).toHaveBeenCalledExactlyOnceWith("session_metadata_save_listings", {
+      project: { agentId: "codeagent", project: other },
+      sessions: [{ sessionId: "unseen" }],
+    });
+    indexes.catalog.selectCatalog(agentKey, () => {});
+    indexes.catalog.updateCatalog(agentKey, { workspacePath: other, agentKey }, [
+      { id: "registered", title: "重复会话", updatedAt: null },
+      { id: "unseen", title: "新登记", updatedAt: null },
+    ]);
+    expect(indexes.catalog.store.getState().sessionsByPath[project]?.[0]?.title).toBe("手动标题");
+    expect(indexes.catalog.store.getState().sessionsByPath[other]?.map(({ id }) => id)).toEqual(["unseen"]);
+  } finally {
+    indexes.dispose();
+    bindNativeSessionTitles(undefined);
+    request.mockRestore();
+  }
+});
+
+it("CodeAgent 定时任务从所有本机项目列表隐藏，不改变其他 Agent 的显示", () => {
+  const indexes = createProjectSessionIndexes(webviewStorage, undefined, {
+    records: [],
+    conflicts: [],
+    crossProjectAgentIds: ["codeagent"],
+  });
+  const { catalog } = indexes;
+  const first = "d:/first";
+  const second = "d:/second";
+  const row = { id: "scheduled", title: "定时任务", updatedAt: null };
+  catalog.excludeSessions([{ workspacePath: first, agentKey: "codeagent", sessionId: row.id }], true);
+  catalog.selectCatalog("codeagent", () => {});
+  catalog.updateCatalog("codeagent", { workspacePath: second, agentKey: "codeagent" }, [row]);
+  expect(catalog.store.getState().sessionsByPath[second]).toEqual([]);
+  catalog.selectCatalog("chrys", () => {});
+  catalog.updateCatalog("chrys", { workspacePath: second, agentKey: "chrys" }, [row]);
+  expect(catalog.store.getState().sessionsByPath[second]).toEqual([row]);
+  indexes.dispose();
+  bindNativeSessionTitles(undefined);
+});
+
 it("重启时用已保存的标题和活动时间排序，手动标题覆盖自动标题", async () => {
   const project = "d:/project";
   const agentKey = JSON.stringify(["alpha", "startup"]);
