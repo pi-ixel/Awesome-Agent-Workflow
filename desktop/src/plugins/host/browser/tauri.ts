@@ -100,6 +100,7 @@ export function createBrowserHost(
   };
   return {
     isAvailable: isTauriEnv,
+    isLocalHtmlAvailable: () => isTauriEnv() && /windows/i.test(navigator.userAgent),
     readRestore,
     saveRestore,
     async forgetRestore(scope) {
@@ -177,6 +178,8 @@ export function createBrowserHost(
         url,
         bounds,
       }),
+    openHtmlPreview: (sessionId, path, bounds) =>
+      nativeInvoke<BrowserTab>("browser_open_html_preview", { sessionId, path, bounds }),
     recoverTab: (sessionId, tabId, bounds) =>
       nativeInvoke<BrowserTab>("browser_recover_tab", {
         sessionId,

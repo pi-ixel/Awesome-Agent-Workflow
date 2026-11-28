@@ -40,7 +40,7 @@ function AssistantMessageBase({
   const agentKey = useSessionValue((state) => state.agentKey);
   const workingDirectory = useSessionValue((state) => state.workingDirectory);
   const [fileError, setFileError] = useState<string | null>(null);
-  const onOpenFile = useCallback(async (path: string, line?: number) => {
+  const onOpenFile = useCallback(async (path: string, line?: number, anchor?: HTMLElement) => {
     if (!project || !openPath) return;
     const isCurrent = () => {
       const state = foreground?.getState();
@@ -53,7 +53,7 @@ function AssistantMessageBase({
     setFileError(null);
     try {
       const root = workingDirectory && insidePath(workingDirectory, path) ? workingDirectory : undefined;
-      await openPath(project, path, line, isCurrent, { root });
+      await openPath(project, path, line, isCurrent, { root, anchor });
     } catch (error) {
       if (isCurrent()) setFileError(describeUnknownError(error));
       throw error;

@@ -62,8 +62,10 @@ describe("TD-07-U08 标签恢复", () => {
         "https://a.test",
         "file:///tmp/a",
         "javascript:alert(1)",
+        "file:///D:/site/index.html",
+        "http://127.0.0.1:5173/",
         "about:blank",
       ]),
-    ).toEqual(["https://a.test", "about:blank"]);
+    ).toEqual(["https://a.test", "http://127.0.0.1:5173/", "about:blank"]);
   });
 });

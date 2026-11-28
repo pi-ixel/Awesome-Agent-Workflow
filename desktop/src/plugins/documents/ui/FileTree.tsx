@@ -164,7 +164,12 @@ export function FileTree({
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
-  navigate?: (path: string, line: number | undefined, preview: (path: string, line?: number) => void) => Promise<boolean>;
+  navigate?: (
+    path: string,
+    line: number | undefined,
+    preview: (path: string, line?: number) => void,
+    anchor?: HTMLElement,
+  ) => Promise<boolean>;
   revealDirectory?: { readonly data?: Readonly<Record<string, unknown>> };
   openExternal?: (url: string) => Promise<void>;
   treePosition?: "left" | "right";
@@ -562,15 +567,15 @@ export function FileTree({
     [documents, loadDirectory, root, setExpandedKeys, preview],
   );
 
-  const navigateFile = useCallback((path: string, line?: number) => {
+  const navigateFile = useCallback((path: string, line?: number, anchor?: HTMLElement) => {
     if (!navigate) return openPreviewPath(path, line);
-    void navigate(path, line, openPreviewPath).catch((cause: unknown) =>
+    void navigate(path, line, openPreviewPath, anchor).catch((cause: unknown) =>
       notify?.({ message: describeUnknownError(cause), variant: "danger" }));
   }, [navigate, notify, openPreviewPath]);
 
-  const openPrimary = useCallback((row: FileTreeRow) => {
+  const openPrimary = useCallback((row: FileTreeRow, anchor: HTMLElement) => {
     if (row.type === "directory") directoryAction(row);
-    else if (tree.gitStatusByPath.get(row.key) !== "deleted") navigateFile(row.path);
+    else if (tree.gitStatusByPath.get(row.key) !== "deleted") navigateFile(row.path, undefined, anchor);
   }, [directoryAction, tree.gitStatusByPath, navigateFile]);
 
   const copyPath = useCallback(async (text: string) => {
@@ -605,7 +610,7 @@ export function FileTree({
   }, [documents, root, notify]);
 
   const openRowMenu = useCallback(
-    (row: FileTreeRow, x: number, y: number) => {
+    (row: FileTreeRow, x: number, y: number, anchor: HTMLElement) => {
       setSelectedKey(row.key);
       const deleted =
         row.type === "file" && tree.gitStatusByPath.get(row.key) === "deleted";
@@ -622,7 +627,7 @@ export function FileTree({
               // 菜单快照可能滞后，按 key 取最新行再执行主动作。
               const current =
                 tree.rows.find((item) => item.key === row.key) ?? row;
-              openPrimary(current);
+              openPrimary(current, anchor);
             },
           },
           { type: "separator" },

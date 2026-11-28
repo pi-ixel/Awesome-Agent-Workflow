@@ -41,8 +41,10 @@ export interface BrowserPanelProps {
   agentKey?: string;
   visible: boolean;
   requestId?: unknown;
-  takeUrl?: (id: unknown, sessionId: string) => string | undefined;
+  takeTarget?: (id: unknown, sessionId: string) => BrowserOpenTarget | undefined;
 }
+
+export type BrowserOpenTarget = { kind: "url" | "html"; path: string };
 
 type CleanupScope = "site" | "cache" | "session" | "workspace" | "all";
 
@@ -60,7 +62,9 @@ function BrowserPanelSession({
   sessionId,
   workspaceId = sessionId,
   agentKey,
-  visible, requestId, takeUrl,
+  visible,
+  requestId,
+  takeTarget,
 }: BrowserPanelProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState<BrowserSpace | null>(null);
@@ -101,6 +105,9 @@ function BrowserPanelSession({
       (tab) => tab.tabId === activeTabId && tab.lifecycle !== "closed",
     ) ?? null;
   const agentActive = space?.agentActive ?? false;
+  const currentSite = activeTab?.committedUrl && /^https?:\/\//i.test(activeTab.committedUrl)
+    ? new URL(activeTab.committedUrl).origin
+    : null;
   const userCanControl = !agentActive;
   const cancelledIds =
     cancelResult?.tabId === activeTabId ? cancelResult.ids : null;
@@ -337,17 +344,21 @@ function BrowserPanelSession({
   }, []);
 
   const createTab = useCallback(
-    async (url = "about:blank") => {
+    async (path = "about:blank", kind: BrowserOpenTarget["kind"] = "url") => {
       try {
-        const tab = await host.createTab(sessionId, url, bounds());
+        const tab =
+          kind === "html"
+            ? await host.openHtmlPreview(sessionId, path, bounds())
+            : await host.createTab(sessionId, path, bounds());
         setSpace((current) =>
           current
             ? {
                 ...current,
-                tabs: [
-                  ...current.tabs.filter((item) => item.tabId !== tab.tabId),
-                  tab,
-                ],
+                tabs: current.tabs.some((item) => item.tabId === tab.tabId)
+                  ? current.tabs.map((item) =>
+                      item.tabId === tab.tabId ? tab : item,
+                    )
+                  : [...current.tabs, tab],
               }
             : current,
         );
@@ -366,16 +377,27 @@ function BrowserPanelSession({
     let current = true;
     queueMicrotask(() => {
       if (!current) return;
-      const url = takeUrl?.(requestId, sessionId);
-      if (!url) return;
+      const target = takeTarget?.(requestId, sessionId);
+      if (!target) return;
       if (!userCanControl) {
         setError("Agent 正在操作，接管浏览器后可重新打开链接");
         return;
       }
-      void createTab(url);
+      void createTab(target.path, target.kind);
     });
-    return () => { current = false; };
-  }, [visible, space, requestId, takeUrl, sessionId, createTab, userCanControl, restore.initialized]);
+    return () => {
+      current = false;
+    };
+  }, [
+    visible,
+    space,
+    requestId,
+    takeTarget,
+    sessionId,
+    createTab,
+    userCanControl,
+    restore.initialized,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -658,21 +680,26 @@ function BrowserPanelSession({
       setError("CONTROL_NOT_GRANTED：Agent 正在操作，可点击页面中的“我来接管”");
       return;
     }
-    const target = normalizeBrowserNavigationTarget(draft);
+    const localAvailable = host.isLocalHtmlAvailable();
+    const target = normalizeBrowserNavigationTarget(draft, localAvailable);
     if (target.error || !target.url) {
       setError(
         target.error === "NAVIGATION_DENIED"
           ? "该协议不允许在 AAW 中打开"
-          : "请输入有效的 HTTP/HTTPS 地址",
+          : localAvailable
+            ? "请输入有效的 HTTP、HTTPS 或本机 HTML 地址"
+            : "请输入有效的 HTTP/HTTPS 地址",
       );
       return;
     }
     try {
-      if (activeTab) {
+      if (/^file:/i.test(target.url)) {
+        if (!(await createTab(target.url, "html"))) return;
+      } else if (activeTab) {
         await host.navigate(sessionId, activeTab.tabId, target.url);
         await refresh();
       } else {
-        await createTab(target.url);
+        if (!(await createTab(target.url))) return;
       }
       setDrafts((current) => {
         if (current[draftKey] !== draft) return current;
@@ -723,11 +750,8 @@ function BrowserPanelSession({
         else if (scope === "session")
           status = await host.clearSessionData(sessionId);
         else {
-          const origin = activeTab?.committedUrl
-            ? new URL(activeTab.committedUrl).origin
-            : null;
-          if (!origin) throw new Error("NO_ACTIVE_SITE");
-          status = await host.clearSiteData(sessionId, origin);
+          if (!currentSite) throw new Error("NO_ACTIVE_SITE");
+          status = await host.clearSiteData(sessionId, currentSite);
         }
         result = { status, items: [{ itemId: scope, status }] };
       }
@@ -1248,7 +1272,7 @@ function BrowserPanelSession({
             </ActionButton>
             <ActionButton tone="secondary" size="compact"
               type="button"
-              disabled={!activeTab}
+              disabled={!currentSite}
               onClick={(event) => requestCleanup("site", event.currentTarget)}
             >
               清除当前站点

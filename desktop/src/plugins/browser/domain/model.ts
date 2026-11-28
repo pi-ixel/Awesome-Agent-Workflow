@@ -1,6 +1,6 @@
 export { browserObservationUrl } from "../../../shared/urlPrivacy.ts";
 
-export function normalizeBrowserNavigationTarget(input: string): {
+export function normalizeBrowserNavigationTarget(input: string, allowLocalHtml = false): {
   url?: string;
   error?: "NAVIGATION_DENIED" | "INVALID_URL";
 } {
@@ -8,6 +8,7 @@ export function normalizeBrowserNavigationTarget(input: string): {
   if (value === "about:blank") return { url: value };
   try {
     const url = new URL(value);
+    if (allowLocalHtml && url.protocol === "file:") return { url: value };
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       return { error: "NAVIGATION_DENIED" };
     }

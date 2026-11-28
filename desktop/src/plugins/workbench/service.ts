@@ -41,6 +41,7 @@ export interface WorkbenchService extends WorkbenchExit, WorkbenchLayout {
     isCurrent?: () => boolean,
     options?: {
       readonly root?: string;
+      readonly anchor?: HTMLElement;
       readonly present?: (tab: PanelTab) => boolean;
     },
   ): Promise<boolean>;

@@ -147,6 +147,15 @@ impl BrowserRuntime {
     }
 
     pub fn create_tab(&mut self, session_id: &str, url: &str) -> Result<Tab, String> {
+        self.create_tab_with_preview(session_id, url, None)
+    }
+
+    pub(super) fn create_tab_with_preview(
+        &mut self,
+        session_id: &str,
+        url: &str,
+        local_preview: Option<super::preview::LocalPreview>,
+    ) -> Result<Tab, String> {
         let session_tabs = self
             .spaces
             .get(session_id)
@@ -192,6 +201,7 @@ impl BrowserRuntime {
             generation: 1,
             lifecycle: TabLifecycle::Ready,
             committed_url: Some(url.into()),
+            local_preview,
             navigation: Default::default(),
             control: ControlLease {
                 controller,
@@ -254,6 +264,7 @@ impl BrowserRuntime {
             let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
             let tab = space.tabs.get_mut(tab_id).ok_or("ACCESS_DENIED")?;
             tab.lifecycle = TabLifecycle::Closed;
+            tab.local_preview = None;
             tab.clone()
         };
         for request in self.requests.values_mut() {

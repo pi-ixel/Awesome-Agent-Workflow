@@ -1,4 +1,4 @@
-import { OpenWithDialog } from "../ui/OpenWithDialog.tsx";
+import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { createElement, type ComponentType } from "react";
 import { createStore } from "zustand";
 import type {
@@ -197,19 +197,36 @@ export class DesktopWorkbench implements WorkbenchService {
     return target;
   }
 
-  private choosePathResolver(choices: readonly WorkbenchContributions["pathResolvers"][]) {
+  private choosePathResolver(
+    choices: readonly WorkbenchContributions["pathResolvers"][],
+    anchor?: HTMLElement,
+  ) {
     this.cancelPathChoice?.();
     return new Promise<WorkbenchContributions["pathResolvers"] | undefined>((resolve) => {
       const finish = (choice?: WorkbenchContributions["pathResolvers"]) => {
-        release();
+        if (this.cancelPathChoice !== cancel) return;
         this.cancelPathChoice = undefined;
+        release();
         resolve(choice);
       };
+      const cancel = () => finish();
       const release = this.register("overlays", {
         id: "open-with", scope: "window",
-        View: () => createElement(OpenWithDialog, { choices, choose: finish }),
+        View: () => createElement(ContextMenu, {
+          label: "打开方式",
+          trigger: anchor?.isConnected ? anchor : undefined,
+          placement: { x: window.innerWidth / 2, y: window.innerHeight / 2, side: "bottom" },
+          entries: choices.map((choice) => ({
+            id: choice.id,
+            label: choice.label,
+            icon: choice.Icon && createElement(choice.Icon),
+            onSelect: () => finish(choice),
+          })),
+          closing: false,
+          onDismiss: cancel,
+        }),
       });
-      this.cancelPathChoice = () => finish();
+      this.cancelPathChoice = cancel;
     });
   }
 
@@ -220,6 +237,9 @@ export class DesktopWorkbench implements WorkbenchService {
     isCurrent = () => true,
     options,
   ) => {
+    const focused = document.activeElement;
+    const anchor = options?.anchor ??
+      (focused instanceof HTMLElement && focused !== document.body ? focused : undefined);
     const resolvers = this.snapshot.pathResolvers;
     const inspectors = this.snapshot.pathInspectors;
     const scopes = this.snapshot.pathScopes;
@@ -243,7 +263,9 @@ export class DesktopWorkbench implements WorkbenchService {
       if (!active()) return false;
       const choices = resolvers.filter((entry) => entry.supports(target));
       if (!choices.length) throw new Error("没有可打开此目标的插件");
-      const resolver = choices.length === 1 ? choices[0] : await this.choosePathResolver(choices);
+      const resolver = choices.length === 1
+        ? choices[0]
+        : await this.choosePathResolver(choices, anchor);
       if (!resolver || !active()) return false;
       const isProjectCurrent = () =>
         pathKey(this.navigation.getState().contextPath ?? "") === pathKey(project);

@@ -58,6 +58,8 @@ pub struct Tab {
     pub generation: u64,
     pub lifecycle: TabLifecycle,
     pub committed_url: Option<String>,
+    #[serde(skip)]
+    pub(super) local_preview: Option<super::preview::LocalPreview>,
     #[serde(default)]
     pub navigation: TabNavigation,
     pub control: ControlLease,

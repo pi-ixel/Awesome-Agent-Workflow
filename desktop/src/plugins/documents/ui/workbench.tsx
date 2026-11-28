@@ -7,7 +7,7 @@ import type { GitService } from "../../git/service.ts";
 import type { ProjectAnnotationEditor, ProjectWorkspace } from "../../project/service.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import { insidePath, pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
-import { FolderGlyph } from "../../../shared/ui/icons.tsx";
+import { FileIcon, FolderGlyph } from "../../../shared/ui/icons.tsx";
 import {
   useToolProject,
   type ToolProjectSource,
@@ -44,11 +44,18 @@ export function registerDocumentPaths(workbench: WorkbenchService, documents: Pi
       return { kind: entry.directory ? "directory" : "file", path: entry.path };
     },
   });
+  const releaseSource = workbench.register("pathResolvers", {
+    id: "documents-html-source",
+    label: "查看源码",
+    Icon: FileIcon,
+    supports: (target) => target.kind === "file" && /\.html$/i.test(target.path),
+    resolve: (target, _project, line) => documentTab(target.path, false, line),
+  });
   const releaseResolver = workbench.register("pathResolvers", {
     id: "documents",
     label: "文件预览与文件树",
     supports: (target) => target.kind === "directory" || (target.kind === "file" &&
-      !/\.(?:pdf|docx?|xlsx?|xlsm|pptx?|mp4|mp3|wav|zip|exe)$/i.test(target.path)),
+      !/\.(?:html|pdf|docx?|xlsx?|xlsm|pptx?|mp4|mp3|wav|zip|exe)$/i.test(target.path)),
     resolve(target, project, line) {
       if (target.kind === "directory") {
         const root = [projectFolderPath(project), ...(projectRoots?.(project) ?? [])]
@@ -59,7 +66,7 @@ export function registerDocumentPaths(workbench: WorkbenchService, documents: Pi
       return documentTab(target.path, target.kind === "directory", line);
     },
   });
-  return () => { releaseResolver(); releaseInspector(); };
+  return () => { releaseResolver(); releaseSource(); releaseInspector(); };
 }
 
 export function documentPanels(
@@ -120,7 +127,8 @@ export function documentPanels(
           latestFileTabPath={latestFileTabPath}
           readGitStatus={gitStatus?.read}
           watchActivity={watchActivity && ((_, listener) => watchActivity(props.ownerProject ?? props.root, listener))}
-          navigate={(path, line, preview) => openPath(props.ownerProject ?? props.root, path, line, undefined, {
+          navigate={(path, line, preview, anchor) => openPath(props.ownerProject ?? props.root, path, line, undefined, {
+            anchor,
             present(tab) {
               const file = readDocumentTab(tab, "file");
               if (!file || !insidePath(root, file.path)) return false;

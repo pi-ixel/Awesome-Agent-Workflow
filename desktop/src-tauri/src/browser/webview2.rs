@@ -1,5 +1,7 @@
 use super::host::{BrowserHost, update_page};
 use super::model::{RequestStatus, TabLifecycle};
+use super::preview::LocalPreview;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use tauri::{AppHandle, Manager, Webview};
 use webview2_com::{
     CoTaskMemPWSTR, HistoryChangedEventHandler,
@@ -26,6 +28,46 @@ async fn with_core(
         .await
         .map_err(|_| "WEBVIEW_DISPATCH_TIMEOUT")?
         .map_err(|_| "WEBVIEW_DISPATCH_FAILED")?
+}
+
+pub(super) async fn guard_local_files(
+    webview: &Webview,
+    preview: LocalPreview,
+    enabled: Arc<AtomicBool>,
+) -> Result<(), String> {
+    use webview2_com::{
+        WebResourceRequestedEventHandler,
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+            ICoreWebView2_2, ICoreWebView2_22,
+        },
+    };
+    use windows_core::w;
+
+    with_core(webview, move |core| unsafe {
+        core.cast::<ICoreWebView2_22>()?.AddWebResourceRequestedFilterWithRequestSourceKinds(
+            w!("file:*"),
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+        )?;
+        let denied = core.cast::<ICoreWebView2_2>()?.Environment()?
+            .CreateWebResourceResponse(None, 403, w!("Forbidden"), w!(""))?;
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                let allowed = enabled.load(Ordering::Acquire) && (|| {
+                    let mut uri = PWSTR::null();
+                    args.Request().ok()?.Uri(&mut uri).ok()?;
+                    let url = tauri::Url::parse(&CoTaskMemPWSTR::from(uri).to_string()).ok()?;
+                    Some(preview.allows(&url))
+                })().unwrap_or(false);
+                if !allowed {
+                    args.SetResponse(&denied)?;
+                }
+            }
+            Ok(())
+        }));
+        core.add_WebResourceRequested(&handler, &mut 0)
+    }).await
 }
 
 pub(super) async fn verify_profile(

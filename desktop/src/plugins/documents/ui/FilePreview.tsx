@@ -194,7 +194,7 @@ function PreviewBody({
   path: string;
   project: string;
   line?: number;
-  onOpen: (path: string, line?: number) => void;
+  onOpen: (path: string, line?: number, anchor?: HTMLElement) => void;
   openExternal?: (url: string) => Promise<void>;
   mode: "preview" | "code";
   wrap: boolean;
@@ -399,7 +399,7 @@ export function FilePreview({
   project: string;
   ownerProject?: string;
   line?: number;
-  onOpen: (path: string, line?: number) => void;
+  onOpen: (path: string, line?: number, anchor?: HTMLElement) => void;
   openExternal?: (url: string) => Promise<void>;
   /** 面包屑层级点击（项目名/目录链）→ 跳转回调（文件树内联形态接线；
    *  独占形态不传则层级不可点）。 */

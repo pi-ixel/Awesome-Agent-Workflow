@@ -22,13 +22,15 @@ export function FilePathButton({
         disabled={!reference || !openPath}
         data-hint={path}
         className="max-w-full truncate"
-        onClick={() => {
+        onClick={(event) => {
           if (reference && project && openPath) {
             setError(null);
             void openPath(
               project,
               reference.path,
               line ?? reference.line,
+              undefined,
+              { anchor: event.currentTarget },
             ).catch((cause: unknown) => setError(describeUnknownError(cause)));
           }
         }}

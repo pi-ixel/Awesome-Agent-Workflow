@@ -52,9 +52,13 @@ export function useWorkbenchPathOpener() {
   const workbench = useContext(WorkbenchContext);
   const resolvers = useWorkbenchEntries("pathResolvers");
   const openPath = useCallback<WorkbenchService["openPath"]>(
-    (project, path, line, isCurrent) =>
-      workbench?.openPath(project, path, line, () =>
-        workbench.getSnapshot().pathResolvers === resolvers && (isCurrent?.() ?? true),
+    (project, path, line, isCurrent, options) =>
+      workbench?.openPath(
+        project,
+        path,
+        line,
+        () => workbench.getSnapshot().pathResolvers === resolvers && (isCurrent?.() ?? true),
+        options,
       ) ?? Promise.resolve(false),
     [workbench, resolvers],
   );

@@ -168,6 +168,7 @@ pub fn run() {
             turn_changes::turn_changes,
             browser::host::browser_create_space,
             browser::host::browser_create_tab,
+            browser::preview::browser_open_html_preview,
             browser::host::browser_recover_tab,
             browser::host::browser_navigate,
             browser::host::browser_close_tab,

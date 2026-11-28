@@ -36,6 +36,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dialogHost } from "../../src/plugins/host/window/dialogs.ts";
 import { NativePanelService } from "../../src/plugins/host/filesystem/panelService.ts";
+import type { BrowserHost } from "../../src/plugins/host/browser/types.ts";
 import { pathKey, projectFolderPath } from "../../src/shared/panelPaths.ts";
 
 import { installDesktopWorkbench } from "../../src/bootstrap/installDesktopWorkbench.ts";
@@ -103,6 +104,7 @@ const PATH_B = "D:/dev/other-project";
 const NAME_B = "other-project";
 
 let services: Awaited<ReturnType<typeof createDesktopRuntime>["ready"]>;
+let browserHost: BrowserHost;
 
 function resetAll(): void {
   // 登录门槛：App 渲染用例一律以已登录（开发者降级）身份出发
@@ -236,7 +238,10 @@ async function switchToSessionsView(): Promise<void> {
 
 beforeEach(async ({ onTestFinished }) => {
   window.localStorage.clear();
-  const runtime = createDesktopRuntime(undefined, undefined, undefined, installDesktopWorkbench);
+  const runtime = createDesktopRuntime(undefined, undefined, undefined, async (context) => {
+    await installDesktopWorkbench(context);
+    browserHost = context.host.browser;
+  });
   onTestFinished(() => runtime.shutdown());
   services = await runtime.ready;
   bindTestLayout(services.workbench);
@@ -911,21 +916,57 @@ describe("会话内 AAW 面板", () => {
       }] });
       renderDesktopApp(services.workbench);
       await userEvent.click(await screen.findByRole("button", { name: "报表" }));
-      const dialog = await screen.findByRole("dialog", { name: "打开方式" });
-      expect(within(dialog).getByRole("button", { name: "表格预览" })).toBeVisible();
+      const menu = await screen.findByRole("menu", { name: "打开方式" });
+      expect(within(menu).getByRole("menuitem", { name: "表格预览" })).toBeVisible();
       await userEvent.keyboard("{Escape}");
-      expect(screen.queryByRole("dialog", { name: "打开方式" })).toBeNull();
+      expect(screen.queryByRole("menu", { name: "打开方式" })).toBeNull();
       await userEvent.click(screen.getByRole("button", { name: "报表" }));
-      await userEvent.click(await screen.findByRole("button", { name: "电子表格" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "电子表格" }));
       const active = () => useRightPanelStore.getState().projects[pathKey(PATH)]?.active;
       await waitFor(() => expect(active()).toBe("电子表格"));
       act(second);
       await userEvent.click(await screen.findByRole("button", { name: "report.xlsx" }));
       await waitFor(() => expect(active()).toBe("表格预览"));
-      expect(screen.queryByRole("dialog", { name: "打开方式" })).toBeNull();
+      expect(screen.queryByRole("menu", { name: "打开方式" })).toBeNull();
       expect(hostStat).toHaveBeenCalledWith(path);
     } finally {
       act(first); act(second); hostStat.mockRestore();
+    }
+  });
+
+  it("信息流点击本机 HTML 时可选择源码或内嵌浏览器", async () => {
+    seedSessionView();
+    const path = PATH + "/index.html";
+    const available = vi.spyOn(browserHost, "isLocalHtmlAvailable").mockReturnValue(true);
+    const stat = vi.spyOn(NativePanelService.prototype, "stat").mockImplementation((target) =>
+      Promise.resolve({
+        path: target,
+        name: target.split("/").at(-1)!,
+        directory: target === PATH,
+        symlink: false,
+      }),
+    );
+    try {
+      useSessionStore.setState({ workingDirectory: PATH, items: [{
+        kind: "assistant", id: "html-link", text: "打开 [生成的网页](index.html)", isStreaming: false, createdAt: "",
+      }] });
+      renderDesktopApp(services.workbench);
+      const link = await screen.findByRole("button", { name: "生成的网页" });
+      const active = () => useRightPanelStore.getState().projects[pathKey(PATH)]?.active;
+      vi.spyOn(link, "getBoundingClientRect").mockReturnValue(new DOMRect(120, 90, 100, 24));
+      await userEvent.click(link);
+      const chooser = () => screen.findByRole("menu", { name: "打开方式" });
+      const menu = await chooser();
+      expect(menu).toHaveStyle({ left: "120px", top: "118px" });
+      expect(screen.queryByRole("dialog", { name: "打开方式" })).toBeNull();
+      await userEvent.click(within(menu).getByRole("menuitem", { name: "查看源码" }));
+      await waitFor(() => expect(active()).toBe("file:" + pathKey(path)));
+      await userEvent.click(link);
+      await userEvent.click(within(await chooser()).getByRole("menuitem", { name: "在内嵌浏览器打开" }));
+      await waitFor(() => expect(active()).toBe("browser"));
+    } finally {
+      available.mockRestore();
+      stat.mockRestore();
     }
   });
 

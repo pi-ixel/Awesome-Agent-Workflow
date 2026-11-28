@@ -1,7 +1,8 @@
 import type { Context } from "cordis";
 import { useStore } from "zustand";
 import { GlobeIcon } from "../../../shared/ui/icons.tsx";
-import { BrowserPanel } from "./BrowserPanel.tsx";
+import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import { BrowserPanel, type BrowserOpenTarget } from "./BrowserPanel.tsx";
 import { BrowserAgentControlSettings } from "./settings.tsx";
 import { BrowserToolRecovery } from "./BrowserToolRecovery.tsx";
 import { encodeBrowserElementMessage } from "../../../shared/browser/elementReferenceMessage.ts";
@@ -10,25 +11,36 @@ export const name = "browser-workbench";
 export const inject = ["host", "workbench", "project"];
 
 export function apply(ctx: Context): void {
-  let pending: { id: string; url: string; sessionId: string } | undefined;
-  const takeUrl = (id: unknown, sessionId: string) => {
+  let pending:
+    | { id: string; target: BrowserOpenTarget; sessionId: string }
+    | undefined;
+  const takeTarget = (id: unknown, sessionId: string) => {
     if (!pending || pending.id !== id || pending.sessionId !== sessionId)
       return;
-    const url = pending.url;
+    const target = pending.target;
     pending = undefined;
-    return url;
+    return target;
   };
   ctx.effect(
     () =>
       ctx.workbench.register("pathResolvers", {
         id: "browser",
-        label: "内置浏览器",
-        supports: (target) => target.kind === "url",
+        label: "在内嵌浏览器打开",
+        Icon: GlobeIcon,
+        supports: (target) =>
+          target.kind === "url" ||
+          (target.kind === "file" &&
+            /\.html$/i.test(target.path) &&
+            !isRemoteProjectPath(target.path) &&
+            ctx.host.browser.isLocalHtmlAvailable()),
         resolve(target, project) {
           const id = crypto.randomUUID();
           pending = {
             id,
-            url: target.path,
+            target: {
+              kind: target.kind === "url" ? "url" : "html",
+              path: target.path,
+            },
             sessionId:
               ctx.project.conversation.foreground.session.getState()
                 .activeSessionId ?? `manual:${project}`,
@@ -121,7 +133,7 @@ export function apply(ctx: Context): void {
                   agentKey={agentKey ?? undefined}
                   visible={visible}
                   requestId={tab?.data?.requestId}
-                  takeUrl={takeUrl}
+                  takeTarget={takeTarget}
                 />
               </div>
             </div>

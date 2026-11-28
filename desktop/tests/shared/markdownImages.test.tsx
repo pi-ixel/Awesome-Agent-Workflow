@@ -27,13 +27,14 @@ it("only links verified reply paths and opens the canonical file at its line", a
   expect(
     screen.queryByRole("button", { name: "入口" }),
   ).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "入口" }));
+  const entrance = await screen.findByRole("button", { name: "入口" });
+  fireEvent.click(entrance);
   await waitFor(() =>
-    expect(open).toHaveBeenCalledWith(root + "/src/main.ts", 12),
+    expect(open).toHaveBeenCalledWith(root + "/src/main.ts", 12, entrance),
   );
   fireEvent.click(await screen.findByRole("button", { name: "README.md:8" }));
   await waitFor(() =>
-    expect(open).toHaveBeenCalledWith(root + "/README.md", 8),
+    expect(open).toHaveBeenCalledWith(root + "/README.md", 8, expect.any(HTMLElement)),
   );
   expect(screen.getByText("src/missing.ts")).toBeVisible();
   expect(
@@ -74,9 +75,9 @@ it("makes inline absolute paths clickable without looking up files on render", (
   fireEvent.click(second!);
   fireEvent.click(screen.getByRole("button", { name: "note.md" }));
   expect(openAbsolute.mock.calls).toEqual([
-    ["D:/outside/with space/demo.md", 12],
-    ["D:/reports/100%/demo.md", 5],
-    ["/home/user/note.md", undefined],
+    ["D:/outside/with space/demo.md", 12, first],
+    ["D:/reports/100%/demo.md", 5, second],
+    ["/home/user/note.md", undefined, expect.any(HTMLElement)],
   ]);
   expect(
     screen.queryByRole("button", {
@@ -125,10 +126,10 @@ it("opens only standalone text block paths, preserving their text and line numbe
   );
   fireEvent.click(await screen.findByRole("button", { name: "./docs/" }));
   expect(open.mock.calls).toEqual([
-    [root + "/src/main.ts", 42],
-    ["D:/outside/Project Files", undefined],
-    ["/home/user/note.md", 5],
-    [root + "/docs", undefined],
+    [root + "/src/main.ts", 42, expect.any(HTMLElement)],
+    ["D:/outside/Project Files", undefined, expect.any(HTMLElement)],
+    ["/home/user/note.md", 5, expect.any(HTMLElement)],
+    [root + "/docs", undefined, expect.any(HTMLElement)],
   ]);
   expect(verify.mock.calls.map(([, path]) => path)).toEqual([
     root + "/src/main.ts",
@@ -160,7 +161,7 @@ it("waits until the reply finishes to check paths in a text block", async () => 
   expect(verify).not.toHaveBeenCalled();
   rerender(<MarkdownView text={text} replyFiles={replyFiles} />);
   fireEvent.click(await screen.findByRole("button", { name: "src/main.ts:7" }));
-  expect(open).toHaveBeenCalledWith(path, 7);
+  expect(open).toHaveBeenCalledWith(path, 7, expect.any(HTMLElement));
 });
 
 it("leaves an existing reference as text if the file disappears before the click", async () => {
@@ -188,7 +189,7 @@ it("leaves an existing reference as text if the file disappears before the click
     ).not.toBeInTheDocument(),
   );
   expect(screen.getByText("说明")).toBeVisible();
-  expect(open).toHaveBeenCalledWith(root + "/README.md", undefined);
+  expect(open).toHaveBeenCalledWith(root + "/README.md", undefined, expect.any(HTMLElement));
 });
 
 it("流式代码围栏成形后才挂载代码工具，已完成正文保留", () => {

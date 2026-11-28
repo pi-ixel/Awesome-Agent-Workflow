@@ -19,6 +19,7 @@ function host(): BrowserHost {
     forgetRestore: vi.fn().mockResolvedValue(undefined),
     migrateLegacyRestores: () => () => {},
     isAvailable: () => true,
+    isLocalHtmlAvailable: () => true,
     agentControlEnabled: vi.fn().mockResolvedValue(true),
     setAgentControl: vi
       .fn()
@@ -30,6 +31,7 @@ function host(): BrowserHost {
     closeSession: vi.fn().mockResolvedValue([]),
     createSpace: vi.fn(),
     createTab: vi.fn(),
+    openHtmlPreview: vi.fn(),
     recoverTab: vi.fn(),
     navigate: vi.fn(),
     back: vi.fn(),
@@ -968,8 +970,8 @@ it("会话链接只在浏览器面板可见且恢复完毕后打开一次", asyn
   const createTab = vi.fn().mockResolvedValue(space.tabs[0]!);
   const readRestore = vi.fn().mockResolvedValue({ epoch: "", revision: null, urls: [] });
   const fake = { ...host(), createSpace: vi.fn().mockResolvedValue(space), createTab, readRestore };
-  const takeUrl = vi.fn().mockReturnValueOnce("https://example.test/report");
-  const props = { host: fake, sessionId: "session-a", requestId: "request-1", takeUrl };
+  const takeTarget = vi.fn().mockReturnValueOnce({ kind: "url", path: "https://example.test/report" });
+  const props = { host: fake, sessionId: "session-a", requestId: "request-1", takeTarget };
   const view = render(<BrowserPanel {...props} visible={false} />);
   await waitFor(() => expect(readRestore).toHaveBeenCalled());
   expect(createTab).not.toHaveBeenCalled();
@@ -977,6 +979,51 @@ it("会话链接只在浏览器面板可见且恢复完毕后打开一次", asyn
   await waitFor(() => expect(createTab).toHaveBeenCalledWith("session-a", "https://example.test/report", expect.anything()));
   view.rerender(<BrowserPanel {...props} visible />);
   expect(createTab).toHaveBeenCalledTimes(1);
+});
+
+it("HTML 打开请求选中宿主返回的已有标签", async () => {
+  const space = spaceWithTab();
+  const preview = {
+    ...space.tabs[0]!,
+    tabId: "tab-preview",
+    committedUrl: "file:///D:/site/index.html",
+  };
+  space.tabs.push(preview);
+  const openHtmlPreview = vi.fn().mockResolvedValue(preview);
+  const createTab = vi.fn();
+  const fake = {
+    ...host(),
+    createSpace: vi.fn().mockResolvedValue(space),
+    createTab,
+    openHtmlPreview,
+  };
+  const takeTarget = vi.fn().mockReturnValueOnce({ kind: "html", path: "D:/site/index.html" });
+  render(<BrowserPanel host={fake} sessionId="session-a" visible requestId="preview" takeTarget={takeTarget} />);
+  await waitFor(() => expect(openHtmlPreview).toHaveBeenCalledExactlyOnceWith(
+    "session-a", "D:/site/index.html", expect.anything(),
+  ));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "地址栏" })).toHaveValue(preview.committedUrl));
+  expect(screen.getAllByRole("button", { name: /^关闭标签 / })).toHaveLength(2);
+  expect(createTab).not.toHaveBeenCalled();
+});
+
+it("地址栏的 file:// 交给本地 HTML 入口，并保留宿主拒绝原因", async () => {
+  const openHtmlPreview = vi.fn().mockRejectedValue(new Error("无法打开 HTML 文件"));
+  const fake = {
+    ...host(),
+    createSpace: vi.fn().mockResolvedValue(spaceWithTab()),
+    openHtmlPreview,
+  };
+  render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+  const address = screen.getByRole("textbox", { name: "地址栏" });
+  await waitFor(() => expect(address).toHaveValue("https://local.test"));
+  const url = "file:///D:/site/index.html";
+  fireEvent.change(address, { target: { value: url } });
+  fireEvent.submit(address.closest("form")!);
+  await waitFor(() => expect(openHtmlPreview).toHaveBeenCalledExactlyOnceWith(
+    "session-a", url, expect.anything(),
+  ));
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法打开 HTML 文件");
 });
 
 /**
