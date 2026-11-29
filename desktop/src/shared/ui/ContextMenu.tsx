@@ -38,6 +38,7 @@ export interface ContextMenuItemSpec {
   id: string;
   label: string;
   description?: string;
+  isLabelSingleLine?: boolean;
   /** 菜单项图标以 ui-icon-16 为基准。 */
   icon?: ReactNode;
   /** 备用；desktop 暂无来源。 */
@@ -160,9 +161,11 @@ export function ContextMenu({
 
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const fullLabelRef = useRef<HTMLParagraphElement>(null);
   const listId = useId();
   const [query, setQuery] = useState("");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [clippedLabel, setClippedLabel] = useState<string>();
   const term = query.trim().toLowerCase();
   const visibleEntries =
     search && term
@@ -182,6 +185,9 @@ export function ContextMenu({
   const highlighted = resultOptions[highlightedIndex];
   const highlightedDomId = highlighted
     ? `${listId}-${highlighted.index}`
+    : undefined;
+  const highlightedLabel = highlighted?.entry.isLabelSingleLine
+    ? highlighted.entry.label
     : undefined;
   // 首帧以 visibility:hidden 渲染于初始坐标，量得实际宽高后再定稿
   const [pos, setPos] = useState<{ x: number; y: number; side: string }>(
@@ -320,7 +326,26 @@ export function ContextMenu({
     if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
     else if (row.bottom > bounds.bottom)
       list.scrollTop += row.bottom - bounds.bottom;
-  }, [highlightedDomId]);
+  }, [highlightedDomId, clippedLabel]);
+
+  useLayoutEffect(() => {
+    const label =
+      highlightedDomId && highlightedLabel
+        ? document
+            .getElementById(highlightedDomId)
+            ?.querySelector<HTMLElement>("span[data-hint]")
+        : null;
+    if (!label) return;
+    const measure = () =>
+      setClippedLabel(
+        label.scrollWidth > label.clientWidth ? highlightedLabel : undefined,
+      );
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(label);
+    return () => observer.disconnect();
+  }, [highlightedDomId, highlightedLabel]);
 
   useEffect(() => {
     if (parentTree) return;
@@ -422,6 +447,13 @@ export function ContextMenu({
               resultOptions.length;
         setHighlightedId(resultOptions[next]!.entry.id);
         searchRef.current?.focus({ preventScroll: true });
+      } else if (event.key === "PageDown" || event.key === "PageUp") {
+        const fullLabel = fullLabelRef.current;
+        if (!fullLabel || fullLabel.scrollHeight <= fullLabel.clientHeight)
+          return;
+        event.preventDefault();
+        fullLabel.scrollTop +=
+          (event.key === "PageDown" ? 1 : -1) * fullLabel.clientHeight;
       }
       return;
     }
@@ -556,7 +588,7 @@ export function ContextMenu({
             : entry.warning
               ? "text-warn-ink"
               : ""
-        } ${isSelection ? "min-h-8 items-start focus-visible:keyboard-focus-marker" : ""} ${search ? "data-[search-active=true]:bg-menu-hover data-[search-active=true]:keyboard-focus-marker" : ""}`}
+        } ${isSelection ? `min-h-8 focus-visible:keyboard-focus-marker ${entry.isLabelSingleLine ? "" : "items-start"}` : ""} ${search ? "data-[search-active=true]:bg-menu-hover data-[search-active=true]:keyboard-focus-marker" : ""}`}
       >
         {entry.icon}
         {entry.description ? (
@@ -567,7 +599,10 @@ export function ContextMenu({
             </span>
           </span>
         ) : (
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <span
+            className={`min-w-0 flex-1 ${entry.isLabelSingleLine ? "truncate" : "[overflow-wrap:anywhere]"}`}
+            data-hint={entry.isLabelSingleLine ? entry.label : undefined}
+          >
             {entry.label}
           </span>
         )}
@@ -672,6 +707,16 @@ export function ContextMenu({
             </div>
           ) : (
             renderedEntries
+          )}
+          {clippedLabel && clippedLabel === highlightedLabel && (
+            <p
+              key={highlightedId}
+              ref={fullLabelRef}
+              aria-hidden="true"
+              className="max-h-[min(4rem,25dvh)] shrink-0 overflow-y-auto overscroll-contain border-t border-border px-2 py-1 text-ui-sm leading-snug text-ink-soft [overflow-wrap:anywhere]"
+            >
+              {clippedLabel}
+            </p>
           )}
           {search && visibleEntries.length === 0 && (
             <p role="status" className="px-2 py-2 text-ui-sm text-ink-mute">

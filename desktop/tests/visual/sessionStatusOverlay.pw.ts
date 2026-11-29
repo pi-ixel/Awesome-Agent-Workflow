@@ -1,6 +1,89 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
 
+test("窄窗中的模型名称单行截断，图标和选中勾各自保留空间", async ({ page }) => {
+  await page.setViewportSize({ width: 330, height: 660 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?model-brand-icons");
+  const trigger = page.getByRole("button", { name: "模型选择" });
+  const name = "hw-DeEpSeEk-v4.1-flash-long-context-full-name";
+  await expect(trigger.locator("img")).toHaveAttribute("src", /deepseek-color\.svg$/);
+  await expect(trigger.getByText(name)).toHaveCSS("text-overflow", "ellipsis");
+  expect(await trigger.getByText(name).evaluate((node) =>
+    node.clientWidth > 0 && node.scrollWidth > node.clientWidth,
+  )).toBe(true);
+  await trigger.click();
+
+  const menu = page.getByRole("dialog", { name: "模型选择" });
+  for (const [name, icon] of [
+    ["Claude-opus-5", "claude-color.svg"],
+    ["GLM-5.3-flash", "zcode.png"],
+  ]) {
+    const image = menu.getByRole("option", { name }).locator("img");
+    await expect(image).toHaveAttribute("src", `/model-icons/${icon}`);
+    await expect.poll(() => image.evaluate((node) =>
+      node instanceof HTMLImageElement ? node.naturalWidth : 0,
+    )).toBeGreaterThan(0);
+  }
+  const profile = menu.getByRole("option", { name: "Profile 1" });
+  await expect(profile.locator("img")).toHaveCount(0);
+  await expect(profile.locator("svg")).toBeVisible();
+
+  const option = menu.getByRole("option", { name, selected: true });
+  const label = option.getByText(name);
+  await expect(option.locator("img")).toHaveAttribute("src", /deepseek-color\.svg$/);
+  const layout = await label.evaluate((node) => ({
+    whiteSpace: getComputedStyle(node).whiteSpace,
+    textOverflow: getComputedStyle(node).textOverflow,
+    isOverflowing: node.scrollWidth > node.clientWidth,
+    right: node.getBoundingClientRect().right,
+  }));
+  expect(layout).toMatchObject({ whiteSpace: "nowrap", textOverflow: "ellipsis", isOverflowing: true });
+  const check = (await option.locator("svg").boundingBox())!;
+  expect(layout.right).toBeLessThan(check.x);
+  await label.hover();
+  await expect(page.getByRole("tooltip", { name })).toBeVisible();
+
+  await menu.getByRole("combobox", { name: "搜索模型" }).fill("full-name");
+  await expect(menu.getByRole("option")).toHaveCount(1);
+  await expect(option).toBeVisible();
+  const search = menu.getByRole("combobox", { name: "搜索模型" });
+  const fullName = menu.locator("p[aria-hidden=true]");
+  await expect(fullName).toHaveCount(0);
+  await search.press("ArrowDown");
+  await expect(search).toBeFocused();
+  await expect(fullName).toHaveText(name);
+  await expect(fullName).toBeVisible();
+  await menu.getByRole("combobox", { name: "搜索模型" }).fill("glm");
+  await expect(fullName).toHaveCount(0);
+  await search.press("ArrowDown");
+  await expect(fullName).toHaveCount(0);
+  await menu.getByRole("option", { name: "GLM-5.3-flash" }).click();
+  await expect(trigger.locator("img")).toHaveAttribute("src", "/model-icons/zcode.png");
+});
+
+test("超长模型全名可用键盘滚动，菜单保留高亮选项", async ({ page }) => {
+  await page.setViewportSize({ width: 330, height: 440 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?model-brand-icons&long-model-name");
+  await page.getByRole("button", { name: "模型选择" }).click();
+  const menu = page.getByRole("dialog", { name: "模型选择" });
+  const search = menu.getByRole("combobox", { name: "搜索模型" });
+  await search.fill("model-end");
+  await search.press("ArrowDown");
+  const option = menu.getByRole("option", { name: /model-end$/ });
+  const list = menu.getByRole("listbox");
+  const name = menu.locator("p[aria-hidden=true]");
+  await expect(name).toHaveText(/model-end$/);
+  await expect(option).toBeInViewport({ ratio: 1 });
+  await expect(list).toBeInViewport({ ratio: 1 });
+  await expect(name).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => name.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+  await search.press("PageDown");
+  await expect.poll(() => name.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  await search.press("PageUp");
+  await expect.poll(() => name.evaluate((node) => node.scrollTop)).toBe(0);
+  await expect(search).toBeFocused();
+});
+
 test("运行中模型可刷新，滚动列表时操作固定，换肤与字号保留焦点", async ({
   page,
   context,

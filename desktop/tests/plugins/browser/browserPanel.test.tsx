@@ -1026,6 +1026,31 @@ it("地址栏的 file:// 交给本地 HTML 入口，并保留宿主拒绝原因"
   expect(await screen.findByRole("alert")).toHaveTextContent("无法打开 HTML 文件");
 });
 
+it("在本地预览输入网址时新开网页标签并保留原标签", async () => {
+  const space = spaceWithTab();
+  const local = space.tabs[0]!;
+  local.committedUrl = "file:///D:/site/index.html";
+  const url = "https://example.test/";
+  const createTab = vi.fn().mockResolvedValue({ ...local, tabId: "tab-2", committedUrl: url });
+  const navigate = vi.fn();
+  render(
+    <BrowserPanel
+      host={{ ...host(), createSpace: vi.fn().mockResolvedValue(space), createTab, navigate }}
+      sessionId="session-a"
+      visible
+    />,
+  );
+  const address = screen.getByRole("textbox", { name: "地址栏" });
+  await waitFor(() => expect(address).toHaveValue(local.committedUrl));
+  fireEvent.change(address, { target: { value: url } });
+  fireEvent.submit(address.closest("form")!);
+  expect(await screen.findByRole("button", { name: "关闭标签 tab-2" })).toBeVisible();
+  expect(address).toHaveValue(url);
+  expect(createTab).toHaveBeenCalledExactlyOnceWith("session-a", url, expect.anything());
+  expect(navigate).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "关闭标签 tab-1" })).toBeVisible();
+});
+
 /**
  * 窄栏：工具条必须自己吞掉横向溢出。
  *

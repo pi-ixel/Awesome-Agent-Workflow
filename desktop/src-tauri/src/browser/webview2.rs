@@ -1,7 +1,6 @@
 use super::host::{BrowserHost, update_page};
 use super::model::{RequestStatus, TabLifecycle};
 use super::preview::LocalPreview;
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use tauri::{AppHandle, Manager, Webview};
 use webview2_com::{
     CoTaskMemPWSTR, HistoryChangedEventHandler,
@@ -33,7 +32,6 @@ async fn with_core(
 pub(super) async fn guard_local_files(
     webview: &Webview,
     preview: LocalPreview,
-    enabled: Arc<AtomicBool>,
 ) -> Result<(), String> {
     use webview2_com::{
         WebResourceRequestedEventHandler,
@@ -54,7 +52,7 @@ pub(super) async fn guard_local_files(
             .CreateWebResourceResponse(None, 403, w!("Forbidden"), w!(""))?;
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
-                let allowed = enabled.load(Ordering::Acquire) && (|| {
+                let allowed = (|| {
                     let mut uri = PWSTR::null();
                     args.Request().ok()?.Uri(&mut uri).ok()?;
                     let url = tauri::Url::parse(&CoTaskMemPWSTR::from(uri).to_string()).ok()?;
