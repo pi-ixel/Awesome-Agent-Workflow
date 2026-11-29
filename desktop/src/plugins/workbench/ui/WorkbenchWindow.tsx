@@ -31,7 +31,7 @@ function WindowContent({ workbench }: { readonly workbench: WorkbenchService }) 
           {/* 高度用 h-full 而非 h-screen：根元素已由 index.css 锁成视口高，
             100vh 与 WebView 实际可视高之间的零头会让外壳溢出成可滚动的文档
             （触摸板 / 滚轮即把整页带走），这一层不能再按 vh 计量。 */}
-          <div className="flex h-full flex-col overflow-hidden bg-base text-ink">
+          <div data-glass-root className="flex h-full flex-col overflow-hidden bg-base text-ink">
             <StartupGate>
               <WorkspaceGate>
                 <div className="min-h-0 flex-1 overflow-hidden">

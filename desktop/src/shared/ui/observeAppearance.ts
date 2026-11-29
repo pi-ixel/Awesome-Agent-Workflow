@@ -4,7 +4,9 @@ export function observeAppearance(
   onChange: (changes: { themeChanged: boolean; fontChanged: boolean }) => void,
 ) {
   if (typeof MutationObserver !== "function") return () => {};
-  const readTheme = () => root.classList.contains("theme-warm");
+  // 材质切换也属于外观变化，Canvas 和终端需同步重新读取颜色。
+  const readTheme = () =>
+    `${root.classList.contains("theme-warm")}:${root.classList.contains("theme-glass")}`;
   const readFont = () => root.style.getPropertyValue("--ui-font-size");
   let theme = readTheme();
   let font = readFont();

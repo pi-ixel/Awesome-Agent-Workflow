@@ -278,6 +278,7 @@ function SettingsContent({
         {/* 内容独立滚动；自动保存提示固定在整体右下角。 */}
         <div
           ref={contentRef}
+          data-glass-root
           inert={isResetConfirmOpen}
           className="@container/settings min-h-0 min-w-0 flex-1 overflow-auto bg-surface pb-12 text-ui-base text-ink"
         >
@@ -306,7 +307,7 @@ function SettingsContent({
         {isResetConfirmOpen && (
           <ResetConfirm
             labels={[
-              ...(appearance ? ["界面语言、主题、字号和文件树位置"] : []),
+              ...(appearance ? ["界面语言、主题、玻璃效果、字号和文件树位置"] : []),
               ...settingsReset.map(({ label }) => label),
             ]}
             onConfirm={() => {

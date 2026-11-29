@@ -3,7 +3,7 @@ import { defaultICodePath as defaultChrysPath } from "../../../src/plugins/agent
 import { LogSink } from "../../../src/plugins/diagnostics/capture/logSink.ts";
 import { createConfigurationScope } from "../../../src/plugins/configuration/storage/records.ts";
 import { webviewStorage } from "../../../src/plugins/host/storage/storage.ts";
-import { createWorkbenchAppearance } from "../../../src/plugins/workbench/appearance/appearance.ts";
+import { bindWorkbenchAppearance, createWorkbenchAppearance } from "../../../src/plugins/workbench/appearance/appearance.ts";
 const storageKey = "aaw-desktop.settings.v1";
 const logs = new LogSink();
 function loadAppearance() {
@@ -76,6 +76,43 @@ describe("Agent configuration", () => {
     appearance.setTheme("warm");
     expect(appearance.getSnapshot().theme).toBe("warm");
     expect(loadAppearance().getSnapshot().theme).toBe("warm");
+  });
+
+  it("玻璃默认关闭，独立于明暗主题持久化，旧值或非法值回落关闭", () => {
+    expect(appearance.getSnapshot().glassEnabled).toBe(false);
+    appearance.setGlassEnabled(true);
+    appearance.setTheme("warm");
+    expect(loadAppearance().getSnapshot()).toMatchObject({
+      theme: "warm", glassEnabled: true,
+    });
+    appearance.setTheme("dark");
+    expect(loadAppearance().getSnapshot().glassEnabled).toBe(true);
+    appearance.reset();
+    expect(loadAppearance().getSnapshot().glassEnabled).toBe(false);
+    for (const glassEnabled of [undefined, "true", 1, null]) {
+      window.localStorage.setItem(storageKey, JSON.stringify({ theme: "warm", glassEnabled }));
+      expect(loadAppearance().getSnapshot().glassEnabled).toBe(false);
+    }
+  });
+
+  it("玻璃原位切换不替换界面节点，退出绑定恢复原有根状态", () => {
+    const root = document.createElement("div");
+    root.classList.add("theme-glass");
+    const field = document.createElement("textarea");
+    field.value = "保留草稿";
+    root.append(field);
+    const stop = bindWorkbenchAppearance(root, appearance);
+    expect(root.classList.contains("theme-glass")).toBe(false);
+    appearance.setGlassEnabled(true);
+    expect(root.classList.contains("theme-glass")).toBe(true);
+    expect(root.firstChild).toBe(field);
+    appearance.setGlassEnabled(false);
+    stop();
+    expect(root.classList.contains("theme-glass")).toBe(true);
+    expect(field.value).toBe("保留草稿");
+    appearance.setGlassEnabled(true);
+    appearance.setGlassEnabled(false);
+    expect(root.classList.contains("theme-glass")).toBe(true);
   });
 
   it("文件树默认靠右，显式选择靠左后持久化，旧版和非法配置回落到右侧", () => {

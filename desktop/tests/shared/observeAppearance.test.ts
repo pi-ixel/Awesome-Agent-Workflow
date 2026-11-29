@@ -25,10 +25,16 @@ it("只通知主题或字号的实际变化，退订后停止通知", async () =
       themeChanged: false,
       fontChanged: true,
     });
+    root.classList.add("theme-glass");
+    await Promise.resolve();
+    expect(changed).toHaveBeenLastCalledWith({
+      themeChanged: true,
+      fontChanged: false,
+    });
   } finally {
     dispose();
   }
   root.classList.remove("theme-warm");
   await Promise.resolve();
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledTimes(3);
 });

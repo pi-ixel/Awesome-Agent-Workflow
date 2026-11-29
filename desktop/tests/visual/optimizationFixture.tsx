@@ -44,7 +44,7 @@ if (new URLSearchParams(location.search).has("native")) {
         </div>,
       );
     },
-    { startProjectBackground: false },
+    { startProjectBackground: false, appearanceRoot: document.documentElement },
   );
   await runtime.ready;
   global.optimizationShutdown = () => runtime.shutdown();

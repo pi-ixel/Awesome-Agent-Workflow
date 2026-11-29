@@ -10,8 +10,8 @@ export function publishWorkbenchAppearance(
   if (typeof BroadcastChannel !== "function") return () => {};
   const channel = new BroadcastChannel(channelName);
   const publish = () => {
-    const { theme, uiFontSize } = appearance.getSnapshot();
-    channel.postMessage({ theme, uiFontSize });
+    const { theme, uiFontSize, glassEnabled } = appearance.getSnapshot();
+    channel.postMessage({ theme, uiFontSize, glassEnabled });
   };
   channel.onmessage = ({ data }) => {
     if (data === "request") publish();
@@ -26,10 +26,11 @@ export function publishWorkbenchAppearance(
 
 export function bindSecondaryWindowAppearance(
   root: HTMLElement,
-  saved?: { theme?: unknown; uiFontSize?: unknown } | null,
+  saved?: { theme?: unknown; uiFontSize?: unknown; glassEnabled?: unknown } | null,
 ): () => void {
   applyWindowAppearance(root, {
     theme: saved?.theme === "warm" ? "warm" : "dark",
+    glassEnabled: saved?.glassEnabled === true,
     uiFontSize: normalizeUiFontSizePx(saved?.uiFontSize),
   });
   if (typeof BroadcastChannel !== "function") return () => {};
@@ -39,10 +40,12 @@ export function bindSecondaryWindowAppearance(
       data !== null && typeof data === "object" &&
       "theme" in data && "uiFontSize" in data &&
       (data.theme === "warm" || data.theme === "dark") &&
+      (!("glassEnabled" in data) || typeof data.glassEnabled === "boolean") &&
       typeof data.uiFontSize === "number"
     )
       applyWindowAppearance(root, {
         theme: data.theme,
+        glassEnabled: "glassEnabled" in data && data.glassEnabled === true,
         uiFontSize: normalizeUiFontSizePx(data.uiFontSize),
       });
   };

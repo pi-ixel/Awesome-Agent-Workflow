@@ -98,6 +98,7 @@ describe("Agent configuration", () => {
       language: "en-US",
       skillsSourceDir: "X:/repo/skills",
       theme: "warm",
+      glassEnabled: false,
       autoAnswerQuestions: true,
       chatWidth: "wide",
       uiFontSize: 14,

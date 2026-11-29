@@ -9,6 +9,8 @@
 /* Tailwind 扫描 streamdown 产物里的类名(data-streamdown 结构使用工具类) */
 @source "../../../node_modules/streamdown/dist";
 
+@import "./glass.css";
+
 /* 浮层的共享阴影。 */
 @theme inline {
   --shadow-floating: var(--shadow-md);

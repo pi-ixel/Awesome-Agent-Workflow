@@ -1,5 +1,6 @@
 /** Each group covers one production declaration. A declaration in a loop can render several cases. */
 export const switchCoverage = {
+  "plugins/workbench/ui/settingsContributions.tsx": [["玻璃效果"]],
   "plugins/updates/ui/DesktopUpdate.tsx": [
     ["自动检查更新"], ["自动下载更新"], ["使用服务器加速下载", "帮助分发更新（仅上传已验证的官方安装包）"],
   ],

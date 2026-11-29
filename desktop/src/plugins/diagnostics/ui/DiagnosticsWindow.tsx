@@ -340,6 +340,7 @@ export function DiagnosticsWindow({
     : readError;
   return (
     <main
+      data-glass-root
       className={`flex h-screen flex-col gap-3 bg-base p-5 text-ink ${pressFeedback}`}
     >
       <PageHeader

@@ -1,0 +1,113 @@
+/* 材质与明暗主题正交；颜色仍来自原主题，关闭开关不改变原有规格。 */
+html.theme-glass {
+  --glass-content-fill: color-mix(in srgb, var(--color-base) 88%, transparent);
+  --glass-surface-fill: color-mix(
+    in srgb,
+    var(--color-surface) 76%,
+    transparent
+  );
+  --glass-sidebar-fill: color-mix(
+    in srgb,
+    var(--color-sidebar) 45%,
+    transparent
+  );
+  --glass-raised-fill: color-mix(in srgb, var(--color-raised) 88%, transparent);
+  --glass-menu-fill: color-mix(in srgb, var(--color-menu) 84%, transparent);
+  --glass-reading-fill: color-mix(in srgb, var(--color-base) 96%, transparent);
+  --glass-edge: color-mix(in srgb, var(--color-ink) 14%, var(--color-line));
+  --glass-sheen: color-mix(in srgb, var(--color-ink) 12%, transparent);
+  --glass-shadow: inset 0 1px 0 var(--glass-sheen), var(--shadow-elev-1);
+  --glass-backdrop:
+    radial-gradient(
+      ellipse at 5% 15%,
+      color-mix(in srgb, var(--color-info-ink) 22%, var(--color-base)),
+      transparent 62%
+    ),
+    radial-gradient(
+      ellipse at 75% 85%,
+      color-mix(in srgb, var(--color-code-title) 18%, var(--color-base)),
+      transparent 65%
+    ),
+    radial-gradient(
+      ellipse at 95% 5%,
+      color-mix(in srgb, var(--color-code-builtin) 12%, var(--color-base)),
+      var(--color-base) 70%
+    );
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  html.theme-glass body {
+    background: var(--glass-backdrop);
+    background-attachment: fixed;
+  }
+
+  @layer utilities {
+    :where(html.theme-glass) .bg-base {
+      background-color: var(--glass-content-fill);
+    }
+    :where(html.theme-glass) .bg-surface {
+      background-color: var(--glass-surface-fill);
+    }
+    :where(html.theme-glass) .bg-sidebar {
+      background-color: var(--glass-sidebar-fill);
+    }
+    :where(html.theme-glass) .bg-raised {
+      background-color: var(--glass-raised-fill);
+    }
+    :where(html.theme-glass) .bg-menu {
+      background-color: var(--glass-menu-fill);
+    }
+    :where(html.theme-glass) [data-glass-root] {
+      background-color: transparent;
+    }
+  }
+
+  /* 只在窗口分区与浮层采样背景，不为每条消息或每行代码创建模糊层。 */
+  html.theme-glass [data-glass-layer="chrome"],
+  html.theme-glass [data-glass-layer="floating"],
+  html.theme-glass .hint-surface {
+    backdrop-filter: blur(26px) saturate(125%);
+    border-color: var(--glass-edge);
+    box-shadow: var(--glass-shadow);
+    background-color: var(--glass-surface-fill);
+  }
+  html.theme-glass [data-glass-layer="chrome"] {
+    background-color: var(--glass-sidebar-fill);
+  }
+  html.theme-glass [data-glass-layer="floating"] {
+    background-color: var(--glass-menu-fill);
+  }
+  html.theme-glass
+    :is(
+      input,
+      textarea,
+      select,
+      pre,
+      .hljs,
+      .cm-editor,
+      [aria-label="统一差异"],
+      [aria-label="双栏差异"]
+    ) {
+    background-color: var(--glass-reading-fill);
+  }
+  html.theme-glass :is(.composer-shell, .modal-panel, .hint-surface) {
+    border-color: var(--glass-edge);
+  }
+}
+
+/* 降低透明度偏好优先于装饰，不改写用户保存的开关。 */
+@media (prefers-reduced-transparency: reduce) {
+  html.theme-glass {
+    --glass-content-fill: var(--color-base);
+    --glass-surface-fill: var(--color-surface);
+    --glass-sidebar-fill: var(--color-sidebar);
+    --glass-raised-fill: var(--color-raised);
+    --glass-menu-fill: var(--color-menu);
+    --glass-reading-fill: var(--color-base);
+    --glass-backdrop: var(--color-base);
+  }
+  html.theme-glass [data-glass-layer],
+  html.theme-glass .hint-surface {
+    backdrop-filter: none;
+  }
+}

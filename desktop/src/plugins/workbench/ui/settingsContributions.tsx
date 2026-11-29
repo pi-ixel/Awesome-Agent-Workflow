@@ -1,4 +1,5 @@
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
+import { ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { version as desktopVersion } from "../../../../package.json";
 import {
   SettingCard,
@@ -33,7 +34,7 @@ const fileTreePositionOptions = [
 
 function GeneralSettings() {
   const openExternal = useOpenExternal();
-  const { appearance, preferences: { language, theme, uiFontSize, fileTreePosition } } = useWorkbenchAppearance();
+  const { appearance, preferences: { language, theme, glassEnabled, uiFontSize, fileTreePosition } } = useWorkbenchAppearance();
   const about = useWorkbenchEntries("about");
   const t = translateWorkbenchSettings(language);
   return (
@@ -65,6 +66,9 @@ function GeneralSettings() {
             options={themeOptions}
             onChange={(value) => appearance?.setTheme(value)}
           />
+        </SettingRow>
+        <SettingRow label="玻璃效果" desc="使用半透明材质与柔和高光，正文和代码保留更厚底色">
+          <ToggleSwitch checked={glassEnabled} onChange={(enabled) => appearance?.setGlassEnabled(enabled)} label="玻璃效果" />
         </SettingRow>
         <SettingRow label="界面字号" desc="调整界面文字和图标大小（12–20px）">
           <IntegerSettingInput

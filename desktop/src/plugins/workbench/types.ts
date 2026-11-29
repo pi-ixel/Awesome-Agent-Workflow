@@ -7,6 +7,7 @@ import type { MarkdownCodeRenderer } from "../../shared/ui/markdown/codeRenderer
 
 export interface WorkbenchAppearancePreferences {
   readonly theme: "dark" | "warm";
+  readonly glassEnabled: boolean;
   readonly language: Language;
   readonly uiFontSize: number;
   readonly fileTreePosition: "left" | "right";
@@ -16,6 +17,7 @@ export interface WorkbenchAppearance {
   getSnapshot: () => WorkbenchAppearancePreferences;
   subscribe: (listener: () => void) => () => void;
   setTheme(theme: WorkbenchAppearancePreferences["theme"]): void;
+  setGlassEnabled(enabled: boolean): void;
   setLanguage(language: Language): void;
   setUiFontSize(px: number): void;
   setFileTreePosition(position: WorkbenchAppearancePreferences["fileTreePosition"]): void;
