@@ -175,6 +175,13 @@ fn compare(before: &Capture, after: &mut Capture, name: &str, arguments: &Value)
         || after.generation > before.generation;
     after.facts.navigation_committed = after.generation > before.generation
         || (after.facts.url != before.facts.url && after.facts.is_loading == Some(false));
+    if after.facts.tab_id != before.facts.tab_id {
+        after.facts.navigation_committed = after.facts.is_loading == Some(false)
+            && !after.facts.unobserved
+            && after.facts.url.as_deref().is_some_and(|url| {
+                url.starts_with("http://") || url.starts_with("https://")
+            });
+    }
     after.facts.change_observed = after.facts.url != before.facts.url
         || after.facts.title != before.facts.title
         || after.visible_text != before.visible_text
@@ -239,11 +246,15 @@ pub(crate) async fn finalize_tool_result(
     if name == "browser_open" {
         return result;
     }
-    let selector = arguments.get("selector").and_then(Value::as_str);
-    let tab_id = arguments
+    let source_tab_id = arguments
         .get("tabId")
         .and_then(Value::as_str)
         .ok_or("MISSING_ARGUMENT")?;
+    let tab_id = result.as_ref().ok()
+        .and_then(|value| value.pointer("/structuredContent/tabId").and_then(Value::as_str))
+        .unwrap_or(source_tab_id);
+    let is_new_tab = tab_id != source_tab_id;
+    let selector = (!is_new_tab).then(|| arguments.get("selector").and_then(Value::as_str)).flatten();
     let started = Instant::now();
     let mut after = if name == "browser_close_tab" {
         let mut closed = before.clone();
@@ -255,10 +266,18 @@ pub(crate) async fn finalize_tool_result(
     if name != "browser_close_tab" {
         compare(&before, &mut after, name, arguments);
     }
-    let mut evaluation = expectation
-        .as_ref()
-        .map(|expectation| evaluate_expectation(expectation, &after.facts));
-    let navigation_family = matches!(
+    let pending_facts = ActionFacts::default();
+    let evaluate = |after: &Capture| {
+        let facts = if is_new_tab && !after.facts.navigation_committed {
+            // 新标签创建时会预填目标 URL，必须等 WebView 实际提交后才能匹配。
+            &pending_facts
+        } else {
+            &after.facts
+        };
+        expectation.as_ref().map(|expectation| evaluate_expectation(expectation, facts))
+    };
+    let mut evaluation = evaluate(&after);
+    let navigation_family = is_new_tab || matches!(
         name,
         "browser_navigate" | "browser_back" | "browser_forward" | "browser_reload"
     );
@@ -305,13 +324,13 @@ pub(crate) async fn finalize_tool_result(
             if after.generation != action_generation && !navigation_family {
                 return Ok(failed_outcome("GENERATION_CHANGED"));
             }
-            if let Some(expectation) = expectation.as_ref() {
-                evaluation = Some(evaluate_expectation(expectation, &after.facts));
+            if expectation.is_some() {
+                evaluation = evaluate(&after);
                 if evaluation.as_ref().is_some_and(|evaluation| evaluation.matched) {
                     break;
                 }
             } else if navigation_family {
-                if after.facts.condition_met {
+                if after.facts.condition_met || (is_new_tab && after.facts.navigation_committed) {
                     break;
                 }
             } else if !after.facts.navigation_started

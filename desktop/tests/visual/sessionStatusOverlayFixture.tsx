@@ -27,6 +27,7 @@ import {
 import { emptyWorkspace } from "../../src/plugins/project/workspace/types.ts";
 import { createProjectSessionIndexes } from "../../src/plugins/project/sessions/sessionIndexes.ts";
 import { ActionButton } from "../../src/shared/ui/controls.tsx";
+import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
 import { MessageCircleIcon, WorkflowIcon } from "../../src/shared/ui/icons.tsx";
 import "../../src/shared/styles/index.css";
 
@@ -123,6 +124,23 @@ if (params.has("model-refresh")) {
       name: `模型 ${index + 1}`,
     })),
     currentModelId: "model-1",
+  });
+}
+if (params.has("model-brand-icons")) {
+  foreground.view.session.setState({
+    agentKey: "preview",
+    availableModels: [
+      { modelId: "claude-profile", name: "Profile 1" },
+      { modelId: "model-a", name: "Claude-opus-5" },
+      { modelId: "model-b", name: "GLM-5.3-flash" },
+      {
+        modelId: "model-c",
+        name: params.has("long-model-name")
+          ? `hw-DeepSeek-${"reasoning-long-context-preview-".repeat(10)}model-end`
+          : "hw-DeEpSeEk-v4.1-flash-long-context-full-name",
+      },
+    ],
+    currentModelId: "model-c",
   });
 }
 const statusView = createStore<SessionStatusViewState>(() => ({
@@ -325,6 +343,7 @@ const NavigationDetails = params.has("row-audit")
 createRoot(document.getElementById("root")!).render(
   <ProjectViewContext.Provider value={binding}>
     <ProjectPreferencesContext.Provider value={preferences}>
+      {params.has("model-brand-icons") && <HintTooltip />}
       {NavigationDetails ? <NavigationDetails /> : params.has("right-panel") ? (
         <RightPanelFixture />
       ) : params.has("stream-playback") ? (

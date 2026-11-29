@@ -1,0 +1,267 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium, expect } from "@playwright/test";
+
+// 在 1420 启动当前工作树的 Vite，并传入用下列标识编译的 cordis_native_smoke.exe。
+const identifier = "com.aaw.cordis-smoke.html-preview";
+const exe = process.argv[2];
+assert.ok(exe, "需要提供隔离原生验证程序的路径");
+const root = await mkdtemp(path.join(tmpdir(), "aaw-local-preview-test-"));
+const project = path.join(root, "site").replaceAll("\\", "/");
+const sessionId = `manual:${project}`;
+const received = [];
+const server = createServer((request, response) => {
+  received.push({ method: request.method, url: request.url });
+  response.setHeader("Content-Type", "text/html; charset=utf-8");
+  response.end("<!doctype html><h1>测试网页</h1>");
+});
+const listen = (server) =>
+  new Promise((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve(server.address().port)),
+  );
+const origin = `http://127.0.0.1:${await listen(server)}`;
+const portProbe = createServer();
+const cdpPort = await listen(portProbe);
+await new Promise((resolve) => portProbe.close(resolve));
+
+await mkdir(project);
+await writeFile(
+  path.join(project, "index.html"),
+  `<!doctype html><meta charset="utf-8">
+  <h1>本地首页</h1><a href="next.html">本地下一页</a>`,
+);
+await writeFile(
+  path.join(project, "next.html"),
+  `<!doctype html><meta charset="utf-8">
+  <h1>本地下一页</h1>
+  <a href="${origin}/user-link" target="_blank">打开网页</a>
+  <a href="${origin}/agent-link" id="agent-link">Agent 打开网页</a>
+  <form method="post" action="${origin}/submit" target="_blank">
+    <input name="title" value="draft"><button>提交表单</button>
+  </form>
+  <button onclick="document.querySelector('form').submit()">脚本提交表单</button>`,
+);
+
+const child = spawn(exe, [], {
+  windowsHide: true,
+  stdio: "ignore",
+  env: {
+    ...process.env,
+    AAW_CORDIS_SMOKE_IDENTIFIER: identifier,
+    AAW_DEV_INSTANCE_DIR: path.join(root, "instance"),
+    WEBVIEW2_USER_DATA_FOLDER: path.join(root, "webview"),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${cdpPort}`,
+  },
+});
+const exited = new Promise((resolve) => {
+  child.once("exit", resolve);
+  child.once("error", resolve);
+});
+let browser;
+try {
+  await expect
+    .poll(
+      async () => {
+        const response = await fetch(
+          `http://127.0.0.1:${cdpPort}/json/version`,
+        ).catch(() => null);
+        return response?.ok;
+      },
+      { timeout: 20000 },
+    )
+    .toBe(true);
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
+  const pages = () => browser.contexts().flatMap((context) => context.pages());
+  const main =
+    pages().find((page) => page.url().startsWith("http://localhost:1420")) ??
+    pages()[0];
+  await main.addInitScript(() =>
+    localStorage.setItem(
+      "aaw-desktop.auth.v1",
+      JSON.stringify({
+        version: 1,
+        user: {
+          id: "local-preview-test",
+          name: "Local Preview Test",
+          employeeId: "test",
+          email: null,
+          department: null,
+          source: "dev",
+          loggedInAt: new Date().toISOString(),
+        },
+      }),
+    ),
+  );
+  await main.goto(
+    "http://localhost:1420/tests/visual/optimization.html?native&workbench",
+  );
+  try {
+    await main.waitForFunction(() => !!globalThis.optimizationFixture, null, {
+      timeout: 8000,
+    });
+  } catch {
+    // 原生启动时默认页面也可能正在加载，等窗口就绪后重试一次。
+    await main.reload();
+    await main.waitForFunction(() => !!globalThis.optimizationFixture);
+  }
+  assert.equal(
+    await main.evaluate(() => globalThis.__TAURI__.app.getIdentifier()),
+    identifier,
+  );
+  const invoke = (command, args = {}) =>
+    main.evaluate(
+      ({ command, args }) => globalThis.__TAURI__.core.invoke(command, args),
+      { command, args },
+    );
+  const tabs = async () =>
+    (await invoke("browser_snapshot", { sessionId })).tabs;
+  const findTab = async (url) =>
+    (await tabs()).find((tab) => tab.committedUrl === url);
+  await main.evaluate((project) => {
+    const { navigation, panels } = globalThis.optimizationFixture.workbench;
+    navigation.getState().openView("project-overview", project);
+    panels.getState().openTab(project, { id: "files", kind: "files" });
+  }, project);
+  await main.getByRole("treeitem", { name: "index.html", exact: true }).click();
+  await main.getByRole("menuitem", { name: "在内嵌浏览器打开" }).click();
+  await expect
+    .poll(() => pages().some((page) => page.url().startsWith("file:")))
+    .toBe(true);
+  const local = pages().find((page) => page.url().startsWith("file:"));
+  await local.getByRole("link", { name: "本地下一页" }).click();
+  await expect(
+    local.getByRole("heading", { name: "本地下一页" }),
+  ).toBeVisible();
+  const localUrl = local.url();
+  const original = await findTab(localUrl);
+  assert.ok(original);
+
+  await local.getByRole("link", { name: "打开网页", exact: true }).click();
+  await expect
+    .poll(() => pages().some((page) => page.url() === `${origin}/user-link`))
+    .toBe(true);
+  const userTab = await findTab(`${origin}/user-link`);
+  assert.ok(userTab && userTab.tabId !== original.tabId);
+  assert.equal(local.url(), localUrl);
+  await main.getByRole("button", { name: `关闭标签 ${userTab.tabId}` }).click();
+  for (const name of ["提交表单", "脚本提交表单"]) {
+    await local
+      .getByRole("button", { name, exact: true })
+      .click({ noWaitAfter: true });
+    await expect(main.getByRole("alert")).toContainText("跳转未发送");
+    assert.equal(local.url(), localUrl);
+  }
+  assert.ok(
+    received.some(
+      (request) => request.method === "GET" && request.url === "/user-link",
+    ),
+  );
+  assert.ok(received.every((request) => request.url !== "/submit"));
+  await invoke("browser_back", { sessionId, tabId: original.tabId });
+  await expect(local.getByRole("heading", { name: "本地首页" })).toBeVisible();
+  await invoke("browser_forward", { sessionId, tabId: original.tabId });
+  await expect(
+    local.getByRole("heading", { name: "本地下一页" }),
+  ).toBeVisible();
+  await invoke("browser_reload", { sessionId, tabId: original.tabId });
+  await expect(
+    local.getByRole("heading", { name: "本地下一页" }),
+  ).toBeVisible();
+
+  await invoke("browser_set_agent_control", { enabled: true });
+  const endpoint = await invoke("browser_mcp_create");
+  await invoke("browser_mcp_bind", {
+    endpointId: endpoint.endpointId,
+    sessionId,
+  });
+  await invoke("browser_begin_work", { sessionId });
+  let id = 0;
+  async function rpc(method, params, notification = false) {
+    const response = await fetch(endpoint.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${endpoint.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        ...(notification ? {} : { id: ++id }),
+        method,
+        params,
+      }),
+    });
+    return notification ? null : response.json();
+  }
+  assert.ok(
+    (
+      await rpc("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "local-preview-test", version: "1" },
+      })
+    ).result,
+  );
+  await rpc("notifications/initialized", {}, true);
+  const tool = (name, args) =>
+    rpc("tools/call", {
+      name,
+      arguments: { tabId: original.tabId, ...args },
+    });
+  const toolToggle = (enabled) =>
+    invoke("mcp_browser_set_tools", { tools: ["browser_open"], enabled });
+  const before = (await tabs()).map((tab) => tab.tabId);
+  await toolToggle(false);
+  try {
+    const navigate = await tool("browser_navigate", {
+      url: `${origin}/disabled`,
+    });
+    const click = await tool("browser_click", { selector: "#agent-link" });
+    for (const denied of [navigate, click]) {
+      assert.match(denied.error?.message ?? "", /此浏览器工具已关闭/);
+    }
+    assert.deepEqual(
+      (await tabs()).map((tab) => tab.tabId),
+      before,
+    );
+  } finally {
+    await toolToggle(true);
+  }
+  for (const [name, args, target] of [
+    ["browser_navigate", { url: `${origin}/navigate` }, "/navigate"],
+    ["browser_click", { selector: "#agent-link" }, "/agent-link"],
+  ]) {
+    const response = await tool(name, {
+      ...args,
+      expect: { urlIncludes: target },
+      timeoutMs: 3000,
+    });
+    const result = response.result?.structuredContent;
+    assert.equal(result?.outcome?.level, "confirmed", JSON.stringify(response));
+    assert.equal(result.expectation.matched, true);
+    assert.notEqual(result.tabId, original.tabId);
+    assert.equal(result.facts.tabId, result.tabId);
+    assert.equal(result.facts.url, origin + target);
+    assert.equal(local.url(), localUrl);
+  }
+  const timedOut = await tool("browser_navigate", {
+    url: `${origin}/navigate`,
+    expect: { urlIncludes: "/missing" },
+    timeoutMs: 350,
+  });
+  assert.equal(timedOut.result?.structuredContent?.expectation?.timedOut, true);
+  console.log("本地链接、表单拦截、MCP 权限与跨标签结果确认通过");
+} finally {
+  await browser?.close().catch(() => {});
+  child.kill();
+  await exited;
+  await new Promise((resolve) => server.close(resolve));
+  await delay(300);
+  await rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(
+    () => {},
+  );
+}

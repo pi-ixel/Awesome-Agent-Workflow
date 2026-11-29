@@ -651,6 +651,35 @@ async fn permitted_definitions(app: &AppHandle) -> Result<Value, String> {
     Ok(definitions)
 }
 
+async fn open_agent_tab(
+    app: &AppHandle,
+    host: &BrowserHost,
+    session_id: &str,
+    url: &str,
+) -> Result<super::model::Tab, String> {
+    let tab = super::host::create_tab_for(
+        app,
+        host,
+        session_id,
+        url,
+        super::host::NativeBounds { x: 0.0, y: 0.0, width: 800.0, height: 600.0 },
+        super::model::PageSource::Agent,
+    ).await?;
+    tauri::Emitter::emit(
+        app,
+        "aaw://browser-visibility",
+        json!({"sessionId":session_id,"visible":true}),
+    ).map_err(|error| error.to_string())?;
+    Ok(tab)
+}
+
+fn ensure_tool_enabled(disabled: &[String], name: &str) -> Result<(), String> {
+    if disabled.iter().any(|tool| tool == name) {
+        return Err("此浏览器工具已关闭".into());
+    }
+    Ok(())
+}
+
 async fn call_tool(
     app: &AppHandle,
     endpoint: &McpEndpoint,
@@ -658,9 +687,8 @@ async fn call_tool(
     arguments: Value,
     runtime_meta: Option<&Value>,
 ) -> Result<Value, String> {
-    if disabled_tools(app).await?.iter().any(|tool| tool == name) {
-        return Err("此浏览器工具已关闭".into());
-    }
+    let disabled = disabled_tools(app).await?;
+    ensure_tool_enabled(&disabled, name)?;
     super::tool::validate_tool_arguments(name, &arguments)?;
     let expectation = super::confirmation::parse_expectation(&arguments)?;
     let host = app.state::<BrowserHost>();
@@ -718,6 +746,11 @@ async fn call_tool(
             .map_err(|_| "BROWSER_LOCK_FAILED")?
             .assert_agent_control(session_id, tab_id)?;
     }
+    let is_local_preview = matches!(name, "browser_navigate" | "browser_click")
+        && host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?
+            .spaces.get(session_id)
+            .and_then(|space| space.tabs.get(arguments["tabId"].as_str().unwrap_or("")))
+            .is_some_and(|tab| tab.local_preview.is_some());
     let before = if name == "browser_open" || super::outcome::action_kind(name).is_none() {
         None
     } else {
@@ -845,26 +878,7 @@ async fn call_tool(
                 .get("url")
                 .and_then(Value::as_str)
                 .unwrap_or("about:blank");
-            let tab = super::host::create_tab_for(
-                app,
-                &host,
-                session_id,
-                url,
-                super::host::NativeBounds {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 800.0,
-                    height: 600.0,
-                },
-                super::model::PageSource::Agent,
-            )
-            .await?;
-            tauri::Emitter::emit(
-                app,
-                "aaw://browser-visibility",
-                json!({"sessionId":session_id,"visible":true}),
-            )
-            .map_err(|error| error.to_string())?;
+            let tab = open_agent_tab(app, &host, session_id, url).await?;
             Ok(
                 json!({"content":[{"type":"text","text":serde_json::to_string(&tab).map_err(|error| error.to_string())?}],"structuredContent":tab}),
             )
@@ -960,17 +974,22 @@ async fn call_tool(
                 .and_then(Value::as_str)
                 .ok_or("MISSING_ARGUMENT")?;
             let url = super::host::validate_navigation_target(url)?;
-            find_webview(app, &host, session_id, tab_id)?
-                .navigate(url.parse().map_err(|_| "INVALID_URL")?)
-                .map_err(|error| error.to_string())?;
-            let runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
-            let tab = runtime
-                .spaces
-                .get(session_id)
-                .and_then(|space| space.tabs.get(tab_id))
-                .ok_or("ACCESS_DENIED")?;
+            let target: tauri::Url = url.parse().map_err(|_| "INVALID_URL")?;
+            let tab = if is_local_preview && matches!(target.scheme(), "http" | "https") {
+                ensure_tool_enabled(&disabled, "browser_open")?;
+                open_agent_tab(app, &host, session_id, &url).await?
+            } else {
+                find_webview(app, &host, session_id, tab_id)?
+                    .navigate(target)
+                    .map_err(|error| error.to_string())?;
+                host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?
+                    .spaces.get(session_id)
+                    .and_then(|space| space.tabs.get(tab_id))
+                    .cloned()
+                    .ok_or("ACCESS_DENIED")?
+            };
             Ok(
-                json!({"content":[{"type":"text","text":serde_json::to_string(&tab).map_err(|error| error.to_string())?}],"structuredContent":tab.clone()}),
+                json!({"content":[{"type":"text","text":serde_json::to_string(&tab).map_err(|error| error.to_string())?}],"structuredContent":tab}),
             )
         }
         "browser_click" | "browser_fill" | "browser_press" | "browser_scroll" => {
@@ -1005,9 +1024,14 @@ async fn call_tool(
                 .get("deltaY")
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
+            let click = if is_local_preview {
+                "window.__aawClickLocalPreview ? window.__aawClickLocalPreview(el) : el.click()"
+            } else {
+                "el.click()"
+            };
             let script = match name {
                 "browser_click" => format!(
-                    r#"(()=>{{const all={selector};if(all.length===0)return JSON.stringify({{error:'NOT_FOUND'}});if(all.length>1)return JSON.stringify({{error:'AMBIGUOUS_TARGET'}});const el=all[0];if(el.disabled||el.getAttribute('aria-disabled')==='true')return JSON.stringify({{error:'ELEMENT_DISABLED'}});const r=el.getBoundingClientRect();if(r.width===0||r.height===0)return JSON.stringify({{error:'NOT_VISIBLE'}});el.click();return JSON.stringify({{status:'completed',target:el.tagName}})}})()"#
+                    r#"(()=>{{const all={selector};if(all.length===0)return JSON.stringify({{error:'NOT_FOUND'}});if(all.length>1)return JSON.stringify({{error:'AMBIGUOUS_TARGET'}});const el=all[0];if(el.disabled||el.getAttribute('aria-disabled')==='true')return JSON.stringify({{error:'ELEMENT_DISABLED'}});const r=el.getBoundingClientRect();if(r.width===0||r.height===0)return JSON.stringify({{error:'NOT_VISIBLE'}});const preview={click};return JSON.stringify({{status:'completed',target:el.tagName,error:preview?.error,previewLink:preview?.url}})}})()"#
                 ),
                 "browser_fill" => format!(
                     r#"(()=>{{const all={selector};if(all.length!==1)return JSON.stringify({{error:all.length===0?'NOT_FOUND':'AMBIGUOUS_TARGET'}});const el=all[0];if(el.disabled)return JSON.stringify({{error:'ELEMENT_DISABLED'}});if(el.readOnly)return JSON.stringify({{error:'ELEMENT_READONLY',value:el.value}});el.focus();el.value={value};el.dispatchEvent(new Event('input',{{bubbles:true}}));el.dispatchEvent(new Event('change',{{bubbles:true}}));return JSON.stringify({{status:'completed',value:el.value,sideEffect:'draft_only'}})}})()"#
@@ -1022,18 +1046,20 @@ async fn call_tool(
             let outcome = evaluate(&webview, &script)
                 .await
                 .and_then(|raw| decode_evaluation(&raw));
-            let mut runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
-            match &outcome {
-                Ok(result) if result.get("error").is_none() => {
-                    runtime.complete_request(&request_id)?;
-                }
-                _ => {
-                    runtime.timeout_request(&request_id)?;
+            {
+                let mut runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+                match &outcome {
+                    Ok(result) if result.get("error").is_none() => {
+                        runtime.complete_request(&request_id)?;
+                    }
+                    _ => {
+                        runtime.timeout_request(&request_id)?;
+                    }
                 }
             }
-            drop(runtime);
             super::host::refresh_tab_memory(app, session_id, tab_id);
-            let result = outcome?;
+            let mut result = outcome?;
+            let preview_link = result.as_object_mut().and_then(|object| object.remove("previewLink"));
             let text = result.to_string();
             if let Some(code) = result.get("error").and_then(Value::as_str) {
                 if code == "ELEMENT_READONLY" {
@@ -1049,9 +1075,19 @@ async fn call_tool(
                     "structuredContent":{"status":"failed","sideEffect":"none","error":{"code":code},"action":name,"requestId":request_id}
                 }));
             }
-            Ok(
-                json!({"content":[{"type":"text","text":text}],"structuredContent":{"action":name,"requestId":request_id,"result":result}}),
-            )
+            let mut response =
+                json!({"content":[{"type":"text","text":text}],"structuredContent":{"action":name,"requestId":request_id,"result":result}});
+            if is_local_preview && let Some(url) = preview_link.as_ref().and_then(Value::as_str) {
+                let target: tauri::Url = url.parse().map_err(|_| "INVALID_URL")?;
+                if !matches!(target.scheme(), "http" | "https") {
+                    return Err("NAVIGATION_DENIED".into());
+                }
+                ensure_tool_enabled(&disabled, "browser_open")?;
+                let tab = open_agent_tab(app, &host, session_id, target.as_str()).await?;
+                response["structuredContent"]["tabId"] = json!(tab.tab_id);
+                response["content"][0]["text"] = response["structuredContent"].to_string().into();
+            }
+            Ok(response)
         }
         "browser_submit" => {
             let tab_id = arguments

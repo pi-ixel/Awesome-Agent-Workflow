@@ -12,6 +12,54 @@ pub(super) struct LocalPreview {
     pub(super) url: Url,
 }
 
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum PreviewNavigation {
+    InPlace,
+    Web,
+    Deny,
+}
+
+#[cfg(windows)]
+// 原生导航回调只提供 URL。普通链接才会转交，其他跨协议导航由宿主拦截。
+pub(super) const LINK_SCRIPT: &str = r#"(() => {
+    if (location.protocol !== 'file:') return;
+    let clickResult = null;
+    function report(details) {
+        if (clickResult) Object.assign(clickResult, details);
+        else window.chrome.webview.postMessage(JSON.stringify(details));
+    }
+    Object.defineProperty(window, '__aawClickLocalPreview', {
+        value(element) {
+            const previous = clickResult;
+            clickResult = {};
+            try {
+                element.click();
+                return clickResult;
+            } finally {
+                clickResult = previous;
+            }
+        }
+    });
+    function openLink(event) {
+        if (event.defaultPrevented || (!event.isTrusted && !clickResult)) return;
+        const link = event.composedPath().find(node => node instanceof HTMLAnchorElement);
+        if (!link?.hasAttribute('href') || !/^https?:/i.test(link.href)) return;
+        event.preventDefault();
+        report({type: 'local-preview-link', url: link.href});
+    }
+    // 在事件冒泡到 Tauri 的系统浏览器入口之前交给内嵌浏览器。
+    document.addEventListener('click', openLink);
+    document.addEventListener('auxclick', event => { if (event.button === 1) openLink(event); });
+    window.addEventListener('submit', event => {
+        if (event.defaultPrevented || !(event.target instanceof HTMLFormElement)) return;
+        const action = event.submitter?.hasAttribute('formaction')
+            ? event.submitter.formAction : event.target.action;
+        if (!/^https?:/i.test(action)) return;
+        event.preventDefault();
+        report({type: 'local-preview-blocked', error: 'LOCAL_PREVIEW_FORM_UNSUPPORTED'});
+    });
+})();"#;
+
 fn is_local_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -88,6 +136,15 @@ impl LocalPreview {
             .and_then(|path| path.canonicalize().ok())
             .is_some_and(|path| within_root(&path, &self.root) && path.is_file())
     }
+
+    pub(super) fn navigation(&self, url: &Url) -> PreviewNavigation {
+        match url.scheme() {
+            "http" | "https" => PreviewNavigation::Web,
+            "about" => PreviewNavigation::InPlace,
+            "file" if self.allows(url) => PreviewNavigation::InPlace,
+            _ => PreviewNavigation::Deny,
+        }
+    }
 }
 
 #[tauri::command]
@@ -163,6 +220,15 @@ mod tests {
         assert!(!preview.allows(&preview.url.join("../private.txt").unwrap()));
         assert!(!preview.allows(&preview.url.join("./.env").unwrap()));
         assert!(!preview.allows(&Url::parse("file://server/share/index.html").unwrap()));
+        assert_eq!(
+            preview.navigation(&Url::parse("https://example.test/").unwrap()),
+            PreviewNavigation::Web,
+        );
+        assert_eq!(preview.navigation(&preview.url), PreviewNavigation::InPlace);
+        assert_eq!(
+            preview.navigation(&preview.url.join("../private.txt").unwrap()),
+            PreviewNavigation::Deny,
+        );
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(fixture.path().join("private.txt"), root.join("alias.txt"))

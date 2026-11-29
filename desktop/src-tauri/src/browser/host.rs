@@ -1,5 +1,5 @@
 use super::model::{BrowserSpace, PageSource, Tab};
-use super::preview::LocalPreview;
+use super::preview::{LocalPreview, PreviewNavigation};
 use super::runtime::BrowserRuntime;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -513,22 +513,43 @@ async fn create_native_tab(
     let popup_app = app.clone();
     let popup_session = session_id.to_owned();
     let popup_tab = tab.tab_id.clone();
+    let open_popup = move |target: &tauri::Url| {
+        let _ = popup_app.emit(
+            "aaw://browser-popup",
+            serde_json::json!({
+                "sessionId": popup_session,
+                "sourceTabId": popup_tab,
+                "url": target.to_string(),
+            }),
+        );
+    };
     let page_app = app.clone();
     let page_session = session_id.to_owned();
     let page_tab = tab.tab_id.clone();
     let page_generation = tab.generation;
-    let navigation_app = app.clone();
-    let navigation_session = session_id.to_owned();
-    let navigation_tab = tab.tab_id.clone();
     let local = tab.local_preview.clone();
-    let local_enabled = std::sync::Arc::new(AtomicBool::new(local.is_some()));
-    let navigation_enabled = local_enabled.clone();
+    let is_local_preview = local.is_some();
+    let blocked_app = app.clone();
+    let blocked_session = session_id.to_owned();
+    let blocked_tab = tab.tab_id.clone();
+    let report_blocked = move || {
+        update_page(&blocked_app, &blocked_session, &blocked_tab, page_generation,
+            "LocalPreviewNavigationBlocked", |_| {});
+    };
+    let navigation_blocked = report_blocked.clone();
     let builder = WebviewBuilder::new(
         label.clone(),
         WebviewUrl::External(initial_url.parse().map_err(|_| "INVALID_URL")?),
     );
     #[cfg(windows)]
-    let builder = profile.configure(builder);
+    let builder = {
+        let builder = profile.configure(builder);
+        if is_local_preview {
+            builder.initialization_script(super::preview::LINK_SCRIPT)
+        } else {
+            builder
+        }
+    };
     #[cfg(not(windows))]
     let builder = builder.data_directory(super::data::partition_root(app)?.join(session_partition(session_id)));
     let builder = builder
@@ -538,34 +559,25 @@ async fn create_native_tab(
     .initialization_script(agent_glass_script())
     .zoom_hotkeys_enabled(true)
     .on_navigation(move |target| {
-        if target.scheme() == "file" {
-            return navigation_enabled.load(Ordering::Acquire)
-                && local.as_ref().is_some_and(|local| local.allows(target));
+        let Some(local) = &local else {
+            return validate_navigation_target(target.as_str()).is_ok();
+        };
+        match local.navigation(target) {
+            PreviewNavigation::InPlace => true,
+            PreviewNavigation::Web => {
+                navigation_blocked();
+                false
+            }
+            PreviewNavigation::Deny => false,
         }
-        if validate_navigation_target(target.as_str()).is_err() {
-            return false;
-        }
-        if matches!(target.scheme(), "http" | "https")
-            && navigation_enabled.swap(false, Ordering::AcqRel)
-            && let Ok(mut runtime) = navigation_app.state::<BrowserHost>().runtime.lock()
-            && let Some(tab) = runtime.spaces.get_mut(&navigation_session)
-                .and_then(|space| space.tabs.get_mut(&navigation_tab))
-                .filter(|tab| tab.generation == page_generation)
-        {
-            tab.local_preview = None;
-        }
-        true
     })
     .on_new_window(move |target, _features| {
         if validate_navigation_target(target.as_str()).is_ok() {
-            let _ = popup_app.emit(
-                "aaw://browser-popup",
-                serde_json::json!({
-                    "sessionId": popup_session,
-                    "sourceTabId": popup_tab,
-                    "url": target.to_string(),
-                }),
-            );
+            if is_local_preview {
+                report_blocked();
+            } else {
+                open_popup(&target);
+            }
         }
         NewWindowResponse::Deny
     })
@@ -596,7 +608,7 @@ async fn create_native_tab(
         profile.verify(&created).await?;
         #[cfg(windows)]
         if let Some(local) = tab.local_preview.clone() {
-            super::webview2::guard_local_files(&created, local, local_enabled).await?;
+            super::webview2::guard_local_files(&created, local).await?;
         }
         let (agent_active, manual_takeover) = {
             let runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
@@ -610,7 +622,7 @@ async fn create_native_tab(
                 tab.control.generation,
             ))
             .map_err(|error| error.to_string())?;
-        register_user_message_bridge(&created, app, session_id, &tab.tab_id)?;
+        register_user_message_bridge(&created, app, session_id, &tab.tab_id, page_generation)?;
         register_permission_bridge(&created, app, session_id, &tab.tab_id)?;
         register_process_failure_bridge(&created, app, session_id, &tab.tab_id)?;
         register_zoom_bridge(&created, app, session_id, &tab.tab_id, tab.generation)?;
@@ -1426,8 +1438,9 @@ fn register_user_message_bridge(
     app: &AppHandle,
     session_id: &str,
     tab_id: &str,
+    generation: u64,
 ) -> Result<(), String> {
-    use webview2_com::WebMessageReceivedEventHandler;
+    use webview2_com::{CoTaskMemPWSTR, WebMessageReceivedEventHandler};
     let session = session_id.to_owned();
     let tab = tab_id.to_owned();
     let app = app.clone();
@@ -1437,11 +1450,38 @@ fn register_user_message_bridge(
                 let Some(args) = args else { return Ok(()) };
                 let mut message = windows_core::PWSTR::null();
                 unsafe { args.TryGetWebMessageAsString(&mut message)? };
-                let text = unsafe { message.to_string() }?;
+                let text = CoTaskMemPWSTR::from(message).to_string();
                 let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) else {
                     return Ok(());
                 };
                 match message.get("type").and_then(serde_json::Value::as_str) {
+                    Some(kind @ ("local-preview-link" | "local-preview-blocked")) => {
+                        let mut source = windows_core::PWSTR::null();
+                        unsafe { args.Source(&mut source)? };
+                        let source = CoTaskMemPWSTR::from(source).to_string();
+                        let Ok(source) = tauri::Url::parse(&source) else { return Ok(()) };
+                        let host = app.state::<BrowserHost>();
+                        let valid = host.runtime.lock().is_ok_and(|runtime| {
+                            runtime.assert_session_control(&session, PageSource::User).is_ok()
+                                && runtime.spaces.get(&session)
+                                    .and_then(|space| space.tabs.get(&tab))
+                                    .is_some_and(|current| current.generation == generation
+                                        && current.lifecycle == super::model::TabLifecycle::Ready
+                                        && current.local_preview.as_ref().is_some_and(|local| local.allows(&source)))
+                        });
+                        if valid && kind == "local-preview-blocked" {
+                            update_page(&app, &session, &tab, generation,
+                                "LocalPreviewNavigationBlocked", |_| {});
+                        } else if valid
+                            && let Some(url) = message.get("url").and_then(serde_json::Value::as_str)
+                            && let Ok(url) = tauri::Url::parse(url)
+                            && matches!(url.scheme(), "http" | "https")
+                        {
+                            let _ = app.emit("aaw://browser-popup", serde_json::json!({
+                                "sessionId": session, "sourceTabId": tab, "url": url.as_str(),
+                            }));
+                        }
+                    }
                     Some("pick")
                         if message.get("sessionId").and_then(serde_json::Value::as_str)
                             == Some(session.as_str())
@@ -1805,6 +1845,7 @@ fn register_user_message_bridge(
     _app: &AppHandle,
     _session_id: &str,
     _tab_id: &str,
+    _generation: u64,
 ) -> Result<(), String> {
     Err("USER_INPUT_BRIDGE_NOT_SUPPORTED".into())
 }

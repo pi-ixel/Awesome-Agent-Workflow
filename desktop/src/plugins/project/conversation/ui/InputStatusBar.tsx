@@ -1,4 +1,5 @@
 import { UiIcon } from "../../../../shared/ui/UiIcon.tsx";
+import { BotIcon } from "../../../../shared/ui/icons.tsx";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { SessionPerformanceBadge } from "./SessionPerformanceBadge.tsx";
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
@@ -31,6 +32,23 @@ import { StatusChipMenu } from "./StatusChipMenu.tsx";
 /** 模型标识短格式：裸 hash 只留前 12 位（悬停见全量）。 */
 function shortModelLabel(label: string): string {
   return /^[0-9a-f]{16,}$/i.test(label) ? label.slice(0, 12) : label;
+}
+
+// 品牌图标来自 Lobe Icons 和 ZCode，许可证与资源一起保留。
+const modelBrandIcons = [
+  ["claude", "/model-icons/claude-color.svg"],
+  ["glm", "/model-icons/zcode.png"],
+  ["deepseek", "/model-icons/deepseek-color.svg"],
+] as const;
+
+function ModelIcon({ label }: { readonly label: string }) {
+  const name = label.toLowerCase();
+  const icon = modelBrandIcons.find(([identifier]) => name.includes(identifier))?.[1];
+  return icon ? (
+    <img src={icon} alt="" className="ui-icon-16 shrink-0 object-contain" draggable={false} />
+  ) : (
+    <BotIcon className="ui-icon-16 shrink-0 text-ink-mute" aria-hidden={true} />
+  );
 }
 
 /** 悬停明细的多行文本。 */
@@ -332,9 +350,10 @@ export function ModelTag(): React.JSX.Element {
   if (availableModels.length === 0 && !isBound) {
     return (
       <span
-        className="flex min-w-0 items-center px-1.5 py-0.5 text-sm text-ink-mute"
+        className="flex min-w-0 items-center gap-1 px-1.5 py-0.5 text-sm text-ink-mute"
         data-hint={hoverLines([label ?? "", runtime.modelProvider ?? ""])}
       >
+        {label !== null && <ModelIcon label={label} />}
         <span className="truncate">
           {label === null ? "—" : shortModelLabel(label)}
         </span>
@@ -349,6 +368,7 @@ export function ModelTag(): React.JSX.Element {
           : `模型：${label ?? "—"}（仅本会话生效）`
       }
       menuLabel="模型选择"
+      leadingIcon={label === null ? undefined : <ModelIcon label={label} />}
       search={{
         label: "搜索模型",
         emptyLabel: "暂无可用模型",
@@ -363,13 +383,15 @@ export function ModelTag(): React.JSX.Element {
         )
       }
       label={
-        <span className="max-w-40 truncate">
+        <span className="block max-w-40 truncate">
           {label === null ? "—" : shortModelLabel(label)}
         </span>
       }
       entries={availableModels.map((model) => ({
         id: model.modelId,
         label: model.name,
+        icon: <ModelIcon label={model.name} />,
+        isLabelSingleLine: true,
         radio: true,
         selected: model.modelId === effectiveCurrentId,
         onSelect: () => { switchModel(model.modelId); },

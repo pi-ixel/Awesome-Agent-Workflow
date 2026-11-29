@@ -405,6 +405,10 @@ function BrowserPanelSession({
     void host
       .onPage((event) => {
         if (!active || event.sessionId !== sessionId) return;
+        if (event.event === "LocalPreviewNavigationBlocked") {
+          setError("本地预览只能通过网页链接新开标签，表单提交或其他跳转未发送。");
+          return;
+        }
         if (
           event.event === "Started" &&
           previousPageRef.current.key === `${event.tabId}:${event.tabGeneration}`
@@ -692,10 +696,12 @@ function BrowserPanelSession({
       );
       return;
     }
+    const opensWebFromLocal =
+      activeTab?.committedUrl?.startsWith("file:") && /^https?:/i.test(target.url);
     try {
       if (/^file:/i.test(target.url)) {
         if (!(await createTab(target.url, "html"))) return;
-      } else if (activeTab) {
+      } else if (activeTab && !opensWebFromLocal) {
         await host.navigate(sessionId, activeTab.tabId, target.url);
         await refresh();
       } else {

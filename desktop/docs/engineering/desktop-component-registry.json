@@ -495,7 +495,7 @@
   "plugins/project/conversation/ui/InputStatusBar.tsx": {
     "definitions": {
       "状态与统计": ["ContextRing", "InputStatusRight"],
-      "图标与内容标识": ["ModelTag"],
+      "图标与内容标识": ["ModelIcon", "ModelTag"],
       "导航与列表": ["TurnStatusRow"]
     },
     "targets": []
