@@ -1,0 +1,26 @@
+.office-editor {
+  container-type: inline-size;
+}
+
+.office-editor-viewport {
+  position: absolute;
+  inset: 0;
+}
+
+.office-editor[data-product="pptx"] aside.univer-overflow-y-auto {
+  max-width: 150px;
+}
+
+.office-editor[data-product="pdf"] [class~="univer-w-[220px]"] {
+  width: 136px;
+}
+
+@container (max-width: 500px) {
+  .office-editor[data-product="pptx"] aside.univer-overflow-y-auto {
+    max-width: 112px;
+  }
+
+  .office-editor[data-product="pdf"] [class~="univer-w-[220px]"] {
+    width: 108px;
+  }
+}

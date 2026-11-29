@@ -10,6 +10,7 @@ export function apply(ctx: Context, options?: HostOptions): void {
   const host = new DesktopHost(options);
   ctx.provide(name, {
     isNative: host.isNative.bind(host),
+    office: host.office,
     acpProcess: host.acpProcess,
     browser: host.browser,
     openDevelopmentAcpTransport: host.openDevelopmentAcpTransport,

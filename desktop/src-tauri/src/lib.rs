@@ -18,6 +18,7 @@ mod diagnostics;
 pub mod installer_ui;
 pub mod notification_links;
 mod panel_files;
+mod office;
 mod panel_git;
 mod panel_git_runtime;
 mod resource_monitor;
@@ -315,6 +316,9 @@ pub fn run() {
             panel_files::panel_open_file_manager,
             panel_files::panel_directory,
             panel_files::panel_preview,
+            office::office_import,
+            office::office_export,
+            office::office_draft,
             panel_files::panel_save_markdown,
             panel_files::panel_watch,
             panel_files::panel_unwatch,

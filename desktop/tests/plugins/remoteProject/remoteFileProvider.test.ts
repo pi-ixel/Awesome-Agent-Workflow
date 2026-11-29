@@ -1,10 +1,71 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDocumentFileHost } from "../../../src/plugins/host/filesystem/documentFiles.ts";
-import { createRemoteDocumentFileProvider } from "../../../src/plugins/remoteProject/fs/remoteFileProvider.ts";
+import {
+  createRemoteDocumentFileProvider,
+  type RemoteFileBackend,
+} from "../../../src/plugins/remoteProject/fs/remoteFileProvider.ts";
 import { formatRemoteProjectPath } from "../../../src/shared/panelPaths.ts";
 import type { RemoteProjectRecord } from "../../../src/plugins/remoteProject/types.ts";
 
 describe("createDocumentFileHost + remoteFileProvider routing", () => {
+  it("分段读取远程 Office 文件，并拒绝传输期间发生变化的版本", async () => {
+    const path = formatRemoteProjectPath("rp", "/srv/app/quarter's.xlsx");
+    const bytes = Buffer.alloc(144 * 1024 + 2, 37);
+    const checksum = `1234 ${bytes.length}`;
+    const result = {
+      opId: "preview",
+      stdout: "",
+      stderr: "",
+      exitCode: 0,
+      timedOut: false,
+      cancelled: false,
+      truncated: false,
+    };
+    const execCommand = vi
+      .fn<NonNullable<RemoteFileBackend["execCommand"]>>()
+      .mockResolvedValueOnce({ ...result, stdout: checksum })
+      .mockResolvedValueOnce({
+        ...result,
+        stdout: bytes.subarray(0, -2).toString("base64"),
+      })
+      .mockResolvedValueOnce({
+        ...result,
+        stdout: bytes.subarray(-2).toString("base64"),
+      })
+      .mockResolvedValueOnce({ ...result, stdout: checksum });
+    const provider = createRemoteDocumentFileProvider({
+      getById: () => ({
+        projectId: "rp",
+        connectionId: "ssh",
+        remoteRoot: "/srv/app",
+        workspacePath: formatRemoteProjectPath("rp", "/srv/app"),
+        agentCwd: "remote-projects/rp",
+        name: "app",
+        createdAt: "",
+        lastOpenedAt: "",
+      }),
+      listDirectory: vi.fn(),
+      listWorkspaceFiles: vi.fn(),
+      stat: vi.fn(),
+      preview: vi.fn(),
+      execCommand,
+    });
+    expect(await provider.readOfficeBytes?.(path)).toBe(
+      bytes.toString("base64"),
+    );
+    const firstBlock = execCommand.mock.calls[1]?.[0];
+    expect(firstBlock?.connectionId).toBe("ssh");
+    expect(firstBlock?.remoteRoot).toBe("/srv/app");
+    expect(firstBlock?.command).toContain(`if='/srv/app/quarter'"'"'s.xlsx'`);
+    execCommand
+      .mockResolvedValueOnce({ ...result, stdout: "1 1" })
+      .mockResolvedValueOnce({ ...result, stdout: "YQ==" })
+      .mockResolvedValueOnce({ ...result, stdout: "2 1" });
+    await expect(provider.readOfficeBytes?.(path)).rejects.toThrow(
+      "读取时已变化",
+    );
+  });
+
   it("本地路径走本地 panelService，远程路径按 projectId 路由到对应 SSH 连接且互不串扰", async () => {
     const records = new Map<string, RemoteProjectRecord>([
       [

@@ -12,6 +12,7 @@ import * as account from "../plugins/account/index.ts";
 import * as tools from "../plugins/tools/index.ts";
 import * as updates from "../plugins/updates/index.ts";
 import * as documents from "../plugins/documents/index.ts";
+import * as office from "../plugins/office/index.ts";
 import * as browser from "../plugins/browser/index.ts";
 import * as remoteProject from "../plugins/remoteProject/index.ts";
 import * as visual from "../plugins/visual/index.ts";
@@ -31,6 +32,7 @@ export async function installDesktopWorkbench(context: Context): Promise<void> {
   await tools.installWorkbench(context);
   await updates.installWorkbench(context);
   await documents.installWorkbench(context);
+  await office.installWorkbench(context);
   await browser.installWorkbench(context);
   await remoteProject.installWorkbench(context);
   await visual.installWorkbench(context);
