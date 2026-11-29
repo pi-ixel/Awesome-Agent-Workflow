@@ -368,22 +368,21 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
         // 以前是先收起再打开：打开失败时启动器已经藏了，用户只看到"按了快捷键
         // 什么都没发生"，连失败原因都读不到——而首次从这条路径打开时，运行
         // 目录恰好是最容易缺的那一步（小窗没有主窗那套解析）。
-        super::open_tool(&app, tool_id, None)?;
+        super::open_installed(app.clone(), tool_id.to_owned(), None).await?;
         if let Some(panel) = app.get_webview_window(LABEL) {
             let _ = conceal(&panel);
         }
-        record_tool_open(&app, tool_id);
         return Ok(());
-    }
-    // 非工具条目：焦点要交回主窗，先把启动器收起来。
-    if let Some(panel) = app.get_webview_window(LABEL) {
-        let _ = conceal(&panel);
     }
     let target = match id.as_str() {
         "builtin:aaw" => "aaw",
         "builtin:tools" => "tools",
         other => return Err(format!("此功能已移除或当前账号不可用：{other}")),
     };
+    // 非工具条目：焦点要交回主窗，先把启动器收起来。
+    if let Some(panel) = app.get_webview_window(LABEL) {
+        let _ = conceal(&panel);
+    }
     // 复用原来的回环意图：前端已经在监听 `aaw://launcher-open`。
     //
     // 不回传结果：启动器已经把窗口藏起来、把焦点交回主窗了，在那里显示"没能

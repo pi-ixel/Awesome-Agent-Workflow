@@ -53,7 +53,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 /// 宿主当前提供的工具契约代际。
@@ -133,6 +133,8 @@ impl ToolSession {
 #[derive(Default)]
 pub struct ToolsHost {
     sessions: Mutex<HashMap<String, Arc<ToolSession>>>,
+    /// 串行化同一个工具的打开与版本切换。
+    opening: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     /// 动作调用的一次性等待者：`requestId → 结果通道`。
     pending: Mutex<HashMap<String, mpsc::SyncSender<Result<serde_json::Value, String>>>>,
     data_root: Mutex<Option<PathBuf>>,
@@ -573,102 +575,98 @@ pub fn open_tool(app: &AppHandle, tool_id: &str, hint: Option<&str>) -> Result<(
     if uninstall::pending(&host, tool_id)? {
         return Err("这个工具正在卸载，暂时无法打开。".into());
     }
-    // 这次应该打开哪个目录。窗口已经存在时也要先算出来：更新/重装之后安装
-    // 记录的 `dir` 换到了新版本目录，而窗口还停在旧的那一份——不比对就会
-    // 一直给用户看更新前的界面，而他点「打开」正是想刷新。
-    let target = hint
-        .map(std::path::PathBuf::from)
-        .filter(|dir| dir.is_dir())
-        .or_else(|| host.tool_dir(tool_id).ok());
-    if let Some(window) = app.get_webview_window(&label) {
-        if let Some((dir, created_with, name)) = session_baseline(&host, &label) {
-            // 设置比对也要用**目标目录**的清单：拿旧目录算，更新后清单里新增的
-            // 默认值永远对不上，窗口会莫名其妙重建一次。
-            let moved = target
-                .as_deref()
-                .is_some_and(|target| !same_dir(&dir, target));
-            let current = manifest::read(target.as_deref().unwrap_or(&dir))
-                .map(|manifest| settings_json(&resolve_settings(&host, tool_id, &manifest)))
-                .unwrap_or_default();
-            if moved || current != created_with {
-                // 复用旧窗口只能拿到旧页面：版本目录换了，页面、样式、依赖都在
-                // 新目录里；而 `aawSettings` 是建窗时烘焙进去的常量，reload 也
-                // 还是旧值。只能按新目录重建。
-                //
-                // 代价是工具里没保存的内容会没。这一步只在"版本或设置真的变了、
-                // 用户又点开工具"时发生，与界面上写的"保存后重新打开生效"一致。
-                host.remove_process(tool_id);
-                window.destroy().ok();
-                if moved {
-                    notify_version_applied(app, &name);
-                } else {
-                    notify_settings_applied(app, &name);
-                }
-                // `destroy()` 只是投一次销毁请求：窗口表里那条要等事件循环跑
-                // 一拍才消失。同一拍里再走一次打开，`open_page_window` 会看到
-                // "窗口已经开着"，show 一下直接返回 Ok——旧窗已销毁、新窗没建，
-                // 用户看到的是"点了打开，工具窗口没了"（2026-11-22 真机复现）。
-                //
-                // 所以重建放到后台线程：等 label 真的空出来，再完整走一遍打开。
-                // 不在当前线程里等——这条路也可能跑在主线程上（启动器热键），
-                // 主线程一睡，销毁请求就永远没人处理。
-                let app = app.clone();
-                let tool_id = tool_id.to_string();
-                let hint = target.as_ref().map(|dir| dir.to_string_lossy().into_owned());
-                std::thread::spawn(move || {
-                    for _ in 0..200 {
-                        if app.get_webview_window(&format!("tool-{tool_id}")).is_none() {
-                            break;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    if let Err(error) = open_tool(&app, &tool_id, hint.as_deref()) {
-                        eprintln!("[aaw-tools] 重建工具窗口失败：{error}");
-                    }
-                });
-                return Ok(());
-            }
-        }
-        if let Some(window) = app.get_webview_window(&label) {
-            // 「停止后台运行」只杀进程、不关窗；之后用户点「打开」会在这里提前
-            // 返回。不重生进程的话，窗口是活的、工具是死的——用户看到的就是
-            // "重新打开了还是不能用"（2026-11-22 真机验收发现）。
-            process_host::respawn(app, &host, tool_id)?;
-            window.show().ok();
-            window.set_focus().ok();
-            return Ok(());
-        }
-    }
     let dir = match hint {
-        Some(dir) if std::path::Path::new(dir).is_dir() => std::path::PathBuf::from(dir),
-        // hint 给了但目录不在了：不静默换成 tools_root（那会打开另一份完全
-        // 不同的内容），把矛盾报出来。
+        Some(dir) if Path::new(dir).is_dir() => PathBuf::from(dir),
         Some(dir) => return Err(format!("安装记录里的工具目录不存在：{dir}")),
         None => host.tool_dir(tool_id)?,
     };
     let manifest = manifest::read(&dir)?;
-    // hint 目录是前端传来的参数，必须验里面的清单确实是自己：装错目录
-    // 时宁可报错，也不能把 A 工具的窗口当成 B 工具打开（能力、存储都挂在
-    // tool_id 上，错配会读到别人的数据）。
     if manifest.id != tool_id {
         return Err(format!(
             "目录 {} 里的清单 id 是「{}」，与要打开的工具「{tool_id}」不一致。",
             dir.display(),
-            manifest.id
+            manifest.id,
         ));
     }
-    // 打开关口在**建窗口之前**：判定放后面就会出现"先闪一个空白窗口、再关掉"，
-    // 那是用户最难描述的一类故障。判定本身只读清单，不需要窗口。
+    // 保留已经打开的窗口，直到当前版本通过身份与兼容性检查。
     compat::check(&manifest)?;
-    // 目录解析成功且验过身份：登记进运行目录表。协议层（serve）从这里拿
-    // 目录——tools_root/<id> 只是不在前端记录里的兼容路径。
-    host.set_runtime_dir(tool_id, &dir);
-    // L3：先拉进程。进程起不来就不开窗——否则用户会看到一个界面，点任何东西
-    // 都报"工具进程没有在运行"。
-    if manifest.is_process() {
-        return process_host::open(app, tool_id, &dir, &manifest);
+    if let Some(window) = app.get_webview_window(&label) {
+        let previous = session_baseline(&host, &label);
+        let changed = previous.as_ref().and_then(|(old_dir, old_settings, name)| {
+            let moved = !same_dir(old_dir, &dir);
+            let settings = settings_json(&resolve_settings(&host, tool_id, &manifest));
+            (moved || &settings != old_settings).then_some((moved, name))
+        });
+        if let Some((moved, name)) = changed {
+            // 等旧 label 退出后才新建。命令在后台线程运行，等待不会堵住窗口事件。
+            window.destroy().map_err(|error| format!("无法关闭旧工具窗口：{error}"))?;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while app.get_webview_window(&label).is_some() {
+                if Instant::now() >= deadline {
+                    return Err("旧工具窗口尚未关闭，请稍后重试。".into());
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            host.remove_process(tool_id);
+            show_runtime(app, tool_id, &dir, &manifest)?;
+            if moved {
+                notify_version_applied(app, name);
+            } else {
+                notify_settings_applied(app, name);
+            }
+        } else {
+            // 停止后台运行可能只杀进程、保留窗口，重新打开时要恢复进程。
+            process_host::respawn(app, &host, tool_id)?;
+            window.show().map_err(|error| error.to_string())?;
+            window.set_focus().ok();
+        }
+        return Ok(());
     }
-    open_page_window(app, tool_id, &dir, &manifest, "page")
+    show_runtime(app, tool_id, &dir, &manifest)
+}
+
+fn show_runtime(
+    app: &AppHandle,
+    tool_id: &str,
+    dir: &Path,
+    manifest: &manifest::ToolManifest,
+) -> Result<(), String> {
+    let host = app.state::<ToolsHost>();
+    if uninstall::pending(&host, tool_id)? {
+        return Err("这个工具正在卸载，暂时无法打开。".into());
+    }
+    host.set_runtime_dir(tool_id, dir);
+    if manifest.is_process() {
+        return process_host::open(app, tool_id, dir, manifest);
+    }
+    open_page_window(app, tool_id, dir, manifest, "page")
+}
+
+/// 工具中心和所有启动方式共用的打开请求。窗口就绪后统一登记一次最近使用。
+async fn open_installed(app: AppHandle, tool_id: String, dir: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !valid_tool_id(&tool_id) {
+            return Err("无效的工具 id。".into());
+        }
+        let host = app.state::<ToolsHost>();
+        let gate = {
+            let mut opening = host.opening.lock().map_err(|error| error.to_string())?;
+            opening.retain(|_, entry| entry.strong_count() != 0);
+            if let Some(gate) = opening.get(&tool_id).and_then(Weak::upgrade) {
+                gate
+            } else {
+                let gate = Arc::new(Mutex::new(()));
+                opening.insert(tool_id.clone(), Arc::downgrade(&gate));
+                gate
+            }
+        };
+        let _opening = gate.lock().map_err(|error| error.to_string())?;
+        open_tool(&app, &tool_id, dir.as_deref())?;
+        launcher::record_tool_open(&app, &tool_id);
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("打开工具任务失败：{error}"))?
 }
 
 pub(crate) async fn close_tool(app: &AppHandle, tool_id: &str) -> Result<(), String> {
@@ -904,9 +902,7 @@ pub async fn tools_open(
     if window.label() != "main" {
         return Err("只有主窗口可以打开工具。".into());
     }
-    open_tool(&app, &tool_id, dir.as_deref())?;
-    launcher::record_tool_open(&app, &tool_id);
-    Ok(())
+    open_installed(app, tool_id, dir).await
 }
 
 /// 把导出的源码 ZIP 写到用户选定的路径。
