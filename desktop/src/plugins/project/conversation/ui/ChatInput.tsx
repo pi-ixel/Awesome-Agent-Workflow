@@ -243,6 +243,7 @@ export function ChatInput({
   onSteer,
   onCancel,
 }: ChatInputProps) {
+  const isSingleLine = compact && hideDetails;
   const [draft, setDraft] = useState("");
   const supportsSteer =
     useSessionValue((state) => state.supportsSteer) && !!onSteer;
@@ -741,13 +742,17 @@ export function ChatInput({
     if (element === null) {
       return;
     }
+    if (isSingleLine) {
+      element.style.removeProperty("height");
+      return;
+    }
     element.style.height = "0px";
     element.style.height = `${Math.min(element.scrollHeight, MAX_HEIGHT_PX)}px`;
     if (skillRailRef.current) {
       skillRailRef.current.style.visibility =
         element.scrollTop > 0 ? "hidden" : "";
     }
-  }, [compact, draftText, hasSkillReferences, skillRailWidth]);
+  }, [compact, isSingleLine, draftText, hasSkillReferences, skillRailWidth]);
 
   const mentionOptions = useMemo(() => {
     if (mention === null) {
@@ -1596,7 +1601,11 @@ export function ChatInput({
                   }
                 : undefined
             }
-            className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-5 disabled:cursor-not-allowed disabled:opacity-60 ${compact ? "max-h-24 min-h-7 w-full py-1" : `max-h-40 min-h-[2.5rem] ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`}`}
+            className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-5 disabled:cursor-not-allowed disabled:opacity-60 ${
+              compact
+                ? "max-h-24 min-h-7 w-full py-1"
+                : `max-h-40 min-h-[2.5rem] ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`
+            }`}
           />
         </div>
         {/* 下行：左=AAW 审批策略；右=模型 + 上下文圆环 + 发送/停止
