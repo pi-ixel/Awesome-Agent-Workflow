@@ -30,6 +30,7 @@
 //! | `process_host.rs` | L3 进程载体（NDJSON over stdio） |
 //! | `launcher.rs` | 全局快捷键唤出的启动器窗口 |
 
+mod bridge;
 pub mod caps;
 pub mod catalog;
 pub mod compat;
@@ -95,6 +96,7 @@ pub(crate) struct ToolSession {
     /// 一段脚本能往 `aaw-tool.notes` 的能力通道塞请求。令牌把这条路封掉——
     /// 令牌只注入到本窗口，页面拿不到别的工具的令牌。
     pub(crate) token: String,
+    bridge: bridge::Binding,
     /// 载体：`page` 或 `process`。诊断与手册自检用。
     pub(crate) carrier: String,
     /// 这一窗建起来时注入的那组设置（序列化后的 JSON）。
@@ -516,26 +518,21 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             return protocol::empty(405);
         }
         // 令牌校验：跨子域的 no-cors POST 发得出去，只有令牌能区分"本窗口"。
-        let session = host.session_of_tool(&tool_id);
-        let expected = session.as_ref().map(|item| item.token.clone());
+        let Some(session) = host.session_of_tool(&tool_id) else {
+            return protocol::empty(403);
+        };
         let provided = request
             .headers()
             .get("x-aaw-token")
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
-        let authorized = match expected {
-            Some(token) => {
-                // 定长比较，避免把令牌长度也漏出去（这里几乎不值一提，但便宜）。
-                token.len() == provided.len()
-                    && token.bytes().zip(provided.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
-            }
-            None => false,
-        };
+        let authorized = session.token.len() == provided.len()
+            && session.token.bytes().zip(provided.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0;
         if !authorized {
             eprintln!("[aaw-tools] 拒绝未授权的能力调用：{tool_id} · {command}");
             return protocol::empty(403);
         }
-        return caps::dispatch(&host, Some(app), &tool_id, session.as_deref(), command, request.body());
+        return session.bridge.call(&host, app, &tool_id, Some(&session), command, request.body());
     }
 
     // ── 静态文件 ──────────────────────────────────────────────────────
@@ -804,13 +801,15 @@ pub(crate) fn open_page_window(
     let settings = resolve_settings(&host, tool_id, manifest);
     // 记下"这一窗是按哪组设置建的"：复用窗口时要靠它判断设置有没有变。
     let settings_created = settings_json(&settings);
-    let script = inject::script(&inject::InjectContext {
+    let bridge = bridge::Binding::resolve(manifest)?;
+    let mut script = inject::script(&inject::InjectContext {
         tool_id: tool_id.to_string(),
         token: token.clone(),
         settings,
         selection: String::new(),
         origin: "launcher".into(),
     });
+    script.push_str(&bridge.page_script(manifest, dir)?);
 
     let session = Arc::new(ToolSession {
         tool_id: tool_id.to_string(),
@@ -818,6 +817,7 @@ pub(crate) fn open_page_window(
         name: manifest.name.clone(),
         background: manifest.background.clone(),
         token,
+        bridge,
         carrier: carrier.to_string(),
         settings: settings_created,
         keep_alive: AtomicBool::new(false),
@@ -1177,6 +1177,7 @@ mod tests {
             name: "p".into(),
             background: None,
             token: "t".into(),
+            bridge: bridge::Binding::DEFAULT,
             carrier: "page".into(),
             settings: String::new(),
             keep_alive: AtomicBool::new(false),

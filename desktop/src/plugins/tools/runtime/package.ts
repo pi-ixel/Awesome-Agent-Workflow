@@ -9,6 +9,7 @@ import type {
 } from "../types.ts";
 import { toolProcessProtocol } from "../types.ts";
 import { toolLimits } from "./limits.ts";
+import { toolContractVersion } from "./contract.ts";
 import { readSettingsSchema } from "./settings.ts";
 import { readSourceFiles, safeSourcePath } from "./sourceFiles.ts";
 export { readToolCarrier, toolProcessProtocol } from "../types.ts";
@@ -671,15 +672,41 @@ export function validateToolPackage(value: unknown): ToolValidation {
       ),
     );
 
-  // 第 2 代契约移除了 preload：它背后是"工具窗口里有一整个 Node"，而这既是
-  // P2（4 MB 限额管包大小、不管权限）的根源，也是平台体积的根源。出现即 block，
-  // 并把两条替代路径直接写进修法，别让作者自己去猜。
-  if (tool.preload !== undefined)
+  const bridgeContract = tool.bridgeContract;
+  if (
+    bridgeContract !== undefined &&
+    (typeof bridgeContract !== "number" ||
+      !Number.isInteger(bridgeContract) ||
+      bridgeContract < 1 ||
+      bridgeContract > toolContractVersion)
+  )
     problems.push(
       fail(
         "FIELD",
-        "preload 已在第 2 代工具契约里移除：工具页面不再有 Node 侧桥接层，靠它 require 的包在新宿主里跑不起来。",
-        "纯 JS / WASM 依赖改用 build（npx esbuild src/main.js --bundle --format=esm --outfile=app.js）；确实需要原生模块、非 HTTP 协议或真正的常驻进程时改用 runtime + bin/；都不需要就删掉这个字段。",
+        "这个安装包声明了宿主不支持的工具桥接版本。",
+        "检查 bridgeContract，或升级 AAW 后再导入。",
+        "bridgeContract",
+      ),
+    );
+
+  const preload =
+    typeof tool.preload === "string"
+      ? tool.preload.replace(/^\.\//, "")
+      : undefined;
+  if (
+    tool.preload !== undefined &&
+    (!preload ||
+      !safeSourcePath(preload) ||
+      !/\.(?:js|cjs)$/.test(preload) ||
+      tool.runtime !== undefined ||
+      tool.build !== undefined ||
+      (bridgeContract !== undefined && bridgeContract !== 1))
+  )
+    problems.push(
+      fail(
+        "FIELD",
+        "旧 preload 必须是工具包内的 JS 入口，并使用第 1 代桥接。",
+        "检查入口路径及桥接版本。新工具可声明 build 或 runtime。",
         "preload",
       ),
     );
@@ -909,6 +936,8 @@ export function validateToolPackage(value: unknown): ToolValidation {
       ...(tool.requires === undefined
         ? {}
         : { requires: normalizeRequires(tool.requires) }),
+      ...(typeof bridgeContract === "number" ? { bridgeContract } : {}),
+      ...(preload === undefined ? {} : { preload }),
       ...(tool.needsSelection === true
         ? { needsSelection: true as const }
         : {}),

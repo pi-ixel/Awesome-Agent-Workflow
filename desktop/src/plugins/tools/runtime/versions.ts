@@ -130,6 +130,7 @@ export function missingEntryFiles(
   if (out && !present.has(out)) missing.push(out);
   const entry = tool.runtime?.entry?.replace(/^\.\//, "");
   if (entry && !present.has(entry)) missing.push(entry);
+  if (tool.preload && !present.has(tool.preload)) missing.push(tool.preload);
   return missing;
 }
 
@@ -259,9 +260,16 @@ function requiredEntries(manifest: Record<string, unknown>): readonly string[] {
   };
   const out = pick("build", "out");
   const entry = pick("runtime", "entry");
-  return [out, entry, entry ? undefined : toolProjectFileNames.html].filter(
-    (name): name is string => !!name,
-  );
+  const preload =
+    typeof manifest.preload === "string"
+      ? manifest.preload.replace(/^\.\//, "")
+      : undefined;
+  return [
+    out,
+    entry,
+    preload,
+    entry ? undefined : toolProjectFileNames.html,
+  ].filter((name): name is string => !!name);
 }
 
 /**

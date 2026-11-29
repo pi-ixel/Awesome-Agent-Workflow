@@ -215,6 +215,8 @@ export function contentSignature(tool: ToolPackage): string {
     actions: tool.actions ?? null,
     settingsSchema: tool.settingsSchema ?? null,
     requires: tool.requires ?? null,
+    bridgeContract: tool.bridgeContract ?? null,
+    preload: tool.preload ?? null,
     needsSelection: tool.needsSelection ?? null,
     background: tool.background ?? null,
     build: tool.build ?? null,

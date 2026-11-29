@@ -342,14 +342,21 @@ it("validates the build and runtime declarations", () => {
   ).toThrow("不能同时声明");
 });
 
-it("rejects preload with a hint that names both replacements", () => {
-  // 第 2 代契约删掉了 preload。这条不再"宽容解析"，而是明确拦下并写清改法——
-  // 老包如果静默装进去，用户面对的会是一个白窗口，比装不上糟得多。
+it("rejects preload entries outside the tool or with an incompatible bridge", () => {
   expect(() =>
     parseToolPackage(
-      JSON.stringify({ ...sampleTool, preload: "bridge/main.js" }),
+      JSON.stringify({ ...sampleTool, preload: "../bridge/main.js" }),
     ),
-  ).toThrow(/第 2 代/);
+  ).toThrow(/旧 preload/);
+  expect(() =>
+    parseToolPackage(
+      JSON.stringify({
+        ...sampleTool,
+        bridgeContract: 3,
+        preload: "bridge/main.js",
+      }),
+    ),
+  ).toThrow(/第 1 代桥接/);
 });
 
 it("keeps bin/ out of sourceFiles but still lands it on disk", () => {

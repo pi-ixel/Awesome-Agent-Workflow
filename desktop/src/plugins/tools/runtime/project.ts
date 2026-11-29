@@ -17,6 +17,7 @@ import {
   pathName,
 } from "../../../shared/panelPaths.ts";
 import { strToU8 } from "fflate";
+import { toolContractVersion } from "./contract.ts";
 import type { ToolPackage, ToolViolation } from "../types.ts";
 import {
   toolIdPattern,
@@ -473,6 +474,7 @@ export async function createToolProject(
     : await freeProjectDir(io, parent, input.id);
   const manifest = {
     schemaVersion: 1,
+    bridgeContract: toolContractVersion,
     id: target.id,
     name: input.name,
     version: "0.1.0",

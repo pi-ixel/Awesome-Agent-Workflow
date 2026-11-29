@@ -99,6 +99,10 @@ export interface ToolPackage {
   readonly source?: string;
   /** 对宿主契约的要求。省略即宽松放行。 */
   readonly requires?: ToolRequires;
+  /** 要使用的工具接口代际，与最低宿主要求独立。 */
+  readonly bridgeContract?: number;
+  /** 历史包的纯 JavaScript CommonJS 入口。新工具优先使用 build。 */
+  readonly preload?: string;
   /** 需要在唤起时带上可用文本（选中内容或剪切板）。声明后才会注入 `aawContext.selection`。 */
   readonly needsSelection?: boolean;
   /** 后台意图：常驻理由、是否需要定时。声明后才允许窗口关闭后继续运行。 */

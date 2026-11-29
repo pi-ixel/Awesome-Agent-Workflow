@@ -616,6 +616,7 @@ mod tests {
             name: "SSH".into(),
             background: None,
             token: "token".into(),
+            bridge: crate::tools::bridge::Binding::DEFAULT,
             carrier: "process".into(),
             settings: "{}".into(),
             keep_alive: std::sync::atomic::AtomicBool::new(false),

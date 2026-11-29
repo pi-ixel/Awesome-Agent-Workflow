@@ -160,6 +160,7 @@ pub fn start(
     dir: &std::path::Path,
     manifest: &ToolManifest,
 ) -> Result<Arc<ProcessHandle>, String> {
+    let bridge = super::bridge::Binding::resolve(manifest)?;
     let entry = manifest
         .runtime
         .as_ref()
@@ -227,7 +228,7 @@ pub fn start(
             let tool_id = tool_id.to_string();
             std::thread::spawn(move || {
                 while let Ok((method, params, id)) = worker_rx.recv() {
-                    answer(&app, &tool_id, &handle, id, &method, params);
+                    answer(&app, &tool_id, &handle, bridge, id, &method, params);
                 }
             });
         }
@@ -343,6 +344,7 @@ fn answer(
     app: &AppHandle,
     tool_id: &str,
     handle: &ProcessHandle,
+    bridge: super::bridge::Binding,
     id: Option<u64>,
     method: &str,
     params: Value,
@@ -367,7 +369,7 @@ fn answer(
             let command = format!("{cap}.{function}");
             let host = app.state::<ToolsHost>();
             let body = serde_json::to_vec(&args).unwrap_or_else(|_| b"{}".to_vec());
-            let response = super::caps::dispatch(&host, Some(app), tool_id, None, &command, &body);
+            let response = bridge.call(&host, app, tool_id, None, &command, &body);
             let payload: Value = serde_json::from_slice(response.body()).unwrap_or_else(|_| json!({ "ok": false, "error": "宿主返回了无法解析的结果。" }));
             let reply = json!({
                 "id": id.unwrap_or(0),

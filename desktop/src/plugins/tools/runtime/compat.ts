@@ -49,9 +49,8 @@ export function checkCompatibility(
   host: HostContract = currentHostContract(),
 ): readonly ToolViolation[] {
   const requires = tool.requires;
-  if (!requires) return [];
   const problems: ToolViolation[] = [];
-  const need = requires.contract;
+  const need = Math.max(tool.bridgeContract ?? 0, requires?.contract ?? 0);
   if (typeof need === "number" && need > host.contract) {
     problems.push({
       ruleId: "CONTRACT",
@@ -61,8 +60,17 @@ export function checkCompatibility(
       hint: "升级桌面端到最新版后再装；或者向作者要一个兼容旧契约的包。",
     });
   }
-  const wanted = requires.capabilities ?? [];
-  const missing = wanted.filter((name) => !host.capabilities.includes(name));
+  const wanted = requires?.capabilities ?? [];
+  const legacyNetwork =
+    host.contract >= 3 &&
+    (tool.preload !== undefined ||
+      (tool.bridgeContract !== undefined && tool.bridgeContract <= 2) ||
+      (requires?.contract !== undefined && requires.contract <= 2));
+  const missing = wanted.filter(
+    (name) =>
+      !host.capabilities.includes(name) &&
+      !(legacyNetwork && name === "network"),
+  );
   if (missing.length) {
     problems.push({
       ruleId: "CAPABILITY",
