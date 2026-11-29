@@ -1,4 +1,5 @@
-import { existsSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -12,14 +13,17 @@ const lockfile = new URL(
   import.meta.url,
 );
 const installed = new URL(
-  "../office-runtime/node_modules/.package-lock.json",
+  "../office-runtime/node_modules/.aaw-lock-hash",
   import.meta.url,
 );
+const version = createHash("sha256")
+  .update(readFileSync(lockfile))
+  .digest("hex");
 if (
   process.argv.includes("--clean") ||
   !existsSync(bin) ||
-  (statSync(installed, { throwIfNoEntry: false })?.mtimeMs ?? 0) <
-    statSync(lockfile).mtimeMs
+  !existsSync(installed) ||
+  readFileSync(installed, "utf8") !== version
 ) {
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
   const result = spawnSync(
@@ -32,5 +36,6 @@ if (
     },
   );
   if (result.status !== 0) process.exit(result.status ?? 1);
+  writeFileSync(installed, version);
 }
 if (!existsSync(bin)) throw new Error("未找到 Office 转换运行时");
