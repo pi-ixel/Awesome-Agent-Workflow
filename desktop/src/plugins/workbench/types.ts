@@ -126,7 +126,7 @@ export interface PanelViewProps extends ProjectViewProps {
   readonly project: string;
   readonly tab: PanelTab | undefined;
   readonly visible: boolean;
-  openPath: (path: string, line?: number) => void;
+  openPath: (path: string, line?: number, anchor?: HTMLElement) => void;
 }
 
 export interface WorkbenchLauncher {
@@ -232,6 +232,7 @@ export interface WorkbenchContributions {
   pathResolvers: {
     id: string;
     label: string;
+    Icon?: ComponentType<{ className?: string }>;
     supports(target: NavigationTarget): boolean;
     resolve(target: NavigationTarget, project: string, line?: number): PanelTab;
   };

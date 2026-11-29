@@ -270,11 +270,11 @@ function ProjectPanel({
     [],
   );
   const openPath = useCallback(
-    (path: string, line?: number): void => {
+    (path: string, line?: number, anchor?: HTMLElement): void => {
       if (!openWorkbenchPath) return;
       const generation = ++request.current;
       const isCurrent = () => generation === request.current;
-      void openWorkbenchPath(project, path, line, isCurrent)
+      void openWorkbenchPath(project, path, line, isCurrent, { anchor })
         .then((opened) => {
           if (opened && isCurrent()) setError(null);
         })

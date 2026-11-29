@@ -1,4 +1,5 @@
 use super::model::{BrowserSpace, PageSource, Tab};
+use super::preview::LocalPreview;
 use super::runtime::BrowserRuntime;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,6 +32,8 @@ pub struct BrowserHost {
     pub cleanup: Mutex<super::data::CleanupCoordinator>,
     pub partition_generations: Mutex<BTreeMap<String, super::data::PartitionGeneration>>,
     pub partitions: Mutex<std::collections::BTreeSet<super::data::PartitionRecord>>,
+    #[cfg(windows)]
+    pub(super) local_preview_opening: tokio::sync::Mutex<()>,
     agent_control: AtomicBool,
 }
 
@@ -47,6 +50,8 @@ impl Default for BrowserHost {
             cleanup: Mutex::new(super::data::CleanupCoordinator::default()),
             partition_generations: Mutex::new(BTreeMap::new()),
             partitions: Mutex::new(std::collections::BTreeSet::new()),
+            #[cfg(windows)]
+            local_preview_opening: tokio::sync::Mutex::new(()),
             agent_control: AtomicBool::new(true),
         }
     }
@@ -434,19 +439,42 @@ pub async fn create_tab_for(
     bounds: NativeBounds,
     source: PageSource,
 ) -> Result<Tab, String> {
-    super::data::ensure_partition_available(host, session_id)?;
     let url = validate_navigation_target(url)?;
+    create_validated_tab(app, host, session_id, &url, bounds, source, None).await
+}
+
+#[cfg(windows)]
+pub(super) async fn create_local_tab(
+    app: &AppHandle,
+    host: &BrowserHost,
+    session_id: &str,
+    preview: LocalPreview,
+    bounds: NativeBounds,
+) -> Result<Tab, String> {
+    let url = preview.url.to_string();
+    create_validated_tab(app, host, session_id, &url, bounds, PageSource::User, Some(preview)).await
+}
+
+async fn create_validated_tab(
+    app: &AppHandle,
+    host: &BrowserHost,
+    session_id: &str,
+    url: &str,
+    bounds: NativeBounds,
+    source: PageSource,
+    preview: Option<LocalPreview>,
+) -> Result<Tab, String> {
+    super::data::ensure_partition_available(host, session_id)?;
     validate_native_bounds(bounds.width, bounds.height)?;
-    host.runtime
-        .lock()
-        .map_err(|_| "BROWSER_LOCK_FAILED")?
-        .assert_session_control(session_id, source)?;
-    let tab = host
-        .runtime
-        .lock()
-        .map_err(|_| "BROWSER_LOCK_FAILED")?
-        .create_tab(session_id, &url)?;
-    match create_native_tab(app, host, tab.clone(), &url, bounds).await {
+    let tab = {
+        let mut runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        runtime.assert_session_control(session_id, source)?;
+        match preview {
+            Some(preview) => runtime.create_tab_with_preview(session_id, url, Some(preview))?,
+            None => runtime.create_tab(session_id, url)?,
+        }
+    };
+    match create_native_tab(app, host, tab.clone(), url, bounds).await {
         Ok(tab) => Ok(tab),
         Err(error) => {
             host.runtime
@@ -479,7 +507,7 @@ async fn create_native_tab(
     #[cfg(windows)]
     let profile = super::profile::SessionProfile::for_session(app, session_id, true)?;
     #[cfg(windows)]
-    let initial_url = if profile.name.is_some() { "about:blank" } else { url };
+    let initial_url = if profile.name.is_some() || tab.local_preview.is_some() { "about:blank" } else { url };
     #[cfg(not(windows))]
     let initial_url = url;
     let popup_app = app.clone();
@@ -489,6 +517,12 @@ async fn create_native_tab(
     let page_session = session_id.to_owned();
     let page_tab = tab.tab_id.clone();
     let page_generation = tab.generation;
+    let navigation_app = app.clone();
+    let navigation_session = session_id.to_owned();
+    let navigation_tab = tab.tab_id.clone();
+    let local = tab.local_preview.clone();
+    let local_enabled = std::sync::Arc::new(AtomicBool::new(local.is_some()));
+    let navigation_enabled = local_enabled.clone();
     let builder = WebviewBuilder::new(
         label.clone(),
         WebviewUrl::External(initial_url.parse().map_err(|_| "INVALID_URL")?),
@@ -503,7 +537,25 @@ async fn create_native_tab(
     .initialization_script(control_bridge_script(session_id, &tab.tab_id))
     .initialization_script(agent_glass_script())
     .zoom_hotkeys_enabled(true)
-    .on_navigation(|target| validate_navigation_target(target.as_str()).is_ok())
+    .on_navigation(move |target| {
+        if target.scheme() == "file" {
+            return navigation_enabled.load(Ordering::Acquire)
+                && local.as_ref().is_some_and(|local| local.allows(target));
+        }
+        if validate_navigation_target(target.as_str()).is_err() {
+            return false;
+        }
+        if matches!(target.scheme(), "http" | "https")
+            && navigation_enabled.swap(false, Ordering::AcqRel)
+            && let Ok(mut runtime) = navigation_app.state::<BrowserHost>().runtime.lock()
+            && let Some(tab) = runtime.spaces.get_mut(&navigation_session)
+                .and_then(|space| space.tabs.get_mut(&navigation_tab))
+                .filter(|tab| tab.generation == page_generation)
+        {
+            tab.local_preview = None;
+        }
+        true
+    })
     .on_new_window(move |target, _features| {
         if validate_navigation_target(target.as_str()).is_ok() {
             let _ = popup_app.emit(
@@ -542,6 +594,10 @@ async fn create_native_tab(
         created.hide().map_err(|error| error.to_string())?;
         #[cfg(windows)]
         profile.verify(&created).await?;
+        #[cfg(windows)]
+        if let Some(local) = tab.local_preview.clone() {
+            super::webview2::guard_local_files(&created, local, local_enabled).await?;
+        }
         let (agent_active, manual_takeover) = {
             let runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
             let space = runtime.spaces.get(session_id).ok_or("SESSION_NOT_FOUND")?;
@@ -571,7 +627,7 @@ async fn create_native_tab(
         super::download::register_native(app, &created, session_id, &tab.tab_id, tab.generation)?;
         super::evidence::call_cdp(&created, "Page.enable", serde_json::json!({})).await?;
         #[cfg(windows)]
-        if profile.name.is_some() && initial_url != url {
+        if initial_url != url {
             created.navigate(url.parse().map_err(|_| "INVALID_URL")?)
                 .map_err(|error| error.to_string())?;
         }
@@ -613,12 +669,22 @@ pub async fn browser_recover_tab(
     tab_id: String,
     bounds: NativeBounds,
 ) -> Result<Tab, String> {
+    recover_tab_for(&app, &state, &session_id, &tab_id, bounds).await
+}
+
+pub(super) async fn recover_tab_for(
+    app: &AppHandle,
+    state: &BrowserHost,
+    session_id: &str,
+    tab_id: &str,
+    bounds: NativeBounds,
+) -> Result<Tab, String> {
     validate_native_bounds(bounds.width, bounds.height)?;
     state
         .runtime
         .lock()
         .map_err(|_| "BROWSER_LOCK_FAILED")?
-        .assert_session_control(&session_id, PageSource::User)?;
+        .assert_session_control(session_id, PageSource::User)?;
     let key = format!("{session_id}::{tab_id}");
     if let Some(label) = state
         .labels
@@ -634,23 +700,23 @@ pub async fn browser_recover_tab(
         .lock()
         .map_err(|_| "BROWSER_LOCK_FAILED")?
         .spaces
-        .get(&session_id)
-        .and_then(|space| space.tabs.get(&tab_id))
+        .get(session_id)
+        .and_then(|space| space.tabs.get(tab_id))
         .and_then(|tab| tab.committed_url.clone())
         .ok_or("TAB_NOT_FOUND")?;
     let tab = state
         .runtime
         .lock()
         .map_err(|_| "BROWSER_LOCK_FAILED")?
-        .recover_tab(&session_id, &tab_id)?;
-    match create_native_tab(&app, &state, tab, &url, bounds).await {
+        .recover_tab(session_id, tab_id)?;
+    match create_native_tab(app, state, tab, &url, bounds).await {
         Ok(tab) => Ok(tab),
         Err(error) => {
             let _ = state
                 .runtime
                 .lock()
                 .map_err(|_| "BROWSER_LOCK_FAILED")?
-                .crash_tab(&session_id, &tab_id);
+                .crash_tab(session_id, tab_id);
             Err(error)
         }
     }
@@ -664,21 +730,31 @@ pub fn browser_navigate(
     tab_id: String,
     url: String,
 ) -> Result<Tab, String> {
-    let url = validate_navigation_target(&url)?;
+    let url = validate_navigation_target(&url)?.parse().map_err(|_| "INVALID_URL")?;
+    navigate_user_tab_to(&app, &state, &session_id, &tab_id, url)
+}
+
+pub(super) fn navigate_user_tab_to(
+    app: &AppHandle,
+    state: &BrowserHost,
+    session_id: &str,
+    tab_id: &str,
+    url: tauri::Url,
+) -> Result<Tab, String> {
     state
         .runtime
         .lock()
         .map_err(|_| "BROWSER_LOCK_FAILED")?
-        .assert_session_control(&session_id, PageSource::User)?;
-    let webview = find_webview(&app, &state, &session_id, &tab_id)?;
+        .assert_session_control(session_id, PageSource::User)?;
+    let webview = find_webview(app, state, session_id, tab_id)?;
     webview
-        .navigate(url.parse().map_err(|_| "INVALID_URL")?)
+        .navigate(url)
         .map_err(|error| error.to_string())?;
     let runtime = state.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
     let tab = runtime
         .spaces
-        .get(&session_id)
-        .and_then(|space| space.tabs.get(&tab_id))
+        .get(session_id)
+        .and_then(|space| space.tabs.get(tab_id))
         .ok_or("ACCESS_DENIED")?;
     Ok(tab.clone())
 }

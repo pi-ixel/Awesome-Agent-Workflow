@@ -66,6 +66,7 @@ export interface BrowserRestoreSnapshot {
 
 export interface BrowserHost {
   isAvailable(): boolean;
+  isLocalHtmlAvailable(): boolean;
   readRestore(scope: BrowserRestoreScope): Promise<BrowserRestoreSnapshot>;
   saveRestore(
     scope: BrowserRestoreScope,
@@ -90,6 +91,11 @@ export interface BrowserHost {
   createTab(
     sessionId: string,
     url: string,
+    bounds: BrowserBounds,
+  ): Promise<BrowserTab>;
+  openHtmlPreview(
+    sessionId: string,
+    path: string,
     bounds: BrowserBounds,
   ): Promise<BrowserTab>;
   recoverTab(

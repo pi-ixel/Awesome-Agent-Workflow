@@ -99,6 +99,7 @@
     "targets": [
       "apply/panels/\"browser\"/Icon → shared/ui/icons.tsx#GlobeIcon",
       "apply/panels/\"browser\"/View → (inline)",
+      "apply/pathResolvers/\"browser\"/Icon → shared/ui/icons.tsx#GlobeIcon",
       "apply/settings/\"browser\"/Icon → shared/ui/icons.tsx#GlobeIcon",
       "apply/settings/\"browser\"/View → (inline)"
     ]
@@ -293,7 +294,8 @@
       "documentPanels/\"directory\"/View → (inline)",
       "documentPanels/\"file\"/View → (inline)",
       "documentPanels/fileTreeId/Icon → shared/ui/icons.tsx#FolderGlyph",
-      "documentPanels/fileTreeId/View → (inline)"
+      "documentPanels/fileTreeId/View → (inline)",
+      "registerDocumentPaths/pathResolvers/\"documents-html-source\"/Icon → shared/ui/icons.tsx#FileIcon"
     ]
   },
   "plugins/git/ui/GitDiffView.tsx": {
@@ -1262,10 +1264,6 @@
     "definitions": {
       "提示与确认": ["CloseConfirmModal", "ExitOverlay"]
     },
-    "targets": []
-  },
-  "plugins/workbench/ui/OpenWithDialog.tsx": {
-    "definitions": { "选择控件": ["OpenWithDialog"] },
     "targets": []
   },
   "plugins/workbench/ui/CloseGuard.tsx": {

@@ -34,8 +34,8 @@ import type { FileTreeGitStatus, FileTreeRow } from "./model.ts";
 export interface FileTreeRowHandlers {
   onSelect: (row: FileTreeRow) => void;
   onToggleDirectory: (row: FileTreeRow) => void;
-  onOpenFile: (row: FileTreeRow) => void;
-  onOpenContextMenu: (row: FileTreeRow, x: number, y: number) => void;
+  onOpenFile: (row: FileTreeRow, anchor: HTMLElement) => void;
+  onOpenContextMenu: (row: FileTreeRow, x: number, y: number, anchor: HTMLElement) => void;
 }
 
 export function FileTreeRow({
@@ -94,7 +94,7 @@ export function FileTreeRow({
       return;
     }
     if (isDeleted) return;
-    handlers.onOpenFile(row);
+    handlers.onOpenFile(row, event.currentTarget);
   };
 
   const rowElement = (
@@ -120,20 +120,20 @@ export function FileTreeRow({
       onClick={handleRowClick}
       onContextMenu={(event) => {
         handlers.onSelect(row);
-        handlers.onOpenContextMenu(row, event.clientX, event.clientY);
+        handlers.onOpenContextMenu(row, event.clientX, event.clientY, event.currentTarget);
       }}
       onKeyDown={(event) => {
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
           event.preventDefault();
           const bounds = event.currentTarget.getBoundingClientRect();
-          handlers.onOpenContextMenu(row, bounds.left, bounds.bottom);
+          handlers.onOpenContextMenu(row, bounds.left, bounds.bottom, event.currentTarget);
           return;
         }
         if (event.key === "Enter") {
           event.preventDefault();
           handlers.onSelect(row);
           if (isDirectory) handlers.onToggleDirectory(row);
-          else if (!isDeleted) handlers.onOpenFile(row);
+          else if (!isDeleted) handlers.onOpenFile(row, event.currentTarget);
           return;
         }
         if (isDirectory && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {

@@ -1,0 +1,173 @@
+use super::{
+    host::{BrowserHost, NativeBounds},
+    model::Tab,
+};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, State, Url};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct LocalPreview {
+    pub(super) entry: PathBuf,
+    root: PathBuf,
+    pub(super) url: Url,
+}
+
+fn is_local_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut parts = path.components();
+        path.is_absolute()
+            && matches!(parts.next(), Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+            && parts.all(|part| !part.as_os_str().to_string_lossy().contains(':'))
+    }
+    #[cfg(not(windows))]
+    path.is_absolute()
+}
+
+fn url_path(url: &Url) -> Option<PathBuf> {
+    if url.scheme() != "file" || url.host_str().is_some() {
+        return None;
+    }
+    let path = url.to_file_path().ok()?;
+    is_local_path(&path).then_some(path)
+}
+
+fn within_root(path: &Path, root: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|relative| {
+        !relative.as_os_str().is_empty()
+            && relative
+                .components()
+                .all(|part| !part.as_os_str().to_string_lossy().starts_with('.'))
+    })
+}
+
+impl LocalPreview {
+    fn prepare(target: &str) -> Result<Self, String> {
+        let input = if target
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"))
+        {
+            Some(Url::parse(target).map_err(|_| "无效的本地文件地址")?)
+        } else {
+            None
+        };
+        let path = match &input {
+            Some(url) => url_path(url).ok_or("只支持本机磁盘上的 HTML 文件")?,
+            None => PathBuf::from(target),
+        };
+        if !is_local_path(&path) {
+            return Err("只支持本机磁盘上的 HTML 文件".into());
+        }
+        let root = path
+            .parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .filter(|root| is_local_path(root))
+            .ok_or("找不到 HTML 文件所在目录")?;
+        let entry = path.canonicalize().map_err(|_| "无法访问 HTML 文件")?;
+        if !within_root(&entry, &root)
+            || !entry
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("html"))
+            || !entry.is_file()
+        {
+            return Err("无法打开 HTML 文件".into());
+        }
+        let mut url = Url::from_file_path(crate::panel_files::display_path(&entry))
+            .map_err(|_| "无效的本地文件地址")?;
+        if let Some(input) = input {
+            url.set_query(input.query());
+            url.set_fragment(input.fragment());
+        }
+        Ok(Self { entry, root, url })
+    }
+
+    pub(super) fn allows(&self, url: &Url) -> bool {
+        url_path(url)
+            .and_then(|path| path.canonicalize().ok())
+            .is_some_and(|path| within_root(&path, &self.root) && path.is_file())
+    }
+}
+
+#[tauri::command]
+pub async fn browser_open_html_preview(
+    app: AppHandle,
+    state: State<'_, BrowserHost>,
+    session_id: String,
+    path: String,
+    bounds: NativeBounds,
+) -> Result<Tab, String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (app, state, session_id, path, bounds);
+        Err("当前平台不支持受限的本地 HTML 预览".into())
+    }
+    #[cfg(windows)]
+    {
+        use super::host::{create_local_tab, navigate_user_tab_to, recover_tab_for};
+        use super::model::TabLifecycle;
+
+        let preview = tauri::async_runtime::spawn_blocking(move || LocalPreview::prepare(&path))
+            .await
+            .map_err(|error| error.to_string())??;
+        let _opening = state.local_preview_opening.lock().await;
+        let previous = state
+            .runtime
+            .lock()
+            .map_err(|_| "BROWSER_LOCK_FAILED")?
+            .spaces
+            .get(&session_id)
+            .and_then(|space| {
+                space.tabs.values().find(|tab| {
+                    matches!(tab.lifecycle, TabLifecycle::Ready | TabLifecycle::Crashed)
+                        && tab
+                            .local_preview
+                            .as_ref()
+                            .is_some_and(|local| local.entry == preview.entry)
+                })
+            })
+            .map(|tab| (tab.tab_id.clone(), tab.lifecycle.clone()));
+        if let Some((tab_id, lifecycle)) = previous {
+            if lifecycle == TabLifecycle::Crashed {
+                recover_tab_for(&app, &state, &session_id, &tab_id, bounds).await?;
+            }
+            return navigate_user_tab_to(&app, &state, &session_id, &tab_id, preview.url);
+        }
+        create_local_tab(&app, &state, &session_id, preview, bounds).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_html_urls_round_trip_and_assets_stay_in_the_preview_directory() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("site");
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let entry = root.join("页面 #1.html");
+        std::fs::write(&entry, "page").unwrap();
+        std::fs::write(root.join("assets/style.css"), "body {}").unwrap();
+        std::fs::write(root.join(".env"), "private").unwrap();
+        std::fs::write(fixture.path().join("private.txt"), "private").unwrap();
+        let preview = LocalPreview::prepare(entry.to_str().unwrap()).unwrap();
+        assert_eq!(preview.url.scheme(), "file");
+        assert!(preview.url.as_str().contains("%23"));
+        assert_eq!(
+            LocalPreview::prepare(preview.url.as_str()).unwrap(),
+            preview
+        );
+        assert!(preview.allows(&preview.url.join("assets/style.css").unwrap()));
+        assert!(!preview.allows(&preview.url.join("../private.txt").unwrap()));
+        assert!(!preview.allows(&preview.url.join("./.env").unwrap()));
+        assert!(!preview.allows(&Url::parse("file://server/share/index.html").unwrap()));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(fixture.path().join("private.txt"), root.join("alias.txt"))
+                .unwrap();
+            assert!(!preview.allows(&preview.url.join("alias.txt").unwrap()));
+        }
+    }
+}

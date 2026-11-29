@@ -3,6 +3,25 @@ import type { Context } from "cordis";
 import { apply } from "../../../src/plugins/browser/ui/workbench.tsx";
 import { decodeAnnotationMessage } from "../../../src/plugins/project/composer/annotationMessage.ts";
 import { browserElement } from "../../helpers/browserElement.ts";
+import type { WorkbenchContributions } from "../../../src/plugins/workbench/types.ts";
+
+it("浏览器插件注册本机 HTML 和网页地址的打开方式", () => {
+  const register = vi.fn();
+  const ctx = {
+    host: { browser: { isLocalHtmlAvailable: () => true } },
+    workbench: { register },
+    effect: (callback: () => unknown, name: string) => {
+      if (name === "browser:path-resolver") callback();
+    },
+  } as unknown as Context;
+  apply(ctx);
+  const resolver = register.mock.calls[0]?.[1] as WorkbenchContributions["pathResolvers"];
+  expect(resolver.label).toBe("在内嵌浏览器打开");
+  expect(resolver.supports({ kind: "file", path: "C:/workspace/index.HTML" })).toBe(true);
+  expect(resolver.supports({ kind: "file", path: "//aaw-remote/host/index.html" })).toBe(false);
+  expect(resolver.supports({ kind: "file", path: "C:/workspace/index.md" })).toBe(false);
+  expect(resolver.supports({ kind: "url", path: "http://localhost:5173/" })).toBe(true);
+});
 
 describe("TD-024-A02 原生即时接管后的 ACP 后台取消", () => {
   it("只取消当前项目、当前 Agent、当前运行会话", async () => {

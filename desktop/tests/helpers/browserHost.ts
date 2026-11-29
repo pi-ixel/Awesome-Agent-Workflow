@@ -32,6 +32,7 @@ export function createTestBrowserHost(): TestBrowserHost {
     forgetRestore: () => Promise.resolve(),
     migrateLegacyRestores: () => () => {},
     isAvailable: () => true,
+    isLocalHtmlAvailable: () => true,
     agentControlEnabled: () => Promise.resolve(controlEnabled),
     setAgentControl: (enabled) => {
       controlEnabled = enabled;
@@ -57,6 +58,7 @@ export function createTestBrowserHost(): TestBrowserHost {
     closeSession: () => Promise.resolve([]),
     createSpace: () => Promise.reject(new Error("NOT_IMPLEMENTED")),
     createTab: () => Promise.reject(new Error("NOT_IMPLEMENTED")),
+    openHtmlPreview: () => Promise.reject(new Error("NOT_IMPLEMENTED")),
     recoverTab: () => Promise.reject(new Error("NOT_IMPLEMENTED")),
     navigate: () => Promise.reject(new Error("NOT_IMPLEMENTED")),
     back: () => Promise.resolve(),

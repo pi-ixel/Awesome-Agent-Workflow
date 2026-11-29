@@ -12,6 +12,7 @@ pub mod mcp;
 pub mod model;
 pub mod native_dialog;
 pub mod outcome;
+pub mod preview;
 pub mod runtime;
 pub mod restore;
 pub mod security;

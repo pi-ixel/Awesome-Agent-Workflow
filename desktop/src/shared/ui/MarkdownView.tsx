@@ -498,7 +498,7 @@ interface ReplyFiles {
   readonly canOpenUrl?: (url: string) => boolean;
   readonly root?: string;
   readonly verify?: (root: string, path: string) => Promise<{ path: string; kind: "file" | "directory" | "url" } | null>;
-  readonly open?: (path: string, line?: number) => void | Promise<void>;
+  readonly open?: (path: string, line?: number, anchor?: HTMLElement) => void | Promise<void>;
 }
 const ReplyFilesContext = createContext<ReplyFiles | undefined>(undefined);
 
@@ -531,10 +531,10 @@ function VerifiedReplyFile({ reference, children, isAbsolute = false, inTextBloc
       type="button"
       className={inTextBlock ? "[white-space:inherit]" : "inline-flex max-w-full items-baseline gap-1 wrap-anywhere align-baseline"}
       data-hint={path}
-      onClick={() => {
+      onClick={(event) => {
         if (!open) return;
         const request = active.current;
-        void Promise.resolve(open(path, reference.line)).catch(async () => {
+        void Promise.resolve(open(path, reference.line, event.currentTarget)).catch(async () => {
           if (!lookup || !request || request.signal.aborted) return;
           const target = await lookup.verify(lookup.root, path).catch(() => null);
           if (!request.signal.aborted) setAvailable(target ? { lookup, directory: target.kind === "directory" } : null);
@@ -729,7 +729,7 @@ function buildMarkdownComponents(options: {
   fileBase?: string;
   replyFileRoot?: string;
   canOpenUrl?: ReplyFiles["canOpenUrl"];
-  onOpenFile?: (path: string, line?: number) => void;
+  onOpenFile?: (path: string, line?: number, anchor?: HTMLElement) => void;
   onOpenExternal?: (url: string) => Promise<void>;
   assetUrl?: (path: string) => string | undefined;
   renderLocalImage?: (src: string, alt: string) => ReactNode;
@@ -821,7 +821,7 @@ function buildMarkdownComponents(options: {
               type="button"
               className="inline-flex max-w-full items-baseline gap-1 wrap-anywhere align-baseline"
               data-hint={reference.path}
-              onClick={() => onOpenFile(reference.path, reference.line)}
+              onClick={(event) => onOpenFile(reference.path, reference.line, event.currentTarget)}
             >
               <FileIcon className="ui-icon-16 shrink-0 self-center" />
               <span className="min-w-0 self-baseline">{label}</span>
@@ -1035,7 +1035,7 @@ function MarkdownViewBase({
   readonly fileRoot?: string;
   readonly fileBase?: string;
   readonly replyFiles?: ReplyFiles;
-  readonly onOpenFile?: (path: string, line?: number) => void;
+  readonly onOpenFile?: (path: string, line?: number, anchor?: HTMLElement) => void;
   readonly onOpenExternal?: (url: string) => Promise<void>;
   readonly assetUrl?: (path: string) => string | undefined;
   readonly renderLocalImage?: (src: string, alt: string) => ReactNode;
