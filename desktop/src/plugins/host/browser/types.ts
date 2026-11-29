@@ -115,6 +115,8 @@ export interface BrowserHost {
     bounds: BrowserBounds,
   ): Promise<void>;
   setVisible(sessionId: string, tabId: string, visible: boolean): Promise<void>;
+  setOcclusion?(sessionId: string, tabId: string, overlays: readonly BrowserBounds[]): Promise<void>;
+  onNativePointer?(receive: (event: { sessionId: string; tabId: string }) => void): Promise<() => void>;
   setZoom(sessionId: string, tabId: string, zoom: number): Promise<void>;
   snapshot(sessionId: string): Promise<BrowserSpace>;
   createMcpEndpoint(options?: { inspection: boolean }): Promise<BrowserMcpEndpoint>;

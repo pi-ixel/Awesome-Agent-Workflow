@@ -5,6 +5,7 @@ import { createStore } from "zustand";
 import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
 import type { SessionItem } from "../../src/plugins/project/conversation/types.ts";
 import { SessionView } from "../../src/plugins/project/conversation/ui/SessionView.tsx";
+import { FullViewHost } from "../../src/plugins/workbench/ui/right-panel/FullViewHost.tsx";
 import type { SessionStatusViewState } from "../../src/plugins/project/types.ts";
 import { ProjectPreferencesContext } from "../../src/plugins/project/ui/preferencesView.tsx";
 import {
@@ -267,7 +268,10 @@ export function RightPanelFixture() {
     for (const header of projectHeaders) workbench.register("headers", header);
   }
   workbench.panels.getState().tool(path, "files");
-  workbench.panels.getState().collapse(path);
+  if (params.has("floating-chat"))
+    workbench.panels.getState().fullViewOpen(path, "side-pane");
+  else
+    workbench.panels.getState().collapse(path);
   if (params.has("activity-rail")) {
     const unread = createStore(() => ({ count: 101 }));
     workbench.register("sidebar", {
@@ -315,7 +319,11 @@ export function RightPanelFixture() {
       )}
       <div className="min-h-0 flex-1 overflow-hidden">
         <PanelWorkspace project={path} enabled>
-          {OverviewPage ? <OverviewPage project={path} /> : conversation}
+          {params.has("floating-chat") ? (
+            <FullViewHost project={path}>{conversation}</FullViewHost>
+          ) : OverviewPage ? (
+            <OverviewPage project={path} />
+          ) : conversation}
         </PanelWorkspace>
       </div>
     </div>

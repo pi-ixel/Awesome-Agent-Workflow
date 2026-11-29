@@ -1,176 +1,50 @@
-import { IconButton } from "../../../../shared/ui/IconButton.tsx";
-import type { PanelFullView } from "../../layout/types.ts";
-import { useLayoutMotion } from "../../../../shared/ui/controls/useLayoutMotion.ts";
-import "./FullViewHost.css";
-import { PageVisibility } from "../../../../shared/ui/PageVisibility.ts";
-import { useRightPanelValue, readRightPanel, useWorkbenchLayout } from "../bindings/layoutView.ts";
-/**
- * 完整视图宿主（ZCode side-pane-full-view/ConversationHost.tsx:412-608 移植）。
- * 包住中央内容区唯一的 SessionView 实例，只改变定位方式，不移动 DOM、不重挂载：
- * - normal：静态布局，与原布局一致；
- * - conversation：fixed 铺满 slot（右栏内容区，tab 条下方容器），对话全宽；
- * - floating：fixed 浮在 slot 内的吸附位置，收起态只露出底部输入区。
- * 几何值是 DOM 布局投影，直接写到宿主 style，不进入 React state，
- * 避免每次测量重渲染对话树（ConversationHost.tsx:2-6 同款约定）。
- *
- * 范围裁剪（对齐规格）：回答气泡（:431-461）、阻塞交互自动恢复（:288-297）、
- * ConversationPanePresentationContext（desktop 经 [data-composer-dock] 直测
- * 输入区高度）与把手 DropdownMenu（专用钮承担）不移植。
- */
 import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
-  type FocusEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { Spinner } from "../../../../shared/ui/controls.tsx";
+import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import {
-  ChevronDownIcon,
-  ChevronUpIcon,
-  GripVerticalIcon,
+  FolderGlyph,
   MessageCircleIcon,
   MinusIcon,
 } from "../../../../shared/ui/icons.tsx";
-import { emptyPanel } from "../../layout/rightPanelStore.ts";
+import { PageVisibility } from "../../../../shared/ui/PageVisibility.ts";
 import { pathKey } from "../../../../shared/panelPaths.ts";
-import { useLogger } from "../../../../shared/logging/react.ts";
+import { useLayoutMotion } from "../../../../shared/ui/controls/useLayoutMotion.ts";
+import { emptyPanel } from "../../layout/rightPanelStore.ts";
+import type { PanelFullView } from "../../layout/types.ts";
+import {
+  readRightPanel,
+  useRightPanelValue,
+  useWorkbenchLayout,
+} from "../bindings/layoutView.ts";
+import {
+  FullViewConversationContext,
+  useRightPanelSlot,
+  type FullViewConversationInfo,
+} from "./fullViewContext.ts";
+import "./FullViewHost.css";
 
-import { useRightPanelSlot } from "./fullViewContext.ts";
-import { GHOST_ICON_SM } from "./TabOverviewPopover.tsx";
+const MARGIN = 16;
+const MAX_WIDTH = 560;
+const MAX_HEIGHT = 400;
+const BUBBLE_SIZE = 48;
 
-const FLOATING_HEADER_HEIGHT_PX = 40;
-/** 操作栏隐藏时抽屉藏在输入框后面的高度；聚焦时从这里向上滑出。 */
-const DRAWER_TUCK_UNDER_COMPOSER_PX = 16;
-const FLOATING_MARGIN_PX = 16;
-const FLOATING_WIDTH_PX = 560;
-const FLOATING_EXPANDED_MAX_HEIGHT_PX = 640;
-const FLOATING_MINIMIZED_SIZE_PX = 48;
-/** 指针移动不足该距离时，⠿ 与圆形按钮按点击处理。 */
-const FLOATING_DRAG_CLICK_THRESHOLD_PX = 4;
-const FLOATING_ANCHORS: readonly PanelFullView["anchor"][] = [
-  "top-left",
-  "top-right",
-  "left-center",
-  "right-center",
-  "bottom-left",
-  "bottom-center",
-  "bottom-right",
-];
-const DEFAULT_FLOATING_ANCHOR: PanelFullView["anchor"] = "bottom-right";
-const GEOMETRY_PROPERTIES = ["left", "top", "width", "height"] as const;
-const GEOMETRY_VARIABLES = [
-  "--side-pane-full-view-frame-width",
-  "--side-pane-full-view-pane-height",
-  "--side-pane-full-view-clip-height",
-  "--side-pane-full-view-drawer-height",
-] as const;
+type Mode = "normal" | "conversation" | "floating";
+type Floating = PanelFullView["floating"];
+type Position = { left: number; bottom: number };
 
-interface FloatingRect {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-}
-interface FloatingPosition {
-  readonly left: number;
-  readonly top: number;
-}
-interface DragSession {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  origin: FloatingPosition;
-  moved: boolean;
+function clamp(value: number, maximum: number): number {
+  return Math.min(Math.max(0, maximum), Math.max(0, value));
 }
 
-function resolveFloatingWidth(slotWidth: number): number {
-  return Math.max(0, Math.min(FLOATING_WIDTH_PX, slotWidth - FLOATING_MARGIN_PX * 2));
-}
-function resolveFloatingExpandedHeight(slotHeight: number): number {
-  return Math.max(
-    0,
-    Math.min(FLOATING_EXPANDED_MAX_HEIGHT_PX, slotHeight - FLOATING_MARGIN_PX * 2),
-  );
-}
-function clampFloatingPosition(
-  position: FloatingPosition,
-  slot: FloatingRect,
-  size: { width: number; height: number },
-): FloatingPosition {
-  const maxLeft = slot.left + slot.width - size.width;
-  const maxTop = slot.top + slot.height - size.height;
-  return {
-    left: Math.max(slot.left, Math.min(position.left, maxLeft)),
-    top: Math.max(slot.top, Math.min(position.top, maxTop)),
-  };
-}
-function resolveFloatingPosition(
-  anchor: PanelFullView["anchor"],
-  slot: FloatingRect,
-  size: { width: number; height: number },
-): FloatingPosition {
-  const m = FLOATING_MARGIN_PX;
-  const horizontal = anchor.includes("left")
-    ? "start"
-    : anchor.includes("right")
-      ? "end"
-      : "center";
-  const vertical = anchor.startsWith("top")
-    ? "start"
-    : anchor.startsWith("bottom")
-      ? "end"
-      : "center";
-  const left =
-    horizontal === "start"
-      ? slot.left + m
-      : horizontal === "end"
-        ? slot.left + slot.width - m - size.width
-        : slot.left + (slot.width - size.width) / 2;
-  const top =
-    vertical === "start"
-      ? slot.top + m
-      : vertical === "end"
-        ? slot.top + slot.height - m - size.height
-        : slot.top + (slot.height - size.height) / 2;
-  return clampFloatingPosition({ left, top }, slot, size);
-}
-/** 最小化与恢复之间切换的缩放原点（model.ts:109-113）。 */
-function resolveFloatingTransformOrigin(anchor: PanelFullView["anchor"]): string {
-  const x = anchor.includes("left") ? "left" : anchor.includes("right") ? "right" : "center";
-  const y = anchor.startsWith("top") ? "top" : anchor.startsWith("bottom") ? "bottom" : "center";
-  return `${x} ${y}`;
-}
-/** 松手时按「窗口当前位置与各吸附位置静止坐标」的距离选最近的吸附点。 */
-export function resolveNearestFloatingAnchor(
-  position: FloatingPosition,
-  slot: FloatingRect,
-  size: { width: number; height: number },
-): PanelFullView["anchor"] {
-  let best: PanelFullView["anchor"] = DEFAULT_FLOATING_ANCHOR;
-  let bestDistance = Number.POSITIVE_INFINITY;
-  for (const anchor of FLOATING_ANCHORS) {
-    const resting = resolveFloatingPosition(anchor, slot, size);
-    const distance = Math.hypot(
-      resting.left - position.left,
-      resting.top - position.top,
-    );
-    if (distance < bestDistance) {
-      best = anchor;
-      bestDistance = distance;
-    }
-  }
-  return best;
-}
-
-function readSlotRect(slot: HTMLElement): FloatingRect {
-  const rect = slot.getBoundingClientRect();
-  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-}
-
-/** 三态映射入口：从右栏 store 派生 mode 与浮窗参数（contract.ts:31）。 */
 export function FullViewHost({
   project,
   children,
@@ -183,466 +57,430 @@ export function FullViewHost({
     project ? (state.projects[pathKey(project)] ?? emptyPanel) : emptyPanel,
   );
   const fullView = panel.open ? panel.fullView : undefined;
-  const mode = !fullView
-    ? "normal"
-    : fullView.surface === "conversation"
-      ? "conversation"
-      : "floating";
-  const slotElement = useRightPanelSlot();
-  return (
-    <FullViewHostFrame
-      project={project}
-      targetMode={mode}
-      floating={fullView?.floating ?? "collapsed"}
-      anchor={fullView?.anchor ?? DEFAULT_FLOATING_ANCHOR}
-      slotElement={slotElement}
-      onFloatingChange={(floating) => {
-        if (project)
-          readRightPanel(workbenchLayout).fullViewPatch(project, { floating });
-      }}
-      onAnchorChange={(anchor) => {
-        if (project)
-          readRightPanel(workbenchLayout).fullViewPatch(project, { anchor });
-      }}
-    >
-      {children}
-    </FullViewHostFrame>
-  );
-}
-
-function FullViewHostFrame({
-  project,
-  targetMode,
-  floating: targetFloating,
-  anchor: targetAnchor,
-  slotElement,
-  onFloatingChange,
-  onAnchorChange,
-  children,
-}: {
-  readonly project: string | null;
-  readonly targetMode: "normal" | "conversation" | "floating";
-  readonly floating: PanelFullView["floating"];
-  readonly anchor: PanelFullView["anchor"];
-  readonly slotElement: HTMLElement | null;
-  readonly onFloatingChange: (floating: PanelFullView["floating"]) => void;
-  readonly onAnchorChange: (anchor: PanelFullView["anchor"]) => void;
-  readonly children: ReactNode;
-}) {
-  const moving = useLayoutMotion(targetMode, { scope: project });
-  const [presented, setPresented] = useState({
-    mode: targetMode, floating: targetFloating, anchor: targetAnchor,
-  });
-  const crossfade = moving && targetMode !== "conversation" && presented.mode !== "conversation";
-  const leaving = crossfade && presented.mode !== targetMode;
-  const mode = leaving ? presented.mode : targetMode;
-  const floating = leaving ? presented.floating : targetFloating;
-  const anchor = leaving ? presented.anchor : targetAnchor;
-  if (!leaving && (presented.mode !== mode || presented.floating !== floating || presented.anchor !== anchor)) {
-    setPresented({ mode, floating, anchor });
-  }
-  useEffect(() => {
-    if (!leaving) return;
-    // Keep the same chat mounted while its presentation moves to the other surface.
-    const timer = window.setTimeout(() => setPresented({
-      mode: targetMode, floating: targetFloating, anchor: targetAnchor,
-    }), 70);
-    return () => window.clearTimeout(timer);
-  }, [leaving, targetMode, targetFloating, targetAnchor]);
-  const rectLogger = useLogger("full-view-debug");
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const isFloating = mode === "floating";
-  const isMinimized = isFloating && floating === "minimized";
-  const isExpanded = isFloating && floating === "expanded";
-  const [focusWithin, setFocusWithin] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const headerVisible =
-    isFloating && !isMinimized && (isExpanded || focusWithin || dragging);
-  const dockHeightRef = useRef(0);
-  const dragRef = useRef<DragSession | null>(null);
-  const dragPositionRef = useRef<FloatingPosition | null>(null);
-  /** 上一次写入的几何是否为最小化形态；用来识别最小化与恢复之间的切换。 */
-  const appliedMinimizedRef = useRef<boolean | null>(null);
-  const applyGeometryRef = useRef<() => void>(() => {});
-
-  const resolveFrameSize = useCallback(
-    (slot: FloatingRect) => {
-      if (isMinimized) {
-        return {
-          width: FLOATING_MINIMIZED_SIZE_PX,
-          height: FLOATING_MINIMIZED_SIZE_PX,
-        };
-      }
-      const paneHeight = Math.max(
-        0,
-        resolveFloatingExpandedHeight(slot.height) - FLOATING_HEADER_HEIGHT_PX,
-      );
-      const headerHeight = headerVisible ? FLOATING_HEADER_HEIGHT_PX : 0;
-      // 收起态外层就是输入框本身；展开态输入层在抽屉内缩 1px，露出抽屉边框。
-      const clipHeight = isExpanded
-        ? Math.max(0, paneHeight - 1)
-        : Math.min(dockHeightRef.current, paneHeight);
-      const height = headerHeight + (isExpanded ? paneHeight : clipHeight);
-      return {
-        width: resolveFloatingWidth(slot.width),
-        height,
-        paneHeight: isExpanded ? clipHeight : paneHeight,
-        clipHeight,
-        // 操作栏可见时抽屉一直延伸到浮窗底边，两侧边线连续（:211-213 同款修复）。
-        drawerHeight: headerVisible ? height : DRAWER_TUCK_UNDER_COMPOSER_PX,
-      };
+  const isFullView = fullView !== undefined;
+  const mode: Mode =
+    fullView?.surface === "side-pane"
+      ? "floating"
+      : fullView
+        ? "conversation"
+        : "normal";
+  const floating = fullView?.floating ?? "collapsed";
+  const slot = useRightPanelSlot();
+  const setFloating = useCallback(
+    (floating: Floating) => {
+      if (project)
+        readRightPanel(workbenchLayout).fullViewPatch(project, { floating });
     },
-    [headerVisible, isExpanded, isMinimized],
+    [project, workbenchLayout],
   );
 
+  const [conversation, setConversationInfo] =
+    useState<FullViewConversationInfo | null>(null);
+  const setConversation = useCallback((info: FullViewConversationInfo) => {
+    setConversationInfo((current) =>
+      current?.key === info.key &&
+      current.title === info.title &&
+      current.projectName === info.projectName &&
+      current.running === info.running
+        ? current
+        : info,
+    );
+  }, []);
+  const context = useMemo(
+    () => ({
+      isFullView: mode !== "normal",
+      isFloating: mode === "floating",
+      messagesHidden: mode === "floating" && floating !== "expanded",
+      setConversation,
+    }),
+    [mode, floating, setConversation],
+  );
+
+  const moving = useLayoutMotion(mode, { scope: project });
+  const [presented, setPresented] = useState(mode);
+  const crossfade =
+    moving && mode !== "conversation" && presented !== "conversation";
+  const leaving = crossfade && presented !== mode;
+  const presentation = leaving ? presented : mode;
+  useEffect(() => {
+    if (presented === mode) return;
+    const timer = window.setTimeout(() => setPresented(mode), leaving ? 70 : 0);
+    return () => window.clearTimeout(timer);
+  }, [leaving, mode, presented]);
+
+  const isFloating = presentation === "floating";
+  const isExpanded = isFloating && floating === "expanded";
+  const isMinimized = isFloating && floating === "minimized";
+  const hostRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const position = useRef<Position | null>(null);
+  const restoreState = useRef<"collapsed" | "expanded">("collapsed");
+  const sessionKey = useRef(conversation?.key);
+  const previousExpanded = useRef<boolean | null>(null);
+  const resizeAnimation = useRef<Animation | null>(null);
+  const drag = useRef<{
+    pointer: number;
+    x: number;
+    y: number;
+    from: Position;
+    previous: Position | null;
+  } | null>(null);
+  const applyGeometry = useRef(() => {});
+  const focusTarget = useRef<"bubble" | "minimize" | null>(null);
+  const insidePointer = useRef(new WeakSet<Event>());
+
+  useLayoutEffect(() => {
+    position.current = null;
+    restoreState.current = "collapsed";
+    drag.current = null;
+    focusTarget.current = null;
+    previousExpanded.current = null;
+    resizeAnimation.current?.cancel();
+  }, [project, isFullView]);
+
+  useLayoutEffect(() => {
+    const previous = sessionKey.current;
+    sessionKey.current = conversation?.key;
+    if (!fullView || previous === undefined || previous === conversation?.key)
+      return;
+    position.current = null;
+    restoreState.current = "collapsed";
+    drag.current = null;
+    previousExpanded.current = null;
+    resizeAnimation.current?.cancel();
+    setFloating("collapsed");
+    applyGeometry.current();
+  }, [conversation?.key, fullView, setFloating]);
+
+  // 保留同一个会话和输入框节点。紧凑态裁剪消息区，展开时保留输入区底边。
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    if (mode === "normal" || !slotElement) {
-      for (const property of GEOMETRY_PROPERTIES)
+    const wasExpanded = previousExpanded.current;
+    previousExpanded.current = isFloating && !isMinimized ? isExpanded : null;
+    const shouldAnimate =
+      previousExpanded.current !== null &&
+      wasExpanded !== null &&
+      wasExpanded !== isExpanded &&
+      window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
+    const start = shouldAnimate ? getComputedStyle(host) : null;
+    const from = start ? { height: start.height, bottom: start.bottom } : null;
+    resizeAnimation.current?.cancel();
+    if (!slot || presentation === "normal") {
+      for (const property of [
+        "left",
+        "bottom",
+        "width",
+        "height",
+        "--float-pane",
+        "--float-header",
+        "--float-width",
+      ])
         host.style.removeProperty(property);
-      for (const variable of GEOMETRY_VARIABLES)
-        host.style.removeProperty(variable);
-      applyGeometryRef.current = () => {};
-      appliedMinimizedRef.current = null;
+      applyGeometry.current = () => {};
       return;
     }
-    const apply = (): void => {
-      const slot = readSlotRect(slotElement);
-      if (mode === "conversation") {
-        host.style.left = `${slot.left}px`;
-        host.style.top = `${slot.top}px`;
-        host.style.width = `${slot.width}px`;
-        host.style.height = `${slot.height}px`;
-        // TODO(临时诊断): 定位后删除
-        requestAnimationFrame(() => {
-          const hostRect = host.getBoundingClientRect();
-          const list = host.querySelector("[aria-label='消息流']");
-          const listRect = list?.getBoundingClientRect();
-          const composer = host.querySelector("[data-composer]");
-          rectLogger.info("完整视图几何", {
-            slot,
-            host: hostRect,
-            listRect: listRect ?? null,
-            composerTag: composer?.tagName ?? null,
-            hostChildren: host.children.length,
-          });
-        });
-        return;
-      }
-      const size = resolveFrameSize(slot);
-      // 最小化与恢复之间切换时几何直接到位，只做从按钮所在角缩放 + 淡入；
-      // 否则恢复时 48px→560px 的过渡会让输入框先折行再缩回（:239-244 同款修复）。
-      const crossingMinimized =
-        appliedMinimizedRef.current !== null &&
-        appliedMinimizedRef.current !== isMinimized;
-      appliedMinimizedRef.current = isMinimized;
-      if (crossingMinimized) host.style.transition = "none";
-      // 内部内容始终按浮窗宽度排版：最小化期间也不跟着 48px 重排。
-      host.style.setProperty(
-        "--side-pane-full-view-frame-width",
-        `${resolveFloatingWidth(slot.width)}px`,
+
+    let dock = host.querySelector<HTMLElement>("[data-composer-dock]");
+    const apply = () => {
+      const area = slot.getBoundingClientRect();
+      const width = Math.max(0, Math.min(MAX_WIDTH, area.width - MARGIN * 2));
+      const header = headerRef.current?.offsetHeight ?? 40;
+      const pane = Math.max(
+        0,
+        Math.min(MAX_HEIGHT, area.height - MARGIN * 2) - header,
       );
-      if ("paneHeight" in size) {
-        host.style.setProperty(
-          "--side-pane-full-view-pane-height",
-          `${size.paneHeight}px`,
-        );
-        host.style.setProperty(
-          "--side-pane-full-view-clip-height",
-          `${size.clipHeight}px`,
-        );
-        host.style.setProperty(
-          "--side-pane-full-view-drawer-height",
-          `${size.drawerHeight}px`,
-        );
-      }
-      const position = dragPositionRef.current
-        ? clampFloatingPosition(dragPositionRef.current, slot, size)
-        : resolveFloatingPosition(anchor, slot, size);
-      host.style.left = `${position.left}px`;
-      host.style.top = `${position.top}px`;
-      host.style.width = `${size.width}px`;
-      host.style.height = `${size.height}px`;
-      if (crossingMinimized) {
-        // 强制提交一次样式，让几何不带过渡生效，再恢复 CSS 过渡。
-        void host.offsetWidth;
-        host.style.removeProperty("transition");
-        host.style.transformOrigin = resolveFloatingTransformOrigin(anchor);
-        host.animate?.(
-          [
-            { opacity: 0, transform: "scale(0.92)" },
-            { opacity: 1, transform: "scale(1)" },
-          ],
-          { duration: 150, easing: "ease-out" },
-        );
-      }
+      const clip = isExpanded ? pane : Math.min(pane, dock?.offsetHeight ?? 0);
+      const size = isMinimized
+        ? Math.min(BUBBLE_SIZE, area.width, area.height)
+        : width;
+      const height = isMinimized ? size : header + clip;
+      const left = isMinimized
+        ? area.width - MARGIN - size
+        : (position.current?.left ?? (area.width - width) / 2);
+      const bottom = isMinimized
+        ? MARGIN
+        : (position.current?.bottom ?? MARGIN);
+      host.style.setProperty("--float-width", `${width}px`);
+      host.style.setProperty("--float-pane", `${pane}px`);
+      host.style.setProperty("--float-header", `${header}px`);
+      host.style.left = `${area.left + (isFloating ? clamp(left, area.width - size) : 0)}px`;
+      host.style.bottom = `${window.innerHeight - area.bottom + (isFloating ? clamp(bottom, area.height - height) : 0)}px`;
+      host.style.width = `${isFloating ? size : area.width}px`;
+      host.style.height = `${isFloating ? height : area.height}px`;
     };
-    applyGeometryRef.current = apply;
+    applyGeometry.current = apply;
     apply();
-    const resizeObserver =
+    if (from && (from.height !== host.style.height || from.bottom !== host.style.bottom)) {
+      resizeAnimation.current = host.animate?.(
+        [from, { height: host.style.height, bottom: host.style.bottom }],
+        { duration: 200, easing: "ease-out" },
+      ) ?? null;
+    }
+    const resize =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(apply);
-    resizeObserver?.observe(slotElement);
+    resize?.observe(slot);
+    if (headerRef.current) resize?.observe(headerRef.current);
+    if (dock) resize?.observe(dock);
+    const content = new MutationObserver(() => {
+      if (dock?.isConnected) return;
+      const next = host.querySelector<HTMLElement>("[data-composer-dock]");
+      if (next === dock) return;
+      if (dock) resize?.unobserve(dock);
+      dock = next;
+      if (dock) resize?.observe(dock);
+      apply();
+    });
+    content.observe(host, { childList: true, subtree: true });
     window.addEventListener("resize", apply);
     return () => {
-      resizeObserver?.disconnect();
+      resize?.disconnect();
+      content.disconnect();
       window.removeEventListener("resize", apply);
     };
-  }, [anchor, isMinimized, mode, rectLogger, resolveFrameSize, slotElement]);
+  }, [slot, presentation, isFloating, isExpanded, isMinimized]);
 
-  // 底部输入区实测高（SessionDock+ChatInput 包裹层）：浮窗收起态按它裁剪
-  // （对齐 ZCode reportComposerDockHeight :177-181，desktop 直测 DOM）。
+  useLayoutEffect(() => {
+    const target = focusTarget.current;
+    if (!target) return;
+    const button = hostRef.current?.querySelector<HTMLElement>(
+      `[data-testid="full-view-${target}"]`,
+    );
+    if (!button) return;
+    focusTarget.current = null;
+    button.focus({ preventScroll: true });
+  }, [isMinimized]);
+
   useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    const dock = host.querySelector<HTMLElement>("[data-composer-dock]");
-    if (!dock) return;
-    const apply = (): void => {
-      const height = dock.offsetHeight;
-      if (dockHeightRef.current === height) return;
-      dockHeightRef.current = height;
-      applyGeometryRef.current();
+    if (!isExpanded) return;
+    let active = true;
+    const handlePointer = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        hostRef.current?.contains(event.target)
+      )
+        return;
+      // React 的捕获阶段也覆盖由聊天渲染的 portal 菜单。
+      window.setTimeout(() => {
+        if (active && !insidePointer.current.has(event))
+          setFloating("collapsed");
+      }, 0);
     };
-    apply();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(apply);
-    observer.observe(dock);
-    return () => observer.disconnect();
-  }, []);
-
-  const focusComposer = useCallback((): void => {
-    window.requestAnimationFrame(() => {
-      hostRef.current
-        ?.querySelector<HTMLElement>("[data-composer-dock] textarea")
-        ?.focus();
-    });
-  }, []);
-
-  const handleFocusCapture = useCallback(() => setFocusWithin(true), []);
-  const handleBlurCapture = useCallback(
-    (event: FocusEvent<HTMLDivElement>) => {
-      const next = event.relatedTarget;
-      if (next instanceof Node && event.currentTarget.contains(next)) return;
-      setFocusWithin(false);
-    },
-    [],
-  );
-
-  const beginDrag = useCallback(
-    (event: ReactPointerEvent<HTMLElement>) => {
-      if (event.button !== 0) return;
-      const host = hostRef.current;
-      if (!host) return;
-      event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      const rect = host.getBoundingClientRect();
-      dragRef.current = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
-        origin: { left: rect.left, top: rect.top },
-        moved: false,
-      };
-    },
-    [],
-  );
-  const moveDrag = useCallback(
-    (event: ReactPointerEvent<HTMLElement>) => {
-      const session = dragRef.current;
-      if (!session || session.pointerId !== event.pointerId) return;
-      const dx = event.clientX - session.startX;
-      const dy = event.clientY - session.startY;
-      if (!session.moved && Math.hypot(dx, dy) < FLOATING_DRAG_CLICK_THRESHOLD_PX)
-        return;
-      if (!session.moved) {
-        session.moved = true;
-        setDragging(true);
-      }
-      dragPositionRef.current = {
-        left: session.origin.left + dx,
-        top: session.origin.top + dy,
-      };
-      applyGeometryRef.current();
-    },
-    [],
-  );
-  const endDrag = useCallback(
-    (event: ReactPointerEvent<HTMLElement>, onClick: () => void) => {
-      const session = dragRef.current;
-      if (!session || session.pointerId !== event.pointerId) return;
-      dragRef.current = null;
-      if (!session.moved) {
-        onClick();
-        return;
-      }
-      const host = hostRef.current;
-      const dropped = dragPositionRef.current;
-      dragPositionRef.current = null;
-      setDragging(false);
-      if (!host || !dropped || !slotElement) return;
-      const slot = readSlotRect(slotElement);
-      const rect = host.getBoundingClientRect();
-      const nextAnchor = resolveNearestFloatingAnchor(
-        clampFloatingPosition(dropped, slot, rect),
-        slot,
-        { width: rect.width, height: rect.height },
+    const handleNativePointer = () => setFloating("collapsed");
+    document.addEventListener("pointerdown", handlePointer, true);
+    document.addEventListener(
+      "aaw:embedded-browser-pointer",
+      handleNativePointer,
+    );
+    return () => {
+      active = false;
+      document.removeEventListener("pointerdown", handlePointer, true);
+      document.removeEventListener(
+        "aaw:embedded-browser-pointer",
+        handleNativePointer,
       );
-      if (nextAnchor === anchor) {
-        applyGeometryRef.current();
-      } else {
-        onAnchorChange(nextAnchor);
-      }
-    },
-    [anchor, onAnchorChange, slotElement],
-  );
-  const cancelDrag = useCallback(() => {
-    dragRef.current = null;
-    dragPositionRef.current = null;
-    setDragging(false);
-    applyGeometryRef.current();
-  }, []);
+    };
+  }, [isExpanded, setFloating]);
 
-  const handleToggleExpanded = useCallback((): void => {
-    onFloatingChange(isExpanded ? "collapsed" : "expanded");
-  }, [isExpanded, onFloatingChange]);
-  const handleMinimize = useCallback((): void => {
-    onFloatingChange("minimized");
-  }, [onFloatingChange]);
-  const handleRestore = useCallback((): void => {
-    onFloatingChange("collapsed");
-    focusComposer();
-  }, [focusComposer, onFloatingChange]);
+  const beginDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (
+      event.button !== 0 ||
+      !slot ||
+      !hostRef.current ||
+      (event.target instanceof Element && event.target.closest("button"))
+    )
+      return;
+    if (resizeAnimation.current?.playState === "running")
+      resizeAnimation.current.finish();
+    const area = slot.getBoundingClientRect();
+    const rect = hostRef.current.getBoundingClientRect();
+    drag.current = {
+      pointer: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      from: { left: rect.left - area.left, bottom: area.bottom - rect.bottom },
+      previous: position.current,
+    };
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const current = drag.current;
+    if (
+      !current ||
+      current.pointer !== event.pointerId ||
+      !slot ||
+      !hostRef.current
+    )
+      return;
+    position.current = {
+      left: clamp(
+        current.from.left + event.clientX - current.x,
+        slot.clientWidth - hostRef.current.offsetWidth,
+      ),
+      bottom: clamp(
+        current.from.bottom - event.clientY + current.y,
+        slot.clientHeight - hostRef.current.offsetHeight,
+      ),
+    };
+    applyGeometry.current();
+  };
+  const finishDrag = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    cancelled = false,
+  ) => {
+    if (drag.current?.pointer !== event.pointerId) return;
+    if (cancelled) {
+      position.current = drag.current.previous;
+      applyGeometry.current();
+    }
+    drag.current = null;
+  };
 
-  const expandLabel = isExpanded ? "收起消息" : "展开消息";
-  const ExpandIcon = isExpanded ? ChevronDownIcon : ChevronUpIcon;
+  const registerInside = (event: ReactPointerEvent<HTMLDivElement>) => {
+    insidePointer.current.add(event.nativeEvent);
+  };
 
   return (
-    <div
-      ref={hostRef}
-      data-testid="full-view-host"
-      data-full-view-motion={crossfade ? (leaving ? "leaving" : "arriving") : undefined}
-      data-side-pane-full-view-host={mode}
-      data-floating={isFloating ? floating : undefined}
-      data-header-visible={headerVisible ? "true" : "false"}
-      data-dragging={dragging ? "true" : undefined}
-      onFocusCapture={isFloating ? handleFocusCapture : undefined}
-      onBlurCapture={isFloating ? handleBlurCapture : undefined}
-      className={
-        mode === "normal"
-          ? "relative h-full w-full overflow-clip"
-          : mode === "conversation"
-            ? "fixed z-40 flex flex-col"
-            : "pointer-events-auto fixed z-40 motion-safe:transition-[left,top,width,height] duration-150 ease-out data-[dragging=true]:transition-none"
-      }
-    >
-      {isFloating && !isMinimized ? (
-        // 抽屉层：在输入框后面，聚焦时随浮窗变高从输入框后面向上滑出；展开时铺满整个浮窗。
-        <div
-          data-testid="full-view-drawer"
-          data-open={headerVisible ? "true" : "false"}
-          className={`absolute inset-x-0 top-0 h-[var(--side-pane-full-view-drawer-height)] overflow-hidden rounded-panel border border-border bg-base shadow-floating transition-[height,opacity] duration-150 ease-out ${
-            headerVisible ? "opacity-100" : "pointer-events-none opacity-0"
-          }`}
-        >
-          {headerVisible ? (
-            <div
-              data-testid="full-view-header"
-              data-expanded={isExpanded ? "true" : "false"}
-              className="flex h-10 items-center gap-1 px-2"
-              // 不挂点击行为，只阻止 mousedown 抢走输入框焦点（:478-480 同款）。
-              onMouseDown={(event) => event.preventDefault()}
-            >
-              <IconButton iconSize="compact"
-                type="button"
-                data-testid="full-view-minimize"
-                aria-label="最小化编辑器"
-                className={GHOST_ICON_SM}
-                onClick={handleMinimize}
-              >
-                {/* ZCode MinusIcon（ConversationHost:490）——desktop 既有
-                    MinusIcon（icons.tsx:184）即 lucide minus 同字形，直接复用 */}
-                <MinusIcon className="ui-icon-16" />
-              </IconButton>
-              <IconButton iconSize="compact"
-                type="button"
-                data-testid="full-view-expand"
-                aria-label={expandLabel}
-                aria-expanded={isExpanded}
-                data-hint={expandLabel}
-                className={GHOST_ICON_SM}
-                onClick={handleToggleExpanded}
-              >
-                <ExpandIcon className="ui-icon-16" />
-              </IconButton>
-              <div className="min-w-0 flex-1" />
-              <IconButton iconSize="compact"
-                type="button"
-                data-testid="full-view-handle"
-                aria-label="拖动以移动"
-                data-hint="拖动以移动"
-                className={`${GHOST_ICON_SM} cursor-grab touch-none`}
-                onPointerDown={beginDrag}
-                onPointerMove={moveDrag}
-                // 位移不足阈值视为点击：把手无专用菜单（范围裁剪），无操作。
-                onPointerUp={(event) => endDrag(event, () => {})}
-                onPointerCancel={cancelDrag}
-              >
-                <GripVerticalIcon className="ui-icon-16" />
-              </IconButton>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {isMinimized ? (
-        <IconButton iconSize="floating"
-          type="button"
-          data-testid="full-view-bubble"
-          aria-label="展开编辑器"
-          className="absolute inset-0 z-10 flex cursor-grab touch-none items-center justify-center rounded-pill border border-border bg-base shadow-floating hover:bg-hover"
-          onPointerDown={beginDrag}
-          onPointerMove={moveDrag}
-          onPointerUp={(event) => endDrag(event, handleRestore)}
-          onPointerCancel={cancelDrag}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              handleRestore();
-            }
-          }}
-        >
-          <MessageCircleIcon className="ui-icon-16 text-ink-subtle" />
-        </IconButton>
-      ) : null}
+    <FullViewConversationContext.Provider value={context}>
       <div
-        data-side-pane-full-view-clip=""
+        ref={hostRef}
+        data-testid="full-view-host"
+        data-full-view-motion={
+          crossfade ? (leaving ? "leaving" : "arriving") : undefined
+        }
+        data-side-pane-full-view-host={presentation}
+        data-floating={isFloating ? floating : undefined}
+        data-header-visible={String(isFloating && !isMinimized)}
+        onPointerDownCapture={isFloating ? registerInside : undefined}
+        onClickCapture={
+          isFloating && !isExpanded && !isMinimized
+            ? (event) => {
+                if (
+                  event.target instanceof Element &&
+                  event.target.closest("[data-composer-dock] textarea")
+                )
+                  setFloating("expanded");
+              }
+            : undefined
+        }
+        onKeyDownCapture={
+          isFloating && !isExpanded && !isMinimized
+            ? (event) => {
+                if (
+                  event.target instanceof Element &&
+                  event.target.matches("[data-composer-dock] textarea") &&
+                  event.key !== "Escape" &&
+                  event.key !== "Tab"
+                )
+                  setFloating("expanded");
+              }
+            : undefined
+        }
         className={
-          "relative min-h-0" +
-          (mode === "normal" ? " h-full" : "") +
-          (mode === "conversation" ? " flex-1" : "") +
-          // 输入层：收起态外壳就是输入框（带阴影），展开态内缩 1px 露出抽屉边框。
-          (isFloating
-            ? " absolute z-10 h-[var(--side-pane-full-view-clip-height)] overflow-hidden"
-            : "") +
-          (isFloating && !isExpanded ? " inset-x-0 bottom-0 rounded-panel shadow-floating" : "") +
-          (isExpanded ? " inset-x-px bottom-px rounded-b-panel" : "") +
-          // 最小化时输入层不可见，但保持浮窗宽度排版，不随 48px 的按钮重排。
-          (isMinimized ? " invisible w-[var(--side-pane-full-view-frame-width)]" : "")
+          presentation === "normal"
+            ? "relative h-full w-full overflow-clip"
+            : presentation === "conversation"
+              ? "fixed z-40 flex flex-col"
+              : "pointer-events-auto fixed z-40"
         }
       >
+        {isFloating && !isMinimized && (
+          <div
+            data-testid="full-view-drawer"
+            className="absolute inset-0 overflow-hidden rounded-panel border border-line bg-surface shadow-floating"
+          >
+            <div
+              ref={headerRef}
+              data-testid="full-view-header"
+              className="flex min-h-10 cursor-grab touch-none select-none items-center gap-2 border-b border-line px-3 py-1 text-ui-sm text-ink active:cursor-grabbing"
+              onPointerDown={beginDrag}
+              onPointerMove={moveDrag}
+              onPointerUp={finishDrag}
+              onPointerCancel={(event) => finishDrag(event, true)}
+              onLostPointerCapture={finishDrag}
+            >
+              <FolderGlyph
+                isExpanded={false}
+                className="ui-icon-16 shrink-0 text-ink-mute"
+              />
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="truncate font-semibold">
+                  {conversation?.projectName || conversation?.title || "会话"}
+                </span>
+                {conversation?.projectName && conversation.title !== conversation.projectName && (
+                  <span className="truncate border-l border-line pl-2 text-ink-mute">
+                    {conversation.title}
+                  </span>
+                )}
+              </div>
+              {conversation?.running && (
+                <span
+                  role="status"
+                  aria-label="处理中"
+                  className="text-ink-mute"
+                >
+                  <Spinner className="ui-icon-14" />
+                </span>
+              )}
+              <IconButton
+                iconSize="compact"
+                data-testid="full-view-minimize"
+                aria-label="最小化聊天"
+                onClick={() => {
+                  restoreState.current = isExpanded ? "expanded" : "collapsed";
+                  focusTarget.current = "bubble";
+                  setFloating("minimized");
+                }}
+              >
+                <MinusIcon className="ui-icon-16" />
+              </IconButton>
+            </div>
+          </div>
+        )}
+        {isMinimized && (
+          <IconButton
+            iconSize="floating"
+            data-testid="full-view-bubble"
+            aria-label="恢复聊天"
+            className="absolute inset-0 z-10 rounded-pill border border-line bg-surface shadow-floating"
+            onClick={() => {
+              focusTarget.current = "minimize";
+              setFloating(restoreState.current);
+            }}
+          >
+            {conversation?.running ? (
+              <Spinner className="ui-icon-16" />
+            ) : (
+              <MessageCircleIcon className="ui-icon-16" />
+            )}
+          </IconButton>
+        )}
         <div
+          data-side-pane-full-view-clip=""
           className={
-            "h-full" +
-            // 收起态保持展开态的固定高度并贴底：只露出底部输入区，上方内容仍然挂载。
-            (isFloating
-              ? " absolute inset-x-0 bottom-0 h-[var(--side-pane-full-view-pane-height)]"
-              : "")
+            isFloating
+              ? "absolute inset-x-px bottom-px top-[var(--float-header)] z-10 overflow-clip rounded-b-panel" +
+                (isMinimized ? " invisible w-[var(--float-width)]" : "")
+              : presentation === "normal"
+                ? "relative h-full min-h-0"
+                : "relative min-h-0 flex-1"
           }
+          inert={isMinimized}
         >
-          <PageVisibility.Provider value={!isMinimized}>
-            {children}
-          </PageVisibility.Provider>
+          <div
+            className={
+              isFloating
+                ? "absolute inset-x-0 bottom-0 h-[var(--float-pane)]"
+                : "h-full"
+            }
+          >
+            <PageVisibility.Provider value={!isMinimized}>
+              {children}
+            </PageVisibility.Provider>
+          </div>
         </div>
       </div>
-    </div>
+    </FullViewConversationContext.Provider>
   );
 }

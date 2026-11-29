@@ -223,12 +223,9 @@ export function createRightPanelStore(
       fullViewOpen: (project, surface) =>
         update(project, (panel) => ({
           ...panel,
-          // 进入固定态（ZCode SIDE_PANE_FULL_VIEW_ENTER_STATE model.ts:10-13）：
-          // floating 复位 collapsed，anchor 保留用户上次的吸附位置。
           fullView: {
             surface,
             floating: "collapsed",
-            anchor: panel.fullView?.anchor ?? "bottom-right",
           },
         })),
       fullViewPatch: (project, partial) =>

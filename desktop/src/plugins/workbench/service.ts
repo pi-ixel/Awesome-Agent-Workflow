@@ -57,7 +57,7 @@ export interface WorkbenchService extends WorkbenchExit, WorkbenchLayout {
 }
 
 export { useWindowDisplayed, useWorkbenchLanguage } from "./ui/bindings/react.ts";
-export { useRightPanelSliding } from "./ui/right-panel/fullViewContext.ts";
+export { useFullViewConversation, useRightPanelSliding } from "./ui/right-panel/fullViewContext.ts";
 export {
   bindSecondaryWindowAppearance,
   publishWorkbenchAppearance,

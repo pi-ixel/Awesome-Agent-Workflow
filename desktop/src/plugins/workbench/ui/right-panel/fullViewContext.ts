@@ -15,6 +15,24 @@ export interface RightPanelSlotValue {
 /** True while the right panel is sliding and the content width is held. */
 export const RightPanelSlideContext = createContext(false);
 
+export interface FullViewConversationInfo {
+  readonly key: string;
+  readonly title: string;
+  readonly projectName?: string;
+  readonly running: boolean;
+}
+
+export const FullViewConversationContext = createContext<{
+  readonly isFullView: boolean;
+  readonly isFloating: boolean;
+  readonly messagesHidden: boolean;
+  readonly setConversation: (info: FullViewConversationInfo) => void;
+} | null>(null);
+
+export function useFullViewConversation() {
+  return useContext(FullViewConversationContext);
+}
+
 export function useRightPanelSliding() {
   return useContext(RightPanelSlideContext);
 }

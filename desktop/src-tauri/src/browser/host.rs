@@ -568,9 +568,18 @@ async fn create_native_tab(
     };
     #[cfg(not(windows))]
     let builder = builder.data_directory(super::data::partition_root(app)?.join(session_partition(session_id)));
+    let pointer_token = uuid::Uuid::new_v4().to_string();
+    let pointer_script = format!(r#"(() => {{
+      const send = window.chrome?.webview?.postMessage.bind(window.chrome.webview);
+      const message = {{type: "native-pointer", token: "{pointer_token}"}};
+      if (send) window.addEventListener('pointerdown', event => {{
+        if (event.isTrusted) send(message);
+      }}, true);
+    }})();"#);
     let builder = builder
     .initialization_script(super::native_dialog::restore_script())
     .initialization_script(super::native_dialog::ipc_lockdown_script())
+    .initialization_script_for_all_frames(pointer_script)
     .initialization_script(control_bridge_script(session_id, &tab.tab_id))
     .initialization_script(agent_glass_script())
     .zoom_hotkeys_enabled(true)
@@ -640,7 +649,7 @@ async fn create_native_tab(
                 tab.control.generation,
             ))
             .map_err(|error| error.to_string())?;
-        register_user_message_bridge(&created, app, session_id, &tab.tab_id, page_generation)?;
+        register_user_message_bridge(&created, app, session_id, &tab.tab_id, page_generation, pointer_token)?;
         register_permission_bridge(&created, app, session_id, &tab.tab_id)?;
         register_process_failure_bridge(&created, app, session_id, &tab.tab_id)?;
         register_zoom_bridge(&created, app, session_id, &tab.tab_id, tab.generation)?;
@@ -944,6 +953,74 @@ pub fn browser_set_visible(
     webview.show().map_err(|error| error.to_string())?;
     refresh_memory(&webview, &app, &session_id, &tab_id);
     Ok(())
+}
+
+/// 浮动聊天只避让覆盖的矩形。网页尺寸不变，其余区域继续由原生 WebView 接收输入。
+#[tauri::command]
+pub async fn browser_set_occlusion(
+    app: AppHandle,
+    state: State<'_, BrowserHost>,
+    session_id: String,
+    tab_id: String,
+    overlays: Vec<NativeBounds>,
+) -> Result<(), String> {
+    if overlays.len() > 32 || overlays.iter().any(|rect| {
+        ![rect.x, rect.y, rect.width, rect.height].into_iter().all(|value| value.is_finite() && value.abs() <= 65536.0)
+            || rect.width <= 0.0 || rect.height <= 0.0
+    }) {
+        return Err("INVALID_OCCLUSION".into());
+    }
+    let view = find_webview(&app, &state, &session_id, &tab_id)?;
+    #[cfg(windows)]
+    {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        view.with_webview(move |platform| {
+            let mut hwnd = windows::Win32::Foundation::HWND::default();
+            let result = unsafe { platform.controller().ParentWindow(&mut hwnd) }
+                .map_err(|error| error.to_string())
+                .and_then(|_| apply_occlusion(hwnd, &overlays));
+            let _ = send.send(result);
+        }).map_err(|error| error.to_string())?;
+        receive.await.map_err(|error| error.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (view, overlays);
+        Err("OCCLUSION_UNAVAILABLE".into())
+    }
+}
+
+#[cfg(windows)]
+fn apply_occlusion(hwnd: windows::Win32::Foundation::HWND, overlays: &[NativeBounds]) -> Result<(), String> {
+    use windows::Win32::{
+        Foundation::RECT,
+        Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn},
+        UI::WindowsAndMessaging::GetClientRect,
+    };
+    unsafe {
+        if overlays.is_empty() {
+            return (SetWindowRgn(hwnd, None, true) != 0).then_some(()).ok_or_else(|| "BROWSER_REGION_FAILED".into());
+        }
+        let mut client = RECT::default();
+        GetClientRect(hwnd, &mut client).map_err(|error| error.to_string())?;
+        let visible = CreateRectRgn(0, 0, client.right, client.bottom);
+        if visible.is_invalid() { return Err("BROWSER_REGION_FAILED".into()); }
+        for rect in overlays {
+            let cut = CreateRectRgn(rect.x as i32, rect.y as i32, (rect.x + rect.width) as i32, (rect.y + rect.height) as i32);
+            let combined = if cut.is_invalid() { 0 } else {
+                let result = CombineRgn(Some(visible), Some(visible), Some(cut), RGN_DIFF).0;
+                let _ = DeleteObject(cut.into());
+                result
+            };
+            if combined == 0 {
+                let _ = DeleteObject(visible.into());
+                return Err("BROWSER_REGION_FAILED".into());
+            }
+        }
+        if SetWindowRgn(hwnd, Some(visible), true) != 0 { return Ok(()); }
+        let _ = DeleteObject(visible.into());
+    }
+    Err("BROWSER_REGION_FAILED".into())
 }
 
 #[tauri::command]
@@ -1479,6 +1556,7 @@ fn register_user_message_bridge(
     session_id: &str,
     tab_id: &str,
     generation: u64,
+    pointer_token: String,
 ) -> Result<(), String> {
     use webview2_com::{CoTaskMemPWSTR, WebMessageReceivedEventHandler};
     let session = session_id.to_owned();
@@ -1486,10 +1564,14 @@ fn register_user_message_bridge(
     let app = app.clone();
     webview
         .with_webview(move |platform| {
+            let pointer_context = (app.clone(), session.clone(), tab.clone(), pointer_token.clone());
             let handler = WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
                 let Some(args) = args else { return Ok(()) };
                 let mut message = windows_core::PWSTR::null();
-                unsafe { args.TryGetWebMessageAsString(&mut message)? };
+                if unsafe { args.TryGetWebMessageAsString(&mut message) }.is_err() {
+                    // 对象消息只用于浮窗点击观察，避免进入 Wry 的字符串 IPC。
+                    return observe_native_pointer(&args, &app, &session, &tab, &pointer_token);
+                }
                 let text = CoTaskMemPWSTR::from(message).to_string();
                 let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) else {
                     return Ok(());
@@ -1639,6 +1721,7 @@ fn register_user_message_bridge(
                 if let Ok(core) = platform.controller().CoreWebView2() {
                     let mut token = 0;
                     let _ = core.add_WebMessageReceived(&handler, &mut token);
+                    register_frame_pointer_bridge(&core, pointer_context);
                 }
             }
         })
@@ -1656,6 +1739,74 @@ fn emit_zoom(app: &AppHandle, session_id: &str, tab_id: &str, generation: u64, z
             "zoom": zoom,
         }),
     );
+}
+
+#[cfg(windows)]
+fn observe_native_pointer(
+    args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebMessageReceivedEventArgs,
+    app: &AppHandle,
+    session: &str,
+    tab: &str,
+    token: &str,
+) -> windows_core::Result<()> {
+    let mut text = windows_core::PWSTR::null();
+    unsafe { args.WebMessageAsJson(&mut text)? };
+    let text = webview2_com::CoTaskMemPWSTR::from(text).to_string();
+    let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Ok(());
+    };
+    if message.get("type").and_then(serde_json::Value::as_str) == Some("native-pointer")
+        && message.get("token").and_then(serde_json::Value::as_str) == Some(token)
+    {
+        let _ = app.emit(
+            "aaw://browser-native-pointer",
+            serde_json::json!({"sessionId": session, "tabId": tab}),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn register_frame_pointer_bridge(
+    core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    context: (AppHandle, String, String, String),
+) {
+    use webview2_com::{FrameCreatedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_4};
+    use windows_core::Interface;
+    let Ok(core) = core.cast::<ICoreWebView2_4>() else { return; };
+    let handler = FrameCreatedEventHandler::create(Box::new(move |_, args| {
+        if let Some(args) = args {
+            attach_frame_pointer_handler(&unsafe { args.Frame()? }, context.clone());
+        }
+        Ok(())
+    }));
+    let _ = unsafe { core.add_FrameCreated(&handler, &mut 0) };
+}
+
+#[cfg(windows)]
+fn attach_frame_pointer_handler(
+    frame: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Frame,
+    context: (AppHandle, String, String, String),
+) {
+    use webview2_com::{FrameChildFrameCreatedEventHandler, FrameWebMessageReceivedEventHandler, Microsoft::Web::WebView2::Win32::{ICoreWebView2Frame2, ICoreWebView2Frame7}};
+    use windows_core::Interface;
+    if let Ok(frame) = frame.cast::<ICoreWebView2Frame2>() {
+        let (app, session, tab, pointer_token) = context.clone();
+        let handler = FrameWebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()); };
+            observe_native_pointer(&args, &app, &session, &tab, &pointer_token)
+        }));
+        let _ = unsafe { frame.add_WebMessageReceived(&handler, &mut 0) };
+    }
+    if let Ok(frame) = frame.cast::<ICoreWebView2Frame7>() {
+        let handler = FrameChildFrameCreatedEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                attach_frame_pointer_handler(&unsafe { args.Frame()? }, context.clone());
+            }
+            Ok(())
+        }));
+        let _ = unsafe { frame.add_FrameCreated(&handler, &mut 0) };
+    }
 }
 
 #[cfg(windows)]
@@ -1891,6 +2042,7 @@ fn register_user_message_bridge(
     _session_id: &str,
     _tab_id: &str,
     _generation: u64,
+    _pointer_token: String,
 ) -> Result<(), String> {
     Err("USER_INPUT_BRIDGE_NOT_SUPPORTED".into())
 }

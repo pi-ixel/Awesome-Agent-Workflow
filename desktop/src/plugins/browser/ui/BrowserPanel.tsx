@@ -558,13 +558,33 @@ function BrowserPanelSession({
   }, [host, nativeTabId, sessionId, visible]);
   const [nativeOccluded, setNativeOccluded] = useState(false);
   useEffect(() => {
+    if (!nativeTabId || !visible || !host.onNativePointer) return;
+    let stopped = false;
+    const subscription = host.onNativePointer((event) => {
+      if (!stopped && event.sessionId === sessionId && event.tabId === nativeTabId)
+        document.dispatchEvent(new Event("aaw:embedded-browser-pointer"));
+    });
+    void subscription.catch((cause) => { if (!stopped) setError(String(cause)); });
+    return () => {
+      stopped = true;
+      void subscription.then((unlisten) => unlisten(), () => {});
+    };
+  }, [host, nativeTabId, sessionId, visible]);
+  useEffect(() => {
     if (!nativeTabId || !visible) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     let frame: number | null = null;
+    let disposed = false;
+    let sending = false;
+    let lastRegions: string | null = null;
     const evaluate = () => {
       frame = null;
+      if (sending) return;
       const viewportRect = viewport.getBoundingClientRect();
+      const floating = document.querySelector<HTMLElement>('[data-side-pane-full-view-host="floating"]');
+      const canClip = host.setOcclusion && floating && floating.getBoundingClientRect().width > 0;
+      const regions: ReturnType<typeof bounds>[] = [];
       const candidates = document.querySelectorAll<HTMLElement>(
         '[aria-modal="true"], .fixed, .absolute, [style*="position: fixed"], [style*="position:fixed"]',
       );
@@ -573,7 +593,9 @@ function BrowserPanelSession({
         if (
           element === viewport ||
           viewport.contains(element) ||
-          element.contains(viewport)
+          element.contains(viewport) ||
+          // 浮窗内部按整个外壳裁剪。由 portal 渲染的菜单保留独立的覆盖区。
+          (canClip && floating !== element && floating.contains(element))
         )
           continue;
         const style = getComputedStyle(element);
@@ -587,7 +609,7 @@ function BrowserPanelSession({
           break;
         }
         const rect = element.getBoundingClientRect();
-        occluded = isNativeOccludingLayer(
+        const overlaps = isNativeOccludingLayer(
           {
             position: style.position,
             zIndex: Number.parseInt(style.zIndex, 10) || 0,
@@ -598,12 +620,41 @@ function BrowserPanelSession({
           },
           viewportRect,
         );
-        if (occluded) break;
+        if (!overlaps) continue;
+        if (!canClip) {
+          occluded = true;
+          break;
+        }
+        const dpr = window.devicePixelRatio || 1;
+        const x = Math.max(0, Math.floor((rect.left - viewportRect.left) * dpr));
+        const y = Math.max(0, Math.floor((rect.top - viewportRect.top) * dpr));
+        regions.push({
+          x, y,
+          width: Math.ceil((Math.min(rect.right, viewportRect.right) - viewportRect.left) * dpr) - x,
+          height: Math.ceil((Math.min(rect.bottom, viewportRect.bottom) - viewportRect.top) * dpr) - y,
+        });
       }
       setNativeOccluded(occluded);
+      const next = JSON.stringify(regions);
+      if (host.setOcclusion && next !== lastRegions) {
+        lastRegions = next;
+        sending = true;
+        void host.setOcclusion(sessionId, nativeTabId, regions).catch((cause) => {
+          if (!disposed) setError(String(cause));
+        }).finally(() => {
+          sending = false;
+          schedule();
+        });
+      } else if (
+        canClip &&
+        floating.getAnimations?.().some((animation) => animation.playState === "running")
+      ) {
+        // 避让范围随浮窗的高度变化逐帧更新。
+        schedule();
+      }
     };
     const schedule = () => {
-      if (frame === null) frame = requestAnimationFrame(evaluate);
+      if (!disposed && frame === null) frame = requestAnimationFrame(evaluate);
     };
     const observer = new MutationObserver(schedule);
     observer.observe(document.body, {
@@ -616,6 +667,7 @@ function BrowserPanelSession({
         "hidden",
         "aria-modal",
         "aria-hidden",
+        "data-side-pane-full-view-host",
       ],
     });
     window.addEventListener("resize", schedule);
@@ -624,6 +676,7 @@ function BrowserPanelSession({
     document.addEventListener("animationend", schedule, true);
     schedule();
     return () => {
+      disposed = true;
       observer.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
       window.removeEventListener("resize", schedule);
@@ -631,7 +684,7 @@ function BrowserPanelSession({
       document.removeEventListener("transitionend", schedule, true);
       document.removeEventListener("animationend", schedule, true);
     };
-  }, [nativeTabId, visible]);
+  }, [host, nativeTabId, sessionId, visible]);
 
   useEffect(() => {
     if (!nativeTabId) return;

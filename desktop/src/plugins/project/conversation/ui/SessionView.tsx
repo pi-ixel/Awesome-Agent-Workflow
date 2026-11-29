@@ -4,7 +4,10 @@ import type { SkillsService } from "../../../skills/service.ts";
 import type { GitService } from "../../../git/service.ts";
 import type { GitReviewNavigation } from "../../../git/types.ts";
 import type { ProjectExtension, ProjectSlashEntry } from "../../ui/extension.ts";
-import { useRightPanelSliding } from "../../../workbench/service.ts";
+import {
+  useFullViewConversation,
+  useRightPanelSliding,
+} from "../../../workbench/service.ts";
 import {
   useSessionValue,
   useApprovalValue,
@@ -12,6 +15,7 @@ import {
 } from "../../ui/bindings/conversationView.ts";
 import { useProjectComposer } from "../../ui/bindings/composerView.ts";
 import {
+  useProjectName,
   useWorkspaceCommands,
   useWorkspaceValue,
 } from "../../ui/bindings/workspaceView.ts";
@@ -86,7 +90,7 @@ import {
 } from "../../../../shared/ui/icons.tsx";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ChatInput } from "./ChatInput.tsx";
-import { projectFolderPath } from "../../../../shared/panelPaths.ts";
+import { pathKey, projectFolderPath } from "../../../../shared/panelPaths.ts";
 import { isRelatedScopeBlocked } from "../../sessions/relatedProjects.ts";
 import { PlanCard } from "./PlanCard.tsx";
 import { QuestionDock } from "../../interactions/ui/QuestionDock.tsx";
@@ -406,6 +410,7 @@ export function SessionView({
   const projectView = useProjectView();
   const project = projectView?.project;
   const rightPanelSliding = useRightPanelSliding();
+  const fullView = useFullViewConversation();
   const {
     sendPrompt,
     enqueuePrompt,
@@ -462,6 +467,46 @@ export function SessionView({
   // 项目已关闭（activePath 落空）时的空态改为「重新打开项目」入口
   const openWorkspace = useWorkspaceCommands()?.openWorkspace;
   const contextPath = useProjectPageValue((state) => state.contextPath);
+  const displayedSessionId = openingSessionId ?? activeSessionId;
+  const floatingProjectName = useProjectName(contextPath ?? activePath ?? "");
+  const title = useSessionValue((state) => {
+    if (!contextPath || !displayedSessionId) return "会话";
+    const key = pathKey(contextPath);
+    const path = Object.keys(state.sessionsByPath).find(
+      (path) => pathKey(path) === key,
+    );
+    const sessions = path ? state.sessionsByPath[path] : undefined;
+    return sessions?.find((session) => session.id === displayedSessionId)
+      ?.title || "会话";
+  });
+  const floatingSession = useRef<{
+    scope: string;
+    id: string | null;
+    key: string;
+  } | null>(null);
+  const registerFullViewConversation = fullView?.setConversation;
+  useLayoutEffect(() => {
+    if (!registerFullViewConversation) return;
+    const scope = JSON.stringify([contextPath, agentKey]);
+    const previous = floatingSession.current;
+    // 草稿发出首条消息后拿到会话 ID，继续沿用浮窗位置。
+    const sameSession =
+      previous?.scope === scope &&
+      (previous.id === displayedSessionId ||
+        (previous.id === null && !openingSessionId));
+    const key = sameSession ? previous.key : crypto.randomUUID();
+    floatingSession.current = { scope, id: displayedSessionId, key };
+    registerFullViewConversation({ key, title, projectName: floatingProjectName, running: isAgentRunning });
+  }, [
+    registerFullViewConversation,
+    contextPath,
+    agentKey,
+    displayedSessionId,
+    openingSessionId,
+    title,
+    floatingProjectName,
+    isAgentRunning,
+  ]);
   const extensionAction = useRegisteredSnapshot(
     extension?.quickAction,
     (state) => state ?? null,
@@ -489,7 +534,9 @@ export function SessionView({
   // 交接中（ADR 039）：那句话已经发出、扩展还没接手，像平常发消息一样显示在信息流末尾。
   const handoff = useSessionValue((state) => state.handoff ?? null);
   const isCenteredEmpty =
-    showConnectionIntro || (items.length === 0 && pendingCount === 0 && handoff === null);
+    !fullView?.isFloating &&
+    (showConnectionIntro ||
+      (items.length === 0 && pendingCount === 0 && handoff === null));
   // chips 只跟随「可发首条消息」的空态：连接中与项目已关闭不显示
   const showDraftChips =
     isCenteredEmpty &&
@@ -1253,6 +1300,7 @@ export function SessionView({
           extension={extension}
           project={contextPath}
           enabled={
+            !fullView?.isFullView &&
             !!activeSessionId &&
             items.length > 0 &&
             !isConnecting &&
@@ -1356,7 +1404,10 @@ export function SessionView({
                   {/* data-composer-dock：SessionDock+ChatInput 的实测高包裹层
             （完整视图浮窗收起态按它裁剪）；普通块级包裹，不改布局、composer
             不重挂 */}
-                  <div data-composer-dock>
+                  <div
+                    data-composer-dock
+                    className={fullView?.messagesHidden ? "[&>:not([data-chat-input])]:hidden" : undefined}
+                  >
                     <SessionDock>
                       {/* 结构化问答：不弹窗、不遮会话——回答所需上下文就在上方 */}
                       <QuestionDock />
@@ -1395,6 +1446,8 @@ export function SessionView({
                       </div>
                     ) : null}
                     <ChatInput
+                      compact={fullView?.isFloating}
+                      hideDetails={fullView?.messagesHidden}
                       queue={<QueueDock />}
                       fileCandidates={fileCandidates}
                       fileCandidateProjects={fileCandidateProjects}
@@ -1434,7 +1487,7 @@ export function SessionView({
           topLeft={
             <>
               {/* 宽度切换：钉在会话区左上角（外层定位容器），三档循环（标准 / 宽 / 全宽），档位持久化 */}
-              <IconButton iconSize="compact"
+              {!fullView?.isFloating && <IconButton iconSize="compact"
                 type="button"
                 aria-label={`内容宽度：${
                   chatWidthOptions.find((option) => option.value === chatWidth)
@@ -1459,7 +1512,7 @@ export function SessionView({
                 ) : (
                   <WidthStandardIcon className="ui-icon-14" />
                 )}
-              </IconButton>
+              </IconButton>}
               {/* 会话查找浮层（Ctrl/Cmd+F）：浮在消息流顶部居中（ZCode
                TaskFindDialog chat 放置同位）；查找状态在本组件持有 */}
               {findOpen ? (
@@ -1568,6 +1621,7 @@ export function SessionView({
             aria-live="polite"
             aria-label="消息流"
             data-session-messages=""
+            inert={fullView?.messagesHidden}
             className="conversation-scroll relative h-full overflow-x-hidden overflow-y-auto px-4 py-5 [scrollbar-gutter:stable_both-edges]"
           >
             <div
