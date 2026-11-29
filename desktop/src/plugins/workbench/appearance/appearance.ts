@@ -14,6 +14,7 @@ function restore(scope: ConfigurationScope, logger: Logger): WorkbenchAppearance
       logger.warn("持久化语言为已下线的 en-US 预留项，回落 zh-CN");
     return {
       theme: saved.theme === "warm" ? "warm" : "dark",
+      glassEnabled: saved.glassEnabled === true,
       language: defaultAppearance.language,
       uiFontSize: normalizeUiFontSizePx(saved.uiFontSize),
       fileTreePosition:
@@ -49,6 +50,7 @@ export function createWorkbenchAppearance(scope: ConfigurationScope, logger = cr
       return () => listeners.delete(listener);
     },
     setTheme: (theme) => update({ theme }),
+    setGlassEnabled: (glassEnabled) => update({ glassEnabled }),
     setLanguage: (language) => update({ language }),
     setUiFontSize: (px) => update({ uiFontSize: normalizeUiFontSizePx(px) }),
     setFileTreePosition: (fileTreePosition) => update({ fileTreePosition }),
@@ -65,9 +67,12 @@ export function createWorkbenchAppearance(scope: ConfigurationScope, logger = cr
 
 export function applyWindowAppearance(
   root: HTMLElement,
-  { theme, uiFontSize }: Pick<WorkbenchAppearancePreferences, "theme" | "uiFontSize">,
+  { theme, uiFontSize, glassEnabled = false }: Pick<
+    WorkbenchAppearancePreferences, "theme" | "uiFontSize"
+  > & Partial<Pick<WorkbenchAppearancePreferences, "glassEnabled">>,
 ) {
   root.classList.toggle("theme-warm", theme === "warm");
+  root.classList.toggle("theme-glass", glassEnabled);
   root.style.setProperty("--ui-font-size", `${uiFontSize}px`);
 }
 
@@ -93,6 +98,7 @@ export function bindWorkbenchAppearance(
   appearance: WorkbenchAppearance,
 ): () => void {
   const previousTheme = root.classList.contains("theme-warm");
+  const previousGlass = root.classList.contains("theme-glass");
   const previousFont = root.style.getPropertyValue("--ui-font-size");
   const previousPriority = root.style.getPropertyPriority("--ui-font-size");
   const doc = root.ownerDocument as DocumentWithViewTransition | null;
@@ -171,6 +177,7 @@ export function bindWorkbenchAppearance(
     win?.removeEventListener("pointerdown", recordPointer, { capture: true });
     root.classList.remove("theme-transitioning");
     root.classList.toggle("theme-warm", previousTheme);
+    root.classList.toggle("theme-glass", previousGlass);
     if (previousFont)
       root.style.setProperty("--ui-font-size", previousFont, previousPriority);
     else root.style.removeProperty("--ui-font-size");

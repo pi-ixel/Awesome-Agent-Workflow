@@ -602,6 +602,7 @@ export function ContextMenu({
           ref={panelRef}
           id={id}
           role={search ? "dialog" : "menu"}
+          data-glass-layer="floating"
           aria-label={label}
           aria-hidden={closing || undefined}
           inert={closing}

@@ -192,6 +192,7 @@ export function ModalShell({
       >
         <div
           ref={card}
+          data-glass-layer={isGallery ? undefined : "floating"}
           tabIndex={-1}
           role={role}
           aria-modal={isLocal ? undefined : true}

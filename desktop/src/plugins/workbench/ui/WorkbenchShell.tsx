@@ -137,9 +137,10 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
         actions={railActions.map(({ id, View }) => <View key={id} />)}
         account={Footer ? <Footer Footer={SidebarFooter} /> : <SidebarFooter />}
       />
-      <div id="workbench-sidebar" className="relative col-span-2 col-start-1 row-start-1 h-full min-h-0 overflow-hidden bg-sidebar">
+      <div id="workbench-sidebar" data-glass-root className="relative col-span-2 col-start-1 row-start-1 h-full min-h-0 overflow-hidden bg-sidebar">
         <EdgeDrawer
           side="left"
+          data-glass-layer="chrome"
           open={!hideSidebar}
           visible={!hideSidebar || moving}
           sliding={moving}

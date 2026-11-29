@@ -42,12 +42,16 @@ function referencedThemeVariables() {
 test("生产代码引用的外观变量在两个主题中均有实际值", async ({ page }) => {
   const variables = referencedThemeVariables();
   await page.goto("/tests/visual/uiScaleFixture.html");
-  for (const theme of ["暖白", "暗夜"]) {
-    await page.getByRole("button", { name: theme, exact: true }).click();
-    const missing = await page.evaluate((names) => {
-      const style = getComputedStyle(document.documentElement);
-      return names.filter((name) => !style.getPropertyValue(name).trim());
-    }, variables);
-    expect(missing, theme).toEqual([]);
+  for (const glass of [false, true]) {
+    const toggle = page.getByRole("switch", { name: "玻璃效果", exact: true });
+    if ((await toggle.isChecked()) !== glass) await toggle.press("Space");
+    for (const theme of ["暖白", "暗夜"]) {
+      await page.getByRole("button", { name: theme, exact: true }).click();
+      const missing = await page.evaluate((names) => {
+        const style = getComputedStyle(document.documentElement);
+        return names.filter((name) => !style.getPropertyValue(name).trim());
+      }, variables);
+      expect(missing, theme).toEqual([]);
+    }
   }
 });

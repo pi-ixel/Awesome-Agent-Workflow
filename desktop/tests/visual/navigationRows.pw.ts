@@ -834,6 +834,10 @@ for (const deviceScaleFactor of [1, 1.25]) {
         }, { data: screenshot.toString("base64"), rect: box, ratio: deviceScaleFactor });
       };
       await page.goto("/tests/visual/uiScaleFixture.html?switch-settings");
+      await page.getByRole("button", { name: "暖白", exact: true }).click();
+      const font = page.getByRole("spinbutton", { name: "界面字号" });
+      await font.fill("15");
+      await font.press("Enter");
       await applyAppearance();
       const inspect = page.getByRole("switch", { name: "自动检查更新", exact: true });
       const expected = await pixels(inspect);
@@ -851,6 +855,11 @@ for (const deviceScaleFactor of [1, 1.25]) {
           .toBeLessThanOrEqual(8);
         verified.push(name);
       };
+      const glass = page.getByRole("switch", { name: "玻璃效果", exact: true });
+      await glass.press("Space");
+      await glass.evaluate(element => element.blur());
+      await expectSameInk("玻璃效果", glass);
+      await glass.press("Space");
       for (const name of [
         ...switchCoverage["plugins/updates/ui/DesktopUpdate.tsx"].slice(1).flat(),
         ...switchCoverage["plugins/scheduledTasks/index.ts"].flat(),
