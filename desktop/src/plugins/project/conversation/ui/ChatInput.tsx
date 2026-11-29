@@ -1603,7 +1603,7 @@ export function ChatInput({
             }
             className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-5 disabled:cursor-not-allowed disabled:opacity-60 ${
               compact
-                ? `min-h-7 w-full py-1 ${isSingleLine ? "h-7 max-h-7" : "max-h-24"}`
+                ? "max-h-24 min-h-7 w-full py-1"
                 : `max-h-40 min-h-[2.5rem] ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`
             }`}
           />
