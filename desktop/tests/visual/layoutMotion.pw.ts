@@ -1111,7 +1111,7 @@ test("文件树吸顶目录和原行共用外观，折叠后回到原行并保�
 
 test("右栏切换审查和文件时隐藏浏览器，返回保留原地址草稿", async ({ page }) => {
   await page.goto("/tests/visual/layoutMotionFixture.html?panel-visibility");
-  const address = page.getByPlaceholder("输入 HTTP/HTTPS 地址");
+  const address = page.locator('input[aria-label="地址栏"]');
   await expect(address).toHaveValue("https://example.test/notes");
   await address.fill("https://example.test/unsent");
   const slot = page.locator("[data-side-pane-content-slot]");

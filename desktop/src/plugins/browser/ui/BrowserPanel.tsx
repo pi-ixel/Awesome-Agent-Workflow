@@ -5,6 +5,8 @@ import {
   ArrowRightIcon,
   CameraIcon,
   DatabaseIcon,
+  FileIcon,
+  GlobeIcon,
   MousePointer2Icon,
   PlusIcon,
   RefreshIcon,
@@ -27,9 +29,11 @@ import type {
   BrowserPermission,
 } from "../../../contracts/browser/types.ts";
 import {
+  browserAddressLabel,
+  browserTabLabel,
   calculateBrowserBounds,
   changeBrowserPageZoom,
-  normalizeBrowserNavigationTarget,
+  normalizeBrowserAddressInput,
 } from "../domain/model.ts";
 import { isNativeOccludingLayer } from "../domain/occlusion.ts";
 import { useBrowserRestore } from "./useBrowserRestore.ts";
@@ -118,6 +122,11 @@ function BrowserPanelSession({
     : null;
   const draftKey = pageKey ?? "";
   const draft = drafts[draftKey] ?? activeTab?.committedUrl ?? "";
+  const addressLabel = browserAddressLabel(draft);
+  const isFileAddress = /^file:\/\//i.test(draft);
+  const isAddressSimplified = addressLabel !== draft;
+  const isPageLoading = activeTab?.navigation?.isLoading === true && activeTab.lifecycle === "ready";
+  const reloadLabel = isPageLoading ? "停止加载" : "刷新";
   const pageZoom = pageZooms[draftKey] ?? 1;
   const snapshotRevision = useRef(0);
   const previousPageRef = useRef({
@@ -685,14 +694,14 @@ function BrowserPanelSession({
       return;
     }
     const localAvailable = host.isLocalHtmlAvailable();
-    const target = normalizeBrowserNavigationTarget(draft, localAvailable);
+    const target = normalizeBrowserAddressInput(draft, localAvailable);
     if (target.error || !target.url) {
       setError(
         target.error === "NAVIGATION_DENIED"
           ? "该协议不允许在 AAW 中打开"
           : localAvailable
-            ? "请输入有效的 HTTP、HTTPS 或本机 HTML 地址"
-            : "请输入有效的 HTTP/HTTPS 地址",
+            ? "请输入有效的网址或本机 HTML 地址"
+            : "请输入有效的网址",
       );
       return;
     }
@@ -860,24 +869,28 @@ function BrowserPanelSession({
         </IconButton>
         <IconButton
           type="button"
-          aria-label="刷新"
+          aria-label={reloadLabel}
           data-hint={
-            userCanControl ? "刷新" : "Agent 正在操作，点击“我来接管”后可操作"
+            userCanControl ? reloadLabel : "Agent 正在操作，点击“我来接管”后可操作"
           }
           disabled={!userCanControl || !activeTab}
           className="rounded-control shrink-0 p-1 hover:bg-hover disabled:opacity-40"
-          onClick={() =>
-            userCanControl &&
-            activeTab &&
-            void host
-              .reload(sessionId, activeTab.tabId)
-              .catch((cause) => setError(String(cause)))
-          }
+          onClick={() => {
+            if (!userCanControl || !activeTab) return;
+            const action = isPageLoading
+              ? host.stop(sessionId, activeTab.tabId).then(refresh)
+              : host.reload(sessionId, activeTab.tabId);
+            void action.catch((cause) => setError(String(cause)));
+          }}
         >
-          <RefreshIcon className="ui-icon-16" />
+          {isPageLoading ? (
+            <SquareIcon className="ui-icon-16" />
+          ) : (
+            <RefreshIcon className="ui-icon-16" />
+          )}
         </IconButton>
         <form
-          className="min-w-16 flex-1"
+          className="relative min-w-16 flex-1"
           onSubmit={(event) => {
             event.preventDefault();
             void navigate();
@@ -891,11 +904,27 @@ function BrowserPanelSession({
               const value = event.target.value;
               setDrafts((current) => ({ ...current, [draftKey]: value }));
             }}
-            placeholder={
-              userCanControl ? "输入 HTTP/HTTPS 地址" : "Agent 正在操作"
-            }
-            className={`${fieldSurfaceClass} min-h-7 w-full rounded-pill! px-3 text-xs`}
+            placeholder={userCanControl ? "输入网址" : "Agent 正在操作"}
+            className={`${fieldSurfaceClass} peer min-h-7 w-full rounded-pill! pr-3 text-xs ${isFileAddress ? "pl-6 @min-[480px]/browser:pl-13" : "pl-3"} ${isAddressSimplified ? "[&:not(:focus)]:text-transparent" : ""}`}
           />
+          {isFileAddress && (
+            <span
+              role="img"
+              aria-label="本地文件"
+              className="pointer-events-none absolute inset-y-0 left-2 flex items-center gap-1 text-xs text-ink-muted"
+            >
+              <FileIcon aria-hidden="true" className="ui-icon-12 shrink-0" />
+              <span className="hidden @min-[480px]/browser:inline">文件</span>
+            </span>
+          )}
+          {isAddressSimplified && (
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs peer-focus:hidden peer-disabled:opacity-50 ${isFileAddress ? "left-6 @min-[480px]/browser:left-13" : "left-3"}`}
+            >
+              <span className="truncate">{addressLabel}</span>
+            </span>
+          )}
         </form>
         {/* 缩放百分比是纯信息，窄栏里第一个让位——它占的 32px 正好是压垮
             300 px 那行宽度的那一点。 */}
@@ -995,34 +1024,55 @@ function BrowserPanelSession({
         <div className="flex min-h-8 items-center gap-1 overflow-x-auto border-b border-line px-2">
           {space.tabs
             .filter((tab) => tab.lifecycle !== "closed")
-            .map((tab) => (
-              <div
-                key={tab.tabId}
-                className={`flex min-w-24 max-w-48 items-center gap-1 rounded-control pr-1 text-xs ${tab.tabId === activeTabId ? "bg-selected" : "hover:bg-hover"}`}
-              >
-                <NavigationRow layout="compound"
-                  type="button"
-                  aria-current={tab.tabId === activeTabId ? "page" : undefined}
-                  className="min-w-0 items-center px-2 py-1"
-                  onClick={() => setActiveTabId(tab.tabId)}
+            .map((tab) => {
+              const label = browserTabLabel(tab.title, tab.committedUrl);
+              const FallbackIcon = tab.committedUrl?.startsWith("file:")
+                ? FileIcon
+                : GlobeIcon;
+              return (
+                <div
+                  key={tab.tabId}
+                  className={`flex min-w-24 max-w-48 items-center gap-1 rounded-control pr-1 text-xs ${tab.tabId === activeTabId ? "bg-selected" : "hover:bg-hover"}`}
                 >
-                  <span className="truncate">{tab.committedUrl || "空白页"}</span>
-                </NavigationRow>
-                <IconButton
-                  aria-label={`关闭标签 ${tab.tabId}`}
-                  disabled={!userCanControl}
-                  className="rounded-control p-1 text-ink-mute hover:bg-hover"
-                  onClick={() => {
-                    void host
-                      .closeTab(sessionId, tab.tabId)
-                      .then(refresh)
-                      .catch((cause) => setError(String(cause)));
-                  }}
-                >
-                  <XIcon className="ui-icon-12" />
-                </IconButton>
-              </div>
-            ))}
+                  <NavigationRow
+                    layout="compound"
+                    type="button"
+                    aria-current={tab.tabId === activeTabId ? "page" : undefined}
+                    data-hint={label}
+                    className="min-w-0 items-center gap-1.5 px-2 py-1"
+                    onClick={() => setActiveTabId(tab.tabId)}
+                  >
+                    {tab.favicon?.startsWith("data:image/png;base64,") ? (
+                      <img
+                        src={tab.favicon}
+                        alt=""
+                        className="ui-icon-14 shrink-0 object-contain"
+                        draggable={false}
+                      />
+                    ) : (
+                      <FallbackIcon
+                        aria-hidden="true"
+                        className="ui-icon-14 shrink-0 text-ink-muted"
+                      />
+                    )}
+                    <span className="truncate">{label}</span>
+                  </NavigationRow>
+                  <IconButton
+                    aria-label={`关闭标签 ${tab.tabId}`}
+                    disabled={!userCanControl}
+                    className="rounded-control p-1 text-ink-mute hover:bg-hover"
+                    onClick={() => {
+                      void host
+                        .closeTab(sessionId, tab.tabId)
+                        .then(refresh)
+                        .catch((cause) => setError(String(cause)));
+                    }}
+                  >
+                    <XIcon className="ui-icon-12" />
+                  </IconButton>
+                </div>
+              );
+            })}
         </div>
       )}
       {restore.error && <p role="status" className="px-2 py-1 text-ui-sm text-warn-ink">{restore.error}</p>}
@@ -1056,7 +1106,7 @@ function BrowserPanelSession({
       >
         {activeTab?.lifecycle === "crashed" && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-base text-sm text-ink">
-            <span>页面进程已退出，标签和最后地址仍保留。</span>
+            <span role="alert">页面进程已退出，标签和最后地址仍保留。</span>
             <ActionButton tone="secondary" size="compact"
               type="button"
               disabled={!userCanControl}
@@ -1498,22 +1548,6 @@ function BrowserPanelSession({
           </div>
         </HintSurface>
       ))}
-      <footer className="flex min-h-6 items-center justify-between border-t border-line px-3 text-2xs text-ink-muted">
-        <span>
-          {agentActive
-            ? "Agent 正在操作"
-            : activeTab
-              ? "用户可控制"
-              : "未打开页面"}
-        </span>
-        <span>
-          {activeTab?.navigation?.isLoading
-            ? "加载中"
-            : activeTab?.lifecycle === "crashed"
-              ? "页面已崩溃"
-              : "就绪"}
-        </span>
-      </footer>
     </section>
   );
 }

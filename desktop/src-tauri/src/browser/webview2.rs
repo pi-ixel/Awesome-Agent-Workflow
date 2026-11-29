@@ -1,12 +1,17 @@
 use super::host::{BrowserHost, update_page};
 use super::model::{RequestStatus, TabLifecycle};
 use super::preview::LocalPreview;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::{cell::Cell, rc::Rc};
 use tauri::{AppHandle, Manager, Webview};
 use webview2_com::{
-    CoTaskMemPWSTR, HistoryChangedEventHandler,
+    CoTaskMemPWSTR, ContentLoadingEventHandler, DocumentTitleChangedEventHandler,
+    FaviconChangedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
+    NavigationCompletedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        ICoreWebView2, ICoreWebView2_13, ICoreWebView2_19,
+        COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, ICoreWebView2, ICoreWebView2_13, ICoreWebView2_15,
+        ICoreWebView2_19,
     },
     SourceChangedEventHandler,
 };
@@ -156,6 +161,7 @@ pub(super) async fn register_navigation(
     let session_id = session_id.to_owned();
     let tab_id = tab_id.to_owned();
     with_core(webview, move |core| {
+        register_tab_presentation(&core, &app, &session_id, &tab_id, generation)?;
         let project = move |core: &ICoreWebView2| -> windows_core::Result<()> {
             let mut back = BOOL(0);
             let mut forward = BOOL(0);
@@ -197,6 +203,90 @@ pub(super) async fn register_navigation(
         Ok(())
     })
     .await
+}
+
+fn register_tab_presentation(
+    core: &ICoreWebView2,
+    app: &AppHandle,
+    session_id: &str,
+    tab_id: &str,
+    generation: u64,
+) -> windows_core::Result<()> {
+    let (app, session_id, tab_id) = (app.clone(), session_id.to_owned(), tab_id.to_owned());
+    let publish = move |update: Box<dyn FnOnce(&mut super::model::TabPresentation)>| {
+        update_page(&app, &session_id, &tab_id, generation, "PresentationChanged", |tab| {
+            update(&mut tab.presentation);
+        });
+    };
+    let publish_title = publish.clone();
+    let update_title = move |core: &ICoreWebView2| {
+        let mut title = PWSTR::null();
+        unsafe { core.DocumentTitle(&mut title)? };
+        let title = CoTaskMemPWSTR::from(title).to_string();
+        let title: String = title.trim().chars().take(512).collect();
+        publish_title(Box::new(move |view| view.title = (!title.is_empty()).then_some(title)));
+        Ok(())
+    };
+    let title_changed = update_title.clone();
+    let title = DocumentTitleChangedEventHandler::create(Box::new(move |sender, _| {
+        sender.as_ref().map_or(Ok(()), &title_changed)
+    }));
+    unsafe { core.add_DocumentTitleChanged(&title, &mut 0)? };
+
+    let revision = Rc::new(Cell::new(0_u64));
+    let invalidate = revision.clone();
+    let content = ContentLoadingEventHandler::create(Box::new(move |_, _| {
+        invalidate.set(invalidate.get().wrapping_add(1));
+        Ok(())
+    }));
+    unsafe { core.add_ContentLoading(&content, &mut 0)? };
+    let update_icon = move |core: &ICoreWebView2| {
+        let Ok(core) = core.cast::<ICoreWebView2_15>() else { return Ok(()) };
+        let current = revision.get().wrapping_add(1);
+        revision.set(current);
+        let revision = revision.clone();
+        let publish = publish.clone();
+        let callback = GetFaviconCompletedHandler::create(Box::new(move |status, stream| {
+            if current != revision.get() {
+                return Ok(());
+            }
+            // 图标直接取自 WebView 已加载的内容，限制其在桌面 IPC 快照中的体积。
+            let favicon = status.ok().and(stream).and_then(|stream| {
+                const MAX_BYTES: usize = 16 * 1024;
+                let mut bytes = vec![0_u8; MAX_BYTES + 1];
+                let mut count = 0;
+                if unsafe { stream.Read(bytes.as_mut_ptr().cast(), bytes.len() as u32, Some(&mut count)) }.is_err() {
+                    return None;
+                }
+                let bytes = bytes.get(..count as usize)?;
+                (count as usize <= MAX_BYTES && bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+                    .then(|| format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+            });
+            publish(Box::new(move |view| view.favicon = favicon));
+            Ok(())
+        }));
+        let _ = unsafe { core.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &callback) };
+        Ok(())
+    };
+    if let Ok(core) = core.cast::<ICoreWebView2_15>() {
+        let update_icon = update_icon.clone();
+        let favicon = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+            sender.as_ref().map_or(Ok(()), &update_icon)
+        }));
+        unsafe { core.add_FaviconChanged(&favicon, &mut 0)? };
+    }
+    let completed = NavigationCompletedEventHandler::create(Box::new(move |sender, _| {
+        if let Some(core) = sender {
+            update_title(&core)?;
+            update_icon(&core)?;
+        }
+        Ok(())
+    }));
+    unsafe { core.add_NavigationCompleted(&completed, &mut 0) }
+}
+
+pub(super) async fn stop(webview: &Webview) -> Result<(), String> {
+    with_core(webview, |core| unsafe { core.Stop() }).await
 }
 
 pub(super) async fn go(webview: &Webview, back: bool) -> Result<(), String> {

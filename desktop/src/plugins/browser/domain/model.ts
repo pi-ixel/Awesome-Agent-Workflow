@@ -1,6 +1,54 @@
 export { browserObservationUrl } from "../../../shared/urlPrivacy.ts";
 
-export function normalizeBrowserNavigationTarget(input: string, allowLocalHtml = false): {
+function decodeBrowserPath(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+export function browserAddressLabel(address: string): string {
+  if (/^https?:\/\/.+/i.test(address))
+    return address.replace(/^https?:\/\//i, "");
+  if (!/^file:\/\/.+/i.test(address)) return address;
+  const path = address.slice("file://".length);
+  const queryIndex = path.search(/[?#]/);
+  const filePath = decodeBrowserPath(
+    queryIndex === -1 ? path : path.slice(0, queryIndex),
+  );
+  const displayPath = /^\/[a-z]:\//i.test(filePath)
+    ? filePath.slice(1).replaceAll("/", "\\")
+    : filePath.startsWith("/")
+      ? filePath
+      : `//${filePath}`;
+  return displayPath + (queryIndex === -1 ? "" : path.slice(queryIndex));
+}
+
+export function browserTabLabel(
+  title: string | null | undefined,
+  address: string | null,
+): string {
+  const pageTitle = title?.trim();
+  if (pageTitle && pageTitle !== address) return pageTitle;
+  if (!address || address === "about:blank") return "新标签页";
+  try {
+    const url = new URL(address);
+    if (url.protocol === "file:") {
+      return (
+        decodeBrowserPath(url.pathname.split("/").at(-1) || "") || "本地文件"
+      );
+    }
+    return url.hostname || address;
+  } catch {
+    return address;
+  }
+}
+
+export function normalizeBrowserNavigationTarget(
+  input: string,
+  allowLocalHtml = false,
+): {
   url?: string;
   error?: "NAVIGATION_DENIED" | "INVALID_URL";
 } {
@@ -13,6 +61,39 @@ export function normalizeBrowserNavigationTarget(input: string, allowLocalHtml =
       return { error: "NAVIGATION_DENIED" };
     }
     return { url: value };
+  } catch {
+    return { error: "INVALID_URL" };
+  }
+}
+
+/** 地址栏补全用户输入，链接、恢复和 MCP 继续使用完整地址。 */
+export function normalizeBrowserAddressInput(
+  input: string,
+  allowLocalHtml: boolean,
+): ReturnType<typeof normalizeBrowserNavigationTarget> {
+  const value = input.trim();
+  const host =
+    /^(\[[0-9a-f:.]+\]|[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.?)(?::\d+)?(?=[/?#]|$)/iu.exec(
+      value,
+    )?.[1];
+  const hostname = host?.toLowerCase().replace(/\.$/, "");
+  if (
+    !hostname ||
+    (hostname !== "localhost" &&
+      !hostname.includes(".") &&
+      !hostname.startsWith("["))
+  ) {
+    return normalizeBrowserNavigationTarget(value, allowLocalHtml);
+  }
+  try {
+    const url = new URL(`http://${value}`);
+    const isDevelopment =
+      url.port ||
+      hostname.startsWith("[") ||
+      /^\d+(?:\.\d+){3}$/.test(url.hostname) ||
+      /(?:^|\.)localhost$|\.local$/.test(hostname);
+    if (!isDevelopment) url.protocol = "https:";
+    return { url: url.href };
   } catch {
     return { error: "INVALID_URL" };
   }

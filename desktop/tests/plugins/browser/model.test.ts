@@ -1,10 +1,50 @@
 import { describe, expect, it } from "vitest";
 import {
+  browserAddressLabel,
   browserObservationUrl,
+  browserTabLabel,
   calculateBrowserBounds,
   changeBrowserPageZoom,
+  normalizeBrowserAddressInput,
   normalizeBrowserNavigationTarget,
 } from "../../../src/plugins/browser/domain/model.ts";
+
+describe("地址栏与标签显示", () => {
+  it.each([
+    ["www.baidu.com", "https://www.baidu.com/"],
+    ["example.test/a#b", "https://example.test/a#b"],
+    ["localhost:1420/", "http://localhost:1420/"],
+    ["127.0.0.1:8080/work", "http://127.0.0.1:8080/work"],
+    ["[::1]:9000", "http://[::1]:9000/"],
+    ["http://example.test/", "http://example.test/"],
+    ["file:///D:/site/index.html", "file:///D:/site/index.html"],
+  ])("补全地址栏输入 %s", (input, expected) => {
+    expect(normalizeBrowserAddressInput(input, true)).toEqual({ url: expected });
+  });
+
+  it("地址栏补全仍遵守协议准入，正文不当网址", () => {
+    expect(normalizeBrowserAddressInput("输入一段文本", true).error).toBe("INVALID_URL");
+    expect(normalizeBrowserAddressInput("javascript:alert(1)", true).error).toBe("NAVIGATION_DENIED");
+    expect(normalizeBrowserAddressInput("file:///D:/site/index.html", false).error).toBe("NAVIGATION_DENIED");
+  });
+
+  it.each([
+    ["https://example.test:8443/a?b=2#part", "example.test:8443/a?b=2#part"],
+    ["http://localhost:1420/", "localhost:1420/"],
+    ["file:///D:/site/demo%20page.html?mode=1#part", "D:\\site\\demo page.html?mode=1#part"],
+    ["file:///tmp/sample.html", "/tmp/sample.html"],
+    ["https://", "https://"],
+  ])("简化地址 %s", (url, expected) => {
+    expect(browserAddressLabel(url)).toBe(expected);
+  });
+
+  it("有标题优先显示标题，缺失时按来源回退", () => {
+    expect(browserTabLabel("  工具页面 ", "https://example.test/a")).toBe("工具页面");
+    expect(browserTabLabel(null, "https://example.test:8443/detail")).toBe("example.test");
+    expect(browserTabLabel(" ", "file:///D:/site/demo%20page.html?debug=1")).toBe("demo page.html");
+    expect(browserTabLabel(null, "about:blank")).toBe("新标签页");
+  });
+});
 
 describe("TD-02-U01/U09 导航准入与历史", () => {
   it.each(["file:///tmp/a", "javascript:alert(1)", "data:text/html,a"])(

@@ -1,6 +1,53 @@
 import { expect, test } from "@playwright/test";
 import { color, ratio } from "./contrast.ts";
 
+test("浏览器标签显示标题、图标和回退名，地址栏随焦点显示协议", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.goto(
+    "/tests/visual/uiScaleFixture.html?secondary&browser-appearance&browser-chrome",
+  );
+  const panel = page.getByRole("region", { name: "内嵌浏览器" });
+  const address = panel.getByRole("textbox", { name: "地址栏" });
+  const local = panel.getByRole("button", { name: "demo-aquarium.html" });
+  const web = panel.getByRole("button", { name: "海底水族馆" });
+  await expect(local).toHaveAttribute("aria-current", "page");
+  const localPath = panel.getByText("D:\\program\\ZCode\\demo-aquarium.html", {
+    exact: true,
+  });
+  await expect(localPath).toBeVisible();
+  await expect(address).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await expect(panel.getByRole("img", { name: "本地文件" })).toBeVisible();
+  await address.focus();
+  await expect(address).toHaveValue(
+    "file:///D:/program/ZCode/demo-aquarium.html",
+  );
+  await expect(address).not.toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await expect(localPath).toBeHidden();
+  await address.blur();
+  await expect(localPath).toBeVisible();
+  await web.click();
+  await expect(web).toHaveAttribute("data-hint", "海底水族馆");
+  await expect
+    .poll(() =>
+      web
+        .locator("img")
+        .evaluate((node: HTMLImageElement) => node.naturalWidth),
+    )
+    .toBe(16);
+  await expect(
+    panel.getByText("example.test/aquarium", { exact: true }),
+  ).toBeVisible();
+  await address.focus();
+  await expect(address).toHaveValue("https://example.test/aquarium");
+  await panel.getByRole("button", { name: "docs.example.test" }).click();
+  await expect(
+    panel.getByText("docs.example.test/ref", { exact: true }),
+  ).toBeVisible();
+  await expect(panel.getByText("就绪", { exact: true })).toHaveCount(0);
+});
+
 test("浏览器地址、视口尺寸和页面输入使用当前主题并保留草稿", async ({
   page,
   context,

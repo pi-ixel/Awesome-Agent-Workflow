@@ -10,6 +10,8 @@ export interface BrowserTab {
   generation: number;
   lifecycle: BrowserTabLifecycle;
   committedUrl: string | null;
+  title?: string;
+  favicon?: string;
   navigation?: {
     canGoBack: boolean;
     canGoForward: boolean;

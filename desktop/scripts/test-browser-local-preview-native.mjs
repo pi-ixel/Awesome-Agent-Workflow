@@ -15,10 +15,19 @@ const root = await mkdtemp(path.join(tmpdir(), "aaw-local-preview-test-"));
 const project = path.join(root, "site").replaceAll("\\", "/");
 const sessionId = `manual:${project}`;
 const received = [];
+const favicon =
+  "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAA8SURBVDhPY1BKP/qfEsyALkAqHs4GYAPoanAagA+gq6W+AYQAunoMAwgZgq6WNgbgMgRdDV4DiMXDwAAAftiakfQHAc8AAAAASUVORK5CYII=";
 const server = createServer((request, response) => {
   received.push({ method: request.method, url: request.url });
+  if (request.url === "/favicon.ico") {
+    response.setHeader("Content-Type", "image/png");
+    response.end(Buffer.from(favicon, "base64"));
+    return;
+  }
   response.setHeader("Content-Type", "text/html; charset=utf-8");
-  response.end("<!doctype html><h1>测试网页</h1>");
+  response.end(
+    '<!doctype html><meta charset="utf-8"><title>测试网页</title><link rel="icon" href="/favicon.ico"><h1>测试网页</h1>',
+  );
 });
 const listen = (server) =>
   new Promise((resolve) =>
@@ -140,6 +149,25 @@ try {
   const localUrl = local.url();
   const original = await findTab(localUrl);
   assert.ok(original);
+  const panel = main.getByRole("region", { name: "内嵌浏览器" });
+  const address = panel.getByRole("textbox", { name: "地址栏" });
+  await expect(
+    panel.getByRole("button", { name: "next.html", exact: true }),
+  ).toBeVisible();
+  const fileAddress = panel.getByText(/^[a-z]:\\.*\\next\.html$/i);
+  await expect(fileAddress).toBeVisible();
+  await address.focus();
+  await expect(address).toHaveValue(localUrl);
+  await expect(fileAddress).toBeHidden();
+  await address.blur();
+  await expect(panel.getByText("用户可控制")).toHaveCount(0);
+  await expect(panel.getByText("就绪", { exact: true })).toHaveCount(0);
+  await local.evaluate(() => {
+    globalThis.document.title = "更新后的本地标题";
+  });
+  await expect(
+    panel.getByRole("button", { name: "更新后的本地标题" }),
+  ).toBeVisible();
 
   await local.getByRole("link", { name: "打开网页", exact: true }).click();
   await expect
@@ -147,6 +175,27 @@ try {
     .toBe(true);
   const userTab = await findTab(`${origin}/user-link`);
   assert.ok(userTab && userTab.tabId !== original.tabId);
+  const webButton = panel.getByRole("button", {
+    name: "测试网页",
+    exact: true,
+  });
+  await expect(webButton).toBeVisible();
+  const icon = webButton.locator("img");
+  await expect(icon).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await expect
+    .poll(() => icon.evaluate((node) => node.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(
+    panel.getByText(`${new URL(origin).host}/user-link`, { exact: true }),
+  ).toBeVisible();
+  await address.focus();
+  await expect(address).toHaveValue(`${origin}/user-link`);
+  await address.fill(`${new URL(origin).host}/typed`);
+  await address.press("Enter");
+  await expect
+    .poll(() => pages().some((page) => page.url() === `${origin}/typed`))
+    .toBe(true);
+  await address.blur();
   assert.equal(local.url(), localUrl);
   await main.getByRole("button", { name: `关闭标签 ${userTab.tabId}` }).click();
   for (const name of ["提交表单", "脚本提交表单"]) {
