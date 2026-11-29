@@ -730,6 +730,49 @@ test("全屏浮窗收起后只显示同一行的输入框和发送按钮，展�
   await expect(host.getByRole("button", { name: /内容宽度/ })).toBeVisible();
 });
 
+test("从普通会话进入全屏和收起长草稿时都只占两行", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&floating-chat");
+  await page.locator("html").evaluate((root) => {
+    root.classList.remove("theme-dark");
+    root.classList.add("theme-warm");
+  });
+
+  const host = page.getByTestId("full-view-host");
+  const header = host.getByTestId("full-view-header");
+  const input = host.getByRole("textbox", { name: "消息输入框" });
+  const send = host.getByRole("button", { name: "发送" });
+  const assertTwoRows = async () => {
+    await expect(host).toHaveAttribute("data-floating", "collapsed");
+    await expect.poll(async () => {
+      const box = await host.boundingBox();
+      const title = await header.boundingBox();
+      return box && title ? box.height - title.height : Infinity;
+    }).toBeLessThanOrEqual(50);
+    const [field, button] = await Promise.all([input.boundingBox(), send.boundingBox()]);
+    expect(field!.x + field!.width).toBeLessThanOrEqual(button!.x);
+    expect(field!.y + field!.height / 2).toBeCloseTo(button!.y + button!.height / 2, 0);
+  };
+
+  await page.getByRole("button", { name: "退出全屏视图" }).click();
+  await expect(host).toHaveAttribute("data-side-pane-full-view-host", "normal");
+  await page.getByRole("button", { name: "进入完整视图" }).click();
+  await assertTwoRows();
+
+  await input.click();
+  const draft = "第一行\n第二行\n第三行\n第四行\n第五行";
+  await input.fill(draft);
+  await expect.poll(async () => (await input.boundingBox())?.height ?? 0).toBeGreaterThan(28);
+  await page.mouse.click(450, 210);
+  await assertTwoRows();
+  await expect(input).toHaveValue(draft);
+  await input.click();
+  await expect(host).toHaveAttribute("data-floating", "expanded");
+  await expect(input).toHaveValue(draft);
+  await expect.poll(async () => (await input.boundingBox())?.height ?? 0).toBeGreaterThan(28);
+});
+
 test("全屏浮窗只向上改变高度，展开和收起时输入栏位置固定", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 1440, height: 820 });
