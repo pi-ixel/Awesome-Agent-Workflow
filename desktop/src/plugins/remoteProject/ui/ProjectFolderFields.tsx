@@ -90,7 +90,7 @@ export function ProjectFolderFields({
                     tone="secondary"
                     disabled={disabled}
                     aria-label={`设 ${basenameOf(path)} 为主要目录`}
-                    className="shrink-0 px-2 py-1 text-ui-xs"
+                    className="shrink-0 px-2 py-1 text-ui-sm"
                     onClick={() =>
                       onFoldersChange([
                         path,

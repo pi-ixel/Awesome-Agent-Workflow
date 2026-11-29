@@ -100,7 +100,7 @@ export function ConnectionReport({
         <ActionButton
           tone="secondary"
           type="submit"
-          className="px-3 py-1.5 text-ui-xs"
+          className="px-3 py-1.5 text-ui-sm"
           disabled={!connections.length || pendingCount > 0}
           aria-busy={pendingCount > 0}
           onClick={() => connections.forEach((item) => probe(item.id))}
@@ -178,7 +178,7 @@ export function ConnectionReport({
                 <ActionButton
                   tone="secondary"
                   type="submit"
-                  className="px-3 py-1.5 text-ui-xs shrink-0"
+                  className="px-3 py-1.5 text-ui-sm shrink-0"
                   disabled={feedback?.pending}
                   aria-busy={feedback?.pending}
                   onClick={() => probe(connection.id)}

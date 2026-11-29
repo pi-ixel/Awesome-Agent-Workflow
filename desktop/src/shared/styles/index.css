@@ -200,6 +200,8 @@
 
   .action-button-label {
     min-width: 0;
+    /* 命令文字不继承说明小字；较大的按钮规格仍保留自身字号。 */
+    font-size: max(var(--text-ui-sm), 1em);
   }
 
   .action-button-label[data-overflow="truncate"] {
