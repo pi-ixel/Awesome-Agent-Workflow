@@ -67,6 +67,17 @@ function createDock({
     if (current === button) return;
     current = button;
     caption.textContent = button?.getAttribute("aria-label") ?? "";
+    if (button && !vertical) {
+      const bounds = root.getBoundingClientRect();
+      const anchor = button.getBoundingClientRect();
+      const labelWidth = caption.offsetWidth;
+      const center = anchor.left - bounds.left + anchor.width / 2;
+      const left = Math.max(
+        5,
+        Math.min(center - labelWidth / 2, bounds.width - labelWidth - 5),
+      );
+      caption.style.setProperty("--caption-left", `${left}px`);
+    }
   }
 
   function requestPaint() {

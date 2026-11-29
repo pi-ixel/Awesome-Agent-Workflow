@@ -685,6 +685,13 @@ fieldset {
 #dock-caption:empty {
   visibility: hidden;
 }
+#dock:is([data-side="top"], [data-side="bottom"]) #dock-caption {
+  inset-inline: var(--caption-left, 5px) auto;
+  margin: 0;
+}
+#dock[data-side="bottom"] #dock-caption {
+  inset-block: 3px auto;
+}
 :root[data-surface="edge"] #message {
   position: absolute;
   z-index: 10;
