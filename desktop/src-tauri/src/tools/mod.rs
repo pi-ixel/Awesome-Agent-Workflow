@@ -41,6 +41,7 @@ pub mod limits;
 pub mod location;
 pub mod manifest;
 pub mod native;
+mod presentation;
 pub mod process_host;
 pub mod protocol;
 pub mod store;
@@ -171,6 +172,15 @@ impl ToolsHost {
             .values()
             .find(|item| item.tool_id == tool_id)
             .cloned()
+    }
+
+    fn release_session(&self, label: &str, session: &Arc<ToolSession>) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            if sessions.get(label).is_some_and(|current| Arc::ptr_eq(current, session)) {
+                self.remove_process(&session.tool_id);
+                sessions.remove(label);
+            }
+        }
     }
 
     /// 取走一个动作等待者。`None` 表示没有在等的调用，调用方要报错而不是静默丢弃。
@@ -601,7 +611,7 @@ pub fn open_tool(app: &AppHandle, tool_id: &str, hint: Option<&str>) -> Result<(
             // 等旧 label 退出后才新建。命令在后台线程运行，等待不会堵住窗口事件。
             window.destroy().map_err(|error| format!("无法关闭旧工具窗口：{error}"))?;
             let deadline = Instant::now() + Duration::from_secs(2);
-            while app.get_webview_window(&label).is_some() {
+            while app.get_webview_window(&label).is_some() || host.session(&label).is_ok() {
                 if Instant::now() >= deadline {
                     return Err("旧工具窗口尚未关闭，请稍后重试。".into());
                 }
@@ -617,8 +627,7 @@ pub fn open_tool(app: &AppHandle, tool_id: &str, hint: Option<&str>) -> Result<(
         } else {
             // 停止后台运行可能只杀进程、保留窗口，重新打开时要恢复进程。
             process_host::respawn(app, &host, tool_id)?;
-            window.show().map_err(|error| error.to_string())?;
-            window.set_focus().ok();
+            presentation::Popup::for_host(&host).reveal(&window)?;
         }
         return Ok(());
     }
@@ -636,10 +645,20 @@ fn show_runtime(
         return Err("这个工具正在卸载，暂时无法打开。".into());
     }
     host.set_runtime_dir(tool_id, dir);
-    if manifest.is_process() {
-        return process_host::open(app, tool_id, dir, manifest);
+    let result = (|| {
+        let carrier = if manifest.is_process() {
+            process_host::prepare(app, tool_id, dir, manifest)?;
+            "process"
+        } else {
+            "page"
+        };
+        open_page_window(app, tool_id, dir, manifest, carrier)
+    })();
+    if result.is_err() {
+        host.remove_process(tool_id);
+        host.clear_runtime_dir(tool_id);
     }
-    open_page_window(app, tool_id, dir, manifest, "page")
+    result
 }
 
 /// 工具中心和所有启动方式共用的打开请求。窗口就绪后统一登记一次最近使用。
@@ -782,13 +801,12 @@ pub(crate) fn open_page_window(
     carrier: &str,
 ) -> Result<(), String> {
     let label = format!("tool-{tool_id}");
+    let host = app.state::<ToolsHost>();
+    let popup = presentation::Popup::for_host(&host);
     if let Some(window) = app.get_webview_window(&label) {
-        window.show().ok();
-        window.set_focus().ok();
-        return Ok(());
+        return popup.reveal(&window);
     }
 
-    let host = app.state::<ToolsHost>();
     let token = uuid::Uuid::new_v4().to_string();
 
     // settings 要在建窗口之前算好——注入脚本是常量，不能等页面来问。
@@ -825,28 +843,28 @@ pub(crate) fn open_page_window(
     let url = tauri::Url::parse(&format!("{}://{}", protocol::SCHEME, tool_id))
         .map_err(|error| format!("地址不合法：{error}"))?;
 
-    let window = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::CustomProtocol(url))
-        .title(format!("{} · 工具", manifest.name))
-        .inner_size(880.0, 640.0)
-        .min_inner_size(420.0, 320.0)
-        .initialization_script(&script)
-        .devtools(cfg!(debug_assertions))
-        .build()
-        .map_err(|error| format!("建窗口失败：{error}"))?;
-
     host.sessions
         .lock()
         .map_err(|error| error.to_string())?
         .insert(label.clone(), session.clone());
+    // 网页初始化会立即调用桥接，所以在创建窗口前登记会话。
+    let window = match popup.create(app, &label, &manifest.name, url, &script) {
+        Ok(window) => window,
+        Err(error) => {
+            host.release_session(&label, &session);
+            return Err(error);
+        }
+    };
 
     // 关窗即清账：留着旧 label 会让重新打开的窗口继承过期的目录和会话状态。
     let app_handle = app.clone();
     let closing = label.clone();
+    let window_session = session.clone();
     window.on_window_event(move |event| match event {
         // keepAlive：声明过的工具关窗只是隐藏，进程（这里是主程序）继续。
         // 没有声明的工具保持默认行为——关窗就是关掉，别让用户关不掉。
         tauri::WindowEvent::CloseRequested { api, .. } => {
-            if session.keep_alive.load(Ordering::Relaxed) {
+            if window_session.keep_alive.load(Ordering::Relaxed) {
                 api.prevent_close();
                 if let Some(window) = app_handle.get_webview_window(&closing) {
                     let _ = window.hide();
@@ -857,24 +875,16 @@ pub(crate) fn open_page_window(
             // 只移除**这一代**的会话：设置变更后会先销毁再在同一个 label 上
             // 重建，晚到的销毁事件不该把新窗口的会话删掉（删了页面还在，能力
             // 通道却查不到会话，表现是点什么都报错）。
-            if let Ok(mut map) = app_handle.state::<ToolsHost>().sessions.lock() {
-                let current = map.get(&closing).map(|now| Arc::ptr_eq(now, &session)).unwrap_or(false);
-                if current {
-                    map.remove(&closing);
-                }
-            }
-            // 窗口没了，进程工具也就没有宿主了：留着它就是个孤儿进程。
-            // 同一个 label 上已经有新窗口时跳过——那一代的进程归它用。
-            if app_handle.get_webview_window(&closing).is_none() {
-                if let Some(tool_id) = closing.strip_prefix("tool-") {
-                    app_handle.state::<ToolsHost>().remove_process(tool_id);
-                }
-            }
+            app_handle.state::<ToolsHost>().release_session(&closing, &window_session);
         }
         _ => {}
     });
 
-    window.show().ok();
+    if let Err(error) = popup.reveal(&window) {
+        host.release_session(&label, &session);
+        window.destroy().ok();
+        return Err(error);
+    }
     Ok(())
 }
 

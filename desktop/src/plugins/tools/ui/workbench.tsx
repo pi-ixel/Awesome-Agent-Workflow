@@ -36,6 +36,7 @@ const workshopSettingsKey = "aaw-desktop.tools-workshop.v1";
 const projectsParentField = "projectsParent";
 const projectSessionsField = "projectSessions";
 const removedProjectPathsField = "removedProjectPaths";
+const topmostToolWindowsField = "topmostToolWindows";
 
 /** 预览标签的 kind：`tool-preview:<目录>`，同一个项目只开一个标签。 */
 const previewKind = "tool-preview";
@@ -165,6 +166,13 @@ export function apply(ctx: Context): void {
    */
   function ToolsView({ visible, project: panelProject }: PanelViewProps) {
     const user = useStore(account.state).currentUser;
+    const owner = user ? `user:${user.id}` : "guest";
+    const windowPreferences = () => {
+      const field = settingsScope.read()?.[topmostToolWindowsField];
+      return field && typeof field === "object" && !Array.isArray(field)
+        ? (field as Record<string, unknown>)
+        : {};
+    };
     // 换账号后目录与安装记录都换了一层，用 key 让面板重新挂载、重新拉列表。
     return (
       <ToolsPanelSurface visible={visible}>
@@ -175,6 +183,17 @@ export function apply(ctx: Context): void {
           project={project}
           workshop={workshop}
           visible={visible}
+          windowTopmost={{
+            read: () => windowPreferences()[owner] === true,
+            write: (enabled) => {
+              settingsScope.update({
+                [topmostToolWindowsField]: {
+                  ...windowPreferences(),
+                  [owner]: enabled,
+                },
+              });
+            },
+          }}
           onPreviewProject={(dir, name) => {
             // 预览开成右栏的另一个标签：会话留在中间，工具在右边，来回切都不用
             // 离开当前项目。

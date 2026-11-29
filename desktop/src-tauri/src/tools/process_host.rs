@@ -390,8 +390,8 @@ fn answer(
     }
 }
 
-/// 打开一个 L3 工具：拉起进程并把它记进会话表。
-pub fn open(app: &AppHandle, tool_id: &str, dir: &std::path::Path, manifest: &ToolManifest) -> Result<(), String> {
+/// 准备 L3 的运行进程，由宿主随后交给同一展示适配器。
+pub(super) fn prepare(app: &AppHandle, tool_id: &str, dir: &std::path::Path, manifest: &ToolManifest) -> Result<(), String> {
     let host = app.state::<ToolsHost>();
     let handle = start(app, tool_id, dir, manifest)?;
     // 上次打开可能留了残留：窗口没建成（open_page_window 返回 Err）时进程已经
@@ -399,9 +399,7 @@ pub fn open(app: &AppHandle, tool_id: &str, dir: &std::path::Path, manifest: &To
     if let Some(old) = host.take_process(tool_id) {
         old.kill();
     }
-    host.insert_process(tool_id, handle)?;
-    // 进程工具也可以有界面：页面照常加载，动作走进程。
-    super::open_page_window(app, tool_id, dir, manifest, "process")
+    host.insert_process(tool_id, handle)
 }
 
 /// 停止并回收一个进程工具。
