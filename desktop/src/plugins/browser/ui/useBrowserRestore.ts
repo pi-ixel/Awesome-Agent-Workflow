@@ -141,11 +141,12 @@ export function useBrowserRestore(
     return () => clearTimeout(timer);
   }, [committed, enabled, isReady, isSaving, save]);
 
+  const toggle = useCallback((next: boolean) => save(next, committed), [committed, save]);
   return {
     initialized: pendingTabs !== null || Boolean(error),
     enabled,
     isSaving: isSaving || (!snapshot && !error),
     error,
-    toggle: (next: boolean) => save(next, committed),
+    toggle,
   };
 }

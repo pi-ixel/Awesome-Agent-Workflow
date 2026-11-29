@@ -833,7 +833,7 @@ for (const deviceScaleFactor of [1, 1.25]) {
           });
         }, { data: screenshot.toString("base64"), rect: box, ratio: deviceScaleFactor });
       };
-      await page.goto("/tests/visual/uiScaleFixture.html?switch-settings");
+      await page.goto("/tests/visual/uiScaleFixture.html?switch-settings&browser-appearance&browser-view-settings");
       await page.getByRole("button", { name: "暖白", exact: true }).click();
       const font = page.getByRole("spinbutton", { name: "界面字号" });
       await font.fill("15");
@@ -860,6 +860,9 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await glass.evaluate(element => element.blur());
       await expectSameInk("玻璃效果", glass);
       await glass.press("Space");
+      const restore = page.getByRole("switch", { name: "重启后恢复标签", exact: true });
+      await restore.press("Space");
+      await restore.evaluate(element => element.blur());
       for (const name of [
         ...switchCoverage["plugins/updates/ui/DesktopUpdate.tsx"].slice(1).flat(),
         ...switchCoverage["plugins/scheduledTasks/index.ts"].flat(),

@@ -603,6 +603,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "agents",
       "archive",
       "browser",
+      "browser-data",
       "general",
       "remote-hosts",
       "scheduled-tasks",

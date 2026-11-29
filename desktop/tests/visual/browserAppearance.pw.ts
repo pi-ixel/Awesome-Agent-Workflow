@@ -48,6 +48,34 @@ test("浏览器标签显示标题、图标和回退名，地址栏随焦点显�
   await expect(panel.getByText("就绪", { exact: true })).toHaveCount(0);
 });
 
+test("浏览器缩放变化时在地址栏内右侧显示百分比", async ({ page }) => {
+  await page.goto(
+    "/tests/visual/uiScaleFixture.html?secondary&browser-appearance",
+  );
+  const panel = page.getByRole("region", { name: "内嵌浏览器" });
+  const address = panel.getByRole("textbox", { name: "地址栏" });
+  const addressBar = panel.locator("form");
+  await expect(
+    panel.getByRole("button", { name: "example.test" }),
+  ).toBeVisible();
+  await expect(panel.getByText("100%", { exact: true })).toHaveCount(0);
+  await address.press("Control+=");
+  const zoom = addressBar.getByText("110%", { exact: true });
+  await expect(zoom).toBeVisible();
+  const barBox = await addressBar.boundingBox();
+  const zoomBox = await zoom.boundingBox();
+  expect(
+    barBox && zoomBox && barBox.x + barBox.width - zoomBox.x - zoomBox.width,
+  ).toBeGreaterThan(0);
+  expect(barBox && zoomBox && zoomBox.x - barBox.x).toBeGreaterThan(
+    (barBox?.width ?? 0) / 2,
+  );
+  await address.blur();
+  await expect(zoom).toBeVisible();
+  await address.press("Control+0");
+  await expect(panel.getByText(/^\d+%$/)).toHaveCount(0);
+});
+
 test("浏览器地址、视口尺寸和页面输入使用当前主题并保留草稿", async ({
   page,
   context,
@@ -64,19 +92,13 @@ test("浏览器地址、视口尺寸和页面输入使用当前主题并保留�
   );
   const settings = await context.newPage();
   await settings.goto(
-    "/tests/visual/uiScaleFixture.html?secondary&browser-appearance",
+    "/tests/visual/uiScaleFixture.html?secondary&browser-appearance&browser-view-settings",
   );
-  await settings
-    .getByRole("button", { name: "浏览器数据管理", exact: true })
-    .click();
-  const data = settings.getByRole("dialog", { name: "浏览器数据管理" });
   const pageDialog = prompt.getByRole("dialog", { name: "页面对话框" });
-  await expect(data).toHaveCSS("border-radius", "16px");
   await expect(pageDialog).toHaveCSS("border-radius", "16px");
-  await expect(data).toHaveAttribute("data-hint-open", "true");
   await expect(pageDialog).toHaveAttribute("data-hint-open", "true");
-  const width = data.getByRole("spinbutton", { name: "自由视口宽" });
-  const height = data.getByRole("spinbutton", { name: "自由视口高" });
+  const width = settings.getByRole("spinbutton", { name: "自由视口宽" });
+  const height = settings.getByRole("spinbutton", { name: "自由视口高" });
   await width.fill("1024");
   await height.press("Shift+Tab");
   const address = browser.getByRole("textbox", { name: "地址栏" });
@@ -96,8 +118,8 @@ test("浏览器地址、视口尺寸和页面输入使用当前主题并保留�
     await font.press("Enter");
     await expect(input).toHaveCSS("font-size", `${px}px`);
     await expect(address).toHaveCSS("font-size", `${px - 2}px`);
-    await expect(width).toHaveCSS("font-size", `${px - 2}px`);
-    await expect(height).toHaveCSS("font-size", `${px - 2}px`);
+    await expect(width).toHaveCSS("font-size", `${px}px`);
+    await expect(height).toHaveCSS("font-size", `${px}px`);
     await expect(input).toBeFocused();
     await expect(address).toBeFocused();
     await expect(width).toBeFocused();
@@ -108,11 +130,9 @@ test("浏览器地址、视口尺寸和页面输入使用当前主题并保留�
     await expect(width).toHaveValue("1024");
     await expect(input).toHaveValue("讨论记录");
     await expect(address).toHaveValue("https://example.test/draft");
-    for (const surface of [data, pageDialog]) {
-      expect(await color(surface, "background-color")).toEqual(
-        await color(surface, "--color-surface"),
-      );
-    }
+    expect(await color(pageDialog, "background-color")).toEqual(
+      await color(pageDialog, "--color-surface"),
+    );
     expect(
       await input.evaluate((el: HTMLInputElement) => [
         el.selectionStart,
@@ -131,10 +151,9 @@ test("浏览器地址、视口尺寸和页面输入使用当前主题并保留�
       ).toBeGreaterThanOrEqual(4.5);
     }
   }
-  await data
-    .getByRole("checkbox", { name: "重启后恢复合法标签 URL" })
-    .press("Space");
-  await expect(data.getByRole("checkbox")).toBeChecked();
+  const restore = settings.getByRole("switch", { name: "重启后恢复标签" });
+  await restore.press("Space");
+  await expect(restore).toBeChecked();
 });
 
 test("浏览器清理确认跟随外观，Esc 归还发起按钮焦点", async ({
@@ -145,15 +164,11 @@ test("浏览器清理确认跟随外观，Esc 归还发起按钮焦点", async (
   const browser = await context.newPage();
   await browser.setViewportSize({ width: 360, height: 680 });
   await browser.goto(
-    "/tests/visual/uiScaleFixture.html?secondary&browser-appearance",
+    "/tests/visual/uiScaleFixture.html?secondary&browser-appearance&browser-data",
   );
-  await browser
-    .getByRole("button", { name: "浏览器数据管理", exact: true })
-    .press("Enter");
-  const data = browser.getByRole("dialog", { name: "浏览器数据管理" });
-  const trigger = data.getByRole("button", { name: "清除全部浏览器数据" });
+  const trigger = browser.getByRole("button", { name: "清除全部浏览器数据" });
   await trigger.press("Enter");
-  const confirm = data.getByRole("group", { name: "确认清理浏览器数据" });
+  const confirm = browser.getByRole("group", { name: "确认清理浏览器数据" });
   const cancel = confirm.getByRole("button", { name: "取消", exact: true });
   const proceed = confirm.getByRole("button", {
     name: "确认清理",
