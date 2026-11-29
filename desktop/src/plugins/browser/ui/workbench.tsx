@@ -1,9 +1,15 @@
 import type { Context } from "cordis";
-import { useStore } from "zustand";
-import { GlobeIcon } from "../../../shared/ui/icons.tsx";
+import { useCallback } from "react";
+import { createStore, useStore } from "zustand";
+import { DatabaseIcon, GlobeIcon } from "../../../shared/ui/icons.tsx";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { BrowserPanel, type BrowserOpenTarget } from "./BrowserPanel.tsx";
-import { BrowserAgentControlSettings } from "./settings.tsx";
+import {
+  BrowserAgentControlSettings,
+  BrowserViewSettings,
+  type BrowserSettingsSession,
+} from "./settings.tsx";
+import { BrowserDataSettings } from "./BrowserDataSettings.tsx";
 import { BrowserToolRecovery } from "./BrowserToolRecovery.tsx";
 import { encodeBrowserElementMessage } from "../../../shared/browser/elementReferenceMessage.ts";
 
@@ -11,9 +17,35 @@ export const name = "browser-workbench";
 export const inject = ["host", "workbench", "project"];
 
 export function apply(ctx: Context): void {
+  const sessions = createStore(() => new Map<string, BrowserSettingsSession>());
+  const scopeKey = (
+    workspaceId: string | undefined,
+    sessionId: string | undefined,
+  ) => JSON.stringify([workspaceId, sessionId]);
+
+  function useSettingsScope() {
+    const workspaceId =
+      useStore(ctx.workbench.navigation, (state) => state.contextPath) ??
+      undefined;
+    const activeSessionId = useStore(
+      ctx.project.conversation.foreground.session,
+      (state) => state.activeSessionId,
+    );
+    const sessionId = workspaceId
+      ? (activeSessionId ?? `manual:${workspaceId}`)
+      : undefined;
+    const key = scopeKey(workspaceId, sessionId);
+    const browser = useStore(sessions, (state) => state.get(key));
+    return {
+      key,
+      workspaceId,
+      sessionId: browser ? sessionId : undefined,
+      browser,
+    };
+  }
+
   let pending:
-    | { id: string; target: BrowserOpenTarget; sessionId: string }
-    | undefined;
+    { id: string; target: BrowserOpenTarget; sessionId: string } | undefined;
   const takeTarget = (id: unknown, sessionId: string) => {
     if (!pending || pending.id !== id || pending.sessionId !== sessionId)
       return;
@@ -58,9 +90,44 @@ export function apply(ctx: Context): void {
         order: 45,
         label: "浏览器",
         Icon: GlobeIcon,
-        View: () => <BrowserAgentControlSettings host={ctx.host.browser} />,
+        View: () => {
+          const { key, sessionId, browser } = useSettingsScope();
+          return (
+            <div className="space-y-6">
+              <BrowserAgentControlSettings host={ctx.host.browser} />
+              <BrowserViewSettings
+                key={key}
+                host={ctx.host.browser}
+                sessionId={sessionId}
+                browser={browser}
+              />
+            </div>
+          );
+        },
       }),
     "browser:settings",
+  );
+  ctx.effect(
+    () =>
+      ctx.workbench.register("settings", {
+        id: "browser-data",
+        group: "data",
+        order: 82,
+        label: "浏览器数据",
+        Icon: DatabaseIcon,
+        View: ({ active }) => {
+          const { key, ...scope } = useSettingsScope();
+          return (
+            <BrowserDataSettings
+              key={key}
+              host={ctx.host.browser}
+              active={active}
+              {...scope}
+            />
+          );
+        },
+      }),
+    "browser:data-settings",
   );
   ctx.effect(
     () =>
@@ -107,6 +174,19 @@ export function apply(ctx: Context): void {
                 : undefined,
           );
           const sessionId = activeSessionId ?? `manual:${project}`;
+          const publishSettingsSession = useCallback(
+            (state: BrowserSettingsSession | null) => {
+              sessions.setState((current) => {
+                const key = scopeKey(project, sessionId);
+                if (!state && !current.has(key)) return current;
+                const next = new Map(current);
+                if (state) next.set(key, state);
+                else next.delete(key);
+                return next;
+              }, true);
+            },
+            [project, sessionId],
+          );
           return (
             <div className="flex h-full min-h-0 flex-col">
               {activeSessionId && agentKey && (
@@ -134,6 +214,7 @@ export function apply(ctx: Context): void {
                   visible={visible}
                   requestId={tab?.data?.requestId}
                   takeTarget={takeTarget}
+                  onSettingsSession={publishSettingsSession}
                 />
               </div>
             </div>

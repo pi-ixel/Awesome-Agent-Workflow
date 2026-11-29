@@ -16,9 +16,11 @@
   ],
   "plugins/browser/ui/BrowserPanel.tsx": [
     "BrowserPanelSession · <input>",
-    "BrowserPanelSession · <input>",
-    "BrowserPanelSession · <input>",
     "BrowserPanelSession · <input>"
+  ],
+  "plugins/browser/ui/settings.tsx": [
+    "BrowserViewSettings · <input>",
+    "BrowserViewSettings · <input>"
   ],
   "plugins/diagnostics/ui/DiagnosticsWindow.tsx": [
     "DiagnosticsWindow · <input>",

@@ -196,6 +196,52 @@ try {
     .poll(() => pages().some((page) => page.url() === `${origin}/typed`))
     .toBe(true);
   await address.blur();
+  const addressBar = address.locator("xpath=..");
+  await expect(addressBar.getByText("100%", { exact: true })).toHaveCount(0);
+  await invoke("browser_set_zoom", {
+    sessionId,
+    tabId: userTab.tabId,
+    zoom: 1.25,
+  });
+  const zoomLabel = addressBar.getByText("125%", { exact: true });
+  await expect(zoomLabel).toBeVisible();
+  const [barBox, zoomBox] = await Promise.all([
+    addressBar.boundingBox(),
+    zoomLabel.boundingBox(),
+  ]);
+  assert.ok(barBox && zoomBox && zoomBox.x > barBox.x + barBox.width / 2);
+  await invoke("browser_set_zoom", {
+    sessionId,
+    tabId: userTab.tabId,
+    zoom: 1,
+  });
+  await expect(zoomLabel).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "浏览器数据管理" }),
+  ).toHaveCount(0);
+  await main.evaluate(() =>
+    globalThis.optimizationFixture.workbench.navigation
+      .getState()
+      .openSettingsTab("browser-data"),
+  );
+  const settings = main.getByRole("dialog", { name: "设置" });
+  await expect(
+    settings.getByRole("tab", { name: "浏览器数据" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await settings.getByRole("button", { name: "清除当前站点" }).click();
+  const cleanup = settings.getByRole("group", { name: "确认清理浏览器数据" });
+  await expect(cleanup.getByRole("alert")).toContainText(origin);
+  await cleanup.getByRole("button", { name: "取消" }).press("Escape");
+  await expect(cleanup).toHaveCount(0);
+  await expect(settings).toBeVisible();
+  await settings.getByRole("tab", { name: "浏览器", exact: true }).click();
+  await expect(
+    settings.getByRole("spinbutton", { name: "自由视口宽" }),
+  ).toBeEnabled();
+  await expect(
+    settings.getByRole("switch", { name: "重启后恢复标签" }),
+  ).toBeEnabled();
+  await settings.getByRole("button", { name: "关闭设置" }).click();
   assert.equal(local.url(), localUrl);
   await main.getByRole("button", { name: `关闭标签 ${userTab.tabId}` }).click();
   for (const name of ["提交表单", "脚本提交表单"]) {

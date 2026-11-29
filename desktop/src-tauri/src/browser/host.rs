@@ -947,7 +947,7 @@ pub fn browser_set_visible(
 }
 
 #[tauri::command]
-pub fn browser_set_zoom(
+pub async fn browser_set_zoom(
     app: AppHandle,
     state: State<'_, BrowserHost>,
     session_id: String,
@@ -957,9 +957,29 @@ pub fn browser_set_zoom(
     if !zoom.is_finite() || !(0.25..=3.0).contains(&zoom) {
         return Err("INVALID_ZOOM".into());
     }
-    find_webview(&app, &state, &session_id, &tab_id)?
-        .set_zoom(zoom)
-        .map_err(|error| error.to_string())
+    #[cfg(windows)]
+    {
+        let generation = state
+            .runtime
+            .lock()
+            .map_err(|_| "BROWSER_LOCK_FAILED")?
+            .spaces
+            .get(&session_id)
+            .and_then(|space| space.tabs.get(&tab_id))
+            .map(|tab| tab.generation)
+            .ok_or("TAB_NOT_FOUND")?;
+        let webview = find_webview(&app, &state, &session_id, &tab_id)?;
+        // WebView2 may omit ZoomFactorChanged for programmatic changes.
+        let applied = super::webview2::set_zoom(&webview, zoom).await?;
+        emit_zoom(&app, &session_id, &tab_id, generation, applied);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        find_webview(&app, &state, &session_id, &tab_id)?
+            .set_zoom(zoom)
+            .map_err(|error| error.to_string())
+    }
 }
 
 #[tauri::command]
@@ -1626,6 +1646,19 @@ fn register_user_message_bridge(
 }
 
 #[cfg(windows)]
+fn emit_zoom(app: &AppHandle, session_id: &str, tab_id: &str, generation: u64, zoom: f64) {
+    let _ = app.emit(
+        "aaw://browser-zoom",
+        serde_json::json!({
+            "sessionId": session_id,
+            "tabId": tab_id,
+            "tabGeneration": generation,
+            "zoom": zoom,
+        }),
+    );
+}
+
+#[cfg(windows)]
 fn register_zoom_bridge(
     webview: &tauri::Webview,
     app: &AppHandle,
@@ -1645,15 +1678,7 @@ fn register_zoom_bridge(
                 let Some(controller) = controller else { return Ok(()) };
                 let mut zoom = 0.0;
                 unsafe { controller.ZoomFactor(&mut zoom)? };
-                let _ = app.emit(
-                    "aaw://browser-zoom",
-                    serde_json::json!({
-                        "sessionId": session,
-                        "tabId": tab,
-                        "tabGeneration": tab_generation,
-                        "zoom": zoom,
-                    }),
-                );
+                emit_zoom(&app, &session, &tab, tab_generation, zoom);
                 Ok(())
             }));
             let registration = unsafe {

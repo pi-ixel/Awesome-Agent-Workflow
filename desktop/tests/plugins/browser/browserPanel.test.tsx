@@ -4,7 +4,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { BrowserPanel } from "../../../src/plugins/browser/ui/BrowserPanel.tsx";
@@ -262,7 +261,7 @@ describe("TD-025-U01 单行工具栏", () => {
     const toolbar = form?.parentElement;
     expect(toolbar).toHaveClass("flex-nowrap", "gap-0.5", "px-1");
     expect(form).toHaveClass("min-w-16", "flex-1");
-    expect(screen.getByText("100%")).toHaveClass("w-8", "shrink-0");
+    expect(screen.queryByText("100%")).not.toBeInTheDocument();
     for (const name of [
       "后退",
       "前进",
@@ -270,7 +269,6 @@ describe("TD-025-U01 单行工具栏", () => {
       "拾取元素",
       "保存证据",
       "停止 Agent 浏览器操作",
-      "浏览器数据管理",
       "新建标签页",
     ]) {
       const button = screen.getByRole("button", { name });
@@ -313,13 +311,12 @@ describe("TD-011 停止结果反馈", () => {
 });
 
 describe("TD-008 图标按钮与交互动效", () => {
-  it("四个功能按钮使用统一 SVG 图标和公共悬停能力", () => {
+  it("浏览器工具按钮使用统一 SVG 图标和公共悬停能力", () => {
     render(<BrowserPanel host={host()} sessionId="session-a" visible />);
     for (const name of [
       "拾取元素",
       "保存证据",
       "停止 Agent 浏览器操作",
-      "浏览器数据管理",
     ]) {
       const button = screen.getByRole("button", { name });
       expect(button.querySelector("svg")).not.toBeNull();
@@ -631,7 +628,7 @@ describe("TD-006 会话状态隔离", () => {
 });
 
 describe("TD-003 原生视口与交互区", () => {
-  it("证据预览和数据管理不使用绝对定位覆盖原生视口", async () => {
+  it("证据预览不使用绝对定位覆盖原生视口，工具栏无数据管理入口", async () => {
     const fake = host();
     fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
     fake.screenshot = vi.fn().mockResolvedValue({
@@ -655,130 +652,7 @@ describe("TD-003 原生视口与交互区", () => {
     });
     expect(evidence.closest("div.absolute")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "浏览器数据管理" }));
-    const dataTitle = await screen.findByText("浏览器数据管理");
-    expect(dataTitle.closest("div.absolute")).toBeNull();
-  });
-});
-
-describe("TD-030 数据管理结果与关闭闭环", () => {
-  it("数据按钮在打开和关闭之间切换并公开 aria-expanded", async () => {
-    const fake = host();
-    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
-    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    const trigger = await screen.findByRole("button", {
-      name: "浏览器数据管理",
-    });
-    fireEvent.click(trigger);
-    expect(
-      await screen.findByRole("dialog", { name: "浏览器数据管理" }),
-    ).toBeInTheDocument();
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
-
-    fireEvent.click(trigger);
-    expect(
-      screen.queryByRole("dialog", { name: "浏览器数据管理" }),
-    ).not.toBeInTheDocument();
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("顶部关闭始终可达，内容使用有界内部滚动", async () => {
-    const fake = host();
-    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
-    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "浏览器数据管理" }),
-    );
-    const dialog = await screen.findByRole("dialog", {
-      name: "浏览器数据管理",
-    });
-    expect(dialog).toHaveClass("max-h-[70vh]", "overflow-y-auto");
-    fireEvent.click(screen.getByRole("button", { name: "关闭数据管理" }));
-    expect(
-      screen.queryByRole("dialog", { name: "浏览器数据管理" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("显示真实聚合和子项结果，重试该范围后展示新结果", async () => {
-    const fake = host();
-    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
-    fake.snapshot = vi.fn().mockResolvedValue(spaceWithTab());
-    const first = {
-      status: "partially_completed",
-      items: [
-        { itemId: "cache", status: "completed" },
-        { itemId: "site-data", status: "failed" },
-        { itemId: "evidence", status: "cancelled" },
-        { itemId: "unknown-area", status: "unknown" },
-      ],
-    };
-    const second = {
-      status: "completed",
-      items: [
-        { itemId: "cache", status: "completed" },
-        { itemId: "site-data", status: "completed" },
-        { itemId: "evidence", status: "completed" },
-        { itemId: "unknown-area", status: "completed" },
-      ],
-    };
-    const clearAllData = vi
-      .fn()
-      .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce(second);
-    fake.clearAllData = clearAllData;
-    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: "浏览器数据管理" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "清除全部浏览器数据" }));
-    fireEvent.click(screen.getByRole("button", { name: "确认清理" }));
-
-    expect(await screen.findByText("partially_completed")).toBeInTheDocument();
-    expect(screen.getByText("site-data")).toBeInTheDocument();
-    expect(screen.getByText("failed")).toBeInTheDocument();
-    expect(screen.getByText("cancelled")).toBeInTheDocument();
-    expect(screen.getByText("unknown")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "重试该范围清理" }));
-    expect(
-      await screen.findByText("completed", { selector: "strong" }),
-    ).toBeInTheDocument();
-    expect(clearAllData).toHaveBeenCalledTimes(2);
-  });
-
-  it("清理确认默认聚焦取消，进行中的清理可以停止剩余子项且不能重复提交", async () => {
-    const fake = host();
-    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
-    let complete!: () => void;
-    const operation = new Promise<{ status: "completed"; items: [] }>((resolve) => {
-      complete = () => resolve({ status: "completed", items: [] });
-    });
-    const clear = vi.fn<BrowserHost["clearAllData"]>().mockReturnValue(operation);
-    const cancelCleanup = vi.fn().mockResolvedValue(undefined);
-    fake.clearAllData = clear;
-    fake.cancelCleanup = cancelCleanup;
-    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    fireEvent.click(await screen.findByRole("button", { name: "浏览器数据管理" }));
-    const trigger = screen.getByRole("button", { name: "清除全部浏览器数据" });
-    const scope = () => screen.getByRole("group", { name: "确认清理浏览器数据" });
-    fireEvent.click(trigger);
-    const cancel = within(scope()).getByRole("button", { name: "取消" });
-    expect(cancel).toHaveFocus();
-    fireEvent.keyDown(cancel, { key: "Escape" });
-    expect(trigger).toHaveFocus();
-    expect(clear).not.toHaveBeenCalled();
-
-    fireEvent.click(trigger);
-    const confirmation = within(scope()).getByRole("button", { name: "确认清理" });
-    fireEvent.click(confirmation);
-    expect(confirmation).toBeDisabled();
-    fireEvent.click(confirmation);
-    expect(clear).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "取消剩余子项" }));
-    expect(cancelCleanup).toHaveBeenCalledWith(clear.mock.calls[0]?.[0]);
-    complete();
-    await screen.findByRole("region", { name: "清理结果" });
-    expect(screen.queryByRole("group", { name: "确认清理浏览器数据" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "浏览器数据管理" })).toBeNull();
   });
 });
 
@@ -1113,20 +987,15 @@ it("在本地预览输入网址时新开网页标签并保留原标签", async (
  * 「新建标签页」时浏览器为了让焦点可见，把祖先的 scrollLeft 推到 43.2——
  * 工具中心的管理内容左侧整块被裁掉。管理页自己 clientWidth == scrollWidth
  * == 289，只量它看不出来，所以这里从结构上钉住两件事：溢出归工具条自己，
- * 以及窄容器里省出那 32 px。
+ * 以及默认缩放时让出空间。
  */
 describe("TD-025-U02 窄栏工具条", () => {
-  it("工具条自己吞掉横向溢出，窄容器里先收起缩放百分比", () => {
+  it("工具条自己吞掉横向溢出并隐藏默认缩放", () => {
     render(<BrowserPanel host={host()} sessionId="session-a" visible />);
     const form = screen.getByRole("textbox", { name: "地址栏" }).parentElement;
     const toolbar = form?.parentElement;
     expect(toolbar).toHaveClass("overflow-x-auto", "overscroll-x-contain");
-    // 容器查询的锚点必须在面板根上，否则 @min-[340px]/browser 不成立。
     expect(screen.getByTestId("browser-panel")).toHaveClass("@container/browser");
-    // 300 px 下总量刚好差这 32 px：收起它之后图标不必压缩、地址栏保住
-    // min-w-16（TD-025-U01 的约束），也不会再有横向溢出。
-    expect(screen.getByText("100%")).toHaveClass(
-      "@min-[340px]/browser:inline-block",
-    );
+    expect(screen.queryByText("100%")).not.toBeInTheDocument();
   });
 });

@@ -4,7 +4,6 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   CameraIcon,
-  DatabaseIcon,
   FileIcon,
   GlobeIcon,
   MousePointer2Icon,
@@ -15,18 +14,13 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
-import { ActionButton, Checkbox } from "../../../shared/ui/controls.tsx";
+import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
-import { InlineConfirm } from "../../../shared/ui/InlineConfirm.tsx";
 import { fieldSurfaceClass, settingsInputClass } from "../../../shared/ui/inputStyles.ts";
 import type { HostService } from "../../host/service.ts";
 import type {
-  BrowserCleanupPreview,
-  BrowserCleanupResult,
-  BrowserDataCatalogEntry,
   BrowserDialog,
   BrowserDownload,
-  BrowserPermission,
 } from "../../../contracts/browser/types.ts";
 import {
   browserAddressLabel,
@@ -37,6 +31,7 @@ import {
 } from "../domain/model.ts";
 import { isNativeOccludingLayer } from "../domain/occlusion.ts";
 import { useBrowserRestore } from "./useBrowserRestore.ts";
+import type { BrowserSettingsSession } from "./settings.tsx";
 
 export interface BrowserPanelProps {
   host: HostService["browser"];
@@ -46,16 +41,10 @@ export interface BrowserPanelProps {
   visible: boolean;
   requestId?: unknown;
   takeTarget?: (id: unknown, sessionId: string) => BrowserOpenTarget | undefined;
+  onSettingsSession?: (state: BrowserSettingsSession | null) => void;
 }
 
 export type BrowserOpenTarget = { kind: "url" | "html"; path: string };
-
-type CleanupScope = "site" | "cache" | "session" | "workspace" | "all";
-
-interface CleanupResultView {
-  scope: CleanupScope;
-  result: BrowserCleanupResult;
-}
 
 export function BrowserPanel(props: BrowserPanelProps) {
   return <BrowserPanelSession key={JSON.stringify([props.workspaceId, props.sessionId])} {...props} />;
@@ -69,6 +58,7 @@ function BrowserPanelSession({
   visible,
   requestId,
   takeTarget,
+  onSettingsSession,
 }: BrowserPanelProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState<BrowserSpace | null>(null);
@@ -80,38 +70,16 @@ function BrowserPanelSession({
     tabId: string;
     ids: string[];
   } | null>(null);
-  const [permissions, setPermissions] = useState<BrowserPermission[]>([]);
   const [dialogs, setDialogs] = useState<BrowserDialog[]>([]);
   const [downloads, setDownloads] = useState<BrowserDownload[]>([]);
   const [dialogInput, setDialogInput] = useState("");
   const [evidenceUrl, setEvidenceUrl] = useState<string | null>(null);
-  const [dataOpen, setDataOpen] = useState(false);
-  const [catalog, setCatalog] = useState<BrowserDataCatalogEntry[]>([]);
-  const [preview, setPreview] = useState<BrowserCleanupPreview | null>(null);
-  const [confirmCleanup, setConfirmCleanup] = useState<CleanupScope | null>(
-    null,
-  );
-  const [cleanupResult, setCleanupResult] = useState<CleanupResultView | null>(
-    null,
-  );
-  const [activeCleanupTask, setActiveCleanupTask] = useState<string | null>(
-    null,
-  );
-  const [isCleaning, setCleaning] = useState(false);
-  const cleanupInFlight = useRef(false);
-  const cleanupTrigger = useRef<HTMLButtonElement>(null);
-  const cleanupPrompt = useRef<HTMLDivElement>(null);
   const [picking, setPicking] = useState(false);
-  const [viewportWidth, setViewportWidth] = useState(1280);
-  const [viewportHeight, setViewportHeight] = useState(720);
   const activeTab =
     space?.tabs.find(
       (tab) => tab.tabId === activeTabId && tab.lifecycle !== "closed",
     ) ?? null;
   const agentActive = space?.agentActive ?? false;
-  const currentSite = activeTab?.committedUrl && /^https?:\/\//i.test(activeTab.committedUrl)
-    ? new URL(activeTab.committedUrl).origin
-    : null;
   const userCanControl = !agentActive;
   const cancelledIds =
     cancelResult?.tabId === activeTabId ? cancelResult.ids : null;
@@ -128,6 +96,8 @@ function BrowserPanelSession({
   const isPageLoading = activeTab?.navigation?.isLoading === true && activeTab.lifecycle === "ready";
   const reloadLabel = isPageLoading ? "停止加载" : "刷新";
   const pageZoom = pageZooms[draftKey] ?? 1;
+  const zoomPercent = Math.round(pageZoom * 100);
+  const isZoomVisible = zoomPercent !== 100;
   const snapshotRevision = useRef(0);
   const previousPageRef = useRef({
     key: pageKey,
@@ -189,53 +159,6 @@ function BrowserPanelSession({
         ? id
         : liveTabs[0]?.tabId ?? null,
     );
-  }, [host, sessionId]);
-
-  useEffect(() => {
-    if (!dataOpen) return;
-    let active = true;
-    void Promise.all([host.dataCatalog(), host.cleanupPreview(sessionId)])
-      .then(([entries, cleanupPreview]) => {
-        if (!active) return;
-        setCatalog(entries);
-        setPreview(cleanupPreview);
-      })
-      .catch((cause) => setError(String(cause)));
-    return () => {
-      active = false;
-    };
-  }, [dataOpen, host, sessionId]);
-
-  useEffect(() => {
-    let active = true;
-    let unsubscribe = () => {};
-    void host
-      .permissionSnapshot(sessionId)
-      .then((items) => {
-        if (active) setPermissions(items);
-      })
-      .catch((cause) => setError(String(cause)));
-    void host
-      .onPermission(({ sessionId: owner, permission }) => {
-        if (!active || owner !== sessionId) return;
-        setPermissions((current) => [
-          ...current.filter(
-            (item) =>
-              item.origin !== permission.origin ||
-              item.permissionKind !== permission.permissionKind,
-          ),
-          permission,
-        ]);
-      })
-      .then((release) => {
-        unsubscribe = release;
-        if (!active) release();
-      })
-      .catch((cause) => setError(String(cause)));
-    return () => {
-      active = false;
-      unsubscribe();
-    };
   }, [host, sessionId]);
 
   useEffect(() => {
@@ -381,6 +304,41 @@ function BrowserPanelSession({
     [bounds, host, sessionId],
   );
   const restore = useBrowserRestore(host, workspaceId, sessionId, space, createTab, agentKey);
+  const {
+    enabled: restoreEnabled,
+    isSaving: isRestoreSaving,
+    toggle: toggleRestore,
+  } = restore;
+  const hasReadyTab =
+    space?.tabs.some((tab) => tab.lifecycle === "ready") ?? false;
+  const isSettingsScopeReady =
+    space?.sessionId === sessionId && space.workspaceId === workspaceId;
+  useEffect(() => {
+    onSettingsSession?.(
+      isSettingsScopeReady
+        ? {
+            activeTab,
+            hasReadyTab,
+            refresh,
+            restore: {
+              enabled: restoreEnabled,
+              isSaving: isRestoreSaving,
+              toggle: toggleRestore,
+            },
+          }
+        : null,
+    );
+  }, [
+    activeTab,
+    hasReadyTab,
+    isRestoreSaving,
+    isSettingsScopeReady,
+    onSettingsSession,
+    refresh,
+    restoreEnabled,
+    toggleRestore,
+  ]);
+  useEffect(() => () => onSettingsSession?.(null), [onSettingsSession]);
   useEffect(() => {
     if (!visible || !space || !requestId || !restore.initialized) return;
     let current = true;
@@ -444,10 +402,12 @@ function BrowserPanelSession({
     void host
       .onZoom((event) => {
         if (!active || event.sessionId !== sessionId) return;
-        setPageZooms((current) => ({
-          ...current,
-          [`${event.tabId}:${event.tabGeneration}`]: event.zoom,
-        }));
+        const key = `${event.tabId}:${event.tabGeneration}`;
+        setPageZooms((current) =>
+          current[key] === event.zoom
+            ? current
+            : { ...current, [key]: event.zoom },
+        );
       })
       .then((release) => {
         unsubscribe = release;
@@ -736,56 +696,6 @@ function BrowserPanelSession({
         .catch((cause) => setError(String(cause)));
   };
 
-  const requestCleanup = (scope: CleanupScope, trigger: HTMLButtonElement) => {
-    if (cleanupInFlight.current) return;
-    cleanupTrigger.current = trigger;
-    setConfirmCleanup(scope);
-  };
-  const dismissCleanup = () => {
-    setConfirmCleanup(null);
-    cleanupTrigger.current?.focus({ preventScroll: true });
-  };
-  const executeCleanup = async (
-    scope: CleanupScope | null = confirmCleanup,
-  ) => {
-    if (!scope || cleanupInFlight.current) return;
-    const taskId = crypto.randomUUID();
-    cleanupInFlight.current = true;
-    setCleaning(true);
-    setCleanupResult(null);
-    if (scope === "workspace" || scope === "all") setActiveCleanupTask(taskId);
-    try {
-      let result: BrowserCleanupResult;
-      if (scope === "workspace")
-        result = await host.clearWorkspaceData(workspaceId, taskId);
-      else if (scope === "all") result = await host.clearAllData(taskId);
-      else {
-        let status: string;
-        if (scope === "cache") status = await host.clearCache(sessionId);
-        else if (scope === "session")
-          status = await host.clearSessionData(sessionId);
-        else {
-          if (!currentSite) throw new Error("NO_ACTIVE_SITE");
-          status = await host.clearSiteData(sessionId, currentSite);
-        }
-        result = { status, items: [{ itemId: scope, status }] };
-      }
-      setCleanupResult({ scope, result });
-      if (cleanupPrompt.current?.contains(document.activeElement)) dismissCleanup();
-      else setConfirmCleanup(null);
-      setCatalog(await host.dataCatalog());
-      setPreview(await host.cleanupPreview(sessionId));
-      await refresh();
-      setError(null);
-    } catch (cause) {
-      setError(String(cause));
-    } finally {
-      cleanupInFlight.current = false;
-      setCleaning(false);
-      setActiveCleanupTask(null);
-    }
-  };
-
   const saveEvidence = async () => {
     if (!activeTab) return;
     try {
@@ -822,14 +732,7 @@ function BrowserPanelSession({
         if (event.key === "-") changeZoom("out");
       }}
     >
-      {/* 工具条自己吞掉横向溢出。
-          以前这一行只有 min-w-0：窄栏（暗夜 300 CSS px）时 7 个图标按钮的下限
-          宽度超过容器，溢出一直冒到右栏那个 `overflow-hidden` 的共同祖先上；
-          键盘 Tab 到「新建标签页」，浏览器为了让焦点可见把祖先的 scrollLeft
-          推到 43.2，工具中心的管理内容左侧就被裁掉了（管理页自己
-          `clientWidth == scrollWidth == 289`，只量它看不出来）。
-          现在：缩放百分比在窄容器里先收起，剩下的极端情况由这一行自己滚，
-          不再动祖先。 */}
+      {/* 窄栏的横向滚动留在工具条内，避免键盘聚焦时挤动右栏。 */}
       <div className="flex min-h-10 min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-line px-1">
         <IconButton
           type="button"
@@ -905,7 +808,7 @@ function BrowserPanelSession({
               setDrafts((current) => ({ ...current, [draftKey]: value }));
             }}
             placeholder={userCanControl ? "输入网址" : "Agent 正在操作"}
-            className={`${fieldSurfaceClass} peer min-h-7 w-full rounded-pill! pr-3 text-xs ${isFileAddress ? "pl-6 @min-[480px]/browser:pl-13" : "pl-3"} ${isAddressSimplified ? "[&:not(:focus)]:text-transparent" : ""}`}
+            className={`${fieldSurfaceClass} peer min-h-7 w-full rounded-pill! text-xs ${isZoomVisible ? "pr-12" : "pr-3"} ${isFileAddress ? "pl-6 @min-[480px]/browser:pl-13" : "pl-3"} ${isAddressSimplified ? "[&:not(:focus)]:text-transparent" : ""}`}
           />
           {isFileAddress && (
             <span
@@ -920,17 +823,17 @@ function BrowserPanelSession({
           {isAddressSimplified && (
             <span
               aria-hidden="true"
-              className={`pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs peer-focus:hidden peer-disabled:opacity-50 ${isFileAddress ? "left-6 @min-[480px]/browser:left-13" : "left-3"}`}
+              className={`pointer-events-none absolute inset-y-0 flex items-center text-xs peer-focus:hidden peer-disabled:opacity-50 ${isZoomVisible ? "right-12" : "right-3"} ${isFileAddress ? "left-6 @min-[480px]/browser:left-13" : "left-3"}`}
             >
               <span className="truncate">{addressLabel}</span>
             </span>
           )}
+          {isZoomVisible && (
+            <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-2xs tabular-nums text-ink-muted">
+              {zoomPercent}%
+            </span>
+          )}
         </form>
-        {/* 缩放百分比是纯信息，窄栏里第一个让位——它占的 32px 正好是压垮
-            300 px 那行宽度的那一点。 */}
-        <span className="hidden w-8 shrink-0 text-center text-2xs text-ink-muted @min-[340px]/browser:inline-block">
-          {Math.round(pageZoom * 100)}%
-        </span>
         <IconButton
           type="button"
           aria-label={picking ? "取消拾取" : "拾取元素"}
@@ -994,16 +897,6 @@ function BrowserPanelSession({
           }
         >
           <SquareIcon className="ui-icon-16" />
-        </IconButton>
-        <IconButton
-          type="button"
-          aria-label="浏览器数据管理"
-          aria-expanded={dataOpen}
-          data-hint={dataOpen ? "关闭数据管理" : "浏览器数据管理"}
-          className="rounded-control shrink-0 p-1 transition-colors hover:bg-hover hover:text-ink"
-          onClick={() => setDataOpen((current) => !current)}
-        >
-          <DatabaseIcon className="ui-icon-16" />
         </IconButton>
         <IconButton
           type="button"
@@ -1149,281 +1042,6 @@ function BrowserPanelSession({
             className="max-h-96 max-w-full object-contain"
           />
         </div>
-      )}
-      {dataOpen && (
-        <HintSurface
-          open
-          role="dialog"
-          surfaceKind="panel"
-          aria-label="浏览器数据管理"
-          className="inset-x-6 top-16 z-20 max-h-[70vh] overflow-y-auto p-4"
-        >
-          <div className="sticky top-0 z-10 flex items-start justify-between gap-3 bg-surface pb-2">
-            <div>
-              <h2 className="text-sm font-medium">浏览器数据管理</h2>
-              <p className="mt-1 text-xs text-ink-muted">
-                支持缓存、站点、会话、工作区和全部浏览器数据分层管理；清理前必须确认实际范围。
-              </p>
-            </div>
-            <ActionButton tone="secondary" size="compact"
-              type="button"
-              aria-label="关闭数据管理"
-              className="shrink-0"
-              onClick={() => setDataOpen(false)}
-            >
-              关闭
-            </ActionButton>
-          </div>
-          <div aria-label="数据分区列表" className="mt-3 space-y-1 text-xs">
-            {catalog
-              .filter((entry) => entry.sessionId === sessionId)
-              .map((entry) => (
-                <div
-                  key={entry.partitionId}
-                  className="flex justify-between gap-3"
-                >
-                  <span>
-                    {entry.lifecycle} · {entry.activeTabCount} 个活动标签
-                  </span>
-                  <span>
-                    {entry.occupancy.bytes === null
-                      ? `占用未知：${entry.occupancy.reason ?? "无法读取"}`
-                      : `${entry.occupancy.bytes} 字节（${entry.occupancy.status === "actual" ? "实际" : "估算"}）`}
-                  </span>
-                </div>
-              ))}
-          </div>
-          {preview && (
-            <p className="mt-2 text-xs text-ink-muted">
-              本次会话影响：{preview.affected.join("、")}
-              ；不包含会话正文、项目或工作流文件。
-            </p>
-          )}
-          {permissions.length > 0 && (
-            <div className="mt-3 space-y-1 text-xs" aria-label="站点权限列表">
-              {permissions.map((permission) => (
-                <div
-                  key={`${permission.origin}:${permission.permissionKind}`}
-                  className="flex items-center gap-2"
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    {permission.origin} · {permission.permissionKind} ·{" "}
-                    {permission.decision === "allow" ? "已允许" : "已拒绝"}
-                  </span>
-                  <ActionButton tone="secondary" size="compact"
-                    type="button"
-                    onClick={() => {
-                      const operation =
-                        permission.decision === "allow"
-                          ? host
-                              .revokePermission(
-                                sessionId,
-                                permission.origin,
-                                permission.permissionKind,
-                              )
-                              .then(() => null)
-                          : host
-                              .decidePermission(
-                                sessionId,
-                                permission.origin,
-                                permission.permissionKind,
-                                true,
-                              )
-                              .then((value) => value);
-                      void operation
-                        .then((updated) => {
-                          setPermissions((current) =>
-                            updated
-                              ? current.map((item) =>
-                                  item.origin === updated.origin &&
-                                  item.permissionKind === updated.permissionKind
-                                    ? updated
-                                    : item,
-                                )
-                              : current.filter(
-                                  (item) =>
-                                    item.origin !== permission.origin ||
-                                    item.permissionKind !==
-                                      permission.permissionKind,
-                                ),
-                          );
-                        })
-                        .catch((cause) => setError(String(cause)));
-                    }}
-                  >
-                    {permission.decision === "allow" ? "撤销" : "允许"}
-                  </ActionButton>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="mt-3 flex items-center gap-2 text-xs">
-            <label>
-              自由视口宽{" "}
-              <input
-                aria-label="自由视口宽"
-                type="number"
-                value={viewportWidth}
-                onChange={(event) =>
-                  setViewportWidth(Number(event.target.value))
-                }
-                className={`${fieldSurfaceClass} min-h-7 w-20 px-1 text-center tabular-nums`}
-              />
-            </label>
-            <label>
-              高{" "}
-              <input
-                aria-label="自由视口高"
-                type="number"
-                value={viewportHeight}
-                onChange={(event) =>
-                  setViewportHeight(Number(event.target.value))
-                }
-                className={`${fieldSurfaceClass} min-h-7 w-20 px-1 text-center tabular-nums`}
-              />
-            </label>
-            <ActionButton tone="secondary" size="compact"
-              type="button"
-              disabled={!activeTab}
-              onClick={() =>
-                activeTab &&
-                void host
-                  .setViewport(
-                    sessionId,
-                    activeTab.tabId,
-                    viewportWidth,
-                    viewportHeight,
-                  )
-                  .catch((cause) => setError(String(cause)))
-              }
-            >
-              应用
-            </ActionButton>
-            <ActionButton tone="secondary" size="compact"
-              type="button"
-              disabled={!activeTab}
-              onClick={() =>
-                activeTab &&
-                void host
-                  .clearViewport(sessionId, activeTab.tabId)
-                  .catch((cause) => setError(String(cause)))
-              }
-            >
-              跟随容器
-            </ActionButton>
-          </div>
-          <Checkbox
-            className="mt-3 flex items-center gap-2 text-xs"
-            label="重启后恢复合法标签 URL"
-            checked={restore.enabled}
-            disabled={restore.isSaving}
-            onChange={(enabled) => { void restore.toggle(enabled); }}
-          />
-          <div className="mt-3 flex flex-wrap gap-2">
-            <ActionButton tone="secondary" size="compact"
-              type="button"
-              onClick={(event) => requestCleanup("cache", event.currentTarget)}
-            >
-              清除当前会话缓存
-            </ActionButton>
-            <ActionButton tone="secondary" size="compact"
-              type="button"
-              disabled={!currentSite}
-              onClick={(event) => requestCleanup("site", event.currentTarget)}
-            >
-              清除当前站点
-            </ActionButton>
-            <ActionButton tone="danger" size="compact"
-              type="button"
-              onClick={(event) => requestCleanup("session", event.currentTarget)}
-            >
-              清除当前会话数据
-            </ActionButton>
-            <ActionButton tone="danger" size="compact"
-              type="button"
-              onClick={(event) => requestCleanup("workspace", event.currentTarget)}
-            >
-              清除当前工作区
-            </ActionButton>
-            <ActionButton tone="danger" size="compact"
-              type="button"
-              onClick={(event) => requestCleanup("all", event.currentTarget)}
-            >
-              清除全部浏览器数据
-            </ActionButton>
-            {confirmCleanup && (
-              <div ref={cleanupPrompt} className="w-full">
-                <InlineConfirm
-                  key={confirmCleanup}
-                  label="确认清理浏览器数据"
-                  message={
-                    <span role="alert">
-                      确认清理“{confirmCleanup}”范围？{preview?.affected.join("、")}
-                      。已完成的子项不会因取消而回滚。
-                      {(confirmCleanup === "session" || confirmCleanup === "workspace" || confirmCleanup === "all") &&
-                        " 该范围内的标签恢复快照也会清理。"}
-                    </span>
-                  }
-                  confirmLabel="确认清理"
-                  busy={isCleaning}
-                  onConfirm={() => void executeCleanup()}
-                  onCancel={dismissCleanup}
-                />
-              </div>
-            )}
-            {activeCleanupTask && (
-              <ActionButton tone="secondary" size="compact"
-                type="button"
-                onClick={() =>
-                  void host.cancelCleanup(activeCleanupTask).catch((cause) => setError(String(cause)))
-                }
-              >
-                取消剩余子项
-              </ActionButton>
-            )}
-            {cleanupResult && (
-              <section
-                aria-label="清理结果"
-                className="w-full rounded-control border border-line bg-surface p-3 text-xs"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <span>清理结果（{cleanupResult.scope}）</span>
-                  <strong>{cleanupResult.result.status}</strong>
-                </div>
-                <ul className="mt-2 space-y-1">
-                  {cleanupResult.result.items.map((item) => (
-                    <li
-                      key={item.itemId}
-                      className="flex justify-between gap-3"
-                    >
-                      <code>{item.itemId}</code>
-                      <span>{item.status}</span>
-                    </li>
-                  ))}
-                </ul>
-                {(cleanupResult.result.status !== "completed" ||
-                  cleanupResult.result.items.some(
-                    (item) => item.status !== "completed",
-                  )) && (
-                  <ActionButton tone="secondary" size="compact"
-                    type="button"
-                    className="mt-2"
-                    disabled={isCleaning}
-                    onClick={() => void executeCleanup(cleanupResult.scope)}
-                  >
-                    重试该范围清理
-                  </ActionButton>
-                )}
-              </section>
-            )}
-            <ActionButton tone="ghost" size="compact"
-              type="button"
-              onClick={() => setDataOpen(false)}
-            >
-              关闭
-            </ActionButton>
-          </div>
-        </HintSurface>
       )}
       {downloads.length > 0 && (
         <section

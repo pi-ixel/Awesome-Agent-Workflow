@@ -82,6 +82,16 @@ it("工具路径页保持挂载，Skills 卸载和重装只更新技能设置区
 describe("SettingsPage（侧边 Tab 版）", () => {
   beforeEach(({ onTestFinished }) => setupSettingsRuntime(onTestFinished));
 
+  it("浏览器数据和标签视口设置分别展示", async () => {
+    await renderSettingsPage();
+    await openTab("浏览器数据");
+    expect(screen.getByRole("heading", { name: "站点权限" })).toBeVisible();
+    expect(screen.queryByRole("spinbutton", { name: "自由视口宽" })).toBeNull();
+    await openTab("浏览器");
+    expect(screen.getByRole("switch", { name: "重启后恢复标签" })).toBeDisabled();
+    expect(screen.getByRole("spinbutton", { name: "自由视口宽" })).toBeDisabled();
+  });
+
   it("侧栏 Tab 切换分片；默认落在「外观」", async () => {
     await renderSettingsPage();
     const groups = within(
@@ -98,7 +108,7 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     ).toEqual([
       ["基础设置", ["外观", "更新", "远程主机"]],
       ["Agent能力", ["Agent", "工具路径", "会话与审批", "浏览器", "定时任务"]],
-      ["数据与统计", ["存储", "归档管理"]],
+      ["数据与统计", ["存储", "归档管理", "浏览器数据"]],
     ]);
     // 默认 Tab：外观（语言 / 主题 / 关于在位，工具路径行不可见）
     expect(screen.getByRole("tab", { name: "外观" })).toHaveAttribute(

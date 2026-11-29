@@ -71,6 +71,12 @@
       "settings/\"agents\"/View → (inline)"
     ]
   },
+  "plugins/browser/ui/BrowserDataSettings.tsx": {
+    "definitions": {
+      "布局与操纵": ["BrowserDataSettings"]
+    },
+    "targets": []
+  },
   "plugins/browser/ui/BrowserPanel.tsx": {
     "definitions": {
       "内容与专用绘制": ["BrowserPanel", "BrowserPanelSession"]
@@ -85,7 +91,7 @@
   },
   "plugins/browser/ui/settings.tsx": {
     "definitions": {
-      "布局与操纵": ["BrowserAgentControlSettings"]
+      "布局与操纵": ["BrowserAgentControlSettings", "BrowserViewSettings"]
     },
     "targets": []
   },
@@ -93,6 +99,7 @@
     "definitions": {
       "布局与操纵": [
         "apply/panels/\"browser\"/View",
+        "apply/settings/\"browser-data\"/View",
         "apply/settings/\"browser\"/View"
       ]
     },
@@ -101,7 +108,9 @@
       "apply/panels/\"browser\"/View → (inline)",
       "apply/pathResolvers/\"browser\"/Icon → shared/ui/icons.tsx#GlobeIcon",
       "apply/settings/\"browser\"/Icon → shared/ui/icons.tsx#GlobeIcon",
-      "apply/settings/\"browser\"/View → (inline)"
+      "apply/settings/\"browser\"/View → (inline)",
+      "apply/settings/\"browser-data\"/Icon → shared/ui/icons.tsx#DatabaseIcon",
+      "apply/settings/\"browser-data\"/View → (inline)"
     ]
   },
   "plugins/diagnostics/index.ts": {

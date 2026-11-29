@@ -11,20 +11,20 @@ use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
         COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, ICoreWebView2, ICoreWebView2_13, ICoreWebView2_15,
-        ICoreWebView2_19,
+        ICoreWebView2_19, ICoreWebView2Controller,
     },
     SourceChangedEventHandler,
 };
 use windows_core::{BOOL, Interface, PWSTR};
 
-async fn with_core(
+async fn with_controller<T: Send + 'static>(
     webview: &Webview,
-    operation: impl FnOnce(ICoreWebView2) -> windows_core::Result<()> + Send + 'static,
-) -> Result<(), String> {
+    operation: impl FnOnce(ICoreWebView2Controller) -> windows_core::Result<T> + Send + 'static,
+) -> Result<T, String> {
     let (send, receive) = tokio::sync::oneshot::channel();
     webview
         .with_webview(move |platform| {
-            let result = unsafe { platform.controller().CoreWebView2() }.and_then(operation);
+            let result = operation(platform.controller());
             let _ = send.send(result.map_err(|error| error.to_string()));
         })
         .map_err(|error| error.to_string())?;
@@ -32,6 +32,26 @@ async fn with_core(
         .await
         .map_err(|_| "WEBVIEW_DISPATCH_TIMEOUT")?
         .map_err(|_| "WEBVIEW_DISPATCH_FAILED")?
+}
+
+async fn with_core(
+    webview: &Webview,
+    operation: impl FnOnce(ICoreWebView2) -> windows_core::Result<()> + Send + 'static,
+) -> Result<(), String> {
+    with_controller(webview, move |controller| {
+        unsafe { controller.CoreWebView2() }.and_then(operation)
+    })
+    .await
+}
+
+pub(super) async fn set_zoom(webview: &Webview, zoom: f64) -> Result<f64, String> {
+    with_controller(webview, move |controller| unsafe {
+        controller.SetZoomFactor(zoom)?;
+        let mut applied = 0.0;
+        controller.ZoomFactor(&mut applied)?;
+        Ok(applied)
+    })
+    .await
 }
 
 pub(super) async fn guard_local_files(
