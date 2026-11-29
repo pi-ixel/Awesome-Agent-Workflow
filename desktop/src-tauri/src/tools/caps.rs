@@ -138,6 +138,14 @@ fn secret_store(host: &ToolsHost) -> Result<SecretStore, String> {
 ///
 /// 请求体有大小上限（`call_body_bytes`）：`clipboard.writeImage` 这类能力会把
 /// 请求体整段解码，没有上限的请求体就是内存炸弹的入口——页面与 L3 的
+pub(super) fn publish(host: &ToolsHost, topic: &str, value: Value) -> Result<(), String> {
+    if topic.is_empty() || topic.chars().count() > 200 {
+        return Err("事件主题必须是 1–200 个字符。".into());
+    }
+    host.bus().emit(topic, value);
+    Ok(())
+}
+
 /// `aaw.call` 都从这条路进，所以在这里拦一次就都拦住了。
 ///
 /// `app` 只在需要触达某个窗口或系统对话框的能力里用到（`act.invoke`、`files.*`）。
@@ -366,13 +374,8 @@ pub(crate) fn dispatch(
         // ── 总线 ────────────────────────────────────────────────────────
         "bus.emit" => (|| {
             let topic = text(&payload, "topic")?;
-            // 按**字符**数校验，不是字节：中文一字三字节，按字节算的话 67 个
-            // 汉字就撞上限，而报错文案写的是“字符”，两边必须说的是同一件事。
-            if topic.is_empty() || topic.chars().count() > 200 {
-                return Err("事件主题必须是 1–200 个字符。".into());
-            }
             let value = payload.get("payload").cloned().unwrap_or(Value::Null);
-            host.bus().emit(&topic, value);
+            publish(host, &topic, value)?;
             Ok(json!(true))
         })(),
         "bus.cursor" => Ok(json!(host.bus().cursor())),

@@ -351,14 +351,7 @@ fn answer(
 ) {
     match method {
         "aaw.emit" => {
-            let topic = params.get("topic").and_then(Value::as_str).unwrap_or("");
-            // 与页面载体的 bus.emit 同一套规则：字符数，不是字节数
-            // （中文按字节算会凭空多出三倍，合法主题被误拒）。
-            if !topic.is_empty() && topic.chars().count() <= 200 {
-                app.state::<ToolsHost>()
-                    .bus()
-                    .emit(topic, params.get("payload").cloned().unwrap_or(Value::Null));
-            }
+            bridge.notify(&app.state::<ToolsHost>(), &params);
         }
         // `aaw.call`：转成一条普通的能力调用。进程没有 origin，身份由 ToolHost
         // 用它拉起时记下的 tool_id 提供——它同样不可伪造。
