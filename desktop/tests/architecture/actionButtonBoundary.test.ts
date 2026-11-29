@@ -126,6 +126,12 @@ function inspectButtons(file: string, text: string) {
           const classes = props.get("className")?.getText(source) ?? "";
           const style = props.get("style")?.getText(source) ?? "";
           const size = props.get("size")?.getText(source) ?? "";
+          if (
+            file === "plugins/workbench/ui/right-panel/PanelTabStrip.tsx" &&
+            (size || !/\btext-ui-base\b/.test(classes))
+          ) {
+            report(open, "标签栏文字按钮与标签使用同一 text-ui-base 字号");
+          }
           if (undersizedCommandFont.test(classes))
             report(open, "普通命令按钮字号不得低于共享 text-ui-sm 刻度");
           if (

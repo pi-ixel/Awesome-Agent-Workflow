@@ -175,6 +175,7 @@ pub fn run() {
             browser::host::browser_close_tab,
             browser::host::browser_set_bounds,
             browser::host::browser_set_visible,
+            browser::host::browser_set_occlusion,
             browser::host::browser_set_zoom,
             browser::host::browser_snapshot,
             browser::host::browser_back,

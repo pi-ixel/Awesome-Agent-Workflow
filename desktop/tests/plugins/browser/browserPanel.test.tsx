@@ -729,6 +729,44 @@ describe("TD-022 原生前台页面唯一性", () => {
 });
 
 describe("TD-021 全局浮层与原生页面遮挡", () => {
+  it("全屏浮窗过渡时只更新相交区域，移开后恢复整页且未隐藏 WebView", async () => {
+    const fake = host();
+    fake.createSpace = vi.fn().mockResolvedValue(spaceWithTab());
+    const setOcclusion = vi.fn().mockResolvedValue(undefined);
+    fake.setOcclusion = setOcclusion;
+    const visible = vi.fn().mockResolvedValue(undefined);
+    fake.setVisible = visible;
+    const view = render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    const viewport = view.container.querySelector<HTMLElement>("[data-browser-viewport]")!;
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 400, 300));
+    await waitFor(() => expect(visible).toHaveBeenCalledWith("session-a", "tab-1", true));
+    const chat = document.createElement("div");
+    chat.dataset.sidePaneFullViewHost = "floating";
+    chat.style.cssText = "position: fixed; z-index: 40; opacity: 1";
+    const chatBounds = vi.spyOn(chat, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(315, 275, 220, 120));
+    Object.assign(chat, { getAnimations: () => [{ playState: "running" }] });
+    document.body.append(chat);
+    try {
+      const dpr = window.devicePixelRatio || 1;
+      const x = Math.floor(295 * dpr);
+      const y = Math.floor(235 * dpr);
+      await waitFor(() => expect(setOcclusion).toHaveBeenLastCalledWith("session-a", "tab-1", [
+        { x, y, width: Math.ceil(400 * dpr) - x, height: Math.ceil(300 * dpr) - y },
+      ]));
+      chatBounds.mockReturnValue(new DOMRect(315, 250, 220, 145));
+      const animatedY = Math.floor(210 * dpr);
+      await waitFor(() => expect(setOcclusion).toHaveBeenLastCalledWith("session-a", "tab-1", [
+        { x, y: animatedY, width: Math.ceil(400 * dpr) - x, height: Math.ceil(300 * dpr) - animatedY },
+      ]));
+      chat.remove();
+      await waitFor(() => expect(setOcclusion).toHaveBeenLastCalledWith("session-a", "tab-1", []));
+      expect(visible).not.toHaveBeenCalledWith("session-a", "tab-1", false);
+    } finally {
+      chat.remove();
+    }
+  });
+
   it("全局模态出现时隐藏原生页面，删除后恢复", async () => {
     const fake = host();
     const setVisible = vi.fn().mockResolvedValue(undefined);

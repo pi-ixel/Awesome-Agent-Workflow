@@ -47,14 +47,6 @@ export interface PanelTab {
 export type PanelFullView = {
   surface: "conversation" | "side-pane";
   floating: "collapsed" | "expanded" | "minimized";
-  anchor:
-    | "top-left"
-    | "top-right"
-    | "left-center"
-    | "right-center"
-    | "bottom-left"
-    | "bottom-center"
-    | "bottom-right";
 };
 
 export interface ProjectPanel {

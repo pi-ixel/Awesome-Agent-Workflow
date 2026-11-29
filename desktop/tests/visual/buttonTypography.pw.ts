@@ -183,6 +183,36 @@ test("诊断、目录与技能操作的文字规格和共享小字兜底随外�
   await expect(modal).toBeHidden();
 });
 
+test("退出全屏视图的按钮与对话标签在双主题三档字号下等大", async ({ page, context }) => {
+  test.setTimeout(60_000);
+  await page.goto("/tests/visual/uiScaleFixture.html");
+  const workspace = await context.newPage();
+  await workspace.emulateMedia({ reducedMotion: "reduce" });
+  await workspace.setViewportSize({ width: 1200, height: 740 });
+  await workspace.goto("/tests/visual/layoutMotionFixture.html?appearance");
+  await workspace.getByRole("button", { name: "打开文件栏" }).click();
+  const enter = workspace.getByRole("button", { name: "进入完整视图" });
+  await enter.press("Enter");
+  const exit = workspace.getByRole("button", { name: "退出全屏视图" });
+  const label = exit.locator(".action-button-label");
+  const tab = workspace.getByTestId("full-view-conversation-tab");
+  await expect(exit).toBeFocused();
+
+  for (const theme of ["暖白", "暗夜"]) {
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    for (const size of [12, 14, 20]) {
+      const font = page.getByRole("spinbutton", { name: "界面字号" });
+      await font.fill(String(size));
+      await font.press("Enter");
+      await expect(label).toHaveCSS("font-size", `${size}px`);
+      await expect(tab).toHaveCSS("font-size", `${size}px`);
+      await expectLabelFits(exit);
+    }
+  }
+  await exit.press("Enter");
+  await expect(enter).toBeFocused();
+});
+
 test("空项目弹窗的操作文字在双主题、玻璃开关和三档字号下使用普通按钮规格", async ({
   page,
   context,

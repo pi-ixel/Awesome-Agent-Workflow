@@ -1,6 +1,6 @@
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
-import { keyboardFocusClass } from "../../../../shared/ui/controls.tsx";
+import { ActionButton, keyboardFocusClass } from "../../../../shared/ui/controls.tsx";
 import type { PanelTab } from "../../layout/types.ts";
 import { emptyPanel } from "../../layout/rightPanelStore.ts";
 import type { PanelTabPresentation } from "../../types.ts";
@@ -262,6 +262,9 @@ export function PanelTabStrip({
   );
   const tabs = panel?.tabs ?? emptyPanel.tabs;
   const fullView = panel?.open ? panel.fullView : undefined;
+  const isFullView = fullView !== undefined;
+  const fullViewToggleRef = useRef<HTMLButtonElement>(null);
+  const restoreToggleFocus = useRef(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const addTabRef = useRef<HTMLButtonElement | null>(null);
@@ -270,6 +273,19 @@ export function PanelTabStrip({
   const [maskEdges, setMaskEdges] = useState<{ left: boolean; right: boolean }>(
     EMPTY_MASK_EDGES,
   );
+
+  useLayoutEffect(() => {
+    if (!restoreToggleFocus.current) return;
+    restoreToggleFocus.current = false;
+    fullViewToggleRef.current?.focus({ preventScroll: true });
+  }, [isFullView]);
+
+  const toggleFullView = () => {
+    restoreToggleFocus.current = document.activeElement === fullViewToggleRef.current;
+    const store = readRightPanel(workbenchLayout);
+    if (isFullView) store.fullViewExit(project);
+    else store.fullViewOpen(project, "side-pane");
+  };
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -660,25 +676,30 @@ export function PanelTabStrip({
             important 压过 ghost 的 hover:bg-hover）） */}
         <div className="ml-auto flex h-full shrink-0 items-center gap-1 px-2">
           {overflowing && plusButton}
-          <IconButton
-            type="button"
-            data-testid="full-view-toggle"
-            aria-label={fullView ? "退出完整视图" : "进入完整视图"}
-            aria-pressed={fullView !== undefined}
-            data-active={fullView !== undefined ? "true" : "false"}
-            className={GHOST_ICON_MD}
-            onClick={() => {
-              const store = readRightPanel(workbenchLayout);
-              if (fullView) store.fullViewExit(project);
-              else store.fullViewOpen(project, "side-pane");
-            }}
-          >
-            {fullView ? (
-              <Minimize2Icon className="ui-icon-16" />
-            ) : (
+          {isFullView ? (
+            <ActionButton
+              ref={fullViewToggleRef}
+              data-testid="full-view-toggle"
+              tone="secondary"
+              aria-pressed={true}
+              className="order-last min-h-7 shrink-0 whitespace-nowrap rounded-pill! px-2.5 text-ui-base"
+              leadingIcon={<Minimize2Icon className="ui-icon-16" />}
+              onClick={toggleFullView}
+            >
+              退出全屏视图
+            </ActionButton>
+          ) : (
+            <IconButton
+              ref={fullViewToggleRef}
+              data-testid="full-view-toggle"
+              aria-label="进入完整视图"
+              aria-pressed={false}
+              className={GHOST_ICON_MD}
+              onClick={toggleFullView}
+            >
               <Maximize2Icon className="ui-icon-16" />
-            )}
-          </IconButton>
+            </IconButton>
+          )}
           <IconButton
             type="button"
             aria-label="关闭右栏"

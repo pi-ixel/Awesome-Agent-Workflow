@@ -1368,7 +1368,7 @@
   },
   "plugins/workbench/ui/right-panel/FullViewHost.tsx": {
     "definitions": {
-      "布局与操纵": ["FullViewHost", "FullViewHostFrame"]
+      "布局与操纵": ["FullViewHost"]
     },
     "targets": []
   },
@@ -1399,7 +1399,7 @@
   },
   "plugins/workbench/ui/right-panel/fullViewContext.ts": {
     "definitions": {
-      "布局与操纵": ["RightPanelSlideContext", "RightPanelSlotContext"]
+      "布局与操纵": ["FullViewConversationContext", "RightPanelSlideContext", "RightPanelSlotContext"]
     },
     "targets": []
   },

@@ -1,4 +1,5 @@
 import { BrowserAppearanceFixture } from "./browserAppearanceFixture.tsx";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { createGitWorkbench } from "../helpers/gitWorkbench.tsx";
 import { WorkbenchShell } from "../../src/plugins/workbench/ui/WorkbenchShell.tsx";
@@ -12,6 +13,9 @@ import { workbenchSettings } from "../../src/plugins/workbench/ui/settingsContri
 import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
 import { bindWorkbenchAppearance } from "../../src/plugins/workbench/appearance/appearance.ts";
 import { useWorkbenchUiValue } from "../../src/plugins/workbench/ui/bindings/layoutView.ts";
+import { useFullViewConversation } from "../../src/plugins/workbench/service.ts";
+import { useLayoutEffect, useState } from "react";
+import type { GitSnapshot } from "../../src/plugins/host/types.ts";
 import "../../src/shared/styles/index.css";
 
 const project = "D:/layout-motion";
@@ -31,6 +35,18 @@ if (params.has("panel-visibility")) {
   panels.tool(project, "files");
   panels.tool(project, "git");
   panels.openTab(project, { id: "browser", kind: "browser" });
+}
+if (params.has("native-browser")) {
+  const { BrowserPanel } = await import("../../src/plugins/browser/ui/BrowserPanel.tsx");
+  const { createBrowserHost } = await import("../../src/plugins/host/browser/tauri.ts");
+  const host = createBrowserHost();
+  workbench.register("panels", {
+    id: "browser",
+    keepMounted: true,
+    View: ({ visible }) => <BrowserPanel host={host} sessionId="full-view-smoke" workspaceId={project} visible={visible} />,
+    present: () => ({ title: "浏览器" }),
+  });
+  workbench.panels.getState().openTab(project, { id: "browser", kind: "browser" });
 }
 if (params.has("tree-position-motion"))
   bindWorkbenchAppearance(document.documentElement, workbench.appearance);
@@ -108,7 +124,16 @@ panelService.preview = (path) => {
   });
 };
 panelService.watch = () => Promise.resolve(() => {});
-const gitState = { loading: true };
+const gitSnapshot: GitSnapshot = {
+  repoRoot: project,
+  branch: "main",
+  watchPaths: [],
+  branchChanges: [],
+  changes: [
+    { path: "README.md", oldPath: null, source: "unstaged", status: "修改", added: 2, removed: 1 },
+  ],
+};
+const gitState = { data: gitSnapshot, loading: false };
 const queryGit = () => ({
   getSnapshot: () => gitState,
   subscribe: () => () => {},
@@ -121,29 +146,52 @@ export function SettingsOverlay() {
   return overlay === "settings" ? <SettingsPage /> : null;
 }
 
-createRoot(document.getElementById("root")!).render(
-  <Wrapper>
+function ChatFixture({ session }: { readonly session: string }) {
+  const fullView = useFullViewConversation();
+  const register = fullView?.setConversation;
+  const [menuOpen, setMenuOpen] = useState(false);
+  useLayoutEffect(() => register?.({ key: session, title: session, running: params.has("floating-chat") || params.has("native-browser") }), [register, session]);
+  return (
+    <div className="flex h-full flex-col">
+      <SessionStatusOverlay project={project} queryGit={queryGit} enabled={!fullView?.isFullView}>
+        <p>对话消息</p>
+      </SessionStatusOverlay>
+      <div data-composer-dock="">
+        <textarea aria-label="草稿" data-composer="" defaultValue="保留草稿" />
+        {params.has("floating-chat") && <button onClick={() => setMenuOpen(true)}>聊天菜单</button>}
+        {menuOpen && createPortal(
+          <button className="fixed right-6 top-32 z-50" onClick={() => setMenuOpen(false)}>使用菜单选项</button>,
+          document.body,
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ChatWorkbenchFixture() {
+  const [session, setSession] = useState("验收会话");
+  return (
     <div className="h-screen">
       <WorkbenchShell>
         <div className="flex gap-2">
           <button onClick={() => workbench.navigation.getState().toggleSidebarCollapsed()}>切换项目栏</button>
           <button onClick={() => workbench.panels.getState().tool(project, "files")}>打开文件栏</button>
           <button onClick={() => workbench.panels.getState().openTab(project, documentTab(directory, true))}>打开目录标签</button>
+          {params.has("floating-chat") && <button onClick={() => setSession("第二个会话")}>切换会话</button>}
         </div>
         <div className="min-h-0 flex-1 overflow-hidden">
           <PanelWorkspace project={project} enabled>
-            <FullViewHost project={project}>
-              <div className="flex h-full flex-col">
-                <SessionStatusOverlay project={project} queryGit={queryGit} enabled>
-                  <p>对话消息</p>
-                </SessionStatusOverlay>
-                <div data-composer-dock=""><textarea aria-label="草稿" data-composer="" defaultValue="保留草稿" /></div>
-              </div>
-            </FullViewHost>
+            <FullViewHost project={project}><ChatFixture session={session} /></FullViewHost>
           </PanelWorkspace>
         </div>
       </WorkbenchShell>
     </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <Wrapper>
+    <ChatWorkbenchFixture />
     <SettingsOverlay />
   </Wrapper>,
 );

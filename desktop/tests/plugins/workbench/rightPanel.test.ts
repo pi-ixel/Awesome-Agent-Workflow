@@ -268,20 +268,18 @@ describe("右栏路径与恢复", () => {
     ).toEqual({
       surface: "side-pane",
       floating: "collapsed",
-      anchor: "bottom-right",
     });
-    store.fullViewPatch("D:/a", { floating: "minimized", anchor: "top-left" });
+    store.fullViewPatch("D:/a", { floating: "minimized" });
     expect(
       useRightPanelStore.getState().projects["d:/a"]?.fullView,
-    ).toMatchObject({ floating: "minimized", anchor: "top-left" });
-    // 再次 enter：floating 复位 collapsed，anchor 保留用户上次吸附位
+    ).toMatchObject({ floating: "minimized" });
+    // 再次进入完整视图时回到紧凑态。
     store.fullViewOpen("D:/a", "conversation");
     expect(
       useRightPanelStore.getState().projects["d:/a"]?.fullView,
     ).toEqual({
       surface: "conversation",
       floating: "collapsed",
-      anchor: "top-left",
     });
     store.fullViewExit("D:/a");
     expect(

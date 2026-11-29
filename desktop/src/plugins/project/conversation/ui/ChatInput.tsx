@@ -174,6 +174,8 @@ function ComposerActionHint({
 }
 
 export interface ChatInputProps {
+  readonly compact?: boolean;
+  readonly hideDetails?: boolean;
   readonly queue?: ReactNode;
   /** 卡片最上面一行（如工作流节点会话的那一条），排在排队消息上面。 */
   readonly header?: ReactNode;
@@ -219,6 +221,8 @@ export interface ChatInputProps {
 }
 
 export function ChatInput({
+  compact = false,
+  hideDetails = false,
   queue,
   header,
   fileCandidates,
@@ -332,7 +336,7 @@ export function ChatInput({
     const observer = new ResizeObserver(measure);
     observer.observe(rail);
     return () => observer.disconnect();
-  }, [hasSkillReferences]);
+  }, [hasSkillReferences, hideDetails]);
   const activeSessionId = useSessionValue((state) => state.activeSessionId);
   // 审批默认模式（ask / auto-allow）：客户端对权限请求的缺省应答策略，
   // 即时切换（与设置页同一字段）；「自动拒绝」已下线（误触后全拒，危险）
@@ -743,7 +747,7 @@ export function ChatInput({
       skillRailRef.current.style.visibility =
         element.scrollTop > 0 ? "hidden" : "";
     }
-  }, [draftText, hasSkillReferences, skillRailWidth]);
+  }, [compact, draftText, hasSkillReferences, skillRailWidth]);
 
   const mentionOptions = useMemo(() => {
     if (mention === null) {
@@ -1276,8 +1280,12 @@ export function ChatInput({
     /* 悬浮留白：不贴边贴底（ZCode dock px-4 pb-4：左右 16px、底部 16px）；
        relative 承载提及面板（弹在整卡上方，盖住消息流底部而不被卡片的
        overflow-hidden 裁掉） */
-    <div className="relative shrink-0" style={{ padding: "0 16px 16px" }}>
-      {slash !== null ? (
+    <div
+      data-chat-input=""
+      className="relative shrink-0"
+      style={compact ? undefined : { padding: "0 16px 16px" }}
+    >
+      {!hideDetails && slash !== null ? (
         <div className="absolute inset-x-4 bottom-full mb-1 z-30">
           <div
             role="listbox"
@@ -1347,7 +1355,7 @@ export function ChatInput({
           </div>
         </div>
       ) : null}
-      {mention !== null ? (
+      {!hideDetails && mention !== null ? (
         <div className="absolute inset-x-4 bottom-full mb-1 z-30">
           <div
             role="listbox"
@@ -1417,7 +1425,9 @@ export function ChatInput({
           event.preventDefault();
           void addImageFiles(Array.from(event.dataTransfer.files));
         }}
-        className={`composer-card @container/composer mx-auto w-full overflow-hidden rounded-panel bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:calc(var(--spacing)*4.5_+_var(--ui-icon-unit)*2)] ${widthClass}`}
+        className={compact
+          ? `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 [&>:not([data-composer-core])]:col-span-full ${hideDetails ? "[&>:not([data-composer-core])]:hidden" : ""}`
+          : `composer-card @container/composer mx-auto w-full overflow-hidden rounded-panel bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:calc(var(--spacing)*4.5_+_var(--ui-icon-unit)*2)] ${widthClass}`}
       >
         {header}
         {queue}
@@ -1541,15 +1551,16 @@ export function ChatInput({
         )}
         {/* 左侧内距对齐审批按钮的盾牌描边，包含按钮内距和 SVG 留白。 */}
         <div
-          className={`px-[var(--composer-inline-inset)] pb-0 pt-3 ${
-            usesSkillReferences || hasSkillReferences ? "relative flex" : ""
-          }`}
+          data-composer-core=""
+          className={compact
+            ? "relative flex min-w-0 [--composer-inline-inset:0px] [&>div]:top-1"
+            : `px-[var(--composer-inline-inset)] pb-0 pt-3 ${usesSkillReferences || hasSkillReferences ? "relative flex" : ""}`}
         >
-          <SkillReferenceTokens
+          {!hideDetails && <SkillReferenceTokens
             references={skillReferences}
             railRef={skillRailRef}
             target={sendTarget}
-          />
+          />}
           <textarea
             ref={textareaRef}
             value={draftText}
@@ -1568,10 +1579,10 @@ export function ChatInput({
             }}
             aria-label="消息输入框"
             aria-autocomplete="list"
-            aria-expanded={mention !== null}
+            aria-expanded={!hideDetails && mention !== null}
             disabled={disabled}
             placeholder={
-              sendTarget?.placeholder ? sendTarget.placeholder : isAgentRunning
+              compact ? "输入消息…" : sendTarget?.placeholder ? sendTarget.placeholder : isAgentRunning
                 ? steering
                   ? "输入补充内容…"
                   : "agent 正在处理，输入内容 Enter 加入队列…"
@@ -1579,19 +1590,20 @@ export function ChatInput({
             }
             rows={1}
             style={
-              hasSkillReferences && skillRailWidth > 0
+              !hideDetails && hasSkillReferences && skillRailWidth > 0
                 ? {
                     textIndent: `calc(${skillRailWidth}px + var(--spacing) * 2)`,
                   }
                 : undefined
             }
-            className={`${composerFieldClass} max-h-40 min-h-[2.5rem] resize-none overflow-y-auto rounded-control leading-5 disabled:cursor-not-allowed disabled:opacity-60 ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`}
+            className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-5 disabled:cursor-not-allowed disabled:opacity-60 ${compact ? "max-h-24 min-h-7 w-full py-1" : `max-h-40 min-h-[2.5rem] ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`}`}
           />
         </div>
         {/* 下行：左=AAW 审批策略；右=模型 + 上下文圆环 + 发送/停止
             （ZCode 式：无分隔横线；工具栏行 items-end + 壳 p-3：与编辑器间距 12px、
             底距 12px，ChatPromptEditor.tsx:440-443） */}
-        <div className="mt-3 flex items-end gap-1.5 ps-3 pe-[var(--composer-inline-inset)] pb-3">
+        <div data-composer-core="" className={compact ? undefined : "mt-3 flex items-end gap-1.5 ps-3 pe-[var(--composer-inline-inset)] pb-3"}>
+          {!compact && <>
           <StatusChipMenu
             title={`审批默认模式：客户端对权限请求的缺省应答（当前「${policyLabelOf(approvalPolicy)}」）`}
             menuLabel="审批默认模式"
@@ -1622,6 +1634,7 @@ export function ChatInput({
           />
           <span aria-hidden={true} className="flex-1" />
           <InputStatusRight />
+          </>}
           {/* 按钮形态（评审确认）：运行中「有草稿=发送（入队），无草稿=停止」；
               空闲时恒为发送。Esc 仍可全局停止（SessionView）。 */}
           {running && !hasContent ? (

@@ -390,17 +390,22 @@ describe("标签条与总览", () => {
   it("完整视图开关：进入写 side-pane 固定态、退出清空", () => {
     presetPanel({ tabs: [], active: "" });
     render(<PanelTabStrip project="D:/a" visible />, { wrapper: fixture.Wrapper });
-    const toggle = screen.getByTestId("full-view-toggle");
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(toggle);
+    const toggle = () => screen.getByTestId("full-view-toggle");
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    act(() => toggle().focus());
+    fireEvent.click(toggle());
     expect(
       useRightPanelStore.getState().projects["d:/a"]?.fullView,
     ).toMatchObject({ surface: "side-pane", floating: "collapsed" });
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(toggle);
+    expect(toggle()).toHaveAttribute("aria-pressed", "true");
+    expect(toggle()).toHaveTextContent("退出全屏视图");
+    expect(toggle()).toHaveFocus();
+    fireEvent.click(toggle());
     expect(
       useRightPanelStore.getState().projects["d:/a"]?.fullView,
     ).toBeUndefined();
+    expect(toggle()).toHaveAttribute("aria-pressed", "false");
+    expect(toggle()).toHaveFocus();
   });
 });
 
@@ -669,7 +674,7 @@ describe("完整视图宿主", () => {
     act(() => useRightPanelStore.getState().fullViewOpen("D:/a", "side-pane"));
     expect(host()).toHaveAttribute("data-side-pane-full-view-host", "floating");
     expect(host()).toHaveAttribute("data-floating", "collapsed");
-    expect(host()).toHaveAttribute("data-header-visible", "false");
+    expect(host()).toHaveAttribute("data-header-visible", "true");
     // expanded → 抽屉操作栏可见（最小化钮在场）
     act(() =>
       useRightPanelStore.getState().fullViewPatch("D:/a", {
@@ -693,7 +698,7 @@ describe("完整视图宿主", () => {
     );
     expect(host()).toHaveAttribute("data-floating", "minimized");
     const bubble = screen.getByTestId("full-view-bubble");
-    fireEvent.keyDown(bubble, { key: "Enter" });
+    fireEvent.click(bubble);
     expect(
       useRightPanelStore.getState().projects["d:/a"]?.fullView,
     ).toMatchObject({ floating: "collapsed" });

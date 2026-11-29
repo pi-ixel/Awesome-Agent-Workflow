@@ -205,6 +205,12 @@ export function createBrowserHost(
     setVisible: async (sessionId, tabId, visible) => {
       await nativeInvoke("browser_set_visible", { sessionId, tabId, visible });
     },
+    setOcclusion: async (sessionId, tabId, overlays) => {
+      await nativeInvoke("browser_set_occlusion", { sessionId, tabId, overlays });
+    },
+    onNativePointer: (receive) => listenBrowserEvent<{ sessionId: string; tabId: string }>(
+      "aaw://browser-native-pointer", (event) => receive(event.payload),
+    ),
     setZoom: async (sessionId, tabId, zoom) => {
       await nativeInvoke("browser_set_zoom", { sessionId, tabId, zoom });
     },
