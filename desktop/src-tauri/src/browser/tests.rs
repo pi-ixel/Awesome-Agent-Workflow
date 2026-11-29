@@ -13,6 +13,24 @@ fn runtime_with_tab() -> (BrowserRuntime, String) {
 }
 
 #[test]
+fn tab_presentation_is_projected_for_desktop_and_reset_on_recovery() {
+    let (mut runtime, tab_id) = runtime_with_tab();
+    let space = runtime.spaces.get_mut("session-a").unwrap();
+    let tab = space.tabs.get_mut(&tab_id).unwrap();
+    tab.presentation.title = Some("页面标题".into());
+    tab.presentation.favicon = Some("data:image/png;base64,iVBORw0KGgo=".into());
+
+    let raw = serde_json::to_value(&tab).unwrap();
+    assert!(raw.get("title").is_none() && raw.get("favicon").is_none());
+    let snapshot = serde_json::to_value(super::host::BrowserSpaceSnapshot::from(&*space)).unwrap();
+    assert_eq!(snapshot["tabs"][0]["title"], "页面标题");
+    assert_eq!(snapshot["tabs"][0]["favicon"], "data:image/png;base64,iVBORw0KGgo=");
+
+    let recovered = runtime.recover_tab("session-a", &tab_id).unwrap();
+    assert_eq!(recovered.presentation, Default::default());
+}
+
+#[test]
 fn td_024_u01a_session_defaults_to_user_control() {
     let (runtime, tab_id) = runtime_with_tab();
     let space = &runtime.spaces["session-a"];

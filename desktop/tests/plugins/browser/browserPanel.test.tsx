@@ -171,6 +171,8 @@ describe("TD-024-U02 活动驱动浏览器控件", () => {
     expect(screen.getByRole("button", { name: "新建标签页" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "拾取元素" })).toBeEnabled();
     expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("用户可控制")).not.toBeInTheDocument();
+    expect(screen.queryByText("就绪")).not.toBeInTheDocument();
   });
 
   it("AI 活动时禁用用户页面控件", async () => {
@@ -186,6 +188,9 @@ describe("TD-024-U02 活动驱动浏览器控件", () => {
     expect(screen.getByRole("button", { name: "新建标签页" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "拾取元素" })).toBeDisabled();
     expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.getByRole("button", { name: "刷新" })).toHaveAttribute(
+      "data-hint", expect.stringContaining("我来接管"),
+    );
   });
 
   it("用户接管后活动结束并恢复用户控件", async () => {
@@ -203,6 +208,51 @@ describe("TD-024-U02 活动驱动浏览器控件", () => {
     expect(screen.getByRole("button", { name: "拾取元素" })).toBeEnabled();
     expect(screen.queryByRole("switch")).toBeNull();
   });
+});
+
+it("在地址栏切换简化显示与完整地址，提交时保留原始协议", async () => {
+  const space = spaceWithTab();
+  const tab = space.tabs[0]!;
+  tab.committedUrl = "file:///D:/site/demo%20page.html#section";
+  const openHtmlPreview = vi.fn().mockResolvedValue(tab);
+  render(<BrowserPanel host={{ ...host(), createSpace: vi.fn().mockResolvedValue(space), openHtmlPreview }} sessionId="session-a" visible />);
+  const address = screen.getByRole("textbox", { name: "地址栏" });
+  expect(await screen.findByText("D:\\site\\demo page.html#section")).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "本地文件" })).toBeVisible();
+  fireEvent.focus(address);
+  expect(address).toHaveValue(tab.committedUrl);
+  const edit = "file:///D:/site/demo%20page.html#changed";
+  fireEvent.change(address, { target: { value: edit } });
+  fireEvent.blur(address);
+  expect(screen.getByText("D:\\site\\demo page.html#changed")).toBeInTheDocument();
+  fireEvent.focus(address);
+  expect(address).toHaveValue(edit);
+  fireEvent.submit(address.closest("form")!);
+  expect(openHtmlPreview).toHaveBeenCalledWith("session-a", edit, expect.anything());
+});
+
+it("输入裸域名后直接打开对应的 HTTPS 页面", async () => {
+  const space = spaceWithTab();
+  const navigate = vi.fn().mockResolvedValue(space.tabs[0]);
+  render(<BrowserPanel host={{ ...host(), createSpace: vi.fn().mockResolvedValue(space), navigate }} sessionId="session-a" visible />);
+  const address = screen.getByRole("textbox", { name: "地址栏" });
+  await waitFor(() => expect(address).toHaveValue("https://local.test"));
+  fireEvent.change(address, { target: { value: "www.baidu.com" } });
+  fireEvent.submit(address.closest("form")!);
+  await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith("session-a", "tab-1", "https://www.baidu.com/"));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("标签使用宿主标题和图标，崩溃时保留恢复提示", async () => {
+  const space = spaceWithTab();
+  const favicon = "data:image/png;base64,iVBORw0KGgo=";
+  space.tabs[0] = { ...space.tabs[0]!, title: "网页标题", favicon, lifecycle: "crashed" };
+  render(<BrowserPanel host={{ ...host(), createSpace: vi.fn().mockResolvedValue(space) }} sessionId="session-a" visible />);
+  const tab = await screen.findByRole("button", { name: "网页标题" });
+  expect(tab).toHaveAttribute("data-hint", "网页标题");
+  expect(tab.querySelector("img")).toHaveAttribute("src", favicon);
+  expect(await screen.findByRole("alert")).toHaveTextContent("页面进程已退出");
+  expect(screen.getByRole("button", { name: "恢复页面" })).toBeEnabled();
 });
 
 describe("TD-025-U01 单行工具栏", () => {
@@ -289,7 +339,7 @@ describe("原生导航和标签状态投影", () => {
         <BrowserPanel host={fake} sessionId="session-a" visible />
       </div>,
     );
-    await screen.findByRole("button", { name: "https://local.test" });
+    await screen.findByRole("button", { name: "local.test" });
     const drawer = container.querySelector("[data-edge-drawer]");
     const viewport = container.querySelector("[data-browser-viewport]");
     if (!drawer || !viewport) throw new Error("Browser drawer is missing");
@@ -342,6 +392,8 @@ describe("原生导航和标签状态投影", () => {
     fake.createSpace = vi.fn().mockResolvedValue(snapshot);
     fake.snapshot = vi.fn().mockImplementation(() => Promise.resolve(snapshot));
     fake.back = vi.fn().mockRejectedValue(new Error("HISTORY_FAILED"));
+    const stop = vi.fn().mockResolvedValue(undefined);
+    fake.stop = stop;
     let onPage: ((event: BrowserPageEvent) => void) | undefined;
     fake.onPage = vi.fn((receive: (event: BrowserPageEvent) => void) => {
       onPage = receive;
@@ -377,7 +429,9 @@ describe("原生导航和标签状态投影", () => {
     await emit("tab-1", "HistoryChanged");
     expect(input).toHaveValue("https://local.test/redirected");
     expect(back).toBeEnabled();
-    expect(screen.getByText("加载中")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "停止加载" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "停止加载" }));
+    expect(stop).toHaveBeenCalledWith("session-a", "tab-1");
     fireEvent.click(back);
     await screen.findByText(/HISTORY_FAILED/);
     expect(back).toBeEnabled();
@@ -385,16 +439,16 @@ describe("原生导航和标签状态投影", () => {
     fireEvent.change(input, { target: { value: "https://typed.test" } });
     await emit("tab-2", "Finished");
     expect(input).toHaveValue("https://typed.test");
-    expect(screen.getByText("加载中")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "https://other.test" }));
+    expect(screen.getByRole("button", { name: "停止加载" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "other.test" }));
     expect(input).toHaveValue("https://other.test");
     expect(back).toBeDisabled();
-    expect(screen.queryByText("加载中")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "停止加载" })).not.toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "https://local.test/redirected" }),
+      screen.getByRole("button", { name: "local.test" }),
     );
     expect(input).toHaveValue("https://typed.test");
-    expect(screen.getByText("加载中")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "停止加载" })).toBeInTheDocument();
   });
 });
 
@@ -468,7 +522,7 @@ describe("TD-010 活动标签生命周期", () => {
     fake.readEvidence = vi.fn().mockResolvedValue([137, 80, 78]);
 
     render(<BrowserPanel host={fake} sessionId="session-a" visible />);
-    fireEvent.click(await screen.findByRole("button", { name: /about:blank/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "新标签页" }));
     fireEvent.click(screen.getByRole("button", { name: "关闭标签 tab-2" }));
 
     await waitFor(() =>
@@ -745,7 +799,7 @@ describe("TD-022 原生前台页面唯一性", () => {
     render(<BrowserPanel host={fake} sessionId="session-a" visible />);
 
     const secondTab = await screen.findByRole("button", {
-      name: /https:\/\/www\.baidu\.com\//,
+      name: "www.baidu.com",
     });
     await waitFor(() =>
       expect(setVisible).toHaveBeenCalledWith("session-a", "tab-1", true),
@@ -905,7 +959,7 @@ describe("TD-034 关闭活动标签清理错误隔离", () => {
     fake.setVisible = setVisible;
     render(<BrowserPanel host={fake} sessionId="session-a" visible />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /about:blank/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "新标签页" }));
     await waitFor(() =>
       expect(setVisible).toHaveBeenCalledWith("session-a", "tab-2", true),
     );
@@ -936,7 +990,7 @@ describe("TD-034 关闭活动标签清理错误隔离", () => {
     );
     render(<BrowserPanel host={fake} sessionId="session-a" visible />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /about:blank/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "新标签页" }));
     fireEvent.click(screen.getByRole("button", { name: "关闭标签 tab-2" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -955,7 +1009,7 @@ describe("TD-034 关闭活动标签清理错误隔离", () => {
 
     await waitFor(() =>
       expect(
-        screen.queryByRole("button", { name: /about:blank/ }),
+        screen.queryByRole("button", { name: "新标签页" }),
       ).not.toBeInTheDocument(),
     );
     expect(

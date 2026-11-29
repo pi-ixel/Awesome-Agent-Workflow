@@ -26,6 +26,25 @@ const space: BrowserSpace = {
     },
   ],
 };
+if (new URLSearchParams(location.search).has("browser-chrome")) {
+  const tab = space.tabs[0]!;
+  space.tabs = [
+    { ...tab, committedUrl: "file:///D:/program/ZCode/demo-aquarium.html" },
+    {
+      ...tab,
+      tabId: "web",
+      committedUrl: "https://example.test/aquarium",
+      title: "海底水族馆",
+      favicon:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAA8SURBVDhPY1BKP/qfEsyALkAqHs4GYAPoanAagA+gq6W+AYQAunoMAwgZgq6WNgbgMgRdDV4DiMXDwAAAftiakfQHAc8AAAAASUVORK5CYII=",
+    },
+    {
+      ...tab,
+      tabId: "no-title",
+      committedUrl: "https://docs.example.test/ref",
+    },
+  ];
+}
 const prompt: BrowserDialog = {
   dialogId: "draft",
   sessionId,
@@ -55,7 +74,9 @@ const replies: Record<string, unknown> = {
 let restore: BrowserRestoreSnapshot = { epoch: "", revision: null, urls: [] };
 const host = createBrowserHost(<T,>(command: string, args?: unknown) => {
   if (command === "browser_restore_save") {
-    const { update } = args as { update: BrowserRestoreSnapshot & { enabled: boolean } };
+    const { update } = args as {
+      update: BrowserRestoreSnapshot & { enabled: boolean };
+    };
     restore = { ...update, revision: update.enabled ? "fixture" : null };
   }
   if (command === "browser_restore_read" || command === "browser_restore_save")

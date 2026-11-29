@@ -202,6 +202,7 @@ impl BrowserRuntime {
             lifecycle: TabLifecycle::Ready,
             committed_url: Some(url.into()),
             local_preview,
+            presentation: Default::default(),
             navigation: Default::default(),
             control: ControlLease {
                 controller,
@@ -245,6 +246,7 @@ impl BrowserRuntime {
             tab.generation += 1;
             tab.lifecycle = TabLifecycle::Ready;
             tab.navigation = Default::default();
+            tab.presentation = Default::default();
             tab.clone()
         };
         for request in self.requests.values_mut() {
@@ -265,6 +267,7 @@ impl BrowserRuntime {
             let tab = space.tabs.get_mut(tab_id).ok_or("ACCESS_DENIED")?;
             tab.lifecycle = TabLifecycle::Closed;
             tab.local_preview = None;
+            tab.presentation = Default::default();
             tab.clone()
         };
         for request in self.requests.values_mut() {

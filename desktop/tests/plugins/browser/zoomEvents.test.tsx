@@ -82,7 +82,7 @@ describe("TD-033 原生缩放事件闭环", () => {
   it("A02 setZoom 命令成功不伪造进度，真实事件到达后才显示新比例", async () => {
     const zoom = setup();
     await screen.findByText("100%");
-    await screen.findByText("https://local.test");
+    await screen.findByRole("button", { name: "local.test" });
     const setZoom = vi.spyOn(zoom.host, "setZoom");
     fireEvent.keyDown(screen.getByTestId("browser-panel"), {
       key: "+",

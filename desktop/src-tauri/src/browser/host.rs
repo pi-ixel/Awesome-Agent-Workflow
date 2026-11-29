@@ -72,7 +72,23 @@ pub struct BrowserSpaceSnapshot {
     agent_active: bool,
     #[serde(rename = "manualTakeover")]
     manual_takeover: bool,
+    #[serde(serialize_with = "serialize_browser_tabs")]
     tabs: Vec<Tab>,
+}
+
+fn serialize_browser_tabs<S: serde::Serializer>(tabs: &[Tab], serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct BrowserTabDisplay<'a> {
+        #[serde(flatten)]
+        tab: &'a Tab,
+        #[serde(flatten)]
+        presentation: &'a super::model::TabPresentation,
+    }
+
+    serializer.collect_seq(tabs.iter().map(|tab| BrowserTabDisplay {
+        tab,
+        presentation: &tab.presentation,
+    }))
 }
 
 impl From<&BrowserSpace> for BrowserSpaceSnapshot {
@@ -587,7 +603,9 @@ async fn create_native_tab(
         update_page(&page_app, &page_session, &page_tab, page_generation,
             if is_loading { "Started" } else { "Finished" }, |tab| {
                 tab.navigation.is_loading = is_loading;
-                if !is_loading {
+                if is_loading {
+                    tab.presentation = Default::default();
+                } else {
                     tab.committed_url = Some(payload.url().to_string());
                 }
             });
@@ -1008,16 +1026,18 @@ pub fn browser_reload(
 }
 
 #[tauri::command]
-pub fn browser_stop(
+pub async fn browser_stop(
     app: AppHandle,
     state: State<'_, BrowserHost>,
     session_id: String,
     tab_id: String,
 ) -> Result<(), String> {
     assert_user_navigation(&state, &session_id)?;
-    find_webview(&app, &state, &session_id, &tab_id)?
-        .eval("window.stop()")
-        .map_err(|error| error.to_string())
+    let view = find_webview(&app, &state, &session_id, &tab_id)?;
+    #[cfg(windows)]
+    return super::webview2::stop(&view).await;
+    #[cfg(not(windows))]
+    view.eval("window.stop()").map_err(|error| error.to_string())
 }
 
 #[tauri::command]
