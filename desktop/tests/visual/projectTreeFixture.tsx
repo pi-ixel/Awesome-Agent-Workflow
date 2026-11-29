@@ -21,7 +21,7 @@ import { pathKey } from "../../src/shared/panelPaths.ts";
 
 export function renderProjectTree(
   root: Root,
-  { running = false, statuses = false, folders = false } = {},
+  { running = false, statuses = false, folders = false, empty = false } = {},
 ) {
   const values = new Map<string, string>();
   const storage = {
@@ -39,7 +39,9 @@ export function renderProjectTree(
   const agentKey = '["chrys",{"command":["icode","acp"],"cwd":null}]';
   const workspace = createWorkspaceStore(storage, () => true);
   workspace.store.setState({
-    recentWorkspaces: [{ path, lastOpenedAt: "2026-10-20T10:00:00Z" }],
+    recentWorkspaces: empty
+      ? []
+      : [{ path, lastOpenedAt: "2026-10-20T10:00:00Z" }],
     ...(folders && {
       projectFolders: {
         "d:/desktop/design-workbench": {

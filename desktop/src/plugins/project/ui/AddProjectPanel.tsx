@@ -308,7 +308,7 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
                   tone="secondary"
                   type="button"
                   onClick={() => setTab("add-project")}
-                  className="px-3.5 py-1.5 text-ui-xs"
+                  className="px-3.5 py-1.5 text-ui-sm"
                 >
                   去新建项目
                 </ActionButton>

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
+import postcss from "postcss";
 import { expect, it } from "vitest";
 
 const rawSvg = new Map([
@@ -39,6 +40,42 @@ const interactiveRoles = new Set([
 ]);
 const iconTag = /(?:Icon|Glyph|Spinner|BadgeDot|StatusDot|BrandMark)$|^Svg$/;
 
+function privateFontTokens(file: string, source: string) {
+  const violations: string[] = [];
+  if (file === "shared/styles/index.css") return violations;
+  postcss.parse(source).walkDecls((decl) => {
+    if (/^--(?:ui-font-size$|text-ui-)/.test(decl.prop))
+      violations.push(`${file}:${decl.source?.start?.line} ${decl.prop}`);
+  });
+  return violations;
+}
+
+it("业务页面不得重定义共享字号刻度，覆盖嵌套媒体规则", () => {
+  const violations: string[] = [];
+  for (const entry of readdirSync("src", {
+    recursive: true,
+    encoding: "utf8",
+  })) {
+    if (entry.endsWith(".css"))
+      violations.push(
+        ...privateFontTokens(
+          entry.replaceAll("\\", "/"),
+          readFileSync(join("src", entry), "utf8"),
+        ),
+      );
+  }
+  expect(violations).toEqual([]);
+  expect(
+    privateFontTokens(
+      "feature.css",
+      "@media(min-width:1px){.panel{--text-ui-sm:11px;--ui-font-size:13px;}}",
+    ),
+  ).toHaveLength(2);
+  expect(
+    privateFontTokens("shared/styles/index.css", ":root{--text-ui-sm:12px;}"),
+  ).toEqual([]);
+});
+
 it("keeps skill and MCP page filters on the shared control font scale", () => {
   const controls = readFileSync("src/shared/ui/PageFilterControls.tsx", "utf8");
   expect(controls).toContain('const pageFilterSize = "min-h-9 text-ui-sm"');
@@ -61,7 +98,9 @@ it("keeps skill and MCP page filters on the shared control font scale", () => {
   expect(mcp).toMatch(/<PageFilterListbox\s+label="筛选状态"/);
   expect(mcp).toMatch(/<PageFilterListbox\s+label="筛选传输方式"/);
   const tree = readFileSync("src/plugins/documents/ui/FileTree.tsx", "utf8");
-  expect(tree).toMatch(/<PageFilterSearch\s+label="搜索文件"[^>]*?\bcompact\s*\/>/);
+  expect(tree).toMatch(
+    /<PageFilterSearch\s+label="搜索文件"[^>]*?\bcompact\s*\/>/,
+  );
   const menu = readFileSync("src/shared/ui/ContextMenu.tsx", "utf8");
   expect(menu).toMatch(
     /<PageFilterSearch\b[\s\S]*?className="flex-1"\s+compact/,
@@ -249,9 +288,19 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
 });
 
 it("shares project form fields across new, edit and repair flows", () => {
-  const form = readFileSync("src/plugins/remoteProject/ui/AddRemoteProjectModal.tsx", "utf8");
-  const fields = readFileSync("src/plugins/remoteProject/ui/ProjectFolderFields.tsx", "utf8");
+  const form = readFileSync(
+    "src/plugins/remoteProject/ui/AddRemoteProjectModal.tsx",
+    "utf8",
+  );
+  const fields = readFileSync(
+    "src/plugins/remoteProject/ui/ProjectFolderFields.tsx",
+    "utf8",
+  );
   expect(form).toContain("<ProjectFolderFields");
-  expect(fields).toMatch(/aria-label="项目名称"[\s\S]*?className=\{[^\n]*text-ui-sm/);
-  expect(fields).toMatch(/className=\{[^\n]*text-ui-sm[^\n]*\n\s*leadingIcon=\{<PlusIcon[^\n]*\n\s*align="start"\s*>\s*添加文件夹/);
+  expect(fields).toMatch(
+    /aria-label="项目名称"[\s\S]*?className=\{[^\n]*text-ui-sm/,
+  );
+  expect(fields).toMatch(
+    /className=\{[^\n]*text-ui-sm[^\n]*\n\s*leadingIcon=\{<PlusIcon[^\n]*\n\s*align="start"\s*>\s*添加文件夹/,
+  );
 });

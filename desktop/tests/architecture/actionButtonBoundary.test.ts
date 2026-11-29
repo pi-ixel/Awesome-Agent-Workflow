@@ -10,6 +10,8 @@ const changesAlignment =
   /(?:^|[\s"'`:{!])(?:items-(?!center\b)|justify-(?!center\b|self-)|text-(?:start|end|left|right|justify)|leading-|-?translate-[xy]-|p[betbslr]-|(?:grid|block|inline-block)(?=[\s"'`}]|$)|flex-(?:col|row-reverse)|\[(?:padding|line-height|align-items|justify-content|text-align|transform|translate|inset|top|bottom):)/;
 const changesCompactSize =
   /(?:^|[\s"'`:{!])(?:p[xy]?-|space-[xy]-|gap(?:-[xy])?-|(?:min-|max-)?h-|size-|text-ui-(?:[2-9]?xs|caption|base|lg|xl)|border-[0-9]|border-[xysetbrl]-)/;
+const undersizedCommandFont =
+  /(?:^|[\s"'`:{!])text-(?:ui-(?:[2-9]?xs)|2xs)(?=[\s"'`!}]|$)|--text-(?:ui-(?:[2-9]?xs)|2xs)\b/;
 const changesCssAlignment =
   /^(?:align-items|justify-content|place-(?:items|content)|text-align|text-indent|font|line-height|transform|translate|vertical-align|position|inset(?:-.+)?|top|bottom|padding-(?:top|bottom|block-start|block-end))$/;
 const specializedStyles = new Set([
@@ -124,9 +126,11 @@ function inspectButtons(file: string, text: string) {
           const classes = props.get("className")?.getText(source) ?? "";
           const style = props.get("style")?.getText(source) ?? "";
           const size = props.get("size")?.getText(source) ?? "";
+          if (undersizedCommandFont.test(classes))
+            report(open, "普通命令按钮字号不得低于共享 text-ui-sm 刻度");
           if (
             changesAlignment.test(classes) ||
-            (size.includes('"compact"') && changesCompactSize.test(classes))
+            (/["']compact["']/.test(size) && changesCompactSize.test(classes))
           ) {
             report(
               open,
@@ -158,6 +162,11 @@ function inspectCss(file: string, text: string) {
         !specializedStyles.has(`${file}#${rule.selector}`) &&
         rule.nodes.some((node) => {
           if (node.type !== "decl") return false;
+          if (
+            node.prop === "font-size" &&
+            undersizedCommandFont.test(node.value)
+          )
+            return true;
           if (changesCssAlignment.test(node.prop)) return true;
           if (node.prop === "display")
             return !/^(?:none|inline-flex|flex)$/.test(node.value);
@@ -250,4 +259,57 @@ it("拦截自排图文、样式覆盖及新增复合布局，识别共享控件�
   `,
     ),
   ).toHaveLength(3);
+  expect(
+    inspectCss(
+      "feature.css",
+      ".card button span { font-size: var(--text-ui-xs); }",
+    ),
+  ).toHaveLength(1);
+  expect(
+    inspectCss("feature.css", ".card button { font-size: var(--text-ui-sm); }"),
+  ).toEqual([]);
+});
+
+it("普通与紧凑按钮均拒绝小字号，覆盖别名、命名空间、条件类和变量字号", () => {
+  for (const classes of [
+    '"text-ui-xs"',
+    "'text-ui-2xs'",
+    '{busy ? "text-ui-xs" : "text-ui-sm"}',
+    "{`px-3 hover:text-ui-xs`}",
+    '"text-[length:var(--text-ui-xs)]"',
+    '"text-2xs"',
+  ]) {
+    const { issues } = inspectButtons(
+      "Plugin.tsx",
+      `import { ActionButton as Command } from './shared/ui/controls';
+       import * as UI from './shared/ui/controls';
+       const A = <Command tone="secondary" className=${classes}>操作</Command>;
+       const B = <UI.DangerButton size='compact' className=${classes}>删除</UI.DangerButton>;`,
+    );
+    expect(
+      issues.filter((issue) => issue.includes("字号不得低于")),
+    ).toHaveLength(2);
+  }
+  expect(
+    inspectButtons(
+      "Plugin.tsx",
+      `
+    const A = <ActionButton tone="secondary" className="text-ui-sm">操作</ActionButton>;
+    const B = <DangerButton className="text-ui-base">删除</DangerButton>;
+  `,
+    ).issues,
+  ).toEqual([]);
+});
+
+it("共享文字层设置相对字号下限，避免继承小字并保留较大文字与等宽内容", () => {
+  const css = postcss.parse(
+    readFileSync("src/shared/styles/index.css", "utf8"),
+  );
+  const fontSizes: string[] = [];
+  css.walkRules(".action-button-label", (rule) => {
+    rule.walkDecls("font-size", (decl) => {
+      fontSizes.push(decl.value);
+    });
+  });
+  expect(fontSizes).toEqual(["max(var(--text-ui-sm), 1em)"]);
 });

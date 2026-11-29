@@ -14,14 +14,6 @@
   font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   font-size: var(--text-md);
   line-height: 1.5;
-  --ui-font-size: var(--text-md);
-  --text-ui-xl: 18px;
-  --text-ui-lg: 14px;
-  --text-ui-base: 13px;
-  --text-ui-caption: 12px;
-  --text-ui-sm: 12px;
-  --text-ui-xs: 11px;
-  --text-ui-2xs: 11px;
 }
 .aaw-tools .tools-header {
   padding: 20px 20px 0;
@@ -807,7 +799,7 @@
   color: var(--color-ink-subtle);
 }
 .aaw-tools .preview-logs-head button {
-  font-size: var(--text-2xs);
+  font-size: var(--text-ui-sm);
   color: var(--color-ink-subtle);
   background: none;
   border: 0;

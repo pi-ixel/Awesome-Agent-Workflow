@@ -128,6 +128,8 @@ Markdown 源码使用独立的 CodeMirror 编辑器规格。行号、折叠箭�
 
 ### 命令按钮验收证据
 
+普通命令文字使用 `text-ui-sm` 或更大的共享刻度；`text-ui-xs`、`text-ui-2xs` 等说明小字不用于操作按钮。共享文字层以 `max(var(--text-ui-sm), 1em)` 保证继承小字时仍可读，并保留显式的大字号和路径的等宽字体。普通、紧凑按钮的别名导入及条件样式均受 [字号门禁](../../tests/architecture/actionButtonBoundary.test.ts) 检查。业务页面不得重定义 `--ui-font-size` 和 `--text-ui-*`，工具中心也继承全局刻度，由 [缩放门禁](../../tests/architecture/uiScaleBoundary.test.ts) 检查。[场景回归](../../tests/visual/buttonTypography.pw.ts)覆盖空项目、连接诊断、项目目录、远程目录、技能恢复和工具中心，在暖白/暗夜、玻璃开关及 12、14、20 px 下断言实际文字字号和原有操作。
+
 命令按钮首次验收时记录 27 个定义和 394 处直接调用。诊断日志详情随后新增一处 TextLink 复用，当前共有 395 处直接调用。运行 `npm run ui:audit -- --category=命令按钮` 可追溯各用点。IconButton 按执行命令的用途登记，图形登记在图标与内容标识。9 条原生按钮全部来自共享控件。[原生按钮门禁](../../tests/architecture/appearanceInventory.test.ts) · [图标按钮门禁](../../tests/architecture/iconHover.test.ts)
 
 | 批准规格 | 接入／用点 | 适用状态和实景 |

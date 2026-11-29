@@ -5,9 +5,9 @@
  * text-ok-ink …，定义见 src/index.css 的 @theme）：暗夜与暖白两套主题
  * 下的具体色值由根元素 `theme-warm` 类切换，本文件不写死 neutral-*。
  *
- * 字号刻度同样来自 @theme，全站只有四档（见 index.css 的说明表）：
- * text-2xs(11) / text-xs(12) / text-md(13) / text-sm(14)。组件不写任意
- * 字号，需要更小就往 2xs 并，不再造新档。
+ * 字号跟随 --ui-font-size，使用 index.css 中的 text-ui-* 刻度。
+ * 普通命令文字最小为 text-ui-sm；说明小字不用于操作按钮。
+ * 共享文字层处理继承小字的下限，正文规格和代码路径保留自身呈现。
  *
  * 按钮三级体系（叠加尺寸类使用，如 `px-3 py-1.5 text-sm`）：
  * - primary：主题正文色实底，只给真正的主操作（发送 / 提交回答 / 新建会话），
