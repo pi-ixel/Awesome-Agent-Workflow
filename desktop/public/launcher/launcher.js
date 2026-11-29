@@ -342,6 +342,8 @@ surfaceForm.addEventListener("submit", async (event) => {
     surfaceDirty = false;
     applyEdgePreference(result.edge);
     surfaceStatus("启动方式已更新。");
+    // 两种启动方式共用一个窗口，居中设置收起后贴边监听才能展示工具栏。
+    if (edgeMode) await window.launcher.hide();
   } catch (error) {
     surfaceStatus(error.message);
   } finally {

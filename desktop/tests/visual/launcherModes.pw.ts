@@ -70,6 +70,8 @@ async function openLauncher(
               });
             }
             if (command === "launcher_shortcut" && args?.edge) {
+              if (document.documentElement.dataset.rejectEdgeSave === "true")
+                return Promise.reject(new Error("保存启动方式失败。"));
               edge = args.edge;
               document.documentElement.dataset.edgeSaved = JSON.stringify(edge);
               return Promise.resolve({
@@ -77,6 +79,11 @@ async function openLauncher(
                 shortcut: "Alt+Space",
                 shortcutReady: !edge.enabled,
               });
+            }
+            if (command === "launcher_hide") {
+              const flags = document.documentElement.dataset;
+              flags.hideCount = String(Number(flags.hideCount ?? 0) + 1);
+              return Promise.resolve();
             }
             if (command === "launcher_shortcut" && args?.dockDrag) {
               document.documentElement.dataset.startedDrag = "true";
@@ -101,9 +108,7 @@ async function openLauncher(
   await expect(page.locator("html")).toHaveAttribute("data-surface", surface);
 }
 
-test("居中小窗保留键盘操作，切换到贴边模式后停用快捷键设置", async ({
-  page,
-}) => {
+test("居中小窗保留键盘操作，应用贴边模式后收起小窗", async ({ page }) => {
   await openLauncher(page, "center");
   const search = page.getByRole("textbox", { name: "搜索功能" });
   await expect(search).toBeFocused();
@@ -133,10 +138,28 @@ test("居中小窗保留键盘操作，切换到贴边模式后停用快捷键�
       side: "bottom",
     }),
   );
+  await expect(page.locator("html")).toHaveAttribute("data-hide-count", "1");
   await expect(page.getByLabel("全局唤起快捷键")).toBeHidden();
   await page.getByRole("radio", { name: /快捷键小窗/ }).check();
   await page.getByRole("button", { name: "应用启动方式" }).click();
   await expect(page.getByLabel("全局唤起快捷键")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-hide-count", "1");
+});
+
+test("贴边模式保存失败时保留设置，重试成功后收起小窗", async ({ page }) => {
+  await openLauncher(page, "center");
+  const root = page.locator("html");
+  await root.evaluate((html) => (html.dataset.rejectEdgeSave = "true"));
+  await page.getByRole("button", { name: "启动器设置" }).click();
+  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
+  const apply = page.getByRole("button", { name: "应用启动方式" });
+  await apply.click();
+  await expect(page.getByText("保存启动方式失败。")).toBeVisible();
+  expect(await root.getAttribute("data-hide-count")).toBeNull();
+  await expect(page.getByRole("radio", { name: /贴边工具栏/ })).toBeChecked();
+  await root.evaluate((html) => delete html.dataset.rejectEdgeSave);
+  await apply.click();
+  await expect(root).toHaveAttribute("data-hide-count", "1");
 });
 
 test("窄窗口浅色设置页保留键盘焦点和可操作的选项", async ({ page }) => {
