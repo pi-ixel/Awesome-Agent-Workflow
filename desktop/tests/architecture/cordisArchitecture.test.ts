@@ -16,6 +16,7 @@ const plugins = [
   "acpRuntime",
   "project",
   "documents",
+  "office",
   "git",
   "terminal",
   "workflow",
@@ -35,6 +36,7 @@ const uiOwners = [
   "agents",
   "project",
   "documents",
+  "office",
   "git",
   "terminal",
   "workflow",
@@ -320,6 +322,20 @@ it("keeps plugin names and dependency relations aligned with their production ow
       'workbench.register("collapsedHeaderActions"',
     ],
     [
+      "office",
+      "批注草稿与会话活动",
+      "project",
+      "src/plugins/office/ui/workbench.tsx",
+      "conversation={ctx.project}",
+    ],
+    [
+      "office",
+      "登记路径解析及退出检查",
+      "workbench",
+      "src/plugins/office/ui/workbench.tsx",
+      "ctx.workbench.registerExit(",
+    ],
+    [
       "documents",
       "登记文件路径解析",
       "workbench",
@@ -595,6 +611,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "file",
       "files",
       "git",
+      "office",
       // 工具预览是独立标签：能和工具列表、文件、终端并排存在。
       "tool-preview",
       "tools",
@@ -748,6 +765,7 @@ it("keeps public models and shared utilities independent of plugin implementatio
     "acp",
     "browser",
     "mcp",
+    "office",
     "optimization",
     "turnChanges",
   ]);

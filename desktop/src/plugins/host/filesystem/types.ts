@@ -23,6 +23,7 @@ export interface WatchPath {
 }
 
 export interface RemoteDocumentFileProvider {
+  readOfficeBytes?(path: string): Promise<string>;
   stat(path: string): Promise<FileEntry>;
   directory(path: string): Promise<DirectoryResult>;
   preview(path: string): Promise<FilePreview>;

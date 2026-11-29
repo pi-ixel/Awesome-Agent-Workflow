@@ -42,6 +42,7 @@ export class DesktopHost implements HostService {
   private bridge?: ReturnType<typeof createBridgeAcpClient>;
   readonly storage = webviewStorage;
   readonly mcp: HostService["mcp"];
+  readonly office: HostService["office"];
   readonly optimization: HostService["optimization"];
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
@@ -259,6 +260,47 @@ export class DesktopHost implements HostService {
 
   constructor(options: HostOptions = {}) {
     this.invoke = createInvoke((options.createLogger ?? createLogger)("host"));
+    this.office = isTauriEnv()
+      ? {
+          read: (path) =>
+            this.resources.run(async () => {
+              let remoteBytes: string | undefined;
+              if (isRemoteProjectPath(path)) {
+                const remote = this.remoteDocumentFiles;
+                if (!remote?.readOfficeBytes)
+                  throw new Error("远程文件服务尚未就绪");
+                remoteBytes = await remote.readOfficeBytes(path);
+              }
+              return this.invoke("office_import", { path, remoteBytes });
+            }),
+          save: (source, destination, expected, snapshot) =>
+            this.resources.run(() => {
+              if (
+                isRemoteProjectPath(source) ||
+                isRemoteProjectPath(destination)
+              )
+                throw new Error("远程 Office 文件仅供预览");
+              return this.invoke("office_export", {
+                source,
+                destination,
+                expected,
+                snapshot,
+              });
+            }),
+          readDraft: (key) =>
+            this.resources.run(() =>
+              this.invoke("office_draft", { key, action: "read" }),
+            ),
+          writeDraft: (key, data) =>
+            this.resources.run(() =>
+              this.invoke("office_draft", { key, action: "save", data }),
+            ),
+          discardDraft: (key) =>
+            this.resources.run(() =>
+              this.invoke("office_draft", { key, action: "discard" }),
+            ),
+        }
+      : undefined;
     this.optimization = isTauriEnv() ? createOptimizationHost((command, args) => this.resources.run(() => this.invoke(command, args))) : undefined;
     this.turnChanges = isTauriEnv()
       ? {

@@ -918,6 +918,7 @@ describe("会话内 AAW 面板", () => {
       await userEvent.click(await screen.findByRole("button", { name: "报表" }));
       const menu = await screen.findByRole("menu", { name: "打开方式" });
       expect(within(menu).getByRole("menuitem", { name: "表格预览" })).toBeVisible();
+      expect(within(menu).getByRole("menuitem", { name: "Office 文档" })).toBeVisible();
       await userEvent.keyboard("{Escape}");
       expect(screen.queryByRole("menu", { name: "打开方式" })).toBeNull();
       await userEvent.click(screen.getByRole("button", { name: "报表" }));
@@ -925,8 +926,9 @@ describe("会话内 AAW 面板", () => {
       const active = () => useRightPanelStore.getState().projects[pathKey(PATH)]?.active;
       await waitFor(() => expect(active()).toBe("电子表格"));
       act(second);
+      act(first);
       await userEvent.click(await screen.findByRole("button", { name: "report.xlsx" }));
-      await waitFor(() => expect(active()).toBe("表格预览"));
+      await waitFor(() => expect(active()).toBe("office:" + pathKey(path)));
       expect(screen.queryByRole("menu", { name: "打开方式" })).toBeNull();
       expect(hostStat).toHaveBeenCalledWith(path);
     } finally {

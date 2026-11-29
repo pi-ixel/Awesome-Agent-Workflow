@@ -382,6 +382,7 @@
   "shared/ui/markdown/deferredCodePlugin.ts": [
     "专用渲染依赖 · @streamdown/code"
   ],
+  "plugins/office/ui/OfficePanel.tsx": ["OfficePanel · <textarea>"],
   "plugins/optimization/ui/JobDetail.tsx": [
     "PlanEditor · <input>",
     "PlanEditor · <input>",

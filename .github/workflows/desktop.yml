@@ -88,6 +88,9 @@ jobs:
       - name: Frontend tests
         run: npm test
 
+      - name: Office conversion tests
+        run: npm run test:office-runtime
+
       - name: Verify Desktop UI in Edge
         run: npm run test:visual -- --workers=2
 
@@ -248,7 +251,8 @@ jobs:
           Copy-Item -LiteralPath "$release/desktop.exe" -Destination "$portable/desktop.exe"
           Copy-Item -LiteralPath 'workflow-engine-rs/dist/workflow_service.exe' -Destination "$portable/workflow-engine/workflow_service.exe"
           Copy-Item -LiteralPath 'ops-sidecar/dist/ops-sidecar.exe' -Destination "$portable/ops-sidecar/ops-sidecar.exe"
-          Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar" -DestinationPath "$output/$stem-portable.zip"
+          Copy-Item -LiteralPath 'office-runtime' -Destination "$portable/office-runtime" -Recurse
+          Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/office-runtime" -DestinationPath "$output/$stem-portable.zip"
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
