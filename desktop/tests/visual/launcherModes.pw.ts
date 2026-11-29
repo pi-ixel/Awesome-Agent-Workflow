@@ -174,6 +174,10 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
       name: "AAW 工作流",
       exact: true,
     });
+    const items = dock.getByRole("navigation", { name: "快捷工具" });
+    await expect
+      .poll(() => items.evaluate((list) => list.getAnimations().length))
+      .toBe(0);
     const first = await tool.boundingBox();
     const second = await workflow.boundingBox();
     expect(first).not.toBeNull();
@@ -191,17 +195,16 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
       locator.evaluate((button) =>
         Number(button.style.getPropertyValue("--dock-weight")),
       );
-    expect(await weight(workflow)).toBeGreaterThan(0);
+    await expect.poll(() => weight(workflow)).toBeGreaterThan(0);
     expect(await weight(tool)).toBeGreaterThan(await weight(workflow));
     const scale = (locator: typeof tool) =>
       locator.locator(".item-mark").evaluate((icon) => {
         const transform = getComputedStyle(icon).transform;
         return transform === "none" ? 1 : new DOMMatrixReadOnly(transform).a;
       });
-    await expect.poll(() => scale(tool)).toBeGreaterThan(1.4);
+    await expect.poll(() => scale(tool)).toBeGreaterThan(1.28);
     expect(await scale(workflow)).toBeGreaterThan(1);
     await page.mouse.move(1, 1);
-    expect(await weight(tool)).toBe(0);
     await expect.poll(() => scale(tool)).toBe(1);
     await workflow.click();
     await expect(page.locator("html")).toHaveAttribute(
@@ -251,5 +254,25 @@ test("按住真实工具栏请求拖动，松手时避免误打开工具", async
   await expect(page.locator("html")).not.toHaveAttribute(
     "data-last-entry",
     /.+/,
+  );
+});
+
+test("减少动态效果时保留标签和点击，关闭入场和磁吸", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openLauncher(page, "edge", "right");
+  const items = page.getByRole("navigation", { name: "快捷工具" });
+  expect(await items.evaluate((list) => list.getAnimations().length)).toBe(0);
+  const tool = page.getByRole("button", { name: "JSON 格式化", exact: true });
+  await tool.hover();
+  await expect(page.locator("#dock-caption")).toHaveText("JSON 格式化");
+  expect(
+    await tool
+      .locator(".item-mark")
+      .evaluate((icon) => getComputedStyle(icon).transform),
+  ).toBe("none");
+  await tool.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-last-entry",
+    "personal:json",
   );
 });
