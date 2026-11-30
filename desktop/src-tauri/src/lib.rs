@@ -12,6 +12,7 @@ mod mcp_management;
 mod config_edit;
 mod codeagent_history;
 mod codeagent_trace;
+mod chrys_trace;
 mod codeagent_delete;
 mod codeagent_credit;
 mod desktop_update;
@@ -286,6 +287,7 @@ pub fn run() {
             tools::location::tools_root_dir,
             codeagent_history::agent_history_evidence,
             codeagent_trace::codeagent_trace,
+            chrys_trace::chrys_trace,
             codeagent_delete::agent_delete_session,
             codeagent_credit::codeagent_credit_quota,
             codeagent_credit::codeagent_token_quota,

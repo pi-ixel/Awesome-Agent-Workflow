@@ -13,7 +13,33 @@ export interface Ref {
   source: string;
   row: RecordSummary;
 }
+export type TraceStatus =
+  "success" | "failed" | "cancelled" | "running" | "unknown";
+export function outcome(value: unknown): TraceStatus {
+  switch (value) {
+    case "ok":
+    case "completed":
+    case "success":
+      return "success";
+    case "failed":
+    case "error":
+    case "errored":
+    case "timed_out":
+    case "invalid_arguments":
+    case "rejected":
+      return "failed";
+    case "cancelled":
+    case "canceled":
+    case "interrupted":
+      return "cancelled";
+    default:
+      return "unknown";
+  }
+}
 export interface Tool {
+  status?: TraceStatus;
+  runtimeIds?: string[];
+  hasArgs?: boolean;
   block: Block;
   ref: Ref;
   result?: { block: Block; ref: Ref };
@@ -21,10 +47,31 @@ export interface Tool {
   approx: boolean;
   agent?: string;
 }
+export function toolStatus(
+  tool: Tool,
+  active: ReadonlySet<string> | undefined,
+): TraceStatus {
+  const status =
+    tool.status ??
+    (tool.result
+      ? tool.result.block.is_error
+        ? "failed"
+        : "success"
+      : "unknown");
+  if (
+    status === "unknown" &&
+    [tool.block.id, ...(tool.runtimeIds ?? [])].some(
+      (id) => id && active?.has(id),
+    )
+  )
+    return "running";
+  return status;
+}
 export function toolLocation(tool: Tool) {
   return tool.ref.row.at + ":" + tool.block.index;
 }
 export interface Step {
+  status?: TraceStatus;
   id: string;
   round: string;
   source: string;
@@ -38,6 +85,8 @@ export interface Step {
   start?: number;
 }
 export interface Round {
+  number?: number;
+  replies?: Ref[];
   id: string;
   title: string;
   user?: Ref;
@@ -71,12 +120,14 @@ export function tokenTotals(steps: readonly Step[]) {
   return { input, output, total: input + output };
 }
 export interface FileOp {
+  confirmedChange?: boolean;
   step: Step;
   tool: Tool;
   path: string;
   op: string;
 }
 export interface Agent {
+  status?: TraceStatus;
   id: string;
   file: TraceSource;
   user?: Ref;
@@ -208,6 +259,7 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
     const agent: Agent | undefined = side
       ? {
           id: source.slice(6),
+          status: outcome(stream.file.meta?.status),
           file: stream.file,
           user: input ? { source, row: input } : undefined,
           steps: [],

@@ -1,4 +1,31 @@
 import { test, expect } from "@playwright/test";
+test("Chrys 三视图按原始轮号定位，工具状态有语义色，旧快照按轮显示提示", async ({
+  page,
+}) => {
+  await page.goto("/tests/visual/traceFixture.html?chrys");
+  await expect(
+    page.getByRole("button", { name: "第 5 轮 · 检查项目文件" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    page.locator("summary .text-danger-ink").filter({ hasText: "失败" }),
+  ).toHaveClass(/text-danger-ink/);
+  await page.getByRole("tab", { name: "File", exact: true }).click();
+  await expect(page.getByText("已变更 1")).toBeVisible();
+  await expect(
+    page.getByRole("row").filter({ hasText: "changes.ts" }),
+  ).toContainText("失败");
+  await page.getByRole("tab", { name: "Subagent" }).click();
+  await page.getByRole("button", { name: "探索代理", exact: true }).click();
+  await expect(page.getByText("未找到子代理步骤")).toBeVisible();
+  await page.getByRole("tab", { name: "Trace", exact: true }).click();
+  await page
+    .getByRole("button", { name: "第 2 轮 · 你好", exact: true })
+    .click();
+  await expect(
+    page.getByText("这轮只保存了对话，没有执行步骤记录。"),
+  ).toBeVisible();
+  await expect(page.getByText("你好！", { exact: true })).toBeVisible();
+});
 test("宽窄面板均按 1 到 5 排列，文件和子代理步骤仍能定位首轮", async ({
   page,
 }) => {

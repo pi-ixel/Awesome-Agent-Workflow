@@ -1,5 +1,6 @@
 import type { Context } from "cordis";
 import { openTrace, type TraceReader } from "./service.ts";
+import { openChrysTrace } from "./chrys/reader.ts";
 export const name = "trace";
 export const inject = ["host"];
 export function apply(ctx: Context) {
@@ -9,12 +10,24 @@ export function apply(ctx: Context) {
   ctx.provide(name, {
     open(target) {
       if (!host || disposed) return undefined;
-      const key = JSON.stringify([target.sessionId, target.cwd]);
+      const archive = host.archive;
+      if (target.agentId === "chrys" && !archive) return undefined;
+      const key = JSON.stringify([
+        target.agentId,
+        target.sessionId,
+        target.cwd,
+      ]);
       return {
         refresh(current = () => true) {
           if (disposed || !current()) return Promise.resolve(undefined);
           if (active?.key !== key)
-            active = { key, reader: openTrace(host, target) };
+            active = {
+              key,
+              reader:
+                target.agentId === "chrys" && archive
+                  ? openChrysTrace(archive, target)
+                  : openTrace(host, target),
+            };
           const owner = active;
           return owner.reader.refresh(() => current() && owner === active);
         },

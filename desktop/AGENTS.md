@@ -80,7 +80,7 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 依次执�
 | 工作流引擎             | `workflow-engine-rs/README.md`、`workflow-engine-rs/docs/workflow-format.md`                    |
 | 功能现状               | `docs/features/`                                                                                |
 | 会话整轮变更           | [轮末净 diff、撤销与恢复](docs/features/turn-changes.md)                                        |
-| 会话轨迹               | [CodeAgent 三视图、数据来源与刷新](docs/features/trace.md)                                      |
+| 会话轨迹               | [CodeAgent 与 Chrys 三视图、数据来源与刷新](docs/features/trace.md)                                      |
 | 技能管理               | [技能清单、操作反馈与内置技能清理](docs/features/skills.md)                                     |
 | 能力优化               | [技能 RSI 验证、应用与恢复](docs/features/optimization.md)                                      |
 | 玻璃效果               | [材质分层、多窗口同步与回退](docs/features/glass.md)                                            |

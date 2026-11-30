@@ -4,6 +4,8 @@ import { TracePanel } from "../../src/plugins/trace/ui/TracePanel.tsx";
 import { openTrace } from "../../src/plugins/trace/service.ts";
 import type { TraceHost } from "../../src/contracts/trace/types.ts";
 import fixture from "../plugins/trace/native-contract.json";
+import { chrysFixture } from "../plugins/trace/chrysFixture.ts";
+import { openChrysTrace } from "../../src/plugins/trace/chrys/reader.ts";
 // The Rust reader test verifies these responses against isolated, synthetic JSONL files.
 const pages = fixture.pages as unknown as Record<
   string,
@@ -93,9 +95,15 @@ createRoot(document.getElementById("root")!).render(
       cwd: "work",
       sessionId: "s",
       workspacePath: "work",
-      agentKey: "codeagent",
+      agentId: params.has("chrys") ? "chrys" : "codeagent",
+      agentKey: params.has("chrys") ? "chrys" : "codeagent",
     }}
-    service={{ open: (t) => openTrace(host, t) }}
+    service={{
+      open: (t) =>
+        t.agentId === "chrys"
+          ? openChrysTrace(() => Promise.resolve(chrysFixture()), t)
+          : openTrace(host, t),
+    }}
     watch={() => () => {}}
   />,
 );

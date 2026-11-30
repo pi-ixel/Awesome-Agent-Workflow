@@ -1,9 +1,16 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { toolLocation, type Ref, type Step } from "../model/index.ts";
+import {
+  toolStatus,
+  toolLocation,
+  type Ref,
+  type Step,
+} from "../model/index.ts";
 import type { TraceReader } from "../service.ts";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
+
+import { StatusLabel } from "./TraceStatus.tsx";
 
 type DetailRetries = Set<() => Promise<void>>;
 
@@ -18,7 +25,7 @@ export function Fold({
   children,
   initial = false,
 }: {
-  title: string;
+  title: ReactNode;
   children: ReactNode;
   initial?: boolean;
 }) {
@@ -89,18 +96,23 @@ function Content({
   );
 }
 export function Metrics({ items }: { items: [string, string, string?][] }) {
+  if (items.every(([, value]) => value === "未知")) return null;
   return (
     <dl className="my-3 grid grid-cols-2 gap-2 @min-[40rem]/trace:grid-cols-4">
-      {items.map(([name, value, extra]) => (
-        <div
-          key={name}
-          className="min-w-0 rounded-control border border-line p-2"
-        >
-          <dt className="text-ui-caption text-ink-mute">{name}</dt>
-          <dd className="break-words text-ui-base font-semibold">{value}</dd>
-          {extra && <dd className="text-ui-caption text-ink-mute">{extra}</dd>}
-        </div>
-      ))}
+      {items
+        .filter(([, value]) => value !== "未知")
+        .map(([name, value, extra]) => (
+          <div
+            key={name}
+            className="min-w-0 rounded-control border border-line p-2"
+          >
+            <dt className="text-ui-caption text-ink-mute">{name}</dt>
+            <dd className="break-words text-ui-base font-semibold">{value}</dd>
+            {extra && (
+              <dd className="text-ui-caption text-ink-mute">{extra}</dd>
+            )}
+          </div>
+        ))}
     </dl>
   );
 }
@@ -111,7 +123,11 @@ export function StepDetail({
   retries,
   focus,
   onAgent,
+  active,
+  replies,
 }: {
+  replies?: Ref[];
+  active?: ReadonlySet<string>;
   user?: Ref;
   step?: Step;
   reader: TraceReader;
@@ -124,6 +140,7 @@ export function StepDetail({
       {step && (
         <>
           <h3 className="text-ui-base font-semibold">{step.title}</h3>
+          {step.status && <StatusLabel status={step.status} />}
           <Metrics
             items={[
               ["调用耗时", duration(step.metric?.duration_ms)],
@@ -136,16 +153,21 @@ export function StepDetail({
                       step.usage.input_tokens + step.usage.output_tokens
                     ).toLocaleString()
                   : "未知",
-                "输入 " +
-                  (step.usage?.input_tokens ?? "—") +
-                  " / 输出 " +
-                  (step.usage?.output_tokens ?? "—") +
-                  " · 缓存读 " +
-                  (step.usage?.cache_read_input_tokens ?? "—") +
-                  " / 写 " +
-                  (step.usage?.cache_creation_input_tokens ?? "—"),
+                [
+                  ["输入", step.usage?.input_tokens],
+                  ["输出", step.usage?.output_tokens],
+                  ["缓存读", step.usage?.cache_read_input_tokens],
+                  ["缓存写", step.usage?.cache_creation_input_tokens],
+                ]
+                  .filter(([, v]) => v != null)
+                  .map(([label, v]) => label + " " + v)
+                  .join(" / "),
               ],
-              ["模型 / 提供方", step.model ?? "未知", step.provider ?? "未知"],
+              [
+                "模型 / 提供方",
+                step.model ?? step.provider ?? "未知",
+                step.model ? step.provider : undefined,
+              ],
             ]}
           />
         </>
@@ -159,67 +181,78 @@ export function StepDetail({
           <Content reader={reader} retries={retries} entry={user} />
         </section>
       )}
+      {replies?.map((r) => (
+        <section key={r.row.at}>
+          <h4 className="font-medium">回复</h4>
+          <Content reader={reader} retries={retries} entry={r} />
+        </section>
+      ))}
       {step && (
         <>
-          <section>
-            <h4 className="font-medium">LLM Output</h4>
-            {step.rows.flatMap((ref) =>
-              (ref.row.blocks ?? []).map((b) => {
-                const key = ref.source + ref.row.at + ":" + b.index;
-                if (b.type === "text")
-                  return (
-                    <Content
-                      key={key}
-                      reader={reader}
-                      retries={retries}
-                      entry={ref}
-                      index={b.index}
-                    />
-                  );
-                if (b.type === "thinking")
-                  return (
-                    <Fold key={key} title="思考">
+          {step.rows.some((r) =>
+            r.row.blocks?.some(
+              (b) => b.type === "text" || b.type === "thinking",
+            ),
+          ) && (
+            <section>
+              <h4 className="font-medium">LLM Output</h4>
+              {step.rows.flatMap((ref) =>
+                (ref.row.blocks ?? []).map((b) => {
+                  const key = ref.source + ref.row.at + ":" + b.index;
+                  if (b.type === "text")
+                    return (
                       <Content
+                        key={key}
                         reader={reader}
                         retries={retries}
                         entry={ref}
                         index={b.index}
                       />
-                    </Fold>
-                  );
-                return null;
-              }),
-            )}
-          </section>
+                    );
+                  if (b.type === "thinking")
+                    return (
+                      <Fold key={key} title="思考">
+                        <Content
+                          reader={reader}
+                          retries={retries}
+                          entry={ref}
+                          index={b.index}
+                        />
+                      </Fold>
+                    );
+                  return null;
+                }),
+              )}
+            </section>
+          )}
           {step.tools.length > 0 && (
             <section>
               <h4 className="font-medium">Tool Calls</h4>
               {step.tools.map((t) => {
-                const status = !t.result
-                  ? "未见结果"
-                  : t.result.block.is_error
-                    ? "失败"
-                    : "成功";
+                const status = toolStatus(t, active);
                 return (
                   <Fold
                     key={toolLocation(t)}
                     initial={focus === toolLocation(t)}
                     title={
-                      (t.block.name ?? "工具") +
-                      " · " +
-                      status +
-                      " · " +
-                      duration(t.duration, t.approx)
+                      <>
+                        {t.block.name ?? "工具"} ·{" "}
+                        <StatusLabel status={status} />
+                        {t.duration != null &&
+                          " · " + duration(t.duration, t.approx)}
+                      </>
                     }
                   >
-                    <Fold title="ARGS" initial={focus === toolLocation(t)}>
-                      <Content
-                        reader={reader}
-                        retries={retries}
-                        entry={t.ref}
-                        index={t.block.index}
-                      />
-                    </Fold>
+                    {t.hasArgs !== false && (
+                      <Fold title="ARGS" initial={focus === toolLocation(t)}>
+                        <Content
+                          reader={reader}
+                          retries={retries}
+                          entry={t.ref}
+                          index={t.block.index}
+                        />
+                      </Fold>
+                    )}
                     {t.result && (
                       <Fold title="RESULT" initial={focus === toolLocation(t)}>
                         <Content

@@ -1,4 +1,5 @@
 export interface TraceTarget {
+  agentId?: string;
   cwd: string;
   sessionId: string;
 }
@@ -70,7 +71,14 @@ export interface TraceRange {
   end: number;
   fingerprint: string;
 }
+export interface SessionTraceArchive {
+  snapshot?: unknown;
+  events: unknown[];
+  children: unknown[];
+  partial: boolean;
+}
 export interface TraceHost {
+  archive?(this: void, target: TraceTarget): Promise<SessionTraceArchive>;
   verify(
     target: TraceTarget,
     source: string,
