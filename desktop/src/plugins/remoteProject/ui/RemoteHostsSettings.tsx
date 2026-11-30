@@ -137,7 +137,7 @@ export function RemoteHostsSettings({ service }: RemoteHostsSettingsProps) {
   return (
     <div className="space-y-5">
       <SettingCard label="远程主机（SSH）">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3">
           <div className="space-y-0.5">
             <div className={settingsDescriptionClass}>
               集中管理 SSH 远程开发主机，共 {connections.length} 台已保存主机。

@@ -7,6 +7,7 @@ import { ImageAttachments } from "../../src/plugins/project/conversation/ui/Imag
 import { MessageAttachments } from "../../src/plugins/project/conversation/ui/MessageAttachments.tsx";
 import "../../src/shared/styles/index.css";
 import SettingsPage from "../../src/plugins/workbench/ui/SettingsPage.tsx";
+import { ArrowDownToLineIcon } from "../../src/shared/ui/icons.tsx";
 import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
 import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
 import { createUsageSettingsEntry } from "../../src/plugins/project/usage/settingsEntry.ts";
@@ -28,6 +29,14 @@ import {
 } from "./protocolFixture.tsx";
 
 const params = new URLSearchParams(location.search);
+const updateTab = params.has("update-settings")
+  ? {
+      id: "updates",
+      label: "更新",
+      Icon: ArrowDownToLineIcon,
+      View: (await import("./updateButtonFixture.tsx")).UpdateSettingsFixture,
+    }
+  : undefined;
 const agentSwitch = params.has("agent-switch-modal")
   ? await (async () => {
       const { createAgentSwitchProgress } = await import("../../src/plugins/agents/ui/agentSwitchProgress.ts");
@@ -167,6 +176,7 @@ const usageEntry = createUsageSettingsEntry([
 ]);
 const fixture = {
   settings: [
+    ...(updateTab ? [updateTab] : []),
     ...(agentSwitch ? [{ id: "agents", label: "Agent", Icon: () => null, View: agentSwitch.View }] : []),
     ...(sessionSettings ? [sessionSettings] : []),
     ...(params.has("settings-keyboard") ? [{

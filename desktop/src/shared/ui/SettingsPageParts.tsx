@@ -100,11 +100,8 @@ export function SettingRow({
   return (
     <div
       id={id}
-      className={
-        compact
-          ? "@container/task-row px-4 py-1.5 text-ui-sm"
-          : "border-t border-line py-4 first:border-t-0"
-      }
+      data-setting-row=""
+      className={`px-4 ${compact ? "@container/task-row py-1.5 text-ui-sm" : "border-t border-line py-4 first:border-t-0"}`}
     >
       <div
         className={

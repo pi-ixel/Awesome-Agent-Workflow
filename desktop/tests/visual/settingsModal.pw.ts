@@ -1,6 +1,62 @@
 import { expect, test } from "@playwright/test";
 import { color } from "./contrast.ts";
 
+for (const width of [1280, 780]) {
+  test(`设置项与当前版本共享左右内距（窗口 ${width}）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/tests/visual/fixture.html?update-settings");
+    await page.getByRole("tab", { name: "更新", exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: "更新" });
+    const reference = (await panel
+      .getByText("当前版本", { exact: true })
+      .boundingBox())!;
+    const value = (await panel
+      .getByText("0.1.52", { exact: true })
+      .boundingBox())!;
+    const right = value.x + value.width;
+    for (const label of [
+      "自动检查更新",
+      "检查间隔（分钟）",
+      "自动下载更新",
+      "更新加速服务器",
+      "使用服务器加速下载",
+      "帮助分发更新",
+    ]) {
+      const title = (await panel
+        .getByText(label, { exact: true })
+        .boundingBox())!;
+      expect(Math.abs(title.x - reference.x), label).toBeLessThan(1);
+      const field = panel.getByLabel(label);
+      const visible =
+        (await field.getAttribute("role")) === "switch"
+          ? field.locator("+ span")
+          : field;
+      const control = (await visible.boundingBox())!;
+      if (width === 1280) {
+        expect(Math.abs(control.x + control.width - right), label).toBeLessThan(
+          1,
+        );
+      } else {
+        expect(Math.abs(control.x - reference.x), label).toBeLessThan(1);
+        expect(control.y, label).toBeGreaterThan(title.y);
+      }
+    }
+    const heading = page.getByRole("heading", {
+      name: "基础设置",
+      exact: true,
+    });
+    const line = await heading.evaluate((node) => {
+      const style = getComputedStyle(node, "::after");
+      return {
+        width: parseFloat(style.width),
+        height: parseFloat(style.height),
+      };
+    });
+    expect(line.width).toBeGreaterThan(0);
+    expect(line.height).toBe(1);
+  });
+}
+
 test("Agent 切换进度浮在设置上并阻塞输入，退出后保留 Agent 页签", async ({
   page,
 }) => {

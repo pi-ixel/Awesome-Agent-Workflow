@@ -261,7 +261,7 @@ export function StorageView({
             { label: "保存或读取异常", value: errors.length },
           ]}
         />
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4">
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <Listbox
               label="Agent"

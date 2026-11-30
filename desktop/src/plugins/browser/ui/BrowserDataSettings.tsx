@@ -217,7 +217,7 @@ export function BrowserDataSettings({
   return (
     <div className="space-y-6">
       <SettingCard label="浏览器数据">
-        <div className="space-y-3 py-3 text-ui-sm">
+        <div className="space-y-3 px-4 py-3 text-ui-sm">
           {!host.isAvailable() ? (
             <p className="text-ink-muted">当前环境无法管理浏览器数据。</p>
           ) : (
@@ -350,7 +350,7 @@ export function BrowserDataSettings({
         </div>
       </SettingCard>
       <SettingCard label="站点权限">
-        <div aria-label="站点权限列表" className="space-y-2 py-3 text-ui-sm">
+        <div aria-label="站点权限列表" className="space-y-2 px-4 py-3 text-ui-sm">
           {permissions.length === 0 && (
             <p className="text-ink-muted">当前会话没有站点权限记录</p>
           )}
