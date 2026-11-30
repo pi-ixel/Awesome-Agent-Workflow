@@ -901,6 +901,7 @@ describe("会话内 AAW 面板", () => {
   it("信息流按插件声明选择打开方式，卸载后恢复直接打开", async () => {
     seedSessionView();
     const path = PATH + "/report.xlsx";
+    const openSystem = vi.spyOn(services.documents, "openInFileManager").mockResolvedValue(undefined);
     const hostStat = vi.spyOn(NativePanelService.prototype, "stat").mockImplementation((target) =>
       Promise.resolve({ path: target, name: target.split("/").at(-1)!, directory: target === PATH, symlink: false }));
     const register = (id: string) => services.workbench.register("pathResolvers", {
@@ -918,7 +919,7 @@ describe("会话内 AAW 面板", () => {
       await userEvent.click(await screen.findByRole("button", { name: "报表" }));
       const menu = await screen.findByRole("menu", { name: "打开方式" });
       expect(within(menu).getByRole("menuitem", { name: "表格预览" })).toBeVisible();
-      expect(within(menu).getByRole("menuitem", { name: "Office 文档" })).toBeVisible();
+      expect(within(menu).getByRole("menuitem", { name: "使用系统默认应用打开" })).toBeVisible();
       await userEvent.keyboard("{Escape}");
       expect(screen.queryByRole("menu", { name: "打开方式" })).toBeNull();
       await userEvent.click(screen.getByRole("button", { name: "报表" }));
@@ -928,11 +929,12 @@ describe("会话内 AAW 面板", () => {
       act(second);
       act(first);
       await userEvent.click(await screen.findByRole("button", { name: "report.xlsx" }));
-      await waitFor(() => expect(active()).toBe("office:" + pathKey(path)));
+      await waitFor(() => expect(openSystem).toHaveBeenCalledWith(path, "open-document"));
+      expect(active()).toBe("电子表格");
       expect(screen.queryByRole("menu", { name: "打开方式" })).toBeNull();
       expect(hostStat).toHaveBeenCalledWith(path);
     } finally {
-      act(first); act(second); hostStat.mockRestore();
+      act(first); act(second); hostStat.mockRestore(); openSystem.mockRestore();
     }
   });
 

@@ -6,7 +6,7 @@ import type { WorkbenchService } from "../../workbench/service.ts";
 import type { GitService } from "../../git/service.ts";
 import type { ProjectAnnotationEditor, ProjectWorkspace } from "../../project/service.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
-import { insidePath, pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
+import { insidePath, isRemoteProjectPath, pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
 import { FileIcon, FolderGlyph } from "../../../shared/ui/icons.tsx";
 import {
   useToolProject,
@@ -29,7 +29,7 @@ const noSubscription = () => () => {};
 const noView = () => undefined;
 const fileTreeId = "files";
 
-export function registerDocumentPaths(workbench: WorkbenchService, documents: Pick<DocumentsService, "stat">,
+export function registerDocumentPaths(workbench: WorkbenchService, documents: Pick<DocumentsService, "stat" | "openInFileManager">,
   projectRoots?: (project: string) => readonly string[] | undefined) {
   const pending = new Map<string, ReturnType<DocumentsService["stat"]>>();
   const releaseInspector = workbench.register("pathInspectors", {
@@ -43,6 +43,13 @@ export function registerDocumentPaths(workbench: WorkbenchService, documents: Pi
       const entry = await request;
       return { kind: entry.directory ? "directory" : "file", path: entry.path };
     },
+  });
+  const releaseSystem = workbench.register("pathResolvers", {
+    id: "documents-system",
+    label: "使用系统默认应用打开",
+    supports: (target) => target.kind === "file" && !isRemoteProjectPath(target.path) &&
+      /\.(?:docx|xlsx|pptx|pdf)$/i.test(target.path),
+    resolve: (target) => documents.openInFileManager(target.path, "open-document"),
   });
   const releaseSource = workbench.register("pathResolvers", {
     id: "documents-html-source",
@@ -66,7 +73,7 @@ export function registerDocumentPaths(workbench: WorkbenchService, documents: Pi
       return documentTab(target.path, target.kind === "directory", line);
     },
   });
-  return () => { releaseResolver(); releaseSource(); releaseInspector(); };
+  return () => { releaseResolver(); releaseSystem(); releaseSource(); releaseInspector(); };
 }
 
 export function documentPanels(

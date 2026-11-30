@@ -1,6 +1,6 @@
 # Desktop 完整插件依赖图
 
-目标架构包含 22 个插件。Rust 为原生宿主，iCode 和 CodeAgent 作为 agents 插件内的适配器。
+目标架构包含 23 个插件。Rust 为原生宿主，iCode 和 CodeAgent 作为 agents 插件内的适配器。
 
 - 箭头指向被依赖或被注册的服务，不表示启动顺序或事件流向。
 - 实线表示必需服务依赖。虚线标签区分启动注入、可选业务接入、UI 注册、界面调用、界面订阅、安装退出调用、关闭参与者注册和导航检查注册。
@@ -22,7 +22,6 @@ flowchart TB
     acpRuntime["acpRuntime<br/>ACP 运行时"]
     project["project<br/>项目 / 会话 / 对话 / 审批 / 表单"]
     documents["documents<br/>文件与文档"]
-    office["office<br/>Office 文档"]
     trace["trace<br/>会话轨迹"]
     git["git<br/>Git"]
     terminal["terminal<br/>终端"]
@@ -72,7 +71,6 @@ flowchart TB
   project --> diagnostics
   project --> host
   trace --> host
-  office --> host
   documents --> host
   documents --> configuration
   documents --> diagnostics
@@ -130,9 +128,6 @@ flowchart TB
   documents -. "UI 注册" .-> workbench
   trace -. "UI 注册" .-> workbench
   trace -. "绑定会话身份与轮末通知" .-> project
-  office -. "UI 注册" .-> workbench
-  office -. "批注草稿与会话活动" .-> project
-  office -. "登记路径解析及退出检查" .-> workbench
   git -. "UI 注册" .-> workbench
   terminal -. "UI 注册" .-> workbench
   workflow -. "UI 注册" .-> workbench
@@ -179,7 +174,7 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agents,acpConnection,acpRuntime runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,visual product
+  class project,documents,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,visual product
   class rust external
 ```
 
@@ -197,7 +192,6 @@ flowchart TB
 | project        | acpRuntime、agents、configuration、diagnostics（含会话打开诊断）、host                                                                                                                                                         | skills（技能候选、技能设置视图）、documents（批注、文件候选、文件树和本地链接）、git、workflow | workbench（项目视图、标题区、新建会话入口、退出提示详情、启动等待条件） | workbench（使用当前工作台导航、订阅视图打开、登记退出检查与收尾）                      |
 | documents      | host、configuration、diagnostics                                                                                                                                                                                               | git、project（订阅工作区活动、读写批注草稿、从批注打开或新建会话）                             | workbench（文件视图及入口）                                             | workbench（登记路径解析、退出检查与收尾、未保存导航检查），project（登记项目关闭处理） |
 | trace          | host                                                                                                                                                                                                                           | project（绑定当前会话与轮末通知）                                                              | workbench（轨迹面板）                                                   |                                                                                        |
-| office         | host                                                                                                                                                                                                                           | project（Office 面板读写批注草稿及订阅会话活动）                                               | workbench（Office 预览与编辑面板）                                      | workbench（登记文件路径解析、退出前保存草稿）                                          |
 | git            | host、configuration、diagnostics                                                                                                                                                                                               | project（订阅工作区活动）                                                                      | workbench（审查视图及入口）                                             | —                                                                                      |
 | terminal       | host、configuration、diagnostics                                                                                                                                                                                               | —                                                                                              | workbench（底部面板及入口）                                             | workbench（登记退出检查与收尾），project（登记项目关闭处理）                           |
 | workflow       | host（acpProcess tracker 进程面、workflowEngine 引擎 IPC）、project（收养和打开节点会话、工作区状态、会话活动感知）、agents（节点 Agent 身份与配置）、acpRuntime（节点会话与普通会话共享的连接池）、configuration、diagnostics | —                                                                                              | workbench（右栏面板和入口）                                             | —                                                                                      |

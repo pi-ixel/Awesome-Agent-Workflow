@@ -63,17 +63,6 @@ export default defineConfig({
     aawDevBridgePlugin(),
     ...(host || process.env.AAW_DEV_BRIDGE ? [] : [disableDevClient]),
   ],
-  // 扫描按需加载的 Office 编辑器，避免首次打开时重新预构建依赖并作废已加载模块。
-  optimizeDeps: {
-    entries: [
-      "**/*.html",
-      "!**/__tests__/**",
-      "!**/coverage/**",
-      "!**/.office-build/**",
-      "!**/public/office-pptist/**",
-      "src/plugins/office/editors/*.ts",
-    ],
-  },
 
   // Vitest：jsdom 环境，测试集中在 tests/ 目录，setup 统一挂 jest-dom 匹配器
   test: {
@@ -117,7 +106,7 @@ export default defineConfig({
       : undefined,
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**", "**/.office-build/**"],
+      ignored: ["**/src-tauri/**"],
     },
   },
 });

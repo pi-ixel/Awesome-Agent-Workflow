@@ -272,6 +272,10 @@ export class DesktopWorkbench implements WorkbenchService {
       if (!isProjectCurrent())
         throw new Error("项目已切换，请在文件所属项目中重新打开");
       const tab = resolver.resolve(target, project, line);
+      if (tab instanceof Promise) {
+        await tab;
+        return true;
+      }
       if (options?.present?.(tab)) return true;
       this.panels.getState().openTab(project, tab, () => active() && isProjectCurrent());
       return true;

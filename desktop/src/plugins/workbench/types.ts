@@ -238,7 +238,7 @@ export interface WorkbenchContributions {
     label: string;
     Icon?: ComponentType<{ className?: string }>;
     supports(target: NavigationTarget): boolean;
-    resolve(target: NavigationTarget, project: string, line?: number): PanelTab;
+    resolve(target: NavigationTarget, project: string, line?: number): PanelTab | Promise<void>;
   };
   /** 本机及远程文件系统共用同一元数据入口，打开方式可登记多个。 */
   pathInspectors: {

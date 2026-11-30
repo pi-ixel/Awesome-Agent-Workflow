@@ -68,23 +68,6 @@
   ],
   "plugins/mcp/ui/McpImportDialog.tsx": ["McpImportDialog · <textarea>"],
   "plugins/mcp/ui/McpServiceDetails.tsx": ["McpServiceDetails · <input>"],
-  "plugins/office/editors/docs.ts": [
-    "openEditor/render/colorMode · 主题分支 dark"
-  ],
-  "plugins/office/editors/pdf.ts": [
-    "openEditor/renderPage/canvas · createElement(canvas)",
-    "openEditor/renderPage/draw · #283c88",
-    "openEditor/renderPage/draw · #ffdf0080"
-  ],
-  "plugins/office/editors/sheetCharts.ts": [
-    "chartPainter/paint · #444",
-    "chartPainter/paint · #444",
-    "chartPainter/paint · #444",
-    "chartPainter/paint · #666",
-    "chartPainter/paint · #d6d9df",
-    "chartPainter/paint · #ddd"
-  ],
-  "plugins/office/ui/OfficePanel.tsx": ["OfficePanel · <textarea>"],
   "plugins/optimization/ui/JobDetail.tsx": [
     "PlanEditor · <input>",
     "PlanEditor · <input>",

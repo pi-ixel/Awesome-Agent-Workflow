@@ -23,7 +23,6 @@ export interface WatchPath {
 }
 
 export interface RemoteDocumentFileProvider {
-  readOfficeBytes?(path: string): Promise<string>;
   stat(path: string): Promise<FileEntry>;
   directory(path: string): Promise<DirectoryResult>;
   preview(path: string): Promise<FilePreview>;
@@ -42,7 +41,7 @@ export interface RemoteGitProvider {
 }
 
 export interface DocumentFileHost {
-  openInFileManager(path: string, action: "open-directory" | "reveal"): Promise<void>;
+  openInFileManager(path: string, action: "open-directory" | "reveal" | "open-document"): Promise<void>;
   assetUrl(this: void, path: string): string | undefined;
   stat(path: string): Promise<FileEntry>;
   directory(path: string): Promise<DirectoryResult>;

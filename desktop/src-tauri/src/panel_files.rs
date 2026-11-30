@@ -34,6 +34,7 @@ pub fn absolute(path: &str) -> Result<PathBuf, String> {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FileManagerAction {
+    OpenDocument,
     OpenDirectory,
     Reveal,
 }
@@ -42,6 +43,15 @@ fn file_manager_target(path: &str, action: FileManagerAction) -> Result<PathBuf,
     let input = Path::new(path);
     if !input.is_absolute() {
         return Err("需要明确的绝对路径".into());
+    }
+    if matches!(action, FileManagerAction::OpenDocument) {
+        let target = absolute(path)?;
+        let supported = |p: &Path| p.extension().and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ["docx", "xlsx", "pptx", "pdf"].iter().any(|item| ext.eq_ignore_ascii_case(item)));
+        if !target.is_file() || !supported(input) || !supported(&target) {
+            return Err("此文件不支持使用系统默认应用打开".into());
+        }
+        return Ok(PathBuf::from(display_path(&target)));
     }
     std::fs::symlink_metadata(input)
         .map_err(|error| format!("无法访问 {}：{error}", input.display()))?;
@@ -59,7 +69,7 @@ pub async fn panel_open_file_manager(path: String, action: FileManagerAction) ->
     tauri::async_runtime::spawn_blocking(move || {
         let target = file_manager_target(&path, action)?;
         match action {
-            FileManagerAction::OpenDirectory => {
+            FileManagerAction::OpenDirectory | FileManagerAction::OpenDocument => {
                 tauri_plugin_opener::open_path(target, None::<&str>)
             }
             FileManagerAction::Reveal => tauri_plugin_opener::reveal_item_in_dir(target),
@@ -425,6 +435,20 @@ mod tests {
         assert!(serde_json::from_str::<FileManagerAction>("\"file\"").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn system_document_open_requires_a_supported_regular_file() {
+        let root = tempfile::tempdir().unwrap();
+        for ext in ["docx", "XLSX", "pptx", "pdf", "exe", "lnk"] {
+            let path = root.path().join(format!("报告.{ext}"));
+            std::fs::write(&path, b"sample").unwrap();
+            let result = file_manager_target(path.to_str().unwrap(), FileManagerAction::OpenDocument);
+            assert_eq!(result.is_ok(), !matches!(ext, "exe" | "lnk"));
+        }
+        let directory = root.path().join("directory.pdf");
+        std::fs::create_dir(&directory).unwrap();
+        assert!(file_manager_target(directory.to_str().unwrap(), FileManagerAction::OpenDocument).is_err());
+    }
+
     #[test]
     fn markdown_save_checks_conflicts_and_keeps_utf8_bytes() {
         let root = std::env::temp_dir().join(format!("aaw-md-save-{}", std::process::id()));
