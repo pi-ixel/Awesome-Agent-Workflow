@@ -679,7 +679,7 @@ async fn open_installed(
     app: AppHandle,
     tool_id: String,
     dir: Option<String>,
-    target: presentation::Target,
+    target: Option<presentation::Target>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         if !valid_tool_id(&tool_id) {
@@ -688,6 +688,24 @@ async fn open_installed(
         let host = app.state::<ToolsHost>();
         let gate = host.open_gate(&tool_id)?;
         let _opening = gate.lock().map_err(|error| error.to_string())?;
+        if target.is_none() {
+            if let Some(session) = host.session_of_tool(&tool_id) {
+                if let presentation::Target::Tab(view_key) = &session.target {
+                    let main = app.get_webview_window("main").ok_or("主窗口已关闭。")?;
+                    app.emit_to(
+                        tauri::EventTarget::webview("main"),
+                        "aaw://tool-tab-requested",
+                        serde_json::json!({ "toolId": tool_id, "viewKey": view_key }),
+                    )
+                    .map_err(|error| error.to_string())?;
+                    main.show().map_err(|error| error.to_string())?;
+                    main.unminimize().ok();
+                    main.set_focus().ok();
+                    return Ok(());
+                }
+            }
+        }
+        let target = target.unwrap_or_default();
         open_tool_at(&app, &tool_id, dir.as_deref(), &target)?;
         launcher::record_tool_open(&app, &tool_id);
         if target == presentation::Target::Window {
@@ -952,7 +970,7 @@ pub async fn tools_open(
     if window.label() != "main" {
         return Err("只有主窗口可以打开工具。".into());
     }
-    open_installed(app, tool_id, dir, presentation::Target::from_view_key(view_key)?).await
+    open_installed(app, tool_id, dir, Some(presentation::Target::from_view_key(view_key)?)).await
 }
 
 #[tauri::command]

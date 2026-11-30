@@ -1,6 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { createStore } from "zustand";
-import type { HostService } from "../../../src/plugins/host/service.ts";
+import type {
+  HostService,
+  ToolPanelHost,
+} from "../../../src/plugins/host/service.ts";
 import type { PersonalTool } from "../../../src/plugins/tools/types.ts";
 import { createToolPresentation } from "../../../src/plugins/tools/ui/presentation.ts";
 import { createRightPanelStore } from "../../../src/plugins/workbench/layout/rightPanelStore.ts";
@@ -24,6 +27,8 @@ function setup(isSupported = true) {
     .fn<HostService["openTool"]>()
     .mockResolvedValue(undefined);
   const close = vi.fn().mockResolvedValue(undefined);
+  const showProject = vi.fn<(path: string) => void>();
+  let requestTab: Parameters<ToolPanelHost["onTabRequested"]>[0] | undefined;
   const host = {
     isNative: () => true,
     openTool,
@@ -33,6 +38,14 @@ function setup(isSupported = true) {
       layout: () => Promise.resolve(true),
       close,
       onWindowOpened: () => Promise.resolve(() => {}),
+      onTabRequested: (
+        open: Parameters<ToolPanelHost["onTabRequested"]>[0],
+      ) => {
+        requestTab = open;
+        return Promise.resolve(() => {
+          requestTab = undefined;
+        });
+      },
     },
   };
   const tools = {
@@ -45,8 +58,16 @@ function setup(isSupported = true) {
     panels: panels.snapshot,
     tools,
     workshop: fakeWorkshop(),
+    showProject,
   });
-  return { ...view, panels, openTool, close };
+  return {
+    ...view,
+    panels,
+    openTool,
+    close,
+    showProject,
+    requestTab: (viewKey: string) => requestTab?.({ toolId, viewKey }),
+  };
 }
 
 beforeEach(() => sessionStorage.clear());
@@ -76,6 +97,19 @@ it("切换到其他标签保留工具会话，关闭工具标签时交给宿主�
       JSON.stringify([project, toolId]),
     ),
   );
+  unwatch();
+});
+
+it("启动器再次打开已在右栏运行的工具时激活原标签", async () => {
+  const view = setup();
+  const unwatch = view.watch();
+  await view.service.openTool({ toolId, target: "tab", project });
+  view.panels.store.getState().tool(project, "tools");
+  view.requestTab(JSON.stringify([project, toolId]));
+  expect(view.showProject).toHaveBeenCalledWith(project);
+  expect(view.panels.snapshot.getState().projects[project]?.active).toBe(tabId);
+  expect(view.openTool).not.toHaveBeenCalled();
+  expect(view.close).not.toHaveBeenCalled();
   unwatch();
 });
 

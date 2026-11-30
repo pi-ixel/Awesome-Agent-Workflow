@@ -55,11 +55,13 @@ export function createToolPresentation({
   panels,
   tools,
   workshop,
+  showProject,
 }: {
   host: Pick<HostService, "isNative" | "openTool" | "toolPanels">;
   panels: WorkbenchLayout["panels"];
   tools: Pick<ToolsService, "state">;
   workshop: Pick<WorkshopService, "resolveOpenDir">;
+  showProject: (project: string) => void;
 }) {
   const native =
     host.isNative() && host.toolPanels?.isSupported()
@@ -86,10 +88,21 @@ export function createToolPresentation({
       if (request.target === "tab" && native) {
         const project = pathKey(request.project);
         closeTabs(toolId, project);
-        panels.getState().openTab(project, {
-          id: runtimeTabId(toolId),
+        const state = panels.getState();
+        const id = runtimeTabId(toolId);
+        const previous = state.projects[project]?.tabs.find(
+          (tab) => tab.id === id,
+        );
+        const earlierRequest = previous?.data?.openRequest;
+        state.openTab(project, {
+          id,
           kind: runtimeTabKind,
-          data: { toolId, name: entry.package.name },
+          data: {
+            toolId,
+            name: entry.package.name,
+            openRequest:
+              typeof earlierRequest === "number" ? earlierRequest + 1 : 1,
+          },
         });
       } else {
         await queue(toolId, async () => {
@@ -131,10 +144,33 @@ export function createToolPresentation({
       }
     });
     const offWindow = native.onWindowOpened(closeTabs);
+    const offTab = native.onTabRequested(
+      ({ toolId, viewKey: requestedKey }) => {
+        const tab = toolTabs(panels.getState()).find(
+          (item) =>
+            item.toolId === toolId &&
+            viewKey(item.project, toolId) === requestedKey,
+        );
+        if (!tab) {
+          // 常驻工具的标签可能已关闭，此时沿用启动器的独立窗口入口。
+          void service
+            .openTool({ toolId, target: "window" })
+            .catch(console.warn);
+          return;
+        }
+        showProject(tab.project);
+        void service
+          .openTool({ toolId, target: "tab", project: tab.project })
+          .catch(console.warn);
+        panels.getState().fullViewPatch(tab.project, { surface: "side-pane" });
+      },
+    );
     void offWindow.catch(console.warn);
+    void offTab.catch(console.warn);
     return () => {
       offPanels();
       void offWindow.then((off) => off()).catch(console.warn);
+      void offTab.then((off) => off()).catch(console.warn);
     };
   }
 

@@ -50,7 +50,7 @@ export class DesktopHost implements HostService {
   readonly visualGuide: HostService["visualGuide"];
   readonly diagnostics = diagnosticsHost;
   readonly writeToolArchive: HostService["writeToolArchive"] = (path, bytes) => this.resources.run(async () => {
-    if (bytes.length > 1024 * 1024) throw new Error("源码 ZIP 不能超过 1 MB。");
+    // 工具打包和原生命令按同一归档限额校验。
     let binary = "";
     for (let at = 0; at < bytes.length; at += 8192) binary += String.fromCharCode(...bytes.subarray(at, at + 8192));
     await this.invoke("tools_write_archive", { path, contents: btoa(binary) });
@@ -95,6 +95,10 @@ export class DesktopHost implements HostService {
     onWindowOpened: (open) => this.resources.listen(async () => {
       const { listen } = await import("@tauri-apps/api/event");
       return listen<string>("aaw://tool-window-opened", ({ payload }) => open(payload));
+    }),
+    onTabRequested: (open) => this.resources.listen(async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<{ toolId: string; viewKey: string }>("aaw://tool-tab-requested", ({ payload }) => open(payload));
     }),
   };
   readonly stopTool: HostService["stopTool"] = (toolId) =>

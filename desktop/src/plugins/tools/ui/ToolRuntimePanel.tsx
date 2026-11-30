@@ -6,6 +6,8 @@ import type { ToolPackage } from "../types.ts";
 import { toneOf, toolGlyph } from "./mark.ts";
 import type { ToolPanelPresentation } from "./presentation.ts";
 
+const floatingChat = '[data-side-pane-full-view-host="floating"]';
+
 function panelBounds(viewport: HTMLElement): ToolPanelBounds | null {
   if (viewport.querySelector(".tool-runtime-error")) return null;
   const rect = viewport.getBoundingClientRect();
@@ -37,15 +39,41 @@ function panelBounds(viewport: HTMLElement): ToolPanelBounds | null {
     (left + right) / 2,
     (top + bottom) / 2,
   );
-  if (!viewport.contains(onTop)) return null;
+  if (!viewport.contains(onTop) && !onTop?.closest(floatingChat)) return null;
   const scale = window.devicePixelRatio || 1;
   const x = Math.ceil(left * scale);
   const y = Math.ceil(top * scale);
+  const chat = document.querySelector(floatingChat)?.getBoundingClientRect();
+  // 给重叠的聊天浮窗留出原生窗口空区，同时保持工具 WebView 原尺寸。
+  const cutout =
+    chat &&
+    chat.width > 0 &&
+    chat.height > 0 &&
+    chat.left < right &&
+    chat.right > left &&
+    chat.top < bottom &&
+    chat.bottom > top
+      ? {
+          left: Math.max(0, Math.floor(chat.left * scale) - x),
+          top: Math.max(0, Math.floor(chat.top * scale) - y),
+          right:
+            Math.min(Math.floor(right * scale), Math.ceil(chat.right * scale)) -
+            x,
+          bottom:
+            Math.min(
+              Math.floor(bottom * scale),
+              Math.ceil(chat.bottom * scale),
+            ) - y,
+        }
+      : undefined;
   return {
     x,
     y,
     width: Math.max(1, Math.floor(right * scale) - x),
     height: Math.max(1, Math.floor(bottom * scale) - y),
+    ...(cutout && cutout.left < cutout.right && cutout.top < cutout.bottom
+      ? { cutout }
+      : {}),
   };
 }
 
@@ -54,10 +82,12 @@ export function ToolRuntimePanel({
   tool,
   project,
   presentation,
+  openRequest,
 }: {
   tool: ToolPackage;
   project: string;
   presentation: ToolPanelPresentation;
+  openRequest?: number;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -125,6 +155,8 @@ export function ToolRuntimePanel({
     void presentation
       .attach(identity)
       .then(() => {
+        if (disposed) return;
+        setStatus((current) => (current === "error" ? "loading" : current));
         attached = true;
         schedule();
       })
@@ -140,7 +172,7 @@ export function ToolRuntimePanel({
       document.removeEventListener("visibilitychange", schedule);
       void presentation.layout(identity, null).catch(console.warn);
     };
-  }, [attempt, presentation, project, toolId]);
+  }, [attempt, openRequest, presentation, project, toolId]);
 
   async function openWindow() {
     setOpeningWindow(true);

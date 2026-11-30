@@ -48,6 +48,12 @@ export interface ToolPanelBounds {
   readonly y: number;
   readonly width: number;
   readonly height: number;
+  readonly cutout?: {
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+  };
 }
 
 /** 工具插件使用的原生展示接口，工作台布局仍由工具插件自己管理。 */
@@ -57,6 +63,7 @@ export interface ToolPanelHost {
   layout(toolId: string, viewKey: string, bounds: ToolPanelBounds | null): Promise<boolean>;
   close(toolId: string, viewKey: string): Promise<void>;
   onWindowOpened(open: (toolId: string) => void): Promise<() => void>;
+  onTabRequested(open: (request: { toolId: string; viewKey: string }) => void): Promise<() => void>;
 }
 
 export interface HostService {

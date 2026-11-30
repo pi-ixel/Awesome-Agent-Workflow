@@ -132,6 +132,15 @@ pub(crate) struct Bounds {
     y: i32,
     width: i32,
     height: i32,
+    cutout: Option<Cutout>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Cutout {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
 }
 
 impl Bounds {
@@ -148,6 +157,7 @@ impl Bounds {
             return Err("工具面板的位置或大小无效。".into());
         }
         let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+        self.set_cutout(windows::Win32::Foundation::HWND(hwnd.0))?;
         let visible = unsafe {
             SetWindowPos(
                 hwnd.0 as _,
@@ -166,6 +176,48 @@ impl Bounds {
             ));
         }
         Ok(())
+    }
+
+    #[cfg(windows)]
+    fn set_cutout(&self, hwnd: windows::Win32::Foundation::HWND) -> Result<(), String> {
+        use windows::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF,
+        };
+        let error = || "无法设置工具面板的浮窗遮挡区域。".to_owned();
+        // GDI 区域使用相对于无边框子窗口的物理像素。设置成功后由系统释放。
+        unsafe {
+            let Some(cutout) = &self.cutout else {
+                return (SetWindowRgn(hwnd, None, true) != 0)
+                    .then_some(())
+                    .ok_or_else(error);
+            };
+            if cutout.left < 0
+                || cutout.top < 0
+                || cutout.right > self.width
+                || cutout.bottom > self.height
+                || cutout.left >= cutout.right
+                || cutout.top >= cutout.bottom
+            {
+                return Err(error());
+            }
+            let region = CreateRectRgn(0, 0, self.width, self.height);
+            if region.is_invalid() {
+                return Err(error());
+            }
+            let excluded = CreateRectRgn(cutout.left, cutout.top, cutout.right, cutout.bottom);
+            let combined = if excluded.is_invalid() {
+                false
+            } else {
+                let result = CombineRgn(Some(region), Some(region), Some(excluded), RGN_DIFF);
+                let _ = DeleteObject(excluded.into());
+                result.0 != 0
+            };
+            if !combined || SetWindowRgn(hwnd, Some(region), true) == 0 {
+                let _ = DeleteObject(region.into());
+                return Err(error());
+            }
+            Ok(())
+        }
     }
 
     #[cfg(not(windows))]

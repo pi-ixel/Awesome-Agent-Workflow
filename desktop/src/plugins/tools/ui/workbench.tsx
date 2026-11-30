@@ -9,7 +9,10 @@ import { ToolPreviewTab } from "./ToolPreviewTab.tsx";
 import { ToolRuntimePanel } from "./ToolRuntimePanel.tsx";
 import { createToolPresentation, runtimeTabKind } from "./presentation.ts";
 import { createWorkshop } from "./workshop.ts";
-import { prepareProjectLauncher } from "../../project/service.ts";
+import {
+  prepareProjectLauncher,
+  projectOverviewPageId,
+} from "../../project/service.ts";
 
 export const name = "tools-ui";
 export const inject = [
@@ -137,6 +140,14 @@ export function apply(ctx: Context): void {
     panels: workbench.panels,
     tools,
     workshop,
+    showProject(path) {
+      const navigation = workbench.navigation.getState();
+      navigation.closeOverlay();
+      if (pathKey(navigation.contextPath ?? "") !== path) {
+        project.projects.selectWorkspace(path);
+        navigation.openView(projectOverviewPageId, path);
+      }
+    },
   });
   ctx.provide("toolPresentation", presentation.service);
   ctx.effect(() => presentation.watch(), "tools:presentation");
@@ -264,6 +275,11 @@ export function apply(ctx: Context): void {
         tool={tool}
         project={panelProject}
         presentation={presentation}
+        openRequest={
+          typeof tab?.data?.openRequest === "number"
+            ? tab.data.openRequest
+            : undefined
+        }
       />
     );
   }
