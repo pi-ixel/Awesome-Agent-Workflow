@@ -9,6 +9,17 @@
 
   <body>
     <div id="root"></div>
+    <template id="startup-failure">
+      <section role="alert" class="p-6 text-ink">
+        <p>工作区启动失败，请重新加载。</p>
+        <button type="button" class="rounded border px-3 py-1" data-retry>
+          重新加载
+        </button>
+        <button type="button" class="rounded border px-3 py-1" data-exit hidden>
+          退出应用
+        </button>
+      </section>
+    </template>
     <script type="module" src="/src/bootstrap/main.tsx"></script>
   </body>
 </html>
