@@ -73,7 +73,6 @@ export default defineConfig({
       "!**/public/office-pptist/**",
       "src/plugins/office/editors/*.ts",
     ],
-    include: ["@univerjs/core"],
   },
 
   // Vitest：jsdom 环境，测试集中在 tests/ 目录，setup 统一挂 jest-dom 匹配器

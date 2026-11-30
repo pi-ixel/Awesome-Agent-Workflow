@@ -37,7 +37,8 @@ function parseDraft(raw: string | null): OfficeDraft | undefined {
 export class OfficeDocument {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending: Promise<void> = Promise.resolve();
-  private editorClosing: Promise<void> = Promise.resolve();
+  private closePending?: () => Promise<void>;
+  private editorClosing?: Promise<void>;
   private hasPendingWrite = false;
   private current: OfficeDraft;
   private baseline: OfficeFile;
@@ -83,18 +84,28 @@ export class OfficeDocument {
   }
 
   async finish(): Promise<void> {
-    await this.editorClosing;
+    await this.waitForEditor();
     await this.capture?.();
     await this.flush();
   }
 
   closeEditor(close: () => Promise<void>): void {
-    this.editorClosing = this.editorClosing.catch(() => {}).then(close);
-    void this.editorClosing.catch(() => {});
+    this.closePending = close;
+    void this.waitForEditor().catch(() => {});
   }
 
   async waitForEditor(): Promise<void> {
-    await this.editorClosing.catch(() => {});
+    const close = this.closePending;
+    if (!close) return;
+    this.editorClosing ??= Promise.resolve()
+      .then(close)
+      .then(() => {
+        this.closePending = undefined;
+      })
+      .finally(() => {
+        this.editorClosing = undefined;
+      });
+    await this.editorClosing;
   }
 
   update(

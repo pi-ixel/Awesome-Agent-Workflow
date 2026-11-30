@@ -2127,6 +2127,10 @@
     },
     "targets": []
   },
+  "plugins/office/editors/SparseSheetPreview.tsx": {
+    "definitions": { "内容与专用绘制": ["SparseSheetPreview"] },
+    "targets": []
+  },
   "plugins/office/ui/OfficePanel.tsx": {
     "definitions": { "内容与专用绘制": ["OfficePanel"] },
     "targets": []

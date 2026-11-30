@@ -3,4 +3,5 @@ src-tauri/
 node_modules/
 .office-build/
 public/office-pptist/
+public/office-pdf/
 package-lock.json

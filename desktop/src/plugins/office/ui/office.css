@@ -1,4 +1,5 @@
 .office-slides-frame {
+  display: block;
   width: 100%;
   height: 100%;
   border: 0;
@@ -13,20 +14,45 @@
   inset: 0;
 }
 
-.office-editor[data-product="pptx"] aside.univer-overflow-y-auto {
-  max-width: 150px;
+.office-editor[data-product="pdf"] .office-editor-viewport {
+  display: flex;
+  flex-direction: column;
+}
+.office-pdf-toolbar {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.3rem;
+  background: var(--color-base);
 }
 
-.office-editor[data-product="pdf"] [class~="univer-w-[220px]"] {
-  width: 136px;
+.office-pdf-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
-
-@container (max-width: 500px) {
-  .office-editor[data-product="pptx"] aside.univer-overflow-y-auto {
-    max-width: 112px;
-  }
-
-  .office-editor[data-product="pdf"] [class~="univer-w-[220px]"] {
-    width: 108px;
-  }
+.office-pdf-page {
+  position: relative;
+  background: var(--color-surface);
+  margin: 0.5rem auto;
+  width: 96%;
+  min-height: 12rem;
+}
+.office-pdf-page:empty {
+  aspect-ratio: 1 / 1.414;
+}
+.office-pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.office-pdf-page svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.office-sheet-dark {
+  color-scheme: light;
+  filter: invert(0.92) hue-rotate(180deg);
 }

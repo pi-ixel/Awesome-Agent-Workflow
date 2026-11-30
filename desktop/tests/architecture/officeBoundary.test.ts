@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 const root = join(import.meta.dirname, "../..");
 const text = (file: string) => readFileSync(join(root, file), "utf8");
 
-it("仅在 Office 插件按需加载 Univer 编辑器，并走统一文件跳转", () => {
+it("仅在 Office 插件按需加载本地编辑器，并走统一文件跳转", () => {
   const plugin = "src/plugins/office/";
   for (const file of readdirSync(join(root, "src"), {
     recursive: true,
@@ -39,7 +39,7 @@ it("仅在 Office 插件按需加载 Univer 编辑器，并走统一文件跳转
 
 it("表格在工作表绘制图表，演示文稿使用隔离的本地 PPTist，只有 Office 宿主可以保存文件", () => {
   const plugin = "src/plugins/office/editors/";
-  expect(text(plugin + "sheets.ts")).toContain("registerSheetMainExtension");
+  expect(text(plugin + "sheets.ts")).toContain("chartPainter(");
   expect(text(plugin + "sheets.ts")).not.toContain("preset-sheets-advanced");
   const slides = text(plugin + "slides.ts");
   expect(slides).toContain('setAttribute("sandbox", "allow-scripts")');
@@ -51,7 +51,7 @@ it("表格在工作表绘制图表，演示文稿使用隔离的本地 PPTist，
     expect(text(file)).not.toMatch(/@tauri-apps|office_export|writeFile/);
   expect(text("office-pptist/App.vue")).toContain("activeElementIdList");
 });
-it("原生导出遇到缺失标注或授权限制时只返回状态，写盘由宿主完成", () => {
+it("原生导出遇到缺失标注或不支持的编辑时只返回状态，写盘由宿主完成", () => {
   const exchange = text("office-runtime/exchange.mjs");
   expect(exchange).toContain("return localExport(request)");
   for (const file of readdirSync(join(root, "office-runtime")).filter((name) =>
@@ -65,4 +65,14 @@ it("原生导出遇到缺失标注或授权限制时只返回状态，写盘由�
   const rust = text("src-tauri/src/office.rs");
   expect(rust).toContain('result["kind"] != "exported"');
   expect(rust).toContain("persist_noclobber");
+});
+
+it("应用与转换进程的完整依赖树不再包含 Univer", () => {
+  for (const path of ["package-lock.json", "office-runtime/package-lock.json"])
+    expect(
+      Object.keys(
+        (JSON.parse(text(path)) as { packages: Record<string, unknown> })
+          .packages,
+      ).filter((name) => /node_modules\/@univerjs(?:-pro)?\//.test(name)),
+    ).toEqual([]);
 });

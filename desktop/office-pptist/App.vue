@@ -255,19 +255,19 @@ parent.postMessage("aaw-office-frame-ready", "*");
   height: 100%;
   overflow: auto;
 }
-.layout-content-right {
-  max-width: 22vw;
+.pptist-editor .layout-content-center {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.pptist-editor .layout-content-right {
+  max-width: 32vw;
 }
 .layout-content-left {
   max-width: 15vw;
 }
 @media (max-width: 720px) {
-  .layout-content-right {
+  .pptist-editor .layout-content-right {
     display: none;
-  }
-  .layout-content-center {
-    flex: 1;
-    min-width: 0;
   }
 }
 </style>

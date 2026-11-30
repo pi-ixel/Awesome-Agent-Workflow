@@ -1,107 +1,118 @@
 import { readFileSync } from "node:fs";
 import { join, extname } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-
 import { localExport } from "../../../office-runtime/local-export.mjs";
-const require = createRequire(
-  new URL("../../../office-runtime/exchange.mjs", import.meta.url),
+const runtime = new URL(
+  "../../../office-runtime/exchange.mjs",
+  import.meta.url,
 );
-const { importBuffer, ExchangeFormat } = require("@univerjs-pro/exchange-node");
-const { UniverInstanceType: T } = require("@univerjs/core");
-require("@univerjs-pro/exchange-node/pdf");
-const { unzipSync } = require("fflate");
+const require = createRequire(runtime);
+const { zipSync, unzipSync, strFromU8, strToU8 } = require("fflate");
 const { PDFDocument } = require("pdf-lib");
-const folder = process.argv[2];
-for (const [name, type] of [
-  ["项目周报.docx", T.UNIVER_DOC],
-  ["交付进度.xlsx", T.UNIVER_SHEET],
-  ["项目复盘.pptx", T.UNIVER_SLIDE],
-  ["验收清单.pdf", T.UNIVER_PDF],
+const { DOMParser, XMLSerializer } = require("@xmldom/xmldom");
+for (const name of [
+  "项目周报.docx",
+  "交付进度.xlsx",
+  "项目复盘.pptx",
+  "验收清单.pdf",
 ]) {
-  const path = join(folder, name),
+  const path = join(process.argv[2], name),
     original = readFileSync(path),
     format = extname(name).slice(1);
-  const opts = {
-    type,
-    format: ExchangeFormat[format.toUpperCase()],
-    fileName: name,
-  };
-  const baseline = JSON.parse(
-    JSON.stringify(await importBuffer(original, opts)),
-  );
-  const snapshot = structuredClone(baseline);
-  const request = {
-    format,
-    sourceBytes: original.toString("base64"),
-    baseline,
-    snapshot,
-  };
-  assert.equal((await localExport(request)).bytes, request.sourceBytes);
-  const marker = "AAW";
-  if (format === "docx")
-    snapshot.body.dataStream = marker + snapshot.body.dataStream;
-  if (format === "xlsx")
-    snapshot.sheets[snapshot.sheetOrder[0]].cellData[1][1].v = 77;
-  if (format === "pptx") {
-    const text = Object.values(
-      snapshot.slides[snapshot.slideOrder[0]].elements,
-    )[0].shapeData.shapeText;
-    text.text = marker + text.text;
-    text.dataModel.doc.body.dataStream =
-      marker + text.dataModel.doc.body.dataStream;
-  }
-  if (format === "pdf") {
-    const page = Object.values(snapshot.document.pages)[0];
-    snapshot.editState.overlayObjects.pen = {
-      pageId: page.id,
-      object: {
-        annotationType: "ink",
-        bbox: [12700, 12700, 254000, 254000],
-        ink: {
-          paths: [
-            [
-              [12700, 12700],
-              [254000, 254000],
-            ],
-          ],
-          stroke: { width: 12700, color: "#2563eb" },
+  const sourceBytes = original.toString("base64");
+  const child = spawnSync(process.execPath, [fileURLToPath(runtime)], {
+    encoding: "utf8",
+    input: JSON.stringify({
+      action: "import",
+      format,
+      name,
+      bytes: sourceBytes,
+    }),
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  assert.equal(child.status, 0, child.stderr);
+  const { snapshot: imported } = JSON.parse(child.stdout);
+  assert.equal(imported[format + "Bytes"], sourceBytes);
+  let baseline = imported,
+    snapshot = structuredClone(baseline);
+  const marker = "AAW-本地验证";
+  if (format === "docx") {
+    const parts = unzipSync(original),
+      part = "word/document.xml";
+    const xml = new DOMParser().parseFromString(
+      strFromU8(parts[part]),
+      "application/xml",
+    );
+    xml.getElementsByTagNameNS("*", "t")[0].textContent = marker;
+    parts[part] = strToU8(new XMLSerializer().serializeToString(xml));
+    snapshot.docxBytes = Buffer.from(zipSync(parts)).toString("base64");
+  } else if (format === "xlsx") {
+    const parts = unzipSync(original),
+      xml = new DOMParser().parseFromString(
+        strFromU8(parts["xl/workbook.xml"]),
+        "application/xml",
+      );
+    baseline = {
+      ...imported,
+      grids: [
+        {
+          id: "1",
+          name: xml
+            .getElementsByTagNameNS("*", "sheet")[0]
+            .getAttribute("name"),
+          celldata: [{ r: 1, c: 1, v: { v: 10 } }],
         },
-      },
+      ],
     };
+    snapshot = structuredClone(baseline);
+    snapshot.grids[0].celldata[0].v.v = 77;
+  } else if (format === "pdf") {
+    snapshot.marks = [
+      {
+        page: 1,
+        kind: "highlight",
+        points: [
+          [10, 50],
+          [60, 50],
+          [60, 40],
+          [10, 40],
+        ],
+      },
+    ];
+  } else {
+    // PPTist text edits and reopen are exercised by pptist-save.test.mjs.
+    assert.equal(
+      (await localExport({ format, sourceBytes, baseline, snapshot })).bytes,
+      sourceBytes,
+    );
+    console.log(name, "原样导入导出通过");
+    continue;
   }
-  const output = await localExport(request);
+  const output = await localExport({ format, sourceBytes, baseline, snapshot });
   assert.equal(output.kind, "exported", name);
-  const bytes = Buffer.from(output.bytes, "base64");
+  const saved = Buffer.from(output.bytes, "base64");
   if (format === "pdf")
     assert.ok(
-      (await PDFDocument.load(bytes)).getPages()[0].node.Annots().size(),
+      (await PDFDocument.load(saved)).getPages()[0].node.Annots().size(),
     );
   else {
-    const a = unzipSync(original),
-      b = unzipSync(bytes);
-    assert.deepEqual(Object.keys(a).sort(), Object.keys(b).sort());
-    assert.equal(
-      Object.keys(a).filter((k) => !Buffer.from(a[k]).equals(b[k])).length,
-      1,
-    );
-    if (a["docProps/custom.xml"])
-      assert.deepEqual(a["docProps/custom.xml"], b["docProps/custom.xml"]);
-    const reopened = await importBuffer(bytes, opts);
+    const before = unzipSync(original),
+      after = unzipSync(saved);
+    if (before["docProps/custom.xml"])
+      assert.deepEqual(
+        after["docProps/custom.xml"],
+        before["docProps/custom.xml"],
+      );
     if (format === "docx")
-      assert.ok(reopened.body.dataStream.startsWith(marker));
-    if (format === "xlsx")
-      assert.equal(
-        Number(reopened.sheets[reopened.sheetOrder[0]].cellData[1][1].v),
-        77,
-      );
-    if (format === "pptx")
-      assert.ok(
-        Object.values(
-          reopened.slides[reopened.slideOrder[0]].elements,
-        )[0].shapeData.shapeText.text.startsWith(marker),
-      );
+      assert.ok(strFromU8(after["word/document.xml"]).includes(marker));
+    else {
+      assert.match(strFromU8(after["xl/worksheets/sheet1.xml"]), /<v>77<\/v>/);
+      assert.match(strFromU8(after["xl/charts/chart1.xml"]), />77</);
+    }
   }
   assert.deepEqual(readFileSync(path), original);
-  console.log(name, "OK");
+  console.log(name, "本地保存验证通过");
 }

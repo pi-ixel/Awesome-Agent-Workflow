@@ -1,7 +1,5 @@
 import { readFileSync, readSync } from "node:fs";
-import { createRequire } from "node:module";
 import { localExport } from "./local-export.mjs";
-const require = createRequire(import.meta.url);
 import { unzipSync, strFromU8 } from "fflate";
 
 function copyOnlyReason(format, bytes) {
@@ -52,25 +50,10 @@ async function exchange(request) {
   if (request.action === "import") {
     const bytes = Buffer.from(request.bytes, "base64");
     const copyOnly = copyOnlyReason(request.format, bytes);
-    if (request.format === "pptx")
-      return { snapshot: { pptxBytes: request.bytes }, copyOnly };
-    const { UniverInstanceType } = require("@univerjs/core");
-    const {
-      ExchangeFormat,
-      importBuffer,
-    } = require("@univerjs-pro/exchange-node");
-    if (request.format === "pdf") require("@univerjs-pro/exchange-node/pdf");
-    const type = {
-      docx: UniverInstanceType.UNIVER_DOC,
-      xlsx: UniverInstanceType.UNIVER_SHEET,
-      pdf: UniverInstanceType.UNIVER_PDF,
-    }[request.format];
-    const snapshot = await importBuffer(bytes, {
-      type,
-      format: ExchangeFormat[request.format.toUpperCase()],
-      fileName: request.name,
-    });
-    return { snapshot, copyOnly };
+    return {
+      snapshot: { [request.format + "Bytes"]: request.bytes },
+      copyOnly,
+    };
   }
   if (request.action !== "export") throw new Error("不支持的 Office 操作");
   return localExport(request);
@@ -80,12 +63,9 @@ try {
   const request = JSON.parse(readRequest());
   process.stdout.write(JSON.stringify(await exchange(request)));
 } catch (error) {
-  const code = error?.code;
   process.stdout.write(
-    JSON.stringify(
-      typeof code === "string" && code.startsWith("LICENSE_")
-        ? { kind: "license" }
-        : { error: error instanceof Error ? error.message : String(error) },
-    ),
+    JSON.stringify({
+      error: error instanceof Error ? error.message : String(error),
+    }),
   );
 }

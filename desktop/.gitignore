@@ -27,3 +27,4 @@ design-review/
 *.sw?
 /public/office-pptist/
 /.office-build/
+/public/office-pdf/
