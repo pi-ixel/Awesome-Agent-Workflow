@@ -1,4 +1,5 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 import {
   agentService,
@@ -29,22 +30,21 @@ it("每个已注册设置页签的配置控件都有与当前版本一致的行�
 }) => {
   await setupSettingsRuntime(onTestFinished);
   await renderSettingsPage();
-  await act(async () => agentService.select("codeagent"));
+  const user = userEvent.setup();
+  act(() => agentService.select("codeagent"));
   const tabs = within(
     screen.getByRole("tablist", { name: "设置页签" }),
   ).getAllByRole("tab");
   for (const tab of tabs) {
-    await act(async () => {
-      fireEvent.click(tab);
-    });
-    const panel = screen.getByRole("tabpanel", { name: tab.textContent! });
+    await user.click(tab);
+    const panel = screen.getByRole("tabpanel", { name: tab.textContent });
     const invalid = fieldsWithInvalidInset(panel).map(
       (field) =>
         field.getAttribute("aria-label") ||
         field.id ||
         field.outerHTML.slice(0, 100),
     );
-    expect(invalid, tab.textContent!).toEqual([]);
+    expect(invalid, tab.textContent).toEqual([]);
   }
 }, 30_000);
 
