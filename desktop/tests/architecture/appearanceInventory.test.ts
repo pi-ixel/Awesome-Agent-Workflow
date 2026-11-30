@@ -34,6 +34,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
     "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo-rail.svg",
     "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo.png",
     "shared/ui/Callout.tsx#ToneIcon · 内嵌图形",
+    "shared/ui/CapabilityCardEdge.tsx#CapabilityCardEdge · <svg>",
     "shared/ui/UiIcon.tsx#UiIcon · <svg>",
     "shared/ui/controls.tsx#Checkbox · 内嵌图形",
     "shared/ui/file-icons/fileDisplay.tsx#FileDisplayIcon · 内嵌图形",

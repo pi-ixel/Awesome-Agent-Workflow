@@ -1652,6 +1652,12 @@
     },
     "targets": []
   },
+  "shared/ui/CapabilityCardEdge.tsx": {
+    "definitions": {
+      "状态与统计": ["CapabilityCardEdge"]
+    },
+    "targets": []
+  },
   "shared/ui/ConfirmIconAction.tsx": {
     "definitions": {
       "提示与确认": ["ConfirmIconAction"]

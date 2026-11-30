@@ -1541,6 +1541,8 @@ html:not(.theme-warm) :is(button, input, textarea, select, [role="combobox"])[cl
   --color-avatar-violet: #c8bff0;
   --color-avatar-blue: #9acde2;
   --color-annotation-sky: #77c9ed;
+  --color-capability-edge: #66bcff;
+  --color-capability-sheen: rgb(255 255 255 / 9%);
   --color-annotation-violet: #ab8aee;
   --color-annotation-pink: #eb99c2;
   --color-annotation-gold: #eac57f;

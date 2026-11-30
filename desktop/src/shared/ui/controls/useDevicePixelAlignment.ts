@@ -1,8 +1,8 @@
 import { useLayoutEffect, type RefObject } from "react";
 
 interface Alignment {
-  x: number;
-  y: number;
+  left?: number;
+  top?: number;
   ratio: number;
 }
 
@@ -19,13 +19,18 @@ function align() {
     if (offset.ratio === ratio) continue;
     track.style.setProperty("--ink-switch-pixel", `${1 / ratio}px`);
     offset.ratio = ratio;
+    offset.left = undefined;
+    offset.top = undefined;
   }
   const snap = (value: number) => Math.round(value * ratio) / ratio - value;
   const measurements = [...tracks].flatMap(([track, offset]) => {
     const rect = track.getBoundingClientRect();
     if (!rect.width || !rect.height) return [];
-    const left = rect.left - offset.x;
-    const top = rect.top - offset.y;
+    const anchor = track.parentElement!.getBoundingClientRect();
+    // 从居中承载轨道的 label 测量；回读已校正的轨道会累积子像素舍入误差。
+    const left = anchor.left + (anchor.width - rect.width) / 2;
+    const top = anchor.top + (anchor.height - rect.height) / 2;
+    if (left === offset.left && top === offset.top) return [];
     return [{ track, offset, left, top, x: snap(left), y: snap(top) }];
   });
   for (const { track, offset, left, top, x, y } of measurements) {
@@ -36,8 +41,8 @@ function align() {
     track.style.left = `${layoutX}px`;
     track.style.top = `${layoutY}px`;
     track.style.translate = `${x - layoutX}px ${y - layoutY}px`;
-    offset.x = x;
-    offset.y = y;
+    offset.left = left;
+    offset.top = top;
   }
 }
 
@@ -57,7 +62,7 @@ export function useDevicePixelAlignment(ref: RefObject<HTMLElement | null>) {
     const track = ref.current;
     if (!track || typeof ResizeObserver === "undefined") return;
 
-    tracks.set(track, { x: 0, y: 0, ratio: 0 });
+    tracks.set(track, { ratio: 0 });
     if (!observer) {
       observer = new ResizeObserver(schedule);
       window.addEventListener("resize", schedule);

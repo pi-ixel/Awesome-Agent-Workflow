@@ -5,6 +5,10 @@ import postcss from "postcss";
 import { expect, it } from "vitest";
 
 const rawSvg = new Map([
+  [
+    "shared/ui/CapabilityCardEdge.tsx",
+    'className="capability-card-edge" aria-hidden="true"',
+  ],
   ["shared/ui/UiIcon.tsx", "ui-icon"],
   ["plugins/diagnostics/ui/ResourceReport.tsx", "0 0 600 160"],
   ["plugins/diagnostics/ui/perf/MemoryChart.tsx", "0 0 ${WIDTH} ${HEIGHT}"],
