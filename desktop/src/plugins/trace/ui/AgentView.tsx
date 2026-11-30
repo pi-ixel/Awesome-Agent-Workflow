@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Metrics, duration } from "./StepDetail.tsx";
 import { tokenTotals, type TraceModel, type Step } from "../model/index.ts";
 
+import { StatusLabel } from "./TraceStatus.tsx";
+
 export function AgentView({
   model,
   selected,
@@ -15,6 +17,10 @@ export function AgentView({
   go: (s: Step) => void;
 }) {
   const [point, setPoint] = useState("");
+  if (!model.agents.length)
+    return (
+      <p className="p-3 text-ui-sm text-ink-mute">本会话未找到子代理记录。</p>
+    );
   const children = model.agents.flatMap((a) => a.steps),
     tokens = children.length ? tokenTotals(children)?.total : 0,
     total = tokenTotals(model.steps)?.total;
@@ -75,7 +81,9 @@ export function AgentView({
             String(
               children
                 .flatMap((s) => s.tools)
-                .filter((t) => t.result?.block.is_error).length,
+                .filter(
+                  (t) => t.status === "failed" || t.result?.block.is_error,
+                ).length,
             ),
           ],
         ]}
@@ -129,7 +137,16 @@ export function AgentView({
           <strong>
             {selectedAgent.file.meta?.description ?? selectedAgent.id}
           </strong>
-          <p>{selectedAgent.file.meta?.status ?? "状态未知"}</p>
+          {selectedAgent.status ? (
+            <StatusLabel status={selectedAgent.status} />
+          ) : (
+            selectedAgent.file.meta?.status && (
+              <p>{selectedAgent.file.meta.status}</p>
+            )
+          )}
+          {!selectedAgent.steps.length && (
+            <p className="text-ink-mute">未找到子代理步骤</p>
+          )}
           {selectedAgent.steps.map((s, i) => (
             <TextLink
               className="block text-left text-ui-sm underline"

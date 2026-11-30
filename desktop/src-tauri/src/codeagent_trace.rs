@@ -37,7 +37,7 @@ pub struct Request {
 fn identifier(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
-fn ordinary(path: &Path, dir: bool) -> bool {
+pub(super) fn ordinary(path: &Path, dir: bool) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| {
         #[cfg(windows)]
         {

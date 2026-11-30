@@ -5,11 +5,13 @@ import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.t
 import { RefreshButton } from "../../../shared/ui/controls/RefreshButton.tsx";
 import { Listbox } from "../../../shared/ui/controls.tsx";
 import type { TraceService, TraceView } from "../service.ts";
-import { toolLocation, type Step } from "../model/index.ts";
+import { toolStatus, toolLocation, type Step } from "../model/index.ts";
 import { StepDetail, duration } from "./StepDetail.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { AgentView } from "./AgentView.tsx";
+
+import { StatusLabel } from "./TraceStatus.tsx";
 
 const tabs = [
   { value: "Trace", label: "Trace" },
@@ -21,16 +23,18 @@ export function TracePanel({
   visible,
   service,
   watch,
+  active,
 }: {
+  active?: ReadonlySet<string>;
   target: TraceTarget & SessionTarget & { title?: string };
   visible: boolean;
   service: TraceService;
   watch: ProjectService["sessions"]["watchEvents"];
 }) {
-  const { cwd, sessionId, workspacePath, agentKey } = target;
+  const { cwd, sessionId, workspacePath, agentKey, agentId } = target;
   const reader = useMemo(
-    () => service.open({ cwd, sessionId }),
-    [service, cwd, sessionId],
+    () => service.open({ cwd, sessionId, agentId }),
+    [service, cwd, sessionId, agentId],
   );
   const [view, setView] = useState<TraceView>(),
     [error, setError] = useState(""),
@@ -134,8 +138,14 @@ export function TracePanel({
   );
   const fileList = m?.files ?? [],
     [limit, setLimit] = useState(100);
+  const hasLines = fileList.some((f) => f.tool.result?.block.added != null);
+  const hasBytes = fileList.some(
+    (f) => f.op === "读取" && f.tool.result?.block.bytes != null,
+  );
+  const hasTime = fileList.some((f) => !!f.tool.ref.row.timestamp);
+  const hasDuration = fileList.some((f) => f.tool.duration != null);
   const numbers = useMemo(
-    () => new Map(m?.rounds.map((r, i) => [r.id, i + 1])),
+    () => new Map(m?.rounds.map((r, i) => [r.id, r.number ?? i + 1])),
     [m],
   );
   const roundName = (id: string) =>
@@ -168,17 +178,25 @@ export function TracePanel({
           label="刷新轨迹"
         />
       </header>
-      {view && !view.missing && !view.model.hasMetrics && (
-        <p className="px-3 pt-2 text-ui-caption text-ink-mute">
-          本地轨迹 · 此会话没有观测指标文件
-        </p>
-      )}
+      {agentId !== "chrys" &&
+        view &&
+        !view.missing &&
+        !view.model.hasMetrics && (
+          <p className="px-3 pt-2 text-ui-caption text-ink-mute">
+            本地轨迹 · 此会话没有观测指标文件
+          </p>
+        )}
       {view?.partial && (
         <p role="status" className="px-3 py-2 text-ui-sm text-warn-ink">
           部分轨迹可用，有记录缺损或达到读取上限。
         </p>
       )}
-      {error || !reader || !view || view.missing ? (
+      {error && view && !view.missing && (
+        <p role="status" className="px-3 py-2 text-ui-sm text-warn-ink">
+          {error}
+        </p>
+      )}
+      {!reader || !view || view.missing ? (
         <p role="status" className="p-3 text-ui-sm text-ink-mute">
           {error ||
             (!reader
@@ -283,12 +301,22 @@ export function TracePanel({
                           子代理 · {a.file.meta?.agentType ?? a.id}
                         </TextLink>
                       ))}
+                  {agentId === "chrys" &&
+                    round?.user &&
+                    !round.steps.length &&
+                    !m.agents.some((a) => a.round === round.id) && (
+                      <p className="px-3 pt-2 text-ui-sm text-ink-mute">
+                        这轮只保存了对话，没有执行步骤记录。
+                      </p>
+                    )}
                   <StepDetail
+                    active={active}
                     key={JSON.stringify([
                       step?.id,
                       round?.id,
                       selection?.focus,
                     ])}
+                    replies={child ? undefined : round?.replies}
                     user={child ? child.user : round?.user}
                     step={step}
                     reader={reader}
@@ -314,6 +342,18 @@ export function TracePanel({
               <section className="p-3">
                 <h3 className="text-ui-base font-semibold">
                   全部文件 {new Set(fileList.map((f) => f.path)).size}
+                  {agentId === "chrys" && fileList.length > 0 && (
+                    <span className="ml-2 text-ui-caption font-normal text-ink-mute">
+                      已变更{" "}
+                      {
+                        new Set(
+                          fileList
+                            .filter((f) => f.confirmedChange)
+                            .map((f) => f.path),
+                        ).size
+                      }
+                    </span>
+                  )}
                 </h3>
                 {fileList.length === 0 ? (
                   <p className="py-2 text-ui-sm text-ink-mute">
@@ -325,12 +365,12 @@ export function TracePanel({
                       <thead>
                         <tr>
                           {[
-                            "时间",
+                            ...(hasTime ? ["时间"] : []),
                             "操作",
                             "文件",
-                            "变更行",
-                            "读取量",
-                            "耗时",
+                            ...(hasLines ? ["变更行"] : []),
+                            ...(hasBytes ? ["读取量"] : []),
+                            ...(hasDuration ? ["耗时"] : []),
                             "轨迹步骤",
                           ].map((h) => (
                             <th
@@ -349,6 +389,8 @@ export function TracePanel({
                           return (
                             <tr
                               key={
+                                f.path +
+                                ":" +
                                 f.step.id +
                                 ":" +
                                 t.ref.row.at +
@@ -358,47 +400,41 @@ export function TracePanel({
                               className="border-t border-line hover:bg-surface"
                               onClick={() => choose(f.step, toolLocation(t))}
                             >
-                              <td className="whitespace-nowrap p-2">
-                                {t.ref.row.timestamp
-                                  ? new Date(
-                                      t.ref.row.timestamp,
-                                    ).toLocaleTimeString()
-                                  : "—"}
-                              </td>
+                              {hasTime && (
+                                <td className="whitespace-nowrap p-2">
+                                  {t.ref.row.timestamp
+                                    ? new Date(
+                                        t.ref.row.timestamp,
+                                      ).toLocaleTimeString()
+                                    : "—"}
+                                </td>
+                              )}
                               <td className="whitespace-nowrap">
-                                <span
-                                  className={
-                                    b?.is_error
-                                      ? "text-danger-ink"
-                                      : f.op === "读取"
-                                        ? "text-info-ink"
-                                        : f.op === "修改"
-                                          ? "text-warn-ink"
-                                          : "text-ok-ink"
-                                  }
-                                >
-                                  {f.op}
-                                </span>
-                                {b?.is_error
-                                  ? " · 失败"
-                                  : !b
-                                    ? " · 未见结果"
-                                    : ""}
+                                {f.op} ·{" "}
+                                <StatusLabel status={toolStatus(t, active)} />
                               </td>
                               <td className="break-all p-2">{f.path}</td>
-                              <td className="whitespace-nowrap">
-                                {b?.added != null
-                                  ? "+" + b.added + " −" + b.removed
-                                  : "—"}
-                              </td>
-                              <td>
-                                {f.op === "读取" && b?.bytes != null
-                                  ? (b.bytes / 1024).toFixed(1) + " KB"
-                                  : "—"}
-                              </td>
-                              <td className="whitespace-nowrap">
-                                {duration(t.duration, t.approx)}
-                              </td>
+                              {hasLines && (
+                                <td className="whitespace-nowrap">
+                                  {b?.added != null
+                                    ? "+" + b.added + " −" + b.removed
+                                    : "—"}
+                                </td>
+                              )}
+                              {hasBytes && (
+                                <td>
+                                  {f.op === "读取" && b?.bytes != null
+                                    ? (b.bytes / 1024).toFixed(1) + " KB"
+                                    : "—"}
+                                </td>
+                              )}
+                              {hasDuration && (
+                                <td className="whitespace-nowrap">
+                                  {t.duration != null
+                                    ? duration(t.duration, t.approx)
+                                    : "—"}
+                                </td>
+                              )}
                               <td>
                                 <TextLink
                                   className="whitespace-nowrap p-1 text-ui-sm underline"

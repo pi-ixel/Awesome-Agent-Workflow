@@ -1220,6 +1220,10 @@
     "definitions": { "布局与操纵": ["TracePanel"] },
     "targets": []
   },
+  "plugins/trace/ui/TraceStatus.tsx": {
+    "definitions": { "状态与统计": ["StatusLabel"] },
+    "targets": []
+  },
   "plugins/trace/ui/workbench.tsx": {
     "definitions": { "布局与操纵": ["apply/panels/\"trace\"/View"] },
     "targets": [

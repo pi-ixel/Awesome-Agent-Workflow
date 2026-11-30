@@ -1,5 +1,5 @@
 import type { Context } from "cordis";
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { ActivityIcon } from "../../../shared/ui/icons.tsx";
 import { TracePanel } from "./TracePanel.tsx";
 export const name = "trace-workbench";
@@ -8,7 +8,10 @@ export function apply(ctx: Context) {
   const session = ctx.project.conversation.foreground.session;
   const resolve = (project: string) => {
     const target = ctx.project.sessions.foregroundSessionSource?.(project);
-    return target?.agentId === "codeagent" && target.sessionId && target.cwd
+    return target &&
+      ["codeagent", "chrys"].includes(target.agentId) &&
+      target.sessionId &&
+      target.cwd
       ? target
       : undefined;
   };
@@ -16,6 +19,7 @@ export function apply(ctx: Context) {
     const target = resolve(project);
     return target
       ? JSON.stringify([
+          target.agentId,
           target.workspacePath,
           target.agentKey,
           target.sessionId,
@@ -39,6 +43,30 @@ export function apply(ctx: Context) {
       View: ({ project, visible }) => {
         const id = useSyncExternalStore(session.subscribe, () => key(project));
         const target = resolve(project);
+        const live = useSyncExternalStore(session.subscribe, () => {
+          const state = session.getState();
+          if (
+            !visible ||
+            !target ||
+            state.activeSessionId !== target.sessionId ||
+            !state.isAgentRunning ||
+            state.recovery.state !== "idle" ||
+            state.connectionFailure
+          )
+            return "";
+          const ids: string[] = [];
+          for (let i = state.items.length - 1; i >= 0; i--) {
+            const item = state.items[i];
+            if (item?.kind === "user") break;
+            if (item?.kind === "tool" && item.status === "in_progress")
+              ids.push(item.toolCallId);
+          }
+          return ids.length ? JSON.stringify(ids) : "";
+        });
+        const active = useMemo(
+          () => new Set<string>(live ? (JSON.parse(live) as string[]) : []),
+          [live],
+        );
         return id && target ? (
           <TracePanel
             key={id}
@@ -46,10 +74,11 @@ export function apply(ctx: Context) {
             visible={visible}
             service={ctx.trace}
             watch={ctx.project.sessions.watchEvents}
+            active={active}
           />
         ) : (
           <p className="p-4 text-ui-sm text-ink-mute">
-            请选择本机 CodeAgent 会话。
+            请选择本机 CodeAgent 或 iCode 会话。
           </p>
         );
       },

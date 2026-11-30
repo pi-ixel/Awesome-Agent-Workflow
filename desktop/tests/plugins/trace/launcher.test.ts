@@ -40,6 +40,8 @@ it("轨迹入口跟随当前项目的实际 Agent 会话，支持使用本地 Ag
       agentId: "icode",
     };
     expect(availability.available(workspacePath)).toBe(false);
+    foreground = { ...foreground, agentId: "chrys" };
+    expect(availability.available(workspacePath)).toBe(true);
     foreground = { ...foreground, agentId: "codeagent" };
     expect(availability.available(workspacePath)).toBe(true);
     expect(availability.available("D:/another-project")).toBe(false);

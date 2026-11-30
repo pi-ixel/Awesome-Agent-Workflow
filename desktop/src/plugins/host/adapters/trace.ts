@@ -10,6 +10,7 @@ export function createTraceHost(invoke: NativeInvoke): TraceHost {
     { indices: Set<number>; result: Promise<Record<number, Detail>> }
   >();
   return {
+    archive: ({ cwd, sessionId }) => invoke("chrys_trace", { cwd, sessionId }),
     verify: (target, source, ranges) =>
       read({ ...target, source, ranges, action: "verify" }),
     sources: (target) => read({ ...target, action: "sources" }),
