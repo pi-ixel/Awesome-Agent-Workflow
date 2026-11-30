@@ -207,7 +207,7 @@ test("加载和状态点遵循减少动态效果，键盘阅读中的通知在�
   );
 });
 
-test("点阵球随字号缩放，逐帧旋转并周期性收拢为品牌标记，减少动态效果时静止", async ({
+test("点阵球随字号缩放并跟随主题取色，逐帧贴图并周期性收拢为品牌标记，减少动态效果时静止", async ({
   page,
   context,
 }) => {
@@ -215,7 +215,9 @@ test("点阵球随字号缩放，逐帧旋转并周期性收拢为品牌标记�
   const plain = await context.newPage();
   await plain.setViewportSize({ width: 320, height: 700 });
   await plain.goto(preview);
-  const orb = plain.getByRole("status", { name: "处理中" }).locator("svg");
+  const indicator = plain.getByRole("status", { name: "处理中" });
+  const orb = indicator.locator("canvas");
+  const ratio = await plain.evaluate(() => window.devicePixelRatio);
   for (const [theme, px] of [
     ["暖白", 12],
     ["暗夜", 20],
@@ -224,60 +226,90 @@ test("点阵球随字号缩放，逐帧旋转并周期性收拢为品牌标记�
     await expect
       .poll(async () => (await orb.boundingBox())!.width)
       .toBeCloseTo((20 * px) / 14, 1);
+    // 画布分辨率跟随显示尺寸与像素比
+    await expect
+      .poll(() => orb.evaluate((canvas: HTMLCanvasElement) => canvas.width))
+      .toBe(Math.round(((20 * px) / 14) * ratio));
+    // 画布不认识 currentColor：点的颜色要与画布自己的前景色（随主题变化）一致
+    await expect
+      .poll(() =>
+        orb.evaluate((canvas: HTMLCanvasElement) => {
+          const data = canvas
+            .getContext("2d")!
+            .getImageData(0, 0, canvas.width, canvas.height).data;
+          for (let i = 0; i < data.length; i += 4)
+            if (data[i + 3]! > 0)
+              // 与 color() 的口径一致：透明度记为 0–1
+              return [data[i]!, data[i + 1]!, data[i + 2]!, 1];
+          return null;
+        }),
+      )
+      .toEqual(await color(orb, "color"));
   }
   await plain.close();
 
-  // 虚拟时钟下逐段推进取帧：可见点的落点与明暗
+  // 时钟在加载前停住：画面从第 0 帧开始，可以按确定的时刻取帧
   const status = await context.newPage();
-  await status.clock.install();
+  await status.clock.install({ time: new Date("2026-01-01T00:00:00") });
+  await status.clock.pauseAt(new Date("2026-01-01T00:00:01"));
   await status.setViewportSize({ width: 320, height: 700 });
   await status.goto(preview);
-  const dots = status
+  const canvas = status
     .getByRole("status", { name: "处理中" })
-    .locator("svg circle");
-  await expect(dots).toHaveCount(105);
-  const visible = () =>
-    dots.evaluateAll((circles) =>
-      circles
-        .map((circle) => ({
-          x: circle.getAttribute("cx"),
-          y: circle.getAttribute("cy"),
-          opacity: Number(circle.getAttribute("opacity")),
-        }))
-        .filter((dot) => dot.opacity > 0),
-    );
-  // 组件对单帧推进设了上限，动画时间落后于虚拟时钟：按状态推进而不是按时刻断言
-  const step = async (ms: number) => {
-    for (let left = ms; left > 0; left -= 50) await status.clock.runFor(50);
-  };
-  const isSphere = async () => {
-    const dots = await visible();
-    // 球体每三个点显示一个，明暗随深度变化但没有完全不透明的点
-    return dots.length === 35 && dots.every((dot) => dot.opacity < 1);
-  };
-  const isMark = async () => {
-    const dots = await visible();
-    // 停留在标记：只余 65 个完全不透明的落点
-    return dots.length === 65 && dots.every((dot) => dot.opacity === 1);
-  };
-  // 每次 100ms、最多 12s（超过一个周期 7.96s），每个状态都必然经过
-  const advanceUntil = async (state: () => Promise<boolean>) => {
-    for (let i = 0; i < 120 && !(await state()); i++)
-      await status.clock.runFor(100);
-    expect(await state()).toBe(true);
-  };
-  await advanceUntil(isSphere);
-  await step(100);
-  const sphere = await visible();
-  // 四分之一圈后落点与明暗都已变化
-  await step(700);
-  expect(await visible()).not.toEqual(sphere);
-  await advanceUntil(isMark);
-  const mark = await visible();
-  await step(200);
-  expect(await visible()).toEqual(mark);
-  await advanceUntil(isSphere);
-
-  await status.emulateMedia({ reducedMotion: "reduce" });
-  await expect.poll(visible).toEqual(mark);
+    .locator("canvas");
+  await expect(canvas).toBeVisible();
+  // 亮起的像素数，以及透明度通道的校验值（同一画面校验值相同）
+  const sample = () =>
+    canvas.evaluate((node: HTMLCanvasElement) => {
+      const data = node
+        .getContext("2d")!
+        .getImageData(0, 0, node.width, node.height).data;
+      let lit = 0;
+      let hash = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i]! > 0) lit++;
+        hash = (hash * 31 + data[i]!) >>> 0;
+      }
+      return { lit, hash };
+    });
+  await status.clock.runFor(1000);
+  const sphere = await sample();
+  // 每 40ms 换一帧
+  await status.clock.runFor(40);
+  expect((await sample()).hash).not.toBe(sphere.hash);
+  // 6.64 秒：停留在标记，之后 0.4 秒画面不变
+  await status.clock.runFor(5600);
+  const mark = await sample();
+  await status.clock.runFor(400);
+  expect((await sample()).hash).toBe(mark.hash);
+  // 8.04 秒：散开回到球体
+  await status.clock.runFor(1000);
+  const scattered = await sample();
+  expect(scattered.hash).not.toBe(mark.hash);
+  expect([sphere.lit, mark.lit, scattered.lit].every((lit) => lit > 0)).toBe(
+    true,
+  );
+  // 减少动态效果：另开一页并在加载前就开启，画面从一开始就是静止的标记，
+  // 与停留在标记时的画面一致，之后不再变化
+  const still = await context.newPage();
+  await still.emulateMedia({ reducedMotion: "reduce" });
+  await still.setViewportSize({ width: 320, height: 700 });
+  await still.goto(preview);
+  const stillCanvas = still
+    .getByRole("status", { name: "处理中" })
+    .locator("canvas");
+  await expect(stillCanvas).toBeVisible();
+  const stillSample = () =>
+    stillCanvas.evaluate((node: HTMLCanvasElement) => {
+      const data = node
+        .getContext("2d")!
+        .getImageData(0, 0, node.width, node.height).data;
+      let hash = 0;
+      for (let i = 3; i < data.length; i += 4)
+        hash = (hash * 31 + data[i]!) >>> 0;
+      return hash;
+    });
+  await expect.poll(stillSample).toBe(mark.hash);
+  await still.waitForTimeout(600);
+  expect(await stillSample()).toBe(mark.hash);
 });

@@ -294,7 +294,7 @@ Git 左右差异、统一差异和会话改动共用行底、行号、增删提�
 
 ### 状态与统计验收证据
 
-本类从 45 个定义收敛为 42 个定义，97 处直接调用完成对账。会话前导、副行和随行徽标共用 SessionActivityBadge，保留各视角的摆放位置。项目连接、会话待处理和工作流待确认改用 Badge。六处加载状态使用 Spinner，两套旧加载图标定义已移除。生产代码中旋转由 Spinner 和带旋转反馈的 RefreshButton 管理。对话信息流的工作指示使用点阵球 BrandOrb：逐帧旋转并周期性收拢为品牌标记，等待确认或离开视口时停帧；侧栏与其他加载位置仍用 Spinner。进度与用量的原生角色由 ProgressBar 和 UsageMeter 管理，含 JSX 条件角色及 createElement 的架构反例。[状态与进度门禁](../../tests/architecture/appearanceInventory.test.ts)
+本类从 45 个定义收敛为 42 个定义，97 处直接调用完成对账。会话前导、副行和随行徽标共用 SessionActivityBadge，保留各视角的摆放位置。项目连接、会话待处理和工作流待确认改用 Badge。六处加载状态使用 Spinner，两套旧加载图标定义已移除。生产代码中旋转由 Spinner 和带旋转反馈的 RefreshButton 管理。对话信息流的工作指示使用点阵球 BrandOrb：画面按帧预渲染、逐帧贴到一块画布上，周期性收拢为品牌标记，主线程占用与圆环相当；等待确认或离开视口时停帧，侧栏与其他加载位置仍用 Spinner。进度与用量的原生角色由 ProgressBar 和 UsageMeter 管理，含 JSX 条件角色及 createElement 的架构反例。[状态与进度门禁](../../tests/architecture/appearanceInventory.test.ts)
 
 | 共享规格 | 直接调用数 | 适用状态 |
 | --- | ---: | --- |

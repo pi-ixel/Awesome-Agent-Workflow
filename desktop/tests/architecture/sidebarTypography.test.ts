@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
 
@@ -102,5 +103,24 @@ it("项目侧栏和信息流通过同一运行指示器选择加载图形", () =
   );
   expect(indicator).toContain(
     "ui-icon-20 shrink-0 items-center justify-center text-brand",
+  );
+});
+
+it("点阵球只在当前会话的消息流里播放", () => {
+  // 点阵球逐帧渲染，只允许对话信息流的运行指示器使用；其他位置的运行状态用 CSS 圆环
+  const users = readdirSync("src", { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => /\.tsx?$/.test(file) && !file.endsWith(".d.ts"))
+    .filter((file) =>
+      /<BrandOrb\b/.test(readFileSync(join("src", file), "utf8")),
+    );
+  expect(users).toEqual(["plugins/project/ui/SessionRunningIndicator.tsx"]);
+  // 设置页的信息流预览不属于当前会话：进行中的指示停在首帧
+  const preview = readFileSync(
+    "src/plugins/project/ui/MessageStreamPicker.tsx",
+    "utf8",
+  );
+  expect(preview).toContain(
+    "workGroupShimmerPaused={turns[phase].running === true}",
   );
 });
