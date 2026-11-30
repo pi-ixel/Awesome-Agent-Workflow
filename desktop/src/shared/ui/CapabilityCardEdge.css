@@ -1,6 +1,7 @@
 .capability-card-motion {
   position: relative;
   overflow: clip;
+  isolation: isolate;
 }
 
 .capability-card-motion:has(> .capability-card-edge) {
@@ -9,63 +10,79 @@
     var(--color-capability-edge) 9%,
     var(--color-surface)
   );
-  background-color: var(--capability-fill, var(--capability-tint));
+  background-color: var(--capability-tint);
+}
+
+@media (prefers-reduced-transparency: no-preference) {
+  .capability-card-motion:has(> .capability-card-edge) {
+    background-image: linear-gradient(
+      140deg,
+      var(--color-capability-sheen),
+      transparent 58%
+    );
+    box-shadow: inset 0 1px 0 var(--color-capability-sheen);
+  }
 }
 
 .capability-card-edge {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
+  z-index: 1;
+  border-radius: inherit;
   pointer-events: none;
-  fill: none;
-  stroke: var(--color-capability-edge);
-  stroke-width: 2px;
+  box-shadow: inset 0 0 0 2px
+    color-mix(in srgb, var(--color-capability-edge) 11%, transparent);
+}
+
+.capability-card-edge > span {
+  position: absolute;
+  left: -40px;
+  top: -40px;
+  width: 80px;
+  height: 80px;
+  background: radial-gradient(
+    circle,
+    var(--color-capability-edge),
+    transparent 71%
+  );
   opacity: 0.8;
+  transform: translate(-100%, -100%);
 }
-
-.capability-card-edge rect {
-  x: 1px;
-  y: 1px;
-  width: calc(100% - 2px);
-  height: calc(100% - 2px);
-  rx: calc(var(--radius-popover) - 2px);
-}
-
-.capability-card-edge g {
-  stroke-dashoffset: calc(-0.13 * var(--edge-length));
-  stroke-linecap: round;
-}
-
-.capability-card-edge g rect {
-  stroke-opacity: 0.125;
-  stroke-dasharray: calc(var(--segment) / 2)
-    calc(var(--edge-length) - var(--segment)) calc(var(--segment) / 2) 0;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .capability-card-edge g {
-    animation: capability-edge-circuit var(--edge-duration) linear infinite;
+@media (prefers-reduced-motion: reduce) {
+  .capability-card-edge > span {
+    visibility: hidden;
   }
 }
-
-@keyframes capability-edge-circuit {
-  to {
-    stroke-dashoffset: calc(-1.13 * var(--edge-length));
-  }
+/* 只插值轻摆幅度，分数 DPI 下相邻卡片和开关保持原有的像素栅格。 */
+@property --capability-sway {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .capability-card-motion:hover .capability-card-content {
+    transform: translateX(calc(var(--capability-sway) * 2.5px))
+      rotate(calc(var(--capability-sway) * 1.1deg));
     animation: capability-card-sway 320ms ease-in-out;
   }
 }
 
 @keyframes capability-card-sway {
+  0%,
+  100% {
+    --capability-sway: 0;
+  }
   31% {
-    transform: translateX(2.5px) rotate(1.1deg);
+    --capability-sway: 1;
   }
   66% {
-    transform: translateX(-1.5px) rotate(-0.65deg);
+    --capability-sway: -0.6;
   }
+}
+
+@property --capability-description-x {
+  syntax: "<length>";
+  initial-value: 0px;
+  inherits: false;
 }

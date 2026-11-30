@@ -22,13 +22,10 @@ for (const theme of ["dark", "warm"]) {
           .click();
       const toggle = card.getByRole("switch");
       await expect(toggle).toBeChecked();
-      await expect(card).toHaveCSS(
-        "backdrop-filter",
-        "blur(8px) saturate(1.1)",
-      );
+      await expect(card).toHaveCSS("backdrop-filter", "none");
       await expect
         .poll(async () => (await color(card, "background-color"))[3])
-        .toBeCloseTo(0.78, 2);
+        .toBe(1);
       const fill = await color(card, "background-color");
       const blueShift = fill[2] - fill[0] - (surface[2] - surface[0]);
       expect(blueShift).toBeGreaterThan(8);
@@ -63,44 +60,63 @@ test("系统降低透明度时，启用卡片保留淡蓝实底和边框", async
 
 async function expectConstantSpeed(card: Locator) {
   const edge = card.locator(".capability-card-edge");
-  await expect(edge).toBeVisible();
+  await edge.scrollIntoViewIfNeeded();
   await expect
     .poll(() =>
-      edge.evaluate((svg) => {
-        const track = svg.querySelector("rect")!;
-        const motion = svg.querySelector("g")!.getAnimations()[0];
-        if (!motion) return 0;
-        const seconds = Number(motion.effect!.getTiming().duration) / 1000;
-        return track.getTotalLength() / seconds;
+      edge.locator("span").evaluate((light) => light.getAnimations().length),
+    )
+    .toBe(1);
+  await expect
+    .poll(() =>
+      edge.evaluate((edge) => {
+        const light = edge.firstElementChild;
+        if (!light) return false;
+        const animation = light.getAnimations()[0];
+        if (!(animation?.effect instanceof KeyframeEffect)) return false;
+        const { width, height } = edge.getBoundingClientRect();
+        const radius =
+          Math.min(
+            parseFloat(getComputedStyle(edge).borderTopLeftRadius),
+            width / 2,
+            height / 2,
+          ) - 1;
+        const straight = width - 2 - 2 * radius;
+        const perimeter =
+          2 * (width + height - 4 - 4 * radius) + 2 * Math.PI * radius;
+        const { duration, easing } = animation.effect.getTiming();
+        const steps = Number(/steps\((\d+)/.exec(easing ?? "")?.[1]);
+        if (
+          typeof duration !== "number" ||
+          steps !== Math.floor((duration * 30) / 1000) ||
+          Math.abs((perimeter * 1000) / duration - 80) > 0.1
+        )
+          return false;
+        // 按浏览器实际取样的帧检查直边和右上圆角，误差包含弧线分段近似。
+        animation.pause();
+        try {
+          return [straight / 2, straight + (Math.PI * radius) / 4].every(
+            (distance) => {
+              const frame = Math.floor((distance / perimeter) * steps);
+              animation.currentTime = ((frame + 0.5) * duration) / steps;
+              const d = (frame * perimeter) / steps;
+              const a = (d - straight) / radius - Math.PI / 2;
+              const x =
+                d <= straight
+                  ? 1 + radius + d
+                  : width - 1 - radius + radius * Math.cos(a);
+              const y = d <= straight ? 1 : 1 + radius + radius * Math.sin(a);
+              const transform = new DOMMatrixReadOnly(
+                getComputedStyle(light).transform,
+              );
+              return Math.hypot(transform.m41 - x, transform.m42 - y) < 0.5;
+            },
+          );
+        } finally {
+          animation.play();
+        }
       }),
     )
-    .toBeCloseTo(80, 1);
-  await expect(edge.locator("g")).toHaveCSS(
-    "animation-timing-function",
-    "linear",
-  );
-  const distances = await edge.evaluate((svg) => {
-    const track = svg.querySelector("rect")!;
-    const light = svg.querySelector("g rect")!;
-    const motion = svg.querySelector("g")!.getAnimations()[0]!;
-    const radius = parseFloat(getComputedStyle(track).rx);
-    const straight = track.getBBox().width - 2 * radius;
-    const perimeter = track.getTotalLength();
-    motion.pause();
-    const deltas = [straight / 2, straight + (Math.PI * radius) / 4].map(
-      (position) => {
-        const time =
-          (((position - perimeter * 0.13 + perimeter) % perimeter) / 80) * 1000;
-        motion.currentTime = time;
-        const before = parseFloat(getComputedStyle(light).strokeDashoffset);
-        motion.currentTime = time + 50;
-        return before - parseFloat(getComputedStyle(light).strokeDashoffset);
-      },
-    );
-    motion.play();
-    return deltas;
-  });
-  for (const distance of distances) expect(distance).toBeCloseTo(4, 1);
+    .toBe(true);
 }
 
 test.describe("分数缩放下的卡片开关", () => {
@@ -133,22 +149,26 @@ test.describe("分数缩放下的卡片开关", () => {
           );
         await Promise.allSettled(finite.map((animation) => animation.finished));
       });
+      // 固定流光相位，截图只比较悬停造成的变化。
       await page.addStyleTag({
         content:
           ".capability-card-content { animation-play-state: paused !important; }",
       });
-      // 固定流光相位，截图只比较悬停造成的变化。
-      await page.evaluate(() =>
-        document.getAnimations().forEach((animation) => {
-          if (
-            animation instanceof CSSAnimation &&
-            animation.animationName === "capability-edge-circuit"
-          ) {
-            animation.pause();
-            animation.currentTime = 0;
-          }
-        }),
-      );
+      await page
+        .locator(".capability-card-edge > span")
+        .evaluateAll((lights) => {
+          for (const light of lights)
+            for (const animation of light.getAnimations()) {
+              animation.playbackRate = 0;
+              animation.currentTime = 0;
+            }
+        });
+      if (section === "技能") {
+        await expect(target.getByText(/^审查发布准备/)).not.toHaveAttribute(
+          "style",
+          /--description-offset/,
+        );
+      }
       const positions = () =>
         page
           .locator(
@@ -160,6 +180,12 @@ test.describe("分数缩放下的卡片开关", () => {
               return [x, y, width, height];
             }),
           );
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
       const initial = await positions();
       const before = await neighbor.screenshot();
       const neighborTrack = neighbor.getByRole("switch").locator("+ span");
@@ -183,8 +209,19 @@ test.describe("分数缩放下的卡片开关", () => {
           }, phase);
         if (phase === 0.31) expect(shift).toBeGreaterThanOrEqual(2);
         else expect(shift).toBeLessThanOrEqual(-1);
+
         expect(await positions()).toEqual(initial);
         expect((await neighbor.screenshot()).equals(before)).toBe(true);
+      }
+      if (section === "技能") {
+        const description = target.getByText(/^审查发布准备/);
+        await expect
+          .poll(() =>
+            description.evaluate((node) =>
+              parseFloat(getComputedStyle(node).translate),
+            ),
+          )
+          .toBeLessThan(-1);
       }
       const toggle = target.getByRole("switch");
       await toggle.press("Space");
@@ -194,6 +231,7 @@ test.describe("分数缩放下的卡片开关", () => {
         const motions = input.parentElement!.getAnimations({ subtree: true });
         await Promise.allSettled(motions.map((motion) => motion.finished));
       });
+
       expect(await positions()).toEqual(initial);
       expect((await neighborTrack.screenshot()).equals(switchBefore)).toBe(
         true,
@@ -225,7 +263,16 @@ test("技能与 MCP 卡片沿圆角等速流动，跟随开关、卡片宽度和
     const content = card.locator(".capability-card-content");
     await expect(content).toHaveCSS("animation-iteration-count", "1");
     await expect(content).toHaveCSS("animation-name", "capability-card-sway");
-    await expect(content).toHaveCSS("transform", "none");
+    await expect
+      .poll(() =>
+        content.evaluate((node) => {
+          const transform = getComputedStyle(node).transform;
+          return (
+            transform === "none" || new DOMMatrixReadOnly(transform).isIdentity
+          );
+        }),
+      )
+      .toBe(true);
     await expect(card).toHaveCSS("transform", "none");
     await toggle.press("Space");
     await expectConstantSpeed(card);
@@ -238,8 +285,79 @@ test("技能与 MCP 卡片沿圆角等速流动，跟随开关、卡片宽度和
     "animation-name",
     "none",
   );
-  await expect(browser.locator(".capability-card-edge g")).toHaveCSS(
-    "animation-name",
-    "none",
+  await expect(browser.locator(".capability-card-edge > span")).toHaveCount(0);
+});
+
+test("离屏、隐藏页面和减少动态效果时停绘，恢复后继续流动", async ({ page }) => {
+  await page.goto(
+    "/tests/visual/sidebarTypographyFixture.html?collections&skill-cards",
   );
+  const edge = page.locator(".capability-card-edge").first();
+  await expect(edge).toBeVisible();
+  const light = edge.locator("span");
+  const expectMoving = async () => {
+    await expect
+      .poll(() => light.evaluate((el) => el.getAnimations()[0]?.playState))
+      .toBe("running");
+    const transform = await light.evaluate(
+      (el) => getComputedStyle(el).transform,
+    );
+    await expect
+      .poll(() => light.evaluate((el) => getComputedStyle(el).transform))
+      .not.toBe(transform);
+  };
+  const expectStopped = async () => {
+    await expect(light).toHaveCount(0);
+    await expect(edge).toHaveCSS("clip-path", "none");
+  };
+  await expectMoving();
+  const writes = await edge.evaluate(async (node) => {
+    let count = 0;
+    const observer = new MutationObserver((records) => {
+      count += records.length;
+    });
+    observer.observe(node, {
+      subtree: true,
+      attributes: true,
+      childList: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 240));
+    observer.disconnect();
+    return count;
+  });
+  expect(writes).toBe(0);
+  await edge.evaluate(async (node) => {
+    const gone = new Promise<void>((resolve) => {
+      const observer = new IntersectionObserver(([entry]) => {
+        if (!entry?.isIntersecting) {
+          observer.disconnect();
+          resolve();
+        }
+      });
+      observer.observe(node);
+    });
+    node.style.transform = "translateX(300vw)";
+    await gone;
+  });
+  await expectStopped();
+  await edge.evaluate((node) => node.style.removeProperty("transform"));
+  await expectMoving();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expectStopped();
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expectMoving();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(edge.locator("span")).toBeHidden();
+  await expectStopped();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expectMoving();
 });

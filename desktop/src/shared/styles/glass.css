@@ -95,26 +95,6 @@ html.theme-glass {
   }
 }
 
-/* 能力卡以局部磨砂标记启用状态，文字与边框始终绘制在采样层之上。 */
-@supports (backdrop-filter: blur(1px)) {
-  @media (prefers-reduced-transparency: no-preference) {
-    .capability-card-motion:has(> .capability-card-edge) {
-      --capability-fill: color-mix(
-        in srgb,
-        var(--capability-tint) 78%,
-        transparent
-      );
-      background-image: linear-gradient(
-        140deg,
-        var(--color-capability-sheen),
-        transparent 58%
-      );
-      box-shadow: inset 0 1px 0 var(--color-capability-sheen);
-      backdrop-filter: blur(8px) saturate(110%);
-    }
-  }
-}
-
 /* 降低透明度偏好优先于装饰，不改写用户保存的开关。 */
 @media (prefers-reduced-transparency: reduce) {
   html.theme-glass {

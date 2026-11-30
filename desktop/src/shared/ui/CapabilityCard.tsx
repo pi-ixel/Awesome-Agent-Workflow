@@ -39,10 +39,11 @@ export function CapabilityCard({
   const viewport = useRef<HTMLSpanElement>(null);
   const text = useRef<HTMLSpanElement>(null);
   const [overflow, setOverflow] = useState(0);
+  const [isReading, setIsReading] = useState(false);
   useLayoutEffect(() => {
     const clip = viewport.current;
     const content = text.current;
-    if (!clip || !content) return;
+    if (!isReading || !clip || !content) return;
     const measure = () =>
       setOverflow(Math.max(0, content.offsetWidth - clip.clientWidth));
     measure();
@@ -51,7 +52,7 @@ export function CapabilityCard({
     observer.observe(clip);
     observer.observe(content);
     return () => observer.disconnect();
-  }, [description]);
+  }, [description, isReading]);
   const animation = {
     "--description-offset": `-${overflow}px`,
     "--description-duration": `${Math.max(1200, overflow * 28)}ms`,
@@ -72,6 +73,17 @@ export function CapabilityCard({
   return (
     <article
       aria-label={name}
+      onMouseEnter={() => setIsReading(true)}
+      onMouseLeave={(event) =>
+        setIsReading(event.currentTarget.contains(document.activeElement))
+      }
+      onFocus={() => setIsReading(true)}
+      onBlur={(event) =>
+        setIsReading(
+          event.currentTarget.contains(event.relatedTarget) ||
+            event.currentTarget.matches(":hover"),
+        )
+      }
       className="capability-card-motion group/capability-card grid h-full min-w-0 grid-rows-[auto_auto_auto] gap-1.5 rounded-popover border border-line bg-surface px-3 py-2.5 transition-colors hover:border-line-strong focus-within:border-line-strong"
     >
       {isEnabled && <CapabilityCardEdge />}
@@ -102,7 +114,7 @@ export function CapabilityCard({
           style={overflow > 0 ? animation : undefined}
           className={
             overflow > 0
-              ? "inline-block whitespace-nowrap transition-transform duration-0 ease-linear motion-safe:group-hover/capability-card:translate-x-(--description-offset) motion-safe:group-hover/capability-card:duration-(--description-duration) motion-safe:group-has-[button:focus-visible]/capability-card:translate-x-(--description-offset) motion-safe:group-has-[button:focus-visible]/capability-card:duration-(--description-duration)"
+              ? "inline-block whitespace-nowrap motion-safe:group-hover/capability-card:translate-x-(--capability-description-x) motion-safe:group-has-[button:focus-visible]/capability-card:translate-x-(--capability-description-x) transition-[--capability-description-x] duration-0 ease-linear motion-safe:group-hover/capability-card:[--capability-description-x:var(--description-offset)] motion-safe:group-hover/capability-card:duration-(--description-duration) motion-safe:group-has-[button:focus-visible]/capability-card:[--capability-description-x:var(--description-offset)] motion-safe:group-has-[button:focus-visible]/capability-card:duration-(--description-duration)"
               : "inline-block whitespace-nowrap"
           }
         >

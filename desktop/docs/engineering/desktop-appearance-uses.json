@@ -298,7 +298,6 @@
   ],
   "shared/ui/Breadcrumb.tsx": ["Breadcrumb · <button>"],
   "shared/ui/Callout.tsx": ["ToneIcon · 内嵌图形"],
-  "shared/ui/CapabilityCardEdge.tsx": ["CapabilityCardEdge · <svg>"],
   "shared/ui/ContextMenu.tsx": [
     "ContextMenu · 原生 role=dialog",
     "ContextMenu · 原生 role=menu",
