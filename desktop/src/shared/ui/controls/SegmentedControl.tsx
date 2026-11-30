@@ -15,6 +15,7 @@ export function SegmentedControl<T extends string | number>({
   onChange,
   warnValue,
   tabs = false,
+  fullWidth = false,
   appearance = "default",
 }: {
   readonly groupLabel: string;
@@ -28,6 +29,7 @@ export function SegmentedControl<T extends string | number>({
   readonly onChange: (next: T) => void;
   readonly warnValue?: T;
   readonly tabs?: boolean;
+  readonly fullWidth?: boolean;
   readonly appearance?: "default" | "quiet";
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -93,7 +95,7 @@ export function SegmentedControl<T extends string | number>({
       ref={containerRef}
       role={tabs ? "tablist" : "group"}
       aria-label={groupLabel}
-      className={`relative inline-flex max-w-full flex-wrap gap-0.5 rounded-pill p-0.5 ${
+      className={`relative inline-flex ${fullWidth ? "w-full" : ""} max-w-full flex-wrap gap-0.5 rounded-pill p-0.5 ${
         appearance === "quiet"
           ? "bg-transparent"
           : "bg-base ring-1 ring-inset ring-line"
@@ -158,7 +160,7 @@ export function SegmentedControl<T extends string | number>({
                   }
                 : undefined
             }
-            className={`relative z-10 inline-flex min-h-6 shrink-0 items-center rounded-pill border px-3 text-ui-caption leading-none transition-colors ${keyboardFocusClass} ${
+            className={`relative z-10 inline-flex ${fullWidth ? "flex-1 justify-center" : ""} min-h-6 shrink-0 items-center rounded-pill border px-3 text-ui-caption leading-none transition-colors ${keyboardFocusClass} ${
               selected && option.value === warnValue
                 ? showStaticSurface
                   ? "border-warn-line bg-warn-bg/70 font-medium text-warn-ink"

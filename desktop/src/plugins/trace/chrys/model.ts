@@ -236,7 +236,15 @@ export function parseChrysTrace(
     if (attempt) exchanges.set(key(source, attempt), s);
     s.model = str(p.response_model) ?? str(p.request_model) ?? s.model;
     s.provider = str(p.provider) ?? s.provider;
-    s.start ??= instant(p.started_at ?? e.occurred_at);
+    const finishedAt = instant(e.occurred_at);
+    const elapsed = num(p.duration_ms);
+    s.start ??=
+      instant(p.started_at) ??
+      (e.event_type === "model.exchange.started"
+        ? finishedAt
+        : finishedAt != null && elapsed != null && elapsed >= 0
+          ? finishedAt - elapsed
+          : undefined);
     if (e.event_type === "model.exchange.finished") {
       s.status = outcome(p.outcome);
       const usage = fields(fields(p.usage).normalized);

@@ -6,6 +6,42 @@ import { openTrace } from "../../../src/plugins/trace/service.ts";
 import { TracePanel } from "../../../src/plugins/trace/ui/TracePanel.tsx";
 import { createTraceHost } from "../../../src/plugins/host/adapters/trace.ts";
 import { StepDetail } from "../../../src/plugins/trace/ui/StepDetail.tsx";
+import { openChrysTrace } from "../../../src/plugins/trace/chrys/reader.ts";
+import { chrysFixture } from "./chrysFixture.ts";
+
+it("切换工作台标签后保留原先查看的轮次", async () => {
+  const read = vi.fn(() => Promise.resolve(chrysFixture()));
+  const service = {
+    open: (target: Parameters<TraceHost["sources"]>[0]) =>
+      openChrysTrace(read, target),
+  };
+  const watch = () => () => {};
+  const panel = (visible: boolean) => (
+    <TracePanel
+      visible={visible}
+      target={{
+        sessionId: "s",
+        cwd: "local",
+        workspacePath: "project",
+        agentId: "chrys",
+        agentKey: "chrys",
+      }}
+      service={service}
+      watch={watch}
+    />
+  );
+  const view = render(panel(true));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "第 2 轮 · 你好" }),
+  );
+  expect(await screen.findByText("你好！")).toBeVisible();
+  view.rerender(panel(false));
+  expect(screen.queryByRole("region", { name: "轨迹" })).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  view.rerender(panel(true));
+  expect(await screen.findByText("你好！")).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+});
 
 it("打开详情时合并正文读取，思考内容等展开后再读取", async () => {
   const blocks = Array.from({ length: 17 }, (_, index) => ({
@@ -47,7 +83,7 @@ it("打开详情时合并正文读取，思考内容等展开后再读取", asyn
     },
   });
   expect(screen.queryByText("片段7")).toBeNull();
-  fireEvent.click(screen.getByText("思考"));
+  fireEvent.click(screen.getByText("思考过程"));
   await screen.findByText("片段7");
   expect(invoke).toHaveBeenCalledTimes(2);
   expect(invoke.mock.calls[1]?.[1]).toMatchObject({ request: { blocks: [7] } });

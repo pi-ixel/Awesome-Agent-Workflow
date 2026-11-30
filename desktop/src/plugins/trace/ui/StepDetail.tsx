@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import {
   toolStatus,
   toolLocation,
@@ -9,8 +9,11 @@ import type { TraceReader } from "../service.ts";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
-
+import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
+import { SparklesIcon, MessageCircleIcon } from "../../../shared/ui/icons.tsx";
 import { StatusLabel } from "./TraceStatus.tsx";
+
+const Markdown = lazy(() => import("react-markdown"));
 
 type DetailRetries = Set<() => Promise<void>>;
 
@@ -36,7 +39,7 @@ export function Fold({
       onOpenChange={setOpen}
       summary={title}
       layout="row"
-      className="my-2 rounded-control border border-line bg-surface px-2"
+      className="my-2 rounded-popover border border-line bg-surface px-3"
     >
       {open && <div className="border-t border-line px-3 py-2">{children}</div>}
     </Disclosure>
@@ -45,11 +48,13 @@ export function Fold({
 function Content({
   entry,
   index,
+  formatted = false,
   reader,
   retries,
 }: {
   entry: Ref;
   index?: number;
+  formatted?: boolean;
   reader: TraceReader;
   retries: DetailRetries;
 }) {
@@ -87,64 +92,129 @@ function Content({
     };
   }, [key, source, at, fingerprint, index, reader, retries]);
   return (
-    <div>
-      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-sm">
-        {value ?? "正在读取…"}
-      </pre>
-      {value && <CopyButton iconOnly getText={() => value} />}
+    <div className="trace-value group flex min-w-0 flex-1 items-start gap-2">
+      {formatted && value != null ? (
+        <div className="min-w-0 flex-1 space-y-2 break-words leading-relaxed [&_code]:rounded-control [&_code]:bg-raised [&_code]:px-1 [&_li]:ml-4 [&_ol]:list-decimal [&_pre]:overflow-auto [&_ul]:list-disc">
+          <Suspense
+            fallback={<pre className="whitespace-pre-wrap">{value}</pre>}
+          >
+            <Markdown
+              skipHtml
+              disallowedElements={["img", "a"]}
+              unwrapDisallowed
+            >
+              {value}
+            </Markdown>
+          </Suspense>
+        </div>
+      ) : (
+        <pre className="min-w-0 flex-1 max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-sm">
+          {value ?? "正在读取…"}
+        </pre>
+      )}
+      {value && (
+        <CopyButton iconOnly revealOnHover={formatted} getText={() => value} />
+      )}
     </div>
   );
 }
-export function Metrics({ items }: { items: [string, string, string?][] }) {
-  if (items.every(([, value]) => value === "未知")) return null;
+export function Metrics({
+  items,
+  action,
+}: {
+  items: [string, string, string?][];
+  action?: ReactNode;
+}) {
+  if (!action && items.every(([, value]) => value === "未知")) return null;
   return (
-    <dl className="my-3 grid grid-cols-2 gap-2 @min-[40rem]/trace:grid-cols-4">
-      {items
-        .filter(([, value]) => value !== "未知")
-        .map(([name, value, extra]) => (
-          <div
-            key={name}
-            className="min-w-0 rounded-control border border-line p-2"
-          >
-            <dt className="text-ui-caption text-ink-mute">{name}</dt>
-            <dd className="break-words text-ui-base font-semibold">{value}</dd>
-            {extra && (
-              <dd className="text-ui-caption text-ink-mute">{extra}</dd>
-            )}
-          </div>
-        ))}
-    </dl>
+    <div className="flex flex-wrap items-center gap-2 rounded-popover border border-line bg-surface px-3 py-2">
+      <dl className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
+        {items
+          .filter(([, value]) => value !== "未知")
+          .map(([name, value, extra]) => (
+            <div
+              key={name}
+              data-hint={extra}
+              className="flex min-w-0 flex-wrap items-baseline gap-1.5"
+            >
+              <dt className="text-ui-caption text-ink-mute">{name}</dt>
+              <dd className="break-words text-ui-base font-semibold">
+                {value}
+              </dd>
+              {extra &&
+                (!action ||
+                  items.filter(([, v]) => v !== "未知").length < 4) && (
+                  <dd className="text-ui-caption text-ink-mute">{extra}</dd>
+                )}
+            </div>
+          ))}
+      </dl>
+      {action}
+    </div>
   );
 }
 export function StepDetail({
   user,
+  childUser,
   step,
   reader,
   retries,
   focus,
   onAgent,
   active,
+  onTimeline,
+  isChrys,
   replies,
 }: {
   replies?: Ref[];
+  onTimeline?: () => void;
+  isChrys?: boolean;
   active?: ReadonlySet<string>;
   user?: Ref;
+  childUser?: Ref;
   step?: Step;
   reader: TraceReader;
   retries: DetailRetries;
   focus?: string;
   onAgent: (id: string) => void;
 }) {
+  const [mode, setMode] = useState("formatted");
+  const cache = step?.usage?.cache_read_input_tokens;
+  const input = step?.usage?.input_tokens;
+  const blocks =
+    step?.rows.flatMap((ref) =>
+      (ref.row.blocks ?? []).map((block) => ({ ref, block })),
+    ) ?? [];
+  const output = blocks.filter(({ block }) => block.type === "text");
+  const hasOutput = output.length > 0;
   return (
-    <article className="min-w-0 space-y-3 p-3 text-ui-sm">
+    <article className="min-w-0 space-y-3 text-ui-base">
       {step && (
         <>
-          <h3 className="text-ui-base font-semibold">{step.title}</h3>
-          {step.status && <StatusLabel status={step.status} />}
+          <h3 className="text-ui-settings-title font-semibold leading-tight tracking-tight">
+            {step.title}
+          </h3>
+
           <Metrics
+            action={
+              onTimeline && (
+                <TextLink
+                  className="ml-auto text-info-ink"
+                  onClick={onTimeline}
+                >
+                  查看时间线 ↗
+                </TextLink>
+              )
+            }
             items={[
               ["调用耗时", duration(step.metric?.duration_ms)],
               ["首 Token", duration(step.metric?.ttft_ms)],
+              [
+                "缓存命中率",
+                isChrys && input && cache != null && cache <= input
+                  ? ((100 * cache) / input).toFixed(1) + "%"
+                  : "未知",
+              ],
               [
                 "Token 用量",
                 step.usage?.input_tokens != null &&
@@ -173,12 +243,16 @@ export function StepDetail({
         </>
       )}
       {user && (
-        <section>
-          <h4 className="font-medium">
-            LLM Input ·{" "}
-            {step?.source.startsWith("agent-") ? "子代理输入" : "本轮用户输入"}
-          </h4>
+        <section className="trace-query flex items-start gap-2 rounded-popover border border-info-line bg-info-bg px-3 py-2.5">
+          <MessageCircleIcon className="ui-icon-14 mt-1 shrink-0 text-info-ink" />
+          <h4 className="mt-0.5 shrink-0 font-medium text-ink">用户提问</h4>
           <Content reader={reader} retries={retries} entry={user} />
+        </section>
+      )}
+      {childUser && (
+        <section className="rounded-popover border border-line bg-surface p-3">
+          <h4 className="font-medium">子代理输入</h4>
+          <Content reader={reader} retries={retries} entry={childUser} />
         </section>
       )}
       {replies?.map((r) => (
@@ -189,51 +263,65 @@ export function StepDetail({
       ))}
       {step && (
         <>
-          {step.rows.some((r) =>
-            r.row.blocks?.some(
-              (b) => b.type === "text" || b.type === "thinking",
-            ),
-          ) && (
-            <section>
-              <h4 className="font-medium">LLM Output</h4>
-              {step.rows.flatMap((ref) =>
-                (ref.row.blocks ?? []).map((b) => {
-                  const key = ref.source + ref.row.at + ":" + b.index;
-                  if (b.type === "text")
-                    return (
-                      <Content
-                        key={key}
-                        reader={reader}
-                        retries={retries}
-                        entry={ref}
-                        index={b.index}
-                      />
-                    );
-                  if (b.type === "thinking")
-                    return (
-                      <Fold key={key} title="思考">
-                        <Content
-                          reader={reader}
-                          retries={retries}
-                          entry={ref}
-                          index={b.index}
-                        />
-                      </Fold>
-                    );
-                  return null;
-                }),
-              )}
+          {blocks
+            .filter(({ block }) => block.type === "thinking")
+            .map(({ ref, block }) => (
+              <Fold
+                key={JSON.stringify([ref.source, ref.row.at, block.index])}
+                title="思考过程"
+              >
+                <Content
+                  reader={reader}
+                  retries={retries}
+                  entry={ref}
+                  index={block.index}
+                />
+              </Fold>
+            ))}
+          {hasOutput && (
+            <section className="overflow-hidden rounded-popover border border-line bg-surface">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
+                <h4 className="flex items-center gap-2 font-semibold">
+                  <SparklesIcon className="ui-icon-16 text-info-ink" />
+                  核心输出
+                </h4>
+                <SegmentedControl
+                  groupLabel="输出视图"
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: "formatted", label: "排版视图" },
+                    { value: "raw", label: "原文视图" },
+                  ]}
+                />
+              </div>
+              <div className="trace-output space-y-3 p-4">
+                {output.map(({ ref, block }) => (
+                  <Content
+                    key={JSON.stringify([ref.source, ref.row.at, block.index])}
+                    reader={reader}
+                    retries={retries}
+                    entry={ref}
+                    index={block.index}
+                    formatted={mode === "formatted"}
+                  />
+                ))}
+              </div>
             </section>
           )}
           {step.tools.length > 0 && (
             <section>
-              <h4 className="font-medium">Tool Calls</h4>
+              <h4 className="font-medium">工具调用</h4>
               {step.tools.map((t) => {
                 const status = toolStatus(t, active);
                 return (
                   <Fold
                     key={toolLocation(t)}
-                    initial={focus === toolLocation(t)}
+                    initial={
+                      focus === toolLocation(t) ||
+                      status === "failed" ||
+                      (!hasOutput && t === step.tools[0])
+                    }
                     title={
                       <>
                         {t.block.name ?? "工具"} ·{" "}
@@ -244,7 +332,7 @@ export function StepDetail({
                     }
                   >
                     {t.hasArgs !== false && (
-                      <Fold title="ARGS" initial={focus === toolLocation(t)}>
+                      <Fold title="参数" initial={focus === toolLocation(t)}>
                         <Content
                           reader={reader}
                           retries={retries}
@@ -254,7 +342,14 @@ export function StepDetail({
                       </Fold>
                     )}
                     {t.result && (
-                      <Fold title="RESULT" initial={focus === toolLocation(t)}>
+                      <Fold
+                        title="结果"
+                        initial={
+                          focus === toolLocation(t) ||
+                          status === "failed" ||
+                          (!hasOutput && t === step.tools[0])
+                        }
+                      >
                         <Content
                           reader={reader}
                           retries={retries}
