@@ -74,6 +74,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import type { ApprovalMode } from "../../types.ts";
@@ -177,6 +178,7 @@ export interface ChatInputProps {
   readonly compact?: boolean;
   readonly hideDetails?: boolean;
   readonly queue?: ReactNode;
+  readonly composerDecoration?: (input: RefObject<HTMLTextAreaElement | null>) => ReactNode;
   /** 卡片最上面一行（如工作流节点会话的那一条），排在排队消息上面。 */
   readonly header?: ReactNode;
   readonly fileCandidates?: FileCandidates;
@@ -224,6 +226,7 @@ export function ChatInput({
   compact = false,
   hideDetails = false,
   queue,
+  composerDecoration,
   header,
   fileCandidates,
   fileCandidateGroups,
@@ -1290,6 +1293,13 @@ export function ChatInput({
       className="relative shrink-0"
       style={compact ? undefined : { padding: "0 16px 16px" }}
     >
+      {!compact && composerDecoration && (
+        <div
+          className={`composer-decoration pointer-events-none absolute inset-x-4 top-0 mx-auto transition-[max-width] duration-150 ease-out ${widthClass}`}
+        >
+          {composerDecoration(textareaRef)}
+        </div>
+      )}
       {!hideDetails && slash !== null ? (
         <div className="absolute inset-x-4 bottom-full mb-1 z-30">
           <div

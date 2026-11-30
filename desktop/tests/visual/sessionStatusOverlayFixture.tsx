@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { cloneElement, useEffect, useState } from "react";
 import { createStorageSettings } from "../../src/plugins/diagnostics/ui/StorageSettings.tsx";
 import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
 import { createStore } from "zustand";
@@ -6,6 +7,7 @@ import { createProjectForeground } from "../../src/plugins/project/conversation/
 import type { SessionItem } from "../../src/plugins/project/conversation/types.ts";
 import { SessionView } from "../../src/plugins/project/conversation/ui/SessionView.tsx";
 import { FullViewHost } from "../../src/plugins/workbench/ui/right-panel/FullViewHost.tsx";
+import type { ComposerPetPose } from "../../src/plugins/project/conversation/ui/ComposerPet.tsx";
 import type { SessionStatusViewState } from "../../src/plugins/project/types.ts";
 import { ProjectPreferencesContext } from "../../src/plugins/project/ui/preferencesView.tsx";
 import {
@@ -37,20 +39,22 @@ const path = "D:/status-overlay";
 const preferences = createTestProjectPreferences();
 preferences.setChatWidth("full");
 const items: SessionItem[] = [];
-const queryCount = new URLSearchParams(location.search).has("long-navigation") ? 90 : 12;
+const isPetPreview = params.has("composer-pet");
+const isPetBenchmark = params.has("measure-pet");
+const queryCount = params.has("long-navigation") ? 90 : isPetPreview ? 1 : 12;
 for (let i = 0; i < queryCount; i++) {
   items.push({
     kind: "user",
     id: `user-${i}`,
-    text: `检查第 ${i + 1} 项`,
+    text: isPetPreview ? "帮我查看一下项目里的文件。" : `检查第 ${i + 1} 项`,
     createdAt: "",
   });
   items.push({
     kind: "assistant",
     id: `assistant-${i}`,
-    text: "这段会话正文用于检查悬浮状态卡切换时，消息是否保持原来的换行和阅读位置。".repeat(
-      7,
-    ),
+    text: isPetPreview
+      ? "可以。点顶部按钮预览八种姿态，或选「自动跟随」后在输入框里打字。"
+      : "这段会话正文用于检查悬浮状态卡切换时，消息是否保持原来的换行和阅读位置。".repeat(7),
     isStreaming: false,
     createdAt: "",
   });
@@ -218,11 +222,88 @@ const queryGit = () => ({
 const conversation = (
   <SessionView
     queryGit={queryGit}
+    showComposerPet={isPetPreview && !params.has("no-pet")}
     openArchiveSettings={archive ? () => {
       document.documentElement.dataset.openedArchiveSettings = "true";
     } : undefined}
   />
 );
+
+function setPreviewTool(isRunning: boolean) {
+  if (!isPetBenchmark) {
+    foreground.view.session.setState({
+      isAgentRunning: isRunning,
+      turnState: isRunning ? "running" : "idle",
+    });
+  }
+  foreground.view.runtime.getState().handleSessionEvent({
+    type: "tool_call_update",
+    sessionId: "sample",
+    toolCallId: "preview-tool",
+    status: isRunning ? "in_progress" : "completed",
+  });
+}
+
+function PetPreview() {
+  const [isPetEnabled, setPetEnabled] = useState(!params.has("no-pet"));
+  const [previewPose, setPreviewPose] = useState<ComposerPetPose>();
+  useEffect(() => {
+    if (!isPetBenchmark) return;
+    function togglePet(event: Event) {
+      if (event instanceof CustomEvent && typeof event.detail === "boolean")
+        setPetEnabled(event.detail);
+    }
+    function triggerTool(event: Event) {
+      if (event instanceof CustomEvent && typeof event.detail === "boolean")
+        setPreviewTool(event.detail);
+    }
+    function triggerTurn(event: Event) {
+      if (!(event instanceof CustomEvent)) return;
+      const state: unknown = event.detail;
+      if (state !== "idle" && state !== "running" && state !== "waiting" && state !== "completed" && state !== "failed") return;
+      foreground.view.session.setState({
+        isAgentRunning: state === "running" || state === "waiting",
+        isAwaitingUser: state === "waiting",
+        turnState: state === "waiting" ? "running" : state,
+      });
+    }
+    window.addEventListener("fixture-pet-enabled", togglePet);
+    window.addEventListener("fixture-pet-tool", triggerTool);
+    window.addEventListener("fixture-pet-turn", triggerTurn);
+    return () => {
+      window.removeEventListener("fixture-pet-enabled", togglePet);
+      window.removeEventListener("fixture-pet-tool", triggerTool);
+      window.removeEventListener("fixture-pet-turn", triggerTurn);
+    };
+  }, []);
+
+  return (
+    <div className="flex h-screen flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+        <ActionButton size="compact" tone={previewPose === undefined ? "primary" : "secondary"} onClick={() => setPreviewPose(undefined)}>
+          自动跟随
+        </ActionButton>
+        {([
+          ["resting", "待机趴姿"],
+          ["typing", "用户输入"],
+          ["thinking", "Agent 思考"],
+          ["working", "执行工具"],
+          ["waiting", "等待授权"],
+          ["completed", "任务完成"],
+          ["failed", "执行异常"],
+          ["sleeping", "长时间空闲"],
+        ] as const).map(([pose, label]) => (
+          <ActionButton key={pose} size="compact" tone={previewPose === pose ? "primary" : "secondary"} onClick={() => setPreviewPose(pose)}>
+            {label}
+          </ActionButton>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1">
+        {cloneElement(conversation, { showComposerPet: isPetEnabled, composerPetPose: previewPose })}
+      </div>
+    </div>
+  );
+}
 const { Monitor: StorageNoticeMonitor } = createStorageSettings(
   {
     storage: () => Promise.resolve([{
@@ -354,6 +435,8 @@ createRoot(document.getElementById("root")!).render(
       {params.has("model-brand-icons") && <HintTooltip />}
       {NavigationDetails ? <NavigationDetails /> : params.has("right-panel") ? (
         <RightPanelFixture />
+      ) : isPetPreview ? (
+        <PetPreview />
       ) : params.has("stream-playback") ? (
         <WorkbenchContext.Provider value={streamWorkbench}>
           <div className="h-screen">{conversation}</div>
