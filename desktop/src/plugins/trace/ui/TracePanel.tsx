@@ -110,12 +110,12 @@ export function TracePanel({
         : [],
     [m],
   );
+  const selectedStep = m?.steps.find((s) => s.id === selection?.step);
   const round =
-    rounds.find((r) => r.id === selection?.round) ??
+    rounds.find((r) => r.id === (selectedStep?.round ?? selection?.round)) ??
     m?.rounds.at(-1) ??
     rounds.at(-1);
-  const step =
-    m?.steps.find((s) => s.id === selection?.step) ?? round?.steps.at(-1);
+  const step = selectedStep ?? round?.steps.at(-1);
   const choose = (s: Step, focus?: string, childSource?: string) => {
     setSelection({ round: s.round, step: s.id, focus, childSource });
     setTab("Trace");
@@ -129,8 +129,9 @@ export function TracePanel({
       ? child.steps
       : (round?.steps ?? []);
   const [roundLimit, setRoundLimit] = useState(100);
-  const shown = rounds.slice(-roundLimit);
-  if (round && !shown.includes(round)) shown.unshift(round);
+  const shown = rounds.filter(
+    (r, i) => i < roundLimit || r === round || r === m?.orphan,
+  );
   const fileList = m?.files ?? [],
     [limit, setLimit] = useState(100);
   const numbers = useMemo(
@@ -218,42 +219,39 @@ export function TracePanel({
                     )}
                   </div>
                   <div className="hidden space-y-1 @min-[36rem]/trace:block">
-                    {shown
-                      .slice()
-                      .reverse()
-                      .map((r) => (
-                        <div key={r.id}>
-                          <NavigationRow
-                            layout="tree"
-                            aria-expanded={round === r}
-                            className="w-full truncate rounded-control p-2 text-left text-ui-sm font-medium hover:bg-raised"
-                            onClick={() => setSelection({ round: r.id })}
-                          >
-                            {roundName(r.id)} · {r.title}
-                          </NavigationRow>
-                          {round === r &&
-                            steps.map((s, i) => (
-                              <NavigationRow
-                                layout="tree"
-                                key={s.id}
-                                aria-current={step === s}
-                                className="block w-full truncate rounded-control p-1.5 pl-4 text-left text-ui-sm hover:bg-raised aria-current:bg-raised"
-                                onClick={() =>
-                                  choose(s, undefined, selection?.childSource)
-                                }
-                              >
-                                {i + 1} · {s.title}
-                              </NavigationRow>
-                            ))}
-                        </div>
-                      ))}
+                    {shown.map((r) => (
+                      <div key={r.id}>
+                        <NavigationRow
+                          layout="tree"
+                          aria-expanded={round === r}
+                          className="w-full truncate rounded-control p-2 text-left text-ui-sm font-medium hover:bg-raised"
+                          onClick={() => setSelection({ round: r.id })}
+                        >
+                          {roundName(r.id)} · {r.title}
+                        </NavigationRow>
+                        {round === r &&
+                          steps.map((s, i) => (
+                            <NavigationRow
+                              layout="tree"
+                              key={s.id}
+                              aria-current={step === s}
+                              className="block w-full truncate rounded-control p-1.5 pl-4 text-left text-ui-sm hover:bg-raised aria-current:bg-raised"
+                              onClick={() =>
+                                choose(s, undefined, selection?.childSource)
+                              }
+                            >
+                              {i + 1} · {s.title}
+                            </NavigationRow>
+                          ))}
+                      </div>
+                    ))}
                   </div>
-                  {roundLimit < rounds.length && (
+                  {shown.length < rounds.length && (
                     <TextLink
                       className="p-2 text-ui-sm underline"
                       onClick={() => setRoundLimit((n) => n + 100)}
                     >
-                      显示更早轮次
+                      显示更多轮次
                     </TextLink>
                   )}
                 </aside>

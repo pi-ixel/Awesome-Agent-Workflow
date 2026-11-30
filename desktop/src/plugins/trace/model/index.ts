@@ -95,9 +95,73 @@ function unique<T>(
 function metricKey(source: string, id: string) {
   return JSON.stringify([source, id]);
 }
+function indexMainRounds(rows: RecordSummary[]) {
+  const rounds = new Map<string, Round>();
+  const nodes = new Map<string, RecordSummary | null>();
+  const candidates = new Set<RecordSummary>();
+  for (const row of rows) {
+    unique(nodes, row.uuid, row);
+    if (
+      row.type !== "user" ||
+      !row.isUserPrompt ||
+      !row.promptId ||
+      row.isCompactSummary ||
+      row.isVisibleInTranscriptOnly ||
+      row.isSidechain
+    )
+      continue;
+    candidates.add(row);
+    if (!rounds.has(row.promptId))
+      rounds.set(row.promptId, {
+        id: row.promptId,
+        title: row.title || "用户输入",
+        user: { source: "main", row },
+        started: Number.isFinite(time(row)) ? time(row) : undefined,
+        steps: [],
+        compressed: false,
+      });
+  }
+  const owners = new Map<RecordSummary, string>();
+  function owner(row: RecordSummary): string {
+    const visited = new Set<RecordSummary>();
+    let node: RecordSummary | null | undefined = row;
+    let id = "";
+    while (node) {
+      if (node.uuid && nodes.get(node.uuid) !== node) break;
+      const cached = owners.get(node);
+      if (cached !== undefined) {
+        id = cached;
+        break;
+      }
+      if (visited.has(node)) break;
+      visited.add(node);
+      if (node.promptId && rounds.get(node.promptId)?.user?.row === node) {
+        id = node.promptId;
+        break;
+      }
+      const parent: string | undefined =
+        node.parentUuid ?? node.logicalParentUuid;
+      node = parent ? nodes.get(parent) : undefined;
+    }
+    // 注入行须能回溯到同轮首条输入；挂在其他轮次上的重复候选不能借用那一轮。
+    for (const entry of [...visited].reverse()) {
+      if (candidates.has(entry) && entry.promptId !== id) id = "";
+      owners.set(entry, id);
+    }
+    return id;
+  }
+  const ambiguous = new Set<string>();
+  for (const row of candidates) {
+    if (row.promptId && owner(row) !== row.promptId)
+      ambiguous.add(row.promptId);
+  }
+  return { rounds, owner, ambiguous };
+}
 export function buildTrace(streams: ReadonlyMap<string, Stream>) {
-  const rounds = new Map<string, Round>(),
-    steps: Step[] = [],
+  const { rounds, owner, ambiguous } = indexMainRounds(
+    streams.get("main")?.rows ?? [],
+  );
+  const steps: Step[] = [],
     files: FileOp[] = [],
     agents: Agent[] = [];
   const orphan: Round = {
@@ -125,32 +189,11 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
     else if (row.type === "context-snapshot" && row.request_seq != null)
       snapshots.set(metricKey(owner, String(row.request_seq)), row);
   }
-  const main = streams.get("main");
-  const anchors = new Map<string, RecordSummary | null>();
-  for (const row of main?.rows ?? [])
-    if (
-      row.type === "user" &&
-      row.isUserPrompt &&
-      !row.isCompactSummary &&
-      !row.isVisibleInTranscriptOnly &&
-      !row.isSidechain
-    )
-      unique(anchors, row.promptId, row);
-  for (const [id, row] of anchors)
-    if (row)
-      rounds.set(id, {
-        id,
-        title: row.title || "用户输入",
-        user: { source: "main", row },
-        started: Number.isFinite(time(row)) ? time(row) : undefined,
-        steps: [],
-        compressed: false,
-      });
+  const agentResults = new Map<string, Block | null>();
+  const compactSources = new Set<string>();
   for (const [source, stream] of streams) {
     if (source === "obs") continue;
-    const side = source !== "main",
-      nodes = new Map<string, RecordSummary | null>(),
-      owners = new Map<string, string>();
+    const side = source !== "main";
     const input = stream.rows.find(
       (r) =>
         r.type === "user" &&
@@ -159,7 +202,9 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
     );
     const childPrompt = input?.promptId;
     const childRound =
-      childPrompt && rounds.has(childPrompt) ? childPrompt : undefined;
+      childPrompt && rounds.has(childPrompt) && !ambiguous.has(childPrompt)
+        ? childPrompt
+        : undefined;
     const agent: Agent | undefined = side
       ? {
           id: source.slice(6),
@@ -170,33 +215,6 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
         }
       : undefined;
     if (agent) agents.push(agent);
-    for (const row of stream.rows) unique(nodes, row.uuid, row);
-    function owner(row: RecordSummary): string {
-      if (side) return childRound ?? "";
-      const visited = new Set<string>();
-      let node: RecordSummary | null | undefined = row,
-        id = "";
-      while (node) {
-        if (node.uuid) {
-          if (visited.has(node.uuid) || nodes.get(node.uuid) !== node) break;
-          const cached = owners.get(node.uuid);
-          if (cached !== undefined) {
-            id = cached;
-            break;
-          }
-          visited.add(node.uuid);
-        }
-        if (node.promptId && anchors.get(node.promptId) === node) {
-          id = node.promptId;
-          break;
-        }
-        const parent: string | undefined =
-          node.parentUuid ?? node.logicalParentUuid;
-        node = parent ? nodes.get(parent) : null;
-      }
-      for (const key of visited) owners.set(key, id);
-      return id;
-    }
     const groups = new Map<string, Step>(),
       calls = new Map<string, Tool | null>(),
       results = new Map<string, { block: Block; ref: Ref } | null>();
@@ -208,7 +226,7 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
       )
         continue;
       const ref = { source, row },
-        round = rounds.get(owner(row)) ?? orphan;
+        round = rounds.get(side ? (childRound ?? "") : owner(row)) ?? orphan;
       const at = time(row);
       if (
         !side &&
@@ -219,19 +237,22 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
         round.ended = Math.max(round.ended ?? round.started, at);
       }
       if (row.type === "system" && row.subtype === "compact_boundary") {
-        round.compressed = true;
+        if (side) compactSources.add(source);
+        else round.compressed = true;
         continue;
       }
       if (row.type === "user") {
         for (const b of row.blocks ?? [])
-          if (b.type === "tool_result")
+          if (b.type === "tool_result") {
             unique(results, b.tool_use_id, { block: b, ref });
+            unique(agentResults, b.agentId, b);
+          }
         continue;
       }
       if (row.type !== "assistant") continue;
       const id = JSON.stringify([
         source,
-        round.id,
+        side ? (childPrompt ?? "") : round.id,
         row.messageId ?? row.uuid ?? row.at,
       ]);
       let step = groups.get(id);
@@ -280,11 +301,12 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
         const id = tool.block.id;
         const confirmed = id && calls.get(id) === tool ? id : undefined;
         const result = confirmed ? results.get(confirmed) : undefined;
+        const prompt = side ? childPrompt : step.round;
         if (
           result &&
           (!result.ref.row.promptId ||
-            !step.round ||
-            result.ref.row.promptId === step.round)
+            !prompt ||
+            result.ref.row.promptId === prompt)
         )
           tool.result = result;
         if (confirmed)
@@ -297,7 +319,9 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
           }
         }
         if (tool.block.name === "Agent")
-          tool.agent = tool.result?.block.agentId;
+          tool.agent = tool.result?.block.is_error
+            ? undefined
+            : tool.result?.block.agentId;
         const path = tool.block.path,
           name = tool.block.name;
         if (path && (name === "Read" || name === "Write" || name === "Edit"))
@@ -316,19 +340,44 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
           });
       }
   }
+  const agentsById = new Map(agents.map((a) => [a.id, a]));
+  // 从已知轮次的调用向下确认子代理，顺序与各日志文件的加载顺序无关。
+  const confirmedSteps = steps.filter((s) => s.round);
+  for (const step of confirmedSteps) {
+    for (const tool of step.tools) {
+      const child = tool.agent && agentsById.get(tool.agent);
+      if (
+        !child ||
+        child.round ||
+        child.user?.row.promptId !== step.round ||
+        agentResults.get(child.id) !== tool.result?.block
+      )
+        continue;
+      child.round = step.round;
+      for (const s of child.steps) {
+        s.round = step.round;
+        confirmedSteps.push(s);
+      }
+    }
+  }
   for (const step of steps) {
     if (step.title === "模型调用" && step.tools[0]?.block.name)
       step.title = step.tools[0].block.name;
     for (const tool of step.tools) {
       if (
         tool.agent &&
-        !agents.some((a) => a.id === tool.agent && a.round === step.round)
+        (!step.round ||
+          agentsById.get(tool.agent)?.round !== step.round ||
+          agentResults.get(tool.agent) !== tool.result?.block)
       )
         tool.agent = undefined;
     }
   }
-  for (const agent of agents)
+  for (const agent of agents) {
+    if (compactSources.has(agent.file.name))
+      (rounds.get(agent.round ?? "") ?? orphan).compressed = true;
     if (!agent.round && agent.steps.length) orphan.steps.push(...agent.steps);
+  }
   for (const round of rounds.values()) round.totals = tokenTotals(round.steps);
   files.sort((a, b) => time(a.tool.ref.row) - time(b.tool.ref.row));
   return {
