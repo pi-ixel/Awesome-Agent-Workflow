@@ -162,7 +162,7 @@ export function SessionForkDialog({
                     ) : isActive && !ended ? (
                       <Spinner className="ui-icon-12" />
                     ) : (
-                      <span className="size-1 rounded-full bg-current text-ink-faint" />
+                      <span className="size-1 rounded-pill bg-current text-ink-faint" />
                     )}
                   </span>
                   <span className="min-w-0 flex-1">{label}</span>
