@@ -4,6 +4,7 @@ import type { SessionHandoff } from "./conversation/types.ts";
 import type { AcpSessionEvent } from "../acpRuntime/events.ts";
 import type {
   PluginSessionOptions,
+  SessionForkProgress,
   SessionTurnEvent,
 } from "./sessions/types.ts";
 import type { SessionToolProvider } from "./sessions/sessionTools.ts";
@@ -193,6 +194,7 @@ export interface ProjectSessions extends Pick<
     target: SessionTarget,
     title: string,
     replyId?: string,
+    progress?: SessionForkProgress,
   ): Promise<void>;
   /**
    * 登记会话附加工具（ADR 037）：会话新建、打开或重连时，应用问各登记方这个

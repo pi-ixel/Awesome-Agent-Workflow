@@ -9,6 +9,7 @@ export function ConfirmationDialog({
   cancelLabel = "取消",
   confirmLabel,
   tone = "danger",
+  cancelDisabled,
   confirmDisabled,
   onCancel,
   onConfirm,
@@ -20,6 +21,7 @@ export function ConfirmationDialog({
   readonly cancelLabel?: string;
   readonly confirmLabel: string;
   readonly tone?: "danger" | "neutral";
+  readonly cancelDisabled?: boolean;
   readonly confirmDisabled?: boolean;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
@@ -46,6 +48,7 @@ export function ConfirmationDialog({
             tone="secondary"
             type="button"
             autoFocus
+            disabled={cancelDisabled}
             onClick={onCancel}
             className="px-3 py-1.5 text-sm whitespace-nowrap"
           >

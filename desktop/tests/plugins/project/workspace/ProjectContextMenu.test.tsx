@@ -230,6 +230,7 @@ describe("ContextMenu × ProjectTree 行键控", () => {
         { workspacePath: PATH, agentKey: "chrys", sessionId: "source" },
         "会话 · 甲",
         undefined,
+        expect.any(Object),
       ),
     );
   });

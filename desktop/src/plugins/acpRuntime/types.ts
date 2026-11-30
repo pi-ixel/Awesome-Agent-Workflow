@@ -76,6 +76,7 @@ export interface AcpDialect {
   readonly supportsForkCursor?: (
     capabilities: InitializeResult["agentCapabilities"],
   ) => boolean;
+  readonly reusesToolsOnForkReplay?: boolean;
   readonly normalizeConfigOptions?: (raw: unknown) => unknown;
   readonly requireConfigurationConfirmation?: boolean;
   readonly enhanceEvent?: (event: AcpSessionEvent) => AcpSessionEvent;
@@ -168,6 +169,10 @@ export type SessionSetupOptions = SessionRequestOptions & {
   readonly additionalDirectories?: readonly string[];
 };
 
+export type SessionLoadOptions = SessionSetupOptions & {
+  readonly replayForkHistory?: boolean;
+};
+
 /** One normalized ACP session. The runtime owns the underlying channel. */
 export interface AcpSessionPort {
   readonly diagnosticScope?: string;
@@ -204,7 +209,7 @@ export interface AcpSessionPort {
   loadSession(
     sessionId: string,
     cwd: string,
-    options?: SessionSetupOptions,
+    options?: SessionLoadOptions,
   ): Promise<LoadSessionResult>;
   listSessions(
     cwd?: string,

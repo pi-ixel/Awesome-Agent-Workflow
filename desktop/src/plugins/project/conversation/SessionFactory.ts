@@ -269,8 +269,12 @@ export class SessionFactory {
         await session.loadSession(
           sessionId,
           runtime.cwd ?? workspacePath,
-          mcpServers.length || additionalDirectories !== undefined
-            ? { mcpServers, additionalDirectories }
+          fork || mcpServers.length || additionalDirectories !== undefined
+            ? {
+                mcpServers,
+                additionalDirectories,
+                ...(fork && { replayForkHistory: true }),
+              }
             : undefined,
         );
         check();

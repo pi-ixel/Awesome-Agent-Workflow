@@ -38,7 +38,11 @@ import type {
   ProjectSessions,
 } from "../service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
-import type { OpenSessionOptions, SessionTarget } from "../sessions/types.ts";
+import type {
+  OpenSessionOptions,
+  SessionForkProgress,
+  SessionTarget,
+} from "../sessions/types.ts";
 import { SessionForkCreatedError } from "../sessions/types.ts";
 import type { createSessionStore } from "../conversation/sessionStore.ts";
 import { createSessionStatusView } from "../conversation/sessionStatusUiStore.ts";
@@ -103,6 +107,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
       target: SessionTarget,
       title: string,
       replyId?: string,
+      onStage?: SessionForkProgress["onStage"],
     ): Promise<string>;
   };
 
@@ -242,11 +247,17 @@ export class DesktopProject {
           this.operations.backgroundPromptOptions?.(path, agentId) ?? Promise.reject(new Error("后台会话当前不可用")),
         isConversationVisible: this.isConversationVisible.bind(this),
         openSessionFromEntry: this.openSessionFromEntry.bind(this),
-        forkSession: async (target, title, replyId) => {
+        forkSession: async (target, title, replyId, progress) => {
           this.assertOpen();
           if (!this.operations.forkSession) throw new Error("当前会话无法分支");
-          const id = await this.operations.forkSession(target, title, replyId);
+          const id = await this.operations.forkSession(
+            target,
+            title,
+            replyId,
+            progress?.onStage,
+          );
           try {
+            await progress?.beforeOpen();
             await this.openSessionFromEntry(
               target.workspacePath,
               id,
