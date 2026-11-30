@@ -320,7 +320,6 @@ export function buildTrace(streams: ReadonlyMap<string, Stream>) {
           tools: [],
           title: "模型调用",
           metric,
-          start: time(row),
         };
         groups.set(id, step);
         steps.push(step);

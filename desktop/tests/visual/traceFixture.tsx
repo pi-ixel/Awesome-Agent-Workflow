@@ -4,6 +4,7 @@ import { TracePanel } from "../../src/plugins/trace/ui/TracePanel.tsx";
 import { openTrace } from "../../src/plugins/trace/service.ts";
 import type { TraceHost } from "../../src/contracts/trace/types.ts";
 import fixture from "../plugins/trace/native-contract.json";
+import { inspectorDesignFixture } from "./traceDesignFixture.ts";
 import { chrysFixture } from "../plugins/trace/chrysFixture.ts";
 import { openChrysTrace } from "../../src/plugins/trace/chrys/reader.ts";
 // The Rust reader test verifies these responses against isolated, synthetic JSONL files.
@@ -14,6 +15,12 @@ const pages = fixture.pages as unknown as Record<
 const details: Record<string, { text: string; truncated: boolean }> =
   fixture.details;
 const params = new URLSearchParams(location.search);
+const design = params.has("design") || !params.size;
+const isChrys = design || params.has("chrys");
+document.documentElement.classList.toggle(
+  "theme-warm",
+  params.get("theme") !== "dark",
+);
 const retryFixture = params.get("retryDetail");
 if (params.has("orphan")) {
   pages.main!.rows = pages.main!.rows.filter((row) => !row.isUserPrompt);
@@ -95,13 +102,19 @@ createRoot(document.getElementById("root")!).render(
       cwd: "work",
       sessionId: "s",
       workspacePath: "work",
-      agentId: params.has("chrys") ? "chrys" : "codeagent",
-      agentKey: params.has("chrys") ? "chrys" : "codeagent",
+      agentId: isChrys ? "chrys" : "codeagent",
+      agentKey: isChrys ? "chrys" : "codeagent",
     }}
     service={{
       open: (t) =>
         t.agentId === "chrys"
-          ? openChrysTrace(() => Promise.resolve(chrysFixture()), t)
+          ? openChrysTrace(
+              () =>
+                Promise.resolve(
+                  design ? inspectorDesignFixture() : chrysFixture(),
+                ),
+              t,
+            )
           : openTrace(host, t),
     }}
     watch={() => () => {}}

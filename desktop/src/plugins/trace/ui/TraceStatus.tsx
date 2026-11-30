@@ -7,12 +7,21 @@ const labels = {
   cancelled: ["−", "已取消", "text-ink-mute"],
   unknown: ["○", "未见结果", "text-ink-mute"],
 } as const;
-export function StatusLabel({ status }: { status: TraceStatus }) {
+export function statusText(status: TraceStatus) {
+  return labels[status][1];
+}
+export function StatusLabel({
+  status,
+  compact = false,
+}: {
+  status: TraceStatus;
+  compact?: boolean;
+}) {
   const [icon, label, color] = labels[status];
   return (
     <span className={color}>
       <span aria-hidden="true">{icon} </span>
-      {label}
+      <span className={compact ? "sr-only" : undefined}>{label}</span>
     </span>
   );
 }
