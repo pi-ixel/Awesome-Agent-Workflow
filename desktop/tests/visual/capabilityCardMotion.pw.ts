@@ -4,16 +4,12 @@ import { blend, color, ratio } from "./contrast.ts";
 for (const theme of ["dark", "warm"]) {
   test(`${theme} 下技能和 MCP 卡片的天空蓝底色跟随开关`, async ({ page }) => {
     await page.goto(
-      "/tests/visual/sidebarTypographyFixture.html?collections&skill-cards",
+      `/tests/visual/sidebarTypographyFixture.html?collections&skill-cards&theme=${theme}`,
     );
     const skill = page.getByRole("article", {
       name: "发布准备和回滚预案的完整审查",
     });
     await expect(skill).toBeVisible();
-    await page.evaluate(
-      (warm) => document.documentElement.classList.toggle("theme-warm", warm),
-      theme === "warm",
-    );
     const surface = await color(skill, "--color-surface");
     for (const card of [
       skill,
