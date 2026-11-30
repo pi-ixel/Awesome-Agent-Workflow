@@ -31,6 +31,118 @@ const user = {
   isUserPrompt: true,
   title: "验证索引",
 };
+it("连续技能注入保留首条输入、轮次顺序与跨视图归属", () => {
+  const main = stream("main", [
+    user,
+    {
+      uuid: "pre",
+      parentUuid: "u",
+      messageId: "pre",
+      usage: { input_tokens: 2, output_tokens: 1 },
+    },
+    { ...user, uuid: "skill", parentUuid: "pre", title: "注入一" },
+    { ...user, uuid: "skill2", logicalParentUuid: "skill", title: "注入二" },
+    {
+      parentUuid: "skill2",
+      messageId: "m",
+      usage: { input_tokens: 5, output_tokens: 2 },
+      blocks: [
+        {
+          type: "tool_use",
+          index: 0,
+          name: "Read",
+          id: "read",
+          path: "one.ts",
+        },
+      ],
+    },
+    { ...user, uuid: "u2", promptId: "q", title: "第二条请求" },
+    {
+      parentUuid: "u2",
+      messageId: "next",
+      usage: { input_tokens: 3, output_tokens: 1 },
+    },
+    { parentUuid: "missing", uuid: "lost" },
+  ]);
+  const child = stream("agent-x", [
+    { type: "user", promptId: "p" },
+    { messageId: "x" },
+  ]);
+  const model = buildTrace(
+    new Map([
+      ["agent-x", child],
+      ["main", main],
+    ]),
+  );
+  expect(model.rounds.map((r) => r.title)).toEqual(["验证索引", "第二条请求"]);
+  expect(model.rounds.map((r) => r.totals?.total)).toEqual([10, 4]);
+  expect(model.rounds[0]?.user?.row.uuid).toBe("u");
+  expect(model.orphan.steps.map((s) => s.rows[0]?.row.uuid)).toEqual(["lost"]);
+  expect(model.files[0]?.step).toBe(model.rounds[0]?.steps[1]);
+  expect(model.agents[0]?.round).toBe("p");
+});
+
+it("分叉后仅凭唯一匹配的启动记录归属子代理，嵌套启动顺序无关", () => {
+  const launch = (
+    id: string,
+    agentId: string,
+    parentUuid: string,
+  ): Partial<RecordSummary>[] => [
+    {
+      uuid: id,
+      parentUuid,
+      blocks: [{ type: "tool_use", index: 0, id, name: "Agent" }],
+    },
+    {
+      type: "user",
+      parentUuid: id,
+      promptId: "p",
+      blocks: [{ type: "tool_result", index: 0, tool_use_id: id, agentId }],
+    },
+  ];
+  const main = stream("main", [
+    user,
+    { ...user, uuid: "u2", promptId: "q" },
+    { ...user, uuid: "branch", parentUuid: "u2" },
+    ...launch("good", "x", "u"),
+    ...launch("one", "conflict", "u"),
+    ...launch("two", "conflict", "branch"),
+    ...launch("orphan", "unowned", "branch"),
+    ...launch("same", "duplicate", "u"),
+    ...launch("same", "duplicate", "u"),
+  ]);
+  const sub = (id: string, rows: Partial<RecordSummary>[] = [{}]) =>
+    stream("agent-" + id, [{ type: "user", promptId: "p" }, ...rows]);
+  const streams = [
+    sub("nested"),
+    sub("x", launch("nested-call", "nested", "input")),
+    sub("conflict"),
+    sub("unowned"),
+    sub("duplicate"),
+    sub("id-only"),
+    main,
+  ];
+  const model = buildTrace(new Map(streams.map((s) => [s.file.name, s])));
+  expect(model.agents.map((a) => [a.id, a.round])).toEqual([
+    ["nested", "p"],
+    ["x", "p"],
+    ["conflict", undefined],
+    ["unowned", undefined],
+    ["duplicate", undefined],
+    ["id-only", undefined],
+  ]);
+  expect(
+    model.steps.flatMap((s) =>
+      s.tools.flatMap((t) => (t.agent ? [t.agent] : [])),
+    ),
+  ).toEqual(["nested", "x"]);
+  expect(model.orphan.steps.some((s) => s.rows[0]?.row.uuid === "orphan")).toBe(
+    true,
+  );
+  expect(model.rounds[1]?.steps).toHaveLength(0);
+  for (const a of model.agents)
+    expect(a.steps.every((s) => s.round === (a.round ?? ""))).toBe(true);
+});
 it("仅将真实用户输入作为轮次，按调用去重，忽略压缩摘要并保留断链", () => {
   const m = buildTrace(
     new Map([

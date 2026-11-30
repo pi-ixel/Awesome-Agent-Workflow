@@ -11,9 +11,45 @@ const pages = fixture.pages as unknown as Record<
 >;
 const details: Record<string, { text: string; truncated: boolean }> =
   fixture.details;
-const retryFixture = new URLSearchParams(location.search).get("retryDetail");
-if (new URLSearchParams(location.search).has("orphan")) {
+const params = new URLSearchParams(location.search);
+const retryFixture = params.get("retryDetail");
+if (params.has("orphan")) {
   pages.main!.rows = pages.main!.rows.filter((row) => !row.isUserPrompt);
+}
+if (params.has("rounds")) {
+  const main = pages.main!;
+  const user = main.rows.find((row) => row.isUserPrompt)!;
+  const call = main.rows.find((row) => row.type === "assistant")!;
+  main.rows.splice(main.rows.indexOf(call), 0, {
+    ...user,
+    at: user.at + 1,
+    uuid: "skill",
+    parentUuid: user.uuid,
+    title: "技能注入",
+  });
+  call.parentUuid = "skill";
+  call.usage = { input_tokens: 7, output_tokens: 2 };
+  const count = params.get("rounds") === "long" ? 105 : 5;
+  for (let i = 2; i <= count; i++) {
+    const at = main.next++;
+    const title = "请求 " + i;
+    main.rows.push({
+      ...user,
+      at,
+      title,
+      promptId: "p" + i,
+      uuid: "u" + i,
+      fingerprint: "h" + i,
+    });
+    details["main:" + at + ":"] = { text: title, truncated: false };
+  }
+  main.rows.push({
+    at: main.next++,
+    type: "assistant",
+    fingerprint: "lost",
+    parentUuid: "missing",
+  });
+  fixture.manifest.sources.find((s) => s.name === "main")!.size = main.next;
 }
 let failedOnce = false;
 const host: TraceHost = {

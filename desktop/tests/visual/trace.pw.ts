@@ -1,4 +1,48 @@
 import { test, expect } from "@playwright/test";
+test("宽窄面板均按 1 到 5 排列，文件和子代理步骤仍能定位首轮", async ({
+  page,
+}) => {
+  await page.goto("/tests/visual/traceFixture.html?rounds");
+  const titles = [
+    "第 1 轮 · 检查搜索",
+    ...[2, 3, 4, 5].map((i) => "第 " + i + " 轮 · 请求 " + i),
+  ];
+  await expect(
+    page.getByRole("button", { name: /^(第 \d+ 轮|未归属) · / }),
+  ).toHaveText([...titles, "未归属 · 未归属"]);
+  await expect(
+    page.getByRole("button", { name: titles[4], exact: true }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("tab", { name: "File", exact: true }).click();
+  await page.getByRole("button", { name: "第 1 轮 · 步骤 1" }).click();
+  await expect(page.getByText(/主代理本轮 Token 7 入 \/ 2 出/)).toBeVisible();
+  await expect(page.getByText("未找到文件", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "子代理 · Explore" }).click();
+  await page.getByRole("button", { name: "步骤 1 · 已核对索引" }).click();
+  await expect(
+    page.getByRole("button", { name: titles[0], exact: true }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.getByRole("combobox", { name: "选择轮次" }).click();
+  await expect(page.getByRole("option")).toHaveText([
+    ...titles,
+    "未归属 · 未归属",
+  ]);
+});
+
+test("长会话从第 1 轮开始，加载更多后保留正序和当前轮次", async ({ page }) => {
+  await page.goto("/tests/visual/traceFixture.html?rounds=long");
+  const rows = page.getByRole("button", { name: /^第 \d+ 轮 · / });
+  await expect(rows.first()).toHaveText("第 1 轮 · 检查搜索");
+  await expect(rows.last()).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: "显示更多轮次" }).click();
+  await expect(rows).toHaveCount(105);
+  expect(
+    (await rows.allTextContents()).map((text) =>
+      Number(text.match(/第 (\d+) 轮/)?.[1]),
+    ),
+  ).toEqual(Array.from({ length: 105 }, (_, i) => i + 1));
+});
 test("未归属分组在宽窄布局都能往返查看主代理与子代理", async ({ page }) => {
   await page.goto("/tests/visual/traceFixture.html?orphan");
   const heading = (name: string) =>
