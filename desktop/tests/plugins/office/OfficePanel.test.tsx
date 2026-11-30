@@ -27,6 +27,13 @@ vi.mock("../../../src/plugins/office/editors/docs.ts", () => ({
     editor.snapshot = options.snapshot;
     editor.change = options.onChange;
     return {
+      target: () => ({
+        description: editor.snapshot.body,
+        apply: (value: string) => {
+          editor.snapshot = { body: value };
+          editor.change();
+        },
+      }),
       quote: () => editor.snapshot.body,
       snapshot: () => editor.snapshot,
       annotate: () => Promise.resolve(),
@@ -64,8 +71,16 @@ it("右栏卸载前抓取最后一次编辑，返回后恢复并可交给 Agent 
     getSnapshot: () => preferences,
     subscribe: () => () => {},
   } as unknown as WorkbenchAppearance;
-  const prefill = vi.fn(() => true);
+  const prefill = vi.fn<(prompt: string) => boolean>(() => true);
+  const subscribe = vi.fn<(listener: (state: unknown) => void) => () => void>(
+    () => () => {},
+  );
   const conversation = {
+    conversation: {
+      foreground: {
+        session: { getState: () => ({}), subscribe },
+      },
+    },
     projects: { workspace: { getState: () => ({ activePath: "C:/p" }) } },
     drafts: { composer: { prefill } },
   } as unknown as ProjectService;
@@ -109,12 +124,21 @@ it("右栏卸载前抓取最后一次编辑，返回后恢复并可交给 Agent 
     [],
     { ifEmpty: true },
   );
-  expect(save).toHaveBeenCalledWith(
-    source,
-    expect.stringMatching(/\.aaw-office-review-.*\.docx$/),
-    null,
-    {
-      body: "切换前最后一次输入",
-    },
+  const prompt = prefill.mock.calls[0]?.[0] ?? "";
+  const token = /"officeEdit":"([^"]+)"/.exec(prompt)?.[1];
+  expect(token).toBeTruthy();
+  act(() =>
+    subscribe.mock.calls[0]?.[0]({
+      items: [
+        {
+          kind: "assistant",
+          isStreaming: false,
+          text: JSON.stringify({ officeEdit: token, value: "负责人：李明" }),
+        },
+      ],
+    }),
   );
+  await screen.findByText("Agent 已修改当前草稿，可撤销或保存");
+  expect(editor.snapshot.body).toBe("负责人：李明");
+  expect(save).not.toHaveBeenCalled();
 });

@@ -64,6 +64,7 @@ describe("Office 编辑草稿", () => {
       "C:/project/copy.pdf",
       null,
       annotation,
+      initial,
     );
     expect(io.discardDraft).not.toHaveBeenCalled();
     expect((await createOfficeService(io).open(pdf)).draft.snapshot).toEqual(
@@ -80,7 +81,13 @@ describe("Office 编辑草稿", () => {
       .mockResolvedValueOnce({ kind: "license" });
     expect((await document.save(docx, true)).kind).toBe("conflict");
     expect((await document.save(docx, true)).kind).toBe("license");
-    expect(io.save).toHaveBeenCalledWith(docx, docx, "original", edited);
+    expect(io.save).toHaveBeenCalledWith(
+      docx,
+      docx,
+      "original",
+      edited,
+      initial,
+    );
     expect(io.discardDraft).not.toHaveBeenCalled();
     expect(document.draft.snapshot).toBe(edited);
   });

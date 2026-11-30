@@ -8,9 +8,9 @@ import { isRemoteProjectPath, pathKey } from "../../shared/panelPaths.ts";
 import { officeFormat } from "./model/document.ts";
 
 export interface OfficeDraft extends OfficeFile {
+  readonly editorBaseline?: OfficeSnapshot;
   readonly note?: string;
   readonly quote?: string;
-  readonly reviewPath?: string;
 }
 
 function parseDraft(raw: string | null): OfficeDraft | undefined {
@@ -28,9 +28,9 @@ function parseDraft(raw: string | null): OfficeDraft | undefined {
   return {
     revision: draft.revision,
     snapshot: draft.snapshot,
+    editorBaseline: draft.editorBaseline,
     note: draft.note,
     quote: draft.quote,
-    reviewPath: draft.reviewPath,
   };
 }
 
@@ -66,6 +66,15 @@ export class OfficeDocument {
     return this.baseline.copyOnly;
   }
 
+  initializeEditor(snapshot: OfficeSnapshot): void {
+    if (!this.isDirty)
+      this.current = {
+        ...this.current,
+        snapshot,
+        editorBaseline: structuredClone(snapshot),
+      };
+  }
+
   registerCapture(capture: () => Promise<void>): () => void {
     this.capture = capture;
     return () => {
@@ -90,7 +99,7 @@ export class OfficeDocument {
 
   update(
     snapshot: OfficeSnapshot,
-    changes?: Pick<OfficeDraft, "note" | "quote" | "reviewPath">,
+    changes?: Pick<OfficeDraft, "note" | "quote">,
   ): void {
     if (this.isReadOnly) return;
     this.current = { ...this.current, ...changes, snapshot };
@@ -119,11 +128,7 @@ export class OfficeDocument {
     }
   }
 
-  async save(
-    destination: string,
-    allowReplaceOriginal: boolean,
-    asWorkingCopy = false,
-  ) {
+  async save(destination: string, allowReplaceOriginal: boolean) {
     if (this.isReadOnly) throw new Error("远程 Office 文件仅供预览");
     const original = pathKey(destination) === pathKey(this.path);
     if (
@@ -140,11 +145,19 @@ export class OfficeDocument {
       destination,
       original ? captured.revision : null,
       captured.snapshot,
+      {
+        revision: captured.revision,
+        snapshot: captured.editorBaseline ?? this.baseline.snapshot,
+      },
     );
-    if (result.kind !== "saved" || asWorkingCopy) return result;
+    if (result.kind !== "saved") return result;
     // 导出期间的输入仍然属于当前草稿。
     if (original) {
-      this.current = { ...this.current, revision: result.revision };
+      this.current = {
+        ...this.current,
+        editorBaseline: captured.snapshot,
+        revision: result.revision,
+      };
       this.baseline = {
         revision: result.revision,
         snapshot: captured.snapshot,
@@ -153,8 +166,7 @@ export class OfficeDocument {
     if (
       original &&
       this.current.snapshot === captured.snapshot &&
-      this.current.note === captured.note &&
-      !this.current.reviewPath
+      this.current.note === captured.note
     ) {
       this.pending = this.pending
         .catch(() => {})
@@ -217,10 +229,6 @@ export function createOfficeService(host: OfficeHost | undefined) {
       });
       files.set(key, request);
       return request;
-    },
-    review(path: string): Promise<OfficeFile> {
-      if (!host) return Promise.reject(new Error("本机 Office 服务不可用"));
-      return host.read(path);
     },
     async flush() {
       const opened = await Promise.allSettled(files.values());

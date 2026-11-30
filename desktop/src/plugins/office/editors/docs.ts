@@ -49,6 +49,16 @@ export async function openEditor(options: OfficeEditorOptions) {
     }
     return editorHandle(univer, univerAPI, options, {
       snapshot: () => doc.save() as unknown as OfficeSnapshot,
+      target() {
+        const selected = range();
+        if (!selected) return;
+        return {
+          description: selected.getText(),
+          apply(value) {
+            if (!selected.setText(value)) throw new Error("未能替换选区");
+          },
+        };
+      },
       quote: () => range()?.getText().trim() ?? "",
       async annotate(text) {
         const selected = range();

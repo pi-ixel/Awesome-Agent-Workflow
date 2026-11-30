@@ -69,6 +69,8 @@ export default defineConfig({
       "**/*.html",
       "!**/__tests__/**",
       "!**/coverage/**",
+      "!**/.office-build/**",
+      "!**/public/office-pptist/**",
       "src/plugins/office/editors/*.ts",
     ],
     include: ["@univerjs/core"],
@@ -116,7 +118,7 @@ export default defineConfig({
       : undefined,
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      ignored: ["**/src-tauri/**", "**/.office-build/**"],
     },
   },
 });

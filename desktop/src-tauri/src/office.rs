@@ -223,36 +223,25 @@ pub(crate) async fn office_export(
     destination: String,
     expected: Option<String>,
     snapshot: Value,
+    baseline: Value,
 ) -> Result<Value, String> {
     let kind = format(&source)?.to_ascii_lowercase();
     if !format(&destination)?.eq_ignore_ascii_case(&kind) || (kind == "pdf" && expected.is_some()) {
         return Err("请另存为相同格式的文件".into());
     }
-    let source_bytes = if kind == "docx" {
-        tauri::async_runtime::spawn_blocking(move || match read(Path::new(&source), FILE_LIMIT) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.to_string()),
-        })
-        .await
-        .map_err(|error| error.to_string())??
-    } else {
-        None
-    };
-    if kind == "docx"
-        && expected.as_deref().is_some_and(|expected| {
-            source_bytes
-                .as_ref()
-                .is_none_or(|bytes| revision(bytes) != expected)
-        })
-    {
+    let source_bytes =
+        tauri::async_runtime::spawn_blocking(move || read(Path::new(&source), FILE_LIMIT))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+    if baseline["revision"].as_str() != Some(revision(&source_bytes).as_str()) {
         return Ok(json!({ "kind": "conflict" }));
     }
     let mut result = exchange(
         &app,
         json!({
             "action": "export", "format": kind, "snapshot": snapshot,
-            "sourceBytes": source_bytes.map(|bytes| STANDARD.encode(bytes)),
+            "sourceBytes": STANDARD.encode(source_bytes), "baseline": baseline["snapshot"],
         }),
     )
     .await?;

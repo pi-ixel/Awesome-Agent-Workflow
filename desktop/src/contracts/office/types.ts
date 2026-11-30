@@ -18,6 +18,7 @@ export interface OfficeHost {
     destination: string,
     expected: string | null,
     snapshot: OfficeSnapshot,
+    baseline: OfficeFile,
   ): Promise<OfficeExportResult>;
   readDraft(key: string): Promise<string | null>;
   writeDraft(key: string, data: string): Promise<void>;
