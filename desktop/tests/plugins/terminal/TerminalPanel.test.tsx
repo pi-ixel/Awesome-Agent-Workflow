@@ -158,9 +158,7 @@ describe("TerminalPanel（打开面板即创建并激活 shell）", () => {
     expect(useWorkbenchUiStore.getState().openDock).toBeNull();
   });
 
-  it("关闭钮与 store 同路：点击 toggleTerminal 翻转 isTerminalOpen（面板常驻，仅 hidden）", async () => {
-    // visible 是 ContentArea 派生的（overlay === null && isTerminalOpen），
-    // 直渲染也要走同一派生，关闭钮翻转才落到 hidden——挂一层最小 harness
+  it("面板关闭钮结束列表中所有终端，再打开时创建新的 shell", async () => {
     function PanelHarness() {
       const isTerminalOpen = useWorkbenchUiStore(
         (state) => state.openDock === "terminal",
@@ -182,11 +180,17 @@ describe("TerminalPanel（打开面板即创建并激活 shell）", () => {
     expect(panel).toBeInTheDocument();
     expect(panel).toBeVisible();
 
+    await userEvent.click(screen.getByTestId("terminal-new-shell-button"));
+    const previousIds = terminal.tabs.getState().tabs.map((tab) => tab.id);
+    expect(previousIds).toHaveLength(2);
     await userEvent.click(screen.getByTestId("terminal-close-button"));
     expect(useWorkbenchUiStore.getState().openDock).toBeNull();
-    // 常驻挂载：面板仍在文档中，只是 hidden
-    expect(panel).toBeInTheDocument();
     expect(panel).not.toBeVisible();
+    expect(terminal.tabs.getState().tabs).toHaveLength(0);
+    act(() => useWorkbenchUiStore.getState().toggleDock("terminal"));
+    const reopened = terminal.tabs.getState().tabs;
+    expect(reopened).toHaveLength(1);
+    expect(previousIds).not.toContain(reopened[0]?.id);
   });
 
   it("ContentArea 集成：面板常驻挂载，isTerminalOpen / overlay 驱动 hidden", async () => {

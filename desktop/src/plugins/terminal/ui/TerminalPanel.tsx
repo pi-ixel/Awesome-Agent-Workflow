@@ -12,7 +12,7 @@ import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
  * - 页签：全部是 shell（xterm 交互终端，TerminalSessionView）。**打开面
  *   板即确保有 shell 并激活**（ZCode ensureWorkspaceTerminalState 同款：
  *   首次打开懒创建第一个 shell，cwd=项目路径 ?? 主目录），Plus 追加新
- *   shell；页签可单独关闭（kill → release 链在 ptyHost）；
+ *   shell；页签可单独关闭，面板右上角 × 关闭当前列表的全部页签并释放 PTY；
  * - 退出语义（对齐 ZCode Terminal.tsx:225-249）：shell 自然退出即同步删
  *   页签并走 kill→release 收尾 Rust 表项（PTY exit 是 session 生命周期终
  *   点）；被删页签正激活时激活相邻（先左后右）；最后一张 shell 页签退出
@@ -163,7 +163,8 @@ export function TerminalPanel({
   const logger = useLogger("terminal");
   const tabs = useStore(terminal.tabs, (state) => state.tabs);
   const activeTabId = useStore(terminal.tabs, (state) => state.activeTabId);
-  const projectTabs = projectSelector
+  const scopedToProject = Boolean(projectSelector);
+  const projectTabs = scopedToProject
     ? tabs.filter((tab) => tab.project === project)
     : tabs;
   const visibleTab =
@@ -189,10 +190,13 @@ export function TerminalPanel({
       return;
     }
     const state = terminal.tabs.getState();
-    if (state.tabs.length === 0) {
+    const hasShell = scopedToProject
+      ? state.tabs.some((tab) => tab.project === project)
+      : state.tabs.length > 0;
+    if (!hasShell) {
       terminal.openShellTab(project);
     }
-  }, [terminal, visible, project]);
+  }, [terminal, visible, project, scopedToProject]);
 
   // 工具栏显示活动页签的 **shell 名**（"PowerShell"/"pwsh"…，ZCode
   // Terminal.tsx:304-308 同位同语义）；页签标题才是项目名，二者不重复。
@@ -204,12 +208,16 @@ export function TerminalPanel({
     if (restoreFocus) restoreLauncherFocus?.();
   }
 
-  /** 手动关闭和自然退出都删除页签并释放对应 PTY。 */
-  function closeTab(tabId: string, restoreFocus = false) {
-    if (!terminal.isActive()) return;
+  function releaseTab(tabId: string) {
     void terminal
       .closeTab(tabId)
       .catch((error: unknown) => logger.warn("PTY 释放失败", { tabId, error }));
+  }
+
+  /** 手动关闭和自然退出都删除页签并释放对应 PTY。 */
+  function closeTab(tabId: string, restoreFocus = false) {
+    if (!terminal.isActive()) return;
+    releaseTab(tabId);
     const remaining = terminal.tabs.getState();
     if (remaining.tabs.length === 0) {
       closePanel(restoreFocus);
@@ -322,7 +330,10 @@ export function TerminalPanel({
                 data-testid="terminal-close-button"
                 aria-label="关闭终端"
                 data-hint="关闭终端"
-                onClick={(event) => closePanel(event.detail === 0)}
+                onClick={(event) => {
+                  for (const tab of projectTabs) releaseTab(tab.id);
+                  closePanel(event.detail === 0);
+                }}
                 className="flex shrink-0 items-center justify-center rounded-control text-ink transition-colors hover:bg-hover hover:text-ink"
               >
                 <XIcon className="ui-icon-16" strokeWidth={2} />
