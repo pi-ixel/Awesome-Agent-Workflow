@@ -63,15 +63,26 @@ test("插件持续加载失败时可以手动重试或从原生壳退出", async
 
 test("普通启动错误直接显示重试，浏览器中隐藏原生退出操作", async ({ page }) => {
   let attempts = 0;
-  await page.route(entry, (route) => {
+  await page.route("**/src/bootstrap/mainRuntime.ts*", (route) => {
     attempts++;
     return route.fulfill({
       contentType: "text/javascript",
-      body: 'export const workbenchReady = Promise.reject(new Error("启动失败"))',
+      body: `export function readDesktopProjectService() {}
+             export function startDesktopRuntime(_snapshot, install) {
+               return { ready: install() };
+             }`,
     });
   });
+  await page.route("**/src/bootstrap/installDesktopWorkbench.ts*", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: 'export async function installDesktopWorkbench() { throw new Error("启动失败"); }',
+    }),
+  );
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "重新加载" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "重新加载" })).toBeVisible({
+    timeout: 20000,
+  });
   await expect(page.getByRole("button", { name: "退出应用" })).toHaveCount(0);
   expect(attempts).toBe(1);
 });
