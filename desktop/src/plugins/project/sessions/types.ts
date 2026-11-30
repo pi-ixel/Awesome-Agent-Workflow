@@ -12,6 +12,13 @@ export class SessionForkCreatedError extends Error {}
 
 export class SessionForkPendingError extends Error {}
 
+export type SessionForkStage = "check" | "prepare" | "fork" | "load";
+
+export interface SessionForkProgress {
+  readonly onStage: (stage: SessionForkStage) => void;
+  readonly beforeOpen: () => Promise<void>;
+}
+
 export interface OpenSessionOptions {
   readonly forceNew?: boolean;
   readonly shouldFocus?: () => boolean;

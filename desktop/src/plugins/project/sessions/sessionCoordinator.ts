@@ -24,6 +24,7 @@ import {
 import type {
   OpenSessionOptions,
   PluginSessionOptions,
+  SessionForkStage,
   SessionTurnEvent,
   OpenSessionResult,
   SessionTarget,
@@ -3393,7 +3394,9 @@ export function createSessionCoordinator({
     target: SessionTarget,
     title: string,
     replyId?: string,
+    onStage?: (stage: SessionForkStage) => void,
   ): Promise<string> {
+    onStage?.("check");
     const { workspacePath, agentKey, sessionId } = target;
     const current = () =>
       !retired &&
@@ -3463,6 +3466,7 @@ export function createSessionCoordinator({
       let registeredFork: SessionSummary | undefined;
       const forkTitle = `${title.trim() || "新聊天"}（分支）`;
       try {
+        onStage?.("prepare");
         runtime = await prepareRuntime(
           workspacePath,
           agentKey,
@@ -3480,6 +3484,7 @@ export function createSessionCoordinator({
           child.session.agentInfo?.agentCapabilities.loadSession === true;
         tools = await toolsFor(child, null);
         const cursorId = checkSource();
+        onStage?.("fork");
         const { sessionId: forkId } = await runtime.session.forkSession(
           sourceId,
           child.cwd ?? workspacePath,
@@ -3503,6 +3508,7 @@ export function createSessionCoordinator({
         )
           throw new Error("Agent 返回了已有会话 ID");
         createdId = forkId;
+        onStage?.("load");
         child.listOnly = false;
         registeredFork = {
           id: forkId,

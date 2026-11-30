@@ -2,7 +2,9 @@ import { expect, test } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
 
 test("回复分支在复制和用量之间，两个入口均需确认", async ({ page }) => {
-  await page.goto("/tests/visual/treeMotionFixture.html?sessions&fork");
+  await page.goto(
+    "/tests/visual/treeMotionFixture.html?sessions&fork&fork-progress",
+  );
   const feed = page.getByRole("region", { name: "信息流" });
   await feed.hover();
   const replyAction = feed.getByRole("button", { name: "分支到新聊天" });
@@ -21,6 +23,18 @@ test("回复分支在复制和用量之间，两个入口均需确认", async ({
   await expect(confirm).toBeHidden();
   await replyAction.click();
   await confirm.getByRole("button", { name: "确认分支" }).click();
+  const steps = confirm.getByRole("list", { name: "分支步骤" });
+  await expect(confirm.getByRole("button", { name: "取消" })).toBeDisabled();
+  await expect(steps.locator('[aria-current="step"]')).toContainText(
+    "创建分支",
+  );
+  await expect(steps.getByRole("listitem").first()).toContainText("已完成");
+  await expect(steps.getByRole("listitem").last()).toContainText("待开始");
+  await expect(confirm.getByText(/^总耗时 [1-9]\d*\.\d 秒$/)).toBeVisible();
+  await expect(steps.getByRole("listitem").last()).toContainText("已完成");
+  await expect(
+    confirm.getByRole("button", { name: "打开新聊天…" }),
+  ).toBeDisabled();
   await expect(html).toHaveAttribute("data-forked-from", "answer");
 
   await page

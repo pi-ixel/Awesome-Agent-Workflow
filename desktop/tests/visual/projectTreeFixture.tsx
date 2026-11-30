@@ -23,7 +23,14 @@ import { pathKey } from "../../src/shared/panelPaths.ts";
 
 export function renderProjectTree(
   root: Root,
-  { running = false, statuses = false, folders = false, empty = false, fork = false } = {},
+  {
+    running = false,
+    statuses = false,
+    folders = false,
+    empty = false,
+    fork = false,
+    forkProgress = false,
+  } = {},
 ) {
   const values = new Map<string, string>();
   const storage = {
@@ -185,9 +192,19 @@ export function renderProjectTree(
     archiveWithNotice: indexes.archive.getState().archiveWithNotice,
     busySessionIds: () => new Set(["design"]),
     ...(fork && {
-      forkSession(_target, _title, replyId) {
+      async forkSession(_target, _title, replyId, progress) {
+        progress?.onStage("check");
+        progress?.onStage("prepare");
+        if (forkProgress)
+          await new Promise((resolve) => window.setTimeout(resolve, 450));
+        progress?.onStage("fork");
+        if (forkProgress)
+          await new Promise((resolve) => window.setTimeout(resolve, 2400));
+        progress?.onStage("load");
+        if (forkProgress)
+          await new Promise((resolve) => window.setTimeout(resolve, 350));
+        await progress?.beforeOpen();
         document.documentElement.dataset.forkedFrom = replyId ?? "session";
-        return Promise.resolve();
       },
     }),
     startNewSession(path) {

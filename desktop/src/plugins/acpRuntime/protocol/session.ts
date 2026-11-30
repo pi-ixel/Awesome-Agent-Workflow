@@ -8,6 +8,7 @@ import type {
   PermissionOptionKind,
   PermissionResponder,
   SessionSetupOptions,
+  SessionLoadOptions,
 } from "../types.ts";
 import type { AcpSessionEvent } from "../events.ts";
 import type { AcpSessionConnection } from "../../acpConnection/types.ts";
@@ -443,12 +444,21 @@ export class AcpSession implements AcpSessionPort {
   async loadSession(
     sessionId: string,
     cwd: string,
-    options: SessionSetupOptions = {},
+    options: SessionLoadOptions = {},
   ): Promise<LoadSessionResult> {
     this.invalidateConfiguration();
     this.latestConfigurationSessionId = null;
     this.loadingConfigurationSessionId = sessionId;
-    const { mcpServers, additionalDirectories, ...requestOptions } = options;
+    const {
+      mcpServers,
+      additionalDirectories,
+      replayForkHistory,
+      ...requestOptions
+    } = options;
+    const reuseTools =
+      replayForkHistory &&
+      this.sessionId === sessionId &&
+      this.dialect?.reusesToolsOnForkReplay;
     let didDispatch = false;
     const raw = await this.connection
       .request(
@@ -456,8 +466,10 @@ export class AcpSession implements AcpSessionPort {
         {
           sessionId,
           cwd,
-          mcpServers: this.mergeMcpServers(mcpServers),
-          ...this.sessionDirectories(additionalDirectories),
+          mcpServers: reuseTools ? [] : this.mergeMcpServers(mcpServers),
+          ...this.sessionDirectories(
+            reuseTools ? undefined : additionalDirectories,
+          ),
         },
         options.scopeReload
           ? {
@@ -483,7 +495,7 @@ export class AcpSession implements AcpSessionPort {
         `session/load 响应形状不合法：${JSON.stringify(raw)?.slice(0, 300)}`,
       );
     }
-    await this.bindSessionResult(sessionId, cwd, raw, result);
+    await this.bindSessionResult(sessionId, cwd, raw, result, !reuseTools);
     return { ...result, models: this.models, modes: this.modes };
   }
 
@@ -492,9 +504,10 @@ export class AcpSession implements AcpSessionPort {
     cwd: string,
     raw: unknown,
     result: LoadSessionResult,
+    notifyReady = true,
   ): Promise<void> {
     this.sessionId = sessionId;
-    await this.onSessionReady?.(sessionId);
+    if (notifyReady) await this.onSessionReady?.(sessionId);
     this.sessionCwd = cwd;
     this.configOptions = Array.isArray(asRecord(raw)?.configOptions)
       ? parseConfigOptions(

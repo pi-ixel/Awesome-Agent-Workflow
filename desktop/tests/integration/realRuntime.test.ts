@@ -735,6 +735,7 @@ describe("openRealWorkspace：会话恢复装配", () => {
 
   it("分支只载入新会话，保留源会话，运行中的源回合拒绝分支", async () => {
     fakeSessionControl.supportsFork = true;
+    const load = vi.spyOn(FakeAcpSession.prototype, "loadSession");
     const request = vi
       .spyOn(FakeAcpSession.prototype, "forkSession")
       .mockImplementation(function (
@@ -770,7 +771,25 @@ describe("openRealWorkspace：会话恢复装配", () => {
       } finally {
         source!.store.setState({ isAgentRunning: false });
       }
-      await navigationProject.sessions.forkSession!(target, "原聊天");
+      const onStage = vi.fn();
+      const beforeOpen = vi.fn(() => {
+        expect(fakeSessionControl.loadCalls).toEqual(["forked"]);
+        expect(useSessionStore.getState().activeSessionId).toBe(
+          target.sessionId,
+        );
+        return Promise.resolve();
+      });
+      await navigationProject.sessions.forkSession!(target, "原聊天", undefined, {
+        onStage,
+        beforeOpen,
+      });
+      expect(onStage.mock.calls).toEqual([
+        ["check"],
+        ["prepare"],
+        ["fork"],
+        ["load"],
+      ]);
+      expect(beforeOpen).toHaveBeenCalledOnce();
       expect(request).toHaveBeenCalledExactlyOnceWith(
         target.sessionId,
         WORKSPACE,
@@ -780,6 +799,11 @@ describe("openRealWorkspace：会话恢复装配", () => {
       );
       expect(typeof request.mock.calls[0]?.[2]?.beforeDispatch).toBe("function");
       expect(fakeSessionControl.loadCalls).toEqual(["forked"]);
+      expect(load).toHaveBeenCalledExactlyOnceWith(
+        "forked",
+        WORKSPACE,
+        expect.objectContaining({ replayForkHistory: true }),
+      );
       expect(useSessionStore.getState().activeSessionId).toBe("forked");
       expect(
         findSessionRuntime(WORKSPACE, target.agentKey, target.sessionId),
@@ -791,6 +815,7 @@ describe("openRealWorkspace：会话恢复装配", () => {
       );
     } finally {
       request.mockRestore();
+      load.mockRestore();
     }
   });
 

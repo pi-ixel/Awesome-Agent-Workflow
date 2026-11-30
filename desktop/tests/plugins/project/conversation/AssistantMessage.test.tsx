@@ -133,6 +133,7 @@ describe("AssistantMessage", () => {
           { workspacePath, agentKey, sessionId },
           "",
           reply.id,
+          expect.any(Object),
         ),
       );
       view.unmount();
