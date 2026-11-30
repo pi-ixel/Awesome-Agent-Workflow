@@ -149,7 +149,12 @@ function ConversationTurnViewBase({
           />
         ),
       )}
-      {turn.running && <SessionRunningIndicator surface="conversation" />}
+      {turn.running && (
+        <SessionRunningIndicator
+          surface="conversation"
+          paused={workGroupShimmerPaused}
+        />
+      )}
     </div>
   );
   return (

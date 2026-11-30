@@ -33,6 +33,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
     "shared/ui/BrandLoading.tsx#BrandLoading · 内嵌图形",
     "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo-rail.svg",
     "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo.png",
+    "shared/ui/BrandOrb.tsx#BrandOrb · 内嵌图形",
     "shared/ui/Callout.tsx#ToneIcon · 内嵌图形",
     "shared/ui/UiIcon.tsx#UiIcon · <svg>",
     "shared/ui/controls.tsx#Checkbox · 内嵌图形",

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createGitWorkbench } from "../helpers/gitWorkbench.tsx";
 import { ToastHost } from "../../src/plugins/workbench/ui/ToastHost.tsx";
 import { EmptyState } from "../../src/shared/ui/EmptyState.tsx";
+import { BrandOrb } from "../../src/shared/ui/BrandOrb.tsx";
 import { MetricStrip } from "../../src/shared/ui/MetricStrip.tsx";
 import {
   ActionButton,
@@ -66,6 +67,16 @@ export function StatusFixture() {
           >
             <Spinner className="ui-icon-16" />
             加载目录
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            role="status"
+            aria-label="处理中"
+            className="inline-flex items-center gap-2 text-ink"
+          >
+            <BrandOrb className="ui-icon-20 text-brand" />
+            处理中
           </span>
         </div>
         <ProgressBar label="技能安装进度" value={completed ? 6 : 2} max={6} />

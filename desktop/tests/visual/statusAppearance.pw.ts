@@ -206,3 +206,78 @@ test("加载和状态点遵循减少动态效果，键盘阅读中的通知在�
     1,
   );
 });
+
+test("点阵球随字号缩放，逐帧旋转并周期性收拢为品牌标记，减少动态效果时静止", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/tests/visual/uiScaleFixture.html");
+  const plain = await context.newPage();
+  await plain.setViewportSize({ width: 320, height: 700 });
+  await plain.goto(preview);
+  const orb = plain.getByRole("status", { name: "处理中" }).locator("svg");
+  for (const [theme, px] of [
+    ["暖白", 12],
+    ["暗夜", 20],
+  ] as const) {
+    await setAppearance(page, theme, px);
+    await expect
+      .poll(async () => (await orb.boundingBox())!.width)
+      .toBeCloseTo((20 * px) / 14, 1);
+  }
+  await plain.close();
+
+  // 虚拟时钟下逐段推进取帧：可见点的落点与明暗
+  const status = await context.newPage();
+  await status.clock.install();
+  await status.setViewportSize({ width: 320, height: 700 });
+  await status.goto(preview);
+  const dots = status
+    .getByRole("status", { name: "处理中" })
+    .locator("svg circle");
+  await expect(dots).toHaveCount(105);
+  const visible = () =>
+    dots.evaluateAll((circles) =>
+      circles
+        .map((circle) => ({
+          x: circle.getAttribute("cx"),
+          y: circle.getAttribute("cy"),
+          opacity: Number(circle.getAttribute("opacity")),
+        }))
+        .filter((dot) => dot.opacity > 0),
+    );
+  // 组件对单帧推进设了上限，动画时间落后于虚拟时钟：按状态推进而不是按时刻断言
+  const step = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 50) await status.clock.runFor(50);
+  };
+  const isSphere = async () => {
+    const dots = await visible();
+    // 球体每三个点显示一个，明暗随深度变化但没有完全不透明的点
+    return dots.length === 35 && dots.every((dot) => dot.opacity < 1);
+  };
+  const isMark = async () => {
+    const dots = await visible();
+    // 停留在标记：只余 65 个完全不透明的落点
+    return dots.length === 65 && dots.every((dot) => dot.opacity === 1);
+  };
+  // 每次 100ms、最多 12s（超过一个周期 7.96s），每个状态都必然经过
+  const advanceUntil = async (state: () => Promise<boolean>) => {
+    for (let i = 0; i < 120 && !(await state()); i++)
+      await status.clock.runFor(100);
+    expect(await state()).toBe(true);
+  };
+  await advanceUntil(isSphere);
+  await step(100);
+  const sphere = await visible();
+  // 四分之一圈后落点与明暗都已变化
+  await step(700);
+  expect(await visible()).not.toEqual(sphere);
+  await advanceUntil(isMark);
+  const mark = await visible();
+  await step(200);
+  expect(await visible()).toEqual(mark);
+  await advanceUntil(isSphere);
+
+  await status.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(visible).toEqual(mark);
+});
