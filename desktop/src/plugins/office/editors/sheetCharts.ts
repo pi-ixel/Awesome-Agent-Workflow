@@ -1,166 +1,213 @@
-import {
-  SheetExtension,
-  type SpreadsheetSkeleton,
-  type UniverRenderingContext,
-} from "@univerjs/engine-render";
-import type { IScale, IWorkbookData, IRange } from "@univerjs/core";
+import { unzipSync, strFromU8 } from "fflate";
+import type { Sheet } from "@fortune-sheet/core";
 
-import { defaultTheme } from "@univerjs/presets";
-interface Corner {
-  row: number;
-  column: number;
-  rowOffset: number;
-  columnOffset: number;
+type Corner = { row: number; col: number; dx: number; dy: number };
+interface Series {
+  name: string;
+  categories: string;
+  values: string;
+  color: string;
 }
-interface ChartSpec {
-  id: string;
-  chartType: number;
-  context: { seriesIndexes: number[]; categoryIndexes: number[] };
-  style?: {
-    titles?: { title?: { content?: string } };
-    seriesStyleMap?: Record<string, { color?: string }>;
-  };
-  rangeInfo?: {
-    isRowDirection?: boolean;
-    rangeInfo?: { range: IRange; subUnitId: string };
-    header?: { titles?: { values?: Record<string, { value?: string }> } };
-  };
+interface Chart {
+  from: Corner;
+  to: Corner;
+  title: string;
+  series: Series[];
 }
-interface Drawing {
-  sheetTransform?: { from: Corner; to: Corner };
-  axisAlignSheetTransform?: { from: Corner; to: Corner };
-}
-export const chartResource = "SHEET_CHART_PLUGIN";
-export class WorksheetCharts extends SheetExtension {
-  override uKey = "aaw-office-column-charts";
-  protected override Z_INDEX = 100;
-  private readonly charts: Record<string, ChartSpec[]>;
-  private readonly drawings: Record<string, { data: Record<string, Drawing> }>;
-  constructor(resources: IWorkbookData["resources"]) {
-    super();
-    const get = <T>(name: string): T =>
-      JSON.parse(resources?.find((r) => r.name === name)?.data || "{}") as T;
-    this.charts = get(chartResource);
-    this.drawings = get("SHEET_DRAWING_PLUGIN");
+
+export function readCharts(bytes: Uint8Array): Map<string, Chart[]> {
+  const zip = unzipSync(bytes, {
+    filter: (e) =>
+      /^xl\/(workbook\.xml|(_rels|worksheets|drawings|charts)\/.*\.(rels|xml))$/.test(
+        e.name,
+      ),
+  });
+  const parse = (path: string) =>
+    zip[path] &&
+    new DOMParser().parseFromString(strFromU8(zip[path]), "application/xml");
+  const all = (node: Document | Element, tag: string) =>
+    Array.from(node.getElementsByTagNameNS("*", tag));
+  const content = (node: Element, tag: string) =>
+    all(node, tag)[0]?.textContent ?? "";
+  function related(path: string, node: Element) {
+    const [dir, name] = [
+      path.slice(0, path.lastIndexOf("/") + 1),
+      path.slice(path.lastIndexOf("/") + 1),
+    ];
+    const rels = parse(dir + "_rels/" + name + ".rels");
+    const rel =
+      rels &&
+      all(rels, "Relationship").find(
+        (r) => r.getAttribute("Id") === node.getAttribute("r:id"),
+      );
+    const target = rel?.getAttribute("Target");
+    if (!target || rel?.getAttribute("TargetMode") === "External") return;
+    return new URL(target, "https://package.invalid/" + path).pathname.slice(1);
   }
-  override draw(
-    ctx: UniverRenderingContext,
-    _scale: IScale,
-    skeleton: SpreadsheetSkeleton,
-  ) {
-    const sheet = skeleton.worksheet,
-      id = sheet.getSheetId();
-    for (const chart of this.charts[id] ?? []) {
-      const drawing = this.drawings[id]?.data[chart.id];
-      const anchor =
-        drawing?.sheetTransform ?? drawing?.axisAlignSheetTransform;
-      const ref = chart.rangeInfo?.rangeInfo;
-      if (!anchor || !ref || ref.subUnitId !== id || chart.chartType !== 4)
-        continue;
-      const point = (c: Corner) =>
-        [
-          (skeleton.columnWidthAccumulation[c.column - 1] ?? 0) +
-            c.columnOffset,
-          (skeleton.rowHeightAccumulation[c.row - 1] ?? 0) + c.rowOffset,
-        ] as const;
-      const [x, y] = point(anchor.from),
-        [right, bottom] = point(anchor.to),
-        w = right - x,
-        h = bottom - y;
-      if (w < 40 || h < 40) continue;
-      const range = ref.range,
-        across = chart.rangeInfo?.isRowDirection;
-      const cell = (category: number, series: number) =>
-        sheet.getCell(
-          range.startRow + (across ? series : category),
-          range.startColumn + (across ? category : series),
-        )?.v;
-      const count = across
-        ? range.endColumn - range.startColumn + 1
-        : range.endRow - range.startRow + 1;
-      const series = chart.context.seriesIndexes,
-        category = chart.context.categoryIndexes[0];
-      if (!series?.length || !count || count > 10000) continue;
-      const values = Array.from({ length: count }, (_, i) =>
-        series.map((s) => Number(cell(i, s)) || 0),
-      );
-      let lo = 0,
-        hi = 0;
-      for (const row of values)
-        for (const v of row) {
-          lo = Math.min(v, lo);
-          hi = Math.max(v, hi);
-        }
-      const plotW = w - 50,
-        plotH = h - 72,
-        step = plotW / count,
-        bar = (step * 0.72) / series.length;
-      const line = (n: number) => y + 32 + (plotH * (hi - n)) / (hi - lo || 1);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, w, h);
-      ctx.clip();
-      ctx.fillStyle = "white";
-      ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = defaultTheme.gray[300];
-      ctx.strokeRect(x, y, w, h);
-      ctx.fillStyle = defaultTheme.gray[800];
-      ctx.textAlign = "center";
-      ctx.font = "16px sans-serif";
-      ctx.fillText(
-        chart.style?.titles?.title?.content ?? "",
-        x + w / 2,
-        y + 21,
-      );
-      ctx.font = "11px sans-serif";
-      for (let i = 0; i <= 4; i++) {
-        const n = lo + ((hi - lo) * i) / 4,
-          cy = line(n);
-        ctx.strokeStyle = defaultTheme.gray[200];
-        ctx.beginPath();
-        ctx.moveTo(x + 32, cy);
-        ctx.lineTo(right - 12, cy);
-        ctx.stroke();
-        ctx.fillStyle = defaultTheme.gray[600];
-        ctx.fillText(String(Number(n.toFixed(1))), x + 15, cy + 3);
-      }
-      values.forEach((row, i) => {
-        const left = x + 32 + i * step;
-        row.forEach((v, j) => {
-          ctx.fillStyle =
-            chart.style?.seriesStyleMap?.[series[j]!]?.color ??
-            defaultTheme.primary[500];
-          ctx.fillRect(
-            left + 0.14 * step + j * bar,
-            Math.min(line(0), line(v)),
-            bar,
-            Math.abs(line(0) - line(v)),
-          );
+  const result = new Map<string, Chart[]>();
+  const book = parse("xl/workbook.xml");
+  if (!book) return result;
+  for (const sheet of all(book, "sheet")) {
+    const charts: Chart[] = [];
+    result.set(sheet.getAttribute("name")!, charts);
+    const part = related("xl/workbook.xml", sheet),
+      xml = part && parse(part);
+    if (!xml || !part) continue;
+    for (const node of all(xml, "drawing")) {
+      const path = related(part, node),
+        drawing = path && parse(path);
+      if (!drawing || !path) continue;
+      for (const anchor of all(drawing, "twoCellAnchor")) {
+        const ref = all(anchor, "chart")[0],
+          file = ref && related(path, ref),
+          chart = file && parse(file);
+        const bars = chart && all(chart, "barChart")[0];
+        if (!chart || !bars) continue;
+        const corner = (tag: string): Corner => {
+          const pos = all(anchor, tag)[0]!;
+          return {
+            row: Number(content(pos, "row")),
+            col: Number(content(pos, "col")),
+            dx: Number(content(pos, "colOff")) / 9525,
+            dy: Number(content(pos, "rowOff")) / 9525,
+          };
+        };
+        const series = all(bars, "ser").map((s, i) => {
+          const cat = all(s, "cat")[0],
+            val = all(s, "val")[0],
+            name = all(s, "tx")[0];
+          return {
+            name: name ? content(name, "v") : "",
+            categories: cat ? content(cat, "f") : "",
+            values: val ? content(val, "f") : "",
+            color:
+              all(s, "srgbClr")[0]?.getAttribute("val") ??
+              ["5385af", "89a7bd"][i % 2]!,
+          };
         });
-        ctx.fillStyle = defaultTheme.gray[700];
-        ctx.fillText(
-          category === undefined
-            ? String(i + 1)
-            : String(cell(i, category) ?? ""),
-          left + step / 2,
-          bottom - 24,
-          step,
-        );
-      });
-      series.forEach((s, i) => {
-        const lx = x + w / 2 + (i - (series.length - 1) / 2) * 65 - 20;
-        ctx.fillStyle =
-          chart.style?.seriesStyleMap?.[s]?.color ?? defaultTheme.primary[500];
-        ctx.fillRect(lx, bottom - 13, 10, 8);
-        ctx.fillStyle = defaultTheme.gray[700];
-        ctx.textAlign = "left";
-        ctx.fillText(
-          chart.rangeInfo?.header?.titles?.values?.[s]?.value ?? String(s),
-          lx + 14,
-          bottom - 6,
-        );
-      });
-      ctx.restore();
+        const title = all(chart, "title")[0];
+        charts.push({
+          from: corner("from"),
+          to: corner("to"),
+          title: title
+            ? all(title, "t")
+                .map((t) => t.textContent)
+                .join("")
+            : "",
+          series,
+        });
+      }
     }
   }
+  return result;
+}
+function coordinates(ref: string) {
+  const match = /^(.+)!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/.exec(ref);
+  if (!match) return;
+  const col = (letters: string) =>
+    [...letters].reduce((v, c) => v * 26 + c.charCodeAt(0) - 64, 0) - 1;
+  return {
+    name: match[1]!.replace(/^'|'$/g, "").replaceAll("''", "'"),
+    r: Number(match[3]) - 1,
+    c: col(match[2]!),
+    endR: Number(match[5] ?? match[3]) - 1,
+    endC: col(match[4] ?? match[2]!),
+  };
+}
+export function chartPainter(
+  charts: ReturnType<typeof readCharts>,
+  sheets: Sheet[],
+  active: Sheet,
+) {
+  const column = (i: number) => active.config?.columnlen?.[i] ?? 72;
+  const row = (i: number) => active.config?.rowlen?.[i] ?? 20;
+  const sum = (n: number, size: (i: number) => number) => {
+    let total = 0;
+    for (let i = 0; i < n; i++) total += size(i);
+    return total;
+  };
+  const range = (formula: string) => {
+    const span = coordinates(formula),
+      sheet = span && sheets.find((s) => s.name === span.name);
+    if (!span || !sheet) return [];
+    const values = [];
+    const rows = sheet.data ?? [];
+    for (let r = span.r; r <= Math.min(span.endR, rows.length - 1); r++) {
+      const row = rows[r] ?? [];
+      for (let c = span.c; c <= Math.min(span.endC, row.length - 1); c++)
+        values.push(row[c]?.v);
+    }
+    return values;
+  };
+  return (charts.get(active.name) ?? []).map((chart) => {
+    const x = sum(chart.from.col, column) + chart.from.dx,
+      y = sum(chart.from.row, row) + chart.from.dy;
+    const w = sum(chart.to.col, column) + chart.to.dx - x,
+      h = sum(chart.to.row, row) + chart.to.dy - y;
+    const values = chart.series.map((s) =>
+        range(s.values).map((v) => Number(v) || 0),
+      ),
+      labels = range(chart.series[0]?.categories ?? "");
+    const count = Math.max(1, ...values.map((s) => s.length)),
+      low = values.reduce(
+        (min, row) => row.reduce((a, b) => Math.min(a, b), min),
+        0,
+      ),
+      high = values.reduce(
+        (max, row) => row.reduce((a, b) => Math.max(a, b), max),
+        0,
+      );
+    const plotY = (n: number) =>
+      28 + ((high - n) * (h - 68)) / (high - low || 1);
+    return {
+      chart,
+      x,
+      y,
+      w,
+      h,
+      paint(ctx: CanvasRenderingContext2D) {
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = "#d6d9df";
+        ctx.strokeRect(0, 0, w, h);
+        ctx.fillStyle = "#444";
+        ctx.textAlign = "center";
+        ctx.font = "14px sans-serif";
+        ctx.fillText(chart.title, w / 2, 20);
+        const step = (w - 48) / count,
+          bar = (step * 0.72) / (values.length || 1);
+        ctx.font = "11px sans-serif";
+        for (let i = 0; i < 5; i++) {
+          const v = low + ((high - low) * i) / 4;
+          const py = plotY(v);
+          ctx.fillStyle = "#666";
+          ctx.fillText(String(Math.round(v * 100) / 100), 16, py + 3);
+          ctx.fillStyle = "#ddd";
+          ctx.fillRect(32, py, w - 44, 1);
+        }
+        values.forEach((series, j) => {
+          ctx.fillStyle = "#" + chart.series[j]!.color;
+          series.forEach((v, i) =>
+            ctx.fillRect(
+              32 + (i + 0.14) * step + j * bar,
+              Math.min(plotY(v), plotY(0)),
+              bar,
+              Math.abs(plotY(v) - plotY(0)),
+            ),
+          );
+        });
+        ctx.fillStyle = "#444";
+        labels.forEach((v, i) =>
+          ctx.fillText(String(v ?? ""), 32 + (i + 0.5) * step, h - 22, step),
+        );
+        chart.series.forEach((s, i) => {
+          const px = ((i + 0.5) * w) / chart.series.length;
+          ctx.fillStyle = "#" + s.color;
+          ctx.fillRect(px - 24, h - 13, 8, 8);
+          ctx.fillStyle = "#444";
+          ctx.fillText(s.name, px + 6, h - 6);
+        });
+      },
+    };
+  });
 }

@@ -43,9 +43,7 @@
     "FilePreview/headerInner · 内嵌图形",
     "专用渲染依赖 · highlight.js/lib/common"
   ],
-  "plugins/documents/ui/FileTree.tsx": [
-    "FileTree · <canvas>"
-  ],
+  "plugins/documents/ui/FileTree.tsx": ["FileTree · <canvas>"],
   "plugins/documents/ui/MarkdownSourceEditor.tsx": [
     "专用渲染依赖 · @codemirror/lang-markdown",
     "专用渲染依赖 · @codemirror/language",
@@ -57,8 +55,6 @@
     "专用渲染依赖 · @codemirror/search",
     "专用渲染依赖 · @codemirror/view"
   ],
-  "plugins/mcp/ui/McpImportDialog.tsx": ["McpImportDialog · <textarea>"],
-  "plugins/mcp/ui/McpServiceDetails.tsx": ["McpServiceDetails · <input>"],
   "plugins/mcp/ui/McpEditor.tsx": [
     "HeadersEditor · <input>",
     "HeadersEditor · <input>",
@@ -69,6 +65,39 @@
     "McpEditor · <input>",
     "McpEditor · <textarea>",
     "McpEditor · <textarea>"
+  ],
+  "plugins/mcp/ui/McpImportDialog.tsx": ["McpImportDialog · <textarea>"],
+  "plugins/mcp/ui/McpServiceDetails.tsx": ["McpServiceDetails · <input>"],
+  "plugins/office/editors/docs.ts": [
+    "openEditor/render/colorMode · 主题分支 dark"
+  ],
+  "plugins/office/editors/pdf.ts": [
+    "openEditor/renderPage/canvas · createElement(canvas)",
+    "openEditor/renderPage/draw · #283c88",
+    "openEditor/renderPage/draw · #ffdf0080"
+  ],
+  "plugins/office/editors/sheetCharts.ts": [
+    "chartPainter/paint · #444",
+    "chartPainter/paint · #444",
+    "chartPainter/paint · #444",
+    "chartPainter/paint · #666",
+    "chartPainter/paint · #d6d9df",
+    "chartPainter/paint · #ddd"
+  ],
+  "plugins/office/ui/OfficePanel.tsx": ["OfficePanel · <textarea>"],
+  "plugins/optimization/ui/JobDetail.tsx": [
+    "PlanEditor · <input>",
+    "PlanEditor · <input>",
+    "PlanEditor · <textarea>",
+    "PlanEditor · <textarea>",
+    "PlanEditor · <textarea>",
+    "PlanEditor · <textarea>"
+  ],
+  "plugins/optimization/ui/OptimizationView.tsx": [
+    "NewOptimization · <input>",
+    "NewOptimization · <input>",
+    "NewOptimization · <input>",
+    "NewOptimization · <textarea>"
   ],
   "plugins/project/conversation/ui/AnnotationCards.tsx": [
     "AnnotationCards · <textarea>"
@@ -99,16 +128,18 @@
   "plugins/project/ui/LegacyAgentDataSection.tsx": [
     "LegacyAgentDataSection · <input>"
   ],
-  "plugins/project/ui/ProjectRenameDialog.tsx": ["ProjectRenameDialog · <input>"],
+  "plugins/project/ui/ProjectRenameDialog.tsx": [
+    "ProjectRenameDialog · <input>"
+  ],
   "plugins/project/ui/ProjectTree.tsx": ["SessionRenameInput · <input>"],
   "plugins/project/ui/projectHeaders.tsx": [
     "SessionBar · <h1>",
     "SessionBar · <input>"
   ],
+  "plugins/project/usage/UsageSettings.tsx": ["Trend · <canvas>"],
   "plugins/remoteProject/ui/ProjectFolderFields.tsx": [
     "ProjectFolderFields · <input>"
   ],
-  "plugins/project/usage/UsageSettings.tsx": ["Trend · <canvas>"],
   "plugins/remoteProject/ui/RemoteDirectoryPickerModal.tsx": [
     "RemoteDirectoryPickerModal · <input>"
   ],
@@ -276,6 +307,7 @@
     "html.theme-warm --turn-status-shimmer-soft · rgb(10 10 10 / 0.22)",
     "html.theme-warm --turn-status-shimmer-strong · rgb(10 10 10 / 1)"
   ],
+  "shared/ui/AnnotationPopover.tsx": ["AnnotationPopover · <textarea>"],
   "shared/ui/BrandLoading.tsx": ["BrandLoading · 内嵌图形"],
   "shared/ui/BrandMark.tsx": [
     "品牌图形 · ../assets/aaw-logo-rail.svg",
@@ -339,7 +371,6 @@
     "removedGutter · 差异样式 bg-diff-removed-gutter",
     "removedInk · 差异样式 text-diff-removed-ink"
   ],
-  "shared/ui/AnnotationPopover.tsx": ["AnnotationPopover · <textarea>"],
   "shared/ui/file-icons/fileDisplay.tsx": ["FileDisplayIcon · 内嵌图形"],
   "shared/ui/markdown/DiagramPreviewDialog.tsx": [
     "CircleIcon · 内嵌图形",
@@ -381,20 +412,5 @@
   ],
   "shared/ui/markdown/deferredCodePlugin.ts": [
     "专用渲染依赖 · @streamdown/code"
-  ],
-  "plugins/office/ui/OfficePanel.tsx": ["OfficePanel · <textarea>"],
-  "plugins/optimization/ui/JobDetail.tsx": [
-    "PlanEditor · <input>",
-    "PlanEditor · <input>",
-    "PlanEditor · <textarea>",
-    "PlanEditor · <textarea>",
-    "PlanEditor · <textarea>",
-    "PlanEditor · <textarea>"
-  ],
-  "plugins/optimization/ui/OptimizationView.tsx": [
-    "NewOptimization · <input>",
-    "NewOptimization · <input>",
-    "NewOptimization · <input>",
-    "NewOptimization · <textarea>"
   ]
 }

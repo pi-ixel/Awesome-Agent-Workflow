@@ -2,6 +2,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { posix } from "node:path";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
+import { preserveDocxCustomProperties } from "./docx-properties.mjs";
 import { PDFDocument } from "pdf-lib";
 
 class Unsupported extends Error {}
@@ -90,7 +91,7 @@ function chartCell(reference, index) {
     name = String.fromCharCode(65 + ((digits - 1) % 26)) + name;
   return [quoted?.replaceAll("''", "'") ?? plain, name + r];
 }
-function writePackage(format, bytes, base, next) {
+function writePackage(format, bytes, base, next, grid = false) {
   const entries = unzipSync(bytes);
   function read(name) {
     requireMapping(entries[name]);
@@ -174,12 +175,24 @@ function writePackage(format, bytes, base, next) {
     for (const [id, style] of Object.entries(base.styles ?? {}))
       requireMapping(equal(next.styles?.[id], style));
     const paths = parts("xl/workbook.xml", "sheet");
+    const workbookSheets = grid
+      ? children(read("xl/workbook.xml"), "sheet")
+      : [];
     const edits = new Map();
     for (const [index, id] of base.sheetOrder.entries()) {
       const a = base.sheets[id],
         b = next.sheets[id];
       if (equal(a, b)) continue;
-      unchangedExcept(a, b, ["cellData"]);
+      const originalHidden = ["hidden", "veryHidden"].includes(
+        workbookSheets[index]?.getAttribute("state"),
+      );
+      unchangedExcept(
+        a,
+        b,
+        grid && Boolean(b.hide) === originalHidden
+          ? ["cellData", "hide"]
+          : ["cellData"],
+      );
       const name = paths[index],
         xml = read(name);
       const cells = new Map(
@@ -197,36 +210,125 @@ function writePackage(format, bytes, base, next) {
         ])) {
           const v = updated[col];
           if (equal(old[col], v)) continue;
-          requireMapping(v && old[col] && old[col].f === v.f && !v.p);
+          if (!grid)
+            requireMapping(v && old[col] && old[col].f === v.f && !v.p);
           // Univer 在提交数值时会物化默认文字色；原单元格继续沿用文件内继承样式。
           const defaultInk =
+            !grid &&
             old[col].s == null &&
             old[col].v !== v.v &&
             v.t === 2 &&
             equal(next.styles?.[v.s], { cl: { rgb: "#1B1C1F" } });
-          unchangedExcept(
-            old[col],
-            v,
-            defaultInk ? ["t", "v", "s"] : ["t", "v"],
-          );
+          if (!grid || (old[col] && v))
+            unchangedExcept(
+              old[col],
+              v,
+              grid
+                ? ["t", "v", "f"]
+                : defaultInk
+                  ? ["t", "v", "s"]
+                  : ["t", "v"],
+            );
           let letters = "";
           for (let n = Number(col) + 1; n; n = Math.floor((n - 1) / 26))
             letters = String.fromCharCode(65 + ((n - 1) % 26)) + letters;
           const address = letters + (Number(row) + 1);
-          const cell = cells.get(address);
-          edits.set(JSON.stringify([a.name, address]), v.v);
-          requireMapping(cell && [1, 2, 3].includes(v.t));
+          let cell = cells.get(address);
+          edits.set(JSON.stringify([a.name, address]), v?.v ?? "");
+          if (grid && !old[col] && v) unchangedExcept({}, v, ["t", "v", "f"]);
+          if (!cell && v && grid) {
+            const table = children(xml, "sheetData")[0];
+            requireMapping(table);
+            const ns = table.namespaceURI,
+              number = Number(row) + 1;
+            let targetRow = children(table, "row").find(
+              (n) => Number(n.getAttribute("r")) === number,
+            );
+            if (!targetRow) {
+              targetRow = xml.createElementNS(ns, "row");
+              targetRow.setAttribute("r", String(number));
+              table.insertBefore(
+                targetRow,
+                children(table, "row").find(
+                  (n) => Number(n.getAttribute("r")) > number,
+                ) ?? null,
+              );
+            }
+            cell = xml.createElementNS(ns, "c");
+            cell.setAttribute("r", address);
+            const nextCell = children(targetRow, "c").find((n) => {
+              const letters = n.getAttribute("r").replace(/\d+$/, "");
+              return (
+                [...letters].reduce(
+                  (v, c) => v * 26 + c.charCodeAt(0) - 64,
+                  0,
+                ) >
+                Number(col) + 1
+              );
+            });
+            targetRow.insertBefore(cell, nextCell ?? null);
+            const dimension = children(xml, "dimension")[0];
+            if (dimension) dimension.parentNode.removeChild(dimension);
+          }
+          if (!cell && !v) continue;
+          requireMapping(cell && (!v || [1, 2, 3].includes(v.t)));
+
+          const formulaChanged = grid && old[col]?.f !== v?.f;
+          const formula = children(cell, "f")[0];
+          if (formulaChanged && formula?.hasAttribute("ref")) {
+            // 改写共享主公式前，将同组从属公式转换为各自的原始表达式。
+            requireMapping(formula.getAttribute("t") === "shared");
+            for (const other of cells.values()) {
+              const member = children(other, "f")[0];
+              if (
+                member === formula ||
+                member?.getAttribute("t") !== "shared" ||
+                member.getAttribute("si") !== formula.getAttribute("si")
+              )
+                continue;
+              const [, letters, number] = /^([A-Z]+)(\d+)$/.exec(
+                other.getAttribute("r"),
+              );
+              const column = Array.from(letters).reduce(
+                (n, ch) => n * 26 + ch.charCodeAt(0) - 64,
+                0,
+              );
+              const expression =
+                a.cellData[Number(number) - 1]?.[column - 1]?.f;
+              requireMapping(expression);
+              member.removeAttribute("t");
+              member.removeAttribute("si");
+              member.textContent = expression.replace(/^=/, "");
+            }
+          }
           for (const child of Array.from(cell.childNodes)) {
-            if (["v", "is"].includes(child.localName)) cell.removeChild(child);
+            if (
+              ["v", "is"].includes(child.localName) ||
+              (formulaChanged && child.localName === "f")
+            )
+              cell.removeChild(child);
           }
           const add = (parent, tag) =>
             parent.appendChild(xml.createElementNS(cell.namespaceURI, tag));
+          if (!v) {
+            cell.removeAttribute("t");
+            continue;
+          }
+          if (formulaChanged && v.f)
+            add(cell, "f").textContent = v.f.replace(/^=/, "");
           cell.setAttribute(
             "t",
-            v.t === 1 ? "inlineStr" : v.t === 2 ? "n" : "b",
+            v.t === 1 ? (v.f ? "str" : "inlineStr") : v.t === 2 ? "n" : "b",
           );
-          const value = v.t === 1 ? add(add(cell, "is"), "t") : add(cell, "v");
-          value.textContent = String(v.v);
+          const value =
+            v.t === 1 && !v.f ? add(add(cell, "is"), "t") : add(cell, "v");
+          value.textContent = v.t === 3 ? (v.v ? "1" : "0") : String(v.v ?? "");
+          if (v.t === 1 && !v.f)
+            value.setAttributeNS(
+              "http://www.w3.org/XML/1998/namespace",
+              "xml:space",
+              "preserve",
+            );
         }
       }
       put(name, xml);
@@ -419,14 +521,104 @@ async function writePdf(bytes, base, next) {
   }
   return pdf.save();
 }
+// Translate the grid's editable values. Keeping the original package preserves drawings,
+// custom properties and relationships that a spreadsheet serializer would regenerate.
+function gridModel(grids) {
+  const sheetOrder = [],
+    sheets = {};
+  for (const { id, name, config, celldata, ...features } of grids) {
+    const cellData = {};
+    for (const {
+      r,
+      c,
+      v: { v, f, ...style },
+    } of celldata ?? []) {
+      delete style.m;
+      if (
+        style.ct?.fa === "General" &&
+        Object.keys(style.ct).every((k) => k === "fa" || k === "t")
+      )
+        delete style.ct;
+      (cellData[r] ??= {})[c] = {
+        v,
+        f,
+        t: typeof v === "number" ? 2 : typeof v === "boolean" ? 3 : 1,
+        ...style,
+      };
+    }
+    sheetOrder.push(id);
+    sheets[id] = { name, config, cellData, ...features };
+  }
+  return { sheetOrder, sheets };
+}
+
+async function savePdfMarks(bytes, snapshot) {
+  const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+  for (const { page: n, kind, points } of snapshot.marks ?? []) {
+    requireMapping(
+      Number.isInteger(n) &&
+        n >= 1 &&
+        n <= pdf.getPageCount() &&
+        ["highlight", "ink"].includes(kind) &&
+        Array.isArray(points) &&
+        points.length >= 2 &&
+        points.every(
+          (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite),
+        ),
+    );
+    const xs = points.map((p) => p[0]),
+      ys = points.map((p) => p[1]);
+    const rect = [
+      Math.min(...xs),
+      Math.min(...ys),
+      Math.max(...xs),
+      Math.max(...ys),
+    ];
+    const page = pdf.getPage(n - 1);
+    const values =
+      kind === "ink"
+        ? {
+            Subtype: "Ink",
+            InkList: [points.flat()],
+            C: [0.16, 0.24, 0.53],
+            BS: { W: 2 },
+          }
+        : {
+            Subtype: "Highlight",
+            QuadPoints: [points[0], points[1], points[3], points[2]].flat(),
+            C: [1, 1, 0],
+          };
+    page.node.addAnnot(
+      pdf.context.register(
+        pdf.context.obj({ Type: "Annot", Rect: rect, F: 4, ...values }),
+      ),
+    );
+  }
+  return pdf.save();
+}
 export async function localExport({ format, sourceBytes, baseline, snapshot }) {
   const bytes = Buffer.from(sourceBytes, "base64");
   try {
     const result = equal(baseline, snapshot)
       ? bytes
-      : format === "pdf"
-        ? await writePdf(bytes, baseline, snapshot)
-        : writePackage(format, bytes, baseline, snapshot);
+      : format === "xlsx" && snapshot.grids
+        ? writePackage(
+            format,
+            bytes,
+            gridModel(baseline.grids),
+            gridModel(snapshot.grids),
+            true,
+          )
+        : format === "pdf" && typeof snapshot.pdfBytes === "string"
+          ? await savePdfMarks(bytes, snapshot)
+          : format === "docx" && typeof snapshot.docxBytes === "string"
+            ? preserveDocxCustomProperties(
+                bytes,
+                Buffer.from(snapshot.docxBytes, "base64"),
+              )
+            : format === "pdf"
+              ? await writePdf(bytes, baseline, snapshot)
+              : writePackage(format, bytes, baseline, snapshot);
     return { kind: "exported", bytes: Buffer.from(result).toString("base64") };
   } catch (error) {
     if (error instanceof Unsupported) return { kind: "unsupported" };

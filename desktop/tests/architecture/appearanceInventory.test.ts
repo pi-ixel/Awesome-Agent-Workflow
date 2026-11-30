@@ -84,6 +84,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/documents/ui/FileTree.tsx",
     "plugins/documents/ui/MarkdownSourceEditor.tsx",
     "plugins/documents/ui/markdownFind.ts",
+    "plugins/office/editors/pdf.ts",
     "plugins/project/usage/UsageSettings.tsx",
     "plugins/terminal/rendering/terminalLinks.ts",
     "plugins/terminal/rendering/terminalTheme.ts",
@@ -246,7 +247,9 @@ it("页面通过共享表面声明弹窗语义", () => {
 function nativeButtonOwners(inventory: Record<string, string[]>) {
   return Object.entries(inventory).flatMap(([file, uses]) =>
     uses
-      .filter((use) => / · (?:<button>|createElement\(button\)|role=button)$/.test(use))
+      .filter((use) =>
+        / · (?:<button>|createElement\(button\)|role=button)$/.test(use),
+      )
       .map((use) => file + "#" + use),
   );
 }
@@ -275,7 +278,9 @@ it("原生按钮仅由共享控件和既有专用入口渲染", () => {
 
 it("新页面和已有工具页面新增原生、伪按钮或工厂创建的按钮都进入排查", () => {
   const file = "plugins/tools/ui/ToolsPanel.tsx";
-  const records = inventoryAppearance(file, `
+  const records = inventoryAppearance(
+    file,
+    `
     import { createElement as make } from "react";
     function ToolsPanel() { return <>
       <button>新增</button>
@@ -283,7 +288,8 @@ it("新页面和已有工具页面新增原生、伪按钮或工厂创建的按�
       {make("button", {}, "新增")}
       <ActionButton tone="primary">新增</ActionButton>
     </>; }
-  `);
+  `,
+  );
   expect(nativeButtonOwners({ [file]: records })).toEqual([
     file + "#ToolsPanel · <button>",
     file + "#ToolsPanel · createElement(button)",

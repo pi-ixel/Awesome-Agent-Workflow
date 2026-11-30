@@ -60,10 +60,12 @@ export function OfficePanel({
   const [editorVersion, setEditorVersion] = useState(0);
   const [ready, setReady] = useState<{
     version: number;
+    previewOnly?: boolean;
   }>();
   const isReady = ready?.version === editorVersion;
   const [isBusy, setIsBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [openFailed, setOpenFailed] = useState(false);
   const [note, setNote] = useState<{ quote: string; text: string }>();
   const { theme } = useSyncExternalStore(
     appearance.subscribe,
@@ -92,6 +94,7 @@ export function OfficePanel({
     if (!host || !document) return;
     let active = true;
     const init = new AbortController();
+    setOpenFailed(false);
     let changed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let mounted: OfficeEditor | undefined;
@@ -99,23 +102,22 @@ export function OfficePanel({
     viewport.className = "office-editor-viewport";
     host.append(viewport);
 
-    function capture() {
+    async function capture(force = false) {
       clearTimeout(timer);
-      if (!changed || !document || !mounted) return;
-      changed = false;
+      if ((!changed && !force) || !document || !mounted) return;
+      await mounted.flush();
+      if (!mounted || !changed) return;
       document.update(mounted.snapshot());
+      changed = false;
     }
 
-    const unregister = document.registerCapture(async () => {
-      if (!mounted) return;
-      await mounted.flush();
-      capture();
-    });
+    const unregister = document.registerCapture(() => capture(true));
     void editors[format]()
       .then(async ({ openEditor }) => {
         await document.waitForEditor();
         if (!active) return;
         const instance = await openEditor({
+          title: pathName(path),
           container: viewport,
           signal: init.signal,
           snapshot: structuredClone(document.draft.snapshot),
@@ -126,7 +128,11 @@ export function OfficePanel({
             generation.current++;
             changed = true;
             clearTimeout(timer);
-            timer = setTimeout(capture, 250);
+            timer = setTimeout(() => {
+              void capture().catch((error: unknown) => {
+                if (active) setStatus(message(error));
+              });
+            }, 250);
           },
         });
         if (!active) {
@@ -136,38 +142,38 @@ export function OfficePanel({
         document.initializeEditor(instance.snapshot());
         mounted = instance;
         editor.current = instance;
-        setReady({ version: editorVersion });
+        setReady({ version: editorVersion, previewOnly: instance.previewOnly });
       })
       .catch((error: unknown) => {
-        if (active) setStatus(message(error));
+        if (active) {
+          setOpenFailed(true);
+          setStatus(message(error));
+        }
       });
 
     return () => {
       active = false;
-      init.abort();
+      clearTimeout(timer);
       stopAgent.current?.();
       generation.current++;
       unregister();
-      capture();
       if (editor.current === mounted) editor.current = null;
       if (!mounted) {
+        init.abort();
         viewport.remove();
         return;
       }
       const previous = mounted;
       document.closeEditor(async () => {
-        try {
-          await previous.flush();
-          capture();
-        } finally {
-          previous.dispose();
-          mounted = undefined;
-          viewport.remove();
-          await document.flush();
-        }
+        await capture(true);
+        await document.flush();
+        previous.dispose();
+        init.abort();
+        mounted = undefined;
+        viewport.remove();
       });
     };
-  }, [appearance, document, editorVersion, format]);
+  }, [appearance, document, editorVersion, format, path]);
 
   useEffect(() => {
     editor.current?.setDarkMode(theme === "dark");
@@ -216,9 +222,6 @@ export function OfficePanel({
             : "本地保存暂时无法保留这项编辑，草稿已保留。",
         );
         break;
-      case "license":
-        setStatus("Univer 导出授权或无水印额度不可用，草稿已保留。");
-        break;
     }
   }
 
@@ -227,6 +230,7 @@ export function OfficePanel({
     const annotation = { note: note.text.trim(), quote: note.quote };
     if (!sendToAgent && format === "docx")
       await editor.current.annotate?.(annotation.note);
+    await editor.current.flush();
     document.update(editor.current.snapshot(), annotation);
     await document.finish();
     if (!sendToAgent) {
@@ -269,13 +273,15 @@ export function OfficePanel({
       try {
         const received = request.receive(item.text);
         if (received === false) return;
-        const finish = () => {
+        const finish = async () => {
+          await instance.flush();
           if (editor.current === instance) {
             document.update(instance.snapshot());
             setStatus("Agent 已修改当前草稿，可撤销或保存");
           }
         };
-        if (received === true) finish();
+        if (received === true)
+          void finish().catch((error: unknown) => setStatus(message(error)));
         else
           void received
             .then(finish)
@@ -289,7 +295,7 @@ export function OfficePanel({
     setStatus("批注已加入当前会话草稿");
   }
 
-  const isReadOnly = document?.isReadOnly ?? true;
+  const isReadOnly = !document || document.isReadOnly || ready?.previewOnly;
   const disabled = !isReady || isBusy;
   return (
     <section
@@ -416,6 +422,15 @@ export function OfficePanel({
           className="shrink-0 border-b border-line px-3 py-2 text-ui-sm text-muted"
         >
           {status}
+          {openFailed && (
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              onClick={() => setEditorVersion((v) => v + 1)}
+            >
+              重试打开
+            </ActionButton>
+          )}
         </p>
       )}
       {!isReady && !status && (
@@ -430,7 +445,7 @@ export function OfficePanel({
             <ActionButton
               tone="secondary"
               size="compact"
-              disabled={disabled}
+              disabled={isBusy}
               onClick={() =>
                 void run(async () => {
                   await document.discard();

@@ -72,15 +72,15 @@ describe("Office 编辑草稿", () => {
     );
   });
 
-  it("外部冲突和授权失败保留源版本及编辑内容", async () => {
+  it("外部冲突和无法保存的编辑保留源版本及编辑内容", async () => {
     const io = host();
     const document = await createOfficeService(io).open(docx);
     document.update(edited);
     io.save
       .mockResolvedValueOnce({ kind: "conflict" })
-      .mockResolvedValueOnce({ kind: "license" });
+      .mockResolvedValueOnce({ kind: "unsupported" });
     expect((await document.save(docx, true)).kind).toBe("conflict");
-    expect((await document.save(docx, true)).kind).toBe("license");
+    expect((await document.save(docx, true)).kind).toBe("unsupported");
     expect(io.save).toHaveBeenCalledWith(
       docx,
       docx,

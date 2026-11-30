@@ -3,8 +3,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@univerjs-pro/exchange-node": "1.6.2",
-    "@univerjs-pro/exchange-pdf-node-binding": "1.2.0",
     "@xmldom/xmldom": "0.9.12",
     "fflate": "0.8.3",
     "node": "24.12.0",

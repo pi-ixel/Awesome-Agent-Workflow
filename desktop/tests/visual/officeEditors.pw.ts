@@ -13,7 +13,7 @@ test("PPTist 将回复绑定到选中的页和形状，撤销回到同一页，�
   await page.route("**/office-test-host", (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: "<!doctype html><title>Office 编辑器测试</title>",
+      body: '<!doctype html><title>Office 编辑器测试</title><link rel="stylesheet" href="/src/plugins/office/ui/office.css">',
     }),
   );
   await page.goto("/office-test-host");
@@ -57,6 +57,22 @@ test("PPTist 将回复绑定到选中的页和形状，撤销回到同一页，�
     });
   });
   const frame = page.frameLocator('iframe[title="PPTist 幻灯片编辑器"]');
+  for (const width of [840, 640, 1200]) {
+    await page.setViewportSize({ width, height: 800 });
+    const last = frame.locator(
+      width > 720 ? ".layout-content-right" : ".layout-content-center",
+    );
+    await expect
+      .poll(() =>
+        last.evaluate((el) =>
+          Math.abs(
+            el.getBoundingClientRect().right -
+              el.ownerDocument.documentElement.clientWidth,
+          ),
+        ),
+      )
+      .toBeLessThanOrEqual(1);
+  }
   await frame.locator(".thumbnail-item").nth(1).click();
   await frame.locator("#editable-element-shape-4 .element-content").click();
   await expect

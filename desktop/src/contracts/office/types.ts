@@ -9,7 +9,7 @@ export interface OfficeFile {
 
 export type OfficeExportResult =
   | { readonly kind: "saved"; readonly revision: string }
-  | { readonly kind: "conflict" | "license" | "unsupported" };
+  | { readonly kind: "conflict" | "unsupported" };
 
 export interface OfficeHost {
   read(path: string): Promise<OfficeFile>;
