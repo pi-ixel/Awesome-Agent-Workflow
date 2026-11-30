@@ -301,7 +301,7 @@ describe("ContextBar 顶栏动作排（ZCode WorkspaceHeaderActionSection 形态
     expect(panel).toBeVisible();
     expect(useWorkbenchUiStore.getState().openDock).toBe("terminal");
 
-    // 面板关闭钮同路：再点只切 hidden，实例不卸载
+    // 面板关闭钮结束终端并收起底部面板。
     await userEvent.click(screen.getByTestId("terminal-close-button"));
     expect(panel).not.toBeVisible();
     expect(panel).toBeInTheDocument();
