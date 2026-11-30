@@ -608,6 +608,8 @@ it("CodeAgent 工作区条目仅手动检测，列表和批量检测不会启动
     />,
   );
   const row = await screen.findByRole("button", { name: "local-stdio" });
+  expect(within(row).getByText("本地 stdio")).toBeVisible();
+  expect(within(row).queryByRole("img", { name: "AAW Desktop" })).toBeNull();
   expect(
     row.closest("article")?.querySelector(".capability-card-edge"),
   ).toBeNull();
@@ -1071,15 +1073,20 @@ it("内置浏览器卡片与设置开关同步，详情保留工具权限和握�
     name: "AAW 内置浏览器 启用",
   });
   await vi.waitFor(() => expect(mcp).toBeChecked());
+  const row = within(list).getByRole("article", { name: "AAW 内置浏览器" });
+  expect(within(row).getByRole("img", { name: "AAW Desktop" })).toBeVisible();
+  expect(within(row).queryByText("AAW 内置")).toBeNull();
+  expect(row.querySelector(".capability-card-edge")).toBeInTheDocument();
   await user.click(mcp);
   expect(settings).not.toBeChecked();
+  expect(row.querySelector(".capability-card-edge")).toBeNull();
   await user.click(settings);
   expect(mcp).toBeChecked();
+  expect(row.querySelector(".capability-card-edge")).toBeInTheDocument();
   expect(recoverSession).not.toHaveBeenCalled();
   expect(
     screen.queryByRole("button", { name: /重连|更多操作/ }),
   ).not.toBeInTheDocument();
-  const row = within(list).getByRole("article", { name: "AAW 内置浏览器" });
   await within(row).findByText("已连接");
   await user.click(within(row).getByRole("button", { name: "AAW 内置浏览器" }));
   const details = screen.getByRole("complementary", {
@@ -1274,6 +1281,11 @@ it("五项内置 MCP 无 ACP 会话也可以检测，浏览器检测不修改控
   expect(await browser.agentControlEnabled()).toBe(false);
 
   for (const [name, target] of fixtures) {
+    const card = screen.getByRole("article", { name });
+    expect(within(card).getByRole("img", { name: "AAW Desktop" })).toBeVisible();
+    expect(within(card).queryByText("AAW 内置")).toBeNull();
+    expect(within(card).queryByRole("switch")).toBeNull();
+    expect(card.querySelector(".capability-card-edge")).toBeInTheDocument();
     const details = await open(name);
     await user.click(details.getByRole("button", { name: "测试连接" }));
     await details.findByText(target.type + "-tool");

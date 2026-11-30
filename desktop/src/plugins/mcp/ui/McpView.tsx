@@ -23,6 +23,7 @@ import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { EdgeDrawer } from "../../../shared/ui/controls/EdgeDrawer.tsx";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import { BrandMark } from "../../../shared/ui/BrandMark.tsx";
 import { CapabilityCardEdge } from "../../../shared/ui/CapabilityCardEdge.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -144,7 +145,7 @@ function McpServiceRow({
 }: {
   name: string;
   detail: string;
-  transport: string;
+  transport: string | null;
   status: string;
   isEnabled: boolean;
   selected: boolean;
@@ -170,17 +171,27 @@ function McpServiceRow({
           onClick={onSelect}
         >
           <span className="capability-card-content flex min-w-0 items-center gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
-              <PlugIcon className="ui-icon-16" />
-            </span>
+            {transport === null ? (
+              <BrandMark
+                variant="rail"
+                alt="AAW Desktop"
+                className="ui-icon-36 shrink-0"
+              />
+            ) : (
+              <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
+                <PlugIcon className="ui-icon-16" />
+              </span>
+            )}
             <span className="min-w-0">
               <span className="flex min-w-0 flex-wrap items-center gap-x-2">
                 <span className="truncate text-ui-base font-semibold">
                   {name}
                 </span>
-                <span className="text-ui-caption text-ink-mute">
-                  {transport}
-                </span>
+                {transport !== null && (
+                  <span className="text-ui-caption text-ink-mute">
+                    {transport}
+                  </span>
+                )}
               </span>
               {detail && (
                 <span
@@ -1252,10 +1263,10 @@ export function McpView({
                   key={builtinKey(entry)}
                   name={entry.name}
                   detail={entry.scope}
-                  transport="AAW 内置"
+                  transport={null}
                   status={builtinStatus(entry)}
                   isEnabled={
-                    !!entry.enabled &&
+                    !entry.enabled ||
                     builtinControls.get(entry)?.enabled === true
                   }
                   selected={isDetailOpen && currentBuiltin === entry}
