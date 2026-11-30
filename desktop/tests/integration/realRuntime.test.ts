@@ -733,6 +733,168 @@ describe("openRealWorkspace：会话恢复装配", () => {
     }
   });
 
+  it("分支只载入新会话，保留源会话，运行中的源回合拒绝分支", async () => {
+    fakeSessionControl.supportsFork = true;
+    const request = vi
+      .spyOn(FakeAcpSession.prototype, "forkSession")
+      .mockImplementation(function (
+        this: FakeAcpSession,
+        _source,
+        _cwd,
+        options,
+      ) {
+        options?.beforeDispatch?.();
+        this.sessionId = "forked";
+        return Promise.resolve({
+          sessionId: "forked",
+          models: null,
+          modes: null,
+        });
+      });
+    try {
+      await openRealWorkspace(WORKSPACE, { forceNew: true });
+      const target = recoveryTarget();
+      expect(target.sessionId).toBe(fakeSessionControl.newSessionId);
+      const source = findSessionRuntime(
+        WORKSPACE,
+        target.agentKey,
+        target.sessionId,
+      );
+      expect(source).toBeDefined();
+      source!.store.setState({ isAgentRunning: true });
+      try {
+        await expect(
+          navigationProject.sessions.forkSession!(target, "原聊天"),
+        ).rejects.toThrow("当前回合");
+        expect(request).not.toHaveBeenCalled();
+      } finally {
+        source!.store.setState({ isAgentRunning: false });
+      }
+      await navigationProject.sessions.forkSession!(target, "原聊天");
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        target.sessionId,
+        WORKSPACE,
+        expect.objectContaining({
+          cursorId: undefined,
+        }),
+      );
+      expect(typeof request.mock.calls[0]?.[2]?.beforeDispatch).toBe("function");
+      expect(fakeSessionControl.loadCalls).toEqual(["forked"]);
+      expect(useSessionStore.getState().activeSessionId).toBe("forked");
+      expect(
+        findSessionRuntime(WORKSPACE, target.agentKey, target.sessionId),
+      ).toBe(source);
+      expect(useSessionStore.getState().sessionsByPath[WORKSPACE]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "forked", title: "原聊天（分支）" }),
+        ]),
+      );
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it("本地登记失败时，只释放 fork 已激活的子会话", async () => {
+    fakeSessionControl.supportsFork = true;
+    await openRealWorkspace(WORKSPACE, { forceNew: true });
+    const target = recoveryTarget();
+    const source = findSessionRuntime(WORKSPACE, target.agentKey, target.sessionId)!;
+    const claim = vi.spyOn(projectIndexes, "claimSessionProject")
+      .mockRejectedValueOnce(new Error("登记测试失败"));
+    const request = vi.spyOn(FakeAcpSession.prototype, "forkSession")
+      .mockImplementation(function (this: FakeAcpSession, _source, _cwd, options) {
+        options?.beforeDispatch?.();
+        this.sessionId = "child-without-record";
+        return Promise.resolve({ sessionId: this.sessionId, models: null, modes: null });
+      });
+    try {
+      await expect(navigationProject.sessions.forkSession!(target, "原聊天"))
+        .rejects.toThrow("分支已创建");
+      const child = fakeSessionControl.instances.find((session) => session.sessionId === "child-without-record");
+      expect(child?.isReleased).toBe(true);
+      expect(findSessionRuntime(WORKSPACE, target.agentKey, target.sessionId)).toBe(source);
+      expect(fakeSessionControl.loadCalls).toEqual([]);
+    } finally {
+      claim.mockRestore();
+      request.mockRestore();
+    }
+  });
+
+  it("分支等待超时后仍接收原响应，阻止重复提交，并支持没有 loadSession 的 Agent", async () => {
+    fakeSessionControl.supportsFork = true;
+    fakeSessionControl.supportsLoad = false;
+    await openRealWorkspace(WORKSPACE, { forceNew: true });
+    const target = recoveryTarget();
+    const source = findSessionRuntime(
+      WORKSPACE,
+      target.agentKey,
+      target.sessionId,
+    )!;
+    const item = {
+      kind: "user",
+      id: "first",
+      text: "原聊天历史",
+      createdAt: "",
+    } as const;
+    source.store.setState({ items: [item] });
+    let respond!: () => void;
+    const response = new Promise<void>((resolve) => {
+      respond = resolve;
+    });
+    const request = vi
+      .spyOn(FakeAcpSession.prototype, "forkSession")
+      .mockImplementation(async function (
+        this: FakeAcpSession,
+        _source,
+        _cwd,
+        options,
+      ) {
+        options?.beforeDispatch?.();
+        await response;
+        this.sessionId = "late-fork";
+        return { sessionId: "late-fork", models: null, modes: null };
+      });
+    try {
+      vi.useFakeTimers();
+      const result = navigationProject.sessions.forkSession!(target, "原聊天");
+      const pending = expect(result).rejects.toThrow("仍在等待 Agent 确认");
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await pending;
+      await expect(
+        navigationProject.sessions.forkSession!(target, "原聊天"),
+      ).rejects.toThrow("仍在等待 Agent 确认");
+      respond();
+      await vi.waitFor(() => {
+        expect(
+          findSessionRuntime(
+            WORKSPACE,
+            target.agentKey,
+            "late-fork",
+          )?.store.getState().activeSessionId,
+        ).toBe("late-fork");
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(fakeSessionControl.loadCalls).toEqual([]);
+      const child = findSessionRuntime(
+        WORKSPACE,
+        target.agentKey,
+        "late-fork",
+      )!;
+      expect(child.store.getState().items).toEqual([item]);
+      expect(useSessionStore.getState().activeSessionId).toBe(target.sessionId);
+      expect(
+        useSessionStore.getState().sessionsByPath[WORKSPACE],
+      ).toContainEqual(
+        expect.objectContaining({ id: "late-fork", title: "原聊天（分支）" }),
+      );
+    } finally {
+      respond();
+      vi.useRealTimers();
+      request.mockRestore();
+    }
+  });
+
   it("插件新建会话：工作目录与这次的工具随 session/new 下发，登记标题，不抢前台", async () => {
     const create = vi.spyOn(FakeAcpSession.prototype, "newSession");
     const tool = { name: "authoring", command: "tool.exe", args: [], env: [] };

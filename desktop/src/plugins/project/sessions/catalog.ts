@@ -261,6 +261,7 @@ export function createSessionCatalog(
       }
       store.setState({
         agentKey,
+        supportsFork: undefined,
         sessionsByPath: byPath,
         statusByPath: {},
       });

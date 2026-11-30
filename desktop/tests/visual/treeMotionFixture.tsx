@@ -86,6 +86,7 @@ if (params.has("project-form")) {
     statuses: params.has("statuses"),
     folders: params.has("folders"),
     empty: params.has("empty"),
+    fork: params.has("fork"),
   });
 } else {
   root.render(<Fixture />);

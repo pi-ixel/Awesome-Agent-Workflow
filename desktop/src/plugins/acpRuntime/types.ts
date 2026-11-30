@@ -73,6 +73,9 @@ export type AgentParticipantLifecycle =
     };
 
 export interface AcpDialect {
+  readonly supportsForkCursor?: (
+    capabilities: InitializeResult["agentCapabilities"],
+  ) => boolean;
   readonly normalizeConfigOptions?: (raw: unknown) => unknown;
   readonly requireConfigurationConfirmation?: boolean;
   readonly enhanceEvent?: (event: AcpSessionEvent) => AcpSessionEvent;
@@ -180,9 +183,19 @@ export interface AcpSessionPort {
   readonly isInitialized: boolean;
   refreshForNewSession?(): Promise<boolean>;
   readonly agentInfo: InitializeResult | null;
+  readonly supportsFork?: boolean;
+  readonly supportsForkCursor?: boolean;
   closeSession(): Promise<void>;
   closeRemoteForReload?(): Promise<void>;
   onEvent(listener: (event: AcpSessionEvent) => void): () => void;
+  forkSession?(
+    sourceId: string,
+    cwd: string,
+    options?: SessionSetupOptions & {
+      readonly cursorId?: string;
+      readonly beforeDispatch?: () => void;
+    },
+  ): Promise<NewSessionResult>;
   initialize(options?: SessionRequestOptions): Promise<InitializeResult>;
   newSession(
     cwd: string,

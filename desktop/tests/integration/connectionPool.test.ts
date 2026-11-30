@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AcpConnection } from "../../src/plugins/acpConnection/channels/AcpConnection.ts";
 import { AcpConnectionPool } from "../../src/plugins/acpConnection/pool/AcpConnectionPool.ts";
 import { standardAcpPeer } from "../helpers/standardAcpPeer.ts";
+import { ACP_FORK_WAIT_MS } from "../../src/contracts/acp/protocol.ts";
 
 function fixture() {
   const connections: AcpConnection[] = [];
@@ -22,6 +23,51 @@ function fixture() {
 }
 
 describe("ACP connection pool", () => {
+  it("releases a slow fork's admission slot while keeping its response on the child channel", async () => {
+    const peer = standardAcpPeer();
+    peer.handlers.set("initialize", () => ({
+      protocolVersion: 1,
+      agentInfo: { name: "fork-peer" },
+      agentCapabilities: { sessionCapabilities: { fork: {}, close: {} } },
+    }));
+    let respond!: (result: { sessionId: string }) => void;
+    const response = new Promise<{ sessionId: string }>((resolve) => {
+      respond = resolve;
+    });
+    peer.handlers.set("session/fork", () => response);
+    const connection = new AcpConnection(peer.client, 1);
+    const source = createAcpSession(connection);
+    const child = createAcpSession(connection);
+    try {
+      await source.initialize();
+      await source.newSession("/project");
+      await child.initialize();
+      vi.useFakeTimers();
+      const fork = child.forkSession("same-session", "/project");
+      await vi.waitFor(() =>
+        expect(
+          peer.received.some(({ method }) => method === "session/fork"),
+        ).toBe(true),
+      );
+      const prompt = source.prompt("原聊天继续使用");
+      expect(
+        peer.received.some(({ method }) => method === "session/prompt"),
+      ).toBe(false);
+      await vi.advanceTimersByTimeAsync(ACP_FORK_WAIT_MS);
+      await expect(prompt).resolves.toMatchObject({ stopReason: "end_turn" });
+      respond({ sessionId: "late-child" });
+      await expect(fork).resolves.toMatchObject({ sessionId: "late-child" });
+      await child.closeSession();
+      expect(
+        peer.received.find(({ method }) => method === "session/close")?.params,
+      ).toEqual({ sessionId: "late-child" });
+      expect(source.sessionId).toBe("same-session");
+    } finally {
+      vi.useRealTimers();
+      await connection.close();
+    }
+  });
+
   it("does not activate the target when an old process cannot be confirmed stopped", async () => {
     const active = fixture(),
       target = fixture();

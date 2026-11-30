@@ -39,6 +39,7 @@ import type {
 } from "../service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { OpenSessionOptions, SessionTarget } from "../sessions/types.ts";
+import { SessionForkCreatedError } from "../sessions/types.ts";
 import type { createSessionStore } from "../conversation/sessionStore.ts";
 import { createSessionStatusView } from "../conversation/sessionStatusUiStore.ts";
 import type { createApprovalStore } from "../interactions/approvalStore.ts";
@@ -98,6 +99,11 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     dispose?(options?: { force?: boolean }): Promise<void>;
     findSession(target: SessionTarget): ProjectSessionView | undefined;
     refreshModels?(target: SessionTarget): Promise<void>;
+    forkSession?(
+      target: SessionTarget,
+      title: string,
+      replyId?: string,
+    ): Promise<string>;
   };
 
 export class DesktopProject {
@@ -236,6 +242,23 @@ export class DesktopProject {
           this.operations.backgroundPromptOptions?.(path, agentId) ?? Promise.reject(new Error("后台会话当前不可用")),
         isConversationVisible: this.isConversationVisible.bind(this),
         openSessionFromEntry: this.openSessionFromEntry.bind(this),
+        forkSession: async (target, title, replyId) => {
+          this.assertOpen();
+          if (!this.operations.forkSession) throw new Error("当前会话无法分支");
+          const id = await this.operations.forkSession(target, title, replyId);
+          try {
+            await this.openSessionFromEntry(
+              target.workspacePath,
+              id,
+              target.agentKey,
+            );
+          } catch (error) {
+            throw new SessionForkCreatedError(
+              "分支已创建，请从原项目的会话列表重新打开。",
+              { cause: error },
+            );
+          }
+        },
         workflowOwner: (cwd, ids) => indexes.workflowOwner(cwd, ids),
         deliverToSession: this.deliverToSession.bind(this),
         renameSession: this.renameSession.bind(this),

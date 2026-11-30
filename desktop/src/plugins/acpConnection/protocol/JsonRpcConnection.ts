@@ -335,7 +335,7 @@ export class JsonRpcConnection implements AcpSessionConnection {
         JSON.stringify({
           ...payload,
           params:
-            method === "session/new" || method === "session/load"
+            method === "session/new" || method === "session/load" || method === "session/fork"
               ? {
                   cwd: params?.cwd,
                   sessionId: params?.sessionId,
@@ -360,7 +360,7 @@ export class JsonRpcConnection implements AcpSessionConnection {
 
   private isSensitiveRequest(method: string, params?: Readonly<Record<string, unknown>>): boolean {
     return this.diagnosticPrivacy?.isSensitiveRequest?.(method) === true ||
-      ((method === "session/new" || method === "session/load") &&
+      ((method === "session/new" || method === "session/load" || method === "session/fork") &&
         Array.isArray(params?.mcpServers) && params.mcpServers.length > 0);
   }
 

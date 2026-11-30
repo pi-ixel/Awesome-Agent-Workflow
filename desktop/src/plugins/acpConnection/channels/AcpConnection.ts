@@ -23,6 +23,8 @@ import {
 import { RequestScheduler } from "../pool/RequestScheduler.ts";
 import { parseElicitationForm } from "../../../contracts/acp/elicitation.ts";
 import { asRecord, asString } from "../../../shared/valueGuards.ts";
+import { ACP_FORK_WAIT_MS } from "../../../contracts/acp/protocol.ts";
+import { withDeadline } from "../../../shared/asyncDeadline.ts";
 
 type Channel = {
   id?: string;
@@ -51,6 +53,7 @@ interface TurnActivity {
 /** Owns one transport and routes isolated protocol session channels. */
 export class AcpConnection implements AcpConnectionPort {
   private initialized = false;
+  private creatingForks = 0;
   private diagnosticProbePlan?: AcpDiagnosticProbePlan;
   private lastProbe: AcpProbeResult | null = null;
   private probing?: Promise<AcpProbeResult>;
@@ -183,7 +186,7 @@ export class AcpConnection implements AcpConnectionPort {
       if (c) c.notification?.(method, params);
       else if (this.creating && typeof params.sessionId === "string") {
         if (this.early.length >= 256) {
-          if (this.creatingModelProbes) return;
+          if (this.creatingModelProbes || this.creatingForks) return;
           failure("Early session notification buffer exceeded");
           return;
         }
@@ -281,12 +284,16 @@ export class AcpConnection implements AcpConnectionPort {
         if (c.closed || (c.closing && method !== "session/close"))
           throw new Error("Session is closed");
         if (this.failureReason) throw this.failureReason;
+        const hasBoundSession = c.ready === true;
         if (method === "session/load")
           bind(String((params as { sessionId: string }).sessionId));
         const isNew = method === "session/new";
-        if (isNew) {
+        const isFork = method === "session/fork";
+        const isCreation = isNew || isFork;
+        if (isCreation) {
           if (c.id) throw new Error("Session is already created");
           this.creating++;
+          if (isFork) this.creatingForks++;
           if (isModelProbe) this.creatingModelProbes++;
         }
         const promptSession = method === "session/prompt" ? c.id : undefined;
@@ -314,18 +321,21 @@ export class AcpConnection implements AcpConnectionPort {
           });
           const record = asRecord(result);
           if (method === "initialize") this.initialized = true;
-          const newId = isNew ? asString(record?.sessionId) : null;
-          if (isNew && !newId)
+          const newId = isCreation ? asString(record?.sessionId) : null;
+          if (
+            isCreation &&
+            (!newId?.trim() || (isFork && newId === params?.sessionId))
+          )
             throw new Error(
-              "Malformed session/new result; remote state unknown",
+              `Malformed ${method} result; remote state unknown`,
             );
           if (method === "session/load" && !record)
             throw new Error(
               "Malformed session/load result; remote state unknown",
             );
-          if (c.closed && (isNew || method === "session/load")) {
-            const id = isNew ? newId : c.id;
-            if (typeof id === "string")
+          if (c.closed && (isCreation || method === "session/load")) {
+            const id = isCreation ? newId : c.id;
+            if (typeof id === "string" && !this.routes.has(id))
               await this.rpc.request(
                 "session/close",
                 { sessionId: id },
@@ -342,7 +352,7 @@ export class AcpConnection implements AcpConnectionPort {
             for (let i = this.early.length - 1; i >= 0; i--)
               if (this.early[i]![1].sessionId === c.id) this.early.splice(i, 1);
           }
-          if (isNew || method === "session/load") {
+          if (isCreation || method === "session/load") {
             c.ready = true;
             c.cwd = asString(params?.cwd) ?? undefined;
           }
@@ -358,6 +368,7 @@ export class AcpConnection implements AcpConnectionPort {
           if (
             !isModelProbe &&
             !isScopeReload &&
+            !isFork &&
             error instanceof AcpTimeoutError
           ) {
             this.admissionError = new Error(
@@ -371,7 +382,7 @@ export class AcpConnection implements AcpConnectionPort {
             );
             this.scheduler.close(this.admissionError);
           }
-          if (method === "session/load" || isNew) {
+          if ((method === "session/load" && !hasBoundSession) || isNew) {
             if (
               !isModelProbe &&
               !isScopeReload &&
@@ -403,7 +414,8 @@ export class AcpConnection implements AcpConnectionPort {
               turn = undefined;
             }
           }
-          if (isNew) {
+          if (isCreation) {
+            if (isFork) this.creatingForks--;
             if (isModelProbe) this.creatingModelProbes--;
             if (--this.creating === 0) this.early.length = 0;
           }
@@ -425,15 +437,33 @@ export class AcpConnection implements AcpConnectionPort {
         [
           "session/new",
           "session/load",
+          "session/fork",
           "session/list",
           "session/prompt",
         ].includes(method)
       ) {
         if (this.admissionError) return Promise.reject(this.admissionError);
-        return this.scheduler.request(execute, {
+        const admission = {
           background: c.background,
           signal: c.controller.signal,
-        });
+        };
+        if (method === "session/fork" && requestOptions?.timeoutMs === null) {
+          return new Promise((resolve, reject) => {
+            void this.scheduler
+              .request(async () => {
+                const outcome = execute();
+                void outcome.then(resolve, reject);
+                // 分支迟到的响应继续由原通道接收，等待期限结束后释放调度额度。
+                await withDeadline(
+                  outcome,
+                  ACP_FORK_WAIT_MS,
+                  "分支仍在等待响应",
+                ).catch(() => undefined);
+              }, admission)
+              .catch(reject);
+          });
+        }
+        return this.scheduler.request(execute, admission);
       }
       // Control requests normally bypass admission, but must not overlap a
       // diagnostic list that reserved an otherwise idle single-slot agent.

@@ -834,6 +834,12 @@
     },
     "targets": []
   },
+  "plugins/project/ui/SessionForkDialog.tsx": {
+    "definitions": {
+      "提示与确认": ["SessionForkDialog"]
+    },
+    "targets": []
+  },
   "plugins/project/ui/SessionRunningIndicator.tsx": {
     "definitions": {
       "状态与统计": ["SessionRunningIndicator"]
@@ -2032,6 +2038,7 @@
         "FileTreeIcon",
         "FitIcon",
         "FolderGlyph",
+        "ForkArrowIcon",
         "GlobeIcon",
         "GripVerticalIcon",
         "HandIcon",
