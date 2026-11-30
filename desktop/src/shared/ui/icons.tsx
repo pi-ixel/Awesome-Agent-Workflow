@@ -186,6 +186,16 @@ export function CornerDownRightIcon(props: IconProps) {
   );
 }
 
+/** 分支（右上实线与右下虚线箭头）。 */
+export function ForkArrowIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 12h6a5 5 0 0 0 3.5-1.5L20 3M14 3h6v6M14 21h6v-6" />
+      <path d="m12 13 8 8" strokeDasharray="1.8 3.2" />
+    </Svg>
+  );
+}
+
 /** 最小化二段（Lucide minimize-2：内收箭头，与 maximize-2 仅箭头朝向相反；
     ZCode SidePaneFullViewToggleButton active 同形）。 */
 export function Minimize2Icon(props: IconProps) {

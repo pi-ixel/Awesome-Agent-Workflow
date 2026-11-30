@@ -18,6 +18,13 @@ import type { ToolLocation } from "../../contracts/acp/toolLocations.ts";
 /** session 层派发的全部事件（判别字段 `type`）。 */
 export type AcpSessionEvent =
   | {
+      readonly type: "cursor_update";
+      readonly sessionId: string;
+      readonly cursorId: string;
+      readonly messageId?: string;
+      readonly canFork?: boolean;
+    }
+  | {
       readonly type: "config_options";
       readonly sessionId: string;
       readonly configOptions: readonly SessionConfigOption[];

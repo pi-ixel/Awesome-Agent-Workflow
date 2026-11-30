@@ -3,6 +3,11 @@ import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import {
+  SessionForkDialog,
+  sessionForkLabel,
+  type SessionForkSelection,
+} from "./SessionForkDialog.tsx";
 import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { TreeBranch, treeChevronClass } from "../../../shared/ui/TreeMotion.tsx";
@@ -92,6 +97,7 @@ import {
   ChevronRightIcon,
   ClockIcon,
   CornerDownRightIcon,
+  ForkArrowIcon,
   FolderGlyph,
   ProjectGlyph,
   ListFilterIcon,
@@ -745,6 +751,7 @@ function buildSessionMenuEntries(
   onRename: (() => void) | undefined,
   onArchive: () => void,
   star: ReturnType<typeof useSessionStar>,
+  onFork?: () => void,
   onOpen?: () => void,
 ): ContextMenuEntry[] {
   const liveRuntime = busySessionIds(
@@ -761,6 +768,19 @@ function buildSessionMenuEntries(
         else void projectService?.sessions.openSessionFromEntry(path, session.id);
       },
     },
+    ...(onFork
+      ? [
+          {
+            id: "fork",
+            label: liveRuntime
+              ? "分支到新聊天（会话运行中）"
+              : sessionForkLabel,
+            icon: <ForkArrowIcon className="ui-icon-16" />,
+            disabled: liveRuntime,
+            onSelect: onFork,
+          },
+        ]
+      : []),
     ...(onRename === undefined
       ? []
       : [
@@ -993,18 +1013,36 @@ function SessionRow({
   const rename = useSessionInlineRename(path, session);
   const star = useSessionStar(path, session.id);
   const [archiveConfirm, setArchiveConfirm] = useState(false);
+  const [forkConfirm, setForkConfirm] = useState<SessionForkSelection | null>(
+    null,
+  );
   const statusId = useId();
   const agentKey = useCatalogOwner();
+  const supportsFork = useProjectCatalog((state) => state.supportsFork === true);
   const activity = useProjectActivity(
     (state) => state.entries[sessionActivityKey(path, session.id, agentKey)],
   );
   const marker = !display?.attention && <SessionActivityBadge activity={activity} placement="marker" />;
 
   const recent = variant === "recent";
-  const menuEntries = () => buildSessionMenuEntries(
-    projectService, busySessionIds, path, session, rename.start,
-    () => setArchiveConfirm(true), star, display?.open,
-  );
+  const menuEntries = () =>
+    buildSessionMenuEntries(
+      projectService,
+      busySessionIds,
+      path,
+      session,
+      rename.start,
+      () => setArchiveConfirm(true),
+      star,
+      agentKey && supportsFork && projectService?.sessions.forkSession
+        ? () =>
+            setForkConfirm({
+              target: { workspacePath: path, sessionId: session.id, agentKey },
+              title: session.title,
+            })
+        : undefined,
+      display?.open,
+    );
   return (
     <li
       onContextMenu={(event) => {
@@ -1108,6 +1146,12 @@ function SessionRow({
         <span className={`mr-1 flex shrink-0 items-center ${sessionRowStatusReveal}`}>
           <SessionRunningIndicator />
         </span>
+      )}
+      {forkConfirm && (
+        <SessionForkDialog
+          {...forkConfirm}
+          onClose={() => setForkConfirm(null)}
+        />
       )}
     </li>
   );

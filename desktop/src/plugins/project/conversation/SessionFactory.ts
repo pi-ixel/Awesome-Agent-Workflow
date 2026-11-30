@@ -182,15 +182,23 @@ export class SessionFactory {
     runtime.store.getState().restoreItems(items, true);
     runtime.store.setState({ performanceTotals: totals });
   }
-  load(runtime: SessionRuntime, sessionId: string): Promise<void> {
-    const task = this.loadHistory(runtime, sessionId);
+  load(
+    runtime: SessionRuntime,
+    sessionId: string,
+    fork?: { readonly imageScope: string; readonly tools: SessionToolsResolution },
+  ): Promise<void> {
+    const task = this.loadHistory(runtime, sessionId, fork);
     this.loads.set(runtime, task);
     void task.finally(() => {
       if (this.loads.get(runtime) === task) this.loads.delete(runtime);
     }).catch(() => undefined);
     return task;
   }
-  private async loadHistory(runtime: SessionRuntime, sessionId: string): Promise<void> {
+  private async loadHistory(
+    runtime: SessionRuntime,
+    sessionId: string,
+    fork?: { readonly imageScope: string; readonly tools: SessionToolsResolution },
+  ): Promise<void> {
     const { session, workspacePath, adapter, store: viewStore } = runtime;
     if (this.loading.has(runtime)) throw new AcpClosedError("历史加载正在进行");
     const token = {};
@@ -220,8 +228,9 @@ export class SessionFactory {
         readPersistedSessionLog(imageScope, this.logger, (totals) => {
           performanceTotals = totals;
         }),
-        this.messageImages?.read(imageScope).catch(() => []) ??
-          Promise.resolve([]),
+        this.messageImages
+          ?.read(fork?.imageScope ?? imageScope)
+          .catch(() => []) ?? Promise.resolve([]),
         this.evidence(runtime, sessionId),
       ]);
       check();
@@ -254,7 +263,7 @@ export class SessionFactory {
         additionalDirectories,
         establish,
         dispose,
-      } = await this.tools(runtime, sessionId);
+      } = fork?.tools ?? (await this.tools(runtime, sessionId));
       try {
         check();
         await session.loadSession(
@@ -315,13 +324,16 @@ export class SessionFactory {
       );
       check();
       if (viewStore.getState().items !== original) return;
-      viewStore.setState({
-        performanceTotals,
-        items: restoreStoppedTurns(
-          restoreMessageImages(items, normalizedImages.filter(user)),
-          savedItems.filter(user),
-        ),
-      });
+      const restored = restoreStoppedTurns(
+        restoreMessageImages(items, normalizedImages.filter(user), {
+          isFork: fork !== undefined,
+        }),
+        savedItems.filter(user),
+      );
+      if (fork) await this.messageImages?.save(imageScope, restored);
+      check();
+      if (viewStore.getState().items !== original) return;
+      viewStore.setState({ performanceTotals, items: restored });
       if (archiveError)
         store.pushNotice(
           "warn",

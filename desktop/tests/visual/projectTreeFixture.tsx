@@ -17,11 +17,13 @@ import type { ProjectPage } from "../../src/plugins/project/ui/bindings/projectP
 import type { ProjectService } from "../../src/plugins/project/service.ts";
 import { sessionPinKey } from "../../src/plugins/project/sessions/sessionPin.ts";
 import { ConversationTurnView } from "../../src/plugins/project/conversation/ui/ConversationTurnView.tsx";
+import { AssistantMessage } from "../../src/plugins/project/conversation/ui/AssistantMessage.tsx";
+import type { AssistantMessageItem } from "../../src/plugins/project/conversation/types.ts";
 import { pathKey } from "../../src/shared/panelPaths.ts";
 
 export function renderProjectTree(
   root: Root,
-  { running = false, statuses = false, folders = false, empty = false } = {},
+  { running = false, statuses = false, folders = false, empty = false, fork = false } = {},
 ) {
   const values = new Map<string, string>();
   const storage = {
@@ -65,6 +67,7 @@ export function renderProjectTree(
   const indexes = createProjectSessionIndexes(storage);
   indexes.catalog.store.setState({
     agentKey,
+    supportsFork: fork,
     statusByPath: { [pathKey(path)]: { state: "ready" } },
     sessionsByPath: {
       [path]: [
@@ -149,6 +152,26 @@ export function renderProjectTree(
   const foreground = createProjectForeground();
   const session = createSessionStore();
   foreground.select(session);
+  const reply: AssistantMessageItem = {
+    kind: "assistant",
+    id: "answer",
+    messageId: "agent-answer",
+    text: "需要我代你修改的话，说一声就行。",
+    createdAt: "2026-11-30T18:35:00",
+    isStreaming: false,
+  };
+  if (fork) {
+    workspace.store.setState({ activePath: path });
+    session.setState({
+      isBound: true,
+      supportsFork: true,
+      supportsForkCursor: true,
+      agentKey,
+      activeSessionId: "notes",
+      items: [reply],
+      forkCursors: new Map([["agent-answer", { id: "after-answer", canFork: true }]]),
+    });
+  }
   const page = createStore<ProjectPage>(() => ({
     contextPath: path,
     conversationPage: false,
@@ -161,6 +184,12 @@ export function renderProjectTree(
     groups: indexes.groups.snapshot,
     archiveWithNotice: indexes.archive.getState().archiveWithNotice,
     busySessionIds: () => new Set(["design"]),
+    ...(fork && {
+      forkSession(_target, _title, replyId) {
+        document.documentElement.dataset.forkedFrom = replyId ?? "session";
+        return Promise.resolve();
+      },
+    }),
     startNewSession(path) {
       document.documentElement.dataset.startedProject = path;
       return Promise.resolve({ ok: true });
@@ -191,6 +220,7 @@ export function renderProjectTree(
     | "startNewSession"
     | "openSessionFromEntry"
     | "renameSession"
+    | "forkSession"
   >;
   const project = {
     sessions,
@@ -227,6 +257,11 @@ export function renderProjectTree(
             turn={{ id: "running", history: [], running: true }}
             renderItem={() => null}
           />
+        </section>
+      )}
+      {fork && (
+        <section aria-label="信息流" className="fixed right-4 top-4">
+          <AssistantMessage item={reply} usage={{ inputTokens: 200_000, outputTokens: 2000, totalTokens: 202_000 }} />
         </section>
       )}
     </ProjectViewContext.Provider>,

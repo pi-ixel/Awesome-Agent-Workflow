@@ -275,6 +275,7 @@ export class AcpSession implements AcpSessionPort {
         protocolVersion: ACP_PROTOCOL_VERSION,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
+          session: { cursors: {} },
           ...(this.elicitationResponder ? { elicitation: { form: {} } } : {}),
         },
         clientInfo: this.clientInfo,
@@ -313,6 +314,23 @@ export class AcpSession implements AcpSessionPort {
   /** 握手结果快照。 */
   get agentInfo(): InitializeResult | null {
     return this.handshake;
+  }
+
+  get supportsFork(): boolean {
+    return Boolean(
+      asRecord(
+        asRecord(this.handshake?.agentCapabilities.sessionCapabilities)?.fork,
+      ),
+    );
+  }
+
+  get supportsForkCursor(): boolean {
+    const capabilities = this.handshake?.agentCapabilities;
+    return Boolean(
+      this.supportsFork &&
+      capabilities &&
+      this.dialect?.supportsForkCursor?.(capabilities),
+    );
   }
 
   requestAgentExtension(
@@ -377,21 +395,47 @@ export class AcpSession implements AcpSessionPort {
         `session/new 响应形状不合法（缺少 sessionId）：${JSON.stringify(raw)?.slice(0, 300)}`,
       );
     }
-    this.sessionId = result.sessionId;
-    await this.onSessionReady?.(result.sessionId);
-    this.sessionCwd = cwd;
-    this.configOptions = Array.isArray(asRecord(raw)?.configOptions)
-      ? parseConfigOptions(
-          this.dialect?.normalizeConfigOptions?.(
-            asRecord(raw)?.configOptions,
-          ) ?? asRecord(raw)?.configOptions,
-        )
-      : this.latestConfigurationSessionId === result.sessionId
-        ? this.configOptions
-        : [];
-    this.models = configModels(this.configOptions) ?? result.models;
-    this.modes = configModes(this.configOptions) ?? result.modes;
+    await this.bindSessionResult(result.sessionId, cwd, raw, result);
     this.logger.info(`会话已建立 · sessionId ${result.sessionId.slice(0, 8)}…`);
+    return { ...result, models: this.models, modes: this.modes };
+  }
+
+  /** 成功响应建立可交互的子会话身份。 */
+  async forkSession(
+    sourceId: string,
+    cwd: string,
+    options: SessionSetupOptions & {
+      readonly cursorId?: string;
+      readonly beforeDispatch?: () => void;
+    } = {},
+  ): Promise<NewSessionResult> {
+    if (!this.supportsFork)
+      throw new Error("当前 Agent 不支持会话分支");
+    const { cursorId, mcpServers, additionalDirectories, ...requestOptions } =
+      options;
+    if (cursorId !== undefined && !this.supportsForkCursor)
+      throw new Error("当前 Agent 未确认支持按回复分支");
+    this.invalidateConfiguration();
+    this.latestConfigurationSessionId = null;
+    const raw = await this.connection.request(
+      ACP_METHOD.sessionFork,
+      {
+        sessionId: sourceId,
+        cwd,
+        mcpServers: this.mergeMcpServers(mcpServers),
+        ...this.sessionDirectories(additionalDirectories),
+        ...(cursorId === undefined ? {} : { cursorId }),
+      },
+      { ...requestOptions, timeoutMs: requestOptions.timeoutMs ?? null },
+    );
+    const result = asNewSessionResult(raw);
+    if (
+      result === null ||
+      !result.sessionId.trim() ||
+      result.sessionId === sourceId
+    )
+      throw new AcpHandshakeError("Agent 未返回独立的分支会话 ID");
+    await this.bindSessionResult(result.sessionId, cwd, raw, result);
     return { ...result, models: this.models, modes: this.modes };
   }
 
@@ -439,6 +483,16 @@ export class AcpSession implements AcpSessionPort {
         `session/load 响应形状不合法：${JSON.stringify(raw)?.slice(0, 300)}`,
       );
     }
+    await this.bindSessionResult(sessionId, cwd, raw, result);
+    return { ...result, models: this.models, modes: this.modes };
+  }
+
+  private async bindSessionResult(
+    sessionId: string,
+    cwd: string,
+    raw: unknown,
+    result: LoadSessionResult,
+  ): Promise<void> {
     this.sessionId = sessionId;
     await this.onSessionReady?.(sessionId);
     this.sessionCwd = cwd;
@@ -453,7 +507,6 @@ export class AcpSession implements AcpSessionPort {
         : [];
     this.models = configModels(this.configOptions) ?? result.models;
     this.modes = configModes(this.configOptions) ?? result.modes;
-    return { ...result, models: this.models, modes: this.modes };
   }
 
   /** 列出该 cwd 下的已保存会话。 */
@@ -1116,6 +1169,27 @@ function translateSessionUpdate(
     return null;
   }
   switch (kind) {
+    case "cursor_update": {
+      const cursorId = asString(update.cursorId);
+      if (!cursorId) return null;
+      const anchor = asRecord(update.anchor);
+      if (
+        anchor &&
+        (anchor.type !== "agent_message" || anchor.position !== "after")
+      )
+        return null;
+      const messageId = asString(anchor?.messageId);
+      if (anchor && !messageId) return null;
+      return {
+        type: "cursor_update",
+        sessionId,
+        cursorId,
+        ...(messageId ? { messageId } : {}),
+        ...(Object.hasOwn(update, "capabilities")
+          ? { canFork: asRecord(asRecord(update.capabilities)?.fork) !== null }
+          : {}),
+      };
+    }
     case "agent_message_chunk":
     case "agent_thought_chunk":
     case "user_message_chunk": {

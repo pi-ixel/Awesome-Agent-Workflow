@@ -1,5 +1,38 @@
 import { expect, test } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
+
+test("回复分支在复制和用量之间，两个入口均需确认", async ({ page }) => {
+  await page.goto("/tests/visual/treeMotionFixture.html?sessions&fork");
+  const feed = page.getByRole("region", { name: "信息流" });
+  await feed.hover();
+  const replyAction = feed.getByRole("button", { name: "分支到新聊天" });
+  await expect(replyAction).toBeVisible();
+  const copy = await feed.getByRole("button", { name: "复制消息" }).boundingBox();
+  const fork = await replyAction.boundingBox();
+  const usage = await feed.getByRole("button", { name: /用量/ }).boundingBox();
+  expect(copy!.x + copy!.width).toBeLessThan(fork!.x);
+  expect(fork!.x + fork!.width).toBeLessThan(usage!.x);
+  const html = page.locator("html");
+  await replyAction.click();
+  const confirm = page.getByRole("dialog", { name: "分支到新聊天" });
+  await expect(confirm).toContainText("截至这条回复");
+  await expect(html).not.toHaveAttribute("data-forked-from");
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  await replyAction.click();
+  await confirm.getByRole("button", { name: "确认分支" }).click();
+  await expect(html).toHaveAttribute("data-forked-from", "answer");
+
+  await page
+    .getByRole("button", { name: /整理部署手册/ })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "分支到新聊天" }).click();
+  await expect(confirm).toContainText("全部历史");
+  await expect(html).toHaveAttribute("data-forked-from", "answer");
+  await confirm.getByRole("button", { name: "确认分支" }).click();
+  await expect(html).toHaveAttribute("data-forked-from", "session");
+});
+
 test("tree branches animate and rapid reversal retains interaction state", async ({
   page,
 }) => {

@@ -331,11 +331,24 @@ export async function storageRevision(value: string): Promise<string> {
 /** Only fill missing attachments when the turn mapping is unambiguous. */
 export function restoreMessageImages(
   items: readonly SessionItem[],
-  saved: readonly SavedUser[],
+  source: readonly SavedUser[],
+  options?: { readonly isFork?: boolean },
 ): readonly SessionItem[] {
   const users = items.filter(
     (item): item is UserMessageItem => item.kind === "user",
   );
+  // 分支只继承已核对的历史前缀，不能按文本搜索分支点之后的图片。
+  if (
+    options?.isFork &&
+    !users.every(({ text }, i) => {
+      const old = source[i];
+      return (
+        old?.text === text || (old?.text === "" && old.imageFallbackText === text)
+      );
+    })
+  )
+    return items;
+  const saved = options?.isFork ? source.slice(0, users.length) : source;
   const sameSequence =
     users.length === saved.length &&
     users.every((item, i) => item.text === saved[i]?.text);

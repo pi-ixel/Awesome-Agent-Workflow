@@ -35,6 +35,21 @@ it("does not guess repeated prompts in partial history", () => {
     user("r2", "这是啥", [{ ...image, data: "other" }]),
   ]);
 });
+it("copies only images from the verified history prefix when forking", () => {
+  const saved = [
+    user("a", "这是啥", [image]),
+    user("b", "这是啥", [{ ...image, data: "later" }]),
+    user("c", "最后一轮", [{ ...image, data: "last" }]),
+  ];
+  const replay = [user("r1", "这是啥")];
+  expect(restoreMessageImages(replay, saved, { isFork: true })).toEqual([
+    user("r1", "这是啥", [image]),
+  ]);
+  const unverified = [user("r2", "最后一轮")];
+  expect(restoreMessageImages(unverified, saved, { isFork: true })).toEqual(
+    unverified,
+  );
+});
 it("isolates sessions and preserves images when replay omits them", async () => {
   globalThis.indexedDB = new IDBFactory();
   const images = createMessageImageHistory();

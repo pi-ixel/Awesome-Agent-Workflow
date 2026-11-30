@@ -27,6 +27,7 @@ export const ACP_METHOD = {
   initialize: "initialize",
   sessionNew: "session/new",
   sessionLoad: "session/load",
+  sessionFork: "session/fork",
   sessionList: "session/list",
   sessionPrompt: "session/prompt",
   sessionCancel: "session/cancel",
@@ -41,6 +42,9 @@ export const ACP_METHOD = {
 
 /** 客户端支持的最新协议版本。 */
 export const ACP_PROTOCOL_VERSION = 1;
+
+/** 分支界面等候确认的期限，超过后仍接收原请求的结果。 */
+export const ACP_FORK_WAIT_MS = 30_000;
 
 // ---------------------------------------------------------------------------
 // content block（prompt 与 chunk 共用）
@@ -67,6 +71,7 @@ export interface FsCapabilities {
 
 export interface ClientCapabilities {
   readonly fs: FsCapabilities;
+  readonly session?: { readonly cursors?: Readonly<Record<string, never>> };
 }
 
 export interface Implementation {

@@ -3,6 +3,7 @@ import { createProjectTurnChangesSession } from "../conversation/changes/service
 import {
   createSessionTools,
   type SessionToolProvider,
+  type SessionToolsResolution,
 } from "./sessionTools.ts";
 import {
   deletionKey,
@@ -27,6 +28,8 @@ import type {
   OpenSessionResult,
   SessionTarget,
 } from "./types.ts";
+import { SessionForkCreatedError, SessionForkPendingError } from "./types.ts";
+import { describeUnknownError } from "../../../shared/errors.ts";
 import type {
   ApprovalMode,
   ProjectPreferences,
@@ -53,6 +56,8 @@ import { AcpResponseError } from "../../acpRuntime/service.ts";
 import { isAbsolutePath, pathKey } from "../../../shared/panelPaths.ts";
 import type { createProjectForeground } from "../conversation/foreground.ts";
 import { createSessionStore } from "../conversation/sessionStore.ts";
+import { replyForkPoint, type SessionItem } from "../conversation/types.ts";
+import { restoreMessageImages } from "../conversation/messageImageHistory.ts";
 import { createApprovalStore } from "../interactions/approvalStore.ts";
 import { createRuntimeStatusStore } from "../conversation/runtimeStatusStore.ts";
 import { sessionActivityKey } from "./sessionActivityStore.ts";
@@ -84,7 +89,7 @@ import {
   createLogger,
   type LoggerFactory,
 } from "../../../shared/logging/logger.ts";
-import type { SessionInfo } from "../../../contracts/acp/protocol.ts";
+import { ACP_FORK_WAIT_MS, type SessionInfo } from "../../../contracts/acp/protocol.ts";
 import type { AgentAdapter } from "../../agents/types.ts";
 import type { AgentsService } from "../../agents/service.ts";
 import {
@@ -2161,6 +2166,17 @@ export function createSessionCoordinator({
     directory.writeCatalogStatus(selectedAgentKey(), path, agentKey, status);
   }
 
+  function recordForkSupport(agentKey: string, session: AcpSessionPort): void {
+    const catalog = catalogStore.getState();
+    const supportsFork = session.supportsFork === true;
+    if (
+      agentKey === catalog.agentKey &&
+      agentKey === selectedAgentKey() &&
+      catalog.supportsFork !== supportsFork
+    )
+      catalogStore.setState({ supportsFork });
+  }
+
   /** The catalog owns titles; update any view that currently presents that owner. */
   function renameCatalogSession(
     agentKey: string,
@@ -2253,6 +2269,7 @@ export function createSessionCoordinator({
     try {
       await session.initialize({ timeoutMs: 30_000 });
       if (!valid()) return null;
+      recordForkSupport(agentKey, session);
       setListStatus(workspacePath, agentKey, { state: "loading" });
       const project = projectFactory.open(workspacePath);
       const historyCwd = await resolveSessionCwd(workspacePath);
@@ -2697,6 +2714,8 @@ export function createSessionCoordinator({
       if (retained?.recoveryControl)
         retained.recoveryControl.replacement = session;
       await session.initialize({ timeoutMs: 30_000 });
+      if (!backgroundAdapter && isCurrent())
+        recordForkSupport(agentKey, session);
       if (retained) return candidate;
 
       // 事件桥先挂再 load：loadSession 的历史回放（session/update 通知）
@@ -3368,6 +3387,207 @@ export function createSessionCoordinator({
 
   const pendingModelProbes = new WeakMap<AcpSessionPort, Promise<void>>();
 
+  const pendingForks = new Set<string>();
+  const uncertainForks = new Set<string>();
+  async function forkSession(
+    target: SessionTarget,
+    title: string,
+    replyId?: string,
+  ): Promise<string> {
+    const { workspacePath, agentKey, sessionId } = target;
+    const current = () =>
+      !retired &&
+      !closing &&
+      !switchingAgent &&
+      !projectClosures.has(pathKey(workspacePath)) &&
+      agentKey === selectedAgentKey();
+    if (
+      !sessionId ||
+      !current() ||
+      !isProjectSession(workspacePath, agentKey, sessionId) ||
+      indexes.deletions.blocked({ ...target, sessionId })
+    )
+      throw new Error("原聊天已不可用");
+    const sourceId = sessionId;
+    let inheritedItems: readonly SessionItem[] | undefined;
+    const checkSource = (captureHistory = false) => {
+      if (!current()) throw new Error("原聊天已不可用");
+      const source = findSessionRuntime(workspacePath, agentKey, sourceId);
+      const state = source?.store.getState();
+      if (
+        source?.recovering ||
+        state?.isAgentRunning ||
+        state?.isAwaitingUser ||
+        source?.approval.getState().pending.some((item) => !item.stale) ||
+        (source &&
+          forms.store
+            .getState()
+            .pending.some(
+              (item) => item.owner === source.approval && !item.stale,
+            ))
+      )
+        throw new Error("请等原聊天的当前回合和审批结束后再分支");
+      if (replyId === undefined) {
+        if (captureHistory) inheritedItems = state?.items;
+        return undefined;
+      }
+      const reply = state?.items.find((item) => item.id === replyId);
+      const point =
+        state && reply?.kind === "assistant"
+          ? replyForkPoint(state, reply)
+          : undefined;
+      if (point === undefined || !state || !reply)
+        throw new Error("当前回复已无法作为分支位置，请重新选择");
+      if (captureHistory)
+        inheritedItems = state.items.slice(0, state.items.indexOf(reply) + 1);
+      return point ?? undefined;
+    };
+    const key = JSON.stringify([agentKey, pathKey(workspacePath), sourceId]);
+    const pending = new SessionForkPendingError(
+      "分支仍在等待 Agent 确认。创建成功后会出现在原项目的会话列表中。",
+    );
+    if (pendingForks.has(key)) throw pending;
+    if (uncertainForks.has(key))
+      throw new SessionForkPendingError(
+        "上一次分支结果未知。请先刷新项目会话列表检查结果。",
+      );
+    checkSource();
+    pendingForks.add(key);
+    return withDeadline(runFork(), ACP_FORK_WAIT_MS, pending);
+
+    async function runFork(): Promise<string> {
+      let runtime: SessionRuntime | null = null;
+      let tools: SessionToolsResolution | undefined;
+      let hasDispatched = false;
+      let createdId: string | undefined;
+      let registeredFork: SessionSummary | undefined;
+      const forkTitle = `${title.trim() || "新聊天"}（分支）`;
+      try {
+        runtime = await prepareRuntime(
+          workspacePath,
+          agentKey,
+          current,
+          undefined,
+          undefined,
+          {
+            cwd: sessionWorkingDirectory(workspacePath, agentKey, sourceId),
+          },
+        );
+        if (!runtime?.session.forkSession || !runtime.session.supportsFork)
+          throw new Error("当前 Agent 不支持会话分支");
+        const child = runtime;
+        const canLoad =
+          child.session.agentInfo?.agentCapabilities.loadSession === true;
+        tools = await toolsFor(child, null);
+        const cursorId = checkSource();
+        const { sessionId: forkId } = await runtime.session.forkSession(
+          sourceId,
+          child.cwd ?? workspacePath,
+          {
+            cursorId,
+            mcpServers: tools.servers,
+            additionalDirectories: tools.additionalDirectories,
+            beforeDispatch: () => {
+              if (checkSource(!canLoad) !== cursorId)
+                throw new Error("分支位置已变化，请重新选择回复");
+              hasDispatched = true;
+            },
+          },
+        );
+        if (
+          findSessionRuntime(workspacePath, agentKey, forkId) ||
+          projectFactory
+            .open(workspacePath)
+            .history(agentKey)
+            .some((entry) => entry.sessionId === forkId)
+        )
+          throw new Error("Agent 返回了已有会话 ID");
+        createdId = forkId;
+        child.listOnly = false;
+        registeredFork = {
+          id: forkId,
+          title: forkTitle,
+          updatedAt: new Date().toISOString(),
+        };
+        await indexes.claimSessionProject(
+          workspacePath,
+          agentKey,
+          forkId,
+          child.cwd,
+        );
+        await setManualTitle(forkId, forkTitle, agentKey, workspacePath);
+        if (!current()) throw new Error("原聊天已不可用，分支已保存");
+        projectFactory.addSession(child);
+        const imageScope = JSON.stringify([
+          agentKey,
+          `${pathKey(workspacePath)}#${sourceId}`,
+        ]);
+        if (canLoad) {
+          await sessionFactory.load(child, forkId, { imageScope, tools });
+        } else {
+          await tools.establish(forkId);
+          if (inheritedItems === undefined) {
+            await sessionFactory.restorePreview(child, sourceId);
+            inheritedItems = child.store.getState().items;
+          }
+          const images = await messageImages.read(imageScope).catch(() => []);
+          const restored = restoreMessageImages(inheritedItems, images, {
+            isFork: true,
+          });
+          await messageImages.save(
+            JSON.stringify([agentKey, `${pathKey(workspacePath)}#${forkId}`]),
+            restored,
+          );
+          child.store.getState().restoreItems(restored, true);
+          child.store.setState({ performanceTotals: undefined });
+        }
+        await completeSessionIdentity(child, forkId, {
+          restored: true,
+          publish: () =>
+            backfillSessionList(
+              child.store,
+              projectFactory.open(workspacePath).history(agentKey),
+              forkId,
+              child,
+              (other) =>
+                other.agentKey === agentKey &&
+                pathKey(other.workspacePath) === pathKey(workspacePath),
+            ),
+        });
+        return forkId;
+      } catch (error) {
+        await tools?.dispose?.().catch(() => undefined);
+        if (runtime) await disposeRuntime(runtime).catch(() => undefined);
+        if (createdId) {
+          if (registeredFork && current()) {
+            const existing =
+              catalogStore.getState().sessionsByPath[workspacePath] ?? [];
+            publishCatalog({ workspacePath, agentKey }, [
+              registeredFork,
+              ...existing.filter((entry) => entry.id !== createdId),
+            ]);
+          }
+          throw new SessionForkCreatedError(
+            `分支已创建，请从原项目的会话列表重新打开。 ${describeUnknownError(error)}`,
+          );
+        }
+        const isRejected =
+          error instanceof AcpResponseError &&
+          [-32601, -32602, -32002].includes(error.jsonRpcCode);
+        if (hasDispatched && !isRejected) {
+          uncertainForks.add(key);
+          throw new SessionForkPendingError(
+            "分支结果未知，请先刷新项目会话列表检查结果。",
+            { cause: error },
+          );
+        }
+        throw error;
+      } finally {
+        pendingForks.delete(key);
+      }
+    }
+  }
+
   async function refreshModels(target: SessionTarget): Promise<void> {
     const { workspacePath, agentKey, sessionId } = target;
     const runtime = findSessionRuntime(workspacePath, agentKey, sessionId);
@@ -3642,6 +3862,7 @@ export function createSessionCoordinator({
     runBackgroundPrompt,
     backgroundPromptOptions,
     refreshModels,
+    forkSession,
     closeProjectRuntime,
     findSessionRuntime,
     closeSessionRuntime,

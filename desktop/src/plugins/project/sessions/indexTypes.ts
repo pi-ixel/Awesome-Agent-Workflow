@@ -14,6 +14,7 @@ export type SessionListStatus =
 
 export interface SessionCatalogState {
   readonly agentKey: string | null;
+  readonly supportsFork?: boolean;
   readonly sessionsByPath: Readonly<Record<string, readonly SessionSummary[]>>;
   readonly statusByPath: Readonly<Record<string, SessionListStatus>>;
 }

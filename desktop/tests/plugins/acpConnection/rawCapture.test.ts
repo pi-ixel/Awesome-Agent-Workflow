@@ -50,61 +50,67 @@ it("a failed observer does not interrupt a protocol response", async () => {
   }
 });
 
-it("removes MCP secrets from diagnostics without changing the frame delivered to the Agent", async () => {
-  const { client, peer } = createTransportPair();
-  const lines: string[] = [];
-  const connection = new JsonRpcConnection(client, {
-    diagnosticPrivacy: icodeDiagnosticPrivacy,
-    recordRaw: (line) => {
-      lines.push(line);
-    },
-  });
-  const sensitive = "aaw-test-private-value";
-  let outgoing = "";
-  peer.onLine((line) => {
-    outgoing = line;
-    const request = JSON.parse(line) as { id: number };
-    peer.writeLine(
-      JSON.stringify({
-        id: request.id,
-        error: {
-          code: -32602,
-          message: sensitive,
-          data: { detail: sensitive },
-        },
-      }),
-    );
-  });
-  try {
-    await expect(
-      connection.request("session/new", {
-        cwd: "D:/project",
-        mcpServers: [
-          {
-            name: "fixture",
-            type: "http",
-            url: "http://localhost/mcp",
-            headers: [{ name: "X-Custom-Key", value: sensitive }],
+it.each(["session/new", "session/fork"])(
+  "removes MCP secrets from %s diagnostics without changing the Agent frame",
+  async (method) => {
+    const { client, peer } = createTransportPair();
+    const lines: string[] = [];
+    const connection = new JsonRpcConnection(client, {
+      diagnosticPrivacy: icodeDiagnosticPrivacy,
+      recordRaw: (line) => {
+        lines.push(line);
+      },
+    });
+    const sensitive = "aaw-test-private-value";
+    let outgoing = "";
+    peer.onLine((line) => {
+      outgoing = line;
+      const request = JSON.parse(line) as { id: number };
+      peer.writeLine(
+        JSON.stringify({
+          id: request.id,
+          error: {
+            code: -32602,
+            message: sensitive,
+            data: { detail: sensitive },
           },
-        ],
-      }),
-    ).rejects.toThrow("Agent 拒绝 MCP 配置请求");
-    expect(outgoing).toContain(sensitive);
-    expect(lines).toHaveLength(2);
-    expect(lines.join("\n")).not.toContain(sensitive);
-    expect(lines.join("\n")).toContain("[REDACTED]");
-    const received = vi.fn();
-    connection.setNotificationHandler(received);
-    const params = { sessionId: "session", runtime: { runtimeDetails: { mcp_failures: { fixture: sensitive } } } };
-    peer.writeLine(
-      JSON.stringify({
-        method: "_chrys/runtime_update",
-        params,
-      }),
-    );
-    expect(lines.at(-1)).not.toContain(sensitive);
-    expect(received).toHaveBeenCalledWith("_chrys/runtime_update", params);
-  } finally {
-    await client.close();
-  }
-});
+        }),
+      );
+    });
+    try {
+      await expect(
+        connection.request(method, {
+          cwd: "D:/project",
+          mcpServers: [
+            {
+              name: "fixture",
+              type: "http",
+              url: "http://localhost/mcp",
+              headers: [{ name: "X-Custom-Key", value: sensitive }],
+            },
+          ],
+        }),
+      ).rejects.toThrow("Agent 拒绝 MCP 配置请求");
+      expect(outgoing).toContain(sensitive);
+      expect(lines).toHaveLength(2);
+      expect(lines.join("\n")).not.toContain(sensitive);
+      expect(lines.join("\n")).toContain("[REDACTED]");
+      const received = vi.fn();
+      connection.setNotificationHandler(received);
+      const params = {
+        sessionId: "session",
+        runtime: { runtimeDetails: { mcp_failures: { fixture: sensitive } } },
+      };
+      peer.writeLine(
+        JSON.stringify({
+          method: "_chrys/runtime_update",
+          params,
+        }),
+      );
+      expect(lines.at(-1)).not.toContain(sensitive);
+      expect(received).toHaveBeenCalledWith("_chrys/runtime_update", params);
+    } finally {
+      await client.close();
+    }
+  },
+);

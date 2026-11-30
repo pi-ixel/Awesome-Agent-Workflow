@@ -2,11 +2,20 @@ import type { AssistantMessageItem } from "../../../../src/plugins/project/types
 /**
  * 助手消息渲染：Markdown + 代码块高亮 + 复制按钮（代码级与消息级）。
  */
-import { render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AssistantMessage } from "../../../../src/plugins/project/conversation/ui/AssistantMessage.tsx";
+import { useSessionStore } from "../../../helpers/foreground.ts";
+import { createTestProjectWorkbench } from "../../../helpers/projectWorkbench.tsx";
+import { createTestWorkspace } from "../../../helpers/workspace.ts";
 
 const writeText = vi.fn().mockResolvedValue(undefined);
 
@@ -66,5 +75,70 @@ describe("AssistantMessage", () => {
     render(<AssistantMessage item={makeItem({ isStreaming: true })} />);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.queryByText("生成中…")).not.toBeInTheDocument();
+  });
+
+  it("在复制旁从指定旧回复分支，任何回合运行中均禁用", async () => {
+    const reply = makeItem({ messageId: "agent-first" });
+    const latest = makeItem({ id: "a-2", messageId: "agent-latest" });
+    const workspacePath = "D:/dev/fork";
+    const agentKey = "chrys";
+    const sessionId = "source";
+    const workspace = createTestWorkspace();
+    workspace.setState({ activePath: workspacePath });
+    const forkSession = vi.fn().mockResolvedValue(undefined);
+    const fixture = createTestProjectWorkbench({
+      projects: { workspace },
+      sessions: { forkSession },
+    });
+    const previous = useSessionStore.getState();
+    useSessionStore.setState({
+      agentKey,
+      activeSessionId: sessionId,
+      supportsFork: true,
+      supportsForkCursor: true,
+      isBound: true,
+      isAgentRunning: true,
+      items: [reply, latest],
+      forkCursors: new Map([
+        ["agent-first", { id: "cursor-first", canFork: true }],
+      ]),
+    });
+    try {
+      const view = render(<AssistantMessage item={reply} />, {
+        wrapper: fixture.Wrapper,
+      });
+      const action = screen.getByRole("button", { name: "分支到新聊天" });
+      expect(
+        screen.getByRole("button", { name: "复制消息" }).nextElementSibling,
+      ).toBe(action);
+      expect(action).toBeDisabled();
+      act(() => useSessionStore.setState({ supportsForkCursor: false }));
+      expect(screen.queryByRole("button", { name: "分支到新聊天" })).toBeNull();
+      act(() => useSessionStore.setState({ supportsForkCursor: true }));
+      act(() => useSessionStore.setState({ isAgentRunning: false }));
+      const confirmedAction = screen.getByRole("button", {
+        name: "分支到新聊天",
+      });
+      fireEvent.click(confirmedAction);
+      expect(
+        screen.getByText("新聊天将继承截至这条回复的历史。"),
+      ).toBeInTheDocument();
+      expect(forkSession).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      expect(forkSession).not.toHaveBeenCalled();
+      fireEvent.click(confirmedAction);
+      fireEvent.click(screen.getByRole("button", { name: "确认分支" }));
+      await waitFor(() =>
+        expect(forkSession).toHaveBeenCalledExactlyOnceWith(
+          { workspacePath, agentKey, sessionId },
+          "",
+          reply.id,
+        ),
+      );
+      view.unmount();
+    } finally {
+      useSessionStore.setState(previous);
+      fixture.dispose();
+    }
   });
 });

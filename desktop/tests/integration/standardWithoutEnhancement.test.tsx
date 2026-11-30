@@ -4,8 +4,20 @@ import {
 } from "../helpers/ownedSession.ts";
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import {
+  ReadableStream as NodeReadableStream,
+  WritableStream as NodeWritableStream,
+} from "node:stream/web";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeAll, expect, it, vi } from "vitest";
+import {
+  agent,
+  ndJsonStream,
+  type ForkSessionRequest,
+  type CloseSessionRequest,
+} from "@agentclientprotocol/sdk/unstable";
+import { createAcpSession } from "../../src/plugins/acpRuntime/sessions/channelSession.ts";
+import { createTransportPair } from "../../src/plugins/acpConnection/protocol/transport/inMemoryTransport.ts";
 
 // Only the composition list is replaced. All protocol/store/UI code remains real.
 vi.mock("../../src/plugins/agents/registry/builtins.ts", () => ({
@@ -39,6 +51,75 @@ async function ready(agentKey = "standard-a") {
   const detach = attachSession(session, store);
   return { ...fixture, session, store, detach };
 }
+
+it("keeps cursor forks off an older SDK and binds whole forks immediately without session/load", async () => {
+  vi.stubGlobal("ReadableStream", NodeReadableStream);
+  vi.stubGlobal("WritableStream", NodeWritableStream);
+  const { client, peer } = createTransportPair();
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const input = new ReadableStream<Uint8Array>({
+    start(controller) {
+      peer.onLine((line) => controller.enqueue(encoder.encode(`${line}\n`)));
+    },
+  });
+  const output = new WritableStream<Uint8Array>({
+    write(bytes) {
+      peer.writeLine(decoder.decode(bytes).trimEnd());
+    },
+  });
+  const fork = vi.fn<(params: ForkSessionRequest) => { sessionId: string }>(
+    () => ({ sessionId: "forked" }),
+  );
+  const close = vi.fn<(params: CloseSessionRequest) => object>(() => ({}));
+  const sdk = agent()
+    .onRequest("initialize", () => ({
+      protocolVersion: 1,
+      agentInfo: { name: "older-sdk-fork", version: "2.0.0" },
+      agentCapabilities: { sessionCapabilities: { fork: {}, close: {} } },
+    }))
+    .onRequest("session/new", () => ({ sessionId: "source" }))
+    .onRequest("session/fork", ({ params }) => fork(params))
+    .onRequest("session/prompt", () => ({ stopReason: "end_turn" }))
+    .onRequest("session/close", ({ params }) => close(params))
+    .connect(ndJsonStream(output, input));
+  const source = createOwnedSession(client);
+  const child = createAcpSession(sessionConnection(source));
+  try {
+    await source.initialize();
+    await source.newSession("D:/local-fixture");
+    await child.initialize();
+    await expect(
+      child.forkSession("source", "D:/local-fixture", { cursorId: "point" }),
+    ).rejects.toThrow("未确认支持按回复分支");
+    expect(fork).not.toHaveBeenCalled();
+    await expect(
+      child.forkSession("source", "D:/local-fixture"),
+    ).resolves.toMatchObject({ sessionId: "forked" });
+    expect(child.sessionId).toBe("forked");
+    expect(source.sessionId).toBe("source");
+    expect(fork).toHaveBeenCalledExactlyOnceWith({
+      sessionId: "source",
+      cwd: "D:/local-fixture",
+      mcpServers: [],
+    });
+    await expect(child.prompt("继续分支")).resolves.toMatchObject({
+      stopReason: "end_turn",
+    });
+    await expect(
+      child.loadSession("forked", "D:/local-fixture"),
+    ).rejects.toThrow();
+    await child.closeSession();
+    expect(close).toHaveBeenCalledExactlyOnceWith({ sessionId: "forked" });
+    await expect(source.prompt("继续原聊天")).resolves.toMatchObject({
+      stopReason: "end_turn",
+    });
+  } finally {
+    sdk.close();
+    await sessionConnection(source).close();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("loads actual registry/settings/workspace/runtime and standard wire → store → tool UI with ICode forbidden", async () => {
   const registry = await import("../../src/plugins/agents/registry/registry.ts");
@@ -135,7 +216,10 @@ it("does not advertise unsupported capabilities, rejects reverse methods, and re
   try {
     const caps = f.received.find((wire) => wire.method === "initialize")?.params
       ?.clientCapabilities;
-    expect(caps).toEqual({ fs: { readTextFile: false, writeTextFile: false } });
+    expect(caps).toEqual({
+      fs: { readTextFile: false, writeTextFile: false },
+      session: { cursors: {} },
+    });
     for (const method of [
       "fs/read_text_file",
       "fs/write_text_file",
@@ -280,6 +364,7 @@ it("supports form replies, declines URL mode, and cancels forms for another sess
     await session.newSession("D:/fixture");
     expect(f.received[0]?.params?.clientCapabilities).toEqual({
       fs: { readTextFile: false, writeTextFile: false },
+      session: { cursors: {} },
       elicitation: { form: {} },
     });
     const form = {

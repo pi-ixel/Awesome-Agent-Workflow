@@ -139,8 +139,15 @@ export interface ProjectSessions extends Pick<
   ProjectSessionIndexes,
   "catalog" | "activity"
 > {
-  foregroundSessionSource?(project: string):
-    | (SessionTarget & { sessionId: string; cwd: string; agentId: string; title?: string })
+  foregroundSessionSource?(
+    project: string,
+  ):
+    | (SessionTarget & {
+        sessionId: string;
+        cwd: string;
+        agentId: string;
+        title?: string;
+      })
     | undefined;
   workflowOwner(cwd: string, sessionIds: readonly string[]): { project: string; agentId: string } | null | undefined;
   readonly archive: ReadonlySnapshot<SessionArchiveSnapshot>;
@@ -181,6 +188,11 @@ export interface ProjectSessions extends Pick<
     path: string,
     sessionId: string,
     agentKey?: string,
+  ): Promise<void>;
+  forkSession?(
+    target: SessionTarget,
+    title: string,
+    replyId?: string,
   ): Promise<void>;
   /**
    * 登记会话附加工具（ADR 037）：会话新建、打开或重连时，应用问各登记方这个

@@ -203,6 +203,56 @@ describe("ContextMenu × ProjectTree 行键控", () => {
     ).toEqual(["打开会话", "重命名", "星标", "归档"]);
     expect(within(sessionMenu).getAllByRole("separator")).toHaveLength(1);
   });
+
+  it("会话右键确认后才分支整段历史", async () => {
+    const forkSession = vi.fn().mockResolvedValue(undefined);
+    indexes.catalog.setState({
+      agentKey: "chrys",
+      supportsFork: true,
+      sessionsByPath: {
+        [PATH]: [{ id: "source", title: "会话 · 甲", updatedAt: null }],
+      },
+    });
+    fixture.register({
+      sessions: { ...indexes, forkSession },
+      projects: { workspace: useWorkspaceStore },
+    });
+    render(<ProjectTree />, { wrapper: fixture.Wrapper });
+    fireEvent.contextMenu(screen.getByRole("button", { name: /会话 · 甲/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "分支到新聊天" }));
+    expect(
+      screen.getByText("新聊天将继承原聊天的全部历史。"),
+    ).toBeInTheDocument();
+    expect(forkSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认分支" }));
+    await waitFor(() =>
+      expect(forkSession).toHaveBeenCalledExactlyOnceWith(
+        { workspacePath: PATH, agentKey: "chrys", sessionId: "source" },
+        "会话 · 甲",
+        undefined,
+      ),
+    );
+  });
+
+  it("会话菜单根据握手能力显示分支入口", () => {
+    const forkSession = vi.fn();
+    indexes.catalog.setState({
+      agentKey: "chrys",
+      supportsFork: false,
+      sessionsByPath: {
+        [PATH]: [{ id: "no-fork", title: "会话 · 甲", updatedAt: null }],
+      },
+    });
+    fixture.register({
+      sessions: { ...indexes, forkSession },
+      projects: { workspace: useWorkspaceStore },
+    });
+    render(<ProjectTree />, { wrapper: fixture.Wrapper });
+    fireEvent.contextMenu(screen.getByRole("button", { name: /会话 · 甲/ }));
+    expect(screen.getByRole("menuitem", { name: "打开会话" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "分支到新聊天" })).toBeNull();
+    expect(forkSession).not.toHaveBeenCalled();
+  });
 });
 
 vi.mock(

@@ -7,6 +7,11 @@ export interface SessionTarget {
   sessionId: string | null;
 }
 
+/** The Agent has already created a branch, so confirmation must not send another fork. */
+export class SessionForkCreatedError extends Error {}
+
+export class SessionForkPendingError extends Error {}
+
 export interface OpenSessionOptions {
   readonly forceNew?: boolean;
   readonly shouldFocus?: () => boolean;

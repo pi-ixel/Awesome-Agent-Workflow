@@ -69,10 +69,24 @@ export interface AssistantMessageItem {
   readonly attachments?: readonly unknown[];
   readonly kind: "assistant";
   readonly id: string;
+  readonly messageId?: string;
   readonly text: string;
   readonly isStreaming: boolean;
   /** 落笔时刻（ISO 8601；旧快照恢复的条目为空串，hover 时间戳不显示）。 */
   readonly createdAt: string;
+}
+
+/** null 表示可直接分支会话末尾，undefined 表示无法定位到该回复。 */
+export function replyForkPoint(
+  state: ConversationValues,
+  reply: AssistantMessageItem,
+): string | null | undefined {
+  if (!state.supportsFork || reply.isStreaming) return undefined;
+  const cursor = reply.messageId
+    ? state.forkCursors?.get(reply.messageId)
+    : undefined;
+  if (state.supportsForkCursor && cursor?.canFork) return cursor.id;
+  return state.items.at(-1)?.id === reply.id ? null : undefined;
 }
 
 /** 思考过程（agent_thought_chunk），默认折叠呈现。 */
@@ -182,6 +196,12 @@ export interface ConversationValues {
   readonly agentKey?: string;
   readonly workingDirectory?: string;
   readonly supportsImages?: boolean;
+  readonly supportsFork?: boolean;
+  readonly supportsForkCursor?: boolean;
+  readonly forkCursors?: ReadonlyMap<
+    string,
+    { readonly id: string; readonly canFork: boolean }
+  >;
   readonly recovery: {
     readonly state: "idle" | "reconnecting" | "failed" | "stopped";
     readonly attempt: number;

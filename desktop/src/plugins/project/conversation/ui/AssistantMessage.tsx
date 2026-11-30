@@ -1,4 +1,4 @@
-import type { AssistantMessageItem } from "../types.ts";
+import { replyForkPoint, type AssistantMessageItem } from "../types.ts";
 import type { TurnUsageDetails } from "../turnUsage.ts";
 import { TurnUsageBadge } from "./TurnUsageBadge.tsx";
 import { describeUnknownError } from "../../../../shared/errors.ts";
@@ -17,7 +17,13 @@ import { useStreamingItem } from "./useStreamingItem.ts";
  * 直接流式，无该残留）。
  */
 import { CopyButton } from "../../../../shared/ui/CopyButton.tsx";
-import { CopyIcon } from "../../../../shared/ui/icons.tsx";
+import { CopyIcon, ForkArrowIcon } from "../../../../shared/ui/icons.tsx";
+import { IconButton } from "../../../../shared/ui/IconButton.tsx";
+import {
+  SessionForkDialog,
+  sessionForkLabel,
+  type SessionForkSelection,
+} from "../../ui/SessionForkDialog.tsx";
 import { formatActionClock, formatClock } from "./clock.ts";
 import { MarkdownView } from "../../../../shared/ui/MarkdownView.tsx";
 
@@ -39,6 +45,21 @@ function AssistantMessageBase({
   const sessionId = useSessionValue((state) => state.activeSessionId ?? state.openingSessionId);
   const agentKey = useSessionValue((state) => state.agentKey);
   const workingDirectory = useSessionValue((state) => state.workingDirectory);
+  const canForkReply = useSessionValue(
+    (state) =>
+      showActions &&
+      state.isBound &&
+      replyForkPoint(state, layoutItem) !== undefined,
+  );
+  const isForkBusy = useSessionValue(
+    (state) => state.isAgentRunning || state.isAwaitingUser,
+  );
+  const sessionTitle = useSessionValue(
+    (state) => state.sessions.find((entry) => entry.id === sessionId)?.title,
+  );
+  const [confirmFork, setConfirmFork] = useState<SessionForkSelection | null>(
+    null,
+  );
   const [fileError, setFileError] = useState<string | null>(null);
   const onOpenFile = useCallback(async (path: string, line?: number, anchor?: HTMLElement) => {
     if (!project || !openPath) return;
@@ -100,6 +121,25 @@ function AssistantMessageBase({
             tone="muted"
             icon={<CopyIcon className="ui-icon-15" strokeWidth={1.8} />}
           />
+          {project && agentKey && sessionId && canForkReply && (
+            <IconButton
+              aria-label={sessionForkLabel}
+              data-hint={
+                isForkBusy ? "会话运行中，结束后可分支" : sessionForkLabel
+              }
+              disabled={isForkBusy}
+              iconSize="compact"
+              onClick={() =>
+                setConfirmFork({
+                  target: { workspacePath: project, agentKey, sessionId },
+                  title: sessionTitle ?? "",
+                  replyId: item.id,
+                })
+              }
+            >
+              <ForkArrowIcon className="ui-icon-15" />
+            </IconButton>
+          )}
           {usage !== undefined && <TurnUsageBadge usage={usage} />}
           {(() => {
             const clock = formatActionClock(item.createdAt);
@@ -110,6 +150,12 @@ function AssistantMessageBase({
             ) : null;
           })()}
         </div>
+      )}
+      {confirmFork && (
+        <SessionForkDialog
+          {...confirmFork}
+          onClose={() => setConfirmFork(null)}
+        />
       )}
     </div>
   );

@@ -64,6 +64,7 @@ export const {
   runBackgroundPrompt,
   backgroundPromptOptions,
   refreshModels,
+  forkSession,
   closeProjectRuntime,
   findSessionRuntime,
   closeSessionRuntime,

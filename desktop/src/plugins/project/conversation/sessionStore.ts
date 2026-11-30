@@ -816,8 +816,12 @@ export const createSessionStore = (
   const store = create<SessionStoreState>((set, get) => {
     // 流式条目的落笔位置：非响应式内部状态，仅归约逻辑使用
     let openAssistantId: string | null = null;
+    let openAssistantMessageId: string | undefined;
     let openThoughtId: string | null = null;
     let historyReplaySessionId: string | null = null;
+    let replayCursors:
+      | Map<string, { readonly id: string; readonly canFork: boolean }>
+      | undefined;
     let openReplayUser: { messageId: string; itemId: string } | null = null;
     // 当前的下行通道绑定
     let activeBinding: SessionBinding | null = null;
@@ -930,6 +934,7 @@ export const createSessionStore = (
       items: readonly SessionItem[],
     ): SessionItem[] => {
       openAssistantId = null;
+      openAssistantMessageId = undefined;
       openThoughtId = null;
       openReplayUser = null;
       const endedAt = Date.now();
@@ -1187,10 +1192,26 @@ export const createSessionStore = (
       isThought: boolean,
       text: string,
       content?: unknown,
+      messageId?: string,
     ): void => {
       const attachments = nonTextContent(content);
       const openId = isThought ? openThoughtId : openAssistantId;
-      if (openId !== null) {
+      const canAppend =
+        isThought ||
+        !messageId ||
+        !openAssistantMessageId ||
+        openAssistantMessageId === messageId;
+      if (openId !== null && canAppend) {
+        if (!isThought && messageId && !openAssistantMessageId) {
+          openAssistantMessageId = messageId;
+          set((state) => ({
+            items: state.items.map((item) =>
+              item.id === openId && item.kind === "assistant"
+                ? { ...item, messageId }
+                : item,
+            ),
+          }));
+        }
         if (attachments.length)
           set((state) => ({
             items: state.items.map((item) =>
@@ -1214,6 +1235,7 @@ export const createSessionStore = (
         openThoughtId = id;
       } else {
         openAssistantId = id;
+        openAssistantMessageId = messageId;
       }
       const initialLength = historyReplaySessionId !== null
         ? text.length
@@ -1233,6 +1255,7 @@ export const createSessionStore = (
         : {
             kind: "assistant",
             id,
+            ...(messageId ? { messageId } : {}),
             text: initialText,
             attachments,
             isStreaming: true,
@@ -1546,6 +1569,10 @@ export const createSessionStore = (
         const wasReplaying = historyReplaySessionId !== null;
         historyReplaySessionId = sessionId;
         openReplayUser = null;
+        if (wasReplaying && sessionId === null) {
+          set({ forkCursors: replayCursors });
+          replayCursors = undefined;
+        }
         if (wasReplaying && sessionId === null && get().items.length > 0)
           scheduleSessionLogFlush();
       },
@@ -1577,8 +1604,36 @@ export const createSessionStore = (
           noteActivity();
         }
         switch (event.type) {
+          case "cursor_update": {
+            if (
+              historyReplaySessionId &&
+              event.sessionId !== historyReplaySessionId
+            )
+              return;
+            const cursors = historyReplaySessionId
+              ? (replayCursors ??= new Map<
+                  string,
+                  { readonly id: string; readonly canFork: boolean }
+                >())
+              : new Map(get().forkCursors);
+            const messageId =
+              event.messageId ??
+              [...cursors].find(
+                ([, cursor]) => cursor.id === event.cursorId,
+              )?.[0];
+            if (!messageId) return;
+            const previous = cursors.get(messageId);
+            cursors.set(messageId, {
+              id: event.cursorId,
+              canFork:
+                event.canFork ??
+                (previous?.id === event.cursorId && previous.canFork),
+            });
+            if (!historyReplaySessionId) set({ forkCursors: cursors });
+            return;
+          }
           case "agent_message_chunk":
-            appendChunk(false, event.text, event.content);
+            appendChunk(false, event.text, event.content, event.messageId);
             scheduleSessionLogFlush();
             return;
           case "agent_thought_chunk":
@@ -2034,9 +2089,11 @@ export const createSessionStore = (
         set({ pendingModeId: null });
         stopIdleTimer();
         historyReplaySessionId = null;
+        replayCursors = undefined;
         openReplayUser = null;
         // 会话清空时流式落笔锚点一并复位，否则后续 chunk 会拼到已消失的条目上
         openAssistantId = null;
+        openAssistantMessageId = undefined;
         openThoughtId = null;
         // 取消挂起的节流落盘：clear 后条目为空，此时落盘会用空快照覆盖历史
         if (logFlushTimer !== null) {
@@ -2045,6 +2102,7 @@ export const createSessionStore = (
         }
         set({
           items: [],
+          forkCursors: undefined,
           handoff: null,
           queuedPrompts: [],
           queuePaused: false,
@@ -2076,11 +2134,14 @@ export const createSessionStore = (
         set({ pendingModeId: null });
         stopIdleTimer();
         historyReplaySessionId = null;
+        replayCursors = undefined;
         openReplayUser = null;
         openAssistantId = null;
+        openAssistantMessageId = undefined;
         openThoughtId = null;
         set({
           items: snapshotItems(items),
+          forkCursors: undefined,
           ...(preserveQueue ? {} : { queuedPrompts: [], queuePaused: false }),
           isAgentRunning: false,
           turnState: "idle",
@@ -2254,6 +2315,10 @@ export function attachSession(
 ): () => void {
   const unsubscribe = acp.onEvent((event) => {
     store.getState().handleEvent(event);
+  });
+  store.setState({
+    supportsFork: acp.supportsFork === true,
+    supportsForkCursor: acp.supportsForkCursor === true,
   });
   store.getState().bindSession({
     supportsSteer,
