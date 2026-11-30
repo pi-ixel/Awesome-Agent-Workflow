@@ -31,6 +31,7 @@ export function projectOperationsFrom(
     attachPreloading: coordinator.attachSessionPreloading,
     hasRunningSessions: coordinator.hasRunningSessions,
     busySessionIds: coordinator.busyRuntimeSessionIds,
+    foregroundSessionSource: coordinator.foregroundSessionSource,
     runtimeDebugSnapshot: coordinator.runtimeDebugSnapshot,
     deleteArchivedSession: coordinator.deleteArchivedSession,
     canDeleteArchivedSession: coordinator.canDeleteArchivedSession,

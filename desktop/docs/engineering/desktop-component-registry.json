@@ -1205,6 +1205,28 @@
       "apply/panels/previewKind/View → (inline)"
     ]
   },
+  "plugins/trace/ui/AgentView.tsx": {
+    "definitions": { "状态与统计": ["AgentView"] },
+    "targets": []
+  },
+  "plugins/trace/ui/StepDetail.tsx": {
+    "definitions": {
+      "状态与统计": ["Metrics"],
+      "内容与专用绘制": ["Content", "Fold", "StepDetail"]
+    },
+    "targets": []
+  },
+  "plugins/trace/ui/TracePanel.tsx": {
+    "definitions": { "布局与操纵": ["TracePanel"] },
+    "targets": []
+  },
+  "plugins/trace/ui/workbench.tsx": {
+    "definitions": { "布局与操纵": ["apply/panels/\"trace\"/View"] },
+    "targets": [
+      "apply/panels/\"trace\"/Icon → shared/ui/icons.tsx#ActivityIcon",
+      "apply/panels/\"trace\"/View → (inline)"
+    ]
+  },
   "plugins/updates/ui/DesktopUpdate.tsx": {
     "definitions": {
       "命令按钮": ["UpdateButton"],
@@ -1380,7 +1402,7 @@
   },
   "plugins/workbench/ui/right-panel/NewTabPane.tsx": {
     "definitions": {
-      "导航与列表": ["NewTabPane"]
+      "导航与列表": ["Available", "NewTabPane"]
     },
     "targets": []
   },

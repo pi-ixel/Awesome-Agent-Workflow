@@ -11,7 +11,7 @@ use std::{
 use tauri::Manager;
 
 pub(crate) const MAX_FILE: u64 = 64 * 1024 * 1024;
-const MAX_LINE: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_LINE: u64 = 8 * 1024 * 1024;
 const MAX_USERS: usize = 20_000;
 const MAX_DIRS: usize = 512;
 
@@ -66,12 +66,16 @@ pub(crate) fn path_key(path: &str) -> String {
         result
     }
 }
-pub(crate) fn line(reader: &mut impl BufRead) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn line_prefix(reader: &mut impl BufRead) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
     reader
         .take(MAX_LINE + 1)
         .read_until(b'\n', &mut bytes)
         .map_err(|_| "read-failed")?;
+    Ok(bytes)
+}
+pub(crate) fn line(reader: &mut impl BufRead) -> Result<Vec<u8>, &'static str> {
+    let bytes = line_prefix(reader)?;
     if bytes.len() as u64 > MAX_LINE {
         return Err("line-limit");
     }

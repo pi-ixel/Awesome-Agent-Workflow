@@ -151,6 +151,7 @@ describe("enhancement dependency boundary", () => {
   it("keeps vendor-specific fields out of shared code outside explicit protocol and host adapters", { timeout: 20_000 }, () => {
     const bad: string[] = [];
     const vendorHostBoundary = new Map<string, readonly string[]>([
+      ["adapters/trace.ts", ["codeagent_trace"]],
       ["filesystem/skillLibrary.ts", ["cleanupCodeAgent"]],
       ["index.ts", ["readCodeAgentCredit", "readCodeAgentTokenQuota"]],
       [

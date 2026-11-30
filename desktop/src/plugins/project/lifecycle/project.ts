@@ -70,6 +70,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     | "preloadSessionList"
     | "hasRunningSessions"
     | "busySessionIds"
+    | "foregroundSessionSource"
     | "runtimeDebugSnapshot"
     | "openSession"
     | "registerSessionTools"
@@ -257,6 +258,7 @@ export class DesktopProject {
         subscribeSessionActivity: this.subscribeSessionActivity.bind(this),
         hasRunningSessions: this.hasRunningSessions.bind(this),
         busySessionIds: this.busySessionIds.bind(this),
+        foregroundSessionSource: (project) => this.operations.foregroundSessionSource?.(project),
         runtimeDebugSnapshot: this.runtimeDebugSnapshot.bind(this),
       },
       conversation: {

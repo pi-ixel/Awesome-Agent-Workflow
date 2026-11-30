@@ -11,6 +11,7 @@ export function apply(ctx: Context, options?: HostOptions): void {
   ctx.provide(name, {
     isNative: host.isNative.bind(host),
     office: host.office,
+    trace: host.trace,
     acpProcess: host.acpProcess,
     browser: host.browser,
     openDevelopmentAcpTransport: host.openDevelopmentAcpTransport,

@@ -17,6 +17,7 @@ const plugins = [
   "project",
   "documents",
   "office",
+  "trace",
   "git",
   "terminal",
   "workflow",
@@ -37,6 +38,7 @@ const uiOwners = [
   "project",
   "documents",
   "office",
+  "trace",
   "git",
   "terminal",
   "workflow",
@@ -248,6 +250,13 @@ it("keeps plugin names and dependency relations aligned with their production ow
     }
   }
   const optional = [
+    [
+      "trace",
+      "绑定会话身份与轮末通知",
+      "project",
+      "src/plugins/trace/ui/workbench.tsx",
+      "ctx.project.sessions.watchEvents",
+    ],
     [
       "optimization",
       "登记退出检查与收尾",
@@ -615,6 +624,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       // 工具预览是独立标签：能和工具列表、文件、终端并排存在。
       "tool-preview",
       "tools",
+      "trace",
     ]);
     expect(view.settings.map(({ id }) => id).sort()).toEqual([
       "agents",
@@ -767,6 +777,7 @@ it("keeps public models and shared utilities independent of plugin implementatio
     "mcp",
     "office",
     "optimization",
+    "trace",
     "turnChanges",
   ]);
   expect(readdirSync(resolve("src/shared"))).not.toContain("diagnosticEvents");
