@@ -834,6 +834,64 @@ it("falls back to the project's most recently active session when there is no re
   expect(startNewSession).not.toHaveBeenCalled();
 });
 
+it("does not recreate the old directory mapping during renamed project recovery", async () => {
+  let saved: Readonly<Record<string, string>> = {};
+  const {
+    workshop,
+    io,
+    dir,
+    catalog,
+    startNewSession,
+    workspace,
+    session,
+    openSessionFromEntry,
+  } = harness({
+    settings: {
+      read: () => undefined,
+      write: () => {},
+      sessions: {
+        read: () => saved,
+        write: (sessions) => {
+          saved = sessions;
+        },
+      },
+    },
+  });
+  await io.writeTextFile(
+    `${dir}/manifest.json`,
+    JSON.stringify({
+      schemaVersion: 1,
+      id: "demo",
+      name: "演示",
+      version: "1.0.0",
+    }),
+  );
+  await io.writeTextFile(`${dir}/index.html`, "<main>演示</main>");
+  const renamed = dir.replace(/demo$/, "renamed");
+  startNewSession.mockResolvedValue({ ok: true });
+  await workshop.resume(dir);
+  expect(saved[dir]).toBe("s1");
+  workspace.setState({ activePath: "/data/other-project" });
+  session.setState({ activeSessionId: "" });
+  catalog.setState({ sessionsByPath: { [dir]: [{ id: "s1" }] } });
+
+  expect((await workshop.rename(dir, { id: "renamed" })).error).toBeFalsy();
+  expect(saved).toEqual({ [renamed]: "s1" });
+  openSessionFromEntry.mockImplementationOnce(() => {
+    session.setState({ activeSessionId: "s1" });
+    session.setState({ activeSessionId: "" });
+    return Promise.resolve();
+  });
+  startNewSession.mockImplementationOnce(() => {
+    workspace.setState({ activePath: renamed });
+    session.setState({ activeSessionId: "s2" });
+    return Promise.resolve({ ok: true });
+  });
+  await workshop.resume(renamed);
+  expect(openSessionFromEntry).toHaveBeenCalledWith(renamed, "s1");
+  expect(saved).toEqual({ [renamed]: "s2" });
+});
+
 /** 自定义根目录下的项目也是这个工具的源码：删除工具时必须一并交给宿主清理。 */
 it("purges the project under a custom root too", async () => {
   let stored: string | undefined = "/data/custom";
