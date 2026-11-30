@@ -51,7 +51,14 @@ if (
 ) {
   run(
     process.platform === "win32" ? "npm.cmd" : "npm",
-    ["ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+    [
+      "ci",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--registry=https://registry.npmjs.org",
+      "--replace-registry-host=always",
+    ],
     { shell: process.platform === "win32" },
   );
   writeFileSync(join(cache, ".installed-" + revision), "");
