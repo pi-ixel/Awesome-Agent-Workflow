@@ -1,0 +1,61 @@
+.composer-decoration {
+  container-type: inline-size;
+}
+
+.composer-pet {
+  position: absolute;
+  inset-inline-end: 12px;
+  inset-block-end: -2px;
+  inline-size: clamp(48px, calc(var(--ui-icon-unit) * 64), 76px);
+  aspect-ratio: 133 / 144;
+  contain: paint;
+  user-select: none;
+}
+
+.composer-pet img {
+  display: block;
+  inline-size: 100%;
+}
+
+.composer-pet-body {
+  block-size: 100%;
+  transform-origin: center bottom;
+}
+
+.composer-pet[data-composer-pet="sleeping"]::after {
+  position: absolute;
+  inset-block-start: 23%;
+  inset-inline-end: 13%;
+  color: var(--color-accent-ink);
+  font-size: var(--text-ui-xs);
+  font-weight: 700;
+  content: "Zzz";
+}
+
+.composer-pet .composer-pet-goggles {
+  position: absolute;
+  inset-inline-start: 19%;
+  inset-block-start: 26%;
+  inline-size: 59%;
+  will-change: transform;
+}
+
+.composer-pet[data-composer-pet="working"] .composer-pet-goggles {
+  transform: translateY(106%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-pet-body {
+    transform: none !important;
+  }
+
+  .composer-pet[data-composer-pet="working"] .composer-pet-goggles {
+    transform: translateY(106%) !important;
+  }
+}
+
+@container (max-width: 340px) {
+  .composer-pet {
+    display: none;
+  }
+}

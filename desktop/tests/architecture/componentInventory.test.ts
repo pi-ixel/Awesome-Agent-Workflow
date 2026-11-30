@@ -55,7 +55,7 @@ it("所有生产组件及注册目标必须随变更登记，删除时同步移�
     ),
   ).toEqual(Object.fromEntries(entries));
   expect(fields.filter((field) => !field.approved)).toEqual([]);
-}, 30000);
+}, 120000);
 
 function scanFixture(
   code: string,

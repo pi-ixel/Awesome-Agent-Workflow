@@ -90,6 +90,7 @@ import {
 } from "../../../../shared/ui/icons.tsx";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ChatInput } from "./ChatInput.tsx";
+import { ComposerPet, type ComposerPetPose } from "./ComposerPet.tsx";
 import { pathKey, projectFolderPath } from "../../../../shared/panelPaths.ts";
 import { isRelatedScopeBlocked } from "../../sessions/relatedProjects.ts";
 import { PlanCard } from "./PlanCard.tsx";
@@ -393,6 +394,8 @@ export function SessionView({
   extension,
   openDiagnostics,
   openArchiveSettings,
+  showComposerPet = true,
+  composerPetPose,
 }: {
   readonly fileCandidates?: ConversationDocumentView["fileCandidates"];
   readonly ownsFindShortcut?: ConversationDocumentView["ownsFindShortcut"];
@@ -404,6 +407,8 @@ export function SessionView({
   readonly extension?: ProjectExtension;
   readonly openDiagnostics?: () => void;
   readonly openArchiveSettings?: () => void;
+  readonly showComposerPet?: boolean;
+  readonly composerPetPose?: ComposerPetPose;
 }) {
   const navigation = useProjectNavigation();
   const page = useProjectPage();
@@ -1448,6 +1453,17 @@ export function SessionView({
                     <ChatInput
                       compact={fullView?.isFloating}
                       hideDetails={fullView?.messagesHidden}
+                      composerDecoration={
+                        showComposerPet && isWindowDisplayed
+                          ? (inputRef) => (
+                              <ComposerPet
+                                key={activeSessionId ?? contextPath}
+                                inputRef={inputRef}
+                                previewPose={composerPetPose}
+                              />
+                            )
+                          : undefined
+                      }
                       queue={<QueueDock />}
                       fileCandidates={fileCandidates}
                       fileCandidateProjects={fileCandidateProjects}
