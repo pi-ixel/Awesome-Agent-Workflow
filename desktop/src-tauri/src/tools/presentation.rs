@@ -1,8 +1,9 @@
-//! 工具页面的独立窗口适配。窗口策略从宿主配置读取，与工具清单及桥接无关。
+//! 工具会话的展示适配。独立窗口和工作台标签共用同一个工具 WebView 契约。
 
 use super::{catalog, ToolsHost};
+use serde::Deserialize;
 use serde_json::Value;
-use tauri::{AppHandle, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const WORKSHOP_SETTINGS: &str = "aaw-desktop.tools-workshop.v1";
 
@@ -19,17 +20,26 @@ fn wants_topmost(preferences: &Value) -> bool {
         .unwrap_or(false)
 }
 
-#[derive(Default)]
-pub(super) struct Popup {
-    always_on_top: bool,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum Target {
+    #[default]
+    Window,
+    Tab(String),
 }
 
-impl Popup {
-    pub(super) fn for_host(host: &ToolsHost) -> Self {
-        let preferences = host.store().and_then(|store| store.preferences());
-        Self {
-            always_on_top: preferences.as_ref().is_ok_and(wants_topmost),
+impl Target {
+    pub(super) fn from_view_key(key: Option<String>) -> Result<Self, String> {
+        match key {
+            None => Ok(Self::Window),
+            Some(key) if cfg!(windows) && !key.is_empty() && key.len() <= 8192 => {
+                Ok(Self::Tab(key))
+            }
+            Some(_) => Err("当前环境无法在工作台标签中运行工具。".into()),
         }
+    }
+
+    pub(super) fn is_tab(&self, key: &str) -> bool {
+        matches!(self, Self::Tab(current) if current == key)
     }
 
     pub(super) fn create(
@@ -40,26 +50,127 @@ impl Popup {
         url: Url,
         script: &str,
     ) -> Result<WebviewWindow, String> {
-        WebviewWindowBuilder::new(app, label, WebviewUrl::CustomProtocol(url))
+        let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::CustomProtocol(url))
             .title(format!("{name} · 工具"))
-            .inner_size(880.0, 640.0)
-            .min_inner_size(420.0, 320.0)
             .visible(false)
-            .always_on_top(self.always_on_top)
             .initialization_script(script)
-            .devtools(cfg!(debug_assertions))
+            .devtools(cfg!(debug_assertions));
+        let builder = match self {
+            Self::Window => builder
+                .inner_size(880.0, 640.0)
+                .min_inner_size(420.0, 320.0)
+                .always_on_top(topmost(app)),
+            Self::Tab(_) => {
+                #[cfg(windows)]
+                {
+                    let parent = app.get_window("main").ok_or("主窗口已关闭。")?;
+                    // 子 HWND 归工作台定位，Tauri 仍为工具保留独立的 window/webview
+                    // 身份；主窗口的命令来源、权限和现有 WebView 不受改变。
+                    let tool_origin = label.strip_prefix("tool-").unwrap_or(label).to_owned();
+                    builder
+                        .parent_raw(parent.hwnd().map_err(|error| error.to_string())?)
+                        .on_navigation(move |url| {
+                            url.as_str()
+                                .parse()
+                                .ok()
+                                .and_then(|uri| super::protocol::split_request(&uri))
+                                .is_some_and(|(id, _)| id == tool_origin)
+                        })
+                        .decorations(false)
+                        .shadow(false)
+                        .skip_taskbar(true)
+                        .focused(false)
+                        .inner_size(1.0, 1.0)
+                }
+                #[cfg(not(windows))]
+                return Err("当前环境无法在工作台标签中运行工具。".into());
+            }
+        };
+        builder
             .build()
-            .map_err(|error| format!("建窗口失败：{error}"))
+            .map_err(|error| format!("创建工具界面失败：{error}"))
     }
 
     pub(super) fn reveal(&self, window: &WebviewWindow) -> Result<(), String> {
+        if matches!(self, Self::Tab(_)) {
+            // 由可见标签提供实际边界；在收到边界前保持隐藏。
+            return Ok(());
+        }
         // 置顶是可选显示策略，系统不接受时仍允许使用普通窗口。
-        window.set_always_on_top(self.always_on_top).ok();
+        window.set_always_on_top(topmost(window.app_handle())).ok();
         window
             .show()
             .map_err(|error| format!("显示工具失败：{error}"))?;
         window.set_focus().ok();
         Ok(())
+    }
+
+    pub(super) fn conceal(&self, window: &WebviewWindow) -> Result<(), String> {
+        #[cfg(windows)]
+        if matches!(self, Self::Tab(_)) {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+            let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+            // 标签由 SetWindowPos 直接显示，也用 Win32 隐藏，避免与宿主的可见状态缓存不一致。
+            unsafe { ShowWindow(hwnd.0 as _, SW_HIDE) };
+            return Ok(());
+        }
+        window.hide().map_err(|error| error.to_string())
+    }
+}
+
+fn topmost(app: &AppHandle) -> bool {
+    app.state::<ToolsHost>()
+        .store()
+        .and_then(|store| store.preferences())
+        .as_ref()
+        .is_ok_and(wants_topmost)
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct Bounds {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+impl Bounds {
+    #[cfg(windows)]
+    pub(super) fn show(self, window: &WebviewWindow) -> Result<(), String> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        };
+        if self.x < 0
+            || self.y < 0
+            || !(1..=32768).contains(&self.width)
+            || !(1..=32768).contains(&self.height)
+        {
+            return Err("工具面板的位置或大小无效。".into());
+        }
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+        let visible = unsafe {
+            SetWindowPos(
+                hwnd.0 as _,
+                HWND_TOP,
+                self.x,
+                self.y,
+                self.width,
+                self.height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        };
+        if visible == 0 {
+            return Err(format!(
+                "无法显示工具面板：{}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    pub(super) fn show(self, _window: &WebviewWindow) -> Result<(), String> {
+        Err("当前环境无法在工作台标签中运行工具。".into())
     }
 }
 

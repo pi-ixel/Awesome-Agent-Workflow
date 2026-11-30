@@ -368,7 +368,7 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
         // 以前是先收起再打开：打开失败时启动器已经藏了，用户只看到"按了快捷键
         // 什么都没发生"，连失败原因都读不到——而首次从这条路径打开时，运行
         // 目录恰好是最容易缺的那一步（小窗没有主窗那套解析）。
-        super::open_installed(app.clone(), tool_id.to_owned(), None).await?;
+        super::open_installed(app.clone(), tool_id.to_owned(), None, super::presentation::Target::Window).await?;
         if let Some(panel) = app.get_webview_window(LABEL) {
             let _ = conceal(&panel);
         }

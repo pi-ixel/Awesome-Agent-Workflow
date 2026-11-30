@@ -621,6 +621,7 @@ mod tests {
             token: "token".into(),
             bridge: crate::tools::bridge::Binding::DEFAULT,
             carrier: "process".into(),
+            target: crate::tools::presentation::Target::Window,
             settings: "{}".into(),
             keep_alive: std::sync::atomic::AtomicBool::new(false),
             schedule: std::sync::Mutex::new(None),

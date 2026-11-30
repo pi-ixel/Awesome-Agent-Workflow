@@ -72,7 +72,7 @@ pub fn caps_capability_names() -> Vec<&'static str> {
 }
 
 use tauri::http::{Request, Response};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use limits::LIMITS;
 use store::ToolStore;
@@ -100,6 +100,7 @@ pub(crate) struct ToolSession {
     bridge: bridge::Binding,
     /// 载体：`page` 或 `process`。诊断与手册自检用。
     pub(crate) carrier: String,
+    target: presentation::Target,
     /// 这一窗建起来时注入的那组设置（序列化后的 JSON）。
     ///
     /// 复用窗口前拿它和"现在生效的设置"比：不一样就重建窗口。注入脚本是建窗
@@ -154,6 +155,17 @@ pub struct ToolsHost {
 }
 
 impl ToolsHost {
+    fn open_gate(&self, tool_id: &str) -> Result<Arc<Mutex<()>>, String> {
+        let mut opening = self.opening.lock().map_err(|error| error.to_string())?;
+        opening.retain(|_, entry| entry.strong_count() != 0);
+        if let Some(gate) = opening.get(tool_id).and_then(Weak::upgrade) {
+            return Ok(gate);
+        }
+        let gate = Arc::new(Mutex::new(()));
+        opening.insert(tool_id.to_owned(), Arc::downgrade(&gate));
+        Ok(gate)
+    }
+
     fn session(&self, label: &str) -> Result<Arc<ToolSession>, String> {
         self.sessions
             .lock()
@@ -580,6 +592,15 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 /// `tool-<id>` 这个 label 形状是有意的：`capabilities/tools.json` 用 `tool-*`
 /// 一条就覆盖全部工具窗口，不必每加一个工具就改权限表。
 pub fn open_tool(app: &AppHandle, tool_id: &str, hint: Option<&str>) -> Result<(), String> {
+    open_tool_at(app, tool_id, hint, &presentation::Target::Window)
+}
+
+fn open_tool_at(
+    app: &AppHandle,
+    tool_id: &str,
+    hint: Option<&str>,
+    target: &presentation::Target,
+) -> Result<(), String> {
     let label = format!("tool-{tool_id}");
     let host = app.state::<ToolsHost>();
     if uninstall::pending(&host, tool_id)? {
@@ -601,37 +622,28 @@ pub fn open_tool(app: &AppHandle, tool_id: &str, hint: Option<&str>) -> Result<(
     // 保留已经打开的窗口，直到当前版本通过身份与兼容性检查。
     compat::check(&manifest)?;
     if let Some(window) = app.get_webview_window(&label) {
-        let previous = session_baseline(&host, &label);
-        let changed = previous.as_ref().and_then(|(old_dir, old_settings, name)| {
-            let moved = !same_dir(old_dir, &dir);
-            let settings = settings_json(&resolve_settings(&host, tool_id, &manifest));
-            (moved || &settings != old_settings).then_some((moved, name))
-        });
-        if let Some((moved, name)) = changed {
+        let opened = host.session(&label)?;
+        let moved = !same_dir(&opened.dir, &dir);
+        let settings = settings_json(&resolve_settings(&host, tool_id, &manifest));
+        let settings_changed = settings != opened.settings;
+        if moved || settings_changed || &opened.target != target {
             // 等旧 label 退出后才新建。命令在后台线程运行，等待不会堵住窗口事件。
-            window.destroy().map_err(|error| format!("无法关闭旧工具窗口：{error}"))?;
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while app.get_webview_window(&label).is_some() || host.session(&label).is_ok() {
-                if Instant::now() >= deadline {
-                    return Err("旧工具窗口尚未关闭，请稍后重试。".into());
-                }
-                std::thread::sleep(Duration::from_millis(15));
-            }
+            destroy_tool_view(app, &host, &label, window)?;
             host.remove_process(tool_id);
-            show_runtime(app, tool_id, &dir, &manifest)?;
+            show_runtime(app, tool_id, &dir, &manifest, target)?;
             if moved {
-                notify_version_applied(app, name);
-            } else {
-                notify_settings_applied(app, name);
+                notify_version_applied(app, &opened.name);
+            } else if settings_changed {
+                notify_settings_applied(app, &opened.name);
             }
         } else {
             // 停止后台运行可能只杀进程、保留窗口，重新打开时要恢复进程。
             process_host::respawn(app, &host, tool_id)?;
-            presentation::Popup::for_host(&host).reveal(&window)?;
+            target.reveal(&window)?;
         }
         return Ok(());
     }
-    show_runtime(app, tool_id, &dir, &manifest)
+    show_runtime(app, tool_id, &dir, &manifest, target)
 }
 
 fn show_runtime(
@@ -639,6 +651,7 @@ fn show_runtime(
     tool_id: &str,
     dir: &Path,
     manifest: &manifest::ToolManifest,
+    target: &presentation::Target,
 ) -> Result<(), String> {
     let host = app.state::<ToolsHost>();
     if uninstall::pending(&host, tool_id)? {
@@ -652,7 +665,7 @@ fn show_runtime(
         } else {
             "page"
         };
-        open_page_window(app, tool_id, dir, manifest, carrier)
+        open_page_window(app, tool_id, dir, manifest, carrier, target)
     })();
     if result.is_err() {
         host.remove_process(tool_id);
@@ -662,48 +675,80 @@ fn show_runtime(
 }
 
 /// 工具中心和所有启动方式共用的打开请求。窗口就绪后统一登记一次最近使用。
-async fn open_installed(app: AppHandle, tool_id: String, dir: Option<String>) -> Result<(), String> {
+async fn open_installed(
+    app: AppHandle,
+    tool_id: String,
+    dir: Option<String>,
+    target: presentation::Target,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         if !valid_tool_id(&tool_id) {
             return Err("无效的工具 id。".into());
         }
         let host = app.state::<ToolsHost>();
-        let gate = {
-            let mut opening = host.opening.lock().map_err(|error| error.to_string())?;
-            opening.retain(|_, entry| entry.strong_count() != 0);
-            if let Some(gate) = opening.get(&tool_id).and_then(Weak::upgrade) {
-                gate
-            } else {
-                let gate = Arc::new(Mutex::new(()));
-                opening.insert(tool_id.clone(), Arc::downgrade(&gate));
-                gate
-            }
-        };
+        let gate = host.open_gate(&tool_id)?;
         let _opening = gate.lock().map_err(|error| error.to_string())?;
-        open_tool(&app, &tool_id, dir.as_deref())?;
+        open_tool_at(&app, &tool_id, dir.as_deref(), &target)?;
         launcher::record_tool_open(&app, &tool_id);
+        if target == presentation::Target::Window {
+            let _ = app.emit_to(tauri::EventTarget::webview("main"), "aaw://tool-window-opened", &tool_id);
+        }
         Ok(())
     })
     .await
     .map_err(|error| format!("打开工具任务失败：{error}"))?
 }
 
-pub(crate) async fn close_tool(app: &AppHandle, tool_id: &str) -> Result<(), String> {
-    let host = app.state::<ToolsHost>();
-    let label = format!("tool-{tool_id}");
-    host.remove_process(tool_id);
-    if let Some(window) = app.get_webview_window(&label) {
-        window.destroy().map_err(|error| error.to_string())?;
-        let expires = Instant::now() + Duration::from_secs(2);
-        while app.get_webview_window(&label).is_some() {
-            if Instant::now() >= expires {
-                return Err("工具窗口还没有关闭，请稍后重试。".into());
-            }
-            tokio::time::sleep(Duration::from_millis(15)).await;
+fn destroy_tool_view(
+    app: &AppHandle,
+    host: &ToolsHost,
+    label: &str,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    window.destroy().map_err(|error| format!("无法关闭工具界面：{error}"))?;
+    let expires = Instant::now() + Duration::from_secs(2);
+    while app.get_webview_window(label).is_some() || host.session(label).is_ok() {
+        if Instant::now() >= expires {
+            return Err("工具界面还没有关闭，请稍后重试。".into());
         }
+        std::thread::sleep(Duration::from_millis(15));
     }
-    host.clear_runtime_dir(tool_id);
     Ok(())
+}
+
+async fn close_tool_at(app: &AppHandle, tool_id: &str, view_key: Option<String>) -> Result<(), String> {
+    let app = app.clone();
+    let tool_id = tool_id.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = app.state::<ToolsHost>();
+        let gate = host.open_gate(&tool_id)?;
+        let _closing = gate.lock().map_err(|error| error.to_string())?;
+        let label = format!("tool-{tool_id}");
+        if let Some(key) = view_key {
+            let Ok(session) = host.session(&label) else { return Ok(()) };
+            if !session.target.is_tab(&key) {
+                return Ok(());
+            }
+            if session.keep_alive.load(Ordering::Relaxed) {
+                if let Some(window) = app.get_webview_window(&label) {
+                    session.target.conceal(&window)?;
+                }
+                return Ok(());
+            }
+        }
+        host.remove_process(&tool_id);
+        if let Some(window) = app.get_webview_window(&label) {
+            destroy_tool_view(&app, &host, &label, window)?;
+        }
+        host.clear_runtime_dir(&tool_id);
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("关闭工具任务失败：{error}"))?
+}
+
+pub(crate) async fn close_tool(app: &AppHandle, tool_id: &str) -> Result<(), String> {
+    close_tool_at(app, tool_id, None).await
 }
 
 #[tauri::command]
@@ -734,13 +779,6 @@ fn resolve_settings(
 
 fn settings_json(settings: &serde_json::Map<String, serde_json::Value>) -> String {
     serde_json::to_string(settings).unwrap_or_default()
-}
-
-/// 窗口那一代的基线：建窗时用的运行目录、注入的设置、工具名。
-fn session_baseline(host: &ToolsHost, label: &str) -> Option<(PathBuf, String, String)> {
-    let sessions = host.sessions.lock().ok()?;
-    let session = sessions.get(label)?;
-    Some((session.dir.clone(), session.settings.clone(), session.name.clone()))
 }
 
 /// 设置变更导致窗口重建时给一句系统提示。
@@ -793,18 +831,18 @@ fn same_dir(left: &std::path::Path, right: &std::path::Path) -> bool {
 ///
 /// `carrier` 只影响诊断信息与关窗时的回收：动作走哪条链路由 `manifest.runtime`
 /// 决定，不在这里分叉。
-pub(crate) fn open_page_window(
+fn open_page_window(
     app: &AppHandle,
     tool_id: &str,
     dir: &Path,
     manifest: &manifest::ToolManifest,
     carrier: &str,
+    target: &presentation::Target,
 ) -> Result<(), String> {
     let label = format!("tool-{tool_id}");
     let host = app.state::<ToolsHost>();
-    let popup = presentation::Popup::for_host(&host);
     if let Some(window) = app.get_webview_window(&label) {
-        return popup.reveal(&window);
+        return target.reveal(&window);
     }
 
     let token = uuid::Uuid::new_v4().to_string();
@@ -835,6 +873,7 @@ pub(crate) fn open_page_window(
         token,
         bridge,
         carrier: carrier.to_string(),
+        target: target.clone(),
         settings: settings_created,
         keep_alive: AtomicBool::new(false),
         schedule: Mutex::new(None),
@@ -848,7 +887,7 @@ pub(crate) fn open_page_window(
         .map_err(|error| error.to_string())?
         .insert(label.clone(), session.clone());
     // 网页初始化会立即调用桥接，所以在创建窗口前登记会话。
-    let window = match popup.create(app, &label, &manifest.name, url, &script) {
+    let window = match target.create(app, &label, &manifest.name, url, &script) {
         Ok(window) => window,
         Err(error) => {
             host.release_session(&label, &session);
@@ -867,7 +906,7 @@ pub(crate) fn open_page_window(
             if window_session.keep_alive.load(Ordering::Relaxed) {
                 api.prevent_close();
                 if let Some(window) = app_handle.get_webview_window(&closing) {
-                    let _ = window.hide();
+                    let _ = window_session.target.conceal(&window);
                 }
             }
         }
@@ -880,7 +919,7 @@ pub(crate) fn open_page_window(
         _ => {}
     });
 
-    if let Err(error) = popup.reveal(&window) {
+    if let Err(error) = target.reveal(&window) {
         host.release_session(&label, &session);
         window.destroy().ok();
         return Err(error);
@@ -908,11 +947,48 @@ pub async fn tools_open(
     app: AppHandle,
     tool_id: String,
     dir: Option<String>,
+    view_key: Option<String>,
 ) -> Result<(), String> {
     if window.label() != "main" {
         return Err("只有主窗口可以打开工具。".into());
     }
-    open_installed(app, tool_id, dir).await
+    open_installed(app, tool_id, dir, presentation::Target::from_view_key(view_key)?).await
+}
+
+#[tauri::command]
+pub(crate) fn tools_panel_layout(
+    window: tauri::WebviewWindow,
+    tool_id: String,
+    view_key: String,
+    bounds: Option<presentation::Bounds>,
+) -> Result<bool, String> {
+    if window.label() != "main" || !valid_tool_id(&tool_id) {
+        return Err("无效的工具面板位置请求。".into());
+    }
+    let label = format!("tool-{tool_id}");
+    let host = window.state::<ToolsHost>();
+    let Ok(session) = host.session(&label) else { return Ok(false) };
+    if !session.target.is_tab(&view_key) {
+        return Ok(false);
+    }
+    let Some(view) = window.app_handle().get_webview_window(&label) else { return Ok(false) };
+    match bounds {
+        Some(bounds) => bounds.show(&view)?,
+        None => session.target.conceal(&view)?,
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn tools_panel_close(
+    window: tauri::WebviewWindow,
+    tool_id: String,
+    view_key: String,
+) -> Result<(), String> {
+    if window.label() != "main" || !valid_tool_id(&tool_id) {
+        return Err("无效的关闭工具面板请求。".into());
+    }
+    close_tool_at(window.app_handle(), &tool_id, Some(view_key)).await
 }
 
 /// 把导出的源码 ZIP 写到用户选定的路径。
@@ -1185,6 +1261,7 @@ mod tests {
             token: "t".into(),
             bridge: bridge::Binding::DEFAULT,
             carrier: "page".into(),
+            target: presentation::Target::Window,
             settings: String::new(),
             keep_alive: AtomicBool::new(false),
             schedule: Mutex::new(None),
