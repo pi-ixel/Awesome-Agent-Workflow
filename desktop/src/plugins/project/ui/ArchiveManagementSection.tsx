@@ -251,7 +251,7 @@ export function ArchiveManagementSection() {
         count={rows.length}
         description="归档只从侧栏隐藏；在这里可以按项目找回来。"
       />
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 px-4">
         <input
           ref={searchField}
           type="search"

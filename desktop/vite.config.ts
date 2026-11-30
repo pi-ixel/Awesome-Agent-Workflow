@@ -46,6 +46,7 @@ const isolatedPoolTests = [
   "tests/plugins/project/conversation/historyCompaction.test.ts",
   "tests/plugins/agents/SettingsPage.test.tsx",
   "tests/integration/SettingsPage.test.tsx",
+  "tests/architecture/settingsInsets.test.ts",
   "tests/plugins/project/sessions/viteConfig.test.ts",
   "tests/architecture/cordisArchitecture.test.ts",
 ];

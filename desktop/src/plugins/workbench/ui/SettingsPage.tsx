@@ -22,7 +22,7 @@ import type { WorkbenchContributions } from "../types.ts";
 
 const settingsGroups = [
   { id: "basic", label: "基础设置" },
-  { id: "agent", label: "Agent能力" },
+  { id: "agent", label: "Agent 能力" },
   { id: "data", label: "数据与统计" },
 ] as const;
 
@@ -235,12 +235,12 @@ function SettingsContent({
                   aria-labelledby={`settings-group-${id}`}
                   className="flex flex-col gap-1"
                 >
-                  <p
+                  <h3
                     id={`settings-group-${id}`}
-                    className="px-3 pb-1 text-ui-caption text-ink-mute"
+                    className="flex items-center gap-2 px-3 pb-1 text-ui-sm font-semibold text-ink-mute after:h-px after:min-w-0 after:flex-1 after:bg-line"
                   >
                     {label}
-                  </p>
+                  </h3>
                   {groupTabs.map((tab) => {
                     const isActive = activeTab === tab.id;
                     return (
