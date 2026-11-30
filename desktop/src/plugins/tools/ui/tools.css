@@ -721,6 +721,82 @@
   font-size: var(--text-xs);
   line-height: 18px;
 }
+/* ── 正式工具面板 ─────────────────────────────────────────────────────── */
+.aaw-tools.tool-runtime-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-base);
+}
+.aaw-tools .tool-runtime-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-surface);
+}
+.aaw-tools .tool-runtime-identity {
+  display: flex;
+  flex: 1 1 124px;
+  align-items: center;
+  min-width: 0;
+  gap: 9px;
+}
+.aaw-tools .tool-runtime-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-sm);
+}
+.aaw-tools .tool-runtime-title {
+  display: grid;
+  min-width: 0;
+}
+.aaw-tools .tool-runtime-title h2 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aaw-tools .tool-runtime-title span {
+  color: var(--color-ink-subtle);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+.aaw-tools .tool-runtime-header > button {
+  min-height: 28px;
+  padding-inline: 8px;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.aaw-tools .tool-runtime-viewport {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  place-items: center;
+  overflow: hidden;
+  color: var(--color-ink-subtle);
+  background: var(--color-tools-preview-bg);
+}
+.aaw-tools .tool-runtime-error {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 /* ── 预览 + 运行日志 ──────────────────────────────────────────────────── */
 .aaw-tools .preview-head {
   display: flex;

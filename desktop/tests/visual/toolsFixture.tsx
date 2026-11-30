@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand";
 import { ToolsPanel } from "../../src/plugins/tools/ui/ToolsPanel.tsx";
+import { ToolRuntimePanel } from "../../src/plugins/tools/ui/ToolRuntimePanel.tsx";
 import { ToolsPanelSurface } from "../../src/plugins/tools/ui/surface.tsx";
 import { sampleTool } from "../fixtures/sampleTool.ts";
 import { resolveToolSettings } from "../../src/plugins/tools/runtime/settings.ts";
@@ -199,13 +200,37 @@ const workshop = fakeWorkshop(
           }
         : {},
 );
+let runtimeAttempts = 0;
 createRoot(document.getElementById("root")!).render(
   // 和真实应用一样挂进外壳里（`ToolsPanelSurface` 就是 workbench.tsx 里那个）。
   // 以前夹具直接把面板塞进 <main>：父级是 block，面板必然满宽，于是「面板在
   // 横排 flex 里塌成一条竖条」这种 bug 永远拍不出来。
   <main style={{ height: "100vh" }}>
-    <ToolsPanelSurface visible>
-      <ToolsPanel service={service} host={host} workshop={workshop} />
-    </ToolsPanelSurface>
+    {params.has("runtime") ? (
+      <ToolRuntimePanel
+        tool={sampleTool}
+        project="E:/AAW/workspace"
+        presentation={{
+          service: {
+            openTool: ({ target }) => {
+              document.documentElement.dataset.toolTarget = target;
+              return Promise.resolve();
+            },
+          },
+          attach: () =>
+            ++runtimeAttempts === 1
+              ? Promise.reject(new Error("首次打开工具失败，可以重试。"))
+              : Promise.resolve(),
+          layout: () => Promise.resolve(true),
+          watch: () => () => {},
+          resetTabs: () => {},
+          supportsTabs: true,
+        }}
+      />
+    ) : (
+      <ToolsPanelSurface visible>
+        <ToolsPanel service={service} host={host} workshop={workshop} />
+      </ToolsPanelSurface>
+    )}
   </main>,
 );

@@ -44,6 +44,7 @@ export function apply(ctx: Context, options?: HostOptions): void {
     workflowEngine: host.workflowEngine,
     opsSidecar: host.opsSidecar,
     openTool: host.openTool,
+    toolPanels: host.toolPanels,
     stopTool: host.stopTool,
     closeTool: host.closeTool,
     openToolsGuide: host.openToolsGuide,

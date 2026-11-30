@@ -31,6 +31,23 @@ async function expectNoClip(page: Page, selector = ".tools-content") {
   expect(clipped).toEqual([]);
 }
 
+test("正式工具面板在窄栏中显示错误并可重试或打开独立窗口", async ({ page }) => {
+  await page.setViewportSize({ width: 300, height: 570 });
+  await page.goto("/tests/visual/toolsFixture.html?runtime&warm");
+  await expect(page.getByRole("alert")).toHaveText(
+    "首次打开工具失败，可以重试。",
+  );
+  await expectNoClip(page, ".tool-runtime-panel");
+  await page.getByRole("button", { name: "重试" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await page.getByRole("button", { name: "独立窗口" }).click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-tool-target",
+    "window",
+  );
+});
+
 for (const width of [360, 740, 1100])
   for (const theme of ["dark", "warm"]) {
     test(`plugin library and management fit ${width}px in ${theme}`, async ({

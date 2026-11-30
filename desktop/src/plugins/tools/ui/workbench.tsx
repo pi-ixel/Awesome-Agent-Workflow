@@ -6,6 +6,8 @@ import type { PanelViewProps } from "../../workbench/types.ts";
 import { ToolsPanel } from "./ToolsPanel.tsx";
 import { ToolsPanelSurface } from "./surface.tsx";
 import { ToolPreviewTab } from "./ToolPreviewTab.tsx";
+import { ToolRuntimePanel } from "./ToolRuntimePanel.tsx";
+import { createToolPresentation, runtimeTabKind } from "./presentation.ts";
 import { createWorkshop } from "./workshop.ts";
 import { prepareProjectLauncher } from "../../project/service.ts";
 
@@ -130,6 +132,14 @@ export function apply(ctx: Context): void {
     owner: () => account.state.getState().currentUser?.id,
     settings: rootSettings,
   });
+  const presentation = createToolPresentation({
+    host,
+    panels: workbench.panels,
+    tools,
+    workshop,
+  });
+  ctx.provide("toolPresentation", presentation.service);
+  ctx.effect(() => presentation.watch(), "tools:presentation");
   ctx.effect(
     () => () => {
       workshop.dispose();
@@ -150,6 +160,7 @@ export function apply(ctx: Context): void {
       account.state.subscribe((next, previous) => {
         if ((next.currentUser?.id ?? "") === (previous.currentUser?.id ?? ""))
           return;
+        if (previous.currentUser) presentation.resetTabs();
         workshop.dismiss();
         void workshop.refreshProjects();
       }),
@@ -203,6 +214,13 @@ export function apply(ctx: Context): void {
               data: { dir, ...(name ? { name } : {}) },
             });
           }}
+          onOpenInstalled={(toolId, target) =>
+            presentation.service.openTool(
+              target === "tab"
+                ? { toolId, target, project: panelProject }
+                : { toolId, target },
+            )
+          }
         />
       </ToolsPanelSurface>
     );
@@ -225,6 +243,47 @@ export function apply(ctx: Context): void {
         View: ToolsView,
       }),
     "tools:panel",
+  );
+
+  function RuntimeView({ project: panelProject, tab }: PanelViewProps) {
+    const entries = useStore(tools.state);
+    const tool = entries.find(
+      (entry) => entry.package.id === tab?.data?.toolId,
+    )?.package;
+    if (!tool)
+      return <p className="p-4 text-sm text-ink-subtle">这个工具已卸载。</p>;
+    if (!presentation.supportsTabs) {
+      return (
+        <p className="p-4 text-sm text-ink-subtle">
+          当前环境请从工具中心在独立窗口打开。
+        </p>
+      );
+    }
+    return (
+      <ToolRuntimePanel
+        tool={tool}
+        project={panelProject}
+        presentation={presentation}
+      />
+    );
+  }
+
+  ctx.effect(
+    () =>
+      workbench.register("panels", {
+        id: runtimeTabKind,
+        present(tab) {
+          const name = tab.data?.name;
+          return {
+            title: typeof name === "string" ? name : "工具",
+            typeLabel: "已安装的工具",
+            searchHint: "tool 工具",
+            icon: <ToolboxIcon className="ui-icon-14 shrink-0" />,
+          };
+        },
+        View: RuntimeView,
+      }),
+    "tools:runtime-panel",
   );
 
   /**

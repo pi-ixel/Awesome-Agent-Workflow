@@ -43,6 +43,22 @@ declare module "cordis" {
   }
 }
 
+export interface ToolPanelBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** 工具插件使用的原生展示接口，工作台布局仍由工具插件自己管理。 */
+export interface ToolPanelHost {
+  isSupported(): boolean;
+  attach(toolId: string, dir: string | undefined, viewKey: string): Promise<void>;
+  layout(toolId: string, viewKey: string, bounds: ToolPanelBounds | null): Promise<boolean>;
+  close(toolId: string, viewKey: string): Promise<void>;
+  onWindowOpened(open: (toolId: string) => void): Promise<() => void>;
+}
+
 export interface HostService {
   readonly optimization?: OptimizationHost;
   readonly trace?: TraceHost;
@@ -89,6 +105,7 @@ export interface HostService {
    * 解析规则已经让"装了打不开"出过真实事故）。省略时走 Rust 侧的兼容解析。
    */
   openTool(this: void, toolId?: string, dir?: string): Promise<void>;
+  readonly toolPanels?: ToolPanelHost;
   /** 彻底停止一个常驻后台的工具（关窗只是隐藏，这条才是真退出）。 */
   stopTool(this: void, toolId: string): Promise<void>;
   /** 卸载时销毁独立窗口并停止进程。 */

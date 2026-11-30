@@ -82,6 +82,21 @@ export class DesktopHost implements HostService {
         ? this.invoke("tools_open", { toolId, ...(dir ? { dir } : {}) })
         : this.invoke("launcher_show"));
     });
+  readonly toolPanels: NonNullable<HostService["toolPanels"]> = {
+    isSupported: () => isTauriEnv() && navigator.userAgent.includes("Windows"),
+    attach: (toolId, dir, viewKey) => this.resources.run(async () => {
+      await flushNativeConfiguration();
+      await this.invoke("tools_open", { toolId, ...(dir ? { dir } : {}), viewKey });
+    }),
+    layout: (toolId, viewKey, bounds) => this.resources.run(() =>
+      this.invoke<boolean>("tools_panel_layout", { toolId, viewKey, bounds })),
+    close: (toolId, viewKey) => this.resources.run(() =>
+      this.invoke("tools_panel_close", { toolId, viewKey })),
+    onWindowOpened: (open) => this.resources.listen(async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<string>("aaw://tool-window-opened", ({ payload }) => open(payload));
+    }),
+  };
   readonly stopTool: HostService["stopTool"] = (toolId) =>
     this.resources.run(async () => {
       if (!isTauriEnv()) throw new Error("请在 AAW 桌面版中停止后台工具。");

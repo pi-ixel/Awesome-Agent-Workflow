@@ -75,7 +75,7 @@ function EmptyLibrary({
       </div>
       <h3 className="tools-empty-title">从你的想法开始，做一个自己的工具</h3>
       <p className="tools-empty-lead">
-        工具是能独立打开的小窗口：格式化
+        用个人工具格式化
         JSON、批量改文本、随手记点东西，或者让你的常用操作一键完成。
       </p>
       <ol className="tools-empty-steps">
@@ -131,6 +131,7 @@ export function ToolsPanel({
   workshop,
   visible: panelVisible = true,
   onPreviewProject,
+  onOpenInstalled,
   windowTopmost,
 }: {
   service: ToolsService;
@@ -152,6 +153,7 @@ export function ToolsPanel({
    * 与没有右栏的场合留的后路。
    */
   onPreviewProject?: (dir: string, name?: string) => void;
+  onOpenInstalled?: (id: string, target: "tab" | "window") => Promise<void>;
   windowTopmost?: { read(): boolean; write(enabled: boolean): void };
 }) {
   const tools = useStore(service.state);
@@ -247,15 +249,18 @@ export function ToolsPanel({
     }
   }
 
-  async function openTool(id?: string) {
+  async function openTool(id?: string, target: "tab" | "window" = "tab") {
     if (busy) return;
     setBusy(true);
     setFeedback(undefined);
     try {
       if (!host.isNative()) throw new Error("请在 AAW 桌面版中打开工具。");
       // 旧安装记录或目录移动后运行副本可能缺失，按安装记录重建并写回目录。
-      const dir = id ? await workshop.resolveOpenDir(id) : undefined;
-      await host.openTool(id, dir);
+      if (id && onOpenInstalled) await onOpenInstalled(id, target);
+      else {
+        const dir = id ? await workshop.resolveOpenDir(id) : undefined;
+        await host.openTool(id, dir);
+      }
     } catch (error) {
       setFeedback({ text: errorText(error), error: true });
     } finally {
@@ -478,6 +483,19 @@ export function ToolsPanel({
     const rect = event.currentTarget.getBoundingClientRect();
     const entry = tools.find((item) => item.package.id === tool.id);
     const entries: ContextMenuEntry[] = [
+      ...(onOpenInstalled
+        ? [
+            {
+              id: "open-window",
+              label: "在独立窗口打开",
+              disabled:
+                busy ||
+                (entry?.broken !== undefined &&
+                  entry.broken.kind !== "missing-dir"),
+              onSelect: () => void openTool(tool.id, "window"),
+            },
+          ]
+        : []),
       {
         id: "manage",
         label: "管理",
