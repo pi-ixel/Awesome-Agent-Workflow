@@ -19,7 +19,6 @@ mod diagnostics;
 pub mod installer_ui;
 pub mod notification_links;
 mod panel_files;
-mod office;
 mod panel_git;
 mod panel_git_runtime;
 mod resource_monitor;
@@ -41,6 +40,29 @@ mod workflow_service;
 mod ops_service;
 
 use tauri::{Emitter, Manager};
+
+fn remove_legacy_document_drafts(data_dir: &std::path::Path) -> std::io::Result<()> {
+    let drafts = data_dir.join("office-drafts");
+    match std::fs::remove_dir_all(drafts) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cleanup_removes_only_the_obsolete_draft_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let drafts = root.path().join("office-drafts");
+    std::fs::create_dir(&drafts).unwrap();
+    std::fs::write(drafts.join("old.json"), b"draft").unwrap();
+    let original = root.path().join("report.docx");
+    std::fs::write(&original, b"original").unwrap();
+    remove_legacy_document_drafts(root.path()).unwrap();
+    remove_legacy_document_drafts(root.path()).unwrap();
+    assert!(!drafts.exists());
+    assert_eq!(std::fs::read(original).unwrap(), b"original");
+}
 
 fn request_window_exit(app: &tauri::AppHandle) {
     if !tools::guide::defer_exit_for_editor(app) {
@@ -87,6 +109,11 @@ pub fn run() {
                 return Ok(());
             }
             storage_location::initialize(app.handle()).map_err(std::io::Error::other)?;
+            if let Ok(data_dir) = app.path().app_local_data_dir() {
+                if let Err(error) = remove_legacy_document_drafts(&data_dir) {
+                    eprintln!("清理旧文档草稿失败: {error}");
+                }
+            }
             browser::host::initialize_agent_control(app.handle());
             // 新的工具载体（P0）。与 Electron 并存：它只注册协议与状态，
             // 不开任何窗口，除非 `AAW_TOOLS_TAURI_PILOT=1`。
@@ -319,9 +346,6 @@ pub fn run() {
             panel_files::panel_open_file_manager,
             panel_files::panel_directory,
             panel_files::panel_preview,
-            office::office_import,
-            office::office_export,
-            office::office_draft,
             panel_files::panel_save_markdown,
             panel_files::panel_watch,
             panel_files::panel_unwatch,

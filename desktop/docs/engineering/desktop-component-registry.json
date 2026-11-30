@@ -2133,18 +2133,6 @@
     },
     "targets": []
   },
-  "plugins/office/editors/SparseSheetPreview.tsx": {
-    "definitions": { "内容与专用绘制": ["SparseSheetPreview"] },
-    "targets": []
-  },
-  "plugins/office/ui/OfficePanel.tsx": {
-    "definitions": { "内容与专用绘制": ["OfficePanel"] },
-    "targets": []
-  },
-  "plugins/office/ui/workbench.tsx": {
-    "definitions": { "内容与专用绘制": ["apply/panels/\"office\"/View"] },
-    "targets": ["apply/panels/\"office\"/View → (inline)"]
-  },
   "plugins/optimization/index.ts": {
     "definitions": { "布局与操纵": ["apply/View"] },
     "targets": ["apply/View → (inline)"]

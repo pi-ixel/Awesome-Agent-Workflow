@@ -31,6 +31,33 @@ function createMemoryStorage(): HostStorage {
 }
 
 describe("Remote project FileTree + FilePreview end-to-end self-test", () => {
+  it("本机文档交给系统打开，远程文档不会调用本机应用", async () => {
+    const workbench = new DesktopWorkbench({} as never, {} as never, createMemoryStorage(), {
+      Window: () => null, exitGate: {} as never,
+    });
+    const project = "D:/project";
+    const openInFileManager = vi.fn().mockResolvedValue(undefined);
+    const stat = (path: string) => Promise.resolve({
+      path, name: path.split("/").at(-1)!, directory: path === project, symlink: false,
+    });
+    const release = registerDocumentPaths(workbench, { stat, openInFileManager });
+    try {
+      workbench.navigation.getState().openView("project-overview", project);
+      const present = vi.fn();
+      for (const extension of ["docx", "XLSX", "pptx", "pdf"]) {
+        const path = project + "/报告." + extension;
+        expect(await workbench.openPath(project, path, undefined, undefined, { present })).toBe(true);
+        expect(openInFileManager).toHaveBeenLastCalledWith(path, "open-document");
+        expect(workbench.canOpen({ kind: "file", path: formatRemoteProjectPath("ssh", "/报告." + extension) })).toBe(false);
+      }
+      expect(present).not.toHaveBeenCalled();
+      expect(openInFileManager).toHaveBeenCalledTimes(4);
+    } finally {
+      release();
+      workbench.dispose();
+    }
+  });
+
   it("工作台能打开同连接关联目录的文件，只缺关联绑定时提示修复", async () => {
     const storage = createMemoryStorage();
     const records = createRemoteProjectStore(storage, createLogger("test"));
@@ -48,7 +75,7 @@ describe("Remote project FileTree + FilePreview end-to-end self-test", () => {
     const stat = vi.fn((path: string) => Promise.resolve({
       path, name: path.split("/").at(-1)!, directory: path === child, symlink: false,
     }));
-    const disposers = [registerDocumentPaths(workbench, { stat })];
+    const disposers = [registerDocumentPaths(workbench, { stat, openInFileManager: vi.fn() })];
     const empty = () => () => {};
     installRemoteWorkbench({
       remoteProject: { projects: records.snapshot, getByPath: records.getByPath },

@@ -16,7 +16,6 @@ const plugins = [
   "acpRuntime",
   "project",
   "documents",
-  "office",
   "trace",
   "git",
   "terminal",
@@ -37,7 +36,6 @@ const uiOwners = [
   "agents",
   "project",
   "documents",
-  "office",
   "trace",
   "git",
   "terminal",
@@ -331,20 +329,6 @@ it("keeps plugin names and dependency relations aligned with their production ow
       'workbench.register("collapsedHeaderActions"',
     ],
     [
-      "office",
-      "批注草稿与会话活动",
-      "project",
-      "src/plugins/office/ui/workbench.tsx",
-      "conversation={ctx.project}",
-    ],
-    [
-      "office",
-      "登记路径解析及退出检查",
-      "workbench",
-      "src/plugins/office/ui/workbench.tsx",
-      "ctx.workbench.registerExit(",
-    ],
-    [
       "documents",
       "登记文件路径解析",
       "workbench",
@@ -620,7 +604,6 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "file",
       "files",
       "git",
-      "office",
       // 工具预览是独立标签：能和工具列表、文件、终端并排存在。
       "tool-preview",
       "tools",
@@ -775,7 +758,6 @@ it("keeps public models and shared utilities independent of plugin implementatio
     "acp",
     "browser",
     "mcp",
-    "office",
     "optimization",
     "trace",
     "turnChanges",
@@ -857,12 +839,12 @@ it("引用导航由插件声明，信息流不依赖打开方式的插件实现"
   );
   const markdown = read("src/shared/ui/MarkdownView.tsx");
   for (const source of [message, markdown]) {
-    expect(source).not.toMatch(/from ["'][^"']*\/(browser|documents|office)\//);
+    expect(source).not.toMatch(/from ["'][^"']*\/(browser|documents)\//);
     expect(source).not.toMatch(/pathResolvers|documentTab\(/);
   }
   const dispatch = read("src/plugins/workbench/composition/workbench.ts");
   expect(dispatch).not.toMatch(/pathResolvers(?:\[0\]|\.at\(0\))/);
-  expect(dispatch).not.toMatch(/from ["'][^"']*\/(browser|documents|office)\//);
+  expect(dispatch).not.toMatch(/from ["'][^"']*\/(browser|documents)\//);
 });
 
 function referenceNavigationViolations(path: string, ast: ts.SourceFile) {
