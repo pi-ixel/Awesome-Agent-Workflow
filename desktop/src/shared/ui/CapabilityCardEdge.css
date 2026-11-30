@@ -1,0 +1,71 @@
+.capability-card-motion {
+  position: relative;
+  overflow: clip;
+}
+
+.capability-card-motion:has(> .capability-card-edge) {
+  --capability-tint: color-mix(
+    in srgb,
+    var(--color-capability-edge) 9%,
+    var(--color-surface)
+  );
+  background-color: var(--capability-fill, var(--capability-tint));
+}
+
+.capability-card-edge {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--color-capability-edge);
+  stroke-width: 2px;
+  opacity: 0.8;
+}
+
+.capability-card-edge rect {
+  x: 1px;
+  y: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  rx: calc(var(--radius-popover) - 2px);
+}
+
+.capability-card-edge g {
+  stroke-dashoffset: calc(-0.13 * var(--edge-length));
+  stroke-linecap: round;
+}
+
+.capability-card-edge g rect {
+  stroke-opacity: 0.125;
+  stroke-dasharray: calc(var(--segment) / 2)
+    calc(var(--edge-length) - var(--segment)) calc(var(--segment) / 2) 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .capability-card-edge g {
+    animation: capability-edge-circuit var(--edge-duration) linear infinite;
+  }
+}
+
+@keyframes capability-edge-circuit {
+  to {
+    stroke-dashoffset: calc(-1.13 * var(--edge-length));
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .capability-card-motion:hover .capability-card-content {
+    animation: capability-card-sway 320ms ease-in-out;
+  }
+}
+
+@keyframes capability-card-sway {
+  31% {
+    transform: translateX(2.5px) rotate(1.1deg);
+  }
+  66% {
+    transform: translateX(-1.5px) rotate(-0.65deg);
+  }
+}

@@ -23,6 +23,7 @@ import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { EdgeDrawer } from "../../../shared/ui/controls/EdgeDrawer.tsx";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import { CapabilityCardEdge } from "../../../shared/ui/CapabilityCardEdge.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
@@ -134,6 +135,7 @@ function McpServiceRow({
   detail,
   transport,
   status,
+  isEnabled,
   selected,
   detailsId,
   toggle,
@@ -144,6 +146,7 @@ function McpServiceRow({
   detail: string;
   transport: string;
   status: string;
+  isEnabled: boolean;
   selected: boolean;
   detailsId: string;
   toggle: ReactNode;
@@ -154,8 +157,9 @@ function McpServiceRow({
     <li className="min-w-0">
       <article
         aria-label={name}
-        className={`flex min-w-0 items-center gap-2 rounded-popover border bg-surface pr-3 ${selected ? "border-ink-faint" : "border-line"}`}
+        className={`capability-card-motion flex min-w-0 items-center gap-2 rounded-popover border bg-surface pr-3 ${selected ? "border-ink-faint" : "border-line"}`}
       >
+        {isEnabled && <CapabilityCardEdge />}
         <NavigationRow
           layout="compound"
           aria-expanded={selected}
@@ -165,24 +169,28 @@ function McpServiceRow({
           aria-label={name}
           onClick={onSelect}
         >
-          <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
-            <PlugIcon className="ui-icon-16" />
-          </span>
-          <span className="min-w-0">
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-              <span className="truncate text-ui-base font-semibold">
-                {name}
-              </span>
-              <span className="text-ui-caption text-ink-mute">{transport}</span>
+          <span className="capability-card-content flex min-w-0 items-center gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
+              <PlugIcon className="ui-icon-16" />
             </span>
-            {detail && (
-              <span
-                data-hint={detail}
-                className="block overflow-hidden text-ellipsis whitespace-nowrap text-ui-caption text-ink-mute"
-              >
-                {detail}
+            <span className="min-w-0">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                <span className="truncate text-ui-base font-semibold">
+                  {name}
+                </span>
+                <span className="text-ui-caption text-ink-mute">
+                  {transport}
+                </span>
               </span>
-            )}
+              {detail && (
+                <span
+                  data-hint={detail}
+                  className="block overflow-hidden text-ellipsis whitespace-nowrap text-ui-caption text-ink-mute"
+                >
+                  {detail}
+                </span>
+              )}
+            </span>
           </span>
         </NavigationRow>
         <span
@@ -1246,6 +1254,10 @@ export function McpView({
                   detail={entry.scope}
                   transport="AAW 内置"
                   status={builtinStatus(entry)}
+                  isEnabled={
+                    !!entry.enabled &&
+                    builtinControls.get(entry)?.enabled === true
+                  }
                   selected={isDetailOpen && currentBuiltin === entry}
                   detailsId={detailsId}
                   onSelect={(event) =>
@@ -1264,6 +1276,8 @@ export function McpView({
               {visible.map((target) => {
                 const { entry } = target;
                 const key = targetKey(target);
+                const canEdit =
+                  target.source !== "native" || !target.entry.readOnly;
                 return (
                   <McpServiceRow
                     key={key}
@@ -1278,12 +1292,12 @@ export function McpView({
                           : (entry.description ?? "")
                     }
                     status={statusOf(target)}
+                    isEnabled={canEdit && entry.enabled}
                     selected={isDetailOpen && current === target}
                     detailsId={detailsId}
                     onSelect={(event) => selectDetail(key, event.currentTarget)}
                     toggle={
-                      (target.source !== "native" ||
-                        !target.entry.readOnly) && (
+                      canEdit && (
                         <ToggleSwitch
                           label={entry.name + " 启用"}
                           checked={entry.enabled}
@@ -1293,8 +1307,7 @@ export function McpView({
                       )
                     }
                     actions={
-                      (target.source !== "native" ||
-                        !target.entry.readOnly) && (
+                      canEdit && (
                         <IconButton
                           iconSize="compact"
                           aria-label={entry.name + " 删除"}

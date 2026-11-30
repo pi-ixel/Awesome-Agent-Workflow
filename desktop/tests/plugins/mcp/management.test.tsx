@@ -608,6 +608,9 @@ it("CodeAgent 工作区条目仅手动检测，列表和批量检测不会启动
     />,
   );
   const row = await screen.findByRole("button", { name: "local-stdio" });
+  expect(
+    row.closest("article")?.querySelector(".capability-card-edge"),
+  ).toBeNull();
   expect(screen.getByText("项目 .mcp.json · 只读")).toBeVisible();
   expect(
     screen.queryByRole("switch", { name: "local-stdio 启用" }),

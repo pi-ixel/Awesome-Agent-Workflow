@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { NavigationRow } from "./NavigationRow.tsx";
+import { CapabilityCardEdge } from "./CapabilityCardEdge.tsx";
 
 export const capabilityGridClass =
   "grid grid-cols-[repeat(auto-fill,minmax(min(16rem,100%),1fr))] gap-2.5";
@@ -15,6 +16,7 @@ export function CapabilityCard({
   description,
   icon,
   toggle,
+  isEnabled,
   actions,
   metadata,
   status,
@@ -26,6 +28,7 @@ export function CapabilityCard({
   readonly description?: string;
   readonly icon: ReactNode;
   readonly toggle: ReactNode;
+  readonly isEnabled: boolean;
   readonly actions?: ReactNode;
   readonly metadata?: string;
   readonly status?: string;
@@ -54,7 +57,7 @@ export function CapabilityCard({
     "--description-duration": `${Math.max(1200, overflow * 28)}ms`,
   } as CSSProperties;
   const heading = (
-    <>
+    <span className="capability-card-content flex min-w-0 items-center gap-2">
       <span className="grid size-7 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
         {icon}
       </span>
@@ -64,13 +67,14 @@ export function CapabilityCard({
       >
         {name}
       </span>
-    </>
+    </span>
   );
   return (
     <article
       aria-label={name}
-      className="group/capability-card grid h-full min-w-0 grid-rows-[auto_auto_auto] gap-1.5 rounded-popover border border-line bg-surface px-3 py-2.5 transition-colors hover:border-line-strong focus-within:border-line-strong"
+      className="capability-card-motion group/capability-card grid h-full min-w-0 grid-rows-[auto_auto_auto] gap-1.5 rounded-popover border border-line bg-surface px-3 py-2.5 transition-colors hover:border-line-strong focus-within:border-line-strong"
     >
+      {isEnabled && <CapabilityCardEdge />}
       <div className="flex min-w-0 items-center gap-2">
         {onDetail ? (
           <NavigationRow

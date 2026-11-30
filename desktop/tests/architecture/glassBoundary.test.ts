@@ -6,7 +6,7 @@ import {
   defaultAppearance,
 } from "../../src/plugins/workbench/config.ts";
 
-it("玻璃是独立的默认关闭字段，模糊仅由共享窗口分区和浮层材质持有", () => {
+it("全局玻璃默认关闭，独立卡片材质仅覆盖带启用边框的能力卡", () => {
   expect(defaultAppearance.glassEnabled).toBe(false);
   expect(appearanceFields).toContain("glassEnabled");
   const css = readFileSync("src/shared/styles/glass.css", "utf8");
@@ -15,7 +15,10 @@ it("玻璃是独立的默认关闭字段，模糊仅由共享窗口分区和浮�
     if (decl.value.includes("blur("))
       blurOwners.push(decl.parent?.type === "rule" ? decl.parent.selector : "");
   });
-  expect(blurOwners).toHaveLength(1);
+  expect(blurOwners).toHaveLength(2);
+  expect(blurOwners[1]).toBe(
+    ".capability-card-motion:has(> .capability-card-edge)",
+  );
   expect(blurOwners[0]).toContain('[data-glass-layer="chrome"]');
   expect(blurOwners[0]).toContain('[data-glass-layer="floating"]');
   expect(blurOwners[0]).toContain(".hint-surface");

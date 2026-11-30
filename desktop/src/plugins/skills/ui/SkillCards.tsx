@@ -139,9 +139,11 @@ export function SkillCard({
   isToggling?: boolean;
 }) {
   const { menu, open, dismiss } = useMenuController();
+  const isEnabled = !skill.disabledId;
   return (
     <CapabilityCard
       name={skill.name}
+      isEnabled={isEnabled}
       description={skill.description}
       metadata={metadata}
       status={status}
@@ -150,7 +152,7 @@ export function SkillCard({
       toggle={
         <ToggleSwitch
           label={skill.name + " 启用"}
-          checked={!skill.disabledId}
+          checked={isEnabled}
           disabled={(actions.busy && !isToggling) || !!skill.unavailable}
           pending={isToggling}
           onChange={() => actions.toggle(skill)}
