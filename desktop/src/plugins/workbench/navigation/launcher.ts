@@ -7,7 +7,7 @@ export async function openLauncherPanel(workbench: WorkbenchService, target: str
   if (workbench.navigationGuard.pending()) throw new Error("请先处理主窗口中尚未完成的操作。");
   const project = entry.launcher?.prepareGlobalOpen
     ? await entry.launcher.prepareGlobalOpen() : workbench.navigation.getState().contextPath;
-  if (!project) return;
+  if (!project || (entry.launcher?.availability && !entry.launcher.availability.available(project))) return;
   if (!workbench.getSnapshot().panels.includes(entry) || !workbench.navigationGuard.isActive()) return;
   const navigation = workbench.navigation.getState();
   if (navigation.contextPath !== project) return;

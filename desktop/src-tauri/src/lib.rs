@@ -11,6 +11,7 @@ mod command_cancellation;
 mod mcp_management;
 mod config_edit;
 mod codeagent_history;
+mod codeagent_trace;
 mod codeagent_delete;
 mod codeagent_credit;
 mod desktop_update;
@@ -257,6 +258,7 @@ pub fn run() {
             // 工具目录解析（工具库位置固定跟着数据目录，不再单独设置）
             tools::location::tools_root_dir,
             codeagent_history::agent_history_evidence,
+            codeagent_trace::codeagent_trace,
             codeagent_delete::agent_delete_session,
             codeagent_credit::codeagent_credit_quota,
             codeagent_credit::codeagent_token_quota,

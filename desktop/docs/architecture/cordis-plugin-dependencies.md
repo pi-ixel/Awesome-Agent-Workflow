@@ -23,6 +23,7 @@ flowchart TB
     project["project<br/>项目 / 会话 / 对话 / 审批 / 表单"]
     documents["documents<br/>文件与文档"]
     office["office<br/>Office 文档"]
+    trace["trace<br/>会话轨迹"]
     git["git<br/>Git"]
     terminal["terminal<br/>终端"]
     workflow["workflow<br/>AAW 工作流"]
@@ -70,6 +71,7 @@ flowchart TB
   project --> configuration
   project --> diagnostics
   project --> host
+  trace --> host
   office --> host
   documents --> host
   documents --> configuration
@@ -126,6 +128,8 @@ flowchart TB
   agents -. "UI 注册" .-> workbench
   project -. "UI 注册" .-> workbench
   documents -. "UI 注册" .-> workbench
+  trace -. "UI 注册" .-> workbench
+  trace -. "绑定会话身份与轮末通知" .-> project
   office -. "UI 注册" .-> workbench
   office -. "批注草稿与会话活动" .-> project
   office -. "登记路径解析及退出检查" .-> workbench
@@ -175,7 +179,7 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agents,acpConnection,acpRuntime runtime
-  class project,documents,office,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,visual product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,visual product
   class rust external
 ```
 
@@ -192,6 +196,7 @@ flowchart TB
 | acpRuntime     | acpConnection、agents、diagnostics                                                                                                                                                                                             | —                                                                                              | —                                                                       | agents（注册探查会话工厂）                                                             |
 | project        | acpRuntime、agents、configuration、diagnostics（含会话打开诊断）、host                                                                                                                                                         | skills（技能候选、技能设置视图）、documents（批注、文件候选、文件树和本地链接）、git、workflow | workbench（项目视图、标题区、新建会话入口、退出提示详情、启动等待条件） | workbench（使用当前工作台导航、订阅视图打开、登记退出检查与收尾）                      |
 | documents      | host、configuration、diagnostics                                                                                                                                                                                               | git、project（订阅工作区活动、读写批注草稿、从批注打开或新建会话）                             | workbench（文件视图及入口）                                             | workbench（登记路径解析、退出检查与收尾、未保存导航检查），project（登记项目关闭处理） |
+| trace          | host                                                                                                                                                                                                                           | project（绑定当前会话与轮末通知）                                                              | workbench（轨迹面板）                                                   |                                                                                        |
 | office         | host                                                                                                                                                                                                                           | project（Office 面板读写批注草稿及订阅会话活动）                                               | workbench（Office 预览与编辑面板）                                      | workbench（登记文件路径解析、退出前保存草稿）                                          |
 | git            | host、configuration、diagnostics                                                                                                                                                                                               | project（订阅工作区活动）                                                                      | workbench（审查视图及入口）                                             | —                                                                                      |
 | terminal       | host、configuration、diagnostics                                                                                                                                                                                               | —                                                                                              | workbench（底部面板及入口）                                             | workbench（登记退出检查与收尾），project（登记项目关闭处理）                           |

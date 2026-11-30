@@ -140,6 +140,10 @@ export interface PanelLauncher extends WorkbenchLauncher {
   /** Global launchers may establish their own workspace/session before navigation. */
   prepareGlobalOpen?(): Promise<string | null>;
   readonly searchHint?: string;
+  readonly availability?: {
+    subscribe(this: void, listener: () => void): () => void;
+    available(project: string): boolean;
+  };
   readonly hideWhenOpen?: boolean;
   open?(project: string): void;
 }

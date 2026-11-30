@@ -49,6 +49,7 @@ export const {
   hasRunningSessions,
   busyRuntimeSessionIds,
   runtimeDebugSnapshot,
+  foregroundSessionSource,
   backgroundPendingCount,
   unfocusRealRuntime,
   beginDraftWorkspace,

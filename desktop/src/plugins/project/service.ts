@@ -139,6 +139,9 @@ export interface ProjectSessions extends Pick<
   ProjectSessionIndexes,
   "catalog" | "activity"
 > {
+  foregroundSessionSource?(project: string):
+    | (SessionTarget & { sessionId: string; cwd: string; agentId: string; title?: string })
+    | undefined;
   workflowOwner(cwd: string, sessionIds: readonly string[]): { project: string; agentId: string } | null | undefined;
   readonly archive: ReadonlySnapshot<SessionArchiveSnapshot>;
   readonly deletions?: ReadonlySnapshot<SessionDeletionSnapshot>;
@@ -207,6 +210,7 @@ export interface ProjectSessions extends Pick<
   ): () => void;
   /** 订阅一个会话的原始事件（Agent 的消息、工具调用、计划等）。返回的函数取消订阅。 */
   watchEvents(
+    this: void,
     target: SessionTarget,
     listener: (event: AcpSessionEvent) => void,
   ): () => void;

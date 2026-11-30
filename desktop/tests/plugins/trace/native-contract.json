@@ -1,0 +1,171 @@
+{
+  "details": {
+    "agent-one:0:": {
+      "text": "请核对索引",
+      "truncated": false
+    },
+    "agent-one:87:": {
+      "text": "已核对索引",
+      "truncated": false
+    },
+    "agent-one:87:0": {
+      "text": "已核对索引",
+      "truncated": false
+    },
+    "main:0:": {
+      "text": "",
+      "truncated": false
+    },
+    "main:173:": {
+      "text": "",
+      "truncated": false
+    },
+    "main:173:0": {
+      "text": "{\n  \"file_path\": \"src/search.ts\"\n}",
+      "truncated": false
+    },
+    "main:365:": {
+      "text": "",
+      "truncated": false
+    },
+    "main:365:0": {
+      "text": "未找到文件",
+      "truncated": false
+    },
+    "main:71:": {
+      "text": "检查搜索",
+      "truncated": false
+    }
+  },
+  "manifest": {
+    "partial": false,
+    "sources": [
+      {
+        "created": null,
+        "meta": null,
+        "modified": null,
+        "name": "main",
+        "size": 508
+      },
+      {
+        "created": null,
+        "meta": {
+          "agentType": "Explore",
+          "endTime": 2000,
+          "startTime": 1000
+        },
+        "modified": null,
+        "name": "agent-one",
+        "size": 213
+      }
+    ]
+  },
+  "pages": {
+    "agent-one": {
+      "next": 213,
+      "partial": false,
+      "pending": false,
+      "rows": [
+        {
+          "agentId": "one",
+          "at": 0,
+          "blocks": [],
+          "fingerprint": "2c3272451109a000912cd03440ab80e28b7dde1f8d35d9deef1a7dd7943530e4",
+          "messageId": null,
+          "model": null,
+          "promptId": "p",
+          "type": "user",
+          "usage": {}
+        },
+        {
+          "agentId": "one",
+          "at": 87,
+          "blocks": [
+            {
+              "index": 0,
+              "title": "已核对索引",
+              "type": "text"
+            }
+          ],
+          "fingerprint": "5d9124ec0775771742430461db8c3dc02da12a8d44552dcf7bb56a776d81cc11",
+          "messageId": "c",
+          "model": null,
+          "type": "assistant",
+          "usage": {},
+          "uuid": "child"
+        }
+      ],
+      "fingerprint": "bfe33af4d1e5897c58ebf8d0bae045d34f39c80f4a95b6d9430516a2400f37dd"
+    },
+    "main": {
+      "next": 508,
+      "partial": false,
+      "pending": false,
+      "rows": [
+        {
+          "at": 0,
+          "blocks": [],
+          "fingerprint": "40bb2048facdcffdf8f8c8a54b962a33639fb118030899d0d40ca5391431b48d",
+          "messageId": null,
+          "model": null,
+          "subtype": "init",
+          "type": "system",
+          "usage": {}
+        },
+        {
+          "at": 71,
+          "blocks": [],
+          "fingerprint": "1bbdac379a28226cc0051920ce391c1816582fa95f38c394ab85d28a3b49ccc1",
+          "isUserPrompt": true,
+          "messageId": null,
+          "model": null,
+          "promptId": "p",
+          "title": "检查搜索",
+          "type": "user",
+          "usage": {},
+          "uuid": "user"
+        },
+        {
+          "at": 173,
+          "blocks": [
+            {
+              "id": "read",
+              "index": 0,
+              "name": "Read",
+              "path": "src/search.ts",
+              "type": "tool_use"
+            }
+          ],
+          "fingerprint": "6a26527d9d73c59055e2e7ed382acf6b9d2d6182b274307802020e0605284f55",
+          "messageId": "m",
+          "model": "测试模型",
+          "parentUuid": "user",
+          "type": "assistant",
+          "usage": {},
+          "uuid": "a"
+        },
+        {
+          "at": 365,
+          "blocks": [
+            {
+              "agentId": null,
+              "bytes": null,
+              "index": 0,
+              "is_error": true,
+              "tool_use_id": "read",
+              "type": "tool_result",
+              "writeType": null
+            }
+          ],
+          "fingerprint": "1c730d5d86fa2a267affce3523cf25e2fe35fb6f2793d25d1489aabf2d2e9b65",
+          "messageId": null,
+          "model": null,
+          "promptId": "p",
+          "type": "user",
+          "usage": {}
+        }
+      ],
+      "fingerprint": "bb2e372893df58fc296b378e07b6749d13b934513e02cfc92aafd5ad9715e040"
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import type { TraceHost } from "../../contracts/trace/types.ts";
 import type { BrowserHost } from "./browser/types.ts";
 import type { OptimizationHost } from "../../contracts/optimization/types.ts";
 import type { TurnChangesHost } from "../../contracts/turnChanges/types.ts";
@@ -44,6 +45,7 @@ declare module "cordis" {
 
 export interface HostService {
   readonly optimization?: OptimizationHost;
+  readonly trace?: TraceHost;
   readonly turnChanges?: TurnChangesHost;
   readonly mcp?: McpManagementHost;
   readonly office?: OfficeHost;

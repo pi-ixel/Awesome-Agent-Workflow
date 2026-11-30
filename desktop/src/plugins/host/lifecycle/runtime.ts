@@ -11,6 +11,7 @@ import type { HostService } from "../service.ts";
 import { createTauriAcpProcessHost } from "../process/acpProcess.ts";
 import { createAccountHost } from "../adapters/account.ts";
 import { createMcpHost } from "../adapters/mcp.ts";
+import { createTraceHost } from "../adapters/trace.ts";
 import { createOptimizationHost } from "../adapters/optimization.ts";
 import { flushNativeConfiguration, webviewStorage } from "../storage/storage.ts";
 import { diagnosticsHost } from "../adapters/diagnostics.ts";
@@ -44,6 +45,7 @@ export class DesktopHost implements HostService {
   readonly mcp: HostService["mcp"];
   readonly office: HostService["office"];
   readonly optimization: HostService["optimization"];
+  readonly trace: HostService["trace"];
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
   readonly diagnostics = diagnosticsHost;
@@ -303,6 +305,9 @@ export class DesktopHost implements HostService {
         }
       : undefined;
     this.optimization = isTauriEnv() ? createOptimizationHost((command, args) => this.resources.run(() => this.invoke(command, args))) : undefined;
+    this.trace = isTauriEnv()
+      ? createTraceHost((command,args) => this.resources.run(() => this.invoke(command,args)))
+      : undefined;
     this.turnChanges = isTauriEnv()
       ? {
           request: (request) =>

@@ -3611,6 +3611,22 @@ export function createSessionCoordinator({
     stopSessionRecoveryRuntime,
     hasRunningSessions,
     busyRuntimeSessionIds,
+    foregroundSessionSource(this: void, project: string) {
+      const runtime = activeRuntime;
+      if (!runtime || runtime.disposed || runtime.listOnly ||
+          pathKey(project) !== pathKey(runtime.workspacePath)) return undefined;
+      const state = runtime.store.getState();
+      const id = runtime.session.sessionId ?? (state.recovery.state === "failed" ? state.activeSessionId : null);
+      if (!id || (state.openingSessionId && state.openingSessionId !== id)) return undefined;
+      return {
+        workspacePath: runtime.workspacePath,
+        agentKey: runtime.agentKey,
+        agentId: runtime.adapter.id,
+        sessionId: id,
+        title: state.sessions.find((s) => s.id === id)?.title,
+        cwd: runtime.launch.cwd ?? runtime.cwd ?? runtime.workspacePath,
+      };
+    },
     runtimeDebugSnapshot,
     backgroundPendingCount,
     unfocusRealRuntime,
