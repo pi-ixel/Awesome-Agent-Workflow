@@ -1,8 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type {
-  OfficeFile,
-  OfficeFormat,
-} from "../../../contracts/office/types.ts";
+import type { OfficeFormat } from "../../../contracts/office/types.ts";
 import { pathKey, pathName } from "../../../shared/panelPaths.ts";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
@@ -11,6 +8,7 @@ import type { ProjectService } from "../../project/service.ts";
 import type { WorkbenchAppearance } from "../../workbench/types.ts";
 import type { OfficeEditor, OfficeEditorOptions } from "../editors/editor.ts";
 import type { OfficeDocument, OfficeService } from "../service.ts";
+import { prepareOfficeEdit } from "../model/agentEdit.ts";
 import "./office.css";
 
 const editors = {
@@ -52,15 +50,18 @@ export function OfficePanel({
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<OfficeEditor | null>(null);
+  const selectedTarget =
+    useRef<ReturnType<NonNullable<OfficeEditor["target"]>>>(undefined);
+  const selectedVersion = useRef(0);
   const busy = useRef(false);
   const [document, setDocument] = useState<OfficeDocument>();
-  const [review, setReview] = useState<OfficeFile>();
+  const generation = useRef(0);
+  const stopAgent = useRef<(() => void) | undefined>(undefined);
   const [editorVersion, setEditorVersion] = useState(0);
   const [ready, setReady] = useState<{
     version: number;
-    review?: OfficeFile;
   }>();
-  const isReady = ready?.version === editorVersion && ready.review === review;
+  const isReady = ready?.version === editorVersion;
   const [isBusy, setIsBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [note, setNote] = useState<{ quote: string; text: string }>();
@@ -90,6 +91,7 @@ export function OfficePanel({
     const host = container.current;
     if (!host || !document) return;
     let active = true;
+    const init = new AbortController();
     let changed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let mounted: OfficeEditor | undefined;
@@ -105,7 +107,7 @@ export function OfficePanel({
     }
 
     const unregister = document.registerCapture(async () => {
-      if (!mounted || review) return;
+      if (!mounted) return;
       await mounted.flush();
       capture();
     });
@@ -115,11 +117,13 @@ export function OfficePanel({
         if (!active) return;
         const instance = await openEditor({
           container: viewport,
-          snapshot: review?.snapshot ?? document.draft.snapshot,
-          isReadOnly: document.isReadOnly || Boolean(review),
+          signal: init.signal,
+          snapshot: structuredClone(document.draft.snapshot),
+          isReadOnly: document.isReadOnly,
           isDark: appearance.getSnapshot().theme === "dark",
           onChange() {
             if (!active && !mounted) return;
+            generation.current++;
             changed = true;
             clearTimeout(timer);
             timer = setTimeout(capture, 250);
@@ -129,9 +133,10 @@ export function OfficePanel({
           instance.dispose();
           return;
         }
+        document.initializeEditor(instance.snapshot());
         mounted = instance;
         editor.current = instance;
-        setReady({ version: editorVersion, review });
+        setReady({ version: editorVersion });
       })
       .catch((error: unknown) => {
         if (active) setStatus(message(error));
@@ -139,6 +144,9 @@ export function OfficePanel({
 
     return () => {
       active = false;
+      init.abort();
+      stopAgent.current?.();
+      generation.current++;
       unregister();
       capture();
       if (editor.current === mounted) editor.current = null;
@@ -149,7 +157,7 @@ export function OfficePanel({
       const previous = mounted;
       document.closeEditor(async () => {
         try {
-          if (!review) await previous.flush();
+          await previous.flush();
           capture();
         } finally {
           previous.dispose();
@@ -159,7 +167,7 @@ export function OfficePanel({
         }
       });
     };
-  }, [appearance, document, editorVersion, format, review]);
+  }, [appearance, document, editorVersion, format]);
 
   useEffect(() => {
     editor.current?.setDarkMode(theme === "dark");
@@ -204,8 +212,8 @@ export function OfficePanel({
       case "unsupported":
         setStatus(
           format === "pdf"
-            ? "Univer 无法把这项标注或编辑写入 PDF，草稿已保留。"
-            : "Univer 无法保留这项编辑，草稿已保留。",
+            ? "本地保存暂时无法把这项标注或编辑写入 PDF，草稿已保留。"
+            : "本地保存暂时无法保留这项编辑，草稿已保留。",
         );
         break;
       case "license":
@@ -233,39 +241,52 @@ export function OfficePanel({
       pathKey(project)
     )
       throw new Error("请回到文件所属项目后再加入会话草稿");
-    let reviewPath = document.draft.reviewPath;
-    if (!reviewPath) {
-      reviewPath = path.replace(
-        /[^/\\]+$/,
-        `.aaw-office-review-${crypto.randomUUID()}.${format}`,
-      );
-      const result = await document.save(reviewPath, false, true);
-      if (result.kind !== "saved")
-        throw new Error("无法创建 Agent 编辑副本，当前草稿已保留");
-      document.update(document.draft.snapshot, { reviewPath });
-      await document.flush();
-    }
-    const prompt = [
-      `请根据批注修改 Office 副本：${reviewPath}`,
-      `原文件：${path}`,
-      annotation.quote ? `选区：${annotation.quote}` : "",
-      `批注：${annotation.note}`,
-      "只修改副本，完成后报告改动，原文件由我检查后保存。",
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const instance = editor.current;
+    const target = selectedTarget.current;
+    if (selectedVersion.current !== generation.current)
+      throw new Error("选区已变化，请重新写批注");
+    if (!target) throw new Error("请先选择可编辑内容");
+    const request = prepareOfficeEdit(target, () => generation.current);
+    const session = conversation.conversation.foreground.session;
+    const origin = session.getState();
+    const prompt = [request.instruction, "修改要求：" + annotation.note].join(
+      "\n",
+    );
     if (!conversation.drafts.composer.prefill(prompt, [], { ifEmpty: true }))
-      throw new Error("请打开会话并清空输入框后重试，批注和副本已保留");
+      throw new Error("请先清空会话输入框");
+    stopAgent.current?.();
+    stopAgent.current = session.subscribe((state) => {
+      if (
+        state.agentKey !== origin.agentKey ||
+        (origin.activeSessionId &&
+          state.activeSessionId !== origin.activeSessionId)
+      ) {
+        stopAgent.current?.();
+        return;
+      }
+      const item = state.items.at(-1);
+      if (item?.kind !== "assistant" || item.isStreaming) return;
+      try {
+        const received = request.receive(item.text);
+        if (received === false) return;
+        const finish = () => {
+          if (editor.current === instance) {
+            document.update(instance.snapshot());
+            setStatus("Agent 已修改当前草稿，可撤销或保存");
+          }
+        };
+        if (received === true) finish();
+        else
+          void received
+            .then(finish)
+            .catch((error: unknown) => setStatus(message(error)));
+      } catch (error) {
+        setStatus(message(error));
+      }
+      stopAgent.current?.();
+    });
     setNote(undefined);
     setStatus("批注已加入当前会话草稿");
-  }
-
-  async function applyReview() {
-    if (!document || !review) return;
-    document.update(review.snapshot, { reviewPath: undefined });
-    await document.flush();
-    setReview(undefined);
-    setStatus("Agent 副本已应用到编辑草稿，点保存后写入原文件");
   }
 
   const isReadOnly = document?.isReadOnly ?? true;
@@ -283,7 +304,7 @@ export function OfficePanel({
           {pathName(path)}
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          {!isReadOnly && !review && (
+          {!isReadOnly && (
             <>
               {format !== "pdf" && !document?.copyOnly && (
                 <ActionButton
@@ -298,66 +319,43 @@ export function OfficePanel({
               <ActionButton
                 tone="secondary"
                 size="compact"
-                disabled={disabled}
+                disabled={
+                  isBusy ||
+                  (!isReady &&
+                    !(document?.isDirty && status.includes("旧编辑格式")))
+                }
                 onClick={() => void run(() => save(true))}
               >
                 另存{format === "pdf" ? " PDF" : ""}
               </ActionButton>
-              {format !== "pdf" && (
+              {
                 <ActionButton
                   tone="secondary"
                   size="compact"
                   disabled={disabled}
-                  onClick={() =>
+                  onClick={() => {
+                    selectedTarget.current = editor.current?.target?.();
+                    selectedVersion.current = generation.current;
                     setNote({
                       quote: editor.current?.quote() ?? "",
                       text: document?.draft.note ?? "",
-                    })
-                  }
+                    });
+                  }}
                 >
                   写批注
                 </ActionButton>
-              )}
-              {document?.draft.reviewPath && (
-                <ActionButton
-                  tone="secondary"
-                  size="compact"
-                  disabled={disabled}
-                  onClick={() =>
-                    void run(async () => {
-                      const reviewPath = document.draft.reviewPath;
-                      if (!reviewPath) return;
-                      await document.finish();
-                      setReview(await office.review(reviewPath));
-                      setStatus("正在预览 Agent 修改后的副本");
-                    })
-                  }
-                >
-                  查看 Agent 副本
-                </ActionButton>
-              )}
-            </>
-          )}
-          {review && (
-            <>
+              }
               <ActionButton
                 tone="secondary"
                 size="compact"
                 disabled={disabled}
-                onClick={() => {
-                  setReview(undefined);
-                  setStatus("已回到当前编辑草稿");
-                }}
+                onClick={() =>
+                  void run(async () => {
+                    if (await editor.current?.undo()) setStatus("已撤销");
+                  })
+                }
               >
-                查看修改前
-              </ActionButton>
-              <ActionButton
-                tone="secondary"
-                size="compact"
-                disabled={disabled}
-                onClick={() => void run(applyReview)}
-              >
-                应用到草稿
+                撤销
               </ActionButton>
             </>
           )}
@@ -425,24 +423,26 @@ export function OfficePanel({
           正在打开文档…
         </p>
       )}
-      {document?.isDirty && !review && status === "已恢复本机编辑草稿" && (
-        <div className="shrink-0 border-b border-line px-3 py-1">
-          <ActionButton
-            tone="secondary"
-            size="compact"
-            disabled={disabled}
-            onClick={() =>
-              void run(async () => {
-                await document.discard();
-                setEditorVersion((version) => version + 1);
-                setStatus("已恢复文件内容");
-              })
-            }
-          >
-            使用文件内容
-          </ActionButton>
-        </div>
-      )}
+      {document?.isDirty &&
+        (status === "已恢复本机编辑草稿" ||
+          (!isReady && status.includes("旧编辑格式"))) && (
+          <div className="shrink-0 border-b border-line px-3 py-1">
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              disabled={disabled}
+              onClick={() =>
+                void run(async () => {
+                  await document.discard();
+                  setEditorVersion((version) => version + 1);
+                  setStatus("已恢复文件内容");
+                })
+              }
+            >
+              使用文件内容
+            </ActionButton>
+          </div>
+        )}
       <div
         ref={container}
         data-product={format}

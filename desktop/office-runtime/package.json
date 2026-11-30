@@ -7,6 +7,7 @@
     "@univerjs-pro/exchange-pdf-node-binding": "1.2.0",
     "@xmldom/xmldom": "0.9.12",
     "fflate": "0.8.3",
-    "node": "24.12.0"
+    "node": "24.12.0",
+    "pdf-lib": "^1.17.1"
   }
 }

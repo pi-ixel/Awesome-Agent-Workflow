@@ -25,3 +25,5 @@ design-review/
 *.njsproj
 *.sln
 *.sw?
+/public/office-pptist/
+/.office-build/

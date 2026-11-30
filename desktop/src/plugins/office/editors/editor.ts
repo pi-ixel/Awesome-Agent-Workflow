@@ -1,3 +1,4 @@
+import type { OfficeEditTarget } from "../model/agentEdit.ts";
 import { CommandType, LifecycleStages, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import type { OfficeSnapshot } from "../../../contracts/office/types.ts";
@@ -8,6 +9,8 @@ export const clientLicense =
     : "";
 
 export interface OfficeEditor {
+  target?(): OfficeEditTarget | undefined;
+  undo(): Promise<boolean>;
   snapshot(): OfficeSnapshot;
   flush(): Promise<void>;
   quote(): string;
@@ -18,6 +21,7 @@ export interface OfficeEditor {
 
 export interface OfficeEditorOptions {
   readonly container: HTMLElement;
+  readonly signal?: AbortSignal;
   readonly snapshot: OfficeSnapshot;
   readonly isReadOnly: boolean;
   readonly isDark: boolean;
@@ -28,7 +32,7 @@ export function editorHandle(
   univer: Univer,
   api: FUniver,
   options: OfficeEditorOptions,
-  product: Omit<OfficeEditor, "dispose" | "setDarkMode" | "flush"> & {
+  product: Omit<OfficeEditor, "dispose" | "setDarkMode" | "flush" | "undo"> & {
     flush?: OfficeEditor["flush"];
     fitWidth?: (width: number) => boolean;
   },
@@ -57,6 +61,8 @@ export function editorHandle(
   });
   if (product.fitWidth) observer.observe(options.container);
   return {
+    target: product.target,
+    undo: () => api.undo(),
     snapshot: product.snapshot,
     quote: product.quote,
     annotate: product.annotate,

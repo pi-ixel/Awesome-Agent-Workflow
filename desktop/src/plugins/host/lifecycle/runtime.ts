@@ -273,7 +273,7 @@ export class DesktopHost implements HostService {
               }
               return this.invoke("office_import", { path, remoteBytes });
             }),
-          save: (source, destination, expected, snapshot) =>
+          save: (source, destination, expected, snapshot, baseline) =>
             this.resources.run(() => {
               if (
                 isRemoteProjectPath(source) ||
@@ -283,6 +283,7 @@ export class DesktopHost implements HostService {
               return this.invoke("office_export", {
                 source,
                 destination,
+                baseline,
                 expected,
                 snapshot,
               });

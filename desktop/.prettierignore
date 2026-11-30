@@ -1,4 +1,6 @@
 dist/
 src-tauri/
 node_modules/
+.office-build/
+public/office-pptist/
 package-lock.json

@@ -1,21 +1,8 @@
 import { readFileSync, readSync } from "node:fs";
-import { UniverInstanceType } from "@univerjs/core";
-import {
-  ExchangeFormat,
-  exportToBuffer,
-  getExportQuota,
-  importBuffer,
-} from "@univerjs-pro/exchange-node";
-import "@univerjs-pro/exchange-node/pdf";
+import { createRequire } from "node:module";
+import { localExport } from "./local-export.mjs";
+const require = createRequire(import.meta.url);
 import { unzipSync, strFromU8 } from "fflate";
-import { preserveDocxCustomProperties } from "./docx-properties.mjs";
-
-const formats = {
-  docx: [UniverInstanceType.UNIVER_DOC, ExchangeFormat.DOCX],
-  xlsx: [UniverInstanceType.UNIVER_SHEET, ExchangeFormat.XLSX],
-  pptx: [UniverInstanceType.UNIVER_SLIDE, ExchangeFormat.PPTX],
-  pdf: [UniverInstanceType.UNIVER_PDF, ExchangeFormat.PDF],
-};
 
 function copyOnlyReason(format, bytes) {
   if (format === "pdf") return undefined;
@@ -60,47 +47,33 @@ function readRequest() {
 }
 
 async function exchange(request) {
-  const selected =
-    Object.hasOwn(formats, request.format) && formats[request.format];
-  if (!selected) throw new Error("不支持的 Office 格式");
-  const [type, format] = selected;
-  const diagnostics = [];
-  const options = {
-    type,
-    format,
-    onDiagnostics: (items) => diagnostics.push(...items),
-  };
+  if (!["docx", "xlsx", "pptx", "pdf"].includes(request.format))
+    throw new Error("不支持的 Office 格式");
   if (request.action === "import") {
     const bytes = Buffer.from(request.bytes, "base64");
     const copyOnly = copyOnlyReason(request.format, bytes);
+    if (request.format === "pptx")
+      return { snapshot: { pptxBytes: request.bytes }, copyOnly };
+    const { UniverInstanceType } = require("@univerjs/core");
+    const {
+      ExchangeFormat,
+      importBuffer,
+    } = require("@univerjs-pro/exchange-node");
+    if (request.format === "pdf") require("@univerjs-pro/exchange-node/pdf");
+    const type = {
+      docx: UniverInstanceType.UNIVER_DOC,
+      xlsx: UniverInstanceType.UNIVER_SHEET,
+      pdf: UniverInstanceType.UNIVER_PDF,
+    }[request.format];
     const snapshot = await importBuffer(bytes, {
-      ...options,
+      type,
+      format: ExchangeFormat[request.format.toUpperCase()],
       fileName: request.name,
     });
     return { snapshot, copyOnly };
   }
   if (request.action !== "export") throw new Error("不支持的 Office 操作");
-  const quota = await getExportQuota();
-  if (quota.remaining === 0) return { kind: "license" };
-  const bytes = await exportToBuffer(request.snapshot, options);
-  if (
-    diagnostics.some(
-      ({ code, details }) =>
-        details?.status === "blocked" || code === "unsupported_patch_kind",
-    )
-  ) {
-    return { kind: "unsupported" };
-  }
-  if (diagnostics.some(({ code }) => /watermark/i.test(code)))
-    return { kind: "license" };
-  const result =
-    request.format === "docx" && request.sourceBytes
-      ? preserveDocxCustomProperties(
-          Buffer.from(request.sourceBytes, "base64"),
-          bytes,
-        )
-      : bytes;
-  return { kind: "exported", bytes: result.toString("base64") };
+  return localExport(request);
 }
 
 try {
