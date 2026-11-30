@@ -387,7 +387,7 @@ test("业务列表的定时任务与技能保留选择、焦点和各自的打�
   ).toBeVisible();
   const plugPath = await mcp.locator("svg path").getAttribute("d");
   expect(plugPath).toBeTruthy();
-  await expect(browser.locator("svg path")).toHaveAttribute("d", plugPath!);
+  await expect(browser.getByRole("img", { name: "AAW Desktop" })).toBeVisible();
   await expect(
     mcpCard
       .getByRole("button", { name: "发布服务", exact: true })
