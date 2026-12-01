@@ -28,10 +28,12 @@ let committedEdge = {
   enabled: false,
   delayMs: 350,
   side: "right",
+  monitor: undefined,
   appearance: "auto",
   opacity: 88,
   cue: true,
 };
+let availableMonitors = [];
 let pendingSaveEdge = null;
 let edgeSaveInFlight = false;
 let opacityTimer;
@@ -231,11 +233,48 @@ function setDelayValue(delayMs) {
   );
   setRadioValue("edge-delay", numeric, nearest);
 }
+function renderMonitorOptions(monitors, selectedMonitor) {
+  availableMonitors = Array.isArray(monitors) ? monitors : [];
+  const row = $("dock-monitor-row");
+  const group = $("dock-monitor-group");
+  if (availableMonitors.length <= 1) {
+    row.hidden = true;
+    group.replaceChildren();
+    return;
+  }
+  row.hidden = false;
+  const active = availableMonitors.some((item) => item.id === selectedMonitor)
+    ? selectedMonitor
+    : "auto";
+  const options = [{ id: "auto", label: "跟随光标" }, ...availableMonitors];
+  group.replaceChildren(
+    ...options.map((option) => {
+      const label = document.createElement("label");
+      label.className = "seg-pill";
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "dock-monitor";
+      input.value = option.id;
+      input.checked = option.id === active;
+      const text = document.createElement("span");
+      text.textContent = option.label;
+      label.append(input, text);
+      return label;
+    }),
+  );
+}
 function readDraftEdge() {
+  const monitorChoice =
+    availableMonitors.length > 1
+      ? getRadioValue("dock-monitor", "auto")
+      : "auto";
   return {
     enabled: getRadioValue("surface", "keyboard") === "edge",
     delayMs: Number(getRadioValue("edge-delay", "350")),
     side: getRadioValue("dock-side", "right"),
+    ...(monitorChoice && monitorChoice !== "auto"
+      ? { monitor: monitorChoice }
+      : {}),
     appearance: getRadioValue("dock-appearance", "auto"),
     opacity: clampOpacity(opacityInput.value),
     cue: cueInput.checked,
@@ -503,6 +542,7 @@ function applyEdgePreference(preference) {
     preference.enabled ? "edge" : "keyboard",
     "keyboard",
   );
+  renderMonitorOptions(availableMonitors, preference.monitor);
   setDelayValue(preference.delayMs ?? 350);
   setRadioValue("dock-side", preference.side ?? "right", "right");
   dockSide = preference.side ?? "right";
@@ -537,6 +577,7 @@ async function flushEdgeSave() {
         enabled: Boolean(saved.enabled),
         delayMs: Number(saved.delayMs ?? payload.delayMs),
         side: saved.side ?? payload.side,
+        monitor: saved.monitor ?? payload.monitor,
         appearance: saved.appearance ?? payload.appearance,
         opacity: clampOpacity(saved.opacity ?? payload.opacity),
         cue: saved.cue !== false,
@@ -619,6 +660,7 @@ async function refresh(reset = true) {
     }
     applySurface(result.surface, result.edge?.side);
     surfaceForm.hidden = !result.edgeSupported;
+    availableMonitors = Array.isArray(result.monitors) ? result.monitors : [];
     const editingEdge =
       edgeSaveInFlight ||
       pendingSaveEdge !== null ||
@@ -628,6 +670,7 @@ async function refresh(reset = true) {
         enabled: result.edge.enabled === true,
         delayMs: result.edge.delayMs ?? 350,
         side: result.edge.side ?? "right",
+        monitor: result.edge.monitor,
         appearance: result.edge.appearance ?? "auto",
         opacity: clampOpacity(result.edge.opacity ?? 88),
         cue: result.edge.cue !== false,
@@ -635,6 +678,10 @@ async function refresh(reset = true) {
       edgeMode = committedEdge.enabled;
       applyEdgePreference(committedEdge);
     } else {
+      renderMonitorOptions(
+        availableMonitors,
+        (pendingSaveEdge ?? committedEdge).monitor,
+      );
       updateDockSettings();
     }
     entries = result.entries;

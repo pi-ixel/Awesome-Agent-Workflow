@@ -68,15 +68,22 @@ type EdgePayload = {
   enabled: boolean;
   delayMs: number;
   side: "left" | "right" | "top" | "bottom";
+  monitor?: string;
   appearance?: "auto" | "light" | "warm" | "dark";
   opacity?: number;
   cue?: boolean;
+};
+
+type MonitorOption = {
+  id: string;
+  label: string;
 };
 
 function boot(options?: {
   surface?: "center" | "edge";
   theme?: "dark" | "warm";
   edgeSupported?: boolean;
+  monitors?: MonitorOption[];
   edge?: EdgePayload;
 }) {
   delete document.documentElement.dataset.surface;
@@ -96,6 +103,7 @@ function boot(options?: {
         theme: options?.theme ?? "dark",
         surface: options?.surface ?? "center",
         edgeSupported: options?.edgeSupported ?? false,
+        monitors: options?.monitors,
         edge: options?.edge,
         shortcut: "Alt+Space",
         shortcutReady: true,
@@ -594,9 +602,11 @@ it("positions the edge dock caption adjacent to the active icon on vertical and 
 });
 
 function chooseRadio(name: string, value: string) {
-  const input = document.querySelector<HTMLInputElement>(
-    `#surface-form input[name="${name}"][value="${value}"]`,
-  )!;
+  const input = [
+    ...document.querySelectorAll<HTMLInputElement>(
+      `#surface-form input[name="${name}"]`,
+    ),
+  ].find((item) => item.value === value)!;
   input.checked = true;
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
@@ -958,5 +968,72 @@ it("survives a 120-step Monte Carlo rapid user interaction simulation with consi
   expect(previewScreen.dataset.side).toBe(hostState.side);
   expect(previewScreen.style.getPropertyValue("--dock-alpha")).toBe(
     `${hostState.opacity}%`,
+  );
+});
+
+it("lets dual-monitor users pin the edge dock to left-screen right edge or right-screen left edge", async () => {
+  const { launcher } = boot({
+    surface: "center",
+    edgeSupported: true,
+    monitors: [
+      { id: "\\\\.\\DISPLAY1", label: "左屏" },
+      { id: "\\\\.\\DISPLAY2", label: "右屏" },
+    ],
+    edge: {
+      enabled: true,
+      delayMs: 350,
+      side: "right",
+      appearance: "auto",
+      opacity: 88,
+      cue: true,
+    },
+  });
+  await vi.waitFor(() => expect(launcher.entries).toHaveBeenCalled());
+
+  document.getElementById("settings-open")!.click();
+  const monitorRow = document.getElementById("dock-monitor-row")!;
+  expect(monitorRow.hidden).toBe(false);
+
+  // 停靠在 A（左屏）右侧接缝
+  chooseRadio("dock-monitor", "\\\\.\\DISPLAY1");
+  chooseRadio("dock-side", "right");
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      enabled: true,
+      delayMs: 350,
+      side: "right",
+      monitor: "\\\\.\\DISPLAY1",
+      appearance: "auto",
+      opacity: 88,
+      cue: true,
+    }),
+  );
+
+  // 停靠在 B（右屏）左侧接缝
+  chooseRadio("dock-monitor", "\\\\.\\DISPLAY2");
+  chooseRadio("dock-side", "left");
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      enabled: true,
+      delayMs: 350,
+      side: "left",
+      monitor: "\\\\.\\DISPLAY2",
+      appearance: "auto",
+      opacity: 88,
+      cue: true,
+    }),
+  );
+
+  // 切回“跟随光标”会清除固定屏幕绑定，允许两侧屏幕自动跟随光标触发
+  chooseRadio("dock-monitor", "auto");
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith({
+      enabled: true,
+      delayMs: 350,
+      side: "left",
+      appearance: "auto",
+      opacity: 88,
+      cue: true,
+    }),
   );
 });
