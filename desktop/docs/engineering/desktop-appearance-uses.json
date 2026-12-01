@@ -296,6 +296,10 @@
     "品牌图形 · ../assets/aaw-logo-rail.svg",
     "品牌图形 · ../assets/aaw-logo.png"
   ],
+  "shared/ui/BrandOrb.tsx": [
+    "BrandOrb · <canvas>",
+    "BrandOrb/pageAt/page · createElement(canvas)"
+  ],
   "shared/ui/Breadcrumb.tsx": ["Breadcrumb · <button>"],
   "shared/ui/Callout.tsx": ["ToneIcon · 内嵌图形"],
   "shared/ui/ContextMenu.tsx": [

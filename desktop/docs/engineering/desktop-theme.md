@@ -294,12 +294,12 @@ Git 左右差异、统一差异和会话改动共用行底、行号、增删提�
 
 ### 状态与统计验收证据
 
-本类从 45 个定义收敛为 42 个定义，97 处直接调用完成对账。会话前导、副行和随行徽标共用 SessionActivityBadge，保留各视角的摆放位置。项目连接、会话待处理和工作流待确认改用 Badge。六处加载状态使用 Spinner，两套旧加载图标定义已移除。生产代码中旋转由 Spinner 和带旋转反馈的 RefreshButton 管理。进度与用量的原生角色由 ProgressBar 和 UsageMeter 管理，含 JSX 条件角色及 createElement 的架构反例。[状态与进度门禁](../../tests/architecture/appearanceInventory.test.ts)
+本类从 45 个定义收敛为 42 个定义，97 处直接调用完成对账。会话前导、副行和随行徽标共用 SessionActivityBadge，保留各视角的摆放位置。项目连接、会话待处理和工作流待确认改用 Badge。六处加载状态使用 Spinner，两套旧加载图标定义已移除。生产代码中旋转由 Spinner 和带旋转反馈的 RefreshButton 管理。对话信息流的工作指示使用点阵球 BrandOrb：画面按帧预渲染、逐帧贴到一块画布上，周期性收拢为品牌标记，主线程占用与圆环相当；等待确认或离开视口时停帧，侧栏与其他加载位置仍用 Spinner。进度与用量的原生角色由 ProgressBar 和 UsageMeter 管理，含 JSX 条件角色及 createElement 的架构反例。[状态与进度门禁](../../tests/architecture/appearanceInventory.test.ts)
 
 | 共享规格 | 直接调用数 | 适用状态 |
 | --- | ---: | --- |
 | Badge、BadgeDot、StatusDot | 22、2、6 | 五种语义色、紧凑和常规规格、普通和脉冲圆点，以及纯装饰或具名状态。待处理、完成、失败通过文字或无障碍名称表达。项目连接提示保留原有较大的正文规格。状态呈现本身无按下、选中或禁用。 |
-| Spinner、BrandLoading、EmptyState | 10、2、8 | 圆环加载、启动加载与空态说明。减少动态效果停止加载圆环与状态点动画。空态保留具名说明、原因和适用动作。 |
+| Spinner、BrandOrb、BrandLoading、EmptyState | 10、1、2、8 | 圆环加载、对话点阵球、启动加载与空态说明。减少动态效果停止加载圆环与状态点动画，点阵球静止为标记点阵。空态保留具名说明、原因和适用动作。 |
 | ProgressBar、UsageMeter | 1、2 | 安装中、完成、未知总量、正常容量、阈值警告和超额。安装进度范围有名称且值限定在有效区间内。额度条满格时仍报告实际占用比例。 |
 | MetricStrip | 5 | 常规和嵌入式统计；长数字和说明在窄窗换行。统计值跟随字号，保持等宽数字及完整数据。 |
 

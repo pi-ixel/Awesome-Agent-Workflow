@@ -91,28 +91,30 @@ describe("ConversationTurnView", () => {
     expect(screen.queryByText("second step")).not.toBeInTheDocument();
   });
 
-  it("运行中折叠区尾部有常驻 spinner；结束即消失", () => {
+  it("运行中折叠区尾部有常驻加载指示；结束即消失", () => {
     const view = render(
       <ConversationTurnView turn={base} renderItem={renderItem} />,
     );
-    // 运行中：工作块末尾的旋转 loader（role=status），标记「还有内容在路上」
-    expect(screen.getByRole("status", { name: "工作中" })).toBeInTheDocument();
+    // 运行中：工作块末尾的品牌点阵球（role=status），标记「还有内容在路上」
+    const indicator = screen.getByRole("status", { name: "工作中" });
+    expect(indicator).toBeInTheDocument();
+    expect(indicator.querySelector("canvas")).not.toBeNull();
     view.rerender(
       <ConversationTurnView
         turn={{ ...base, running: false }}
         renderItem={renderItem}
       />,
     );
-    // 回合结束：spinner 消失
+    // 回合结束：加载指示消失
     expect(
       screen.queryByRole("status", { name: "工作中" }),
     ).not.toBeInTheDocument();
   });
 
-  it("运行中且零工作条目：头部与 spinner 照常渲染（空窗期不显示会像卡死）", () => {
+  it("运行中且零工作条目：头部与加载指示照常渲染（空窗期不显示会像卡死）", () => {
     const empty: ConversationTurn = {
       id: "empty",
-          running: true,
+      running: true,
       history: [],
     };
     render(<ConversationTurnView turn={empty} renderItem={renderItem} />);
@@ -122,6 +124,11 @@ describe("ConversationTurnView", () => {
 });
 
 it("shows stopped even when the turn has no work items", () => {
-  render(<ConversationTurnView turn={{ id: "stopped", stopped: true, running: false, history: [] }} renderItem={renderItem} />);
+  render(
+    <ConversationTurnView
+      turn={{ id: "stopped", stopped: true, running: false, history: [] }}
+      renderItem={renderItem}
+    />,
+  );
   expect(screen.getByText("已停止")).toBeInTheDocument();
 });

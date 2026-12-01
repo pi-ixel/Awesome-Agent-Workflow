@@ -252,7 +252,7 @@ test("项目树在切换外观时保留展开、当前会话和行内操作的�
   await expect(session).toHaveAttribute("aria-current", "true");
 });
 
-test("侧栏右侧在运行圈与操作间切换，并跟随信息流颜色和字号", async ({ page, context }) => {
+test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵球跟随字号", async ({ page, context }) => {
   await page.goto("/tests/visual/uiScaleFixture.html");
   const view = await context.newPage();
   await view.setViewportSize({ width: 820, height: 680 });
@@ -274,9 +274,12 @@ test("侧栏右侧在运行圈与操作间切换，并跟随信息流颜色和�
     await font.press("Enter");
     await expect(view.locator("html")).toHaveCSS("--ui-font-size", `${px}px`);
     await expect(running).toBeVisible();
-    const feedColor = await feed.locator("span").evaluate((el) => getComputedStyle(el).borderLeftColor);
-    await expect(running.locator("span")).toHaveCSS("border-left-color", feedColor);
+    // 侧栏运行圈保留弱化色，信息流用品牌点阵球；两者都跟随界面字号
+    expect(await color(running.locator("span"), "border-left-color")).toEqual(
+      await color(view.locator("html"), "--color-ink-mute"),
+    );
     expect((await running.boundingBox())!.width).toBeCloseTo(16 * px / 14, 1);
+    expect((await feed.boundingBox())!.width).toBeCloseTo(20 * px / 14, 1);
     const rowBox = (await row.boundingBox())!;
     const ringBox = (await running.boundingBox())!;
     const inset = rowBox.x + rowBox.width - ringBox.x - ringBox.width;

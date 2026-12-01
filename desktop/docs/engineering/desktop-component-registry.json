@@ -1666,6 +1666,12 @@
     },
     "targets": []
   },
+  "shared/ui/BrandOrb.tsx": {
+    "definitions": {
+      "状态与统计": ["BrandOrb"]
+    },
+    "targets": []
+  },
   "shared/ui/Breadcrumb.tsx": {
     "definitions": {
       "导航与列表": ["Breadcrumb"]

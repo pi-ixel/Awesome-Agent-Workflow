@@ -38,7 +38,7 @@ const interactiveRoles = new Set([
   "switch",
   "menuitem",
 ]);
-const iconTag = /(?:Icon|Glyph|Spinner|BadgeDot|StatusDot|BrandMark)$|^Svg$/;
+const iconTag = /(?:Icon|Glyph|Spinner|BadgeDot|StatusDot|Brand(?:Mark|Orb))$|^Svg$/;
 
 function privateFontTokens(file: string, source: string) {
   const violations: string[] = [];
