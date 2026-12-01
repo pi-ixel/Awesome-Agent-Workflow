@@ -302,13 +302,17 @@ export function CodeBlock({
         ref={containerRef}
         className="group relative my-4 w-full overflow-hidden rounded-popover border border-line bg-surface"
         data-language={language}
+        data-markdown-count-ignore={canRenderMermaidCode || undefined}
         style={{
           containIntrinsicSize: "auto 200px",
           contentVisibility: "auto",
         }}
         {...props}
       >
-        <div className="flex items-center justify-between gap-3 px-3 py-2 text-ui-base text-ink-mute">
+        <div
+          data-markdown-count-ignore
+          className="flex items-center justify-between gap-3 px-3 py-2 text-ui-base text-ink-mute"
+        >
           <span className="flex min-w-0 items-center gap-2">
             <FileDisplayIcon
               name={fileIconName}

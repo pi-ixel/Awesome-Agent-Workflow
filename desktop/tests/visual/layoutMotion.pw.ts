@@ -496,6 +496,28 @@ test("大纲跳转、目录展开和标题焦点在切换主题及字号后保�
   }
 });
 
+test("Markdown 统计固定在预览底部，正文滚动时总数保持可见", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1560, height: 740 });
+  await page.goto("/tests/visual/layoutMotionFixture.html?markdown-statistics");
+  await page.getByRole("button", { name: "打开文件栏" }).click();
+  await page.getByRole("treeitem", { name: "README.md" }).click();
+  const stats = page.getByText("97 行 · 102 字", { exact: true });
+  const body = page.getByRole("region", { name: "Markdown 正文" });
+  await expect(stats).toBeVisible();
+  const before = await stats.boundingBox();
+  await body.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect
+    .poll(() => body.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(100);
+  expect(await stats.boundingBox()).toEqual(before);
+  await page.setViewportSize({ width: 1180, height: 740 });
+  await expect(stats).toBeVisible();
+});
+
 test("Markdown 源码编辑器随主题和字号原位更新，草稿、选区和焦点保留", async ({
   page,
   context,

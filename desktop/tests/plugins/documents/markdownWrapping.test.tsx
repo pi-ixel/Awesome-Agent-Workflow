@@ -1,17 +1,66 @@
 import { createTestDocuments } from "../../helpers/documents.ts";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FilePreview } from "../../../src/plugins/documents/ui/FilePreview.tsx";
 import { MarkdownSourceEditor } from "../../../src/plugins/documents/ui/MarkdownSourceEditor.tsx";
 import { panelService } from "../../../src/plugins/host/filesystem/panelService.ts";
 
-
+vi.mock("../../../src/shared/ui/markdown/MermaidBlock.tsx", () => ({
+  MermaidBlock: () => <div>图表预览</div>,
+}));
 
 let documents: ReturnType<typeof createTestDocuments>;
 beforeEach(() => { documents = createTestDocuments(); });
 afterEach(() => {
   documents.dispose();
   vi.restoreAllMocks();
+});
+
+it("Markdown 预览统计源码行数和正文字符，切到源码时隐藏", async () => {
+  const content = [
+    "# 标题",
+    "",
+    "**你好**，[链接](https://example.invalid/target) `x` 😸",
+    "",
+    "| 列 | 组 |",
+    "| --- | --- |",
+    "| 一 | 2 |",
+    "",
+    "```js",
+    "a = 1",
+    "```",
+    "",
+    "```mermaid",
+    "flowchart TD; aa-->bb",
+    "```",
+    "",
+    "![](./diagram.png)",
+    "",
+  ].join("\r\n");
+  vi.spyOn(panelService, "preview").mockResolvedValue({
+    kind: "text",
+    content,
+    bytes: new TextEncoder().encode(content).byteLength,
+    mime: "text/plain",
+  });
+  vi.spyOn(panelService, "watch").mockResolvedValue(() => {});
+  render(
+    <FilePreview
+      documents={documents}
+      path="D:/wrap/stats.md"
+      project="D:/wrap"
+      onOpen={() => {}}
+    />,
+  );
+  expect(await screen.findByText("17 行 · 16 字")).toHaveAttribute(
+    "data-file-find-ignore",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "源码" }));
+  expect(screen.queryByLabelText("Markdown 统计")).toBeNull();
+  await screen.findByRole("textbox", { name: "Markdown 源码编辑器" });
+  act(() => documents.editor.edit("D:/wrap/stats.md", "# 新稿\n\n正文。"));
+  fireEvent.click(screen.getByRole("button", { name: "预览" }));
+  expect(await screen.findByText("3 行 · 5 字")).toBeVisible();
 });
 
 it("Markdown source wraps by default and its menu can disable wrapping without replacing the editor", async () => {
