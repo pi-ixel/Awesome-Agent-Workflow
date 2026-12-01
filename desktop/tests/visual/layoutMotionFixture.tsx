@@ -115,6 +115,8 @@ panelService.stat = async (path) => {
 panelService.preview = (path) => {
   const content = path.endsWith(".ts")
     ? 'const target = "release";\nconst fallback = "release";\nconst retry = 3;'
+    : params.has("markdown-statistics")
+      ? ["# 文件视图示例", ...Array.from({ length: 48 }, () => "段落")].join("\n\n")
     : markdown;
   return Promise.resolve({
     kind: "text",

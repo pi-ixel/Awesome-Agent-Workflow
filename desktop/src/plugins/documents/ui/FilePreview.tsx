@@ -170,7 +170,9 @@ function LocalImage({
   return value ? (
     <img src={value} alt={alt} className="max-w-full" />
   ) : (
-    <span className="text-xs text-ink-faint">图片暂不可预览：{alt || src}</span>
+    <span data-markdown-count-ignore className="text-xs text-ink-faint">
+      图片暂不可预览：{alt || src}
+    </span>
   );
 }
 
@@ -259,7 +261,9 @@ function PreviewBody({
     ? "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere px-3"
     : "whitespace-pre px-3";
   const body = (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+    <div
+      className={`flex min-h-0 flex-1 flex-col ${markdown && mode === "preview" ? "overflow-hidden" : "overflow-auto"}`}
+    >
       {markdown && sourceMounted ? (
         <div
           hidden={mode !== "code"}
