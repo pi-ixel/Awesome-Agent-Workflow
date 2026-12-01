@@ -502,7 +502,9 @@ it("keeps plugin names and dependency relations aligned with their production ow
     expect(read(file), file).toContain(marker);
     return `${source} -. "${label}" .-> ${target}`;
   });
-  expect(read("src/plugins/skills/ui/workbench.tsx")).toContain('ctx.inject(["marketplace"]');
+  expect(read("src/plugins/skills/ui/workbench.tsx")).toContain(
+    'ctx.inject(["marketplace"]',
+  );
   weak.push('skills -. "插件管理显示企业市场入口" .-> marketplace');
   expect(read("src/bootstrap/bootstrap.ts")).toContain(
     "panelLayoutCompatibility: desktopPanelLayouts",

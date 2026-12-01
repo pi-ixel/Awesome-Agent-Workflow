@@ -127,8 +127,13 @@ export function apply(ctx: Context): void {
         Icon: PuzzleIcon,
         View: Sidebar,
         WorkArea: function SkillsWorkArea() {
-          const { page, McpPage, OptimizationPage, MarketEntry, marketSelection } =
-            useStore(navigation);
+          const {
+            page,
+            McpPage,
+            OptimizationPage,
+            MarketEntry,
+            marketSelection,
+          } = useStore(navigation);
           const configuration = useStore(agents.configuration);
           const adapter = agents.resolve(configuration.activeAgentId);
           const market = (
@@ -145,12 +150,16 @@ export function apply(ctx: Context): void {
               />
             ) : undefined;
           const filter =
-            configuration.activeAgentId === "codeagent" ? marketSelection : undefined;
+            configuration.activeAgentId === "codeagent"
+              ? marketSelection
+              : undefined;
           if (page === "mcp" && McpPage)
             return (
               <McpPage
                 marketplace={(viewLocal) => market("mcp", viewLocal)}
-                marketplaceSelection={filter?.kind === "mcp" ? filter.name : undefined}
+                marketplaceSelection={
+                  filter?.kind === "mcp" ? filter.name : undefined
+                }
               />
             );
           if (page === "optimization" && OptimizationPage)
@@ -175,7 +184,9 @@ export function apply(ctx: Context): void {
             <SkillLibrary
               library={host.skills.library}
               marketplace={(viewLocal) => market("skill", viewLocal)}
-              marketplaceSelection={filter?.kind === "skill" ? filter.name : undefined}
+              marketplaceSelection={
+                filter?.kind === "skill" ? filter.name : undefined
+              }
               key={configuration.activeAgentId}
               provider={adapter.skillLibrary}
               knownProjects={knownProjects}
