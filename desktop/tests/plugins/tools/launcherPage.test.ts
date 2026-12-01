@@ -79,6 +79,18 @@ type MonitorOption = {
   label: string;
 };
 
+type LauncherEntriesResult = {
+  entries: Entry[];
+  signedIn: boolean;
+  theme?: "dark" | "warm";
+  surface?: "center" | "edge";
+  edgeSupported?: boolean;
+  monitors?: MonitorOption[];
+  edge?: EdgePayload;
+  shortcut: string;
+  shortcutReady: boolean;
+};
+
 function boot(options?: {
   surface?: "center" | "edge";
   theme?: "dark" | "warm";
@@ -96,7 +108,7 @@ function boot(options?: {
   let resolveOpen = () => {};
   let shortcutPressed: (value: string) => void = () => {};
   const launcher = {
-    entries: vi.fn(() =>
+    entries: vi.fn((): Promise<LauncherEntriesResult> =>
       Promise.resolve({
         entries,
         signedIn: true,
