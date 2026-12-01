@@ -437,6 +437,28 @@ fn relocate_directory(old: &Path, target: &Path) -> io::Result<()> {
     fs::remove_dir(old)
 }
 
+/// 统计库是否记录过该会话。旧版统计库以只读方式打开，不会升级 schema，
+/// 因此只查询实际存在的表（如 user_version < 7 时没有 session_context_usage）。
+fn usage_has_session(db: &rusqlite::Connection, session: &str) -> rusqlite::Result<bool> {
+    for table in ["usage_turn", "session_context_usage"] {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+            [table],
+            |r| r.get(0),
+        )?;
+        if exists
+            && db.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE session = ?1)"),
+                [session],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn migrate_with_index(
     data: &Path,
     turns: &Path,
@@ -710,7 +732,10 @@ fn migrate_with_index(
                 || recovery
                     .iter()
                     .any(|r| r.owner.session_id.as_deref() == Some(id));
-            let history=usage.as_ref().map(|db|db.query_row("SELECT EXISTS(SELECT 1 FROM usage_turn WHERE session=?1 UNION ALL SELECT 1 FROM session_context_usage WHERE session=?1)",[id],|r|r.get::<_,bool>(0))).transpose().map_err(|e| e.to_string())?.unwrap_or(false);
+            let history = match usage.as_ref() {
+                Some(db) => usage_has_session(db, id).map_err(|e| e.to_string())?,
+                None => false,
+            };
             if tracked
                 || history
                 || webview.is_none()
@@ -1188,6 +1213,25 @@ mod deletion_tests {
         }
     }
 
+    #[test]
+    fn usage_history_tolerates_legacy_schema_without_context_table() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        assert!(!usage_has_session(&db, "s1").unwrap());
+        db.execute_batch(
+            "CREATE TABLE usage_turn (session TEXT NOT NULL);
+             INSERT INTO usage_turn (session) VALUES ('s1');
+             PRAGMA user_version = 6;",
+        )
+        .unwrap();
+        assert!(usage_has_session(&db, "s1").unwrap());
+        assert!(!usage_has_session(&db, "s2").unwrap());
+        db.execute_batch(
+            "CREATE TABLE session_context_usage (session TEXT NOT NULL);
+             INSERT INTO session_context_usage (session) VALUES ('s2');",
+        )
+        .unwrap();
+        assert!(usage_has_session(&db, "s2").unwrap());
+    }
     #[test]
     fn migration_retries_published_copies_and_preserves_conflicts() {
         let root = tempfile::tempdir().unwrap();
