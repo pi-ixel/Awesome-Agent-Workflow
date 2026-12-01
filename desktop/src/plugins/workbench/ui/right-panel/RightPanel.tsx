@@ -179,6 +179,7 @@ export function PanelWorkspace({
       data-panel-slide={slideMotion ? (open ? "opening" : "closing") : undefined}
       data-panel-width-motion={widthMotion || undefined}
       data-panel-dragging={!!drag}
+      data-panel-docked={(open && !overlay && !sidePaneFullScreen) || undefined}
       className="relative flex h-full min-h-0 min-w-0"
     >
       <RightPanelSlotContext.Provider value={slotValue}>

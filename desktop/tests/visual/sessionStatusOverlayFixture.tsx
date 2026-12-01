@@ -5,6 +5,7 @@ import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appea
 import { createStore } from "zustand";
 import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
 import type { SessionItem } from "../../src/plugins/project/conversation/types.ts";
+import type { QuestionDraft } from "../../src/plugins/project/interactions/types.ts";
 import { SessionView } from "../../src/plugins/project/conversation/ui/SessionView.tsx";
 import { FullViewHost } from "../../src/plugins/workbench/ui/right-panel/FullViewHost.tsx";
 import type { ComposerPetPose } from "../../src/plugins/project/conversation/ui/ComposerPet.tsx";
@@ -77,7 +78,7 @@ if (contextPercent !== null) {
 }
 foreground.view.session.setState({
   items: params.has("send-morph") ? [] : items,
-  ...(params.has("send-morph") ? { agentKey: "preview" } : {}),
+  ...(params.has("send-morph") || isPetPreview ? { agentKey: "preview" } : {}),
   isBound: true,
   activeSessionId: "sample",
   ...(params.has("row-audit")
@@ -169,7 +170,17 @@ const binding = {
         : null,
     })) },
     drafts: {},
-    interactions: { forms: createStore(() => ({ pending: [] })) },
+    interactions: {
+      forms: createStore(() => ({ pending: [] })),
+      setQuestionDraft: (_owner: unknown, id: string, draft: QuestionDraft) =>
+        foreground.view.approval.getState().setQuestionDraft(id, draft),
+      submitAnswers: (
+        _owner: unknown,
+        id: string,
+        selections: readonly (readonly string[])[],
+        notes?: readonly (string | undefined)[],
+      ) => foreground.view.approval.getState().submitAnswers(id, selections, notes),
+    },
     sessions: archive ? {
       archive,
       dismissArchiveNotice: archive.getState().dismissNotice,
@@ -244,6 +255,28 @@ function setPreviewTool(isRunning: boolean) {
   });
 }
 
+function openPetQuestion() {
+  void foreground.view.approval.getState().offerQuestions({
+    sessionId: "sample",
+    requestId: "preview-pet-question",
+    callerName: null,
+    questions: [
+      {
+        question: "先查看哪个目录？",
+        header: "目录",
+        multiSelect: false,
+        options: [{ label: "源码", description: "查看项目源码" }],
+      },
+      {
+        question: "需要一起查看测试吗？",
+        header: "测试",
+        multiSelect: false,
+        options: [{ label: "需要", description: "也检查相关测试" }],
+      },
+    ],
+  });
+}
+
 function PetPreview() {
   const [isPetEnabled, setPetEnabled] = useState(!params.has("no-pet"));
   const [previewPose, setPreviewPose] = useState<ComposerPetPose>();
@@ -282,6 +315,13 @@ function PetPreview() {
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
         <ActionButton size="compact" tone={previewPose === undefined ? "primary" : "secondary"} onClick={() => setPreviewPose(undefined)}>
           自动跟随
+        </ActionButton>
+        <ActionButton
+          size="compact"
+          tone="secondary"
+          onClick={openPetQuestion}
+        >
+          打开问答卡片
         </ActionButton>
         {([
           ["resting", "待机趴姿"],
@@ -349,8 +389,11 @@ export function RightPanelFixture() {
     for (const header of projectHeaders) workbench.register("headers", header);
   }
   workbench.panels.getState().tool(path, "files");
+  const isPeekPanel = params.has("peek-panel");
   if (params.has("floating-chat"))
     workbench.panels.getState().fullViewOpen(path, "side-pane");
+  else if (isPeekPanel)
+    workbench.panels.getState().open(path);
   else
     workbench.panels.getState().collapse(path);
   if (params.has("activity-rail")) {
@@ -391,6 +434,13 @@ export function RightPanelFixture() {
   const workspace = (
     <div className="flex h-full flex-col">
       <ContextBar />
+      {isPeekPanel && (
+        <div className="px-3 py-2">
+          <ActionButton size="compact" tone="secondary" onClick={openPetQuestion}>
+            打开问答卡片
+          </ActionButton>
+        </div>
+      )}
       {archive && (
         <div className="bg-base px-2 py-1">
           <ActionButton size="compact" tone="secondary" onClick={() => void archive.getState().archiveWithNotice(path, "sample")}>
@@ -400,7 +450,7 @@ export function RightPanelFixture() {
       )}
       <div className="min-h-0 flex-1 overflow-hidden">
         <PanelWorkspace project={path} enabled>
-          {params.has("floating-chat") ? (
+          {params.has("floating-chat") || isPeekPanel ? (
             <FullViewHost project={path}>{conversation}</FullViewHost>
           ) : OverviewPage ? (
             <OverviewPage project={path} />

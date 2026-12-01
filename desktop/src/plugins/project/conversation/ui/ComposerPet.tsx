@@ -22,6 +22,7 @@ import waitingFox from "./pet/waiting-fox.webp";
 import completedFox from "./pet/completed-fox.webp";
 import failedFox from "./pet/failed-fox.webp";
 import sleepingFox from "./pet/sleeping-fox.webp";
+import peekingFox from "./pet/peeking-fox.webp";
 import "./ComposerPet.css";
 
 const sprite = {
@@ -179,23 +180,32 @@ export const ComposerPet = memo(function ComposerPet({
   if (!isOnScreen) return null;
 
   return (
-    <span aria-hidden="true" className="composer-pet" data-composer-pet={pose}>
-      <img
-        ref={bodyRef}
-        className="composer-pet-body"
-        src={sprite[pose]}
-        alt=""
-        draggable={false}
-      />
-      {(pose === "resting" || pose === "working") && (
+    <>
+      <span aria-hidden="true" className="composer-pet" data-composer-pet={pose}>
         <img
-          ref={gogglesRef}
-          className="composer-pet-goggles"
-          src={goggles}
+          ref={bodyRef}
+          className="composer-pet-body"
+          src={sprite[pose]}
           alt=""
           draggable={false}
         />
-      )}
-    </span>
+        {(pose === "resting" || pose === "working") && (
+          <img
+            ref={gogglesRef}
+            className="composer-pet-goggles"
+            src={goggles}
+            alt=""
+            draggable={false}
+          />
+        )}
+      </span>
+      <img
+        aria-hidden="true"
+        className="composer-pet-peek"
+        src={peekingFox}
+        alt=""
+        draggable={false}
+      />
+    </>
   );
 });

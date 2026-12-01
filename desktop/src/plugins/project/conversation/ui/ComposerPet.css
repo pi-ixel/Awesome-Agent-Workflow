@@ -1,12 +1,17 @@
 .composer-decoration {
   container-type: inline-size;
+  --composer-pet-width: clamp(48px, calc(var(--ui-icon-unit) * 64), 76px);
+}
+
+[data-composer-dock]:has(.composer-pet) {
+  container: composer-dock / inline-size;
 }
 
 .composer-pet {
   position: absolute;
   inset-inline-end: 12px;
   inset-block-end: -2px;
-  inline-size: clamp(48px, calc(var(--ui-icon-unit) * 64), 76px);
+  inline-size: var(--composer-pet-width);
   aspect-ratio: 133 / 144;
   contain: paint;
   user-select: none;
@@ -42,6 +47,114 @@
 
 .composer-pet[data-composer-pet="working"] .composer-pet-goggles {
   transform: translateY(106%);
+}
+
+.composer-pet-peek {
+  --composer-pet-peek-width: calc(
+    var(--composer-pet-width) * 144 / 133 * 151 / 180
+  );
+  display: none;
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: -16px;
+  inset-block-start: 8px;
+  inline-size: var(--composer-pet-peek-width);
+  aspect-ratio: 151 / 180;
+  user-select: none;
+}
+
+/* 输入卡背景遮住跳到后面的狐狸，输入框保持原来的布局。 */
+[data-session-dock]:has([data-question-dock]) ~ [data-chat-input] .composer-card {
+  position: relative;
+  z-index: 2;
+}
+
+/* 并排工具栏有空间承接越过分隔线的狐狸。 */
+[data-panel-docked]
+  [data-side-pane-full-view-host="normal"]:has([data-question-dock]):has(.composer-pet-peek) {
+  overflow-x: visible;
+}
+
+[data-panel-docked]
+  [data-side-pane-full-view-host="normal"] .composer-pet-peek {
+  inset-inline-end: calc(2px - var(--composer-pet-peek-width));
+}
+
+[data-session-dock]:has([data-question-dock]) ~ [data-chat-input] .composer-pet {
+  visibility: hidden;
+  transform-origin: top right;
+}
+
+@container composer-dock (width > 372px) {
+  [data-session-dock]:has([data-question-dock])
+    ~ [data-chat-input] .composer-pet-peek {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @container composer-dock (width > 372px) {
+    [data-session-dock]:has([data-question-dock])
+      ~ [data-chat-input] .composer-pet {
+      animation: composer-pet-hop-behind 260ms both;
+    }
+
+    [data-session-dock]:has([data-question-dock])
+      ~ [data-chat-input] .composer-pet-peek {
+      animation: composer-pet-step-out 250ms 370ms ease-out both;
+    }
+
+    /* 约 218ms 落到输入卡后面，此后才显示问答。 */
+    [data-session-dock]:has(~ [data-chat-input] .composer-pet)
+      [data-question-dock] {
+      animation: composer-question-reveal 90ms 220ms ease-out both;
+    }
+  }
+}
+
+@keyframes composer-question-reveal {
+  from {
+    visibility: hidden;
+    opacity: 0;
+  }
+  to {
+    visibility: visible;
+    opacity: 1;
+  }
+}
+
+@keyframes composer-pet-hop-behind {
+  from {
+    visibility: visible;
+    transform: translate(0, 0) rotate(0deg) scale(1, 1);
+    animation-timing-function: ease-out;
+  }
+  17% {
+    transform: translate(0, 5px) rotate(0deg) scale(1.04, 0.92);
+    animation-timing-function: ease-out;
+  }
+  40% {
+    transform: translate(-2px, -9px) rotate(-5deg) scale(1, 1);
+    animation-timing-function: ease-in;
+  }
+  84% {
+    transform: translate(-5px, calc(100% + 9px)) rotate(0deg) scale(0.82);
+  }
+  to {
+    visibility: hidden;
+    transform: translate(-5px, calc(100% + 18px)) rotate(0deg) scale(0.82);
+  }
+}
+
+@keyframes composer-pet-step-out {
+  from {
+    visibility: hidden;
+    transform: translateX(-100%);
+  }
+  to {
+    visibility: visible;
+    transform: translateX(0);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
