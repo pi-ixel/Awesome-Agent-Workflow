@@ -127,6 +127,39 @@ export const fanoutSample = `<v-row>
   </v-col>
 </v-row>`;
 
+export const stepsPagedSample = `<v-steps>
+  <v-step label="发起">
+    <v-row>
+      <v-box title="浏览器"><v-item icon="monitor" title="发起请求" sub="携带会话凭据"></v-item><v-item icon="lock" title="TLS 握手" sub="校验证书链"></v-item><v-item icon="clock" title="等待响应"></v-item></v-box>
+      <v-arrow label="HTTPS"></v-arrow>
+      <v-box title="网关" tone="muted"><v-item icon="shield" title="鉴权"></v-item><v-item icon="network" title="路由"></v-item><v-item icon="list" title="记录访问日志"></v-item></v-box>
+      <v-arrow label="转发"></v-arrow>
+      <v-box title="业务服务"><v-item icon="server" title="处理请求"></v-item><v-item icon="database" title="读写数据"></v-item><v-item icon="check" title="返回结果"></v-item></v-box>
+    </v-row>
+  </v-step>
+  <v-step label="鉴权">
+    <v-row>
+      <v-box title="浏览器"><v-item icon="monitor" title="发起请求" sub="携带会话凭据"></v-item><v-item icon="lock" title="TLS 握手" sub="校验证书链"></v-item><v-item icon="clock" title="等待响应"></v-item></v-box>
+      <v-arrow label="HTTPS"></v-arrow>
+      <v-box title="网关" tone="accent"><v-item icon="shield" title="鉴权"></v-item><v-item icon="network" title="路由"></v-item><v-item icon="list" title="记录访问日志"></v-item></v-box>
+      <v-arrow label="转发"></v-arrow>
+      <v-box title="业务服务"><v-item icon="server" title="处理请求"></v-item><v-item icon="database" title="读写数据"></v-item><v-item icon="check" title="返回结果"></v-item></v-box>
+    </v-row>
+  </v-step>
+  <v-step label="转发">
+    <v-row>
+      <v-box title="浏览器"><v-item icon="monitor" title="发起请求" sub="携带会话凭据"></v-item><v-item icon="lock" title="TLS 握手" sub="校验证书链"></v-item><v-item icon="clock" title="等待响应"></v-item></v-box>
+      <v-arrow label="HTTPS"></v-arrow>
+      <v-box title="网关" tone="warn"><v-item icon="shield" title="鉴权"></v-item><v-item icon="network" title="路由"></v-item><v-item icon="list" title="记录访问日志"></v-item></v-box>
+      <v-arrow label="转发"></v-arrow>
+      <v-box title="业务服务"><v-item icon="server" title="处理请求"></v-item><v-item icon="database" title="读写数据"></v-item><v-item icon="check" title="返回结果"></v-item></v-box>
+    </v-row>
+  </v-step>
+  <v-step label="返回">
+    <v-row><v-item icon="server" title="业务服务" center></v-item><v-arrow label="响应"></v-arrow><v-item icon="monitor" title="浏览器" tone="good" center></v-item></v-row>
+  </v-step>
+</v-steps>`;
+
 export const visualSamples: readonly {
   readonly id: string;
   readonly code: string;
@@ -141,4 +174,5 @@ export const visualSamples: readonly {
   { id: "error", code: errorSample },
   { id: "crowded", code: crowdedSample },
   { id: "fanout", code: fanoutSample },
+  { id: "stepsPaged", code: stepsPagedSample },
 ];

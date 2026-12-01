@@ -16,7 +16,7 @@ test("讲解图按内容分流：套件与静态 HTML/SVG 走内联，含脚本�
     .evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute("data-visual-mode")),
     );
-  // storage, virtualization, tabs, steps, svg, script, table, error, crowded, fanout
+  // storage, virtualization, tabs, steps, svg, script, table, error, crowded, fanout, stepsPaged
   expect(modes).toEqual([
     "inline",
     "inline",
@@ -26,6 +26,7 @@ test("讲解图按内容分流：套件与静态 HTML/SVG 走内联，含脚本�
     "frame",
     "inline",
     "frame",
+    "inline",
     "inline",
     "inline",
   ]);
@@ -43,12 +44,35 @@ test("套件交互在内联路径可用：标签页与分步演示", async ({ pa
   await expect(tabs.getByText("看不到盘内文件")).toBeVisible();
   await expect(tabs.getByText("可还原到具体文档")).toBeHidden();
 
-  const steps = figure(page, 3);
-  await expect(steps.locator(".v-step-label")).toHaveText("1 / 3 · 收集");
-  await steps.getByRole("button", { name: "下一步" }).click();
-  await steps.getByRole("button", { name: "下一步" }).click();
-  await expect(steps.locator(".v-step-label")).toHaveText("3 / 3 · 外传");
-  await expect(steps.getByRole("button", { name: "下一步" })).toBeDisabled();
+  // 每步只有一行：不翻页，竖排全部展开
+  const compact = figure(page, 3);
+  await expect(compact.locator("v-steps")).toHaveAttribute("data-expand", "");
+  await expect(compact.locator(".v-step-head")).toHaveText([
+    "1 · 收集",
+    "2 · 归档",
+    "3 · 外传",
+  ]);
+  await expect(compact.getByRole("button", { name: "下一步" })).toHaveCount(0);
+
+  // 每步内容多：保留翻页，翻页时导航位置不动
+  const steps = figure(page, 10);
+  await steps.scrollIntoViewIfNeeded();
+  await expect(steps.locator(".v-step-label")).toHaveText("1 / 4 · 发起");
+  const next = steps.getByRole("button", { name: "下一步" });
+  // 相对图的位置：点击前 Playwright 会滚动页面，视口坐标不可比
+  const top = () =>
+    next.evaluate(
+      (button) =>
+        button.getBoundingClientRect().top -
+        button.closest("v-steps")!.getBoundingClientRect().top,
+    );
+  const before = await top();
+  await next.click();
+  await next.click();
+  await next.click();
+  await expect(steps.locator(".v-step-label")).toHaveText("4 / 4 · 返回");
+  await expect(next).toBeDisabled();
+  expect(await top()).toBe(before);
 });
 
 test("沙箱讲解图执行脚本、自适应高度、报错有提示、换肤不重载", async ({

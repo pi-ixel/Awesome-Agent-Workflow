@@ -24,7 +24,7 @@
 | `v-tag`              | 小标签                                                  | `tone`                                                  |
 | `v-text` / `v-note`  | 说明文字 / 底部结论句                                   | `tone`（v-note）                                        |
 | `v-tabs` > `v-tab`   | 切换视角对比                                            | `label`，`active`                                       |
-| `v-steps` > `v-step` | 上一步 / 下一步分步讲解                                 | `label`                                                 |
+| `v-steps` > `v-step` | 同一场景随步骤变化、全画在一张图里太大时才分步          | `label`                                                 |
 
 - `tone`：`accent`（重点/我方）、`good`（正常/可见/安全）、`warn`（注意/中间产物）、`bad`（风险/不可见）、`muted`。只用来表达含义，不为装饰上色。
 - 图标 `name`：file file-text folder database server monitor laptop phone cloud user users lock unlock key shield globe network cpu disk zip mail message code terminal settings bot search check x alert info clock chart layers box link download upload play eye bug zap branch list image。
@@ -36,7 +36,8 @@
 
 ## 交互
 
-- 切换、分步优先用 `v-tabs`、`v-steps`，不用写脚本。
+- 切换视角用 `v-tabs`，不用写脚本。
+- 分步用 `v-steps` 只限一种情况：同一个场景随步骤变化（布局基本不变，状态在变），且每步内容都多、全部画进一张图会太大。几个并列的部分、或每步只有一两行内容，都画成一张图：用 `v-col` 竖排、步骤之间放 `v-arrow`，读者一眼看全，不用来回翻页。
 - 需要计算或联动时（滑块调参数、点选高亮）直接写 `<script>`，用原生 DOM API；图会进沙箱运行，不能联网、不能加载外部库、不能访问本机。脚本放在片段末尾。
 
 ## 示例
@@ -59,13 +60,14 @@
 <v-note tone="good">存储侧可见读取，不可见本地压缩包写入</v-note>
 ```
 
-分步过程：
+分步过程（每步内容不多，画成一张图，不用 `v-steps`）：
 
 ```visual
-<v-steps>
-  <v-step label="收集"><v-row><v-item icon="folder" title="多个目录"></v-item><v-arrow label="复制"></v-arrow><v-item icon="server" title="暂存服务器"></v-item></v-row></v-step>
-  <v-step label="外传"><v-row><v-item icon="zip" title="archive.7z" tone="warn"></v-item><v-arrow label="HTTPS"></v-arrow><v-item icon="cloud" title="外部网盘" tone="bad"></v-item></v-row></v-step>
-</v-steps>
+<v-col>
+  <v-box title="① 收集"><v-row><v-item icon="folder" title="多个目录"></v-item><v-arrow label="复制"></v-arrow><v-item icon="server" title="暂存服务器"></v-item></v-row></v-box>
+  <v-arrow></v-arrow>
+  <v-box title="② 外传"><v-row><v-item icon="zip" title="archive.7z" tone="warn"></v-item><v-arrow label="HTTPS"></v-arrow><v-item icon="cloud" title="外部网盘" tone="bad"></v-item></v-row></v-box>
+</v-col>
 ```
 
 可调参数：
