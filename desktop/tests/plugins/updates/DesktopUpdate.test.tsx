@@ -56,6 +56,7 @@ const ready: UpdateSnapshot = {
     autoCheck: true,
     checkIntervalMinutes: 30,
     autoDownload: true,
+    autoInstall: true,
     server: "http://localhost:8000",
     acceleration: true,
     contribute: true,
@@ -77,7 +78,12 @@ beforeEach(async () => {
   documentFixture = createTestDocuments();
   editor = documentFixture.editor;
   workbench = new ExitCoordinator(windowHost, gate);
-  workbench.registerExit({ id: "documents", check: () => editor.confirm() });
+  workbench.registerExit({
+    id: "documents",
+    describeWork: (reason) => reason === "idle-update" && editor.unsaved().length ? "文件尚未保存" : null,
+    subscribeWork: editor.state.subscribe,
+    check: () => editor.confirm(),
+  });
   registerProjectExit(workbench, {
     conversation: {
       foreground: {
@@ -113,6 +119,97 @@ afterEach(async () => {
   await updates.dispose();
   await terminal.dispose();
   vi.useRealTimers();
+});
+
+it("最后一个会话结束后同一轮事件处理内锁定并发起安装准备", async () => {
+  localStorage.removeItem("aaw-desktop/last-auto-install");
+  useSessionStore.setState({ isAgentRunning: true });
+  const failed = vi.fn();
+  let preparedAt = Infinity;
+  vi.mocked(invoke).mockImplementation((command) => {
+    if (command === "update_prepare") {
+      preparedAt = performance.now();
+      expect(gate.isExiting()).toBe(true);
+    }
+    return Promise.resolve();
+  });
+  const stop = updates.watchIdle(workbench, failed);
+  try {
+    expect(invoke).not.toHaveBeenCalledWith("update_prepare", expect.anything());
+    await Promise.resolve();
+    const idleAt = performance.now();
+    useSessionStore.setState({ isAgentRunning: false });
+    await Promise.resolve();
+    expect(preparedAt - idleAt).toBeLessThanOrEqual(100);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("update_install"));
+    expect(failed).not.toHaveBeenCalled();
+  } finally { stop(); localStorage.removeItem("aaw-desktop/last-auto-install"); }
+});
+
+it("未保存文件推迟自动安装，保存后继续且不弹出退出确认", async () => {
+  localStorage.removeItem("aaw-desktop/last-auto-install");
+  const path = "D:/project/wait-for-save.md";
+  editor.receive(path, "已保存");
+  editor.edit(path, "刚修改");
+  const stop = updates.watchIdle(workbench, vi.fn());
+  try {
+    expect(gate.isExiting()).toBe(false);
+    await Promise.resolve();
+    expect(editor.state.getState().confirmation).toBe(false);
+    editor.edit(path, "已保存");
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("update_install"));
+  } finally { stop(); localStorage.removeItem("aaw-desktop/last-auto-install"); }
+});
+
+it("草稿写入失败时释放升级锁，同版仅可手动重试", async () => {
+  localStorage.removeItem("aaw-desktop/last-auto-install");
+  const failure = vi.fn();
+  const release = workbench.registerExit({
+    id: "draft-test",
+    flushForUpdate: () => Promise.reject(new Error("草稿写入失败")),
+  });
+  const stop = updates.watchIdle(workbench, failure);
+  try {
+    await vi.waitFor(() => expect(failure).toHaveBeenCalledExactlyOnceWith("Error: 草稿写入失败"));
+    expect(gate.isExiting()).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith("update_install");
+    release();
+    stop();
+    const again = updates.watchIdle(workbench, failure);
+    try {
+      expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "update_prepare")).toHaveLength(1);
+      await expect(updates.install("0.2.0", false, workbench)).resolves.toBe("installed");
+    } finally { again(); }
+  } finally { stop(); release(); localStorage.removeItem("aaw-desktop/last-auto-install"); }
+});
+
+it("关闭开关请求先到时，即使持久化尚未返回也不会启动安装", async () => {
+  useSessionStore.setState({ isAgentRunning: true });
+  let finish!: (value: UpdateSnapshot) => void;
+  const saving = new Promise<UpdateSnapshot>((resolve) => { finish = resolve; });
+  const disabled = { ...ready, preferences: { ...ready.preferences, autoInstall: false } };
+  vi.mocked(invoke).mockReturnValueOnce(saving).mockResolvedValue(disabled);
+  const stop = updates.watchIdle(workbench, vi.fn());
+  try {
+    const saved = updates.savePreferences({ autoInstall: false });
+    useSessionStore.setState({ isAgentRunning: false });
+    await Promise.resolve();
+    expect(gate.isExiting()).toBe(false);
+    finish(ready);
+    await saved;
+    expect(gate.isExiting()).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith("update_prepare", expect.anything());
+  } finally { stop(); }
+});
+
+it.each(["关闭开关", "便携版"])("%s 不触发自动安装", async (mode) => {
+  publishUpdate({ ...ready, installed: mode !== "便携版", preferences: { ...ready.preferences, autoInstall: mode !== "关闭开关" } });
+  const stop = updates.watchIdle(workbench, vi.fn());
+  try {
+    await Promise.resolve();
+    expect(gate.isExiting()).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith("update_prepare", expect.anything());
+  } finally { stop(); }
 });
 
 it("展开日志才请求五个正式桌面版本，离线时保留上次结果", async () => {

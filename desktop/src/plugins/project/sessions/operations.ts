@@ -30,6 +30,7 @@ export function projectOperationsFrom(
     switchAgent: coordinator.switchRuntimeAgent,
     attachPreloading: coordinator.attachSessionPreloading,
     hasRunningSessions: coordinator.hasRunningSessions,
+    flushSessionLogs: coordinator.flushSessionLogs,
     busySessionIds: coordinator.busyRuntimeSessionIds,
     foregroundSessionSource: coordinator.foregroundSessionSource,
     runtimeDebugSnapshot: coordinator.runtimeDebugSnapshot,

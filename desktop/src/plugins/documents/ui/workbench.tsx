@@ -308,6 +308,8 @@ export function apply(ctx: Context): void {
   ctx.effect(() =>
     workbench.registerExit({
       id: "documents",
+      describeWork: (reason) => reason === "idle-update" && documents.editor.unsaved().length ? "有文件尚未保存" : null,
+      subscribeWork: documents.editor.state.subscribe,
       check: () => documents.editor.confirm(),
     }),
   );

@@ -19,6 +19,22 @@ export function apply(ctx: Context): void {
           workbench.showToast({ message, variant: isError ? "danger" : "ok" }),
       })
     : null;
+  let active = 0;
+  async function run<T extends unknown[]>(
+    action: ((...args: T) => Promise<void>) | undefined,
+    ...args: T
+  ) {
+    if (!action) return unavailable();
+    if (host.exitGate.isExiting()) throw new Error("Desktop 正在退出");
+    active++;
+    runtime?.state.setState({ isWorking: true });
+    try {
+      await action(...args);
+    } finally {
+      active--;
+      runtime?.state.setState({ isWorking: active > 0 });
+    }
+  }
   ctx.provide(name, {
     state:
       runtime?.state ??
@@ -28,16 +44,17 @@ export function apply(ctx: Context): void {
         draftTarget: null,
         error: null,
         isReady: true,
+        isWorking: false,
         permission: null,
       })),
     View: () => null,
     create: runtime?.create.bind(runtime) ?? unavailable,
-    plan: runtime?.plan ?? unavailable,
+    plan: (id) => run(runtime?.plan, id),
     savePlan: runtime?.savePlan.bind(runtime) ?? unavailable,
-    start: runtime?.start ?? unavailable,
+    start: (id, plan) => run(runtime?.start, id, plan),
     stop: runtime?.stop.bind(runtime) ?? unavailable,
-    apply: runtime?.apply.bind(runtime) ?? unavailable,
-    restore: runtime?.restore.bind(runtime) ?? unavailable,
+    apply: (id, round) => run(runtime?.apply.bind(runtime), id, round),
+    restore: (id) => run(runtime?.restore.bind(runtime), id),
     respondPermission: runtime?.respondPermission ?? (() => {}),
     select: runtime?.select ?? (() => {}),
     shortcut: runtime?.shortcut ?? (() => {}),

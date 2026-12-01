@@ -8,6 +8,65 @@ const task: ScheduledTask = {
   notifications: "failures", id: "task", enabled: true, deleted: false, cursor: at - 5000,
 };
 
+it("升级期间到点的任务恢复后只领取一次，普通停机仍记为错过", async () => {
+  let data: TaskData = { tasks: [task], runs: [] };
+  const run = vi.fn(async () => {});
+  const reboot = (duringUpgrade: boolean) => createScheduler({
+    read: () => data,
+    write: (next) => { data = next; return Promise.resolve(); },
+    now: () => at + 50_000,
+    eligible: () => true,
+    notify: () => {},
+    upgradeWindow: duringUpgrade ? { from: at - 2000, until: at + 40000 } : undefined,
+    run,
+  });
+  const scheduler = reboot(true);
+  await scheduler.tick();
+  await scheduler.tick();
+  expect(run).toHaveBeenCalledTimes(1);
+  scheduler.dispose();
+  const restarted = reboot(true);
+  await restarted.tick();
+  expect(run).toHaveBeenCalledTimes(1);
+  restarted.dispose();
+  data = { tasks: [task], runs: [] };
+  const ordinary = reboot(false);
+  await ordinary.tick();
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(data.runs[0]?.status).toBe("missed");
+  ordinary.dispose();
+});
+
+it("任务领取尚未写入时也占用运行位，升级已锁定时保留触发游标", async () => {
+  let clock = at - 1000;
+  let locked = true;
+  let data: TaskData = { tasks: [task], runs: [] };
+  let written!: () => void;
+  const claim = new Promise<void>((resolve) => { written = resolve; });
+  const run = vi.fn(() => Promise.resolve());
+  const scheduler = createScheduler({
+    read: () => data,
+    now: () => clock,
+    eligible: () => !locked,
+    write: async (next) => { await claim; data = next; },
+    notify: () => {},
+    run,
+  });
+  clock = at;
+  await scheduler.tick();
+  expect(data.tasks[0]?.cursor).toBe(task.cursor);
+  expect(run).not.toHaveBeenCalled();
+  locked = false;
+  const dispatched = scheduler.tick();
+  await Promise.resolve();
+  expect(scheduler.hasActiveRuns()).toBe(true);
+  expect(run).not.toHaveBeenCalled();
+  written();
+  await dispatched;
+  expect(run).toHaveBeenCalledOnce();
+  scheduler.dispose();
+});
+
 it("persists the claim before dispatch and skips overlapping scheduled and manual runs", async () => {
   let clock = at - 1000;
   let saved: TaskData = { tasks: [task], runs: [] };

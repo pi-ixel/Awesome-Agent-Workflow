@@ -32,6 +32,7 @@ export interface DraftImage {
 export type ImageDrafts = Record<string, readonly DraftImage[]>;
 
 export interface ImageDraftStorage {
+  trackImport?(work: Promise<void>): void;
   acquireEditor?(): () => void;
   load(): Promise<ImageDrafts>;
   save(drafts: ImageDrafts): Promise<void>;

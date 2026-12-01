@@ -1020,6 +1020,26 @@ it("上键只读当前会话回放，切换后重置浏览，重开后仍可恢�
 
 describe("图片粘贴和拖入", () => {
   afterEach(() => useSessionStore.setState({ supportsImages: false }));
+  it("升级锁拒收消息后重新打开会话仍可编辑原文和截图", async () => {
+    useWorkspaceStore.setState({ activePath: "D:/upgrade-draft" });
+    useSessionStore.setState({ supportsImages: true, agentKey: "chrys", activeSessionId: "idle-update" });
+    const first = setup();
+    first.onSend.mockReturnValue(false);
+    await act(async () => {});
+    fireEvent.change(getTextarea(), { target: { value: "升级后再发送" } });
+    fireEvent.paste(getTextarea(), {
+      clipboardData: { files: [new File(["image"], "shot.png", { type: "image/png" })] },
+    });
+    await screen.findByRole("button", { name: "预览 shot.png" });
+    fireEvent.keyDown(getTextarea(), { key: "Enter" });
+    expect(first.onSend).toHaveBeenCalledOnce();
+    first.unmount();
+    const reopened = setup();
+    expect(getTextarea()).toHaveValue("升级后再发送");
+    await screen.findByRole("button", { name: "预览 shot.png" });
+    expect(reopened.onSend).not.toHaveBeenCalled();
+  });
+
   it("仅有图片时可以发送", async () => {
     useSessionStore.setState({ supportsImages: true });
     const { onSend } = setup();

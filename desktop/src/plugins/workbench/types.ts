@@ -24,16 +24,25 @@ export interface WorkbenchAppearance {
   reset(): void;
 }
 
-export type ExitReason = "window" | "update";
+export type ExitReason = "window" | "update" | "idle-update";
 
 export interface ExitParticipant {
   readonly id: string;
   describeWork?(reason: ExitReason): string | null;
+  subscribeWork?(listener: () => void): () => void;
+  beforeUpdateHandoff?(version: string, startedAt: number): () => void;
+  flushForUpdate?(): void | Promise<void>;
   check?(): boolean | Promise<boolean>;
   prepare?(reason: ExitReason, force: boolean): void | Promise<void>;
 }
 
 export type ExitRequest =
+  | {
+      readonly reason: "idle-update";
+      readonly version: string;
+      prepareUpdate(): Promise<void>;
+      handoff(): Promise<void>;
+    }
   | {
       readonly reason: "window";
       readonly force: boolean;
@@ -48,6 +57,7 @@ export type ExitRequest =
 
 export interface WorkbenchExit {
   registerExit(participant: ExitParticipant): () => void;
+  subscribeExitWork?(listener: () => void): () => void;
   getExitWork(reason: ExitReason): readonly string[];
   hasExitWork(reason: ExitReason): boolean;
   requestExit(request: ExitRequest): Promise<boolean>;

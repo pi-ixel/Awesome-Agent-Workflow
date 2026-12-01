@@ -49,7 +49,9 @@ export class WorkflowClient {
   private readonly activeRuns = new Set<string>();
   private unlisten: UnlistenFn[] = [];
 
-  constructor(platform: WorkflowPlatform) {
+  private pendingStarts = 0;
+
+  constructor(platform: WorkflowPlatform, private readonly isExiting = () => false) {
     this.platform = platform;
   }
 
@@ -104,6 +106,14 @@ export class WorkflowClient {
   }
 
   async request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (method !== "start" && method !== "resume") return this.sendRequest(method, params);
+    if (this.isExiting()) throw new Error("Desktop 正在退出");
+    this.pendingStarts++;
+    try { return await this.sendRequest<T>(method, params); }
+    finally { this.pendingStarts--; }
+  }
+
+  private async sendRequest<T>(method: string, params: Record<string, unknown>): Promise<T> {
     const { generation } = await this.connect();
     const id = ++this.serial;
     const response = new Promise<T>((resolve, reject) => {
@@ -136,7 +146,7 @@ export class WorkflowClient {
   async reportSession(sessionId: string, state: unknown, runId: string): Promise<void> {
     await this.request("session-state", { sessionId, state, runId });
   }
-  hasActiveRuns(): boolean { return this.activeRuns.size > 0; }
+  hasActiveRuns(): boolean { return this.pendingStarts > 0 || this.activeRuns.size > 0; }
 
   // The native service survives WebView reloads; event history alone is insufficient.
   async hasActiveRunsFromHost(): Promise<boolean> {
@@ -165,13 +175,16 @@ export class WorkflowClient {
     await this.request("host-reset");
   }
 
-  async rebuildActiveRunsFromHost(): Promise<void> {
-    if (!this.platform.isTauriEnv()) return;
-    if (!await this.platform.invoke<boolean>("workflow_service_running", {})) return;
+  async rebuildActiveRunsFromHost(): Promise<boolean> {
+    if (!this.platform.isTauriEnv()) return true;
     try {
+      if (!await this.platform.invoke<boolean>("workflow_service_running", {})) return true;
       for (const runId of await this.request<string[]>("active-runs")) {
         if (typeof runId === "string" && runId !== "") this.activeRuns.add(runId);
       }
-    } catch { /* 探测失败不伪造活动集；后续事件仍会照常驱动。 */ }
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

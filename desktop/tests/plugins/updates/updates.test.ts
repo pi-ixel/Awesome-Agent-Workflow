@@ -1,3 +1,6 @@
+import * as tauri from "@tauri-apps/api/core";
+import { createElement, StrictMode } from "react";
+import { render } from "@testing-library/react";
 import type { Context } from "cordis";
 import { expect, it, vi } from "vitest";
 import type { UpdateSnapshot, UpdatesHost } from "../../../src/plugins/host/types.ts";
@@ -43,6 +46,44 @@ it("registers the update settings and entry points through the main-window compo
     expect(contributions.headerIndicators.map(({ id }) => id)).toContain("updates");
   } finally {
     await runtime.shutdown();
+  }
+});
+
+it("主窗首次挂载时处理已就绪的安装包，严格模式重复挂载只安装一次", async () => {
+  const version = "99.0.0";
+  const ready: UpdateSnapshot = {
+    installed: true, currentVersion: "1.0.0", ready: { version, notes: "" }, available: null,
+    phase: "ready", progress: 100, error: null, uploadError: null, sourceMessages: [],
+    preferences: { autoInstall: true, autoDownload: false, autoCheck: false, checkIntervalMinutes: 30, server: "", acceleration: false, contribute: false },
+  };
+  const native = vi.spyOn(updatesHost, "isNative").mockReturnValue(true);
+  const listen = vi.spyOn(updatesHost, "listen").mockResolvedValue(() => {});
+  const status = vi.spyOn(updatesHost, "status").mockResolvedValue(ready);
+  const prepare = vi.spyOn(updatesHost, "prepare").mockResolvedValue();
+  const invoke = vi.mocked(tauri.invoke).mockResolvedValue(undefined);
+  const runtime = createTestDesktopRuntime(
+    { attachPreloading: () => () => {}, close: () => Promise.resolve() },
+    undefined, installDesktopWorkbench,
+  );
+  let unmount: (() => void) | undefined;
+  try {
+    const { workbench, updates } = await runtime.ready;
+    const overlay = workbench.getSnapshot().overlays.find(({ id }) => id === "updates-dialog")!;
+    expect(prepare).not.toHaveBeenCalled();
+    unmount = render(createElement(StrictMode, null, createElement(overlay.View))).unmount;
+    await vi.waitFor(() => expect({
+      phase: updates.state.getState().snapshot?.phase,
+      blockers: workbench.getExitWork("idle-update"),
+      toasts: workbench.toasts.getState(),
+      prepared: prepare.mock.calls.length,
+      installed: invoke.mock.calls.filter(([command]) => command === "update_install").length,
+    }).toMatchObject({ phase: "ready", blockers: [], toasts: { items: [] }, prepared: 1, installed: 1 }), { timeout: 5000 });
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(version);
+  } finally {
+    unmount?.();
+    await runtime.shutdown();
+    native.mockRestore(); listen.mockRestore(); status.mockRestore(); prepare.mockRestore(); invoke.mockReset();
+    localStorage.removeItem("aaw-desktop/last-auto-install");
   }
 });
 
@@ -158,6 +199,10 @@ it("waits for a late preparation before cancelling its reservation on disposal",
     null as UpdateSnapshot | null,
   );
 });
+
+vi.mock(import("@tauri-apps/api/core"), async (original) => ({
+  ...await original(), invoke: vi.fn(),
+}));
 
 vi.mock(import("../../../src/plugins/host/adapters/updates.ts"), async (original) => {
   const host = await original();

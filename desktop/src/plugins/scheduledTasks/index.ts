@@ -1,3 +1,4 @@
+import { version as desktopVersion } from "../../../package.json";
 import type { Context } from "cordis";
 import type {} from "../account/service.ts";
 import type {} from "./service.ts";
@@ -12,6 +13,7 @@ import { TaskSidebar, TaskWorkspace } from "./ui/TaskViews.tsx";
 export const name = "scheduledTasks";
 export const inject = ["host", "project", "agents", "account", "workbench"];
 
+const upgradeWindowKey = "aaw-desktop/scheduled-tasks.upgrade";
 const storageKey = "aaw-desktop/scheduled-tasks.v1";
 const trayKey = "aaw-desktop/close-to-tray.v1";
 const section = "scheduled-tasks";
@@ -22,15 +24,28 @@ export async function apply(ctx: Context) {
   let sequence = 1_500_000_000;
   let closeToTray = (host.storage.getItem(trayKey) ?? "true") === "true";
   let ownershipError = "";
+  let upgradeWindow: { from: number; until: number } | undefined;
   try {
     if (host.isNative() && !host.window.claimScheduledTasks) throw new Error("缺少定时任务宿主接口");
     if (!await (host.window.claimScheduledTasks?.() ?? Promise.resolve(!host.isNative())))
       ownershipError = "定时任务已由另一个 AAW Desktop 窗口管理";
+    if (!ownershipError) {
+      const record = host.storage.getItem(upgradeWindowKey)?.split("/");
+      if (record?.[0] === desktopVersion) {
+        const from = Number(record[1]);
+        const until = record[2] ? Number(record[2]) : Date.now();
+        if (Number.isSafeInteger(from) && from > 0 && Number.isSafeInteger(until) && until >= from) {
+          upgradeWindow = { from, until };
+          if (!record[2]) host.storage.setItem(upgradeWindowKey, [desktopVersion, from, until].join("/"));
+        }
+      }
+    }
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     ownershipError = `无法初始化定时任务，请确认 Desktop 原生程序已更新并重启。${reason}`;
   }
   const scheduler = createScheduler({
+    upgradeWindow,
     read: () => {
       if (ownershipError) throw new Error(ownershipError);
       if (host.isNative() && nativeConfigurationStatus.getState().error)
@@ -69,6 +84,20 @@ export async function apply(ctx: Context) {
       })().catch(() => {});
     },
   });
+  ctx.effect(() => workbench.registerExit({
+    id: "scheduled-tasks",
+    describeWork: (reason) => reason === "idle-update" && scheduler.hasActiveRuns() ? "定时任务正在执行" : null,
+    subscribeWork: scheduler.store.subscribe,
+    beforeUpdateHandoff(version, startedAt) {
+      if (ownershipError) return () => {};
+      const previous = host.storage.getItem(upgradeWindowKey);
+      host.storage.setItem(upgradeWindowKey, [version, startedAt].join("/"));
+      return () => {
+        if (previous === null) host.storage.removeItem?.(upgradeWindowKey);
+        else host.storage.setItem(upgradeWindowKey, previous);
+      };
+    },
+  }));
   const { dispose, ...service } = scheduler;
   ctx.provide("scheduledTasks", service);
   const openRun = async ({ session }: TaskRun) => {

@@ -35,12 +35,9 @@ export function apply(ctx: Context): void {
     () =>
       workbench.registerExit({
         id: "optimization",
+        subscribeWork: optimization.state.subscribe,
         describeWork: () =>
-          optimization.state
-            .getState()
-            .jobs.some(
-              (job) => job.status === "running" || job.status === "planning",
-            )
+          optimization.state.getState().isWorking
             ? "能力优化任务正在运行"
             : null,
         prepare: () => optimization.shutdown(),

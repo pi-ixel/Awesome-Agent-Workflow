@@ -18,6 +18,7 @@ export interface OptimizationState {
   draftTarget: { skill: NativeSkill; query: SkillQuery } | null;
   error: string | null;
   isReady: boolean;
+  isWorking: boolean;
   permission: {
     title: string;
     options: { optionId: string; name: string }[];

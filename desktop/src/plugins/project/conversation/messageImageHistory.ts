@@ -27,6 +27,7 @@ function open(): Promise<IDBDatabase> {
 /** Cache and write ordering belong to the Project that owns the sessions. */
 export function createMessageImageHistory() {
   const memory = new Map<string, readonly SavedUser[]>();
+  const saveErrors = new Map<string, string>();
   const deletedScopes = new Set<string>();
   let writes: Promise<void> = Promise.resolve();
   let active = true;
@@ -45,6 +46,10 @@ export function createMessageImageHistory() {
     if (!users.some((item) => item.attachments?.length))
       return Promise.resolve();
     memory.set(scope, users);
+    return persist(scope, users);
+  }
+
+  function persist(scope: string, users: readonly SavedUser[]): Promise<void> {
     writes = writes
       .catch(() => {})
       .then(async () => {
@@ -65,8 +70,25 @@ export function createMessageImageHistory() {
         } finally {
           db.close();
         }
-      });
+      })
+      .then(
+        () => { saveErrors.delete(scope); },
+        (error: unknown) => {
+          saveErrors.set(scope, String(error));
+          throw error;
+        },
+      );
     return writes;
+  }
+
+  async function flushForUpdate(): Promise<void> {
+    let pending;
+    do {
+      pending = writes;
+      await pending.catch(() => {});
+    } while (pending !== writes);
+    const [error] = saveErrors.values();
+    if (error) throw new Error(`已发送图片保存失败：${error}`);
   }
   async function read(scope: string): Promise<readonly SavedUser[]> {
     if (!active || deletedScopes.has(scope)) return [];
@@ -209,7 +231,10 @@ export function createMessageImageHistory() {
             revision,
             bytes: 0,
           });
-          if (removed && memory.get(scope) === cached) memory.delete(scope);
+          if (removed && memory.get(scope) === cached) {
+            memory.delete(scope);
+            saveErrors.delete(scope);
+          }
           return removed;
         }
         const db = await open();
@@ -234,8 +259,10 @@ export function createMessageImageHistory() {
               reject(tx.error ?? new Error("图片历史清理失败"));
           });
           if (removed && fromWebview) legacy.delete(scope);
-          if (removed && !fromWebview && memory.get(scope) === cached)
+          if (removed && !fromWebview && memory.get(scope) === cached) {
             memory.delete(scope);
+            saveErrors.delete(scope);
+          }
           return removed;
         } finally {
           db.close();
@@ -291,6 +318,7 @@ export function createMessageImageHistory() {
         }
       }
       legacy.delete(scope);
+      saveErrors.delete(scope);
     },
     storageEntries,
     migrateLegacy,
@@ -308,7 +336,17 @@ export function createMessageImageHistory() {
         true,
       );
     },
-    saveFailure: { message: () => migrationError, retry: migrateLegacy },
+    saveFailure: {
+      message: () => saveErrors.values().next().value ?? migrationError,
+      async retry() {
+        for (const scope of [...saveErrors.keys()]) {
+          const users = memory.get(scope);
+          if (users && !deletedScopes.has(scope)) await persist(scope, users);
+        }
+        if (migrationError) await migrateLegacy();
+      },
+    },
+    flushForUpdate,
     removeStorageEntry,
     save,
     read,

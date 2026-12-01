@@ -67,12 +67,24 @@ export function apply(ctx: Context): void {
       return host.workflowEngine.listen<T>(event, handler);
     },
   };
-  const client = new WorkflowClient(platform);
+  const client = new WorkflowClient(platform, host.exitGate.isExiting);
   // WebView 重载后的活动运行重建（宿主真相；旧线 linkedRuntime
   // rebuildActiveRuns 语义）：重载后的新 client 没有事件历史，退出闸门
   // 的 isBusy 靠这次探测把引擎侧仍在运行的 runId 补回 activeRuns
   // （ADR 024 §11「运行中退出」与「WebView 重载后插件重建」两条对策）。
-  void client.rebuildActiveRunsFromHost().catch(() => {});
+  let runsKnown = false;
+  let nextProbe = 0;
+  function knownWorkflowState() {
+    if (!runsKnown && Date.now() >= nextProbe) {
+      nextProbe = Infinity;
+      void client.rebuildActiveRunsFromHost().then((known) => {
+        runsKnown = known;
+        nextProbe = Date.now() + 5_000;
+      });
+    }
+    return runsKnown;
+  }
+  knownWorkflowState();
 
   // 节点 Agent 启动信封：当前选中 agent 的启动命令（单 Agent 原则：新运行
   // 的全部节点用同一个 Agent，模型用 Agent 的默认模型）。
@@ -237,8 +249,9 @@ export function apply(ctx: Context): void {
         id: "workflow",
         // 只在更新时提示：窗口关闭不打断运行——引擎进程归 Rust 层，跨
         // WebView 生命周期存活（ADR 024 §6 修正 1）。
+        subscribeWork: (changed) => client.subscribe(changed),
         describeWork: (reason) =>
-          reason === "update" && client.hasActiveRuns()
+          reason !== "window" && (client.hasActiveRuns() || (reason === "idle-update" && !knownWorkflowState()))
             ? "有工作流正在运行，更新会中断当前节点，之后可在工作流面板继续运行。"
             : null,
         prepare: async () => {

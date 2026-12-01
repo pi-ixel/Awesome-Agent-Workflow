@@ -769,6 +769,12 @@ test("更新页和 MCP 同状态开关使用完全一致的墨滴样式", async 
   const autoDownload = page.getByRole("switch", { name: "自动下载更新", exact: true });
   await expect(autoCheck).toBeChecked();
   await expect(autoDownload).toBeChecked();
+  const autoInstall = page.getByRole("switch", { name: "空闲时自动安装", exact: true });
+  await expect(autoInstall).toBeChecked();
+  expect(await readStyle(autoInstall)).toEqual(await readStyle(autoDownload));
+  await autoInstall.press("Space");
+  await expect(autoInstall).not.toBeChecked();
+  await expect(autoDownload).toBeChecked();
   const checked = await readStyle(autoCheck);
   expect(await readStyle(autoDownload)).toEqual(checked);
   await autoCheck.press("Space");
@@ -833,7 +839,7 @@ for (const deviceScaleFactor of [1, 1.25]) {
           });
         }, { data: screenshot.toString("base64"), rect: box, ratio: deviceScaleFactor });
       };
-      await page.goto("/tests/visual/uiScaleFixture.html?switch-settings&browser-appearance&browser-view-settings");
+      await page.goto("/tests/visual/uiScaleFixture.html?update-settings");
       await page.getByRole("button", { name: "暖白", exact: true }).click();
       const font = page.getByRole("spinbutton", { name: "界面字号" });
       await font.fill("15");
@@ -860,11 +866,15 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await glass.evaluate(element => element.blur());
       await expectSameInk("玻璃效果", glass);
       await glass.press("Space");
+      for (const name of switchCoverage["plugins/updates/ui/DesktopUpdate.tsx"].slice(1).flat())
+        await expectSameInk(name);
+
+      await page.goto("/tests/visual/uiScaleFixture.html?switch-settings&browser-appearance&browser-view-settings");
+      await applyAppearance();
       const restore = page.getByRole("switch", { name: "重启后恢复标签", exact: true });
       await restore.press("Space");
       await restore.evaluate(element => element.blur());
       for (const name of [
-        ...switchCoverage["plugins/updates/ui/DesktopUpdate.tsx"].slice(1).flat(),
         ...switchCoverage["plugins/scheduledTasks/index.ts"].flat(),
         ...switchCoverage["plugins/browser/ui/settings.tsx"].flat(),
       ]) {

@@ -56,7 +56,7 @@ import type { createProjectSessionIndexes } from "./sessionIndexes.ts";
 import { AcpResponseError } from "../../acpRuntime/service.ts";
 import { isAbsolutePath, pathKey } from "../../../shared/panelPaths.ts";
 import type { createProjectForeground } from "../conversation/foreground.ts";
-import { createSessionStore } from "../conversation/sessionStore.ts";
+import { createSessionStore, flushSavedSessionLog } from "../conversation/sessionStore.ts";
 import { replyForkPoint, type SessionItem } from "../conversation/types.ts";
 import { restoreMessageImages } from "../conversation/messageImageHistory.ts";
 import { createApprovalStore } from "../interactions/approvalStore.ts";
@@ -1163,13 +1163,22 @@ export function createSessionCoordinator({
     return runtime.stopRecovery(releaseSessionResources);
   }
 
-  function hasRunningSessions(): boolean {
-    return [...projectFactory.sessions()].some(
-      (runtime) =>
+  function hasRunningSessions(includePending = false): boolean {
+    for (const runtime of projectFactory.sessions()) {
+      const state = runtime.store.getState();
+      if (
         runtime.recovering ||
-        runtime.store.getState().isAgentRunning ||
-        runtime.approval.getState().pending.length > 0,
-    );
+        state.isAgentRunning ||
+        runtime.approval.getState().pending.length
+      )
+        return true;
+      if (
+        includePending &&
+        (state.isConnecting || state.queuedPrompts.length || state.steerPhase)
+      )
+        return true;
+    }
+    return false;
   }
   /** 正在交互（忙）的会话 id 集合：运行中有回合、挂起审批、或还有排队
    * 消息——三者任一即「用户还得回到这个会话」。仅挂着空闲 ACP 连接的
@@ -1745,9 +1754,7 @@ export function createSessionCoordinator({
       });
       if (binding) await binding;
       if(recoveryOwner && restoredHistoric){
-        await viewStore.getState().flushSessionLog();
-        const failure=viewStore.getState().cacheSaveError;
-        if(failure)throw new Error(failure);
+        await flushSavedSessionLog(viewStore);
         await indexes.finishSessionRecovery?.(recoveryOwner,"restored");
       }
       if (createFromDraft) focusRuntime(candidate);
@@ -3835,6 +3842,9 @@ export function createSessionCoordinator({
     switchRuntimeAgent,
     recoverSessionRuntime,
     stopSessionRecoveryRuntime,
+    async flushSessionLogs(this: void) {
+      await Promise.all([...projectFactory.sessions()].map((runtime) => flushSavedSessionLog(runtime.store)));
+    },
     hasRunningSessions,
     busyRuntimeSessionIds,
     foregroundSessionSource(this: void, project: string) {

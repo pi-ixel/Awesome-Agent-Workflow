@@ -45,6 +45,7 @@ export class OptimizationRuntime {
     draftTarget: null,
     error: null,
     isReady: false,
+    isWorking: false,
     permission: null,
   }));
   private readonly navigation = new Set<() => void>();
