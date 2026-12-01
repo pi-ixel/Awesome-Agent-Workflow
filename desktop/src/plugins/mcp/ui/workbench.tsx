@@ -1,10 +1,5 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { lazy, Suspense, useCallback, useSyncExternalStore } from "react";
+import type { CapabilityPageTabs } from "../../../shared/ui/CapabilityPage.tsx";
 import { useStore } from "zustand";
 import type { AgentsService } from "../../agents/service.ts";
 import type { ProjectService } from "../../project/service.ts";
@@ -28,7 +23,7 @@ export function McpWorkbench({
   project: ProjectService;
   service: McpManagement | null;
   builtins: McpService["builtins"];
-  marketplace?: (viewLocal: (name: string) => void) => ReactNode;
+  marketplace?: CapabilityPageTabs;
   marketplaceSelection?: string;
 }) {
   const agentId = useStore(

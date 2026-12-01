@@ -21,7 +21,7 @@ it("企业市场只通过注册的专用原生命令访问", () => {
   for (const command of commandNames)
     expect(registration).toContain(`marketplace::${command},`);
   const renderer = readFileSync(
-    "src/plugins/marketplace/ui/MarketEntry.tsx",
+    "src/plugins/marketplace/ui/MarketPage.tsx",
     "utf8",
   );
   expect(renderer).not.toMatch(

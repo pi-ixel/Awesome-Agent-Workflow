@@ -1,19 +1,21 @@
 import { expect, test } from "@playwright/test";
 
 for (const kind of ["skill", "mcp"] as const) {
-  test(`企业市场 ${kind} 卡片响应窗口宽度，窄窗口可确认并恢复焦点`, async ({
-    page,
-  }) => {
+  test(`企业市场 ${kind} 以页签打开，窄窗口可查看和确认`, async ({ page }) => {
     await page.setViewportSize({ width: 1080, height: 760 });
     await page.goto(
       `/tests/visual/agentcenter-marketplace.html?kind=${kind}&theme=${kind === "skill" ? "warm" : "dark"}`,
     );
-    const opener = page.getByRole("button", {
-      name: kind === "skill" ? "企业市场" : "从企业市场导入",
-      exact: true,
+    const localTab = page.getByRole("tab", {
+      name: kind === "skill" ? "本地技能" : "本地 MCP",
     });
-    await opener.click();
-    const market = page.getByRole("dialog", { name: /企业市场/ });
+    await expect(localTab).toHaveAttribute("aria-selected", "true");
+    await localTab.focus();
+    await page.keyboard.press("ArrowRight");
+    const marketTab = page.getByRole("tab", { name: "企业市场" });
+    await expect(marketTab).toBeFocused();
+    await expect(marketTab).toHaveAttribute("aria-selected", "true");
+    const market = page.getByRole("tabpanel", { name: "企业市场" });
     const firstCard = market.getByRole("article", { name: "示例条目" });
     const secondCard = market.getByRole("article", { name: "会议纪要" });
     await expect(firstCard).toContainText("示例发布商 · 1.0.0");
@@ -31,7 +33,14 @@ for (const kind of ["skill", "mcp"] as const) {
       expect(second.x).toBeCloseTo(first.x);
       expect(second.y).toBeGreaterThan(first.y);
     }).toPass();
-    await market.getByRole("button", { name: /示例条目/ }).click();
+    const openDetail = market.getByRole("button", { name: /示例条目/ });
+    await openDetail.click();
+    await expect(
+      market.getByRole("heading", { name: "示例条目" }),
+    ).toBeFocused();
+    await market.getByRole("button", { name: "返回市场" }).click();
+    await expect(openDetail).toBeFocused();
+    await openDetail.click();
     await market.getByRole("button", { name: /到 CodeAgent/ }).click();
     const confirm = market.getByRole("button", {
       name: kind === "skill" ? "确认安装" : "确认导入",
@@ -51,8 +60,9 @@ for (const kind of ["skill", "mcp"] as const) {
     await expect(
       market.getByRole("button", { name: "查看本地条目" }),
     ).toBeVisible();
-    await page.keyboard.press("Escape");
+    await market.getByRole("button", { name: "查看本地条目" }).click();
     await expect(market).toBeHidden();
-    await expect(opener).toBeFocused();
+    await expect(localTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tabpanel")).toContainText("market-example");
   });
 }

@@ -18,6 +18,7 @@ export function PageHeader({
   leading,
   description,
   actions,
+  navigation,
   size = "page",
   bordered = false,
   className = "",
@@ -30,6 +31,7 @@ export function PageHeader({
   readonly description?: ReactNode;
   /** 右侧操作：整页 / 整块的操作放这里。 */
   readonly actions?: ReactNode;
+  readonly navigation?: ReactNode;
   readonly size?: "page" | "section";
   readonly bordered?: boolean;
   readonly className?: string;
@@ -41,7 +43,7 @@ export function PageHeader({
   const Heading = size === "page" ? "h1" : "h2";
   return (
     <header
-      className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${bordered ? "border-b border-line px-6 py-4" : ""} ${className}`}
+      className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${bordered ? `border-b border-line px-6 ${navigation ? "pt-4" : "py-4"}` : ""} ${className}`}
     >
       <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-3">
         {leading && <div className="shrink-0">{leading}</div>}
@@ -74,6 +76,7 @@ export function PageHeader({
           {actions}
         </div>
       )}
+      {navigation && <div className="min-w-0 basis-full">{navigation}</div>}
     </header>
   );
 }

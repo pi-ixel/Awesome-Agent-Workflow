@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import type { Context } from "cordis";
-import { MarketEntry } from "./ui/MarketEntry.tsx";
+import { MarketPage } from "./ui/MarketPage.tsx";
 import type { MarketplaceService } from "./service.ts";
 import type { MarketplaceHost } from "../../contracts/marketplace/types.ts";
 
@@ -50,20 +50,25 @@ export function apply(ctx: Context): void {
     return !!agents.executableConfiguration("codeagent")?.detectedPath;
   }
   ctx.provide("marketplace", {
-    Entry: ({ kind, onViewLocal }) =>
-      marketHost
-        ? createElement(MarketEntry, {
+    Page: marketHost
+      ? ({ kind, initialKeyword, onSearch, onInstalled, onViewLocal }) =>
+          createElement(MarketPage, {
             host: marketHost,
             kind,
+            initialKeyword,
+            onSearch,
+            onInstalled,
             checkCodeAgent,
-            onConfigure: () =>
-              workbench.navigation.getState().openSettingsTab("agents"),
+            onConfigure: () => {
+              onViewLocal();
+              workbench.navigation.getState().openSettingsTab("agents");
+            },
             onViewLocal(name) {
               if (agents.configuration.getState().activeAgentId !== "codeagent")
                 agents.select("codeagent");
               onViewLocal(name);
             },
           })
-        : null,
+      : null,
   } satisfies MarketplaceService);
 }

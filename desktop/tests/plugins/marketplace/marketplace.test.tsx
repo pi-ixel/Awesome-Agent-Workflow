@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { MarketEntry } from "../../../src/plugins/marketplace/ui/MarketEntry.tsx";
+import { MarketPage } from "../../../src/plugins/marketplace/ui/MarketPage.tsx";
 import type {
   MarketplaceDetail,
   MarketplaceHost,
@@ -43,28 +43,29 @@ function setup({ ready = true } = {}) {
     open: vi.fn<MarketplaceHost["open"]>().mockResolvedValue(session),
   };
   const onViewLocal = vi.fn();
+  const onInstalled = vi.fn();
   const onConfigure = vi.fn();
-  render(
-    <MarketEntry
+  const view = render(
+    <MarketPage
       host={host}
       kind="mcp"
       checkCodeAgent={() => Promise.resolve(ready)}
       onConfigure={onConfigure}
+      onSearch={() => {}}
+      onInstalled={onInstalled}
       onViewLocal={onViewLocal}
     />,
   );
-  return { host, session, onViewLocal, onConfigure };
+  return { host, session, onViewLocal, onConfigure, onInstalled, view };
 }
 
 async function openItem() {
-  fireEvent.click(screen.getByRole("button", { name: "从企业市场导入" }));
   fireEvent.click(await screen.findByRole("button", { name: /示例工具/ }));
   await screen.findByRole("heading", { name: "示例工具" });
 }
 
-it("只在用户进入时请求列表，确认预检后才提交，并留在详情查看本地条目", async () => {
-  const { host, session, onViewLocal } = setup();
-  expect(host.open).not.toHaveBeenCalled();
+it("确认预检后才提交，并留在页内详情查看本地条目", async () => {
+  const { host, session, onViewLocal, onInstalled, view } = setup();
   await openItem();
   expect(host.open).toHaveBeenCalledExactlyOnceWith("mcp");
   expect(session.detail).toHaveBeenCalledWith("sample");
@@ -80,9 +81,11 @@ it("只在用户进入时请求列表，确认预检后才提交，并留在详�
   fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
   expect(await screen.findByText("已导入 · 禁用 · sample")).toBeVisible();
   expect(session.install).toHaveBeenCalledExactlyOnceWith(5);
+  expect(onInstalled).toHaveBeenCalledOnce();
   expect(onViewLocal).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "查看本地条目" }));
   expect(onViewLocal).toHaveBeenCalledOnce();
+  view.unmount();
   await waitFor(() => expect(session.close).toHaveBeenCalledOnce());
 });
 
@@ -114,4 +117,25 @@ it("CodeAgent 未配置时可浏览详情并进入设置", async () => {
   );
   expect(onConfigure).toHaveBeenCalledOnce();
   expect(session.prepare).not.toHaveBeenCalled();
+});
+
+it("离开市场时等待已经确认的导入完成，再关闭原生会话", async () => {
+  const { session, onInstalled, view } = setup();
+  let finishInstall!: (name: string) => void;
+  session.install.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishInstall = resolve;
+    }),
+  );
+  await openItem();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "导入到 CodeAgent" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "确认导入" }));
+  view.unmount();
+  await waitFor(() => expect(session.install).toHaveBeenCalledWith(5));
+  expect(session.close).not.toHaveBeenCalled();
+  finishInstall("sample");
+  await waitFor(() => expect(session.close).toHaveBeenCalledOnce());
+  expect(onInstalled).toHaveBeenCalledOnce();
 });

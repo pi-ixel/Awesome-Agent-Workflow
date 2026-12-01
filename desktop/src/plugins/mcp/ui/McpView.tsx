@@ -25,7 +25,10 @@ import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { BrandMark } from "../../../shared/ui/BrandMark.tsx";
 import { CapabilityCardEdge } from "../../../shared/ui/CapabilityCardEdge.tsx";
-import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
+import {
+  CapabilityPage,
+  type CapabilityPageTabs,
+} from "../../../shared/ui/CapabilityPage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   PageFilterListbox,
@@ -295,7 +298,7 @@ export function McpView({
   runtime,
 }: {
   service: McpManagement | null;
-  marketplace?: (viewLocal: (name: string) => void) => ReactNode;
+  marketplace?: CapabilityPageTabs;
   marketplaceSelection?: string;
   agentId: string;
   activeProfile: string | null;
@@ -383,7 +386,7 @@ export function McpView({
       service && canManageInjected
         ? service.host.managedRead(agentId)
         : Promise.resolve(null),
-    [service, agentId, canManageInjected, refresh],
+    [service, agentId, canManageInjected, refresh, marketplace?.localRevision],
   );
   const builtinTools = useLoad(
     async () =>
@@ -1092,6 +1095,7 @@ export function McpView({
         const target = event.target;
         if (
           !isDetailOpen ||
+          marketplace?.value === "market" ||
           !(target instanceof Element) ||
           !event.currentTarget.contains(target) ||
           detailDrawer.current?.contains(target) ||
@@ -1106,6 +1110,7 @@ export function McpView({
         if (
           event.key !== "Escape" ||
           event.defaultPrevented ||
+          marketplace?.value === "market" ||
           !isDetailOpen ||
           editing ||
           confirmation
@@ -1115,76 +1120,68 @@ export function McpView({
         closeDetail();
       }}
     >
-      <section
-        aria-label="MCP 管理"
-        className="flex min-h-0 w-full flex-1 flex-col"
+      <CapabilityPage
+        title="MCP"
+        localLabel="本地 MCP"
+        sectionLabel="MCP 管理"
+        marketplace={marketplace}
+        count={`${count} 服务 · ${enabledCount} 已启用 · ${activeToolCount === undefined ? "会话工具未知" : `${activeToolCount} 个会话工具`}${errorCount ? ` · ${errorCount} 个异常` : ""}`}
+        actions={
+          <>
+            {jobs.some((job) => job.enabled && !job.manualOnly) && (
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                disabled={pending.size > 0}
+                onClick={() => {
+                  void (async () => {
+                    for (const job of jobs)
+                      if (job.enabled && !job.manualOnly)
+                        await runCheck(job, true);
+                  })();
+                }}
+              >
+                全部检测
+              </ActionButton>
+            )}
+            {canManageInjected && (
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                disabled={!managed.data}
+                onClick={() => startEditor("json")}
+              >
+                导入 JSON
+              </ActionButton>
+            )}
+            {hasScopedNative && (
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                disabled={!native.data}
+                onClick={() => {
+                  if (!native.data) return;
+                  setInitialEditorTab("form");
+                  setEditing({ source: "native", ...native.data });
+                }}
+              >
+                新增原生 MCP
+              </ActionButton>
+            )}
+            {canManageInjected && (
+              <ActionButton
+                tone="primary"
+                size="compact"
+                disabled={!managed.data}
+                onClick={() => startEditor("form")}
+                leadingIcon={<PlusIcon className="ui-icon-14" />}
+              >
+                新增 MCP
+              </ActionButton>
+            )}
+          </>
+        }
       >
-        <PageHeader
-          bordered
-          title="MCP"
-          count={`${count} 服务 · ${enabledCount} 已启用 · ${activeToolCount === undefined ? "会话工具未知" : `${activeToolCount} 个会话工具`}${errorCount ? ` · ${errorCount} 个异常` : ""}`}
-          actions={
-            <>
-              {marketplace?.((name) => {
-                setSearch(name);
-                setFilter("all");
-                setTransportFilter("all");
-                setRefresh((version) => version + 1);
-              })}
-              {jobs.some((job) => job.enabled && !job.manualOnly) && (
-                <ActionButton
-                  tone="secondary"
-                  size="compact"
-                  disabled={pending.size > 0}
-                  onClick={() => {
-                    void (async () => {
-                      for (const job of jobs)
-                        if (job.enabled && !job.manualOnly)
-                          await runCheck(job, true);
-                    })();
-                  }}
-                >
-                  全部检测
-                </ActionButton>
-              )}
-              {canManageInjected && (
-                <ActionButton
-                  tone="secondary"
-                  size="compact"
-                  disabled={!managed.data}
-                  onClick={() => startEditor("json")}
-                >
-                  导入 JSON
-                </ActionButton>
-              )}
-              {hasScopedNative && (
-                <ActionButton
-                  tone="secondary"
-                  size="compact"
-                  disabled={!native.data}
-                  onClick={() => {
-                    if (!native.data) return;
-                    setInitialEditorTab("form");
-                    setEditing({ source: "native", ...native.data });
-                  }}
-                >
-                  新增原生 MCP
-                </ActionButton>
-              )}
-              {canManageInjected && (
-                <ActionButton
-                  tone="primary"
-                  size="compact"
-                  disabled={!managed.data}
-                  onClick={() => startEditor("form")}
-                  leadingIcon={<PlusIcon className="ui-icon-14" />}
-                >
-                  新增 MCP
-                </ActionButton>
-              )}
-            </>
-          }
-        />
         <div
           className={`relative flex min-h-0 min-w-0 flex-1 overflow-hidden [--mcp-drawer-width:min(46%,40rem)] motion-safe:transition-[padding-right] motion-safe:duration-200 motion-safe:ease-out ${isDetailOpen ? "@min-[48rem]:pr-(--mcp-drawer-width)" : ""}`}
         >
@@ -1541,7 +1538,7 @@ export function McpView({
             )}
           </div>
         )}
-      </section>
+      </CapabilityPage>
       {service && editing && (
         <McpEditor
           close={() => setEditing(null)}

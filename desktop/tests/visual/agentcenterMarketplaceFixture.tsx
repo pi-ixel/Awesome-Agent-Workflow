@@ -1,6 +1,11 @@
 import { createRoot } from "react-dom/client";
+import { useState } from "react";
 import type { MarketplaceHost } from "../../src/contracts/marketplace/types.ts";
-import { MarketEntry } from "../../src/plugins/marketplace/ui/MarketEntry.tsx";
+import { MarketPage } from "../../src/plugins/marketplace/ui/MarketPage.tsx";
+import {
+  CapabilityPage,
+  type CapabilityView,
+} from "../../src/shared/ui/CapabilityPage.tsx";
 import "../../src/shared/styles/index.css";
 
 const params = new URLSearchParams(location.search);
@@ -70,12 +75,41 @@ const host: MarketplaceHost = {
     }),
 };
 
-createRoot(document.getElementById("root")!).render(
-  <MarketEntry
-    host={host}
-    kind={kind}
-    checkCodeAgent={() => Promise.resolve(true)}
-    onConfigure={() => {}}
-    onViewLocal={() => {}}
-  />,
-);
+const checkCodeAgent = () => Promise.resolve(true);
+
+function MarketplaceFixture() {
+  const [view, setView] = useState<CapabilityView>("local");
+  const [installed, setInstalled] = useState("");
+  const title = kind === "skill" ? "技能" : "MCP";
+  return (
+    <div className="h-dvh">
+      <CapabilityPage
+        title={title}
+        localLabel={kind === "skill" ? "本地技能" : "本地 MCP"}
+        sectionLabel={`${title}管理`}
+        marketplace={{
+          value: view,
+          onChange: setView,
+          content: (
+            <MarketPage
+              host={host}
+              kind={kind}
+              checkCodeAgent={checkCodeAgent}
+              onConfigure={() => {}}
+              onSearch={() => {}}
+              onInstalled={() => {}}
+              onViewLocal={(name) => {
+                setInstalled(name);
+                setView("local");
+              }}
+            />
+          ),
+        }}
+      >
+        <p className="p-6">{installed || `本地${title}列表`}</p>
+      </CapabilityPage>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<MarketplaceFixture />);

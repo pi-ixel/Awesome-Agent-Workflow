@@ -4,6 +4,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Feedback } from "../../../src/shared/ui/feedback.ts";
 import { expect, it, vi } from "vitest";
+import { createDemoHost } from "../../../src/plugins/host/adapters/host.ts";
 import type {
   SkillCatalog,
   NativeSkillLibrary,
@@ -40,6 +41,94 @@ const catalog: SkillCatalog = {
   trash: [],
   warnings: [],
 };
+
+it("通过原生宿主在技能和 MCP 管理页挂载企业市场入口", async () => {
+  const invoke = vi.fn((command: string) => {
+    if (command === "skill_library_list") return Promise.resolve(catalog);
+    if (command === "codeagent_credit_quota")
+      return Promise.resolve({ status: "signInRequired" });
+    if (command === "marketplace_open") return Promise.resolve(7);
+    if (command === "marketplace_list")
+      return Promise.resolve({ entries: [], more: false });
+    return Promise.resolve(null);
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke, transformCallback: () => 1 });
+  vi.stubGlobal("__TAURI_EVENT_PLUGIN_INTERNALS__", {
+    unregisterListener: () => {},
+  });
+  const runtime = createTestDesktopRuntime(
+    { attachPreloading: () => () => {}, close: () => Promise.resolve() },
+    undefined,
+    installDesktopWorkbench,
+    createDemoHost(),
+  );
+  try {
+    const { workbench, agents } = await runtime.ready;
+    agents.select("codeagent");
+    const entry = workbench
+      .getSnapshot()
+      .sidebar.find(({ id }) => id === "plugin-management")!;
+    const WorkArea = entry.WorkArea!;
+    const view = render(
+      <>
+        <entry.View project={null} />
+        <WorkArea project={null} />
+      </>,
+    );
+    try {
+      expect(
+        await screen.findByRole("tab", { name: "企业市场" }),
+      ).toBeVisible();
+      expect(screen.getByRole("tab", { name: "本地技能" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "MCP" }));
+      expect(
+        invoke.mock.calls.some(([command]) => command === "marketplace_open"),
+      ).toBe(false);
+      await userEvent.click(
+        await screen.findByRole("tab", { name: "企业市场" }),
+      );
+      expect(
+        await screen.findByRole("region", { name: "MCP 企业市场" }),
+      ).toBeVisible();
+      expect(invoke).toHaveBeenCalledWith(
+        "marketplace_open",
+        { kind: "mcp" },
+        undefined,
+      );
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      const search = screen.getByRole("searchbox", { name: "搜索企业市场" });
+      await userEvent.type(search, "资料");
+      await userEvent.click(screen.getByRole("button", { name: "搜索" }));
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          "marketplace_list",
+          { id: 7, keyword: "资料", page: 1 },
+          undefined,
+        ),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "技能" }));
+      expect(screen.getByRole("tab", { name: "本地技能" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "MCP" }));
+      expect(
+        await screen.findByRole("tab", { name: "企业市场" }),
+      ).toHaveAttribute("aria-selected", "true");
+      expect(
+        screen.getByRole("searchbox", { name: "搜索企业市场" }),
+      ).toHaveValue("资料");
+    } finally {
+      view.unmount();
+    }
+  } finally {
+    await runtime.shutdown();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("启停只替换选中的技能，复用所在卡片且不重扫", async () => {
   const sibling = {

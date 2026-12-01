@@ -15,6 +15,7 @@ export function apply(ctx: Context, options?: HostOptions): void {
     browser: host.browser,
     openDevelopmentAcpTransport: host.openDevelopmentAcpTransport,
     storage: host.storage,
+    marketplace: host.marketplace,
     mcp: host.mcp,
     visualGuide: host.visualGuide,
     turnChanges: host.turnChanges,
