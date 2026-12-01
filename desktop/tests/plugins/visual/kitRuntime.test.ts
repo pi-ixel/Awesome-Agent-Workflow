@@ -1,4 +1,4 @@
-import { beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   fitVisualSvgs,
   installVisualKit,
@@ -157,6 +157,62 @@ it("v-steps 分步切换，首尾禁用对应按钮", () => {
   expect(steps.map((step) => step.hidden)).toEqual([true, true, false]);
   expect(next.disabled).toBe(true);
   expect(label).toHaveTextContent("3 / 3 · 外传");
+});
+
+/** 模拟布局：给定宽度和每步高度，ResizeObserver 与下一帧都同步触发。 */
+function fakeLayout(stepHeight: number): void {
+  class ImmediateObserver {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe() {
+      this.callback([], this);
+    }
+    disconnect() {}
+    unobserve() {}
+  }
+  vi.stubGlobal("ResizeObserver", ImmediateObserver);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    callback(0);
+    return 1;
+  });
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    height: stepHeight,
+  } as DOMRect);
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const threeSteps =
+  '<v-steps><v-step label="总览">1</v-step><v-step label="运行时">2</v-step><v-step>3</v-step></v-steps>';
+
+it("v-steps 各步加起来不高时竖排全部显示，不翻页", () => {
+  fakeLayout(60);
+  const root = mount(threeSteps);
+  const host = root.querySelector("v-steps")!;
+  const steps = Array.from(root.querySelectorAll<HTMLElement>("v-step"));
+  expect(host).toHaveAttribute("data-expand");
+  expect(root.querySelector(".v-nav")).toBeNull();
+  expect(steps.map((step) => step.hidden)).toEqual([false, false, false]);
+  expect(
+    steps.map((step) => step.querySelector(".v-step-head")?.textContent),
+  ).toEqual(["1 · 总览", "2 · 运行时", "3"]);
+});
+
+it("v-steps 内容高时保留翻页，并按最高一步固定高度", () => {
+  fakeLayout(300);
+  const root = mount(threeSteps);
+  const steps = Array.from(root.querySelectorAll<HTMLElement>("v-step"));
+  expect(root.querySelector("v-steps")).not.toHaveAttribute("data-expand");
+  expect(root.querySelector(".v-nav")).not.toBeNull();
+  expect(steps.map((step) => step.hidden)).toEqual([false, true, true]);
+  expect(steps.map((step) => step.style.minHeight)).toEqual([
+    "300px",
+    "300px",
+    "300px",
+  ]);
 });
 
 it("重复连接不会重复生成结构", () => {

@@ -171,6 +171,8 @@ v-steps>.v-nav .v-step-label{color:var(--v-ink-soft);font-size:.92em;}
 v-steps>.v-nav .v-dots{display:flex;gap:5px;}
 v-steps>.v-nav .v-dots>i{width:6px;height:6px;border-radius:999px;background:var(--v-line);}
 v-steps>.v-nav .v-dots>i[data-on]{background:var(--v-accent);}
+v-steps[data-expand]>v-step+v-step{margin-top:14px;}
+v-steps[data-expand] .v-step-head{margin-bottom:8px;color:var(--v-ink-soft);font-size:.92em;font-weight:600;}
 
 .v-root h1,.v-root h2,.v-root h3,.v-root h4{margin:0 0 8px;font-weight:600;line-height:1.35;}
 .v-root h1{font-size:1.3em;}.v-root h2{font-size:1.18em;}.v-root h3{font-size:1.06em;}.v-root h4{font-size:1em;}

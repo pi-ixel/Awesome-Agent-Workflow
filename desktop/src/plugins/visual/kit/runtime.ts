@@ -215,11 +215,30 @@ export function installVisualKit(
     }
   }
 
+  /**
+   * 分步讲解。各步全部展开后不高（不超过 EXPAND_LIMIT）时不翻页，
+   * 直接竖排全部显示，每步带序号和名称；确需翻页时按最高一步固定高度，
+   * 翻页时导航不跳动。高度要等布局完成后测量，测不到（宽度为 0）时先按翻页显示。
+   */
   class VSteps extends win.HTMLElement {
+    private observer: ResizeObserver | null = null;
+    private frame = 0;
+    private measure: (() => void) | null = null;
     connectedCallback() {
-      if (!firstRun(this)) return;
+      if (firstRun(this)) this.build();
+      const measure = this.measure;
+      if (measure === null || this.observer !== null) return;
+      if (typeof win.ResizeObserver === "undefined") return;
+      // 回调里改布局会触发 ResizeObserver 循环告警，测量挪到下一帧
+      this.observer = new win.ResizeObserver(() => {
+        if (this.frame === 0) this.frame = win.requestAnimationFrame(measure);
+      });
+      this.observer.observe(this);
+    }
+    private build() {
       const steps = childrenOf(this, "v-step");
       if (steps.length === 0) return;
+      const EXPAND_LIMIT = 440;
       const chevron = (path: string) =>
         `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
       const nav = make(this, "div", "v-nav");
@@ -238,6 +257,9 @@ export function installVisualKit(
       dots.append(...marks);
       progress.append(label, dots);
       nav.append(previous, progress, next);
+      const names = steps.map(
+        (step) => step.getAttribute("label") ?? takeTitle(step) ?? "",
+      );
       let current = 0;
       const show = (index: number) => {
         current = Math.max(0, Math.min(steps.length - 1, index));
@@ -245,10 +267,7 @@ export function installVisualKit(
         marks.forEach((mark, position) =>
           mark.toggleAttribute("data-on", position === current),
         );
-        const name =
-          steps[current]?.getAttribute("label") ??
-          takeTitle(steps[current]!) ??
-          "";
+        const name = names[current] ?? "";
         label.textContent = `${current + 1} / ${steps.length}${name ? ` · ${name}` : ""}`;
         previous.disabled = current === 0;
         next.disabled = current === steps.length - 1;
@@ -257,6 +276,52 @@ export function installVisualKit(
       next.addEventListener("click", () => show(current + 1));
       show(0);
       this.append(nav);
+
+      let lastWidth = 0;
+      this.measure = () => {
+        this.frame = 0;
+        const width = this.clientWidth;
+        if (width <= 0 || width === lastWidth) return;
+        lastWidth = width;
+        // 临时全部显示后逐步量高，同一帧内恢复，不会闪烁
+        steps.forEach((step) => {
+          step.hidden = false;
+          step.style.minHeight = "";
+        });
+        const heights = steps.map(
+          (step) => step.getBoundingClientRect().height,
+        );
+        const total =
+          heights.reduce((sum, height) => sum + height, 0) + steps.length * 28;
+        if (total <= EXPAND_LIMIT) {
+          this.measure = null;
+          this.observer?.disconnect();
+          this.observer = null;
+          this.setAttribute("data-expand", "");
+          nav.remove();
+          steps.forEach((step, position) => {
+            const name = names[position] ?? "";
+            step.prepend(
+              make(
+                this,
+                "div",
+                "v-step-head",
+                `${position + 1}${name ? ` · ${name}` : ""}`,
+              ),
+            );
+          });
+          return;
+        }
+        const tallest = Math.max(...heights);
+        steps.forEach((step) => (step.style.minHeight = `${tallest}px`));
+        show(current);
+      };
+    }
+    disconnectedCallback() {
+      this.observer?.disconnect();
+      this.observer = null;
+      win.cancelAnimationFrame(this.frame);
+      this.frame = 0;
     }
   }
 
