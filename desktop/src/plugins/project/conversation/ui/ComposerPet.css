@@ -1,6 +1,8 @@
 .composer-decoration {
   container-type: inline-size;
   --composer-pet-width: clamp(48px, calc(var(--ui-icon-unit) * 64), 76px);
+  --composer-pet-step-duration: 250ms;
+  --composer-pet-step-delay: 370ms;
 }
 
 [data-composer-dock]:has(.composer-pet) {
@@ -49,18 +51,27 @@
   transform: translateY(106%);
 }
 
-.composer-pet-peek {
-  --composer-pet-peek-width: calc(
-    var(--composer-pet-width) * 144 / 133 * 151 / 180
-  );
+.composer-pet-grip,
+.composer-pet-grip-paws {
+  /* 待机与扶边素材分别按各自画布中的头部宽度对齐。 */
+  --composer-pet-grip-width: calc(var(--composer-pet-width) * 125 / 133 * 188 / 157);
   display: none;
   position: absolute;
   z-index: 1;
   inset-inline-end: -16px;
-  inset-block-start: 8px;
-  inline-size: var(--composer-pet-peek-width);
-  aspect-ratio: 151 / 180;
+  inset-block-start: 4px;
+  inline-size: var(--composer-pet-grip-width);
+  aspect-ratio: 188 / 272;
   user-select: none;
+}
+
+.composer-pet-grip-paws {
+  z-index: 3;
+  /* 两只前爪搭在卡片正面，其余轮廓由后方的完整素材绘制。 */
+  clip-path: polygon(
+    0 51%, 7px 51%, 7px 62%, 0 62%,
+    0 65.8%, 7px 65.8%, 7px 76%, 0 76%
+  );
 }
 
 /* 输入卡背景遮住跳到后面的狐狸，输入框保持原来的布局。 */
@@ -71,13 +82,14 @@
 
 /* 并排工具栏有空间承接越过分隔线的狐狸。 */
 [data-panel-docked]
-  [data-side-pane-full-view-host="normal"]:has([data-question-dock]):has(.composer-pet-peek) {
+  [data-side-pane-full-view-host="normal"]:has([data-question-dock]):has(.composer-pet-grip) {
   overflow-x: visible;
 }
 
 [data-panel-docked]
-  [data-side-pane-full-view-host="normal"] .composer-pet-peek {
-  inset-inline-end: calc(2px - var(--composer-pet-peek-width));
+  [data-side-pane-full-view-host="normal"]
+  :is(.composer-pet-grip, .composer-pet-grip-paws) {
+  inset-inline-end: calc(6px - var(--composer-pet-grip-width));
 }
 
 [data-session-dock]:has([data-question-dock]) ~ [data-chat-input] .composer-pet {
@@ -87,7 +99,14 @@
 
 @container composer-dock (width > 372px) {
   [data-session-dock]:has([data-question-dock])
-    ~ [data-chat-input] .composer-pet-peek {
+    ~ [data-chat-input] .composer-pet-grip {
+    display: block;
+  }
+
+  [data-panel-docked]
+    [data-side-pane-full-view-host="normal"]
+    [data-session-dock]:has([data-question-dock])
+    ~ [data-chat-input] .composer-pet-grip-paws {
     display: block;
   }
 }
@@ -100,8 +119,15 @@
     }
 
     [data-session-dock]:has([data-question-dock])
-      ~ [data-chat-input] .composer-pet-peek {
-      animation: composer-pet-step-out 250ms 370ms ease-out both;
+      ~ [data-chat-input] .composer-pet-grip {
+      animation: composer-pet-step-out var(--composer-pet-step-duration)
+        var(--composer-pet-step-delay) ease-out both;
+    }
+
+    .composer-pet-grip-paws {
+      animation: composer-pet-grab 0s
+        calc(var(--composer-pet-step-delay) + var(--composer-pet-step-duration))
+        both;
     }
 
     /* 约 218ms 落到输入卡后面，此后才显示问答。 */
@@ -154,6 +180,15 @@
   to {
     visibility: visible;
     transform: translateX(0);
+  }
+}
+
+@keyframes composer-pet-grab {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
   }
 }
 

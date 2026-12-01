@@ -80,7 +80,7 @@ test("问答出现时小狐狸跳下再从输入框右侧探头，发送后回�
   await page.setViewportSize({ width: 840, height: 720 });
   await page.goto("/tests/visual/sessionStatusOverlayFixture.html?composer-pet");
   const pet = page.locator("[data-composer-pet]");
-  const fullBody = page.locator(".composer-pet-peek");
+  const fullBody = page.locator(".composer-pet-grip");
   const composer = page.locator(".composer-card");
   const input = page.getByRole("textbox", { name: "消息输入框" });
   const question = page.getByRole("region", { name: "结构化问答" });
@@ -132,10 +132,10 @@ test("问答出现时小狐狸跳下再从输入框右侧探头，发送后回�
   await expect(fullBody).toBeHidden();
   await at(640);
   await expect(fullBody).toBeVisible();
-  await expect(fullBody).toHaveAttribute("src", /peeking-fox\.webp/);
+  await expect(fullBody).toHaveAttribute("src", /gripping-fox\.webp/);
   await expect(fullBody).toHaveCSS("clip-path", "none");
   const peek = (await fullBody.boundingBox())!;
-  expect(peek.height).toBeCloseTo(originalCorner.height, 0);
+  expect((peek.width * 157) / 188).toBeCloseTo((originalCorner.width * 125) / 133, 0);
   expect(peek.x).toBeLessThan(originalCard.x + originalCard.width);
   expect(peek.x + peek.width).toBeGreaterThan(originalCard.x + originalCard.width);
   expect(peek.x + peek.width).toBeLessThan(840);
@@ -164,7 +164,7 @@ test("问答出现时小狐狸跳下再从输入框右侧探头，发送后回�
   await expect(question.getByRole("button", { name: "下一题" })).toBeVisible();
 });
 
-test("探头沿用待机尺寸，藏在输入卡后，从右侧跨过并排工具栏分隔线", async ({
+test("扶边保持同一头部尺寸，身体跨过分隔线，两只前爪搭在输入卡正面", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -178,29 +178,41 @@ test("探头沿用待机尺寸，藏在输入卡后，从右侧跨过并排工�
   const panel = page.getByRole("complementary", { name: "项目右侧工具栏" });
   const divider = (await panel.boundingBox())!.x;
   await page.getByRole("button", { name: "打开问答卡片" }).click();
-  const pet = page.locator(".composer-pet-peek");
+  const pet = page.locator(".composer-pet-grip");
+  const paws = page.locator(".composer-pet-grip-paws");
   await expect(pet).toBeVisible();
+  await expect(paws).toBeVisible();
   const peek = (await pet.boundingBox())!;
-  expect(peek.height).toBeCloseTo(resting.height, 0);
+  expect((peek.width * 157) / 188).toBeCloseTo((resting.width * 125) / 133, 0);
   expect(peek.x + peek.width).toBeGreaterThan(divider + 12);
   expect(await card.boundingBox()).toEqual(originalCard);
   const layers = await pet.evaluate((sprite, panelLeft) => {
     const box = sprite.getBoundingClientRect();
     const card = document.querySelector(".composer-card")!;
+    const paws = document.querySelector<HTMLElement>(".composer-pet-grip-paws")!;
     const edge = card.getBoundingClientRect().right;
     if (!(sprite instanceof HTMLElement)) throw new Error("缺少探头素材");
     sprite.style.pointerEvents = "auto";
+    paws.style.pointerEvents = "auto";
     try {
       const y = box.top + box.height / 2;
       return {
         behindInput: card.contains(document.elementFromPoint(edge - 1, y)),
         crossesDivider: document.elementFromPoint(panelLeft + 12, y) === sprite,
+        upperPaw: document.elementFromPoint(edge - 2, box.top + box.height * 0.56) === paws,
+        lowerPaw: document.elementFromPoint(edge - 2, box.top + box.height * 0.71) === paws,
       };
     } finally {
       sprite.style.removeProperty("pointer-events");
+      paws.style.removeProperty("pointer-events");
     }
   }, divider);
-  expect(layers).toEqual({ behindInput: true, crossesDivider: true });
+  expect(layers).toEqual({
+    behindInput: true,
+    crossesDivider: true,
+    upperPaw: true,
+    lowerPaw: true,
+  });
 });
 
 test("自动跟随区分输入、授权和轮次结果，空闲后睡下", async ({ page }) => {
