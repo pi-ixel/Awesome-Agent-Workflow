@@ -23,6 +23,8 @@ export function SegmentedControl<T extends string | number>({
   readonly options: readonly {
     readonly value: T;
     readonly label: string;
+    readonly id?: string;
+    readonly panelId?: string;
     /** 页签右上角的提醒点：这个页签里有事要你处理（切走时不丢提醒）。 */
     readonly dot?: boolean;
   }[];
@@ -30,7 +32,7 @@ export function SegmentedControl<T extends string | number>({
   readonly warnValue?: T;
   readonly tabs?: boolean;
   readonly fullWidth?: boolean;
-  readonly appearance?: "default" | "quiet";
+  readonly appearance?: "default" | "quiet" | "underline";
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -42,8 +44,10 @@ export function SegmentedControl<T extends string | number>({
 
   const selectedIndex = options.findIndex((option) => option.value === value);
   const isWarnSelected = selectedIndex >= 0 && value === warnValue;
+  const isUnderline = appearance === "underline";
 
   useLayoutEffect(() => {
+    if (isUnderline) return;
     const activeButton =
       selectedIndex >= 0 ? buttonRefs.current[selectedIndex] : null;
     if (!activeButton) return;
@@ -88,20 +92,20 @@ export function SegmentedControl<T extends string | number>({
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(timerId);
     };
-  }, [selectedIndex]);
+  }, [isUnderline, selectedIndex]);
 
   return (
     <div
       ref={containerRef}
       role={tabs ? "tablist" : "group"}
       aria-label={groupLabel}
-      className={`relative inline-flex ${fullWidth ? "w-full" : ""} max-w-full flex-wrap gap-0.5 rounded-pill p-0.5 ${
-        appearance === "quiet"
-          ? "bg-transparent"
-          : "bg-base ring-1 ring-inset ring-line"
+      className={`relative inline-flex ${fullWidth ? "w-full" : ""} max-w-full flex-wrap ${
+        isUnderline
+          ? "gap-5"
+          : `gap-0.5 rounded-pill p-0.5 ${appearance === "quiet" ? "bg-transparent" : "bg-base ring-1 ring-inset ring-line"}`
       }`}
     >
-      {sliding && (
+      {!isUnderline && sliding && (
         <span
           aria-hidden={true}
           style={{
@@ -132,7 +136,9 @@ export function SegmentedControl<T extends string | number>({
               buttonRefs.current[index] = el;
             }}
             type="button"
+            id={option.id}
             role={tabs ? "tab" : undefined}
+            aria-controls={tabs ? option.panelId : undefined}
             aria-selected={tabs ? selected : undefined}
             aria-pressed={tabs ? undefined : selected}
             tabIndex={tabs && !selected ? -1 : undefined}
@@ -160,18 +166,22 @@ export function SegmentedControl<T extends string | number>({
                   }
                 : undefined
             }
-            className={`relative z-10 inline-flex ${fullWidth ? "flex-1 justify-center" : ""} min-h-6 shrink-0 items-center rounded-pill border px-3 text-ui-caption leading-none transition-colors ${keyboardFocusClass} ${
-              selected && option.value === warnValue
-                ? showStaticSurface
-                  ? "border-warn-line bg-warn-bg/70 font-medium text-warn-ink"
-                  : "border-transparent bg-transparent font-medium text-warn-ink"
-                : selected
-                  ? showStaticSurface
-                    ? appearance === "quiet"
-                      ? "border-transparent bg-raised font-medium text-ink"
-                      : "border-line-strong bg-surface font-medium text-ink"
-                    : "border-transparent bg-transparent font-medium text-ink"
-                  : "border-transparent bg-transparent text-ink-mute hover:text-ink"
+            className={`relative z-10 inline-flex ${fullWidth ? "flex-1 justify-center" : ""} shrink-0 items-center transition-colors ${keyboardFocusClass} ${
+              isUnderline
+                ? `-mb-px min-h-10 border-b-2 px-1 text-ui-base ${selected ? "border-accent-ink font-semibold text-ink" : "border-transparent text-ink-mute hover:text-ink"}`
+                : `min-h-6 rounded-pill border px-3 text-ui-caption leading-none ${
+                    selected && option.value === warnValue
+                      ? showStaticSurface
+                        ? "border-warn-line bg-warn-bg/70 font-medium text-warn-ink"
+                        : "border-transparent bg-transparent font-medium text-warn-ink"
+                      : selected
+                        ? showStaticSurface
+                          ? appearance === "quiet"
+                            ? "border-transparent bg-raised font-medium text-ink"
+                            : "border-line-strong bg-surface font-medium text-ink"
+                          : "border-transparent bg-transparent font-medium text-ink"
+                        : "border-transparent bg-transparent text-ink-mute hover:text-ink"
+                  }`
             }`}
           >
             {option.label}

@@ -4,6 +4,12 @@ import { SkillLibrary } from "./SkillLibrary.tsx";
 import { createStore, useStore } from "zustand";
 import { PlugIcon, PuzzleIcon, SkillIcon } from "../../../shared/ui/icons.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import {
+  CapabilityPage,
+  type CapabilityPageTabs,
+  type CapabilityView,
+} from "../../../shared/ui/CapabilityPage.tsx";
+import type { MarketplaceKind } from "../../../contracts/marketplace/types.ts";
 import { knownWorkspacePaths } from "../../project/service.ts";
 import type { SkillsSettingsView } from "../types.ts";
 import type { McpService } from "../../mcp/service.ts";
@@ -13,6 +19,19 @@ import { SkillsSourceSettings } from "./SkillsSourceSettings.tsx";
 
 export const name = "skills-workbench";
 export const inject = ["skills", "workbench"];
+
+interface MarketNavigation {
+  readonly view: CapabilityView;
+  readonly keyword: string;
+  readonly localRevision: number;
+  readonly selection?: { name: string; revision: number };
+}
+
+const initialMarket: MarketNavigation = {
+  view: "local",
+  keyword: "",
+  localRevision: 0,
+};
 
 export function apply(ctx: Context): void {
   const { skills, workbench } = ctx;
@@ -41,19 +60,31 @@ export function apply(ctx: Context): void {
       page: "skills" | "mcp" | "optimization";
       McpPage: McpService["View"] | null;
       OptimizationPage: ComponentType | null;
-      MarketEntry: MarketplaceService["Entry"] | null;
-      marketSelection?: { kind: "skill" | "mcp"; name: string };
+      MarketPage: MarketplaceService["Page"];
+      markets: Record<MarketplaceKind, MarketNavigation>;
     }>(() => ({
       page: "skills",
       McpPage: null,
       OptimizationPage: null,
-      MarketEntry: null,
+      MarketPage: null,
+      markets: { skill: initialMarket, mcp: initialMarket },
     }));
+    function updateMarket(
+      kind: MarketplaceKind,
+      update: (before: MarketNavigation) => Partial<MarketNavigation>,
+    ) {
+      navigation.setState(({ markets }) => ({
+        markets: {
+          ...markets,
+          [kind]: { ...markets[kind], ...update(markets[kind]) },
+        },
+      }));
+    }
     ctx.inject(["marketplace"], (ctx) => {
       ctx.effect(() => {
-        navigation.setState({ MarketEntry: ctx.marketplace.Entry });
-        return () => navigation.setState({ MarketEntry: null });
-      }, "skills:marketplace-entry");
+        navigation.setState({ MarketPage: ctx.marketplace.Page });
+        return () => navigation.setState({ MarketPage: null });
+      }, "skills:marketplace-page");
     });
     ctx.inject(["optimization"], (ctx) => {
       const { optimization } = ctx;
@@ -127,67 +158,79 @@ export function apply(ctx: Context): void {
         Icon: PuzzleIcon,
         View: Sidebar,
         WorkArea: function SkillsWorkArea() {
-          const {
-            page,
-            McpPage,
-            OptimizationPage,
-            MarketEntry,
-            marketSelection,
-          } = useStore(navigation);
+          const { page, McpPage, OptimizationPage, MarketPage, markets } =
+            useStore(navigation);
           const configuration = useStore(agents.configuration);
           const adapter = agents.resolve(configuration.activeAgentId);
-          const market = (
-            kind: "skill" | "mcp",
-            viewLocal?: (name: string) => void,
-          ) =>
-            MarketEntry ? (
-              <MarketEntry
-                kind={kind}
-                onViewLocal={(name) => {
-                  navigation.setState({ marketSelection: { kind, name } });
-                  viewLocal?.(name);
-                }}
-              />
-            ) : undefined;
+          if (page === "optimization" && OptimizationPage)
+            return <OptimizationPage />;
+          const kind = page === "mcp" ? "mcp" : "skill";
+          const market = markets[kind];
+          const marketplace: CapabilityPageTabs | undefined = MarketPage
+            ? {
+                value: market.view,
+                localRevision: market.localRevision,
+                onChange: (view) => updateMarket(kind, () => ({ view })),
+                content: (
+                  <MarketPage
+                    kind={kind}
+                    initialKeyword={market.keyword}
+                    onSearch={(keyword) =>
+                      updateMarket(kind, () => ({ keyword }))
+                    }
+                    onInstalled={() =>
+                      updateMarket(kind, ({ localRevision }) => ({
+                        localRevision: localRevision + 1,
+                      }))
+                    }
+                    onViewLocal={(name) =>
+                      updateMarket(kind, ({ selection }) => ({
+                        view: "local",
+                        ...(name && {
+                          selection: {
+                            name,
+                            revision: (selection?.revision ?? 0) + 1,
+                          },
+                        }),
+                      }))
+                    }
+                  />
+                ),
+              }
+            : undefined;
           const filter =
             configuration.activeAgentId === "codeagent"
-              ? marketSelection
+              ? market.selection
               : undefined;
           if (page === "mcp" && McpPage)
             return (
               <McpPage
-                marketplace={(viewLocal) => market("mcp", viewLocal)}
-                marketplaceSelection={
-                  filter?.kind === "mcp" ? filter.name : undefined
-                }
+                key={filter?.revision}
+                marketplace={marketplace}
+                marketplaceSelection={filter?.name}
               />
             );
-          if (page === "optimization" && OptimizationPage)
-            return <OptimizationPage />;
           if (!adapter?.skillLibrary) {
             return (
-              <section
-                aria-label="技能管理"
-                className="p-6 text-ui-base text-ink-mute"
+              <CapabilityPage
+                title="技能"
+                sectionLabel="技能管理"
+                localLabel="本地技能"
+                marketplace={marketplace}
               >
-                <div className="flex justify-between gap-3">
-                  <span>
-                    {adapter?.displayName ?? configuration.activeAgentId}{" "}
-                    暂未提供技能管理。
-                  </span>
-                  {market("skill")}
-                </div>
-              </section>
+                <p className="p-6 text-ui-base text-ink-mute">
+                  {adapter?.displayName ?? configuration.activeAgentId}{" "}
+                  暂未提供技能管理。
+                </p>
+              </CapabilityPage>
             );
           }
           return (
             <SkillLibrary
               library={host.skills.library}
-              marketplace={(viewLocal) => market("skill", viewLocal)}
-              marketplaceSelection={
-                filter?.kind === "skill" ? filter.name : undefined
-              }
-              key={configuration.activeAgentId}
+              marketplace={marketplace}
+              marketplaceSelection={filter?.name}
+              key={`${configuration.activeAgentId}:${filter?.revision ?? 0}`}
               provider={adapter.skillLibrary}
               knownProjects={knownProjects}
               optimize={(skill, query) =>

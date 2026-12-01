@@ -2,9 +2,12 @@ import {
   PageFilterListbox,
   PageFilterSearch,
 } from "../../../shared/ui/PageFilterControls.tsx";
-import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
+import {
+  CapabilityPage,
+  type CapabilityPageTabs,
+} from "../../../shared/ui/CapabilityPage.tsx";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   HostStorage,
   NativeSkill,
@@ -32,7 +35,7 @@ const buttonSize =
   "inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-ui-xs";
 
 type Props = {
-  marketplace?: (viewLocal: (name: string) => void) => ReactNode;
+  marketplace?: CapabilityPageTabs;
   marketplaceSelection?: string;
   optimize?: (skill: NativeSkill, query: SkillQuery) => void;
   library?: NativeSkillLibrary;
@@ -77,16 +80,18 @@ function LibraryPage(
 ) {
   const { library, knownProjects, provider, profile } = props;
   const [tick, refresh] = useState(0);
+  const marketplaceRevision = props.marketplace?.localRevision;
   const scan = useMemo(
     () => ({
       tick,
+      marketplaceRevision,
       query: {
         provider,
         profile,
         projects: knownProjects(),
       },
     }),
-    [provider, profile, knownProjects, tick],
+    [provider, profile, knownProjects, tick, marketplaceRevision],
   );
   const [snapshot, setSnapshot] = useState<{
     scan: typeof scan;
@@ -381,44 +386,40 @@ function LibraryPage(
     }
   }
   return (
-    <section aria-label="技能管理" className="w-full text-ui-sm text-ink">
-      <PageHeader
-        title="技能"
-        bordered
-        count={
-          catalog
-            ? `${catalog.entries.length + catalog.trash.length} 项 · ${catalog.entries.length} 已启用`
-            : undefined
-        }
-        actions={
-          <>
-            {props.marketplace?.((name) => {
-              setSearch(name);
-              setStatus("all");
-              rescan();
-            })}
-            <ActionButton
-              tone="secondary"
-              size="compact"
-              disabled={busy || !library}
-              onClick={rescan}
-              leadingIcon={<RefreshIcon className="ui-icon-14" />}
-            >
-              刷新
-            </ActionButton>
+    <CapabilityPage
+      title="技能"
+      localLabel="本地技能"
+      sectionLabel="技能管理"
+      marketplace={props.marketplace}
+      count={
+        catalog
+          ? `${catalog.entries.length + catalog.trash.length} 项 · ${catalog.entries.length} 已启用`
+          : undefined
+      }
+      actions={
+        <>
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            disabled={busy || !library}
+            onClick={rescan}
+            leadingIcon={<RefreshIcon className="ui-icon-14" />}
+          >
+            刷新
+          </ActionButton>
 
-            <ActionButton
-              tone="primary"
-              size="compact"
-              disabled={busy || !destinations.length}
-              onClick={importSkills}
-              leadingIcon={<PlusIcon className="ui-icon-14" />}
-            >
-              导入技能
-            </ActionButton>
-          </>
-        }
-      />
+          <ActionButton
+            tone="primary"
+            size="compact"
+            disabled={busy || !destinations.length}
+            onClick={importSkills}
+            leadingIcon={<PlusIcon className="ui-icon-14" />}
+          >
+            导入技能
+          </ActionButton>
+        </>
+      }
+    >
       <fieldset
         disabled={busy}
         className="mx-auto w-full min-w-0 max-w-[112rem] space-y-6 px-[clamp(1rem,3vw,3rem)] py-4"
@@ -662,6 +663,6 @@ function LibraryPage(
           </div>
         </ConfirmationDialog>
       )}
-    </section>
+    </CapabilityPage>
   );
 }

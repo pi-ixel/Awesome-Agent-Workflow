@@ -1,4 +1,5 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType } from "react";
+import type { CapabilityPageTabs } from "../../shared/ui/CapabilityPage.tsx";
 import type {
   BuiltinMcpProbeTarget,
   ManagedMcpDefinition,
@@ -17,7 +18,7 @@ declare module "cordis" {
 
 export interface McpService {
   readonly View: ComponentType<{
-    marketplace?: (viewLocal: (name: string) => void) => ReactNode;
+    marketplace?: CapabilityPageTabs;
     marketplaceSelection?: string;
   }>;
   readonly builtins: ReadonlySnapshot<readonly BuiltinMcp[]>;
