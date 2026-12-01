@@ -210,7 +210,7 @@ pub fn start(app: &AppHandle) -> std::io::Result<()> {
                 })
                 .map_err(std::io::Error::other)?;
             receive
-                .recv_timeout(std::time::Duration::from_secs(1))
+                .recv_timeout(windows_relay::DELIVERY_TIMEOUT)
                 .map_err(std::io::Error::other)?
         })?;
         let _ = app.state::<NotificationRoutes>().relay.set(relay);

@@ -11,6 +11,10 @@ pub(super) const ACTIVATE: &str = "aaw://activate";
 const RETRY_WINDOW: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
+/// 已有进程等待主线程完成唤起的上限；主线程短暂繁忙时不应判为无响应。
+pub(super) const DELIVERY_TIMEOUT: Duration = Duration::from_secs(5);
+/// 转交方等待确认的上限，须长于已有进程处理唤起的时间。
+const CONFIRM_TIMEOUT: Duration = Duration::from_secs(8);
 
 fn root() -> io::Result<PathBuf> {
     // 开发构建可以另用一个实例锁目录，好与另一份开发版同时运行（发布构建没有这个开关）。
@@ -110,7 +114,7 @@ fn forward(file: &Path, route: &str) -> Delivery {
     let Ok(mut stream) = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) else {
         return Delivery::Unavailable;
     };
-    let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(CONFIRM_TIMEOUT));
     let _ = stream.set_write_timeout(Some(REPLY_TIMEOUT));
     // 将本次启动获得的前台权限转交给已有进程。
     unsafe {
@@ -395,6 +399,22 @@ mod tests {
             Ok(())
         });
         assert!(prepare_in(root.path(), None)?.is_none());
+        receiver.join().expect("receiver")?;
+        Ok(())
+    }
+
+    #[test]
+    fn busy_resident_is_still_confirmed_within_delivery_timeout() -> io::Result<()> {
+        let root = TestDirectory::new()?;
+        let _resident = admit(root.path())?.expect("resident");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        descriptor(root.path(), "notification-relay", &listener)?;
+        // 主线程繁忙超过旧的 2 秒确认时限，但仍在处理时限内完成唤起。
+        let receiver = serve_once(listener, |_| {
+            std::thread::sleep(Duration::from_secs(3));
+            Ok(())
+        });
+        assert!(prepare_in(root.path(), Some(ROUTE))?.is_none());
         receiver.join().expect("receiver")?;
         Ok(())
     }
