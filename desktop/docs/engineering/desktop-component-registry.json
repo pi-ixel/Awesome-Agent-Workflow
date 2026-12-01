@@ -344,6 +344,19 @@
       "gitPanels/\"git\"/View → (inline)"
     ]
   },
+  "plugins/marketplace/index.ts": {
+    "definitions": {
+      "导航与列表": ["apply/Entry"]
+    },
+    "targets": ["apply/Entry → (inline)"]
+  },
+  "plugins/marketplace/ui/MarketEntry.tsx": {
+    "definitions": {
+      "导航与列表": ["MarketEntry"],
+      "布局与操纵": ["MarketDialog"]
+    },
+    "targets": []
+  },
   "plugins/mcp/index.ts": {
     "definitions": {
       "布局与操纵": ["apply/View"]
@@ -1110,7 +1123,10 @@
       "布局与操纵": [
         "apply/Installer",
         "apply/Source",
-        "apply/sidebar/\"plugin-management\"/WorkArea"
+        "apply/sidebar/\"plugin-management\"/WorkArea",
+        "apply/sidebar/\"plugin-management\"/market",
+        "apply/sidebar/\"plugin-management\"/plugins/skills/ui/SkillLibrary.tsx#SkillLibrary@marketplace",
+        "apply/sidebar/\"plugin-management\"/plugins/skills/ui/workbench.tsx#apply/McpPage@marketplace"
       ],
       "导航与列表": ["apply/Sidebar"]
     },
@@ -1122,7 +1138,9 @@
       "apply/Source → (inline)",
       "apply/sidebar/\"plugin-management\"/Icon → shared/ui/icons.tsx#PuzzleIcon",
       "apply/sidebar/\"plugin-management\"/View → plugins/skills/ui/workbench.tsx#apply/Sidebar",
-      "apply/sidebar/\"plugin-management\"/WorkArea → (inline)"
+      "apply/sidebar/\"plugin-management\"/WorkArea → (inline)",
+      "apply/sidebar/\"plugin-management\"/plugins/skills/ui/SkillLibrary.tsx#SkillLibrary@marketplace → (inline)",
+      "apply/sidebar/\"plugin-management\"/plugins/skills/ui/workbench.tsx#apply/McpPage@marketplace → (inline)"
     ]
   },
   "plugins/terminal/ui/TerminalPanel.tsx": {

@@ -161,6 +161,57 @@ pub(super) fn candidates(from: &Path) -> Result<Vec<PathBuf>> {
         .filter(|p| p.join("SKILL.md").is_file())
         .collect())
 }
+
+pub(crate) fn marketplace_skill_name(source: &Path) -> Result<String> {
+    let manifest = source.join("SKILL.md");
+    if fs::metadata(&manifest)?.len() > 1024 * 1024 {
+        return Err(error("技能说明超过长度限制"));
+    }
+    let metadata = catalog::metadata(&fs::read_to_string(manifest)?)?;
+    let name = metadata["name"].as_str().unwrap_or_default();
+    if name.is_empty()
+        || name.len() > 64
+        || name.split('-').any(|part| {
+            part.is_empty()
+                || !part.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
+        || metadata["description"]
+            .as_str()
+            .is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(error("缺少符合 CodeAgent 格式的技能名称或描述"));
+    }
+    Ok(name.into())
+}
+
+pub(crate) fn marketplace_skill_target(home: &Path, name: &str) -> Result<PathBuf> {
+    let dir = home.join(".cac");
+    let target = dir.join("skills");
+    for path in [&dir, &target] {
+        if present(path)? && (files::is_link_metadata(path) || !path.is_dir()) {
+            return Err(error("CodeAgent 用户技能路径不是普通目录"));
+        }
+    }
+    for source in [".cac", ".agents", ".claude"] {
+        if present(&home.join(source).join("skills").join(name))? {
+            return Err(error("CodeAgent 用户技能库存在同名条目"));
+        }
+    }
+    Ok(target)
+}
+
+pub(crate) fn marketplace_skill_install(home: &Path, source: &Path) -> Result<String> {
+    let name = marketplace_skill_name(source)?;
+    if name != basename(source) {
+        return Err(error("技能包与预检结果不匹配"));
+    }
+    let target = marketplace_skill_target(home, &name)?;
+    if changes::import(source, &target, Provider::CodeAgent)? != "已导入" {
+        return Err(error("CodeAgent 用户技能库存在同名条目"));
+    }
+    Ok(name)
+}
+
 #[tauri::command]
 pub async fn skill_library_candidates(from: PathBuf) -> std::result::Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {

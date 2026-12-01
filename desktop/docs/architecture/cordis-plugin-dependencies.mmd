@@ -16,6 +16,7 @@ flowchart TB
     skills["skills<br/>技能"]
     optimization["optimization<br/>能力优化"]
     mcp["mcp<br/>MCP 配置与注入"]
+    marketplace["marketplace<br/>AgentCenter 企业市场"]
     account["account<br/>账户"]
     tools["tools<br/>个人工具"]
     updates["updates<br/>更新"]
@@ -84,6 +85,9 @@ flowchart TB
   mcp --> agents
   mcp --> project
   mcp --> diagnostics
+  marketplace --> host
+  marketplace --> agents
+  marketplace --> workbench
   account --> host
   account --> configuration
   account --> diagnostics
@@ -122,6 +126,7 @@ flowchart TB
   skills -. "技能页读取项目目录" .-> project
   skills -. "插件管理显示 MCP 页" .-> mcp
   skills -. "插件管理显示能力优化页" .-> optimization
+  skills -. "插件管理显示企业市场入口" .-> marketplace
   optimization -. "优化页读取项目目录" .-> project
   optimization -. "UI 注册" .-> workbench
   optimization -. "登记退出检查与收尾" .-> workbench

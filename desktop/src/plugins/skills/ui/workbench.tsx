@@ -6,6 +6,8 @@ import { PlugIcon, PuzzleIcon, SkillIcon } from "../../../shared/ui/icons.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { knownWorkspacePaths } from "../../project/service.ts";
 import type { SkillsSettingsView } from "../types.ts";
+import type { McpService } from "../../mcp/service.ts";
+import type { MarketplaceService } from "../../marketplace/service.ts";
 import SkillsInstallerSection from "./SkillsInstallerSection.tsx";
 import { SkillsSourceSettings } from "./SkillsSourceSettings.tsx";
 
@@ -37,9 +39,22 @@ export function apply(ctx: Context): void {
     const { project, agents, host } = ctx;
     const navigation = createStore<{
       page: "skills" | "mcp" | "optimization";
-      McpPage: ComponentType | null;
+      McpPage: McpService["View"] | null;
       OptimizationPage: ComponentType | null;
-    }>(() => ({ page: "skills", McpPage: null, OptimizationPage: null }));
+      MarketEntry: MarketplaceService["Entry"] | null;
+      marketSelection?: { kind: "skill" | "mcp"; name: string };
+    }>(() => ({
+      page: "skills",
+      McpPage: null,
+      OptimizationPage: null,
+      MarketEntry: null,
+    }));
+    ctx.inject(["marketplace"], (ctx) => {
+      ctx.effect(() => {
+        navigation.setState({ MarketEntry: ctx.marketplace.Entry });
+        return () => navigation.setState({ MarketEntry: null });
+      }, "skills:marketplace-entry");
+    });
     ctx.inject(["optimization"], (ctx) => {
       const { optimization } = ctx;
       ctx.effect(() => {
@@ -112,10 +127,32 @@ export function apply(ctx: Context): void {
         Icon: PuzzleIcon,
         View: Sidebar,
         WorkArea: function SkillsWorkArea() {
-          const { page, McpPage, OptimizationPage } = useStore(navigation);
+          const { page, McpPage, OptimizationPage, MarketEntry, marketSelection } =
+            useStore(navigation);
           const configuration = useStore(agents.configuration);
           const adapter = agents.resolve(configuration.activeAgentId);
-          if (page === "mcp" && McpPage) return <McpPage />;
+          const market = (
+            kind: "skill" | "mcp",
+            viewLocal?: (name: string) => void,
+          ) =>
+            MarketEntry ? (
+              <MarketEntry
+                kind={kind}
+                onViewLocal={(name) => {
+                  navigation.setState({ marketSelection: { kind, name } });
+                  viewLocal?.(name);
+                }}
+              />
+            ) : undefined;
+          const filter =
+            configuration.activeAgentId === "codeagent" ? marketSelection : undefined;
+          if (page === "mcp" && McpPage)
+            return (
+              <McpPage
+                marketplace={(viewLocal) => market("mcp", viewLocal)}
+                marketplaceSelection={filter?.kind === "mcp" ? filter.name : undefined}
+              />
+            );
           if (page === "optimization" && OptimizationPage)
             return <OptimizationPage />;
           if (!adapter?.skillLibrary) {
@@ -124,14 +161,21 @@ export function apply(ctx: Context): void {
                 aria-label="技能管理"
                 className="p-6 text-ui-base text-ink-mute"
               >
-                {adapter?.displayName ?? configuration.activeAgentId}{" "}
-                暂未提供技能管理。
+                <div className="flex justify-between gap-3">
+                  <span>
+                    {adapter?.displayName ?? configuration.activeAgentId}{" "}
+                    暂未提供技能管理。
+                  </span>
+                  {market("skill")}
+                </div>
               </section>
             );
           }
           return (
             <SkillLibrary
               library={host.skills.library}
+              marketplace={(viewLocal) => market("skill", viewLocal)}
+              marketplaceSelection={filter?.kind === "skill" ? filter.name : undefined}
               key={configuration.activeAgentId}
               provider={adapter.skillLibrary}
               knownProjects={knownProjects}

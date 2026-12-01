@@ -1,0 +1,252 @@
+use super::{Entry, Failure, Kind, Page, Result};
+use reqwest::{Client, Response, header, redirect};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{sync::OnceLock, time::Duration};
+
+pub(super) const ORIGIN: &str = "https://agent.huawei.com";
+pub(super) const PAGE_SIZE: u32 = 20;
+const LIST_LIMIT: usize = 2 * 1024 * 1024;
+const DETAIL_LIMIT: usize = 5 * 1024 * 1024;
+const ZIP_LIMIT: usize = 50 * 1024 * 1024;
+
+pub(super) struct Account {
+    pub key: [u8; 32],
+    header: header::HeaderValue,
+}
+
+impl Account {
+    pub(super) fn load() -> Result<Self> {
+        let value = std::env::var("AAW_AGENTCENTER_ACCESS_TOKEN")
+            .ok()
+            .or_else(|| crate::mcp_management::marketplace_credential().ok())
+            .ok_or_else(Failure::login)?;
+        let value = value.trim();
+        if value.is_empty() || value.len() > 16 * 1024 {
+            return Err(Failure::login());
+        }
+        let mut header = header::HeaderValue::from_str(value).map_err(|_| Failure::login())?;
+        header.set_sensitive(true);
+        Ok(Self {
+            key: Sha256::digest(value.as_bytes()).into(),
+            header,
+        })
+    }
+}
+
+enum Operation<'a> {
+    List(Kind, &'a str, u32),
+    Detail(Kind, &'a str, &'a str),
+    Download(&'a str, &'a str),
+}
+
+fn client() -> Result<&'static Client> {
+    static CLIENT: OnceLock<std::result::Result<Client, reqwest::Error>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .https_only(true)
+                .redirect(redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .build()
+        })
+        .as_ref()
+        .map_err(|_| Failure::unavailable())
+}
+
+async fn request(account: &Account, operation: Operation<'_>) -> Result<Response> {
+    let client = client()?;
+    let req = match operation {
+        Operation::List(kind, keyword, page) => {
+            let path = match kind {
+                Kind::Skill => "/mcpService/external/skills/v1/query",
+                Kind::Mcp => "/mcpService/external/v2/mcps/query",
+            };
+            client.post(format!("{ORIGIN}{path}")).json(&json!({
+                "keyword": keyword, "pageNum": page, "pageSize": PAGE_SIZE
+            }))
+        }
+        Operation::Detail(Kind::Skill, id, _) => client
+            .get(format!("{ORIGIN}/mcpService/external/skills/v1/get"))
+            .query(&[("skillId", id)]),
+        Operation::Detail(Kind::Mcp, id, version) => client
+            .get(format!("{ORIGIN}/mcpService/external/mcp/details/v1/get"))
+            .query(&[("mcpId", id), ("version", version)]),
+        Operation::Download(id, version) => client
+            .post(format!("{ORIGIN}/mcpService/external/skills/v1/download"))
+            .json(&json!({ "skillId": id, "version": version })),
+    };
+    let response = req
+        .header("X-Auth-Token", account.header.clone())
+        .send()
+        .await
+        .map_err(|_| Failure::unavailable())?;
+    match response.status().as_u16() {
+        401 => Err(Failure::login()),
+        403 => Err(Failure::new("forbidden", "当前身份无权访问该市场内容")),
+        429 => Err(Failure::new("limited", "请求过于频繁，请稍后重试")),
+        200 => Ok(response),
+        _ => Err(Failure::unavailable()),
+    }
+}
+
+async fn bytes(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(Failure::new("invalid", "市场响应超过大小限制"));
+    }
+    let mut result = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| Failure::unavailable())? {
+        if result.len() + chunk.len() > limit {
+            return Err(Failure::new("invalid", "市场响应超过大小限制"));
+        }
+        result.extend_from_slice(&chunk);
+    }
+    Ok(result)
+}
+
+pub(super) fn payload(raw: &[u8]) -> Result<Value> {
+    let mut result: Value = serde_json::from_slice(raw).map_err(|_| Failure::invalid())?;
+    let code = result["code"]
+        .as_u64()
+        .or_else(|| result["code"].as_str()?.parse().ok());
+    match code {
+        Some(200) if !result["data"].is_null() => Ok(result["data"].take()),
+        Some(401) => Err(Failure::login()),
+        Some(403) => Err(Failure::new("forbidden", "当前身份无权访问该市场内容")),
+        Some(429) => Err(Failure::new("limited", "请求过于频繁，请稍后重试")),
+        _ => Err(Failure::invalid()),
+    }
+}
+
+pub(super) fn string(value: &Value, keys: &[&str], maximum: usize) -> String {
+    keys.iter()
+        .find_map(|key| {
+            value[*key]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .map(|s| s.chars().take(maximum).collect())
+        .unwrap_or_default()
+}
+
+fn identifier(value: &Value, key: &str) -> String {
+    let value = &value[key];
+    value
+        .as_str()
+        .filter(|s| super::valid_key(s))
+        .map(str::to_owned)
+        .or_else(|| value.as_u64().map(|n| n.to_string()))
+        .unwrap_or_default()
+}
+
+pub(super) fn entry(kind: Kind, value: &Value) -> Result<Entry> {
+    let id = identifier(
+        value,
+        match kind {
+            Kind::Skill => "skillId",
+            Kind::Mcp => "mcpId",
+        },
+    );
+    let name = string(value, &["aliasName", "name"], 160);
+    let version = string(value, &["latestVersion", "version"], 128);
+    if id.is_empty() || name.is_empty() {
+        return Err(Failure::invalid());
+    }
+    let publisher = string(value, &["publisher", "publisherName"], 160);
+    Ok(Entry {
+        id,
+        name,
+        version,
+        publisher,
+        description: string(value, &["latestDescription", "description"], 1024),
+    })
+}
+
+fn parse_page(kind: Kind, data: Value, page: u32) -> Result<Page> {
+    let rows = data
+        .as_array()
+        .or_else(|| {
+            [
+                "records",
+                "list",
+                "items",
+                "rows",
+                "data",
+                "skillList",
+                "mcpList",
+            ]
+            .iter()
+            .find_map(|key| data[*key].as_array())
+        })
+        .ok_or_else(Failure::invalid)?;
+    if rows.len() > 100 {
+        return Err(Failure::invalid());
+    }
+    let total = data["total"].as_u64();
+    let more = !rows.is_empty()
+        && total.map_or(rows.len() >= PAGE_SIZE as usize, |total| {
+            total > u64::from(page) * u64::from(PAGE_SIZE)
+        });
+    let entries = rows
+        .iter()
+        .map(|row| entry(kind, row))
+        .collect::<Result<_>>()?;
+    Ok(Page { entries, more })
+}
+
+pub(super) async fn list(account: &Account, kind: Kind, keyword: &str, page: u32) -> Result<Page> {
+    let response = request(account, Operation::List(kind, keyword, page)).await?;
+    parse_page(kind, payload(&bytes(response, LIST_LIMIT).await?)?, page)
+}
+
+pub(super) async fn detail(
+    account: &Account,
+    kind: Kind,
+    id: &str,
+    version: &str,
+) -> Result<Value> {
+    let response = request(account, Operation::Detail(kind, id, version)).await?;
+    payload(&bytes(response, DETAIL_LIMIT).await?)
+}
+
+pub(super) async fn download(account: &Account, id: &str, version: &str) -> Result<Vec<u8>> {
+    let response = request(account, Operation::Download(id, version)).await?;
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    match content_type.split(';').next().unwrap_or_default().trim() {
+        "application/zip" | "application/octet-stream" => bytes(response, ZIP_LIMIT).await,
+        "application/json" => {
+            payload(&bytes(response, LIST_LIMIT).await?)?;
+            Err(Failure::invalid())
+        }
+        _ => Err(Failure::invalid()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_empty_list_from_rate_limit_and_invalid_payload() {
+        let response = payload(br#"{"code":200,"data":{"list":[],"total":0}}"#).unwrap();
+        assert!(
+            parse_page(Kind::Skill, response, 1)
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+        assert_eq!(
+            payload(br#"{"code":403,"message":"private"}"#)
+                .unwrap_err()
+                .code,
+            "forbidden"
+        );
+        assert!(parse_page(Kind::Mcp, json!({"items":"not a list"}), 1).is_err());
+    }
+}

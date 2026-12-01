@@ -3,6 +3,7 @@ import type { BrowserHost } from "./browser/types.ts";
 import type { OptimizationHost } from "../../contracts/optimization/types.ts";
 import type { TurnChangesHost } from "../../contracts/turnChanges/types.ts";
 import type { McpManagementHost } from "../../contracts/mcp/management.ts";
+import type { MarketplaceHost } from "../../contracts/marketplace/types.ts";
 import type {
   AcpProcessHost,
   AcpTransport,
@@ -66,6 +67,7 @@ export interface ToolPanelHost {
 }
 
 export interface HostService {
+  readonly marketplace?: MarketplaceHost;
   readonly optimization?: OptimizationHost;
   readonly trace?: TraceHost;
   readonly turnChanges?: TurnChangesHost;

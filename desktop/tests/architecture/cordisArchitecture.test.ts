@@ -23,6 +23,7 @@ const plugins = [
   "skills",
   "optimization",
   "mcp",
+  "marketplace",
   "account",
   "tools",
   "updates",
@@ -501,6 +502,8 @@ it("keeps plugin names and dependency relations aligned with their production ow
     expect(read(file), file).toContain(marker);
     return `${source} -. "${label}" .-> ${target}`;
   });
+  expect(read("src/plugins/skills/ui/workbench.tsx")).toContain('ctx.inject(["marketplace"]');
+  weak.push('skills -. "插件管理显示企业市场入口" .-> marketplace');
   expect(read("src/bootstrap/bootstrap.ts")).toContain(
     "panelLayoutCompatibility: desktopPanelLayouts",
   );
@@ -758,6 +761,7 @@ it("keeps public models and shared utilities independent of plugin implementatio
   expect(readdirSync(resolve("src/contracts")).sort()).toEqual([
     "acp",
     "browser",
+    "marketplace",
     "mcp",
     "optimization",
     "trace",

@@ -93,6 +93,18 @@ pub struct InstallResult {
     skipped: Vec<Issue>,
 }
 
+impl ImportPlan {
+    pub(super) fn marketplace_name(&self) -> Option<&str> {
+        self.accepted.first().map(String::as_str)
+    }
+}
+
+impl InstallResult {
+    pub(super) fn marketplace_name(self) -> Option<String> {
+        self.applied.into_iter().next()
+    }
+}
+
 #[derive(Serialize)]
 pub struct Resolved {
     pub(super) revision: String,
@@ -308,6 +320,15 @@ pub fn preview_install(
 }
 
 pub fn commit_install(root: &Path, plan: ImportPlan, excluded: &[String]) -> Result<InstallResult> {
+    commit_install_with_state(root, plan, excluded, true)
+}
+
+pub(super) fn commit_install_with_state(
+    root: &Path,
+    plan: ImportPlan,
+    excluded: &[String],
+    enabled: bool,
+) -> Result<InstallResult> {
     let ImportPlan {
         agent_id,
         revision: expected,
@@ -341,7 +362,7 @@ pub fn commit_install(root: &Path, plan: ImportPlan, excluded: &[String]) -> Res
         data.entries.push(Entry {
             agent_id: agent_id.clone(),
             legacy_project: None,
-            enabled: true,
+            enabled,
             disabled_tools: Vec::new(),
             definition,
         });
@@ -382,7 +403,7 @@ pub(super) fn expand_environment(template: &str) -> Result<String> {
 }
 
 #[cfg(windows)]
-fn system_credential(reference: &str) -> Result<String> {
+pub(super) fn system_credential(reference: &str) -> Result<String> {
     use windows_sys::Win32::Security::Credentials::{
         CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
     };
@@ -417,7 +438,7 @@ fn system_credential(reference: &str) -> Result<String> {
 }
 
 #[cfg(not(windows))]
-fn system_credential(_: &str) -> Result<String> {
+pub(super) fn system_credential(_: &str) -> Result<String> {
     Err("此平台请使用环境变量引用".into())
 }
 

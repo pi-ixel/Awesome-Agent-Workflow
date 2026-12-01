@@ -290,6 +290,15 @@ fn inventory(
     ))
 }
 
+pub(super) fn user_mcp_names(home: &Path) -> Result<Vec<String>> {
+    let bytes = read(&home.join(".cac.json"))?;
+    let root = config(bytes.as_deref())?;
+    Ok(servers(&root)?
+        .into_iter()
+        .flat_map(|servers| servers.keys().cloned())
+        .collect())
+}
+
 pub fn read_local(home: &Path, workspace: Option<&str>) -> Result<native::LocalProfile> {
     let (revision, configured, warnings) = inventory(home, workspace)?;
     Ok(native::LocalProfile {

@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type {
   BuiltinMcpProbeTarget,
   ManagedMcpDefinition,
@@ -16,7 +16,10 @@ declare module "cordis" {
 }
 
 export interface McpService {
-  readonly View: ComponentType;
+  readonly View: ComponentType<{
+    marketplace?: (viewLocal: (name: string) => void) => ReactNode;
+    marketplaceSelection?: string;
+  }>;
   readonly builtins: ReadonlySnapshot<readonly BuiltinMcp[]>;
   /** 登记内置服务及检测目标，返回随所属插件释放的注销函数。 */
   registerBuiltin(entry: BuiltinMcp): () => void;

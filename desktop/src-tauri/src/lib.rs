@@ -8,6 +8,7 @@ mod turn_changes;
 mod skill_library;
 mod optimization;
 mod command_cancellation;
+mod marketplace;
 mod mcp_management;
 mod config_edit;
 mod codeagent_history;
@@ -353,6 +354,13 @@ pub fn run() {
             panel_file_search::panel_file_search_start,
             panel_file_search::panel_file_search_page,
             panel_file_search::panel_file_search_stop,
+            marketplace::marketplace_open,
+            marketplace::marketplace_close,
+            marketplace::marketplace_list,
+            marketplace::marketplace_detail,
+            marketplace::marketplace_prepare,
+            marketplace::marketplace_install,
+            marketplace::marketplace_discard,
             panel_files::panel_preview,
             panel_files::panel_save_markdown,
             panel_files::panel_watch,

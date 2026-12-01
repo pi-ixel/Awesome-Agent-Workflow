@@ -279,6 +279,8 @@ function healthKey(agentId: string, profile: string | null, target: Existing) {
 
 export function McpView({
   service,
+  marketplace,
+  marketplaceSelection,
   agentId,
   activeProfile,
   builtins = noBuiltins,
@@ -293,6 +295,8 @@ export function McpView({
   runtime,
 }: {
   service: McpManagement | null;
+  marketplace?: (viewLocal: (name: string) => void) => ReactNode;
+  marketplaceSelection?: string;
   agentId: string;
   activeProfile: string | null;
   builtins?: readonly BuiltinMcp[];
@@ -308,7 +312,7 @@ export function McpView({
 }) {
   const feedback = useFeedback();
   const [refresh, setRefresh] = useState(0);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(marketplaceSelection ?? "");
   const [filter, setFilter] = useState("all");
   const [transportFilter, setTransportFilter] = useState("all");
   const [selection, setSelection] = useState("");
@@ -1121,6 +1125,12 @@ export function McpView({
           count={`${count} 服务 · ${enabledCount} 已启用 · ${activeToolCount === undefined ? "会话工具未知" : `${activeToolCount} 个会话工具`}${errorCount ? ` · ${errorCount} 个异常` : ""}`}
           actions={
             <>
+              {marketplace?.((name) => {
+                setSearch(name);
+                setFilter("all");
+                setTransportFilter("all");
+                setRefresh((version) => version + 1);
+              })}
               {jobs.some((job) => job.enabled && !job.manualOnly) && (
                 <ActionButton
                   tone="secondary"

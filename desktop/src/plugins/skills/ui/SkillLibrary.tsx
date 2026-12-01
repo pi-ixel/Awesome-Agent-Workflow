@@ -4,7 +4,7 @@ import {
 } from "../../../shared/ui/PageFilterControls.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   HostStorage,
   NativeSkill,
@@ -32,6 +32,8 @@ const buttonSize =
   "inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-ui-xs";
 
 type Props = {
+  marketplace?: (viewLocal: (name: string) => void) => ReactNode;
+  marketplaceSelection?: string;
   optimize?: (skill: NativeSkill, query: SkillQuery) => void;
   library?: NativeSkillLibrary;
   provider: SkillProvider;
@@ -96,7 +98,7 @@ function LibraryPage(
   const scanned = snapshot?.scan === scan ? snapshot.scanned : undefined;
   const notify = useFeedback();
   const scanError = snapshot?.scan === scan ? snapshot.error : undefined;
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(props.marketplaceSelection ?? "");
   const [status, setStatus] = useState<SkillStatus>("all");
   const [detail, setDetail] = useState<NativeSkill | null>(null);
   const [pending, setPending] = useState<{
@@ -390,6 +392,11 @@ function LibraryPage(
         }
         actions={
           <>
+            {props.marketplace?.((name) => {
+              setSearch(name);
+              setStatus("all");
+              rescan();
+            })}
             <ActionButton
               tone="secondary"
               size="compact"

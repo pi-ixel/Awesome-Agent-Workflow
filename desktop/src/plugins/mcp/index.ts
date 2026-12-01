@@ -28,12 +28,14 @@ export function apply(ctx: Context): void {
   }, "mcp:resources");
   ctx.provide(name, {
     ...catalog,
-    View: () =>
+    View: ({ marketplace, marketplaceSelection }) =>
       createElement(McpWorkbench, {
         agents,
         project,
         service: management,
         builtins: catalog.builtins,
+        marketplace,
+        marketplaceSelection,
       }),
     previewInstall: (agentId, definitions) =>
       management

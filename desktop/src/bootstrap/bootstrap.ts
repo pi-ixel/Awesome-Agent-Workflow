@@ -19,6 +19,7 @@ import * as workflowPlugin from "../plugins/workflow/index.ts";
 import * as skillsPlugin from "../plugins/skills/index.ts";
 import * as optimizationPlugin from "../plugins/optimization/index.ts";
 import * as mcpPlugin from "../plugins/mcp/index.ts";
+import * as marketplacePlugin from "../plugins/marketplace/index.ts";
 import * as accountPlugin from "../plugins/account/index.ts";
 import * as toolsPlugin from "../plugins/tools/index.ts";
 import * as updatesPlugin from "../plugins/updates/index.ts";
@@ -95,6 +96,7 @@ export function createDesktopRuntime(
       await context.plugin(skillsPlugin);
       await context.plugin(optimizationPlugin);
       await context.plugin(mcpPlugin);
+      await context.plugin(marketplacePlugin);
       await context.plugin(accountPlugin);
       await context.plugin(toolsPlugin);
       await context.plugin(updatesPlugin);
