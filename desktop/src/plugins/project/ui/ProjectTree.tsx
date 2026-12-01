@@ -96,6 +96,7 @@ import { ProjectRenameDialog } from "./ProjectRenameDialog.tsx";
 import {
   ChevronRightIcon,
   ClockIcon,
+  CopyIcon,
   CornerDownRightIcon,
   ForkArrowIcon,
   FolderGlyph,
@@ -118,6 +119,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import {
   basenameOf,
+  formatCopyablePath,
   formatWorkspacePathLabel,
 } from "../../../shared/workspaceText.ts";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
@@ -339,6 +341,15 @@ function ProjectNodeRow({
     }
   }
 
+  async function copyProjectPath() {
+    try {
+      await navigator.clipboard.writeText(formatCopyablePath(path));
+      feedback?.({ variant: "ok", message: "已复制" });
+    } catch {
+      feedback?.({ variant: "danger", message: "复制路径失败" });
+    }
+  }
+
   function buildEntries(): ContextMenuEntry[] {
     const directories = new Map<string, string>();
     for (const folder of [path, ...(config?.relatedPaths ?? [])]) {
@@ -411,6 +422,12 @@ function ProjectNodeRow({
                 },
           ]
         : []),
+      {
+        id: "copy-path",
+        label: "复制路径",
+        icon: <CopyIcon className="ui-icon-16" />,
+        onSelect: () => void copyProjectPath(),
+      },
       { type: "separator" },
       {
         id: "pin",

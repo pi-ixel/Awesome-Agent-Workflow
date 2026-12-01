@@ -69,9 +69,35 @@ describe("ContextMenu × ProjectTree 行键控", () => {
       "编辑项目",
       "重命名项目",
       getFileManagerOpenLabel(),
+      "复制路径",
       "置顶",
       "从列表移除",
     ]);
+  });
+
+  it("多目录项目通过右键复制主目录，保持当前项目", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
+    const primary = "D:/中文 项目/main";
+    const path = newProjectPath(primary);
+    useWorkspaceStore.setState({
+      recentWorkspaces: [{ path, lastOpenedAt: "2026-11-26" }],
+      selectedPath: PATH,
+      projectFolders: {
+        [pathKey(path)]: {
+          name: "多目录项目",
+          relatedPaths: ["D:/关联目录/shared"],
+        },
+      },
+    });
+    render(<ProjectTree />, { wrapper: fixture.Wrapper });
+    fireEvent.contextMenu(getByHint(document.body, primary));
+    const item = screen.getByRole("menuitem", { name: "复制路径" });
+    expect(item).not.toHaveAttribute("aria-haspopup");
+    await user.click(item);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(primary);
+    expect(openInFileManager).not.toHaveBeenCalled();
+    expect(useWorkspaceStore.getState().selectedPath).toBe(PATH);
   });
 
   it("单目录入口没有箭头，直接打开实际目录，不切换当前项目", async () => {
@@ -142,7 +168,9 @@ describe("ContextMenu × ProjectTree 行键控", () => {
     },
   );
 
-  it("远程项目不提供系统目录入口，包括逻辑项目包装后的远程路径", () => {
+  it("远程项目通过更多操作复制远端主目录，无需连接", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
     const path = newProjectPath(
       formatRemoteProjectPath("rp_1", "/home/dev/repo"),
     );
@@ -150,11 +178,35 @@ describe("ContextMenu × ProjectTree 行键控", () => {
       recentWorkspaces: [{ path, lastOpenedAt: "2026-11-26" }],
     });
     render(<ProjectTree />, { wrapper: fixture.Wrapper });
-    fireEvent.contextMenu(getByHint(document.body, "SSH · /home/dev/repo"));
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
     expect(screen.getByRole("menu", { name: "项目菜单" })).toBeInTheDocument();
     expect(
       screen.queryByRole("menuitem", { name: getFileManagerOpenLabel() }),
     ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: "复制路径" }));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("/home/dev/repo");
+  });
+
+  it("剪贴板写入失败时提示复制失败", async () => {
+    userEvent.setup();
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(
+      new Error("denied"),
+    );
+    const notify = vi.fn();
+    render(
+      <Feedback.Provider value={notify}>
+        <ProjectTree />
+      </Feedback.Provider>,
+      { wrapper: fixture.Wrapper },
+    );
+    fireEvent.contextMenu(getByHint(document.body, PATH));
+    fireEvent.click(screen.getByRole("menuitem", { name: "复制路径" }));
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith({
+        variant: "danger",
+        message: "复制路径失败",
+      }),
+    );
   });
 
   it("目录打开失败通过现有 danger 反馈提示", async () => {
