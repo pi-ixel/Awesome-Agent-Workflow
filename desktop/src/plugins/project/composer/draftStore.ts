@@ -6,11 +6,20 @@ export {
   legacyNewDraftScopeKey,
 } from "./scope.ts";
 
+const failedDrafts = new Map<string, DraftRecord>();
+
+export function flushTextDrafts(): void {
+  for (const [key, record] of failedDrafts) {
+    if (!writeRecord(key, record)) throw new Error("聊天草稿保存失败");
+  }
+}
+
 const deletedDrafts = new Set<string>();
 
 export function removeSessionDraft(key: string): void {
   projectStorage.removeItem?.(key);
   deletedDrafts.add(key);
+  failedDrafts.delete(key);
 }
 
 const RECOVERED_DRAFT = "\0aaw-recovered-draft.v1\n";
@@ -52,8 +61,10 @@ function writeRecord(key: string, record: DraftRecord): boolean {
     } else {
       projectStorage.setItem(key, record.text);
     }
+    failedDrafts.delete(key);
     return true;
   } catch {
+    failedDrafts.set(key, record);
     return false;
   }
 }

@@ -76,6 +76,7 @@ export function createImageDraftStorage(
   load(migrate?: boolean): Promise<ImageDrafts>;
   removeScopes(scopes: readonly string[], removeNative?: boolean): Promise<void>;
   readonly editing: boolean;
+  flushForUpdate(): Promise<void>;
   readonly saveFailure: { message(): string | undefined; retry(): Promise<void> };
   legacyEntries(): readonly StorageItem[];
   removeLegacy(key: string, revision: unknown): Promise<boolean>;
@@ -89,6 +90,7 @@ export function createImageDraftStorage(
   let migrationFailure: string | undefined;
   const legacyEntries = new Map<string, StorageItem>();
   let legacyChecked = false;
+  const imports = new Set<Promise<void>>();
   let pendingSave: Promise<void> = Promise.resolve();
 
   async function load(migrate = true): Promise<ImageDrafts> {
@@ -339,6 +341,15 @@ export function createImageDraftStorage(
         if (latest === pendingSave && failedSave) await save(failedSave.snapshot);
         else if (migrationFailure) await load();
       },
+    },
+    trackImport(work) {
+      imports.add(work);
+      void work.then(() => imports.delete(work), () => imports.delete(work));
+    },
+    async flushForUpdate() {
+      await Promise.all(imports);
+      await pendingSave;
+      if (failedSave || migrationFailure) throw new Error(failedSave?.message ?? migrationFailure);
     },
     acquireEditor() {
       editors++;

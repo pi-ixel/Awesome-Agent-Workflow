@@ -47,6 +47,7 @@ export interface TaskData {
 export interface SchedulerDeps {
   readonly read: () => TaskData;
   readonly write: (data: TaskData) => Promise<void>;
+  readonly upgradeWindow?: { from: number; until: number };
   readonly eligible: () => boolean;
   readonly run: (task: ScheduledTask, observe: (state: Pick<TaskRun, "session" | "status">) => Promise<void>) => Promise<void>;
   readonly notify: (task: ScheduledTask, run: TaskRun) => void;
@@ -87,6 +88,7 @@ export function createScheduler(deps: SchedulerDeps) {
     clock: now(),
   }));
   let queue: Promise<unknown> = Promise.resolve();
+  let pendingBegins = 0;
   let lastPoll = now();
   let paused = Boolean(loadError);
   let disposed = false;
@@ -166,10 +168,16 @@ export function createScheduler(deps: SchedulerDeps) {
       unread: activeRun(outcome) ? undefined : true,
       error: skipped ? "上一次运行尚未结束。" : reason,
     };
-    await persist({
-      tasks: data.tasks.map((item) => item.id === task.id ? { ...item, cursor } : item),
-      runs: [run, ...data.runs],
-    });
+    if (!deps.eligible()) return;
+    pendingBegins++;
+    try {
+      await persist({
+        tasks: data.tasks.map((item) => item.id === task.id ? { ...item, cursor } : item),
+        runs: [run, ...data.runs],
+      });
+    } finally {
+      pendingBegins--;
+    }
     if (!disposed && run.status === "running") {
       if (deps.eligible()) void execute(task, run).catch(() => {});
       else void updateRun(run.id, { status: "interrupted", error: "Desktop 已退出或当前未登录。" }).catch(() => {});
@@ -188,7 +196,11 @@ export function createScheduler(deps: SchedulerDeps) {
         if (!task.enabled || task.deleted) continue;
         let occurrence = nextOccurrence(task.schedule, task.cursor);
         while (occurrence && occurrence.at <= current) {
-          const missed = occurrence.missingTime || occurrence.at <= last || current - last > 30_000;
+          if (!deps.eligible()) return;
+          const window = deps.upgradeWindow;
+          const duringUpgrade = window && occurrence.at >= window.from && occurrence.at <= window.until;
+          if (duringUpgrade && store.getState().runs.some((run) => run.taskId === task.id && activeRun(run.status))) break;
+          const missed = occurrence.missingTime || (!duringUpgrade && (occurrence.at <= last || current - last > 30_000));
           await begin(
             task, occurrence.at, missed ? "missed" : "running", occurrence.at,
             !missed ? undefined : occurrence.missingTime ? "该本地时间因夏令时调整而不存在。" : "Desktop 未能在计划时间触发。",
@@ -201,6 +213,7 @@ export function createScheduler(deps: SchedulerDeps) {
 
   return {
     store,
+    hasActiveRuns: () => pendingBegins > 0 || store.getState().runs.some((run) => activeRun(run.status)),
     tick,
     openRunDetails(id: string) {
       if (disposed || !store.getState().runs.some((run) => run.id === id)) return Promise.resolve();

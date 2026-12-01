@@ -41,6 +41,7 @@ pub struct Preferences {
     pub auto_check: bool,
     pub check_interval_minutes: u32,
     pub auto_download: bool,
+    pub auto_install: bool,
     pub server: String,
     pub acceleration: bool,
     pub contribute: bool,
@@ -51,6 +52,7 @@ impl Default for Preferences {
             auto_check: true,
             check_interval_minutes: 30,
             auto_download: true,
+            auto_install: true,
             server: option_env!("AAW_DESKTOP_UPDATE_SERVER")
                 .filter(|s| !s.is_empty())
                 .unwrap_or("http://39.108.107.148:18081")
@@ -1170,15 +1172,16 @@ mod tests {
             r#"{"server":"http://localhost:8000","acceleration":false,"contribute":false}"#,
         )
         .unwrap();
-        assert!(settings.auto_check && settings.auto_download);
+        assert!(settings.auto_check && settings.auto_download && settings.auto_install);
         assert_eq!(settings.check_interval_minutes, 30);
         assert!(!settings.acceleration);
         settings.auto_check = false;
         settings.auto_download = false;
+        settings.auto_install = false;
         settings.check_interval_minutes = 60;
         let restored: Preferences =
             serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
-        assert!(!restored.auto_check && !restored.auto_download);
+        assert!(!restored.auto_check && !restored.auto_download && !restored.auto_install);
         assert_eq!(restored.check_interval_minutes, 60);
         assert!(validate_preferences(&restored).is_ok());
         for invalid in [0, 1441, u32::MAX] {

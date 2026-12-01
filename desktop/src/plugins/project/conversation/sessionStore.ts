@@ -2293,6 +2293,12 @@ export function timelineItemsOf(state: SessionStoreState): readonly SessionItem[
 
 export type SessionStore = ReturnType<typeof createSessionStore>;
 
+export async function flushSavedSessionLog(store: Pick<SessionStore, "getState">): Promise<void> {
+  await store.getState().flushSessionLog();
+  const error = store.getState().cacheSaveError;
+  if (error) throw new Error(error);
+}
+
 // ---------------------------------------------------------------------------
 // 协议会话挂接（真实通路的一行式组装）
 // ---------------------------------------------------------------------------

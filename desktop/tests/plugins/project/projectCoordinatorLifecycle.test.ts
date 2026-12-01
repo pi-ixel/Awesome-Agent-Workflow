@@ -9,6 +9,8 @@ import { desktopSettingsKey } from "../../../src/plugins/configuration/config.ts
 import { decodeAnnotationMessage, encodeAnnotationMessage } from "../../../src/plugins/project/composer/annotationMessage.ts";
 import type { DocumentAnnotation } from "../../../src/plugins/documents/types.ts";
 import * as projectPlugin from "../../../src/plugins/project/index.ts";
+import { registerProjectExit } from "../../../src/plugins/project/lifecycle/lifecycle.ts";
+import { nativeSnapshots } from "../../../src/plugins/project/conversation/snapshotStorage.ts";
 import { draftScopeKey } from "../../../src/plugins/project/composer/draftStore.ts";
 import { sessionArchiveKey } from "../../../src/plugins/project/sessions/sessionArchiveStore.ts";
 import { sessionActivityKey } from "../../../src/plugins/project/sessions/sessionActivityStore.ts";
@@ -105,6 +107,44 @@ it("drops a directory picked by a retired Project without waiting for the dialog
   });
   expect(preloadSessionList).toHaveBeenCalledExactlyOnceWith("D:/current", false);
   expect(workbench.navigation.getState().contextPath).toBe("D:/current");
+});
+
+it("会话快照落盘失败时终止升级并解锁，写入恢复后才允许交接", async ({
+  onTestFinished,
+}) => {
+  let root!: Context;
+  const runtime = createTestDesktopRuntime(
+    { attachPreloading: () => () => {}, close: () => Promise.resolve() },
+    undefined,
+    (ctx) => {
+      root = ctx;
+    },
+  );
+  onTestFinished(() => runtime.shutdown());
+  const { project, workbench } = await runtime.ready;
+  onTestFinished(registerProjectExit(workbench, project));
+  const { session } = mutableProjectForeground(project);
+  await session.getState().setSessionLogTarget("idle-update-test");
+  vi.spyOn(nativeSnapshots, "available").mockReturnValue(true);
+  const write = vi
+    .spyOn(nativeSnapshots, "write")
+    .mockRejectedValueOnce(new Error("磁盘已满"))
+    .mockResolvedValue(undefined);
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const request = {
+    reason: "idle-update" as const,
+    version: "0.2.0",
+    prepareUpdate: async () => {},
+    handoff: vi.fn(async () => {}),
+  };
+  await expect(workbench.requestExit(request)).rejects.toThrow("磁盘已满");
+  expect(request.handoff).not.toHaveBeenCalled();
+  expect(root.host.exitGate.isExiting()).toBe(false);
+  await expect(workbench.requestExit(request)).resolves.toBe(true);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(request.handoff).toHaveBeenCalledOnce();
 });
 
 it("prepares window exit and update handoff through the Project service", async ({ onTestFinished }) => {

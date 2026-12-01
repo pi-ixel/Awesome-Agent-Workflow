@@ -150,6 +150,7 @@ export async function apply(
     getLayout,
     ctx.host.dialogs,
     loggerFactory,
+    ctx.host.exitGate.isExiting,
   );
   ctx.provide(name, project.service);
   const protectStorage = createProjectStorageProtection(

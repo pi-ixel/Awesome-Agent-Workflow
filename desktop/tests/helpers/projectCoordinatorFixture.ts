@@ -47,6 +47,7 @@ export const {
   recoverSessionRuntime,
   stopSessionRecoveryRuntime,
   hasRunningSessions,
+  flushSessionLogs,
   busyRuntimeSessionIds,
   runtimeDebugSnapshot,
   foregroundSessionSource,

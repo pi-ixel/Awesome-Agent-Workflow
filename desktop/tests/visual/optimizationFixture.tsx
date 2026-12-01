@@ -151,6 +151,7 @@ if (new URLSearchParams(location.search).has("native")) {
     draftTarget: null,
     error: null,
     isReady: true,
+    isWorking: false,
     permission: null,
   }));
   const service = {

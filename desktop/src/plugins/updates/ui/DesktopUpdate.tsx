@@ -146,13 +146,26 @@ export function UpdateSettings({
         </SettingRow>
         <SettingRow
           label="自动下载更新"
-          desc="发现新版后自动下载，安装前由你确认；关闭不影响当前下载"
+          desc="发现新版后自动下载安装包"
         >
           <ToggleSwitch
             label="自动下载更新"
             checked={preferences.autoDownload}
             onChange={(checked) => {
               void updates.savePreferences({ autoDownload: checked })
+                .then(() => setError(""))
+                .catch((e: unknown) => setError(String(e)));
+            }}
+          />
+        </SettingRow>
+
+        <SettingRow label="空闲时自动安装" desc={snapshot.installed ? "安装包准备好后，等会话、任务结束且文件已保存时自动重启升级" : "便携版请手动下载并替换"}>
+          <ToggleSwitch
+            label="空闲时自动安装"
+            checked={preferences.autoInstall}
+            disabled={!snapshot.installed}
+            onChange={(checked) => {
+              void updates.savePreferences({ autoInstall: checked })
                 .then(() => setError(""))
                 .catch((e: unknown) => setError(String(e)));
             }}
@@ -274,6 +287,9 @@ export function UpdateSettings({
               下载 {snapshot.available.version}
             </ActionButton>
           ) : null}
+          {snapshot.available && snapshot.installed && preferences.autoInstall && (
+            <span className="ml-2 text-ui-caption text-ink-mute">下载完成后将在空闲时自动安装</span>
+          )}
           {snapshot.ready ? (
             <ActionButton
               tone="secondary"
@@ -294,10 +310,13 @@ export function UpdateSettings({
 export function UpdateController({
   updates,
   workbench,
+  watchIdle,
 }: {
   readonly updates: UpdatesService;
   readonly workbench: UpdateExit;
+  readonly watchIdle?: () => () => void;
 }) {
+  useEffect(() => watchIdle?.(), [watchIdle]);
   const open = useStore(updates.state, (s) => s.dialog);
   const snapshot = useStore(updates.state, (s) => s.snapshot);
   const [installing, setInstalling] = useState(false);

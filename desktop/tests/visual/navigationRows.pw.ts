@@ -769,6 +769,12 @@ test("更新页和 MCP 同状态开关使用完全一致的墨滴样式", async 
   const autoDownload = page.getByRole("switch", { name: "自动下载更新", exact: true });
   await expect(autoCheck).toBeChecked();
   await expect(autoDownload).toBeChecked();
+  const autoInstall = page.getByRole("switch", { name: "空闲时自动安装", exact: true });
+  await expect(autoInstall).toBeChecked();
+  expect(await readStyle(autoInstall)).toEqual(await readStyle(autoDownload));
+  await autoInstall.press("Space");
+  await expect(autoInstall).not.toBeChecked();
+  await expect(autoDownload).toBeChecked();
   const checked = await readStyle(autoCheck);
   expect(await readStyle(autoDownload)).toEqual(checked);
   await autoCheck.press("Space");

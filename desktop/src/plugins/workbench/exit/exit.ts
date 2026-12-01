@@ -36,6 +36,13 @@ export class ExitCoordinator implements WorkbenchExit {
     };
   }
 
+  subscribeExitWork(listener: () => void): () => void {
+    const release = [...this.participants.values()].map((item) =>
+      item.subscribeWork?.(listener),
+    );
+    return () => release.forEach((stop) => stop?.());
+  }
+
   getExitWork(reason: ExitReason): readonly string[] {
     const work: string[] = [];
     for (const participant of this.participants.values()) {
@@ -46,7 +53,10 @@ export class ExitCoordinator implements WorkbenchExit {
   }
 
   hasExitWork(reason: ExitReason): boolean {
-    return this.getExitWork(reason).length > 0;
+    for (const item of this.participants.values()) {
+      if (item.describeWork?.(reason)) return true;
+    }
+    return false;
   }
 
   listenForClose(onClose: () => void): () => void {
@@ -80,6 +90,34 @@ export class ExitCoordinator implements WorkbenchExit {
     this.inFlight = true;
     let releaseGate: (() => void) | undefined;
     try {
+      if (request.reason === "idle-update") {
+        if (this.hasExitWork(request.reason)) return false;
+        releaseGate = this.gate.begin();
+        if (!releaseGate) return false;
+        this.releasePendingUpdate = releaseGate;
+        // 同一调用栈内锁住新任务并通知原生更新器。
+        const startedAt = Date.now();
+        await request.prepareUpdate();
+        await Promise.all(
+          [...this.participants.values()].map(async (item) =>
+            item.flushForUpdate?.(),
+          ),
+        );
+        if (this.disposed) throw new Error("更新服务已关闭");
+        const rollback: (() => void)[] = [];
+        try {
+          for (const item of this.participants.values()) {
+            const undo = item.beforeUpdateHandoff?.(request.version, startedAt);
+            if (undo) rollback.push(undo);
+          }
+          this.releasePendingUpdate = undefined;
+          await request.handoff();
+        } catch (error) {
+          for (const undo of rollback.reverse()) undo();
+          throw error;
+        }
+        return true;
+      }
       for (const item of this.participants.values()) {
         if (item.check && !(await item.check())) return false;
       }

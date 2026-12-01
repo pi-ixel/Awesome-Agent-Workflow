@@ -39,6 +39,7 @@ const state = createStore<UpdateState>(() => ({
       autoCheck: true,
       checkIntervalMinutes: 30,
       autoDownload: true,
+      autoInstall: true,
       server: "",
       acceleration: true,
       contribute: true,
@@ -76,6 +77,7 @@ export function UpdateSettingsFixture() {
   const noop = () => Promise.resolve();
   return <UpdateSettings updates={{
     ...updates,
+    watchIdle: () => () => {},
     reloadStatus: noop,
     check: noop,
     download: noop,
@@ -110,6 +112,7 @@ if (new URLSearchParams(window.location.search).has("switch-settings")) {
       if (label !== "scheduledTasks:resources") register();
     },
     workbench: {
+      registerExit: () => () => {},
       register(slot: string, spec: { View: ComponentType }) {
         if (slot === "settings") TraySettings = spec.View;
       },

@@ -1,5 +1,6 @@
 import type { UserMessageItem } from "../../../../src/plugins/project/types.ts";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { nativeMessageImages } from "../../../../src/plugins/project/conversation/snapshotStorage.ts";
 import { IDBFactory } from "fake-indexeddb";
 import {
   createMessageImageHistory,
@@ -11,6 +12,39 @@ const user = (
   text: string,
   attachments?: unknown[],
 ): UserMessageItem => ({ kind: "user", id, text, createdAt: "", attachments });
+
+it("升级等待已发送图片写完，其他会话写入成功不能覆盖失败", async ({
+  onTestFinished,
+}) => {
+  vi.spyOn(nativeMessageImages, "available").mockReturnValue(true);
+  let finishWrite!: () => void;
+  const slowWrite = new Promise<void>((resolve) => {
+    finishWrite = resolve;
+  });
+  const write = vi
+    .spyOn(nativeMessageImages, "write")
+    .mockRejectedValueOnce(new Error("磁盘已满"))
+    .mockReturnValueOnce(slowWrite)
+    .mockResolvedValue(undefined);
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const history = createMessageImageHistory();
+  const items = [user("1", "附图", [image])];
+  await expect(history.save("a", items)).rejects.toThrow("磁盘已满");
+  const saving = history.save("b", items);
+  const flush = history.flushForUpdate();
+  const failed = vi.fn();
+  void flush.catch(failed);
+  await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(failed).not.toHaveBeenCalled();
+  finishWrite();
+  await saving;
+  await expect(flush).rejects.toThrow("磁盘已满");
+  await history.saveFailure.retry();
+  expect(write.mock.calls.map(([scope]) => scope)).toEqual(["a", "b", "a"]);
+  await expect(history.flushForUpdate()).resolves.toBeUndefined();
+});
 it("restores missing images without replacing replay attachments", () => {
   const saved = [user("a", "这是啥", [image])];
   expect(restoreMessageImages([user("replay", "这是啥")], saved)[0]).toEqual(

@@ -155,6 +155,7 @@ export class DesktopWorkbench implements WorkbenchService {
       subscribe: this.subscribe,
       register: this.register.bind(this),
       registerExit: this.registerExit.bind(this),
+      subscribeExitWork: (listener) => this.exit.subscribeExitWork(listener),
       getExitWork: this.getExitWork.bind(this),
       hasExitWork: this.hasExitWork.bind(this),
       requestExit: this.requestExit.bind(this),

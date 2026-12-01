@@ -2,7 +2,7 @@
 export const switchCoverage = {
   "plugins/workbench/ui/settingsContributions.tsx": [["玻璃效果"]],
   "plugins/updates/ui/DesktopUpdate.tsx": [
-    ["自动检查更新"], ["自动下载更新"], ["使用服务器加速下载", "帮助分发更新（仅上传已验证的官方安装包）"],
+    ["自动检查更新"], ["自动下载更新"], ["空闲时自动安装"], ["使用服务器加速下载", "帮助分发更新（仅上传已验证的官方安装包）"],
   ],
   "plugins/scheduledTasks/index.ts": [["关闭窗口时留在托盘"]],
   "plugins/browser/ui/settings.tsx": [["重启后恢复标签"], ["Agent 浏览器控制"]],

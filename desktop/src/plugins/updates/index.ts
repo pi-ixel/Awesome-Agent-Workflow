@@ -12,6 +12,7 @@ export function apply(ctx: Context): void {
     ctx.host.updates,
     ctx.host.shell.openExternal,
     ctx.diagnostics.createLogger("desktop-update"),
+    ctx.host.storage,
   );
   ctx.provide(name, updates);
   // The updater starts with this Fiber, including when the settings view is closed.

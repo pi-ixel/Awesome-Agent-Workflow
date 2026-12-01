@@ -2,6 +2,7 @@ export interface UpdatePreferences {
   autoCheck: boolean;
   checkIntervalMinutes: number;
   autoDownload: boolean;
+  autoInstall: boolean;
   server: string;
   acceleration: boolean;
   contribute: boolean;

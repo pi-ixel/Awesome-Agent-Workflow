@@ -1,3 +1,4 @@
+import { flushTextDrafts } from "../composer/draftStore.ts";
 import type { SessionHandoff } from "../conversation/types.ts";
 import type { SendOptions } from "../conversation/sessionStore.ts";
 import { removeSessionDraft } from "../composer/draftStore.ts";
@@ -44,7 +45,7 @@ import type {
   SessionTarget,
 } from "../sessions/types.ts";
 import { SessionForkCreatedError } from "../sessions/types.ts";
-import type { createSessionStore } from "../conversation/sessionStore.ts";
+import { type createSessionStore, flushSavedSessionLog } from "../conversation/sessionStore.ts";
 import { createSessionStatusView } from "../conversation/sessionStatusUiStore.ts";
 import type { createApprovalStore } from "../interactions/approvalStore.ts";
 import type { createElicitationQueue } from "../interactions/elicitationStore.ts";
@@ -87,6 +88,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     | "stopRecovery"
     | "switchAgent"
   > & {
+    flushSessionLogs?(): Promise<void>;
     canDeleteArchivedSession?: (agentKey: string) => boolean;
     deleteArchivedSession?: (
       target: DeleteSessionTarget,
@@ -131,6 +133,7 @@ export class DesktopProject {
   >;
   private detachPreloading?: () => void;
   private stopping = false;
+  private pendingStarts = 0;
   private shutdownTask?: Promise<void>;
   private stopArchive?: () => void;
   private readonly closeParticipants = new Map<
@@ -158,6 +161,7 @@ export class DesktopProject {
     private readonly getLayout: () => WorkbenchLayout | undefined,
     private readonly dialogs: HostDialogs,
     private readonly loggerFactory = createLogger,
+    private readonly isExiting = () => false,
   ) {
     this.foreground = foregroundOwner.view;
     this.composer = composerOwner.service;
@@ -239,9 +243,10 @@ export class DesktopProject {
         startNewSession: this.startNewSession.bind(this),
         showConversation: this.showConversation.bind(this),
         runBackgroundPrompt: (request, observe) => {
-          if (this.stopping || !this.operations.runBackgroundPrompt)
+          if (this.stopping || this.isExiting() || !this.operations.runBackgroundPrompt)
             return Promise.reject(new Error("后台会话当前不可用"));
-          return this.operations.runBackgroundPrompt(request, observe);
+          const start = this.operations.runBackgroundPrompt;
+          return this.startSessionWork(() => start(request, observe));
         },
         backgroundPromptOptions: (path, agentId) =>
           this.operations.backgroundPromptOptions?.(path, agentId) ?? Promise.reject(new Error("后台会话当前不可用")),
@@ -279,7 +284,7 @@ export class DesktopProject {
         registerSessionTools: (provider) => this.operations.registerSessionTools(provider),
         openPluginSession: (options) => {
           this.assertOpen();
-          return this.operations.openPluginSession(options);
+          return this.startSessionWork(() => this.operations.openPluginSession(options));
         },
         closePluginSession: (target) =>
           this.operations.closePluginSession?.(target) ?? Promise.resolve(),
@@ -619,11 +624,18 @@ export class DesktopProject {
   }
   openSession(path: string, options?: OpenSessionOptions) {
     this.assertOpen();
-    return this.operations.openSession(path, options);
+    if (this.isExiting()) return Promise.resolve(null);
+    return this.startSessionWork(() => this.operations.openSession(path, options));
+  }
+  private async startSessionWork<T>(start: () => Promise<T>): Promise<T> {
+    if (this.isExiting()) throw new Error("Desktop 正在退出");
+    this.pendingStarts++;
+    try { return await start(); }
+    finally { this.pendingStarts--; }
   }
   recoverSession(target: SessionTarget): Promise<void> {
     this.assertOpen();
-    return this.operations.recoverSession(target);
+    return this.startSessionWork(() => this.operations.recoverSession(target));
   }
   stopRecovery(target: SessionTarget): Promise<void> {
     this.assertOpen();
@@ -691,12 +703,13 @@ export class DesktopProject {
     this.assertOpen();
     return this.foregroundOwner.activity.subscribe(listener);
   }
-  hasRunningSessions(): boolean {
-    return this.operations.hasRunningSessions();
+  hasRunningSessions(includePending = false): boolean {
+    return (includePending && this.pendingStarts > 0) || this.operations.hasRunningSessions(includePending);
   }
   prepareExit(reason: ExitReason, force: boolean): void | Promise<void> {
     const { session, approval } = this.foregroundOwner.view;
     const active = session.getState();
+    if (reason === "idle-update") return this.flushForUpdate();
     if (reason === "update") {
       const save = active.flushSessionLog();
       return save ? save.then(() => this.closeProjects({ force })) : this.closeProjects({ force });
@@ -707,6 +720,19 @@ export class DesktopProject {
       if (item.kind === "permission") approvals.cancelPermission(item.id);
       else approvals.cancelQuestions(item.id);
     }
+  }
+  private async flushForUpdate(): Promise<void> {
+    flushTextDrafts();
+    if (this.operations.flushSessionLogs) await this.operations.flushSessionLogs();
+    else await flushSavedSessionLog(this.foregroundOwner.view.session);
+    await Promise.all([
+      this.messageImages.flushForUpdate(),
+      this.composerOwner.imageDrafts.flushForUpdate(),
+    ]);
+    const managed = managedProjectStorage();
+    await managed?.flush();
+    const error = this.annotationOwner.composer.getState().error || managed?.configurationError() || managed?.conversationError();
+    if (error) throw new Error(error);
   }
   busySessionIds(agentKey?: string, path?: string): ReadonlySet<string> {
     return this.operations.busySessionIds(agentKey, path);
@@ -770,6 +796,7 @@ export class DesktopProject {
     attachments?: readonly ContentBlock[],
     options?: SendOptions,
   ): boolean {
+    if (this.isExiting()) return false;
     const session = this.session(target);
     return (
       !session.disposed &&
@@ -782,6 +809,7 @@ export class DesktopProject {
     attachments?: readonly ContentBlock[],
     ...options: [options?: SendOptions]
   ): boolean {
+    if (this.isExiting()) return false;
     // During promotion, ACP can already have an ID while the foreground still
     // owns the draft scope. Route the early supplement through that exact view.
     const foreground = this.currentForeground(target);
@@ -799,6 +827,7 @@ export class DesktopProject {
     attachments?: readonly ContentBlock[],
     options?: SendOptions,
   ): boolean {
+    if (this.isExiting()) return false;
     const session = this.session(target);
     return (
       !session.disposed &&

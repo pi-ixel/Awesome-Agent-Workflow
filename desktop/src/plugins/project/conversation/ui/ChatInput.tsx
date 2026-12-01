@@ -270,6 +270,7 @@ export function ChatInput({
   const [loadingImage, setLoadingImage] = useState(false);
   const [loadedStorage, setLoadedStorage] = useState<ImageDraftStorage>();
   const imagesLoaded = !imageStorage || loadedStorage === imageStorage;
+  const importedSnapshot = useRef<ImageDrafts | undefined>(undefined);
   const imagesRef = useRef<ImageDrafts>({});
   useEffect(() => {
     if (!imageStorage) return;
@@ -299,6 +300,7 @@ export function ChatInput({
   useEffect(() => {
     if (!imageStorage || !imagesLoaded) return;
     imagesRef.current = imagesByScope;
+    if (imagesByScope === importedSnapshot.current) return;
     void imageStorage.save(imagesByScope).then(
       () => setImageSaveFailed(false),
       () => setImageSaveFailed(true),
@@ -382,15 +384,27 @@ export function ChatInput({
     if (disabled || loadingImage || !imagesLoaded) return;
     const scope = imageScope;
     setLoadingImage(true);
-    try {
+    const imported = (async () => {
       const added = await readImageFiles(files);
       const combined = [...(imagesRef.current[scope] ?? []), ...added];
       const error = imageLimitError(combined);
       if (error) throw new Error(error);
       const next = { ...imagesRef.current, [scope]: combined };
       imagesRef.current = next;
+      importedSnapshot.current = next;
       setImagesByScope(next);
+      try {
+        await imageStorage?.save(next);
+        setImageSaveFailed(false);
+      } catch (error) {
+        setImageSaveFailed(true);
+        throw error;
+      }
       setAttachmentError(null);
+    })();
+    imageStorage?.trackImport?.(imported);
+    try {
+      await imported;
     } catch (error) {
       setAttachmentError(
         error instanceof Error ? error.message : "图片读取失败",

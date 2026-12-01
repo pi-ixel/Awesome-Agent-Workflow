@@ -258,7 +258,7 @@ export interface ProjectSessions extends Pick<
     onProgress?: AgentSwitchProgressListener,
   ): Promise<void>;
   subscribeSessionActivity(listener: ForegroundSessionListener): () => void;
-  hasRunningSessions(): boolean;
+  hasRunningSessions(includePending?: boolean): boolean;
   busySessionIds(agentKey?: string, path?: string): ReadonlySet<string>;
   runtimeDebugSnapshot(): readonly ProjectRuntimeDebugEntry[];
 }
