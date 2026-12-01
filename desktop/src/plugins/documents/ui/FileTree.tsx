@@ -1,6 +1,6 @@
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
-import { ActionButton } from "../../../shared/ui/controls.tsx";
+import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
 import type { FileEntry } from "../../host/types.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { CollapsibleTreePane } from "../../../shared/ui/TreeMotion.tsx";
@@ -85,6 +85,7 @@ import {
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
 import { getWatchPaths, useFileTreeData } from "./file-tree/useFileTreeData.ts";
 import { useFileSearchIndex } from "./file-tree/useFileSearchIndex.ts";
+import { useNativeFileSearch } from "./file-tree/useNativeFileSearch.ts";
 import {
   useStickyFolders,
   type StickyFolderItem,
@@ -340,18 +341,29 @@ export function FileTree({
 
   const normalizedQuery = fileSearchQuery.trim().toLowerCase();
   const hasFileSearchQuery = normalizedQuery.length > 0;
-  const search = useFileSearchIndex({
-    documents,
+  const openNativeSearch = isRemoteProjectPath(root) ? undefined : documents.openFileSearch;
+  const nativeSearch = useNativeFileSearch({
+    open: openNativeSearch,
     root,
-    enabled: hasFileSearchQuery,
+    query: treeVisible ? normalizedQuery : "",
     refreshVersion: searchRefreshVersion,
   });
+  const fallbackSearch = useFileSearchIndex({
+    documents,
+    root,
+    enabled: hasFileSearchQuery && !openNativeSearch,
+    refreshVersion: searchRefreshVersion,
+  });
+  const search = openNativeSearch ? nativeSearch : fallbackSearch;
+  const hasNativeSearchProgress = !!openNativeSearch && nativeSearch.loading;
 
   const searchRows = useMemo<FileTreeRow[]>(() => {
     if (!hasFileSearchQuery) return [];
     return search.entries
-      .filter((entry) =>
-        entry.relativePath.toLowerCase().includes(normalizedQuery),
+      .filter(
+        (entry) =>
+          openNativeSearch ||
+          entry.relativePath.toLowerCase().includes(normalizedQuery),
       )
       .map((entry) => ({
         type: entry.directory ? ("directory" as const) : ("file" as const),
@@ -365,7 +377,7 @@ export function FileTree({
         loading: false,
         error: null,
       }));
-  }, [hasFileSearchQuery, normalizedQuery, search.entries]);
+  }, [hasFileSearchQuery, normalizedQuery, openNativeSearch, search.entries]);
 
   const visibleRows = useMemo(() => {
     if (hasFileSearchQuery) {
@@ -843,9 +855,18 @@ export function FileTree({
                   placeholder="搜索文件…"
                   value={fileSearchQuery}
                   onChange={setFileSearchQuery}
-                  className="w-full [&_input]:pr-7 [&_input::-webkit-search-cancel-button]:hidden"
+                  className={`w-full [&_input::-webkit-search-cancel-button]:hidden ${hasNativeSearchProgress ? "[&_input]:pr-12" : "[&_input]:pr-7"}`}
                   compact
                 />
+                {hasNativeSearchProgress ? (
+                  <span
+                    role="status"
+                    aria-label="正在搜索文件"
+                    className="pointer-events-none absolute right-8 top-1/2 flex -translate-y-1/2 text-ink-subtle"
+                  >
+                    <Spinner className="ui-icon-12" />
+                  </span>
+                ) : null}
                 {fileSearchQuery.length > 0 ? (
                   <IconButton
                     iconSize="compact"
@@ -981,9 +1002,14 @@ export function FileTree({
                       hasFileSearchQuery ? search.error : blockingRootError
                     }
                     showInitialLoading={
-                      showInitialLoading ||
-                      (hasFileSearchQuery && search.loading && !search.loaded)
+                      !hasFileSearchQuery || !openNativeSearch
+                        ? showInitialLoading ||
+                          (hasFileSearchQuery &&
+                            fallbackSearch.loading &&
+                            !fallbackSearch.loaded)
+                        : false
                     }
+                    waitingForSearch={hasNativeSearchProgress}
                     rows={visibleRows}
                     virtualItems={virtualItems}
                     listRef={handleListRef}
