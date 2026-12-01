@@ -325,6 +325,8 @@ describe("Remote project FileTree + FilePreview end-to-end self-test", () => {
       () => remoteProvider,
     );
     const documents = createDocuments(files, createLogger("documents-test"));
+    const openNativeSearch = vi.fn();
+    documents.openFileSearch = openNativeSearch;
 
     // 先渲染 Alice 远程项目的 FileTree
     const { rerender } = render(
@@ -381,7 +383,16 @@ describe("Remote project FileTree + FilePreview end-to-end self-test", () => {
       expect(screen.getByText(/HELLO FROM BOB REMOTE/)).toBeTruthy();
     });
 
+    fireEvent.change(screen.getByRole("searchbox", { name: "搜索文件" }), {
+      target: { value: "BOB-ONLY" },
+    });
+    await waitFor(() => {
+      expect(screen.getByText("bob-only.ts")).toBeVisible();
+      expect(screen.queryByRole("treeitem", { name: /README.txt/ })).toBeNull();
+    });
+
     // 本地 panelService 从未被误调用
+    expect(openNativeSearch).not.toHaveBeenCalled();
     expect(localPanel.directory).not.toHaveBeenCalled();
     expect(localPanel.preview).not.toHaveBeenCalled();
     expect(localPanel.watch).not.toHaveBeenCalled();

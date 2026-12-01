@@ -1,5 +1,5 @@
 import { getAllByHint, findByHint } from "../helpers/hintQueries.ts";
-import type { GitSnapshot } from "../../src/plugins/host/types.ts";
+import type { FileSearchPage, FileSearchSession, GitSnapshot } from "../../src/plugins/host/types.ts";
 import { readTestLayout, useRightPanelStore } from "../helpers/layout.ts";
 import { openAnnotation } from "../../src/plugins/project/conversation/ui/openAnnotation.ts";
 import { createTestDocuments } from "../helpers/documents.ts";
@@ -119,6 +119,105 @@ beforeEach(() => {
 afterEach(() => documents.dispose());
 
 describe("文件树仓库根集成", () => {
+  it("本地搜索先显示首批匹配，改词复用扫描并丢弃迟到的结果", async () => {
+    const root = "D:/program/Awesome-Agent-Workflow";
+    const close = vi.fn().mockResolvedValue(undefined);
+    const match = (name: string) => ({
+      path: `${root}/${name}`,
+      relativePath: name,
+      directory: false,
+    });
+    let resolveLate!: (page: FileSearchPage) => void;
+    const late = new Promise<FileSearchPage>((resolve) => {
+      resolveLate = resolve;
+    });
+    const page = vi.fn<FileSearchSession["page"]>((query, cursor) => {
+      if (query === "h") {
+        return cursor > 0
+          ? late
+          : Promise.resolve({
+              entries: [match("history.ts")],
+              next: 1,
+              more: false,
+              done: false,
+              notice: null,
+            });
+      }
+      return Promise.resolve({
+        entries: [match("demo.html")],
+        next: 2,
+        more: false,
+        done: true,
+        notice: "部分目录读取失败，搜索结果不完整。",
+      });
+    });
+    const open = vi.fn().mockResolvedValue({ page, close });
+    documents.openFileSearch = open;
+    render(<FileTree root={root} onOpen={() => {}} />);
+    const search = screen.getByRole("searchbox", { name: "搜索文件" });
+    fireEvent.change(search, { target: { value: "h" } });
+    expect(screen.getByRole("status", { name: "正在搜索文件" })).toBeVisible();
+    expect(screen.queryByText("没有匹配的文件。")).not.toBeInTheDocument();
+    expect(await screen.findByText("history.ts")).toBeVisible();
+    await waitFor(() => expect(page).toHaveBeenCalledWith("h", 1));
+    expect(screen.getByRole("status", { name: "正在搜索文件" })).toBeVisible();
+    fireEvent.change(search, { target: { value: "HTML" } });
+    expect(await screen.findByText("demo.html")).toBeVisible();
+    expect(page).toHaveBeenCalledWith("html", 0);
+    expect(screen.queryByRole("status", { name: "正在搜索文件" })).not.toBeInTheDocument();
+    expect(screen.getByText("部分目录读取失败，搜索结果不完整。")).toBeVisible();
+    await act(async () => {
+      resolveLate({
+        entries: [match("late.ts")],
+        next: 2,
+        more: false,
+        done: true,
+        notice: null,
+      });
+      await late;
+    });
+    expect(screen.queryByText("late.ts")).not.toBeInTheDocument();
+    expect(open).toHaveBeenCalledExactlyOnceWith(root);
+    fireEvent.click(screen.getByRole("button", { name: "清空文件搜索" }));
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  });
+
+  it("搜索完成才判定零结果，刷新重建索引并释放旧搜索", async () => {
+    const root = "D:/program/Awesome-Agent-Workflow";
+    const close = vi.fn().mockResolvedValue(undefined);
+    let finish!: (page: FileSearchPage) => void;
+    const pending = new Promise<FileSearchPage>((resolve) => {
+      finish = resolve;
+    });
+    const page = vi.fn<FileSearchSession["page"]>().mockReturnValueOnce(pending);
+    page.mockResolvedValue({
+      entries: [],
+      next: 20_000,
+      more: false,
+      done: true,
+      notice: "搜索达到 20000 项上限，结果不完整。",
+    });
+    const open = vi.fn().mockResolvedValue({ page, close });
+    documents.openFileSearch = open;
+    const { unmount } = render(<FileTree root={root} onOpen={() => {}} />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "搜索文件" }), {
+      target: { value: "missing" },
+    });
+    await waitFor(() => expect(page).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("没有匹配的文件。")).not.toBeInTheDocument();
+    await act(async () => {
+      finish({ entries: [], next: 1, more: false, done: true, notice: null });
+      await pending;
+    });
+    expect(screen.getByText("没有匹配的文件。")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "刷新文件树" }));
+    expect(await screen.findByText("搜索达到 20000 项上限，结果不完整。")).toBeVisible();
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(1);
+    unmount();
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+  });
+
   it("顶部菜单打开项目目录，与右键定位条目的动作区分", async () => {
     const open = vi.spyOn(documents, "openInFileManager").mockResolvedValue();
     const root = "D:/program/Awesome-Agent-Workflow";

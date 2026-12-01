@@ -67,6 +67,12 @@ export function createDocuments(
     stat: (path) => read(() => files.stat(path)),
     openInFileManager: (path, action) => read(() => files.openInFileManager(path, action)),
     assetUrl: (path) => disposed ? undefined : files.assetUrl(path),
+    openFileSearch: files.openFileSearch
+      ? (path) => {
+          assertOpen();
+          return files.openFileSearch!(path);
+        }
+      : undefined,
     async directory(path, isCurrent = () => true) {
       assertOpen();
       if (runningDirectories >= DIRECTORY_READ_CONCURRENCY) {

@@ -10,6 +10,25 @@ export interface DirectoryResult {
   truncated: boolean;
 }
 
+export interface FileSearchMatch {
+  path: string;
+  relativePath: string;
+  directory: boolean;
+}
+
+export interface FileSearchPage {
+  entries: FileSearchMatch[];
+  next: number;
+  more: boolean;
+  done: boolean;
+  notice: string | null;
+}
+
+export interface FileSearchSession {
+  page(query: string, cursor: number): Promise<FileSearchPage>;
+  close(): Promise<void>;
+}
+
 export interface FilePreview {
   kind: "image" | "text";
   content: string;
@@ -45,6 +64,7 @@ export interface DocumentFileHost {
   assetUrl(this: void, path: string): string | undefined;
   stat(path: string): Promise<FileEntry>;
   directory(path: string): Promise<DirectoryResult>;
+  openFileSearch?(path: string): Promise<FileSearchSession>;
   preview(path: string): Promise<FilePreview>;
   listWorkspaceFiles(path: string): Promise<readonly string[] | null>;
   saveMarkdown(

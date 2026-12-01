@@ -17,6 +17,9 @@ import type { AcpProxyPolicy } from "./process/transportTypes.ts";
 
 export type {
   FileEntry,
+  FileSearchMatch,
+  FileSearchPage,
+  FileSearchSession,
   DirectoryResult,
   FilePreview,
   WatchPath,

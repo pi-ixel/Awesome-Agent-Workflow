@@ -1,10 +1,10 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import type { DocumentFileHost, RemoteDocumentFileProvider } from "../types.ts";
+import type { DocumentFileHost, FileSearchPage, RemoteDocumentFileProvider } from "../types.ts";
 import { isTauriEnv } from "../adapters/host.ts";
 import { invoke as defaultInvoke, type NativeInvoke } from "../adapters/invoke.ts";
 import { guardPanelRequest, panelService } from "./panelService.ts";
 import { devBridgePost } from "../dev/bridgeClient.ts";
-import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import { isRemoteProjectPath, projectFolderPath } from "../../../shared/panelPaths.ts";
 
 export function createDocumentFileHost(
   isExiting: () => boolean,
@@ -40,6 +40,20 @@ export function createDocumentFileHost(
           ? requireRemote().directory(path)
           : panel.directory(path),
       ),
+    openFileSearch: isTauriEnv()
+      ? (path) =>
+          guardPanelRequest(isExiting, async () => {
+            if (isRemoteProjectPath(path)) throw new Error("远端目录不能启动本地文件搜索");
+            const id = await invoke<number>("panel_file_search_start", { path: projectFolderPath(path) });
+            return {
+              page: (query, cursor) =>
+                guardPanelRequest(isExiting, () =>
+                  invoke<FileSearchPage>("panel_file_search_page", { id, query, cursor }),
+                ),
+              close: () => invoke<void>("panel_file_search_stop", { id }),
+            };
+          })
+      : undefined,
     preview: (path) =>
       guardPanelRequest(isExiting, () =>
         isRemoteProjectPath(path)

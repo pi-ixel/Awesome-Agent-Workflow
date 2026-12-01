@@ -19,6 +19,7 @@ mod desktop_update;
 mod diagnostics;
 pub mod installer_ui;
 pub mod notification_links;
+mod panel_file_search;
 mod panel_files;
 mod panel_git;
 mod panel_git_runtime;
@@ -349,6 +350,9 @@ pub fn run() {
             panel_files::panel_stat,
             panel_files::panel_open_file_manager,
             panel_files::panel_directory,
+            panel_file_search::panel_file_search_start,
+            panel_file_search::panel_file_search_page,
+            panel_file_search::panel_file_search_stop,
             panel_files::panel_preview,
             panel_files::panel_save_markdown,
             panel_files::panel_watch,
