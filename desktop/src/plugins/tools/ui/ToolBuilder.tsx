@@ -1,14 +1,25 @@
+import { useState } from "react";
 import { useStore } from "zustand";
-import { ActionButton } from "../../../shared/ui/controls.tsx";
+import { ActionButton, Listbox } from "../../../shared/ui/controls.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 // 工具面板的输入框外观由 tools.css 提供（那份规则特异性更高），这里挂上共享
 // 样式常量是为了让「编辑框必须走共享规格」的架构守卫能识别到它们。
 import { settingsTextareaClass } from "../../../shared/ui/inputStyles.ts";
+import type { ToolRefinementKind } from "../runtime/guide.ts";
 import { describeViolations } from "../runtime/rules.ts";
 import type { ToolViolation } from "../types.ts";
 import { ToolPath } from "./ToolPath.tsx";
 import type { WorkshopService } from "./workshop.ts";
+
+const REFINEMENT_ITEMS: readonly {
+  readonly kind: ToolRefinementKind;
+  readonly label: string;
+}[] = [
+  { kind: "ui-polish", label: "UI 精修" },
+  { kind: "test-harden", label: "场景与抗压测试" },
+  { kind: "perf-audit", label: "性能自检" },
+];
 
 export function ViolationList({
   problems,
@@ -57,7 +68,6 @@ export function NewToolForm({
   const { brief, busy, note, project, projectsRoot, customRoot } = useStore(
     workshop.state,
   );
-  // 与列表头部同一个口径：自定义根目录优先。两个地方显示不同路径等于骗人。
   const root = customRoot ?? projectsRoot;
   return (
     <section aria-label="开发工具表单" className="build-new">
@@ -84,10 +94,16 @@ export function NewToolForm({
           disabled={!available || busy}
         />
         <div className="build-new-row">
-          {/* 路径本身只展示不打开：它是「源码会落在哪」的答案，完整值可复制。 */}
           <span className="build-target">
-            <span className="build-target-label">目录</span>
-            {root ? <ToolPath path={root} compact /> : <code>默认位置</code>}
+            {root ? (
+              <ToolPath
+                path={root}
+                label={customRoot ? "自定义目录" : "目录"}
+                compact
+              />
+            ) : (
+              <code>默认位置</code>
+            )}
           </span>
           {available && (
             <ActionButton
@@ -151,6 +167,7 @@ export function ProjectDetail({
   onResume: () => void;
 }) {
   const snapshot = useStore(workshop.state);
+  const [skillBinderOpen, setSkillBinderOpen] = useState(false);
   const project = snapshot.project;
   if (!project) return null;
   const check = snapshot.check;
@@ -160,7 +177,7 @@ export function ProjectDetail({
     : snapshot.running
       ? "AI 正在写…"
       : check?.ready
-        ? "可以验收"
+        ? "校验通过"
         : check
           ? "待修复"
           : // 没读出来要看得出是"失败"还是"还没读"：后者等一会儿就好，
@@ -268,7 +285,7 @@ export function ProjectDetail({
           {snapshot.drift && (
             <p className="build-hint">
               {check?.ready
-                ? "项目里的内容跟已安装的那一版不一样了——点「更新到这一版」把内容装进去，否则打开工具看到的还是旧的。"
+                ? "项目内容已变更。更新后会显示新的版本号。"
                 : "项目改过了，但这一版还有必须修的问题——修完再点「更新到这一版」。"}
             </p>
           )}
@@ -315,21 +332,110 @@ export function ProjectDetail({
                 }
               />
             )}
-            {/* 已安装且内容一致 = 这里没有可出货的东西，给个状态说明就够；
-            内容变了（drift）必须还能再装一次，否则提示条指向一个不存在的按钮。 */}
             {snapshot.installed && !snapshot.drift ? (
-              <span className="build-hint">已安装到工具中心</span>
+              <ActionButton
+                tone="secondary"
+                type="button"
+                onClick={() => void workshop.install()}
+                disabled={!check?.ready || snapshot.busy || snapshot.running}
+              >
+                检查更新
+              </ActionButton>
             ) : (
               <ActionButton
                 tone="primary"
                 type="button"
                 onClick={() => void workshop.install()}
-                disabled={!check?.ready}
+                disabled={!check?.ready || snapshot.busy || snapshot.running}
               >
                 {snapshot.drift ? "更新到这一版" : "确认安装"}
               </ActionButton>
             )}
           </div>
+          {!snapshot.running && check?.tool && (
+            <>
+              <div
+                className="build-refine-actions"
+                role="group"
+                aria-label="专项优化"
+              >
+                {REFINEMENT_ITEMS.map(({ kind, label }) => {
+                  const bound = snapshot.refinementSkills[kind];
+                  return (
+                    <ActionButton
+                      key={kind}
+                      tone="ghost"
+                      type="button"
+                      disabled={snapshot.busy}
+                      title={
+                        bound
+                          ? `当前使用个人 Skill：${bound}`
+                          : "使用内置 tool-dev 参考卡"
+                      }
+                      onClick={() =>
+                        void workshop.requestRefinement(project.dir, kind)
+                      }
+                    >
+                      {bound ? `${label} · ${bound}` : label}
+                    </ActionButton>
+                  );
+                })}
+                <ActionButton
+                  tone="ghost"
+                  type="button"
+                  disabled={snapshot.busy}
+                  aria-expanded={skillBinderOpen}
+                  onClick={() => setSkillBinderOpen((open) => !open)}
+                >
+                  {skillBinderOpen ? "收起 Skill 指定" : "指定 Skill"}
+                </ActionButton>
+              </div>
+              {skillBinderOpen && (
+                <div
+                  className="build-refine-skills"
+                  role="region"
+                  aria-label="指定专项优化使用的个人 Skill"
+                >
+                  {REFINEMENT_ITEMS.map(({ kind, label }) => {
+                    const bound = snapshot.refinementSkills[kind] ?? "";
+                    const skillNames =
+                      bound && !snapshot.availableSkills.includes(bound)
+                        ? [bound, ...snapshot.availableSkills]
+                        : snapshot.availableSkills;
+                    const options = [
+                      { value: "", label: "内置默认（tool-dev）" },
+                      ...skillNames.map((name) => ({
+                        value: name,
+                        label: name,
+                      })),
+                    ];
+                    return (
+                      <div key={kind} className="build-refine-skill-row">
+                        <span>{label}</span>
+                        <Listbox
+                          label={`${label} 使用的 Skill`}
+                          value={bound}
+                          options={options}
+                          fullWidth
+                          onChange={(value) =>
+                            workshop.setRefinementSkill(
+                              kind,
+                              value || undefined,
+                            )
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                  <p className="build-hint">
+                    {snapshot.availableSkills.length > 0
+                      ? "已识别本机个人 Skill，绑定后会随工具工坊配置记住；选回「内置默认」即改回 tool-dev 参考卡。"
+                      : "未在个人技能目录（chrys/skills/）发现其他 Skill；放入后刷新列表即可在此指定，当前默认使用内置 tool-dev 参考卡。"}
+                  </p>
+                </div>
+              )}
+            </>
+          )}
         </>
       )}
     </div>

@@ -44,6 +44,31 @@ export const toolVersionsDirName = "versions";
  */
 export const toolStagingPrefix = ".staging-";
 
+/** 开发项目发布时跨过已安装的两代。导入包保持作者给出的版本。 */
+export function projectReleaseVersion(
+  authored: string,
+  installed: readonly (string | undefined)[],
+): string {
+  const parts = (version: string) => version.split(".").map(BigInt);
+  const compare = (left: readonly bigint[], right: readonly bigint[]) => {
+    const index = left.findIndex((part, index) => part !== right[index]);
+    return index < 0 ? 0 : left[index]! > right[index]! ? 1 : -1;
+  };
+  const declared = parts(authored);
+  const latest = installed.reduce<bigint[] | undefined>((highest, version) => {
+    if (!version || !/^\d+\.\d+\.\d+$/.test(version)) return highest;
+    const candidate = parts(version);
+    return !highest || compare(candidate, highest) > 0 ? candidate : highest;
+  }, undefined);
+  if (!latest || compare(declared, latest) > 0) return authored;
+  const next = `${latest[0]}.${latest[1]}.${latest[2]! + 1n}`;
+  if (next.length > 30)
+    throw new Error(
+      "新版本号超过 30 个字符，请先在 manifest.json 中调整版本号。",
+    );
+  return next;
+}
+
 /** 一个工具的运行副本根：`<installed>/<账号>/<id>`。 */
 export async function installedToolRoot(
   io: ToolProjectIO,

@@ -603,6 +603,12 @@ it("导出的包不带身份文件", async () => {
     `${created.dir}/.aaw-project.json`,
     JSON.stringify({ schemaVersion: 1, id: "demo" }),
   );
+  // 项目内 Gherkin / 蒙特卡洛测试脚本放在 .aaw-tests/，导出与运行副本必须跳过。
+  await io.writeTextFile(`${created.dir}/.aaw-tests/run.mjs`, "// test script");
+  await io.writeTextFile(
+    `${created.dir}/.aaw-tests/scenarios.feature`,
+    "Feature: demo",
+  );
   const ioWithFiles: ToolProjectIO = {
     ...io,
     listFiles: (root) =>
@@ -621,5 +627,9 @@ it("导出的包不带身份文件", async () => {
   const exported = await readToolDirFiles(ioWithFiles, created.dir);
   expect(Object.keys(exported.files)).toContain("manifest.json");
   expect(Object.keys(exported.files)).not.toContain(".aaw-project.json");
+  expect(Object.keys(exported.files)).not.toContain(".aaw-tests/run.mjs");
+  expect(Object.keys(exported.files)).not.toContain(
+    ".aaw-tests/scenarios.feature",
+  );
   expect(exported.skipped).toEqual([]);
 });

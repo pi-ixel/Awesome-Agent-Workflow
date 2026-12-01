@@ -8,7 +8,6 @@ import { settingsInputClass } from "../../../shared/ui/inputStyles.ts";
 import type { ToolProjectSummary } from "../runtime/project.ts";
 import type { PersonalTool } from "../types.ts";
 import { ProjectDetail } from "./ToolBuilder.tsx";
-import { ToolPath } from "./ToolPath.tsx";
 import type { WorkshopService } from "./workshop.ts";
 
 /**
@@ -39,15 +38,7 @@ export function ToolProjectList({
     id: string;
     note?: string;
   }>();
-  const {
-    projects,
-    projectsLoading,
-    projectsRoot,
-    customRoot,
-    busy,
-    project: active,
-  } = snapshot;
-  const root = customRoot ?? projectsRoot;
+  const { projects, projectsLoading, busy, project: active } = snapshot;
   const activeKey = active ? pathKey(active.dir) : "";
   /**
    * 展开中的项目即使还没被扫到，也得有一行可展开。
@@ -109,21 +100,9 @@ export function ToolProjectList({
   }
 
   return (
-    <>
+    <div className="build-projects-group">
       <div className="build-projects-head">
-        <span>{rows.length} 个项目</span>
-        {/* 根目录是项目落在哪的唯一取值：这里只回答"它是什么"。
-            改它的按钮在上面的新建表单里——那条头部在没有项目时压根不渲染，
-            而"一个项目都没有"正是最想换目录的时候。 */}
-        {root ? (
-          <ToolPath
-            path={root}
-            label={customRoot ? "自定义根目录" : "根目录"}
-            compact
-          />
-        ) : (
-          <span>根目录：AAW 数据目录 / tools / projects</span>
-        )}
+        <span>已有项目 · {rows.length}</span>
       </div>
       <ul aria-label="工具项目" className="build-projects">
         {rows.map((project) => {
@@ -184,7 +163,7 @@ export function ToolProjectList({
               {!expanded && (
                 <div className="build-project-actions">
                   <ActionButton
-                    tone="primary"
+                    tone="secondary"
                     type="button"
                     disabled={busy || !!project.broken}
                     onClick={() => void workshop.resume(project.dir)}
@@ -192,7 +171,7 @@ export function ToolProjectList({
                     继续开发
                   </ActionButton>
                   <ActionButton
-                    tone="secondary"
+                    tone="ghost"
                     type="button"
                     disabled={!selectable}
                     onClick={() => onPreview(project.dir)}
@@ -332,6 +311,6 @@ export function ToolProjectList({
           );
         })}
       </ul>
-    </>
+    </div>
   );
 }

@@ -14,7 +14,31 @@ import {
   type RuleId,
 } from "./rules.ts";
 import { toolCapabilities, toolContractVersion } from "./contract.ts";
+import {
+  defaultGuideModuleDocs,
+  guideModuleIds,
+  type GuideModuleId,
+} from "./skillAssets.ts";
 import type { ToolViolation } from "../types.ts";
+
+export { guideModuleIds, type GuideModuleId };
+
+export interface GuideModulesConfig {
+  readonly "ui-craft": boolean;
+  readonly testing: boolean;
+  readonly perf: boolean;
+}
+
+export const defaultGuideModules: GuideModulesConfig = {
+  "ui-craft": true,
+  testing: true,
+  perf: true,
+};
+
+export interface GuideComposeOptions {
+  readonly modules?: Partial<GuideModulesConfig>;
+  readonly moduleDocs?: Partial<Record<GuideModuleId, string>>;
+}
 
 export interface ToolGuideContext {
   readonly id: string;
@@ -41,16 +65,63 @@ function frameworkFileList(): string {
 }
 
 /**
+ * 将独立模块文档拼进 `AGENTS.md` 时把标题降一级（`#` → `##`），代码块内部保持原样。
+ */
+function demoteModuleHeadings(markdown: string): string {
+  const lines = markdown.trim().replace(/\r\n/g, "\n").split("\n");
+  let inFence = false;
+  return lines
+    .map((line) => {
+      if (/^```/.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (!inFence && /^#{1,5}\s+/.test(line)) {
+        return `#${line}`;
+      }
+      return line;
+    })
+    .join("\n");
+}
+
+function composeGuideText(
+  coreBody: string,
+  context: ToolGuideContext,
+  options?: GuideComposeOptions,
+): string {
+  const resolvedModules: GuideModulesConfig = {
+    ...defaultGuideModules,
+    ...(options?.modules?.["ui-craft"] !== undefined
+      ? { "ui-craft": options.modules["ui-craft"] }
+      : {}),
+    ...(options?.modules?.testing !== undefined
+      ? { testing: options.modules.testing }
+      : {}),
+    ...(options?.modules?.perf !== undefined
+      ? { perf: options.modules.perf }
+      : {}),
+  };
+  const parts = [applyGuideContext(coreBody.trimEnd(), context)];
+  for (const id of guideModuleIds) {
+    if (!resolvedModules[id]) continue;
+    const raw = options?.moduleDocs?.[id];
+    const source = raw && raw.trim() ? raw : defaultGuideModuleDocs[id];
+    parts.push(demoteModuleHeadings(source));
+  }
+  return `# ${context.name} · AAW 工具项目\n\n${parts.join("\n\n")}\n\n`;
+}
+
+/**
  * 工具项目的 AGENTS.md 正文。
  *
- * 只写"这个项目里必须遵守什么"，不写产品背景——AI 不需要知道 AAW 是什么，
- * 它需要知道往哪写文件、能用什么 API、什么会让安装失败。
+ * 核心契约始终存在；可选质量模块（UI 精修 / 场景与测试 / 性能自检）按 `options.modules`
+ * 决定是否注入，默认全部开启，用户可在开发指导窗口按需取消勾选。
  */
-export function toolGuide(context: ToolGuideContext): string {
-  return `# ${context.name} · AAW 工具项目
-
-${guideBody(context)}
-`;
+export function toolGuide(
+  context: ToolGuideContext,
+  options?: GuideComposeOptions,
+): string {
+  return composeGuideText(guideBody(genericGuideContext), context, options);
 }
 
 /** `guideBody` 正文的第一句。从人读版里定位"写进 AGENTS.md 的那段"从哪开始。 */
@@ -87,36 +158,35 @@ function applyGuideContext(body: string, context: ToolGuideContext): string {
 /**
  * 按一份开发指导正文生成项目的 AGENTS.md。
  *
- * 有正文且能定位到项目段落 → 用它（用户改过的规范跟着生效）；
- * 否则返回 undefined，调用方退回编译模板（`toolGuide`）。
+ * 有正文且能定位到项目段落 → 用它（用户改过的规范跟着生效），并按 `options`
+ * 拼接已启用的专项模块；否则返回 undefined，调用方退回编译模板（`toolGuide`）。
  */
 export function toolGuideFromDoc(
   doc: string,
   context: ToolGuideContext,
+  options?: GuideComposeOptions,
 ): string | undefined {
   const body = guideBodyFromDoc(doc);
   if (body === undefined) return undefined;
-  // 尾部的两个换行与编译模板（`toolGuide`）逐字对齐：默认文档走这条链
-  // 时产出的 AGENTS.md 必须和模板一字不差，否则"没改过文档"也会表现为
-  // "所有项目的 AGENTS.md 都变了"。
-  return `# ${context.name} · AAW 工具项目\n\n${applyGuideContext(body, context)}\n\n`;
+  return composeGuideText(body, context, options);
 }
 
 /**
- * 人读版：工具中心里那份「开发指导」窗口的正文。
+ * 人读版：工具中心里那份「开发指导」窗口的「总规范」正文。
  *
- * 与 `toolGuide()` 共用 `guideBody()`，所以窗口里看到的内容和写进项目
- * `AGENTS.md`、AI 技能目录的文字永远一致——两处各写一份，迟早会互相矛盾。
+ * 与 `toolGuide()` 共用 `guideBody()`；其余三份专项模块（UI 精修 / 场景与测试 /
+ * 性能自检）在窗口顶部各有独立标签页，可单独编辑，也可按需开关是否写入 `AGENTS.md`。
  */
 export function toolGuideMarkdown(): string {
   return `# 工具开发指导
 
-这份文档既是给人看的手册，也是平台写进工具项目 \`AGENTS.md\` 和 AI 技能目录的同一份规范。你看到的和 AI 读到的是同一段文字。
+这份文档既是给人看的手册，也是平台写进工具项目 \`AGENTS.md\` 和 AI 技能目录的核心契约。顶部标签栏的「UI 精修」「场景与测试」「性能自检」三个专项模块可独立编辑，并可自由勾选是否注入 \`AGENTS.md\`（例如赶进度时可临时关闭测试模块）。
 
 ## 从这里开始
 
 - **做一个新工具**：工具中心 →「开发工具」→ 写下需求 → 开始做。
 - **改一个已有的**：同一个标签页里点项目的「继续开发」。
+- **按需裁剪规范**：切换到「UI 精修」「场景与测试」「性能自检」标签，可开关「写入 AGENTS.md」控制 AI 默认执行哪些环节。
 - **做完了**：面板会自动校验，通过后点「确认安装」。
 - **不想让 AI 做**：项目目录里的 \`manifest.json\` 与 \`index.html\` 就是全部源码，直接改，改完点「我改完了，重新校验」。
 
@@ -166,6 +236,7 @@ function guideBody(context: ToolGuideContext): string {
 - \`src/\`：可选，你的源码。平台不读它、不校验它，带不带由你决定
 - \`bin/\`：可选，L3 的运行时（可执行文件 + 它自己的依赖）。清单里写 \`"runtime": { "kind": "process", … }\`
 - \`NOTES.md\`：可选，写设计取舍
+- \`.aaw-tests/\`：可选，存放本地自动化测试脚本。**安装运行副本与导出源码 ZIP 时平台会自动跳过它**，只留在开发目录里供迭代回归
 - \`AGENTS.md\`：本文件，平台生成；你没有它也不许自己新建（见下节 R9）
 - \`.aaw-project.json\`：平台记录的创建身份（创建这个工具时的 \`id\`）。**不要删、不要改，也不要把它带进导出的包**——R1 靠它判断 \`id\` 有没有被改过；导出时平台会自动跳过它
 
@@ -289,7 +360,15 @@ L3 里 \`store\` / \`sharedStore\` / \`secrets\` / \`settings\` 这四项**必�
   "icon": "表",
   "html": "",
   "actions": [
-    { "id": "run", "description": "一句话说明", "inputSchema": { "type": "object", "properties": {} } }
+    {
+      "id": "format-json",
+      "description": "格式化输入的 JSON 文本，返回缩进后的文本，不写入文件。",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "text": { "type": "string" } },
+        "required": ["text"]
+      }
+    }
   ],
   "settingsSchema": [
     { "id": "indent", "label": "缩进空格数", "type": "number", "default": 2, "min": 0, "max": 8 }
@@ -300,7 +379,9 @@ L3 里 \`store\` / \`sharedStore\` / \`secrets\` / \`settings\` 这四项**必�
 - **必填**：\`schemaVersion\`（固定 1）、\`id\`、\`name\`（不超过 60 字）、\`version\`，以及界面本身（写在 \`index.html\`）。其余字段全部可选。
 - \`id\`：项目里已经定好，**不要改**（R1）。平台在项目目录的 \`.aaw-project.json\` 里记着它创建时的值，改清单里的 \`id\` 会被校验拦下（真要换身份，用「开发工具」列表里的「改名」，它会连目录和会话记录一起改）。命名规则：小写字母或数字开头，只能含小写字母、数字、点和短横，最长 64（如 \`json-formatter\`）。新建工具时按此规则自拟。
 - \`html\`：**项目里留空即可**——运行时以 \`index.html\` 文件为准，界面只写 index.html 一处，避免两份不同步。只有在没有项目目录、直接交付一个 JSON 包时，才把整页 HTML 转义进这个字符串（引号、换行、反斜杠都要转义，手写极易错，建议用脚本生成）。
-- \`icon\`：可选，1–2 个字符（一个 emoji 或字母/汉字），缺省取名称首字。
+- \`version\`：使用三段数字，例如 \`1.0.0\`。开发工坊更新已有工具时，作者预先填写的更高版本会保留。沿用当前版本时，平台为有变化的内容递增补丁号，并同步到项目清单。
+- \`icon\`：可选，**1–2 个 Unicode 码位**的字形，**必须与工具核心功能直接对应**（例如 JSON/结构化用 \`{}\`、搜索正则用 \`🔍\`、表格统计用 \`📊\`、时间定时用 \`⏱\`、笔记速记用 \`📝\`、剪贴板用 \`📋\`、加解密哈希用 \`🔐\`、接口网络用 \`🌐\`、文件批处理用 \`📂\`、颜色图像用 \`🎨\`、计算换算用 \`🧮\`）。严禁所有工具千篇一律填 \`🔧\`/\`⚡\`/\`✨\`，也严禁填图片 URL、SVG、文件路径或超过 2 码位的复合 ZWJ Emoji（如 \`🛠️\` 会被校验忽略并退回名称首字）。发布前在预览标题、工具中心与启动器核对图标与功能是否一眼可辨。
+- \`actions\`：可选，声明 AI 能调用的具体功能。\`id\` 用有意义的英文动词短语，\`description\` 写清处理什么输入、返回什么结果，以及是否会写入文件、覆盖数据或发送请求。用 \`inputSchema\` 列出参数及必填项。发布前展开预览中的「AI 动作」，逐项核对用途和字段。
 - \`settingsSchema\`：可选。\`type\` 只能是 text / number / boolean / select；select 的 \`options\` 是 \`{ "label": "显示名", "value": "值" }\` 数组。
 - \`background\`：可选。声明常驻/定时才写：\`{ "reason": "剪切板历史", "schedule": true }\`（\`schedule\` 省略表示只常驻不定时）。
 - \`build\`：可选，L2 的构建声明：\`{ "entry": "src/main.js", "out": "app.js", "command": "npm run bundle" }\`。**运行只认 \`out\`**；\`entry\` / \`command\` 是给人看的备注，平台不读、不执行、不检查文件是否存在。
@@ -352,17 +433,10 @@ L3 里 \`store\` / \`sharedStore\` / \`secrets\` / \`settings\` 这四项**必�
 
 ${ruleTable()}
 
-## 交付流程
-
-1. 界面写 \`index.html\`，其余声明写 \`manifest.json\`（\`html\` 留空）。
-2. 用户在工具中心面板看校验结果：保存文件后回到面板即可，必要时点「我改完了，重新校验」。
-3. 校验回给你的条目分两级：\`必须修\`（= 红线表里的 block）就按"怎么改"修掉，\`建议\`（warn）按情况采纳。
-4. 校验通过后平台生成预览，用户点验收才真正安装。
-5. 不要为了让校验通过而删掉功能；宁可改实现方式。
-
 ## 自检（提交前逐条过）
 
 - [ ] 交付的功能范围就是用户确认过的，没有私自加减
+- [ ] 清单 \`icon\` 与工具核心功能语义匹配（1–2 个码位，未使用泛化装饰符号）
 - [ ] 没有覆盖或伪造任何 \`window.aaw*\` 注入，也没有把内核框架文件带进工具包
 - [ ] 清单里没有 \`preload\` 字段；带依赖时 \`build.out\` 指向的产物确实在目录里
 - [ ] 如果声明了 \`runtime\`：\`bin/\` 里的可执行文件是用户自己放进去的（你生成不了二进制），并且确认过来源
@@ -390,7 +464,7 @@ function skillDocument(body: string): string {
   return `---
 name: tool-dev
 version: "1.0.0"
-description: 在 AAW 平台上开发个人工具的完整规范。当用户说"我想要一个能……的工具"、需要新建或修改工具项目、或工具校验失败需要修复时使用。包含动手前先与需求方对齐的方法论、工具能做什么（文本处理、剪切板、文件、留存、接口请求等场景）、项目结构、清单字段、宿主接口、内核约束（R9）、红线与交付前自检。
+description: 在 AAW 平台上开发个人工具的完整规范。当用户说"我想要一个能……的工具"、需要新建或修改工具项目、或工具校验失败需要修复时使用。包含需求对齐、项目结构、清单字段与功能语义图标、宿主接口、内核约束（R9）、红线及已启用的质量模块规范。
 ---
 
 ${body}
@@ -410,20 +484,22 @@ const genericGuideContext: ToolGuideContext = {
 };
 
 /** 编译模板版。 */
-export function toolGuideSkill(): string {
-  return skillDocument(toolGuide(genericGuideContext));
+export function toolGuideSkill(options?: GuideComposeOptions): string {
+  return skillDocument(toolGuide(genericGuideContext, options));
 }
 
 /**
  * 按一份开发指导正文生成技能目录的 `SKILL.md`。
  *
- * 用户改过指导窗口的正文后，普通会话里 AI 做工具也该按改过的规范来——
- * 与 AGENTS.md 同一条传播链，同一个回退（定位不到项目段落就退编译模板）。
+ * 用户改过指导窗口的正文或模块开关后，普通会话里 AI 做工具也按同一配置生效。
  */
-export function toolGuideSkillFromDoc(doc: string): string {
+export function toolGuideSkillFromDoc(
+  doc: string | undefined,
+  options?: GuideComposeOptions,
+): string {
   const body =
-    toolGuideFromDoc(doc, genericGuideContext) ??
-    toolGuide(genericGuideContext);
+    (doc ? toolGuideFromDoc(doc, genericGuideContext, options) : undefined) ??
+    toolGuide(genericGuideContext, options);
   return skillDocument(body);
 }
 
@@ -450,4 +526,59 @@ export function acceptedMessage(tool: {
   readonly version: string;
 }): string {
   return `校验通过：${tool.name} v${tool.version} 已生成预览，等用户验收。`;
+}
+
+export type ToolRefinementKind = "ui-polish" | "test-harden" | "perf-audit";
+
+export interface CustomRefinementSkill {
+  readonly name: string;
+  readonly path?: string;
+}
+
+/** 工坊一键专项优化的结构化指令：发给当前工具项目的会话。 */
+export function refinementMessage(
+  kind: ToolRefinementKind,
+  context: ToolGuideContext,
+  skillDir?: string,
+  customSkill?: CustomRefinementSkill,
+): string {
+  const label =
+    kind === "ui-polish"
+      ? "UI 精修"
+      : kind === "test-harden"
+        ? "全场景与抗压测试"
+        : "性能与资源自检";
+  if (customSkill && customSkill.name.trim()) {
+    const skillRef = customSkill.path
+      ? `\`${customSkill.path}/SKILL.md\``
+      : `技能 \`${customSkill.name}\``;
+    return `请优先读取并严格遵循用户指定的个人技能「${customSkill.name}」（${skillRef}），对当前工具「${context.name}」（id: \`${context.id}\`）执行 **${label}**。
+要求：
+1. 按该个人技能的规范与流程完成优化或验证；
+2. 不破坏工具项目 \`AGENTS.md\` 中的平台红线（R1–R10）与 \`window.aaw*\` 契约；
+3. 如有测试脚本，请放在 \`.aaw-tests/\` 下（平台安装与导出时会自动忽略）；
+4. 完成后在回复末尾给出改动与验证摘要。`;
+  }
+  const asset = (relativePath: string) =>
+    skillDir
+      ? `\`${skillDir}/${relativePath}\``
+      : `\`tool-dev\` 技能目录的 \`${relativePath}\``;
+  if (kind === "ui-polish") {
+    return `请先读取参考卡 ${asset("references/ui-craft.md")}，然后对当前工具「${context.name}」（id: \`${context.id}\`）做一次 **UI 精修**：
+1. **图标语义对齐**：核对 \`manifest.json\` 的 \`icon\`（1–2 个 Unicode 码位）是否准确表达本工具核心功能，拒绝泛化装饰符号；页面内按钮图标统一用单色线性内联 SVG（\`stroke="currentColor"\`），不堆砌彩色 Emoji，纯图标按钮补齐 \`aria-label\` 与 \`title\`。
+2. **双视口排版**：确保右栏窄窗（360px）不横向溢出、操作栏自然折行，独立宽窗（880px+）行宽与留白克制（4px/8px 间距节奏）；宽表格/代码区独立 \`overflow-x: auto\`，数值与代码用等宽字体配 \`tabular-nums\`。
+3. **语义配色与交互七态**：收敛为「1 主色 + 中性灰阶 + 3 状态色」并支持 \`prefers-color-scheme\` 明暗自适应；补齐 Hover / Active / Focus-visible / Loading / Disabled / Empty / Error 七态与 140–200ms 过渡（尊重 \`prefers-reduced-motion\`），高频操作配快捷键与复制即时反馈。
+改完后保持全部红线通过，并在回复末尾给出改动摘要。`;
+  }
+  if (kind === "test-harden") {
+    return `请先读取参考卡 ${asset("references/testing-gherkin-mc.md")} 与标准测试基座 ${asset("scripts/aaw-test-harness.mjs")}，然后对当前工具「${context.name}」（id: \`${context.id}\`）执行 **全场景与抗压测试**：
+1. 在 \`.aaw-tests/\` 下编写并运行 **Gherkin 场景测试**（覆盖主路径、空/超长/非法/特殊字符边界、异常取消、持久化恢复、\`window.aawActions\` 与按钮同源幂等）。
+2. 运行 **用户行为蒙特卡洛模拟**（固定随机种子，至少 100 轮随机点击/连点防重入/乱序切换/极端输入），断言 0 未捕获异常且核心状态不变量成立。
+3. 直接修复测试暴露出的所有问题并重跑至全绿；测试脚本保留在 \`.aaw-tests/\`（平台打包会自动忽略），回复末尾附「质量交付卡」（场景数、蒙特卡洛轮数/种子/异常数、修复项）。`;
+  }
+  return `请先读取参考卡 ${asset("references/perf-hygiene.md")}，然后对当前工具「${context.name}」（id: \`${context.id}\`）做一次 **性能与资源自检**：
+1. **防阻塞**：高频输入（搜索/格式化/正则等）加防抖，大文本/大列表避免一次性拼接大量 DOM 节点，确保 \`aawActions\` 20 秒内返回且结果 ≤ 512 KB。
+2. **防泄漏**：检查 \`setInterval\`/\`setTimeout\`、\`aawBus.on\`、\`aawFiles.onDrop\` 与动态列表事件监听，避免重复绑定或未清理。
+3. **存储安全**：\`aawStore\` 写入包裹 \`try/catch\`，历史类数据设上限防止触达 256 KB 单值 / 5 MB 总量报错，超限时给出清晰中文提示。
+修复发现的问题后，在回复末尾给出自检与优化摘要。`;
 }

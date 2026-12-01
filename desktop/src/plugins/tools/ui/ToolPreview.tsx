@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import type { ToolPackage } from "../types.ts";
 import { toolFramePolicy } from "../runtime/policy.ts";
 import { toolSettingsScript } from "../runtime/settings.ts";
+import { toneOf, toolGlyph } from "./mark.ts";
 
 /**
  * 预览里的第一段脚本：把工具的 console 与未捕获异常转到宿主。
@@ -60,8 +61,10 @@ export function ToolPreview({
 }) {
   const [logs, setLogs] = useState<readonly PreviewLog[]>([]);
   const [showLogs, setShowLogs] = useState(!embedded);
+  const [showActions, setShowActions] = useState(false);
   const [nonce, setNonce] = useState(0);
   const list = useRef<HTMLDivElement>(null);
+  const actionsId = useId();
   const errors = logs.filter((entry) => entry.level === "error").length;
 
   useEffect(() => {
@@ -101,8 +104,14 @@ export function ToolPreview({
           </ActionButton>
         )}
         <div className="preview-title">
+          <span
+            className={`tool-runtime-mark ${toneOf(tool.id)}`}
+            aria-hidden="true"
+          >
+            {toolGlyph(tool)}
+          </span>
           <h2>{tool.name}</h2>
-          <span>v{tool.version} · 预览</span>
+          <span className="preview-version">v{tool.version} · 预览</span>
         </div>
         <div className="preview-actions">
           <ActionButton
@@ -115,6 +124,15 @@ export function ToolPreview({
             }}
           >
             {onReload ? "重新读取" : "重新载入"}
+          </ActionButton>
+          <ActionButton
+            tone="ghost"
+            type="button"
+            aria-expanded={showActions}
+            aria-controls={actionsId}
+            onClick={() => setShowActions((value) => !value)}
+          >
+            AI 动作 · {tool.actions?.length ?? 0}
           </ActionButton>
           <ActionButton
             tone="ghost"
@@ -141,20 +159,62 @@ export function ToolPreview({
           )}
         </div>
       </header>
-      <iframe
-        key={`${tool.id}:${nonce}:${revision}`}
-        data-hint={tool.name}
-        aria-label={tool.name}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        srcDoc={`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${toolFramePolicy}">${toolSettingsScript(tool)}${collector}${tool.html}`}
-        className="preview-frame"
-      />
+      <section
+        className="preview-action-details"
+        id={actionsId}
+        aria-label="AI 动作声明"
+        hidden={!showActions}
+      >
+        <p>动作是工具提供给 AI 的具体功能。这里可以查看声明。</p>
+        {tool.actions?.length ? (
+          <ul className="mg-actions-list">
+            {tool.actions.map((action) => {
+              const properties = action.inputSchema.properties;
+              const inputs =
+                properties &&
+                typeof properties === "object" &&
+                !Array.isArray(properties)
+                  ? Object.keys(properties)
+                  : [];
+              return (
+                <li className="mg-action" key={action.id}>
+                  <div className="mg-action-head">
+                    <code>{action.id}</code>
+                  </div>
+                  <p>{action.description}</p>
+                  {!!inputs.length && (
+                    <p className="preview-action-inputs">
+                      输入字段 {inputs.join("、")}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p>这个版本尚未声明 AI 可调用的动作。</p>
+        )}
+      </section>
+      <div className="preview-stage">
+        <iframe
+          key={`${tool.id}:${nonce}:${revision}`}
+          data-hint={tool.name}
+          aria-label={tool.name}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          srcDoc={`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${toolFramePolicy}">${toolSettingsScript(tool)}${collector}${tool.html}`}
+          className="preview-frame"
+        />
+      </div>
       {showLogs && (
         <div className="preview-logs" role="log" aria-label="运行日志">
           <div className="preview-logs-head">
             <span>运行日志</span>
-            <ActionButton tone="ghost" type="button" onClick={() => setLogs([])}>
+            <ActionButton
+              tone="ghost"
+              type="button"
+              onClick={() => setLogs([])}
+            >
               清空
             </ActionButton>
           </div>

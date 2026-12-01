@@ -42,6 +42,9 @@ pub mod location;
 pub mod manifest;
 pub mod native;
 mod presentation;
+pub(crate) mod window_chrome;
+#[cfg(windows)]
+mod window_workspace;
 pub mod process_host;
 pub mod protocol;
 pub mod store;
@@ -134,6 +137,8 @@ impl ToolSession {
 /// 宿主状态。
 #[derive(Default)]
 pub struct ToolsHost {
+    #[cfg(windows)]
+    window_workspace: window_workspace::Workspace,
     sessions: Mutex<HashMap<String, Arc<ToolSession>>>,
     /// 串行化同一个工具的打开与版本切换。
     opening: Mutex<HashMap<String, Weak<Mutex<()>>>>,
@@ -502,8 +507,8 @@ fn start_ticker(app: &AppHandle) {
             Err(_) => continue,
         };
         for label in due {
-            if let Some(window) = app.get_webview_window(&label) {
-                let _ = window.eval("window.__aawTick && window.__aawTick()");
+            if let Some(view) = app.get_webview(&label) {
+                let _ = view.eval("window.__aawTick && window.__aawTick()");
             }
         }
     });
@@ -621,7 +626,7 @@ fn open_tool_at(
     }
     // 保留已经打开的窗口，直到当前版本通过身份与兼容性检查。
     compat::check(&manifest)?;
-    if let Some(window) = app.get_webview_window(&label) {
+    if let Some(window) = app.get_window(&label) {
         let opened = host.session(&label)?;
         let moved = !same_dir(&opened.dir, &dir);
         let settings = settings_json(&resolve_settings(&host, tool_id, &manifest));
@@ -721,11 +726,11 @@ fn destroy_tool_view(
     app: &AppHandle,
     host: &ToolsHost,
     label: &str,
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
 ) -> Result<(), String> {
     window.destroy().map_err(|error| format!("无法关闭工具界面：{error}"))?;
     let expires = Instant::now() + Duration::from_secs(2);
-    while app.get_webview_window(label).is_some() || host.session(label).is_ok() {
+    while app.get_window(label).is_some() || host.session(label).is_ok() {
         if Instant::now() >= expires {
             return Err("工具界面还没有关闭，请稍后重试。".into());
         }
@@ -734,7 +739,14 @@ fn destroy_tool_view(
     Ok(())
 }
 
-async fn close_tool_at(app: &AppHandle, tool_id: &str, view_key: Option<String>) -> Result<(), String> {
+enum CloseTarget {
+    Any,
+    Panel(String),
+    #[cfg(windows)]
+    Workspace(Arc<ToolSession>),
+}
+
+async fn close_tool_at(app: &AppHandle, tool_id: &str, target: CloseTarget) -> Result<(), String> {
     let app = app.clone();
     let tool_id = tool_id.to_owned();
     tauri::async_runtime::spawn_blocking(move || {
@@ -742,20 +754,26 @@ async fn close_tool_at(app: &AppHandle, tool_id: &str, view_key: Option<String>)
         let gate = host.open_gate(&tool_id)?;
         let _closing = gate.lock().map_err(|error| error.to_string())?;
         let label = format!("tool-{tool_id}");
-        if let Some(key) = view_key {
+        if !matches!(target, CloseTarget::Any) {
             let Ok(session) = host.session(&label) else { return Ok(()) };
-            if !session.target.is_tab(&key) {
+            let matches = match target {
+                CloseTarget::Panel(key) => session.target.is_tab(&key),
+                #[cfg(windows)]
+                CloseTarget::Workspace(expected) => Arc::ptr_eq(&expected, &session),
+                CloseTarget::Any => unreachable!(),
+            };
+            if !matches {
                 return Ok(());
             }
             if session.keep_alive.load(Ordering::Relaxed) {
-                if let Some(window) = app.get_webview_window(&label) {
+                if let Some(window) = app.get_window(&label) {
                     session.target.conceal(&window)?;
                 }
                 return Ok(());
             }
         }
         host.remove_process(&tool_id);
-        if let Some(window) = app.get_webview_window(&label) {
+        if let Some(window) = app.get_window(&label) {
             destroy_tool_view(&app, &host, &label, window)?;
         }
         host.clear_runtime_dir(&tool_id);
@@ -766,7 +784,7 @@ async fn close_tool_at(app: &AppHandle, tool_id: &str, view_key: Option<String>)
 }
 
 pub(crate) async fn close_tool(app: &AppHandle, tool_id: &str) -> Result<(), String> {
-    close_tool_at(app, tool_id, None).await
+    close_tool_at(app, tool_id, CloseTarget::Any).await
 }
 
 #[tauri::command]
@@ -859,7 +877,7 @@ fn open_page_window(
 ) -> Result<(), String> {
     let label = format!("tool-{tool_id}");
     let host = app.state::<ToolsHost>();
-    if let Some(window) = app.get_webview_window(&label) {
+    if let Some(window) = app.get_window(&label) {
         return target.reveal(&window);
     }
 
@@ -923,7 +941,7 @@ fn open_page_window(
         tauri::WindowEvent::CloseRequested { api, .. } => {
             if window_session.keep_alive.load(Ordering::Relaxed) {
                 api.prevent_close();
-                if let Some(window) = app_handle.get_webview_window(&closing) {
+                if let Some(window) = app_handle.get_window(&closing) {
                     let _ = window_session.target.conceal(&window);
                 }
             }
@@ -932,6 +950,10 @@ fn open_page_window(
             // 只移除**这一代**的会话：设置变更后会先销毁再在同一个 label 上
             // 重建，晚到的销毁事件不该把新窗口的会话删掉（删了页面还在，能力
             // 通道却查不到会话，表现是点什么都报错）。
+            #[cfg(windows)]
+            if window_session.target == presentation::Target::Window {
+                window_workspace::remove_tab(&app_handle, &window_session.tool_id);
+            }
             app_handle.state::<ToolsHost>().release_session(&closing, &window_session);
         }
         _ => {}
@@ -989,7 +1011,7 @@ pub(crate) fn tools_panel_layout(
     if !session.target.is_tab(&view_key) {
         return Ok(false);
     }
-    let Some(view) = window.app_handle().get_webview_window(&label) else { return Ok(false) };
+    let Some(view) = window.app_handle().get_window(&label) else { return Ok(false) };
     match bounds {
         Some(bounds) => bounds.show(&view)?,
         None => session.target.conceal(&view)?,
@@ -1006,7 +1028,7 @@ pub async fn tools_panel_close(
     if window.label() != "main" || !valid_tool_id(&tool_id) {
         return Err("无效的关闭工具面板请求。".into());
     }
-    close_tool_at(window.app_handle(), &tool_id, Some(view_key)).await
+    close_tool_at(window.app_handle(), &tool_id, CloseTarget::Panel(view_key)).await
 }
 
 /// 把导出的源码 ZIP 写到用户选定的路径。
@@ -1055,7 +1077,7 @@ pub fn tools_write_archive(
 }
 
 #[tauri::command]
-pub fn tool_store_get(window: tauri::WebviewWindow, scope: String, name: String) -> Result<serde_json::Value, String> {
+pub fn tool_store_get(window: tauri::Webview, scope: String, name: String) -> Result<serde_json::Value, String> {
     let host = window.state::<ToolsHost>();
     let session = host.session(window.label())?;
     let owner = storage_scope(&session, &scope)?;
@@ -1064,7 +1086,7 @@ pub fn tool_store_get(window: tauri::WebviewWindow, scope: String, name: String)
 
 #[tauri::command]
 pub fn tool_store_set(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     scope: String,
     name: String,
     value: serde_json::Value,
@@ -1080,7 +1102,7 @@ pub fn tool_store_set(
 }
 
 #[tauri::command]
-pub fn tool_store_delete(window: tauri::WebviewWindow, scope: String, name: String) -> Result<bool, String> {
+pub fn tool_store_delete(window: tauri::Webview, scope: String, name: String) -> Result<bool, String> {
     let host = window.state::<ToolsHost>();
     let session = host.session(window.label())?;
     let owner = storage_scope(&session, &scope)?;
@@ -1088,7 +1110,7 @@ pub fn tool_store_delete(window: tauri::WebviewWindow, scope: String, name: Stri
 }
 
 #[tauri::command]
-pub fn tool_store_keys(window: tauri::WebviewWindow, scope: String) -> Result<Vec<String>, String> {
+pub fn tool_store_keys(window: tauri::Webview, scope: String, name: String) -> Result<Vec<String>, String> {
     let host = window.state::<ToolsHost>();
     let session = host.session(window.label())?;
     let owner = storage_scope(&session, &scope)?;
@@ -1114,7 +1136,7 @@ pub fn tool_store_keys(window: tauri::WebviewWindow, scope: String) -> Result<Ve
 ///
 /// 同步实现：调用方（命令或能力通道）自己决定要不要挪到阻塞线程上。
 pub(super) fn run_action(
-    window: &tauri::WebviewWindow,
+    window: &tauri::Webview,
     host: &ToolsHost,
     action: &str,
     input: serde_json::Value,
@@ -1180,7 +1202,7 @@ pub(super) fn run_action(
 
 #[tauri::command]
 pub async fn tool_act(
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
     action: String,
     input: serde_json::Value,
 ) -> Result<serde_json::Value, String> {

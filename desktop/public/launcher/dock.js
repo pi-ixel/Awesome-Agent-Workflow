@@ -48,7 +48,9 @@ function createDock({
   makeIcon,
   open,
   showCenter,
+  openSettings,
   drag,
+  hide,
 }) {
   let buttons = [];
   let vertical = true;
@@ -62,21 +64,43 @@ function createDock({
   let previousTime;
   let entrance;
   bindDrag(items, drag);
+  root.addEventListener("pointerdown", (event) => {
+    if (event.target === root) hide?.();
+  });
+  root.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    openSettings?.();
+  });
+
+  function positionCaption(button) {
+    if (!button) return;
+    const bounds = root.getBoundingClientRect();
+    const anchor = button.getBoundingClientRect();
+    if (vertical) {
+      const labelHeight = caption.offsetHeight || 26;
+      const center = anchor.top - bounds.top + anchor.height / 2;
+      const maxTop = Math.max(6, bounds.height - labelHeight - 6);
+      const top = Math.max(6, Math.min(center - labelHeight / 2, maxTop));
+      caption.style.setProperty("--caption-top", `${Math.round(top)}px`);
+    } else {
+      const labelWidth = caption.offsetWidth || 72;
+      const center = anchor.left - bounds.left + anchor.width / 2;
+      const maxLeft = Math.max(6, bounds.width - labelWidth - 6);
+      const left = Math.max(6, Math.min(center - labelWidth / 2, maxLeft));
+      caption.style.setProperty("--caption-left", `${Math.round(left)}px`);
+    }
+  }
 
   function showCaption(button) {
     if (current === button) return;
     current = button;
-    caption.textContent = button?.getAttribute("aria-label") ?? "";
-    if (button && !vertical) {
-      const bounds = root.getBoundingClientRect();
-      const anchor = button.getBoundingClientRect();
-      const labelWidth = caption.offsetWidth;
-      const center = anchor.left - bounds.left + anchor.width / 2;
-      const left = Math.max(
-        5,
-        Math.min(center - labelWidth / 2, bounds.width - labelWidth - 5),
-      );
-      caption.style.setProperty("--caption-left", `${left}px`);
+    const text = button?.getAttribute("aria-label") ?? "";
+    caption.textContent = text;
+    if (button && text) {
+      caption.dataset.open = "true";
+      positionCaption(button);
+    } else {
+      delete caption.dataset.open;
     }
   }
 
@@ -185,6 +209,13 @@ function createDock({
   }
 
   return {
+    setStyle({ theme, opacity }) {
+      root.dataset.dockTheme = theme;
+      const clamped = Math.min(100, Math.max(20, Math.round(opacity)));
+      const tileAlpha = Math.min(100, Math.round(52 + clamped * 0.48));
+      root.style.setProperty("--dock-alpha", `${clamped}%`);
+      root.style.setProperty("--dock-tile-alpha", `${tileAlpha}%`);
+    },
     render(entries, side) {
       root.dataset.side = side;
       vertical = side === "left" || side === "right";
@@ -227,7 +258,7 @@ function createDock({
             },
             { opacity: 1, transform: "none" },
           ],
-          { duration: 190, easing: "cubic-bezier(.2,.7,.22,1)" },
+          { duration: 180, easing: "cubic-bezier(.2,.7,.22,1)" },
         );
       }
     },

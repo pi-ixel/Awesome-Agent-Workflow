@@ -810,7 +810,7 @@
 .aaw-tools .preview-title {
   min-width: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
 }
 .aaw-tools .preview-title h2 {
@@ -821,9 +821,32 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.aaw-tools .preview-title span {
+.aaw-tools .preview-title .preview-version {
+  flex: none;
   font-size: var(--text-2xs);
   color: var(--color-ink-subtle);
+}
+.aaw-tools .preview-title .tool-runtime-mark {
+  width: 26px;
+  height: 26px;
+  font-size: var(--text-sm);
+}
+.aaw-tools .preview-action-details {
+  flex: 0 0 auto;
+  max-height: min(36%, 14rem);
+  overflow: auto;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-surface);
+  color: var(--color-ink-subtle);
+  font-size: var(--text-xs);
+}
+.aaw-tools .preview-action-details > p {
+  margin: 0 0 6px;
+}
+.aaw-tools .preview-action-details .preview-action-inputs {
+  color: var(--color-ink-subtle);
+  overflow-wrap: anywhere;
 }
 .aaw-tools .preview-actions {
   margin-left: auto;
@@ -851,12 +874,27 @@
 .aaw-tools .preview-head.is-embedded .preview-title h2 {
   font-size: var(--text-md);
 }
+.aaw-tools .preview-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  background: var(--color-tools-preview-bg);
+}
 .aaw-tools .preview-frame {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
+  height: 100%;
   border: 0;
   background: var(--color-tools-preview-bg);
+}
+.aaw-tools .build-refine-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--color-line);
 }
 .aaw-tools .preview-logs {
   flex: 0 0 auto;
@@ -955,7 +993,25 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 9px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+}
+.aaw-tools .build-target {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.aaw-tools .build-target .tool-path {
+  max-width: 100%;
+}
+.aaw-tools .build-target > code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-subtle);
+  font-size: var(--text-2xs);
 }
 .aaw-tools .build-new-row button {
   min-height: 30px;
@@ -965,26 +1021,6 @@
 }
 .aaw-tools .build-new-row > button[type="submit"] {
   margin-left: auto;
-}
-.aaw-tools .build-target {
-  flex: 1 1 200px;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-2xs);
-  color: var(--color-ink-subtle);
-}
-.aaw-tools .build-target-label {
-  flex: none;
-  white-space: nowrap;
-}
-.aaw-tools .build-target code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-ink);
-  font-size: var(--text-2xs);
 }
 .aaw-tools .build-hint {
   margin-top: 8px;
@@ -1101,6 +1137,38 @@
   border-radius: var(--radius-control);
   font-size: var(--text-xs);
 }
+.aaw-tools .build-refine-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-line);
+}
+.aaw-tools .build-refine-actions button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-xs);
+}
+.aaw-tools .build-refine-skills {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-base);
+}
+.aaw-tools .build-refine-skill-row {
+  display: grid;
+  grid-template-columns: minmax(92px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-xs);
+  color: var(--color-ink-subtle);
+}
 
 /* AI 修不动了：这不是又一条提示，而是"换你上手"的交接点，所以单独成块。 */
 .aaw-tools .build-stalled {
@@ -1195,6 +1263,11 @@
  * 「还没有 index.html」、「可以」全被裁掉，卡片看起来没有跟着窗口收缩。
  * 把轨道下限归零，再由内部的 min-width: 0 + 省略号决定怎么让位。
  */
+.aaw-tools .build-projects-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
 .aaw-tools .build-projects {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1202,27 +1275,14 @@
 }
 .aaw-tools .build-projects-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 0 2px;
   font-size: var(--text-2xs);
+  font-weight: 500;
+  line-height: 1.5;
   color: var(--color-ink-subtle);
-}
-/* 窄栏（360px）下这里曾经被折成「1 个项 / 目」「自定义目 / 录」：
-   计数固定第一行，根目录单独占第二行——比把路径甩到下一行更像"一组信息"
-   而不是一段被挤坏的文本。改根目录的按钮不在这里，它在上面那张新建表单里。 */
-.aaw-tools .build-projects-head > span:first-child {
-  flex: none;
-  white-space: nowrap;
-  order: 1;
-}
-.aaw-tools .build-projects-head .tool-path {
-  order: 3;
-  flex: 1 1 100%;
-  min-width: 0;
-  max-width: 420px;
 }
 .aaw-tools .tools-guide {
   margin-left: auto;

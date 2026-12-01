@@ -9,6 +9,8 @@ import {
   toolGuideSkillFromDoc,
   type ToolGuideContext,
 } from "../../../src/plugins/tools/runtime/guide.ts";
+import { readToolIcon } from "../../../src/plugins/tools/runtime/package.ts";
+import { defaultGuideModuleDocs } from "../../../src/plugins/tools/runtime/skillAssets.ts";
 import {
   createToolProject,
   projectGuide,
@@ -77,10 +79,13 @@ function memoryIO(
     ...(guideDoc === undefined
       ? {}
       : {
-          readGuideDoc: () =>
-            guideDoc instanceof Error
+          readGuideDoc: (section?: string) => {
+            if (section && section !== "main")
+              return Promise.resolve(undefined);
+            return guideDoc instanceof Error
               ? Promise.reject(guideDoc)
-              : Promise.resolve(guideDoc),
+              : Promise.resolve(guideDoc);
+          },
         }),
   };
   return { io, files };
@@ -208,4 +213,100 @@ it("syncToolProjectGuides keeps going when one project is broken", async () => {
     syncToolProjectGuides(io, [first.dir, second.dir]),
   ).resolves.toBeGreaterThanOrEqual(0);
   expect(files.get(`${first.dir}/AGENTS.md`)).toBeTruthy();
+});
+
+it("every recommended icon glyph in ui-craft and guide passes readToolIcon (<= 2 codepoints)", () => {
+  const uiDoc = defaultGuideModuleDocs["ui-craft"];
+  // 提取图标映射表第二列中的所有反引号字形
+  const tableRows = uiDoc
+    .split("\n")
+    .filter(
+      (line) =>
+        line.startsWith("|") &&
+        !line.includes("推荐 `icon`") &&
+        !line.includes("---"),
+    );
+  expect(tableRows.length).toBeGreaterThanOrEqual(10);
+  for (const row of tableRows) {
+    const cells = row.split("|").map((cell) => cell.trim());
+    const iconCell = cells[2] ?? "";
+    const glyphs = [...iconCell.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+    expect(glyphs.length).toBeGreaterThanOrEqual(2);
+    for (const glyph of glyphs) {
+      expect(
+        readToolIcon(glyph),
+        `图标示例 ${glyph} 必须通过 readToolIcon 校验`,
+      ).toBe(glyph);
+    }
+  }
+  // 反例：超过 2 码位的复合 ZWJ Emoji 与路径会被拒绝
+  expect(readToolIcon("👨‍💻")).toBeUndefined();
+  expect(readToolIcon("https://x.test/a.svg")).toBeUndefined();
+});
+
+it("selectively includes or omits optional modules in AGENTS.md and SKILL.md", async () => {
+  // 默认全开：三份模块全部进入 AGENTS.md，且代码块内的 # 注释不被错误升阶
+  const full = toolGuide(context);
+  expect(full).toContain("## UI 视觉、排版、配色与图标规范");
+  expect(full).toContain("## 场景与抗压测试规范（Gherkin + 蒙特卡洛）");
+  expect(full).toContain("## 性能与资源卫生自检");
+
+  // 关闭测试模块：测试规范不进入 AGENTS.md 与 SKILL.md，其余两项保留
+  const noTestOpts = {
+    modules: { "ui-craft": true, testing: false, perf: true },
+  };
+  const withoutTesting = toolGuide(context, noTestOpts);
+  expect(withoutTesting).toContain("## UI 视觉、排版、配色与图标规范");
+  expect(withoutTesting).toContain("## 性能与资源卫生自检");
+  expect(withoutTesting).not.toContain("场景与抗压测试规范");
+  expect(withoutTesting).not.toContain("蒙特卡洛");
+
+  const skillWithoutTesting = toolGuideSkillFromDoc(undefined, noTestOpts);
+  expect(skillWithoutTesting).not.toContain("场景与抗压测试规范");
+  expect(skillWithoutTesting).toContain("## UI 视觉、排版、配色与图标规范");
+
+  // 全部关闭：只留核心平台契约
+  const coreOnly = toolGuide(context, {
+    modules: { "ui-craft": false, testing: false, perf: false },
+  });
+  expect(coreOnly).toContain("## 红线");
+  expect(coreOnly).not.toContain("## UI 视觉、排版、配色与图标规范");
+  expect(coreOnly).not.toContain("场景与抗压测试规范");
+  expect(coreOnly).not.toContain("## 性能与资源卫生自检");
+
+  // 通过 IO 动态切换模块并注入自定义模块正文：存量项目 AGENTS.md 同步增删
+  let testingEnabled = true;
+  const base = memoryIO(undefined);
+  const dynamicIO: ToolProjectIO = {
+    ...base.io,
+    readGuideDoc: (section?: string) => {
+      if (section === "ui-craft")
+        return Promise.resolve(
+          "# 团队精简 UI 规范\n\n```css\n/* #keep */\n```\n",
+        );
+      return Promise.resolve(undefined);
+    },
+    readGuideModules: () =>
+      Promise.resolve({
+        "ui-craft": true,
+        testing: testingEnabled,
+        perf: false,
+      }),
+  };
+  const created = await createToolProject(dynamicIO, {
+    id: "calc",
+    name: "换算器",
+    owner: "u1",
+  });
+  const firstAgents = base.files.get(`${created.dir}/AGENTS.md`)!;
+  expect(firstAgents).toContain("## 团队精简 UI 规范");
+  expect(firstAgents).toContain("/* #keep */");
+  expect(firstAgents).toContain("## 场景与抗压测试规范");
+  expect(firstAgents).not.toContain("## 性能与资源卫生自检");
+
+  testingEnabled = false;
+  expect(await syncToolProjectGuide(dynamicIO, created.dir)).toBe(true);
+  const secondAgents = base.files.get(`${created.dir}/AGENTS.md`)!;
+  expect(secondAgents).toContain("## 团队精简 UI 规范");
+  expect(secondAgents).not.toContain("场景与抗压测试规范");
 });

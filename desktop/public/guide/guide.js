@@ -29,10 +29,35 @@
   var askText = document.getElementById("ask-text");
   var askOk = document.getElementById("ask-ok");
   var askCancel = document.getElementById("ask-cancel");
+  var sectionTabs = document.getElementById("sections");
+  var moduleToggleWrap = document.getElementById("module-toggle-wrap");
+  var moduleToggle = document.getElementById("module-toggle");
+  var moduleLock = document.getElementById("module-lock");
 
   /** 当前正文与它的来源。`editable` 表示这台窗口有宿主连接，能读写副本。 */
-  var state = { markdown: "", edited: false, editable: false, dirty: false };
+  var state = {
+    section: "main",
+    markdown: "",
+    edited: false,
+    editable: false,
+    required: true,
+    enabled: true,
+    modules: {
+      "ui-craft": true,
+      testing: true,
+      perf: true,
+    },
+    dirty: false,
+  };
   var activeId = null;
+  var guideReadSequence = 0;
+  var guideWritePending = false;
+  var guideFiles = {
+    main: "guide.md",
+    "ui-craft": "ui-craft.md",
+    testing: "testing-gherkin-mc.md",
+    perf: "perf-hygiene.md",
+  };
 
   // 主题由 Rust 侧用 `initialization_script` 写进 `window.__aawGuideTheme`，
   // 不走 query（`WebviewUrl::App` 收的是 PathBuf，拼 query 属于边界行为）。
@@ -410,9 +435,46 @@
    * 渲染结果包一层 .doc-body：main 是铺满的滚动容器（滚动条贴窗口右缘），
    * 正文列宽与居中由内层控制（见 guide.css 里 .doc-body 的注释）。
    */
+  function syncModuleIndicators() {
+    if (!sectionTabs) return;
+    var buttons = sectionTabs.querySelectorAll("[data-section]");
+    for (var i = 0; i < buttons.length; i++) {
+      var key = buttons[i].getAttribute("data-section");
+      if (!key || key === "main") {
+        buttons[i].removeAttribute("data-enabled");
+        continue;
+      }
+      if (!state.editable) {
+        buttons[i].removeAttribute("data-enabled");
+        continue;
+      }
+      var on = state.modules[key] !== false;
+      buttons[i].setAttribute("data-enabled", on ? "true" : "false");
+      buttons[i].title = on
+        ? "当前已启用写入 AGENTS.md"
+        : "当前未写入 AGENTS.md（仍可由专项优化按钮手动触发）";
+    }
+  }
+
   function applyDoc(payload) {
     state.markdown = payload.text;
     state.edited = payload.edited === true;
+    state.required =
+      payload.required !== undefined
+        ? payload.required === true
+        : state.section === "main";
+    if (payload.modules && typeof payload.modules === "object") {
+      state.modules = {
+        "ui-craft": payload.modules["ui-craft"] !== false,
+        testing: payload.modules.testing !== false,
+        perf: payload.modules.perf !== false,
+      };
+    }
+    state.enabled = state.required
+      ? true
+      : payload.enabled !== undefined
+        ? payload.enabled !== false
+        : state.modules[state.section] !== false;
     state.dirty = false;
     var parsed = render(state.markdown);
     doc.innerHTML = '<div class="doc-body">' + parsed.html + "</div>";
@@ -423,6 +485,7 @@
     if (state.edited) {
       badge.title = "正文来自你自己改过的副本；点「恢复默认」可以回到随包版本";
     }
+    syncModuleIndicators();
     // 首屏不会触发 scroll 事件，目录就一个都不亮。主动算一次，
     // 否则"当前在哪一章"要等用户先滚一下才有答案。
     onScroll();
@@ -437,6 +500,22 @@
     // 没有副本时"恢复默认"没有意义，但也不该藏起来——用户会以为按钮丢了。
     // 直接置灰更清楚：知道有这个能力，只是当前不需要。
     resetButton.disabled = !state.edited;
+    if (!state.editable || !editor.hidden) {
+      if (moduleLock) moduleLock.hidden = true;
+      if (moduleToggleWrap) moduleToggleWrap.hidden = true;
+      return;
+    }
+    if (state.section === "main" || state.required) {
+      if (moduleLock) moduleLock.hidden = false;
+      if (moduleToggleWrap) moduleToggleWrap.hidden = true;
+    } else {
+      if (moduleLock) moduleLock.hidden = true;
+      if (moduleToggleWrap) moduleToggleWrap.hidden = false;
+      if (moduleToggle) {
+        moduleToggle.checked = state.enabled;
+        moduleToggle.disabled = guideWritePending;
+      }
+    }
   }
 
   /**
@@ -468,6 +547,8 @@
     layout.hidden = true;
     editButton.hidden = true;
     resetButton.hidden = true;
+    if (moduleLock) moduleLock.hidden = true;
+    if (moduleToggleWrap) moduleToggleWrap.hidden = true;
     // 顶栏只剩一个标题时，用户不知道自己在什么状态、怎么退出去。
     modeBadge.hidden = false;
     setDirty(false);
@@ -483,9 +564,21 @@
     showToolbar();
   }
 
+  function setWritePending(pending) {
+    guideWritePending = pending;
+    var buttons = sectionTabs.querySelectorAll("[data-section]");
+    for (var i = 0; i < buttons.length; i++) buttons[i].disabled = pending;
+    if (moduleToggle) moduleToggle.disabled = pending;
+  }
+
   function save() {
+    if (guideWritePending) return;
+    setWritePending(true);
     saveButton.disabled = true;
-    invoke("tools_guide_save", { text: editorText.value })
+    invoke("tools_guide_save", {
+      text: editorText.value,
+      section: state.section,
+    })
       .then(function (payload) {
         applyDoc(payload);
         closeEditor();
@@ -496,12 +589,15 @@
       })
       .then(function () {
         saveButton.disabled = false;
+        setWritePending(false);
       });
   }
 
   function doReset() {
+    if (guideWritePending) return;
+    setWritePending(true);
     resetButton.disabled = true;
-    invoke("tools_guide_reset")
+    invoke("tools_guide_reset", { section: state.section })
       .then(function (payload) {
         applyDoc(payload);
         showToolbar();
@@ -510,6 +606,9 @@
       .catch(function (error) {
         flash("恢复默认失败：" + describe(error), true);
         showToolbar();
+      })
+      .then(function () {
+        setWritePending(false);
       });
   }
 
@@ -535,14 +634,16 @@
   // ── 启动 ────────────────────────────────────────────────────────────────
 
   /**
-   * 读正文。主路是宿主（能拿到用户副本），兜底是同源 fetch 的默认正文。
-   * 兜底能成立，是因为 `public/guide/guide.md` 就在同一个目录里。
+   * 读正文。主路是宿主（能拿到用户副本），兜底是同目录下该节的默认正文。
    */
-  function load() {
-    return withTimeout(invoke("tools_guide_load"), 5000).then(
+  function load(section) {
+    var target = section || state.section || "main";
+    return withTimeout(
+      invoke("tools_guide_load", { section: target }),
+      5000,
+    ).then(
       function (payload) {
-        state.editable = true;
-        return payload;
+        return Object.assign({}, payload, { editable: true });
       },
       function (hostError) {
         // 主路失败或超时。8 秒还没拿到正文就主动放弃：请求一旦挂住（宿主刚重启、
@@ -552,7 +653,8 @@
         var timer = setTimeout(function () {
           controller.abort();
         }, 8000);
-        return fetch("guide.md", {
+        var filename = guideFiles[target];
+        return fetch(filename, {
           cache: "no-store",
           signal: controller.signal,
         })
@@ -560,7 +662,7 @@
             clearTimeout(timer);
             if (!response.ok)
               throw new Error(
-                "读不到 guide.md（HTTP " + response.status + "）",
+                "读不到 " + filename + "（HTTP " + response.status + "）",
               );
             return response.text();
           })
@@ -570,6 +672,7 @@
             return {
               text: text,
               edited: false,
+              editable: false,
               note:
                 "没能连上宿主（" +
                 reason +
@@ -580,10 +683,103 @@
     );
   }
 
+  function refreshSection() {
+    var sequence = ++guideReadSequence;
+    state.editable = false;
+    showToolbar();
+    doc.setAttribute("aria-busy", "true");
+    load(state.section)
+      .then(function (payload) {
+        if (sequence !== guideReadSequence) return;
+        state.editable = payload.editable;
+        applyDoc(payload);
+        showToolbar();
+      })
+      .catch(function (error) {
+        if (sequence === guideReadSequence) showFailure(error);
+      });
+  }
+
+  function updateSectionTabs() {
+    if (!sectionTabs) return;
+    var buttons = sectionTabs.querySelectorAll("[data-section]");
+    for (var i = 0; i < buttons.length; i++) {
+      var active = buttons[i].getAttribute("data-section") === state.section;
+      buttons[i].classList.toggle("is-active", active);
+      buttons[i].setAttribute("aria-selected", active ? "true" : "false");
+    }
+  }
+
+  function switchSection(nextSection) {
+    if (!nextSection || nextSection === state.section || guideWritePending)
+      return;
+    var applySwitch = function () {
+      if (!editor.hidden) closeEditor();
+      state.section = nextSection;
+      updateSectionTabs();
+      refreshSection();
+    };
+    if (state.dirty) {
+      ask("当前正文有未保存的修改，切换将放弃修改，继续吗？", applySwitch);
+      return;
+    }
+    applySwitch();
+  }
+
+  if (sectionTabs) {
+    sectionTabs.addEventListener("click", function (event) {
+      var button =
+        event.target && event.target.closest
+          ? event.target.closest("[data-section]")
+          : null;
+      if (!button) return;
+      switchSection(button.getAttribute("data-section"));
+    });
+  }
+
   editButton.addEventListener("click", openEditor);
   cancelButton.addEventListener("click", closeEditor);
   saveButton.addEventListener("click", save);
   resetButton.addEventListener("click", reset);
+  if (moduleToggle) {
+    moduleToggle.addEventListener("change", function () {
+      if (guideWritePending || state.section === "main") {
+        moduleToggle.checked = state.enabled;
+        return;
+      }
+      var nextEnabled = moduleToggle.checked;
+      setWritePending(true);
+      invoke("tools_guide_set_module", {
+        section: state.section,
+        enabled: nextEnabled,
+      })
+        .then(function (modules) {
+          if (modules && typeof modules === "object") {
+            state.modules = {
+              "ui-craft": modules["ui-craft"] !== false,
+              testing: modules.testing !== false,
+              perf: modules.perf !== false,
+            };
+          } else {
+            state.modules[state.section] = nextEnabled;
+          }
+          state.enabled = nextEnabled;
+          syncModuleIndicators();
+          flash(
+            nextEnabled
+              ? "已启用：该模块会自动写入项目的 AGENTS.md"
+              : "已移出 AGENTS.md（仍可通过工坊按钮手动触发）",
+          );
+        })
+        .catch(function (error) {
+          moduleToggle.checked = state.enabled;
+          flash("设置模块开关失败：" + describe(error), true);
+        })
+        .then(function () {
+          setWritePending(false);
+        });
+    });
+  }
   doc.addEventListener("scroll", onScroll, { passive: true });
 
   // 外链一律交给系统浏览器。让它在当前 webview 里导航，窗口会整个换成网页，
@@ -687,10 +883,5 @@
     invoke("tools_guide_close").catch(function () {});
   };
 
-  load()
-    .then(function (payload) {
-      applyDoc(payload);
-      showToolbar();
-    })
-    .catch(showFailure);
+  refreshSection();
 })();

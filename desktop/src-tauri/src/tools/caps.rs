@@ -444,7 +444,7 @@ pub(crate) fn dispatch(
             }
             let app = need_app()?;
             let label = format!("tool-{}", session.tool_id);
-            let window = tauri::Manager::get_webview_window(app, &label)
+            let window = tauri::Manager::get_webview(app, &label)
                 .ok_or_else(|| format!("找不到窗口 {label}。"))?;
             super::run_action(&window, host, &action, input)
         })(),

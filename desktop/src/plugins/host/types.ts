@@ -56,10 +56,7 @@ export type {
   ProcessRunner,
 } from "./process/runnerTypes.ts";
 
-export type {
-  SsoFetchWire,
-  SsoLoginPollWire,
-} from "./adapters/ssoTypes.ts";
+export type { SsoFetchWire, SsoLoginPollWire } from "./adapters/ssoTypes.ts";
 
 export type {
   TransportExit,
@@ -133,7 +130,11 @@ export interface HostRuntime {
   readonly kind: "tauri" | "demo";
   /** 用户主目录；旧宿主可不提供，自动探测跳过用户级安装目录。 */
   homeDir?(): Promise<string>;
-  readAgentHistoryEvidence?(agentId: string, sessionId: string, cwd: string): Promise<HistoryEvidence | null>;
+  readAgentHistoryEvidence?(
+    agentId: string,
+    sessionId: string,
+    cwd: string,
+  ): Promise<HistoryEvidence | null>;
   deleteAgentSession?(
     agentId: string,
     sessionId: string,
@@ -175,7 +176,11 @@ export interface HostRuntime {
    * 时读它——改文档后 AI 读到的规范要跟着变。浏览器预览模式没有这条通道
    * （可选能力，缺省时前端退回编译进二进制的模板）。
    */
-  readGuideDoc?(): Promise<string>;
+  readGuideDoc?(section?: string): Promise<string>;
+  /** 读取用户在指导窗口勾选的「写入 AGENTS.md」模块配置。 */
+  readGuideModules?(): Promise<ToolGuideModules>;
+  /** 指导窗口保存正文、恢复默认或切换模块开关后触发。 */
+  onGuideUpdated?(listener: () => void): () => void;
   /**
    * 卸载清理：删除工具的项目目录与 `aawStore` 数据文件。
    *
@@ -183,7 +188,11 @@ export interface HostRuntime {
    * 工具，对不上就跳过并在报告里返回，避免误删用户选过的父目录。
    */
   toolPurge(input: ToolPurgeInput): Promise<ToolPurgeReport>;
-  finishToolPurge?(toolId: string, owner: string, commit: boolean): Promise<void>;
+  finishToolPurge?(
+    toolId: string,
+    owner: string,
+    commit: boolean,
+  ): Promise<void>;
   /**
    * 移动文件或目录（目标必须不存在）。工具项目改名用它——同盘原子移动，
    * 不复制、不删除、不碰工具数据。
@@ -227,8 +236,11 @@ export type HostCommands = Pick<HostRuntime, "runCommand" | "pathExists">;
 export type HostAgentCommands = HostCommands &
   Pick<HostRuntime, "homeDir" | "userDataDir">;
 
-export type HostArchiveFiles = Pick<HostRuntime,
-  | "readTextFile" | "userDataDir" | "readAgentHistoryEvidence"
+export type HostArchiveFiles = Pick<
+  HostRuntime,
+  | "readTextFile"
+  | "userDataDir"
+  | "readAgentHistoryEvidence"
   | "deleteAgentSession"
 >;
 
@@ -295,10 +307,13 @@ export interface HostDialogs {
   pickDirectory(this: void, title: string): Promise<string | null>;
   /** 选择若干文件；取消或不可用时返回空数组。 */
   pickFiles(this: void, title: string): Promise<readonly string[]>;
-  saveFile(this: void, options: {
-    defaultPath: string;
-    filters: { name: string; extensions: string[] }[];
-  }): Promise<string | null>;
+  saveFile(
+    this: void,
+    options: {
+      defaultPath: string;
+      filters: { name: string; extensions: string[] }[];
+    },
+  ): Promise<string | null>;
 }
 
 export interface HostShell {
@@ -328,7 +343,9 @@ export interface HostNotification {
 export interface HostNotifications {
   isAvailable(): boolean;
   /** 点击通知时回调，包括从系统通知中心点击（Windows 经 aaw:// 链接转交）。 */
-  listen(receive: (action: HostNotificationAction) => void): Promise<() => Promise<void>>;
+  listen(
+    receive: (action: HostNotificationAction) => void,
+  ): Promise<() => Promise<void>>;
   ensurePermission(): Promise<boolean>;
   send(notification: HostNotification): Promise<void>;
   /** 删除通知中心里这个标记的通知；不支持的平台什么也不做。 */
@@ -340,25 +357,51 @@ export interface HostStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   setConfigurationItem?(key: string, value: string): Promise<void>;
-  setConfigurationItems?(changes: Readonly<Record<string, string>>): Promise<void>;
+  setConfigurationItems?(
+    changes: Readonly<Record<string, string>>,
+  ): Promise<void>;
   removeItem?(key: string): void;
 }
 
 export interface HostManagedStorage {
-  retainedSessions?(agent: string): { agentId: string; project: string; sessionId: string }[];
-  finishSessionRecovery?(this: void, owner: { agentId: string; project: string; sessionId: string }, action: "restored" | "absent"): Promise<void>;
+  retainedSessions?(
+    agent: string,
+  ): { agentId: string; project: string; sessionId: string }[];
+  finishSessionRecovery?(
+    this: void,
+    owner: { agentId: string; project: string; sessionId: string },
+    action: "restored" | "absent",
+  ): Promise<void>;
   available(): boolean;
-  request<T>(command:
-      | "session_data_read" | "session_data_write" | "session_data_list" | "migrate_session_files" | "session_recovery_update" | "session_data_finish_deletion"
-      | "session_metadata_list" | "session_metadata_update" | "session_metadata_save_listings"
+  request<T>(
+    command:
+      | "session_data_read"
+      | "session_data_write"
+      | "session_data_list"
+      | "migrate_session_files"
+      | "session_recovery_update"
+      | "session_data_finish_deletion"
+      | "session_metadata_list"
+      | "session_metadata_update"
+      | "session_metadata_save_listings"
       | "session_data_delete"
-      |
-    "session_data_remove" | "storage_titles_load" | "storage_title_write" |
-    "storage_thresholds_read" | "storage_thresholds_write" |
-    "storage_location_read" | "storage_location_schedule" |
-    "usage_initialize" | "usage_record" | "usage_query" | "usage_storage_bytes" | "usage_model_names" |
-    "usage_context_read" | "usage_context_write" | "usage_context_delete",
-    args?: Record<string, unknown>): Promise<T>;
+      | "session_data_remove"
+      | "storage_titles_load"
+      | "storage_title_write"
+      | "storage_thresholds_read"
+      | "storage_thresholds_write"
+      | "storage_location_read"
+      | "storage_location_schedule"
+      | "usage_initialize"
+      | "usage_record"
+      | "usage_query"
+      | "usage_storage_bytes"
+      | "usage_model_names"
+      | "usage_context_read"
+      | "usage_context_write"
+      | "usage_context_delete",
+    args?: Record<string, unknown>,
+  ): Promise<T>;
   load(): Promise<void>;
   flush(): Promise<void>;
   migrated(key: string): boolean;
@@ -423,22 +466,34 @@ export type {
 } from "./filesystem/skillLibrary.ts";
 export type SkillFiles = Pick<
   HostRuntime,
-  | "userDataDir" | "listDirNames" | "pathExists" | "copyDir" | "writeTextFile" | "toolPurge" | "finishToolPurge" | "moveToolPath"
+  | "userDataDir"
+  | "listDirNames"
+  | "pathExists"
+  | "copyDir"
+  | "writeTextFile"
+  | "toolPurge"
+  | "finishToolPurge"
+  | "moveToolPath"
   // 安装失败清理：只删工具库 versions/ 下的副本目录
   | "dropToolStaging"
   // 孤儿版本副本回收：判断在宿主（安装记录 + 窗口表），前端只发起
   | "pruneToolVersions"
   // 工具带依赖之后要落二进制（node_modules / 图片 / wasm）并整树导出
-  | "writeBinaryFile" | "readBinaryFile" | "listToolFiles"
-  // 开发指导正文：用户改过的规范要贯通到 AGENTS.md 与技能目录
+  | "writeBinaryFile"
+  | "readBinaryFile"
+  | "listToolFiles"
+  // 开发指导正文与模块开关：用户改过的规范要贯通到 AGENTS.md 与技能目录
   | "readGuideDoc"
+  | "readGuideModules"
+  | "onGuideUpdated"
 > & { readonly library?: NativeSkillLibrary };
 
-/**
- * 工作流引擎（workflow_service，ADR 024 §6 修正 1）的 IPC 面：workflow
- * 插件不直接 import @tauri-apps，Tauri 边界归 host——命令与事件按白名单
- * 放行（workflow_service_* / aaw://workflow-service*），白名单外报错。
- */
+export interface ToolGuideModules {
+  readonly "ui-craft": boolean;
+  readonly testing: boolean;
+  readonly perf: boolean;
+}
+
 export interface WorkflowEngineHost {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
   listen<T>(

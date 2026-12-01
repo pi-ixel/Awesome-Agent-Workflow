@@ -81,7 +81,8 @@ it("页面自带 CSP 且只放行同源脚本与同源 fetch", () => {
   // 链接与样式表都得是相对路径，否则打包后拿不到。
   expect(html).toContain('href="guide.css"');
   expect(html).toContain('src="guide.js"');
-  expect(page).toContain('fetch("guide.md"');
+  expect(page).toContain('main: "guide.md"');
+  expect(page).toContain("fetch(filename,");
 });
 
 it("请求挂住时会主动放弃，失败态与加载态可区分", () => {
@@ -140,7 +141,9 @@ it("主路加载也有超时，不靠兜底 fetch 的计时器", () => {
   // 旧实现只给 `fetch` 兜底套了 8 秒超时；`invoke` 一旦挂住，promise 永远
   // pending，连失败分支都进不去，窗口就停在"正在加载"。
   expect(page).toContain("function withTimeout");
-  expect(page).toMatch(/withTimeout\(invoke\("tools_guide_load"\), 5000\)/);
+  expect(page).toMatch(
+    /withTimeout\(\s*invoke\("tools_guide_load"(?:,\s*\{[^}]*\})?\),\s*5000,?\s*\)/,
+  );
   expect(page).toContain('error.name = "TimeoutError"');
   expect(page).toContain('error.name === "TimeoutError"');
 });
@@ -233,4 +236,13 @@ it("窗口关掉之后还能再打开（不拿残留的窗口对象当活的）"
   const open = rustBody("pub async fn tools_guide_open");
   expect(open).toContain("window_alive(&existing)");
   expect(open).toContain("existing.destroy()");
+});
+
+it("专项模块支持开关是否写入 AGENTS.md，总规范保持必选", () => {
+  expect(html).toContain('id="module-toggle"');
+  expect(html).toContain('id="module-lock"');
+  expect(page).toContain('invoke("tools_guide_set_module"');
+  expect(rust).toContain("pub fn tools_guide_set_module");
+  expect(rust).toContain("pub fn tools_guide_runtime_modules");
+  expect(rust).toContain("modules.json");
 });

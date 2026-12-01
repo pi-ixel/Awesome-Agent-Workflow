@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActionButton, DangerButton, Listbox, ToggleSwitch } from "../../../shared/ui/controls.tsx";
+import {
+  ActionButton,
+  DangerButton,
+  Listbox,
+  ToggleSwitch,
+} from "../../../shared/ui/controls.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { SquareTerminalIcon } from "../../../shared/ui/icons.tsx";
 // 外观仍由 tools.css 决定（那份规则特异性更高），这里挂共享常量是为了让
@@ -457,7 +462,7 @@ export function ToolManagement({
             <Section
               id="actions"
               title="AI 动作"
-              description="你和 AI 走的是同一个函数"
+              description="供 AI 调用的功能、用途与动作 ID"
               badge={
                 <span className="mg-badge">{tool.actions?.length ?? 0} 个</span>
               }
@@ -487,16 +492,13 @@ export function ToolManagement({
                     })}
                   </ul>
                 ) : (
-                  <p className="mg-empty">
-                    此插件暂未声明动作。声明 actions 后，AI
-                    就能调用与界面按钮同一个函数。
-                  </p>
+                  <p className="mg-empty">此插件暂未声明 AI 可调用的动作。</p>
                 )}
                 {!!tool.actions?.length && (
                   <p className="mg-note">
                     AI 通过宿主的 <code>tool_act</code>{" "}
-                    调用这些动作：同一个工具、同一个函数，和你点的按钮走同一条链。参数与返回值上限
-                    512 KB，20 秒内返回，重复调用结果相同。
+                    调用这些功能。每项描述说明处理的输入、结果和副作用。返回值上限
+                    512 KB，动作需在 20 秒内返回。
                   </p>
                 )}
               </div>

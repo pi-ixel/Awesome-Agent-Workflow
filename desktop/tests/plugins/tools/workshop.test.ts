@@ -35,6 +35,9 @@ function harness(
       sessions?: NonNullable<
         Parameters<typeof createWorkshop>[0]["settings"]
       >["sessions"];
+      refinementSkills?: NonNullable<
+        Parameters<typeof createWorkshop>[0]["settings"]
+      >["refinementSkills"];
     };
     toolsService?: ToolsService;
     owner?: () => string | undefined;
@@ -632,6 +635,71 @@ it("flags drift when only the manifest changed, not the html or version", async 
   await workshop.select(dir);
   expect(workshop.state.getState().installed).toBe(true);
   expect(workshop.state.getState().drift).toBe(true);
+});
+
+it("increments a changed project's release and restores the draft on failure", async () => {
+  const { workshop, io, dir, fakeTools, toolStore, installs } = harness();
+  const draft = {
+    schemaVersion: 1 as const,
+    id: "demo",
+    name: "演示",
+    version: "1.0.0",
+  };
+  const path = `${dir}/manifest.json`;
+  const baseline = JSON.stringify(draft);
+  await io.writeTextFile(path, baseline);
+  await io.writeTextFile(`${dir}/index.html`, "<p>新版</p>");
+  toolStore.setState(
+    [
+      {
+        package: { ...draft, html: "<p>旧版</p>" },
+        previousVersion: "1.0.1",
+        sourceDir: dir,
+      },
+    ],
+    true,
+  );
+  await workshop.select(dir);
+  vi.spyOn(fakeTools, "install").mockRejectedValueOnce(new Error("写入失败"));
+
+  expect(await workshop.install()).toBe(false);
+  expect(await io.readTextFile(path)).toBe(baseline);
+  expect(await workshop.install()).toBe(true);
+  expect(installs).toEqual([
+    expect.objectContaining({ version: "1.0.2", html: "<p>新版</p>" }),
+  ]);
+  expect(JSON.parse(await io.readTextFile(path))).toMatchObject({
+    version: "1.0.2",
+  });
+  expect(workshop.state.getState().check?.tool?.version).toBe("1.0.2");
+});
+
+it("keeps an identical project on its installed version but releases attachment changes", async () => {
+  const { workshop, io, dir, toolStore, installs } = harness();
+  const manifest = {
+    schemaVersion: 1 as const,
+    id: "demo",
+    name: "演示",
+    version: "1.0.0",
+  };
+  const runDir = "/data/tools/installed/u1/demo/versions/1.0.0";
+  const html = "<p>同内容</p>";
+  for (const path of [dir, runDir]) {
+    await io.writeTextFile(`${path}/manifest.json`, JSON.stringify(manifest));
+    await io.writeTextFile(`${path}/index.html`, html);
+    await io.writeTextFile(`${path}/asset.txt`, "原附件");
+  }
+  toolStore.setState(
+    [{ package: { ...manifest, html }, dir: runDir, sourceDir: dir }],
+    true,
+  );
+  await workshop.select(dir);
+
+  expect(await workshop.install()).toBe(true);
+  expect(installs).toHaveLength(0);
+  await io.writeTextFile(`${dir}/asset.txt`, "新附件");
+  expect(await workshop.install()).toBe(true);
+  expect(installs).toEqual([expect.objectContaining({ version: "1.0.1" })]);
 });
 
 /** 切会话不是「AI 停了」：新会话的空闲状态不该触发自动校验与回灌。 */
@@ -1588,4 +1656,225 @@ it("records a switched session by its indexed project before the workspace switc
   session.setState({ activeSessionId: "ordinary" });
   expect(write).toHaveBeenCalledTimes(writes);
   workshop.dispose();
+});
+
+it("sends structured refinement prompts for ui-polish, test-harden and perf-audit", async () => {
+  const { workshop, io, dir, send, startNewSession } = harness();
+  startNewSession.mockResolvedValue({ ok: true });
+  await io.writeTextFile(
+    `${dir}/manifest.json`,
+    JSON.stringify({
+      schemaVersion: 1,
+      id: "demo",
+      name: "演示工具",
+      version: "1.0.0",
+    }),
+  );
+  await io.writeTextFile(`${dir}/index.html`, "<p>工具</p>");
+  await workshop.refreshProjects();
+
+  await workshop.requestRefinement(dir, "ui-polish");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ workspacePath: dir }),
+    expect.stringContaining("chrys/skills/tool-dev/references/ui-craft.md"),
+  );
+  expect(io.files.has("chrys/skills/tool-dev/references/ui-craft.md")).toBe(
+    true,
+  );
+  expect(
+    io.files.has("chrys/skills/tool-dev/scripts/aaw-test-harness.mjs"),
+  ).toBe(true);
+
+  await workshop.requestRefinement(dir, "test-harden");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ workspacePath: dir }),
+    expect.stringContaining(
+      "chrys/skills/tool-dev/scripts/aaw-test-harness.mjs",
+    ),
+  );
+
+  await workshop.requestRefinement(dir, "perf-audit");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ workspacePath: dir }),
+    expect.stringContaining("chrys/skills/tool-dev/references/perf-hygiene.md"),
+  );
+
+  workshop.dispose();
+});
+
+it("syncToolGuide preserves user-edited guide and reference docs from readGuideDoc", async () => {
+  const base = memoryToolIO();
+  const customMain = [
+    "你在一个 AAW 个人工具项目里工作。",
+    "# 用户自定义总规范",
+    "这是用户在开发指导窗口里保存的自定义开发规范，长度超过两百字以通过锚点校验。".repeat(
+      8,
+    ),
+  ].join("\n\n");
+  const io = {
+    ...base,
+    readGuideDoc: (section?: string) => {
+      if (!section) return Promise.resolve(customMain);
+      if (section === "ui-craft")
+        return Promise.resolve("# 用户自定义 UI 精修\n");
+      return Promise.resolve(undefined);
+    },
+  };
+  await syncToolGuide(io);
+  expect(base.files.get("chrys/skills/tool-dev/SKILL.md")).toContain(
+    "# 用户自定义总规范",
+  );
+  expect(base.files.get("chrys/skills/tool-dev/references/ui-craft.md")).toBe(
+    "# 用户自定义 UI 精修\n",
+  );
+  // 未自定义的参考卡继续使用随包默认
+  expect(
+    base.files.get("chrys/skills/tool-dev/references/testing-gherkin-mc.md"),
+  ).toContain("Gherkin");
+});
+
+it("discovers personal skills and routes refinement prompts to bound custom skill", async () => {
+  let savedBindings: Record<string, string> = {};
+  const { workshop, io, dir, send, startNewSession } = harness({
+    settings: {
+      read: () => undefined,
+      write: () => {},
+      refinementSkills: {
+        read: () => savedBindings,
+        write: (next) => {
+          savedBindings = Object.fromEntries(
+            Object.entries(next).filter(
+              (entry): entry is [string, string] =>
+                typeof entry[1] === "string",
+            ),
+          );
+        },
+      },
+    },
+  });
+  startNewSession.mockResolvedValue({ ok: true });
+  await io.writeTextFile(
+    `${dir}/manifest.json`,
+    JSON.stringify({
+      schemaVersion: 1,
+      id: "demo",
+      name: "演示工具",
+      version: "1.0.0",
+    }),
+  );
+  await io.writeTextFile(`${dir}/index.html`, "<p>工具</p>");
+  await io.writeTextFile("chrys/skills/my-ui-polish/SKILL.md", "# 个人 UI");
+  await io.writeTextFile("chrys/skills/qa-bot/SKILL.md", "# 个人测试");
+  await io.writeTextFile("chrys/skills/.hidden/SKILL.md", "# 隐藏");
+
+  await workshop.refreshProjects();
+  expect(workshop.state.getState().availableSkills).toEqual([
+    "my-ui-polish",
+    "qa-bot",
+  ]);
+
+  workshop.setRefinementSkill("ui-polish", "my-ui-polish");
+  expect(workshop.state.getState().refinementSkills).toEqual({
+    "ui-polish": "my-ui-polish",
+  });
+  expect(savedBindings).toEqual({ "ui-polish": "my-ui-polish" });
+
+  await workshop.requestRefinement(dir, "ui-polish");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ workspacePath: dir }),
+    expect.stringContaining("chrys/skills/my-ui-polish/SKILL.md"),
+  );
+
+  // 清除绑定后回落到内置 tool-dev 参考卡
+  workshop.setRefinementSkill("ui-polish", undefined);
+  expect(workshop.state.getState().refinementSkills).toEqual({});
+  await workshop.requestRefinement(dir, "ui-polish");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ workspacePath: dir }),
+    expect.stringContaining("chrys/skills/tool-dev/references/ui-craft.md"),
+  );
+
+  workshop.dispose();
+});
+
+it("live-syncs SKILL.md and project AGENTS.md when guide modules toggle", async () => {
+  let testingEnabled = true;
+  const listeners = new Set<() => void>();
+  const h = harness();
+  (
+    h.host.skills as {
+      readGuideModules?: () => Promise<{
+        "ui-craft": boolean;
+        testing: boolean;
+        perf: boolean;
+      }>;
+      onGuideUpdated?: (cb: () => void) => () => void;
+    }
+  ).readGuideModules = () =>
+    Promise.resolve({
+      "ui-craft": true,
+      testing: testingEnabled,
+      perf: true,
+    });
+  (
+    h.host.skills as {
+      onGuideUpdated?: (cb: () => void) => () => void;
+    }
+  ).onGuideUpdated = (cb) => {
+    listeners.add(cb);
+    return () => {
+      listeners.delete(cb);
+    };
+  };
+
+  const workshop2 = createWorkshop({
+    tools: h.tools,
+    project: h.project,
+    host: h.host,
+    owner: () => "u1",
+  });
+
+  const projectDir = "tools/projects/u1/demo";
+  await h.io.writeTextFile(
+    `${projectDir}/manifest.json`,
+    JSON.stringify({
+      schemaVersion: 1,
+      id: "demo",
+      name: "演示",
+      version: "1.0.0",
+    }),
+  );
+  await h.io.writeTextFile(`${projectDir}/index.html`, "<p>ok</p>");
+  await workshop2.refreshProjects();
+
+  await vi.waitFor(() =>
+    expect(h.io.files.get(`${projectDir}/AGENTS.md`)).toContain(
+      "场景与抗压测试规范",
+    ),
+  );
+  expect(h.io.files.get("chrys/skills/tool-dev/SKILL.md")).toContain(
+    "场景与抗压测试规范",
+  );
+
+  // 用户在指导窗口关掉「场景与测试」并触发通知：SKILL.md 与项目 AGENTS.md 即时剔除测试段，
+  // 但参考卡文件仍保留在磁盘以供手动点击「场景与抗压测试」按钮使用。
+  testingEnabled = false;
+  for (const notify of listeners) notify();
+
+  await vi.waitFor(() =>
+    expect(h.io.files.get(`${projectDir}/AGENTS.md`)).not.toContain(
+      "场景与抗压测试规范",
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(h.io.files.get("chrys/skills/tool-dev/SKILL.md")).not.toContain(
+      "场景与抗压测试规范",
+    ),
+  );
+  expect(
+    h.io.files.get("chrys/skills/tool-dev/references/testing-gherkin-mc.md"),
+  ).toContain("Gherkin");
+
+  workshop2.dispose();
+  h.workshop.dispose();
 });
