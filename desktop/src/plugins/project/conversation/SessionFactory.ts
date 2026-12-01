@@ -9,7 +9,7 @@ import {
 } from "./historyCompaction.ts";
 import type { PerformanceTotals } from "./sessionPerformance.ts";
 import { readPersistedSessionLog } from "./sessionStore.ts";
-import type { SessionItem } from "./types.ts";
+import type { AssistantMessageItem, SessionItem } from "./types.ts";
 import type { AcpSessionPort } from "../../acpRuntime/types.ts";
 import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
 import { AcpClosedError } from "../../acpRuntime/service.ts";
@@ -328,11 +328,14 @@ export class SessionFactory {
       );
       check();
       if (viewStore.getState().items !== original) return;
-      const restored = restoreStoppedTurns(
-        restoreMessageImages(items, normalizedImages.filter(user), {
-          isFork: fork !== undefined,
-        }),
-        savedItems.filter(user),
+      const restored = restoreAssistantDates(
+        restoreStoppedTurns(
+          restoreMessageImages(items, normalizedImages.filter(user), {
+            isFork: fork !== undefined,
+          }),
+          savedItems.filter(user),
+        ),
+        savedItems,
       );
       if (fork) await this.messageImages?.save(imageScope, restored);
       check();
@@ -399,6 +402,42 @@ export class SessionFactory {
   }
 }
 
+function indexAssistantReplies(items: readonly SessionItem[]) {
+  const ids = new Map<string, AssistantMessageItem | null>();
+  const texts = new Map<string, AssistantMessageItem | null>();
+  for (const item of items) {
+    if (item.kind !== "assistant") continue;
+    if (item.messageId)
+      ids.set(item.messageId, ids.has(item.messageId) ? null : item);
+    if (item.text.trim())
+      texts.set(item.text, texts.has(item.text) ? null : item);
+  }
+  return { ids, texts };
+}
+
+/** 优先匹配协议消息 ID。没有可用 ID 时，只沿用两边都唯一的正文对应的时间。 */
+function restoreAssistantDates(
+  items: readonly SessionItem[],
+  saved: readonly SessionItem[],
+): readonly SessionItem[] {
+  const previous = indexAssistantReplies(saved);
+  if (!previous.ids.size && !previous.texts.size) return items;
+  const current = indexAssistantReplies(items);
+  return items.map((item) => {
+    if (item.kind !== "assistant" || item.createdAt) return item;
+    const { messageId, text } = item;
+    const byId =
+      messageId && current.ids.get(messageId) === item
+        ? previous.ids.get(messageId)
+        : undefined;
+    const byText =
+      current.texts.get(text) === item ? previous.texts.get(text) : undefined;
+    const match =
+      byId ?? (byText && (!messageId || !byText.messageId) ? byText : undefined);
+    return match?.createdAt ? { ...item, createdAt: match.createdAt } : item;
+  });
+}
+
 /** Reattach local turn metadata only when the user-message mapping is unambiguous. */
 export function restoreStoppedTurns(
   items: readonly SessionItem[],
@@ -426,6 +465,7 @@ export function restoreStoppedTurns(
       ? {
           ...item,
           id: match.id,
+          createdAt: item.createdAt || match.createdAt,
           ...(match.stopped ? { stopped: true as const } : {}),
           ...(match.display ? { display: match.display } : {}),
           ...(match.skillReferences

@@ -1466,7 +1466,7 @@
   },
   "plugins/workbench/ui/right-panel/fullViewContext.ts": {
     "definitions": {
-      "布局与操纵": ["FullViewConversationContext", "RightPanelSlideContext", "RightPanelSlotContext"]
+      "布局与操纵": ["FullViewConversationContext", "RightPanelSlotContext", "RightPanelWidthHoldContext"]
     },
     "targets": []
   },

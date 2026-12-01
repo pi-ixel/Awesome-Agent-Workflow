@@ -7,6 +7,7 @@ import type { AcpSessionEvent } from "../../../../src/plugins/acpRuntime/events.
 import { createMessageImageHistory } from "../../../../src/plugins/project/conversation/messageImageHistory.ts";
 import { createLogger } from "../../../../src/shared/logging/logger.ts";
 import type { SessionItem } from "../../../../src/plugins/project/conversation/types.ts";
+import { sessionLogKey } from "../../../../src/plugins/project/conversation/snapshotStorage.ts";
 
 const sid = "session-1";
 const summary = "This session is being continued: 完整摘要。";
@@ -84,6 +85,50 @@ it("retries ownership registration on the same ACP session after a write fails",
 describe("CodeAgent compaction loading", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
+
+  it("沿用可唯一匹配的本地消息时间，未知或有歧义的回放时间留空", async () => {
+    const { runtime, factory, load, emit, read } = await setup();
+    read.mockResolvedValue(null);
+    const scope = JSON.stringify(["codeagent", "d:/repo#session-1"]);
+    const createdAt = "2024-01-02T03:04:05Z";
+    localStorage.setItem(
+      sessionLogKey(scope),
+      JSON.stringify({
+        version: 1,
+        savedAt: "2024-01-04T00:00:00Z",
+        items: [
+          { ...user("hello", "saved-user"), createdAt },
+          { kind: "assistant", id: "a1", messageId: "same-id", text: "旧回复内容", createdAt },
+          { kind: "assistant", id: "a2", text: "唯一的旧回复", createdAt },
+          { kind: "assistant", id: "a3", text: "重复的回复", createdAt },
+          { kind: "assistant", id: "a4", messageId: "old-id", text: "相同正文但 ID 不同", createdAt },
+        ],
+      }),
+    );
+    load.mockImplementationOnce(() => {
+      const replies = [
+        { messageId: "same-id", text: "重放回复内容" },
+        { text: "唯一的旧回复" },
+        { text: "重复的回复" },
+        { text: "重复的回复" },
+        { messageId: "other-id", text: "相同正文但 ID 不同" },
+        { text: "没有本地记录" },
+      ];
+      replies.forEach((reply, index) => {
+        emit(chunk(index === 0 ? "hello" : `prompt-${index}`, `user-${index}`));
+        emit({ type: "agent_message_chunk", sessionId: sid, ...reply });
+      });
+      return Promise.resolve({});
+    });
+    await factory.load(runtime, sid);
+    const items = runtime.store.getState().items;
+    expect(items[0]).toMatchObject({ id: "saved-user", createdAt });
+    expect(
+      items.filter((item) => item.kind === "assistant").map((item) => item.createdAt),
+    ).toEqual([createdAt, createdAt, "", "", "", ""]);
+    expect(items[2]).toMatchObject({ kind: "user", createdAt: "" });
+  });
+
   it("restores the verified preview when connection recovery interrupts a replay", async () => {
     const { runtime, factory, load, emit } = await setup();
     const preview = [user("last good history", "old")];

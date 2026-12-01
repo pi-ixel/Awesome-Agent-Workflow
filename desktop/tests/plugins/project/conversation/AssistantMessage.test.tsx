@@ -48,6 +48,20 @@ describe("AssistantMessage", () => {
     expect(screen.getByText("行内代码")).toHaveClass("bg-raised");
   });
 
+  it("回复操作栏与悬浮提示使用完整日期，缺少时间时留空", () => {
+    const { container, rerender } = render(
+      <AssistantMessage
+        item={makeItem({ createdAt: "2024-01-02T03:04:05" })}
+      />,
+    );
+    const reply = container.querySelector('[data-item-kind="assistant"]');
+    expect(screen.getByText("2024-01-02 03:04")).toBeInTheDocument();
+    expect(reply).toHaveAttribute("data-hint", "2024-01-02 03:04:05");
+    rerender(<AssistantMessage item={makeItem({ createdAt: "" })} />);
+    expect(container.querySelector("time")).toBeNull();
+    expect(reply).not.toHaveAttribute("data-hint");
+  });
+
   it("代码块带语言标签与复制按钮，复制写入剪贴板", async () => {
     render(
       <AssistantMessage

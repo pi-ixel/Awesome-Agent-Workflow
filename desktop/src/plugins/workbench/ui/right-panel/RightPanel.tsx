@@ -17,7 +17,8 @@ import { useWorkbenchPathOpener, useWorkbenchEntries } from "../bindings/react.t
 import { NewTabPane } from "./NewTabPane.tsx";
 import { PanelTabStrip } from "./PanelTabStrip.tsx";
 import {
-  RightPanelSlideContext,
+  RightPanelWidthHoldContext,
+  createRightPanelWidthHold,
   RightPanelSlotContext,
   useRightPanelSlotSetter,
   type RightPanelSlotValue,
@@ -44,18 +45,14 @@ export function PanelWorkspace({
   const workbenchLayout = useWorkbenchLayout();
   const ref = useRef<HTMLDivElement>(null);
   const asideRef = useRef<HTMLElement>(null);
-  const reservationRef = useRef<HTMLDivElement>(null);
   const scrimRef = useRef<HTMLButtonElement>(null);
   const focusBeforeScrim = useRef<HTMLElement | null>(null);
-  const previewWidth = (next: number) => {
-    if (asideRef.current) asideRef.current.style.width = `${next}px`;
-    if (reservationRef.current) reservationRef.current.style.width = `${next}px`;
-  };
   const [available, setAvailable] = useState(1200);
   const [drag, setDrag] = useState<{
     project: string;
     width: number;
   } | null>(null);
+  const [widthHold] = useState(createRightPanelWidthHold);
   // 完整视图 slot：右栏内容区根 div（tab 条下方）的 ref state（fullViewContext）。
   // setSlot 恒稳定，Provider 值只需随 slot 变化；ref 镜像会在渲染期读写
   // ref，被 react-hooks/refs 禁止。
@@ -98,6 +95,8 @@ export function PanelWorkspace({
     });
   }
   const sliding = slide.heldOpen !== null;
+  const isWidthHeld = sliding || drag?.project === project;
+  useLayoutEffect(() => widthHold.publish(isWidthHeld), [isWidthHeld, widthHold]);
   const slideMotion = sliding && slide.animated;
   const finishSlide = useCallback(() => {
     setSlide((current) => current.heldOpen === null ? current : { ...current, heldOpen: null });
@@ -184,9 +183,15 @@ export function PanelWorkspace({
     >
       <RightPanelSlotContext.Provider value={slotValue}>
         <div className={`min-h-0 min-w-0 flex-1 ${sidePaneFullScreen ? "pointer-events-none" : ""}`}>
-          <RightPanelSlideContext.Provider value={sliding}>{children}</RightPanelSlideContext.Provider>
+          <RightPanelWidthHoldContext.Provider value={widthHold.subscribe}>
+            {children}
+          </RightPanelWidthHoldContext.Provider>
         </div>
-        <div ref={reservationRef} aria-hidden="true" className="workbench-right-reservation shrink-0" style={{ width: reservedWidth }} />
+        <div
+          aria-hidden="true"
+          className="workbench-right-reservation shrink-0"
+          style={{ width: reservedWidth }}
+        />
         {project && (scrim || (moving && overlay)) && (
           <ActionButton
             ref={scrimRef}
@@ -226,7 +231,7 @@ export function PanelWorkspace({
                 defaultWidthPx={resolvePanelLayout(available).width}
                 paneRef={asideRef}
                 readWidth={() => asideRef.current?.clientWidth || width}
-                onPreviewWidth={previewWidth}
+                previewMode="guide"
                 onCommitWidth={(next) => saveWidth(project, next)}
                 onReset={() => readRightPanel(workbenchLayout).resize(project, DEFAULT_PANEL_RATIO)}
                 cancelBehavior="revert"

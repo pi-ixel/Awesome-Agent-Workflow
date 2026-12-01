@@ -6,7 +6,7 @@ import type { GitReviewNavigation } from "../../../git/types.ts";
 import type { ProjectExtension, ProjectSlashEntry } from "../../ui/extension.ts";
 import {
   useFullViewConversation,
-  useRightPanelSliding,
+  useRightPanelWidthHold,
 } from "../../../workbench/service.ts";
 import {
   useSessionValue,
@@ -414,7 +414,6 @@ export function SessionView({
   const page = useProjectPage();
   const projectView = useProjectView();
   const project = projectView?.project;
-  const rightPanelSliding = useRightPanelSliding();
   const fullView = useFullViewConversation();
   const {
     sendPrompt,
@@ -1026,12 +1025,11 @@ export function SessionView({
     return () => observer.disconnect();
   }, [markLayoutScrollGuard, markProgrammaticScroll, getActiveUserScrollIntent]);
 
-  // The right panel holds the old chat width until the slide ends. Anchor the
-  // single width change before paint, using the current follow/reading state.
-  useLayoutEffect(() => {
+  // 右栏一次提交新宽度，绘制前恢复贴底或当前阅读位置。
+  const restorePanelScroll = useCallback((held: boolean) => {
     const viewport = scrollRef.current;
     if (!viewport) return;
-    if (rightPanelSliding) {
+    if (held) {
       panelScrollRef.current = {
         viewport, scope, width: viewport.clientWidth,
         anchor: followingRef.current ? null : readVisibleMessageAnchor(viewport),
@@ -1054,7 +1052,8 @@ export function SessionView({
         Math.min(anchor.offset, Math.max(0, rect.height - 1));
     }
     lastObservedScrollTopRef.current = viewport.scrollTop;
-  }, [rightPanelSliding, scope, markLayoutScrollGuard, markProgrammaticScroll]);
+  }, [scope, markLayoutScrollGuard, markProgrammaticScroll]);
+  useRightPanelWidthHold(restorePanelScroll);
 
   // 滚动区为两侧滚动条槽预留空间；停靠区同步实际槽宽，统一内容列基准。
   useLayoutEffect(() => {
