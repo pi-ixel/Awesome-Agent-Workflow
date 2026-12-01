@@ -93,7 +93,6 @@ export function UpdateSettingsFixture() {
 
 export function SwitchSettingsFixture() {
   return <>
-    <UpdateSettingsFixture />
     {TraySettings && <TraySettings />}
     <BrowserAgentControlSettings host={browser} />
   </>;
