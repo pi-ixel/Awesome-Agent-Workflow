@@ -30,6 +30,7 @@ use super::manifest::ToolManifest;
 ///
 /// 只读清单，不看文件系统：这道关要能在"窗口还没建"的时刻给出答案。
 pub fn check(manifest: &ToolManifest) -> Result<(), String> {
+    super::bridge::Binding::resolve(manifest)?;
     let Some(requires) = &manifest.requires else { return Ok(()) };
 
     if requires.contract > super::CONTRACT_GENERATION {
@@ -40,11 +41,14 @@ pub fn check(manifest: &ToolManifest) -> Result<(), String> {
     }
 
     let available = super::caps_capability_names();
+    let legacy_network = (1..=2).contains(&requires.contract)
+        || manifest.bridge_contract.is_some_and(|version| version <= 2)
+        || manifest.preload.is_some();
     let missing: Vec<&str> = requires
         .capabilities
         .iter()
         .map(String::as_str)
-        .filter(|name| !available.contains(name))
+        .filter(|name| !available.contains(name) && !(legacy_network && *name == "network"))
         .collect();
     if !missing.is_empty() {
         return Err(format!(

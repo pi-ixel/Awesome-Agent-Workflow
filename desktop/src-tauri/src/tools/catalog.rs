@@ -39,14 +39,14 @@ pub struct Library {
 }
 
 /// `preferences.json` 里的一项可能是字符串（正常）也可能是对象（老版本/测试）。
-fn decode(value: Option<&Value>) -> Option<Value> {
+pub(super) fn decode(value: Option<&Value>) -> Option<Value> {
     match value? {
         Value::String(text) => serde_json::from_str(text).ok(),
         other => Some(other.clone()),
     }
 }
 
-fn owner_of(preferences: &Value) -> Option<String> {
+pub(super) fn owner_of(preferences: &Value) -> Option<String> {
     let auth = decode(preferences.get("aaw-desktop.auth.v1"))?;
     let id = auth.get("user")?.get("id")?.as_str()?;
     Some(id.to_string())
@@ -189,6 +189,19 @@ impl LauncherStore {
     pub fn set_shortcut(&self, value: &str) -> Result<(), String> {
         self.update(|current| {
             current.insert("shortcut".into(), json!(value));
+        })
+    }
+
+    pub fn edge_preference(&self) -> super::launcher::EdgePreference {
+        self.read().get("edge").cloned()
+            .and_then(|value| serde_json::from_value::<super::launcher::EdgePreference>(value).ok())
+            .unwrap_or_default()
+            .normalized()
+    }
+
+    pub fn set_edge_preference(&self, preference: super::launcher::EdgePreference) -> Result<(), String> {
+        self.update(|current| {
+            current.insert("edge".into(), json!(preference));
         })
     }
 

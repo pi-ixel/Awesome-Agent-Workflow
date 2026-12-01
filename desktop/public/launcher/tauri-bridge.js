@@ -36,6 +36,9 @@
     open: function (id) {
       return invoke("launcher_open", { id: id });
     },
+    showCenter: function () {
+      return invoke("launcher_show");
+    },
     hide: function () {
       return invoke("launcher_hide");
     },
@@ -44,6 +47,12 @@
     },
     shortcut: function (value) {
       return invoke("launcher_shortcut", { value: value });
+    },
+    configureEdge: function (edge) {
+      return invoke("launcher_shortcut", { edge: edge });
+    },
+    dragDock: function () {
+      return invoke("launcher_shortcut", { dockDrag: true });
     },
     capture: function (active) {
       return invoke("launcher_capture", { active: active === true });

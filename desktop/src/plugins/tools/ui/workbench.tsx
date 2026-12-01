@@ -6,8 +6,13 @@ import type { PanelViewProps } from "../../workbench/types.ts";
 import { ToolsPanel } from "./ToolsPanel.tsx";
 import { ToolsPanelSurface } from "./surface.tsx";
 import { ToolPreviewTab } from "./ToolPreviewTab.tsx";
+import { ToolRuntimePanel } from "./ToolRuntimePanel.tsx";
+import { createToolPresentation, runtimeTabKind } from "./presentation.ts";
 import { createWorkshop } from "./workshop.ts";
-import { prepareProjectLauncher } from "../../project/service.ts";
+import {
+  prepareProjectLauncher,
+  projectOverviewPageId,
+} from "../../project/service.ts";
 
 export const name = "tools-ui";
 export const inject = [
@@ -36,6 +41,7 @@ const workshopSettingsKey = "aaw-desktop.tools-workshop.v1";
 const projectsParentField = "projectsParent";
 const projectSessionsField = "projectSessions";
 const removedProjectPathsField = "removedProjectPaths";
+const topmostToolWindowsField = "topmostToolWindows";
 
 /** 预览标签的 kind：`tool-preview:<目录>`，同一个项目只开一个标签。 */
 const previewKind = "tool-preview";
@@ -129,6 +135,22 @@ export function apply(ctx: Context): void {
     owner: () => account.state.getState().currentUser?.id,
     settings: rootSettings,
   });
+  const presentation = createToolPresentation({
+    host,
+    panels: workbench.panels,
+    tools,
+    workshop,
+    showProject(path) {
+      const navigation = workbench.navigation.getState();
+      navigation.closeOverlay();
+      if (pathKey(navigation.contextPath ?? "") !== path) {
+        project.projects.selectWorkspace(path);
+        navigation.openView(projectOverviewPageId, path);
+      }
+    },
+  });
+  ctx.provide("toolPresentation", presentation.service);
+  ctx.effect(() => presentation.watch(), "tools:presentation");
   ctx.effect(
     () => () => {
       workshop.dispose();
@@ -149,6 +171,7 @@ export function apply(ctx: Context): void {
       account.state.subscribe((next, previous) => {
         if ((next.currentUser?.id ?? "") === (previous.currentUser?.id ?? ""))
           return;
+        if (previous.currentUser) presentation.resetTabs();
         workshop.dismiss();
         void workshop.refreshProjects();
       }),
@@ -165,6 +188,13 @@ export function apply(ctx: Context): void {
    */
   function ToolsView({ visible, project: panelProject }: PanelViewProps) {
     const user = useStore(account.state).currentUser;
+    const owner = user ? `user:${user.id}` : "guest";
+    const windowPreferences = () => {
+      const field = settingsScope.read()?.[topmostToolWindowsField];
+      return field && typeof field === "object" && !Array.isArray(field)
+        ? (field as Record<string, unknown>)
+        : {};
+    };
     // 换账号后目录与安装记录都换了一层，用 key 让面板重新挂载、重新拉列表。
     return (
       <ToolsPanelSurface visible={visible}>
@@ -175,6 +205,17 @@ export function apply(ctx: Context): void {
           project={project}
           workshop={workshop}
           visible={visible}
+          windowTopmost={{
+            read: () => windowPreferences()[owner] === true,
+            write: (enabled) => {
+              settingsScope.update({
+                [topmostToolWindowsField]: {
+                  ...windowPreferences(),
+                  [owner]: enabled,
+                },
+              });
+            },
+          }}
           onPreviewProject={(dir, name) => {
             // 预览开成右栏的另一个标签：会话留在中间，工具在右边，来回切都不用
             // 离开当前项目。
@@ -184,6 +225,13 @@ export function apply(ctx: Context): void {
               data: { dir, ...(name ? { name } : {}) },
             });
           }}
+          onOpenInstalled={(toolId, target) =>
+            presentation.service.openTool(
+              target === "tab"
+                ? { toolId, target, project: panelProject }
+                : { toolId, target },
+            )
+          }
         />
       </ToolsPanelSurface>
     );
@@ -206,6 +254,52 @@ export function apply(ctx: Context): void {
         View: ToolsView,
       }),
     "tools:panel",
+  );
+
+  function RuntimeView({ project: panelProject, tab }: PanelViewProps) {
+    const entries = useStore(tools.state);
+    const tool = entries.find(
+      (entry) => entry.package.id === tab?.data?.toolId,
+    )?.package;
+    if (!tool)
+      return <p className="p-4 text-sm text-ink-subtle">这个工具已卸载。</p>;
+    if (!presentation.supportsTabs) {
+      return (
+        <p className="p-4 text-sm text-ink-subtle">
+          当前环境请从工具中心在独立窗口打开。
+        </p>
+      );
+    }
+    return (
+      <ToolRuntimePanel
+        tool={tool}
+        project={panelProject}
+        presentation={presentation}
+        openRequest={
+          typeof tab?.data?.openRequest === "number"
+            ? tab.data.openRequest
+            : undefined
+        }
+      />
+    );
+  }
+
+  ctx.effect(
+    () =>
+      workbench.register("panels", {
+        id: runtimeTabKind,
+        present(tab) {
+          const name = tab.data?.name;
+          return {
+            title: typeof name === "string" ? name : "工具",
+            typeLabel: "已安装的工具",
+            searchHint: "tool 工具",
+            icon: <ToolboxIcon className="ui-icon-14 shrink-0" />,
+          };
+        },
+        View: RuntimeView,
+      }),
+    "tools:runtime-panel",
   );
 
   /**

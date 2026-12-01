@@ -102,9 +102,9 @@ function Section({
 
 /** 载体对用户的一句话说明。「Electron 独立窗口」那种说法随 P3 一起作废了。 */
 const CARRIER_LABEL = {
-  L1: "独立窗口（单个 HTML 页面）",
-  L2: "独立窗口（带构建产物）",
-  L3: "独立窗口 + 自带的工具进程",
+  L1: "单页",
+  L2: "打包页",
+  L3: "页面与工具进程",
 } as const;
 
 export function ToolManagement({
@@ -217,7 +217,7 @@ export function ToolManagement({
               onClick={onOpen}
               disabled={busy}
             >
-              打开插件 ↗
+              打开插件
             </ActionButton>
           </div>
           {feedback && (

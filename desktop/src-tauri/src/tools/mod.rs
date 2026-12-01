@@ -30,6 +30,7 @@
 //! | `process_host.rs` | L3 进程载体（NDJSON over stdio） |
 //! | `launcher.rs` | 全局快捷键唤出的启动器窗口 |
 
+mod bridge;
 pub mod caps;
 pub mod catalog;
 pub mod compat;
@@ -40,6 +41,7 @@ pub mod limits;
 pub mod location;
 pub mod manifest;
 pub mod native;
+mod presentation;
 pub mod process_host;
 pub mod protocol;
 pub mod store;
@@ -52,7 +54,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 /// 宿主当前提供的工具契约代际。
@@ -70,7 +72,7 @@ pub fn caps_capability_names() -> Vec<&'static str> {
 }
 
 use tauri::http::{Request, Response};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use limits::LIMITS;
 use store::ToolStore;
@@ -95,8 +97,10 @@ pub(crate) struct ToolSession {
     /// 一段脚本能往 `aaw-tool.notes` 的能力通道塞请求。令牌把这条路封掉——
     /// 令牌只注入到本窗口，页面拿不到别的工具的令牌。
     pub(crate) token: String,
+    bridge: bridge::Binding,
     /// 载体：`page` 或 `process`。诊断与手册自检用。
     pub(crate) carrier: String,
+    target: presentation::Target,
     /// 这一窗建起来时注入的那组设置（序列化后的 JSON）。
     ///
     /// 复用窗口前拿它和"现在生效的设置"比：不一样就重建窗口。注入脚本是建窗
@@ -131,6 +135,8 @@ impl ToolSession {
 #[derive(Default)]
 pub struct ToolsHost {
     sessions: Mutex<HashMap<String, Arc<ToolSession>>>,
+    /// 串行化同一个工具的打开与版本切换。
+    opening: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     /// 动作调用的一次性等待者：`requestId → 结果通道`。
     pending: Mutex<HashMap<String, mpsc::SyncSender<Result<serde_json::Value, String>>>>,
     data_root: Mutex<Option<PathBuf>>,
@@ -149,6 +155,17 @@ pub struct ToolsHost {
 }
 
 impl ToolsHost {
+    fn open_gate(&self, tool_id: &str) -> Result<Arc<Mutex<()>>, String> {
+        let mut opening = self.opening.lock().map_err(|error| error.to_string())?;
+        opening.retain(|_, entry| entry.strong_count() != 0);
+        if let Some(gate) = opening.get(tool_id).and_then(Weak::upgrade) {
+            return Ok(gate);
+        }
+        let gate = Arc::new(Mutex::new(()));
+        opening.insert(tool_id.to_owned(), Arc::downgrade(&gate));
+        Ok(gate)
+    }
+
     fn session(&self, label: &str) -> Result<Arc<ToolSession>, String> {
         self.sessions
             .lock()
@@ -167,6 +184,15 @@ impl ToolsHost {
             .values()
             .find(|item| item.tool_id == tool_id)
             .cloned()
+    }
+
+    fn release_session(&self, label: &str, session: &Arc<ToolSession>) {
+        if let Ok(mut sessions) = self.sessions.lock() {
+            if sessions.get(label).is_some_and(|current| Arc::ptr_eq(current, session)) {
+                self.remove_process(&session.tool_id);
+                sessions.remove(label);
+            }
+        }
     }
 
     /// 取走一个动作等待者。`None` 表示没有在等的调用，调用方要报错而不是静默丢弃。
@@ -516,26 +542,21 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             return protocol::empty(405);
         }
         // 令牌校验：跨子域的 no-cors POST 发得出去，只有令牌能区分"本窗口"。
-        let session = host.session_of_tool(&tool_id);
-        let expected = session.as_ref().map(|item| item.token.clone());
+        let Some(session) = host.session_of_tool(&tool_id) else {
+            return protocol::empty(403);
+        };
         let provided = request
             .headers()
             .get("x-aaw-token")
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
-        let authorized = match expected {
-            Some(token) => {
-                // 定长比较，避免把令牌长度也漏出去（这里几乎不值一提，但便宜）。
-                token.len() == provided.len()
-                    && token.bytes().zip(provided.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
-            }
-            None => false,
-        };
+        let authorized = session.token.len() == provided.len()
+            && session.token.bytes().zip(provided.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0;
         if !authorized {
             eprintln!("[aaw-tools] 拒绝未授权的能力调用：{tool_id} · {command}");
             return protocol::empty(403);
         }
-        return caps::dispatch(&host, Some(app), &tool_id, session.as_deref(), command, request.body());
+        return session.bridge.call(&host, app, &tool_id, Some(&session), command, request.body());
     }
 
     // ── 静态文件 ──────────────────────────────────────────────────────
@@ -571,125 +592,181 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 /// `tool-<id>` 这个 label 形状是有意的：`capabilities/tools.json` 用 `tool-*`
 /// 一条就覆盖全部工具窗口，不必每加一个工具就改权限表。
 pub fn open_tool(app: &AppHandle, tool_id: &str, hint: Option<&str>) -> Result<(), String> {
+    open_tool_at(app, tool_id, hint, &presentation::Target::Window)
+}
+
+fn open_tool_at(
+    app: &AppHandle,
+    tool_id: &str,
+    hint: Option<&str>,
+    target: &presentation::Target,
+) -> Result<(), String> {
     let label = format!("tool-{tool_id}");
     let host = app.state::<ToolsHost>();
     if uninstall::pending(&host, tool_id)? {
         return Err("这个工具正在卸载，暂时无法打开。".into());
     }
-    // 这次应该打开哪个目录。窗口已经存在时也要先算出来：更新/重装之后安装
-    // 记录的 `dir` 换到了新版本目录，而窗口还停在旧的那一份——不比对就会
-    // 一直给用户看更新前的界面，而他点「打开」正是想刷新。
-    let target = hint
-        .map(std::path::PathBuf::from)
-        .filter(|dir| dir.is_dir())
-        .or_else(|| host.tool_dir(tool_id).ok());
-    if let Some(window) = app.get_webview_window(&label) {
-        if let Some((dir, created_with, name)) = session_baseline(&host, &label) {
-            // 设置比对也要用**目标目录**的清单：拿旧目录算，更新后清单里新增的
-            // 默认值永远对不上，窗口会莫名其妙重建一次。
-            let moved = target
-                .as_deref()
-                .is_some_and(|target| !same_dir(&dir, target));
-            let current = manifest::read(target.as_deref().unwrap_or(&dir))
-                .map(|manifest| settings_json(&resolve_settings(&host, tool_id, &manifest)))
-                .unwrap_or_default();
-            if moved || current != created_with {
-                // 复用旧窗口只能拿到旧页面：版本目录换了，页面、样式、依赖都在
-                // 新目录里；而 `aawSettings` 是建窗时烘焙进去的常量，reload 也
-                // 还是旧值。只能按新目录重建。
-                //
-                // 代价是工具里没保存的内容会没。这一步只在"版本或设置真的变了、
-                // 用户又点开工具"时发生，与界面上写的"保存后重新打开生效"一致。
-                host.remove_process(tool_id);
-                window.destroy().ok();
-                if moved {
-                    notify_version_applied(app, &name);
-                } else {
-                    notify_settings_applied(app, &name);
-                }
-                // `destroy()` 只是投一次销毁请求：窗口表里那条要等事件循环跑
-                // 一拍才消失。同一拍里再走一次打开，`open_page_window` 会看到
-                // "窗口已经开着"，show 一下直接返回 Ok——旧窗已销毁、新窗没建，
-                // 用户看到的是"点了打开，工具窗口没了"（2026-11-22 真机复现）。
-                //
-                // 所以重建放到后台线程：等 label 真的空出来，再完整走一遍打开。
-                // 不在当前线程里等——这条路也可能跑在主线程上（启动器热键），
-                // 主线程一睡，销毁请求就永远没人处理。
-                let app = app.clone();
-                let tool_id = tool_id.to_string();
-                let hint = target.as_ref().map(|dir| dir.to_string_lossy().into_owned());
-                std::thread::spawn(move || {
-                    for _ in 0..200 {
-                        if app.get_webview_window(&format!("tool-{tool_id}")).is_none() {
-                            break;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    if let Err(error) = open_tool(&app, &tool_id, hint.as_deref()) {
-                        eprintln!("[aaw-tools] 重建工具窗口失败：{error}");
-                    }
-                });
-                return Ok(());
-            }
-        }
-        if let Some(window) = app.get_webview_window(&label) {
-            // 「停止后台运行」只杀进程、不关窗；之后用户点「打开」会在这里提前
-            // 返回。不重生进程的话，窗口是活的、工具是死的——用户看到的就是
-            // "重新打开了还是不能用"（2026-11-22 真机验收发现）。
-            process_host::respawn(app, &host, tool_id)?;
-            window.show().ok();
-            window.set_focus().ok();
-            return Ok(());
-        }
-    }
     let dir = match hint {
-        Some(dir) if std::path::Path::new(dir).is_dir() => std::path::PathBuf::from(dir),
-        // hint 给了但目录不在了：不静默换成 tools_root（那会打开另一份完全
-        // 不同的内容），把矛盾报出来。
+        Some(dir) if Path::new(dir).is_dir() => PathBuf::from(dir),
         Some(dir) => return Err(format!("安装记录里的工具目录不存在：{dir}")),
         None => host.tool_dir(tool_id)?,
     };
     let manifest = manifest::read(&dir)?;
-    // hint 目录是前端传来的参数，必须验里面的清单确实是自己：装错目录
-    // 时宁可报错，也不能把 A 工具的窗口当成 B 工具打开（能力、存储都挂在
-    // tool_id 上，错配会读到别人的数据）。
     if manifest.id != tool_id {
         return Err(format!(
             "目录 {} 里的清单 id 是「{}」，与要打开的工具「{tool_id}」不一致。",
             dir.display(),
-            manifest.id
+            manifest.id,
         ));
     }
-    // 打开关口在**建窗口之前**：判定放后面就会出现"先闪一个空白窗口、再关掉"，
-    // 那是用户最难描述的一类故障。判定本身只读清单，不需要窗口。
+    // 保留已经打开的窗口，直到当前版本通过身份与兼容性检查。
     compat::check(&manifest)?;
-    // 目录解析成功且验过身份：登记进运行目录表。协议层（serve）从这里拿
-    // 目录——tools_root/<id> 只是不在前端记录里的兼容路径。
-    host.set_runtime_dir(tool_id, &dir);
-    // L3：先拉进程。进程起不来就不开窗——否则用户会看到一个界面，点任何东西
-    // 都报"工具进程没有在运行"。
-    if manifest.is_process() {
-        return process_host::open(app, tool_id, &dir, &manifest);
+    if let Some(window) = app.get_webview_window(&label) {
+        let opened = host.session(&label)?;
+        let moved = !same_dir(&opened.dir, &dir);
+        let settings = settings_json(&resolve_settings(&host, tool_id, &manifest));
+        let settings_changed = settings != opened.settings;
+        if moved || settings_changed || &opened.target != target {
+            // 等旧 label 退出后才新建。命令在后台线程运行，等待不会堵住窗口事件。
+            destroy_tool_view(app, &host, &label, window)?;
+            host.remove_process(tool_id);
+            show_runtime(app, tool_id, &dir, &manifest, target)?;
+            if moved {
+                notify_version_applied(app, &opened.name);
+            } else if settings_changed {
+                notify_settings_applied(app, &opened.name);
+            }
+        } else {
+            // 停止后台运行可能只杀进程、保留窗口，重新打开时要恢复进程。
+            process_host::respawn(app, &host, tool_id)?;
+            target.reveal(&window)?;
+        }
+        return Ok(());
     }
-    open_page_window(app, tool_id, &dir, &manifest, "page")
+    show_runtime(app, tool_id, &dir, &manifest, target)
+}
+
+fn show_runtime(
+    app: &AppHandle,
+    tool_id: &str,
+    dir: &Path,
+    manifest: &manifest::ToolManifest,
+    target: &presentation::Target,
+) -> Result<(), String> {
+    let host = app.state::<ToolsHost>();
+    if uninstall::pending(&host, tool_id)? {
+        return Err("这个工具正在卸载，暂时无法打开。".into());
+    }
+    host.set_runtime_dir(tool_id, dir);
+    let result = (|| {
+        let carrier = if manifest.is_process() {
+            process_host::prepare(app, tool_id, dir, manifest)?;
+            "process"
+        } else {
+            "page"
+        };
+        open_page_window(app, tool_id, dir, manifest, carrier, target)
+    })();
+    if result.is_err() {
+        host.remove_process(tool_id);
+        host.clear_runtime_dir(tool_id);
+    }
+    result
+}
+
+/// 工具中心和所有启动方式共用的打开请求。窗口就绪后统一登记一次最近使用。
+async fn open_installed(
+    app: AppHandle,
+    tool_id: String,
+    dir: Option<String>,
+    target: Option<presentation::Target>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !valid_tool_id(&tool_id) {
+            return Err("无效的工具 id。".into());
+        }
+        let host = app.state::<ToolsHost>();
+        let gate = host.open_gate(&tool_id)?;
+        let _opening = gate.lock().map_err(|error| error.to_string())?;
+        if target.is_none() {
+            if let Some(session) = host.session_of_tool(&tool_id) {
+                if let presentation::Target::Tab(view_key) = &session.target {
+                    let main = app.get_webview_window("main").ok_or("主窗口已关闭。")?;
+                    app.emit_to(
+                        tauri::EventTarget::webview("main"),
+                        "aaw://tool-tab-requested",
+                        serde_json::json!({ "toolId": tool_id, "viewKey": view_key }),
+                    )
+                    .map_err(|error| error.to_string())?;
+                    main.show().map_err(|error| error.to_string())?;
+                    main.unminimize().ok();
+                    main.set_focus().ok();
+                    return Ok(());
+                }
+            }
+        }
+        let target = target.unwrap_or_default();
+        open_tool_at(&app, &tool_id, dir.as_deref(), &target)?;
+        launcher::record_tool_open(&app, &tool_id);
+        if target == presentation::Target::Window {
+            let _ = app.emit_to(tauri::EventTarget::webview("main"), "aaw://tool-window-opened", &tool_id);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("打开工具任务失败：{error}"))?
+}
+
+fn destroy_tool_view(
+    app: &AppHandle,
+    host: &ToolsHost,
+    label: &str,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    window.destroy().map_err(|error| format!("无法关闭工具界面：{error}"))?;
+    let expires = Instant::now() + Duration::from_secs(2);
+    while app.get_webview_window(label).is_some() || host.session(label).is_ok() {
+        if Instant::now() >= expires {
+            return Err("工具界面还没有关闭，请稍后重试。".into());
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    Ok(())
+}
+
+async fn close_tool_at(app: &AppHandle, tool_id: &str, view_key: Option<String>) -> Result<(), String> {
+    let app = app.clone();
+    let tool_id = tool_id.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = app.state::<ToolsHost>();
+        let gate = host.open_gate(&tool_id)?;
+        let _closing = gate.lock().map_err(|error| error.to_string())?;
+        let label = format!("tool-{tool_id}");
+        if let Some(key) = view_key {
+            let Ok(session) = host.session(&label) else { return Ok(()) };
+            if !session.target.is_tab(&key) {
+                return Ok(());
+            }
+            if session.keep_alive.load(Ordering::Relaxed) {
+                if let Some(window) = app.get_webview_window(&label) {
+                    session.target.conceal(&window)?;
+                }
+                return Ok(());
+            }
+        }
+        host.remove_process(&tool_id);
+        if let Some(window) = app.get_webview_window(&label) {
+            destroy_tool_view(&app, &host, &label, window)?;
+        }
+        host.clear_runtime_dir(&tool_id);
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("关闭工具任务失败：{error}"))?
 }
 
 pub(crate) async fn close_tool(app: &AppHandle, tool_id: &str) -> Result<(), String> {
-    let host = app.state::<ToolsHost>();
-    let label = format!("tool-{tool_id}");
-    host.remove_process(tool_id);
-    if let Some(window) = app.get_webview_window(&label) {
-        window.destroy().map_err(|error| error.to_string())?;
-        let expires = Instant::now() + Duration::from_secs(2);
-        while app.get_webview_window(&label).is_some() {
-            if Instant::now() >= expires {
-                return Err("工具窗口还没有关闭，请稍后重试。".into());
-            }
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        }
-    }
-    host.clear_runtime_dir(tool_id);
-    Ok(())
+    close_tool_at(app, tool_id, None).await
 }
 
 #[tauri::command]
@@ -720,13 +797,6 @@ fn resolve_settings(
 
 fn settings_json(settings: &serde_json::Map<String, serde_json::Value>) -> String {
     serde_json::to_string(settings).unwrap_or_default()
-}
-
-/// 窗口那一代的基线：建窗时用的运行目录、注入的设置、工具名。
-fn session_baseline(host: &ToolsHost, label: &str) -> Option<(PathBuf, String, String)> {
-    let sessions = host.sessions.lock().ok()?;
-    let session = sessions.get(label)?;
-    Some((session.dir.clone(), session.settings.clone(), session.name.clone()))
 }
 
 /// 设置变更导致窗口重建时给一句系统提示。
@@ -779,21 +849,20 @@ fn same_dir(left: &std::path::Path, right: &std::path::Path) -> bool {
 ///
 /// `carrier` 只影响诊断信息与关窗时的回收：动作走哪条链路由 `manifest.runtime`
 /// 决定，不在这里分叉。
-pub(crate) fn open_page_window(
+fn open_page_window(
     app: &AppHandle,
     tool_id: &str,
     dir: &Path,
     manifest: &manifest::ToolManifest,
     carrier: &str,
+    target: &presentation::Target,
 ) -> Result<(), String> {
     let label = format!("tool-{tool_id}");
+    let host = app.state::<ToolsHost>();
     if let Some(window) = app.get_webview_window(&label) {
-        window.show().ok();
-        window.set_focus().ok();
-        return Ok(());
+        return target.reveal(&window);
     }
 
-    let host = app.state::<ToolsHost>();
     let token = uuid::Uuid::new_v4().to_string();
 
     // settings 要在建窗口之前算好——注入脚本是常量，不能等页面来问。
@@ -804,13 +873,15 @@ pub(crate) fn open_page_window(
     let settings = resolve_settings(&host, tool_id, manifest);
     // 记下"这一窗是按哪组设置建的"：复用窗口时要靠它判断设置有没有变。
     let settings_created = settings_json(&settings);
-    let script = inject::script(&inject::InjectContext {
+    let bridge = bridge::Binding::resolve(manifest)?;
+    let mut script = inject::script(&inject::InjectContext {
         tool_id: tool_id.to_string(),
         token: token.clone(),
         settings,
         selection: String::new(),
         origin: "launcher".into(),
     });
+    script.push_str(&bridge.page_script(manifest, dir)?);
 
     let session = Arc::new(ToolSession {
         tool_id: tool_id.to_string(),
@@ -818,7 +889,9 @@ pub(crate) fn open_page_window(
         name: manifest.name.clone(),
         background: manifest.background.clone(),
         token,
+        bridge,
         carrier: carrier.to_string(),
+        target: target.clone(),
         settings: settings_created,
         keep_alive: AtomicBool::new(false),
         schedule: Mutex::new(None),
@@ -827,31 +900,31 @@ pub(crate) fn open_page_window(
     let url = tauri::Url::parse(&format!("{}://{}", protocol::SCHEME, tool_id))
         .map_err(|error| format!("地址不合法：{error}"))?;
 
-    let window = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::CustomProtocol(url))
-        .title(format!("{} · 工具", manifest.name))
-        .inner_size(880.0, 640.0)
-        .min_inner_size(420.0, 320.0)
-        .initialization_script(&script)
-        .devtools(cfg!(debug_assertions))
-        .build()
-        .map_err(|error| format!("建窗口失败：{error}"))?;
-
     host.sessions
         .lock()
         .map_err(|error| error.to_string())?
         .insert(label.clone(), session.clone());
+    // 网页初始化会立即调用桥接，所以在创建窗口前登记会话。
+    let window = match target.create(app, &label, &manifest.name, url, &script) {
+        Ok(window) => window,
+        Err(error) => {
+            host.release_session(&label, &session);
+            return Err(error);
+        }
+    };
 
     // 关窗即清账：留着旧 label 会让重新打开的窗口继承过期的目录和会话状态。
     let app_handle = app.clone();
     let closing = label.clone();
+    let window_session = session.clone();
     window.on_window_event(move |event| match event {
         // keepAlive：声明过的工具关窗只是隐藏，进程（这里是主程序）继续。
         // 没有声明的工具保持默认行为——关窗就是关掉，别让用户关不掉。
         tauri::WindowEvent::CloseRequested { api, .. } => {
-            if session.keep_alive.load(Ordering::Relaxed) {
+            if window_session.keep_alive.load(Ordering::Relaxed) {
                 api.prevent_close();
                 if let Some(window) = app_handle.get_webview_window(&closing) {
-                    let _ = window.hide();
+                    let _ = window_session.target.conceal(&window);
                 }
             }
         }
@@ -859,24 +932,16 @@ pub(crate) fn open_page_window(
             // 只移除**这一代**的会话：设置变更后会先销毁再在同一个 label 上
             // 重建，晚到的销毁事件不该把新窗口的会话删掉（删了页面还在，能力
             // 通道却查不到会话，表现是点什么都报错）。
-            if let Ok(mut map) = app_handle.state::<ToolsHost>().sessions.lock() {
-                let current = map.get(&closing).map(|now| Arc::ptr_eq(now, &session)).unwrap_or(false);
-                if current {
-                    map.remove(&closing);
-                }
-            }
-            // 窗口没了，进程工具也就没有宿主了：留着它就是个孤儿进程。
-            // 同一个 label 上已经有新窗口时跳过——那一代的进程归它用。
-            if app_handle.get_webview_window(&closing).is_none() {
-                if let Some(tool_id) = closing.strip_prefix("tool-") {
-                    app_handle.state::<ToolsHost>().remove_process(tool_id);
-                }
-            }
+            app_handle.state::<ToolsHost>().release_session(&closing, &window_session);
         }
         _ => {}
     });
 
-    window.show().ok();
+    if let Err(error) = target.reveal(&window) {
+        host.release_session(&label, &session);
+        window.destroy().ok();
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -900,13 +965,48 @@ pub async fn tools_open(
     app: AppHandle,
     tool_id: String,
     dir: Option<String>,
+    view_key: Option<String>,
 ) -> Result<(), String> {
     if window.label() != "main" {
         return Err("只有主窗口可以打开工具。".into());
     }
-    open_tool(&app, &tool_id, dir.as_deref())?;
-    launcher::record_tool_open(&app, &tool_id);
-    Ok(())
+    open_installed(app, tool_id, dir, Some(presentation::Target::from_view_key(view_key)?)).await
+}
+
+#[tauri::command]
+pub(crate) fn tools_panel_layout(
+    window: tauri::WebviewWindow,
+    tool_id: String,
+    view_key: String,
+    bounds: Option<presentation::Bounds>,
+) -> Result<bool, String> {
+    if window.label() != "main" || !valid_tool_id(&tool_id) {
+        return Err("无效的工具面板位置请求。".into());
+    }
+    let label = format!("tool-{tool_id}");
+    let host = window.state::<ToolsHost>();
+    let Ok(session) = host.session(&label) else { return Ok(false) };
+    if !session.target.is_tab(&view_key) {
+        return Ok(false);
+    }
+    let Some(view) = window.app_handle().get_webview_window(&label) else { return Ok(false) };
+    match bounds {
+        Some(bounds) => bounds.show(&view)?,
+        None => session.target.conceal(&view)?,
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn tools_panel_close(
+    window: tauri::WebviewWindow,
+    tool_id: String,
+    view_key: String,
+) -> Result<(), String> {
+    if window.label() != "main" || !valid_tool_id(&tool_id) {
+        return Err("无效的关闭工具面板请求。".into());
+    }
+    close_tool_at(window.app_handle(), &tool_id, Some(view_key)).await
 }
 
 /// 把导出的源码 ZIP 写到用户选定的路径。
@@ -1177,7 +1277,9 @@ mod tests {
             name: "p".into(),
             background: None,
             token: "t".into(),
+            bridge: bridge::Binding::DEFAULT,
             carrier: "page".into(),
+            target: presentation::Target::Window,
             settings: String::new(),
             keep_alive: AtomicBool::new(false),
             schedule: Mutex::new(None),

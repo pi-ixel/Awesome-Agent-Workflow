@@ -160,6 +160,7 @@ pub fn start(
     dir: &std::path::Path,
     manifest: &ToolManifest,
 ) -> Result<Arc<ProcessHandle>, String> {
+    let bridge = super::bridge::Binding::resolve(manifest)?;
     let entry = manifest
         .runtime
         .as_ref()
@@ -227,7 +228,7 @@ pub fn start(
             let tool_id = tool_id.to_string();
             std::thread::spawn(move || {
                 while let Ok((method, params, id)) = worker_rx.recv() {
-                    answer(&app, &tool_id, &handle, id, &method, params);
+                    answer(&app, &tool_id, &handle, bridge, id, &method, params);
                 }
             });
         }
@@ -343,20 +344,14 @@ fn answer(
     app: &AppHandle,
     tool_id: &str,
     handle: &ProcessHandle,
+    bridge: super::bridge::Binding,
     id: Option<u64>,
     method: &str,
     params: Value,
 ) {
     match method {
         "aaw.emit" => {
-            let topic = params.get("topic").and_then(Value::as_str).unwrap_or("");
-            // 与页面载体的 bus.emit 同一套规则：字符数，不是字节数
-            // （中文按字节算会凭空多出三倍，合法主题被误拒）。
-            if !topic.is_empty() && topic.chars().count() <= 200 {
-                app.state::<ToolsHost>()
-                    .bus()
-                    .emit(topic, params.get("payload").cloned().unwrap_or(Value::Null));
-            }
+            bridge.notify(&app.state::<ToolsHost>(), &params);
         }
         // `aaw.call`：转成一条普通的能力调用。进程没有 origin，身份由 ToolHost
         // 用它拉起时记下的 tool_id 提供——它同样不可伪造。
@@ -367,7 +362,7 @@ fn answer(
             let command = format!("{cap}.{function}");
             let host = app.state::<ToolsHost>();
             let body = serde_json::to_vec(&args).unwrap_or_else(|_| b"{}".to_vec());
-            let response = super::caps::dispatch(&host, Some(app), tool_id, None, &command, &body);
+            let response = bridge.call(&host, app, tool_id, None, &command, &body);
             let payload: Value = serde_json::from_slice(response.body()).unwrap_or_else(|_| json!({ "ok": false, "error": "宿主返回了无法解析的结果。" }));
             let reply = json!({
                 "id": id.unwrap_or(0),
@@ -388,8 +383,8 @@ fn answer(
     }
 }
 
-/// 打开一个 L3 工具：拉起进程并把它记进会话表。
-pub fn open(app: &AppHandle, tool_id: &str, dir: &std::path::Path, manifest: &ToolManifest) -> Result<(), String> {
+/// 准备 L3 的运行进程，由宿主随后交给同一展示适配器。
+pub(super) fn prepare(app: &AppHandle, tool_id: &str, dir: &std::path::Path, manifest: &ToolManifest) -> Result<(), String> {
     let host = app.state::<ToolsHost>();
     let handle = start(app, tool_id, dir, manifest)?;
     // 上次打开可能留了残留：窗口没建成（open_page_window 返回 Err）时进程已经
@@ -397,9 +392,7 @@ pub fn open(app: &AppHandle, tool_id: &str, dir: &std::path::Path, manifest: &To
     if let Some(old) = host.take_process(tool_id) {
         old.kill();
     }
-    host.insert_process(tool_id, handle)?;
-    // 进程工具也可以有界面：页面照常加载，动作走进程。
-    super::open_page_window(app, tool_id, dir, manifest, "process")
+    host.insert_process(tool_id, handle)
 }
 
 /// 停止并回收一个进程工具。

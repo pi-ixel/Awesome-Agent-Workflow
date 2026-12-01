@@ -257,6 +257,8 @@ pub fn run() {
             browser::mcp::browser_mcp_revoke,
             // 工具载体。P3 之后这里只有一份实现：没有第二种载体可以对照了。
             tools::tools_open,
+            tools::tools_panel_layout,
+            tools::tools_panel_close,
             tools::tools_write_archive,
             tools::tools_host_info,
             tools::tool_store_get,

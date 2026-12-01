@@ -72,6 +72,10 @@ pub struct ToolManifest {
     /// 兼容性声明。**没写就一律放行**——存量工具一个都不该因为这道关而改。
     #[serde(default)]
     pub requires: Option<RequiresDecl>,
+    #[serde(default)]
+    pub bridge_contract: Option<u32>,
+    #[serde(default)]
+    pub preload: Option<String>,
 }
 
 /// `requires` 段：这个工具要求的最低契约代际，以及它用到的能力名。

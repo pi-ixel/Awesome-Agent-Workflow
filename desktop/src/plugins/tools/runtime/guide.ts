@@ -307,7 +307,7 @@ L3 里 \`store\` / \`sharedStore\` / \`secrets\` / \`settings\` 这四项**必�
 - \`runtime\`：可选，L3 的进程声明：\`{ "kind": "process", "entry": "bin/run.exe", "protocol": 1 }\`。\`entry\` 必须在 \`bin/\` 内。**这个文件不可能由你生成**：可执行文件要用户自己放进 \`bin/\`。入口不存在时验收会拦下（缺件），存在时平台会把 \`bin/\` 里的文件点名给用户确认。
 - \`author\` / \`source\`：可选，作者名与来源链接，分享别人的包时用于判断可信度。
 
-**没有 \`preload\` 这个字段了。** 第 2 代契约删掉了 Node 侧桥接层：出现 \`preload\` 会直接装不上。纯 JS 依赖走 \`build\`，需要进程走 \`runtime\`。
+自包含的新工具只需要 \`index.html\`。纯 JS 依赖使用 \`build\`，需要 Node 内置能力或原生模块时使用进程载体。旧包的 \`preload\` 可通过兼容桥接加载随包分发的纯 JavaScript CommonJS 依赖。
 
 ## 运行时能力
 
@@ -399,7 +399,7 @@ ${body}
 
 1. 先问一句"要不要在工具中心新建一个项目"——建项目会自带本规范与预览、安装链路，id 也由平台分配。
 2. 如果用户只是要一段代码，就把 \`manifest.json\` 与 \`index.html\` 一起给出，并在结尾附上红线自检结果。此时 id 没人分配，按 manifest 一节的命名规则自拟，并明确告诉用户把这两个文件放进哪个目录。
-3. 默认不要引入构建步骤：单文件 \`index.html\` 就够了。确实需要第三方库时走 L2：\`npx esbuild src/main.js --bundle --format=esm --minify --outfile=app.js\`，然后在清单里写 \`build.out\`。不要让用户去装 Node 生态、也不要写 \`preload.js\`（那个字段已经删了）。需要进程/原生模块时，明说"这一步要你自己把可执行文件放进 \`bin/\`"，不要假装能生成它。
+3. 默认不要引入构建步骤：单文件 \`index.html\` 就够了。确实需要第三方库时走 L2：\`npx esbuild src/main.js --bundle --format=esm --minify --outfile=app.js\`，然后在清单里写 \`build.out\`。\`preload.js\` 仅用于旧包兼容。需要进程/原生模块时，明说"这一步要你自己把可执行文件放进 \`bin/\`"，不要假装能生成它。
 `;
 }
 

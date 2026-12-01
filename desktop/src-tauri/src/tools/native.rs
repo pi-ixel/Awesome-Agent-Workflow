@@ -461,4 +461,40 @@ mod tests {
         assert!(check_clipboard_text("hi").is_ok());
         assert!(check_clipboard_text(&"x".repeat(LIMITS.clipboard_text_bytes + 1)).is_err());
     }
+
+    #[test]
+    fn read_files_caps_multi_select_to_32_and_directory_entries_to_200() {
+        let base = std::env::temp_dir().join(format!(
+            "aaw-native-caps-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let mut paths = Vec::new();
+        for index in 0..40 {
+            let file = base.join(format!("multi-{index:02}.txt"));
+            std::fs::write(&file, format!("content-{index}")).unwrap();
+            paths.push(file);
+        }
+        let multi = read_files(
+            paths,
+            &OpenOptions { accept: Vec::new(), multiple: true, directory: false, binary: false },
+        )
+        .unwrap();
+        assert_eq!(multi.as_array().unwrap().len(), MULTI_LIMIT);
+
+        let dir = base.join("many-entries");
+        std::fs::create_dir_all(&dir).unwrap();
+        for index in 0..215 {
+            std::fs::write(dir.join(format!("item-{index:03}.txt")), "x").unwrap();
+        }
+        let listed = describe_file(&dir, false).unwrap();
+        assert_eq!(listed["isDirectory"], json!(true));
+        assert_eq!(listed["entries"].as_array().unwrap().len(), ENTRY_LIMIT);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

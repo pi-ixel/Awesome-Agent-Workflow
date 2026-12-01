@@ -1187,6 +1187,12 @@
     },
     "targets": []
   },
+  "plugins/tools/ui/ToolRuntimePanel.tsx": {
+    "definitions": {
+      "布局与操纵": ["ToolRuntimePanel"]
+    },
+    "targets": []
+  },
   "plugins/tools/ui/ToolsPanel.tsx": {
     "definitions": {
       "提示与确认": ["EmptyLibrary"],
@@ -1202,13 +1208,14 @@
   },
   "plugins/tools/ui/workbench.tsx": {
     "definitions": {
-      "布局与操纵": ["apply/ToolsView"],
+      "布局与操纵": ["apply/RuntimeView", "apply/ToolsView"],
       "内容与专用绘制": ["apply/panels/previewKind/View"]
     },
     "targets": [
       "apply/panels/\"tools\"/Icon → shared/ui/icons.tsx#ToolboxIcon",
       "apply/panels/\"tools\"/View → plugins/tools/ui/workbench.tsx#apply/ToolsView",
-      "apply/panels/previewKind/View → (inline)"
+      "apply/panels/previewKind/View → (inline)",
+      "apply/panels/runtimeTabKind/View → plugins/tools/ui/workbench.tsx#apply/RuntimeView"
     ]
   },
   "plugins/trace/ui/AgentView.tsx": {

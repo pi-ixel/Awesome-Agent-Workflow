@@ -215,6 +215,8 @@ export function contentSignature(tool: ToolPackage): string {
     actions: tool.actions ?? null,
     settingsSchema: tool.settingsSchema ?? null,
     requires: tool.requires ?? null,
+    bridgeContract: tool.bridgeContract ?? null,
+    preload: tool.preload ?? null,
     needsSelection: tool.needsSelection ?? null,
     background: tool.background ?? null,
     build: tool.build ?? null,
@@ -671,7 +673,13 @@ export function createWorkshop(deps: {
       // 用户自己开了新会话，第二天回来点「继续开发」却回到很久以前那条。
       const id = state.activeSessionId;
       const owner = id ? pathOfSession(id) : undefined;
-      if (id && owner && isToolProject(owner)) rememberSession(owner, id);
+      if (
+        id &&
+        owner &&
+        !removedProjectPaths.has(pathKey(owner)) &&
+        isToolProject(owner)
+      )
+        rememberSession(owner, id);
     }
     const stopped = running && !state.isAgentRunning && !switched;
     running = state.isAgentRunning;
@@ -1282,10 +1290,13 @@ export function createWorkshop(deps: {
         touchedAt.set(pathKey(result.dir), Date.now());
         // 会话记录挂在目录上，目录换了就得跟着搬，否则改名后「继续开发」
         // 又从新的一条空会话开始（历史还在，只是记录找不到了）。
-        const carried = lastSessions.get(pathKey(dir));
-        if (carried && pathKey(result.dir) !== pathKey(dir)) {
-          lastSessions.delete(pathKey(dir));
-          rememberSession(result.dir, carried);
+        if (result.moved) {
+          const oldKey = pathKey(dir);
+          const carried = lastSessions.get(oldKey);
+          lastSessions.delete(oldKey);
+          removedProjectPaths.add(oldKey);
+          if (carried) rememberSession(result.dir, carried);
+          else saveSessionRecovery();
         }
         if (current?.dir === dir)
           patch({
@@ -1350,7 +1361,10 @@ export function createWorkshop(deps: {
           (removedProjectPaths.has(pathKey(dir))
             ? undefined
             : latestSessionOf(dir));
-        if (remembered && (await reopenSession(dir, remembered))) return;
+        if (remembered && (await reopenSession(dir, remembered))) {
+          rememberSession(dir, remembered);
+          return;
+        }
         const started = await project.sessions.startNewSession(dir);
         if (!started.ok) {
           patch({
