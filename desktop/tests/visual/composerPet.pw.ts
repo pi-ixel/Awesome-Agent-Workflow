@@ -74,6 +74,135 @@ test("八种演示姿态都加载有效素材，切换时输入区位置不变",
   }
 });
 
+test("问答出现时小狐狸跳下再从输入框右侧探头，发送后回到原位", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 840, height: 720 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?composer-pet");
+  const pet = page.locator("[data-composer-pet]");
+  const fullBody = page.locator(".composer-pet-peek");
+  const composer = page.locator(".composer-card");
+  const input = page.getByRole("textbox", { name: "消息输入框" });
+  const question = page.getByRole("region", { name: "结构化问答" });
+  const questionPanel = page.locator("[data-question-dock]");
+  const open = page.getByRole("button", { name: "打开问答卡片" });
+  await expect(pet).toBeVisible();
+  await input.fill("保留草稿");
+  const originalCorner = (await pet.boundingBox())!;
+  const originalCard = (await composer.boundingBox())!;
+  await open.click();
+  await expect(pet).toHaveCSS("animation-name", "composer-pet-hop-behind");
+  await expect(questionPanel).toHaveCSS(
+    "animation-name",
+    "composer-question-reveal",
+  );
+
+  const at = async (time: number) => {
+    await page.evaluate((ms) => {
+      for (const animation of document.getAnimations()) {
+        if (
+          animation instanceof CSSAnimation &&
+          [
+            "composer-pet-hop-behind",
+            "composer-question-reveal",
+            "composer-pet-step-out",
+          ].includes(animation.animationName)
+        ) {
+          animation.pause();
+          animation.currentTime = ms;
+        }
+      }
+    }, time);
+    expect(await composer.boundingBox()).toEqual(originalCard);
+    await expect(pet).toHaveCSS("opacity", "1");
+    return (await pet.boundingBox())!;
+  };
+  const takeoff = await at(100);
+  expect(takeoff.y).toBeLessThan(originalCorner.y);
+  await expect(questionPanel).toBeHidden();
+  await expect(fullBody).toBeHidden();
+  const landing = await at(220);
+  expect(landing.y).toBeGreaterThan(originalCard.y);
+  expect(landing.x + landing.width).toBeLessThan(
+    originalCard.x + originalCard.width,
+  );
+  await at(310);
+  await expect(question).toBeVisible();
+  await expect(pet).toBeHidden();
+  await expect(fullBody).toBeHidden();
+  await at(640);
+  await expect(fullBody).toBeVisible();
+  await expect(fullBody).toHaveAttribute("src", /peeking-fox\.webp/);
+  await expect(fullBody).toHaveCSS("clip-path", "none");
+  const peek = (await fullBody.boundingBox())!;
+  expect(peek.height).toBeCloseTo(originalCorner.height, 0);
+  expect(peek.x).toBeLessThan(originalCard.x + originalCard.width);
+  expect(peek.x + peek.width).toBeGreaterThan(originalCard.x + originalCard.width);
+  expect(peek.x + peek.width).toBeLessThan(840);
+  await question.getByText("源码", { exact: true }).click();
+  await question.getByRole("button", { name: "下一题" }).click();
+  await question.getByText("需要", { exact: true }).click();
+  await question.getByRole("button", { name: "发送" }).click();
+  await expect(question).toBeHidden();
+  await expect(fullBody).toBeHidden();
+  await expect(pet).toBeVisible();
+  expect(await composer.boundingBox()).toEqual(originalCard);
+  expect((await pet.boundingBox())?.x).toBeCloseTo(originalCorner.x, 0);
+  await expect(input).toHaveValue("保留草稿");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open.click();
+  await expect(pet).toBeHidden();
+  await expect(fullBody).toBeVisible();
+  await expect(fullBody).toHaveCSS("animation-name", "none");
+  await expect(questionPanel).toHaveCSS("animation-name", "none");
+  expect(await fullBody.boundingBox()).toEqual(peek);
+  expect(await composer.boundingBox()).toEqual(originalCard);
+  await page.setViewportSize({ width: 350, height: 720 });
+  await expect(pet).toBeHidden();
+  await expect(fullBody).toBeHidden();
+  await expect(question.getByRole("button", { name: "下一题" })).toBeVisible();
+});
+
+test("探头沿用待机尺寸，藏在输入卡后，从右侧跨过并排工具栏分隔线", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1380, height: 800 });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?composer-pet&right-panel&peek-panel",
+  );
+  const card = page.locator(".composer-card");
+  const resting = (await page.locator("[data-composer-pet]").boundingBox())!;
+  const originalCard = (await card.boundingBox())!;
+  const panel = page.getByRole("complementary", { name: "项目右侧工具栏" });
+  const divider = (await panel.boundingBox())!.x;
+  await page.getByRole("button", { name: "打开问答卡片" }).click();
+  const pet = page.locator(".composer-pet-peek");
+  await expect(pet).toBeVisible();
+  const peek = (await pet.boundingBox())!;
+  expect(peek.height).toBeCloseTo(resting.height, 0);
+  expect(peek.x + peek.width).toBeGreaterThan(divider + 12);
+  expect(await card.boundingBox()).toEqual(originalCard);
+  const layers = await pet.evaluate((sprite, panelLeft) => {
+    const box = sprite.getBoundingClientRect();
+    const card = document.querySelector(".composer-card")!;
+    const edge = card.getBoundingClientRect().right;
+    if (!(sprite instanceof HTMLElement)) throw new Error("缺少探头素材");
+    sprite.style.pointerEvents = "auto";
+    try {
+      const y = box.top + box.height / 2;
+      return {
+        behindInput: card.contains(document.elementFromPoint(edge - 1, y)),
+        crossesDivider: document.elementFromPoint(panelLeft + 12, y) === sprite,
+      };
+    } finally {
+      sprite.style.removeProperty("pointer-events");
+    }
+  }, divider);
+  expect(layers).toEqual({ behindInput: true, crossesDivider: true });
+});
+
 test("自动跟随区分输入、授权和轮次结果，空闲后睡下", async ({ page }) => {
   await page.clock.install();
   await page.setViewportSize({ width: 1100, height: 730 });
