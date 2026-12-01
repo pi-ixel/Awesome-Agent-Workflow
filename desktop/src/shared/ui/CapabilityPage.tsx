@@ -18,6 +18,7 @@ export function CapabilityPage({
   count,
   actions,
   marketplace,
+  localClassName = "",
   children,
 }: {
   readonly title: string;
@@ -26,6 +27,7 @@ export function CapabilityPage({
   readonly count?: ReactNode;
   readonly actions?: ReactNode;
   readonly marketplace?: CapabilityPageTabs;
+  readonly localClassName?: string;
   readonly children: ReactNode;
 }) {
   const id = useId();
@@ -38,7 +40,7 @@ export function CapabilityPage({
   return (
     <section
       aria-label={sectionLabel}
-      className="flex h-full min-h-0 w-full flex-col text-ui-sm text-ink"
+      className="flex h-full min-h-0 w-full flex-1 flex-col"
     >
       <PageHeader
         title={title}
@@ -77,7 +79,7 @@ export function CapabilityPage({
         role={marketplace && "tabpanel"}
         aria-labelledby={marketplace && localTab}
         hidden={isMarket}
-        className="flex min-h-0 flex-1 flex-col overflow-auto [&[hidden]]:hidden"
+        className={`flex min-h-0 flex-1 flex-col [&[hidden]]:hidden ${localClassName}`}
       >
         {children}
       </div>

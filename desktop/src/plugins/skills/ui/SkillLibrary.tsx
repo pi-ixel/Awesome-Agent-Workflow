@@ -391,6 +391,7 @@ function LibraryPage(
       localLabel="本地技能"
       sectionLabel="技能管理"
       marketplace={props.marketplace}
+      localClassName="overflow-auto text-ui-sm text-ink"
       count={
         catalog
           ? `${catalog.entries.length + catalog.trash.length} 项 · ${catalog.entries.length} 已启用`
