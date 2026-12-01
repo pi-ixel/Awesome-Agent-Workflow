@@ -22,7 +22,7 @@ import waitingFox from "./pet/waiting-fox.webp";
 import completedFox from "./pet/completed-fox.webp";
 import failedFox from "./pet/failed-fox.webp";
 import sleepingFox from "./pet/sleeping-fox.webp";
-import peekingFox from "./pet/peeking-fox.webp";
+import grippingFox from "./pet/gripping-fox.webp";
 import "./ComposerPet.css";
 
 const sprite = {
@@ -201,8 +201,15 @@ export const ComposerPet = memo(function ComposerPet({
       </span>
       <img
         aria-hidden="true"
-        className="composer-pet-peek"
-        src={peekingFox}
+        className="composer-pet-grip"
+        src={grippingFox}
+        alt=""
+        draggable={false}
+      />
+      <img
+        aria-hidden="true"
+        className="composer-pet-grip-paws"
+        src={grippingFox}
         alt=""
         draggable={false}
       />
