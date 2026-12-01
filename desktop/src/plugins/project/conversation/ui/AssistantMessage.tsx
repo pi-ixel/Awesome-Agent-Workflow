@@ -24,7 +24,7 @@ import {
   sessionForkLabel,
   type SessionForkSelection,
 } from "../../ui/SessionForkDialog.tsx";
-import { formatActionClock, formatClock } from "./clock.ts";
+import { formatClock } from "./clock.ts";
 import { MarkdownView } from "../../../../shared/ui/MarkdownView.tsx";
 
 function AssistantMessageBase({
@@ -142,11 +142,14 @@ function AssistantMessageBase({
           )}
           {usage !== undefined && <TurnUsageBadge usage={usage} />}
           {(() => {
-            const clock = formatActionClock(item.createdAt);
+            const clock = formatClock(item.createdAt, false);
             return clock !== null ? (
-              <span className="text-ui-sm leading-none tabular-nums text-ink-mute">
+              <time
+                dateTime={item.createdAt}
+                className="text-ui-sm leading-none tabular-nums whitespace-nowrap text-ink-mute"
+              >
                 {clock}
-              </span>
+              </time>
             ) : null;
           })()}
         </div>

@@ -614,6 +614,9 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
         kind: "assistant",
         id,
         text,
+        ...(typeof record.messageId === "string"
+          ? { messageId: record.messageId }
+          : {}),
         ...(Array.isArray(record.attachments)
           ? { attachments: record.attachments }
           : {}),
@@ -1259,7 +1262,8 @@ export const createSessionStore = (
             text: initialText,
             attachments,
             isStreaming: true,
-            createdAt: new Date().toISOString(),
+            createdAt:
+              historyReplaySessionId === null ? new Date().toISOString() : "",
           };
       set({ items: [...closed, item] });
       bufferText(text.slice(initialLength));
@@ -1686,7 +1690,16 @@ export const createSessionStore = (
               set({
                 items: [
                   ...closed,
-                  { kind: "user", id: nextItemId("user"), text: event.text, createdAt: new Date().toISOString(), display: event.display },
+                  {
+                    kind: "user",
+                    id: nextItemId("user"),
+                    text: event.text,
+                    createdAt:
+                      historyReplaySessionId === null
+                        ? new Date().toISOString()
+                        : "",
+                    display: event.display,
+                  },
                 ],
               });
               openReplayUser = null;

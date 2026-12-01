@@ -5,15 +5,38 @@
  * data-side-pane-content-slot（AnimatedSidePanePanel.tsx:1149-1152）经
  * WorkspaceShellLayout 的 fullViewSlotRef 中转的接线。
  */
-import { createContext, useContext } from "react";
+import { createContext, useContext, useLayoutEffect } from "react";
 
 export interface RightPanelSlotValue {
   readonly slot: HTMLElement | null;
   readonly setSlot: (element: HTMLElement | null) => void;
 }
 
-/** True while the right panel is sliding and the content width is held. */
-export const RightPanelSlideContext = createContext(false);
+type WidthHoldListener = (held: boolean) => void;
+
+export const RightPanelWidthHoldContext = createContext<
+  ((listener: WidthHoldListener) => () => void) | null
+>(null);
+
+/** 栏宽改变前后通知阅读锚点，无需让整棵信息流重渲染。 */
+export function createRightPanelWidthHold() {
+  const listeners = new Set<WidthHoldListener>();
+  let held = false;
+  return {
+    subscribe: (listener: WidthHoldListener) => {
+      listeners.add(listener);
+      if (held) listener(true);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    publish(next: boolean) {
+      if (next === held) return;
+      held = next;
+      for (const listener of listeners) listener(held);
+    },
+  };
+}
 
 export interface FullViewConversationInfo {
   readonly key: string;
@@ -33,8 +56,9 @@ export function useFullViewConversation() {
   return useContext(FullViewConversationContext);
 }
 
-export function useRightPanelSliding() {
-  return useContext(RightPanelSlideContext);
+export function useRightPanelWidthHold(listener: WidthHoldListener) {
+  const subscribe = useContext(RightPanelWidthHoldContext);
+  useLayoutEffect(() => subscribe?.(listener), [listener, subscribe]);
 }
 
 export const RightPanelSlotContext = createContext<RightPanelSlotValue>({

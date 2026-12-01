@@ -481,6 +481,65 @@ test("浅色消息编辑区有稳定的白底细边，聚焦时不出现额外�
   }
 });
 
+test("拖动只移动右栏分隔线，提交宽度后保留长会话的阅读点和贴底状态", async ({ page }) => {
+  await page.setViewportSize({ width: 1740, height: 920 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&long-navigation");
+  await page.getByTestId("side-pane-toggle").click();
+  const messages = page.getByRole("log", { name: "消息流" });
+  const divider = page.getByRole("separator", { name: "调整右栏宽度" });
+  const panel = page.getByRole("complementary", { name: "项目右侧工具栏" });
+  const guide = divider.locator("[aria-hidden]");
+  const backToBottom = page.getByRole("button", { name: "回到底部" });
+  await expect(messages.locator("[data-item-id]")).toHaveCount(150);
+  await messages.hover({ position: { x: 120, y: 150 } });
+  await page.mouse.wheel(0, -1200);
+  await expect(backToBottom).toBeVisible();
+
+  const layout = () => messages.evaluate((viewport) => {
+    const top = viewport.getBoundingClientRect().top;
+    const item = Array.from(viewport.querySelectorAll<HTMLElement>("[data-item-id]"))
+      .find((entry) => entry.getBoundingClientRect().bottom > top);
+    return {
+      width: viewport.clientWidth,
+      id: item?.dataset.itemId,
+      offset: top - (item?.getBoundingClientRect().top ?? top),
+    };
+  });
+  const original = await layout();
+  expect(original.id).toBeTruthy();
+  const paneWidth = await panel.evaluate((pane) => pane.clientWidth);
+  const start = (await divider.boundingBox())!;
+  const x = start.x + start.width / 2;
+  const y = start.y + start.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 160, y, { steps: 8 });
+  await expect(guide).toHaveCSS("transform", "matrix(1, 0, 0, 1, -160, 0)");
+  expect(await layout()).toEqual(original);
+  expect(await panel.evaluate((pane) => pane.clientWidth)).toBe(paneWidth);
+  await page.mouse.up();
+  await expect(guide).toHaveCSS("transform", "none");
+  await expect.poll(() => panel.evaluate((pane) => pane.clientWidth)).toBe(paneWidth + 160);
+  await expect.poll(async () => (await layout()).id).toBe(original.id);
+  expect(Math.abs((await layout()).offset - original.offset)).toBeLessThan(2);
+  await expect(backToBottom).toBeVisible();
+
+  await backToBottom.click();
+  await expect(backToBottom).toBeHidden();
+  const next = (await divider.boundingBox())!;
+  const nextX = next.x + next.width / 2;
+  await page.mouse.move(nextX, y);
+  await page.mouse.down();
+  await page.mouse.move(nextX + 80, y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => panel.evaluate((pane) => pane.clientWidth)).toBe(paneWidth + 80);
+  await expect.poll(() => messages.evaluate((viewport) =>
+    viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+  )).toBeLessThan(2);
+  await expect(backToBottom).toBeHidden();
+});
+
 for (const width of [1550, 950]) {
   test(`session status overlays the full-width chat without moving it at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });

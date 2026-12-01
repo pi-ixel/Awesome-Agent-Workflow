@@ -22,7 +22,7 @@ type Sizing =
       readonly cssVarName?: never;
       readonly rootRef?: never;
       readonly readWidth: () => number;
-      readonly onPreviewWidth: (width: number) => void;
+      readonly onPreviewWidth?: (width: number) => void;
     };
 
 export type ColumnResizerProps = Sizing & {
@@ -32,6 +32,7 @@ export type ColumnResizerProps = Sizing & {
   readonly readBounds?: () => SizeBounds;
   readonly paneRef?: RefObject<HTMLElement | null>;
   readonly onCommitWidth?: (width: number) => void;
+  readonly previewMode?: "guide";
   readonly onDraggingChange?: (dragging: boolean) => void;
   readonly onReset?: () => void;
   readonly cancelBehavior?: "commit" | "revert";
@@ -60,7 +61,8 @@ function readWidth(props: ColumnResizerProps) {
 
 function previewWidth(props: ColumnResizerProps, width: number) {
   if (props.onPreviewWidth) props.onPreviewWidth(width);
-  else root(props)?.style.setProperty(props.cssVarName, `${width}px`);
+  else if (props.cssVarName)
+    root(props)?.style.setProperty(props.cssVarName, `${width}px`);
 }
 
 function syncRange(
@@ -88,6 +90,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
   } = props;
   const vertical = axis === "y";
   const divider = useRef<HTMLDivElement>(null);
+  const guide = useRef<HTMLSpanElement>(null);
   const current = useRef(props);
   const stopDrag = useRef<(() => void) | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -102,7 +105,8 @@ export function ColumnResizer(props: ColumnResizerProps) {
     const pane = paneRef?.current;
     if (!pane || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (divider.current) syncRange(divider.current, current.current);
+      if (divider.current && !stopDrag.current)
+        syncRange(divider.current, current.current);
     });
     observer.observe(pane);
     if (pane.parentElement) observer.observe(pane.parentElement);
@@ -123,19 +127,25 @@ export function ColumnResizer(props: ColumnResizerProps) {
       vertical ? event.clientY : event.clientX;
     const origin = offset(event.nativeEvent);
     const initial = readWidth(props);
+    const movingGuide = props.previewMode === "guide" ? guide.current : null;
+    const direction = growDirection === "end" ? 1 : -1;
     let width = initial;
     let resized = false;
     const selection = document.body.style.getPropertyValue("user-select");
     const priority = document.body.style.getPropertyPriority("user-select");
     document.body.style.setProperty("user-select", "none");
-    const apply = (next: number) => {
-      previewWidth(current.current, next);
+    const apply = (next: number, preview = false) => {
+      if (movingGuide && preview) {
+        const delta = (next - initial) * direction;
+        movingGuide.style.transform = `translate${vertical ? "Y" : "X"}(${delta}px)`;
+      } else {
+        previewWidth(current.current, next);
+      }
       syncRange(handle, current.current, next);
     };
     const measure = (event: PointerEvent) => {
       const { min, max } = bounds(current.current);
-      const delta =
-        (offset(event) - origin) * (growDirection === "end" ? 1 : -1);
+      const delta = (offset(event) - origin) * direction;
       return clampWidth(initial + delta, min, max);
     };
     const move = (event: PointerEvent) => {
@@ -143,7 +153,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
       width = measure(event);
       if (!resized && width === initial) return;
       resized = true;
-      frame.schedule(() => apply(width));
+      frame.schedule(() => apply(width, true));
     };
     const detach = () => {
       window.removeEventListener("pointermove", move);
@@ -152,6 +162,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
       window.removeEventListener("blur", finish);
       handle.removeEventListener("lostpointercapture", lost);
       frame.cancel();
+      if (movingGuide) movingGuide.style.transform = "";
       stopDrag.current = null;
       if (selection)
         document.body.style.setProperty("user-select", selection, priority);
@@ -181,7 +192,10 @@ export function ColumnResizer(props: ColumnResizerProps) {
         return;
       }
       detach();
-      if (resized) apply(initial);
+      if (resized) {
+        if (movingGuide) syncRange(handle, current.current, initial);
+        else apply(initial);
+      }
       setDragging(false);
       current.current.onDraggingChange?.(false);
     };
@@ -253,6 +267,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
       className={`group flex shrink-0 touch-none items-stretch outline-none ${position} ${vertical ? "cursor-ns-resize" : "cursor-ew-resize"}`}
     >
       <span
+        ref={guide}
         aria-hidden={true}
         className={`pointer-events-none absolute rounded-pill bg-focus-ring opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100 group-data-[resizing=true]:opacity-100 ${indicator}`}
       />

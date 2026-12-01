@@ -18,6 +18,17 @@ const ITEM = {
 };
 
 describe("UserMessage 操作行", () => {
+  it("用户气泡悬浮时间显示本地日期和秒", () => {
+    const { container } = render(
+      <UserMessage item={{ ...ITEM, createdAt: "2024-01-02T03:04:05" }} />,
+    );
+    expect(
+      container.querySelector(
+        '[data-item-kind="user"] [data-hint="2024-01-02 03:04:05"]',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("replays selected skill references while preserving identical plain messages", () => {
     const text = "/grill-me 评审方案";
     const plain = { ...ITEM, text };

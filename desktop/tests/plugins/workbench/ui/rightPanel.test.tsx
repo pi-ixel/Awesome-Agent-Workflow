@@ -149,15 +149,21 @@ describe("项目右栏", () => {
       });
       fireEvent.pointerDown(divider, { button: 0, clientX: 900 });
       fireEvent.pointerMove(divider, { clientX: 1100 });
-      await waitFor(() =>
-        expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
-          width: "340px",
-        }),
-      );
+      await waitFor(() => expect(divider).toHaveAttribute("aria-valuenow", "340"));
+      expect(divider.querySelector("[aria-hidden]")).toHaveStyle({
+        transform: "translateX(200px)",
+      });
+      expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
+        width: "540px",
+      });
       fireEvent.pointerUp(divider, { clientX: 1100 });
       expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
         width: "340px",
       });
+      expect(divider.querySelector("[aria-hidden]")).not.toHaveAttribute(
+        "style",
+        expect.stringContaining("translateX"),
+      );
       act(() => useRightPanelStore.getState().tool("D:/a", "files"));
       expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
         width: "340px",
