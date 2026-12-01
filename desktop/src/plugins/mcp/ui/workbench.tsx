@@ -1,4 +1,10 @@
-import { lazy, Suspense, useCallback, useSyncExternalStore } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { useStore } from "zustand";
 import type { AgentsService } from "../../agents/service.ts";
 import type { ProjectService } from "../../project/service.ts";
@@ -15,11 +21,15 @@ export function McpWorkbench({
   project,
   service,
   builtins,
+  marketplace,
+  marketplaceSelection,
 }: {
   agents: AgentsService;
   project: ProjectService;
   service: McpManagement | null;
   builtins: McpService["builtins"];
+  marketplace?: (viewLocal: (name: string) => void) => ReactNode;
+  marketplaceSelection?: string;
 }) {
   const agentId = useStore(
     agents.configuration,
@@ -77,6 +87,8 @@ export function McpWorkbench({
         agentId={agentId}
         activeProfile={profile}
         builtins={builtinEntries}
+        marketplace={marketplace}
+        marketplaceSelection={marketplaceSelection}
         canManageNative={!!capabilities?.native}
         nativeTransports={capabilities?.native?.editableTransports}
         canManageInjected={!!capabilities?.injection}

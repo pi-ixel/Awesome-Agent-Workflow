@@ -27,7 +27,7 @@ export function CapabilityCard({
   readonly name: string;
   readonly description?: string;
   readonly icon: ReactNode;
-  readonly toggle: ReactNode;
+  readonly toggle?: ReactNode;
   readonly isEnabled: boolean;
   readonly actions?: ReactNode;
   readonly metadata?: string;
@@ -103,7 +103,7 @@ export function CapabilityCard({
             {heading}
           </div>
         )}
-        <div className="flex shrink-0 items-center">{toggle}</div>
+        {toggle && <div className="flex shrink-0 items-center">{toggle}</div>}
       </div>
       <span
         ref={viewport}

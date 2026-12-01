@@ -317,6 +317,43 @@ fn codeagent_home(app: &AppHandle) -> Result<PathBuf> {
     app.path().home_dir().map_err(|_| "无法定位 CodeAgent 用户目录".into())
 }
 
+pub(crate) use managed::{
+    Definition as MarketplaceDefinition, ImportPlan as MarketplaceImportPlan,
+};
+
+pub(crate) fn marketplace_credential() -> Result<String> {
+    managed::system_credential("aaw/agentcenter/access-token")
+}
+
+pub(crate) fn marketplace_mcp_preview(
+    home: &Path,
+    root: &Path,
+    definition: MarketplaceDefinition,
+) -> Result<MarketplaceImportPlan> {
+    let excluded = codeagent::user_mcp_names(home)?;
+    let plan = managed::preview_install(root, "codeagent".into(), vec![definition], &excluded)?;
+    if plan.marketplace_name().is_none() {
+        return Err("CodeAgent 已有同名 MCP，或配置不符合导入条件".into());
+    }
+    Ok(plan)
+}
+
+pub(crate) fn marketplace_mcp_install(
+    home: &Path,
+    root: &Path,
+    plan: MarketplaceImportPlan,
+) -> Result<String> {
+    let excluded = codeagent::user_mcp_names(home)?;
+    let name = plan.marketplace_name().ok_or("MCP 预检未通过")?;
+    if excluded.iter().any(|existing| existing == name) {
+        return Err("CodeAgent 已有同名原生 MCP".into());
+    }
+    let result = managed::commit_install_with_state(root, plan, &excluded, false)?;
+    result
+        .marketplace_name()
+        .ok_or("MCP 未导入，请重新预检".into())
+}
+
 #[tauri::command]
 pub async fn mcp_session_profile(
     webview: Webview,

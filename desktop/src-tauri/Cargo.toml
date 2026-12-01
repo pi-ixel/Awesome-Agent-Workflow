@@ -29,6 +29,7 @@ serde_json = "1"
 percent-encoding = "2"
 serde_yaml = "0.9"
 tempfile = "3"
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz = "0.10"

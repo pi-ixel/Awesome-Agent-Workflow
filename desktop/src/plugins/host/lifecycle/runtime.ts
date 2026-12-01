@@ -33,11 +33,13 @@ import { createInvoke, type NativeInvoke } from "../adapters/invoke.ts";
 import { createBrowserHost } from "../browser/tauri.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
 import { NativePanelService } from "../filesystem/panelService.ts";
+import { createMarketplaceHost } from "../adapters/marketplace.ts";
 import { HostResources, trackProcesses } from "./effects.ts";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import type { PtySpawnWire } from "../types.ts";
 
 export class DesktopHost implements HostService {
+  readonly marketplace: HostService["marketplace"];
   private readonly resources = new HostResources();
   private readonly invoke: NativeInvoke;
   private bridge?: ReturnType<typeof createBridgeAcpClient>;
@@ -279,6 +281,9 @@ export class DesktopHost implements HostService {
     };
 
   constructor(options: HostOptions = {}) {
+    this.marketplace = isTauriEnv()
+      ? createMarketplaceHost((command, args) => this.invoke(command, args))
+      : undefined;
     this.invoke = createInvoke((options.createLogger ?? createLogger)("host"));
     this.optimization = isTauriEnv() ? createOptimizationHost((command, args) => this.resources.run(() => this.invoke(command, args))) : undefined;
     this.trace = isTauriEnv()

@@ -811,7 +811,7 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         Err(error("无法复制特殊文件"))
     }
 }
-fn import(from: &Path, destination: &Path, provider: Provider) -> Result<String> {
+pub(super) fn import(from: &Path, destination: &Path, provider: Provider) -> Result<String> {
     let name = basename(from);
     if name.is_empty() || name.starts_with(".aaw-") {
         return Err(error("无效的技能目录名"));
