@@ -1,8 +1,18 @@
-import type { QueuedPrompt } from "./types.ts";
+import type { ConversationViewState, QueuedPrompt } from "./types.ts";
 import type { ContentBlock } from "../../../contracts/acp/protocol.ts";
 
 export function isSteerOutboxEntry(prompt: QueuedPrompt): prompt is Exclude<QueuedPrompt, string> & { steerDelivery: "pending" | "unknown" } {
   return typeof prompt !== "string" && prompt.steerDelivery !== undefined;
+}
+
+export function isVisibleQueuedPrompt(
+  item: QueuedPrompt,
+  state: Pick<ConversationViewState, "directSteering" | "steerEditableId" | "activeSteerIds">,
+): boolean {
+  if (!isSteerOutboxEntry(item))
+    return !state.directSteering || (typeof item !== "string" && item.waitsForModel === true);
+  return item.steerDelivery === "pending" &&
+    (!item.id || item.id === state.steerEditableId || !state.activeSteerIds?.includes(item.id));
 }
 export const queuedText = (prompt: QueuedPrompt): string =>
   typeof prompt === "string" ? prompt : prompt.text;

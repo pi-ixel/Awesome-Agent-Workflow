@@ -162,7 +162,7 @@ pub fn run() {
                     browser::host::retire_page(webview.app_handle(), "main");
                     webview.state::<mcp_management::ProxyHost>().retire(None);
                 }
-                acp_process::retire_page(webview.label().to_owned());
+                acp_process::retire_page(webview.label().to_owned(), "navigation");
                 terminal_pty::retire_page(webview.label().to_owned());
             }
         })
@@ -478,7 +478,7 @@ pub fn run() {
                 {
                     let _ = window.app_handle().emit_to("main", "aaw://sso-closed", attempt_id);
                 }
-                acp_process::retire_page(window.label().to_owned());
+                acp_process::retire_page(window.label().to_owned(), "window-destroyed");
                 terminal_pty::retire_page(window.label().to_owned());
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

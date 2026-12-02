@@ -332,7 +332,9 @@ it("retries only the unsent supplement once after restoring the same session", a
 });
 
 it("persists before cancel, then counts the 1s interval from cancel before sending ahead of the queue", async () => {
-  const { state, original, next, prompt, cancel } = setup();
+  const { state, original, next, prompt, cancel, dispatch, respond } = setup(false);
+  dispatch();
+  respond();
   state().enqueuePrompt("queued");
   expect(state().steerPrompt("supplement")).toBe(true);
   await tick();
@@ -348,11 +350,12 @@ it("persists before cancel, then counts the 1s interval from cancel before sendi
   expect(readPromptQueue("scope")[0]).toMatchObject({
     steerDelivery: "unknown",
   });
-  state().handleEvent({
-    type: "agent_message_chunk",
-    sessionId: "session",
-    text: "done",
-  });
+  dispatch();
+  respond();
+  expect(state().isAgentRunning).toBe(true);
+  expect(readPromptQueue("scope").map((item) =>
+    typeof item === "string" ? item : item.text,
+  )).toEqual(["queued", "during-delay"]);
   next.resolve({ stopReason: "end_turn" });
   await tick();
   expect(prompt).toHaveBeenNthCalledWith(3, "queued");

@@ -1,4 +1,5 @@
 import { UiIcon } from "../../../../shared/ui/UiIcon.tsx";
+import { isVisibleQueuedPrompt } from "../queuedPrompt.ts";
 import { BotIcon } from "../../../../shared/ui/icons.tsx";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { SessionPerformanceBadge } from "./SessionPerformanceBadge.tsx";
@@ -425,7 +426,9 @@ export function TurnStatusRow(): React.JSX.Element | null {
   const isWaitingForActivity = useSessionValue(
     (state) => state.isWaitingForActivity,
   );
-  const queuedCount = useSessionValue((state) => state.queuedPrompts.length);
+  const queuedCount = useSessionValue(
+    (state) => state.queuedPrompts.filter((item) => isVisibleQueuedPrompt(item, state)).length,
+  );
   // 等你回答/审批时轮次还开着（Promise 未 resolve），但相位不是
   // 「思考中/生成中」——是「在等你」，本行退场让位给问答面板
   const pendingCount = useApprovalValue((state) => state.pending.length);

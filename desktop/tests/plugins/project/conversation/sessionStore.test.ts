@@ -1001,7 +1001,8 @@ describe("会话消息快照持久化（session-log）", () => {
       feed([chunk("未收尾增量")]);
       useSessionStore.getState().clear();
       vi.advanceTimersByTime(5_000);
-      // 定时器被 clear 取消：快照不会被空条目覆盖
+      // 关闭视图时还会强制尝试保存，此时也要保留上次快照。
+      void useSessionStore.getState().setSessionLogTarget(null);
       expect(window.localStorage.getItem(LOG_KEY)).toBe(before);
     } finally {
       vi.useRealTimers();
@@ -1017,11 +1018,7 @@ describe("会话消息快照持久化（session-log）", () => {
       useSessionStore.getState().items.some((item) => item.kind === "system"),
     ).toBe(true);
     void useSessionStore.getState().setSessionLogTarget(null); // 收口落盘
-    expect(
-      readStoredItems().some(
-        (item) => (item as { kind: string }).kind === "system",
-      ),
-    ).toBe(false);
+    expect(window.localStorage.getItem(LOG_KEY)).toBeNull();
 
     // 恢复侧：旧版本快照里已存的 system 条目一律丢弃（历史脏数据自愈）
     window.localStorage.setItem(
