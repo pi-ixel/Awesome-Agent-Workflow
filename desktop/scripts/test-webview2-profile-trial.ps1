@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Exe)
+param([Parameter(Mandatory)][string]$Exe, [switch]$W3Only)
 
 $ErrorActionPreference = 'Stop'
 $results = Join-Path $env:RUNNER_TEMP 'aaw-webview2-profile-results'
@@ -36,17 +36,33 @@ function Invoke-WebViewCase {
 
 $acceptance = Join-Path $data 'lifecycle'
 $acceptanceErrors = @()
+if (!$W3Only) {
+    try {
+        Invoke-WebViewCase 'legacy' 'legacy' $acceptance $false 3 | Out-Null
+        Invoke-WebViewCase 'seed' 'seed' $acceptance $true 3 | Out-Null
+        Invoke-WebViewCase 'reopen' 'reopen' $acceptance $false 3 | Out-Null
+    } catch {
+        $acceptanceErrors += $_.Exception.Message
+    }
+    try {
+        Invoke-WebViewCase 'reject' 'reject' (Join-Path $data 'rejected') $true 1 | Out-Null
+    } catch {
+        $acceptanceErrors += $_.Exception.Message
+    }
+}
 try {
-    Invoke-WebViewCase 'legacy' 'legacy' $acceptance $false 3 | Out-Null
-    Invoke-WebViewCase 'seed' 'seed' $acceptance $true 3 | Out-Null
-    Invoke-WebViewCase 'reopen' 'reopen' $acceptance $false 3 | Out-Null
+    $w3 = Join-Path $data 'w3'
+    foreach ($phase in @('w3-seed', 'w3-reopen', 'w3-logout', 'w3-clean')) {
+        Invoke-WebViewCase $phase $phase $w3 $true 1 | Out-Null
+    }
 } catch {
     $acceptanceErrors += $_.Exception.Message
 }
-try {
-    Invoke-WebViewCase 'reject' 'reject' (Join-Path $data 'rejected') $true 1 | Out-Null
-} catch {
-    $acceptanceErrors += $_.Exception.Message
+if ($W3Only) {
+    if ($acceptanceErrors.Count) { throw ($acceptanceErrors -join ' | ') }
+    Get-ChildItem -LiteralPath $results -Filter result.json -Recurse |
+        ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }
+    return
 }
 
 $rows = @(

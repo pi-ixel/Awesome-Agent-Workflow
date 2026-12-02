@@ -58,32 +58,9 @@ pub(super) async fn migrate_login_cookies(
         .ok_or("W3_COOKIE_READ_FAILED")?;
     let mut imported = Vec::new();
     for cookie in cookies {
-        if cookie["partitionKeyOpaque"] == true {
-            continue;
+        if let Some(entry) = cookie_for_url(cookie, login) {
+            imported.push(entry);
         }
-        let mut entry = json!({"url": login});
-        for key in [
-            "name",
-            "value",
-            "domain",
-            "path",
-            "secure",
-            "httpOnly",
-            "sameSite",
-            "priority",
-            "partitionKey",
-        ] {
-            if key == "domain" && !cookie["domain"].as_str().is_some_and(|d| d.starts_with('.')) {
-                continue;
-            }
-            if let Some(value) = cookie.get(key) {
-                entry[key] = value.clone();
-            }
-        }
-        if cookie["session"] == false {
-            entry["expires"] = cookie["expires"].clone();
-        }
-        imported.push(entry);
     }
     if !imported.is_empty() {
         call_cdp(view, "Network.setCookies", json!({"cookies": imported}))
@@ -91,6 +68,38 @@ pub(super) async fn migrate_login_cookies(
             .map_err(|_| "W3_COOKIE_IMPORT_FAILED")?;
     }
     Ok(())
+}
+
+pub(super) fn cookie_for_url(
+    cookie: &serde_json::Value,
+    url: &str,
+) -> Option<serde_json::Value> {
+    if cookie["partitionKeyOpaque"] == true {
+        return None;
+    }
+    let mut entry = json!({"url": url});
+    for key in [
+        "name",
+        "value",
+        "domain",
+        "path",
+        "secure",
+        "httpOnly",
+        "sameSite",
+        "priority",
+        "partitionKey",
+    ] {
+        if key == "domain" && !cookie["domain"].as_str().is_some_and(|d| d.starts_with('.')) {
+            continue;
+        }
+        if let Some(value) = cookie.get(key) {
+            entry[key] = value.clone();
+        }
+    }
+    if cookie["session"] == false {
+        entry["expires"] = cookie["expires"].clone();
+    }
+    Some(entry)
 }
 
 pub(super) async fn clear_login_cookies(view: &Webview, urls: Vec<String>) -> Result<(), String> {

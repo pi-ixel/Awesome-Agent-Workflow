@@ -473,6 +473,21 @@ export function createAccount(
       return loggingOut;
     },
   };
+  let removeW3SignOut: (() => void) | undefined;
+  void host
+    .listenForW3SignOut?.((subject) => {
+      const user = get().currentUser;
+      if (user?.source === "sso" && user.id === subject) {
+        void commands.logout({ websiteDataCleared: true });
+      }
+    })
+    .then((release) => {
+      if (disposed) release();
+      else removeW3SignOut = release;
+    })
+    .catch((error: unknown) => {
+      logger.warn("W3 注销监听挂接失败", { error: describeError(error) });
+    });
   return {
     state: view.snapshot,
     ...commands,
@@ -485,6 +500,7 @@ export function createAccount(
     async dispose(this: void) {
       if (disposed) return closeTask;
       disposed = true;
+      removeW3SignOut?.();
       view.dispose();
       commands.cancelSsoLogin();
       state.setState({

@@ -638,7 +638,11 @@ pub async fn sso_clear_cookies(app: AppHandle, state: State<'_, BrowserHost>, lo
         if !matches!(url.scheme(), "http" | "https") { return Err("INVALID_URL".into()); }
     }
     #[cfg(windows)]
-    super::profile::clear_login_cookies(&view, urls).await?;
+    {
+        let mut urls = urls;
+        urls.push(super::w3_session::endpoints()[2].into());
+        super::w3_session::clear_with(&app, super::profile::clear_login_cookies(&view, urls)).await?;
+    }
     #[cfg(not(windows))]
     for address in urls {
         let url = tauri::Url::parse(&address).map_err(|_| "INVALID_URL")?;
@@ -664,12 +668,27 @@ pub async fn browser_clear_site_data(
     let webview = active_webview(&app, &state, &session_id).await?;
     let normalized = origin.origin().ascii_serialization();
 
-    call_cdp(
-        &webview,
-        "Storage.clearDataForOrigin",
-        serde_json::json!({"origin":normalized.as_str(),"storageTypes":"all"}),
-    )
-    .await?;
+    let clear_site = async {
+        call_cdp(
+            &webview,
+            "Storage.clearDataForOrigin",
+            serde_json::json!({"origin":normalized.as_str(),"storageTypes":"all"}),
+        ).await.map(|_| ())
+    };
+    #[cfg(windows)]
+    if super::w3_session::trusted(&origin) {
+        super::w3_session::clear_with(&app, async {
+            clear_site.await?;
+            super::profile::clear_login_cookies(
+                &webview,
+                super::w3_session::endpoints().map(str::to_owned).to_vec(),
+            ).await
+        }).await?;
+    } else {
+        clear_site.await?;
+    }
+    #[cfg(not(windows))]
+    clear_site.await?;
     #[cfg(windows)]
     super::webview2::reset_site_permissions(&webview, &normalized).await?;
     #[cfg(not(windows))]
@@ -822,7 +841,7 @@ pub async fn browser_clear_all_data(
         {
             let view = active_webview(&app, &state, "global-site-cleanup").await?;
             super::profile::initialize(&app, &view).await?;
-            clear_browsing_data(&view, false).await?;
+            super::w3_session::clear_with(&app, clear_browsing_data(&view, false)).await?;
         }
         super::restore::clear(&app, None, None, false)?;
         result.status = "completed".into();
