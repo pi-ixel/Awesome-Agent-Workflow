@@ -54,6 +54,8 @@ export interface AgentAdapter {
     sessionId: string,
   ) => Promise<void>;
   readonly imageOnlyPromptFallback?: boolean;
+  /** 识别回放在已知带图原文之后追加的内容。 */
+  readonly matchesImageReplaySuffix?: (suffix: string) => boolean;
   /** Opt-in cancel-and-follow-up interaction, never a native ACP steer claim. */
   readonly supportsSteer?: boolean;
   readonly readHistoryEvidence?: (host: HostArchiveFiles, sessionId: string, cwd: string) => Promise<HistoryEvidence | null>;

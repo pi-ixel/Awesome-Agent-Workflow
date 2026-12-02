@@ -5,7 +5,38 @@ import type { StorageItem } from "../../diagnostics/service.ts";
 type SavedUser = Pick<
   UserMessageItem,
   "text" | "attachments" | "imageFallbackText"
->;
+> & {
+  /** 附件仍在，但这条记录已经无法定位到当前回放的消息顺序。 */
+  readonly retained?: true;
+};
+
+function mergeSavedUsers(
+  previous: readonly SavedUser[],
+  users: readonly SavedUser[],
+): readonly SavedUser[] {
+  const unmatched = new Map<string, SavedUser[]>();
+  for (const user of users) {
+    if (!user.attachments?.length) continue;
+    const matches = unmatched.get(user.text) ?? [];
+    matches.push(user);
+    unmatched.set(user.text, matches);
+  }
+  const retained: SavedUser[] = [];
+  for (const old of previous) {
+    if (!old.attachments?.length) continue;
+    const matches = unmatched.get(old.text);
+    const index =
+      matches?.findIndex(
+        (user) =>
+          old.imageFallbackText === user.imageFallbackText &&
+          (old.attachments === user.attachments ||
+            JSON.stringify(old.attachments) === JSON.stringify(user.attachments)),
+      ) ?? -1;
+    if (index < 0) retained.push(old.retained ? old : { ...old, retained: true });
+    else matches?.splice(index, 1);
+  }
+  return retained.length ? [...users, ...retained] : users;
+}
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("aaw-message-images", 1);
@@ -27,6 +58,8 @@ function open(): Promise<IDBDatabase> {
 /** Cache and write ordering belong to the Project that owns the sessions. */
 export function createMessageImageHistory() {
   const memory = new Map<string, readonly SavedUser[]>();
+  const loadedScopes = new Set<string>();
+  const scopeWrites = new Map<string, Promise<void>>();
   const saveErrors = new Map<string, string>();
   const deletedScopes = new Set<string>();
   let writes: Promise<void> = Promise.resolve();
@@ -45,7 +78,6 @@ export function createMessageImageHistory() {
       }));
     if (!users.some((item) => item.attachments?.length))
       return Promise.resolve();
-    memory.set(scope, users);
     return persist(scope, users);
   }
 
@@ -53,8 +85,17 @@ export function createMessageImageHistory() {
     writes = writes
       .catch(() => {})
       .then(async () => {
+        if (deletedScopes.has(scope)) return;
+        const current = mergeSavedUsers(memory.get(scope) ?? [], users);
+        memory.set(scope, current);
+        // 初次保存之前读旧文件。读取失败时保留待写内容并报告错误。
+        const merged = loadedScopes.has(scope)
+          ? current
+          : mergeSavedUsers(await readStored(scope), current);
+        memory.set(scope, merged);
+        loadedScopes.add(scope);
         if (nativeMessageImages.available()) {
-          await nativeMessageImages.write(scope, JSON.stringify(users));
+          await nativeMessageImages.write(scope, JSON.stringify(merged));
           return;
         }
         if (typeof indexedDB === "undefined") return;
@@ -62,7 +103,7 @@ export function createMessageImageHistory() {
         try {
           await new Promise<void>((resolve, reject) => {
             const tx = db.transaction("sessions", "readwrite");
-            tx.objectStore("sessions").put(users, scope);
+            tx.objectStore("sessions").put(merged, scope);
             tx.oncomplete = () => resolve();
             tx.onabort = tx.onerror = () =>
               reject(tx.error ?? new Error("图片历史保存失败"));
@@ -78,7 +119,13 @@ export function createMessageImageHistory() {
           throw error;
         },
       );
-    return writes;
+    const pending = writes;
+    scopeWrites.set(scope, pending);
+    const release = () => {
+      if (scopeWrites.get(scope) === pending) scopeWrites.delete(scope);
+    };
+    void pending.then(release, release);
+    return pending;
   }
 
   async function flushForUpdate(): Promise<void> {
@@ -91,21 +138,30 @@ export function createMessageImageHistory() {
     if (error) throw new Error(`已发送图片保存失败：${error}`);
   }
   async function read(scope: string): Promise<readonly SavedUser[]> {
+    await scopeWrites.get(scope)?.catch(() => {});
     if (!active || deletedScopes.has(scope)) return [];
     const cached = memory.get(scope);
-    if (cached) return cached;
+    if (cached && loadedScopes.has(scope)) return cached;
+    try {
+      const stored = await readStored(scope);
+      return cached ? mergeSavedUsers(stored, cached) : stored;
+    } catch (error) {
+      migrationError = String(error);
+      const legacy = await readWebview(scope);
+      return cached ? mergeSavedUsers(legacy, cached) : legacy;
+    }
+  }
+
+  async function readStored(scope: string): Promise<readonly SavedUser[]> {
     if (nativeMessageImages.available()) {
-      try {
-        const value = await nativeMessageImages.read(scope);
-        if (value !== null) return JSON.parse(value) as SavedUser[];
-        const legacy = await readWebview(scope);
-        if (!legacy.length) return [];
-        await nativeMessageImages.write(scope, JSON.stringify(legacy), true);
-        const persisted = await nativeMessageImages.read(scope);
-        return persisted === null ? [] : (JSON.parse(persisted) as SavedUser[]);
-      } catch (error) {
-        migrationError = String(error);
-      }
+      const value = await nativeMessageImages.read(scope);
+      if (value !== null) return parseSavedUsers(value);
+      const legacy = await readWebview(scope);
+      if (!legacy.length) return [];
+      await nativeMessageImages.write(scope, JSON.stringify(legacy), true);
+      const persisted = await nativeMessageImages.read(scope);
+      if (persisted === null) throw new Error("图片历史迁移后无法读取");
+      return parseSavedUsers(persisted);
     }
     return readWebview(scope);
   }
@@ -120,11 +176,7 @@ export function createMessageImageHistory() {
           .objectStore("sessions")
           .get(scope);
         request.onsuccess = () =>
-          resolve(
-            active
-              ? ((request.result as readonly SavedUser[] | undefined) ?? [])
-              : [],
-          );
+          resolve((request.result as readonly SavedUser[] | undefined) ?? []);
         request.onerror = () =>
           reject(request.error ?? new Error("图片历史读取失败"));
       });
@@ -220,7 +272,6 @@ export function createMessageImageHistory() {
     protectedNow: () => boolean,
     fromWebview = false,
   ) {
-    const cached = memory.get(scope);
     const removal = writes
       .catch(() => {})
       .then(async () => {
@@ -231,8 +282,9 @@ export function createMessageImageHistory() {
             revision,
             bytes: 0,
           });
-          if (removed && memory.get(scope) === cached) {
+          if (removed) {
             memory.delete(scope);
+            loadedScopes.delete(scope);
             saveErrors.delete(scope);
           }
           return removed;
@@ -259,8 +311,9 @@ export function createMessageImageHistory() {
               reject(tx.error ?? new Error("图片历史清理失败"));
           });
           if (removed && fromWebview) legacy.delete(scope);
-          if (removed && !fromWebview && memory.get(scope) === cached) {
+          if (removed && !fromWebview) {
             memory.delete(scope);
+            loadedScopes.delete(scope);
             saveErrors.delete(scope);
           }
           return removed;
@@ -301,6 +354,7 @@ export function createMessageImageHistory() {
       deletedScopes.add(scope);
       await writes.catch(() => {});
       memory.delete(scope);
+      loadedScopes.delete(scope);
       if (removeNative && nativeMessageImages.available())
         await nativeMessageImages.deleteSession(scope);
       if (typeof indexedDB !== "undefined") {
@@ -352,10 +406,18 @@ export function createMessageImageHistory() {
     read,
     dispose() {
       active = false;
-      memory.clear();
-      return writes.catch(() => {});
+      return writes.catch(() => {}).finally(() => {
+        memory.clear();
+        loadedScopes.clear();
+      });
     },
   };
+}
+
+function parseSavedUsers(value: string): readonly SavedUser[] {
+  const parsed: unknown = JSON.parse(value);
+  if (!Array.isArray(parsed)) throw new Error("图片历史格式无效");
+  return parsed as SavedUser[];
 }
 
 export async function storageRevision(value: string): Promise<string> {
@@ -366,65 +428,88 @@ export async function storageRevision(value: string): Promise<string> {
   );
 }
 
-/** Only fill missing attachments when the turn mapping is unambiguous. */
+function matchesReplayText(
+  saved: SavedUser,
+  text: string,
+  matchesImageReplaySuffix?: (suffix: string) => boolean,
+): boolean {
+  if (saved.text === text) return true;
+  const wire = saved.text || saved.imageFallbackText;
+  if (!wire) return false;
+  return (
+    wire === text ||
+    (matchesImageReplaySuffix !== undefined &&
+      !!saved.attachments?.length &&
+      text.startsWith(wire) &&
+      matchesImageReplaySuffix(text.slice(wire.length)))
+  );
+}
+
+/** 只有能核对到原消息时才恢复原文和图片。 */
 export function restoreMessageImages(
   items: readonly SessionItem[],
   source: readonly SavedUser[],
-  options?: { readonly isFork?: boolean },
+  options?: {
+    readonly isFork?: boolean;
+    readonly matchesImageReplaySuffix?: (suffix: string) => boolean;
+  },
 ): readonly SessionItem[] {
+  if (!source.some((old) => old.attachments?.length)) return items;
   const users = items.filter(
     (item): item is UserMessageItem => item.kind === "user",
   );
+  const ordered = source.filter((old) => !old.retained);
+  const aligned = options?.isFork ? ordered.slice(0, users.length) : ordered;
+  const match = (old: SavedUser, text: string) =>
+    matchesReplayText(old, text, options?.matchesImageReplaySuffix);
+  const sameSequence =
+    users.length === aligned.length &&
+    users.every((item, i) => match(aligned[i]!, item.text));
+  const retained = source.filter((old) => old.retained);
+  const conflictsWith = (original: SavedUser, text: string) =>
+    retained.some((old) => match(old, text)) ||
+    (original.text !== text &&
+      ordered.some(
+        (old) =>
+          (old.text !== original.text ||
+            old.imageFallbackText !== original.imageFallbackText) &&
+          match(old, text),
+      ));
   // 分支只继承已核对的历史前缀，不能按文本搜索分支点之后的图片。
   if (
     options?.isFork &&
-    !users.every(({ text }, i) => {
-      const old = source[i];
-      return (
-        old?.text === text || (old?.text === "" && old.imageFallbackText === text)
-      );
-    })
+    (!sameSequence ||
+      users.some((item, i) => conflictsWith(aligned[i]!, item.text)))
   )
     return items;
-  const saved = options?.isFork ? source.slice(0, users.length) : source;
-  const sameSequence =
-    users.length === saved.length &&
-    users.every((item, i) => item.text === saved[i]?.text);
   let index = 0;
   return items.map((item) => {
     if (item.kind !== "user") return item;
     const ordinal = index++;
-    const markerMatches = saved.filter(
-      (old) =>
-        old.imageFallbackText &&
-        old.text === "" &&
-        old.attachments?.length &&
-        old.imageFallbackText === item.text,
-    );
-    if (
-      markerMatches.length === 1 &&
-      users.filter((user) => user.text === item.text).length === 1
-    ) {
-      const original = markerMatches[0]!;
-      return {
-        ...item,
-        text: "",
-        attachments: item.attachments?.length
-          ? item.attachments
-          : original.attachments,
-        imageFallbackText: original.imageFallbackText,
-      };
+    let original = sameSequence ? aligned[ordinal] : undefined;
+    // 对齐失败时，文本与增强后的文本必须在两边都只指向同一条。
+    if (original) {
+      if (conflictsWith(original, item.text)) return item;
+    } else {
+      const matches = source.filter((old) => match(old, item.text));
+      const candidate = matches.length === 1 ? matches[0] : undefined;
+      if (
+        !candidate ||
+        users.filter((user) => match(candidate, user.text)).length !== 1
+      )
+        return item;
+      original = candidate;
     }
-    if (item.attachments?.length) return item;
-    const matches = saved.filter((old) => old.text === item.text);
-    const original = sameSequence
-      ? saved[ordinal]
-      : matches.length === 1 &&
-          users.filter((user) => user.text === item.text).length === 1
-        ? matches[0]
-        : undefined;
-    return original?.attachments?.length
-      ? { ...item, attachments: original.attachments }
-      : item;
+    if (!original?.attachments?.length) return item;
+    return {
+      ...item,
+      text: original.text,
+      attachments: item.attachments?.length
+        ? item.attachments
+        : original.attachments,
+      ...(original.imageFallbackText
+        ? { imageFallbackText: original.imageFallbackText }
+        : {}),
+    };
   });
 }

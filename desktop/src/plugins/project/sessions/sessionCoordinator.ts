@@ -3557,6 +3557,7 @@ export function createSessionCoordinator({
           const images = await messageImages.read(imageScope).catch(() => []);
           const restored = restoreMessageImages(inheritedItems, images, {
             isFork: true,
+            matchesImageReplaySuffix: child.adapter.matchesImageReplaySuffix,
           });
           await messageImages.save(
             JSON.stringify([agentKey, `${pathKey(workspacePath)}#${forkId}`]),

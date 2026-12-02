@@ -26,6 +26,7 @@ export const codeAgentAdapter: AgentAdapter = {
   },
   supportsSteer: true,
   imageOnlyPromptFallback: true,
+  matchesImageReplaySuffix: (suffix) => /^\s*\[已分析用户附件图片\]/u.test(suffix),
   readHistoryEvidence: async (host, sessionId, cwd) => await host.readAgentHistoryEvidence?.("codeagent", sessionId, cwd) ?? null,
   usageModelId: (model) => model && !model.includes("/") ? `w3/${model}` : model,
   id: "codeagent",

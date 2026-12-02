@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory } from "fake-indexeddb";
 import { session as createRuntime } from "../../../helpers/sessionRuntime.ts";
 import { SessionFactory } from "../../../../src/plugins/project/conversation/SessionFactory.ts";
 import { textFingerprint } from "../../../../src/plugins/project/conversation/historyCompaction.ts";
@@ -6,12 +7,13 @@ import type { HistoryEvidence } from "../../../../src/plugins/host/types.ts";
 import type { AcpSessionEvent } from "../../../../src/plugins/acpRuntime/events.ts";
 import { createMessageImageHistory } from "../../../../src/plugins/project/conversation/messageImageHistory.ts";
 import { createLogger } from "../../../../src/shared/logging/logger.ts";
-import type { SessionItem } from "../../../../src/plugins/project/conversation/types.ts";
+import type { UserMessageItem } from "../../../../src/plugins/project/conversation/types.ts";
 import { sessionLogKey } from "../../../../src/plugins/project/conversation/snapshotStorage.ts";
+import { codeAgentAdapter } from "../../../../src/plugins/agents/enhancements/codeagent/adapter.ts";
 
 const sid = "session-1";
 const summary = "This session is being continued: 完整摘要。";
-const user = (text: string, id: string): SessionItem => ({
+const user = (text: string, id: string): UserMessageItem => ({
   kind: "user",
   id,
   text,
@@ -28,6 +30,7 @@ async function setup() {
   runtime.adapter = {
     ...runtime.adapter,
     readHistoryEvidence: () => Promise.resolve(null),
+    matchesImageReplaySuffix: codeAgentAdapter.matchesImageReplaySuffix,
   };
   const listeners = new Set<(event: AcpSessionEvent) => void>();
   vi.spyOn(runtime.session, "onEvent").mockImplementation((fn) => {
@@ -85,6 +88,60 @@ it("retries ownership registration on the same ACP session after a write fails",
 describe("CodeAgent compaction loading", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
+
+  it("冷启动预览先补本地图片，CodeAgent 回放后继续显示原文与纯图", async ({
+    onTestFinished,
+  }) => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { runtime, factory, load, emit, read, images } = await setup();
+    read.mockResolvedValue(null);
+    const scope = JSON.stringify(["codeagent", "d:/repo#session-1"]);
+    const text = "请查看截图";
+    const marker = "请查看图片。\n[AAW 图片请求 123]";
+    const suffix = "\n\n[已分析用户附件图片]\n图片描述";
+    const first = { type: "image", mimeType: "image/png", data: "YWJj" };
+    const second = { ...first, data: "ZGVm" };
+    const sentText = user(text, "first");
+    const sentImage = user("", "second");
+    await images.save(scope, [
+      { ...sentText, attachments: [first] },
+      { ...sentImage, attachments: [second], imageFallbackText: marker },
+    ]);
+    localStorage.setItem(
+      sessionLogKey(scope),
+      JSON.stringify({
+        version: 1,
+        savedAt: "2024-01-04T00:00:00Z",
+        items: [sentText, sentImage],
+      }),
+    );
+    await factory.restorePreview(runtime, sid);
+    expect(runtime.store.getState().items).toMatchObject([
+      { text, attachments: [first] },
+      { text: "", attachments: [second] },
+    ]);
+    load.mockImplementationOnce(() => {
+      emit(chunk(text + suffix, "prompt"));
+      emit(chunk(marker + suffix, "image-only"));
+      return Promise.resolve({});
+    });
+    await factory.load(runtime, sid);
+    expect(runtime.store.getState().items).toMatchObject([
+      { id: "first", text, attachments: [first] },
+      { id: "second", text: "", attachments: [second], imageFallbackText: marker },
+    ]);
+    await images.save(scope, runtime.store.getState().items);
+    await images.dispose();
+    const reopened = createMessageImageHistory();
+    expect(await reopened.read(scope)).toEqual([
+      { text, attachments: [first] },
+      { text: "", attachments: [second], imageFallbackText: marker },
+    ]);
+    await reopened.removeSession(scope);
+  });
 
   it("沿用可唯一匹配的本地消息时间，未知或有歧义的回放时间留空", async () => {
     const { runtime, factory, load, emit, read } = await setup();
@@ -204,7 +261,7 @@ describe("CodeAgent compaction loading", () => {
     const scope = JSON.stringify(["codeagent", "d:/repo#session-1"]);
     const picture = { type: "image", data: "AA", mimeType: "image/png" };
     await images.save(scope, [
-      { ...user("hello", "u"), attachments: [picture] } as SessionItem,
+      { ...user("hello", "u"), attachments: [picture] },
       user(summary, "s"),
     ]);
     await factory.load(runtime, sid);
