@@ -206,7 +206,7 @@ describe("全应用图标按钮公共能力", () => {
     },
     {
       file: "shared/ui/markdown/MarkdownTable.tsx",
-      names: ["复制 Markdown", "下载 CSV", "表格预览"],
+      names: ["表格预览", "表格更多操作"],
       toolbar: true,
     },
   ])("$file 的图标操作直接使用公共外观", ({ file, names, toolbar }) => {

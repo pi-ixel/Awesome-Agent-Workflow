@@ -1,5 +1,5 @@
 import { createTestDocuments } from "../../helpers/documents.ts";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FilePreview } from "../../../src/plugins/documents/ui/FilePreview.tsx";
 import { MarkdownSourceEditor } from "../../../src/plugins/documents/ui/MarkdownSourceEditor.tsx";
@@ -55,11 +55,12 @@ it("Markdown 预览统计源码行数和正文字符，切到源码时隐藏", a
   expect(await screen.findByText("17 行 · 16 字")).toHaveAttribute(
     "data-file-find-ignore",
   );
-  fireEvent.click(screen.getByRole("button", { name: "源码" }));
+  const views = screen.getByRole("group", { name: "文件视图" });
+  fireEvent.click(within(views).getByRole("button", { name: "源码" }));
   expect(screen.queryByLabelText("Markdown 统计")).toBeNull();
   await screen.findByRole("textbox", { name: "Markdown 源码编辑器" });
   act(() => documents.editor.edit("D:/wrap/stats.md", "# 新稿\n\n正文。"));
-  fireEvent.click(screen.getByRole("button", { name: "预览" }));
+  fireEvent.click(within(views).getByRole("button", { name: "预览" }));
   expect(await screen.findByText("3 行 · 5 字")).toBeVisible();
 });
 

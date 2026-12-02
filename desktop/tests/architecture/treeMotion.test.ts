@@ -69,16 +69,14 @@ describe("tree motion architecture", () => {
     expect(code).toContain("heading.children.map(renderBranch)");
     expect(code).not.toContain("treeRowEnterClass");
   });
-  it("requires tree panes to use the shared width transition", () => {
-    for (const [path, state] of [
-      ["plugins/documents/ui/FileTree.tsx", "treeVisible"],
-      ["plugins/documents/ui/FileDocumentTools.tsx", "outline"],
-    ]) {
-      const code = readFileSync(join(src, path!), "utf8");
-      expect(code, path).toMatch(new RegExp(`<CollapsibleTreePane\\s[^>]*open=\\{${state}\\}`));
-      expect(code, path).not.toContain("transition-[width]");
-      expect(code, path).not.toContain("useLayoutMotion");
-    }
+  it("keeps the file tree width transition and floats the document outline", () => {
+    const tree = readFileSync(join(src, "plugins/documents/ui/FileTree.tsx"), "utf8");
+    expect(tree).toMatch(/<CollapsibleTreePane\s[^>]*open=\{treeVisible\}/);
+    expect(tree).not.toContain("transition-[width]");
+    expect(tree).not.toContain("useLayoutMotion");
+    const tools = readFileSync(join(src, "plugins/documents/ui/FileDocumentTools.tsx"), "utf8");
+    expect(tools).toContain("<MarkdownOutline");
+    expect(tools).not.toContain("CollapsibleTreePane");
   });
   it("requires semantic tree owners to use the shared motion layer", () => {
     const owners = sources(join(src, "plugins")).filter((path) =>

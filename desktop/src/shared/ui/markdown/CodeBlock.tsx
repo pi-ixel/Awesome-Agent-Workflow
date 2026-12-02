@@ -1,3 +1,4 @@
+import { downloadText } from "./downloadText.ts";
 import { MarkdownAppearance } from "./theme.ts";
 import { IconButton } from "../IconButton.tsx";
 /**
@@ -5,7 +6,13 @@ import { IconButton } from "../IconButton.tsx";
  * 头栏与动作按钮;高亮本体来自 streamdown 的 @streamdown/code 插件,
  * 这里只包壳:语言图标 + 语言标签 + 换行切换 + 复制 + mermaid 分支与放大预览)。
  */
-import { Maximize2Icon, WrapTextIcon } from "../icons.tsx";
+import {
+  ArrowDownToLineIcon,
+  ListFilterIcon,
+  Maximize2Icon,
+  WrapTextIcon,
+} from "../icons.tsx";
+import { SegmentedControl } from "../controls/SegmentedControl.tsx";
 import {
   createContext,
   useCallback,
@@ -169,6 +176,7 @@ export type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   /** 原始代码文本(复制 / mermaid 判定用)。 */
   readonly code: string;
   readonly language: string;
+  readonly meta?: string;
   /** 高亮后的 pre > code 子树(由 streamdown 的 code 插件产出)。 */
   readonly children?: ReactNode;
   readonly appTheme?: "dark" | "warm";
@@ -184,6 +192,7 @@ export type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
 export function CodeBlock({
   code,
   language,
+  meta,
   children,
   appTheme,
   streaming = false,
@@ -191,6 +200,8 @@ export function CodeBlock({
 }: CodeBlockProps) {
   const appearance = useContext(MarkdownAppearance);
   const [isWrapped, setIsWrapped] = useState(false);
+  const [showLineNumbers, setShowLineNumbers] = useState(false);
+  const [isSource, setIsSource] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [preview, setPreview] = useState<{ code: string; svg: string } | null>(null);
   const previewSvg = preview?.code === code ? preview.svg : null;
@@ -206,6 +217,7 @@ export function CodeBlock({
   const closePreview = useCallback(() => setPreviewOpen(false), []);
   const toggleWrapLongLines = useCallback(() => {
     setIsWrapped((current) => !current);
+    setShowLineNumbers(false);
   }, []);
   const contextValue = useMemo(
     () => ({ code, toggleWrapLongLines, wrapLongLines: isWrapped }),
@@ -295,6 +307,17 @@ export function CodeBlock({
   const displayFile = resolveCodeBlockDisplayFile(language.trim());
   const fileIconName = resolveIconName(displayFile);
   const languageLabel = language.trim() === "" ? "text" : language.trim();
+  const lineCount = useMemo(
+    () => code.replace(/\r?\n$/u, "").split("\n").length,
+    [code],
+  );
+  const numbers = useMemo(
+    () =>
+      showLineNumbers
+        ? Array.from({ length: lineCount }, (_, index) => index + 1).join("\n")
+        : "",
+    [lineCount, showLineNumbers],
+  );
 
   return (
     <CodeBlockContext.Provider value={contextValue}>
@@ -311,7 +334,8 @@ export function CodeBlock({
       >
         <div
           data-markdown-count-ignore
-          className="flex items-center justify-between gap-3 px-3 py-2 text-ui-base text-ink-mute"
+          data-file-find-ignore
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-ui-base text-ink-mute"
         >
           <span className="flex min-w-0 items-center gap-2">
             <FileDisplayIcon
@@ -321,28 +345,82 @@ export function CodeBlock({
             <span className="min-w-0 truncate font-mono lowercase">
               {languageLabel}
             </span>
+            <span className="markdown-mono shrink-0 text-ui-caption">
+              {lineCount} 行
+            </span>
+            {meta && (
+              <span
+                className="min-w-0 truncate text-ui-caption"
+                data-hint={meta}
+              >
+                {meta}
+              </span>
+            )}
           </span>
           <div className="-my-1 -mr-1 flex items-center gap-1">
             {/* 有意偏离 ZCode：启发式命中的无标注块也显示放大钮（ZCode 只看
                 isMermaidLanguage，启发式块给出的是对图主体无效的换行钮）。 */}
             {isMermaidLanguage(language) || canRenderMermaid ? (
-              <CodeBlockPreviewButton
-                disabled={!canRenderMermaid || previewSvg === null}
-                onClick={() => setPreviewOpen(true)}
-              />
+              <>
+                {showMermaid && (
+                  <SegmentedControl
+                    groupLabel="Mermaid 显示方式"
+                    value={isSource ? "source" : "diagram"}
+                    options={[
+                      { value: "diagram", label: "图表" },
+                      { value: "source", label: "源码" },
+                    ]}
+                    onChange={(value) => setIsSource(value === "source")}
+                  />
+                )}
+                <IconButton
+                  appearance="toolbar"
+                  iconSize="compact"
+                  aria-label="导出 SVG"
+                  disabled={!previewSvg}
+                  onClick={() => {
+                    if (!previewSvg) return;
+                    downloadText(
+                      "diagram.svg",
+                      previewSvg,
+                      "image/svg+xml;charset=utf-8",
+                    );
+                  }}
+                >
+                  <ArrowDownToLineIcon className="ui-icon-14" />
+                </IconButton>
+                <CodeBlockPreviewButton
+                  disabled={!canRenderMermaid || previewSvg === null}
+                  onClick={() => setPreviewOpen(true)}
+                />
+              </>
             ) : (
-              <CodeBlockWrapButton />
+              <>
+                <CodeBlockWrapButton />
+                <IconButton
+                  appearance="toolbar"
+                  iconSize="compact"
+                  aria-label={showLineNumbers ? "隐藏行号" : "显示行号"}
+                  aria-pressed={showLineNumbers}
+                  onClick={() => {
+                    if (!showLineNumbers) setIsWrapped(false);
+                    setShowLineNumbers((visible) => !visible);
+                  }}
+                >
+                  <ListFilterIcon className="ui-icon-14" />
+                </IconButton>
+              </>
             )}
             <CopyButton
               getText={() => code}
-              label="复制代码"
+              label={canRenderMermaidCode ? "复制 Mermaid 源码" : "复制代码"}
               iconOnly
               size="md"
             />
           </div>
         </div>
-        <div className="p-2 pb-3 pt-0">
-          {showMermaid ? (
+        <div className="min-w-0">
+          {showMermaid && !isSource ? (
             <MermaidBlock
               key={code}
               code={code}
@@ -351,15 +429,23 @@ export function CodeBlock({
               onPreviewSvgChange={setPreviewSvg}
             />
           ) : (
-            <pre
-              className={`p-2 text-ui-sm leading-relaxed [&_code]:text-ui-sm ${
-                isWrapped
-                  ? "whitespace-pre-wrap break-words"
-                  : "overflow-x-auto whitespace-pre"
-              }`}
-            >
-              {children}
-            </pre>
+            <div className="flex min-w-0">
+              {!!numbers && !isWrapped && (
+                <pre
+                  aria-hidden="true"
+                  data-markdown-count-ignore
+                  data-file-find-ignore
+                  className="markdown-mono select-none border-r border-line px-2.5 py-2 text-right text-ui-sm leading-relaxed text-ink-mute"
+                >
+                  {numbers}
+                </pre>
+              )}
+              <pre
+                className={`markdown-mono min-w-0 flex-1 px-3 py-2 text-ui-sm leading-relaxed [&_code]:text-ui-sm ${isWrapped ? "whitespace-pre-wrap break-words" : "overflow-x-auto whitespace-pre"}`}
+              >
+                {showMermaid && isSource ? code : (children ?? code)}
+              </pre>
+            </div>
           )}
         </div>
         {previewSvg !== null && (

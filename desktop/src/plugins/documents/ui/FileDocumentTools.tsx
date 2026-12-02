@@ -1,8 +1,10 @@
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
-import { CollapsibleTreePane, TreeBranch, treeChevronClass } from "../../../shared/ui/TreeMotion.tsx";
+import {
+  TreeBranch,
+  treeChevronClass,
+} from "../../../shared/ui/TreeMotion.tsx";
 import type { DocumentsService } from "../service.ts";
-import { webviewStorage } from "../../host/service.ts";
 import type { MarkdownEditorApi } from "./MarkdownSourceEditor.tsx";
 import { FileAnnotations } from "./FileAnnotations.tsx";
 import { createPortal } from "react-dom";
@@ -22,12 +24,10 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
-import { clampWidth } from "../../../shared/ui/controls/columnWidth.ts";
+import { MarkdownOutline } from "../../../shared/ui/markdown/MarkdownOutline.tsx";
+import { scrollToMarkdownHeading } from "../../../shared/ui/markdown/readingMarkup.ts";
 import { fileHeadings, fileTextRanges } from "./fileDocumentIndex.ts";
 
-const OUTLINE_WIDTH_KEY = "aaw:document-outline-width";
-const DEFAULT_OUTLINE_WIDTH = 208;
 const noFindSubscription = () => () => {};
 const noFindSnapshot = () => null;
 const markdownFindOptions: readonly { key: MarkdownFindOption; label: string }[] = [
@@ -35,23 +35,6 @@ const markdownFindOptions: readonly { key: MarkdownFindOption; label: string }[]
   { key: "regexp", label: "正则表达式" },
   { key: "wholeWord", label: "全词匹配" },
 ];
-// The percentage resolves against the split row; the width follows outer pane
-// resizing without observer-backed React state or inherited CSS variables.
-function outlineWidthStyle(width: number) {
-  const max = "max(100px, min(560px, 60cqw, calc(100cqw - 200px)))";
-  return `clamp(min(144px, ${max}), ${width}px, ${max})`;
-}
-function readOutlineWidth() {
-  try {
-    const stored = Number(webviewStorage.getItem(OUTLINE_WIDTH_KEY));
-    if (Number.isFinite(stored) && stored >= 100 && stored <= 560)
-      return stored;
-  } catch {
-    // Storage may be unavailable; resizing still works for this open document.
-  }
-  return DEFAULT_OUTLINE_WIDTH;
-}
-
 export function FileDocumentTools({
   documents,
   editor,
@@ -78,33 +61,14 @@ export function FileDocumentTools({
   children: ReactNode;
 }) {
   const [outline, setOutline] = useState(false);
-  const [outlineMounted, setOutlineMounted] = useState(false);
-  if (outline && !outlineMounted) setOutlineMounted(true);
+  const outlineButton = useRef<HTMLButtonElement>(null);
+  const closeOutline = useCallback(() => setOutline(false), []);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const [ranges, setRanges] = useState<Range[]>([]);
   const [section, setSection] = useState(0);
-  const [preferredWidth, setPreferredWidth] = useState(readOutlineWidth);
-  const [resizingOutline, setResizingOutline] = useState(false);
-  const splitRow = useRef<HTMLDivElement>(null);
-  const outlineColumn = useRef<HTMLDivElement>(null);
-  // CSS 实时限制大纲宽度。共享分隔条只更新无障碍范围，避免在外栏拖动时重绘整棵大纲树。
-  const outlineBounds = () => {
-    const rowWidth = splitRow.current?.clientWidth ?? 0;
-    const max = rowWidth
-      ? Math.max(100, Math.min(560, Math.floor(rowWidth * 0.6), rowWidth - 200))
-      : 560;
-    return { min: Math.min(144, max), max };
-  };
-  const persistOutlineWidth = (width: number) => {
-    try {
-      webviewStorage.setItem(OUTLINE_WIDTH_KEY, String(width));
-    } catch {
-      // A disabled preference store must not prevent resizing.
-    }
-  };
   const content = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -255,22 +219,32 @@ export function FileDocumentTools({
   useEffect(() => {
     const root = content.current;
     if (!root || !outline) return;
+    const targets = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        source ? "[data-file-line]" : "[data-markdown-slug]",
+      ),
+    );
     let frame = 0;
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const targets = source
-          ? headings.map((h) =>
-              root.querySelector(`[data-file-line="${h.line}"]`),
-            )
-          : Array.from(root.querySelectorAll("h1,h2,h3,h4,h5,h6"));
         const top = root.getBoundingClientRect().top + 32;
-        let current = 0;
-        targets.forEach((element, i) => {
-          if (element && element.getBoundingClientRect().top <= top)
-            current = i;
-        });
-        setSection(current);
+        let low = 0;
+        let high = targets.length;
+        while (low < high) {
+          const middle = Math.floor((low + high) / 2);
+          if (targets[middle]!.getBoundingClientRect().top <= top)
+            low = middle + 1;
+          else high = middle;
+        }
+        const active = targets[Math.max(0, low - 1)];
+        const sourceLine = Number(active?.dataset.fileLine);
+        if (!source) setSection(Math.max(0, low - 1));
+        else if (Number.isFinite(sourceLine)) {
+          let index = headings.length - 1;
+          while (index >= 0 && headings[index]!.line > sourceLine) index -= 1;
+          setSection(Math.max(0, index));
+        }
       });
     };
     root.addEventListener("scroll", update, true);
@@ -293,7 +267,7 @@ export function FileDocumentTools({
       const element = source
         ? root?.querySelector(`[data-file-line="${heading.line}"]`)
         : root?.querySelectorAll("h1,h2,h3,h4,h5,h6")[i];
-      element?.scrollIntoView?.({ block: "start" });
+      if (element instanceof HTMLElement) scrollToMarkdownHeading(element);
       setSection(i);
     });
   }
@@ -355,6 +329,7 @@ export function FileDocumentTools({
             <>
               {markdown && (
                 <IconButton
+                  ref={outlineButton}
                   type="button"
                   aria-label="大纲"
                   data-hint="大纲"
@@ -401,30 +376,23 @@ export function FileDocumentTools({
           sourceEditor={editor}
         />
       )}
-      <div
-        ref={splitRow}
-        className={`@container flex min-h-0 min-w-0 flex-1 ${resizingOutline ? "select-none" : ""}`}
-      >
-        <CollapsibleTreePane
-          paneRef={outlineColumn}
-          open={outline}
-          width={outlineWidthStyle(preferredWidth)}
-          resizing={resizingOutline}
-          scope={scope}
-        >
-          {outlineMounted && <nav
-            aria-label="文件大纲"
-            className="flex min-h-0 min-w-0 flex-1 flex-col"
-          >
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-line px-2">
-              <span className="text-xs font-medium text-ink-soft">大纲</span>
-              {branches.length > 0 && (
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        {outline && (
+          <MarkdownOutline
+            label="文件大纲"
+            trigger={outlineButton}
+            onClose={closeOutline}
+            count={headings.length}
+            actions={
+              branches.length > 0 && (
                 <IconButton
                   type="button"
                   aria-label={toggleAllLabel}
                   data-hint={toggleAllLabel}
                   className={iconButton}
-                  onClick={() => setExpanded(new Set(allExpanded ? [] : branches))}
+                  onClick={() =>
+                    setExpanded(new Set(allExpanded ? [] : branches))
+                  }
                 >
                   <UiIcon
                     className="ui-icon-14"
@@ -435,43 +403,20 @@ export function FileDocumentTools({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   >
-                    <path d={allExpanded ? "m8 3 4 4 4-4M8 21l4-4 4 4M5 12h14" : "m8 7 4-4 4 4M8 17l4 4 4-4M5 12h14"} />
+                    <path
+                      d={
+                        allExpanded
+                          ? "m8 3 4 4 4-4M8 21l4-4 4 4M5 12h14"
+                          : "m8 7 4-4 4 4M8 17l4 4 4-4M5 12h14"
+                      }
+                    />
                   </UiIcon>
                 </IconButton>
-              )}
-            </div>
-            <div className="min-h-0 flex-1 overflow-auto p-1.5">
-              {!headings.length && (
-                <p className="p-2 text-xs text-ink-soft">暂无章节</p>
-              )}
-              {roots.map(renderBranch)}
-            </div>
-          </nav>}
-        </CollapsibleTreePane>
-        {outline && (
-          <ColumnResizer
-            label="调整大纲宽度"
-            hint="拖拽调整大纲宽度，双击恢复默认"
-            placement="seam"
-            growDirection="end"
-            minPx={100}
-            maxPx={560}
-            defaultWidthPx={DEFAULT_OUTLINE_WIDTH}
-            paneRef={outlineColumn}
-            readBounds={outlineBounds}
-            readWidth={() => {
-              const { min, max } = outlineBounds();
-              return outlineColumn.current?.clientWidth || clampWidth(preferredWidth, min, max);
-            }}
-            onPreviewWidth={(width) => {
-              if (outlineColumn.current) outlineColumn.current.style.width = outlineWidthStyle(width);
-            }}
-            onCommitWidth={(width) => {
-              setPreferredWidth(width);
-              persistOutlineWidth(width);
-            }}
-            onDraggingChange={setResizingOutline}
-          />
+              )
+            }
+          >
+            {roots.map(renderBranch)}
+          </MarkdownOutline>
         )}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div ref={content} className="flex min-h-0 min-w-0 flex-1 flex-col">

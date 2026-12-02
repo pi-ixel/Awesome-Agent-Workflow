@@ -298,10 +298,14 @@ export function DiagramPreviewDialog({
   open,
   onClose,
   svg,
+  inline = false,
+  onExpand,
 }: {
   open: boolean;
-  onClose: () => void;
+  onClose?: () => void;
   svg: string;
+  inline?: boolean;
+  onExpand?: () => void;
 }) {
   const descriptionId = useId();
   const [zoomMenu, setZoomMenu] = useState<{
@@ -320,30 +324,65 @@ export function DiagramPreviewDialog({
   const pinchGestureRef = useRef<PinchGestureState | null>(null);
   const [transform, setTransform] =
     useState<DiagramViewportTransform>(defaultTransform);
+  const [isPanned, setIsPanned] = useState(false);
 
-  const fitToViewport = useCallback(() => {
-    const viewport = viewportRef.current;
-    const content = contentRef.current;
-    const svgElement = content?.querySelector("svg");
-    if (!viewport || !content || !(svgElement instanceof SVGSVGElement)) {
-      setTransform(defaultTransform);
-      return;
-    }
+  const fitToViewport = useCallback(
+    (fitWidth = false) => {
+      const viewport = viewportRef.current;
+      const content = contentRef.current;
+      const svgElement = content?.querySelector("svg");
+      if (!viewport || !content || !(svgElement instanceof SVGSVGElement)) {
+        setTransform(defaultTransform);
+        return;
+      }
 
-    const rootBounds = applyPreviewSvgLayout(content, svgElement);
-    const diagramBounds = resolveSvgBounds(svgElement);
-    const viewportRect = viewport.getBoundingClientRect();
-    const nextTransform = fitDiagramToViewport({
-      diagramHeight: diagramBounds.height,
-      diagramWidth: diagramBounds.width,
-      diagramX: (diagramBounds.x ?? 0) - (rootBounds.x ?? 0),
-      diagramY: (diagramBounds.y ?? 0) - (rootBounds.y ?? 0),
-      viewportHeight: viewportRect.height,
-      viewportWidth: viewportRect.width,
-    });
+      const rootBounds = applyPreviewSvgLayout(content, svgElement);
+      const diagramBounds = svgElement.hasAttribute("data-flowchart")
+        ? rootBounds
+        : resolveSvgBounds(svgElement);
+      const viewportRect = viewport.getBoundingClientRect();
+      if (inline && viewportRect.width && viewportRect.height) {
+        const widthScale = Math.max(
+          0.1,
+          (viewportRect.width - 24) / diagramBounds.width,
+        );
+        const scale = fitWidth
+          ? Math.min(3, widthScale)
+          : Math.min(
+              diagramBounds.height > viewportRect.height ? 0.78 : 1,
+              widthScale,
+            );
+        setTransform({
+          scale,
+          translateX:
+            Math.max(
+              12,
+              (viewportRect.width - diagramBounds.width * scale) / 2,
+            ) -
+            ((diagramBounds.x ?? 0) - (rootBounds.x ?? 0)) * scale,
+          translateY:
+            Math.max(
+              12,
+              (viewportRect.height - diagramBounds.height * scale) / 2,
+            ) -
+            ((diagramBounds.y ?? 0) - (rootBounds.y ?? 0)) * scale,
+        });
+        setIsPanned(false);
+        return;
+      }
+      const nextTransform = fitDiagramToViewport({
+        diagramHeight: diagramBounds.height,
+        diagramWidth: diagramBounds.width,
+        diagramX: (diagramBounds.x ?? 0) - (rootBounds.x ?? 0),
+        diagramY: (diagramBounds.y ?? 0) - (rootBounds.y ?? 0),
+        viewportHeight: viewportRect.height,
+        viewportWidth: viewportRect.width,
+      });
 
-    setTransform(nextTransform);
-  }, []);
+      setTransform(nextTransform);
+    },
+    [inline],
+  );
 
   const zoomBy = useCallback((factor: number) => {
     const viewport = viewportRef.current;
@@ -369,7 +408,7 @@ export function DiagramPreviewDialog({
     setTransform((current) => zoomDiagramAtPoint(current, center, scale));
   }, []);
 
-  const reset = useCallback(() => {
+  const center = useCallback((resetScale = false) => {
     const viewport = viewportRef.current;
     const content = contentRef.current;
     const svgElement = content?.querySelector("svg");
@@ -379,17 +418,23 @@ export function DiagramPreviewDialog({
     }
 
     const rootBounds = applyPreviewSvgLayout(content, svgElement);
-    const diagramBounds = resolveSvgBounds(svgElement);
+    const diagramBounds = svgElement.hasAttribute("data-flowchart")
+      ? rootBounds
+      : resolveSvgBounds(svgElement);
     const viewportRect = viewport.getBoundingClientRect();
-    setTransform({
-      scale: 1,
-      translateX:
-        (viewportRect.width - diagramBounds.width) / 2 -
-        ((diagramBounds.x ?? 0) - (rootBounds.x ?? 0)),
-      translateY:
-        (viewportRect.height - diagramBounds.height) / 2 -
-        ((diagramBounds.y ?? 0) - (rootBounds.y ?? 0)),
+    setTransform((current) => {
+      const scale = resetScale ? 1 : current.scale;
+      return {
+        scale,
+        translateX:
+          (viewportRect.width - diagramBounds.width * scale) / 2 -
+          ((diagramBounds.x ?? 0) - (rootBounds.x ?? 0)) * scale,
+        translateY:
+          (viewportRect.height - diagramBounds.height * scale) / 2 -
+          ((diagramBounds.y ?? 0) - (rootBounds.y ?? 0)) * scale,
+      };
     });
+    setIsPanned(false);
   }, []);
 
   useEffect(() => {
@@ -400,7 +445,7 @@ export function DiagramPreviewDialog({
       return;
     }
 
-    const frame = window.requestAnimationFrame(fitToViewport);
+    const frame = window.requestAnimationFrame(() => fitToViewport());
     return () => window.cancelAnimationFrame(frame);
   }, [fitToViewport, open]);
 
@@ -411,17 +456,17 @@ export function DiagramPreviewDialog({
   }, [open, svg]);
 
   useEffect(() => {
-    if (!open) {
+    if (!open || inline) {
       return;
     }
 
     const handleResize = () => fitToViewport();
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
-  }, [fitToViewport, open]);
+  }, [fitToViewport, inline, open]);
 
   useEffect(() => {
-    if (!open) {
+    if (!open || inline) {
       return;
     }
 
@@ -445,23 +490,27 @@ export function DiagramPreviewDialog({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, zoomBy]);
+  }, [inline, open, zoomBy]);
 
-  const handleWheel = useCallback((event: WheelEvent) => {
-    event.preventDefault();
-    const viewport = viewportRef.current;
-    if (!viewport) {
-      return;
-    }
+  const handleWheel = useCallback(
+    (event: WheelEvent) => {
+      if (inline && !event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const viewport = viewportRef.current;
+      if (!viewport) {
+        return;
+      }
 
-    // 滚轮一律以光标为锚点缩放（有意偏离 ZCode 的「普通滚轮平移」）；
-    // ctrl+wheel 保留同路径——触控板捏合发的就是 ctrl+wheel。平移走拖拽。
-    const point = getViewportPoint(viewport, event.clientX, event.clientY);
-    const factor = previewWheelZoomFactor(event.deltaY);
-    setTransform((current) =>
-      zoomDiagramAtPoint(current, point, current.scale * factor),
-    );
-  }, []);
+      // 滚轮一律以光标为锚点缩放（有意偏离 ZCode 的「普通滚轮平移」）；
+      // ctrl+wheel 保留同路径——触控板捏合发的就是 ctrl+wheel。平移走拖拽。
+      const point = getViewportPoint(viewport, event.clientX, event.clientY);
+      const factor = previewWheelZoomFactor(event.deltaY);
+      setTransform((current) =>
+        zoomDiagramAtPoint(current, point, current.scale * factor),
+      );
+    },
+    [inline],
+  );
 
   const handlePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -527,6 +576,12 @@ export function DiagramPreviewDialog({
 
       if (dragOriginRef.current) {
         const point = getViewportPoint(viewport, event.clientX, event.clientY);
+        if (
+          Math.abs(point.x - dragOriginRef.current.point.x) +
+            Math.abs(point.y - dragOriginRef.current.point.y) >
+          5
+        )
+          setIsPanned(true);
         setTransform(
           panDiagram(dragOriginRef.current.transform, {
             x: point.x - dragOriginRef.current.point.x,
@@ -558,29 +613,19 @@ export function DiagramPreviewDialog({
 
   useEffect(() => {
     const viewport = viewportRef.current;
-    if (!open || !viewport) return;
+    if (!open || !viewport || inline) return;
     viewport.addEventListener("wheel", handleWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", handleWheel);
-  }, [open, handleWheel]);
+  }, [open, inline, handleWheel]);
   if (!open) return null;
   const activeZoomMenu = zoomMenu?.trigger.isConnected ? zoomMenu : null;
-  return (
-    <ModalShell
-      size="preview"
-      layer="foreground"
-      label="Mermaid 图表"
-      descriptionId={descriptionId}
-      onDismiss={() => {
-        if (activeZoomMenu) dismissZoomMenu();
-        else onClose();
-      }}
-    >
-      <span id={descriptionId} className="sr-only">
-        可缩放和平移的 Mermaid 图表预览。
-      </span>
+  const canvas = (
+    <>
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-3 text-ui-base">
-        <span className="font-medium text-ink">Mermaid 图表</span>
-        <div className="flex items-center gap-1">
+        <span className="min-w-0 truncate font-medium text-ink">
+          Mermaid 图表
+        </span>
+        <div className="flex shrink-0 items-center gap-1">
           <IconButton
             appearance="toolbar"
             aria-label="缩小"
@@ -588,49 +633,79 @@ export function DiagramPreviewDialog({
           >
             <CircleIcon minus />
           </IconButton>
-          <div className="relative">
+          {inline ? (
             <ActionButton
               tone="ghost"
-              aria-label="缩放比例"
-              aria-haspopup="menu"
-              aria-expanded={activeZoomMenu !== null}
-              onClick={(event) => {
-                const trigger = event.currentTarget;
-                const dialog = trigger.closest<HTMLDivElement>('[role="dialog"]');
-                if (!dialog) return;
-                const bounds = trigger.getBoundingClientRect();
-                setZoomMenu(activeZoomMenu ? null : {
-                  dialog,
-                  trigger,
-                  placement: { x: bounds.right, y: bounds.bottom, align: "end", side: "bottom" },
-                });
-              }}
-              className="flex min-h-8 min-w-14 items-center justify-center gap-1 px-1.5 font-mono text-ui-sm"
-              trailingIcon={<ChevronDownIcon className="ui-icon-12" />}
+              aria-label="重置为 100% 缩放"
+              size="compact"
+              className="markdown-mono"
+              onClick={() => center(true)}
             >
               {zoomPercent}%
             </ActionButton>
-            {activeZoomMenu && (
-              <ContextMenu
-                label="图表缩放"
-                placement={activeZoomMenu.placement}
-                trigger={activeZoomMenu.trigger}
-                portalContainer={activeZoomMenu.dialog}
-                closing={false}
-                onDismiss={dismissZoomMenu}
-                entries={[
-                  ...zoomScaleOptions.map((scale) => ({
-                    id: String(scale),
-                    label: Math.round(scale * 100) + "%",
-                    onSelect: () => zoomToScale(scale),
-                  })),
-                  { type: "separator" },
-                  { id: "fit", label: "适应窗口", onSelect: fitToViewport },
-                  { id: "reset", label: "重置缩放", onSelect: reset },
-                ]}
-              />
-            )}
-          </div>
+          ) : (
+            <div className="relative">
+              <ActionButton
+                tone="ghost"
+                aria-label="缩放比例"
+                aria-haspopup="menu"
+                aria-expanded={activeZoomMenu !== null}
+                onClick={(event) => {
+                  const trigger = event.currentTarget;
+                  const dialog =
+                    trigger.closest<HTMLDivElement>('[role="dialog"]');
+                  if (!dialog) return;
+                  const bounds = trigger.getBoundingClientRect();
+                  setZoomMenu(
+                    activeZoomMenu
+                      ? null
+                      : {
+                          dialog,
+                          trigger,
+                          placement: {
+                            x: bounds.right,
+                            y: bounds.bottom,
+                            align: "end",
+                            side: "bottom",
+                          },
+                        },
+                  );
+                }}
+                className="flex min-h-8 min-w-14 items-center justify-center gap-1 px-1.5 font-mono text-ui-sm"
+                trailingIcon={<ChevronDownIcon className="ui-icon-12" />}
+              >
+                {zoomPercent}%
+              </ActionButton>
+              {activeZoomMenu && (
+                <ContextMenu
+                  label="图表缩放"
+                  placement={activeZoomMenu.placement}
+                  trigger={activeZoomMenu.trigger}
+                  portalContainer={activeZoomMenu.dialog}
+                  closing={false}
+                  onDismiss={dismissZoomMenu}
+                  entries={[
+                    ...zoomScaleOptions.map((scale) => ({
+                      id: String(scale),
+                      label: Math.round(scale * 100) + "%",
+                      onSelect: () => zoomToScale(scale),
+                    })),
+                    { type: "separator" },
+                    {
+                      id: "fit",
+                      label: "适应窗口",
+                      onSelect: () => fitToViewport(),
+                    },
+                    {
+                      id: "reset",
+                      label: "重置缩放",
+                      onSelect: () => center(true),
+                    },
+                  ]}
+                />
+              )}
+            </div>
+          )}
           <IconButton
             appearance="toolbar"
             aria-label="放大"
@@ -638,23 +713,34 @@ export function DiagramPreviewDialog({
           >
             <CircleIcon />
           </IconButton>
-          <IconButton
-            appearance="toolbar"
-            aria-label="关闭"
-            onClick={onClose}
-          >
-            <XIcon className="ui-icon-14" />
-          </IconButton>
+          {inline ? (
+            <ActionButton
+              tone="ghost"
+              size="compact"
+              onClick={() => fitToViewport(true)}
+            >
+              适应宽度
+            </ActionButton>
+          ) : (
+            <IconButton
+              appearance="toolbar"
+              aria-label="关闭"
+              onClick={onClose}
+            >
+              <XIcon className="ui-icon-14" />
+            </IconButton>
+          )}
         </div>
       </div>
       <div
         ref={viewportRef}
         data-diagram-viewport=""
-        className="relative min-h-0 flex-1 touch-none overflow-hidden bg-surface cursor-grab active:cursor-grabbing"
+        className="markdown-diagram-grid relative min-h-0 flex-1 touch-none overflow-hidden bg-surface cursor-grab active:cursor-grabbing"
         onPointerCancel={handlePointerEnd}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
+        onDoubleClick={onExpand}
       >
         <div
           ref={contentRef}
@@ -664,7 +750,45 @@ export function DiagramPreviewDialog({
           role="img"
           style={transformStyle}
         />
+        {isPanned && (
+          <div
+            className="absolute bottom-2 right-2"
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              onClick={() => center()}
+            >
+              居中视图
+            </ActionButton>
+          </div>
+        )}
       </div>
+    </>
+  );
+  return inline ? (
+    <div
+      className="flex h-[min(420px,65dvh)] min-h-36 min-w-0 flex-col"
+      aria-label="Mermaid 行内画布"
+    >
+      {canvas}
+    </div>
+  ) : (
+    <ModalShell
+      size="preview"
+      layer="foreground"
+      label="Mermaid 图表"
+      descriptionId={descriptionId}
+      onDismiss={() => {
+        if (activeZoomMenu) dismissZoomMenu();
+        else onClose?.();
+      }}
+    >
+      <span id={descriptionId} className="sr-only">
+        可缩放和平移的 Mermaid 图表预览。
+      </span>
+      {canvas}
     </ModalShell>
   );
 }

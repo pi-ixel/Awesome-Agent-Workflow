@@ -1,3 +1,4 @@
+import { MarkdownImageFallback } from "../../../shared/ui/markdown/MarkdownImage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
 import { Breadcrumb } from "../../../shared/ui/Breadcrumb.tsx";
@@ -43,6 +44,7 @@ import { CopyIcon, EllipsisIcon, WrapTextIcon } from "../../../shared/ui/icons.t
 import { ContextMenu, type ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
 import { MermaidBlock } from "../../../shared/ui/markdown/MermaidBlock.tsx";
 import { FileMarkdownPreview } from "./FileMarkdownPreview.tsx";
+import { replaceTaskMarker } from "../../../shared/ui/markdown/readingMarkup.ts";
 import { MarkdownAppearance } from "../../../shared/ui/markdown/theme.ts";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
 import {
@@ -170,9 +172,7 @@ function LocalImage({
   return value ? (
     <img src={value} alt={alt} className="max-w-full" />
   ) : (
-    <span data-markdown-count-ignore className="text-xs text-ink-faint">
-      图片暂不可预览：{alt || src}
-    </span>
+    <MarkdownImageFallback alt={alt} source={src} local />
   );
 }
 
@@ -188,6 +188,7 @@ function PreviewBody({
   openExternal,
   mode,
   wrap,
+  canEditTasks,
 }: {
   documents: DocumentsService;
   toolbar: HTMLElement | null;
@@ -200,6 +201,7 @@ function PreviewBody({
   openExternal?: (url: string) => Promise<void>;
   mode: "preview" | "code";
   wrap: boolean;
+  canEditTasks: boolean;
 }) {
   const [editor, setEditor] = useState<MarkdownEditorApi | null>(null);
   const [sourceMounted, setSourceMounted] = useState(mode === "code");
@@ -256,6 +258,19 @@ function PreviewBody({
     ),
     [documents, root, base],
   );
+  const toggleTask = useCallback(
+    (line: number, source: string, checked: boolean) => {
+      const document =
+        documents.editor.state.getState().documents[pathKey(path)];
+      if (!document || document.saving) return;
+      const next = replaceTaskMarker(document.text, line, source, checked);
+      if (next === null) return;
+      const saveNow = !markdownDirty(document) && !document.conflict;
+      documents.editor.edit(path, next);
+      if (saveNow) void documents.editor.save(path);
+    },
+    [documents, path],
+  );
   const showModeToggle = markdown || svg;
   const codeClassName = wrap
     ? "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere px-3"
@@ -310,6 +325,7 @@ function PreviewBody({
             onOpenExternal={openExternal}
             assetUrl={documents.assetUrl}
             renderLocalImage={renderLocalImage}
+            onToggleTask={canEditTasks ? toggleTask : undefined}
           />
         )
       ) : markdown && mode === "code" ? null : mermaid ? (
@@ -779,6 +795,7 @@ export function FilePreview({
           onOpen={onOpen}
           mode={mode}
           wrap={wrap}
+          canEditTasks={!!document && !document.saving}
         />
       ) : (
         <p className="p-3 text-sm text-ink-subtle">正在读取文件...</p>

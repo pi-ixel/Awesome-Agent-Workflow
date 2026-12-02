@@ -19,7 +19,10 @@ async function dragDivider(page: Page, divider: Locator, delta: number) {
   await expect(divider).not.toHaveAttribute("data-resizing", "true");
 }
 
-test("右栏、文件树和大纲共享分隔条，拖动与键盘调整保留当前内容", async ({ page, context }) => {
+test("右栏和文件树拖动保留当前内容，大纲浮于正文上方", async ({
+  page,
+  context,
+}) => {
   await page.goto("/tests/visual/uiScaleFixture.html");
   const workspace = await context.newPage();
   await workspace.setViewportSize({ width: 1800, height: 800 });
@@ -56,36 +59,32 @@ test("右栏、文件树和大纲共享分隔条，拖动与键盘调整保留�
   await workspace.getByRole("button", { name: "收起目录" }).click();
   await expect(tree).toHaveCount(0);
 
+  const preview = workspace.getByRole("region", { name: "Markdown 正文" });
+  const previewWidth = () => preview.evaluate((element) => element.clientWidth);
+  const widthBefore = await previewWidth();
   await workspace.getByRole("button", { name: "大纲", exact: true }).click();
-  const outline = workspace.getByRole("separator", { name: "调整大纲宽度" });
-  const defaultOutline = Number(await outline.getAttribute("aria-valuenow"));
-  await dragDivider(workspace, outline, 32);
-  const selectedWidth = String(defaultOutline + 32);
-  await expect(outline).toHaveAttribute("aria-valuenow", selectedWidth);
-  await expect.poll(() => workspace.evaluate(() => localStorage.getItem("aaw:document-outline-width"))).toBe(selectedWidth);
-  await outline.press("Shift");
+  const outline = workspace.getByRole("navigation", { name: "文件大纲" });
+  const closeOutline = outline.getByRole("button", { name: "关闭大纲" });
+  await expect(outline).toBeVisible();
+  expect(await previewWidth()).toBe(widthBefore);
+  await closeOutline.focus();
   const size = page.getByRole("spinbutton", { name: "界面字号" });
   for (const [theme, px] of [["暖白", 12], ["暗夜", 20], ["暖白", 14]] as const) {
     await page.getByRole("button", { name: theme, exact: true }).click();
     await size.fill(String(px));
     await size.press("Enter");
-    await expect(workspace.locator("html")).toHaveCSS("--ui-font-size", px + "px");
-    await expect(outline).toBeFocused();
-    await expect(outline).toHaveAttribute("aria-valuenow", selectedWidth);
-    const guide = outline.locator("[aria-hidden]");
-    await expect(guide).toHaveCSS("opacity", "1");
-    expect(ratio(await color(guide, "background-color"), await color(outline, "--color-base"))).toBeGreaterThanOrEqual(3);
-    await expect.poll(() => color(outline, "background-color")).toEqual(await color(outline, "--color-line"));
+    await expect(workspace.locator("html")).toHaveCSS(
+      "--ui-font-size",
+      px + "px",
+    );
+    await expect(outline).toBeVisible();
+    await expect(closeOutline).toBeFocused();
   }
-  await outline.press("Home");
-  await expect(outline).toHaveAttribute("aria-valuenow", (await outline.getAttribute("aria-valuemin"))!);
-  await outline.dblclick();
-  await expect(outline).toHaveAttribute("aria-valuenow", String(defaultOutline));
-  const wideMax = Number(await outline.getAttribute("aria-valuemax"));
   await workspace.setViewportSize({ width: 1300, height: 800 });
-  await expect.poll(async () => Number(await outline.getAttribute("aria-valuemax"))).toBeLessThan(wideMax);
-  await expect(outline).toHaveAttribute("aria-valuenow", String(defaultOutline));
-  await expect(workspace.getByRole("heading", { name: "文件视图示例" })).toBeVisible();
+  await expect(outline).toBeVisible();
+  await expect(
+    workspace.getByRole("heading", { name: "文件视图示例" }),
+  ).toBeVisible();
 });
 
 test("右栏遮罩与完整视图对话入口随外观更新，键盘操作保留草稿", async ({ page, context }) => {
@@ -1177,7 +1176,7 @@ test("文件代码预览随主题和字号更新，保留查找焦点与当前�
   }
 });
 
-test("outline uses a single bulk button and animates nested branches and the whole column", async ({
+test("outline floats over the document and animates nested branches", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1500, height: 800 });
@@ -1189,7 +1188,9 @@ test("outline uses a single bulk button and animates nested branches and the who
   );
   const title = page.getByRole("heading", { name: "文件视图示例" });
   const toggle = page.getByRole("button", { name: "大纲", exact: true });
-  await widthTransition(title, toggle);
+  const width = (await title.boundingBox())!.width;
+  await toggle.click();
+  expect((await title.boundingBox())!.width).toBe(width);
   const outline = page.getByRole("navigation", { name: "文件大纲" });
   await outline.getByRole("button", { name: "全部展开" }).click();
   await expect(
@@ -1238,8 +1239,9 @@ test("outline uses a single bulk button and animates nested branches and the who
   await expect(
     outline.getByRole("button", { name: "第一节", exact: true }),
   ).toBeHidden();
-  await widthTransition(title, toggle);
+  await toggle.click();
   await expect(outline).toBeHidden();
+  expect((await title.boundingBox())!.width).toBe(width);
 });
 
 test("the outline respects reduced motion for branch and column folding", async ({
