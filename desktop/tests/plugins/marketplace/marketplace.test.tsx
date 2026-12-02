@@ -15,7 +15,15 @@ const entry = {
   description: "示例说明",
 };
 
-function setup({ ready = true } = {}) {
+function setup({
+  ready = true,
+  initialKeyword,
+  kind = "mcp",
+}: {
+  ready?: boolean;
+  initialKeyword?: string;
+  kind?: "mcp" | "skill";
+} = {}) {
   const detail: MarketplaceDetail = {
     entry,
     content: "详细说明",
@@ -48,7 +56,8 @@ function setup({ ready = true } = {}) {
   const view = render(
     <MarketPage
       host={host}
-      kind="mcp"
+      kind={kind}
+      initialKeyword={initialKeyword}
       checkCodeAgent={() => Promise.resolve(ready)}
       onConfigure={onConfigure}
       onSearch={() => {}}
@@ -117,6 +126,53 @@ it("CodeAgent 未配置时可浏览详情并进入设置", async () => {
   );
   expect(onConfigure).toHaveBeenCalledOnce();
   expect(session.prepare).not.toHaveBeenCalled();
+});
+
+it.each(["skill", "mcp"] as const)(
+  "%s 检测到登录态变化后保留搜索词并从第一页加载",
+  async (kind) => {
+    const { session } = setup({ kind, initialKeyword: "测试查询" });
+    const oldItem = await screen.findByRole("button", { name: /示例工具/ });
+    session.detail.mockRejectedValueOnce({
+      code: "account_changed",
+      message: "市场登录态已变化",
+    });
+    session.list.mockResolvedValueOnce({
+      entries: [{ ...entry, id: "new", name: "新身份条目" }],
+      more: false,
+    });
+    fireEvent.click(oldItem);
+    expect(
+      await screen.findByRole("button", { name: /新身份条目/ }),
+    ).toBeVisible();
+    expect(screen.queryByText("示例工具")).toBeNull();
+    expect(screen.queryByRole("button", { name: "返回市场" })).toBeNull();
+    expect(screen.getByRole("searchbox", { name: "搜索企业市场" })).toHaveValue(
+      "测试查询",
+    );
+    expect(session.list.mock.calls).toEqual([
+      ["测试查询", 1],
+      ["测试查询", 1],
+    ]);
+  },
+);
+
+it("CodeAgent 登录态失效后清空旧列表，授权后重试从首页读取", async () => {
+  const { session } = setup({ initialKeyword: "测试查询" });
+  const oldItem = await screen.findByRole("button", { name: /示例工具/ });
+  session.detail.mockRejectedValueOnce({
+    code: "codeagent_login",
+    message: "请先登录 CodeAgent，然后重试",
+  });
+  fireEvent.click(oldItem);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "请先登录 CodeAgent",
+  );
+  expect(screen.queryByText("示例工具")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "授权后重试" }));
+  expect(await screen.findByRole("button", { name: /示例工具/ })).toBeVisible();
+  expect(session.list).toHaveBeenLastCalledWith("测试查询", 1);
+  expect(session.detail).toHaveBeenCalledOnce();
 });
 
 it("离开市场时等待已经确认的导入完成，再关闭原生会话", async () => {

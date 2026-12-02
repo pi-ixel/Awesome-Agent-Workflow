@@ -1,4 +1,6 @@
 //! AgentCenter 市场。目录授权和预检草稿绑定到当前 WebView 的市场会话。
+#[cfg(windows)]
+mod credentials;
 mod http;
 mod package;
 
@@ -28,6 +30,16 @@ impl Failure {
     }
     fn login() -> Self {
         Self::new("login", "需要企业市场授权，授权恢复后可重试")
+    }
+    fn codeagent_login() -> Self {
+        Self::new("codeagent_login", "请先登录 CodeAgent，然后重试")
+    }
+    #[cfg(windows)]
+    fn codeagent_unreadable() -> Self {
+        Self::new("codeagent_login", "无法读取 CodeAgent 登录态，请重新登录后重试")
+    }
+    fn account_changed() -> Self {
+        Self::new("account_changed", "市场登录态已变化，正在重新加载")
     }
     fn unavailable() -> Self {
         Self::new("unavailable", "企业市场暂不可用，请重试")
@@ -95,6 +107,7 @@ struct Draft {
 #[derive(Default)]
 struct State {
     account: Option<[u8; 32]>,
+    account_generation: u64,
     keyword: String,
     visible: HashMap<String, Entry>,
     selected: Option<Selection>,
@@ -103,21 +116,47 @@ struct State {
 }
 
 impl State {
-    fn use_account(&mut self, account: &Account) {
-        if self.account != Some(account.key) {
-            let sequence = self.sequence;
+    fn use_account(&mut self, key: Option<[u8; 32]>) -> bool {
+        if self.account != key {
+            let was_authorized = self.account.is_some();
             *self = Self {
-                account: Some(account.key),
-                sequence,
+                account: key,
+                account_generation: self.account_generation.wrapping_add(1),
+                sequence: self.sequence,
                 ..Self::default()
             };
+            return was_authorized;
+        }
+        false
+    }
+
+    fn check_account(&self, generation: u64) -> Result<()> {
+        if self.account_generation == generation {
+            Ok(())
+        } else {
+            Err(Failure::account_changed())
         }
     }
 }
 
 struct Session {
     kind: Kind,
+    authentication: tokio::sync::Mutex<()>,
     state: Mutex<State>,
+}
+
+impl Session {
+    async fn account(&self, webview: &Webview) -> Result<(Account, u64)> {
+        let _authentication = self.authentication.lock().await;
+        let account = Account::load(webview).await;
+        let mut state = self.state.lock().unwrap();
+        let changed = state.use_account(account.as_ref().ok().map(|account| account.key));
+        let account = account?;
+        if changed {
+            return Err(Failure::account_changed());
+        }
+        Ok((account, state.account_generation))
+    }
 }
 
 impl Resource for Session {}
@@ -161,6 +200,7 @@ fn session(webview: &Webview, id: ResourceId) -> Result<std::sync::Arc<Session>>
 pub fn marketplace_open(webview: Webview, kind: Kind) -> ResourceId {
     webview.resources_table().add(Session {
         kind,
+        authentication: tokio::sync::Mutex::new(()),
         state: Mutex::new(State::default()),
     })
 }
@@ -177,14 +217,14 @@ pub async fn marketplace_list(
     keyword: String,
     page: u32,
 ) -> Result<Page> {
-    let session = session(&webview, id)?;
-    let account = Account::load()?;
     if keyword.chars().count() > 120 || page == 0 {
         return Err(Failure::invalid());
     }
+    let session = session(&webview, id)?;
+    let (account, generation) = session.account(&webview).await?;
     {
         let mut state = session.state.lock().unwrap();
-        state.use_account(&account);
+        state.check_account(generation)?;
         if page == 1 {
             state.keyword = keyword.clone();
             state.visible.clear();
@@ -194,11 +234,13 @@ pub async fn marketplace_list(
             return Err(Failure::stale());
         }
     }
-    let page = http::list(&account, session.kind, &keyword, page).await?;
+    let page = http::list(&account, session.kind, &keyword, page).await;
     let mut state = session.state.lock().unwrap();
-    if state.account != Some(account.key) || state.keyword != keyword {
+    state.check_account(generation)?;
+    if state.keyword != keyword {
         return Err(Failure::stale());
     }
+    let page = page?;
     state.visible.extend(
         page.entries
             .iter()
@@ -210,10 +252,10 @@ pub async fn marketplace_list(
 #[tauri::command]
 pub async fn marketplace_detail(webview: Webview, id: ResourceId, item: String) -> Result<Detail> {
     let session = session(&webview, id)?;
-    let account = Account::load()?;
+    let (account, generation) = session.account(&webview).await?;
     let listed = {
         let mut state = session.state.lock().unwrap();
-        state.use_account(&account);
+        state.check_account(generation)?;
         let listed = state
             .visible
             .get(&item)
@@ -223,7 +265,13 @@ pub async fn marketplace_detail(webview: Webview, id: ResourceId, item: String) 
         state.draft = None;
         listed
     };
-    let data = http::detail(&account, session.kind, &item, &listed.version).await?;
+    let data = http::detail(&account, session.kind, &item, &listed.version).await;
+    let mut state = session.state.lock().unwrap();
+    state.check_account(generation)?;
+    if !state.visible.contains_key(&item) {
+        return Err(Failure::stale());
+    }
+    let data = data?;
     let mut entry = http::entry(session.kind, &data)?;
     let compatible = valid_key(&entry.version);
     if entry.id != item || (!listed.version.is_empty() && listed.version != entry.version) {
@@ -244,10 +292,6 @@ pub async fn marketplace_detail(webview: Webview, id: ResourceId, item: String) 
         None
     };
     let content = http::string(&data, &["content", "readme", "description"], 32_768);
-    let mut state = session.state.lock().unwrap();
-    if state.account != Some(account.key) || !state.visible.contains_key(&item) {
-        return Err(Failure::stale());
-    }
     state.selected = Some(Selection {
         entry: entry.clone(),
         candidate,
@@ -299,10 +343,10 @@ pub async fn marketplace_prepare(
     version: String,
 ) -> Result<Preview> {
     let session = session(&webview, id)?;
-    let account = Account::load()?;
+    let (account, generation) = session.account(&webview).await?;
     let selection = {
         let mut state = session.state.lock().unwrap();
-        state.use_account(&account);
+        state.check_account(generation)?;
         state.draft = None;
         state
             .selected
@@ -316,7 +360,11 @@ pub async fn marketplace_prepare(
     }
     let (home, data) = root(&webview)?;
     let (mcp, zip) = match selection.candidate {
-        Candidate::Skill => (None, Some(http::download(&account, &item, &version).await?)),
+        Candidate::Skill => {
+            let package = http::download(&account, &item, &version).await;
+            session.state.lock().unwrap().check_account(generation)?;
+            (None, Some(package?))
+        }
         Candidate::Mcp(candidate) => (Some(candidate?), None),
     };
     let (install, mut preview) = tauri::async_runtime::spawn_blocking(move || {
@@ -325,11 +373,11 @@ pub async fn marketplace_prepare(
     .await
     .map_err(|_| Failure::unavailable())??;
     let mut state = session.state.lock().unwrap();
-    if state.account != Some(account.key)
-        || !state
-            .selected
-            .as_ref()
-            .is_some_and(|row| row.entry.id == item && row.entry.version == version)
+    state.check_account(generation)?;
+    if !state
+        .selected
+        .as_ref()
+        .is_some_and(|row| row.entry.id == item && row.entry.version == version)
     {
         return Err(Failure::stale());
     }
@@ -347,10 +395,10 @@ pub async fn marketplace_prepare(
 pub async fn marketplace_install(webview: Webview, id: ResourceId, draft: u32) -> Result<String> {
     let session = session(&webview, id)?;
     let (home, data) = root(&webview)?;
+    let (_, generation) = session.account(&webview).await?;
     let install = {
-        let account = Account::load()?;
         let mut state = session.state.lock().unwrap();
-        state.use_account(&account);
+        state.check_account(generation)?;
         if !state.draft.as_ref().is_some_and(|d| d.id == draft) {
             return Err(Failure::stale());
         }
@@ -385,6 +433,27 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::fs;
+
+    #[test]
+    fn changed_login_invalidates_catalog_and_rejects_late_responses() {
+        let mut state = State::default();
+        assert!(!state.use_account(Some([1; 32])));
+        let original = state.account_generation;
+        state.keyword = "search".into();
+        state.sequence = 9;
+        assert!(!state.use_account(Some([1; 32])));
+        assert!(state.check_account(original).is_ok());
+        assert!(state.use_account(Some([2; 32])));
+        assert!(state.keyword.is_empty());
+        assert_eq!(state.sequence, 9);
+        assert_eq!(
+            state.check_account(original).unwrap_err().code,
+            "account_changed"
+        );
+        assert!(state.use_account(None));
+        assert!(!state.use_account(Some([1; 32])));
+        assert!(state.check_account(original).is_err());
+    }
 
     #[test]
     fn mcp_preview_leaves_local_state_alone_and_install_is_disabled() {

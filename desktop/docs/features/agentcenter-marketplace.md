@@ -10,6 +10,8 @@
 
 ## 授权与验收
 
-Rust 市场宿主固定直连 AgentCenter 用户门户，按操作选择端点并关闭自动重定向。授权值通过企业批准的方式交给 Desktop 进程的 `AAW_AGENTCENTER_ACCESS_TOKEN`，或由 Windows 凭据管理器中的 `aaw/agentcenter/access-token` 提供。凭据在用户访问市场时读取。授权恢复后可以在当前页面重试，安装需要重新预检和确认。
+Rust 市场宿主固定直连 AgentCenter 生产门户，按操作选择端点并关闭自动重定向。市场优先读取 Desktop 进程的 `AAW_AGENTCENTER_ACCESS_TOKEN`，其次读取 Windows 凭据管理器中的 `aaw/agentcenter/access-token`。两项都未配置时，在企业允许复用 CodeAgent 登录态的环境下，Windows Desktop 按需只读当前用户的 `~/.cac/.credentials.json`，使用系统 DPAPI 解密，由 Rust 在内存中使用访问令牌。
+
+市场按请求读取登录态，检查凭据中已提供的有效期和环境，区分请重新登录、读取失败、环境不符和权限不足。用户重新登录后可直接在当前页重试。检测到登录态变化时，清空旧列表、详情和预检，保留搜索词并从第一页加载。
 
 真实门户的端到端验收需要专门授权以及有权访问的市场样本。技能验收覆盖 CodeAgent 对安装目录的识别，MCP 验收覆盖禁用导入和手动启用后的连接。受控测试使用模拟市场条目、临时技能目录和临时 MCP 配置。

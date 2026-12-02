@@ -107,10 +107,13 @@ export function MarketPage({
     let active = true;
     const pending = host.open(kind);
     session.current = pending;
+    currentOperation.current = "list";
     void pending
-      .then((opened) =>
-        active ? opened.list(openingKeyword.current, 1) : undefined,
-      )
+      .then((opened) => {
+        if (!active) return;
+        setBusy("list");
+        return opened.list(openingKeyword.current, 1);
+      })
       .then((response) => {
         if (!active || !response) return;
         setItems(response.entries);
@@ -154,11 +157,25 @@ export function MarketPage({
     }
   }, [detail, selected]);
 
+  function resetCatalog(value: string) {
+    setQuery(value);
+    setItems([]);
+    setPage(1);
+    setMore(false);
+    setSelected(null);
+    setDetail(null);
+    setDraft(null);
+    setInstalled(null);
+    listOpener.current = null;
+    setRecover(null);
+  }
+
   function run<T>(
     operation: Operation,
     action: (opened: MarketplaceSession) => Promise<T>,
-    success: (result: T) => void,
+    success: (result: T, isCurrentSession: boolean) => void,
     retry?: () => void,
+    reloadKeyword = query,
   ) {
     if (currentOperation.current) return;
     currentOperation.current = operation;
@@ -167,26 +184,49 @@ export function MarketPage({
     setRecover(() => retry ?? null);
     const pending = session.current ?? host.open(kind);
     session.current = pending;
+    const isCurrent = () => live.current && session.current === pending;
+    let hasOpened = false;
     const task = pending
-      .then(action)
-      .then((result) => {
-        if (live.current || operation === "install") success(result);
+      .then((opened) => {
+        hasOpened = true;
+        return action(opened);
       })
-      .catch((error: unknown) => {
+      .then((result) => {
+        const isCurrentSession = isCurrent();
+        if (isCurrentSession || operation === "install")
+          success(result, isCurrentSession);
+      })
+      .catch(async (error: unknown) => {
         const failure = normalizeError(error);
-        if (live.current) setError(failure);
-        else if (operation === "install")
+        if (isCurrent()) {
+          if (failure.code === "account_changed") {
+            resetCatalog(reloadKeyword);
+            setBusy("list");
+            try {
+              const opened = await pending;
+              const result = await opened.list(reloadKeyword, 1);
+              if (isCurrent()) {
+                setItems(result.entries);
+                setMore(result.more);
+              }
+            } catch (reloadError: unknown) {
+              if (isCurrent()) setError(normalizeError(reloadError));
+            }
+            return;
+          }
+          if (failure.code === "codeagent_login") resetCatalog(reloadKeyword);
+          setError(failure);
+        } else if (operation === "install") {
           feedback?.({ variant: "danger", message: failure.message });
+        }
       })
       .finally(() => {
-        if (!live.current) return;
+        if (!isCurrent()) return;
+        if (!hasOpened) session.current = null;
         currentOperation.current = null;
         setBusy(null);
       });
     if (operation === "install") installation.current = task;
-    void pending.catch(() => {
-      if (session.current === pending) session.current = null;
-    });
   }
 
   function loadList(
@@ -228,6 +268,7 @@ export function MarketPage({
         setMore(response.more);
       },
       () => loadList(value, requestedPage, true),
+      value,
     );
   }
 
@@ -239,22 +280,24 @@ export function MarketPage({
     run(
       "detail",
       async (opened) => {
-        if (restoreAccess) {
-          // 授权变化后，以当前身份的列表重新确认条目仍然可见。
-          const restored = await restoreList(opened, query, page);
-          if (!restored.entries.has(item.id))
-            throw Object.assign(new Error("当前身份无法从市场列表访问此条目"), {
-              code: "forbidden",
-            });
-          if (live.current) {
-            setItems([...restored.entries.values()]);
-            setPage(restored.page);
-            setMore(restored.more);
-          }
-        }
-        return opened.detail(item.id);
+        // 授权恢复后，以当前身份的列表重新确认条目仍然可见。
+        const restored = restoreAccess
+          ? await restoreList(opened, query, page)
+          : undefined;
+        if (restored && !restored.entries.has(item.id))
+          throw Object.assign(new Error("当前身份无法从市场列表访问此条目"), {
+            code: "forbidden",
+          });
+        return { detail: await opened.detail(item.id), restored };
       },
-      setDetail,
+      ({ detail, restored }) => {
+        if (restored) {
+          setItems([...restored.entries.values()]);
+          setPage(restored.page);
+          setMore(restored.more);
+        }
+        setDetail(detail);
+      },
       () => openDetail(item, true),
     );
   }
@@ -288,8 +331,8 @@ export function MarketPage({
     run(
       "install",
       (opened) => opened.install(preview.id),
-      (name) => {
-        if (live.current) setInstalled(name);
+      (name, isCurrentSession) => {
+        if (isCurrentSession) setInstalled(name);
         onInstalled();
         feedback?.({
           variant: "ok",
@@ -345,7 +388,9 @@ export function MarketPage({
                     size="compact"
                     onClick={recover ?? (() => loadList(query, 1))}
                   >
-                    {error.code === "login" ? "授权后重试" : "重试"}
+                    {error.code === "login" || error.code === "codeagent_login"
+                      ? "授权后重试"
+                      : "重试"}
                   </ActionButton>
                 )}
               </div>

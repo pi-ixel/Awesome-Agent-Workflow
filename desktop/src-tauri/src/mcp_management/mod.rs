@@ -321,8 +321,11 @@ pub(crate) use managed::{
     Definition as MarketplaceDefinition, ImportPlan as MarketplaceImportPlan,
 };
 
-pub(crate) fn marketplace_credential() -> Result<String> {
-    managed::system_credential("aaw/agentcenter/access-token")
+pub(crate) fn marketplace_credential() -> Result<Option<String>> {
+    #[cfg(windows)]
+    return managed::optional_system_credential("aaw/agentcenter/access-token");
+    #[cfg(not(windows))]
+    Ok(None)
 }
 
 pub(crate) fn marketplace_mcp_preview(
