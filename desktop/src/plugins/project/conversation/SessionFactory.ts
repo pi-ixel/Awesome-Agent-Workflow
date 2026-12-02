@@ -164,22 +164,28 @@ export class SessionFactory {
     const before = runtime.store.getState().items;
     const scope = `${pathKey(runtime.workspacePath)}#${sessionId}`;
     const key = runtime.store.getState().agentKey;
+    const imageScope = key === undefined ? scope : JSON.stringify([key, scope]);
+    const { matchesImageReplaySuffix } = runtime.adapter;
     let totals: PerformanceTotals | undefined;
-    const [saved, evidence] = await Promise.all([
-      readPersistedSessionLog(
-        key === undefined ? scope : JSON.stringify([key, scope]),
-        this.logger,
-        (value) => {
-          totals = value;
-        },
-      ),
+    const [saved, evidence, images] = await Promise.all([
+      readPersistedSessionLog(imageScope, this.logger, (value) => {
+        totals = value;
+      }),
       this.evidence(runtime, sessionId),
+      matchesImageReplaySuffix
+        ? this.messageImages?.read(imageScope).catch(() => [])
+        : undefined,
     ]);
     const items = await replaceCompactionSummaries(saved, evidence);
     totals = await repairCompactionRounds(totals, saved, items, evidence);
     this.assertCurrent(runtime, session);
     if (runtime.store.getState().items !== before || !items.length) return;
-    runtime.store.getState().restoreItems(items, true);
+    runtime.store.getState().restoreItems(
+      images
+        ? restoreMessageImages(items, images, { matchesImageReplaySuffix })
+        : items,
+      true,
+    );
     runtime.store.setState({ performanceTotals: totals });
   }
   load(
@@ -306,9 +312,10 @@ export class SessionFactory {
         item: SessionItem,
       ): item is Extract<SessionItem, { kind: "user" }> => item.kind === "user";
       const imageHistory = savedImages.length
-        ? savedImages
+        ? savedImages.filter((item) => !item.retained)
         : localItems.filter(user);
       // Image records carry their own text/attachments; ambiguous matches stay untouched.
+      const retainedImages = savedImages.filter((item) => item.retained);
       const normalizedImages = await replaceCompactionSummaries(
         imageHistory.map((item, i) => ({
           ...item,
@@ -330,9 +337,14 @@ export class SessionFactory {
       if (viewStore.getState().items !== original) return;
       const restored = restoreAssistantDates(
         restoreStoppedTurns(
-          restoreMessageImages(items, normalizedImages.filter(user), {
-            isFork: fork !== undefined,
-          }),
+          restoreMessageImages(
+            items,
+            [...normalizedImages.filter(user), ...retainedImages],
+            {
+              isFork: fork !== undefined,
+              matchesImageReplaySuffix: adapter.matchesImageReplaySuffix,
+            },
+          ),
           savedItems.filter(user),
         ),
         savedItems,
