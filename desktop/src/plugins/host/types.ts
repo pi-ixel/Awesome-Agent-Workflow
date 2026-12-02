@@ -210,6 +210,7 @@ export interface HostRuntime {
    * 打开（或唤起）SSO 登录窗口：首次调用创建 **隐藏** 窗口（给持久
    * cookie 的静默探测留窗口期），再次调用即唤起显示。语义见 sso_login.rs。
    */
+  ssoClearCookies(loginUrl: string, endpoint: string): Promise<void>;
   ssoOpenLogin(loginUrl: string, attemptId: string): Promise<void>;
   /**
    * 轮询一次登录状态：读 WebView cookie → 有则以 `Cookie` 头调网关带回
@@ -405,7 +406,7 @@ export interface DiagnosticsHost {
 
 export type AccountHost = Pick<
   HostRuntime,
-  "ssoOpenLogin" | "ssoPollLogin" | "listenForSsoClose" | "ssoCloseLogin"
+  "ssoOpenLogin" | "ssoPollLogin" | "listenForSsoClose" | "ssoCloseLogin" | "ssoClearCookies"
 >;
 
 import type { NativeSkillLibrary } from "./filesystem/skillLibrary.ts";

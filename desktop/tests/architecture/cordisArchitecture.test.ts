@@ -407,6 +407,13 @@ it("keeps plugin names and dependency relations aligned with their production ow
       'ctx.inject(["project"]',
     ],
     [
+      "browser",
+      "全局清理后退出账号",
+      "account",
+      "src/plugins/browser/ui/workbench.tsx",
+      "ctx.account.logout(",
+    ],
+    [
       "updates",
       "安装前请求退出",
       "workbench",

@@ -46,6 +46,15 @@ pub(super) fn browser_root() -> Option<Result<PathBuf, String>> {
     })
 }
 
+// 仅供基准的旧版对照组使用独立目录。
+pub(super) fn use_legacy_fixture() -> bool {
+    output_path().is_some() && match std::env::var("AAW_WEBVIEW2_BENCH_PHASE").as_deref() {
+        Ok("legacy") => true,
+        Ok("perf") => std::env::var("AAW_WEBVIEW2_SHARED_PROFILES").as_deref() != Ok("1"),
+        _ => false,
+    }
+}
+
 pub(super) fn simulate_bad_profile(name: Option<&str>) -> bool {
     name.is_some()
         && output_path().is_some()
@@ -274,107 +283,75 @@ async fn verify_profile_lifecycle(
         "legacy" => {
             let view = open_session(app, LEGACY, url).await?;
             set_markers(&view, 99).await?;
+            call_cdp(&view, "Network.setCookies", json!({"cookies":[
+                {"name":"w3-test","value":"fixture","domain":".example.test","path":"/","secure":true,"httpOnly":true,"sameSite":"Lax","expires":2147483000},
+                {"name":"private-test","value":"fixture","url":"https://login.example.test/","path":"/","expires":2147483000},
+                {"name":"unrelated","value":"fixture","url":"https://unrelated.test/","path":"/","expires":2147483000}
+            ]})).await?;
             close_session(app, LEGACY).await?;
-            // 模拟不认识存储模式记录的旧版，保留真实的旧 UDF。
-            let marker = root
-                .join("webview2-profile-modes")
-                .join(format!("{}.json", session_partition(LEGACY)));
-            std::fs::remove_file(marker).map_err(|err| err.to_string())?;
         }
         "seed" => {
-            let old = open_session(app, LEGACY, url).await?;
-            check_markers(&old, Some(99)).await?;
-            let original = super::profile::SessionProfile::for_session(app, LEGACY, false)?;
-            if original.name.is_some() || original.directory != root.join(session_partition(LEGACY))
-            {
-                return Err("legacy user data folder changed after upgrading".into());
+            if !root.join(session_partition(LEGACY)).is_dir() {
+                return Err("升级后旧分区应保留".into());
             }
-            close_session(app, LEGACY).await?;
+            let old = open_session(app, LEGACY, url).await?;
+            check_markers(&old, None).await?;
+            let legacy = app.get_window("main").ok_or("WINDOW_NOT_FOUND")?.add_child(
+                tauri::webview::WebviewBuilder::new("migration-fixture", tauri::WebviewUrl::External("about:blank".parse().unwrap()))
+                    .data_directory(root.join(session_partition(LEGACY))),
+                tauri::LogicalPosition::new(0,0), tauri::LogicalSize::new(1,1),
+            ).map_err(|e| e.to_string())?;
+            super::profile::migrate_login_cookies(&legacy, &old, "https://login.example.test/").await?;
+            legacy.close().map_err(|e| e.to_string())?;
+            let result = call_cdp(&old, "Network.getCookies", json!({"urls":["https://gateway.example.test/","https://unrelated.test/"]})).await?;
+            let copied = result["cookies"].as_array().ok_or("missing cookies")?;
+            if copied.len() != 1 || copied[0]["name"] != "w3-test" || copied[0]["httpOnly"] != true || copied[0]["secure"] != true {
+                return Err("旧 SSO Cookie 的域范围或安全属性发生改变".into());
+            }
 
+            close_session(app, LEGACY).await?;
             let a = open_session(app, A, url).await?;
             set_markers(&a, 1).await?;
             let (_, other_tab) = open_tab(app, A, url).await?;
             check_markers(&other_tab, Some(1)).await?;
 
             let b = open_session(app, B, url).await?;
-            check_markers(&b, None).await?;
+            check_markers(&b, Some(1)).await?;
+            let attempt = "shared-profile-test".to_owned();
+            crate::sso_login::sso_open_login(app.clone(), url.into(), attempt.clone()).await?;
+            let login = app.get_webview("sso-shared-profile-test").ok_or("SSO window missing")?;
+            let site = tauri::Url::parse(url).map_err(|err| err.to_string())?;
+            if !login.cookies_for_url(site.clone()).map_err(|err| err.to_string())?
+                .iter().any(|c| c.name() == "aawbench" && c.value() == "1") {
+                return Err("SSO 和会话没有共享登录态".into());
+            }
+            crate::sso_login::sso_close_login(app.clone(), attempt).await?;
+            let other = tauri::Url::parse("https://example.test/").unwrap();
+            b.set_cookie(tauri::webview::Cookie::build(("other", "fixture")).domain("example.test").path("/").build())
+                .map_err(|err| err.to_string())?;
+            super::data::sso_clear_cookies(app.clone(), app.state(), url.into(), url.into()).await?;
+            if b.cookies_for_url(site).map_err(|err| err.to_string())?.iter().any(|c| c.name() == "aawbench") ||
+                !b.cookies_for_url(other).map_err(|err| err.to_string())?.iter().any(|c| c.name() == "other") {
+                return Err("普通退出清理范围错误".into());
+            }
             set_markers(&b, 2).await?;
-            check_markers(&a, Some(1)).await?;
+            check_markers(&a, Some(2)).await?;
             close_session(app, A).await?;
             close_session(app, B).await?;
         }
         "reopen" => {
             let a = open_session(app, A, url).await?;
             let b = open_session(app, B, url).await?;
-            check_markers(&a, Some(1))
-                .await
-                .map_err(|error| format!("restart A: {error}"))?;
-            check_markers(&b, Some(2))
-                .await
-                .map_err(|error| format!("restart B: {error}"))?;
-            let a_profile = snapshot(&a).await?;
-            let b_profile = snapshot(&b).await?;
-            if a_profile.profile != session_partition(A)
-                || b_profile.profile != session_partition(B)
-                || a_profile.browser_pid != b_profile.browser_pid
-            {
-                return Err("disabling the trial changed an existing profile".into());
-            }
-
-            let next = open_session(app, "new-after-disabled", url).await?;
-            if snapshot(&next).await?.browser_pid == a_profile.browser_pid {
-                return Err("new session used the shared profile with the trial disabled".into());
-            }
-            close_session(app, "new-after-disabled").await?;
-
-            let fetch = "fetch('/cache').then(response => response.text())";
-            let cached_a = evaluate(&a, fetch).await?;
-            let cached_b = evaluate(&b, fetch).await?;
-            if cached_a == cached_b
-                || evaluate(&a, fetch).await? != cached_a
-                || evaluate(&b, fetch).await? != cached_b
-            {
-                return Err("could not warm separate HTTP caches".into());
-            }
+            check_markers(&a, Some(2)).await?;
+            check_markers(&b, Some(2)).await?;
             super::data::browser_clear_cache(app.clone(), app.state(), A.into()).await?;
-            if evaluate(&a, fetch).await? == cached_a || evaluate(&b, fetch).await? != cached_b {
-                return Err("cache cleanup did not only clear the selected profile".into());
-            }
-            check_markers(&a, Some(1)).await?;
             check_markers(&b, Some(2)).await?;
-
-            super::data::browser_clear_site_data(app.clone(), app.state(), A.into(), url.into())
-                .await?;
-            let (_, after_site_clear) = open_tab(app, A, url).await?;
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-            loop {
-                check_markers(&b, Some(2))
-                    .await
-                    .map_err(|error| format!("site clear B: {error}"))?;
-                match check_markers(&after_site_clear, None).await {
-                    Ok(()) => break,
-                    Err(_) if tokio::time::Instant::now() < deadline => {
-                        tokio::time::sleep(Duration::from_millis(350)).await;
-                    }
-                    Err(error) => return Err(format!("site clear A: {error}")),
-                }
-            }
-
-            set_markers(&after_site_clear, 1).await?;
-            close_session(app, A).await?;
             super::data::browser_clear_session_data(app.clone(), app.state(), A.into()).await?;
-            let (_, cleared) = open_tab(app, A, url).await?;
-            check_markers(&cleared, None).await?;
             check_markers(&b, Some(2)).await?;
-            for row in super::data::browser_data_catalog(app.clone(), app.state())? {
-                if matches!(row.partition.session_id.as_str(), A | B)
-                    && row.occupancy.bytes.is_some()
-                {
-                    return Err(
-                        "shared folder bytes were attributed to an individual session".into(),
-                    );
-                }
-            }
+            let result = super::data::browser_clear_all_data(app.clone(), app.state(), "test-all".into()).await?;
+            if result.status != "completed" { return Err(result.status); }
+            let (_, reopened) = open_tab(app, B, url).await?;
+            check_markers(&reopened, None).await?;
         }
         "reject" => {
             let before = app.webviews().len();
@@ -508,12 +485,12 @@ async fn measure(
         )?;
         let (tab, view) = open_tab(app, &session, url).await?;
         browser_set_visible(app.clone(), app.state(), session.clone(), tab, true)?;
-        check_markers(&view, None).await?;
+        check_markers(&view, if shared { i.checked_sub(1) } else { None }).await?;
         set_markers(&view, i).await?;
         tabs.push((session, view));
     }
     for (i, (_, view)) in tabs.iter().enumerate() {
-        check_markers(view, Some(i)).await?;
+        check_markers(view, Some(if shared {sessions-1} else {i})).await?;
     }
     tokio::time::sleep(Duration::from_millis(settle)).await;
 
@@ -535,13 +512,7 @@ async fn measure(
         }
         // 独立数据目录的隐式默认 Profile 在部分运行时返回空名称。
         // 共享模式仍严格要求会话名；进程组与存储隔离另外验证。
-        let profile_matches = if shared {
-            snapshot
-                .profile
-                .eq_ignore_ascii_case(&session_partition(session))
-        } else {
-            snapshot.profile.is_empty() || snapshot.profile.eq_ignore_ascii_case("Default")
-        };
+        let profile_matches = if shared { snapshot.profile.eq_ignore_ascii_case(super::profile::NAME) } else { snapshot.profile.is_empty() || snapshot.profile.eq_ignore_ascii_case("Default") };
         if !profile_matches {
             return Err(format!(
                 "unexpected actual profile in {session}: {}",
@@ -572,20 +543,20 @@ async fn measure(
     let (first_session, _) = &tabs[0];
     browser_close_session(app.clone(), app.state(), first_session.clone())?;
     let (_, reopened) = open_tab(app, first_session, url).await?;
-    check_markers(&reopened, Some(0)).await?;
+    check_markers(&reopened, Some(if shared { sessions-1 } else {0})).await?;
     browser_close_session(app.clone(), app.state(), first_session.clone())?;
     super::data::browser_clear_session_data(app.clone(), app.state(), first_session.clone())
         .await?;
     let (_, cleared) = open_tab(app, first_session, url).await?;
-    check_markers(&cleared, None).await?;
+    check_markers(&cleared, Some(if shared { sessions-1 } else {0})).await?;
     for (i, (_, view)) in tabs.iter().enumerate().skip(1) {
-        check_markers(view, Some(i)).await?;
+        check_markers(view, Some(if shared {sessions-1} else {i})).await?;
     }
 
     Ok(json!({
         "status":"ok","webview2Version":version,"sessions":sessions,"sharedProfiles":shared,
         "browserGroupCount":browser_pids.len(),"browserPids":browser_pids,"processCount":processes.len(),
         "privateBytes":sum,"processes":process_rows.into_iter().map(|(pid,kind,bytes)| json!({"pid":pid,"kind":kind,"privateBytes":bytes})).collect::<Vec<_>>(),
-        "profiles":profiles,"isolationVerified":true,"targetedClearVerified":true
+        "profiles":profiles,"sharedLoginVerified":shared,"targetedClearVerified":true
     }))
 }

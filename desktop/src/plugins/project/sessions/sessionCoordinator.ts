@@ -3306,8 +3306,19 @@ export function createSessionCoordinator({
             agentKey: target.agentKey,
             sessionId: target.sessionId,
           });
-          const browser = getBrowser();
-          if (browser.isAvailable()) {
+        }
+        const browser = getBrowser();
+        if (browser.isAvailable()) {
+          const owners = (await browser.dataCatalog()).filter(
+            (entry) => entry.sessionId === target.sessionId,
+          );
+          if (
+            owners.length > 0 &&
+            owners.every((entry) => pathKey(entry.workspaceId) === pathKey(target.workspacePath))
+          ) {
+            await browser.clearSessionData(target.sessionId);
+          }
+          if (!hasNativeDirectory) {
             await browser.forgetRestore({
               workspaceId: target.workspacePath,
               sessionId: target.sessionId,

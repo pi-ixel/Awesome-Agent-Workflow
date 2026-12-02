@@ -11,6 +11,8 @@ export function createAccountHost(
   >();
 
   return {
+    ssoClearCookies: (loginUrl, endpoint) =>
+      resources.run(() => backend.ssoClearCookies(loginUrl, endpoint)),
     ssoOpenLogin(loginUrl, attemptId) {
       if (!resources.isActive()) {
         return Promise.reject(new Error("宿主实例正在卸载"));

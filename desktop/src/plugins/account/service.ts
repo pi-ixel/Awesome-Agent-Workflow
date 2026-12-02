@@ -16,5 +16,5 @@ export interface AccountService {
   loginWithSso(this: void): Promise<boolean>;
   cancelSsoLogin(this: void): void;
   loginAsDev(this: void, input: DevIdentityInput): UserIdentity;
-  logout(this: void): void;
+  logout(this: void, options?: { websiteDataCleared: boolean }): Promise<void>;
 }

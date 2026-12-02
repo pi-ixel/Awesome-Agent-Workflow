@@ -14,7 +14,7 @@ import { BrowserToolRecovery } from "./BrowserToolRecovery.tsx";
 import { encodeBrowserElementMessage } from "../../../shared/browser/elementReferenceMessage.ts";
 
 export const name = "browser-workbench";
-export const inject = ["host", "workbench", "project"];
+export const inject = ["host", "workbench", "project", "account"];
 
 export function apply(ctx: Context): void {
   const sessions = createStore(() => new Map<string, BrowserSettingsSession>());
@@ -122,6 +122,9 @@ export function apply(ctx: Context): void {
               key={key}
               host={ctx.host.browser}
               active={active}
+              onGlobalClear={() =>
+                ctx.account.logout({ websiteDataCleared: true })
+              }
               {...scope}
             />
           );

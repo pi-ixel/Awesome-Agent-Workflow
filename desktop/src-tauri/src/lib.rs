@@ -437,6 +437,7 @@ pub fn run() {
             sso_login::sso_open_login,
             sso_login::sso_poll_login,
             sso_login::sso_close_login,
+            browser::data::sso_clear_cookies,
             // 终端 PTY 会话（terminal_pty.rs，ConPTY/openpty，事件经 app.emit 广播）
             terminal_pty::pty_spawn,
             terminal_pty::pty_write,

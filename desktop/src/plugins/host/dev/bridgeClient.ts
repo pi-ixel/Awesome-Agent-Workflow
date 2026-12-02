@@ -249,6 +249,7 @@ export function createBridgeHost(): HostRuntime {
       }
       return raw.path;
     },
+    ssoClearCookies: () => Promise.resolve(),
     async ssoOpenLogin() {
       // dev-web 无 WebView2：开窗是空操作（插件侧提示），轮询直连网关
       await request("POST", "/sso-open-login", {});

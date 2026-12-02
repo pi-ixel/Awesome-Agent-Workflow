@@ -37,7 +37,7 @@ it("restores the legacy account record and contributes the account views", async
       "account-login",
     );
     expect(workbench.getSnapshot().sidebarFooters.map(({ id }) => id)).toContain("account-profile");
-    account.logout();
+    await account.logout();
     expect(account.state.getState().currentUser).toBeNull();
     expect(configuration.read(accountStorageKey)).toEqual({
       version: 1,
@@ -61,6 +61,7 @@ it("isolates a restarted SSO attempt and closes the active login window on dispo
   const finish: ((wire: SsoLoginPollWire) => void)[] = [];
   const closed: ((id: string) => void)[] = [];
   const host = {
+    ssoClearCookies: vi.fn(() => Promise.resolve()),
     ssoOpenLogin: vi.fn<AccountHost["ssoOpenLogin"]>(() => Promise.resolve()),
     ssoPollLogin: vi.fn(
       () =>
