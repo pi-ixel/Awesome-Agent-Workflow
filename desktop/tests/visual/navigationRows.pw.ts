@@ -719,6 +719,7 @@ test("存储数据行、用量记录和 Markdown 表格在大字号下保持可�
   await table.evaluate((el) => {
     el.scrollLeft = 90;
   });
+  await expect.poll(() => table.evaluate((el) => el.scrollLeft)).toBe(90);
   const shadows = table.locator("..").locator(":scope > [aria-hidden='true']");
   await expect(shadows).toHaveCount(2);
   await expect(shadows.first()).not.toHaveCSS("box-shadow", "none");
