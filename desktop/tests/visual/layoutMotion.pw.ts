@@ -775,15 +775,22 @@ test("从普通会话进入全屏和收起长草稿时都只占两行", async ({
         return box && title ? box.height - title.height : Infinity;
       })
       .toBeLessThanOrEqual(50);
-    const [field, button] = await Promise.all([
-      input.boundingBox(),
-      send.boundingBox(),
-    ]);
-    expect(field!.x + field!.width).toBeLessThanOrEqual(button!.x);
-    expect(field!.y + field!.height / 2).toBeCloseTo(
-      button!.y + button!.height / 2,
-      0,
-    );
+    await expect
+      .poll(async () => {
+        const [field, button] = await Promise.all([
+          input.boundingBox(),
+          send.boundingBox(),
+        ]);
+        if (!field || !button) return null;
+        const centerDistance = Math.abs(
+          field.y + field.height / 2 - (button.y + button.height / 2),
+        );
+        return {
+          sideBySide: field.x + field.width <= button.x,
+          centered: centerDistance < 0.5,
+        };
+      })
+      .toEqual({ sideBySide: true, centered: true });
   };
 
   await page.getByRole("button", { name: "退出全屏视图" }).click();
