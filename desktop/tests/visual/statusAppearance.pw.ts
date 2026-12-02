@@ -274,11 +274,11 @@ test("点阵球随字号缩放并跟随主题取色，逐帧贴图并周期性�
     });
   await status.clock.runFor(1000);
   const sphere = await sample();
-  // 每 40ms 换一帧
-  await status.clock.runFor(40);
+  // 预渲染帧每 40ms 推进，浏览器到下一次动画帧才会贴图。
+  await status.clock.runFor(80);
   expect((await sample()).hash).not.toBe(sphere.hash);
   // 6.64 秒：停留在标记，之后 0.4 秒画面不变
-  await status.clock.runFor(5600);
+  await status.clock.runFor(5560);
   const mark = await sample();
   await status.clock.runFor(400);
   expect((await sample()).hash).toBe(mark.hash);
