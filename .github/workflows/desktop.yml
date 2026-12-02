@@ -29,9 +29,89 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
+  # 发版 PR 只改版本号和发布说明时，代码与 main 相同，只做轻量检查；
+  # 完整检查仍由合入后的 main 和发版标签运行。
+  release_bump:
+    name: Check release bump
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release_only: ${{ steps.classify.outputs.release_only }}
+    steps:
+      - name: Check out source
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # 只允许改发布说明，以及配置和锁文件里的版本号行（新旧版本号各只有一个）。
+      - name: Detect release-only changes
+        id: classify
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          semver='[0-9]+\.[0-9]+\.[0-9]+'
+          only=true
+          files=$(git diff --name-only "$BASE...$HEAD")
+          allowed='^desktop/(package\.json|package-lock\.json|src-tauri/tauri\.conf\.json|src-tauri/Cargo\.toml|src-tauri/Cargo\.lock|release-notes/[^/]+\.md)$'
+          if [ -z "$files" ] || grep -Evq "$allowed" <<<"$files"; then only=false; fi
+          if [ "$only" = true ]; then
+            changes=$(git diff -U0 "$BASE...$HEAD" -- desktop/package.json desktop/package-lock.json \
+              desktop/src-tauri/tauri.conf.json desktop/src-tauri/Cargo.toml desktop/src-tauri/Cargo.lock \
+              | grep -E '^[-+]' | grep -Ev '^(\+\+\+|---) ' || true)
+            if [ -n "$changes" ]; then
+              line="^[-+][[:space:]]*\"?version\"?[[:space:]]*[:=][[:space:]]*\"$semver\",?\$"
+              added=$(grep '^+' <<<"$changes" | grep -Eo "$semver" | sort -u | wc -l || true)
+              removed=$(grep '^-' <<<"$changes" | grep -Eo "$semver" | sort -u | wc -l || true)
+              if grep -Evq "$line" <<<"$changes" || [ "$added" -ne 1 ] || [ "$removed" -ne 1 ]; then
+                only=false
+              fi
+            fi
+          fi
+          echo "release_only=$only" >> "$GITHUB_OUTPUT"
+          echo "只改版本号和发布说明：$only"
+
+      - name: Validate release bump
+        if: steps.classify.outputs.release_only == 'true'
+        shell: bash
+        working-directory: desktop
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          version=$(jq -r .version package.json)
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || fail "Desktop 版本号必须是三段稳定版本，当前为 $version"
+          lock=$(jq -r '.version, .packages[""].version' package-lock.json | sort -u)
+          tauri=$(jq -r .version src-tauri/tauri.conf.json)
+          cargo=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)
+          cargo_lock=$(awk '/^name = "desktop"$/ { getline; gsub(/version = |"/, ""); print; exit }' src-tauri/Cargo.lock)
+          for found in "$lock" "$tauri" "$cargo" "$cargo_lock"; do
+            [ "$found" = "$version" ] || fail "五个文件里的 Desktop 版本号必须都是 $version"
+          done
+          [ -s "release-notes/$version.md" ] || fail "缺少发布说明 desktop/release-notes/$version.md"
+          previous=$(git show "$BASE:desktop/package.json" | jq -r .version)
+          if [ "$previous" != "$version" ]; then
+            [ "$(printf '%s\n' "$previous" "$version" | sort -V | tail -n 1)" = "$version" ] \
+              || fail "新版本 $version 必须高于 main 上的 $previous"
+            status=0
+            git ls-remote --exit-code --tags origin "refs/tags/desktop-v$version" >/dev/null || status=$?
+            [ "$status" -ne 0 ] || fail "标签 desktop-v$version 已存在"
+            [ "$status" -eq 2 ] || fail "无法查询标签 desktop-v$version"
+          fi
+          echo "发版检查通过：$previous → $version"
+
   # 前端半场：依赖安装、静态检查、vitest 与前端生产构建，与 Rust 半场并行。
   frontend:
     name: Check frontend
+    needs: release_bump
+    if: needs.release_bump.outputs.release_only != 'true'
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
@@ -110,6 +190,8 @@ jobs:
   # Rust 半场：工具链、缓存、侧车构建与两套 cargo test，与前端半场并行。
   rust:
     name: Check Rust
+    needs: release_bump
+    if: needs.release_bump.outputs.release_only != 'true'
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
