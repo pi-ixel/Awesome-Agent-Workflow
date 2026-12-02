@@ -35,6 +35,41 @@ const entries = [
     publisher: "示例团队",
     description: "从讨论记录中提取待办、负责人和交付时间。",
   },
+  ...(
+    [
+      ["发布检查", "整理发布清单并标记需要人工处理的事项。", "研发效能"],
+      ["工作周报", "按项目汇总进展、风险和后续安排。", "办公协作"],
+      ["文档归档", "按约定目录和命名规则归档项目资料。", "知识管理"],
+      ["需求梳理", "提取需求目标、验收条件及待确认的问题。", "项目管理"],
+      ["变更审阅", "找出会影响调用方的接口和行为变化。", "研发效能"],
+      ["依赖核对", "核对依赖版本和兼容性，汇总升级范围。", "研发效能"],
+      ["数据字典", "从现有模型整理字段含义及取值范围。", "数据分析"],
+      ["缺陷归类", "按影响范围归类已登记的缺陷。", "项目管理"],
+      ["项目交接", "汇总项目入口、日常操作和已知限制。", "办公协作"],
+      ["表格整理", "统一表格格式并标记重复和缺失记录。", "数据分析"],
+      ["接口说明", "生成面向调用方的接口说明和使用示例。", "研发效能"],
+      ["目录清单", "梳理仓库结构并定位关键文档。", "知识管理"],
+      ["任务拆分", "将需求拆成可交付、可验证的任务。", "项目管理"],
+      ["测试总结", "汇总用例覆盖、失败原因和复验结果。", "质量保障"],
+      ["运营日报", "归整每日指标、异常和备注。", "数据分析"],
+      ["会议准备", "按议题整理材料并生成会议议程。", "办公协作"],
+      ["需求追踪", "将验收条件关联到对应的代码和用例。", "质量保障"],
+      [
+        "内网部署巡检与常见问题排查",
+        "收集部署状态并梳理常见问题的排查步骤。",
+        "质量保障",
+      ],
+    ] as const
+  ).map(([name, description, category], index) => ({
+    ...item,
+    id: `market-example-${index}`,
+    name,
+    description,
+    publisher: "示例团队",
+    categories: [category],
+    downloads: 140 + index * 47,
+    rating: 4.2 + (index % 8) / 10,
+  })),
   {
     ...item,
     id: "knowledge-search",
@@ -51,7 +86,7 @@ const host: MarketplaceHost = {
         const matches = entries.filter((row) =>
           `${row.name} ${row.description}`.includes(keyword),
         );
-        const pageSize = 2;
+        const pageSize = 10;
         return Promise.resolve({
           entries: matches.slice((page - 1) * pageSize, page * pageSize),
           more: matches.length > page * pageSize,

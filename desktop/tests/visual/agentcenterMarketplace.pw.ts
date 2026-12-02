@@ -26,13 +26,13 @@ for (const kind of ["skill", "mcp"] as const) {
     await expect(async () => {
       const first = (await firstCard.boundingBox())!;
       const second = (await secondCard.boundingBox())!;
-      expect(second.x).toBeCloseTo(first.x);
-      expect(second.y).toBeGreaterThan(first.y);
+      expect(second.x).toBeGreaterThan(first.x);
+      expect(second.y).toBeCloseTo(first.y);
     }).toPass();
     await market.getByRole("button", { name: "第 2 页", exact: true }).click();
     await expect(firstCard).toBeHidden();
     await expect(
-      market.getByRole("article", { name: "知识库检索" }),
+      market.getByRole("article", { name: "项目交接" }),
     ).toBeVisible();
     await market.getByRole("button", { name: "上一页", exact: true }).click();
     await expect(firstCard).toBeVisible();
@@ -88,3 +88,49 @@ for (const kind of ["skill", "mcp"] as const) {
     await expect(page.getByRole("tabpanel")).toContainText("market-example");
   });
 }
+
+test("10 条市场结果使用多列，窄窗口滚动时搜索和分页留在原位", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.goto(
+    "/tests/visual/agentcenter-marketplace.html?kind=skill&theme=warm",
+  );
+  await page.getByRole("tab", { name: "企业市场" }).click();
+  const list = page.getByRole("list", { name: "市场条目" });
+  const rows = list.getByRole("article");
+  const results = page.getByRole("region", { name: "市场结果" });
+  const search = page.getByRole("searchbox", { name: "搜索企业市场" });
+  const pagination = page.getByRole("navigation", { name: "市场分页" });
+  await expect(rows).toHaveCount(10);
+  await expect(page.getByText("1–10 / 21 条", { exact: true })).toBeVisible();
+  await expect(async () => {
+    const first = (await rows.first().boundingBox())!;
+    const second = (await rows.nth(1).boundingBox())!;
+    const last = (await rows.last().boundingBox())!;
+    const viewport = (await results.boundingBox())!;
+    expect(second.y).toBeCloseTo(first.y);
+    expect(second.x).toBeGreaterThan(first.x);
+    expect(last.y + last.height).toBeLessThanOrEqual(
+      viewport.y + viewport.height,
+    );
+  }).toPass();
+
+  await page.setViewportSize({ width: 470, height: 540 });
+  const initialSearch = await search.boundingBox();
+  const initialPagination = await pagination.boundingBox();
+  await results.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect
+    .poll(() => results.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(0);
+  expect(await search.boundingBox()).toEqual(initialSearch);
+  expect(await pagination.boundingBox()).toEqual(initialPagination);
+  await pagination.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByText("11–20 / 21 条", { exact: true })).toBeVisible();
+  await expect(rows).toHaveCount(10);
+  await expect
+    .poll(() => results.evaluate((element) => element.scrollTop))
+    .toBe(0);
+});

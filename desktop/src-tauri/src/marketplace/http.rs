@@ -7,7 +7,7 @@ use std::{sync::OnceLock, time::Duration};
 use tauri::Manager;
 
 pub(super) const ORIGIN: &str = "https://agent.huawei.com";
-pub(super) const PAGE_SIZE: u32 = 20;
+pub(super) const PAGE_SIZE: u32 = 10;
 const LIST_LIMIT: usize = 2 * 1024 * 1024;
 const DETAIL_LIMIT: usize = 5 * 1024 * 1024;
 const ZIP_LIMIT: usize = 50 * 1024 * 1024;
@@ -353,11 +353,11 @@ mod tests {
     fn sends_the_keyword_and_page_in_the_fields_each_catalog_accepts() {
         assert_eq!(
             list_body(Kind::Mcp, "日志", 3),
-            json!({"keyWord":"日志","pageNum":3,"pageSize":20})
+            json!({"keyWord":"日志","pageNum":3,"pageSize":10})
         );
         assert_eq!(
             list_body(Kind::Skill, "report", 2),
-            json!({"keyword":"report","pageNum":2,"pageSize":20})
+            json!({"keyword":"report","pageNum":2,"pageSize":10})
         );
     }
 
@@ -378,7 +378,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mcp.total, Some(41));
-        assert_eq!(mcp.page_size, 20);
+        assert_eq!(mcp.page_size, 10);
         assert!(mcp.more);
         assert_eq!(mcp.entries[0].tags, ["检索", "文档"]);
         assert_eq!(mcp.entries[0].categories, ["知识库"]);
