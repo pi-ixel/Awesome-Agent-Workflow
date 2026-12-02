@@ -1,6 +1,7 @@
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
+import { observeAppearance } from "../../../../shared/ui/observeAppearance.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../../shared/ui/UiIcon.tsx";
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
@@ -67,6 +68,7 @@ import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
  *   生成中）不在这里——它长在对话流末尾（SessionView 的 TurnStatusRow）。
  */
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -754,7 +756,7 @@ export function ChatInput({
   ]);
 
   // 自动增长：先瞬时归零再按 scrollHeight 撑开，钳制在 MAX_HEIGHT_PX 内
-  useEffect(() => {
+  const resizeTextarea = useCallback(() => {
     const element = textareaRef.current;
     if (element === null) {
       return;
@@ -769,7 +771,22 @@ export function ChatInput({
       skillRailRef.current.style.visibility =
         element.scrollTop > 0 ? "hidden" : "";
     }
-  }, [compact, isSingleLine, draftText, hasSkillReferences, skillRailWidth]);
+  }, [isSingleLine]);
+
+  useEffect(() => {
+    resizeTextarea();
+  }, [resizeTextarea, compact, draftText, hasSkillReferences, skillRailWidth]);
+
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (element === null || isSingleLine) return;
+    return observeAppearance(
+      element.ownerDocument.documentElement,
+      ({ fontChanged }) => {
+        if (fontChanged) resizeTextarea();
+      },
+    );
+  }, [isSingleLine, resizeTextarea]);
 
   const mentionOptions = useMemo(() => {
     if (mention === null) {
@@ -1581,9 +1598,11 @@ export function ChatInput({
         {/* 左侧内距对齐审批按钮的盾牌描边，包含按钮内距和 SVG 留白。 */}
         <div
           data-composer-core=""
-          className={compact
-            ? "relative flex min-w-0 [--composer-inline-inset:0px] [&>div]:top-1"
-            : `px-[var(--composer-inline-inset)] pb-0 pt-3 ${usesSkillReferences || hasSkillReferences ? "relative flex" : ""}`}
+          className={`[--composer-line-height:max(20px,calc(var(--ui-font-size)*1.35))] ${
+            compact
+              ? "relative flex min-w-0 [--composer-inline-inset:0px] [&>div]:top-1"
+              : `px-[var(--composer-inline-inset)] pb-0 pt-3 ${usesSkillReferences || hasSkillReferences ? "relative flex" : ""}`
+          }`}
         >
           {!hideDetails && <SkillReferenceTokens
             references={skillReferences}
@@ -1625,7 +1644,7 @@ export function ChatInput({
                   }
                 : undefined
             }
-            className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-5 disabled:cursor-not-allowed disabled:opacity-60 ${
+            className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5 disabled:cursor-not-allowed disabled:opacity-60 ${
               compact
                 ? "max-h-24 min-h-7 w-full py-1"
                 : `max-h-40 min-h-[2.5rem] ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`

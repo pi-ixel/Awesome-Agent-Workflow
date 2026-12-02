@@ -6,7 +6,8 @@ import "../../src/shared/styles/index.css";
 const query = new URLSearchParams(location.search);
 document.documentElement.classList.toggle("theme-warm", !query.has("dark"));
 const project = "D:/markdown-rendering";
-const path = `${project}/delivery.md`;
+const standalone = query.has("standalone");
+const path = `${project}/delivery.${standalone ? "mmd" : "md"}`;
 const sample = [
   "# 交付计划 · Delivery plan",
   "",
@@ -56,9 +57,11 @@ const sample = [
   "",
   "![验收结果截图](missing-preview.png)",
 ].join("\n");
-const content = query.has("long")
-  ? `${sample}\n\n${Array.from({ length: 32 }, (_, index) => sample.replace("交付计划", `交付记录 ${index + 1}`)).join("\n\n")}`
-  : sample;
+const content = standalone
+  ? "flowchart LR\n A[计划] --> B[交付]"
+  : query.has("long")
+    ? `${sample}\n\n${Array.from({ length: 32 }, (_, index) => sample.replace("交付计划", `交付记录 ${index + 1}`)).join("\n\n")}`
+    : sample;
 
 let saved = content;
 const documents = createDocuments({
@@ -67,7 +70,7 @@ const documents = createDocuments({
       kind: "text",
       content: saved,
       bytes: saved.length,
-      mime: "text/markdown",
+      mime: standalone ? "text/plain" : "text/markdown",
     }),
   assetUrl: () => undefined,
   stat: () => Promise.reject(new Error("未提供文件属性")),

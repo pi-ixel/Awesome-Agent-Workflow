@@ -82,7 +82,6 @@ import {
   MarkdownCodeRenderers,
   type MarkdownCodeRenderer,
 } from "./markdown/codeRenderers.ts";
-import { deferredCodePlugin } from "./markdown/deferredCodePlugin.ts";
 import { shouldRenderMermaidCodeBlock } from "./markdown/mermaidLanguage.ts";
 import {
   MarkdownImage,
@@ -97,11 +96,9 @@ import {
   replyFileTargetPrefix,
   resolveReplyFile,
 } from "./markdown/replyFileTargets.ts";
-import { observeReference } from "./markdown/visibleReference.ts";
+import { observeOnceVisible } from "./markdown/visibleReference.ts";
 
 
-// 视口门控的 shiki 插件(会话首载只高亮首屏可见块,滚动到才补高亮)
-const codePlugin = deferredCodePlugin;
 const mathPlugin = createMathPlugin({ singleDollarTextMath: true });
 
 // ------------------------------------------------- 单美元公式启发式(移植)
@@ -334,7 +331,6 @@ const markdownCjkPlugin: typeof cjk = {
 // 块级 mermaid 由 pre → CodeBlock 拦截后自渲染
 const streamdownPlugins = {
   cjk: markdownCjkPlugin,
-  code: codePlugin,
   math: mathPlugin,
 };
 
@@ -573,7 +569,7 @@ function VerifiedReplyFile({
   useEffect(() => {
     if (!lookup || !node.current) return;
     let active = true;
-    const stop = observeReference(node.current, () => {
+    const stop = observeOnceVisible(node.current, () => {
       void lookup.checks.check(lookup.path).then((target) => {
         if (active) setAvailable(target ? { lookup, directory: target.kind === "directory" } : null);
       });
@@ -1301,7 +1297,6 @@ function MarkdownViewBase({
                   parseMarkdownIntoBlocksFn={
                     replyFiles ? parseReplyBlocks : undefined
                   }
-                  shikiTheme={["github-light", "github-dark"]}
                 >
                   {normalized}
                 </Streamdown>

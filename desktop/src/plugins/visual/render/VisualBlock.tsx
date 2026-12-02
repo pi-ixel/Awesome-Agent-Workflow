@@ -30,7 +30,7 @@ import {
   VISUAL_MESSAGE_KEY,
 } from "./frameDocument.ts";
 import { recallVisualHeight, rememberVisualHeight } from "./layoutCache.ts";
-import { codeHashOf } from "../../../shared/ui/markdown/deferredCodePlugin.ts";
+import { codeHashOf } from "../../../shared/ui/markdown/codeHash.ts";
 import { planVisual } from "./plan.ts";
 
 /** 进入视口前多远开始准备 iframe。 */

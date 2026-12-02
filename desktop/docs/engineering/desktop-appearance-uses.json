@@ -402,7 +402,8 @@
   "shared/ui/markdown/downloadText.ts": [
     "downloadText/anchor · createElement(a)"
   ],
-  "shared/ui/markdown/deferredCodePlugin.ts": [
+  "shared/ui/markdown/CodeBlock.tsx": [
+    "专用渲染依赖 · @streamdown/code",
     "专用渲染依赖 · @streamdown/code"
   ]
 }

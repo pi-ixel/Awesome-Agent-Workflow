@@ -92,8 +92,8 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "shared/ui/BrandOrb.tsx",
     "shared/ui/MarkdownView.tsx",
     "shared/ui/controls/treePositionParticles.ts",
+    "shared/ui/markdown/CodeBlock.tsx",
     "shared/ui/markdown/MermaidBlock.tsx",
-    "shared/ui/markdown/deferredCodePlugin.ts",
   ]);
   expect(
     inventoryAppearance(

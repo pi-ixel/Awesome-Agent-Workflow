@@ -2250,12 +2250,6 @@
     },
     "targets": []
   },
-  "shared/ui/markdown/MarkdownOutline.tsx": {
-    "definitions": {
-      "导航与列表": ["MarkdownOutline"]
-    },
-    "targets": []
-  },
   "shared/ui/markdown/MarkdownTable.tsx": {
     "definitions": {
       "内容与专用绘制": ["MarkdownTable"],
