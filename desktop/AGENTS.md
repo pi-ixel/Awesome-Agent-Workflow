@@ -14,7 +14,7 @@ AAW Desktop 是 AI Agent Workspace：通过 ACP（Agent Client Protocol）承载
 
 | 目录                  | 是什么                                                           | 技术栈              |
 | --------------------- | ---------------------------------------------------------------- | ------------------- |
-| `src/plugins/`        | Cordis 插件（24 个），全部业务能力所在                           | TypeScript          |
+| `src/plugins/`        | Cordis 插件（25 个），全部业务能力所在                           | TypeScript          |
 | `src/contracts/`      | 协议契约与报文校验（含标准 ACP 协议 `acp/`）                     | TypeScript          |
 | `src/shared/`         | 跨插件共享代码与主题样式（token 源在 `styles/index.css`）        | TypeScript + CSS    |
 | `src/bootstrap/`      | 启动装配层                                                       | TypeScript          |
@@ -30,7 +30,7 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 
 ### Cordis 插件
 
-前端能力全部以插件组织在 `src/plugins/`（24 个）：account、acpConnection、acpRuntime、agents、browser、configuration、diagnostics、documents、git、host、marketplace、mcp、optimization、project、trace、remoteProject、scheduledTasks、skills、terminal、tools、updates、visual、workbench、workflow。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
+前端能力全部以插件组织在 `src/plugins/`（25 个）：account、acpConnection、acpRuntime、agents、browser、configuration、diagnostics、documents、git、host、marketplace、mcp、optimization、project、trace、remoteProject、scheduledTasks、skills、taskBoard、terminal、tools、updates、visual、workbench、workflow。每个插件声明服务、依赖与资源所有权；`workbench` 提供根界面、布局与导航，`host` 承载进程、文件等原生能力入口。
 
 装配主链：`project → acpRuntime → acpConnection → host`。依赖图以 `docs/architecture/cordis-plugin-dependencies.mmd` 为源，`tests/architecture/cordisArchitecture.test.ts` 核对图源、文档表格与实际装配三者一致——改插件依赖必须同步 `.mmd` 与依赖文档，否则测试失败。
 
@@ -84,6 +84,7 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 依次执�
 | 技能管理               | [技能清单、操作反馈与内置技能清理](docs/features/skills.md)                                     |
 | 企业市场               | [AgentCenter 浏览、预检与 CodeAgent 安装](docs/features/agentcenter-marketplace.md)            |
 | 能力优化               | [技能 RSI 验证、应用与恢复](docs/features/optimization.md)                                      |
+| 任务看板               | [待办记录、交给 Agent、会话关联与 Agent 任务工具](docs/features/task-board.md)                 |
 | 玻璃效果               | [材质分层、多窗口同步与回退](docs/features/glass.md)                                            |
 | 发布                   | `docs/engineering/CI-CD.md`                                                                     |
 

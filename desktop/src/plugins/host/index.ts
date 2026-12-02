@@ -18,6 +18,7 @@ export function apply(ctx: Context, options?: HostOptions): void {
     marketplace: host.marketplace,
     mcp: host.mcp,
     visualGuide: host.visualGuide,
+    taskBoardTools: host.taskBoardTools,
     turnChanges: host.turnChanges,
     optimization: host.optimization,
     diagnostics: host.diagnostics,

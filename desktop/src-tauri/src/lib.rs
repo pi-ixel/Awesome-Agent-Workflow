@@ -33,6 +33,7 @@ mod session_snapshots;
 mod sso_login;
 mod storage_location;
 mod storage_preferences;
+mod task_board_tools;
 mod taskbar_badge;
 mod terminal_pty;
 pub mod tools;
@@ -102,6 +103,7 @@ pub fn run() {
         .manage(workflow_service::WorkflowHost::default())
         .manage(ops_service::OpsHost::default())
         .manage(visual_guide::VisualGuideHost::default())
+        .manage(task_board_tools::TaskBoardToolsHost::default())
         .manage(desktop_update::Updates::new(&context.package_info().name))
         .manage(notification_links::NotificationRoutes::default())
         .manage(tray::TrayPreference::default())
@@ -252,6 +254,9 @@ pub fn run() {
             browser::mcp::browser_mcp_create,
             browser::mcp::browser_mcp_create_inspection,
             visual_guide::visual_guide_endpoint,
+            task_board_tools::task_board_tools_bind,
+            task_board_tools::task_board_tools_unbind,
+            task_board_tools::task_board_tools_reply,
             browser::mcp::browser_mcp_status,
             browser::mcp::browser_mcp_registration,
             browser::mcp::browser_mcp_bind,

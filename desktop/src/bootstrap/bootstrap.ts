@@ -26,6 +26,7 @@ import * as updatesPlugin from "../plugins/updates/index.ts";
 import * as browserPlugin from "../plugins/browser/index.ts";
 import * as remoteProjectPlugin from "../plugins/remoteProject/index.ts";
 import * as scheduledTasksPlugin from "../plugins/scheduledTasks/index.ts";
+import * as taskBoardPlugin from "../plugins/taskBoard/index.ts";
 import * as visualPlugin from "../plugins/visual/index.ts";
 import { desktopPanelLayouts } from "./panelLayouts.ts";
 
@@ -105,6 +106,7 @@ export function createDesktopRuntime(
       await context.plugin(visualPlugin);
       await contribute?.(context);
       await context.plugin(scheduledTasksPlugin);
+      await context.plugin(taskBoardPlugin);
       context.project.sessions.resumePendingDeletions?.();
       return {
         ...foundation,

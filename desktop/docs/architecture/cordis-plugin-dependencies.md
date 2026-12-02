@@ -36,6 +36,7 @@ flowchart TB
     browser["browser<br/>内嵌浏览器"]
     remoteProject["remoteProject<br/>远程项目（SSH）"]
     scheduledTasks["scheduledTasks<br/>定时任务"]
+    taskBoard["taskBoard<br/>任务看板"]
     visual["visual<br/>讲解图"]
   end
   rust["Rust / Tauri<br/>非插件"]
@@ -47,6 +48,10 @@ flowchart TB
   scheduledTasks --> agents
   scheduledTasks --> account
   scheduledTasks --> workbench
+  taskBoard --> host
+  taskBoard --> project
+  taskBoard --> agents
+  taskBoard --> workbench
   configuration --> host
   diagnostics --> host
   diagnostics --> configuration
@@ -180,7 +185,7 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agents,acpConnection,acpRuntime runtime
-  class project,documents,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,visual product
+  class project,documents,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,visual product
   class rust external
 ```
 
@@ -208,6 +213,7 @@ flowchart TB
 | account        | host、configuration、diagnostics                                                                                                                                                                                               | —                                                                                                                        | workbench（访问门槛、侧栏身份和菜单）                                   | —                                                                                      |
 | updates        | host、configuration、diagnostics                                                                                                                                                                                               | —                                                                                                                        | workbench（设置、顶栏指示、窗口弹层）                                   | workbench（安装前请求退出）                                                            |
 | scheduledTasks | host、project、agents、account、workbench                                                                                                                                                                                      | —                                                                                                                        | —                                                                       | —                                                                                      |
+| taskBoard      | host、project、agents、workbench                                                                                                                                                                                              | —                                                                                                                        | —                                                                       | —                                                                                      |
 | browser        | host                                                                                                                                                                                                                           | —                                                                                                                        | workbench、project、account（浏览器面板、设置、全局清理后退出账号）     | —                                                                                      |
 | visual         | —                                                                                                                                                                                                                              | host（可视化演示 MCP 端点）                                                                                              | workbench（Markdown 代码块渲染器：```visual 讲解图）                    | project（登记会话附加工具：可视化演示 MCP）                                            |
 

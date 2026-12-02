@@ -23,6 +23,7 @@ flowchart TB
     browser["browser<br/>内嵌浏览器"]
     remoteProject["remoteProject<br/>远程项目（SSH）"]
     scheduledTasks["scheduledTasks<br/>定时任务"]
+    taskBoard["taskBoard<br/>任务看板"]
     visual["visual<br/>讲解图"]
   end
   rust["Rust / Tauri<br/>非插件"]
@@ -34,6 +35,10 @@ flowchart TB
   scheduledTasks --> agents
   scheduledTasks --> account
   scheduledTasks --> workbench
+  taskBoard --> host
+  taskBoard --> project
+  taskBoard --> agents
+  taskBoard --> workbench
   configuration --> host
   diagnostics --> host
   diagnostics --> configuration
@@ -167,5 +172,5 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agents,acpConnection,acpRuntime runtime
-  class project,documents,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,visual product
+  class project,documents,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,visual product
   class rust external

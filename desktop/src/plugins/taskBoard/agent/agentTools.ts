@@ -1,0 +1,141 @@
+/**
+ * 给 Agent 用的任务工具（任务看板 MCP）。
+ *
+ * - 每个 AAW 会话打开时领一个令牌（Agent 明确不支持 HTTP MCP 的除外），令牌对应这个会话；
+ * - Agent 调用工具时，宿主把调用连同令牌转来，这里按会话找到关联的任务执行；
+ * - 工具只做人在看板上也能做的事（看任务、改备注、标完成、记待办），结果都在看板上可见、可改。
+ */
+import type { McpServer } from "../../../contracts/acp/protocol.ts";
+import type {
+  TaskBoardToolCall,
+  TaskBoardToolsHost,
+} from "../../host/types.ts";
+import type { SessionToolProvider } from "../../project/service.ts";
+import { sameLink, type Board, type BoardTask } from "../board/state.ts";
+
+interface BoundSession {
+  readonly workspacePath: string;
+  readonly agentKey: string;
+  sessionId: string | null;
+}
+
+const columnText = { todo: "待办", doing: "进行中", done: "已完成" } as const;
+
+const text = (value: unknown) =>
+  typeof value === "string" ? value.trim() : "";
+
+export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
+  const sessions = new Map<string, BoundSession>();
+
+  const provider: SessionToolProvider = async (context) => {
+    // 与内置浏览器工具同一规则：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给
+    // （不少 Agent 支持 HTTP 却不声明，如 OpenCode）。
+    const mcp = context.agent?.agentCapabilities.mcpCapabilities;
+    if (
+      typeof mcp === "object" &&
+      mcp !== null &&
+      "http" in mcp &&
+      mcp.http === false
+    )
+      return [];
+    const endpoint = await host.bind();
+    const bound: BoundSession = {
+      workspacePath: context.workspacePath,
+      agentKey: context.agentKey,
+      sessionId: context.sessionId,
+    };
+    sessions.set(endpoint.token, bound);
+    context.onEstablished?.((sessionId) => {
+      bound.sessionId = sessionId;
+    });
+    context.onDispose?.(async () => {
+      sessions.delete(endpoint.token);
+      await host.unbind(endpoint.token);
+    });
+    const server: McpServer = {
+      type: "http",
+      name: endpoint.name,
+      url: endpoint.url,
+      headers: [{ name: "Authorization", value: `Bearer ${endpoint.token}` }],
+    };
+    return [server];
+  };
+
+  const linkedTask = (session: BoundSession): BoardTask | undefined => {
+    const { sessionId } = session;
+    if (!sessionId) return undefined;
+    const link = { ...session, sessionId };
+    return board.store
+      .getState()
+      .tasks.find((task) => task.sessions.some((item) => sameLink(item, link)));
+  };
+
+  /** 执行一次调用，返回给 Agent 的文字；出错时抛出（文字即原因）。 */
+  async function run(call: TaskBoardToolCall): Promise<string> {
+    const session = sessions.get(call.token);
+    if (!session) throw new Error("这个会话已关闭");
+    const args = call.arguments;
+    if (call.name === "task_create") {
+      const title = text(args.title);
+      if (!title) throw new Error("请提供任务标题");
+      await board.create({
+        title,
+        notes: text(args.notes),
+        project: session.workspacePath,
+      });
+      return `已记到任务看板的「待办」：${title}`;
+    }
+    const task = linkedTask(session);
+    if (!task) throw new Error("本会话还没有关联任务");
+    switch (call.name) {
+      case "task_view":
+        return [
+          `标题：${task.title}`,
+          `状态：${columnText[task.column]}`,
+          `项目：${task.project ?? "不挂项目"}`,
+          `备注：${task.notes.trim() || "（无）"}`,
+        ].join("\n");
+      case "task_update_notes": {
+        const content = text(args.text);
+        if (!content) throw new Error("请提供要写入备注的内容");
+        const notes =
+          args.mode === "replace" || !task.notes.trim()
+            ? content
+            : `${task.notes.trimEnd()}\n\n${content}`;
+        await board.change(task.id, { notes });
+        return "备注已更新";
+      }
+      case "task_complete": {
+        const summary = text(args.summary);
+        if (summary)
+          await board.change(task.id, {
+            notes: task.notes.trim()
+              ? `${task.notes.trimEnd()}\n\n完成说明：${summary}`
+              : `完成说明：${summary}`,
+          });
+        await board.move(task.id, "done");
+        return "任务已移到「已完成」";
+      }
+      default:
+        throw new Error(`未知工具：${call.name}`);
+    }
+  }
+
+  /** 接住宿主转来的调用并交回结果。 */
+  const listen = () =>
+    host.listen((call) => {
+      void run(call)
+        .then(
+          (result) => host.reply(call.callId, result, false),
+          (cause: unknown) =>
+            host.reply(
+              call.callId,
+              cause instanceof Error ? cause.message : String(cause),
+              true,
+            ),
+        )
+        .catch(() => {});
+    });
+
+  return { provider, listen, run };
+}

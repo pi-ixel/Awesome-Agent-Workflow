@@ -30,6 +30,7 @@ const plugins = [
   "browser",
   "remoteProject",
   "scheduledTasks",
+  "taskBoard",
   "visual",
 ] as const;
 const uiOwners = [
@@ -555,7 +556,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
     undefined,
     async (context) => {
       await installDesktopWorkbench(context);
-      for (const name of plugins.filter((item) => item !== "scheduledTasks"))
+      for (const name of plugins.filter((item) => item !== "scheduledTasks" && item !== "taskBoard"))
         expect(context.get(name), name).toBeDefined();
       expect(
         context.mcp.builtins
@@ -593,11 +594,12 @@ it("keeps plugin names and dependency relations aligned with their production ow
     expect(rail.map(({ id }) => id)).toEqual([
       "project-tree",
       "workflow",
+      "task-board",
       "scheduled-tasks",
       "plugin-management",
     ]);
     expect(rail.filter(({ WorkArea }) => WorkArea).map(({ id }) => id)).toEqual(
-      ["workflow", "scheduled-tasks", "plugin-management"],
+      ["workflow", "task-board", "scheduled-tasks", "plugin-management"],
     );
     expect(
       view.sidebar.filter((entry) => entry.default).map(({ id }) => id),

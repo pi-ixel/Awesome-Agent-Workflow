@@ -1077,6 +1077,40 @@
       "TaskSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
     ]
   },
+  "plugins/taskBoard/index.ts": {
+    "definitions": {
+      "布局与操纵": [
+        "apply/sidebar/section/View",
+        "apply/sidebar/section/WorkArea"
+      ]
+    },
+    "targets": [
+      "apply/sidebar/section/Icon → shared/ui/icons.tsx#KanbanIcon",
+      "apply/sidebar/section/View → (inline)",
+      "apply/sidebar/section/WorkArea → (inline)"
+    ]
+  },
+  "plugins/taskBoard/ui/BoardViews.tsx": {
+    "definitions": {
+      "布局与操纵": ["BoardColumn", "BoardWorkspace", "TaskCard"],
+      "导航与列表": ["BoardSidebar", "BoardSidebar/row"]
+    },
+    "targets": [
+      "BoardSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
+    ]
+  },
+  "plugins/taskBoard/ui/LinkStatusMark.tsx": {
+    "definitions": {
+      "状态与统计": ["LinkStatusMark"]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/TaskDetail.tsx": {
+    "definitions": {
+      "布局与操纵": ["TaskDetail"]
+    },
+    "targets": []
+  },
   "plugins/skills/ui/SkillCards.tsx": {
     "definitions": {
       "命令按钮": ["ActionsRow"],
@@ -2088,6 +2122,7 @@
         "GripVerticalIcon",
         "HandIcon",
         "ImportIcon",
+        "KanbanIcon",
         "ListFilterIcon",
         "LogOutIcon",
         "Maximize2Icon",

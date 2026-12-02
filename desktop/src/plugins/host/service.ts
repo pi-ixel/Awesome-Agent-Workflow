@@ -30,6 +30,7 @@ import type {
   RemoteGitProvider,
   RemoteTerminalResolver,
   SkillFiles,
+  TaskBoardToolsHost,
   UpdatesHost,
   VisualGuideHost,
   WorkflowEngineHost,
@@ -74,6 +75,8 @@ export interface HostService {
   readonly mcp?: McpManagementHost;
   /** 仅桌面端提供。 */
   readonly visualGuide?: VisualGuideHost;
+  /** 仅桌面端提供。 */
+  readonly taskBoardTools?: TaskBoardToolsHost;
   isNative(): boolean;
   readonly acpProcess: AcpProcessHost;
   readonly browser: BrowserHost;

@@ -144,6 +144,10 @@
     "TaskEditor · <textarea>",
     "TaskWorkspace · <h1>"
   ],
+  "plugins/taskBoard/ui/TaskDetail.tsx": [
+    "TaskDetail · <textarea>",
+    "TaskDetail · <textarea>"
+  ],
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"
   ],
