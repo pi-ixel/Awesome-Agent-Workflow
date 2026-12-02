@@ -3,6 +3,7 @@ import {
   columnTasks,
   createBoard,
   parseBoard,
+  defaultView,
   parseView,
   type BoardData,
 } from "../../../src/plugins/taskBoard/board/state.ts";
@@ -132,6 +133,8 @@ it("卡片状态取要你处理的会话，其次是运行中的", () => {
         linkedAt: 2,
       },
     ],
+    startDate: null,
+    dueDate: null,
   };
   const entry = (
     sessionId: string,
@@ -162,14 +165,67 @@ it("卡片状态取要你处理的会话，其次是运行中的", () => {
 });
 
 it("外观偏好：认不出的值忽略，列宽夹在上下限内", () => {
-  expect(parseView(null)).toEqual({ collapsed: [], widths: {} });
-  expect(parseView("坏的")).toEqual({ collapsed: [], widths: {} });
+  expect(parseView(null)).toEqual(defaultView);
+  expect(parseView("坏的")).toEqual(defaultView);
   expect(
     parseView(
       JSON.stringify({
         collapsed: ["done", "nope"],
         widths: { todo: 2000, doing: 100, done: "宽", other: 300 },
+        view: "timeline",
+        calendarMode: "year",
       }),
     ),
-  ).toEqual({ collapsed: ["done"], widths: { todo: 1600, doing: 220 } });
+  ).toEqual({
+    ...defaultView,
+    collapsed: ["done"],
+    widths: { todo: 1600, doing: 220 },
+    view: "timeline",
+  });
+});
+
+it("日期：读入时丢掉不合法的日期，只有开始日没有截止日时一并清掉", () => {
+  const raw = (startDate: unknown, dueDate: unknown) =>
+    JSON.stringify({
+      version: 1,
+      tasks: [{ id: "a", title: "甲", column: "todo", startDate, dueDate }],
+    });
+  const read = (startDate: unknown, dueDate: unknown) => {
+    const [task] = parseBoard(raw(startDate, dueDate));
+    return [task!.startDate, task!.dueDate];
+  };
+  expect(read(undefined, undefined)).toEqual([null, null]);
+  expect(read("2026-12-01", "2026-12-05")).toEqual([
+    "2026-12-01",
+    "2026-12-05",
+  ]);
+  expect(read("2026-12-01", null)).toEqual([null, null]);
+  expect(read("2026-12-05", "2026-02-30")).toEqual([null, null]);
+  expect(read("2026-12-09", "2026-12-05")).toEqual([null, "2026-12-05"]);
+  expect(read("2026-12-05", "2026-12-05")).toEqual([null, "2026-12-05"]);
+});
+
+it("排期：新建可带日期，setDates 规整后保存，清除截止日即清除日期", async () => {
+  const { board, write } = setup();
+  const id = await board.create({ title: "甲", dueDate: "2026-12-05" });
+  const task = () =>
+    board.store.getState().tasks.find((item) => item.id === id)!;
+  expect([task().startDate, task().dueDate]).toEqual([null, "2026-12-05"]);
+  await board.setDates(id, { startDate: "2026-12-01", dueDate: "2026-12-05" });
+  expect([task().startDate, task().dueDate]).toEqual([
+    "2026-12-01",
+    "2026-12-05",
+  ]);
+  // 改开始日到截止日之后：截止日跟上。
+  await board.setDates(
+    id,
+    { startDate: "2026-12-08", dueDate: "2026-12-05" },
+    "start",
+  );
+  expect([task().startDate, task().dueDate]).toEqual([null, "2026-12-08"]);
+  const writes = write.mock.calls.length;
+  await board.setDates(id, { startDate: null, dueDate: "2026-12-08" });
+  expect(write.mock.calls.length).toBe(writes);
+  await board.setDates(id, { startDate: "2026-12-01", dueDate: null });
+  expect([task().startDate, task().dueDate]).toEqual([null, null]);
 });

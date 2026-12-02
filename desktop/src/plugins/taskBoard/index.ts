@@ -18,6 +18,8 @@ import {
   parseView,
   sameLink,
   type BoardData,
+  type BoardState,
+  type BoardView,
   type TaskSessionLink,
 } from "./board/state.ts";
 import {
@@ -57,19 +59,26 @@ export function apply(ctx: Context) {
     },
   });
 
-  // 收起的列与列宽是外观偏好：单独保存，不进任务记录。
+  // 收起的列、列宽与所选视图是外观偏好：单独保存，不进任务记录。
   board.store.setState(parseView(host.storage.getItem(viewKey)));
+  const viewOf = (state: BoardState): BoardView => ({
+    collapsed: state.collapsed,
+    widths: state.widths,
+    view: state.view,
+    calendarMode: state.calendarMode,
+    timelineScale: state.timelineScale,
+  });
   ctx.effect(
     () =>
       board.store.subscribe((next, previous) => {
+        const view = viewOf(next);
+        const before = viewOf(previous);
         if (
-          next.collapsed !== previous.collapsed ||
-          next.widths !== previous.widths
+          (Object.keys(view) as (keyof BoardView)[]).some(
+            (key) => view[key] !== before[key],
+          )
         )
-          host.storage.setItem(
-            viewKey,
-            JSON.stringify({ collapsed: next.collapsed, widths: next.widths }),
-          );
+          host.storage.setItem(viewKey, JSON.stringify(view));
       }),
     "taskBoard:view",
   );

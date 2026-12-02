@@ -1,7 +1,7 @@
 /**
- * 任务看板的侧栏（按项目筛选）与工作区（三列看板）。
+ * 任务看板的侧栏（按项目筛选）与工作区（看板 / 日历 / 时间线三种视图）。
  *
- * 卡片：加粗标题 + 至多两行备注 + 底部「项目标签 · 会话状态」；悬停在右上角出「新建会话处理」与删除。
+ * 卡片：加粗标题 + 至多两行备注 + 底部「日期 · 项目标签 · 会话状态」；悬停在右上角出「新建会话处理」与删除。
  * 列可收起成窄条，也可拖右缘调宽；卡片宽度在 220–440px 之间，列拉宽时一行多排几张卡片。
  * 拖动卡片换列或排序；键盘上聚焦卡片后 Alt+←/→ 换列、Alt+↑/↓ 排序，Enter 打开详情。
  */
@@ -31,6 +31,7 @@ import {
   keyboardFocusClass,
 } from "../../../shared/ui/controls.tsx";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
+import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import {
   ChevronDownIcon,
@@ -51,18 +52,25 @@ import {
   type Board,
   type BoardFilter,
   type BoardTask,
+  type BoardViewMode,
   type TaskColumn,
   type TaskSessionLink,
 } from "../board/state.ts";
+import type { DateKey } from "../board/dates.ts";
 import { taskStatus, type ActivityLookup } from "../board/sessionStatus.ts";
 import {
   columnLabel,
+  dateMenuEntries,
   errorText,
   latestSession,
   useActivity,
   useProjects,
   useSendToAgent,
+  useToday,
 } from "./boardHooks.ts";
+import { CalendarView } from "./CalendarView.tsx";
+import { DueBadge } from "./DueBadge.tsx";
+import { TimelineView } from "./TimelineView.tsx";
 import { LinkStatusMark } from "./LinkStatusMark.tsx";
 import { TaskDetail } from "./TaskDetail.tsx";
 
@@ -70,6 +78,12 @@ type OpenSession = (
   link: Pick<TaskSessionLink, "workspacePath" | "agentKey" | "sessionId">,
 ) => Promise<void>;
 type Dispatch = (taskId: string, workspacePath?: string) => Promise<void>;
+
+const viewOptions: readonly { value: BoardViewMode; label: string }[] = [
+  { value: "board", label: "看板" },
+  { value: "calendar", label: "日历" },
+  { value: "timeline", label: "时间线" },
+];
 
 const sameFilter = (a: BoardFilter, b: BoardFilter) =>
   a.kind === b.kind &&
@@ -205,11 +219,21 @@ export function BoardWorkspace({
   readonly dispatch: Dispatch;
   readonly openSession: OpenSession;
 }) {
-  const { tasks, filter, error, detail, sending, collapsed, widths } = useStore(
-    board.store,
-  );
+  const {
+    tasks,
+    filter,
+    error,
+    detail,
+    sending,
+    collapsed,
+    widths,
+    view,
+    calendarMode,
+    timelineScale,
+  } = useStore(board.store);
   const projects = useProjects(project);
   const lookup = useActivity(project);
+  const today = useToday();
   const [viewError, setViewError] = useState("");
   const [dragging, setDragging] = useState<string | null>(null);
   const [drop, setDrop] = useState<DropTarget | null>(null);
@@ -245,6 +269,14 @@ export function BoardWorkspace({
             <span className="font-mono">{filter.path}</span>
           ) : undefined
         }
+        actions={
+          <SegmentedControl<BoardViewMode>
+            groupLabel="视图"
+            value={view}
+            options={viewOptions}
+            onChange={(next) => board.store.setState({ view: next })}
+          />
+        }
       />
       {message && (
         <p
@@ -254,48 +286,73 @@ export function BoardWorkspace({
           {message}
         </p>
       )}
-      <div className="min-h-0 flex-1 overflow-x-auto px-6 pb-6">
-        {/* 展开的列按各自宽度排开（可拖右缘调节），收起的列是窄条；多出来的宽度留在右侧，卡片不会被拉得过宽。 */}
-        <div className="flex h-full gap-1">
-          {taskColumns.map((column) => (
-            <BoardColumn
-              key={column}
-              column={column}
-              width={widths[column] ?? columnWidth.default}
-              onWidthChange={(width) =>
-                board.store.setState(({ widths: current }) => {
-                  const next = { ...current };
-                  if (width === null) delete next[column];
-                  else next[column] = width;
-                  return { widths: next };
-                })
-              }
-              isCollapsed={collapsed.includes(column)}
-              onCollapsedChange={(isCollapsed) =>
-                board.store.setState(({ collapsed: current }) => ({
-                  collapsed: taskColumns.filter((item) =>
-                    item === column ? isCollapsed : current.includes(item),
-                  ),
-                }))
-              }
-              tasks={columnTasks(visible, column)}
-              board={board}
-              filter={filter}
-              lookup={lookup}
-              showProject={filter.kind === "all"}
-              projects={projects}
-              sending={sending}
-              dispatch={dispatch}
-              dragging={dragging}
-              drop={drop?.column === column ? drop : null}
-              onDragState={setDragging}
-              onDropTarget={setDrop}
-              onError={run}
-              openSession={openSession}
-            />
-          ))}
+      {view === "calendar" && (
+        <CalendarView
+          board={board}
+          tasks={visible}
+          today={today}
+          mode={calendarMode}
+          filter={filter}
+          projects={projects}
+          onError={run}
+        />
+      )}
+      {view === "timeline" && (
+        <TimelineView
+          board={board}
+          tasks={visible}
+          today={today}
+          scale={timelineScale}
+          filter={filter}
+          projects={projects}
+          onError={run}
+        />
+      )}
+      {view === "board" && (
+        <div className="min-h-0 flex-1 overflow-x-auto px-6 pb-6">
+          {/* 展开的列按各自宽度排开（可拖右缘调节），收起的列是窄条；多出来的宽度留在右侧，卡片不会被拉得过宽。 */}
+          <div className="flex h-full gap-1">
+            {taskColumns.map((column) => (
+              <BoardColumn
+                key={column}
+                column={column}
+                width={widths[column] ?? columnWidth.default}
+                onWidthChange={(width) =>
+                  board.store.setState(({ widths: current }) => {
+                    const next = { ...current };
+                    if (width === null) delete next[column];
+                    else next[column] = width;
+                    return { widths: next };
+                  })
+                }
+                isCollapsed={collapsed.includes(column)}
+                onCollapsedChange={(isCollapsed) =>
+                  board.store.setState(({ collapsed: current }) => ({
+                    collapsed: taskColumns.filter((item) =>
+                      item === column ? isCollapsed : current.includes(item),
+                    ),
+                  }))
+                }
+                tasks={columnTasks(visible, column)}
+                today={today}
+                board={board}
+                filter={filter}
+                lookup={lookup}
+                showProject={filter.kind === "all"}
+                projects={projects}
+                sending={sending}
+                dispatch={dispatch}
+                dragging={dragging}
+                drop={drop?.column === column ? drop : null}
+                onDragState={setDragging}
+                onDropTarget={setDrop}
+                onError={run}
+                openSession={openSession}
+              />
+            ))}
+          </div>
         </div>
-      </div>
+      )}
       {(detailTask || (detail && typeof detail === "object")) && (
         <TaskDetail
           key="task-detail"
@@ -303,6 +360,7 @@ export function BoardWorkspace({
           draft={
             detail && typeof detail === "object" ? detail : { column: "todo" }
           }
+          today={today}
           board={board}
           project={project}
           dispatch={dispatch}
@@ -320,6 +378,7 @@ function BoardColumn({
   isCollapsed,
   onCollapsedChange,
   tasks,
+  today,
   board,
   filter,
   lookup,
@@ -341,6 +400,7 @@ function BoardColumn({
   readonly isCollapsed: boolean;
   readonly onCollapsedChange: (isCollapsed: boolean) => void;
   readonly tasks: readonly BoardTask[];
+  readonly today: DateKey;
   readonly board: Board;
   readonly filter: BoardFilter;
   readonly lookup: ActivityLookup;
@@ -495,6 +555,7 @@ function BoardColumn({
               {drop?.before === task.id && dragging !== task.id && indicator}
               <TaskCard
                 task={task}
+                today={today}
                 board={board}
                 lookup={lookup}
                 projects={projects}
@@ -537,6 +598,7 @@ function BoardColumn({
 
 function TaskCard({
   task,
+  today,
   board,
   lookup,
   projects,
@@ -549,6 +611,7 @@ function TaskCard({
   openSession,
 }: {
   readonly task: BoardTask;
+  readonly today: DateKey;
   readonly board: Board;
   readonly lookup: ActivityLookup;
   readonly projects: ReturnType<typeof useProjects>;
@@ -591,6 +654,11 @@ function TaskCard({
           },
         ]
       : []),
+    {
+      id: "dates",
+      label: "日期",
+      children: dateMenuEntries(task, board, today, onError),
+    },
     { type: "separator" },
     ...taskColumns
       .filter((column) => column !== task.column)
@@ -689,8 +757,12 @@ function TaskCard({
             {note}
           </p>
         )}
-        {(showProject && task.project) || session || isSending ? (
-          <div className="mt-1.5 flex min-h-5 items-center gap-2">
+        {(showProject && task.project) ||
+        task.dueDate ||
+        session ||
+        isSending ? (
+          <div className="mt-1.5 flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <DueBadge task={task} today={today} />
             {showProject && task.project && (
               <span
                 className="inline-flex min-w-0 items-center gap-1 rounded-control bg-surface-hover px-1.5 py-0.5 text-ui-caption text-ink-soft"

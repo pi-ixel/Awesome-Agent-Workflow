@@ -1,4 +1,4 @@
-/** 任务看板验收页：侧栏 + 三列看板，带各种会话状态与长标题。 */
+/** 任务看板验收页：侧栏 + 看板 / 日历 / 时间线，带各种会话状态、日期与长标题。 */
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand";
 import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
@@ -11,6 +11,7 @@ import {
   BoardSidebar,
   BoardWorkspace,
 } from "../../src/plugins/taskBoard/ui/BoardViews.tsx";
+import { addDays, toDateKey } from "../../src/plugins/taskBoard/board/dates.ts";
 import type { ProjectService } from "../../src/plugins/project/service.ts";
 import type { SessionActivity } from "../../src/plugins/project/types.ts";
 import "../../src/shared/styles/index.css";
@@ -21,6 +22,9 @@ document.documentElement.classList.toggle(
   params.get("theme") !== "dark",
 );
 const repo = "D:/dev/aaw-desktop";
+// 日期按今天算，三种到期提示每天都能看到。
+const today = toDateKey(new Date());
+const day = (offset: number) => addDays(today, offset);
 const site = "D:/dev/company-site";
 const link = (
   sessionId: string,
@@ -48,6 +52,8 @@ const task = (
   notes: "",
   project: repo,
   sessions: [],
+  startDate: null,
+  dueDate: null,
   createdAt: order,
   updatedAt: order,
   ...extra,
@@ -57,21 +63,25 @@ const tasks: BoardTask[] = params.has("empty")
   : [
       task("a", "todo", 0, "整理 0.1.76 发布说明", {
         notes: "合并 #590 之后的修复，按功能分组",
+        dueDate: day(0),
       }),
       task(
         "b",
         "todo",
         1,
         "评估把工作流引擎的节点重试策略改成指数退避，同时保证已有工作流的行为不变（需要和引擎组对齐）",
-        { project: site },
+        { project: site, dueDate: day(1) },
       ),
       task("c", "todo", 2, "买咖啡豆", { project: null }),
       task("d", "doing", 0, "修复登录窗口在多显示器下的定位", {
         notes: "主屏缩放 150%，副屏 100%",
         sessions: [link("s-run", "修复登录窗口定位", 3)],
+        startDate: day(-3),
+        dueDate: day(4),
       }),
       task("e", "doing", 1, "给会话轨迹加导出", {
         sessions: [link("s-wait", "轨迹导出", 4)],
+        dueDate: day(-2),
       }),
       task("f", "doing", 2, "首页改版", {
         project: site,
@@ -79,12 +89,17 @@ const tasks: BoardTask[] = params.has("empty")
           link("s-fail", "首页改版", 5, site),
           link("s-old", "首页改版（旧）", 1, site),
         ],
+        startDate: day(2),
+        dueDate: day(9),
       }),
       task("g", "doing", 3, "补充技能管理的回归用例", {
         sessions: [link("s-unread", "技能回归用例", 6)],
+        dueDate: day(6),
       }),
       task("h", "done", 0, "升级 Tauri 到 2.9", {
         sessions: [link("s-done", "升级 Tauri", 2)],
+        startDate: day(-8),
+        dueDate: day(-4),
       }),
       task("i", "done", 1, "清理过期的远程项目缓存"),
     ];
@@ -160,6 +175,10 @@ const project = {
       }),
   },
 } as unknown as ProjectService;
+const view = params.get("view");
+if (view === "calendar" || view === "timeline") board.store.setState({ view });
+if (params.get("calendar") === "week")
+  board.store.setState({ calendarMode: "week" });
 if (params.get("filter") === "site")
   board.store.setState({ filter: { kind: "project", path: site } });
 

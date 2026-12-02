@@ -60,9 +60,7 @@
         "apply/about/\"active-agent\"/Value",
         "settings/\"agents\"/View"
       ],
-      "提示与确认": [
-        "overlays/\"agent-switch-progress\"/View"
-      ]
+      "提示与确认": ["overlays/\"agent-switch-progress\"/View"]
     },
     "targets": [
       "apply/about/\"active-agent\"/Value → (inline)",
@@ -1099,6 +1097,19 @@
       "BoardSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
     ]
   },
+  "plugins/taskBoard/ui/CalendarView.tsx": {
+    "definitions": {
+      "布局与操纵": ["CalendarView", "WeekRow"],
+      "内容与专用绘制": ["CalendarBar"]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/DueBadge.tsx": {
+    "definitions": {
+      "状态与统计": ["DueBadge"]
+    },
+    "targets": []
+  },
   "plugins/taskBoard/ui/LinkStatusMark.tsx": {
     "definitions": {
       "状态与统计": ["LinkStatusMark"]
@@ -1108,6 +1119,13 @@
   "plugins/taskBoard/ui/TaskDetail.tsx": {
     "definitions": {
       "布局与操纵": ["TaskDetail"]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/TimelineView.tsx": {
+    "definitions": {
+      "布局与操纵": ["TimelineView", "TimelineHeader", "EdgeHandle"],
+      "内容与专用绘制": ["TimelineRow"]
     },
     "targets": []
   },
@@ -1341,7 +1359,12 @@
   },
   "plugins/visual/render/VisualBlock.tsx": {
     "definitions": {
-      "内容与专用绘制": ["FrameVisual", "InlineVisual", "VisualBlock", "VisualBody"],
+      "内容与专用绘制": [
+        "FrameVisual",
+        "InlineVisual",
+        "VisualBlock",
+        "VisualBody"
+      ],
       "命令按钮": ["VisualActions"],
       "状态与统计": ["VisualPending"]
     },
@@ -1356,7 +1379,9 @@
     ]
   },
   "plugins/workbench/composition/workbench.ts": {
-    "definitions": { "选择控件": ["DesktopWorkbench/overlays/\"open-with\"/View"] },
+    "definitions": {
+      "选择控件": ["DesktopWorkbench/overlays/\"open-with\"/View"]
+    },
     "targets": [
       "DesktopWorkbench/Window → plugins/workbench/composition/workbench.ts#DesktopWorkbench/Window",
       "DesktopWorkbench/overlays/\"open-with\"/View → (inline)"
@@ -1504,7 +1529,11 @@
   },
   "plugins/workbench/ui/right-panel/fullViewContext.ts": {
     "definitions": {
-      "布局与操纵": ["FullViewConversationContext", "RightPanelSlotContext", "RightPanelWidthHoldContext"]
+      "布局与操纵": [
+        "FullViewConversationContext",
+        "RightPanelSlotContext",
+        "RightPanelWidthHoldContext"
+      ]
     },
     "targets": []
   },
@@ -2104,6 +2133,7 @@
         "BarChart3Icon",
         "BotIcon",
         "BrainIcon",
+        "CalendarIcon",
         "CameraIcon",
         "CheckIcon",
         "ChevronDownIcon",

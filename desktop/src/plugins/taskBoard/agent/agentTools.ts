@@ -3,7 +3,7 @@
  *
  * - 每个 AAW 会话打开时领一个令牌（Agent 明确不支持 HTTP MCP 的除外），令牌对应这个会话；
  * - Agent 调用工具时，宿主把调用连同令牌转来，这里按会话找到关联的任务执行；
- * - 工具只做人在看板上也能做的事（看任务、改备注、标完成、记待办），结果都在看板上可见、可改。
+ * - 工具只做人在看板上也能做的事（看任务、改备注、排期、标完成、记待办），结果都在看板上可见、可改。
  */
 import type { McpServer } from "../../../contracts/acp/protocol.ts";
 import type {
@@ -12,6 +12,14 @@ import type {
 } from "../../host/types.ts";
 import type { SessionToolProvider } from "../../project/service.ts";
 import { sameLink, type Board, type BoardTask } from "../board/state.ts";
+import {
+  dateRangeText,
+  isDateKey,
+  normalizeDates,
+  toDateKey,
+  type DateKey,
+  type TaskDates,
+} from "../board/dates.ts";
 
 interface BoundSession {
   readonly workspacePath: string;
@@ -23,6 +31,31 @@ const columnText = { todo: "待办", doing: "进行中", done: "已完成" } as 
 
 const text = (value: unknown) =>
   typeof value === "string" ? value.trim() : "";
+
+/** 读一个日期参数：没给（或给空）为空，格式不对时报错。 */
+function dateArgument(value: unknown, name: string): DateKey | null {
+  const raw = text(value);
+  if (!raw) return null;
+  if (!isDateKey(raw))
+    throw new Error(`${name} 应为 YYYY-MM-DD 格式的日期：${text(value)}`);
+  return raw;
+}
+
+/** 读起止日期；开始晚于截止时报错，不替 Agent 猜。 */
+function datesArgument(args: Record<string, unknown>): TaskDates {
+  const startDate = dateArgument(args.startDate, "startDate");
+  const dueDate = dateArgument(args.dueDate, "dueDate");
+  if (startDate && !dueDate) throw new Error("设开始日时也要给截止日 dueDate");
+  if (startDate && dueDate && startDate > dueDate)
+    throw new Error("开始日不能晚于截止日");
+  return normalizeDates(startDate, dueDate);
+}
+
+const datesText = (dates: TaskDates) =>
+  dates.dueDate
+    ? dateRangeText(dates, toDateKey(new Date())) +
+      (dates.startDate ? "" : " 截止")
+    : "未排期";
 
 export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
   const sessions = new Map<string, BoundSession>();
@@ -78,12 +111,14 @@ export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
     if (call.name === "task_create") {
       const title = text(args.title);
       if (!title) throw new Error("请提供任务标题");
+      const dates = datesArgument(args);
       await board.create({
         title,
         notes: text(args.notes),
         project: session.workspacePath,
+        ...dates,
       });
-      return `已记到任务看板的「待办」：${title}`;
+      return `已记到任务看板的「待办」：${title}${dates.dueDate ? `（${datesText(dates)}）` : ""}`;
     }
     const task = linkedTask(session);
     if (!task) throw new Error("本会话还没有关联任务");
@@ -93,6 +128,7 @@ export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
           `标题：${task.title}`,
           `状态：${columnText[task.column]}`,
           `项目：${task.project ?? "不挂项目"}`,
+          `日期：${datesText(task)}`,
           `备注：${task.notes.trim() || "（无）"}`,
         ].join("\n");
       case "task_update_notes": {
@@ -104,6 +140,11 @@ export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
             : `${task.notes.trimEnd()}\n\n${content}`;
         await board.change(task.id, { notes });
         return "备注已更新";
+      }
+      case "task_set_dates": {
+        const dates = datesArgument(args);
+        await board.setDates(task.id, dates);
+        return dates.dueDate ? `日期已设为 ${datesText(dates)}` : "已清除日期";
       }
       case "task_complete": {
         const summary = text(args.summary);

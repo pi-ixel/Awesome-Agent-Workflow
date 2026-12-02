@@ -127,3 +127,43 @@ it("记待办放进待办列并归入会话的项目；会话关闭后令牌失�
   expect(unbind).toHaveBeenCalledWith("tok");
   await expect(call("task_view")).rejects.toThrow("这个会话已关闭");
 });
+
+it("排期：记待办可带日期，task_set_dates 设起止或清除，格式不对时报错", async () => {
+  const { board, tools, context, call, establish } = setup();
+  await tools.provider(context);
+  establish("s-3");
+  await call("task_create", { title: "发版", dueDate: "2026-12-05" });
+  const id = board.store.getState().tasks[0]!.id;
+  expect(board.store.getState().tasks[0]!.dueDate).toBe("2026-12-05");
+  await expect(
+    call("task_create", { title: "坏日期", dueDate: "12/05" }),
+  ).rejects.toThrow("YYYY-MM-DD");
+  await expect(
+    call("task_set_dates", { dueDate: "2026-12-05" }),
+  ).rejects.toThrow("本会话还没有关联任务");
+  await board.link(id, {
+    workspacePath: "D:/repo",
+    agentKey: "chrys",
+    sessionId: "s-3",
+    title: "发版",
+  });
+  await call("task_set_dates", {
+    startDate: "2026-12-01",
+    dueDate: "2026-12-04",
+  });
+  const task = () =>
+    board.store.getState().tasks.find((item) => item.id === id)!;
+  expect([task().startDate, task().dueDate]).toEqual([
+    "2026-12-01",
+    "2026-12-04",
+  ]);
+  expect(await call("task_view")).toMatch(/日期：.*12月1日 – .*12月4日/);
+  await expect(
+    call("task_set_dates", { startDate: "2026-12-09", dueDate: "2026-12-04" }),
+  ).rejects.toThrow("开始日不能晚于截止日");
+  await expect(
+    call("task_set_dates", { startDate: "2026-12-01" }),
+  ).rejects.toThrow("截止日");
+  expect(await call("task_set_dates", {})).toBe("已清除日期");
+  expect(task().dueDate).toBeNull();
+});

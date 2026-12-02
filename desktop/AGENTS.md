@@ -70,23 +70,23 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 依次执�
 
 ## 5. 文档阅读优先级
 
-| 主题                   | 权威文档                                                                                        |
-| ---------------------- | ----------------------------------------------------------------------------------------------- |
-| 插件架构与依赖         | `docs/architecture/cordis-plugin-architecture.md`、`cordis-plugin-dependencies.md`              |
-| ACP 与方言             | `docs/architecture/acp-architecture.md`                                                         |
-| 会话数据归属与升级迁移 | `docs/architecture/session-storage.md`                                                          |
-| 工程与风格             | `docs/engineering/conventions.md`、`frontend-style.md`、`development.md`（开发入口与 ACP 宿主） |
-| Desktop 主题与控件准入 | [主题与组件治理方案](docs/engineering/desktop-theme.md)                                         |
-| 工作流引擎             | `workflow-engine-rs/README.md`、`workflow-engine-rs/docs/workflow-format.md`                    |
-| 功能现状               | `docs/features/`                                                                                |
-| 会话整轮变更           | [轮末净 diff、撤销与恢复](docs/features/turn-changes.md)                                        |
-| 会话轨迹               | [CodeAgent 与 Chrys 三视图、数据来源与刷新](docs/features/trace.md)                                      |
-| 技能管理               | [技能清单、操作反馈与内置技能清理](docs/features/skills.md)                                     |
-| 企业市场               | [AgentCenter 浏览、预检与 CodeAgent 安装](docs/features/agentcenter-marketplace.md)            |
-| 能力优化               | [技能 RSI 验证、应用与恢复](docs/features/optimization.md)                                      |
-| 任务看板               | [待办记录、交给 Agent、会话关联与 Agent 任务工具](docs/features/task-board.md)                 |
-| 玻璃效果               | [材质分层、多窗口同步与回退](docs/features/glass.md)                                            |
-| 发布                   | `docs/engineering/CI-CD.md`                                                                     |
+| 主题                   | 权威文档                                                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| 插件架构与依赖         | `docs/architecture/cordis-plugin-architecture.md`、`cordis-plugin-dependencies.md`                        |
+| ACP 与方言             | `docs/architecture/acp-architecture.md`                                                                   |
+| 会话数据归属与升级迁移 | `docs/architecture/session-storage.md`                                                                    |
+| 工程与风格             | `docs/engineering/conventions.md`、`frontend-style.md`、`development.md`（开发入口与 ACP 宿主）           |
+| Desktop 主题与控件准入 | [主题与组件治理方案](docs/engineering/desktop-theme.md)                                                   |
+| 工作流引擎             | `workflow-engine-rs/README.md`、`workflow-engine-rs/docs/workflow-format.md`                              |
+| 功能现状               | `docs/features/`                                                                                          |
+| 会话整轮变更           | [轮末净 diff、撤销与恢复](docs/features/turn-changes.md)                                                  |
+| 会话轨迹               | [CodeAgent 与 Chrys 三视图、数据来源与刷新](docs/features/trace.md)                                       |
+| 技能管理               | [技能清单、操作反馈与内置技能清理](docs/features/skills.md)                                               |
+| 企业市场               | [AgentCenter 浏览、预检与 CodeAgent 安装](docs/features/agentcenter-marketplace.md)                       |
+| 能力优化               | [技能 RSI 验证、应用与恢复](docs/features/optimization.md)                                                |
+| 任务看板               | [待办记录、日期计划（日历 / 时间线）、交给 Agent、会话关联与 Agent 任务工具](docs/features/task-board.md) |
+| 玻璃效果               | [材质分层、多窗口同步与回退](docs/features/glass.md)                                                      |
+| 发布                   | `docs/engineering/CI-CD.md`                                                                               |
 
 `docs/history/` 与 `docs/` 下的阶段性设计、验收记录是过程记录，查找现状以上表为准。
 

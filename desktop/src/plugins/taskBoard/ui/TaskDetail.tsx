@@ -2,7 +2,7 @@
  * 任务详情：新建和编辑是同一个视图。
  *
  * - 新建时还没有任务，点「创建」（或标题框回车）才落盘；取消、Esc 或关闭都放弃这次填写；
- * - 编辑时标题和备注离开输入框或关闭弹窗时保存，状态和项目改了立即保存，「完成」保存并关闭；
+ * - 编辑时标题和备注离开输入框或关闭弹窗时保存，状态、项目和日期改了立即保存，「完成」保存并关闭；
  * - 新建时直接「关联会话」或「新建会话处理」，先按当前填写创建任务，之后就是编辑。
  */
 import { useRef, useState } from "react";
@@ -46,6 +46,12 @@ import {
 } from "../board/state.ts";
 import { linkStatus } from "../board/sessionStatus.ts";
 import {
+  isDateKey,
+  normalizeDates,
+  type DateKey,
+  type TaskDates,
+} from "../board/dates.ts";
+import {
   columnLabel,
   errorText,
   useActivity,
@@ -53,16 +59,20 @@ import {
   useSendToAgent,
   useSessionTitle,
 } from "./boardHooks.ts";
+import { DueBadge } from "./DueBadge.tsx";
 import { LinkStatusMark } from "./LinkStatusMark.tsx";
 
 const noProject = "";
 
 /** 详情里每块内容的小标题，样式统一。 */
 const fieldLabelClass = "text-ui-sm font-medium text-ink-soft";
+const dateFieldClass = `${fieldSurfaceClass} min-h-8 px-2 text-ui-sm tabular-nums`;
+const iconActionClass = `shrink-0 rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`;
 
 export function TaskDetail({
   task,
   draft,
+  today,
   board,
   project,
   dispatch,
@@ -71,6 +81,7 @@ export function TaskDetail({
   /** 编辑的任务；新建时为空。 */
   readonly task: BoardTask | undefined;
   readonly draft: TaskDraft;
+  readonly today: DateKey;
   readonly board: Board;
   readonly project: ProjectService;
   readonly dispatch: (taskId: string, workspacePath?: string) => Promise<void>;
@@ -110,6 +121,13 @@ export function TaskDetail({
         ? projects.active
         : draft.project,
   );
+  // 新建时日期先记在这里；编辑时改了立即保存，以任务上的为准。
+  const [draftDates, setDraftDates] = useState<TaskDates>({
+    startDate: null,
+    dueDate: draft.dueDate ?? null,
+  });
+  // 先选了开始日、还没选截止日时记在这里：先按这一天截止保存，开始框里仍显示它。
+  const [pendingStart, setPendingStart] = useState<DateKey | null>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const { menu, open: openMenu, dismiss } = useMenuController();
@@ -136,7 +154,13 @@ export function TaskDetail({
     if (task) return Promise.resolve(task);
     if (!title.trim()) return Promise.resolve(undefined);
     creating.current ??= run(
-      board.create({ title, notes, project: projectPath, column }),
+      board.create({
+        title,
+        notes,
+        project: projectPath,
+        column,
+        ...draftDates,
+      }),
     ).then((id) => {
       board.store.setState({ detail: id });
       return board.store.getState().tasks.find((item) => item.id === id);
@@ -185,6 +209,19 @@ export function TaskDetail({
   );
   const currentColumn = task?.column ?? column;
   const currentProject = task ? task.project : projectPath;
+  const dates: TaskDates = task ?? draftDates;
+  const shownStart =
+    dates.startDate ??
+    (pendingStart && dates.dueDate === pendingStart ? pendingStart : null);
+  /** 改日期：开始晚于截止时以刚改的一方为准（见 normalizeDates）。 */
+  const changeDates = (next: TaskDates, keep: "start" | "due") => {
+    const normalized = normalizeDates(next.startDate, next.dueDate, keep);
+    if (task)
+      void run(board.setDates(task.id, normalized, keep)).catch(() => {});
+    else setDraftDates(normalized);
+  };
+  const dateValue = (value: string): DateKey | null =>
+    isDateKey(value) ? value : null;
 
   /** 列出当前 Agent 的会话（任务挂了项目时只列这个项目的），选一个关联上。 */
   const showLinkMenu = async (current: BoardTask) => {
@@ -322,6 +359,72 @@ export function TaskDetail({
                 }}
               />
             </div>
+          </div>
+          {/* 日期：开始和截止并排，先选哪个都行；只有一天时只记截止日。 */}
+          <div
+            role="group"
+            aria-label="日期"
+            className="flex flex-wrap items-center gap-x-2 gap-y-2"
+          >
+            <span className={`mr-0.5 ${fieldLabelClass}`}>日期</span>
+            <label className="flex items-center gap-1.5 text-ui-sm text-ink-mute">
+              开始
+              <input
+                type="date"
+                aria-label="开始日"
+                value={shownStart ?? ""}
+                onChange={(event) => {
+                  const value = dateValue(event.currentTarget.value);
+                  setPendingStart(value);
+                  // 还没有截止日：先按开始这一天截止，选了截止日再连成一段。
+                  if (value && !dates.dueDate)
+                    changeDates({ startDate: null, dueDate: value }, "due");
+                  else
+                    changeDates(
+                      { startDate: value, dueDate: dates.dueDate },
+                      "start",
+                    );
+                }}
+                className={dateFieldClass}
+              />
+            </label>
+            <span aria-hidden className="text-ink-mute">
+              →
+            </span>
+            <label className="flex items-center gap-1.5 text-ui-sm text-ink-mute">
+              截止
+              <input
+                type="date"
+                aria-label="截止日"
+                value={dates.dueDate ?? ""}
+                onChange={(event) => {
+                  const value = dateValue(event.currentTarget.value);
+                  if (!value) setPendingStart(null);
+                  changeDates({ startDate: shownStart, dueDate: value }, "due");
+                }}
+                className={dateFieldClass}
+              />
+            </label>
+            {dates.dueDate && (
+              <IconButton
+                iconSize="compact"
+                type="button"
+                aria-label="清除日期"
+                {...hintTooltipProps("清除日期")}
+                onClick={() => {
+                  setPendingStart(null);
+                  changeDates({ startDate: null, dueDate: null }, "due");
+                }}
+                className={iconActionClass}
+              >
+                <XIcon className="ui-icon-14" />
+              </IconButton>
+            )}
+            <DueBadge
+              task={{ column: currentColumn, ...dates }}
+              today={today}
+              isMarkOnly
+            />
           </div>
           <label className="block">
             <span className={`mb-1.5 block ${fieldLabelClass}`}>备注</span>
