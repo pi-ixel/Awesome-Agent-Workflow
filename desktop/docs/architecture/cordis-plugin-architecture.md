@@ -52,6 +52,7 @@ src/
     account/
     updates/
     scheduledTasks/
+    taskBoard/
     workbench/
   shared/                     # 通用工具、展示组件、无状态日志接口
 ```

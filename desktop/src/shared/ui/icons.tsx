@@ -930,3 +930,15 @@ export function DatabaseIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** 任务看板（Lucide square-kanban）：方框里三列高低不一的卡片。 */
+export function KanbanIcon(props: IconProps) {
+  return (
+    <Svg strokeWidth={2} {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M8 7v7" />
+      <path d="M12 7v4" />
+      <path d="M16 7v9" />
+    </Svg>
+  );
+}

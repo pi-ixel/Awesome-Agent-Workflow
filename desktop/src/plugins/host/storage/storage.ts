@@ -14,6 +14,7 @@ const configurationKeys = new Set([
   "aaw-desktop/sidebar/view",
   "aaw-desktop/storage-reminders.v1",
   "aaw-desktop/scheduled-tasks.v1",
+  "aaw-desktop/task-board.v1",
   "aaw-desktop/skill-packages.v1",
   // 工坊的两项设置（自定义项目根目录 + 每个工具项目最后用的那条会话）。
   // 以前漏在这里，于是它只写进了 WebView2 的 localStorage：搬资料目录、换机器、

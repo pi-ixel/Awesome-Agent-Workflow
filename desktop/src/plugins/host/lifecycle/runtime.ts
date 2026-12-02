@@ -49,6 +49,7 @@ export class DesktopHost implements HostService {
   readonly trace: HostService["trace"];
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
+  readonly taskBoardTools: HostService["taskBoardTools"];
   readonly diagnostics = diagnosticsHost;
   readonly writeToolArchive: HostService["writeToolArchive"] = (path, bytes) => this.resources.run(async () => {
     // 工具打包和原生命令按同一归档限额校验。
@@ -299,6 +300,28 @@ export class DesktopHost implements HostService {
       ? {
           endpoint: () =>
             this.resources.run(() => this.invoke("visual_guide_endpoint")),
+        }
+      : undefined;
+    this.taskBoardTools = isTauriEnv()
+      ? {
+          bind: () =>
+            this.resources.run(() => this.invoke("task_board_tools_bind")),
+          unbind: (token) =>
+            this.resources.run(() =>
+              this.invoke("task_board_tools_unbind", { token }),
+            ),
+          reply: (callId, text, isError) =>
+            this.resources.run(() =>
+              this.invoke("task_board_tools_reply", { callId, text, isError }),
+            ),
+          listen: (receive) =>
+            this.resources.listen(async () => {
+              const { listen } = await import("@tauri-apps/api/event");
+              return listen<Parameters<typeof receive>[0]>(
+                "aaw://task-board-tool-call",
+                ({ payload }) => receive(payload),
+              );
+            }),
         }
       : undefined;
     this.mcp = isTauriEnv()

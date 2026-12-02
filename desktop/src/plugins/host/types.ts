@@ -460,6 +460,24 @@ export interface VisualGuideHost {
   endpoint(): Promise<VisualGuideEndpoint>;
 }
 
+/** 任务看板 MCP 的一次工具调用（task_board_tools.rs 转来，由任务看板执行）。 */
+export interface TaskBoardToolCall {
+  readonly callId: string;
+  /** 发起调用的会话令牌（bind 时领取）。 */
+  readonly token: string;
+  readonly name: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+}
+
+/** 任务看板 MCP（task_board_tools.rs）：本机端点只做传输，工具在前端执行。 */
+export interface TaskBoardToolsHost {
+  /** 为一个会话领取令牌（首次调用时启动端点）。 */
+  bind(): Promise<VisualGuideEndpoint>;
+  unbind(token: string): Promise<void>;
+  listen(receive: (call: TaskBoardToolCall) => void): Promise<() => void>;
+  reply(callId: string, text: string, isError: boolean): Promise<void>;
+}
+
 /** 运维/远程项目 sidecar（ops_service_* / aaw://ops-service*）的受限 IPC 面。 */
 export interface OpsSidecarHost {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
