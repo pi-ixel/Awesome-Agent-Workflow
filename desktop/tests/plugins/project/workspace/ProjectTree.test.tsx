@@ -237,6 +237,63 @@ it("按目录 Agent 显示徽标和置顶，不混用同 ID 或旧版未归属�
   });
 });
 
+it("折叠项目优先显示未读完成，全部查看后回退到运行状态", () => {
+  useWorkspaceStore.setState({
+    recentWorkspaces: [{ path: PATH, lastOpenedAt: "now" }],
+  });
+  const sessions = Array.from({ length: 12 }, (_, index) => ({
+    id: `session-${index}`,
+    title: `会话 ${index}`,
+    updatedAt: null,
+  }));
+  indexes.catalog.setState({ agentKey: "A", sessionsByPath: { [PATH]: sessions } });
+  indexes.registerSessionGroups().publish(PATH, [{
+    id: "workflow",
+    title: "工作流",
+    status: "completed",
+    members: [{ sessionId: "group-session", title: "工作流会话" }],
+  }]);
+  const activity = indexes.activity.getState();
+  const record = (sessionId: string, status: "completed" | "running", agentKey = "A") =>
+    activity.update({
+      project: PATH,
+      agentKey,
+      sessionId,
+      status,
+      unread: status === "completed",
+      pending: 0,
+    });
+  record("session-0", "running");
+  record("session-10", "completed");
+  record("group-session", "completed");
+  record("session-1", "completed", "B");
+  render(<ProjectTree />, { wrapper: fixture.Wrapper });
+  const toggle = screen.getByRole("button", { name: "pager" });
+  const header = within(toggle.parentElement!);
+  const completion = () => header.queryByLabelText("已完成，未查看");
+  const running = () => header.queryByRole("img", { name: "运行中" });
+
+  expect(screen.queryByText("会话 10")).not.toBeInTheDocument();
+  expect(completion()).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(completion()).toBeInTheDocument();
+  expect(running()).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(completion()).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(completion()).toBeInTheDocument();
+  act(() => activity.read(PATH, "session-10", "A"));
+  expect(completion()).toBeInTheDocument();
+  act(() => activity.read(PATH, "group-session", "A"));
+  expect(completion()).not.toBeInTheDocument();
+  expect(running()).toBeInTheDocument();
+  act(() => record("session-0", "completed"));
+  expect(completion()).toBeInTheDocument();
+  act(() => activity.read(PATH, "session-0", "A"));
+  expect(completion()).not.toBeInTheDocument();
+  expect(running()).not.toBeInTheDocument();
+});
+
 describe("ProjectTree 查看文件快捷入口", () => {
   it("同项目保留会话，重复点击复用文件页签和侧栏尺寸", () => {
     useWorkspaceStore.setState({
