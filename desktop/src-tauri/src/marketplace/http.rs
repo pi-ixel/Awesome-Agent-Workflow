@@ -100,17 +100,19 @@ enum Operation<'a> {
     Download(&'a str, &'a str),
 }
 
+fn client_builder() -> reqwest::ClientBuilder {
+    Client::builder()
+        .no_proxy()
+        .https_only(true)
+        .redirect(redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+}
+
 fn client() -> Result<&'static Client> {
     static CLIENT: OnceLock<std::result::Result<Client, reqwest::Error>> = OnceLock::new();
     CLIENT
-        .get_or_init(|| {
-            Client::builder()
-                .https_only(true)
-                .redirect(redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(30))
-                .build()
-        })
+        .get_or_init(|| client_builder().build())
         .as_ref()
         .map_err(|_| Failure::unavailable())
 }
@@ -295,6 +297,49 @@ pub(super) async fn download(account: &Account, id: &str, version: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn marketplace_client_connects_directly_with_system_proxy_enabled() {
+        use tokio::{io::AsyncReadExt, net::TcpListener};
+
+        const CHILD: &str = "AAW_TEST_MARKETPLACE_PROXY_CHILD";
+        const TEST: &str = "marketplace::http::tests::marketplace_client_connects_directly_with_system_proxy_enabled";
+        if let Some(address) = std::env::var_os(CHILD) {
+            let address: std::net::SocketAddr = address.into_string().unwrap().parse().unwrap();
+            let client = client_builder()
+                .resolve("marketplace.test", address)
+                .build()
+                .unwrap();
+            let _ = client
+                .get(format!("https://marketplace.test:{}/", address.port()))
+                .send()
+                .await;
+            return;
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let proxy = format!("http://{address}");
+        // 代理只配置在子进程，监听器在读到首字节后关闭。
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST])
+            .env(CHILD, address.to_string())
+            .env("https_proxy", &proxy)
+            .env("HTTPS_PROXY", &proxy)
+            .env_remove("no_proxy")
+            .env_remove("NO_PROXY")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let first_byte = tokio::time::timeout(Duration::from_secs(8), async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.read_u8().await.unwrap()
+        })
+        .await
+        .expect("企业市场客户端没有连接到本地监听器");
+        assert!(child.wait().await.unwrap().success());
+        assert_eq!(first_byte, 0x16, "直连应先发送 TLS 握手，而非代理 CONNECT");
+    }
 
     #[test]
     fn uses_explicit_sources_in_order_and_only_falls_back_if_both_are_missing() {
