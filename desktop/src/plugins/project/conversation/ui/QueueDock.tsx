@@ -6,6 +6,7 @@ import { useProjectComposer } from "../../ui/bindings/composerView.ts";
 import { useSessionCommands } from "./useSessionCommands.ts";
 import {
   isSteerOutboxEntry,
+  isVisibleQueuedPrompt,
   queuedText,
   queuedAttachments,
   queuedSkillOptions,
@@ -20,12 +21,7 @@ export function QueueDock(): React.JSX.Element | null {
   const steerEditableId = useSessionValue((state) => state.steerEditableId);
   const activeSteerIds = useSessionValue((state) => state.activeSteerIds);
   const queued = queuedPrompts.filter((item) =>
-    isSteerOutboxEntry(item)
-      ? item.steerDelivery === "pending" &&
-        (!item.id ||
-          item.id === steerEditableId ||
-          !activeSteerIds?.includes(item.id))
-      : !directSteering || (typeof item !== "string" && item.waitsForModel),
+    isVisibleQueuedPrompt(item, { directSteering, steerEditableId, activeSteerIds }),
   );
   const hasOrdinary = queued.some((item) => !isSteerOutboxEntry(item));
   const paused = useSessionValue((state) => state.queuePaused);

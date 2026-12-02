@@ -140,6 +140,7 @@ export function createSessionActions(
     readonly generation: number;
     readonly binding: SessionBinding;
     readonly sessionId: string | null;
+    readonly delivery: ReturnType<typeof steering.captureDelivery>;
     progress: boolean;
   } | undefined;
   const releaseHeld = (first: FirstPrompt, restoreOriginal: boolean, quiet = false, keepQueued = false) => {
@@ -382,6 +383,7 @@ export function createSessionActions(
         current.generation !== context.turnGeneration ||
         get().isAwaitingUser || get().turnState !== "running") return;
       current.progress = true;
+      steering.confirmDelivery(current.delivery);
       const first = firstPrompt;
       if (first?.attempted && !first.stopped && first.sessionId === sessionId &&
         first.binding === context.activeBinding && first.generation === context.turnGeneration &&
@@ -553,7 +555,9 @@ export function createSessionActions(
             if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
             delivery.attempted = true;
           }
-          if (isCurrent()) activePrompt = { generation, binding, sessionId: get().activeSessionId, progress: false };
+          if (isCurrent()) activePrompt = {
+            generation, binding, sessionId: get().activeSessionId, delivery, progress: false,
+          };
         } : beforeDispatch;
         const wireText = trimmed || imageFallbackText;
         if (get().firstPromptPending) {

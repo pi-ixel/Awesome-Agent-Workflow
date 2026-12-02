@@ -223,8 +223,7 @@ export class SessionFactory {
       store.agentKey === undefined
         ? scope
         : JSON.stringify([store.agentKey, scope]);
-    const preview = store.items;
-    const previewTotals = store.performanceTotals;
+    let preview = { items: store.items, performanceTotals: store.performanceTotals };
     const localUsers = store.activeSessionId === sessionId ? store.items : [];
     let performanceTotals: PerformanceTotals | undefined;
     let replayStarted = false;
@@ -252,12 +251,9 @@ export class SessionFactory {
       unsubscribe = session.onEvent((event) => {
         if (current()) replay.receive(event);
       });
-      store.clear();
-      if (hints?.users.some((user) => user.compact))
-        viewStore.setState({
-          historyPreview: { items: preview, performanceTotals: previewTotals },
-        });
-      store.setHistoryReplaySession(sessionId);
+      if (!preview.items.length)
+        preview = { items: saved, performanceTotals };
+      store.restoreItems([], true, { sessionId, preview });
       replayStarted = true;
       for (const event of archive) {
         replay.receive(event);
@@ -293,6 +289,11 @@ export class SessionFactory {
       unsubscribe = undefined;
       store.sealStreamingItems();
       const original = viewStore.getState().items;
+      if (!original.length && preview.items.length) {
+        store.restoreItems(preview.items, true);
+        viewStore.setState({ performanceTotals: preview.performanceTotals });
+        return;
+      }
       // Never use a source that changed while ACP was replaying it.
       const confirmed = hints?.users.some((user) => user.compact)
         ? await this.evidence(runtime, sessionId)
@@ -361,9 +362,8 @@ export class SessionFactory {
     } catch (error) {
       if (current() && replayStarted) {
         // Never persist a partially replayed transcript over the last good preview.
-        store.clear();
-        store.restoreItems(preview, true);
-        viewStore.setState({ performanceTotals: previewTotals });
+        store.restoreItems(preview.items, true);
+        viewStore.setState({ performanceTotals: preview.performanceTotals });
       }
       throw error;
     } finally {

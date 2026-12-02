@@ -311,6 +311,14 @@ export function createSteering(context: {
       return !!sending;
     },
     captureDelivery: () => sending,
+    confirmDelivery(intent: Intent | undefined) {
+      if (!intent || !deliveries.has(intent) || get().queueStorageScope !== intent.scope) return;
+      set({
+        queuedPrompts: get().queuedPrompts.filter(
+          (item) => typeof item === "string" || item.id !== intent.id,
+        ),
+      });
+    },
     steer(
       this: void,
       text: string,

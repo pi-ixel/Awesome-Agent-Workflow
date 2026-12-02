@@ -34,6 +34,7 @@ const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 /// kill_tree 各阶段的等待宽限（对齐 TS 侧 terminateTree 的 5s + 1s）。
 const KILL_GRACE_MS: u64 = 5_000;
 const KILL_FINAL_MS: u64 = 1_000;
+const EXIT_DRAIN_LIMIT: Duration = Duration::from_secs(1);
 
 /// `acp_spawn` 的返回。
 #[derive(Debug, Clone, Serialize)]
@@ -112,11 +113,13 @@ fn spawn_gate() -> &'static AsyncMutex<()> {
 fn page_generation(label: &str) -> u64 {
     page_owners().lock().expect("页面表锁").entry(label.to_owned()).or_default().generation
 }
-fn invalidate_page(label: &str) {
+fn invalidate_page(label: &str) -> usize {
     let mut owners = page_owners().lock().expect("页面表锁");
     let owner = owners.entry(label.to_owned()).or_default();
     owner.generation += 1;
+    let affected = owner.handles.len();
     owner.stale.append(&mut owner.handles);
+    affected
 }
 fn register_page_handle(label: &str, generation: u64, handle: u32) -> bool {
     let mut owners = page_owners().lock().expect("页面表锁");
@@ -144,8 +147,16 @@ async fn reclaim_stale_page(label: &str) -> Result<(), String> {
     Ok(())
 }
 /// 只由原生页面导航/窗口销毁触发；切换项目或会话不改变代次。
-pub fn retire_page(label: String) {
-    invalidate_page(&label);
+pub fn retire_page(label: String, reason: &'static str) {
+    let affected = invalidate_page(&label);
+    if affected > 0 {
+        crate::diagnostics::log(
+            "info",
+            "acp-native",
+            "回收 ACP 页面连接",
+            serde_json::json!({"label": label, "reason": reason, "affected": affected}),
+        );
+    }
     tauri::async_runtime::spawn(async move {
         let _guard = spawn_gate().lock().await;
         if let Err(error) = reclaim_stale_page(&label).await {
@@ -451,27 +462,32 @@ pub async fn acp_spawn(
         .lock()
         .expect("ACP 进程表锁中毒")
         .insert(handle, ProcessEntry { pid, stdin: Arc::clone(&stdin_slot), exit: Arc::clone(&exit_slot) });
-    // 三个并发协程：读 stdout 行 / 读 stderr 块 / 等退出。
-    // 退出协程先 join 两个读协程（保证 stdout 排空后再报退出，对齐
-    // TS NodeStdioTransport 用 'close' 而非 'exit' 的语义），再 wait
-    // 回收进程、登记终态并广播。
+    // 进程退出后先排空输出，再广播。继承管道的子进程可能一直持有写端。
     #[cfg(target_os = "windows")]
     let job = assign_kill_on_close_job(pid);
     #[cfg(not(target_os = "windows"))]
     let job = None;
     crate::resource_monitor::track_agent(handle, pid, job);
-    let stdout_task = tokio::spawn(read_stdout(app.clone(), handle, stdout));
-    let stderr_task = tokio::spawn(read_stderr(app.clone(), handle, stderr));
+    let mut readers = tokio::task::JoinSet::new();
+    readers.spawn(read_stdout(app.clone(), handle, stdout));
+    readers.spawn(read_stderr(app.clone(), handle, stderr));
     tokio::spawn(async move {
-        let _ = stdout_task.await;
-        let _ = stderr_task.await;
         let status = child.wait().await;
+        if !drain_after_exit(&mut readers, EXIT_DRAIN_LIMIT).await {
+            crate::diagnostics::log(
+                "warn",
+                "acp-native",
+                "Agent 已退出，输出管道未关闭",
+                serde_json::json!({"pid": pid, "handle": handle}),
+            );
+        }
         let exit = AcpExitInfo {
             code: status.as_ref().ok().and_then(|s| s.code()),
             signal: signal_name(&status),
         };
         crate::resource_monitor::agent_exited(handle);
         crate::diagnostics::log(if exit.code == Some(0) { "info" } else { "warn" }, "acp-native", "Agent 进程退出", serde_json::json!({"pid": pid, "handle": handle, "code": exit.code, "signal": exit.signal}));
+        *exit_slot.lock().await = Some(exit.clone());
         if let Err(error) = app.emit(
             "acp://exit",
             AcpExitEvent {
@@ -482,7 +498,6 @@ pub async fn acp_spawn(
         ) {
             crate::diagnostics::log("error", "acp-native", "ACP 退出事件发送失败", serde_json::json!({"handle": handle, "error": error.to_string()}));
         }
-        *exit_slot.lock().await = Some(exit);
         *stdin_slot.lock().await = None;
     });
 
@@ -640,6 +655,16 @@ pub async fn send_tree_signal(pid: u32, stage: SignalStage) {
     let _ = command.status().await;
     #[cfg(target_os = "windows")]
     let _ = stage; // Windows 两阶段同一命令
+}
+
+async fn drain_after_exit(readers: &mut tokio::task::JoinSet<()>, limit: Duration) -> bool {
+    if tokio::time::timeout(limit, async {
+        while readers.join_next().await.is_some() {}
+    }).await.is_ok() {
+        return true;
+    }
+    readers.shutdown().await;
+    false
 }
 
 /// 读 stdout 并按行广播；行超限视为对端异常，通知后杀树（对齐 TS 侧行为）。
@@ -964,6 +989,16 @@ mod tests {
         let status = child.wait().await.expect("wait 应成功");
         // 被强杀：Windows taskkill /F 为非零退出码；POSIX SIGKILL 为信号终止
         assert!(!status.success(), "强杀后不应以成功状态退出");
+    }
+
+    #[tokio::test]
+    async fn exit_drains_finished_output_and_stops_inherited_pipes() {
+        let mut readers = tokio::task::JoinSet::new();
+        readers.spawn(async {});
+        assert!(drain_after_exit(&mut readers, Duration::from_secs(1)).await);
+        readers.spawn(std::future::pending());
+        assert!(!drain_after_exit(&mut readers, Duration::from_millis(10)).await);
+        assert!(readers.is_empty());
     }
 
     #[tokio::test]

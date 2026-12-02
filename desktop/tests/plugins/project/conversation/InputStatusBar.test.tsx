@@ -335,6 +335,25 @@ describe("InputStatusBar", () => {
     expect(screen.queryByText(/暂未收到新进度/)).not.toBeInTheDocument();
   });
 
+  it("待发计数只包含排队框实际显示的条目", () => {
+    useSessionStore.setState({
+      isAgentRunning: true,
+      queuedPrompts: [
+        { id: "sent", text: "已交给 Agent", attachments: [], steerDelivery: "unknown" },
+        "还没发送",
+      ],
+    });
+    const { rerender } = render(<TurnStatusRow />);
+    expect(screen.getByText(/1 条排队待发/)).toBeInTheDocument();
+    useSessionStore.setState({
+      queuedPrompts: [
+        { id: "sent", text: "已交给 Agent", attachments: [], steerDelivery: "unknown" },
+      ],
+    });
+    rerender(<TurnStatusRow />);
+    expect(screen.queryByText(/排队待发/)).not.toBeInTheDocument();
+  });
+
   it("诊断行：有挂起的提问/审批时退场（此刻是在等用户，不是生成中）", () => {
     seedRuntime();
     useSessionStore.setState({ isAgentRunning: true });

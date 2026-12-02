@@ -89,6 +89,48 @@ describe("CodeAgent compaction loading", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
 
+  it.each(["empty", "failed", "resumed"] as const)(
+    "普通历史回放保留可见快照和待发队列（%s）",
+    async (result) => {
+      const { runtime, factory, read, load, emit } = await setup();
+      read.mockResolvedValue(null);
+      const preview = [user("已显示的历史", "preview")];
+      const queue = [{ id: "queued", text: "等待发送", attachments: [] }];
+      runtime.store.setState({ items: preview, queuedPrompts: queue, queuePaused: true });
+      let finish!: () => void;
+      let start!: () => void;
+      const started = new Promise<void>((resolve) => { start = resolve; });
+      load.mockImplementationOnce(() => {
+        start();
+        return new Promise((resolve, reject) => {
+          finish = () => {
+            if (result === "failed") {
+              emit(chunk("未完成的历史", "partial"));
+              reject(new Error("连接中断"));
+              return;
+            }
+            if (result === "resumed") emit(chunk("完整回放", "restored"));
+            resolve({});
+          };
+        });
+      });
+      const loading = factory.load(runtime, sid);
+      await started;
+      expect(runtime.store.getState().historyPreview?.items).toBe(preview);
+      expect(runtime.store.getState().queuedPrompts).toBe(queue);
+      finish();
+      if (result === "failed") await expect(loading).rejects.toThrow("连接中断");
+      else await loading;
+      const state = runtime.store.getState();
+      expect(state.historyPreview).toBeUndefined();
+      expect(state.items.map((item) => item.kind === "user" && item.text)).toEqual(
+        [result === "resumed" ? "完整回放" : "已显示的历史"],
+      );
+      expect(state.queuedPrompts).toBe(queue);
+      expect(state.queuePaused).toBe(true);
+    },
+  );
+
   it("冷启动预览先补本地图片，CodeAgent 回放后继续显示原文与纯图", async ({
     onTestFinished,
   }) => {

@@ -410,6 +410,7 @@ export interface SessionStoreState extends ConversationViewState {
   readonly restoreItems: (
     items: readonly SessionItem[],
     preserveQueue?: boolean,
+    replay?: { sessionId: string; preview: NonNullable<SessionStoreState["historyPreview"]> },
   ) => void;
   /**
    * 灌回某工作区的本地消息快照（无快照为 no-op，不清空现有条目）。
@@ -904,6 +905,8 @@ export const createSessionStore = (
       const source = timelineItemsOf(state);
       if (lastCheckpoint?.source === source && lastCheckpoint.revision === streamRevision) return;
       const items = appendBufferedText(state.items, pendingText);
+      // 冷启动失败或关闭尚未恢复的视图时，空状态不能覆盖上次保存的历史。
+      if (items.every((item) => item.kind === "system")) return;
       const base = state.performanceTotals;
       const totals = base
         ? state.isAgentRunning
@@ -2131,10 +2134,9 @@ export const createSessionStore = (
         });
       },
 
-      restoreItems: (items, preserveQueue = false) => {
+      restoreItems: (items, preserveQueue = false, replay) => {
         dropPendingChunks();
         actions.resetSteering();
-        set({ performanceTotals: undefined, historyPreview: undefined });
         interruptedPrompt = null;
         cancelledByUser = false;
         queueWasPaused = false;
@@ -2146,7 +2148,7 @@ export const createSessionStore = (
         actions.resetModelSelection();
         set({ pendingModeId: null });
         stopIdleTimer();
-        historyReplaySessionId = null;
+        historyReplaySessionId = replay?.sessionId ?? null;
         replayCursors = undefined;
         openReplayUser = null;
         openAssistantId = null;
@@ -2154,6 +2156,8 @@ export const createSessionStore = (
         openThoughtId = null;
         set({
           items: snapshotItems(items),
+          performanceTotals: undefined,
+          historyPreview: replay?.preview,
           forkCursors: undefined,
           ...(preserveQueue ? {} : { queuedPrompts: [], queuePaused: false }),
           isAgentRunning: false,
@@ -2255,11 +2259,12 @@ export const createSessionStore = (
     };
   });
   function persistQueue() {
-    const { queueStorageScope, queuedPrompts, queueSaveError } =
+    const { queueStorageScope, queuedPrompts } =
       store.getState();
     if (!queueStorageScope) return;
     const finish = (error: string | null) => {
-      if (store.getState().queueStorageScope === queueStorageScope && (error || queueSaveError))
+      const current = store.getState();
+      if (current.queueStorageScope === queueStorageScope && current.queueSaveError !== error)
         store.setState({ queueSaveError: error });
     };
     const message = (error: unknown) => "待发送消息未保存，关闭后可能丢失：" + String(error);
