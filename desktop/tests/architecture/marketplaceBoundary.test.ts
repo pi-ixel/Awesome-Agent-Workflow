@@ -28,3 +28,16 @@ it("企业市场只通过注册的专用原生命令访问", () => {
     /\bfetch\s*\(|apiFetch|X-Auth-Token|@tauri-apps/,
   );
 });
+
+it("企业市场与本地 MCP 共用列表行和右侧详情容器", () => {
+  for (const path of [
+    "src/plugins/marketplace/ui/MarketPage.tsx",
+    "src/plugins/mcp/ui/McpView.tsx",
+  ]) {
+    const view = readFileSync(path, "utf8");
+    expect(view).toContain("shared/ui/CapabilityListRow.tsx");
+    expect(view).toContain("<CapabilityListRow");
+    expect(view).toContain("shared/ui/controls/EdgeDrawer.tsx");
+    expect(view).toContain("<EdgeDrawer");
+  }
+});

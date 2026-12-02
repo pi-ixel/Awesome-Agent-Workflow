@@ -1,23 +1,25 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type {
   MarketplaceDetail,
   MarketplaceEntry,
   MarketplaceHost,
   MarketplaceKind,
+  MarketplacePage,
   MarketplacePreview,
   MarketplaceSession,
 } from "../../../contracts/marketplace/types.ts";
 import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { useFeedback } from "../../../shared/ui/feedback.ts";
+import { CapabilityListRow } from "../../../shared/ui/CapabilityListRow.tsx";
+import { EdgeDrawer } from "../../../shared/ui/controls/EdgeDrawer.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
-  CapabilityCard,
-  capabilityGridClass,
-} from "../../../shared/ui/CapabilityCard.tsx";
-import {
-  ArrowLeftIcon,
+  ArrowDownToLineIcon,
   PlugIcon,
   SkillIcon,
+  StarOutlineIcon,
+  XIcon,
 } from "../../../shared/ui/icons.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 
@@ -27,7 +29,9 @@ interface Props {
   checkCodeAgent: () => Promise<boolean>;
   onConfigure: () => void;
   initialKeyword?: string;
+  initialPage?: number;
   onSearch: (keyword: string) => void;
+  onPageChange?: (page: number) => void;
   onInstalled: () => void;
   onViewLocal: (name: string) => void;
 }
@@ -35,23 +39,40 @@ interface Props {
 type Operation = "list" | "detail" | "prepare" | "install";
 type MarketError = { code: string; message: string };
 
-async function restoreList(
+type Catalog = MarketplacePage & { page: number };
+const numberFormat = new Intl.NumberFormat("zh-CN");
+
+async function readPage(
   opened: MarketplaceSession,
   query: string,
-  through: number,
-) {
-  const entries = new Map<string, MarketplaceEntry>();
-  let page = 0;
-  let more = true;
-  while (page < through && more) {
-    page++;
-    const result = await opened.list(query, page);
-    for (const entry of result.entries) {
-      if (!entries.has(entry.id)) entries.set(entry.id, entry);
-    }
-    more = result.more;
+  page: number,
+): Promise<Catalog> {
+  const result = await opened.list(query, page);
+  if (page > 1 && !result.entries.length) {
+    const lastPage =
+      result.total === null
+        ? page - 1
+        : Math.max(1, Math.ceil(result.total / result.pageSize));
+    if (lastPage < page)
+      return { ...(await opened.list(query, lastPage)), page: lastPage };
   }
-  return { entries, page, more };
+  return { ...result, page };
+}
+
+function pageNumbers(
+  page: number,
+  totalPages: number | null,
+): (number | "left" | "right")[] {
+  if (totalPages === null) return [page];
+  const pages = [...new Set([1, page - 1, page, page + 1, totalPages])]
+    .filter((number) => number >= 1 && number <= totalPages)
+    .sort((a, b) => a - b);
+  return pages.flatMap<number | "left" | "right">((number, index) => {
+    const previous = pages[index - 1];
+    if (previous === undefined || number - previous === 1) return [number];
+    if (number - previous === 2) return [number - 1, number];
+    return [number === totalPages ? "right" : "left", number];
+  });
 }
 
 function normalizeError(error: unknown): MarketError {
@@ -74,7 +95,9 @@ export function MarketPage({
   checkCodeAgent,
   onConfigure,
   initialKeyword = "",
+  initialPage = 1,
   onSearch,
+  onPageChange,
   onInstalled,
   onViewLocal,
 }: Props) {
@@ -83,16 +106,20 @@ export function MarketPage({
   const installation = useRef<Promise<void> | null>(null);
   const listOpener = useRef<HTMLButtonElement | null>(null);
   const detailHeading = useRef<HTMLHeadingElement | null>(null);
-  const openingKeyword = useRef(initialKeyword);
+  const catalogScroll = useRef<HTMLDivElement | null>(null);
+  const opening = useRef({
+    keyword: initialKeyword,
+    page: initialPage,
+    onPageChange,
+  });
+  const detailId = useId();
   const currentOperation = useRef<Operation | null>("list");
   const live = useRef(false);
   const [recover, setRecover] = useState<(() => void) | null>(null);
   const [busy, setBusy] = useState<Operation | null>("list");
   const [keyword, setKeyword] = useState(initialKeyword);
   const [query, setQuery] = useState(initialKeyword);
-  const [items, setItems] = useState<MarketplaceEntry[]>([]);
-  const [page, setPage] = useState(1);
-  const [more, setMore] = useState(false);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [selected, setSelected] = useState<MarketplaceEntry | null>(null);
   const [detail, setDetail] = useState<MarketplaceDetail | null>(null);
   const [draft, setDraft] = useState<MarketplacePreview | null>(null);
@@ -101,6 +128,12 @@ export function MarketPage({
   const [error, setError] = useState<MarketError | null>(null);
   const title = kind === "skill" ? "技能企业市场" : "MCP 企业市场";
   const CategoryIcon = kind === "skill" ? SkillIcon : PlugIcon;
+  const page = catalog?.page ?? 1;
+  const total = catalog?.total ?? null;
+  const totalPages =
+    catalog && total !== null
+      ? Math.max(page, Math.ceil(total / catalog.pageSize))
+      : null;
 
   useEffect(() => {
     live.current = true;
@@ -112,12 +145,14 @@ export function MarketPage({
       .then((opened) => {
         if (!active) return;
         setBusy("list");
-        return opened.list(openingKeyword.current, 1);
+        const { keyword, page } = opening.current;
+        return readPage(opened, keyword, page);
       })
       .then((response) => {
         if (!active || !response) return;
-        setItems(response.entries);
-        setMore(response.more);
+        setCatalog(response);
+        if (response.page !== opening.current.page)
+          opening.current.onPageChange?.(response.page);
       })
       .catch((error: unknown) => {
         if (active) setError(normalizeError(error));
@@ -159,9 +194,8 @@ export function MarketPage({
 
   function resetCatalog(value: string) {
     setQuery(value);
-    setItems([]);
-    setPage(1);
-    setMore(false);
+    setCatalog(null);
+    onPageChange?.(1);
     setSelected(null);
     setDetail(null);
     setDraft(null);
@@ -204,11 +238,8 @@ export function MarketPage({
             setBusy("list");
             try {
               const opened = await pending;
-              const result = await opened.list(reloadKeyword, 1);
-              if (isCurrent()) {
-                setItems(result.entries);
-                setMore(result.more);
-              }
+              const result = await readPage(opened, reloadKeyword, 1);
+              if (isCurrent()) setCatalog(result);
             } catch (reloadError: unknown) {
               if (isCurrent()) setError(normalizeError(reloadError));
             }
@@ -229,50 +260,26 @@ export function MarketPage({
     if (operation === "install") installation.current = task;
   }
 
-  function loadList(
-    value: string,
-    requestedPage: number,
-    restoreAccess = false,
-  ) {
+  function loadList(value: string, requestedPage: number) {
+    if (currentOperation.current) return;
+    closeDetail(false);
     run(
       "list",
-      async (opened) => {
-        if (restoreAccess) {
-          const restored = await restoreList(opened, value, requestedPage);
-          return {
-            entries: [...restored.entries.values()],
-            page: restored.page,
-            more: restored.more,
-          };
-        }
-        const response = await opened.list(value, requestedPage);
-        return {
-          entries: response.entries,
-          page: requestedPage,
-          more: response.more,
-        };
-      },
+      (opened) => readPage(opened, value, requestedPage),
       (response) => {
-        setItems((previous) =>
-          requestedPage === 1 || restoreAccess
-            ? response.entries
-            : [
-                ...previous,
-                ...response.entries.filter(
-                  (entry) => !previous.some(({ id }) => id === entry.id),
-                ),
-              ],
-        );
+        setCatalog(response);
         setQuery(value);
-        setPage(response.page);
-        setMore(response.more);
+        onPageChange?.(response.page);
+        if (catalogScroll.current) catalogScroll.current.scrollTop = 0;
       },
-      () => loadList(value, requestedPage, true),
+      () => loadList(value, requestedPage),
       value,
     );
   }
 
   function openDetail(item: MarketplaceEntry, restoreAccess = false) {
+    if (currentOperation.current) return;
+    discardPreview();
     setSelected(item);
     setDetail(null);
     setDraft(null);
@@ -282,19 +289,28 @@ export function MarketPage({
       async (opened) => {
         // 授权恢复后，以当前身份的列表重新确认条目仍然可见。
         const restored = restoreAccess
-          ? await restoreList(opened, query, page)
+          ? await readPage(opened, query, page)
           : undefined;
-        if (restored && !restored.entries.has(item.id))
-          throw Object.assign(new Error("当前身份无法从市场列表访问此条目"), {
-            code: "forbidden",
-          });
-        return { detail: await opened.detail(item.id), restored };
+        const accessible =
+          restored?.entries.some(({ id }) => id === item.id) ?? true;
+        return {
+          detail: accessible ? await opened.detail(item.id) : null,
+          restored,
+        };
       },
       ({ detail, restored }) => {
         if (restored) {
-          setItems([...restored.entries.values()]);
-          setPage(restored.page);
-          setMore(restored.more);
+          setCatalog(restored);
+          onPageChange?.(restored.page);
+        }
+        if (!detail) {
+          setSelected(null);
+          setError({
+            code: "forbidden",
+            message: "当前身份无法从市场列表访问此条目",
+          });
+          setRecover(null);
+          return;
         }
         setDetail(detail);
       },
@@ -311,17 +327,19 @@ export function MarketPage({
     );
   }
 
-  function back() {
-    if (busy) return;
+  function discardPreview() {
+    if (!draft) return;
+    void session.current
+      ?.then((opened) => opened.discard(draft.id))
+      .catch(() => {});
+    setDraft(null);
+  }
+
+  function closeDetail(restoreFocus = true) {
     setError(null);
     setRecover(null);
-    if (draft) {
-      void session.current
-        ?.then((opened) => opened.discard(draft.id))
-        .catch(() => {});
-      setDraft(null);
-      return;
-    }
+    discardPreview();
+    if (!restoreFocus) listOpener.current = null;
     setSelected(null);
     setDetail(null);
   }
@@ -343,63 +361,64 @@ export function MarketPage({
     );
   }
 
+  const notice = (busy || error) && (
+    <div className="space-y-2">
+      {!!busy && (
+        <span
+          role="status"
+          className="inline-flex items-center gap-2 text-ui-sm text-ink-mute"
+        >
+          <Spinner className="ui-icon-14" />
+          {busy === "install"
+            ? "正在写入本地"
+            : busy === "prepare"
+              ? "正在预检"
+              : "正在加载"}
+        </span>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-control bg-warn-bg p-3 text-ui-sm text-warn-ink"
+        >
+          <span>{error.message}</span>
+          {(recover || !selected) && (
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              onClick={recover ?? (() => loadList(query, 1))}
+            >
+              {error.code === "login" || error.code === "codeagent_login"
+                ? "授权后重试"
+                : "重试"}
+            </ActionButton>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <section
       aria-label={title}
-      className="h-full min-h-0 overflow-auto bg-base"
+      className="@container h-full min-h-0 bg-base"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !selected || busy) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeDetail();
+      }}
     >
-      <div className="mx-auto w-full max-w-[112rem] px-6 pb-5">
-        {selected && !draft && (
-          <ActionButton
-            tone="ghost"
-            size="compact"
-            onClick={back}
-            disabled={!!busy}
-            className="mt-3"
-            leadingIcon={<ArrowLeftIcon className="ui-icon-14" />}
-          >
-            返回市场
-          </ActionButton>
-        )}
-        {(busy || error) && (
-          <div className="pt-3">
-            {!!busy && (
-              <span
-                role="status"
-                className="inline-flex items-center gap-2 text-ui-sm text-ink-mute"
-              >
-                <Spinner className="ui-icon-14" />
-                {busy === "install"
-                  ? "正在写入本地"
-                  : busy === "prepare"
-                    ? "正在预检"
-                    : "正在加载"}
-              </span>
-            )}
-            {error && (
-              <div
-                role="alert"
-                className="flex items-center justify-between gap-3 rounded-control bg-warn-bg p-3 text-ui-sm text-warn-ink"
-              >
-                <span>{error.message}</span>
-                {(recover || !selected) && (
-                  <ActionButton
-                    tone="secondary"
-                    size="compact"
-                    onClick={recover ?? (() => loadList(query, 1))}
-                  >
-                    {error.code === "login" || error.code === "codeagent_login"
-                      ? "授权后重试"
-                      : "重试"}
-                  </ActionButton>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-        <section aria-label="市场列表" hidden={!!selected}>
+      <div
+        className={`relative flex h-full min-h-0 min-w-0 overflow-hidden [--market-drawer-width:min(46%,40rem)] ${selected ? "@min-[48rem]:pr-(--market-drawer-width)" : ""}`}
+      >
+        <section
+          aria-label="市场列表"
+          ref={catalogScroll}
+          className="mx-auto h-full w-full min-w-0 max-w-[608px] space-y-3 overflow-auto px-4 py-4 @min-[36rem]:px-6"
+        >
           <form
-            className="flex max-w-lg items-center gap-2 py-4"
+            className="flex items-center gap-2 border-b border-line pb-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (currentOperation.current) return;
@@ -424,165 +443,337 @@ export function MarketPage({
               搜索
             </ActionButton>
           </form>
-          {!items.length && !busy && !error && (
+          {!selected && notice}
+          {catalog && !catalog.entries.length && !busy && !error && (
             <p className="py-6 text-ui-sm text-ink-mute">没有匹配的条目。</p>
           )}
-          {error?.code !== "login" && items.length > 0 && (
-            <div className={`${capabilityGridClass} pb-3`}>
-              {items.map((item) => (
-                <CapabilityCard
+          {error?.code !== "login" && !!catalog?.entries.length && (
+            <ul aria-label="市场条目" className="space-y-2">
+              {catalog.entries.map((item) => (
+                <CapabilityListRow
                   key={item.id}
                   name={item.name}
-                  description={item.description}
-                  metadata={[item.publisher, item.version]
+                  labelDetail={[item.publisher, item.version]
                     .filter(Boolean)
                     .join(" · ")}
-                  icon={<CategoryIcon className="ui-icon-16" />}
-                  isEnabled={false}
-                  detailDisabled={!!busy}
-                  onDetail={(button) => {
-                    listOpener.current = button;
-                    openDetail(item);
+                  description={item.description}
+                  metadata={
+                    (item.categories.length > 0 || item.tags.length > 0) && (
+                      <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-ui-caption text-ink-mute">
+                        {!!item.categories.length && (
+                          <span
+                            className="max-w-full truncate font-medium"
+                            data-hint={item.categories.join(" / ")}
+                          >
+                            {item.categories[0]}
+                            {item.categories.length > 1
+                              ? ` +${item.categories.length - 1}`
+                              : ""}
+                          </span>
+                        )}
+                        {item.tags.slice(0, 3).map((tag) => (
+                          <span
+                            key={tag}
+                            className="max-w-full truncate rounded-control bg-raised px-1.5"
+                            data-hint={tag}
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                        {item.tags.length > 3 && (
+                          <span data-hint={item.tags.join("、")}>
+                            +{item.tags.length - 3}
+                          </span>
+                        )}
+                      </span>
+                    )
+                  }
+                  summary={
+                    <span className="flex shrink-0 flex-col items-end gap-0.5 text-ui-caption text-ink-mute tabular-nums">
+                      {item.downloads !== null && (
+                        <span className="inline-flex items-center gap-1">
+                          <ArrowDownToLineIcon className="ui-icon-12" />
+                          <span>
+                            下载 {numberFormat.format(item.downloads)}
+                          </span>
+                        </span>
+                      )}
+                      {item.rating !== null && (
+                        <span className="inline-flex items-center gap-1">
+                          <StarOutlineIcon className="ui-icon-12" />
+                          <span>评分 {numberFormat.format(item.rating)}</span>
+                        </span>
+                      )}
+                    </span>
+                  }
+                  icon={
+                    <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
+                      <CategoryIcon className="ui-icon-16" />
+                    </span>
+                  }
+                  isSelected={selected?.id === item.id}
+                  detailsId={detailId}
+                  disabled={!!busy}
+                  onSelect={(event) => {
+                    if (selected?.id === item.id) closeDetail();
+                    else {
+                      listOpener.current = event.currentTarget;
+                      openDetail(item);
+                    }
                   }}
                 />
               ))}
-            </div>
+            </ul>
           )}
-          {more && error?.code !== "login" && (
-            <ActionButton
-              tone="secondary"
-              size="compact"
-              disabled={!!busy}
-              onClick={() => loadList(query, page + 1)}
-            >
-              加载更多
-            </ActionButton>
+          {catalog && error?.code !== "login" && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-ui-caption text-ink-mute" role="status">
+                {total === null
+                  ? `第 ${page} 页`
+                  : `共 ${numberFormat.format(total)} 条`}
+              </span>
+              {(page > 1 || catalog.more || (totalPages ?? 0) > 1) && (
+                <nav
+                  aria-label="市场分页"
+                  className="ml-auto flex flex-wrap items-center gap-1"
+                >
+                  <ActionButton
+                    tone="secondary"
+                    size="compact"
+                    disabled={!!busy || page === 1}
+                    onClick={() => loadList(query, page - 1)}
+                  >
+                    上一页
+                  </ActionButton>
+                  {pageNumbers(page, totalPages).map((number) =>
+                    typeof number === "number" ? (
+                      <ActionButton
+                        key={number}
+                        tone={number === page ? "primary" : "secondary"}
+                        size="compact"
+                        aria-label={`第 ${number} 页`}
+                        aria-current={number === page ? "page" : undefined}
+                        disabled={!!busy}
+                        onClick={() => {
+                          if (number !== page) loadList(query, number);
+                        }}
+                      >
+                        {number}
+                      </ActionButton>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        key={number}
+                        className="px-1 text-ink-mute"
+                      >
+                        …
+                      </span>
+                    ),
+                  )}
+                  <ActionButton
+                    tone="secondary"
+                    size="compact"
+                    disabled={
+                      !!busy ||
+                      !(totalPages === null ? catalog.more : page < totalPages)
+                    }
+                    onClick={() => loadList(query, page + 1)}
+                  >
+                    下一页
+                  </ActionButton>
+                </nav>
+              )}
+            </div>
           )}
         </section>
-        {detail && (
-          <section aria-label="市场详情" className="space-y-4 py-4 text-ui-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
-                  <CategoryIcon className="ui-icon-16" />
-                </span>
-                <h3
-                  ref={detailHeading}
-                  tabIndex={-1}
-                  className="text-ui-lg font-semibold text-ink [overflow-wrap:anywhere]"
-                >
-                  {detail.entry.name}
-                </h3>
-              </div>
-              {!draft &&
-                !installed &&
-                !detail.incompatible &&
-                (agentReady === false ? (
-                  <ActionButton
-                    tone="secondary"
-                    size="compact"
-                    onClick={onConfigure}
-                  >
-                    请先配置 CodeAgent
-                  </ActionButton>
-                ) : (
-                  <ActionButton
-                    tone="primary"
-                    size="compact"
-                    onClick={() => preview(detail.entry)}
-                    disabled={!!busy || !agentReady || error?.code === "login"}
-                  >
-                    {kind === "skill" ? "安装到 CodeAgent" : "导入到 CodeAgent"}
-                  </ActionButton>
-                ))}
-            </div>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-ink-mute">
-              <dt>发布商</dt>
-              <dd>{detail.entry.publisher || "未提供"}</dd>
-              <dt>版本</dt>
-              <dd>{detail.entry.version || "未提供"}</dd>
-              <dt>安装目标</dt>
-              <dd>
-                {kind === "skill"
-                  ? "CodeAgent 用户技能库"
-                  : "CodeAgent · Managed MCP"}
-              </dd>
-            </dl>
-            {draft ? (
-              <section
-                aria-label="安装确认"
-                className="space-y-3 rounded-control border border-line p-4"
-              >
-                <p className="font-semibold text-ok-ink">预检通过</p>
-                <p className="break-all text-ink-mute">{draft.target}</p>
-                {draft.endpoint && (
-                  <p className="break-all text-ink-mute">{draft.endpoint}</p>
-                )}
-                {!!draft.credentials.length && (
-                  <p className="text-ink-mute">
-                    导入后配置本地凭据 {draft.credentials.join("、")}
-                  </p>
-                )}
-                {!!draft.files.length && (
-                  <Disclosure
-                    summary={`查看文件清单（${draft.files.length} 项）`}
-                  >
-                    <ul className="my-2 max-h-52 overflow-auto text-ink-mute">
-                      {draft.files.map((file) => (
-                        <li key={file} className="break-all">
-                          {file}
-                        </li>
-                      ))}
-                    </ul>
-                  </Disclosure>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <ActionButton
-                    tone="secondary"
-                    onClick={back}
-                    disabled={!!busy}
-                  >
-                    取消预检
-                  </ActionButton>
-                  <ActionButton
-                    tone="primary"
-                    disabled={!!busy}
-                    onClick={() => commit(draft)}
-                  >
-                    {kind === "skill" ? "确认安装" : "确认导入"}
-                  </ActionButton>
-                </div>
-              </section>
-            ) : (
+        <EdgeDrawer
+          id={detailId}
+          aria-label="市场详情"
+          side="right"
+          open={!!selected}
+          visible={!!selected}
+          sliding={!!selected}
+          className="z-10 w-[min(94%,26rem)] min-w-0 flex-col border-l border-line bg-surface shadow-floating @min-[48rem]:w-(--market-drawer-width) @min-[48rem]:shadow-none"
+        >
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2">
+            <span className="text-ui-sm text-ink-mute">条目详情</span>
+            <IconButton
+              aria-label="关闭详情"
+              disabled={!!busy}
+              onClick={() => closeDetail()}
+            >
+              <XIcon className="ui-icon-16" />
+            </IconButton>
+          </header>
+          <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 text-ui-sm">
+            {selected && notice}
+            {detail && (
               <>
-                {detail.content && (
-                  <p className="whitespace-pre-wrap break-words text-ink-mute">
-                    {detail.content}
-                  </p>
-                )}
-                {installed ? (
-                  <>
-                    <p role="status" className="text-ok-ink">
-                      {kind === "skill" ? "已安装" : "已导入 · 禁用"} ·{" "}
-                      {installed}
-                    </p>
-                    <ActionButton
-                      tone="secondary"
-                      size="compact"
-                      onClick={() => onViewLocal(installed)}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
+                      <CategoryIcon className="ui-icon-16" />
+                    </span>
+                    <h3
+                      ref={detailHeading}
+                      tabIndex={-1}
+                      className="text-ui-lg font-semibold text-ink [overflow-wrap:anywhere]"
                     >
-                      查看本地条目
-                    </ActionButton>
-                  </>
+                      {detail.entry.name}
+                    </h3>
+                  </div>
+                  {!draft &&
+                    !installed &&
+                    !detail.incompatible &&
+                    (agentReady === false ? (
+                      <ActionButton
+                        tone="secondary"
+                        size="compact"
+                        onClick={onConfigure}
+                      >
+                        请先配置 CodeAgent
+                      </ActionButton>
+                    ) : (
+                      <ActionButton
+                        tone="primary"
+                        size="compact"
+                        onClick={() => preview(detail.entry)}
+                        disabled={
+                          !!busy || !agentReady || error?.code === "login"
+                        }
+                      >
+                        {kind === "skill"
+                          ? "安装到 CodeAgent"
+                          : "导入到 CodeAgent"}
+                      </ActionButton>
+                    ))}
+                </div>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-ink-mute">
+                  <dt>发布商</dt>
+                  <dd>{detail.entry.publisher || "未提供"}</dd>
+                  <dt>版本</dt>
+                  <dd>{detail.entry.version || "未提供"}</dd>
+                  <dt>安装目标</dt>
+                  <dd>
+                    {kind === "skill" ? "CodeAgent 用户技能库" : "CodeAgent"}
+                  </dd>
+                  {!!detail.entry.categories.length && (
+                    <>
+                      <dt>分类</dt>
+                      <dd className="break-words">
+                        {detail.entry.categories.join(" / ")}
+                      </dd>
+                    </>
+                  )}
+                  {!!detail.entry.tags.length && (
+                    <>
+                      <dt>标签</dt>
+                      <dd className="break-words">
+                        {detail.entry.tags.join("、")}
+                      </dd>
+                    </>
+                  )}
+                  {detail.entry.downloads !== null && (
+                    <>
+                      <dt>下载量</dt>
+                      <dd>{numberFormat.format(detail.entry.downloads)}</dd>
+                    </>
+                  )}
+                  {detail.entry.rating !== null && (
+                    <>
+                      <dt>评分</dt>
+                      <dd>{numberFormat.format(detail.entry.rating)}</dd>
+                    </>
+                  )}
+                </dl>
+                {draft ? (
+                  <section
+                    aria-label="安装确认"
+                    className="space-y-3 rounded-control border border-line p-4"
+                  >
+                    <p className="font-semibold text-ok-ink">预检通过</p>
+                    <p className="break-all text-ink-mute">{draft.target}</p>
+                    {draft.endpoint && (
+                      <p className="break-all text-ink-mute">
+                        {draft.endpoint}
+                      </p>
+                    )}
+                    {!!draft.command?.length && (
+                      <code className="block break-all text-ink-mute">
+                        {draft.command
+                          .map((arg) =>
+                            /\s/.test(arg) ? JSON.stringify(arg) : arg,
+                          )
+                          .join(" ")}
+                      </code>
+                    )}
+                    {!!draft.credentials.length && (
+                      <p className="text-ink-mute">
+                        导入后配置本地凭据 {draft.credentials.join("、")}
+                      </p>
+                    )}
+                    {!!draft.files.length && (
+                      <Disclosure
+                        summary={`查看文件清单（${draft.files.length} 项）`}
+                      >
+                        <ul className="my-2 max-h-52 overflow-auto text-ink-mute">
+                          {draft.files.map((file) => (
+                            <li key={file} className="break-all">
+                              {file}
+                            </li>
+                          ))}
+                        </ul>
+                      </Disclosure>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ActionButton
+                        tone="secondary"
+                        onClick={discardPreview}
+                        disabled={!!busy}
+                      >
+                        取消预检
+                      </ActionButton>
+                      <ActionButton
+                        tone="primary"
+                        disabled={!!busy}
+                        onClick={() => commit(draft)}
+                      >
+                        {kind === "skill" ? "确认安装" : "确认导入"}
+                      </ActionButton>
+                    </div>
+                  </section>
                 ) : (
-                  detail.incompatible && (
-                    <p className="text-warn-ink">{detail.incompatible}</p>
-                  )
+                  <>
+                    {detail.content && (
+                      <p className="whitespace-pre-wrap break-words text-ink-mute">
+                        {detail.content}
+                      </p>
+                    )}
+                    {installed ? (
+                      <>
+                        <p role="status" className="text-ok-ink">
+                          {kind === "skill" ? "已安装" : "已导入 · 禁用"} ·{" "}
+                          {installed}
+                        </p>
+                        <ActionButton
+                          tone="secondary"
+                          size="compact"
+                          onClick={() => onViewLocal(installed)}
+                        >
+                          查看本地条目
+                        </ActionButton>
+                      </>
+                    ) : (
+                      detail.incompatible && (
+                        <p className="text-warn-ink">{detail.incompatible}</p>
+                      )
+                    )}
+                  </>
                 )}
               </>
             )}
-          </section>
-        )}
+          </div>
+        </EdgeDrawer>
       </div>
     </section>
   );

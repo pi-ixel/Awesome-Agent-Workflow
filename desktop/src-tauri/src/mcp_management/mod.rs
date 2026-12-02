@@ -317,9 +317,23 @@ fn codeagent_home(app: &AppHandle) -> Result<PathBuf> {
     app.path().home_dir().map_err(|_| "无法定位 CodeAgent 用户目录".into())
 }
 
-pub(crate) use managed::{
-    Definition as MarketplaceDefinition, ImportPlan as MarketplaceImportPlan,
-};
+#[derive(Clone)]
+pub(crate) enum MarketplaceDefinition {
+    Http(managed::Definition),
+    Stdio {
+        name: String,
+        command: String,
+        args: Vec<String>,
+    },
+}
+
+pub(crate) enum MarketplaceImportPlan {
+    Managed(managed::ImportPlan),
+    Stdio {
+        revision: String,
+        draft: native::Draft,
+    },
+}
 
 pub(crate) fn marketplace_credential() -> Result<Option<String>> {
     #[cfg(windows)]
@@ -333,12 +347,37 @@ pub(crate) fn marketplace_mcp_preview(
     root: &Path,
     definition: MarketplaceDefinition,
 ) -> Result<MarketplaceImportPlan> {
-    let excluded = codeagent::user_mcp_names(home)?;
-    let plan = managed::preview_install(root, "codeagent".into(), vec![definition], &excluded)?;
-    if plan.marketplace_name().is_none() {
-        return Err("CodeAgent 已有同名 MCP，或配置不符合导入条件".into());
+    match definition {
+        MarketplaceDefinition::Http(definition) => {
+            let excluded = codeagent::user_mcp_names(home)?;
+            let plan =
+                managed::preview_install(root, "codeagent".into(), vec![definition], &excluded)?;
+            if plan.marketplace_name().is_none() {
+                return Err("CodeAgent 已有同名 MCP，或配置不符合导入条件".into());
+            }
+            Ok(MarketplaceImportPlan::Managed(plan))
+        }
+        MarketplaceDefinition::Stdio {
+            name,
+            command,
+            args,
+        } => {
+            if managed::has_global_name(root, "codeagent", &name)? {
+                return Err("CodeAgent 已有同名托管 MCP".into());
+            }
+            let draft = native::Draft {
+                name,
+                command: Some(command),
+                args: Some(args),
+                transport: "stdio".into(),
+                cwd: None,
+                url: None,
+                secret_changes: BTreeMap::new(),
+            };
+            let revision = codeagent::preview_marketplace_stdio(home, &draft)?;
+            Ok(MarketplaceImportPlan::Stdio { revision, draft })
+        }
     }
-    Ok(plan)
 }
 
 pub(crate) fn marketplace_mcp_install(
@@ -346,15 +385,27 @@ pub(crate) fn marketplace_mcp_install(
     root: &Path,
     plan: MarketplaceImportPlan,
 ) -> Result<String> {
-    let excluded = codeagent::user_mcp_names(home)?;
-    let name = plan.marketplace_name().ok_or("MCP 预检未通过")?;
-    if excluded.iter().any(|existing| existing == name) {
-        return Err("CodeAgent 已有同名原生 MCP".into());
+    match plan {
+        MarketplaceImportPlan::Managed(plan) => {
+            let excluded = codeagent::user_mcp_names(home)?;
+            let name = plan.marketplace_name().ok_or("MCP 预检未通过")?;
+            if excluded.iter().any(|existing| existing == name) {
+                return Err("CodeAgent 已有同名原生 MCP".into());
+            }
+            let result = managed::commit_install_with_state(root, plan, &excluded, false)?;
+            result
+                .marketplace_name()
+                .ok_or("MCP 未导入，请重新预检".into())
+        }
+        MarketplaceImportPlan::Stdio { revision, draft } => {
+            if managed::has_global_name(root, "codeagent", &draft.name)? {
+                return Err("CodeAgent 已有同名托管 MCP".into());
+            }
+            let name = draft.name.clone();
+            codeagent::install_marketplace_stdio(home, &revision, draft)?;
+            Ok(name)
+        }
     }
-    let result = managed::commit_install_with_state(root, plan, &excluded, false)?;
-    result
-        .marketplace_name()
-        .ok_or("MCP 未导入，请重新预检".into())
 }
 
 #[tauri::command]

@@ -23,6 +23,7 @@ export const inject = ["skills", "workbench"];
 interface MarketNavigation {
   readonly view: CapabilityView;
   readonly keyword: string;
+  readonly page: number;
   readonly localRevision: number;
   readonly selection?: { name: string; revision: number };
 }
@@ -30,6 +31,7 @@ interface MarketNavigation {
 const initialMarket: MarketNavigation = {
   view: "local",
   keyword: "",
+  page: 1,
   localRevision: 0,
 };
 
@@ -173,10 +175,15 @@ export function apply(ctx: Context): void {
                 onChange: (view) => updateMarket(kind, () => ({ view })),
                 content: (
                   <MarketPage
+                    key={kind}
                     kind={kind}
                     initialKeyword={market.keyword}
+                    initialPage={market.page}
                     onSearch={(keyword) =>
-                      updateMarket(kind, () => ({ keyword }))
+                      updateMarket(kind, () => ({ keyword, page: 1 }))
+                    }
+                    onPageChange={(page) =>
+                      updateMarket(kind, () => ({ page }))
                     }
                     onInstalled={() =>
                       updateMarket(kind, ({ localRevision }) => ({

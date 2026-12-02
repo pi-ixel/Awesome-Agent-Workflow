@@ -20,11 +20,32 @@ for (const kind of ["skill", "mcp"] as const) {
     const secondCard = market.getByRole("article", { name: "会议纪要" });
     await expect(firstCard).toContainText("示例发布商 · 1.0.0");
     await expect(firstCard).toContainText("查找和整理说明文档。");
+    await expect(firstCard).toContainText("知识管理");
+    await expect(firstCard).toContainText("下载 1,284");
+    await expect(firstCard).toContainText("评分 4.8");
     await expect(async () => {
       const first = (await firstCard.boundingBox())!;
       const second = (await secondCard.boundingBox())!;
-      expect(second.x).toBeGreaterThan(first.x);
-      expect(second.y).toBeCloseTo(first.y);
+      expect(second.x).toBeCloseTo(first.x);
+      expect(second.y).toBeGreaterThan(first.y);
+    }).toPass();
+    await market.getByRole("button", { name: "第 2 页", exact: true }).click();
+    await expect(firstCard).toBeHidden();
+    await expect(
+      market.getByRole("article", { name: "知识库检索" }),
+    ).toBeVisible();
+    await market.getByRole("button", { name: "上一页", exact: true }).click();
+    await expect(firstCard).toBeVisible();
+    const openDetail = market.getByRole("button", { name: /示例条目/ });
+    const drawer = market.getByRole("complementary", { name: "市场详情" });
+    await openDetail.click();
+    await expect(
+      drawer.getByRole("heading", { name: "示例条目" }),
+    ).toBeFocused();
+    await expect(async () => {
+      const row = (await firstCard.boundingBox())!;
+      const details = (await drawer.boundingBox())!;
+      expect(row.x + row.width).toBeLessThanOrEqual(details.x);
     }).toPass();
     await page.setViewportSize({ width: 520, height: 520 });
     await expect(async () => {
@@ -33,12 +54,13 @@ for (const kind of ["skill", "mcp"] as const) {
       expect(second.x).toBeCloseTo(first.x);
       expect(second.y).toBeGreaterThan(first.y);
     }).toPass();
-    const openDetail = market.getByRole("button", { name: /示例条目/ });
-    await openDetail.click();
-    await expect(
-      market.getByRole("heading", { name: "示例条目" }),
-    ).toBeFocused();
-    await market.getByRole("button", { name: "返回市场" }).click();
+    await expect(async () => {
+      const row = (await firstCard.boundingBox())!;
+      const details = (await drawer.boundingBox())!;
+      expect(row.x + row.width).toBeGreaterThan(details.x);
+    }).toPass();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
     await expect(openDetail).toBeFocused();
     await openDetail.click();
     await market.getByRole("button", { name: /到 CodeAgent/ }).click();
@@ -46,7 +68,7 @@ for (const kind of ["skill", "mcp"] as const) {
       name: kind === "skill" ? "确认安装" : "确认导入",
     });
     await expect(confirm).toBeVisible();
-    const box = await market.boundingBox();
+    const box = await drawer.boundingBox();
     expect(box?.width).toBeLessThanOrEqual(520);
     expect(box?.height).toBeLessThanOrEqual(520);
     if (kind === "skill") {

@@ -43,15 +43,39 @@ const catalog: SkillCatalog = {
 };
 
 it("通过原生宿主在技能和 MCP 管理页挂载企业市场入口", async () => {
-  const invoke = vi.fn((command: string) => {
-    if (command === "skill_library_list") return Promise.resolve(catalog);
-    if (command === "codeagent_credit_quota")
-      return Promise.resolve({ status: "signInRequired" });
-    if (command === "marketplace_open") return Promise.resolve(7);
-    if (command === "marketplace_list")
-      return Promise.resolve({ entries: [], more: false });
-    return Promise.resolve(null);
-  });
+  const invoke = vi.fn(
+    (command: string, args?: { keyword?: string; page?: number }) => {
+      if (command === "skill_library_list") return Promise.resolve(catalog);
+      if (command === "codeagent_credit_quota")
+        return Promise.resolve({ status: "signInRequired" });
+      if (command === "marketplace_open") return Promise.resolve(7);
+      if (command === "marketplace_list") {
+        const page = args?.page ?? 1;
+        const hasResults = args?.keyword === "资料";
+        return Promise.resolve({
+          entries: hasResults
+            ? [
+                {
+                  id: `sample-${page}`,
+                  name: `资料工具 ${page}`,
+                  description: "",
+                  publisher: "",
+                  version: "",
+                  tags: [],
+                  categories: [],
+                  downloads: null,
+                  rating: null,
+                },
+              ]
+            : [],
+          more: hasResults && page === 1,
+          total: hasResults ? 25 : 0,
+          pageSize: 20,
+        });
+      }
+      return Promise.resolve(null);
+    },
+  );
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke, transformCallback: () => 1 });
   vi.stubGlobal("__TAURI_EVENT_PLUGIN_INTERNALS__", {
     unregisterListener: () => {},
@@ -109,6 +133,10 @@ it("通过原生宿主在技能和 MCP 管理页挂载企业市场入口", async
           undefined,
         ),
       );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "第 2 页" }),
+      );
+      await screen.findByRole("button", { name: "资料工具 2" });
       await userEvent.click(screen.getByRole("button", { name: "技能" }));
       expect(screen.getByRole("tab", { name: "本地技能" })).toHaveAttribute(
         "aria-selected",
@@ -121,6 +149,14 @@ it("通过原生宿主在技能和 MCP 管理页挂载企业市场入口", async
       expect(
         screen.getByRole("searchbox", { name: "搜索企业市场" }),
       ).toHaveValue("资料");
+      expect(
+        await screen.findByRole("button", { name: "资料工具 2" }),
+      ).toBeVisible();
+      expect(
+        invoke.mock.calls
+          .filter(([command]) => command === "marketplace_list")
+          .at(-1)?.[1],
+      ).toEqual({ id: 7, keyword: "资料", page: 2 });
     } finally {
       view.unmount();
     }

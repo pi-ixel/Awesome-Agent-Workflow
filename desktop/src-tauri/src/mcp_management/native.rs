@@ -48,7 +48,7 @@ pub struct LocalProfile {
     pub(super) snapshot: Snapshot,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub(super) name: String,
