@@ -815,7 +815,11 @@
         "SessionStarAction",
         "TreeViewSwitchButton"
       ],
-      "状态与统计": ["SessionActivityBadge", "SessionGroupStatusBadge"],
+      "状态与统计": [
+        "CollapsedProjectActivity",
+        "SessionActivityBadge",
+        "SessionGroupStatusBadge"
+      ],
       "布局与操纵": [
         "BusySessionsContext",
         "ListHeader",
