@@ -125,6 +125,9 @@ it("会话快照落盘失败时终止升级并解锁，写入恢复后才允许�
   onTestFinished(registerProjectExit(workbench, project));
   const { session } = mutableProjectForeground(project);
   await session.getState().setSessionLogTarget("idle-update-test");
+  session.getState().restoreItems([
+    { kind: "user", id: "unsaved-message", text: "等待保存的消息", createdAt: "" },
+  ]);
   vi.spyOn(nativeSnapshots, "available").mockReturnValue(true);
   const write = vi
     .spyOn(nativeSnapshots, "write")
