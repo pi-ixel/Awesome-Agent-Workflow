@@ -76,10 +76,12 @@ export function SegmentedControl<T extends string | number>({
       return;
     }
 
+    // 在本次绘制前就把滑块放在旧位置：否则新选项会先自己亮起一帧，
+    // 滑块再跳回旧位置滑过来，看起来像卡了一下。
+    setSliding({ rect: prev, animate: false });
     let rafId = 0;
     let timerId = 0;
     rafId = window.requestAnimationFrame(() => {
-      setSliding({ rect: prev, animate: false });
       rafId = window.requestAnimationFrame(() => {
         setSliding({ rect: next, animate: true });
         timerId = window.setTimeout(() => {

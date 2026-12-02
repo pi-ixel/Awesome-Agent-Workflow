@@ -96,7 +96,7 @@ export const errorText = (cause: unknown) =>
 type OpenMenu = ReturnType<typeof useMenuController>["open"];
 
 /**
- * 交给 Agent：任务挂了项目就直接发；没挂项目时在按钮旁弹出项目选择，选中即发。
+ * 新建会话处理（交给 Agent）：任务挂了项目就直接发；没挂项目时在按钮旁弹出项目选择，选中即发。
  */
 export function useSendToAgent({
   dispatch,

@@ -54,7 +54,17 @@ export interface BoardState {
   readonly detail: string | TaskDraft | null;
   /** 正在交给 Agent 的任务。 */
   readonly sending: readonly string[];
+  /** 收起的列（看板外观偏好，单独保存）。 */
+  readonly collapsed: readonly TaskColumn[];
+  /** 手动调过的列宽（像素）；没调过的用默认宽度。 */
+  readonly widths: Readonly<Partial<Record<TaskColumn, number>>>;
 }
+
+/** 看板外观偏好：收起的列与列宽。 */
+export type BoardView = Pick<BoardState, "collapsed" | "widths">;
+
+/** 列宽范围；卡片宽度另有上限，列拉宽时多排几张卡片而不是把卡片拉宽。 */
+export const columnWidth = { default: 300, min: 220, max: 1600 } as const;
 
 /** 新建任务的初始列与项目（project 缺省时用当前打开的项目）。 */
 export interface TaskDraft {
@@ -85,6 +95,39 @@ export interface TaskPatch {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** 读出保存的外观偏好；认不出的值忽略。 */
+export function parseView(raw: string | null): BoardView {
+  const empty: BoardView = { collapsed: [], widths: {} };
+  if (!raw) return empty;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!isRecord(value)) return empty;
+    const collapsed = Array.isArray(value.collapsed) ? value.collapsed : [];
+    const widths = isRecord(value.widths) ? value.widths : {};
+    return {
+      collapsed: taskColumns.filter((column) => collapsed.includes(column)),
+      widths: Object.fromEntries(
+        taskColumns.flatMap((column) => {
+          const width = widths[column];
+          return typeof width === "number" && Number.isFinite(width)
+            ? [
+                [
+                  column,
+                  Math.min(
+                    columnWidth.max,
+                    Math.max(columnWidth.min, Math.round(width)),
+                  ),
+                ],
+              ]
+            : [];
+        }),
+      ),
+    };
+  } catch {
+    return empty;
+  }
+}
 
 function parseLink(value: unknown): TaskSessionLink | null {
   if (!isRecord(value)) return null;
@@ -205,6 +248,8 @@ export function createBoard(deps: BoardDeps) {
     filter: { kind: "all" },
     detail: null,
     sending: [],
+    collapsed: [],
+    widths: {},
   }));
   let writing: Promise<unknown> = Promise.resolve();
   let disposed = false;

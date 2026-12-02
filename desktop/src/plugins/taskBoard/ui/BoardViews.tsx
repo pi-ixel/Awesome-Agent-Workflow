@@ -1,7 +1,8 @@
 /**
  * 任务看板的侧栏（按项目筛选）与工作区（三列看板）。
  *
- * 卡片：标题 + 备注首行 + 底部「项目 · 会话状态」；悬停在右上角出「交给 Agent」与删除。
+ * 卡片：加粗标题 + 至多两行备注 + 底部「项目标签 · 会话状态」；悬停在右上角出「新建会话处理」与删除。
+ * 列可收起成窄条，也可拖右缘调宽；卡片宽度在 220–440px 之间，列拉宽时一行多排几张卡片。
  * 拖动卡片换列或排序；键盘上聚焦卡片后 Alt+←/→ 换列、Alt+↑/↓ 排序，Enter 打开详情。
  */
 import {
@@ -29,8 +30,12 @@ import {
   ActionButton,
   keyboardFocusClass,
 } from "../../../shared/ui/controls.tsx";
+import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FolderGlyph,
   MessageCircleIcon,
   PlusIcon,
   SparklesIcon,
@@ -39,6 +44,7 @@ import {
 import type { ProjectService } from "../../project/service.ts";
 import {
   columnTasks,
+  columnWidth,
   draftProject,
   matchesFilter,
   taskColumns,
@@ -105,6 +111,7 @@ export function BoardSidebar({
         ]
       : []),
   ];
+  const [isProjectsOpen, setProjectsOpen] = useState(true);
   const row = (item: {
     filter: BoardFilter;
     label: string;
@@ -118,6 +125,7 @@ export function BoardSidebar({
         aria-current={sameFilter(filter, item.filter) || undefined}
         onClick={() => board.store.setState({ filter: item.filter })}
       >
+        {item.filter.kind === "project" && <FolderGlyph isExpanded={false} />}
         <SidebarItemTitle hint={item.hint}>{item.label}</SidebarItemTitle>
         {item.count > 0 && (
           <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
@@ -147,11 +155,23 @@ export function BoardSidebar({
       <nav aria-label="按项目筛选" className="min-h-0 overflow-y-auto">
         <ul>{rows.map(row)}</ul>
         {groups.length > 0 && (
-          <>
-            <h2 className="mt-3 px-2 pb-1 text-ui-caption text-ink-mute">
-              项目
-            </h2>
-            <ul>
+          <section aria-label="项目" className="mt-3">
+            {/* 「项目」与「全部」「不挂项目」同级，只隔开一点；各项目缩进在它下面。 */}
+            <NavigationRow
+              aria-expanded={isProjectsOpen}
+              onClick={() => setProjectsOpen(!isProjectsOpen)}
+            >
+              <SidebarItemTitle>项目</SidebarItemTitle>
+              {isProjectsOpen ? (
+                <ChevronDownIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+              ) : (
+                <ChevronRightIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+              )}
+            </NavigationRow>
+            <ul
+              hidden={!isProjectsOpen}
+              className="ml-2 border-l border-line pl-1.5"
+            >
               {groups.map((group) =>
                 row({
                   filter: { kind: "project", path: group.path },
@@ -161,7 +181,7 @@ export function BoardSidebar({
                 }),
               )}
             </ul>
-          </>
+          </section>
         )}
       </nav>
     </section>
@@ -185,7 +205,9 @@ export function BoardWorkspace({
   readonly dispatch: Dispatch;
   readonly openSession: OpenSession;
 }) {
-  const { tasks, filter, error, detail, sending } = useStore(board.store);
+  const { tasks, filter, error, detail, sending, collapsed, widths } = useStore(
+    board.store,
+  );
   const projects = useProjects(project);
   const lookup = useActivity(project);
   const [viewError, setViewError] = useState("");
@@ -233,11 +255,29 @@ export function BoardWorkspace({
         </p>
       )}
       <div className="min-h-0 flex-1 overflow-x-auto px-6 pb-6">
-        <div className="grid h-full min-w-[720px] grid-cols-3 gap-3">
+        {/* 展开的列按各自宽度排开（可拖右缘调节），收起的列是窄条；多出来的宽度留在右侧，卡片不会被拉得过宽。 */}
+        <div className="flex h-full gap-1">
           {taskColumns.map((column) => (
             <BoardColumn
               key={column}
               column={column}
+              width={widths[column] ?? columnWidth.default}
+              onWidthChange={(width) =>
+                board.store.setState(({ widths: current }) => {
+                  const next = { ...current };
+                  if (width === null) delete next[column];
+                  else next[column] = width;
+                  return { widths: next };
+                })
+              }
+              isCollapsed={collapsed.includes(column)}
+              onCollapsedChange={(isCollapsed) =>
+                board.store.setState(({ collapsed: current }) => ({
+                  collapsed: taskColumns.filter((item) =>
+                    item === column ? isCollapsed : current.includes(item),
+                  ),
+                }))
+              }
               tasks={columnTasks(visible, column)}
               board={board}
               filter={filter}
@@ -275,6 +315,10 @@ export function BoardWorkspace({
 
 function BoardColumn({
   column,
+  width,
+  onWidthChange,
+  isCollapsed,
+  onCollapsedChange,
   tasks,
   board,
   filter,
@@ -291,6 +335,11 @@ function BoardColumn({
   openSession,
 }: {
   readonly column: TaskColumn;
+  readonly width: number;
+  /** 调好的宽度；null 恢复默认。 */
+  readonly onWidthChange: (width: number | null) => void;
+  readonly isCollapsed: boolean;
+  readonly onCollapsedChange: (isCollapsed: boolean) => void;
   readonly tasks: readonly BoardTask[];
   readonly board: Board;
   readonly filter: BoardFilter;
@@ -307,16 +356,26 @@ function BoardColumn({
   readonly openSession: OpenSession;
 }) {
   const list = useRef<HTMLOListElement>(null);
+  const pane = useRef<HTMLElement>(null);
   const label = columnLabel[column];
   /** 指针位置落在哪张卡片之前（按卡片中线判断）。 */
-  const targetAt = (clientY: number): DropTarget => {
+  /**
+   * 指针落在哪张卡片之前：卡片按阅读顺序（先行后列）排。
+   * 一行只有一张卡片时按卡片的上下中线判断，一行多张时按左右中线判断。
+   */
+  const targetAt = (clientX: number, clientY: number): DropTarget => {
+    const listWidth = list.current?.clientWidth ?? 0;
     const cards = [
       ...(list.current?.querySelectorAll<HTMLElement>("[data-task-card]") ??
         []),
     ];
     const next = cards.find((card) => {
       const bounds = card.getBoundingClientRect();
-      return clientY < bounds.top + bounds.height / 2;
+      if (clientY < bounds.top) return true;
+      if (clientY > bounds.bottom) return false;
+      return bounds.width > listWidth / 2
+        ? clientY < bounds.top + bounds.height / 2
+        : clientX < bounds.left + bounds.width / 2;
     });
     return { column, before: next?.dataset.taskCard ?? null };
   };
@@ -324,87 +383,155 @@ function BoardColumn({
     if (!dragging) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    const target = targetAt(event.clientY);
+    const target = targetAt(event.clientX, event.clientY);
     if (drop?.before !== target.before) onDropTarget(target);
   };
   const onDrop = (event: DragEvent) => {
     if (!dragging) return;
     event.preventDefault();
-    const target = targetAt(event.clientY);
+    // 收起的列没有卡片可对位，放到这列最下面。
+    const target = isCollapsed
+      ? { column, before: null }
+      : targetAt(event.clientX, event.clientY);
     onDropTarget(null);
     onDragState(null);
     onError(board.move(dragging, column, target.before));
   };
+  // 落点占一个卡片位：单列时是一条空槽，多列网格里是一个空格子。
   const indicator = (
     <li
       aria-hidden
-      className="pointer-events-none -my-1 h-0.5 rounded-pill bg-accent-ink"
+      className="pointer-events-none min-h-10 rounded-popover border-2 border-dashed border-accent-ink/60"
     />
   );
-  return (
-    <section
-      aria-label={label}
-      className="flex min-h-0 flex-col rounded-panel bg-surface-subtle"
-      onDragOver={onDragOver}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-          onDropTarget(null);
-      }}
-      onDrop={onDrop}
-    >
-      <header className="flex shrink-0 items-center gap-2 pt-2 pr-2 pb-1 pl-3">
-        <h2 className="text-ui-sm font-medium text-ink">{label}</h2>
-        <span className="text-ui-sm text-ink-mute tabular-nums">
-          {tasks.length}
-        </span>
-        <IconButton
-          iconSize="compact"
-          type="button"
-          aria-label={`在${label}中新建任务`}
-          {...hintTooltipProps("新建任务")}
-          onClick={() =>
-            board.store.setState({
-              detail: {
-                column,
-                project: draftProject(filter),
-              },
-            })
-          }
-          className={`ml-auto rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`}
-        >
-          <PlusIcon className="ui-icon-14" />
-        </IconButton>
-      </header>
-      <ol
-        ref={list}
-        className="flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pt-1 pb-3"
+  const dropProps = {
+    onDragOver: (event: DragEvent) => {
+      if (!dragging) return;
+      if (!isCollapsed) return onDragOver(event);
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      if (drop?.column !== column) onDropTarget({ column, before: null });
+    },
+    onDragLeave: (event: DragEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+        onDropTarget(null);
+    },
+    onDrop,
+  };
+  if (isCollapsed)
+    return (
+      <section
+        aria-label={label}
+        className={`mr-2 flex w-10 shrink-0 flex-col rounded-panel bg-surface-subtle transition-shadow ${drop ? "ring-2 ring-accent-ink ring-inset" : ""}`}
+        {...dropProps}
       >
-        {tasks.map((task) => (
-          <Fragment key={task.id}>
-            {drop?.before === task.id && dragging !== task.id && indicator}
-            <TaskCard
-              task={task}
-              board={board}
-              lookup={lookup}
-              projects={projects}
-              showProject={showProject}
-              isSending={sending.includes(task.id)}
-              dispatch={dispatch}
-              isDragging={dragging === task.id}
-              onDragState={onDragState}
-              onError={onError}
-              openSession={openSession}
-            />
-          </Fragment>
-        ))}
-        {drop?.before === null && dragging && indicator}
-        {!tasks.length && !dragging && (
-          <li className="px-1 py-2 text-center text-ui-sm text-ink-faint">
-            暂无
-          </li>
-        )}
-      </ol>
-    </section>
+        <NavigationRow
+          layout="compound"
+          aria-expanded={false}
+          aria-label={`展开${label}，${tasks.length} 项`}
+          {...hintTooltipProps(`展开${label}`)}
+          onClick={() => onCollapsedChange(false)}
+          className="cursor-pointer flex-col items-center gap-2 rounded-panel pt-2.5 pb-3 hover:bg-surface-hover"
+        >
+          <ChevronRightIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+          <span className="text-ui-sm font-medium text-ink [writing-mode:vertical-rl]">
+            {label}
+          </span>
+          <span className="text-ui-sm text-ink-mute tabular-nums">
+            {tasks.length}
+          </span>
+        </NavigationRow>
+      </section>
+    );
+  return (
+    <>
+      <section
+        ref={pane}
+        aria-label={label}
+        style={{ width }}
+        className="flex min-h-0 shrink-0 flex-col rounded-panel bg-surface-subtle"
+        {...dropProps}
+      >
+        <header className="flex shrink-0 items-center gap-1 pt-2 pr-2 pb-1 pl-1">
+          <IconButton
+            iconSize="compact"
+            type="button"
+            aria-expanded
+            aria-label={`收起${label}`}
+            {...hintTooltipProps("收起")}
+            onClick={() => onCollapsedChange(true)}
+            className={`rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`}
+          >
+            <ChevronRightIcon className="ui-icon-14 rotate-180" />
+          </IconButton>
+          <h2 className="text-ui-sm font-medium text-ink">{label}</h2>
+          <span className="ml-1 text-ui-sm text-ink-mute tabular-nums">
+            {tasks.length}
+          </span>
+          <IconButton
+            iconSize="compact"
+            type="button"
+            aria-label={`在${label}中新建任务`}
+            {...hintTooltipProps("新建任务")}
+            onClick={() =>
+              board.store.setState({
+                detail: {
+                  column,
+                  project: draftProject(filter),
+                },
+              })
+            }
+            className={`ml-auto rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`}
+          >
+            <PlusIcon className="ui-icon-14" />
+          </IconButton>
+        </header>
+        <ol
+          ref={list}
+          className="grid min-h-16 flex-1 auto-rows-max content-start items-start gap-2 overflow-y-auto px-2 pt-1 pb-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr))]"
+        >
+          {tasks.map((task) => (
+            <Fragment key={task.id}>
+              {drop?.before === task.id && dragging !== task.id && indicator}
+              <TaskCard
+                task={task}
+                board={board}
+                lookup={lookup}
+                projects={projects}
+                showProject={showProject}
+                isSending={sending.includes(task.id)}
+                dispatch={dispatch}
+                isDragging={dragging === task.id}
+                onDragState={onDragState}
+                onError={onError}
+                openSession={openSession}
+              />
+            </Fragment>
+          ))}
+          {drop?.before === null && dragging && indicator}
+          {!tasks.length && !dragging && (
+            <li className="px-1 py-2 text-center text-ui-sm text-ink-faint">
+              暂无
+            </li>
+          )}
+        </ol>
+      </section>
+      <ColumnResizer
+        label={`调整${label}列宽`}
+        hint="拖动调整列宽，双击恢复默认"
+        defaultWidthPx={columnWidth.default}
+        minPx={columnWidth.min}
+        maxPx={columnWidth.max}
+        growDirection="end"
+        paneRef={pane}
+        readWidth={() => pane.current?.getBoundingClientRect().width ?? width}
+        onPreviewWidth={(next) => {
+          if (pane.current) pane.current.style.width = `${next}px`;
+        }}
+        onCommitWidth={(next) => onWidthChange(Math.round(next))}
+        onReset={() => onWidthChange(null)}
+      />
+    </>
   );
 }
 
@@ -441,7 +568,7 @@ function TaskCard({
   const sendToAgent = useSendToAgent({ dispatch, projects, openMenu, onError });
   const session = latestSession(task);
   const isDone = task.column === "done";
-  const note = task.notes.trim().split(/\r?\n/, 1)[0];
+  const note = task.notes.trim();
   const openDetail = () => board.store.setState({ detail: task.id });
   const startDispatch = () =>
     sendToAgent(task, sendButton.current ?? card.current);
@@ -450,7 +577,7 @@ function TaskCard({
     { id: "open", label: "打开详情", onSelect: openDetail },
     {
       id: "dispatch",
-      label: "交给 Agent",
+      label: "新建会话处理",
       icon: <SparklesIcon className="ui-icon-16" />,
       onSelect: startDispatch,
     },
@@ -513,7 +640,7 @@ function TaskCard({
             side: "bottom",
           });
         }}
-        className={`group relative flex cursor-pointer flex-col gap-1.5 rounded-popover border border-line bg-surface px-3 py-2.5 transition-[border-color,opacity] hover:border-line-strong ${isDragging ? "opacity-40" : ""}`}
+        className={`group relative flex cursor-pointer flex-col gap-1 rounded-popover border border-line bg-surface px-3 py-2.5 transition-[border-color,opacity] hover:border-line-strong ${isDragging ? "opacity-40" : ""}`}
       >
         <div className="flex items-start">
           <NavigationRow
@@ -524,7 +651,7 @@ function TaskCard({
               event.stopPropagation();
               openDetail();
             }}
-            className={`text-ui-base leading-snug [overflow-wrap:anywhere] line-clamp-3 ${isDone ? "text-ink-mute" : "text-ink"}`}
+            className={`text-ui-base leading-snug font-semibold [overflow-wrap:anywhere] line-clamp-3 ${isDone ? "text-ink-mute" : "text-ink"}`}
           >
             {task.title}
           </NavigationRow>
@@ -537,8 +664,8 @@ function TaskCard({
                 iconSize="compact"
                 type="button"
                 disabled={isSending}
-                aria-label="交给 Agent"
-                {...hintTooltipProps("交给 Agent")}
+                aria-label="新建会话处理"
+                {...hintTooltipProps("新建会话处理")}
                 onClick={(event) => {
                   event.stopPropagation();
                   startDispatch();
@@ -557,15 +684,25 @@ function TaskCard({
             />
           </div>
         </div>
-        {note && <p className="truncate text-ui-sm text-ink-mute">{note}</p>}
+        {note && (
+          <p className="mt-0.5 ml-0.5 line-clamp-2 border-l-2 border-line pl-2 text-ui-sm leading-snug whitespace-pre-line text-ink-mute [overflow-wrap:anywhere]">
+            {note}
+          </p>
+        )}
         {(showProject && task.project) || session || isSending ? (
-          <div className="flex min-h-5 items-center gap-2">
+          <div className="mt-1.5 flex min-h-5 items-center gap-2">
             {showProject && task.project && (
               <span
-                className="min-w-0 truncate text-ui-caption text-ink-mute"
+                className="inline-flex min-w-0 items-center gap-1 rounded-control bg-surface-hover px-1.5 py-0.5 text-ui-caption text-ink-soft"
                 {...hintTooltipProps(task.project)}
               >
-                {projects.name(task.project)}
+                <FolderGlyph
+                  isExpanded={false}
+                  className="ui-icon-12 shrink-0 text-ink-mute"
+                />
+                <span className="min-w-0 truncate">
+                  {projects.name(task.project)}
+                </span>
               </span>
             )}
             {isSending && !session && (

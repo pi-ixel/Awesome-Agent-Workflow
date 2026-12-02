@@ -3,6 +3,7 @@ import {
   columnTasks,
   createBoard,
   parseBoard,
+  parseView,
   type BoardData,
 } from "../../../src/plugins/taskBoard/board/state.ts";
 import {
@@ -158,4 +159,17 @@ it("卡片状态取要你处理的会话，其次是运行中的", () => {
     linkStatus(indexActivity({ a: entry("a", "waiting") })(task.sessions[0]!)),
   ).toBe("waiting");
   expect(taskStatus(task, indexActivity({}))).toBeNull();
+});
+
+it("外观偏好：认不出的值忽略，列宽夹在上下限内", () => {
+  expect(parseView(null)).toEqual({ collapsed: [], widths: {} });
+  expect(parseView("坏的")).toEqual({ collapsed: [], widths: {} });
+  expect(
+    parseView(
+      JSON.stringify({
+        collapsed: ["done", "nope"],
+        widths: { todo: 2000, doing: 100, done: "宽", other: 300 },
+      }),
+    ),
+  ).toEqual({ collapsed: ["done"], widths: { todo: 1600, doing: 220 } });
 });
