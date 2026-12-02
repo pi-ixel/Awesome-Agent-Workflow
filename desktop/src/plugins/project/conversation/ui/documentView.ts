@@ -1,5 +1,4 @@
 import type { WorkbenchService } from "../../../workbench/service.ts";
-import type { NavigationTarget } from "../../../workbench/types.ts";
 import { createContext } from "react";
 import type { DocumentsService } from "../../../documents/service.ts";
 import type { DocumentAnnotation } from "../../../documents/types.ts";
@@ -19,7 +18,7 @@ export interface ConversationDocumentView {
 export const ConversationDocumentContext = createContext<
   Partial<Pick<ConversationDocumentView, "assetUrl" | "openAnnotation">> & {
     readonly openPath?: WorkbenchService["openPath"];
-    readonly inspectReference?: (root: string, path: string) => Promise<NavigationTarget | null>;
+    readonly createReferenceInspector?: WorkbenchService["createReferenceInspector"];
     readonly canOpenUrl?: (url: string) => boolean;
   } | undefined
 >(undefined);

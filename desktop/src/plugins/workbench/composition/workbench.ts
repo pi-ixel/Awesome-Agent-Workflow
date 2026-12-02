@@ -23,12 +23,13 @@ import type { WorkbenchService } from "../service.ts";
 import { ExitCoordinator } from "../exit/exit.ts";
 import { createToastStore } from "../feedback/toastStore.ts";
 import { createNavigationGuard } from "../navigation/navigationGuard.ts";
+import { ReferenceQueue } from "../navigation/referenceQueue.ts";
 import { createWorkbenchNavigation } from "../navigation/navigationStore.ts";
 import { createRightPanelStore } from "../layout/rightPanelStore.ts";
 import { LEFT_WIDTH_STORAGE_KEY } from "../ui/columnWidths.ts";
 import { saveColumnWidth } from "../../../shared/ui/controls/columnWidth.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
-import { insidePath, pathKey, projectFolderPath, workspaceTargetPath } from "../../../shared/panelPaths.ts";
+import { insidePath, isRemoteProjectPath, pathKey, projectFolderPath, workspaceTargetPath } from "../../../shared/panelPaths.ts";
 import type { Logger } from "../../../shared/logging/logger.ts";
 
 const empty: WorkbenchSnapshot = {
@@ -61,6 +62,7 @@ export class DesktopWorkbench implements WorkbenchService {
   private snapshot = empty;
   private readonly listeners = new Set<() => void>();
   private readonly exit: ExitCoordinator;
+  private readonly referenceQueue = new ReferenceQueue();
   readonly navigationGuard = createNavigationGuard();
   private readonly navigationOwner: ReturnType<
     typeof createWorkbenchNavigation
@@ -146,7 +148,7 @@ export class DesktopWorkbench implements WorkbenchService {
       showToast: this.showToast,
       dismissToast: this.dismissToast,
       openExternal: this.openExternal,
-      inspectReference: this.inspectReference,
+      createReferenceInspector: this.createReferenceInspector,
       canOpen: this.canOpen,
       openPath: this.openPath,
       saveSidebarWidth: this.saveSidebarWidth,
@@ -177,13 +179,58 @@ export class DesktopWorkbench implements WorkbenchService {
 
   private cancelPathChoice?: () => void;
   readonly canOpen = (target: NavigationTarget) => this.snapshot.pathResolvers.some((entry) => entry.supports(target));
-  readonly inspectReference: WorkbenchService["inspectReference"] = async (root, path) => {
-    try {
-      const target = await this.inspectPath(path, root);
-      return this.canOpen(target) ? target : null;
-    } catch {
-      return null;
-    }
+  readonly createReferenceInspector: WorkbenchService["createReferenceInspector"] = (project, root) => {
+    const isRemote = isRemoteProjectPath(project);
+    const connection = () => {
+      if (!isRemote) return undefined;
+      for (const scope of this.snapshot.pathScopes) {
+        const key = scope.connectionKey?.(project);
+        if (key) return key;
+      }
+      return undefined;
+    };
+    const roots = new Map<string, Promise<NavigationTarget | null>>();
+    let rootConnection: string | undefined;
+    let rootInspector: WorkbenchContributions["pathInspectors"] | undefined;
+    return (path, signal) => {
+      const { pathInspectors, pathScopes, pathResolvers } = this.snapshot;
+      const inspector = pathInspectors.at(0);
+      if (!inspector) return Promise.resolve(null);
+      const currentKey = connection();
+      if (currentKey !== rootConnection || inspector !== rootInspector) {
+        roots.clear();
+        rootConnection = currentKey;
+        rootInspector = inspector;
+      }
+      const active = () => !signal.aborted && !this.disposed &&
+        this.snapshot.pathInspectors === pathInspectors && this.snapshot.pathScopes === pathScopes &&
+        this.snapshot.pathResolvers === pathResolvers && connection() === currentKey;
+      if (!active()) return Promise.resolve(null);
+      const lane = isRemote ? `ssh:${currentKey ?? ""}` : `local:${pathKey(project)}`;
+      return this.referenceQueue.run(lane, isRemote ? 1 : 4, signal, async () => {
+        if (!active()) return null;
+        const { path: address, associatedRoot } = this.pathLocation(project, path, pathScopes);
+        const boundary = root && insidePath(root, address) ? root : associatedRoot;
+        let base: NavigationTarget | null = null;
+        if (boundary) {
+          const directory = projectFolderPath(boundary);
+          const key = pathKey(directory);
+          let reading = roots.get(key);
+          if (!reading) {
+            reading = inspector.inspect(directory).catch(() => null);
+            roots.set(key, reading);
+          }
+          base = await reading;
+          if (!active() || base?.kind !== "directory") return null;
+        }
+        const target = base && boundary && pathKey(address) === pathKey(boundary)
+          ? base
+          : await inspector.inspect(address);
+        return active() && (!base || insidePath(base.path, target.path)) && this.canOpen(target)
+          ? target
+          : null;
+      });
+    };
   };
 
   private async inspectPath(path: string, root?: string): Promise<NavigationTarget> {
@@ -196,6 +243,16 @@ export class DesktopWorkbench implements WorkbenchService {
     if (base.kind !== "directory" || !insidePath(base.path, target.path))
       throw new Error("此路径超出会话工作目录");
     return target;
+  }
+
+  private pathLocation(project: string, path: string, scopes: WorkbenchSnapshot["pathScopes"]) {
+    const address = workspaceTargetPath(project, path);
+    if (address) return { path: address, associatedRoot: undefined };
+    for (const scope of scopes) {
+      const associatedRoot = scope.associatedRoot(project, path);
+      if (associatedRoot) return { path, associatedRoot };
+    }
+    throw new Error("此路径不属于当前远程主机");
   }
 
   private choosePathResolver(
@@ -249,18 +306,10 @@ export class DesktopWorkbench implements WorkbenchService {
       this.snapshot.pathScopes === scopes;
     if (!active() || !resolvers.length) return false;
     try {
-      const address = workspaceTargetPath(project, path);
-      let associatedRoot: string | undefined;
-      if (!address) {
-        for (const scope of scopes) {
-          associatedRoot = scope.associatedRoot(project, path);
-          if (associatedRoot) break;
-        }
-        if (!associatedRoot) throw new Error("此路径不属于当前远程主机");
-      }
+      const { path: address, associatedRoot } = this.pathLocation(project, path, scopes);
       if (associatedRoot && options?.root && !insidePath(associatedRoot, options.root))
         throw new Error("此路径超出会话工作目录");
-      const target = await this.inspectPath(address ?? path, options?.root ?? associatedRoot);
+      const target = await this.inspectPath(address, options?.root ?? associatedRoot);
       if (!active()) return false;
       const choices = resolvers.filter((entry) => entry.supports(target));
       if (!choices.length) throw new Error("没有可打开此目标的插件");

@@ -794,8 +794,9 @@ describe("会话内 AAW 面板", () => {
     const second = "D:/other/demo.html";
     const folder = "D:/outside/folder";
     const missing = "D:/outside/missing.html";
+    let disappeared = false;
     const stat = vi.spyOn(NativePanelService.prototype, "stat").mockImplementation((path) => {
-      if (path === missing) return Promise.reject(new Error("文件已不存在"));
+      if (path === missing && disappeared) return Promise.reject(new Error("文件已不存在"));
       return Promise.resolve({ path, name: path.split("/").at(-1)!, directory: path === folder, symlink: false });
     });
     const preview = vi.spyOn(NativePanelService.prototype, "preview").mockResolvedValue({
@@ -818,9 +819,9 @@ describe("会话内 AAW 面板", () => {
       });
       renderDesktopApp(services.workbench);
       const message = within(document.querySelector('[data-item-id="absolute-file-message"]') as HTMLElement);
-      const firstLink = message.getByRole("button", { name: /^demo\.html$/ });
-      const secondLink = message.getByRole("button", { name: "D:/other/demo.html#L7" });
-      expect(stat.mock.calls.flat()).not.toContain(first);
+      const firstLink = await message.findByRole("button", { name: /^demo\.html$/ });
+      const secondLink = await message.findByRole("button", { name: "D:/other/demo.html#L7" });
+      expect(stat.mock.calls.flat()).toContain(first);
 
       const panel = () => useRightPanelStore.getState().projects[pathKey(PATH)];
       await userEvent.click(firstLink);
@@ -838,7 +839,8 @@ describe("会话内 AAW 面板", () => {
 
       await userEvent.click(message.getByRole("button", { name: "D:/outside/folder" }));
       await waitFor(() => expect(panel()?.active).toBe("directory:" + pathKey(folder)));
-      await userEvent.click(message.getByRole("button", { name: "missing.html" }));
+      disappeared = true;
+      await userEvent.click(await message.findByRole("button", { name: "missing.html" }));
       expect(await message.findByText("文件已不存在")).toHaveAttribute("role", "alert");
       expect(panel()?.tabs.map((tab) => tab.data?.path)).toEqual([first, second, folder]);
     } finally {

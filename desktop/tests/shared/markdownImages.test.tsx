@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { MarkdownView } from "../../src/shared/ui/MarkdownView";
 
@@ -34,7 +40,11 @@ it("only links verified reply paths and opens the canonical file at its line", a
   );
   fireEvent.click(await screen.findByRole("button", { name: "README.md:8" }));
   await waitFor(() =>
-    expect(open).toHaveBeenCalledWith(root + "/README.md", 8, expect.any(HTMLElement)),
+    expect(open).toHaveBeenCalledWith(
+      root + "/README.md",
+      8,
+      expect.any(HTMLElement),
+    ),
   );
   expect(screen.getByText("src/missing.ts")).toBeVisible();
   expect(
@@ -53,8 +63,12 @@ it("only links verified reply paths and opens the canonical file at its line", a
   expect(external).toHaveBeenCalledWith("https://example.test/");
 });
 
-it("makes inline absolute paths clickable without looking up files on render", () => {
-  const verify = vi.fn(() => Promise.resolve(null));
+it("checks inline and bare absolute paths before linking them", async () => {
+  const verify = vi.fn((_root: string, path: string) =>
+    Promise.resolve(
+      path.endsWith(".html") ? null : { path, kind: "file" as const },
+    ),
+  );
   const openAbsolute = vi.fn();
   render(
     <MarkdownView
@@ -67,10 +81,18 @@ it("makes inline absolute paths clickable without looking up files on render", (
       replyFiles={{ root: "D:/repo", verify, open: openAbsolute }}
     />,
   );
+  await waitFor(() =>
+    expect(screen.getAllByRole("button", { name: "demo.md" })).toHaveLength(2),
+  );
   const [first, second] = screen.getAllByRole("button", { name: "demo.md" });
   expect(first).toHaveAttribute("data-hint", "D:/outside/with space/demo.md");
   expect(second).toHaveAttribute("data-hint", "D:/reports/100%/demo.md");
-  expect(verify).not.toHaveBeenCalled();
+  expect(verify.mock.calls.map(([, path]) => path)).toEqual([
+    "D:/outside/with space/demo.md",
+    "D:/reports/100%/demo.md",
+    "/home/user/note.md",
+    "D:/outside/plain.md",
+  ]);
   fireEvent.click(first!);
   fireEvent.click(second!);
   fireEvent.click(screen.getByRole("button", { name: "note.md" }));
@@ -80,10 +102,9 @@ it("makes inline absolute paths clickable without looking up files on render", (
     ["/home/user/note.md", undefined, expect.any(HTMLElement)],
   ]);
   expect(
-    screen.queryByRole("button", {
-      name: /plain\.md|start demo\.html/,
-    }),
-  ).toBeNull();
+    screen.getByRole("button", { name: "D:\\outside\\plain.md" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: /start demo\.html/ })).toBeNull();
 });
 
 it("opens only standalone text block paths, preserving their text and line numbers", async () => {
@@ -91,9 +112,9 @@ it("opens only standalone text block paths, preserving their text and line numbe
   const open = vi.fn();
   const verify = vi.fn((_root: string, path: string) =>
     Promise.resolve(
-      path === root + "/src/main.ts"
+      path === root + "/src/main.ts" || path === "/home/user/note.md"
         ? { path, kind: "file" as const }
-        : path === root + "/docs"
+        : path === root + "/docs" || path === "D:/outside/Project Files"
           ? { path, kind: "directory" as const }
           : null,
     ),
@@ -133,6 +154,8 @@ it("opens only standalone text block paths, preserving their text and line numbe
   ]);
   expect(verify.mock.calls.map(([, path]) => path)).toEqual([
     root + "/src/main.ts",
+    "D:/outside/Project Files",
+    "/home/user/note.md",
     root + "/src/missing.ts",
     root + "/docs",
   ]);
@@ -164,6 +187,99 @@ it("waits until the reply finishes to check paths in a text block", async () => 
   expect(open).toHaveBeenCalledWith(path, 7, expect.any(HTMLElement));
 });
 
+it("keeps POSIX and file URL targets absolute and ignores standalone symbols", async () => {
+  const root = "D:/repo";
+  const open =
+    vi.fn<(path: string, line?: number, anchor?: HTMLElement) => void>();
+  const verify = vi.fn((_root: string, path: string) =>
+    Promise.resolve({ path, kind: "file" as const }),
+  );
+  render(
+    <MarkdownView
+      fileRoot={root}
+      text={[
+        '普通正文 src/main.ts:3、README.md、./Makefile 和 "D:/Some Folder/note.md"。',
+        "[POSIX 路径](/home/user/note.md#L8) [file URI](file:///home/user/note.md#L12)",
+        "[无效](/) [当前](.) [上级](..) `/` `..` `https://example.test/path`",
+        "~~~text\n/\n.\n..\n~~~",
+      ].join("\n\n")}
+      replyFiles={{ root, verify, open }}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "POSIX 路径" }));
+  fireEvent.click(await screen.findByRole("button", { name: "file URI" }));
+  fireEvent.click(await screen.findByRole("button", { name: "src/main.ts:3" }));
+  expect(open.mock.calls.map(([path, line]) => [path, line])).toEqual([
+    ["/home/user/note.md", 8],
+    ["/home/user/note.md", 12],
+    [root + "/src/main.ts", 3],
+  ]);
+  expect(verify.mock.calls.map(([, path]) => path)).toEqual([
+    root + "/src/main.ts",
+    root + "/README.md",
+    root + "/Makefile",
+    "D:/Some Folder/note.md",
+    "/home/user/note.md",
+  ]);
+  expect(
+    screen.queryByRole("button", { name: /无效|当前|上级|^\/$|example/ }),
+  ).toBeNull();
+});
+
+it("waits for visibility and completed streaming paragraphs and deduplicates checks", async () => {
+  const observed = new Map<Element, IntersectionObserverCallback>();
+  class Observer {
+    constructor(private readonly callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      observed.set(target, this.callback);
+    }
+    unobserve(target: Element) {
+      observed.delete(target);
+    }
+    disconnect() {
+      observed.clear();
+    }
+  }
+  vi.stubGlobal("IntersectionObserver", Observer);
+  const root = "D:/repo";
+  const open = vi.fn();
+  const verify = vi.fn((_root: string, path: string) =>
+    Promise.resolve({ path, kind: "file" as const }),
+  );
+  const replyFiles = { root, open, verify };
+  const view = render(
+    <MarkdownView
+      text={"第一段 src/main.ts 与 src/main.ts\n\n第二段 docs/chang"}
+      replyFiles={replyFiles}
+      streaming
+    />,
+  );
+  try {
+    expect(verify).not.toHaveBeenCalled();
+    const pending = [...observed].filter(
+      ([target]) => target.textContent === "src/main.ts",
+    );
+    expect(pending).toHaveLength(2);
+    expect(
+      [...observed].some(([target]) => target.textContent === "docs/chang"),
+    ).toBe(false);
+    act(() => {
+      for (const [target, callback] of pending)
+        callback(
+          [{ target, isIntersecting: true } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+    });
+    expect(
+      await screen.findAllByRole("button", { name: "src/main.ts" }),
+    ).toHaveLength(2);
+    expect(verify).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("leaves an existing reference as text if the file disappears before the click", async () => {
   const root = "D:/repo";
   const open = vi.fn(() => Promise.reject(new Error("文件已不存在")));
@@ -189,7 +305,11 @@ it("leaves an existing reference as text if the file disappears before the click
     ).not.toBeInTheDocument(),
   );
   expect(screen.getByText("说明")).toBeVisible();
-  expect(open).toHaveBeenCalledWith(root + "/README.md", undefined, expect.any(HTMLElement));
+  expect(open).toHaveBeenCalledWith(
+    root + "/README.md",
+    undefined,
+    expect.any(HTMLElement),
+  );
 });
 
 it("流式代码围栏成形后才挂载代码工具，已完成正文保留", () => {

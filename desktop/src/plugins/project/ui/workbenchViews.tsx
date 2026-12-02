@@ -95,9 +95,8 @@ export function createProjectPages({
           openPath: workbench.openPath,
           canOpenUrl: (path: string) =>
             workbench.canOpen({ kind: "url", path }),
-          inspectReference: resolvers.length
-            ? (root: string, path: string) =>
-                workbench.inspectReference(root, path)
+          createReferenceInspector: resolvers.length
+            ? workbench.createReferenceInspector
             : undefined,
         }) satisfies NonNullable<
           React.ContextType<typeof ConversationDocumentContext>

@@ -88,11 +88,12 @@ const StatusFixture = terminalParams.has("status-controls")
   ? (await import("./statusFixture.tsx")).StatusFixture
   : null;
 const linkSample = new URLSearchParams(location.search).has("links");
+const replyPathSample = terminalParams.has("reply-paths");
 const isUnifiedDiff = terminalParams.has("git-unified");
 const GitNavigationFixture = terminalParams.has("git-navigation") || isUnifiedDiff
   ? (await import("./gitNavigationFixture.tsx")).GitNavigationFixture
   : null;
-const MarkdownView = (linkSample || new URLSearchParams(location.search).has("markdown"))
+const MarkdownView = (linkSample || replyPathSample || new URLSearchParams(location.search).has("markdown"))
   ? (await import("../../src/shared/ui/MarkdownView.tsx")).MarkdownView
   : null;
 
@@ -104,6 +105,13 @@ function reportSampleLink(url: string) {
   document.documentElement.dataset.openedUrl = url;
   return Promise.resolve();
 }
+const sampleChecks: string[] = [];
+function verifyReplyPath(_root: string, path: string) {
+  sampleChecks.push(path);
+  document.documentElement.dataset.replyFileChecks = sampleChecks.join(",");
+  return Promise.resolve({ path, kind: "file" as const });
+}
+const replyPathFiles = { root: "/project", verify: verifyReplyPath, open: reportSampleFile };
 
 async function refreshSample() {
   const response = await fetch("/tests/visual/uiScaleFixture.html?sample-refresh");
@@ -128,11 +136,27 @@ function MarkdownSample() {
   }, []);
   return MarkdownView && (
     <MarkdownAppearance value={secondary ? mirrored : preferences}>
-      {linkSample ? (
+      {replyPathSample ? (
+        <div aria-label="可滚动的路径示例" className="h-40 overflow-y-auto">
+          <MarkdownView
+            replyFiles={replyPathFiles}
+            fileRoot="/project"
+            text={[
+              "文件 src/main.ts:8，再次引用 src/main.ts:13，孤立符号 `/`。",
+              ...Array.from({ length: 18 }, () => "滚动后继续阅读。"),
+              "[远程路径](/home/user/demo.md#L5)",
+            ].join("\n\n")}
+          />
+        </div>
+      ) : linkSample ? (
         <MarkdownView fileRoot="/project" onOpenFile={reportSampleFile} onOpenExternal={reportSampleLink}
           replyFiles={{
             root: "/project",
-            verify: (_root, path) => Promise.resolve(path === "/project/README.md" ? { path, kind: "file" } : null),
+            verify: (_root, path) => Promise.resolve(
+              path === "/project/README.md" || path === "D:/outside/sample.html"
+                ? { path, kind: "file" }
+                : null,
+            ),
             open: reportSampleFile,
           }}
           text={"[项目说明](./README.md) 与 [外部文档](https://example.org/guide)，或打开 `D:\\outside\\sample.html`。\n\n~~~text\n  README.md:12  \n说明文字\n~~~"} />

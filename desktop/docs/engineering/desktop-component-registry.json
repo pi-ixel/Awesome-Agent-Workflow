@@ -1843,13 +1843,15 @@
       "布局与操纵": [
         "BlockCodeContext",
         "LinkLabelContext",
-        "ReplyFilesContext"
+        "ReplyFilesContext",
+        "ReplyStreamEnd"
       ],
       "内容与专用绘制": [
         "MarkdownCode",
         "MarkdownRenderBoundary",
         "MarkdownView",
         "MarkdownViewBase",
+        "ReplyMarkdownBlock",
         "VerifiedReplyFile",
         "buildMarkdownComponents/a",
         "buildMarkdownComponents/blockquote",

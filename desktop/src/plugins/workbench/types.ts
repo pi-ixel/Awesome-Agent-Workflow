@@ -258,6 +258,7 @@ export interface WorkbenchContributions {
   pathScopes: {
     id: string;
     associatedRoot(project: string, path: string): string | undefined;
+    connectionKey?(project: string): string | undefined;
   };
   /** 按语言接管 Markdown 围栏代码块的渲染（如 ```visual 讲解图）。 */
   markdownCodeRenderers: MarkdownCodeRenderer;

@@ -159,6 +159,7 @@ export function apply(ctx: Context): void {
   ctx.effect(
     () => workbench.register("pathScopes", {
       id: "remote-project-folders",
+      connectionKey: (path) => remoteProject.getByPath(path)?.connectionId,
       associatedRoot(projectPath, target) {
         const primary = remoteProject.getByPath(projectPath);
         if (!primary) return undefined;
