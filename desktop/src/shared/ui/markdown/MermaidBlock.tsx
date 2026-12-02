@@ -321,20 +321,20 @@ export function MermaidBlock({
     const renderId = `aaw-mermaid-${renderIdPrefix}-${hashMermaidCode(renderKey)}`;
     const pendingRender = enqueueMermaidRender(async () => {
       const style = getComputedStyle(document.documentElement);
-      const paint = (name: string) =>
-        style.getPropertyValue("--color-flowchart-" + name).trim();
+      const paint = (variable: string) =>
+        style.getPropertyValue(variable).trim();
       const local = renderFlowchartSvg(
         trimmedCode,
         {
-          ink: paint("ink"),
-          muted: paint("muted"),
-          line: paint("line"),
-          node: paint("node"),
-          stage: paint("stage"),
-          border: paint("border"),
-          amber: paint("amber"),
-          pass: paint("pass"),
-          fail: paint("fail"),
+          ink: paint("--color-flowchart-ink"),
+          muted: paint("--color-flowchart-muted"),
+          line: paint("--color-flowchart-line"),
+          node: paint("--color-flowchart-node"),
+          stage: paint("--color-flowchart-stage"),
+          border: paint("--color-flowchart-border"),
+          amber: paint("--color-flowchart-amber"),
+          pass: paint("--color-flowchart-pass"),
+          fail: paint("--color-flowchart-fail"),
         },
         uiFontSize,
       );

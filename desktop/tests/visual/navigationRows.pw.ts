@@ -510,7 +510,7 @@ test("MCP 导入按钮和表单按钮共用尺寸，窄窗下文字保留内边�
   }
 });
 
-test("技能详情宽屏并列大纲与技能信息，窄屏仍可浏览真实文件区域", async ({
+test("技能详情的浮动大纲保留正文宽度，窄屏仍可浏览真实文件区域", async ({
   page,
   context,
 }) => {
@@ -529,7 +529,13 @@ test("技能详情宽屏并列大纲与技能信息，窄屏仍可浏览真实�
   const original = detail.getByRole("button", { name: "原文", exact: true });
   const copy = detail.getByRole("button", { name: "复制 SKILL.md" });
   await expect(info).toBeVisible();
+  const outlineToggle = detail.getByRole("button", { name: "大纲", exact: true });
+  const sectionHeading = detail.getByRole("heading", { name: "验收记录" });
+  const sectionWidth = await sectionHeading.evaluate((heading) => heading.clientWidth);
+  await expect(outline).toBeHidden();
+  await outlineToggle.press("Enter");
   await expect(outline).toBeVisible();
+  expect(await sectionHeading.evaluate((heading) => heading.clientWidth)).toBe(sectionWidth);
   await expect(copy).toBeVisible();
   await expect(copy).toHaveCSS("border-top-width", "1px");
   await expect(copy.locator("svg")).toHaveCount(1);
@@ -542,9 +548,7 @@ test("技能详情宽屏并列大纲与技能信息，窄屏仍可浏览真实�
   }
   await section.click();
   await expect(section).toHaveAttribute("aria-current", "location");
-  await expect(
-    detail.getByRole("heading", { name: "验收记录" }),
-  ).toBeInViewport();
+  await expect(sectionHeading).toBeInViewport();
   await original.click();
   await expect(
     detail.getByRole("region", { name: "SKILL.md 原文" }),
