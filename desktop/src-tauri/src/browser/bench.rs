@@ -128,13 +128,20 @@ async fn run(app: &AppHandle) -> Result<Value, String> {
     );
     let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let served_cache = requests.clone();
+    let w3_fixture = phase.starts_with("w3-");
     let server = tauri::async_runtime::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let served_cache = served_cache.clone();
             tauri::async_runtime::spawn(async move {
                 let mut request = [0; 8192];
-                if matches!(tokio::time::timeout(Duration::from_secs(3), socket.read(&mut request)).await, Ok(Ok(n)) if n > 0)
+                if let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(3), socket.read(&mut request)).await
+                    && n > 0
                 {
+                    if w3_fixture && request.starts_with(b"GET /w3/") {
+                        let response = w3_response(&String::from_utf8_lossy(&request[..n]));
+                        let _ = socket.write_all(response.as_bytes()).await;
+                        return;
+                    }
                     let fetch = request.starts_with(b"GET /cache ");
                     let body = if fetch {
                         served_cache
@@ -161,11 +168,132 @@ async fn run(app: &AppHandle) -> Result<Value, String> {
         parallel::measure(app, &url, sessions).await
     } else if phase == "perf" {
         measure(app, &url, sessions, shared, settle).await
+    } else if w3_fixture {
+        verify_w3_session(app, &url, &phase).await
     } else {
         verify_profile_lifecycle(app, &url, &phase, &root).await
     };
     server.abort();
     result.map_err(|error| format!("{phase}: {error}"))
+}
+
+fn w3_response(request: &str) -> String {
+    let target = request.split_ascii_whitespace().nth(1).unwrap_or_default();
+    let signed_in = request.lines().any(|line| {
+        line.to_ascii_lowercase().starts_with("cookie:") && line.contains("aaw_w3_fixture=")
+    });
+    let (status, headers, body) = match target {
+        "/w3/validate" if signed_in => ("200 OK", "", r#"{"uid":"fixture-user","givenName":"Fixture"}"#),
+        "/w3/validate" => ("401 Unauthorized", "", ""),
+        "/w3/login" if signed_in => ("200 OK", "Set-Cookie: aaw_w3_fixture=renewed; Path=/; HttpOnly\r\n", PAGE),
+        "/w3/login" => ("200 OK", "Set-Cookie: aaw_w3_fixture=first; Path=/; HttpOnly\r\n", PAGE),
+        "/w3/browser-renew" => ("200 OK", "Set-Cookie: aaw_w3_fixture=browser; Path=/; HttpOnly\r\n", PAGE),
+        "/w3/logout" => ("200 OK", "Set-Cookie: aaw_w3_fixture=; Path=/; Max-Age=0; HttpOnly\r\n", PAGE),
+        _ => ("200 OK", "", PAGE),
+    };
+    format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n{headers}Cache-Control: no-store\r\nConnection: close\r\n\r\n{body}", body.len())
+}
+
+async fn verify_w3_session(app: &AppHandle, root_url: &str, phase: &str) -> Result<Value, String> {
+    const SESSION: &str = "w3-fixture";
+    let [login, validate, home] = super::w3_session::endpoints();
+    let backup = super::profile::directory(app)?.join(".w3-session-v1.dpapi");
+    let cookie = |view: &Webview| {
+        view.cookies_for_url(tauri::Url::parse(home).unwrap())
+            .map(|cookies| cookies.into_iter().find(|cookie| cookie.name() == "aaw_w3_fixture")
+                .map(|cookie| (cookie.value().to_owned(), cookie.expires_datetime().is_none(), cookie.http_only() == Some(true))))
+            .map_err(|_| "读取测试 Cookie 失败".to_owned())
+    };
+    match phase {
+        "w3-seed" => {
+            let attempt = "w3-fixture".to_owned();
+            crate::sso_login::sso_open_login(app.clone(), login.into(), attempt.clone()).await?;
+            for _ in 0..30 {
+                let result = crate::sso_login::sso_poll_login(app.clone(), validate.into(), attempt.clone(), Some(2)).await?;
+                if result.fetched.is_some_and(|wire| wire.status == 200) && backup.is_file() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            if !backup.is_file() { return Err("企业登录未创建加密备份".into()); }
+            crate::sso_login::sso_close_login(app.clone(), attempt).await?;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let view = open_session(app, SESSION, home).await?;
+            if cookie(&view)? != Some(("first".into(), true, true)) {
+                return Err("关闭登录窗后首个浏览器标签未恢复会话 Cookie".into());
+            }
+            let previous = std::fs::read(&backup).map_err(|_| "读取加密测试备份失败")?;
+            view.navigate(format!("{root_url}w3/browser-renew").parse().unwrap()).map_err(|e| e.to_string())?;
+            for _ in 0..30 {
+                if std::fs::read(&backup).is_ok_and(|bytes| bytes != previous) { break; }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            if std::fs::read(&backup).map_err(|_| "读取加密测试备份失败")? == previous {
+                return Err("内嵌浏览器更新没有写入备份".into());
+            }
+        }
+        "w3-reopen" => {
+            let view = open_session(app, SESSION, home).await?;
+            if cookie(&view)? != Some(("browser".into(), true, true)) {
+                return Err("重启后未恢复来自浏览器的最新会话 Cookie".into());
+            }
+            close_session(app, SESSION).await?;
+            super::w3_session::renew_fixture(app).await?;
+            for _ in 0..20 {
+                if app.get_webview_window("aaw-w3-renewal").is_none() { break; }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if app.get_webview_window("aaw-w3-renewal").is_some() {
+                return Err("短时续期窗口未释放".into());
+            }
+            let view = open_session(app, "w3-after-renewal", home).await?;
+            if cookie(&view)? != Some(("renewed".into(), true, true)) {
+                return Err("关闭所有页签后后台未续期或未恢复新 Cookie".into());
+            }
+        }
+        "w3-logout" => {
+            let view = open_session(app, SESSION, home).await?;
+            if cookie(&view)? != Some(("renewed".into(), true, true)) {
+                return Err("重启后未恢复后台续期结果".into());
+            }
+            view.navigate(format!("{root_url}w3/logout").parse().unwrap()).map_err(|e| e.to_string())?;
+            for _ in 0..30 {
+                if !backup.is_file() { break; }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            if backup.is_file() || cookie(&view)?.is_some() {
+                return Err("网站注销后没有同步清除共享登录态".into());
+            }
+        }
+        "w3-clean" => {
+            let view = open_session(app, SESSION, home).await?;
+            if backup.exists() || cookie(&view)?.is_some() {
+                return Err("已注销的旧 W3 登录态在重启后复活".into());
+            }
+            let renewed = tauri::Url::parse(&format!("{root_url}w3/browser-renew")).unwrap();
+            for clear_all in [false, true] {
+                view.navigate(renewed.clone()).map_err(|error| error.to_string())?;
+                for _ in 0..30 {
+                    if backup.is_file() { break; }
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                if !backup.is_file() { return Err("重新登录后未创建备份".into()); }
+                let active = if clear_all {
+                    let result = super::data::browser_clear_all_data(app.clone(), app.state(), "w3-test-all".into()).await?;
+                    if result.status != "completed" { return Err("清理全局浏览器数据失败".into()); }
+                    open_tab(app, SESSION, home).await?.1
+                } else {
+                    super::data::sso_clear_cookies(app.clone(), app.state(), login.into(), validate.into()).await?;
+                    view.clone()
+                };
+                if backup.exists() || cookie(&active)?.is_some() {
+                    return Err("退出 AAW 或全局清理后仍保留 W3 登录态".into());
+                }
+            }
+        }
+        _ => return Err("未知 W3 验证阶段".into()),
+    }
+    Ok(json!({ "status": "ok", "phase": phase }))
 }
 
 fn bounds() -> NativeBounds {

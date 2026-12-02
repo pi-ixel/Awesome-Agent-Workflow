@@ -44,6 +44,51 @@ async fn with_core(
     .await
 }
 
+pub(super) async fn browser_process_id(webview: &Webview) -> Result<u32, String> {
+    with_controller(webview, |controller| unsafe {
+        let mut pid = 0;
+        controller.CoreWebView2()?.BrowserProcessId(&mut pid)?;
+        Ok(pid)
+    })
+    .await
+}
+
+pub(super) async fn observe_w3_cookies(app: &AppHandle, view: &Webview) -> Result<(), String> {
+    use webview2_com::WebResourceResponseReceivedEventHandler;
+    use windows_core::w;
+    let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    with_core(view, move |core| unsafe {
+        let handler = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                let mut uri = PWSTR::null();
+                args.Request()?.Uri(&mut uri)?;
+                let raw = CoTaskMemPWSTR::from(uri).to_string();
+                if let Ok(url) = tauri::Url::parse(&raw)
+                    && super::w3_session::trusted(&url)
+                {
+                    let mut changed = BOOL(0);
+                    args.Response()?.Headers()?.Contains(w!("Set-Cookie"), &mut changed)?;
+                    if changed.as_bool() {
+                        let _ = send.try_send(super::w3_session::generation());
+                    }
+                }
+            }
+            Ok(())
+        }));
+        core.cast::<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2>()?
+            .add_WebResourceResponseReceived(&handler, &mut 0)
+    }).await?;
+    let app = app.clone();
+    let view = view.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(epoch) = receive.recv().await {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let _ = super::w3_session::observe(&app, &view, epoch).await;
+        }
+    });
+    Ok(())
+}
+
 pub(super) async fn set_zoom(webview: &Webview, zoom: f64) -> Result<f64, String> {
     with_controller(webview, move |controller| unsafe {
         controller.SetZoomFactor(zoom)?;

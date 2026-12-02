@@ -108,6 +108,9 @@ pub async fn sso_open_login(
         let initialized = async {
             crate::browser::profile::verify(&app, _window.as_ref()).await?;
             crate::browser::profile::initialize(&app, _window.as_ref()).await?;
+            if login_url.trim() == crate::browser::w3_session::endpoints()[0] {
+                crate::browser::w3_session::restore_for_navigation(&app, _window.as_ref()).await;
+            }
             _window.navigate(url).map_err(|e| e.to_string())
         }.await;
         if initialized.is_err() { let _ = _window.destroy(); }
@@ -140,6 +143,8 @@ pub async fn sso_poll_login(
     };
     let url = tauri::Url::parse(endpoint.trim())
         .map_err(|error| format!("SSO 网关地址不合法：{error}"))?;
+    #[cfg(windows)]
+    let epoch = crate::browser::w3_session::generation();
     // 必须 async 命令调用（见模块头线程纪律）；按网关 URL 查询 cookie
     let cookies = window
         .cookies_for_url(url)
@@ -158,6 +163,22 @@ pub async fn sso_poll_login(
         timeout_secs.unwrap_or(15).max(1),
     )
     .await?;
+    #[cfg(windows)]
+    if endpoint.trim() == crate::browser::w3_session::endpoints()[1]
+        && let Some(subject) = crate::browser::w3_session::verified_subject(fetched.status, &fetched.body)
+        && crate::browser::w3_session::login_verified(
+            &app, window.as_ref(), subject, &cookie_header, epoch,
+        ).await.is_err()
+    {
+        crate::diagnostics::log("warn", "sso-native", "W3 登录态未保存", serde_json::json!({}));
+    }
+    #[cfg(windows)]
+    if crate::browser::w3_session::generation() != epoch {
+        return Ok(SsoLoginPollResult {
+            window_closed: true,
+            fetched: None,
+        });
+    }
     Ok(SsoLoginPollResult {
         window_closed: false,
         fetched: Some(fetched),
@@ -174,7 +195,7 @@ pub async fn sso_close_login(app: tauri::AppHandle, attempt_id: String) -> Resul
 }
 
 /// 把 cookie 列表拼成 `Cookie:` 请求头（`name=value; ...`）。
-fn join_cookie_header(cookies: &[tauri::webview::Cookie<'static>]) -> String {
+pub(crate) fn join_cookie_header(cookies: &[tauri::webview::Cookie<'static>]) -> String {
     cookies
         .iter()
         .map(|cookie| format!("{}={}", cookie.name(), cookie.value()))
@@ -207,13 +228,14 @@ fn log_cookie_summary(cookies: &[tauri::webview::Cookie<'static>]) {
 
 /// 带 `Cookie` 头调一次网关并带回响应原文（非 2xx 原样带回，只有
 /// 连不通 / 超时 / 地址非法才是 Err）。
-async fn fetch_with_cookie(
+pub(crate) async fn fetch_with_cookie(
     endpoint: &str,
     cookie_header: &str,
     timeout_secs: u64,
 ) -> Result<SsoFetchResult, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
+        .redirect(reqwest::redirect::Policy::none())
         // Windows 由 Cargo 的 native-tls 特性使用系统证书库（Schannel），
         // 内网自签链（HWBPIT Enterprise CA）装进系统库即可信
         .build()

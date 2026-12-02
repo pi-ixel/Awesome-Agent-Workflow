@@ -20,6 +20,8 @@ pub mod tool;
 #[cfg(windows)]
 pub(crate) mod profile;
 #[cfg(windows)]
+pub(crate) mod w3_session;
+#[cfg(windows)]
 mod webview2;
 #[cfg(all(windows, feature = "webview2-profile-ci"))]
 pub mod bench;

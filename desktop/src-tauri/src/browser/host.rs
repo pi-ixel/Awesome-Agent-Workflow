@@ -647,6 +647,12 @@ async fn create_native_tab(
         {
             super::webview2::verify_profile(&created, expected_profile.into(), directory).await?;
             super::profile::initialize(app, &created).await?;
+            if expected_profile == super::profile::NAME {
+                super::w3_session::restore_for_navigation(app, &created).await;
+                if super::webview2::observe_w3_cookies(app, &created).await.is_err() {
+                    crate::diagnostics::log("warn", "w3-session", "安装浏览器 W3 更新监听失败", serde_json::json!({}));
+                }
+            }
         }
         #[cfg(windows)]
         if let Some(local) = tab.local_preview.clone() {

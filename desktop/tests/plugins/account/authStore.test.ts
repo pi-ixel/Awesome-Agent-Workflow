@@ -370,6 +370,41 @@ describe("持久化与恢复", () => {
     expect(clear).toHaveBeenCalledTimes(2);
   });
 
+  it("浏览器注销同一个企业账号后清除本地身份", async () => {
+    await account.dispose();
+    enableDevSso();
+    let signOut!: (subject: string) => void;
+    const unlisten = vi.fn();
+    const clear = vi.fn().mockResolvedValue(undefined);
+    account = createAccount(
+      {
+        ...demoHost,
+        ssoClearCookies: clear,
+        listenForW3SignOut(receive) {
+          signOut = receive;
+          return Promise.resolve(unlisten);
+        },
+      },
+      webviewStorage,
+    );
+    demoHost.scriptSsoLoginPoll([
+      fetchedWire(200, '{"uid":"enterprise-user"}'),
+    ]);
+    await expect(account.loginWithSso()).resolves.toBe(true);
+    signOut("another-user");
+    expect(account.state.getState().currentUser?.id).toBe("enterprise-user");
+    signOut("enterprise-user");
+    await vi.waitFor(() =>
+      expect(account.state.getState().currentUser).toBeNull(),
+    );
+    expect(window.localStorage.getItem(storageKey)).toBe(
+      '{"version":1,"user":null}',
+    );
+    expect(clear).not.toHaveBeenCalled();
+    await account.dispose();
+    expect(unlisten).toHaveBeenCalledOnce();
+  });
+
   it("退出登录：身份清空，内部 ID 映射保留", async () => {
     account.loginAsDev({ name: "张三", employeeId: "100001" });
     const uuid = getDevUuidFor("100001", webviewStorage);

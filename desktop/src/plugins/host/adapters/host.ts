@@ -200,6 +200,13 @@ export function createTauriHost(
     async ssoClearCookies(loginUrl, endpoint) {
       await invoke("sso_clear_cookies", { loginUrl, endpoint });
     },
+    listenForW3SignOut(receive) {
+      return listen<string>(
+        "aaw://w3-signed-out",
+        ({ payload }) => receive(payload),
+        { target: "main" },
+      );
+    },
     async ssoOpenLogin(loginUrl, attemptId) {
       try {
         await invoke("sso_open_login", { loginUrl, attemptId });

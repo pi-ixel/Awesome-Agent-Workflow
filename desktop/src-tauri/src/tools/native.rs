@@ -306,7 +306,7 @@ fn check_secret_name(name: &str) -> CapResult<()> {
 
 /// Windows DPAPI：绑定当前用户，换账户或换机器解不开。**不落明文**。
 #[cfg(windows)]
-fn protect(plain: &[u8]) -> CapResult<Vec<u8>> {
+pub(crate) fn protect(plain: &[u8]) -> CapResult<Vec<u8>> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN};
     unsafe {
@@ -331,7 +331,7 @@ fn protect(plain: &[u8]) -> CapResult<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn unprotect(cipher: &[u8]) -> CapResult<Vec<u8>> {
+pub(crate) fn unprotect(cipher: &[u8]) -> CapResult<Vec<u8>> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN};
     unsafe {

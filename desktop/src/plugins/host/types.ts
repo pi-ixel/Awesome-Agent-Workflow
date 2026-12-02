@@ -220,6 +220,7 @@ export interface HostRuntime {
    * cookie 的静默探测留窗口期），再次调用即唤起显示。语义见 sso_login.rs。
    */
   ssoClearCookies(loginUrl: string, endpoint: string): Promise<void>;
+  listenForW3SignOut?(receive: (subject: string) => void): Promise<() => void>;
   ssoOpenLogin(loginUrl: string, attemptId: string): Promise<void>;
   /**
    * 轮询一次登录状态：读 WebView cookie → 有则以 `Cookie` 头调网关带回
@@ -449,7 +450,12 @@ export interface DiagnosticsHost {
 
 export type AccountHost = Pick<
   HostRuntime,
-  "ssoOpenLogin" | "ssoPollLogin" | "listenForSsoClose" | "ssoCloseLogin" | "ssoClearCookies"
+  | "ssoOpenLogin"
+  | "ssoPollLogin"
+  | "listenForSsoClose"
+  | "ssoCloseLogin"
+  | "ssoClearCookies"
+  | "listenForW3SignOut"
 >;
 
 import type { NativeSkillLibrary } from "./filesystem/skillLibrary.ts";
