@@ -84,6 +84,45 @@ test("reduced motion removes tree animations", async ({ page }) => {
   );
 });
 
+test("会话确认归档后原位收拢，撤销后回到原行", async ({ page }) => {
+  await page.goto("/tests/visual/treeMotionFixture.html?sessions&archive-rows=4");
+  const session = page.getByRole("button", { name: /整理部署手册/ });
+  const row = session.locator("..");
+  const next = page.getByRole("button", { name: "归档测试会话 1", exact: true });
+  const before = (await next.boundingBox())!.y;
+  const firstPosition = (await session.boundingBox())!.y;
+
+  await row.getByRole("button", { name: "归档任务", exact: true }).press("Enter");
+  await row.getByRole("button", { name: "确认归档" }).press("Enter");
+  const exiting = page.locator('[data-session-archive-motion="archive"]');
+  await expect(exiting).toHaveAttribute("inert", "");
+  const notice = page.getByRole("status", { name: "归档提示" });
+  await expect(notice).toBeVisible();
+  await expect(exiting).toHaveCount(0);
+  await expect(session).toHaveCount(0);
+  expect((await next.boundingBox())!.y).toBeLessThan(before);
+
+  await notice.getByRole("button", { name: "撤销" }).press("Enter");
+  await expect(page.locator('[data-session-archive-motion="restore"]')).toBeAttached();
+  await expect(page.locator("[data-session-archive-motion]")).toHaveCount(0);
+  expect((await session.boundingBox())!.y).toBeCloseTo(firstPosition, 0);
+  expect((await next.boundingBox())!.y).toBeCloseTo(before, 0);
+});
+
+test("减少动态效果时归档和撤销直接更新会话列表", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/tests/visual/treeMotionFixture.html?sessions&archive-rows=4");
+  const session = page.getByRole("button", { name: /整理部署手册/ });
+  const row = session.locator("..");
+  await row.getByRole("button", { name: "归档任务", exact: true }).press("Enter");
+  await row.getByRole("button", { name: "确认归档" }).press("Enter");
+  await expect(session).toHaveCount(0);
+  await expect(page.locator("[data-session-archive-motion]")).toHaveCount(0);
+  await page.getByRole("button", { name: "撤销", exact: true }).press("Enter");
+  await expect(session).toBeVisible();
+  await expect(page.locator("[data-session-archive-motion]")).toHaveCount(0);
+});
+
 test("项目更多操作打开重命名弹窗，Esc 取消，Enter 保存", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 600 });
   await page.goto("/tests/visual/treeMotionFixture.html?sessions");

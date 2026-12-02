@@ -74,6 +74,7 @@ import type { SessionActivityState, SessionCatalogState } from "../sessions/inde
  */
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -135,6 +136,12 @@ import type { ProjectService } from "../service.ts";
 import type { SessionGroup, SessionGroupMember } from "../sessions/sessionGroups.ts";
 import { arrangeSessionChildren, prioritizeStarredSessions, type SessionChildItem } from "./sessionGroupLayout.ts";
 import { useSessionRename } from "./useSessionRename.ts";
+import {
+  ArchiveMotionContext,
+  useArchiveMotion,
+  useArchiveMotionForRow,
+  useSessionArchiveMotion,
+} from "./sessionArchiveMotion.ts";
 
 const emptyActivity: SessionActivityState = { entries: {}, unreadReplies: {} };
 const emptyArchiveKeys: ReadonlySet<string> = new Set<string>();
@@ -149,11 +156,16 @@ function useProjectActivity<T>(select: (state: SessionActivityState) => T) {
   return useRegisteredSnapshot(project?.sessions.activity, (state) => select(state ?? emptyActivity));
 }
 
-function useArchiveFilter() {
+function useArchiveFilter(retainExiting = false) {
   const project = useProject();
   const agentKey = useProjectCatalog((state) => state.agentKey);
   const archived = useRegisteredSnapshot(project?.sessions.archive, (state) => state?.archivedSessions ?? emptyArchiveKeys);
-  return (path: string, sessionId: string) => archived.has(sessionArchiveKey(path, sessionId, agentKey));
+  const motion = useContext(ArchiveMotionContext);
+  const exiting = retainExiting && motion?.direction === "archive" ? motion.key : null;
+  return (path: string, sessionId: string) => {
+    const key = sessionArchiveKey(path, sessionId, agentKey);
+    return key !== exiting && archived.has(key);
+  };
 }
 
 const emptyGroups: readonly SessionGroup[] = [];
@@ -1051,13 +1063,14 @@ function SessionArchiveAction({
 }
 
 /** 三种会话行共用菜单与行尾操作。置顶行显示钉子，最近行在副行显示所属项目和分组。 */
-function SessionRow({
+const SessionRow = memo(function SessionRow({
   path,
   session,
   menu,
   variant = "project",
   display,
   groupTitle,
+  archiveDirection,
 }: {
   readonly path: string;
   readonly session: SessionSummary;
@@ -1065,6 +1078,7 @@ function SessionRow({
   readonly variant?: "project" | "pinned" | "recent";
   readonly display?: Omit<SessionGroupMember, "sessionId">;
   readonly groupTitle?: string;
+  readonly archiveDirection?: "archive" | "restore";
 }) {
   const projectService = useProject();
   const busySessionIds = useContext(BusySessionsContext);
@@ -1077,6 +1091,8 @@ function SessionRow({
   );
   const statusId = useId();
   const agentKey = useCatalogOwner();
+  const archiveRowRef = useSessionArchiveMotion(archiveDirection);
+  const exiting = archiveDirection === "archive";
   const supportsFork = useProjectCatalog((state) => state.supportsFork === true);
   const activity = useProjectActivity(
     (state) => state.entries[sessionActivityKey(path, session.id, agentKey)],
@@ -1104,6 +1120,11 @@ function SessionRow({
     );
   return (
     <li
+      ref={archiveRowRef}
+      inert={exiting}
+      aria-hidden={exiting || undefined}
+      data-session-archive-motion={archiveDirection}
+      style={archiveDirection ? { overflow: "clip" } : undefined}
       onContextMenu={(event) => {
         event.preventDefault();
         menu.openAtPointer(
@@ -1214,7 +1235,7 @@ function SessionRow({
       )}
     </li>
   );
-}
+});
 
 /** 分组行的状态：运行中转圈、失败红点、已停止灰点；其余不占位。 */
 function SessionGroupStatusBadge({ status }: { readonly status: SessionGroup["status"] }) {
@@ -1240,6 +1261,7 @@ function SessionGroupNode({
   readonly menu: SidebarMenuApi;
 }) {
   const { group, members } = item;
+  const archiveMotionForRow = useArchiveMotionForRow(useCatalogOwner());
   const statusId = useId();
   const [expanded, setExpanded] = useState(group.defaultExpanded ?? false);
   const [showDone, setShowDone] = useState(false);
@@ -1270,6 +1292,7 @@ function SessionGroupNode({
       session={session}
       menu={menu}
       display={member}
+      archiveDirection={archiveMotionForRow(path, session.id)}
     />
   );
   return (
@@ -1394,8 +1417,9 @@ function ProjectChildren({
   readonly menu: SidebarMenuApi;
 }) {
   const projectService = useProject();
-  const isArchived = useArchiveFilter();
+  const isArchived = useArchiveFilter(true);
   const owner = useCatalogOwner();
+  const archiveMotionForRow = useArchiveMotionForRow(owner);
   const starredSessions = useWorkspaceValue((state) => state.starredSessions);
   const status = useProjectCatalog(
     (state) => state.statusByPath[pathKey(path)],
@@ -1488,6 +1512,7 @@ function ProjectChildren({
               path={path}
               session={item.session}
               display={item.display}
+              archiveDirection={archiveMotionForRow(path, item.session.id)}
               menu={menu}
             />
           </Fragment>
@@ -1626,9 +1651,10 @@ function TreeSection({
  */
 function PinnedSessionsBand({ menu }: { readonly menu: SidebarMenuApi }) {
   const agentKey = useCatalogOwner();
+  const archiveMotionForRow = useArchiveMotionForRow(agentKey);
   const pinnedSessions = useWorkspaceValue((state) => state.pinnedSessions);
   const sessionsByPath = useSessionLists();
-  const isArchived = useArchiveFilter();
+  const isArchived = useArchiveFilter(true);
   if (pinnedSessions.length === 0) {
     return null;
   }
@@ -1652,6 +1678,7 @@ function PinnedSessionsBand({ menu }: { readonly menu: SidebarMenuApi }) {
           key={`${row.path}-${row.session.id}`}
           path={row.path}
           session={row.session}
+          archiveDirection={archiveMotionForRow(row.path, row.session.id)}
           menu={menu}
         />
       ))}
@@ -1824,10 +1851,11 @@ function ProjectsView({
 /** 会话视角：跨项目的「最近活跃会话」扁平列表（updatedAt 降序）。 */
 function SessionsView({ menu }: { readonly menu: SidebarMenuApi }) {
   const setTreeViewMode = useProjectSidebarValue((state) => state.setTreeViewMode);
+  const archiveMotionForRow = useArchiveMotionForRow(useCatalogOwner());
   const project = useProject();
   const groupsByPath = useRegisteredSnapshot(project?.sessions.groups, (state) => state?.byPath);
   const sessionsByPath = useSessionLists();
-  const isArchived = useArchiveFilter();
+  const isArchived = useArchiveFilter(true);
   // 最近列表的职责就是「最近在用的几个」，已归档的会话排除在外
   const entries = flattenRecentSessions(sessionsByPath).filter(
     (entry) => !isArchived(entry.path, entry.session.id),
@@ -1869,6 +1897,7 @@ function SessionsView({ menu }: { readonly menu: SidebarMenuApi }) {
               menu={menu}
               display={membership?.member}
               groupTitle={membership?.group.title}
+              archiveDirection={archiveMotionForRow(path, session.id)}
             />
           );
         })}
@@ -1926,6 +1955,13 @@ export function ProjectTree({
 
 function ProjectTreeContent() {
   const treeViewMode = useProjectSidebarValue((state) => state.treeViewMode);
+  const agentKey = useCatalogOwner();
+  const project = useProject();
+  const archive = useRegisteredSnapshot(project?.sessions.archive, (state) => state);
+  const archiveMotion = useArchiveMotion(
+    archive,
+    JSON.stringify([agentKey, treeViewMode]),
+  );
   const setTreeViewMode = useProjectSidebarValue((state) => state.setTreeViewMode);
   // 内容区当前视图：决定树的选中落点是项目行还是会话行（见文件头说明）
   const conversationPage = useProjectPageValue((state) => state.conversationPage);
@@ -2003,16 +2039,18 @@ function ProjectTreeContent() {
         <div className="relative min-h-0 flex-1 overflow-clip">
           <div className="h-full overflow-x-hidden overflow-y-auto">
             <div className="flex flex-col gap-3 pb-3">
-              {treeViewMode === "projects" ? (
-                <ProjectsView
-                  conversationPage={conversationPage}
-                  menu={api}
-                  viewMenuOpen={viewMenuOpen}
-                  onToggleViewMenu={toggleViewMenu}
-                />
-              ) : (
-                <SessionsView menu={api} />
-              )}
+              <ArchiveMotionContext.Provider value={archiveMotion}>
+                {treeViewMode === "projects" ? (
+                  <ProjectsView
+                    conversationPage={conversationPage}
+                    menu={api}
+                    viewMenuOpen={viewMenuOpen}
+                    onToggleViewMenu={toggleViewMenu}
+                  />
+                ) : (
+                  <SessionsView menu={api} />
+                )}
+              </ArchiveMotionContext.Provider>
             </div>
           </div>
         </div>

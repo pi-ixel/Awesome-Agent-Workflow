@@ -88,6 +88,7 @@ if (params.has("project-form")) {
     empty: params.has("empty"),
     fork: params.has("fork"),
     forkProgress: params.has("fork-progress"),
+    archiveRows: Number(params.get("archive-rows") ?? 0),
   });
 } else {
   root.render(<Fixture />);

@@ -130,24 +130,19 @@ export function createSessionArchiveStore(
     dismissNotice: () => {
       if (!signal.aborted) set({ notice: null });
     },
-    archiveWithNotice: (workspacePath, sessionId) => {
-      if (signal.aborted) return;
-      const agentKey = readCatalog().agentKey;
-      const saved = get().archiveSession(workspacePath, sessionId, agentKey);
-      const show = () => {
-        if (!signal.aborted && get().archivedSessions.has(sessionArchiveKey(workspacePath, sessionId, agentKey)))
-          set({ notice: { workspacePath, sessionId, agentKey } });
-      };
-      if (saved) return saved.then(show);
-      show();
-    },
+    archiveWithNotice: (workspacePath, sessionId) =>
+      get().archiveSession(workspacePath, sessionId, undefined, true),
 
-    archiveSession: (workspacePath, sessionId, agentKey) => {
+    archiveSession: (workspacePath, sessionId, agentKey, showNotice) => {
       if (signal.aborted) return;
       const catalog = readCatalog();
       const owner = agentKey === undefined ? catalog.agentKey : agentKey;
       const key = sessionArchiveKey(workspacePath, sessionId, owner);
+      const notice = showNotice
+        ? { notice: { workspacePath, sessionId, agentKey: owner } }
+        : {};
       if (get().archivedSessions.has(key)) {
+        if (showNotice) set(notice);
         return;
       }
       const next = new Set(get().archivedSessions);
@@ -179,13 +174,14 @@ export function createSessionArchiveStore(
             if (!signal.aborted) set((state) => ({
               archivedSessions: new Set([...state.archivedSessions, key]),
               metadata: { ...state.metadata, [key]: snapshot },
+              ...notice,
             }));
           })
           .catch((error: unknown) => { logger.warn("归档未保存", { error: String(error) }); });
       }
       persistMetadata(storage, metadata, logger);
       persistArchivedSessions(storage, next, logger);
-      set({ archivedSessions: next, metadata });
+      set({ archivedSessions: next, metadata, ...notice });
       logger.info("会话已归档", { workspacePath, sessionId });
     },
 

@@ -43,6 +43,27 @@ beforeEach(() => {
 });
 
 describe("全局归档覆盖层（sessionArchiveStore）", () => {
+  it("手动归档持久化后在同一订阅更新发布归档记录和撤销提示", () => {
+    const key = sessionArchiveKey(PATH_A, "s1");
+    const observed: boolean[] = [];
+    const unsubscribe = indexes.archive.subscribe(
+      ({ archivedSessions, notice }) => {
+        if (!archivedSessions.has(key)) return;
+        const stored = window.localStorage.getItem("aaw-desktop/archived-sessions.v1");
+        observed.push(
+          notice?.sessionId === "s1" &&
+            stored === JSON.stringify([key]),
+        );
+      },
+    );
+    try {
+      void indexes.archive.getState().archiveWithNotice(PATH_A, "s1");
+      expect(observed).toEqual([true]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("切换预先创建的 runtime 后连续归档，不复活旧会话且重启后保留全部标记", () => {
     const a = createSessionStore();
     const b = createSessionStore();
