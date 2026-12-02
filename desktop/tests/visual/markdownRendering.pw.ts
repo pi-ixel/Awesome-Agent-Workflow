@@ -16,14 +16,14 @@ test("Markdown 文件预览中的大纲、路径、复选框和表格", async ({
   await expect(preview.locator("[data-markdown-callout=note]")).toContainText(
     "备注",
   );
-  const width = (await preview.boundingBox())!.width;
   const outlineToggle = page.getByRole("button", { name: "大纲", exact: true });
   await outlineToggle.click();
   const outline = page.getByRole("navigation", { name: "文件大纲" });
-  await expect(outline).toContainText("5 个标题");
-  expect((await preview.boundingBox())!.width).toBe(width);
-  await outline.getByRole("button", { name: "关闭大纲" }).press("Escape");
-  await expect(outlineToggle).toBeFocused();
+  await expect(outline).toBeVisible();
+  await expect(page.getByRole("separator", { name: "调整大纲宽度" })).toBeVisible();
+  expect((await outline.boundingBox())!.x).toBeLessThan((await preview.boundingBox())!.x);
+  await outlineToggle.click();
+  await expect(outline).toBeHidden();
   await heading.hover();
   await heading.getByRole("button", { name: /复制章节锚点/ }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
@@ -56,10 +56,49 @@ test("Markdown 文件预览中的大纲、路径、复选框和表格", async ({
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
     "module-design-gate,汇总 检查证据，发现缺口时回到设计阶段,12.80",
   );
-  await preview.getByRole("button", { name: "显示行号" }).click();
-  await expect(
-    preview.getByRole("button", { name: "隐藏行号" }),
-  ).toHaveAttribute("aria-pressed", "true");
+  const code = preview.locator('[data-language="ts"]');
+  await expect(code.getByText("title=delivery.ts")).toBeVisible();
+  await expect(code.getByText("3 行", { exact: true })).toBeVisible();
+  await expect(code.locator('pre[aria-hidden="true"]')).toHaveCount(0);
+  await code.getByRole("button", { name: "显示行号" }).click();
+  await expect(code.locator('pre[aria-hidden="true"]')).toHaveText("1\n2\n3");
+  const keyword = code.locator("pre code span").getByText("const", { exact: true }).first();
+  const comment = code.locator("pre code span").getByText("// 将新结果写入独立的输出目录", { exact: true });
+  await expect(keyword).toBeVisible();
+  const color = async () => keyword.evaluate((el) => getComputedStyle(el).color);
+  expect(await color()).not.toBe(await comment.evaluate((el) => getComputedStyle(el).color));
+  const warm = await color();
+  await page.evaluate(() => document.documentElement.classList.remove("theme-warm"));
+  await expect.poll(color).not.toBe(warm);
+  await code.getByRole("button", { name: "复制代码" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+    'const output: string = "delivery.json";',
+  );
+});
+
+test("Mermaid 代码块只露出顶栏也会绘制，远离视口时延迟绘制", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 390 });
+  await page.goto("/tests/visual/markdownRenderingFixture.html");
+  const preview = page.getByRole("region", { name: "Markdown 正文" });
+  const block = preview.locator('[data-language="mermaid"]');
+  const exportButton = block.getByRole("button", { name: "导出 SVG" });
+  await expect(exportButton).toBeDisabled();
+  const title = block.getByText("mermaid", { exact: true });
+  await expect(title).not.toBeInViewport();
+  await title.evaluate((el) => {
+    const scroller = el.closest<HTMLElement>('[aria-label="Markdown 正文"]')!;
+    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom + 22;
+  });
+  await expect(title).toBeInViewport();
+  await expect(exportButton).toBeEnabled();
+  await expect(block.locator("svg[data-flowchart]")).toContainText("质量门禁");
+  await expect(block.locator("[data-diagram-viewport]")).not.toBeInViewport();
+});
+
+test("独立 .mmd 文件首次打开即绘制", async ({ page }) => {
+  await page.goto("/tests/visual/markdownRenderingFixture.html?standalone");
+  const graphic = page.getByLabel("Mermaid 行内画布").locator("svg[data-flowchart]");
+  await expect(graphic).toContainText("交付");
 });
 
 test("窄栏和暗色下的 Mermaid 画布支持缩放、平移和导出", async ({ page }) => {

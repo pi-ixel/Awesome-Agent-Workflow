@@ -419,6 +419,24 @@ test("提问轨道支持键盘跨越虚拟窗口，换肤时保留当前提问�
   await expect(rail.locator('[aria-current="location"]')).not.toHaveAttribute("data-query-row", "88");
 });
 
+test("空消息输入框聚焦时给原生光标留出间距，并校正占位文字位置", async ({ page }) => {
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html");
+  const input = page.getByRole("textbox", { name: "消息输入框" });
+  await input.click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+  await expect(input).toHaveCSS("text-indent", "0px");
+  expect(
+    await input.evaluate((element) => {
+      const placeholder = getComputedStyle(element, "::placeholder");
+      return [placeholder.insetInlineStart, placeholder.insetBlockStart];
+    }),
+  ).toEqual(["3px", "2px"]);
+  await input.pressSequentially("AAW");
+  await expect(input).toHaveValue("AAW");
+  await expect(input).toBeFocused();
+});
+
 test("真实消息编辑器换肤和调字号时保持草稿、选区和插入光标", async ({ page, context }) => {
   await page.goto("/tests/visual/uiScaleFixture.html");
   const session = await context.newPage();
@@ -426,7 +444,9 @@ test("真实消息编辑器换肤和调字号时保持草稿、选区和插入�
   await session.goto("/tests/visual/sessionStatusOverlayFixture.html?appearance");
   const input = session.getByRole("textbox", { name: "消息输入框" });
   const card = session.locator(".composer-card");
-  await input.fill("保持选区的草稿");
+  const draft = "保持选区的草稿\n第二行\n第三行";
+  await input.fill(draft);
+  await input.press("Control+Home");
   await input.press("Home");
   await input.press("Shift+ArrowRight");
   const font = page.getByRole("spinbutton", { name: "界面字号" });
@@ -435,8 +455,11 @@ test("真实消息编辑器换肤和调字号时保持草稿、选区和插入�
     await font.fill(String(px));
     await font.press("Enter");
     await expect(input).toHaveCSS("font-size", px + "px");
+    const lineHeight = Math.max(20, px * 1.35);
+    await expect(input).toHaveCSS("line-height", `${lineHeight}px`);
+    await expect.poll(() => input.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(3 * lineHeight);
     await expect(input).toBeFocused();
-    await expect(input).toHaveValue("保持选区的草稿");
+    await expect(input).toHaveValue(draft);
     expect(await input.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, 1]);
     expect(ratio(await color(input, "caret-color"), await color(card, "background-color"))).toBeGreaterThanOrEqual(4.5);
     expect(await card.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(390);

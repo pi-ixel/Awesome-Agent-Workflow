@@ -53,7 +53,7 @@ export function SkillReferenceTokens({
     <div className="pointer-events-none absolute inset-x-[var(--composer-inline-inset)] top-3 z-10">
       <div
         ref={railRef}
-        className="pointer-events-auto relative flex w-max max-w-[45%] items-center gap-2 overflow-x-auto [scrollbar-width:none]"
+        className="pointer-events-auto relative flex min-h-[var(--composer-line-height)] w-max max-w-[45%] items-center gap-2 overflow-x-auto [scrollbar-width:none]"
       >
         {target && (
           <span

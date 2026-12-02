@@ -1,8 +1,8 @@
 let observer: IntersectionObserver | undefined;
 const callbacks = new Map<Element, () => void>();
 
-/** 同一 WebView 共用观察器，只在引用首次进入视口时启动检查。 */
-export function observeReference(
+/** 同一 WebView 共用观察器，在目标首次进入视口时通知。 */
+export function observeOnceVisible(
   node: Element,
   onVisible: () => void,
 ): () => void {

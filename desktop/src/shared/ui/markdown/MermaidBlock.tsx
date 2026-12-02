@@ -7,6 +7,7 @@
 import type { MermaidConfig } from "mermaid";
 import {
   type CSSProperties,
+  type RefObject,
   useContext,
   useEffect,
   useId,
@@ -225,6 +226,7 @@ function createMermaidConfig(resolvedTheme: "light" | "dark", uiFontSize: number
 export type MermaidBlockProps = {
   readonly code: string;
   readonly theme: "dark" | "warm";
+  readonly visibilityTarget?: RefObject<HTMLElement | null>;
   readonly onOpenPreview?: () => void;
   readonly onPreviewSvgChange?: (svg: string | null) => void;
 };
@@ -232,6 +234,7 @@ export type MermaidBlockProps = {
 export function MermaidBlock({
   code,
   theme,
+  visibilityTarget,
   onOpenPreview,
   onPreviewSvgChange,
 }: MermaidBlockProps) {
@@ -245,7 +248,8 @@ export function MermaidBlock({
     () => typeof IntersectionObserver === "undefined",
   );
   useEffect(() => {
-    const root = graphicRef.current;
+    // Markdown 中只露出代码块顶栏时，图表也应开始准备。
+    const root = visibilityTarget?.current ?? graphicRef.current;
     if (!root || visible) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new IntersectionObserver((entries) => {
@@ -263,7 +267,7 @@ export function MermaidBlock({
       clearTimeout(timer);
       observer.disconnect();
     };
-  }, [visible]);
+  }, [visibilityTarget, visible]);
   const renderKey = useMemo(
     () => `${resolvedTheme}:${uiFontSize}:${hashMermaidCode(trimmedCode)}`,
     [resolvedTheme, uiFontSize, trimmedCode],
