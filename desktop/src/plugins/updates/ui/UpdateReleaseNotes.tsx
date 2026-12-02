@@ -30,7 +30,7 @@ export function ReleaseNotes({
       ) : null}
       <div
         tabIndex={0}
-        role="region"
+        role="group"
         aria-label="更新说明正文"
         className="max-h-72 overflow-y-auto overscroll-contain border-t border-line pt-3 focus-visible:keyboard-focus-marker [overflow-wrap:anywhere] [&_h1]:text-ui-lg [&_h2]:text-sm [&_h3]:text-sm"
       >

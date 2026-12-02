@@ -115,7 +115,7 @@ test("更新说明可在窄窗键盘阅读，实时换肤保留滚动与操作�
   await expect(surface).toBeVisible();
   await workspace.keyboard.press("Tab");
   await expect(surface).toBeFocused();
-  const scroller = surface.getByRole("region", { name: "更新说明正文" });
+  const scroller = surface.getByRole("group", { name: "更新说明正文" });
   const notes = scroller.getByRole("heading", { name: "工作流" });
   await workspace.keyboard.press("Tab");
   await expect(scroller).toBeFocused();
