@@ -6,11 +6,17 @@ export interface MarketplaceEntry {
   version: string;
   publisher: string;
   description: string;
+  tags: string[];
+  categories: string[];
+  downloads: number | null;
+  rating: number | null;
 }
 
 export interface MarketplacePage {
   entries: MarketplaceEntry[];
   more: boolean;
+  total: number | null;
+  pageSize: number;
 }
 
 export interface MarketplaceDetail {
@@ -24,6 +30,7 @@ export interface MarketplacePreview {
   target: string;
   files: string[];
   endpoint: string | null;
+  command: string[] | null;
   credentials: string[];
 }
 

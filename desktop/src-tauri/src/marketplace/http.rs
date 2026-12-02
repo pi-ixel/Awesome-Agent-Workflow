@@ -117,6 +117,15 @@ fn client() -> Result<&'static Client> {
         .map_err(|_| Failure::unavailable())
 }
 
+fn list_body(kind: Kind, keyword: &str, page: u32) -> Value {
+    let mut body = json!({ "pageNum": page, "pageSize": PAGE_SIZE });
+    body[match kind {
+        Kind::Skill => "keyword",
+        Kind::Mcp => "keyWord",
+    }] = json!(keyword);
+    body
+}
+
 async fn request(account: &Account, operation: Operation<'_>) -> Result<Response> {
     let client = client()?;
     let req = match operation {
@@ -125,9 +134,9 @@ async fn request(account: &Account, operation: Operation<'_>) -> Result<Response
                 Kind::Skill => "/mcpService/external/skills/v1/query",
                 Kind::Mcp => "/mcpService/external/v2/mcps/query",
             };
-            client.post(format!("{ORIGIN}{path}")).json(&json!({
-                "keyword": keyword, "pageNum": page, "pageSize": PAGE_SIZE
-            }))
+            client
+                .post(format!("{ORIGIN}{path}"))
+                .json(&list_body(kind, keyword, page))
         }
         Operation::Detail(Kind::Skill, id, _) => client
             .get(format!("{ORIGIN}/mcpService/external/skills/v1/get"))
@@ -203,6 +212,23 @@ fn identifier(value: &Value, key: &str) -> String {
         .unwrap_or_default()
 }
 
+fn labels(value: &Value, keys: &[&str]) -> Vec<String> {
+    let mut names = Vec::new();
+    for label in value.as_array().into_iter().flatten() {
+        let name = label
+            .as_str()
+            .map(|name| name.trim().chars().take(80).collect::<String>())
+            .unwrap_or_else(|| string(label, keys, 80));
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+            if names.len() == 32 {
+                break;
+            }
+        }
+    }
+    names
+}
+
 pub(super) fn entry(kind: Kind, value: &Value) -> Result<Entry> {
     let id = identifier(
         value,
@@ -217,12 +243,32 @@ pub(super) fn entry(kind: Kind, value: &Value) -> Result<Entry> {
         return Err(Failure::invalid());
     }
     let publisher = string(value, &["publisher", "publisherName"], 160);
+    let downloads = &value[match kind {
+        Kind::Skill => "downloadCount",
+        Kind::Mcp => "downloadNum",
+    }];
+    let rating = &value["usefulRating"];
     Ok(Entry {
         id,
         name,
         version,
         publisher,
         description: string(value, &["latestDescription", "description"], 1024),
+        tags: labels(
+            &value[match kind {
+                Kind::Skill => "tags",
+                Kind::Mcp => "tagList",
+            }],
+            &["name", "tagName"],
+        ),
+        categories: labels(&value["categoryList"], &["name", "categoryName"]),
+        downloads: downloads
+            .as_u64()
+            .or_else(|| downloads.as_str()?.parse().ok()),
+        rating: rating
+            .as_f64()
+            .or_else(|| rating.as_str()?.parse().ok())
+            .filter(|score| score.is_finite() && *score >= 0.0),
     })
 }
 
@@ -255,7 +301,12 @@ fn parse_page(kind: Kind, data: Value, page: u32) -> Result<Page> {
         .iter()
         .map(|row| entry(kind, row))
         .collect::<Result<_>>()?;
-    Ok(Page { entries, more })
+    Ok(Page {
+        entries,
+        more,
+        total,
+        page_size: PAGE_SIZE,
+    })
 }
 
 pub(super) async fn list(account: &Account, kind: Kind, keyword: &str, page: u32) -> Result<Page> {
@@ -297,6 +348,55 @@ pub(super) async fn download(account: &Account, id: &str, version: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sends_the_keyword_and_page_in_the_fields_each_catalog_accepts() {
+        assert_eq!(
+            list_body(Kind::Mcp, "日志", 3),
+            json!({"keyWord":"日志","pageNum":3,"pageSize":20})
+        );
+        assert_eq!(
+            list_body(Kind::Skill, "report", 2),
+            json!({"keyword":"report","pageNum":2,"pageSize":20})
+        );
+    }
+
+    #[test]
+    fn preserves_market_metadata_and_missing_values_for_both_catalogs() {
+        let mcp = parse_page(
+            Kind::Mcp,
+            json!({
+                "total": 41,
+                "list": [{
+                    "mcpId": 42, "name": "read-docs",
+                    "tagList": ["检索", {"tagName":"文档"}, "检索"],
+                    "categoryList": [{"categoryName":"知识库"}],
+                    "downloadNum": 0, "usefulRating": "4.8"
+                }]
+            }),
+            2,
+        )
+        .unwrap();
+        assert_eq!(mcp.total, Some(41));
+        assert_eq!(mcp.page_size, 20);
+        assert!(mcp.more);
+        assert_eq!(mcp.entries[0].tags, ["检索", "文档"]);
+        assert_eq!(mcp.entries[0].categories, ["知识库"]);
+        assert_eq!(mcp.entries[0].downloads, Some(0));
+        assert_eq!(mcp.entries[0].rating, Some(4.8));
+        let skill = entry(
+            Kind::Skill,
+            &json!({
+                "skillId": "report", "name": "报告",
+                "tags": [{"tagId": 1,"name": "分析"}], "downloadCount": 16
+            }),
+        )
+        .unwrap();
+        assert_eq!(skill.tags, ["分析"]);
+        assert_eq!(skill.downloads, Some(16));
+        assert!(skill.categories.is_empty());
+        assert_eq!(skill.rating, None);
+    }
 
     #[tokio::test]
     async fn marketplace_client_connects_directly_with_system_proxy_enabled() {

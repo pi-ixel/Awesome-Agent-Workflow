@@ -195,6 +195,14 @@ pub fn snapshot(root: &Path, agent: &str) -> Result<Snapshot> {
     })
 }
 
+pub(super) fn has_global_name(root: &Path, agent: &str, name: &str) -> Result<bool> {
+    let (_, data) = read_document(root)?;
+    Ok(data
+        .entries
+        .iter()
+        .any(|entry| entry.is_global_for(agent) && entry.definition.name == name))
+}
+
 pub fn change(root: &Path, agent: &str, expected: &str, action: Change<Definition>) -> Result<String> {
     validate_agent(agent)?;
     let target = root.join(STORE);

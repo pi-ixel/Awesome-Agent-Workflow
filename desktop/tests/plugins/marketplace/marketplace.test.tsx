@@ -13,15 +13,21 @@ const entry = {
   version: "1.0",
   publisher: "示例发布商",
   description: "示例说明",
+  tags: ["测试", "质量"],
+  categories: ["开发工具"],
+  downloads: 1284,
+  rating: 4.8,
 };
 
 function setup({
   ready = true,
   initialKeyword,
+  initialPage,
   kind = "mcp",
 }: {
   ready?: boolean;
   initialKeyword?: string;
+  initialPage?: number;
   kind?: "mcp" | "skill";
 } = {}) {
   const detail: MarketplaceDetail = {
@@ -30,15 +36,19 @@ function setup({
     incompatible: null,
   };
   const session = {
-    list: vi
-      .fn<MarketplaceSession["list"]>()
-      .mockResolvedValue({ entries: [entry], more: false }),
+    list: vi.fn<MarketplaceSession["list"]>().mockResolvedValue({
+      entries: [entry],
+      more: false,
+      total: 1,
+      pageSize: 20,
+    }),
     detail: vi.fn<MarketplaceSession["detail"]>().mockResolvedValue(detail),
     prepare: vi.fn<MarketplaceSession["prepare"]>().mockResolvedValue({
       id: 5,
       target: "CodeAgent · Managed MCP（导入后禁用）",
       files: [],
       endpoint: "https://example.com/mcp",
+      command: null,
       credentials: ["authorization"],
     }),
     install: vi.fn<MarketplaceSession["install"]>().mockResolvedValue("sample"),
@@ -53,25 +63,108 @@ function setup({
   const onViewLocal = vi.fn();
   const onInstalled = vi.fn();
   const onConfigure = vi.fn();
+  const onPageChange = vi.fn();
   const view = render(
     <MarketPage
       host={host}
       kind={kind}
       initialKeyword={initialKeyword}
+      initialPage={initialPage}
       checkCodeAgent={() => Promise.resolve(ready)}
       onConfigure={onConfigure}
       onSearch={() => {}}
+      onPageChange={onPageChange}
       onInstalled={onInstalled}
       onViewLocal={onViewLocal}
     />,
   );
-  return { host, session, onViewLocal, onConfigure, onInstalled, view };
+  return {
+    host,
+    session,
+    onViewLocal,
+    onConfigure,
+    onInstalled,
+    onPageChange,
+    view,
+  };
 }
 
 async function openItem() {
   fireEvent.click(await screen.findByRole("button", { name: /示例工具/ }));
   await screen.findByRole("heading", { name: "示例工具" });
 }
+
+it("页码只请求目标页并替换结果，新搜索从第一页开始", async () => {
+  const { session, onPageChange } = setup({
+    initialKeyword: "旧查询",
+    initialPage: 2,
+  });
+  session.list.mockResolvedValueOnce({
+    entries: [entry],
+    more: true,
+    total: 82,
+    pageSize: 20,
+  });
+  await screen.findByRole("button", { name: /示例工具/ });
+  expect(session.list.mock.calls).toEqual([["旧查询", 2]]);
+  session.list.mockResolvedValueOnce({
+    entries: [{ ...entry, id: "page-five", name: "第五页条目" }],
+    more: false,
+    total: 82,
+    pageSize: 20,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "第 5 页" }));
+  await screen.findByRole("button", { name: /第五页条目/ });
+  expect(screen.queryByRole("button", { name: /示例工具/ })).toBeNull();
+  expect(session.list).toHaveBeenLastCalledWith("旧查询", 5);
+  expect(onPageChange).toHaveBeenLastCalledWith(5);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "新查询" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+  await screen.findByRole("button", { name: /示例工具/ });
+  expect(session.list).toHaveBeenLastCalledWith("新查询", 1);
+  expect(onPageChange).toHaveBeenLastCalledWith(1);
+});
+
+it("详情保留市场列表，关闭恢复原行焦点并丢弃预检", async () => {
+  const { session } = setup();
+  await openItem();
+  const row = screen.getByRole("button", { name: "示例工具" });
+  expect(row).toBeVisible();
+  expect(row).toHaveTextContent("开发工具");
+  expect(row).toHaveTextContent("测试");
+  expect(row).toHaveTextContent("下载 1,284");
+  expect(row).toHaveTextContent("评分 4.8");
+  fireEvent.click(screen.getByRole("button", { name: "导入到 CodeAgent" }));
+  await screen.findByRole("button", { name: "确认导入" });
+  fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+  expect(row).toHaveFocus();
+  expect(screen.queryByRole("complementary", { name: "市场详情" })).toBeNull();
+  await waitFor(() =>
+    expect(session.discard).toHaveBeenCalledExactlyOnceWith(5),
+  );
+  expect(session.install).not.toHaveBeenCalled();
+});
+
+it("stdio 预检展示实际启动命令和需要的凭据字段", async () => {
+  const { session } = setup();
+  session.prepare.mockResolvedValueOnce({
+    id: 6,
+    target: "CodeAgent · 原生 stdio MCP（导入后禁用）",
+    files: [],
+    command: ["uvx", "test-server", "--label", "two words"],
+    endpoint: null,
+    credentials: ["TOKEN"],
+  });
+  await openItem();
+  fireEvent.click(screen.getByRole("button", { name: "导入到 CodeAgent" }));
+  expect(
+    await screen.findByText('uvx test-server --label "two words"'),
+  ).toBeVisible();
+  expect(screen.getByText("导入后配置本地凭据 TOKEN")).toBeVisible();
+  expect(session.install).not.toHaveBeenCalled();
+});
 
 it("确认预检后才提交，并留在页内详情查看本地条目", async () => {
   const { host, session, onViewLocal, onInstalled, view } = setup();
@@ -140,13 +233,17 @@ it.each(["skill", "mcp"] as const)(
     session.list.mockResolvedValueOnce({
       entries: [{ ...entry, id: "new", name: "新身份条目" }],
       more: false,
+      total: 1,
+      pageSize: 20,
     });
     fireEvent.click(oldItem);
     expect(
       await screen.findByRole("button", { name: /新身份条目/ }),
     ).toBeVisible();
     expect(screen.queryByText("示例工具")).toBeNull();
-    expect(screen.queryByRole("button", { name: "返回市场" })).toBeNull();
+    expect(
+      screen.queryByRole("complementary", { name: "市场详情" }),
+    ).toBeNull();
     expect(screen.getByRole("searchbox", { name: "搜索企业市场" })).toHaveValue(
       "测试查询",
     );

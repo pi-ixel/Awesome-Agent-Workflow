@@ -1741,6 +1741,12 @@
     },
     "targets": []
   },
+  "shared/ui/CapabilityListRow.tsx": {
+    "definitions": {
+      "导航与列表": ["CapabilityListRow"]
+    },
+    "targets": []
+  },
   "shared/ui/CapabilityPage.tsx": {
     "definitions": {
       "布局与操纵": ["CapabilityPage"]

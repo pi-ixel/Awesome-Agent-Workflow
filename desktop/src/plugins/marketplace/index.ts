@@ -51,13 +51,10 @@ export function apply(ctx: Context): void {
   }
   ctx.provide("marketplace", {
     Page: marketHost
-      ? ({ kind, initialKeyword, onSearch, onInstalled, onViewLocal }) =>
+      ? ({ onViewLocal, ...props }) =>
           createElement(MarketPage, {
+            ...props,
             host: marketHost,
-            kind,
-            initialKeyword,
-            onSearch,
-            onInstalled,
             checkCodeAgent,
             onConfigure: () => {
               onViewLocal();

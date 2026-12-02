@@ -151,14 +151,14 @@ pub(super) fn unpack(bytes: Vec<u8>) -> Result<SkillPackage> {
 
 pub(super) struct McpPackage {
     pub definition: MarketplaceDefinition,
-    pub endpoint: String,
+    pub endpoint: Option<String>,
     pub credentials: Vec<String>,
 }
 
 fn incompatible_mcp() -> Failure {
     Failure::new(
         "incompatible",
-        "此条目无法映射为一条 CodeAgent Streamable HTTP MCP",
+        "市场 MCP 的 Streamable HTTP 配置格式不受支持",
     )
 }
 
@@ -185,10 +185,99 @@ fn is_credential(name: &str) -> bool {
             .any(|word| word.eq_ignore_ascii_case("ak") || word.eq_ignore_ascii_case("sk"))
 }
 
+fn normalize_stdio(config: &Value) -> Result<McpPackage> {
+    let invalid = || {
+        Failure::new(
+            "incompatible",
+            "市场 MCP 的 uvx/npx 命令、参数或凭据字段格式不受支持",
+        )
+    };
+    let (runner, stdio) = match (
+        config.get("uvx").filter(|v| !v.is_null()),
+        config.get("npx").filter(|v| !v.is_null()),
+    ) {
+        (Some(stdio), None) => ("uvx", stdio),
+        (None, Some(stdio)) => ("npx", stdio),
+        (Some(_), Some(_)) => {
+            return Err(Failure::new(
+                "incompatible",
+                "此条目提供多种 stdio 启动方式，请在本地 MCP 管理中选择并添加",
+            ));
+        }
+        (None, None) => {
+            return Err(Failure::new(
+                "incompatible",
+                "此条目未提供 Streamable HTTP、uvx 或 npx 配置",
+            ));
+        }
+    };
+    let name = string(config, &["name"], 128);
+    let command = stdio["command"]
+        .as_str()
+        .filter(|command| {
+            *command == runner
+                || command.strip_suffix(".cmd") == Some(runner)
+                || command.strip_suffix(".exe") == Some(runner)
+        })
+        .ok_or_else(invalid)?;
+    let args = stdio["args"]
+        .as_array()
+        .filter(|args| !args.is_empty() && args.len() <= 64)
+        .ok_or_else(invalid)?
+        .iter()
+        .map(|arg| {
+            arg.as_str()
+                .filter(|arg| arg.len() <= 4096 && !arg.chars().any(char::is_control))
+                .map(str::to_owned)
+                .ok_or_else(invalid)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let credentials = if stdio["env"].is_null() {
+        Vec::new()
+    } else {
+        stdio["env"]
+            .as_object()
+            .filter(|env| env.len() <= 32)
+            .ok_or_else(invalid)?
+            .keys()
+            .map(|key| {
+                if key.is_empty()
+                    || key.len() > 128
+                    || key.contains('=')
+                    || key.chars().any(char::is_control)
+                {
+                    return Err(invalid());
+                }
+                Ok(key.clone())
+            })
+            .collect::<Result<Vec<_>>>()?
+    };
+    if name.is_empty() {
+        return Err(invalid());
+    }
+    Ok(McpPackage {
+        definition: MarketplaceDefinition::Stdio {
+            name,
+            command: command.to_owned(),
+            args,
+        },
+        endpoint: None,
+        credentials,
+    })
+}
+
 pub(super) fn normalize_mcp(data: &Value) -> Result<McpPackage> {
     let config = &data["config"];
-    let Some([remote]) = config["remote"].as_array().map(Vec::as_slice) else {
-        return Err(incompatible_mcp());
+    let remote = match config["remote"].as_array().map(Vec::as_slice) {
+        Some([remote]) => remote,
+        Some([]) => return normalize_stdio(config),
+        None if config["remote"].is_null() => return normalize_stdio(config),
+        _ => {
+            return Err(Failure::new(
+                "incompatible",
+                "市场 MCP 需要且仅能提供一个远程连接配置",
+            ));
+        }
     };
     if !matches!(
         remote["type"].as_str(),
@@ -209,13 +298,16 @@ pub(super) fn normalize_mcp(data: &Value) -> Result<McpPackage> {
         .ok_or_else(incompatible_mcp)?;
     let url = Url::parse(endpoint).map_err(|_| incompatible_mcp())?;
     // 市场地址可能含凭据。仅接受可直接展示的连接地址。
+    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() {
+        return Err(Failure::new(
+            "incompatible",
+            "市场 MCP 的连接地址含查询参数或用户凭据，请在本地 MCP 管理中配置",
+        ));
+    }
     if name.is_empty()
         || !matches!(url.scheme(), "http" | "https")
         || !url.has_host()
         || url.fragment().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
     {
         return Err(incompatible_mcp());
     }
@@ -243,7 +335,10 @@ pub(super) fn normalize_mcp(data: &Value) -> Result<McpPackage> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && s.len() <= 96);
             if !is_credential(key.as_str()) && placeholder.is_none() {
-                return Err(incompatible_mcp());
+                return Err(Failure::new(
+                    "incompatible",
+                    "市场 MCP 含不支持自动导入的自定义请求头，请在本地 MCP 管理中配置",
+                ));
             }
             if url.scheme() != "https" {
                 return Err(Failure::new(
@@ -273,8 +368,8 @@ pub(super) fn normalize_mcp(data: &Value) -> Result<McpPackage> {
     }))
     .map_err(|_| incompatible_mcp())?;
     Ok(McpPackage {
-        definition,
-        endpoint: url.to_string(),
+        definition: MarketplaceDefinition::Http(definition),
+        endpoint: Some(url.to_string()),
         credentials,
     })
 }
@@ -337,8 +432,11 @@ mod tests {
         let remote = json!({"name": "samples", "type": "streamableHttp", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer hidden-value"}});
         let mapped = normalize_mcp(&json!({"config":{"remote":[remote.clone()]}})).unwrap();
         assert_eq!(mapped.credentials, ["authorization"]);
+        let MarketplaceDefinition::Http(definition) = mapped.definition else {
+            panic!("应返回 HTTP 配置")
+        };
         assert!(
-            !serde_json::to_string(&mapped.definition)
+            !serde_json::to_string(&definition)
                 .unwrap()
                 .contains("hidden-value")
         );

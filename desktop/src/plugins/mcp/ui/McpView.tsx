@@ -22,9 +22,8 @@ import type { RuntimeSnapshot } from "../../acpRuntime/types.ts";
 import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { EdgeDrawer } from "../../../shared/ui/controls/EdgeDrawer.tsx";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
-import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { BrandMark } from "../../../shared/ui/BrandMark.tsx";
-import { CapabilityCardEdge } from "../../../shared/ui/CapabilityCardEdge.tsx";
+import { CapabilityListRow } from "../../../shared/ui/CapabilityListRow.tsx";
 import {
   CapabilityPage,
   type CapabilityPageTabs,
@@ -158,64 +157,41 @@ function McpServiceRow({
   onSelect: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
-    <li className="min-w-0">
-      <article
-        aria-label={name}
-        className={`capability-card-motion flex min-w-0 items-center gap-2 rounded-popover border bg-surface pr-3 ${selected ? "border-ink-faint" : "border-line"}`}
-      >
-        {isEnabled && <CapabilityCardEdge />}
-        <NavigationRow
-          layout="compound"
-          aria-expanded={selected}
-          aria-controls={detailsId}
-          data-mcp-detail-trigger=""
-          className="items-center gap-3 px-3 py-2.5"
-          aria-label={name}
-          onClick={onSelect}
-        >
-          <span className="capability-card-content flex min-w-0 items-center gap-3">
-            {transport === null ? (
-              <BrandMark
-                variant="rail"
-                alt="AAW Desktop"
-                className="ui-icon-36 shrink-0"
-              />
-            ) : (
-              <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
-                <PlugIcon className="ui-icon-16" />
-              </span>
-            )}
-            <span className="min-w-0">
-              <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-                <span className="truncate text-ui-base font-semibold">
-                  {name}
-                </span>
-                {transport !== null && (
-                  <span className="text-ui-caption text-ink-mute">
-                    {transport}
-                  </span>
-                )}
-              </span>
-              {detail && (
-                <span
-                  data-hint={detail}
-                  className="block overflow-hidden text-ellipsis whitespace-nowrap text-ui-caption text-ink-mute"
-                >
-                  {detail}
-                </span>
-              )}
-            </span>
+    <CapabilityListRow
+      name={name}
+      labelDetail={transport}
+      description={detail}
+      icon={
+        transport === null ? (
+          <BrandMark
+            variant="rail"
+            alt="AAW Desktop"
+            className="ui-icon-36 shrink-0"
+          />
+        ) : (
+          <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
+            <PlugIcon className="ui-icon-16" />
           </span>
-        </NavigationRow>
+        )
+      }
+      isEnabled={isEnabled}
+      isSelected={selected}
+      detailsId={detailsId}
+      onSelect={onSelect}
+      summary={
         <span
           className={`hidden shrink-0 text-ui-caption @min-[60rem]:inline ${status === "连接异常" ? "text-danger-ink" : status === "已连接" || status === "检测成功" ? "text-ok-ink" : "text-ink-mute"}`}
         >
           {status}
         </span>
-        {toggle}
-        {actions}
-      </article>
-    </li>
+      }
+      actions={
+        <>
+          {toggle}
+          {actions}
+        </>
+      }
+    />
   );
 }
 
@@ -1099,7 +1075,7 @@ export function McpView({
           !(target instanceof Element) ||
           !event.currentTarget.contains(target) ||
           detailDrawer.current?.contains(target) ||
-          target.closest("[data-mcp-detail-trigger]")
+          target.closest("[data-capability-detail-trigger]")
         )
           return;
         closeDetail(

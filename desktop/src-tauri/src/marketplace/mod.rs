@@ -60,18 +60,26 @@ pub enum Kind {
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Entry {
     id: String,
     name: String,
     version: String,
     publisher: String,
     description: String,
+    tags: Vec<String>,
+    categories: Vec<String>,
+    downloads: Option<u64>,
+    rating: Option<f64>,
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Page {
     entries: Vec<Entry>,
     more: bool,
+    total: Option<u64>,
+    page_size: u32,
 }
 
 #[derive(Clone)]
@@ -108,7 +116,7 @@ struct Draft {
 struct State {
     account: Option<[u8; 32]>,
     account_generation: u64,
-    keyword: String,
+    list_request: u64,
     visible: HashMap<String, Entry>,
     selected: Option<Selection>,
     draft: Option<Draft>,
@@ -167,6 +175,7 @@ pub struct Preview {
     target: String,
     files: Vec<String>,
     endpoint: Option<String>,
+    command: Option<Vec<String>>,
     credentials: Vec<String>,
 }
 
@@ -222,30 +231,26 @@ pub async fn marketplace_list(
     }
     let session = session(&webview, id)?;
     let (account, generation) = session.account(&webview).await?;
-    {
+    let request = {
         let mut state = session.state.lock().unwrap();
         state.check_account(generation)?;
-        if page == 1 {
-            state.keyword = keyword.clone();
-            state.visible.clear();
-            state.selected = None;
-            state.draft = None;
-        } else if state.keyword != keyword || state.visible.is_empty() {
-            return Err(Failure::stale());
-        }
-    }
+        state.list_request = state.list_request.wrapping_add(1);
+        state.list_request
+    };
     let page = http::list(&account, session.kind, &keyword, page).await;
     let mut state = session.state.lock().unwrap();
     state.check_account(generation)?;
-    if state.keyword != keyword {
+    if state.list_request != request {
         return Err(Failure::stale());
     }
     let page = page?;
-    state.visible.extend(
-        page.entries
-            .iter()
-            .map(|entry| (entry.id.clone(), entry.clone())),
-    );
+    state.visible = page
+        .entries
+        .iter()
+        .map(|entry| (entry.id.clone(), entry.clone()))
+        .collect();
+    state.selected = None;
+    state.draft = None;
     Ok(page)
 }
 
@@ -253,7 +258,7 @@ pub async fn marketplace_list(
 pub async fn marketplace_detail(webview: Webview, id: ResourceId, item: String) -> Result<Detail> {
     let session = session(&webview, id)?;
     let (account, generation) = session.account(&webview).await?;
-    let listed = {
+    let (listed, request) = {
         let mut state = session.state.lock().unwrap();
         state.check_account(generation)?;
         let listed = state
@@ -263,12 +268,12 @@ pub async fn marketplace_detail(webview: Webview, id: ResourceId, item: String) 
             .ok_or_else(Failure::stale)?;
         state.selected = None;
         state.draft = None;
-        listed
+        (listed, state.list_request)
     };
     let data = http::detail(&account, session.kind, &item, &listed.version).await;
     let mut state = session.state.lock().unwrap();
     state.check_account(generation)?;
-    if !state.visible.contains_key(&item) {
+    if state.list_request != request || !state.visible.contains_key(&item) {
         return Err(Failure::stale());
     }
     let data = data?;
@@ -280,6 +285,14 @@ pub async fn marketplace_detail(webview: Webview, id: ResourceId, item: String) 
     if entry.publisher.is_empty() {
         entry.publisher = listed.publisher;
     }
+    if entry.tags.is_empty() {
+        entry.tags = listed.tags;
+    }
+    if entry.categories.is_empty() {
+        entry.categories = listed.categories;
+    }
+    entry.downloads = entry.downloads.or(listed.downloads);
+    entry.rating = entry.rating.or(listed.rating);
     let candidate = match session.kind {
         Kind::Skill => Candidate::Skill,
         Kind::Mcp => Candidate::Mcp(package::normalize_mcp(&data).map(std::sync::Arc::new)),
@@ -314,6 +327,7 @@ fn prepare_install(
         target: String::new(),
         files: vec![],
         endpoint: None,
+        command: None,
         credentials: vec![],
     };
     let install = if let Some(zip) = zip {
@@ -327,8 +341,20 @@ fn prepare_install(
         let mcp = mcp.ok_or_else(Failure::invalid)?;
         let plan = mcp_management::marketplace_mcp_preview(home, data, mcp.definition.clone())
             .map_err(|_| Failure::new("conflict", "CodeAgent 已有同名 MCP，或本地配置不可用"))?;
-        preview.target = "CodeAgent · Managed MCP（导入后禁用）".into();
-        preview.endpoint = Some(mcp.endpoint.clone());
+        match &mcp.definition {
+            mcp_management::MarketplaceDefinition::Http(_) => {
+                preview.target = "CodeAgent · Managed MCP（导入后禁用）".into();
+                preview.endpoint.clone_from(&mcp.endpoint);
+            }
+            mcp_management::MarketplaceDefinition::Stdio { command, args, .. } => {
+                preview.target = "CodeAgent · 原生 stdio MCP（导入后禁用）".into();
+                preview.command = Some(
+                    std::iter::once(command.clone())
+                        .chain(args.iter().cloned())
+                        .collect(),
+                );
+            }
+        }
         preview.credentials.clone_from(&mcp.credentials);
         Install::Mcp(plan)
     };
@@ -439,12 +465,12 @@ mod tests {
         let mut state = State::default();
         assert!(!state.use_account(Some([1; 32])));
         let original = state.account_generation;
-        state.keyword = "search".into();
+        state.list_request = 2;
         state.sequence = 9;
         assert!(!state.use_account(Some([1; 32])));
         assert!(state.check_account(original).is_ok());
         assert!(state.use_account(Some([2; 32])));
-        assert!(state.keyword.is_empty());
+        assert_eq!(state.list_request, 0);
         assert_eq!(state.sequence, 9);
         assert_eq!(
             state.check_account(original).unwrap_err().code,
@@ -506,5 +532,53 @@ mod tests {
                 .is_err()
         );
         assert!(!store.exists());
+    }
+
+    #[test]
+    fn marketplace_stdio_preview_and_commit_write_only_disabled_native_configuration() {
+        for (runner, args) in [
+            ("uvx", vec!["test-server"]),
+            ("npx", vec!["-y", "test-server"]),
+        ] {
+            let fixture = tempfile::tempdir().unwrap();
+            let store = fixture.path().join("store");
+            let cac = fixture.path().join(".cac.json");
+            let value = json!({"config": {
+                "name": "market-example",
+                (runner): {"command": runner, "args": args, "env": {"TOKEN": "discard-me"}}
+            }});
+            let package = package::normalize_mcp(&value).unwrap();
+            let (install, preview) =
+                prepare_install(fixture.path(), &store, Some(&package), None).unwrap();
+            assert!(!cac.exists());
+            assert!(!store.exists());
+            assert_eq!(preview.credentials, ["TOKEN"]);
+            assert_eq!(preview.command.as_ref().unwrap()[0], runner);
+            assert_eq!(preview.endpoint, None);
+            let Install::Mcp(plan) = install else {
+                panic!("应该返回 MCP 草稿")
+            };
+            fs::write(&cac, r#"{"mcpServers":{"existing":{"command":"node"}}}"#).unwrap();
+            assert!(mcp_management::marketplace_mcp_install(fixture.path(), &store, plan).is_err());
+            let (Install::Mcp(plan), _) =
+                prepare_install(fixture.path(), &store, Some(&package), None).unwrap()
+            else {
+                panic!("应该返回 MCP 草稿")
+            };
+            assert_eq!(
+                mcp_management::marketplace_mcp_install(fixture.path(), &store, plan).unwrap(),
+                "market-example"
+            );
+            let saved = fs::read_to_string(&cac).unwrap();
+            let config: serde_json::Value = serde_json::from_str(&saved).unwrap();
+            let entry = &config["mcpServers"]["market-example"];
+            assert_eq!(entry["command"], runner);
+            assert_eq!(entry["args"], json!(args));
+            assert_eq!(entry["enabled"], false);
+            assert!(entry["env"].is_null());
+            assert!(!saved.contains("discard-me"));
+            assert!(!store.exists());
+            assert!(prepare_install(fixture.path(), &store, Some(&package), None).is_err());
+        }
     }
 }
