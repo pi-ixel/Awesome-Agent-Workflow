@@ -70,7 +70,7 @@ it("通过原生宿主在技能和 MCP 管理页挂载企业市场入口", async
             : [],
           more: hasResults && page === 1,
           total: hasResults ? 25 : 0,
-          pageSize: 20,
+          pageSize: 10,
         });
       }
       return Promise.resolve(null);

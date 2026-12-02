@@ -40,7 +40,7 @@ function setup({
       entries: [entry],
       more: false,
       total: 1,
-      pageSize: 20,
+      pageSize: 10,
     }),
     detail: vi.fn<MarketplaceSession["detail"]>().mockResolvedValue(detail),
     prepare: vi.fn<MarketplaceSession["prepare"]>().mockResolvedValue({
@@ -102,16 +102,16 @@ it("页码只请求目标页并替换结果，新搜索从第一页开始", asyn
   session.list.mockResolvedValueOnce({
     entries: [entry],
     more: true,
-    total: 82,
-    pageSize: 20,
+    total: 42,
+    pageSize: 10,
   });
   await screen.findByRole("button", { name: /示例工具/ });
   expect(session.list.mock.calls).toEqual([["旧查询", 2]]);
   session.list.mockResolvedValueOnce({
     entries: [{ ...entry, id: "page-five", name: "第五页条目" }],
     more: false,
-    total: 82,
-    pageSize: 20,
+    total: 42,
+    pageSize: 10,
   });
   fireEvent.click(screen.getByRole("button", { name: "第 5 页" }));
   await screen.findByRole("button", { name: /第五页条目/ });
@@ -234,7 +234,7 @@ it.each(["skill", "mcp"] as const)(
       entries: [{ ...entry, id: "new", name: "新身份条目" }],
       more: false,
       total: 1,
-      pageSize: 20,
+      pageSize: 10,
     });
     fireEvent.click(oldItem);
     expect(

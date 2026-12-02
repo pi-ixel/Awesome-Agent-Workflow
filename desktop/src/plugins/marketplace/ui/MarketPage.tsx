@@ -134,6 +134,8 @@ export function MarketPage({
     catalog && total !== null
       ? Math.max(page, Math.ceil(total / catalog.pageSize))
       : null;
+  const precedingCount = catalog ? (page - 1) * catalog.pageSize : 0;
+  const resultCount = catalog?.entries.length ?? 0;
 
   useEffect(() => {
     live.current = true;
@@ -414,11 +416,10 @@ export function MarketPage({
       >
         <section
           aria-label="市场列表"
-          ref={catalogScroll}
-          className="mx-auto h-full w-full min-w-0 max-w-[608px] space-y-3 overflow-auto px-4 py-4 @min-[36rem]:px-6"
+          className="@container/catalog mx-auto flex min-h-0 w-full min-w-0 max-w-[80rem] flex-col"
         >
           <form
-            className="flex items-center gap-2 border-b border-line pb-4"
+            className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2.5 @min-[34rem]/catalog:px-5"
             onSubmit={(event) => {
               event.preventDefault();
               if (currentOperation.current) return;
@@ -443,94 +444,107 @@ export function MarketPage({
               搜索
             </ActionButton>
           </form>
-          {!selected && notice}
-          {catalog && !catalog.entries.length && !busy && !error && (
-            <p className="py-6 text-ui-sm text-ink-mute">没有匹配的条目。</p>
-          )}
-          {error?.code !== "login" && !!catalog?.entries.length && (
-            <ul aria-label="市场条目" className="space-y-2">
-              {catalog.entries.map((item) => (
-                <CapabilityListRow
-                  key={item.id}
-                  name={item.name}
-                  labelDetail={[item.publisher, item.version]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  description={item.description}
-                  metadata={
-                    (item.categories.length > 0 || item.tags.length > 0) && (
-                      <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-ui-caption text-ink-mute">
-                        {!!item.categories.length && (
-                          <span
-                            className="max-w-full truncate font-medium"
-                            data-hint={item.categories.join(" / ")}
-                          >
-                            {item.categories[0]}
-                            {item.categories.length > 1
-                              ? ` +${item.categories.length - 1}`
-                              : ""}
+          <div
+            role="region"
+            aria-label="市场结果"
+            ref={catalogScroll}
+            className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-3 @min-[34rem]/catalog:px-5"
+          >
+            {!selected && notice}
+            {catalog && !catalog.entries.length && !busy && !error && (
+              <p className="py-6 text-ui-sm text-ink-mute">没有匹配的条目。</p>
+            )}
+            {error?.code !== "login" && !!catalog?.entries.length && (
+              <ul
+                aria-label="市场条目"
+                className="grid grid-cols-1 gap-2 @min-[40rem]/catalog:grid-cols-2 @min-[70rem]/catalog:grid-cols-3"
+              >
+                {catalog.entries.map((item) => (
+                  <CapabilityListRow
+                    key={item.id}
+                    name={item.name}
+                    density="compact"
+                    labelDetail={[item.publisher, item.version]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    description={item.description}
+                    metadata={
+                      (item.categories.length > 0 || item.tags.length > 0) && (
+                        <span className="mt-0.5 flex min-w-0 items-center gap-1 overflow-hidden text-ui-caption text-ink-mute">
+                          {!!item.categories.length && (
+                            <span
+                              className="min-w-0 shrink-0 truncate font-medium max-w-[55%]"
+                              data-hint={item.categories.join(" / ")}
+                            >
+                              {item.categories[0]}
+                              {item.categories.length > 1
+                                ? ` +${item.categories.length - 1}`
+                                : ""}
+                            </span>
+                          )}
+                          {item.tags.slice(0, 3).map((tag) => (
+                            <span
+                              key={tag}
+                              className="min-w-0 truncate rounded-control bg-raised px-1.5"
+                              data-hint={tag}
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                          {item.tags.length > 3 && (
+                            <span data-hint={item.tags.join("、")}>
+                              +{item.tags.length - 3}
+                            </span>
+                          )}
+                        </span>
+                      )
+                    }
+                    summary={
+                      <span className="flex shrink-0 flex-col items-end gap-0.5 text-ui-caption text-ink-mute tabular-nums">
+                        {item.downloads !== null && (
+                          <span className="inline-flex items-center gap-1">
+                            <ArrowDownToLineIcon className="ui-icon-12" />
+                            <span>
+                              下载 {numberFormat.format(item.downloads)}
+                            </span>
                           </span>
                         )}
-                        {item.tags.slice(0, 3).map((tag) => (
-                          <span
-                            key={tag}
-                            className="max-w-full truncate rounded-control bg-raised px-1.5"
-                            data-hint={tag}
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                        {item.tags.length > 3 && (
-                          <span data-hint={item.tags.join("、")}>
-                            +{item.tags.length - 3}
+                        {item.rating !== null && (
+                          <span className="inline-flex items-center gap-1">
+                            <StarOutlineIcon className="ui-icon-12" />
+                            <span>评分 {numberFormat.format(item.rating)}</span>
                           </span>
                         )}
                       </span>
-                    )
-                  }
-                  summary={
-                    <span className="flex shrink-0 flex-col items-end gap-0.5 text-ui-caption text-ink-mute tabular-nums">
-                      {item.downloads !== null && (
-                        <span className="inline-flex items-center gap-1">
-                          <ArrowDownToLineIcon className="ui-icon-12" />
-                          <span>
-                            下载 {numberFormat.format(item.downloads)}
-                          </span>
-                        </span>
-                      )}
-                      {item.rating !== null && (
-                        <span className="inline-flex items-center gap-1">
-                          <StarOutlineIcon className="ui-icon-12" />
-                          <span>评分 {numberFormat.format(item.rating)}</span>
-                        </span>
-                      )}
-                    </span>
-                  }
-                  icon={
-                    <span className="grid size-9 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
-                      <CategoryIcon className="ui-icon-16" />
-                    </span>
-                  }
-                  isSelected={selected?.id === item.id}
-                  detailsId={detailId}
-                  disabled={!!busy}
-                  onSelect={(event) => {
-                    if (selected?.id === item.id) closeDetail();
-                    else {
-                      listOpener.current = event.currentTarget;
-                      openDetail(item);
                     }
-                  }}
-                />
-              ))}
-            </ul>
-          )}
+                    icon={
+                      <span className="grid size-8 shrink-0 place-items-center rounded-control bg-skill-reference-lilac/10 text-skill-reference-lilac">
+                        <CategoryIcon className="ui-icon-16" />
+                      </span>
+                    }
+                    isSelected={selected?.id === item.id}
+                    detailsId={detailId}
+                    disabled={!!busy}
+                    onSelect={(event) => {
+                      if (selected?.id === item.id) closeDetail();
+                      else {
+                        listOpener.current = event.currentTarget;
+                        openDetail(item);
+                      }
+                    }}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
           {catalog && error?.code !== "login" && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-base px-3 py-2 @min-[34rem]/catalog:px-5">
               <span className="text-ui-caption text-ink-mute" role="status">
                 {total === null
                   ? `第 ${page} 页`
-                  : `共 ${numberFormat.format(total)} 条`}
+                  : resultCount > 0
+                    ? `${numberFormat.format(precedingCount + 1)}–${numberFormat.format(precedingCount + resultCount)} / ${numberFormat.format(total)} 条`
+                    : `共 ${numberFormat.format(total)} 条`}
               </span>
               {(page > 1 || catalog.more || (totalPages ?? 0) > 1) && (
                 <nav
