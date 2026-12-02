@@ -69,6 +69,7 @@ export interface SessionArchiveState extends SessionArchiveSnapshot {
     workspacePath: string,
     sessionId: string,
     agentKey?: string | null,
+    showNotice?: boolean,
   ) => void | Promise<void>;
   readonly unarchiveSession: (
     workspacePath: string,

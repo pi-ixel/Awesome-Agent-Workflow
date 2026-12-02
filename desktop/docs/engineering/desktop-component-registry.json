@@ -904,6 +904,12 @@
       "projectOverviewPageId/View → plugins/project/ui/projectHeaders.tsx#OverviewBar"
     ]
   },
+  "plugins/project/ui/sessionArchiveMotion.ts": {
+    "definitions": {
+      "布局与操纵": ["ArchiveMotionContext"]
+    },
+    "targets": []
+  },
   "plugins/project/ui/settings.tsx": {
     "definitions": {
       "布局与操纵": [

@@ -9,6 +9,7 @@ import {
 } from "../../src/plugins/project/workspace/workspaceStore.ts";
 import { createProjectSidebarState } from "../../src/plugins/project/ui/sidebarState.ts";
 import { ProjectTree } from "../../src/plugins/project/ui/ProjectTree.tsx";
+import { ArchiveNotice } from "../../src/plugins/project/ui/ArchiveNotice.tsx";
 import {
   ProjectViewContext,
   type ProjectViewBinding,
@@ -30,6 +31,7 @@ export function renderProjectTree(
     empty = false,
     fork = false,
     forkProgress = false,
+    archiveRows = 0,
   } = {},
 ) {
   const values = new Map<string, string>();
@@ -71,6 +73,7 @@ export function renderProjectTree(
   });
   const sidebar = createProjectSidebarState(storage);
   sidebar.store.setState({ treeViewMode: "projects" });
+  if (archiveRows) sidebar.store.setState({ sessionListLimits: { [path]: archiveRows } });
   const indexes = createProjectSessionIndexes(storage);
   indexes.catalog.store.setState({
     agentKey,
@@ -89,6 +92,11 @@ export function renderProjectTree(
           title: "归档前复核",
           updatedAt: "2026-10-20T10:02:00Z",
         },
+        ...Array.from({ length: archiveRows }, (_, index) => ({
+          id: `archive-sample-${index}`,
+          title: `归档测试会话 ${index + 1}`,
+          updatedAt: "2026-10-20T09:00:00Z",
+        })),
         ...(statuses
           ? [
               {
@@ -190,6 +198,8 @@ export function renderProjectTree(
     archive: indexes.archiveView,
     groups: indexes.groups.snapshot,
     archiveWithNotice: indexes.archive.getState().archiveWithNotice,
+    dismissArchiveNotice: indexes.archive.getState().dismissNotice,
+    unarchiveSession: indexes.archive.getState().unarchiveSession,
     busySessionIds: () => new Set(["design"]),
     ...(fork && {
       async forkSession(_target, _title, replyId, progress) {
@@ -233,6 +243,8 @@ export function renderProjectTree(
     | "archive"
     | "groups"
     | "archiveWithNotice"
+    | "dismissArchiveNotice"
+    | "unarchiveSession"
     | "busySessionIds"
     | "startNewSession"
     | "openSessionFromEntry"
@@ -268,6 +280,11 @@ export function renderProjectTree(
       >
         <ProjectTree project={project} />
       </main>
+      {archiveRows > 0 && (
+        <aside className="fixed inset-y-0 left-96 right-0">
+          <ArchiveNotice />
+        </aside>
+      )}
       {running && (
         <section aria-label="信息流" className="fixed right-4 top-4">
           <ConversationTurnView
