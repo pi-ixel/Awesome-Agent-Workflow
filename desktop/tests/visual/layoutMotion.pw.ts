@@ -1099,8 +1099,13 @@ test("file find floats above the document and keeps the query when switching to 
   await page.getByRole("treeitem", { name: "README.md" }).click();
   const title = page.getByRole("heading", { name: "文件视图示例" });
   await expect(title).toBeVisible();
-  const originalBox = await title.boundingBox();
-  expect(originalBox).not.toBeNull();
+  let originalBox: Awaited<ReturnType<typeof title.boundingBox>> = null;
+  await expect
+    .poll(async () => {
+      originalBox = await title.boundingBox();
+      return originalBox;
+    })
+    .not.toBeNull();
   await page.getByRole("button", { name: "搜索文件" }).click();
   const find = page.getByRole("dialog", { name: "文件查找" });
   const query = find.getByRole("textbox", { name: "搜索当前文件" });
