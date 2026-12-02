@@ -32,7 +32,10 @@ export interface WorkbenchService extends WorkbenchExit, WorkbenchLayout {
   readonly dismissToast: (id: number) => void;
   openExternal(this: void, url: string): Promise<void>;
   canOpen(this: void, target: NavigationTarget): boolean;
-  inspectReference(this: void, root: string, path: string): Promise<NavigationTarget | null>;
+  createReferenceInspector(this: void, project: string, root?: string): (
+    path: string,
+    signal: AbortSignal,
+  ) => Promise<NavigationTarget | null>;
   openPath(
     this: void,
     project: string,

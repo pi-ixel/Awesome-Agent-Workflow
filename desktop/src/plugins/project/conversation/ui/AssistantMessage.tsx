@@ -2,7 +2,7 @@ import { replyForkPoint, type AssistantMessageItem } from "../types.ts";
 import type { TurnUsageDetails } from "../turnUsage.ts";
 import { TurnUsageBadge } from "./TurnUsageBadge.tsx";
 import { describeUnknownError } from "../../../../shared/errors.ts";
-import { insidePath } from "../../../../shared/panelPaths.ts";
+import { insidePath, workspaceTargetPath } from "../../../../shared/panelPaths.ts";
 import { useWorkspaceValue } from "../../ui/bindings/workspaceView.ts";
 import { useConversation, useSessionValue } from "../../ui/bindings/conversationView.ts";
 import { useProject } from "../../ui/bindings/projectView.tsx";
@@ -38,7 +38,7 @@ function AssistantMessageBase({
   readonly usage?: TurnUsageDetails | null;
 }) {
   const item = useStreamingItem(layoutItem);
-  const { assetUrl, openPath, canOpenUrl, inspectReference } = useContext(ConversationDocumentContext) ?? {};
+  const { assetUrl, openPath, canOpenUrl, createReferenceInspector } = useContext(ConversationDocumentContext) ?? {};
   const project = useWorkspaceValue((state) => state.activePath);
   const workspace = useProject()?.projects.workspace;
   const foreground = useConversation()?.session;
@@ -73,19 +73,23 @@ function AssistantMessageBase({
     if (!isCurrent()) return;
     setFileError(null);
     try {
-      const root = workingDirectory && insidePath(workingDirectory, path) ? workingDirectory : undefined;
+      const targetPath = workspaceTargetPath(project, path) ?? path;
+      const root = workingDirectory && insidePath(workingDirectory, targetPath) ? workingDirectory : undefined;
       await openPath(project, path, line, isCurrent, { root, anchor });
     } catch (error) {
       if (isCurrent()) setFileError(describeUnknownError(error));
       throw error;
     }
   }, [agentKey, foreground, openPath, project, sessionId, workingDirectory, workspace]);
-  const replyFiles = useMemo(() => ({
-    root: workingDirectory,
-    canOpenUrl,
-    verify: inspectReference,
-    open: openPath ? onOpenFile : undefined,
-  }), [workingDirectory, canOpenUrl, inspectReference, openPath, onOpenFile]);
+  const replyFiles = useMemo(() => {
+    const verify = project && createReferenceInspector?.(project, workingDirectory);
+    return {
+      root: workingDirectory,
+      canOpenUrl,
+      verify: verify ? (_root: string, path: string, signal: AbortSignal) => verify(path, signal) : undefined,
+      open: openPath ? onOpenFile : undefined,
+    };
+  }, [project, workingDirectory, canOpenUrl, createReferenceInspector, openPath, onOpenFile]);
   return (
     // group：复制按钮随卡片 hover 浮现，不再常驻制造噪音
     <div

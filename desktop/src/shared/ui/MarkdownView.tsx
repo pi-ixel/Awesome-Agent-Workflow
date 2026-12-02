@@ -26,6 +26,7 @@ import {
   Fragment,
   isValidElement,
   memo,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -35,10 +36,12 @@ import {
   type ReactNode,
   type ContextType,
 } from "react";
-import type { Components } from "streamdown";
+import type { BlockProps, Components } from "streamdown";
 import {
+  Block,
   defaultRehypePlugins,
   defaultRemarkPlugins,
+  parseMarkdownIntoBlocks,
   Streamdown,
   useIsCodeFenceIncomplete,
 } from "streamdown";
@@ -50,15 +53,14 @@ import type { Logger } from "../logging/logger.ts";
 import { LoggerContext, useLogger } from "../logging/react.ts";
 import { MarkdownAppearance } from "./markdown/theme.ts";
 import {
-  insidePath,
-  workspaceTargetPath,
   isAbsolutePath,
+  pathKey,
   resolveFileReference,
-  resolveRelativeFileReference,
+  workspaceTargetPath,
   type FileReference,
 } from "../panelPaths.ts";
 import { basenameOf } from "../workspaceText.ts";
-import { FileIcon, FolderGlyph, CornerDownRightIcon } from "./icons.tsx";
+import { FileIcon, FolderGlyph } from "./icons.tsx";
 import { CodeBlock } from "./markdown/CodeBlock.tsx";
 import {
   findMarkdownCodeRenderer,
@@ -73,6 +75,14 @@ import {
   normalizeConsecutiveMarkdownImageBlocks,
 } from "./markdown/MarkdownImage.tsx";
 import { MarkdownTable } from "./markdown/MarkdownTable.tsx";
+import {
+  bareReplyFileTargetPrefix,
+  decodeReplyTarget,
+  linkReplyFileTargets,
+  replyFileTargetPrefix,
+  resolveReplyFile,
+} from "./markdown/replyFileTargets.ts";
+import { observeReference } from "./markdown/visibleReference.ts";
 
 
 // 视口门控的 shiki 插件(会话首载只高亮首屏可见块,滚动到才补高亮)
@@ -430,25 +440,7 @@ const markdownRehypePlugins: PluggableList = [
 ];
 
 // URL 安全层会归一化点段。先保留原相对目标，避免把越界路径误读为项目内同名文件。
-const relativeTargetPrefix = "/__aaw_reply_file__/";
-function preserveReplyFileTargets() {
-  return (tree: HastElementLike) => {
-    const visit = (node: HastElementLike): void => {
-      const properties = node.properties;
-      const href = node.tagName === "a" ? properties?.href : undefined;
-      if (properties && typeof href === "string" && href && !href.startsWith("#")) {
-        const decoded = decodeMarkdownHref(href);
-        if (!isAbsolutePath(decoded) &&
-            (!urlSchemePattern.test(decoded) || /\.[\w-]+:\d+(?::\d+)?$/.test(decoded))) {
-          properties.href = relativeTargetPrefix + encodeURIComponent(href);
-        }
-      }
-      node.children?.forEach(visit);
-    };
-    visit(tree);
-  };
-}
-const replyRehypePlugins: PluggableList = [preserveReplyFileTargets, ...markdownRehypePlugins];
+const replyRehypePlugins: PluggableList = [linkReplyFileTargets, ...markdownRehypePlugins];
 
 /**
  * harden/URL 归一后的 href 还原:盘符形态(/D:/x)剥前导 / 保住大小写;
@@ -497,59 +489,111 @@ const LinkLabelContext = createContext(false);
 interface ReplyFiles {
   readonly canOpenUrl?: (url: string) => boolean;
   readonly root?: string;
-  readonly verify?: (root: string, path: string) => Promise<{ path: string; kind: "file" | "directory" | "url" } | null>;
+  readonly verify?: (
+    root: string,
+    path: string,
+    signal: AbortSignal,
+  ) => Promise<{ path: string; kind: "file" | "directory" | "url" } | null>;
   readonly open?: (path: string, line?: number, anchor?: HTMLElement) => void | Promise<void>;
 }
-const ReplyFilesContext = createContext<ReplyFiles | undefined>(undefined);
+type FileCheck = ReturnType<NonNullable<ReplyFiles["verify"]>>;
 
-function VerifiedReplyFile({ reference, children, isAbsolute = false, inTextBlock = false }: {
+function createReplyChecks(files: ReplyFiles | undefined) {
+  if (!files?.verify || !files.open) return undefined;
+  const verify = files.verify;
+  const results = new Map<string, FileCheck>();
+  let controller: AbortController | undefined;
+  return {
+    root: files.root,
+    open: files.open,
+    check(path: string) {
+      controller ??= new AbortController();
+      const key = pathKey(workspaceTargetPath(files.root ?? "", path) ?? path);
+      let result = results.get(key);
+      if (!result) {
+        result = verify(files.root ?? "", path, controller.signal).catch(() => null);
+        results.set(key, result);
+      }
+      return result;
+    },
+    dispose() {
+      controller?.abort();
+      controller = undefined;
+      results.clear();
+    },
+  };
+}
+
+const ReplyFilesContext = createContext<ReturnType<typeof createReplyChecks>>(undefined);
+const ReplyStreamEnd = createContext(Number.POSITIVE_INFINITY);
+
+const ReplyMarkdownBlock = memo(function ReplyMarkdownBlock(props: BlockProps) {
+  const checks = useContext(ReplyFilesContext);
+  const openBlock = useContext(ReplyStreamEnd);
+  const isComplete = !props.isIncomplete && props.index < openBlock;
+  return (
+    <ReplyFilesContext.Provider value={isComplete ? checks : undefined}>
+      <Block {...props} />
+    </ReplyFilesContext.Provider>
+  );
+});
+
+function VerifiedReplyFile({
+  reference,
+  children,
+  linkLabel = children,
+  inTextBlock = false,
+}: {
   readonly reference: FileReference;
   readonly children: ReactNode;
-  readonly isAbsolute?: boolean;
+  readonly linkLabel?: ReactNode;
   readonly inTextBlock?: boolean;
 }) {
-  const { root, verify, open } = useContext(ReplyFilesContext) ?? {};
-  const path = isAbsolute ? workspaceTargetPath(root ?? "", reference.path) : reference.path;
-  const deferred = !!path && isAbsolute && (!root || !insidePath(root, path));
-  const lookup = useMemo(() =>
-    !deferred && path && root && verify && open ? { root, verify, open, path } : null,
-  [deferred, root, verify, open, path]);
+  const checks = useContext(ReplyFilesContext);
+  const { path } = reference;
+  const node = useRef<HTMLSpanElement>(null);
+  const lookup = useMemo(() => checks ? { checks, path } : null, [checks, path]);
   const [available, setAvailable] = useState<{ lookup: typeof lookup; directory: boolean } | null>(null);
-  const active = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (!lookup) return;
-    const controller = new AbortController();
-    active.current = controller;
-    void lookup.verify(lookup.root, lookup.path).then((file) => {
-      if (!controller.signal.aborted) setAvailable(file ? { lookup, directory: file.kind === "directory" } : null);
-    }).catch(() => {});
-    return () => controller.abort();
+    if (!lookup || !node.current) return;
+    let active = true;
+    const stop = observeReference(node.current, () => {
+      void lookup.checks.check(lookup.path).then((target) => {
+        if (active) setAvailable(target ? { lookup, directory: target.kind === "directory" } : null);
+      });
+    });
+    return () => {
+      active = false;
+      stop();
+    };
   }, [lookup]);
-  if (!path || (deferred ? !open : !lookup || available?.lookup !== lookup)) return <>{children}</>;
+  if (!lookup) return <>{children}</>;
   return (
-    <TextLink
-      type="button"
-      className={inTextBlock ? "[white-space:inherit]" : "inline-flex max-w-full items-baseline gap-1 wrap-anywhere align-baseline"}
-      data-hint={path}
-      onClick={(event) => {
-        if (!open) return;
-        const request = active.current;
-        void Promise.resolve(open(path, reference.line, event.currentTarget)).catch(async () => {
-          if (!lookup || !request || request.signal.aborted) return;
-          const target = await lookup.verify(lookup.root, path).catch(() => null);
-          if (!request.signal.aborted) setAvailable(target ? { lookup, directory: target.kind === "directory" } : null);
-        });
-      }}
-    >
-      {inTextBlock ? children : (
-        <>
-          {deferred ? <CornerDownRightIcon className="ui-icon-16 shrink-0 self-center" /> :
-            available?.directory ? <FolderGlyph isExpanded={false} className="ui-icon-16 shrink-0 self-center" /> :
-            <FileIcon className="ui-icon-16 shrink-0 self-center" />}
-          <span className="min-w-0 self-baseline">{children}</span>
-        </>
+    <span ref={node}>
+      {available?.lookup !== lookup ? children : (
+        <TextLink
+          type="button"
+          className={inTextBlock ? "[white-space:inherit]" : "inline-flex max-w-full items-baseline gap-1 wrap-anywhere align-baseline"}
+          data-hint={path}
+          onClick={(event) => {
+            void Promise.resolve(lookup.checks.open(path, reference.line, event.currentTarget)).catch(() => {
+              setAvailable((current) => current?.lookup === lookup ? null : current);
+            });
+          }}
+        >
+          {inTextBlock ? linkLabel : (
+            <>
+              {available.directory ? (
+                <FolderGlyph isExpanded={false} className="ui-icon-16 shrink-0 self-center" />
+              ) : (
+                <FileIcon className="ui-icon-16 shrink-0 self-center" />
+              )}
+              <span className="min-w-0 self-baseline">{linkLabel}</span>
+            </>
+          )}
+        </TextLink>
       )}
-    </TextLink>
+    </span>
   );
 }
 
@@ -597,31 +641,16 @@ const nonPathCharacters = /[\p{Cc}`|<>*?]/u;
 const standaloneRelativePath =
   /^(?:\.\.?[/\\]|[^\s:/\\]+[/\\]|[\p{L}\p{N}_.][\p{L}\p{N}_.%#:-]*$)/u;
 
-function resolveAbsoluteReplyFile(target: string): FileReference | null {
-  const isWindowsPath = windowsDriveAbsolutePathPattern.test(target);
-  if (
-    (!isWindowsPath && !/^\/(?!\/)/.test(target)) ||
-    nonPathCharacters.test(target)
-  )
-    return null;
-  const reference = resolveFileReference("", target.replaceAll("%", "%25"));
-  return reference && (!isWindowsPath || !reference.path.slice(2).includes(":"))
-    ? reference
-    : null;
-}
-
 function renderTextBlockReferences(text: string, root?: string): ReactNode {
   return text.split("\n").map((line, index) => {
     const newline = index === 0 ? "" : "\n";
     const target = line.trim();
     if (!target || nonPathCharacters.test(target) || /\s-[\w-]/.test(target))
       return newline + line;
-    const absolute = resolveAbsoluteReplyFile(target);
-    const reference =
-      absolute ??
-      (root && standaloneRelativePath.test(target)
-        ? resolveRelativeFileReference(root, target.replaceAll("%", "%25"))
-        : null);
+    const reference = isAbsolutePath(target) || fileUrlProtocolPattern.test(target) ||
+      standaloneRelativePath.test(target)
+      ? resolveReplyFile(target.replaceAll("%", "%25"), root)
+      : null;
     if (!reference) return newline + line;
     return (
       <Fragment key={index}>
@@ -629,7 +658,6 @@ function renderTextBlockReferences(text: string, root?: string): ReactNode {
         {line.slice(0, line.length - line.trimStart().length)}
         <VerifiedReplyFile
           reference={reference}
-          isAbsolute={absolute !== null}
           inTextBlock
         >
           {target}
@@ -673,23 +701,25 @@ function MarkdownCode({
       {children}
     </code>
   );
-  const text = !isLinkLabel && (files?.open || files?.root)
+  const text = !isLinkLabel && files
     ? inspectCodeChildren(children).text
     : "";
-  const absolute = files?.open ? resolveAbsoluteReplyFile(text.trim()) : null;
-  if (absolute) {
-    return (
-      <VerifiedReplyFile key={absolute.path} reference={absolute} isAbsolute>
-        <code className={codeClassName}>{basenameOf(absolute.path)}</code>
-      </VerifiedReplyFile>
-    );
-  }
+  const absolute = isAbsolutePath(text.trim()) || fileUrlProtocolPattern.test(text.trim());
   const inlinePath = text.length > 0 && !/[\n\r`|<>*?]/.test(text) &&
     (/^(?:\.\.?[/\\]|[^\s/\\]+[/\\])/.test(text) ||
       /^[^\s]+\.[\w-]+(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?$/.test(text));
-  if (!inlinePath || !files?.root) return code;
-  const reference = resolveRelativeFileReference(files.root, text.replaceAll("%", "%25"));
-  return reference ? <VerifiedReplyFile key={reference.path} reference={reference}>{code}</VerifiedReplyFile> : code;
+  if (!absolute && !inlinePath) return code;
+  const reference = resolveReplyFile(text.replaceAll("%", "%25"), files?.root);
+  if (!reference) return code;
+  return (
+    <VerifiedReplyFile
+      key={reference.path}
+      reference={reference}
+      linkLabel={absolute ? <code className={codeClassName}>{basenameOf(reference.path)}</code> : code}
+    >
+      {code}
+    </VerifiedReplyFile>
+  );
 }
 
 /** 递归裁剪代码子树末尾的空行:只动最后一个字符串叶子,shiki span 树安全。 */
@@ -727,7 +757,6 @@ function buildMarkdownComponents(options: {
   logger: Logger;
   fileRoot?: string;
   fileBase?: string;
-  replyFileRoot?: string;
   canOpenUrl?: ReplyFiles["canOpenUrl"];
   onOpenFile?: (path: string, line?: number, anchor?: HTMLElement) => void;
   onOpenExternal?: (url: string) => Promise<void>;
@@ -739,7 +768,6 @@ function buildMarkdownComponents(options: {
   const {
     fileRoot,
     fileBase,
-    replyFileRoot,
     canOpenUrl,
     onOpenFile,
     onOpenExternal,
@@ -803,18 +831,22 @@ function buildMarkdownComponents(options: {
         />
       );
     },
-    a: ({ children, href }) => {
+    a: function MarkdownLink({ children, href }) {
+      const checks = useContext(ReplyFilesContext);
       const label = <LinkLabelContext.Provider value={true}>{children}</LinkLabelContext.Provider>;
-      if (typeof href === "string" && href.startsWith(relativeTargetPrefix)) {
-        const target = decodeMarkdownHref(href.slice(relativeTargetPrefix.length));
-        const reference = replyFileRoot && resolveRelativeFileReference(replyFileRoot, target);
-        return reference ? <VerifiedReplyFile key={reference.path} reference={reference}>{label}</VerifiedReplyFile> : label;
+      if (typeof href === "string" && href.startsWith(replyFileTargetPrefix)) {
+        const isBarePath = href.startsWith(bareReplyFileTargetPrefix);
+        const prefix = isBarePath ? bareReplyFileTargetPrefix : replyFileTargetPrefix;
+        const target = decodeReplyTarget(href.slice(prefix.length));
+        const reference = checks && target ? resolveReplyFile(target, checks.root) : null;
+        return reference ? (
+          <VerifiedReplyFile key={reference.path} reference={reference} inTextBlock={isBarePath}>
+            {label}
+          </VerifiedReplyFile>
+        ) : label;
       }
       if (fileRoot !== undefined && typeof href === "string") {
         const reference = resolveLocalReference(fileRoot, href, fileBase);
-        if (reference && replyFileRoot !== undefined) {
-          return <VerifiedReplyFile key={reference.path} reference={reference} isAbsolute>{label}</VerifiedReplyFile>;
-        }
         if (reference !== null && onOpenFile !== undefined) {
           return (
             <TextLink
@@ -1047,7 +1079,8 @@ function MarkdownViewBase({
    */
   readonly canUseCodeRenderers?: boolean;
 }) {
-  const replyFileRoot = replyFiles ? replyFiles.root ?? "" : undefined;
+  const checks = useMemo(() => createReplyChecks(replyFiles), [replyFiles]);
+  useEffect(() => () => checks?.dispose(), [checks]);
   const { theme } = useContext(MarkdownAppearance);
   const registeredRenderers = useContext(MarkdownCodeRenderers);
   const logger = useLogger("markdown");
@@ -1057,7 +1090,6 @@ function MarkdownViewBase({
       buildMarkdownComponents({
         fileRoot,
         fileBase,
-        replyFileRoot,
         canOpenUrl: replyFiles?.canOpenUrl,
         onOpenFile,
         onOpenExternal,
@@ -1066,10 +1098,23 @@ function MarkdownViewBase({
         logger,
         streaming,
       }),
-    [fileRoot, fileBase, replyFileRoot, replyFiles?.canOpenUrl, onOpenFile, onOpenExternal, assetUrl, renderLocalImage, streaming, logger],
+    [fileRoot, fileBase, replyFiles?.canOpenUrl, onOpenFile, onOpenExternal, assetUrl, renderLocalImage, streaming, logger],
   );
   const normalized = normalizeConsecutiveMarkdownImageBlocks(
     normalizeMessageSingleDollarMath(text),
+  );
+  const blocks = useMemo(
+    () => replyFiles && streaming ? parseMarkdownIntoBlocks(normalized) : undefined,
+    [replyFiles, streaming, normalized],
+  );
+  // 段落分隔符落定后，正在输出的回复也能逐段验证路径。
+  const openBlock = blocks
+    ? blocks.length - Number(!/\r?\n[ \t]*\r?\n[ \t]*$/.test(normalized))
+    : Number.POSITIVE_INFINITY;
+  const parseReplyBlocks = useCallback(
+    (markdown: string) =>
+      blocks && markdown === normalized ? blocks : parseMarkdownIntoBlocks(markdown),
+    [blocks, normalized],
   );
   return (
     // break-words:超长不可断 token(Windows 路径 / URL)按字符折行,不撑出横向滚动
@@ -1079,23 +1124,26 @@ function MarkdownViewBase({
     >
       <MarkdownRenderBoundary fallbackText={normalized} resetKey={normalized}>
         <MarkdownCodeRenderers.Provider value={canUseCodeRenderers ? registeredRenderers : noCodeRenderers}>
-        <ReplyFilesContext.Provider value={streaming ? undefined : replyFiles}>
-        <Streamdown
-          animated={false}
-          isAnimating={streaming}
-          components={components}
-          // 只有真实流式输出进 streaming 解析(remend 补全未闭合的粗体/
-          // 围栏/链接),完成态收敛 static,避免 React #185(ZCode 同款收敛)。
-          mode={streaming ? "streaming" : "static"}
-          parseIncompleteMarkdown={streaming}
-          plugins={streamdownPlugins}
-          rehypePlugins={replyFiles ? replyRehypePlugins : markdownRehypePlugins}
-          remarkPlugins={markdownRemarkPlugins}
-          shikiTheme={["github-light", "github-dark"]}
-        >
-          {normalized}
-        </Streamdown>
-        </ReplyFilesContext.Provider>
+          <ReplyFilesContext.Provider value={checks}>
+            <ReplyStreamEnd.Provider value={openBlock}>
+              <Streamdown
+                animated={false}
+                isAnimating={streaming}
+                components={components}
+                // 只有真实流式输出使用 remend 补全语法，完成态收敛为 static。
+                mode={streaming ? "streaming" : "static"}
+                parseIncompleteMarkdown={streaming}
+                plugins={streamdownPlugins}
+                rehypePlugins={replyFiles ? replyRehypePlugins : markdownRehypePlugins}
+                remarkPlugins={markdownRemarkPlugins}
+                BlockComponent={replyFiles ? ReplyMarkdownBlock : undefined}
+                parseMarkdownIntoBlocksFn={replyFiles ? parseReplyBlocks : undefined}
+                shikiTheme={["github-light", "github-dark"]}
+              >
+                {normalized}
+              </Streamdown>
+            </ReplyStreamEnd.Provider>
+          </ReplyFilesContext.Provider>
         </MarkdownCodeRenderers.Provider>
       </MarkdownRenderBoundary>
     </div>

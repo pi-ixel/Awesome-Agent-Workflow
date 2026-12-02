@@ -1,9 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-test("消息正文的文件引用与外链共用键盘焦点和悬停样式，并打开各自的目标", async ({ page }) => {
+test("消息正文的文件引用与外链共用键盘焦点和悬停样式，并打开各自的目标", async ({
+  page,
+}) => {
   await page.goto("/tests/visual/uiScaleFixture.html?links");
+  await page.getByText("项目说明", { exact: true }).scrollIntoViewIfNeeded();
   const file = page.getByRole("button", { name: "项目说明" });
-  const absolute = page.getByRole("button", { name: "sample.html", exact: true });
+  const absolute = page.getByRole("button", {
+    name: "sample.html",
+    exact: true,
+  });
   const link = page.getByRole("button", { name: "外部文档" });
   await expect(absolute.locator("svg")).toBeVisible();
   await expect(absolute).toHaveAttribute("data-hint", "D:/outside/sample.html");
@@ -16,15 +22,26 @@ test("消息正文的文件引用与外链共用键盘焦点和悬停样式，�
       await expect(button).toBeFocused();
       await expect(button).not.toHaveCSS("box-shadow", "none");
     }
-    await expect(page.locator("html")).toHaveAttribute("data-opened-file", "/project/README.md");
-    await expect(page.locator("html")).toHaveAttribute("data-opened-url", "https://example.org/guide");
-    const linkColor = await file.evaluate((node) => getComputedStyle(node).color);
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-opened-file",
+      "/project/README.md",
+    );
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-opened-url",
+      "https://example.org/guide",
+    );
+    const linkColor = await file.evaluate(
+      (node) => getComputedStyle(node).color,
+    );
     await expect(absolute.locator("code")).toHaveCSS("color", linkColor);
     await absolute.hover();
     await expect(absolute).toHaveCSS("text-decoration-line", "underline");
     await absolute.press("Enter");
     await expect(absolute).toBeFocused();
-    await expect(page.locator("html")).toHaveAttribute("data-opened-file", "D:/outside/sample.html");
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-opened-file",
+      "D:/outside/sample.html",
+    );
   }
 });
 
@@ -41,6 +58,7 @@ test("text 块保留缩进和复制原文，路径能用键盘打开到指定行
     });
   });
   const block = page.locator('[data-language="text"]');
+  await block.scrollIntoViewIfNeeded();
   const path = block.getByRole("button", { name: "README.md:12" });
   const original = "  README.md:12  \n说明文字";
   expect(await block.locator("pre code").textContent()).toBe(original);
@@ -64,4 +82,31 @@ test("text 块保留缩进和复制原文，路径能用键盘打开到指定行
     "data-copied-text",
     original + "\n",
   );
+});
+
+test("只检查进入视口的路径，重复引用共享验证结果", async ({ page }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?reply-paths");
+  const body = page.locator('[aria-label="可滚动的路径示例"]');
+  await body.scrollIntoViewIfNeeded();
+  const first = body.getByRole("button", { name: "src/main.ts:8" });
+  await expect(first).toBeVisible();
+  await expect(
+    body.getByRole("button", { name: "src/main.ts:13" }),
+  ).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-reply-file-checks",
+    "/project/src/main.ts",
+  );
+  await expect(
+    body.getByRole("button", { name: "/", exact: true }),
+  ).toHaveCount(0);
+  await body.getByText("远程路径", { exact: true }).scrollIntoViewIfNeeded();
+  const remote = body.getByRole("button", { name: "远程路径" });
+  await expect(remote).toBeVisible();
+  await remote.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-opened-file",
+    "/home/user/demo.md",
+  );
+  await expect(page.locator("html")).toHaveAttribute("data-opened-line", "5");
 });
