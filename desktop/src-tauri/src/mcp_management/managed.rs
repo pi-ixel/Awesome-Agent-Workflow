@@ -403,7 +403,8 @@ pub(super) fn expand_environment(template: &str) -> Result<String> {
 }
 
 #[cfg(windows)]
-pub(super) fn system_credential(reference: &str) -> Result<String> {
+pub(super) fn optional_system_credential(reference: &str) -> Result<Option<String>> {
+    use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
     use windows_sys::Win32::Security::Credentials::{
         CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW,
     };
@@ -411,6 +412,9 @@ pub(super) fn system_credential(reference: &str) -> Result<String> {
     let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
     // CredReadW 的结果属于系统，复制字节后立即释放。
     if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } == 0 {
+        if unsafe { GetLastError() } == ERROR_NOT_FOUND {
+            return Ok(None);
+        }
         return Err("找不到指定的 Windows 通用凭据".into());
     }
     let blob = unsafe {
@@ -434,7 +438,14 @@ pub(super) fn system_credential(reference: &str) -> Result<String> {
     };
     text.map(|s| s.trim_end_matches('\0').to_owned())
         .filter(|s| !s.is_empty())
+        .map(Some)
         .ok_or_else(|| "Windows 凭据必须为文本".into())
+}
+
+#[cfg(windows)]
+pub(super) fn system_credential(reference: &str) -> Result<String> {
+    optional_system_credential(reference)?
+        .ok_or_else(|| "找不到指定的 Windows 通用凭据".into())
 }
 
 #[cfg(not(windows))]

@@ -3,6 +3,8 @@ use reqwest::{Client, Response, header, redirect};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{sync::OnceLock, time::Duration};
+#[cfg(windows)]
+use tauri::Manager;
 
 pub(super) const ORIGIN: &str = "https://agent.huawei.com";
 pub(super) const PAGE_SIZE: u32 = 20;
@@ -13,23 +15,81 @@ const ZIP_LIMIT: usize = 50 * 1024 * 1024;
 pub(super) struct Account {
     pub key: [u8; 32],
     header: header::HeaderValue,
+    is_codeagent: bool,
 }
 
 impl Account {
-    pub(super) fn load() -> Result<Self> {
-        let value = std::env::var("AAW_AGENTCENTER_ACCESS_TOKEN")
-            .ok()
-            .or_else(|| crate::mcp_management::marketplace_credential().ok())
-            .ok_or_else(Failure::login)?;
+    pub(super) async fn load(webview: &tauri::Webview) -> Result<Self> {
+        if let Some(account) =
+            Self::explicit_account(std::env::var("AAW_AGENTCENTER_ACCESS_TOKEN"), || {
+                crate::mcp_management::marketplace_credential().map_err(|_| Failure::login())
+            })?
+        {
+            return Ok(account);
+        }
+        #[cfg(windows)]
+        {
+            let home = webview
+                .app_handle()
+                .path()
+                .home_dir()
+                .map_err(|_| Failure::codeagent_unreadable())?;
+            let header = super::credentials::read(&home).await?;
+            Ok(Self::new(header, true))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = webview;
+            Err(Failure::login())
+        }
+    }
+
+    fn explicit_account(
+        environment: std::result::Result<String, std::env::VarError>,
+        windows: impl FnOnce() -> Result<Option<String>>,
+    ) -> Result<Option<Self>> {
+        match environment {
+            Ok(value) => Self::explicit(&value).map(Some),
+            Err(std::env::VarError::NotPresent) => {
+                windows()?.as_deref().map(Self::explicit).transpose()
+            }
+            Err(std::env::VarError::NotUnicode(_)) => Err(Failure::login()),
+        }
+    }
+
+    fn explicit(value: &str) -> Result<Self> {
         let value = value.trim();
         if value.is_empty() || value.len() > 16 * 1024 {
             return Err(Failure::login());
         }
-        let mut header = header::HeaderValue::from_str(value).map_err(|_| Failure::login())?;
+        let header = header::HeaderValue::from_str(value).map_err(|_| Failure::login())?;
+        Ok(Self::new(header, false))
+    }
+
+    fn new(mut header: header::HeaderValue, is_codeagent: bool) -> Self {
         header.set_sensitive(true);
-        Ok(Self {
-            key: Sha256::digest(value.as_bytes()).into(),
+        Self {
+            key: Sha256::digest(header.as_bytes()).into(),
             header,
+            is_codeagent,
+        }
+    }
+
+    fn login_failure(&self) -> Failure {
+        if self.is_codeagent {
+            Failure::codeagent_login()
+        } else {
+            Failure::login()
+        }
+    }
+
+    fn payload(&self, raw: &[u8]) -> Result<Value> {
+        payload(raw).map_err(|error| {
+            if error.code == "login" {
+                self.login_failure()
+            } else {
+                error
+            }
         })
     }
 }
@@ -83,7 +143,7 @@ async fn request(account: &Account, operation: Operation<'_>) -> Result<Response
         .await
         .map_err(|_| Failure::unavailable())?;
     match response.status().as_u16() {
-        401 => Err(Failure::login()),
+        401 => Err(account.login_failure()),
         403 => Err(Failure::new("forbidden", "当前身份无权访问该市场内容")),
         429 => Err(Failure::new("limited", "请求过于频繁，请稍后重试")),
         200 => Ok(response),
@@ -198,7 +258,11 @@ fn parse_page(kind: Kind, data: Value, page: u32) -> Result<Page> {
 
 pub(super) async fn list(account: &Account, kind: Kind, keyword: &str, page: u32) -> Result<Page> {
     let response = request(account, Operation::List(kind, keyword, page)).await?;
-    parse_page(kind, payload(&bytes(response, LIST_LIMIT).await?)?, page)
+    parse_page(
+        kind,
+        account.payload(&bytes(response, LIST_LIMIT).await?)?,
+        page,
+    )
 }
 
 pub(super) async fn detail(
@@ -208,7 +272,7 @@ pub(super) async fn detail(
     version: &str,
 ) -> Result<Value> {
     let response = request(account, Operation::Detail(kind, id, version)).await?;
-    payload(&bytes(response, DETAIL_LIMIT).await?)
+    account.payload(&bytes(response, DETAIL_LIMIT).await?)
 }
 
 pub(super) async fn download(account: &Account, id: &str, version: &str) -> Result<Vec<u8>> {
@@ -221,7 +285,7 @@ pub(super) async fn download(account: &Account, id: &str, version: &str) -> Resu
     match content_type.split(';').next().unwrap_or_default().trim() {
         "application/zip" | "application/octet-stream" => bytes(response, ZIP_LIMIT).await,
         "application/json" => {
-            payload(&bytes(response, LIST_LIMIT).await?)?;
+            account.payload(&bytes(response, LIST_LIMIT).await?)?;
             Err(Failure::invalid())
         }
         _ => Err(Failure::invalid()),
@@ -231,6 +295,38 @@ pub(super) async fn download(account: &Account, id: &str, version: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uses_explicit_sources_in_order_and_only_falls_back_if_both_are_missing() {
+        let unset = std::env::VarError::NotPresent;
+        let environment = Account::explicit_account(Ok("environment".into()), || {
+            panic!("环境变量已配置时不应读取 Windows 凭据")
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(environment.header, "environment");
+        let windows = Account::explicit_account(Err(unset.clone()), || Ok(Some("windows".into())))
+            .unwrap()
+            .unwrap();
+        assert_eq!(windows.header, "windows");
+        assert!(
+            Account::explicit_account(Err(unset.clone()), || Ok(None))
+                .unwrap()
+                .is_none()
+        );
+        assert!(Account::explicit_account(Ok(" ".into()), || Ok(None)).is_err());
+        assert!(Account::explicit_account(Err(unset), || Ok(Some(" ".into()))).is_err());
+    }
+
+    #[test]
+    fn reports_unauthorized_codeagent_credentials_without_upstream_message() {
+        let account = Account::new(header::HeaderValue::from_static("test"), true);
+        let error = account
+            .payload(br#"{"code":401,"message":"private"}"#)
+            .unwrap_err();
+        assert_eq!(error.code, "codeagent_login");
+        assert_eq!(error.message, "请先登录 CodeAgent，然后重试");
+    }
 
     #[test]
     fn distinguishes_empty_list_from_rate_limit_and_invalid_payload() {
