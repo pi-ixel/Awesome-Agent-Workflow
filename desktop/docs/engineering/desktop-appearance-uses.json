@@ -145,6 +145,8 @@
     "TaskWorkspace · <h1>"
   ],
   "plugins/taskBoard/ui/TaskDetail.tsx": [
+    "TaskDetail · <input>",
+    "TaskDetail · <input>",
     "TaskDetail · <textarea>",
     "TaskDetail · <textarea>"
   ],

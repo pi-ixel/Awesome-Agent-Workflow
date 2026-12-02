@@ -22,7 +22,7 @@ function start(setup?: (ctx: Context) => void) {
   return { runtime, ctx: () => context! };
 }
 
-it("新建与编辑共用详情：填了标题才创建，之后就是编辑", async () => {
+it("新建与编辑共用详情：取消即放弃，点「创建」才落盘，再打开是编辑", async () => {
   const { runtime } = start();
   try {
     const { workbench } = await runtime.ready;
@@ -39,20 +39,46 @@ it("新建与编辑共用详情：填了标题才创建，之后就是编辑", a
       expect(
         within(dialog).queryByRole("button", { name: "删除任务" }),
       ).toBeNull();
+      expect(
+        within(dialog).getByRole("button", { name: "创建" }),
+      ).toBeDisabled();
       await userEvent.type(
         within(dialog).getByRole("textbox", { name: "任务标题" }),
-        "整理发布说明{Enter}",
+        "不要了",
+      );
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "取消" }),
+      );
+      expect(screen.queryByRole("dialog", { name: "任务详情" })).toBeNull();
+      expect(screen.queryByText("不要了")).toBeNull();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "在待办中新建任务" }),
+      );
+      const creating = screen.getByRole("dialog", { name: "任务详情" });
+      await userEvent.type(
+        within(creating).getByRole("textbox", { name: "任务标题" }),
+        "整理发布说明",
+      );
+      await userEvent.click(
+        within(creating).getByRole("button", { name: "创建" }),
       );
       const todo = screen.getByRole("region", { name: "待办" });
       await waitFor(() =>
         expect(within(todo).getByText("整理发布说明")).toBeInTheDocument(),
       );
-      // 创建后同一个弹窗变成编辑：出现删除，标题保留。
+      expect(screen.queryByRole("dialog", { name: "任务详情" })).toBeNull();
+      // 再打开就是编辑：有删除和「完成」，标题保留。
+      await userEvent.click(within(todo).getByText("整理发布说明"));
+      const editing = screen.getByRole("dialog", { name: "任务详情" });
       expect(
-        within(dialog).getByRole("button", { name: "删除任务" }),
+        within(editing).getByRole("button", { name: "删除任务" }),
       ).toBeInTheDocument();
       expect(
-        within(dialog).getByRole("textbox", { name: "任务标题" }),
+        within(editing).getByRole("button", { name: "完成" }),
+      ).toBeInTheDocument();
+      expect(
+        within(editing).getByRole("textbox", { name: "任务标题" }),
       ).toHaveValue("整理发布说明");
     } finally {
       view.unmount();
@@ -133,7 +159,7 @@ it("消息没发出时会话仍挂在任务上", async () => {
   }
 });
 
-it("关联会话开始一轮进入进行中，正常结束进入已完成", async () => {
+it("关联会话开始一轮时待办进入进行中，一轮结束不判定完成，已完成不因接着聊退回", async () => {
   const listeners: ((event: SessionTurnEvent) => void)[] = [];
   const { runtime, ctx } = start((context) => {
     vi.spyOn(context.project.sessions, "watchTurns").mockImplementation(
@@ -146,7 +172,7 @@ it("关联会话开始一轮进入进行中，正常结束进入已完成", asyn
   try {
     await runtime.ready;
     const board = ctx().taskBoard;
-    const id = await board.create({ title: "补文档", column: "done" });
+    const id = await board.create({ title: "补文档" });
     await board.link(id, {
       workspacePath: "D:/repo",
       agentKey: "chrys",
@@ -169,7 +195,12 @@ it("关联会话开始一轮进入进行中，正常结束进入已完成", asyn
       stopReason: "end_turn",
       error: null,
     });
-    await waitFor(() => expect(column()).toBe("done"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(column()).toBe("doing");
+    await board.move(id, "done");
+    emit({ type: "started" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(column()).toBe("done");
   } finally {
     await runtime.shutdown();
   }

@@ -1,16 +1,15 @@
 /**
  * 任务详情：新建和编辑是同一个视图。
  *
- * - 新建时还没有任务，填了标题（回车、离开标题框或关闭弹窗）才创建，之后就是编辑；
- * - 标题和备注离开输入框或关闭弹窗时保存；状态和项目改了立即保存；
- * - 新建时直接「关联会话」或「交给 Agent」，先按当前填写创建任务。
+ * - 新建时还没有任务，点「创建」（或标题框回车）才落盘；取消、Esc 或关闭都放弃这次填写；
+ * - 编辑时标题和备注离开输入框或关闭弹窗时保存，状态、项目和日期改了立即保存，「完成」保存并关闭；
+ * - 新建时直接「关联会话」或「新建会话处理」，先按当前填写创建任务，之后就是编辑。
  */
 import { useRef, useState } from "react";
 import { useStore } from "zustand";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
-import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
-import { composerFieldClass } from "../../../shared/ui/inputStyles.ts";
+import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
 import {
@@ -20,7 +19,6 @@ import {
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
 import {
   SegmentedControl,
-  SettingRow,
   settingsTextareaClass,
 } from "../../../shared/ui/SettingsPageParts.tsx";
 import {
@@ -48,6 +46,12 @@ import {
 } from "../board/state.ts";
 import { linkStatus } from "../board/sessionStatus.ts";
 import {
+  isDateKey,
+  normalizeDates,
+  type DateKey,
+  type TaskDates,
+} from "../board/dates.ts";
+import {
   columnLabel,
   errorText,
   useActivity,
@@ -55,13 +59,20 @@ import {
   useSendToAgent,
   useSessionTitle,
 } from "./boardHooks.ts";
+import { DueBadge } from "./DueBadge.tsx";
 import { LinkStatusMark } from "./LinkStatusMark.tsx";
 
 const noProject = "";
 
+/** 详情里每块内容的小标题，样式统一。 */
+const fieldLabelClass = "text-ui-sm font-medium text-ink-soft";
+const dateFieldClass = `${fieldSurfaceClass} min-h-8 px-2 text-ui-sm tabular-nums`;
+const iconActionClass = `shrink-0 rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`;
+
 export function TaskDetail({
   task,
   draft,
+  today,
   board,
   project,
   dispatch,
@@ -70,6 +81,7 @@ export function TaskDetail({
   /** 编辑的任务；新建时为空。 */
   readonly task: BoardTask | undefined;
   readonly draft: TaskDraft;
+  readonly today: DateKey;
   readonly board: Board;
   readonly project: ProjectService;
   readonly dispatch: (taskId: string, workspacePath?: string) => Promise<void>;
@@ -109,6 +121,13 @@ export function TaskDetail({
         ? projects.active
         : draft.project,
   );
+  // 新建时日期先记在这里；编辑时改了立即保存，以任务上的为准。
+  const [draftDates, setDraftDates] = useState<TaskDates>({
+    startDate: null,
+    dueDate: draft.dueDate ?? null,
+  });
+  // 先选了开始日、还没选截止日时记在这里：先按这一天截止保存，开始框里仍显示它。
+  const [pendingStart, setPendingStart] = useState<DateKey | null>(null);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const { menu, open: openMenu, dismiss } = useMenuController();
@@ -135,7 +154,13 @@ export function TaskDetail({
     if (task) return Promise.resolve(task);
     if (!title.trim()) return Promise.resolve(undefined);
     creating.current ??= run(
-      board.create({ title, notes, project: projectPath, column }),
+      board.create({
+        title,
+        notes,
+        project: projectPath,
+        column,
+        ...draftDates,
+      }),
     ).then((id) => {
       board.store.setState({ detail: id });
       return board.store.getState().tasks.find((item) => item.id === id);
@@ -146,9 +171,16 @@ export function TaskDetail({
     if (!task) return void ensureTask().catch(() => {});
     void run(board.change(task.id, edits())).catch(() => {});
   };
+  /** 编辑时关闭即保存；新建时关闭是放弃（要创建就点「创建」）。 */
   const close = () => {
-    save();
+    if (task) save();
     board.store.setState({ detail: null });
+  };
+  const submit = () => {
+    if (!title.trim()) return setError("请填写任务标题");
+    void ensureTask()
+      .then(() => board.store.setState({ detail: null }))
+      .catch(() => {});
   };
   const withTask = (action: (current: BoardTask) => void) =>
     void ensureTask()
@@ -160,7 +192,7 @@ export function TaskDetail({
 
   /** 跳到会话：先存下标题和备注，打开后关掉详情。 */
   const jumpTo = (link: TaskSessionLink) => {
-    save();
+    if (task) save();
     void run(openSession(link))
       .then(() => board.store.setState({ detail: null }))
       .catch(() => {});
@@ -177,6 +209,19 @@ export function TaskDetail({
   );
   const currentColumn = task?.column ?? column;
   const currentProject = task ? task.project : projectPath;
+  const dates: TaskDates = task ?? draftDates;
+  const shownStart =
+    dates.startDate ??
+    (pendingStart && dates.dueDate === pendingStart ? pendingStart : null);
+  /** 改日期：开始晚于截止时以刚改的一方为准（见 normalizeDates）。 */
+  const changeDates = (next: TaskDates, keep: "start" | "due") => {
+    const normalized = normalizeDates(next.startDate, next.dueDate, keep);
+    if (task)
+      void run(board.setDates(task.id, normalized, keep)).catch(() => {});
+    else setDraftDates(normalized);
+  };
+  const dateValue = (value: string): DateKey | null =>
+    isDateKey(value) ? value : null;
 
   /** 列出当前 Agent 的会话（任务挂了项目时只列这个项目的），选一个关联上。 */
   const showLinkMenu = async (current: BoardTask) => {
@@ -229,50 +274,61 @@ export function TaskDetail({
   return (
     <ModalShell label="任务详情" size="form" onDismiss={close}>
       <div className="flex min-h-0 flex-col">
-        <header className="flex shrink-0 items-start gap-2 px-6 pt-5 pb-3">
-          <textarea
-            aria-label="任务标题"
-            placeholder="任务标题"
-            rows={1}
-            value={title}
-            onChange={(event) =>
-              setTitle(event.currentTarget.value.replace(/\r?\n/g, " "))
-            }
-            onBlur={save}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                event.currentTarget.blur();
-              }
-            }}
-            className={`${composerFieldClass} flex-1 resize-none [field-sizing:content] rounded-control px-1 py-0.5 text-ui-lg font-semibold hover:bg-surface-hover`}
-          />
-          <div className="flex shrink-0 items-center gap-1 pt-0.5">
-            {task && (
-              <ConfirmIconAction
-                label="删除任务"
-                icon={<TrashIcon className="ui-icon-16" />}
-                confirming={confirming}
-                setConfirming={setConfirming}
-                onConfirm={() =>
-                  void run(board.remove(task.id)).catch(() => {})
-                }
-              />
-            )}
-            <IconButton
-              iconSize="dialog"
-              type="button"
-              aria-label="关闭"
-              onClick={close}
-              className={`flex items-center justify-center rounded-pill text-ink-mute hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`}
-            >
-              <XIcon className="ui-icon-16" />
-            </IconButton>
-          </div>
+        <header className="flex shrink-0 items-center gap-2 px-6 pt-5 pb-4">
+          <h2 className="min-w-0 flex-1 truncate text-ui-lg font-semibold text-ink">
+            {task ? "任务详情" : "新建任务"}
+          </h2>
+          {task && (
+            <ConfirmIconAction
+              label="删除任务"
+              icon={<TrashIcon className="ui-icon-16" />}
+              confirming={confirming}
+              setConfirming={setConfirming}
+              onConfirm={() => void run(board.remove(task.id)).catch(() => {})}
+            />
+          )}
+          <IconButton
+            iconSize="dialog"
+            type="button"
+            aria-label="关闭"
+            onClick={close}
+            className={`flex items-center justify-center rounded-pill text-ink-mute hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`}
+          >
+            <XIcon className="ui-icon-16" />
+          </IconButton>
         </header>
-        <div className="min-h-0 overflow-y-auto px-5 pb-5 [scrollbar-gutter:stable]">
-          <div className="divide-y divide-line rounded-panel border border-line">
-            <SettingRow density="compact" label="状态">
+        {/* 每块内容都是「小标题 + 内容」，左右边缘与页头、页脚对齐。 */}
+        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-6 pb-5">
+          <label className="block">
+            <span className={`mb-1.5 block ${fieldLabelClass}`}>标题</span>
+            <textarea
+              aria-label="任务标题"
+              autoFocus={!task}
+              placeholder="一句话说明要做什么"
+              rows={1}
+              value={title}
+              onChange={(event) => {
+                setTitle(event.currentTarget.value.replace(/[\r\n]+/g, " "));
+                if (error) setError("");
+              }}
+              onBlur={() => {
+                if (task) save();
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || event.nativeEvent.isComposing)
+                  return;
+                event.preventDefault();
+                // 编辑时回车即保存；新建时回车等于「创建」。
+                if (task) event.currentTarget.blur();
+                else submit();
+              }}
+              className={`${fieldSurfaceClass} block w-full resize-none [field-sizing:content] px-2.5 py-1.5 text-ui-base leading-snug font-medium`}
+            />
+          </label>
+          {/* 状态和项目都是一个短控件，小标题放在左边排成一行。 */}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <div className="flex items-center gap-2.5">
+              <span className={fieldLabelClass}>状态</span>
               <SegmentedControl<TaskColumn>
                 groupLabel="状态"
                 value={currentColumn}
@@ -286,12 +342,12 @@ export function TaskDetail({
                     void run(board.move(task.id, value)).catch(() => {});
                 }}
               />
-            </SettingRow>
-            <SettingRow density="compact" label="项目">
+            </div>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className={fieldLabelClass}>项目</span>
               <Listbox
                 label="项目"
-                appearance="quiet"
-                className="max-w-full py-1 text-ui-sm"
+                className="max-w-60 text-ui-sm"
                 value={currentProject ?? noProject}
                 options={projectOptions}
                 onChange={(value) => {
@@ -302,12 +358,76 @@ export function TaskDetail({
                     ).catch(() => {});
                 }}
               />
-            </SettingRow>
+            </div>
           </div>
-          <label className="mt-5 block">
-            <span className="mb-2 block px-1 text-ui-base font-semibold text-ink">
-              备注
+          {/* 日期：开始和截止并排，先选哪个都行；只有一天时只记截止日。 */}
+          <div
+            role="group"
+            aria-label="日期"
+            className="flex flex-wrap items-center gap-x-2 gap-y-2"
+          >
+            <span className={`mr-0.5 ${fieldLabelClass}`}>日期</span>
+            <label className="flex items-center gap-1.5 text-ui-sm text-ink-mute">
+              开始
+              <input
+                type="date"
+                aria-label="开始日"
+                value={shownStart ?? ""}
+                onChange={(event) => {
+                  const value = dateValue(event.currentTarget.value);
+                  setPendingStart(value);
+                  // 还没有截止日：先按开始这一天截止，选了截止日再连成一段。
+                  if (value && !dates.dueDate)
+                    changeDates({ startDate: null, dueDate: value }, "due");
+                  else
+                    changeDates(
+                      { startDate: value, dueDate: dates.dueDate },
+                      "start",
+                    );
+                }}
+                className={dateFieldClass}
+              />
+            </label>
+            <span aria-hidden className="text-ink-mute">
+              →
             </span>
+            <label className="flex items-center gap-1.5 text-ui-sm text-ink-mute">
+              截止
+              <input
+                type="date"
+                aria-label="截止日"
+                value={dates.dueDate ?? ""}
+                onChange={(event) => {
+                  const value = dateValue(event.currentTarget.value);
+                  if (!value) setPendingStart(null);
+                  changeDates({ startDate: shownStart, dueDate: value }, "due");
+                }}
+                className={dateFieldClass}
+              />
+            </label>
+            {dates.dueDate && (
+              <IconButton
+                iconSize="compact"
+                type="button"
+                aria-label="清除日期"
+                {...hintTooltipProps("清除日期")}
+                onClick={() => {
+                  setPendingStart(null);
+                  changeDates({ startDate: null, dueDate: null }, "due");
+                }}
+                className={iconActionClass}
+              >
+                <XIcon className="ui-icon-14" />
+              </IconButton>
+            )}
+            <DueBadge
+              task={{ column: currentColumn, ...dates }}
+              today={today}
+              isMarkOnly
+            />
+          </div>
+          <label className="block">
+            <span className={`mb-1.5 block ${fieldLabelClass}`}>备注</span>
             <textarea
               placeholder="补充说明"
               rows={5}
@@ -319,14 +439,16 @@ export function TaskDetail({
               className={settingsTextareaClass}
             />
           </label>
-          <section aria-label="会话" className="mt-5">
-            <div className="mb-2 flex items-center gap-2 px-1">
-              <h2 className="text-ui-base font-semibold text-ink">会话</h2>
-              {sessions.length > 0 && (
-                <span className="text-ui-sm text-ink-mute tabular-nums">
-                  {sessions.length}
-                </span>
-              )}
+          <section aria-label="会话">
+            <div className="mb-1.5 flex min-h-7 items-center gap-2">
+              <span className={`flex items-center ${fieldLabelClass}`}>
+                会话
+                {sessions.length > 0 && (
+                  <span className="ml-1.5 font-normal text-ink-mute tabular-nums">
+                    {sessions.length}
+                  </span>
+                )}
+              </span>
               <div className="ml-auto flex items-center gap-2">
                 <ActionButton
                   ref={linkButton}
@@ -342,7 +464,7 @@ export function TaskDetail({
                 </ActionButton>
                 <ActionButton
                   ref={sendButton}
-                  tone="primary"
+                  tone="secondary"
                   size="compact"
                   type="button"
                   disabled={isSending}
@@ -356,7 +478,7 @@ export function TaskDetail({
                     })
                   }
                 >
-                  {isSending ? "正在发送…" : "交给 Agent"}
+                  {isSending ? "正在发送…" : "新建会话处理"}
                 </ActionButton>
               </div>
             </div>
@@ -365,25 +487,19 @@ export function TaskDetail({
                 {sessions.map((link) => (
                   <li
                     key={`${link.agentKey}:${link.workspacePath}:${link.sessionId}`}
-                    className="group flex items-center gap-1 pr-2"
+                    className="group flex min-h-10 items-center gap-2.5 pr-2 pl-3"
                   >
-                    <NavigationRow
-                      layout="launcher"
-                      onClick={() => jumpTo(link)}
-                      className="min-h-10 flex-1 gap-2.5 px-3 py-0"
+                    <MessageCircleIcon className="ui-icon-16 shrink-0 text-ink-mute" />
+                    <span className="min-w-0 flex-1 truncate text-ui-base text-ink">
+                      {sessionTitle(link)}
+                    </span>
+                    <LinkStatusMark status={linkStatus(lookup(link))} />
+                    <span
+                      className="max-w-[40%] shrink-0 truncate text-ui-caption text-ink-mute"
+                      {...hintTooltipProps(link.workspacePath)}
                     >
-                      <MessageCircleIcon className="ui-icon-16 shrink-0 text-ink-mute" />
-                      <span className="min-w-0 flex-1 truncate text-ui-base text-ink">
-                        {sessionTitle(link)}
-                      </span>
-                      <LinkStatusMark status={linkStatus(lookup(link))} />
-                      <span
-                        className="max-w-[40%] shrink-0 truncate text-ui-caption text-ink-mute"
-                        {...hintTooltipProps(link.workspacePath)}
-                      >
-                        {projects.name(link.workspacePath)}
-                      </span>
-                    </NavigationRow>
+                      {projects.name(link.workspacePath)}
+                    </span>
                     <IconButton
                       iconSize="compact"
                       type="button"
@@ -416,12 +532,46 @@ export function TaskDetail({
               </p>
             )}
           </section>
+        </div>
+        <footer className="flex shrink-0 items-center gap-2 border-t border-line px-6 py-3">
           {error && (
-            <p role="alert" className="mt-3 px-1 text-ui-sm text-danger-ink">
+            <p role="alert" className="min-w-0 text-ui-sm text-danger-ink">
               {error}
             </p>
           )}
-        </div>
+          {task ? (
+            <ActionButton
+              tone="primary"
+              size="compact"
+              type="button"
+              className="ml-auto"
+              onClick={close}
+            >
+              完成
+            </ActionButton>
+          ) : (
+            <>
+              <ActionButton
+                tone="secondary"
+                size="compact"
+                type="button"
+                className="ml-auto"
+                onClick={close}
+              >
+                取消
+              </ActionButton>
+              <ActionButton
+                tone="primary"
+                size="compact"
+                type="button"
+                disabled={!title.trim()}
+                onClick={submit}
+              >
+                创建
+              </ActionButton>
+            </>
+          )}
+        </footer>
       </div>
       {menu && (
         <ContextMenu

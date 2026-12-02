@@ -1,10 +1,22 @@
 /** 看板各视图共用的数据钩子与小工具：项目名、会话活动、会话标题、列名。 */
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
 import type { ProjectService } from "../../project/service.ts";
-import type { BoardTask, TaskColumn, TaskSessionLink } from "../board/state.ts";
+import type {
+  Board,
+  BoardTask,
+  TaskColumn,
+  TaskSessionLink,
+} from "../board/state.ts";
+import {
+  addDays,
+  moveDueTo,
+  shiftDates,
+  toDateKey,
+  type DateKey,
+} from "../board/dates.ts";
 import { indexActivity, type ActivityLookup } from "../board/sessionStatus.ts";
 import type { ContextMenuEntry } from "../../../shared/ui/ContextMenu.tsx";
 import type { useMenuController } from "../../../shared/ui/useMenuController.ts";
@@ -96,7 +108,7 @@ export const errorText = (cause: unknown) =>
 type OpenMenu = ReturnType<typeof useMenuController>["open"];
 
 /**
- * 交给 Agent：任务挂了项目就直接发；没挂项目时在按钮旁弹出项目选择，选中即发。
+ * 新建会话处理（交给 Agent）：任务挂了项目就直接发；没挂项目时在按钮旁弹出项目选择，选中即发。
  */
 export function useSendToAgent({
   dispatch,
@@ -127,4 +139,72 @@ export function useSendToAgent({
       align: "end",
     });
   };
+}
+
+/** 今天的日期；过了零点、或窗口重新回到前台时跟着变。 */
+export function useToday(): DateKey {
+  const [today, setToday] = useState(() => toDateKey(new Date()));
+  useEffect(() => {
+    const refresh = () => setToday(toDateKey(new Date()));
+    const now = new Date();
+    const midnight = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+    );
+    const timer = window.setTimeout(
+      refresh,
+      midnight.getTime() - now.getTime() + 1000,
+    );
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [today]);
+  return today;
+}
+
+/** 右键菜单里的排期操作：今天到期、明天到期、推迟、清除日期。 */
+export function dateMenuEntries(
+  task: BoardTask,
+  board: Board,
+  today: DateKey,
+  onError: (promise: Promise<unknown>) => void,
+): ContextMenuEntry[] {
+  const set = (dates: Parameters<Board["setDates"]>[1]) =>
+    onError(board.setDates(task.id, dates));
+  return [
+    {
+      id: "due-today",
+      label: "今天到期",
+      onSelect: () => set(moveDueTo(task, today)),
+    },
+    {
+      id: "due-tomorrow",
+      label: "明天到期",
+      onSelect: () => set(moveDueTo(task, addDays(today, 1))),
+    },
+    ...(task.dueDate
+      ? ([
+          {
+            id: "postpone-day",
+            label: "推迟一天",
+            onSelect: () => set(shiftDates(task, 1)),
+          },
+          {
+            id: "postpone-week",
+            label: "推迟一周",
+            onSelect: () => set(shiftDates(task, 7)),
+          },
+          {
+            id: "clear-dates",
+            label: "清除日期",
+            onSelect: () => set({ startDate: null, dueDate: null }),
+          },
+        ] satisfies ContextMenuEntry[])
+      : []),
+  ];
 }

@@ -15,8 +15,11 @@ import {
 import { KanbanIcon } from "../../shared/ui/icons.tsx";
 import {
   createBoard,
+  parseView,
   sameLink,
   type BoardData,
+  type BoardState,
+  type BoardView,
   type TaskSessionLink,
 } from "./board/state.ts";
 import {
@@ -33,6 +36,7 @@ export const name = "taskBoard";
 export const inject = ["host", "project", "agents", "workbench"];
 
 const storageKey = "aaw-desktop/task-board.v1";
+const viewKey = "aaw-desktop/task-board-view.v2";
 const section = "task-board";
 
 export function apply(ctx: Context) {
@@ -54,6 +58,30 @@ export function apply(ctx: Context) {
       if (error) throw new Error(error);
     },
   });
+
+  // 收起的列、列宽与所选视图是外观偏好：单独保存，不进任务记录。
+  board.store.setState(parseView(host.storage.getItem(viewKey)));
+  const viewOf = (state: BoardState): BoardView => ({
+    collapsed: state.collapsed,
+    widths: state.widths,
+    view: state.view,
+    calendarMode: state.calendarMode,
+    timelineScale: state.timelineScale,
+  });
+  ctx.effect(
+    () =>
+      board.store.subscribe((next, previous) => {
+        const view = viewOf(next);
+        const before = viewOf(previous);
+        if (
+          (Object.keys(view) as (keyof BoardView)[]).some(
+            (key) => view[key] !== before[key],
+          )
+        )
+          host.storage.setItem(viewKey, JSON.stringify(view));
+      }),
+    "taskBoard:view",
+  );
 
   const openSession: TaskBoardService["openSession"] = async (link) => {
     if (
@@ -189,7 +217,7 @@ export function apply(ctx: Context) {
     }),
   );
 
-  // 关联会话的轮次带动任务：开始一轮 → 进行中，正常结束 → 已完成。
+  // 关联会话开始一轮时，待办任务进入进行中；已完成的不因接着聊而退回。
   // 插件会话不走应用的完成提醒，结束时这里补上系统通知（窗口在前台时不打扰）。
   ctx.effect(() => {
     const watching = new Map<string, () => void>();
@@ -234,14 +262,9 @@ export function apply(ctx: Context) {
           item.sessions.some((other) => sameLink(other, link)),
         );
       if (!task) return;
-      const column =
-        event.type === "started"
-          ? "doing"
-          : event.outcome === "completed" && task.column === "doing"
-            ? "done"
-            : null;
-      if (column && column !== task.column)
-        void board.move(task.id, column).catch(() => {});
+      // 一轮结束只说明 Agent 回复了，不代表任务做完：完成由你或 Agent（task_complete）来定。
+      if (event.type === "started" && task.column === "todo")
+        void board.move(task.id, "doing").catch(() => {});
     };
     const sync = () => {
       const wanted = new Map<string, TaskSessionLink>();

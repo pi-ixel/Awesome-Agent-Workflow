@@ -7,6 +7,12 @@
  */
 import { createStore } from "zustand/vanilla";
 import { pathKey } from "../../../shared/panelPaths.ts";
+import {
+  isDateKey,
+  normalizeDates,
+  type DateKey,
+  type TaskDates,
+} from "./dates.ts";
 
 export type TaskColumn = "todo" | "doing" | "done";
 
@@ -31,6 +37,10 @@ export interface BoardTask {
   /** 所属项目；为空表示不挂项目。 */
   readonly project: string | null;
   readonly sessions: readonly TaskSessionLink[];
+  /** 开始日：只有设了截止日才有，且早于截止日。 */
+  readonly startDate: DateKey | null;
+  /** 截止日；为空表示未排期。 */
+  readonly dueDate: DateKey | null;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -54,12 +64,43 @@ export interface BoardState {
   readonly detail: string | TaskDraft | null;
   /** 正在交给 Agent 的任务。 */
   readonly sending: readonly string[];
+  /** 收起的列（看板外观偏好，单独保存）。 */
+  readonly collapsed: readonly TaskColumn[];
+  /** 手动调过的列宽（像素）；没调过的用默认宽度。 */
+  readonly widths: Readonly<Partial<Record<TaskColumn, number>>>;
+  /** 工作区视图：看板、日历、时间线。 */
+  readonly view: BoardViewMode;
+  readonly calendarMode: CalendarMode;
+  readonly timelineScale: TimelineScale;
 }
+
+export type BoardViewMode = "board" | "calendar" | "timeline";
+export type CalendarMode = "month" | "week";
+export type TimelineScale = "day" | "week";
+
+/** 看板外观偏好：收起的列、列宽与所选视图。 */
+export type BoardView = Pick<
+  BoardState,
+  "collapsed" | "widths" | "view" | "calendarMode" | "timelineScale"
+>;
+
+export const defaultView: BoardView = {
+  collapsed: [],
+  widths: {},
+  view: "board",
+  calendarMode: "month",
+  timelineScale: "day",
+};
+
+/** 列宽范围；卡片宽度另有上限，列拉宽时多排几张卡片而不是把卡片拉宽。 */
+export const columnWidth = { default: 300, min: 220, max: 1600 } as const;
 
 /** 新建任务的初始列与项目（project 缺省时用当前打开的项目）。 */
 export interface TaskDraft {
   readonly column: TaskColumn;
   readonly project?: string | null;
+  /** 预填的截止日（日历上双击某天新建）。 */
+  readonly dueDate?: DateKey;
 }
 
 /** 按当前筛选给新建任务定项目：项目筛选用该项目，「不挂项目」为空，「全部」缺省。 */
@@ -85,6 +126,59 @@ export interface TaskPatch {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** 读出保存的外观偏好；认不出的值忽略。 */
+export function parseView(raw: string | null): BoardView {
+  const empty = defaultView;
+  if (!raw) return empty;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!isRecord(value)) return empty;
+    const collapsed = Array.isArray(value.collapsed) ? value.collapsed : [];
+    const widths = isRecord(value.widths) ? value.widths : {};
+    const pick = <T extends string>(
+      candidate: unknown,
+      options: readonly T[],
+      fallback: T,
+    ): T => options.find((option) => option === candidate) ?? fallback;
+    return {
+      view: pick(
+        value.view,
+        ["board", "calendar", "timeline"] as const,
+        empty.view,
+      ),
+      calendarMode: pick(
+        value.calendarMode,
+        ["month", "week"] as const,
+        empty.calendarMode,
+      ),
+      timelineScale: pick(
+        value.timelineScale,
+        ["day", "week"] as const,
+        empty.timelineScale,
+      ),
+      collapsed: taskColumns.filter((column) => collapsed.includes(column)),
+      widths: Object.fromEntries(
+        taskColumns.flatMap((column) => {
+          const width = widths[column];
+          return typeof width === "number" && Number.isFinite(width)
+            ? [
+                [
+                  column,
+                  Math.min(
+                    columnWidth.max,
+                    Math.max(columnWidth.min, Math.round(width)),
+                  ),
+                ],
+              ]
+            : [];
+        }),
+      ),
+    };
+  } catch {
+    return empty;
+  }
+}
 
 function parseLink(value: unknown): TaskSessionLink | null {
   if (!isRecord(value)) return null;
@@ -118,6 +212,8 @@ function parseTask(value: unknown): BoardTask | null {
     order,
     project,
     sessions,
+    startDate,
+    dueDate,
     createdAt,
     updatedAt,
   } = value;
@@ -135,6 +231,10 @@ function parseTask(value: unknown): BoardTask | null {
           .map(parseLink)
           .filter((link): link is TaskSessionLink => link !== null)
       : [],
+    ...normalizeDates(
+      isDateKey(startDate) ? startDate : null,
+      isDateKey(dueDate) ? dueDate : null,
+    ),
     createdAt:
       typeof createdAt === "number" && Number.isFinite(createdAt)
         ? createdAt
@@ -205,6 +305,7 @@ export function createBoard(deps: BoardDeps) {
     filter: { kind: "all" },
     detail: null,
     sending: [],
+    ...defaultView,
   }));
   let writing: Promise<unknown> = Promise.resolve();
   let disposed = false;
@@ -303,6 +404,8 @@ export function createBoard(deps: BoardDeps) {
       notes?: string;
       project?: string | null;
       column?: TaskColumn;
+      startDate?: DateKey | null;
+      dueDate?: DateKey | null;
     }): Promise<string> {
       const title = input.title.trim();
       if (!title) throw new Error("请填写任务标题");
@@ -318,6 +421,7 @@ export function createBoard(deps: BoardDeps) {
           order: orderAt(tasks, column, id),
           project: input.project ?? null,
           sessions: [],
+          ...normalizeDates(input.startDate ?? null, input.dueDate ?? null),
           createdAt: now(),
           updatedAt: now(),
         },
@@ -340,6 +444,22 @@ export function createBoard(deps: BoardDeps) {
         )
           return task;
         return { ...task, title, notes, project };
+      });
+    },
+    /**
+     * 排期：截止日为空即清除日期。开始晚于截止时，keep 指明以哪个为准（见 normalizeDates）。
+     */
+    setDates(
+      id: string,
+      dates: TaskDates,
+      keep: "start" | "due" = "due",
+    ): Promise<void> {
+      return update(id, (task) => {
+        const next = normalizeDates(dates.startDate, dates.dueDate, keep);
+        return next.startDate === task.startDate &&
+          next.dueDate === task.dueDate
+          ? task
+          : { ...task, ...next };
       });
     },
     /** 移到某列：beforeId 为放在哪张卡片之前（undefined 放最上面，null 放最下面）。 */

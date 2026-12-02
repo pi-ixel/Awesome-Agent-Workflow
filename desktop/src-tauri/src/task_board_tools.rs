@@ -19,7 +19,7 @@ const SERVER_NAME: &str = "aaw-task-board";
 const CALL_EVENT: &str = "aaw://task-board-tool-call";
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const FALLBACK_PROTOCOL_VERSION: &str = "2025-06-18";
-const INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
+const INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，用 task_set_dates 排期，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -257,7 +257,7 @@ fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "task_view",
-            "description": "查看本会话关联的任务：标题、状态、项目和备注。会话没有关联任务时会说明。",
+            "description": "查看本会话关联的任务：标题、状态、项目、日期和备注。会话没有关联任务时会说明。",
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true},
         }),
@@ -271,6 +271,17 @@ fn tools() -> Vec<Value> {
                     "mode": {"type": "string", "enum": ["append", "replace"], "description": "append 追加（默认），replace 改写"},
                 },
                 "required": ["text"],
+            },
+        }),
+        json!({
+            "name": "task_set_dates",
+            "description": "给本会话关联的任务排期：只给 dueDate 是截止日，再给 startDate 是一段日期；dueDate 留空即清除日期。日期用本地日期 YYYY-MM-DD。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dueDate": {"type": "string", "description": "截止日 YYYY-MM-DD；留空清除日期"},
+                    "startDate": {"type": "string", "description": "开始日 YYYY-MM-DD（可选，不晚于截止日）"},
+                },
             },
         }),
         json!({
@@ -291,6 +302,8 @@ fn tools() -> Vec<Value> {
                 "properties": {
                     "title": {"type": "string", "description": "任务标题，一句话"},
                     "notes": {"type": "string", "description": "补充说明（可选）"},
+                    "dueDate": {"type": "string", "description": "截止日 YYYY-MM-DD（可选）"},
+                    "startDate": {"type": "string", "description": "开始日 YYYY-MM-DD（可选，需同时给截止日）"},
                 },
                 "required": ["title"],
             },
@@ -329,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_four_tools() {
+    fn lists_five_tools() {
         let list = reply(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
         let names: Vec<_> = list["result"]["tools"]
             .as_array()
@@ -342,6 +355,7 @@ mod tests {
             [
                 "task_view",
                 "task_update_notes",
+                "task_set_dates",
                 "task_complete",
                 "task_create"
             ]

@@ -75,15 +75,29 @@ test("新建与编辑共用详情，交给 Agent 直接发出", async ({ page })
   const detail = page.getByRole("dialog", { name: "任务详情" });
   await expect(detail.getByRole("textbox", { name: "任务标题" })).toBeFocused();
   await shoot(page, "create");
-  await page.keyboard.type("写周报");
+  // 新建时取消就放弃，不留下任务。
+  await page.keyboard.type("不要的任务");
+  await detail.getByRole("button", { name: "取消" }).click();
+  await expect(detail).toBeHidden();
+  await expect(page.getByText("不要的任务")).toHaveCount(0);
+  // 标题框回车等于「创建」。
+  await page.getByRole("button", { name: "新建任务", exact: true }).click();
+  await page.keyboard.type("先记一笔");
   await page.keyboard.press("Enter");
+  await expect(detail).toBeHidden();
   const todo = page.getByRole("region", { name: "待办" });
   await expect(todo.locator("[data-task-card]").first()).toContainText(
-    "写周报",
+    "先记一笔",
   );
-  await expect(detail.getByRole("button", { name: "删除任务" })).toBeVisible();
+  // 新建中直接交给 Agent：先创建，之后就是编辑，底部换成「完成」。
+  await page.getByRole("button", { name: "新建任务", exact: true }).click();
+  await page.keyboard.type("写周报");
   await detail.getByRole("textbox", { name: "备注" }).fill("本周三件事");
-  await detail.getByRole("button", { name: "交给 Agent" }).click();
+  await detail.getByRole("button", { name: "新建会话处理" }).click();
+  await expect(
+    detail.getByRole("button", { name: "完成", exact: true }),
+  ).toBeVisible();
+  await expect(detail.getByRole("button", { name: "删除任务" })).toBeVisible();
   await expect(
     detail.getByRole("listitem").filter({ hasText: "新会话" }),
   ).toHaveCount(1);
@@ -99,8 +113,18 @@ test("新建与编辑共用详情，交给 Agent 直接发出", async ({ page })
     },
   ]);
   await shoot(page, "detail-after-send");
-  await page.keyboard.press("Escape");
+  // 会话行本身不可点，跳转只由行尾按钮负责。
+  await expect(
+    detail
+      .getByRole("listitem")
+      .filter({ hasText: "新会话" })
+      .getByRole("button"),
+  ).toHaveCount(2);
+  await detail.getByRole("button", { name: "完成", exact: true }).click();
   await expect(detail).toBeHidden();
+  await expect(todo.locator("[data-task-card]").first()).toContainText(
+    "先记一笔",
+  );
   // 打开已有任务：同一个视图。
   await page.getByRole("button", { name: "整理 0.1.76 发布说明" }).click();
   await expect(detail.getByRole("textbox", { name: "备注" })).toHaveValue(
@@ -119,7 +143,7 @@ test("不挂项目的任务交给 Agent 时就地选项目", async ({ page }) =>
   await page.goto("/tests/visual/taskBoardFixture.html");
   const card = page.locator("[data-task-card=c]");
   await card.hover();
-  await card.getByRole("button", { name: "交给 Agent" }).click();
+  await card.getByRole("button", { name: "新建会话处理" }).click();
   await shoot(page, "pick-project");
   await page.getByRole("menuitem", { name: /company-site/ }).click();
   await expect(
@@ -128,5 +152,259 @@ test("不挂项目的任务交给 Agent 时就地选项目", async ({ page }) =>
   const sent = await page.evaluate(() => window.taskBoardFixture.sent);
   expect(sent).toEqual([
     { taskId: "c", workspacePath: "D:/dev/company-site", prompt: "买咖啡豆" },
+  ]);
+});
+
+test("列可收起成窄条，收起后仍能接住拖来的卡片，展开的列有宽度上限", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 760 });
+  await page.goto("/tests/visual/taskBoardFixture.html");
+  const todo = page.getByRole("region", { name: "待办" });
+  const done = page.getByRole("region", { name: "已完成" });
+  await done.getByRole("button", { name: "收起已完成" }).click();
+  await page
+    .getByRole("region", { name: "进行中" })
+    .getByRole("button", { name: "收起进行中" })
+    .click();
+  const width = await todo.evaluate(
+    (element) => element.getBoundingClientRect().width,
+  );
+  expect(width).toBeLessThanOrEqual(361);
+  expect(
+    await done.evaluate((element) => element.getBoundingClientRect().width),
+  ).toBeLessThan(60);
+  await shoot(page, "collapsed");
+  await page.locator("[data-task-card=a]").dragTo(done);
+  await expect(todo.locator("[data-task-card=a]")).toHaveCount(0);
+  await done.getByRole("button", { name: /展开已完成/ }).click();
+  await expect(done.locator("[data-task-card=a]")).toBeVisible();
+});
+
+test("侧栏项目分组可收起，项目行缩进在分组下", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.goto("/tests/visual/taskBoardFixture.html");
+  const group = page.getByRole("region", { name: "项目" });
+  const header = group.getByRole("button", { name: /项目/ }).first();
+  const all = page.getByRole("button", { name: /全部/ });
+  const projectRow = group.getByRole("listitem").first();
+  const [allBox, rowBox] = await Promise.all([
+    all.boundingBox(),
+    projectRow.boundingBox(),
+  ]);
+  expect(rowBox!.x).toBeGreaterThan(allBox!.x + 8);
+  await shoot(page, "sidebar");
+  await header.click();
+  await expect(projectRow).toBeHidden();
+});
+
+test("拖动列右缘调列宽：卡片不跟着变宽，一行多排几张；双击恢复默认", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 760 });
+  await page.goto("/tests/visual/taskBoardFixture.html");
+  const todo = page.getByRole("region", { name: "待办" });
+  const handle = page.getByRole("separator", { name: "调整待办列宽" });
+  const width = () =>
+    todo.evaluate((element) => element.getBoundingClientRect().width);
+  expect(Math.round(await width())).toBe(300);
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 420, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(width).toBeGreaterThan(400);
+  const view = await page.evaluate(
+    () => window.taskBoardFixture.board.store.getState().widths,
+  );
+  expect(view.todo).toBeGreaterThan(400);
+  const cards = await todo.locator("[data-task-card]").evaluateAll((items) =>
+    items.map((item) => {
+      const box = item.getBoundingClientRect();
+      return { top: Math.round(box.top), width: box.width };
+    }),
+  );
+  for (const card of cards) expect(card.width).toBeLessThanOrEqual(440);
+  expect(cards[0]!.top).toBe(cards[1]!.top);
+  await shoot(page, "resized");
+  await handle.dblclick();
+  await expect.poll(async () => Math.round(await width())).toBe(300);
+});
+
+const taskDates = (page: Page, id: string) =>
+  page.evaluate((taskId) => {
+    const task = window.taskBoardFixture.board.store
+      .getState()
+      .tasks.find((item) => item.id === taskId)!;
+    return [task.startDate, task.dueDate];
+  }, id);
+const localDay = (page: Page, offset: number) =>
+  page.evaluate((days) => {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }, offset);
+
+for (const theme of ["warm", "dark"]) {
+  test(`${theme}：卡片显示逾期、今天到期、明天到期`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.goto(`/tests/visual/taskBoardFixture.html?theme=${theme}`);
+    await expect(
+      page.locator("[data-task-card=a] [data-due-mark=today]"),
+    ).toHaveText("今天到期");
+    await expect(
+      page.locator("[data-task-card=b] [data-due-mark=tomorrow]"),
+    ).toHaveText("明天到期");
+    await expect(
+      page.locator("[data-task-card=e] [data-due-mark=overdue]"),
+    ).toHaveText("逾期 2 天");
+    // 已完成的不再提示。
+    await expect(
+      page.locator("[data-task-card=h] [data-due-mark]"),
+    ).toHaveCount(0);
+    await shoot(page, `dates-board-${theme}`);
+  });
+
+  test(`${theme}：日历月视图与周视图`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.goto(
+      `/tests/visual/taskBoardFixture.html?theme=${theme}&view=calendar`,
+    );
+    await expect(page.locator("[data-calendar-task=a]").first()).toBeVisible();
+    await expect(page.locator("[data-calendar-task=c]")).toHaveCount(0);
+    // 今天挤进三条：一格放不下，余下的写「还有 N 项」。
+    await page.evaluate(
+      async (due) => {
+        for (const title of ["日程一", "日程二", "日程三"])
+          await window.taskBoardFixture.board.create({ title, dueDate: due });
+      },
+      await localDay(page, 0),
+    );
+    const more = page.getByRole("button", { name: "还有 2 项" });
+    await expect(more).toBeVisible();
+    await shoot(page, `calendar-month-${theme}`);
+    await more.click();
+    await expect(page.getByRole("button", { name: /日程三/ })).toBeVisible();
+    await page.getByRole("button", { name: "月", exact: true }).click();
+    await page.getByRole("button", { name: "周", exact: true }).click();
+    await expect(
+      page.locator("[data-calendar-task=a] [data-due-mark=today]"),
+    ).toBeVisible();
+    await shoot(page, `calendar-week-${theme}`);
+    // 双击空白日子新建一条当天截止的任务。
+    const today = await localDay(page, 0);
+    await page.locator(`[data-day="${today}"]`).dblclick({
+      position: { x: 20, y: 440 },
+    });
+    const detail = page.getByRole("dialog", { name: "任务详情" });
+    await expect(detail.getByLabel("截止日")).toHaveValue(today);
+    await page.keyboard.type("日历上新建");
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("button", { name: /日历上新建/ }),
+    ).toBeVisible();
+  });
+
+  test(`${theme}：时间线只拖边缘改起止，拖动中有明显反馈`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto(
+      `/tests/visual/taskBoardFixture.html?theme=${theme}&view=timeline`,
+    );
+    const timeline = page.getByRole("region", { name: "时间线" });
+    await expect(
+      timeline.getByRole("region", { name: "未排期" }),
+    ).toBeVisible();
+    // 未排期的那一行上没有可拖的东西。
+    await expect(page.locator("[data-timeline-row=c] [data-edge]")).toHaveCount(
+      0,
+    );
+    const bar = page.locator("[data-timeline-bar=d]");
+    await bar.hover();
+    // 等把手淡入。
+    await page.waitForTimeout(250);
+    await shoot(page, `timeline-${theme}`);
+    // 拖右缘把截止日延后两天：拖动中留虚线原位、参考线、表头标记和新日期。
+    const dueHandle = page.locator("[data-timeline-row=d] [data-edge=due]");
+    const handleBox = (await dueHandle.boundingBox())!;
+    const y = handleBox.y + handleBox.height / 2;
+    await page.mouse.move(handleBox.x + handleBox.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(handleBox.x + handleBox.width / 2 + 72, y, {
+      steps: 6,
+    });
+    await expect(page.locator("[data-timeline-guide]")).toBeVisible();
+    await expect(
+      page.locator(`[data-timeline-marked="${await localDay(page, 6)}"]`),
+    ).toBeVisible();
+    await expect(page.locator("[data-timeline-label=d]")).toContainText("截止");
+    await shoot(page, `timeline-dragging-${theme}`);
+    await page.mouse.up();
+    expect(await taskDates(page, "d")).toEqual([
+      await localDay(page, -3),
+      await localDay(page, 6),
+    ]);
+    await expect(page.locator("[data-timeline-guide]")).toHaveCount(0);
+    // 只有截止日的菱形：往左拖出开始日，连成一段。
+    const startHandle = page.locator("[data-timeline-row=a] [data-edge=start]");
+    await startHandle.hover();
+    const startBox = (await startHandle.boundingBox())!;
+    await page.mouse.down();
+    await page.mouse.move(
+      startBox.x + startBox.width / 2 - 72,
+      startBox.y + startBox.height / 2,
+      { steps: 6 },
+    );
+    await page.mouse.up();
+    expect(await taskDates(page, "a")).toEqual([
+      await localDay(page, -2),
+      await localDay(page, 0),
+    ]);
+    // 按住条身拖动不改日期，只当点击打开详情。
+    const body = (await bar.boundingBox())!;
+    await page.mouse.move(body.x + body.width / 2, body.y + body.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(body.x + body.width / 2 + 90, body.y + 4, {
+      steps: 4,
+    });
+    await page.mouse.up();
+    expect(await taskDates(page, "d")).toEqual([
+      await localDay(page, -3),
+      await localDay(page, 6),
+    ]);
+    await expect(page.getByRole("dialog", { name: "任务详情" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "周", exact: true }).click();
+    await shoot(page, `timeline-week-${theme}`);
+  });
+}
+
+test("详情里开始、截止并排，先选开始日也行；右键推迟一天", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.goto("/tests/visual/taskBoardFixture.html");
+  await page.getByRole("button", { name: "买咖啡豆" }).click();
+  const detail = page.getByRole("dialog", { name: "任务详情" });
+  const startInput = detail.getByLabel("开始日", { exact: true });
+  const dueInput = detail.getByLabel("截止日", { exact: true });
+  await expect(startInput).toBeVisible();
+  await expect(dueInput).toBeVisible();
+  // 先选开始日：先按这一天截止保存，开始框里仍是它。
+  const start = await localDay(page, 1);
+  await startInput.fill(start);
+  expect(await taskDates(page, "c")).toEqual([null, start]);
+  await expect(startInput).toHaveValue(start);
+  await expect(dueInput).toHaveValue(start);
+  // 再选截止日，连成一段。
+  const due = await localDay(page, 3);
+  await dueInput.fill(due);
+  expect(await taskDates(page, "c")).toEqual([start, due]);
+  await shoot(page, "detail-dates");
+  await detail.getByRole("button", { name: "完成", exact: true }).click();
+  await page.locator("[data-task-card=c]").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "日期" }).click();
+  await page.getByRole("menuitem", { name: "推迟一天" }).click();
+  expect(await taskDates(page, "c")).toEqual([
+    await localDay(page, 2),
+    await localDay(page, 4),
   ]);
 });
