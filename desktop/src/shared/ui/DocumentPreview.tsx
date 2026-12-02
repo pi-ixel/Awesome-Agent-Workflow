@@ -4,15 +4,18 @@
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { SegmentedControl } from "./controls/SegmentedControl.tsx";
-import { FileIcon } from "./icons.tsx";
-import { Disclosure } from "./Disclosure.tsx";
+import { FileIcon, ListFilterIcon } from "./icons.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { NavigationRow } from "./NavigationRow.tsx";
+import { MarkdownOutline } from "./markdown/MarkdownOutline.tsx";
+import { scrollToMarkdownHeading } from "./markdown/readingMarkup.ts";
 
 const MarkdownView = lazy(async () => ({
   default: (await import("./MarkdownView.tsx")).MarkdownView,
@@ -44,9 +47,12 @@ export function DocumentPreview({
   readonly isComplete?: boolean;
 }) {
   const [mode, setMode] = useState<"body" | "source">("body");
+  const [outline, setOutline] = useState(false);
   const [headings, setHeadings] = useState<HTMLElement[]>([]);
   const [activeHeading, setActiveHeading] = useState<HTMLElement>();
   const bodyRef = useRef<HTMLDivElement>(null);
+  const outlineButton = useRef<HTMLButtonElement>(null);
+  const closeOutline = useCallback(() => setOutline(false), []);
   const body = stripFrontMatter(text);
   const raw = rawOnly || mode === "source";
   const isWorkbench = presentation === "workbench";
@@ -54,10 +60,10 @@ export function DocumentPreview({
 
   useEffect(() => {
     const root = bodyRef.current;
-    if (!isWorkbench || raw || !root) return;
+    if (!isWorkbench || raw || !root || !outline) return;
     const update = () => {
       const next = Array.from(
-        root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"),
+        root.querySelectorAll<HTMLElement>("[data-markdown-slug]"),
       );
       setHeadings((previous) =>
         previous.length === next.length &&
@@ -73,9 +79,9 @@ export function DocumentPreview({
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [body, isWorkbench, raw]);
+  }, [body, isWorkbench, outline, raw]);
 
-  const hasOutline = isWorkbench && headings.length > 0 && !raw;
+  const hasOutline = isWorkbench && !!body.trim() && !raw;
   const outlineRows =
     hasOutline &&
     headings.map((heading, index) => (
@@ -88,13 +94,22 @@ export function DocumentPreview({
             : undefined
         }
         className="text-ink-soft"
-        data-hint={heading.textContent ?? undefined}
+        style={{
+          paddingInlineStart:
+            Math.max(0, Number(heading.tagName[1]) - 1) * 8 + 8,
+        }}
+        data-hint={
+          heading.querySelector("[data-markdown-heading-text]")?.textContent ??
+          undefined
+        }
         onClick={() => {
           setActiveHeading(heading);
-          heading.scrollIntoView({ block: "start" });
+          scrollToMarkdownHeading(heading);
         }}
       >
-        <span className="min-w-0 truncate">{heading.textContent}</span>
+        <span className="min-w-0 truncate">
+          {heading.querySelector("[data-markdown-heading-text]")?.textContent}
+        </span>
       </NavigationRow>
     ));
 
@@ -102,7 +117,7 @@ export function DocumentPreview({
     <section
       className={
         isWorkbench
-          ? "@container min-w-0"
+          ? "@container relative min-w-0"
           : "flex min-h-0 min-w-0 flex-1 flex-col"
       }
     >
@@ -123,15 +138,31 @@ export function DocumentPreview({
           )}
         </h4>
         {!rawOnly && text && (
-          <SegmentedControl
-            groupLabel="文档显示方式"
-            value={mode}
-            options={[
-              { value: "body", label: "正文" },
-              { value: "source", label: "原文" },
-            ]}
-            onChange={setMode}
-          />
+          <div className="flex items-center gap-2">
+            <SegmentedControl
+              groupLabel="文档显示方式"
+              value={mode}
+              options={[
+                { value: "body", label: "正文" },
+                { value: "source", label: "原文" },
+              ]}
+              onChange={(next) => {
+                setMode(next);
+                if (next === "source") closeOutline();
+              }}
+            />
+            {hasOutline && (
+              <IconButton
+                ref={outlineButton}
+                aria-label="大纲"
+                appearance="toolbar"
+                aria-expanded={outline}
+                onClick={() => setOutline((open) => !open)}
+              >
+                <ListFilterIcon className="ui-icon-14" />
+              </IconButton>
+            )}
+          </div>
         )}
       </div>
       <div
@@ -167,37 +198,20 @@ export function DocumentPreview({
               </pre>
             )
           ) : body.trim() ? (
-            <div
-              className={
-                hasOutline
-                  ? "grid min-w-0 gap-4 @min-[680px]:grid-cols-[minmax(8rem,10rem)_minmax(0,1fr)]"
-                  : undefined
-              }
-            >
-              {hasOutline && (
-                <>
-                  <Disclosure
-                    summary="文档目录"
-                    className="@min-[680px]:hidden"
-                  >
-                    <nav aria-label="文档目录" className="space-y-1">
-                      {outlineRows}
-                    </nav>
-                  </Disclosure>
-                  <nav
-                    aria-label="文档目录"
-                    className="sticky top-4 hidden max-h-[45dvh] space-y-1 overflow-y-auto self-start @min-[680px]:block"
-                  >
-                    <p className="pb-1 text-ui-caption text-ink-mute">
-                      文档目录
-                    </p>
-                    {outlineRows}
-                  </nav>
-                </>
+            <div className="relative min-w-0">
+              {hasOutline && outline && (
+                <MarkdownOutline
+                  label="文档目录"
+                  count={headings.length}
+                  trigger={outlineButton}
+                  onClose={closeOutline}
+                >
+                  {outlineRows}
+                </MarkdownOutline>
               )}
               <div
                 ref={bodyRef}
-                className={isWorkbench ? "min-w-0 max-w-[72ch]" : undefined}
+                className={isWorkbench ? "min-w-0" : undefined}
               >
                 <Suspense fallback={<p role="status">正在加载预览…</p>}>
                   <MarkdownView text={body} />

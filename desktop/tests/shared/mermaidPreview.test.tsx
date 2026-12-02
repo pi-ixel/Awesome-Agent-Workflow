@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CodeBlock } from "../../src/shared/ui/markdown/CodeBlock.tsx";
@@ -35,33 +36,52 @@ beforeEach(() => {
 });
 describe("ZCode Mermaid 预览", () => {
   it("在已打开的图表内切换主题和字号时保留缩放、焦点和弹窗", async () => {
-    const diagram = (theme: "warm" | "dark", uiFontSize: number) =>
+    const diagram = (theme: "warm" | "dark", uiFontSize: number) => (
       <MarkdownAppearance value={{ theme, uiFontSize }}>
-        <CodeBlock code="flowchart LR\nA-->B-->C" language="mermaid" appTheme={theme} />
-      </MarkdownAppearance>;
+        <CodeBlock
+          code="flowchart RL\nA-->B-->C"
+          language="mermaid"
+          appTheme={theme}
+        />
+      </MarkdownAppearance>
+    );
     const view = render(diagram("warm", 14));
     const open = screen.getByRole("button", { name: "放大预览图表" });
     await waitFor(() => expect(open).toBeEnabled());
     fireEvent.click(open);
     const dialog = screen.getByRole("dialog");
-    await act(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
-    const zoom = screen.getByRole("button", { name: /^放大$/ });
+    await act(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    const zoom = within(dialog).getByRole("button", { name: /^放大$/ });
     zoom.focus();
     fireEvent.click(zoom);
-    const percent = screen.getByRole("button", { name: "缩放比例" }).textContent;
-    for (const [theme, size] of [["dark", 20], ["warm", 14]] as const) {
+    const percent = screen.getByRole("button", {
+      name: "缩放比例",
+    }).textContent;
+    for (const [theme, size] of [
+      ["dark", 20],
+      ["warm", 14],
+    ] as const) {
       view.rerender(diagram(theme, size));
-      await waitFor(() => expect(dialog.querySelector(`svg[data-font="${size}px"]`)).not.toBeNull());
+      await waitFor(() =>
+        expect(
+          dialog.querySelector(`svg[data-font="${size}px"]`),
+        ).not.toBeNull(),
+      );
       expect(screen.getByRole("dialog")).toBe(dialog);
       expect(zoom).toHaveFocus();
-      expect(screen.getByRole("button", { name: "缩放比例" }).textContent).toBe(percent);
+      expect(screen.getByRole("button", { name: "缩放比例" }).textContent).toBe(
+        percent,
+      );
     }
   });
   it("宽图缩放进列宽（不强制自然尺寸），预览越过含 content-visibility 的祖先并支持缩放与 Esc", async () => {
     const { container } = render(
       <div style={{ contentVisibility: "auto", overflow: "hidden" }}>
         <CodeBlock
-          code="flowchart LR\n A-->B"
+          code="flowchart RL\n A-->B"
           language="mermaid"
           appTheme="warm"
         />
@@ -69,12 +89,9 @@ describe("ZCode Mermaid 预览", () => {
     );
     const open = screen.getByRole("button", { name: "放大预览图表" });
     await waitFor(() => expect(open).toBeEnabled());
-    // 不再强制 viewBox 自然像素：svg 保留 mermaid 默认输出（width=100% +
-    // max-width 内联），自动缩放进消息列宽成完整缩略图
-    const inlineSvg = container.querySelector(
-      "svg[viewBox='0 0 3000 1200']",
-    );
-    expect(inlineSvg).toHaveStyle({ "max-width": "3000px" });
+    // 行内和全屏画布使用相同的 SVG 坐标；SVG 缩放由外层 transform 控制。
+    const inlineSvg = container.querySelector("svg[viewBox='0 0 3000 1200']");
+    expect(inlineSvg).toHaveStyle({ "max-width": "none" });
     expect(inlineSvg).not.toHaveStyle({ width: "3000px", height: "1200px" });
     open.focus();
     fireEvent.click(open);
@@ -88,7 +105,7 @@ describe("ZCode Mermaid 预览", () => {
       width: "3000px",
       height: "1200px",
     });
-    fireEvent.click(screen.getByRole("button", { name: /^放大$/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^放大$/ }));
     expect(screen.getByRole("button", { name: "缩放比例" })).toHaveTextContent(
       "118%",
     );
@@ -105,7 +122,7 @@ describe("ZCode Mermaid 预览", () => {
   it("滚轮（无 ctrl）以光标为锚点缩放，拖拽平移", async () => {
     render(
       <CodeBlock
-        code="flowchart LR\n A-->B"
+        code="flowchart RL\n A-->B"
         language="mermaid"
         appTheme="warm"
       />,
@@ -138,9 +155,10 @@ describe("ZCode Mermaid 预览", () => {
       "[aria-label='Mermaid 图表内容']",
     ) as HTMLElement;
     const parse = (transform: string) => {
-      const match = /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(
-        transform,
-      )!;
+      const match =
+        /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(
+          transform,
+        )!;
       return {
         x: Number(match[1]),
         y: Number(match[2]),

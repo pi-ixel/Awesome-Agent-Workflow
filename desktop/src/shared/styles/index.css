@@ -612,7 +612,8 @@ html.theme-warm {
 
   /* 文本层级使用清晰可读的暗色前景。 */
   --color-ink: #d4d4d4; /* 主文字（neutral-300） */
-  --color-ink-soft: #c2c2c2; /* 次级 */
+  --color-markdown-body: var(--color-ink-soft);
+  --color-ink-soft: #c2c2c2;
   --color-ink-mute: #b0b0b0; /* 弱化 */
   --color-ink-faint: #ababab; /* 辅助 */
   --color-ink-ghost: #ababab; /* 占位 */
@@ -806,6 +807,18 @@ html.theme-warm {
 /**
  * 浅色主题由根元素的 `theme-warm` 类启用。
  */
+:root {
+  --color-flowchart-ink: #e3e9f3;
+  --color-flowchart-muted: #a8b6ca;
+  --color-flowchart-line: #8698b0;
+  --color-flowchart-node: #252f3e;
+  --color-flowchart-stage: #202a37;
+  --color-flowchart-border: #5b7390;
+  --color-flowchart-amber: #f7be62;
+  --color-flowchart-pass: #6edba4;
+  --color-flowchart-fail: #ff929b; /* 次级 */
+}
+
 html.theme-warm {
   --color-base: #ffffff; /* 内容区底 */
   --color-sidebar: #f6f6f7; /* 左列：图标栏和项目树 */
@@ -890,7 +903,17 @@ html.theme-warm {
   --color-selected: #ebebee; /* 选中行 / 激活页签 */
 
   --color-ink: #262626; /* 主文字（neutral-800，Zai light foreground） */
+  --color-markdown-body: #334155;
   --color-ink-soft: #525252;
+  --color-flowchart-ink: #25344b;
+  --color-flowchart-muted: #485d77;
+  --color-flowchart-line: #62768e;
+  --color-flowchart-node: #ffffff;
+  --color-flowchart-stage: #edf3fa;
+  --color-flowchart-border: #91a7bf;
+  --color-flowchart-amber: #a66212;
+  --color-flowchart-pass: #16744a;
+  --color-flowchart-fail: #ba3650;
   --color-ink-mute: #565656;
   --color-ink-faint: #606060;
   --color-ink-ghost: #616161;

@@ -30,12 +30,14 @@ const WINDOWS_DRIVE_PATTERN = /^[a-zA-Z]:[\\/]/;
 /** 移除连续纯图片行之间的空行(围栏内不动),让同组图片进同一个块。 */
 export function normalizeConsecutiveMarkdownImageBlocks(
   markdown: string,
+  originalLines?: number[],
 ): string {
   const lines = markdown.split("\n");
   const normalized: string[] = [];
   let activeFenceMarker: "`" | "~" | null = null;
   let activeFenceLength = 0;
   for (let index = 0; index < lines.length; index += 1) {
+    originalLines?.push(index + 1);
     const line = lines[index] ?? "";
     const fenceMatch = line.match(markdownFenceLinePattern);
     const fenceRun = fenceMatch?.[2];
@@ -786,6 +788,34 @@ function joinWorkspacePath(workspacePath: string, src: string): string {
   return `${workspacePath.replace(/[\\/]+$/, "")}/${normalizedSrc}`;
 }
 
+export function MarkdownImageFallback({
+  alt,
+  source,
+  className,
+  local,
+}: {
+  alt?: string;
+  source?: string;
+  className?: string;
+  local?: boolean;
+}) {
+  return (
+    <span
+      aria-label="图片不可用"
+      role="img"
+      data-markdown-count-ignore
+      data-file-find-ignore
+      data-markdown-local-image={local ? "error" : undefined}
+      data-markdown-image-state={local ? undefined : "error"}
+      data-hint={alt || source}
+      className={`flex min-h-24 w-full flex-col items-center justify-center gap-1 rounded-popover border border-line bg-surface px-3 py-2 text-center text-ui-sm text-ink-mute md:w-56 md:shrink-0 ${className ?? ""}`}
+    >
+      <ImagePlaceholderIcon failed />
+      <span>{alt || "图片加载失败"}</span>
+    </span>
+  );
+}
+
 export function MarkdownImage({
   alt,
   assetUrl,
@@ -832,15 +862,12 @@ export function MarkdownImage({
     localAbsolute !== null && (!isImageFile || displaySrc === "");
   if (pendingLocal) {
     return (
-      <div
-        aria-label="图片不可用"
-        className={`flex min-h-32 w-full items-center justify-center rounded-popover border border-line bg-surface px-3 py-2 text-center text-sm text-ink-mute md:h-44 md:w-56 md:shrink-0 ${className ?? ""}`}
-        data-markdown-local-image="error"
-        role="img"
-        data-hint={localAbsolute ?? resolvedSrc}
-      >
-        <ImagePlaceholderIcon failed={true} />
-      </div>
+      <MarkdownImageFallback
+        alt={alt}
+        source={localAbsolute ?? resolvedSrc}
+        className={className}
+        local
+      />
     );
   }
 
@@ -850,15 +877,11 @@ export function MarkdownImage({
       : "loading";
   if (effectiveImageStatus === "error") {
     return (
-      <div
-        aria-label="图片不可用"
-        className={`flex min-h-32 w-full items-center justify-center rounded-popover border border-line bg-surface px-3 py-2 text-center text-sm text-ink-mute md:h-44 md:w-56 md:shrink-0 ${className ?? ""}`}
-        data-markdown-image-state="error"
-        role="img"
-        data-hint={localAbsolute ?? resolvedSrc}
-      >
-        <ImagePlaceholderIcon failed={true} />
-      </div>
+      <MarkdownImageFallback
+        alt={alt}
+        source={localAbsolute ?? resolvedSrc}
+        className={className}
+      />
     );
   }
 

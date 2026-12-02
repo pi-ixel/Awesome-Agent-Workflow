@@ -318,7 +318,6 @@
   ],
   "shared/ui/IconButton.tsx": ["IconButton · <button>"],
   "shared/ui/MarkdownView.tsx": [
-    "buildMarkdownComponents/h1 · <h1>",
     "专用渲染依赖 · @streamdown/cjk",
     "专用渲染依赖 · @streamdown/math",
     "专用渲染依赖 · streamdown",
@@ -372,9 +371,6 @@
     "ImagePreviewDialog/downloadActiveImage/link · createElement(a)",
     "startNativeDownload/link · createElement(a)"
   ],
-  "shared/ui/markdown/MarkdownTable.tsx": [
-    "downloadText/anchor · createElement(a)"
-  ],
   "shared/ui/markdown/MermaidBlock.tsx": [
     "MERMAID_COLOR_CANVAS_SENTINEL · #010203",
     "MermaidBlock/resolvedTheme · 主题分支 theme === \"warm\"",
@@ -400,6 +396,9 @@
     "mermaidColorNormalizeCtx/canvas · createElement(canvas)",
     "专用渲染依赖 · @streamdown/mermaid",
     "专用渲染依赖 · mermaid"
+  ],
+  "shared/ui/markdown/downloadText.ts": [
+    "downloadText/anchor · createElement(a)"
   ],
   "shared/ui/markdown/deferredCodePlugin.ts": [
     "专用渲染依赖 · @streamdown/code"

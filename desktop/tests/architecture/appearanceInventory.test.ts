@@ -123,7 +123,6 @@ it("页面标题复用 PageHeader，原生一级标题只保留专用呈现", ()
     "plugins/project/ui/projectHeaders.tsx#SessionBar · <h1>",
     "plugins/scheduledTasks/ui/TaskViews.tsx#TaskWorkspace · <h1>",
     "plugins/workbench/ui/SettingsPage.tsx#SettingsContent · <h1>",
-    "shared/ui/MarkdownView.tsx#buildMarkdownComponents/h1 · <h1>",
   ]);
   expect(
     inventoryAppearance(

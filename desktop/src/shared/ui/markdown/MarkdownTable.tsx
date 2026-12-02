@@ -1,4 +1,9 @@
+import { downloadText } from "./downloadText.ts";
 import { IconButton } from "../IconButton.tsx";
+import { CopyButton } from "../CopyButton.tsx";
+import { ContextMenu } from "../ContextMenu.tsx";
+import { useMenuController } from "../useMenuController.ts";
+import type { Element } from "hast";
 /**
  * Markdown 表格(移植自 ZCode components/ai-elements/markdown-table.tsx
  * 的核心体验:圆角容器 + 横向溢出 + 边缘渐隐阴影 + 复制 Markdown /
@@ -14,10 +19,9 @@ import {
   type ReactNode,
 } from "react";
 import { ModalShell } from "../ModalShell.tsx";
-import { useFeedback } from "../feedback.ts";
 import {
   ArrowDownToLineIcon,
-  CopyIcon,
+  EllipsisIcon,
   Maximize2Icon,
   XIcon,
 } from "../icons.tsx";
@@ -97,29 +101,6 @@ function serializeTableMarkdown(table: HTMLTableElement): string {
   return lines.join("\n");
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function downloadText(filename: string, text: string): void {
-  const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  // 同步 revoke 会在 WebView2 里取消尚未开始的下载（下载 CSV 不生效的
-  // 根因）：延迟释放，等下载管理器拿到 Blob 引用
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
 /** 表格动作钮:ghost 图标钮 + 悬停释义(CodeBlock 头栏同款控件语言)。 */
 /** 横向溢出边缘渐隐阴影(容器左右 12px 内阴影,随滚动进度出现/消失)。 */
 type TableEdgeShadowState = "none" | "left" | "right" | "both";
@@ -172,7 +153,7 @@ function TablePreviewDialog({
       <div className="min-h-0 flex-1 p-3">
         <div tabIndex={0} aria-label="预览表格滚动" className="h-full overflow-auto rounded-popover border border-line bg-surface focus-visible:keyboard-focus-marker">
           <table
-            className="w-max min-w-full border-separate border-spacing-0 text-ui-base [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-surface"
+            className="markdown-table w-max min-w-full border-separate border-spacing-0 text-ui-base [&_th]:sticky [&_th]:top-0 [&_th]:z-10"
             {...tableProps}
           >
             {children}
@@ -184,21 +165,47 @@ function TablePreviewDialog({
 }
 
 /** node 由 react-markdown 注入,显式声明以便解构丢弃、不泄进 DOM。 */
-export type MarkdownTableProps = ComponentProps<"table"> & { node?: unknown };
+export type MarkdownTableProps = ComponentProps<"table"> & {
+  node?: Element;
+  "data-table-rows"?: number;
+  "data-table-columns"?: number;
+  "data-table-source"?: string;
+};
 
 export function MarkdownTable({
   children,
-  node: _node,
+  node,
+  "data-table-rows": _rows,
+  "data-table-columns": _columns,
+  "data-table-source": _source,
   ...props
 }: MarkdownTableProps) {
-  void _node;
-  const notify = useFeedback();
-  const [tableElement, setTableElement] = useState<HTMLTableElement | null>(
-    null,
+  void _rows;
+  void _columns;
+  void _source;
+  const table = useRef<HTMLTableElement>(null);
+  const astRows = node?.properties["data-table-rows"];
+  const astColumns = node?.properties["data-table-columns"];
+  const [fallbackCounts, setFallbackCounts] = useState({ rows: 0, columns: 0 });
+  const setTable = useCallback(
+    (element: HTMLTableElement | null) => {
+      table.current = element;
+      if (element && astRows === undefined) {
+        setFallbackCounts({
+          rows: element.tBodies[0]?.rows.length ?? 0,
+          columns: element.rows[0]?.cells.length ?? 0,
+        });
+      }
+    },
+    [astRows],
   );
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const [edgeShadow, setEdgeShadow] = useState<TableEdgeShadowState>("none");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const { menu, open: openMenu, dismiss } = useMenuController();
+  const original = node?.properties["data-table-source"];
+  const rows = astRows ?? fallbackCounts.rows;
+  const columns = astColumns ?? fallbackCounts.columns;
 
   /** 按滚动位置切换左右边缘阴影:该侧还有内容未滚入即显示。 */
   const updateEdgeShadow = useCallback(() => {
@@ -238,83 +245,93 @@ export function MarkdownTable({
     updateEdgeShadow();
     const observer = new ResizeObserver(updateEdgeShadow);
     observer.observe(viewport);
-    if (tableElement !== null) {
-      observer.observe(tableElement);
-    }
+    if (table.current) observer.observe(table.current);
     return () => observer.disconnect();
-  }, [tableElement, updateEdgeShadow]);
-
-  const handleCopyMarkdown = useCallback(() => {
-    if (tableElement === null) {
-      return;
-    }
-    const clipboard = navigator.clipboard;
-    if (clipboard === undefined || typeof clipboard.writeText !== "function") {
-      notify?.({
-        message: "复制失败:剪贴板不可用",
-        variant: "danger",
-        dedupeKey: "markdown-table-copy",
-      });
-      return;
-    }
-    void copyText(serializeTableMarkdown(tableElement)).then((ok) => {
-      notify?.({
-        message: ok ? "已复制" : "复制失败",
-        variant: ok ? "ok" : "danger",
-        dedupeKey: "markdown-table-copy",
-      });
-    });
-  }, [tableElement, notify]);
+  }, [updateEdgeShadow]);
 
   const handleDownloadCsv = useCallback(() => {
-    if (tableElement === null) {
-      return;
-    }
-    downloadText("table.csv", serializeTableCsv(tableElement));
-  }, [tableElement]);
+    if (table.current)
+      downloadText("table.csv", serializeTableCsv(table.current));
+  }, []);
 
   const closePreview = useCallback(() => setPreviewOpen(false), []);
 
   return (
-    <div className="group/table my-3 flex w-full flex-col gap-2">
-      <div className="flex items-center justify-end gap-1">
-        <IconButton
-          appearance="toolbar"
-          iconSize="compact"
-          aria-label="复制 Markdown"
-          onClick={handleCopyMarkdown}
-        >
-          <CopyIcon className="ui-icon-14" />
-        </IconButton>
-        <IconButton
-          appearance="toolbar"
-          iconSize="compact"
-          aria-label="下载 CSV"
-          onClick={handleDownloadCsv}
-        >
-          <ArrowDownToLineIcon className="ui-icon-14" />
-        </IconButton>
-        <IconButton
-          appearance="toolbar"
-          iconSize="compact"
-          aria-label="表格预览"
-          onClick={() => setPreviewOpen(true)}
-        >
-          <Maximize2Icon className="ui-icon-14" />
-        </IconButton>
+    <div className="group/table my-4 flex w-full min-w-0 flex-col overflow-hidden rounded-popover border border-line bg-surface">
+      <div
+        data-markdown-count-ignore
+        data-file-find-ignore
+        className="flex flex-wrap items-center justify-between gap-1 border-b border-line px-2.5 py-1"
+      >
+        <span className="markdown-mono whitespace-nowrap text-ui-caption text-ink-mute">
+          {String(rows)} 行 · {String(columns)} 列
+        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          <CopyButton
+            label="复制 Markdown"
+            tone="muted"
+            getText={() =>
+              typeof original === "string" && original
+                ? original
+                : table.current
+                  ? serializeTableMarkdown(table.current)
+                  : ""
+            }
+          />
+          <CopyButton
+            label="复制 CSV"
+            tone="muted"
+            getText={() =>
+              table.current
+                ? serializeTableCsv(table.current).replace(/^\uFEFF/u, "")
+                : ""
+            }
+          />
+          <IconButton
+            appearance="toolbar"
+            iconSize="compact"
+            aria-label="表格预览"
+            data-hint="放大查看表格"
+            onClick={() => setPreviewOpen(true)}
+          >
+            <Maximize2Icon className="ui-icon-14" />
+          </IconButton>
+          <IconButton
+            appearance="toolbar"
+            iconSize="compact"
+            aria-label="表格更多操作"
+            onClick={(event) =>
+              openMenu(
+                "markdown-table",
+                "表格更多操作",
+                [
+                  {
+                    id: "csv-download",
+                    label: "下载 CSV",
+                    icon: <ArrowDownToLineIcon className="ui-icon-14" />,
+                    onSelect: handleDownloadCsv,
+                  },
+                ],
+                { trigger: event.currentTarget },
+              )
+            }
+          >
+            <EllipsisIcon className="ui-icon-14" />
+          </IconButton>
+        </div>
       </div>
-      <div className="relative w-full overflow-hidden rounded-popover border border-line">
+      <div className="relative w-full overflow-hidden">
         <div
           ref={scrollViewportRef}
           role="region"
           aria-label="表格横向滚动"
           tabIndex={edgeShadow === "none" ? undefined : 0}
-          className="w-full overflow-x-auto focus-visible:keyboard-focus-marker"
+          className="w-full overflow-x-auto focus-visible:keyboard-focus-marker motion-safe:scroll-smooth"
           onScroll={updateEdgeShadow}
         >
           <table
-            ref={setTableElement}
-            className="w-max min-w-full border-separate border-spacing-0 text-ui-base"
+            ref={setTable}
+            className="markdown-table w-max min-w-full border-separate border-spacing-0 text-ui-base"
             {...props}
           >
             {children}
@@ -329,6 +346,7 @@ export function MarkdownTable({
           visible={edgeShadow === "right" || edgeShadow === "both"}
         />
       </div>
+      {menu && <ContextMenu {...menu} onDismiss={dismiss} />}
       {previewOpen ? (
         <TablePreviewDialog onClose={closePreview} tableProps={props}>
           {children}

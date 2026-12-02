@@ -12,7 +12,6 @@ const countFormat = new Intl.NumberFormat("zh-CN");
 const ignoredForStatistics =
   "[data-markdown-count-ignore], [data-footnote-backref]";
 const nonWhitespace = /\S/u;
-
 function sourceLineCount(text: string) {
   const lines = text.match(/\r\n|[\r\n]/g)?.length ?? 0;
   return lines + (text && !/[\r\n]$/.test(text) ? 1 : 0);
@@ -33,33 +32,16 @@ export function FileMarkdownPreview(
   useEffect(() => {
     const element = root.current;
     if (!element) return;
-    let frame = 0;
-    const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const { text } = documentTextIndex(element, ignoredForStatistics);
-        let count = 0;
-        for (const character of text) {
-          if (nonWhitespace.test(character)) count++;
-        }
-        setCharacters((previous) =>
-          previous?.source === props.text && previous.count === count
-            ? previous
-            : { source: props.text, count },
-        );
-      });
-    };
-    const observer = new MutationObserver(schedule);
-    observer.observe(element, {
-      subtree: true,
-      childList: true,
-      characterData: true,
+    // 正文更新时统计一次。高亮、图表和工具栏只改变呈现，不改变计数。
+    const frame = requestAnimationFrame(() => {
+      const { text } = documentTextIndex(element, ignoredForStatistics);
+      let count = 0;
+      for (const character of text) {
+        if (nonWhitespace.test(character)) count++;
+      }
+      setCharacters({ source: props.text, count });
     });
-    schedule();
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-    };
+    return () => cancelAnimationFrame(frame);
   }, [props.text]);
   useEffect(() => {
     const body = root.current?.querySelector("[data-markdown-theme] > div");
@@ -99,7 +81,7 @@ export function FileMarkdownPreview(
       <footer
         aria-label="Markdown 统计"
         data-file-find-ignore
-        className="shrink-0 truncate border-t border-line px-4 py-1.5 text-ui-caption tabular-nums text-ink-mute"
+        className="markdown-mono shrink-0 truncate border-t border-line px-4 py-1.5 text-ui-caption tabular-nums text-ink-mute"
       >
         {countFormat.format(lineCount)} 行 ·{" "}
         {characters?.source === props.text

@@ -1849,18 +1849,21 @@
       "布局与操纵": [
         "BlockCodeContext",
         "LinkLabelContext",
+        "MarkdownTaskChange",
         "ReplyFilesContext",
         "ReplyStreamEnd"
       ],
       "内容与专用绘制": [
         "MarkdownCode",
+        "MarkdownHeading",
+        "MarkdownQuote",
+        "MarkdownTask",
         "MarkdownRenderBoundary",
         "MarkdownView",
         "MarkdownViewBase",
         "ReplyMarkdownBlock",
         "VerifiedReplyFile",
         "buildMarkdownComponents/a",
-        "buildMarkdownComponents/blockquote",
         "buildMarkdownComponents/h1",
         "buildMarkdownComponents/h2",
         "buildMarkdownComponents/h3",
@@ -1882,7 +1885,7 @@
     },
     "targets": [
       "buildMarkdownComponents/a → (inline)",
-      "buildMarkdownComponents/blockquote → (inline)",
+      "buildMarkdownComponents/blockquote → shared/ui/MarkdownView.tsx#MarkdownQuote",
       "buildMarkdownComponents/code → shared/ui/MarkdownView.tsx#MarkdownCode",
       "buildMarkdownComponents/h1 → (inline)",
       "buildMarkdownComponents/h2 → (inline)",
@@ -1891,6 +1894,7 @@
       "buildMarkdownComponents/h5 → (inline)",
       "buildMarkdownComponents/h6 → (inline)",
       "buildMarkdownComponents/img → (inline)",
+      "buildMarkdownComponents/input → shared/ui/MarkdownView.tsx#MarkdownTask",
       "buildMarkdownComponents/li → (inline)",
       "buildMarkdownComponents/ol → (inline)",
       "buildMarkdownComponents/p → shared/ui/markdown/MarkdownImage.tsx#MarkdownImageParagraph",
@@ -2208,7 +2212,17 @@
     "definitions": {
       "图标与内容标识": ["ImagePlaceholderIcon"],
       "提示与确认": ["ImagePreviewDialog"],
-      "内容与专用绘制": ["MarkdownImage", "MarkdownImageParagraph"]
+      "内容与专用绘制": [
+        "MarkdownImage",
+        "MarkdownImageFallback",
+        "MarkdownImageParagraph"
+      ]
+    },
+    "targets": []
+  },
+  "shared/ui/markdown/MarkdownOutline.tsx": {
+    "definitions": {
+      "导航与列表": ["MarkdownOutline"]
     },
     "targets": []
   },

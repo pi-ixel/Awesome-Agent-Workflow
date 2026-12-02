@@ -29,6 +29,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -36,6 +37,7 @@ import {
   type ReactNode,
   type ContextType,
 } from "react";
+import type { Element } from "hast";
 import type { BlockProps, Components } from "streamdown";
 import {
   Block,
@@ -60,7 +62,20 @@ import {
   type FileReference,
 } from "../panelPaths.ts";
 import { basenameOf } from "../workspaceText.ts";
-import { FileIcon, FolderGlyph } from "./icons.tsx";
+import {
+  CircleHelpIcon,
+  FileIcon,
+  FolderGlyph,
+  TriangleAlertIcon,
+} from "./icons.tsx";
+import { Checkbox } from "./controls.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { useFeedback } from "./feedback.ts";
+import {
+  rehypeReadingMarkup,
+  scrollToMarkdownHeading,
+} from "./markdown/readingMarkup.ts";
+import "./markdown/reading.css";
 import { CodeBlock } from "./markdown/CodeBlock.tsx";
 import {
   findMarkdownCodeRenderer,
@@ -437,6 +452,7 @@ function rewriteLocalFileTargetsRehypePlugin() {
 const markdownRehypePlugins: PluggableList = [
   rewriteLocalFileTargetsRehypePlugin,
   ...Object.values(defaultRehypePlugins),
+  rehypeReadingMarkup,
 ];
 
 // URL 安全层会归一化点段。先保留原相对目标，避免把越界路径误读为项目内同名文件。
@@ -695,7 +711,7 @@ function MarkdownCode({
       </code>
     );
   }
-  const codeClassName = `mx-0.5 rounded-control bg-raised px-1.5 py-0.5 font-mono text-ui-sm ${className ?? ""}`;
+  const codeClassName = `markdown-inline-code mx-0.5 rounded-control bg-raised px-1.5 py-0.5 font-mono text-ui-sm ${className ?? ""}`;
   const code = (
     <code className={codeClassName} {...props}>
       {children}
@@ -753,6 +769,118 @@ function trimTrailingNewlinesInCodeTree(node: ReactNode): ReactNode {
   return node;
 }
 
+type MarkupProps = { children?: ReactNode; node?: Element };
+type TaskChange = (line: number, source: string, checked: boolean) => void;
+const MarkdownTaskChange = createContext<TaskChange | undefined>(undefined);
+
+function MarkdownHeading({
+  level: Heading,
+  children,
+  node,
+}: MarkupProps & {
+  level: "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
+}) {
+  const notify = useFeedback();
+  const slug = node?.properties["data-markdown-slug"];
+  const titleId = useId();
+  return (
+    <Heading aria-labelledby={titleId} data-markdown-slug={slug}>
+      <span id={titleId} data-markdown-heading-text>
+        {children}
+      </span>
+      {typeof slug === "string" && (
+        <IconButton
+          className="markdown-anchor rounded-control text-ink-mute hover:bg-surface-hover"
+          aria-label={"复制章节锚点 #" + slug}
+          iconSize="compact"
+          data-markdown-count-ignore
+          data-file-find-ignore
+          onClick={(event) => {
+            const heading = event.currentTarget.parentElement;
+            if (heading) scrollToMarkdownHeading(heading);
+            const clipboard = navigator.clipboard;
+            if (typeof clipboard?.writeText !== "function")
+              notify?.({ message: "剪贴板不可用", variant: "danger" });
+            else
+              void clipboard.writeText("#" + slug).then(
+                () => notify?.({ message: "已复制章节锚点", variant: "ok" }),
+                () =>
+                  notify?.({ message: "复制章节锚点失败", variant: "danger" }),
+              );
+          }}
+        >
+          <span aria-hidden="true" className="font-mono text-ui-base">
+            #
+          </span>
+        </IconButton>
+      )}
+    </Heading>
+  );
+}
+
+const calloutLabels = {
+  note: "备注",
+  tip: "提示",
+  important: "重要",
+  warning: "警告",
+  caution: "注意",
+};
+
+function MarkdownQuote({ node, children }: MarkupProps) {
+  const callout = node?.properties["data-markdown-callout"];
+  const label =
+    typeof callout === "string" && Object.hasOwn(calloutLabels, callout)
+      ? calloutLabels[callout as keyof typeof calloutLabels]
+      : undefined;
+  const Icon =
+    callout === "warning" || callout === "caution"
+      ? TriangleAlertIcon
+      : CircleHelpIcon;
+  return (
+    <blockquote
+      data-markdown-callout={label ? callout : undefined}
+      className="my-4 rounded-popover border border-line bg-surface px-3 py-2 [&_p]:my-0 [&_p+p]:mt-2"
+    >
+      {label && (
+        <div
+          className="markdown-callout-title mb-1 flex items-center gap-1.5 text-ui-caption font-semibold"
+          data-markdown-count-ignore
+          data-file-find-ignore
+        >
+          <Icon className="ui-icon-14" />
+          {label}
+        </div>
+      )}
+      {children}
+    </blockquote>
+  );
+}
+
+function MarkdownTask({
+  node,
+  checked,
+  type,
+}: ComponentProps<"input"> & { node?: Element }) {
+  const change = useContext(MarkdownTaskChange);
+  const line = node?.properties["data-task-line"];
+  const source = node?.properties["data-task-source"];
+  if (type !== "checkbox") return null;
+  const canToggle =
+    !!change && typeof line === "number" && typeof source === "string";
+  return (
+    <Checkbox
+      label={null}
+      accessibleName={checked ? "取消勾选任务" : "勾选任务"}
+      className="markdown-task-control inline-flex align-middle"
+      checked={Boolean(checked)}
+      disabled={!canToggle}
+      onChange={(value) => {
+        if (canToggle) change(line, source, value);
+      }}
+    />
+  );
+}
+
 function buildMarkdownComponents(options: {
   logger: Logger;
   fileRoot?: string;
@@ -777,7 +905,7 @@ function buildMarkdownComponents(options: {
     logger,
   } = options;
   return {
-    pre: function MarkdownPre({ children }) {
+    pre: function MarkdownPre({ children, node }) {
       const isIncomplete = useIsCodeFenceIncomplete();
       const renderers = useContext(MarkdownCodeRenderers);
       const { language, text } = inspectCodeChildren(children);
@@ -803,6 +931,11 @@ function buildMarkdownComponents(options: {
         <CodeBlock
           code={text}
           language={language}
+          meta={
+            typeof node?.properties?.["data-code-meta"] === "string"
+              ? node.properties["data-code-meta"]
+              : undefined
+          }
           streaming={streaming}
         >
           <BlockCodeContext.Provider value={true}>
@@ -833,7 +966,32 @@ function buildMarkdownComponents(options: {
     },
     a: function MarkdownLink({ children, href }) {
       const checks = useContext(ReplyFilesContext);
-      const label = <LinkLabelContext.Provider value={true}>{children}</LinkLabelContext.Provider>;
+      const label = (
+        <LinkLabelContext.Provider value={true}>
+          {children}
+        </LinkLabelContext.Provider>
+      );
+      if (typeof href === "string" && /^\/?#.+/u.test(href) && !streaming) {
+        const slug = decodeMarkdownHref(href.slice(href.indexOf("#") + 1));
+        return (
+          <TextLink
+            type="button"
+            onClick={(event) => {
+              const document = event.currentTarget.closest(
+                "[data-markdown-theme]",
+              );
+              const heading = Array.from(
+                document?.querySelectorAll<HTMLElement>(
+                  "[data-markdown-slug]",
+                ) ?? [],
+              ).find((node) => node.dataset.markdownSlug === slug);
+              if (heading) scrollToMarkdownHeading(heading);
+            }}
+          >
+            {label}
+          </TextLink>
+        );
+      }
       if (typeof href === "string" && href.startsWith(replyFileTargetPrefix)) {
         const isBarePath = href.startsWith(bareReplyFileTargetPrefix);
         const prefix = isBarePath ? bareReplyFileTargetPrefix : replyFileTargetPrefix;
@@ -874,6 +1032,14 @@ function buildMarkdownComponents(options: {
             }}
           >
             {label}
+            <span
+              aria-hidden="true"
+              data-markdown-count-ignore
+              data-file-find-ignore
+              className="ml-0.5 text-ui-caption"
+            >
+              ↗
+            </span>
           </TextLink>
         );
       }
@@ -887,56 +1053,34 @@ function buildMarkdownComponents(options: {
         </span>
       );
     },
-    h1: ({ children }) => (
-      <h1 className="mb-4 mt-6 text-ui-xl font-semibold text-ink">
-        {children}
-      </h1>
-    ),
-    h2: ({ children }) => (
-      <h2 className="mb-4 mt-6 text-ui-lg font-semibold text-ink">
-        {children}
-      </h2>
-    ),
-    h3: ({ children }) => (
-      <h3 className="mb-4 mt-6 text-ui-base font-semibold text-ink">
-        {children}
-      </h3>
-    ),
-    h4: ({ children }) => (
-      <h4 className="mb-4 mt-6 text-ui-base font-semibold text-ink">
-        {children}
-      </h4>
-    ),
-    h5: ({ children }) => (
-      <h5 className="mb-4 mt-6 text-ui-base font-medium text-ink">
-        {children}
-      </h5>
-    ),
-    h6: ({ children }) => (
-      <h6 className="mb-4 mt-6 text-ui-base font-normal text-ink">
-        {children}
-      </h6>
-    ),
+    h1: (props) => <MarkdownHeading level="h1" {...props} />,
+    h2: (props) => <MarkdownHeading level="h2" {...props} />,
+    h3: (props) => <MarkdownHeading level="h3" {...props} />,
+    h4: (props) => <MarkdownHeading level="h4" {...props} />,
+    h5: (props) => <MarkdownHeading level="h5" {...props} />,
+    h6: (props) => <MarkdownHeading level="h6" {...props} />,
     strong: ({ children }) => (
-      <strong className="font-medium">{children}</strong>
+      <strong className="font-semibold">{children}</strong>
     ),
-    blockquote: ({ children }) => (
-      <blockquote className="my-4 border-l-2 border-border pl-3 text-ink-mute [&_p]:my-0 [&_p+p]:mt-2">
-        {children}
-      </blockquote>
-    ),
+    blockquote: MarkdownQuote,
+    input: MarkdownTask,
     ul: ({ children }) => (
       <ul className="my-3 list-disc space-y-1.5 pl-5 marker:text-ink-faint [&_ol]:my-1.5 [&_ul]:my-1.5">
         {children}
       </ul>
     ),
     ol: ({ children }) => (
-      <ol className="my-3 list-inside list-decimal space-y-1.5 pl-0 marker:text-ink-faint [&_ol]:my-1.5 [&_ul]:my-1.5">
+      <ol className="my-3 list-decimal space-y-1.5 pl-6 marker:text-ink-faint [&_ol]:my-1.5 [&_ul]:my-1.5">
         {children}
       </ol>
     ),
-    li: ({ children }) => (
-      <li className="pl-1 [&>p]:my-0 [&>p]:inline">{children}</li>
+    li: ({ children, node }) => (
+      <li
+        data-markdown-task={node?.properties["data-markdown-task"]}
+        className="pl-1 [&>p]:my-0 [&>p]:inline"
+      >
+        {children}
+      </li>
     ),
     table: MarkdownTable,
     th: ({
@@ -947,7 +1091,7 @@ function buildMarkdownComponents(options: {
       void _node;
       return (
         <th
-          className="min-w-16 max-w-md whitespace-normal break-words border-b border-line px-2.5 py-1.5 text-left font-normal text-ink-faint"
+          className="min-w-16 whitespace-nowrap border-b border-line bg-raised px-2.5 py-1.5 text-left font-semibold text-ink-soft"
           {...props}
         >
           {children}
@@ -1060,6 +1204,7 @@ function MarkdownViewBase({
   onOpenExternal,
   assetUrl,
   renderLocalImage,
+  onToggleTask,
   streaming = false,
   canUseCodeRenderers = false,
 }: {
@@ -1071,6 +1216,7 @@ function MarkdownViewBase({
   readonly onOpenExternal?: (url: string) => Promise<void>;
   readonly assetUrl?: (path: string) => string | undefined;
   readonly renderLocalImage?: (src: string, alt: string) => ReactNode;
+  readonly onToggleTask?: TaskChange;
   /** 流式输出中:streaming 解析模式 + remend 补全未闭合 markdown。 */
   readonly streaming?: boolean;
   /**
@@ -1100,9 +1246,24 @@ function MarkdownViewBase({
       }),
     [fileRoot, fileBase, replyFiles?.canOpenUrl, onOpenFile, onOpenExternal, assetUrl, renderLocalImage, streaming, logger],
   );
-  const normalized = normalizeConsecutiveMarkdownImageBlocks(
-    normalizeMessageSingleDollarMath(text),
-  );
+  const { normalized, toggleTask } = useMemo(() => {
+    const originalLines =
+      onToggleTask && !streaming ? ([] as number[]) : undefined;
+    const normalized = normalizeConsecutiveMarkdownImageBlocks(
+      normalizeMessageSingleDollarMath(text),
+      originalLines,
+    );
+    const toggleTask: TaskChange | undefined =
+      originalLines && onToggleTask
+        ? (line, _renderedSource, checked) => {
+            const originalLine = originalLines[line - 1] ?? line;
+            const source = text.split(/\r\n|[\r\n]/u)[originalLine - 1];
+            if (source !== undefined)
+              onToggleTask(originalLine, source, checked);
+          }
+        : undefined;
+    return { normalized, toggleTask };
+  }, [onToggleTask, streaming, text]);
   const blocks = useMemo(
     () => replyFiles && streaming ? parseMarkdownIntoBlocks(normalized) : undefined,
     [replyFiles, streaming, normalized],
@@ -1118,30 +1279,33 @@ function MarkdownViewBase({
   );
   return (
     // break-words:超长不可断 token(Windows 路径 / URL)按字符折行,不撑出横向滚动
-    <div
-      className="text-ui-base leading-[1.75] tracking-wide break-words text-ink"
-      data-markdown-theme={theme}
-    >
+    <div className="markdown-reading break-words" data-markdown-theme={theme}>
       <MarkdownRenderBoundary fallbackText={normalized} resetKey={normalized}>
         <MarkdownCodeRenderers.Provider value={canUseCodeRenderers ? registeredRenderers : noCodeRenderers}>
           <ReplyFilesContext.Provider value={checks}>
             <ReplyStreamEnd.Provider value={openBlock}>
-              <Streamdown
-                animated={false}
-                isAnimating={streaming}
-                components={components}
-                // 只有真实流式输出使用 remend 补全语法，完成态收敛为 static。
-                mode={streaming ? "streaming" : "static"}
-                parseIncompleteMarkdown={streaming}
-                plugins={streamdownPlugins}
-                rehypePlugins={replyFiles ? replyRehypePlugins : markdownRehypePlugins}
-                remarkPlugins={markdownRemarkPlugins}
-                BlockComponent={replyFiles ? ReplyMarkdownBlock : undefined}
-                parseMarkdownIntoBlocksFn={replyFiles ? parseReplyBlocks : undefined}
-                shikiTheme={["github-light", "github-dark"]}
-              >
-                {normalized}
-              </Streamdown>
+              <MarkdownTaskChange.Provider value={toggleTask}>
+                <Streamdown
+                  animated={false}
+                  isAnimating={streaming}
+                  components={components}
+                  // 只有真实流式输出使用 remend 补全语法，完成态收敛为 static。
+                  mode={streaming ? "streaming" : "static"}
+                  parseIncompleteMarkdown={streaming}
+                  plugins={streamdownPlugins}
+                  rehypePlugins={
+                    replyFiles ? replyRehypePlugins : markdownRehypePlugins
+                  }
+                  remarkPlugins={markdownRemarkPlugins}
+                  BlockComponent={replyFiles ? ReplyMarkdownBlock : undefined}
+                  parseMarkdownIntoBlocksFn={
+                    replyFiles ? parseReplyBlocks : undefined
+                  }
+                  shikiTheme={["github-light", "github-dark"]}
+                >
+                  {normalized}
+                </Streamdown>
+              </MarkdownTaskChange.Provider>
             </ReplyStreamEnd.Provider>
           </ReplyFilesContext.Provider>
         </MarkdownCodeRenderers.Provider>

@@ -1,0 +1,146 @@
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/noto-sans-sc";
+@import "@fontsource-variable/jetbrains-mono";
+
+.markdown-reading {
+  font-family:
+    "Plus Jakarta Sans Variable", "Noto Sans SC Variable", var(--font-sans);
+  font-size: calc(var(--ui-font-size) + 1px);
+  line-height: 1.75;
+  color: var(--color-markdown-body);
+}
+
+.markdown-reading :is(.font-mono, code),
+.markdown-mono {
+  font-family: "JetBrains Mono Variable", var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.markdown-reading :is(h1, h2, h3, h4, h5, h6)[data-markdown-slug] {
+  position: relative;
+  scroll-margin-top: 12px;
+  text-wrap: balance;
+  line-height: 1.3;
+  color: var(--color-ink);
+  font-weight: 700;
+  padding-inline-end: 2em;
+}
+
+.markdown-reading h1[data-markdown-slug] {
+  margin-block: 0.65em 0.8em;
+  padding-bottom: 0.38em;
+  border-bottom: 1px solid var(--color-line);
+  font-size: calc(var(--ui-font-size) + 12px);
+}
+
+.markdown-reading h2[data-markdown-slug] {
+  margin-block: 1.35em 0.52em;
+  font-size: calc(var(--ui-font-size) + 6px);
+}
+
+.markdown-reading h3[data-markdown-slug] {
+  margin-block: 1.12em 0.48em;
+  font-size: calc(var(--ui-font-size) + 3px);
+}
+
+.markdown-reading :is(h4, h5, h6)[data-markdown-slug] {
+  margin-block: 1em 0.42em;
+  font-size: calc(var(--ui-font-size) + 1px);
+}
+
+.markdown-reading [data-markdown-slug] > .markdown-anchor {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  opacity: 0;
+}
+
+.markdown-reading [data-markdown-slug]:hover > .markdown-anchor,
+.markdown-reading [data-markdown-slug]:focus-within > .markdown-anchor {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .markdown-reading [data-markdown-slug] > .markdown-anchor {
+    opacity: 1;
+  }
+}
+
+.markdown-reading .markdown-inline-code {
+  border: 1px solid var(--color-line);
+}
+
+.markdown-reading hr {
+  margin-block: 1.5em;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+
+.markdown-reading [data-markdown-callout] {
+  border-color: color-mix(
+    in srgb,
+    var(--callout-ink, var(--color-line)) 35%,
+    var(--color-line)
+  );
+  background: color-mix(
+    in srgb,
+    var(--callout-ink, var(--color-surface)) 7%,
+    var(--color-surface)
+  );
+}
+
+.markdown-reading [data-markdown-callout="note"] {
+  --callout-ink: var(--color-info-ink);
+}
+.markdown-reading [data-markdown-callout="tip"] {
+  --callout-ink: var(--color-ok-ink);
+}
+.markdown-reading [data-markdown-callout="important"] {
+  --callout-ink: var(--color-accent-ink);
+}
+.markdown-reading [data-markdown-callout="warning"] {
+  --callout-ink: var(--color-warn-ink);
+}
+.markdown-reading [data-markdown-callout="caution"] {
+  --callout-ink: var(--color-danger-ink);
+}
+.markdown-reading .markdown-callout-title {
+  color: var(--callout-ink);
+}
+
+.markdown-reading [data-markdown-task] {
+  list-style: none;
+}
+.markdown-reading .markdown-task-text {
+  text-decoration: line-through;
+}
+.markdown-reading .markdown-task-text > p {
+  display: inline;
+  margin-block: 0;
+}
+.markdown-reading .markdown-task-control {
+  margin-inline: -1.15em 0.35em;
+  text-decoration: none;
+}
+
+.markdown-table :is(td, th) code {
+  white-space: nowrap;
+}
+.markdown-table tbody td:first-child {
+  font-weight: 650;
+}
+.markdown-table [data-markdown-number] {
+  font-family: "JetBrains Mono Variable", var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.markdown-table td[data-markdown-long] {
+  min-inline-size: 190px;
+}
+.markdown-diagram-grid {
+  background-image: radial-gradient(
+    var(--color-line-strong) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+}

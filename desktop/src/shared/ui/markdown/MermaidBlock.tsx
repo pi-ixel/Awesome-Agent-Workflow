@@ -17,7 +17,8 @@ import {
 import { MarkdownAppearance } from "./theme.ts";
 import { Spinner } from "../controls.tsx";
 import { useLogger } from "../../logging/react.ts";
-
+import { renderFlowchartSvg } from "./flowchartLayout.ts";
+import { DiagramPreviewDialog } from "./DiagramPreviewDialog.tsx";
 
 type MermaidRenderState =
   | { status: "loading" }
@@ -239,10 +240,30 @@ export function MermaidBlock({
   const resolvedTheme: "light" | "dark" = theme === "warm" ? "light" : "dark";
   const logger = useLogger("ui");
   const { uiFontSize } = useContext(MarkdownAppearance);
-  const mermaidConfig = useMemo(
-    () => createMermaidConfig(resolvedTheme, uiFontSize),
-    [resolvedTheme, uiFontSize],
+  const graphicRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(
+    () => typeof IntersectionObserver === "undefined",
   );
+  useEffect(() => {
+    const root = graphicRef.current;
+    if (!root || visible) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new IntersectionObserver((entries) => {
+      clearTimeout(timer);
+      // 快速滚过的图表留在占位态，停下来阅读时再构建交互画布。
+      if (entries.some((entry) => entry.isIntersecting)) {
+        timer = setTimeout(() => {
+          setVisible(true);
+          observer.disconnect();
+        }, 160);
+      }
+    });
+    observer.observe(root);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [visible]);
   const renderKey = useMemo(
     () => `${resolvedTheme}:${uiFontSize}:${hashMermaidCode(trimmedCode)}`,
     [resolvedTheme, uiFontSize, trimmedCode],
@@ -267,6 +288,7 @@ export function MermaidBlock({
   );
 
   useEffect(() => {
+    if (!visible) return;
     let cancelled = false;
     if (trimmedCode === "") {
       onPreviewSvgChange?.(null);
@@ -298,8 +320,29 @@ export function MermaidBlock({
     }
     const renderId = `aaw-mermaid-${renderIdPrefix}-${hashMermaidCode(renderKey)}`;
     const pendingRender = enqueueMermaidRender(async () => {
+      const style = getComputedStyle(document.documentElement);
+      const paint = (variable: string) =>
+        style.getPropertyValue(variable).trim();
+      const local = renderFlowchartSvg(
+        trimmedCode,
+        {
+          ink: paint("--color-flowchart-ink"),
+          muted: paint("--color-flowchart-muted"),
+          line: paint("--color-flowchart-line"),
+          node: paint("--color-flowchart-node"),
+          stage: paint("--color-flowchart-stage"),
+          border: paint("--color-flowchart-border"),
+          amber: paint("--color-flowchart-amber"),
+          pass: paint("--color-flowchart-pass"),
+          fail: paint("--color-flowchart-fail"),
+        },
+        uiFontSize,
+      );
+      if (local) return { svg: local };
       const plugin = await loadMermaidPlugin();
-      const renderer = plugin.getMermaid(mermaidConfig);
+      const renderer = plugin.getMermaid(
+        createMermaidConfig(resolvedTheme, uiFontSize),
+      );
       return renderer.render(renderId, trimmedCode);
     })
       .then(({ svg }) => {
@@ -336,47 +379,44 @@ export function MermaidBlock({
     };
   }, [
     logger,
-    mermaidConfig,
     onPreviewSvgChange,
     renderIdPrefix,
     renderKey,
     trimmedCode,
+    resolvedTheme,
+    uiFontSize,
+    visible,
   ]);
-
-  const graphicRef = useRef<HTMLDivElement>(null);
-  // svg 尺寸不做人工干预（ZCode 同款）：mermaid 默认输出 width=100% +
-  // style max-width=内在宽度，svg 自动缩放到消息列宽成完整缩略图；
-  // 高图靠容器 max-h + 纵向滚动。此前在此强制 viewBox 自然像素会让宽图
-  // 被裁切只露一角。
   const codeStyle: CSSProperties = { fontKerning: "none" };
   return (
     <div
+      ref={graphicRef}
       className="group/mermaid relative min-h-32 w-full bg-surface"
       data-mermaid-block=""
     >
-      <div className="max-h-[420px] overflow-auto p-3 text-ink">
-        {renderState.status === "loading" ? (
-          <div className="flex min-h-28 items-center justify-center gap-2 text-ui-base text-ink-faint">
+      <div className="text-ink">
+        {!visible ? (
+          <div className="h-[min(420px,65dvh)] min-h-36" />
+        ) : renderState.status === "loading" ? (
+          <div className="flex h-[min(420px,65dvh)] min-h-36 items-center justify-center gap-2 text-ui-base text-ink-faint">
             <Spinner className="ui-icon-16 text-info" />
             <span>正在渲染图表…</span>
           </div>
         ) : null}
-        {renderState.status === "plaintext" ? (
+        {visible && renderState.status === "plaintext" ? (
           <pre
             style={codeStyle}
-            className="m-0 min-h-28 min-w-max bg-transparent font-mono text-sm leading-relaxed text-ink"
+            className="m-0 min-h-28 overflow-auto bg-transparent p-3 font-mono text-sm leading-relaxed text-ink"
           >
             {code}
           </pre>
         ) : null}
-        {renderState.status === "ready" ? (
-          <div
-            ref={graphicRef}
-            aria-label="mermaid 图表"
-            className="flex min-h-28 min-w-max items-center justify-center [&_svg]:h-auto [&_svg]:max-w-none"
-            dangerouslySetInnerHTML={{ __html: renderState.svg }}
-            onDoubleClick={onOpenPreview}
-            role="img"
+        {visible && renderState.status === "ready" ? (
+          <DiagramPreviewDialog
+            open
+            inline
+            svg={renderState.svg}
+            onExpand={onOpenPreview}
           />
         ) : null}
       </div>
