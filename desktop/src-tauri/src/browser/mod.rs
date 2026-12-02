@@ -18,7 +18,7 @@ pub mod restore;
 pub mod security;
 pub mod tool;
 #[cfg(windows)]
-mod profile;
+pub(crate) mod profile;
 #[cfg(windows)]
 mod webview2;
 #[cfg(all(windows, feature = "webview2-profile-ci"))]

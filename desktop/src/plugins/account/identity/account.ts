@@ -277,6 +277,7 @@ export function createAccount(
   let ssoAutoAttempted = false;
   let disposed = false;
   let attempt: { id: string; controller: AbortController } | undefined;
+  let loggingOut: Promise<void> | undefined;
   let closeTask = Promise.resolve();
   const closeLoginWindow = (id: string) => {
     const closing = Promise.resolve().then(() => host.ssoCloseLogin(id));
@@ -332,6 +333,8 @@ export function createAccount(
       set({ ssoPending: true, ssoError: null, ssoAttemptId: generation });
       logger.info("发起 SSO 认证");
       try {
+        if (loggingOut) await wait(loggingOut);
+        signal.throwIfAborted();
         const listening = host.listenForSsoClose((closedId) => {
           if (closedId === id && !signal.aborted) {
             logger.info("SSO 登录窗口已关闭，结束本次认证");
@@ -451,12 +454,23 @@ export function createAccount(
       return user;
     },
 
-    logout() {
-      if (disposed) return;
+    logout(options) {
+      if (disposed) return Promise.resolve();
+      if (loggingOut) return loggingOut;
       commands.cancelSsoLogin();
-      persistAuth(storage, scope, null, logger);
-      set({ currentUser: null, ssoPending: false, ssoError: null });
-      logger.info("已退出登录");
+      ssoAutoAttempted = true;
+      loggingOut = (async () => {
+        await closeTask;
+        const endpoint = resolveSsoEndpoint(storage);
+        if (endpoint && !options?.websiteDataCleared) {
+          await host.ssoClearCookies(resolveSsoLoginUrl(storage), endpoint);
+        }
+        if (disposed) return;
+        persistAuth(storage, scope, null, logger);
+        set({ currentUser: null, ssoPending: false, ssoError: null });
+        logger.info("已退出登录");
+      })().finally(() => { loggingOut = undefined; });
+      return loggingOut;
     },
   };
   return {

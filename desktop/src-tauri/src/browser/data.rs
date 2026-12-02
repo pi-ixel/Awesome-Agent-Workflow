@@ -28,7 +28,6 @@ pub fn validate_partition_path(root: &Path, candidate: &Path) -> Result<PathBuf,
 pub fn cleanup_plan(scope: &str, _owner: &str) -> Vec<String> {
     match scope {
         "session" => [
-            "session-storage",
             "session-permissions",
             "session-pages",
             "session-evidence",
@@ -232,8 +231,6 @@ pub fn register_partition(
     let root = partition_root(app)?;
     let partition_id = super::host::session_partition(session_id);
     let directory = validate_partition_path(&root, Path::new(&partition_id))?;
-    #[cfg(windows)]
-    super::profile::SessionProfile::for_session(app, session_id, true)?;
     let record = PartitionRecord {
         partition_id,
         workspace_id: workspace_id.into(),
@@ -256,6 +253,7 @@ pub fn register_partition(
     Ok(record)
 }
 
+#[cfg(not(windows))]
 fn directory_occupancy(path: &Path) -> Occupancy {
     fn visit(path: &Path, bytes: &mut u64) -> Result<(), String> {
         for entry in std::fs::read_dir(path).map_err(|error| error.to_string())? {
@@ -327,11 +325,7 @@ pub fn browser_data_catalog(
                 })
                 .unwrap_or(0);
             #[cfg(windows)]
-            let occupancy = match super::profile::SessionProfile::for_session(&app, &partition.session_id, false) {
-                Ok(profile) if profile.name.is_some() => unknown_occupancy("共享 WebView2 目录无法按会话准确统计"),
-                Ok(profile) => directory_occupancy(&profile.directory),
-                Err(error) => unknown_occupancy(&error),
-            };
+            let occupancy = unknown_occupancy("网站数据由全部会话共享");
             #[cfg(not(windows))]
             let occupancy = directory_occupancy(Path::new(&partition.directory));
             DataCatalogEntry {
@@ -388,8 +382,6 @@ fn begin_cleanup<'a>(host: &'a BrowserHost, session_id: &str) -> Result<CleanupL
 struct PartitionWebview {
     webview: tauri::Webview,
     temporary: bool,
-    #[cfg(windows)]
-    shared: bool,
 }
 
 impl std::ops::Deref for PartitionWebview {
@@ -413,8 +405,6 @@ async fn active_webview(
     host: &BrowserHost,
     session_id: &str,
 ) -> Result<PartitionWebview, String> {
-    #[cfg(windows)]
-    let profile = super::profile::SessionProfile::for_session(app, session_id, false)?;
     let tab_id = host
         .labels
         .lock()
@@ -427,12 +417,10 @@ async fn active_webview(
     if let Some(tab_id) = tab_id {
         let webview = find_webview(app, host, session_id, &tab_id)?;
         #[cfg(windows)]
-        profile.verify(&webview).await?;
+        super::profile::verify(app, &webview).await?;
         return Ok(PartitionWebview {
             webview,
             temporary: false,
-            #[cfg(windows)]
-            shared: profile.name.is_some(),
         });
     }
     use tauri::webview::WebviewBuilder;
@@ -445,7 +433,7 @@ async fn active_webview(
         WebviewUrl::External(tauri::Url::parse("about:blank").map_err(|_| "INVALID_URL")?),
     );
     #[cfg(windows)]
-    let builder = profile.configure(builder);
+    let builder = builder.data_directory(super::profile::directory(app)?).webview2_profile_name(super::profile::NAME.into());
     #[cfg(not(windows))]
     let builder = builder.data_directory(validate_partition_path(&partition_root(app)?, Path::new(&partition))?);
     let webview = window
@@ -460,12 +448,10 @@ async fn active_webview(
     let view = PartitionWebview {
         webview,
         temporary: true,
-        #[cfg(windows)]
-        shared: profile.name.is_some(),
     };
     view.webview.hide().map_err(|error| error.to_string())?;
     #[cfg(windows)]
-    profile.verify(&view.webview).await?;
+    super::profile::verify(app, &view.webview).await?;
     Ok(view)
 }
 
@@ -546,6 +532,7 @@ pub async fn browser_clear_session_data(
     state: State<'_, BrowserHost>,
     session_id: String,
 ) -> Result<String, String> {
+    let _cleaning = state.site_lifecycle.write().await;
     let workspace_id = state.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?
         .spaces.get(&session_id).map(|space| space.workspace_id.clone());
     clear_session_partition(app, &state, session_id, workspace_id).await
@@ -558,8 +545,11 @@ async fn clear_session_partition(
     workspace_id: Option<String>,
 ) -> Result<String, String> {
     let _lease = begin_cleanup(state, &session_id)?;
-    let partition = active_webview(&app, &state, &session_id).await?;
-    clear_browsing_data(&partition, false).await?;
+    #[cfg(not(windows))]
+    {
+        let partition = active_webview(&app, state, &session_id).await?;
+        clear_browsing_data(&partition, false).await?;
+    }
     let labels: Vec<(String, String)> = state
         .labels
         .lock()
@@ -633,6 +623,32 @@ async fn clear_session_partition(
     Ok("completed".into())
 }
 
+/// 仅清理企业登录页和认证网关适用的 Cookie。
+#[tauri::command]
+pub async fn sso_clear_cookies(app: AppHandle, state: State<'_, BrowserHost>, login_url: String, endpoint: String) -> Result<(), String> {
+    #[cfg(windows)]
+    let view = active_webview(&app, &state, "w3-logout").await?;
+    #[cfg(windows)]
+    super::profile::initialize(&app, &view).await?;
+    #[cfg(not(windows))]
+    let view = app.get_webview("main").ok_or("WINDOW_NOT_FOUND")?;
+    let urls: Vec<_> = [login_url, endpoint].into_iter().filter(|url| !url.is_empty()).collect();
+    for address in &urls {
+        let url = tauri::Url::parse(address).map_err(|_| "INVALID_URL")?;
+        if !matches!(url.scheme(), "http" | "https") { return Err("INVALID_URL".into()); }
+    }
+    #[cfg(windows)]
+    super::profile::clear_login_cookies(&view, urls).await?;
+    #[cfg(not(windows))]
+    for address in urls {
+        let url = tauri::Url::parse(&address).map_err(|_| "INVALID_URL")?;
+        for cookie in view.cookies_for_url(url).map_err(|e| e.to_string())? {
+            view.delete_cookie(cookie).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn browser_clear_site_data(
     app: AppHandle,
@@ -647,28 +663,17 @@ pub async fn browser_clear_site_data(
     }
     let webview = active_webview(&app, &state, &session_id).await?;
     let normalized = origin.origin().ascii_serialization();
-    #[cfg(windows)]
-    let shared = webview.shared;
-    #[cfg(not(windows))]
-    let shared = false;
-    let cdp_origin = if shared { normalized.as_str() } else { origin.as_str() };
+
     call_cdp(
         &webview,
         "Storage.clearDataForOrigin",
-        serde_json::json!({"origin":cdp_origin,"storageTypes":"all"}),
+        serde_json::json!({"origin":normalized.as_str(),"storageTypes":"all"}),
     )
     .await?;
-    if shared {
-        #[cfg(windows)]
-        super::webview2::reset_site_permissions(&webview, &normalized).await?;
-    } else {
-        call_cdp(
-            &webview,
-            "Browser.resetPermissions",
-            serde_json::json!({"origin":origin.to_string()}),
-        )
-        .await?;
-    }
+    #[cfg(windows)]
+    super::webview2::reset_site_permissions(&webview, &normalized).await?;
+    #[cfg(not(windows))]
+    call_cdp(&webview, "Browser.resetPermissions", serde_json::json!({"origin":normalized})).await?;
     state
         .permissions
         .lock()
@@ -687,10 +692,8 @@ pub async fn browser_clear_cache(
     let _lease = begin_cleanup(&state, &session_id)?;
     let webview = active_webview(&app, &state, &session_id).await?;
     #[cfg(windows)]
-    if webview.shared {
-        clear_browsing_data(&webview, true).await?;
-        return Ok("completed".into());
-    }
+    clear_browsing_data(&webview, true).await?;
+    #[cfg(not(windows))]
     call_cdp(&webview, "Network.clearBrowserCache", serde_json::json!({})).await?;
     Ok("completed".into())
 }
@@ -792,6 +795,7 @@ pub async fn browser_clear_workspace_data(
     workspace_id: String,
     task_id: String,
 ) -> Result<CleanupResult, String> {
+    let _cleaning = state.site_lifecycle.write().await;
     let partitions = known_partition_ids(&app, &state)?
         .into_iter()
         .filter(|partition| partition.workspace_id == workspace_id)
@@ -810,9 +814,16 @@ pub async fn browser_clear_all_data(
     state: State<'_, BrowserHost>,
     task_id: String,
 ) -> Result<CleanupResult, String> {
+    let _cleaning = state.site_lifecycle.write().await;
     let partitions = known_partition_ids(&app, &state)?;
     let mut result = clear_partitions(app.clone(), task_id, partitions).await;
     if result.status == "completed" || result.items.is_empty() {
+        #[cfg(windows)]
+        {
+            let view = active_webview(&app, &state, "global-site-cleanup").await?;
+            super::profile::initialize(&app, &view).await?;
+            clear_browsing_data(&view, false).await?;
+        }
         super::restore::clear(&app, None, None, false)?;
         result.status = "completed".into();
     }
@@ -857,7 +868,7 @@ pub fn browser_cleanup_preview(
     Ok(cleanup_preview(
         &session_id,
         has_pages,
-        true,
+        cfg!(not(windows)),
         has_permissions,
     ))
 }

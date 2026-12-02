@@ -1227,7 +1227,6 @@ fn td_07_u02_cleanup_plan_covers_every_owned_resource() {
     assert_eq!(
         plan,
         vec![
-            "session-storage".to_owned(),
             "session-permissions".to_owned(),
             "session-pages".to_owned(),
             "session-evidence".to_owned(),

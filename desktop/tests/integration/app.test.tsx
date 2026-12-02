@@ -80,7 +80,7 @@ describe("App 主布局", () => {
     return screen.getByRole("menu", { name: "账号菜单" });
   }
 
-  it("按注册位置显示外壳指示和弹层，工作区弹层受登录门槛控制", () => {
+  it("按注册位置显示外壳指示和弹层，工作区弹层受登录门槛控制", async () => {
     const { workbench, account } = services;
     const releases = [
       workbench.register("overlays", { id: "test-workspace", scope: "workspace", View: () => <span>工作区扩展弹层</span> }),
@@ -91,7 +91,7 @@ describe("App 主布局", () => {
       }),
     ];
     try {
-      act(account.logout);
+      await act(account.logout);
       renderDesktopApp(workbench);
       expect(screen.getByText("窗口扩展弹层")).toBeVisible();
       expect(screen.queryByText("工作区扩展弹层")).toBeNull();

@@ -83,11 +83,18 @@ pub async fn sso_open_login(
     }
     let url = tauri::Url::parse(login_url.trim())
         .map_err(|error| format!("SSO 登录页地址不合法：{error}"))?;
-    tauri::WebviewWindowBuilder::new(
+    #[cfg(windows)]
+    let initial = tauri::Url::parse("about:blank").map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    let initial = url.clone();
+    let builder = tauri::WebviewWindowBuilder::new(
         &app,
         label,
-        tauri::WebviewUrl::External(url),
-    )
+        tauri::WebviewUrl::External(initial),
+    );
+    #[cfg(windows)]
+    let builder = builder.data_directory(crate::browser::profile::directory(&app)?).webview2_profile_name(crate::browser::profile::NAME.into());
+    let _window = builder
     .title("企业身份登录")
     .inner_size(520.0, 680.0)
     .min_inner_size(420.0, 560.0)
@@ -96,6 +103,16 @@ pub async fn sso_open_login(
     .visible(false)
     .build()
     .map_err(|error| format!("SSO 登录窗口创建失败：{error}"))?;
+    #[cfg(windows)]
+    {
+        let initialized = async {
+            crate::browser::profile::verify(&app, _window.as_ref()).await?;
+            crate::browser::profile::initialize(&app, _window.as_ref()).await?;
+            _window.navigate(url).map_err(|e| e.to_string())
+        }.await;
+        if initialized.is_err() { let _ = _window.destroy(); }
+        initialized?;
+    }
     Ok(())
 }
 

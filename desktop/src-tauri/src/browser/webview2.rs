@@ -113,7 +113,7 @@ pub(super) async fn verify_profile(
             .ok()
             .zip(directory.canonicalize().ok())
             .is_some_and(|(path, root)| path != root && path.starts_with(root));
-        if name == expected && !private.as_bool() && matches_directory {
+        if (name.eq_ignore_ascii_case(&expected) || (name.is_empty() && expected == "Default")) && !private.as_bool() && matches_directory {
             Ok(())
         } else {
             Err(windows_core::Error::new(

@@ -222,6 +222,33 @@ it("retries only local cleanup when deleting the target browser snapshot fails",
   }
 });
 
+it.each([true, false])(
+  "删除会话只清理对应项目的浏览器授权（同一项目 %s）",
+  async (owned) => {
+    const catalog = vi.spyOn(browser, "dataCatalog").mockResolvedValue([
+      {
+        workspaceId: owned ? target.workspacePath : "D:/Other",
+        sessionId: target.sessionId,
+        partitionId: "fixture",
+        directory: "",
+        lifecycle: "active",
+        activeTabCount: 0,
+        occupancy: { bytes: null, status: "unknown", reason: null },
+      },
+    ]);
+    const clear = vi
+      .spyOn(browser, "clearSessionData")
+      .mockResolvedValue("completed");
+    try {
+      await deleteArchivedSession(target, () => Promise.resolve());
+      expect(clear.mock.calls).toEqual(owned ? [[target.sessionId]] : []);
+    } finally {
+      clear.mockRestore();
+      catalog.mockRestore();
+    }
+  },
+);
+
 it("refuses sessions owned by another executor", async () => {
   projectIndexes.catalog.excludeSessions([target]);
   await expect(deleteArchivedSession(target, async () => {})).rejects.toThrow(

@@ -314,12 +314,12 @@ describe("手动身份登录", () => {
     expect(persisted.user?.source).toBe("dev");
   });
 
-  it("同一工号永远同一个内部 ID；不同工号互不相同", () => {
+  it("同一工号永远同一个内部 ID；不同工号互不相同", async () => {
     const first = account.loginAsDev({
       name: "张三",
       employeeId: "100001",
     });
-    account.logout();
+    await account.logout();
     const again = account.loginAsDev({
       name: "张三",
       employeeId: "100001",
@@ -359,11 +359,22 @@ describe("手动身份登录", () => {
 });
 
 describe("持久化与恢复", () => {
-  it("退出登录：身份清空，内部 ID 映射保留", () => {
+  it("清理 W3 失败时保留当前账号并允许重试", async () => {
+    enableDevSso();
+    account.loginAsDev({ name: "张三", employeeId: "100001" });
+    const clear = vi.spyOn(demoHost, "ssoClearCookies").mockRejectedValueOnce(new Error("清理失败"));
+    await expect(account.logout()).rejects.toThrow("清理失败");
+    expect(account.state.getState().currentUser?.employeeId).toBe("100001");
+    await account.logout();
+    expect(account.state.getState().currentUser).toBeNull();
+    expect(clear).toHaveBeenCalledTimes(2);
+  });
+
+  it("退出登录：身份清空，内部 ID 映射保留", async () => {
     account.loginAsDev({ name: "张三", employeeId: "100001" });
     const uuid = getDevUuidFor("100001", webviewStorage);
 
-    account.logout();
+    await account.logout();
     expect(account.state.getState().currentUser).toBeNull();
     const persisted = parsePersistedAuth(
       window.localStorage.getItem(storageKey),

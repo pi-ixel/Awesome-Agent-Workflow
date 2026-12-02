@@ -6,12 +6,26 @@ import type { BrowserSettingsSession } from "../../../src/plugins/browser/ui/set
 import { createTestBrowserHost } from "../../helpers/browserHost.ts";
 
 describe("设置中的浏览器数据", () => {
+  it("全局清理成功后退出 AAW", async () => {
+    const host = createTestBrowserHost();
+    const logout = vi.fn(() => Promise.resolve());
+    host.clearAllData = vi
+      .fn<BrowserHost["clearAllData"]>()
+      .mockResolvedValue({ status: "completed", items: [] });
+    render(<BrowserDataSettings host={host} onGlobalClear={logout} />);
+    fireEvent.click(screen.getByRole("button", { name: "清除全部浏览器数据" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("并退出 AAW");
+    expect(logout).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认清理" }));
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+  });
+
   it("没有当前会话时保留全局清理入口，且不创建浏览器", () => {
     const host = createTestBrowserHost();
     const createSpace = vi.spyOn(host, "createSpace");
     render(<BrowserDataSettings host={host} />);
     for (const name of [
-      "清除当前会话缓存",
+      "清除共享浏览器缓存",
       "清除当前站点",
       "清除当前会话数据",
       "清除当前工作区",

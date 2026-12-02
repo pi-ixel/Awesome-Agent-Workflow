@@ -25,12 +25,14 @@ export function BrowserDataSettings({
   sessionId,
   browser,
   active = true,
+  onGlobalClear,
 }: {
   readonly host: HostService["browser"];
   readonly workspaceId?: string;
   readonly sessionId?: string;
   readonly browser?: BrowserSettingsSession;
   readonly active?: boolean;
+  readonly onGlobalClear?: () => Promise<void>;
 }) {
   const [catalog, setCatalog] = useState<BrowserDataCatalogEntry[]>([]);
   const [affected, setAffected] = useState<string[]>([]);
@@ -116,7 +118,7 @@ export function BrowserDataSettings({
   const actions: CleanupAction[] = [
     {
       scope: "cache",
-      label: "清除当前会话缓存",
+      label: "清除共享浏览器缓存",
       target: sessionId,
       run:
         sessionId && browser?.hasReadyTab
@@ -151,7 +153,7 @@ export function BrowserDataSettings({
     {
       scope: "all",
       label: "清除全部浏览器数据",
-      target: "此应用的全部浏览器会话",
+      target: "将清除所有会话的网站数据，并退出 AAW",
       run: (taskId) => host.clearAllData(taskId),
     },
   ];
@@ -171,6 +173,10 @@ export function BrowserDataSettings({
       setActiveTask(taskId);
     try {
       const result = await action.run(taskId);
+      if (action.scope === "all" && result.status === "completed" && onGlobalClear) {
+        await onGlobalClear();
+        return;
+      }
       setCompleted({ action, result });
       if (cleanupPrompt.current?.contains(document.activeElement))
         dismissCleanup();
@@ -224,7 +230,7 @@ export function BrowserDataSettings({
             <>
               <div aria-label="数据分区列表" className="space-y-1">
                 {shownCatalog.length === 0 && (
-                  <p className="text-ink-muted">暂无浏览器数据</p>
+                  <p className="text-ink-muted">暂无浏览器会话记录</p>
                 )}
                 {shownCatalog.map((entry) => (
                   <div
@@ -276,6 +282,8 @@ export function BrowserDataSettings({
                     message={
                       <span role="alert" className="[overflow-wrap:anywhere]">
                         {confirmation.label} · {confirmation.target}。
+                        {(confirmation.scope === "cache" || confirmation.scope === "site") && " 此操作影响所有会话。"}
+                        {(confirmation.scope === "session" || confirmation.scope === "workspace") && " 共享网站登录态将保留。"}
                         已完成的子项不会因取消而回滚。
                         {["session", "workspace", "all"].includes(
                           confirmation.scope,

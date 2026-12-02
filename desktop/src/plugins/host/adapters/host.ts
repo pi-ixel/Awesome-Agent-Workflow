@@ -163,6 +163,9 @@ export function createTauriHost(invoke: NativeInvoke = defaultInvoke): HostRunti
         owner: owner ?? "",
       });
     },
+    async ssoClearCookies(loginUrl, endpoint) {
+      await invoke("sso_clear_cookies", { loginUrl, endpoint });
+    },
     async ssoOpenLogin(loginUrl, attemptId) {
       try {
         await invoke("sso_open_login", { loginUrl, attemptId });
@@ -588,6 +591,7 @@ export function createDemoHost(): DemoHost {
       removeAt(sourceSegments);
       return Promise.resolve();
     },
+    ssoClearCookies: () => Promise.resolve(),
     ssoOpenLogin() {
       return Promise.resolve();
     },

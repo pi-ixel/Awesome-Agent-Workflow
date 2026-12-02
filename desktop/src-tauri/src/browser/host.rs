@@ -30,6 +30,7 @@ pub struct BrowserHost {
     pub dialogs: std::sync::Arc<Mutex<super::dialog::DialogRegistry>>,
     pub downloads: Mutex<super::download::DownloadRegistry>,
     pub cleanup: Mutex<super::data::CleanupCoordinator>,
+    pub(super) site_lifecycle: tokio::sync::RwLock<()>,
     pub partition_generations: Mutex<BTreeMap<String, super::data::PartitionGeneration>>,
     pub partitions: Mutex<std::collections::BTreeSet<super::data::PartitionRecord>>,
     #[cfg(windows)]
@@ -48,6 +49,7 @@ impl Default for BrowserHost {
             dialogs: std::sync::Arc::new(Mutex::new(super::dialog::DialogRegistry::default())),
             downloads: Mutex::new(super::download::DownloadRegistry::default()),
             cleanup: Mutex::new(super::data::CleanupCoordinator::default()),
+            site_lifecycle: tokio::sync::RwLock::new(()),
             partition_generations: Mutex::new(BTreeMap::new()),
             partitions: Mutex::new(std::collections::BTreeSet::new()),
             #[cfg(windows)]
@@ -480,6 +482,7 @@ async fn create_validated_tab(
     source: PageSource,
     preview: Option<LocalPreview>,
 ) -> Result<Tab, String> {
+    let _creating = host.site_lifecycle.read().await;
     super::data::ensure_partition_available(host, session_id)?;
     validate_native_bounds(bounds.width, bounds.height)?;
     let tab = {
@@ -521,9 +524,15 @@ async fn create_native_tab(
     let window = app.get_window(&window_id).ok_or("WINDOW_NOT_FOUND")?;
     let label = label_for(session_id, &tab.tab_id);
     #[cfg(windows)]
-    let profile = super::profile::SessionProfile::for_session(app, session_id, true)?;
+    let directory = super::profile::tab_directory(app, session_id)?;
     #[cfg(windows)]
-    let initial_url = if profile.name.is_some() || tab.local_preview.is_some() { "about:blank" } else { url };
+    let expected_profile = if cfg!(feature = "webview2-profile-ci") && directory != super::profile::directory(app)? {
+        "Default"
+    } else {
+        super::profile::NAME
+    };
+    #[cfg(windows)]
+    let initial_url = "about:blank";
     #[cfg(not(windows))]
     let initial_url = url;
     let popup_app = app.clone();
@@ -559,7 +568,10 @@ async fn create_native_tab(
     );
     #[cfg(windows)]
     let builder = {
-        let builder = profile.configure(builder);
+        let builder = builder.data_directory(directory.clone());
+        let builder = if expected_profile == super::profile::NAME { builder.webview2_profile_name(expected_profile.into()) } else { builder };
+        #[cfg(feature = "webview2-profile-ci")]
+        let builder = if super::bench::simulate_bad_profile(Some("Default")) { builder.webview2_profile_name("wrong-profile".into()) } else { builder };
         if is_local_preview {
             builder.initialization_script(super::preview::LINK_SCRIPT)
         } else {
@@ -632,7 +644,10 @@ async fn create_native_tab(
     let setup = async {
         created.hide().map_err(|error| error.to_string())?;
         #[cfg(windows)]
-        profile.verify(&created).await?;
+        {
+            super::webview2::verify_profile(&created, expected_profile.into(), directory).await?;
+            super::profile::initialize(app, &created).await?;
+        }
         #[cfg(windows)]
         if let Some(local) = tab.local_preview.clone() {
             super::webview2::guard_local_files(&created, local).await?;
@@ -1984,6 +1999,15 @@ fn register_permission_bridge(
                     })
                     .as_deref()
                     == Some("allow");
+                // 权限决策按 AAW 会话保存，WebView2 不得跨会话记住它。
+                use windows_core::Interface;
+                use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2PermissionRequestedEventArgs3;
+                if let Ok(request) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                    unsafe { request.SetSavesInProfile(false)? };
+                } else {
+                    unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)? };
+                    return Ok(());
+                }
                 unsafe { args.SetState(if allowed { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })? };
                 if !allowed && !kind.is_empty() {
                     if let Ok(mut registry) = host.permissions.lock()

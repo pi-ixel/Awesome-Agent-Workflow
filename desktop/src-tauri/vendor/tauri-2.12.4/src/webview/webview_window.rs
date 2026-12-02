@@ -1091,6 +1091,14 @@ impl<R: Runtime, M: Manager<R>> WebviewWindowBuilder<'_, R, M> {
     self
   }
 
+  /// Select the WebView2 profile used by this window at creation.
+  #[cfg(all(feature = "wry", windows))]
+  #[must_use]
+  pub fn webview2_profile_name(mut self, name: String) -> Self {
+    self.webview_builder = self.webview_builder.webview2_profile_name(name);
+    self
+  }
+
   /// Disables the webview drag and drop handler used internally to generate [`DragDropEvent`](crate::DragDropEvent)s.
   ///
   /// This is required to use HTML5 drag and drop APIs on the frontend on Windows since we replace the drag drop handler of WebView2.
