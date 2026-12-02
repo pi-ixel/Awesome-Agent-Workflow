@@ -10,9 +10,23 @@
  */
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 import { format, resolveConfig } from "prettier";
+
+const rawTextPlugin = {
+  name: "vite-raw-text",
+  setup(buildContext) {
+    buildContext.onResolve({ filter: /\?raw$/ }, (args) => ({
+      path: join(args.resolveDir, args.path.slice(0, -4)),
+      namespace: "raw-text",
+    }));
+    buildContext.onLoad({ filter: /.*/, namespace: "raw-text" }, (args) => ({
+      contents: readFileSync(args.path, "utf8"),
+      loader: "text",
+    }));
+  },
+};
 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 // 中间产物放缓存目录。以前借 `tools-runtime/dist` 用，P3 删掉那个目录后
@@ -27,6 +41,7 @@ await build({
   outfile: entry,
   bundle: true,
   format: "esm",
+  plugins: [rawTextPlugin],
 });
 const { markdown } = await import(pathToFileURL(entry).href);
 // toolGuideSkill 不进 guideEntry（构建期只需要 markdown），这里单独 bundle。
@@ -38,17 +53,42 @@ await build({
   outfile: skillEntry,
   bundle: true,
   format: "esm",
+  plugins: [rawTextPlugin],
 });
 const guide = await import(pathToFileURL(skillEntry).href);
 const skillMd = guide.toolGuideSkill();
 const target = join(dirname(desktop), "skills", "tool-dev", "SKILL.md");
 mkdirSync(dirname(target), { recursive: true });
 writeFileSync(target, skillMd);
+// 同步配套参考卡与零依赖测试基座到仓库 skills/tool-dev/，保持与前端运行时打包同一真源。
+const assetRoot = join(
+  desktop,
+  "src",
+  "plugins",
+  "tools",
+  "runtime",
+  "skillAssets",
+);
+const skillAssets = [
+  ["ui-craft.md", join("references", "ui-craft.md")],
+  ["testing-gherkin-mc.md", join("references", "testing-gherkin-mc.md")],
+  ["perf-hygiene.md", join("references", "perf-hygiene.md")],
+  ["aaw-test-harness.mjs", join("scripts", "aaw-test-harness.mjs")],
+];
+for (const [sourceName, destRel] of skillAssets) {
+  const dest = join(dirname(target), destRel);
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(join(assetRoot, sourceName), dest);
+}
 // 开发指导窗口直接读这份：`public/` 会被 Vite 原样复制到产物根目录，
 // 所以窗口不需要任何后端就能拿到正文。与上面那份同源，不会出现"窗口里说的"
 // 与"AI 读到的"不一致。
 const publicGuide = join(desktop, "public", "guide");
 mkdirSync(publicGuide, { recursive: true });
+for (const [sourceName, destRel] of skillAssets) {
+  if (destRel.endsWith(".md"))
+    copyFileSync(join(assetRoot, sourceName), join(publicGuide, sourceName));
+}
 const guidePath = join(publicGuide, "guide.md");
 const formatterOptions = await resolveConfig(guidePath);
 writeFileSync(

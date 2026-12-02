@@ -14,6 +14,7 @@
  * - `session`：这个项目最后停在会话列表的哪一条（见 `lastSessions`）。
  */
 import { createStore } from "zustand";
+import { strToU8 } from "fflate";
 import { insidePath, joinPath, pathKey } from "../../../shared/panelPaths.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
@@ -21,15 +22,20 @@ import type { HostService } from "../../host/service.ts";
 import type { ProjectService } from "../../project/service.ts";
 import {
   briefMessage,
+  refinementMessage,
   repairMessage,
   toolGuideSkill,
   toolGuideSkillFromDoc,
+  type ToolRefinementKind,
 } from "../runtime/guide.ts";
+import { toolDevSkillAssets } from "../runtime/skillAssets.ts";
 import {
   checkToolProject,
   createToolProject,
+  isToolProjectDir,
   listToolProjectSummaries,
   migrateLegacyTools,
+  readGuideComposeState,
   readToolDirFiles,
   renameToolProject,
   syncToolProjectGuide,
@@ -47,6 +53,7 @@ import {
   listVersionDirs,
   materializeToolFiles,
   missingEntryFiles,
+  projectReleaseVersion,
   pruneOrphanVersions,
   serializeToolOp,
   stageVersion,
@@ -130,6 +137,12 @@ export interface WorkshopSnapshot {
    * 列表同时扫默认根目录——两边都不会丢项目。
    */
   readonly customRoot: string | null;
+  /** 用户本机技能目录中可绑定的个人 Skill 名称列表（不含内置 tool-dev）。 */
+  readonly availableSkills: readonly string[];
+  /** 专项优化按钮（UI 精修 / 场景与抗压测试 / 性能自检）绑定的个人 Skill。 */
+  readonly refinementSkills: Readonly<
+    Partial<Record<ToolRefinementKind, string>>
+  >;
 }
 
 export interface WorkshopService {
@@ -163,6 +176,13 @@ export interface WorkshopService {
   ): Promise<WorkshopNote>;
   /** 打开一个已有工具项目（继续开发：新开一条会话）。 */
   resume(dir: string): Promise<void>;
+  /** 恢复/打开项目会话并发送专项优化指令（UI 精修 / 场景与抗压测试 / 性能自检）。 */
+  requestRefinement(dir: string, kind: ToolRefinementKind): Promise<void>;
+  /** 为指定专项优化按钮绑定或清除个人 Skill（undefined/空串 = 恢复内置参考卡）。 */
+  setRefinementSkill(
+    kind: ToolRefinementKind,
+    skillName: string | undefined,
+  ): void;
   /** 选中一个已有项目作为"当前项目"（只校验，不切视图）。 */
   select(dir: string | null): Promise<void>;
   refreshProjects(): Promise<void>;
@@ -246,13 +266,24 @@ export const projectIO = hostToolIO;
  */
 export async function syncToolGuide(io: ToolProjectIO): Promise<void> {
   const dir = await io.userDataDir("chrys", "skills");
-  const doc = io.readGuideDoc
-    ? await io.readGuideDoc().catch(() => undefined)
-    : undefined;
+  const { mainDoc, compose } = await readGuideComposeState(io);
+  const skillRoot = `${dir}/tool-dev`;
   await io.writeTextFile(
-    `${dir}/tool-dev/SKILL.md`,
-    doc ? toolGuideSkillFromDoc(doc) : toolGuideSkill(),
+    `${skillRoot}/SKILL.md`,
+    mainDoc || compose
+      ? toolGuideSkillFromDoc(mainDoc, compose)
+      : toolGuideSkill(),
   );
+  for (const asset of toolDevSkillAssets) {
+    const customDoc =
+      asset.guideSection && io.readGuideDoc
+        ? await io.readGuideDoc(asset.guideSection).catch(() => undefined)
+        : undefined;
+    await io.writeTextFile(
+      `${skillRoot}/${asset.relativePath}`,
+      customDoc && customDoc.trim() ? customDoc : asset.content,
+    );
+  }
 }
 
 /** 安装结果的用户话术：说清"新装/更新"、版本从哪到哪、版本号有没有动。 */
@@ -321,6 +352,10 @@ export function createWorkshop(deps: {
         removedPaths: readonly string[],
       ) => void;
     };
+    readonly refinementSkills?: {
+      readonly read: () => Readonly<Record<string, string>> | undefined;
+      readonly write: (skills: Readonly<Record<string, string>>) => void;
+    };
   };
 }): WorkshopService {
   const { tools, project, host } = deps;
@@ -379,6 +414,19 @@ export function createWorkshop(deps: {
     deps.settings?.sessions?.readRemovedPaths?.(),
   );
 
+  const initialRefinementSkills = ((): Partial<
+    Record<ToolRefinementKind, string>
+  > => {
+    const raw = deps.settings?.refinementSkills?.read();
+    if (!raw) return {};
+    const out: Partial<Record<ToolRefinementKind, string>> = {};
+    for (const kind of ["ui-polish", "test-harden", "perf-audit"] as const) {
+      const value = raw[kind]?.trim();
+      if (value) out[kind] = value;
+    }
+    return out;
+  })();
+
   const store = createStore<WorkshopSnapshot>(() => ({
     brief: "",
     project: null,
@@ -395,6 +443,8 @@ export function createWorkshop(deps: {
     projectsLoading: false,
     projectsRoot: null,
     customRoot,
+    availableSkills: [],
+    refinementSkills: initialRefinementSkills,
   }));
   const view = createSnapshotView(store, (snapshot) => snapshot);
   const patch = (next: Partial<WorkshopSnapshot>) => store.setState(next);
@@ -444,8 +494,13 @@ export function createWorkshop(deps: {
     const key = pathKey(path);
     if (state.project && pathKey(state.project.dir) === key) return true;
     if (state.projects.some((entry) => pathKey(entry.dir) === key)) return true;
-    return [state.projectsRoot, customRoot].some(
-      (root) => !!root && pathKey(root) !== key && insidePath(root, path),
+    // 只有默认受管根目录下的子目录可以按前缀直接认定为工具项目；
+    // 自定义根目录可能是用户的公共工作区（如 E:\0_work），里面的普通代码仓库
+    // 不应被误记入工具会话映射。
+    return (
+      !!state.projectsRoot &&
+      pathKey(state.projectsRoot) !== key &&
+      insidePath(state.projectsRoot, path)
     );
   }
 
@@ -718,18 +773,51 @@ export function createWorkshop(deps: {
     );
   });
 
-  // 工具项目不进侧栏「最近项目」：它们由工具中心自己管。
-  void (async () => {
+  let rootOpToken = 0;
+
+  async function resolveDefaultRoot(): Promise<string | undefined> {
+    const cached = store.getState().projectsRoot;
+    if (cached) return cached;
     try {
       const root = await io.userDataDir("tools", "projects");
       patch({ projectsRoot: root });
-      project.projects.setRecentExclusions(
-        customRoot ? [root, customRoot] : [root],
-      );
+      return root;
     } catch {
-      /* 拿不到目录只是不排除，不影响主流程 */
+      return undefined;
     }
-  })();
+  }
+
+  /**
+   * 同步侧栏「最近项目」排除表：默认受管根目录整棵排除；自定义根目录只排除
+   * 已确认的 AAW 工具目录，避免把用户公共工作区里的普通代码仓库一起藏掉。
+   */
+  async function syncRecentExclusions(
+    list: readonly ToolProjectSummary[] = store.getState().projects,
+    expectedOp?: number,
+  ): Promise<void> {
+    const root = await resolveDefaultRoot();
+    if (expectedOp !== undefined && expectedOp !== rootOpToken) return;
+    if (!root) return;
+    const exclusions = [root];
+    if (customRoot) {
+      const rootKey = pathKey(root);
+      const customKey = pathKey(customRoot);
+      for (const entry of list) {
+        const entryKey = pathKey(entry.dir);
+        if (
+          entryKey !== rootKey &&
+          entryKey !== customKey &&
+          insidePath(customRoot, entry.dir)
+        ) {
+          exclusions.push(entry.dir);
+        }
+      }
+    }
+    project.projects.setRecentExclusions(exclusions);
+  }
+
+  // 工具项目不进侧栏「最近项目」：它们由工具中心自己管。
+  void syncRecentExclusions();
 
   /**
    * 开发规范默认交给 AI，不需要用户点按钮。
@@ -744,6 +832,19 @@ export function createWorkshop(deps: {
     void syncToolGuide(io).catch(() => {
       /* 技能目录不可写不影响工具中心：项目里的 AGENTS.md 仍在 */
     });
+
+  // 指导窗口保存正文、恢复默认或切换「写入 AGENTS.md」模块开关后，即时同步技能目录与存量项目。
+  const unsubscribeGuide = host.skills.onGuideUpdated
+    ? host.skills.onGuideUpdated(() => {
+        if (host.isNative()) {
+          void syncToolGuide(io).catch(() => {});
+        }
+        void syncToolProjectGuides(
+          io,
+          store.getState().projects.map((entry) => entry.dir),
+        );
+      })
+    : undefined;
 
   /**
    * 最近**动过**的项目排前面（新建 / 安装 / 改名）。
@@ -772,11 +873,20 @@ export function createWorkshop(deps: {
       // 两个根都扫：自定义根目录里的项目以前是“建完就找不到”——列表只认默认
       // 根目录，用户点「继续开发」时点的其实是默认位置下的旧/迁移副本，会话
       // 自然开在错误的目录。两根合并 + 按路径去重，哪边都不丢。
-      const [defaultProjects, customProjects] = await Promise.all([
+      const [defaultProjects, customProjects, skills] = await Promise.all([
         listToolProjectSummaries(io, { owner: deps.owner() }),
         customRoot
           ? listToolProjectSummaries(io, { parent: customRoot }).catch(() => [])
           : Promise.resolve([] as readonly ToolProjectSummary[]),
+        io
+          .userDataDir("chrys", "skills")
+          .then((root) => io.listDirNames(root))
+          .then((names) =>
+            names
+              .filter((name) => name !== "tool-dev" && !name.startsWith("."))
+              .sort((a, b) => a.localeCompare(b)),
+          )
+          .catch(() => [] as readonly string[]),
       ]);
       if (token !== refreshToken) return;
       const seen = new Set<string>();
@@ -788,7 +898,9 @@ export function createWorkshop(deps: {
           return true;
         },
       );
-      patch({ projects: orderProjects(projects) });
+      const ordered = orderProjects(projects);
+      patch({ projects: ordered, availableSkills: skills });
+      void syncRecentExclusions(ordered);
       // 改过开发指导后，存量项目的 AGENTS.md 也要跟着变：列表刷新顺手把每个
       // 项目的 AGENTS.md 刷成当前该有的样子（内容没变不写盘）。失败静默——
       // 下次刷新还会再试，不该让文档同步打断列表本身。
@@ -967,23 +1079,99 @@ export function createWorkshop(deps: {
         `tool:${owner ?? ""}:${tool.id}`,
         async () => {
           const files = await installFiles(current.dir, tool);
+          const prior = tools.state
+            .getState()
+            .find((entry) => entry.package.id === tool.id);
+          if (
+            prior?.dir &&
+            pathKey(prior.sourceDir ?? "") === pathKey(current.dir) &&
+            !toolContentDiffers(prior.package, tool) &&
+            prior.package.author === tool.author &&
+            prior.package.source === tool.source
+          ) {
+            const installed = await readToolDirFiles(io, prior.dir);
+            const names = Object.keys(files).filter(
+              (name) => name !== toolProjectFileNames.manifest,
+            );
+            const installedCount = Object.keys(installed.files).filter(
+              (name) => name !== toolProjectFileNames.manifest,
+            ).length;
+            if (
+              !installed.skipped.length &&
+              names.length === installedCount &&
+              names.every((name) => {
+                const candidate = files[name]!;
+                const active = installed.files[name];
+                return (
+                  active?.length === candidate.length &&
+                  candidate.every((byte, index) => byte === active[index])
+                );
+              })
+            ) {
+              patch({
+                drift: false,
+                note: {
+                  text: `内容没有变化，当前已安装 v${prior.package.version}。`,
+                },
+              });
+              return true;
+            }
+          }
+          const version = projectReleaseVersion(tool.version, [
+            prior?.package.version,
+            prior?.previousVersion,
+          ]);
+          const manifestPath = joinPath(
+            current.dir,
+            toolProjectFileNames.manifest,
+          );
+          const original =
+            version === tool.version
+              ? undefined
+              : await io.readTextFile(manifestPath);
+          const draft =
+            original === undefined
+              ? undefined
+              : (JSON.parse(original) as Record<string, unknown>);
+          if (draft && (draft.id !== tool.id || draft.version !== tool.version))
+            throw new Error("安装期间清单已被修改。请重新校验后再安装。");
+          const manifest = draft
+            ? JSON.stringify({ ...draft, version }, null, 2) + "\n"
+            : undefined;
+          if (manifest !== undefined)
+            files[toolProjectFileNames.manifest] = strToU8(manifest);
           // 装的是项目目录的一份**快照**：之后作者再改目录，已安装的工具不变。
-          const staged = await stageVersion(io, { owner, tool, files });
+          const staged = await stageVersion(io, {
+            owner,
+            tool: { ...tool, version },
+            files,
+          });
+          let sourceUpdated = false;
+          let installed = false;
           try {
             // 写盘可能花几秒（大包 + node_modules）：落地前再确认账号，否则这份记录
             // 会写进排队期间登录的另一个人名下。
+            assertOwner(owner);
+            if (manifest !== undefined) {
+              if ((await io.readTextFile(manifestPath)) !== original)
+                throw new Error("安装期间清单已被修改。请重新校验后再安装。");
+              await io.writeTextFile(manifestPath, manifest);
+              sourceUpdated = true;
+            }
             assertOwner(owner);
             const outcome = await tools.install(staged.tool, {
               replace: true,
               runDir: staged.dir,
               sourceDir: current.dir,
             });
+            installed = true;
             touchedAt.set(pathKey(current.dir), Date.now());
             // 这次更新把上一轮的 previousDir 挤成了没人引用的目录。当场收掉——
             // 不然每装一次就多留一份旧副本，直到用户卸载这个工具。仍然在队列里：
             // 配置已经写完，刚装好的这一版不会被当成孤儿。
             await pruneOrphanVersions(io, owner, staged.tool.id);
             patch({
+              check: { ...result, tool: staged.tool },
               installed: true,
               drift: false,
               note: {
@@ -999,7 +1187,20 @@ export function createWorkshop(deps: {
             return true;
           } catch (error) {
             // 配置没写成功：这一版没人引用，清掉，别在磁盘上留一份孤儿副本。
-            await staged.discard();
+            if (!installed) {
+              await staged.discard();
+              if (sourceUpdated && original !== undefined) {
+                try {
+                  if ((await io.readTextFile(manifestPath)) === manifest)
+                    await io.writeTextFile(manifestPath, original);
+                } catch (restoreError) {
+                  throw new Error(
+                    `${errorText(error)} 项目版本号未能恢复：${errorText(restoreError)}`,
+                    { cause: restoreError },
+                  );
+                }
+              }
+            }
             throw error;
           }
         },
@@ -1106,6 +1307,70 @@ export function createWorkshop(deps: {
       }
       return staged.dir;
     });
+  }
+
+  async function resumeProject(dir: string): Promise<void> {
+    // 连点会开两条会话：同一项目开两条既浪费额度，历史也分叉。
+    // 标志位在第一行同步置上——busy 要等文件检查之后才写，中间那段窗口仍会漏。
+    if (resuming) return;
+    resuming = true;
+    try {
+      // 开会话前先确认项目还在：列表可能是旧数据（目录被移动/改名/删了），
+      // 照着旧路径开会话只会让用户面对一个空目录，还以为是自己改错了地方。
+      if (
+        !(await io.pathExists(joinPath(dir, toolProjectFileNames.manifest)))
+      ) {
+        patch({
+          note: {
+            text: `这个目录里没有 manifest.json：${dir}。项目可能已被移动或删除，先刷新列表确认它还在。`,
+            error: true,
+          },
+        });
+        return;
+      }
+      // 会话开始前把 AGENTS.md 刷成当前文档的样子：AI 每个会话都读它，
+      // 用户改过开发指导后从这里开始生效。同步失败不拦会话——编译模板
+      // 兜底的那份即使旧一点，也比开不起来会话强。
+      try {
+        await syncToolProjectGuide(io, dir);
+      } catch {
+        /* 不打断开会话 */
+      }
+      patch({ busy: true });
+      // select 自己会清掉上一个项目的提示；这里不再补一句 note: null——
+      // 那会连本次读盘的失败原因一起擦掉，用户只看到"没反应"。
+      await select(dir);
+      project.projects.registerProject(dir);
+      // 回到这个项目上次待着的那条会话，而不是每次都新开一条。
+      const remembered =
+        lastSessions.get(pathKey(dir)) ??
+        (removedProjectPaths.has(pathKey(dir))
+          ? undefined
+          : latestSessionOf(dir));
+      if (remembered && (await reopenSession(dir, remembered))) {
+        rememberSession(dir, remembered);
+        return;
+      }
+      const started = await project.sessions.startNewSession(dir);
+      if (!started.ok) {
+        patch({
+          note: {
+            text: `会话没连上（${started.reason}），可稍后重试。`,
+            error: true,
+          },
+        });
+        return;
+      }
+      rememberSession(
+        dir,
+        project.conversation.foreground.session.getState().activeSessionId,
+      );
+    } catch (error) {
+      patch({ note: { text: errorText(error), error: true } });
+    } finally {
+      patch({ busy: false });
+      resuming = false;
+    }
   }
 
   return {
@@ -1315,76 +1580,80 @@ export function createWorkshop(deps: {
 
     // 目录不再由工坊打开：路径在 UI 上以文本 + 复制呈现（ToolPath），
     // 不需要 host.files.openInFileManager，也就不需要为它申请 opener 权限。
-    async resume(dir) {
-      // 连点会开两条会话：同一项目开两条既浪费额度，历史也分叉。
-      // 标志位在第一行同步置上——busy 要等文件检查之后才写，中间那段窗口仍会漏。
-      if (resuming) return;
-      resuming = true;
-      try {
-        // 开会话前先确认项目还在：列表可能是旧数据（目录被移动/改名/删了），
-        // 照着旧路径开会话只会让用户面对一个空目录，还以为是自己改错了地方。
-        if (
-          !(await io.pathExists(joinPath(dir, toolProjectFileNames.manifest)))
-        ) {
-          patch({
-            note: {
-              text: `这个目录里没有 manifest.json：${dir}。项目可能已被移动或删除，先刷新列表确认它还在。`,
-              error: true,
-            },
-          });
-          return;
-        }
-        // 会话开始前把 AGENTS.md 刷成当前文档的样子：AI 每个会话都读它，
-        // 用户改过开发指导后从这里开始生效。同步失败不拦会话——编译模板
-        // 兕底的那份即使旧一点，也比开不起来会话强。
-        try {
-          await syncToolProjectGuide(io, dir);
-        } catch {
-          /* 不打断开会话 */
-        }
-        patch({ busy: true });
-        // select 自己会清掉上一个项目的提示；这里不再补一句 note: null——
-        // 那会连本次读盘的失败原因一起擦掉，用户只看到"没反应"。
-        await select(dir);
-        project.projects.registerProject(dir);
-        // 回到这个项目上次待着的那条会话，而不是每次都新开一条。
-        //
-        // 一个工具往往要开发很多轮，中途用户还会自己新开会话换上下文。以前这里
-        // 无条件 `startNewSession`：每点一次「继续开发」就多一条空对话，AI 也
-        // 不记得前面做过什么——用户得自己去侧栏翻，还可能翻到错的那条。
-        //
-        // 两处来源，先准后猜：记录（开工 / 上次继续 / 用户自己切会话时写下）
-        // 优先；存量项目没有记录时退到"这个目录里最后活动的那条"。两者都要
-        // 过得去才用——打不开就老老实实新开一条，绝不能停在打不开的历史上。
-        const remembered =
-          lastSessions.get(pathKey(dir)) ??
-          (removedProjectPaths.has(pathKey(dir))
-            ? undefined
-            : latestSessionOf(dir));
-        if (remembered && (await reopenSession(dir, remembered))) {
-          rememberSession(dir, remembered);
-          return;
-        }
-        const started = await project.sessions.startNewSession(dir);
-        if (!started.ok) {
-          patch({
-            note: {
-              text: `会话没连上（${started.reason}），可稍后重试。`,
-              error: true,
-            },
-          });
-          return;
-        }
-        rememberSession(
-          dir,
-          project.conversation.foreground.session.getState().activeSessionId,
-        );
-      } catch (error) {
-        patch({ note: { text: errorText(error), error: true } });
-      } finally {
-        patch({ busy: false });
-        resuming = false;
+    resume: resumeProject,
+
+    async requestRefinement(dir, kind) {
+      await resumeProject(dir);
+      const current = store.getState();
+      if (current.note?.error || !current.project) return;
+      if (pathKey(current.project.dir) !== pathKey(dir)) return;
+      const agentKey = project.sessions.catalog.getState().agentKey ?? "";
+      if (!agentKey) {
+        patch({
+          note: {
+            text: "没有可用的 Agent，无法发送优化指令。请先检查 Agent 设置。",
+            error: true,
+          },
+        });
+        return;
       }
+      const skillsRoot = await io
+        .userDataDir("chrys", "skills")
+        .catch(() => undefined);
+      const skillDir = skillsRoot ? `${skillsRoot}/tool-dev` : undefined;
+      if (skillDir) {
+        await syncToolGuide(io).catch(() => {
+          /* 技能目录不可写时不阻断指令发送 */
+        });
+      }
+      const customSkillName = store.getState().refinementSkills[kind]?.trim();
+      const customSkill = customSkillName
+        ? {
+            name: customSkillName,
+            ...(skillsRoot ? { path: `${skillsRoot}/${customSkillName}` } : {}),
+          }
+        : undefined;
+      const prompt = refinementMessage(
+        kind,
+        {
+          id: current.project.id,
+          name: current.project.name,
+        },
+        skillDir,
+        customSkill,
+      );
+      const sent = project.conversation.send(
+        {
+          workspacePath: dir,
+          agentKey,
+          sessionId:
+            project.conversation.foreground.session.getState().activeSessionId,
+        },
+        prompt,
+      );
+      if (!sent) {
+        patch({
+          note: {
+            text: "优化指令未能发送，请确认会话已连接后重试。",
+            error: true,
+          },
+        });
+      }
+    },
+
+    setRefinementSkill(kind, skillName) {
+      const next: Partial<Record<ToolRefinementKind, string>> = {
+        ...store.getState().refinementSkills,
+      };
+      const cleaned = skillName?.trim();
+      if (cleaned) next[kind] = cleaned;
+      else delete next[kind];
+      patch({ refinementSkills: next });
+      const persisted: Record<string, string> = {};
+      for (const [k, v] of Object.entries(next)) {
+        if (v) persisted[k] = v;
+      }
+      deps.settings?.refinementSkills?.write(persisted);
     },
 
     select,
@@ -1573,26 +1842,42 @@ export function createWorkshop(deps: {
     },
 
     async chooseProjectsRoot() {
+      const op = ++rootOpToken;
       const path = await project.projects.pickDirectory();
-      if (!path) return;
-      customRoot = path;
-      patch({ customRoot: path });
-      deps.settings?.write(path);
-      try {
-        project.projects.setRecentExclusions([
-          await io.userDataDir("tools", "projects"),
-          path,
-        ]);
-      } catch {
-        /* 排除列表失败不影响目录切换本身 */
+      if (!path || op !== rootOpToken) return;
+      const defaultRoot = await resolveDefaultRoot();
+      if (op !== rootOpToken) return;
+      if (defaultRoot && pathKey(path) === pathKey(defaultRoot)) {
+        customRoot = null;
+        patch({ customRoot: null, note: null });
+        deps.settings?.write(undefined);
+        await syncRecentExclusions([], op);
+        if (op === rootOpToken) await refreshProjects();
+        return;
       }
+      if (await isToolProjectDir(io, path)) {
+        if (op !== rootOpToken) return;
+        patch({
+          note: {
+            text: "所选文件夹本身是一个工具项目，请选择用来存放多个工具的父目录。",
+            error: true,
+          },
+        });
+        return;
+      }
+      if (op !== rootOpToken) return;
+      customRoot = path;
+      patch({ customRoot: path, note: null });
+      deps.settings?.write(path);
       await refreshProjects();
     },
 
     resetProjectsRoot() {
+      const op = ++rootOpToken;
       customRoot = null;
       patch({ customRoot: null });
       deps.settings?.write(undefined);
+      void syncRecentExclusions([], op);
       void refreshProjects();
     },
 
@@ -1649,6 +1934,7 @@ export function createWorkshop(deps: {
     dispose() {
       unsubscribe();
       unsubscribeTools();
+      unsubscribeGuide?.();
       view.dispose();
     },
   };

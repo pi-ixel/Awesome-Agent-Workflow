@@ -12,16 +12,36 @@ let busy = false;
 // 之前每次唤起都 settings(false) 并把输入框重置回已保存值，用户正在改的
 // 快捷键就这样被吞掉了。
 let settingsOpen = false;
+let openSettingsOnNextRefresh = false;
 let acceleratorDirty = false;
-let surfaceDirty = false;
-let savingSurface = false;
 const surfaces = {
   center: { focusSearch: true },
   edge: { focusSearch: false },
 };
 let surface = surfaces.center;
 let dockSide = "right";
+let mainTheme = "dark";
+let dockAppearance = "auto";
+let dockOpacity = 88;
 let edgeMode = false;
+let committedEdge = {
+  enabled: false,
+  delayMs: 350,
+  side: "right",
+  monitor: undefined,
+  appearance: "auto",
+  opacity: 88,
+  cue: true,
+};
+let availableMonitors = [];
+let pendingSaveEdge = null;
+let edgeSaveInFlight = false;
+let opacityTimer;
+let stageBackdrop = "split";
+let stagePeek = false;
+let hoveringCueField = false;
+let previewActiveIndex = 0;
+
 const openTimeoutMs = 6000;
 const icons = {
   workflow:
@@ -43,16 +63,16 @@ function choose(index) {
     button.setAttribute("aria-current", String(at === index)),
   );
 }
-function markBusy(id, busy) {
+function markBusy(id, isBusy) {
   const button =
     id &&
     [...(surface === surfaces.edge ? $("dock-items").children : buttons)].find(
       (item) => item.dataset.id === id,
     );
   if (!button) return;
-  if (busy) button.dataset.busy = "true";
+  if (isBusy) button.dataset.busy = "true";
   else delete button.dataset.busy;
-  button.setAttribute("aria-busy", String(busy));
+  button.setAttribute("aria-busy", String(isBusy));
 }
 async function open(id) {
   if (busy) return;
@@ -130,9 +150,24 @@ const dock = window.launcherDock.create({
   open,
   showCenter: () =>
     window.launcher.showCenter().catch((error) => status(error.message)),
+  openSettings: () => {
+    openSettingsOnNextRefresh = true;
+    window.launcher.showCenter().catch((error) => {
+      openSettingsOnNextRefresh = false;
+      status(error.message);
+    });
+  },
   drag: () =>
     window.launcher.dragDock().catch((error) => status(error.message)),
+  hide: () => window.launcher.hide(),
 });
+
+// 屏蔽非可编辑输入框区域的原生浏览器右键菜单，防止桌面启动器弹出“刷新/打印”。
+document.addEventListener("contextmenu", (event) => {
+  if (event.target?.closest?.("input:not([readonly])")) return;
+  event.preventDefault();
+});
+
 const rowHeight = 90;
 const labelHeight = 26; // .section-label 高 + 下边距
 function gridColumns() {
@@ -150,11 +185,212 @@ function visibleRows(columns, pinnedCount) {
   const reserved = labelHeight * 2 + pinnedRows * rowHeight + 16;
   return Math.max(1, Math.min(3, Math.floor((height - reserved) / rowHeight)));
 }
+function resolveDockTheme(appearance = dockAppearance) {
+  if (
+    appearance === "light" ||
+    appearance === "warm" ||
+    appearance === "dark"
+  ) {
+    return appearance;
+  }
+  return mainTheme === "warm" ? "warm" : "dark";
+}
+function clampOpacity(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 88;
+  return Math.min(100, Math.max(20, Math.round(parsed)));
+}
+
+// ── 设置面板：分段选择与实时效果预览台 ──────────────────────────────────────
+
+const surfaceForm = $("surface-form");
+const opacityInput = $("dock-opacity");
+const opacityValue = $("dock-opacity-value");
+const cueInput = $("dock-cue");
+const previewScreen = $("dock-preview-screen");
+const previewBar = $("dock-preview-bar");
+const previewCaption = $("dock-preview-caption");
+const peekToggle = $("stage-peek-toggle");
+
+function getRadioValue(name, fallback) {
+  const checked = surfaceForm.querySelector(`input[name="${name}"]:checked`);
+  return checked ? checked.value : fallback;
+}
+function setRadioValue(name, value, fallback) {
+  const radios = [...surfaceForm.querySelectorAll(`input[name="${name}"]`)];
+  const exact = radios.find((input) => input.value === String(value));
+  const target =
+    exact ??
+    radios.find((input) => input.value === String(fallback)) ??
+    radios[0];
+  if (target) target.checked = true;
+}
+function setDelayValue(delayMs) {
+  const presets = [200, 350, 500, 750, 1000];
+  const numeric = Number(delayMs) || 350;
+  const nearest = presets.reduce((best, item) =>
+    Math.abs(item - numeric) < Math.abs(best - numeric) ? item : best,
+  );
+  setRadioValue("edge-delay", numeric, nearest);
+}
+function renderMonitorOptions(monitors, selectedMonitor) {
+  availableMonitors = Array.isArray(monitors) ? monitors : [];
+  const row = $("dock-monitor-row");
+  const group = $("dock-monitor-group");
+  if (availableMonitors.length <= 1) {
+    row.hidden = true;
+    group.replaceChildren();
+    return;
+  }
+  row.hidden = false;
+  const active = availableMonitors.some((item) => item.id === selectedMonitor)
+    ? selectedMonitor
+    : "auto";
+  const options = [{ id: "auto", label: "跟随光标" }, ...availableMonitors];
+  group.replaceChildren(
+    ...options.map((option) => {
+      const label = document.createElement("label");
+      label.className = "seg-pill";
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "dock-monitor";
+      input.value = option.id;
+      input.checked = option.id === active;
+      const text = document.createElement("span");
+      text.textContent = option.label;
+      label.append(input, text);
+      return label;
+    }),
+  );
+}
+function readDraftEdge() {
+  const monitorChoice =
+    availableMonitors.length > 1
+      ? getRadioValue("dock-monitor", "auto")
+      : "auto";
+  return {
+    enabled: getRadioValue("surface", "keyboard") === "edge",
+    delayMs: Number(getRadioValue("edge-delay", "350")),
+    side: getRadioValue("dock-side", "right"),
+    ...(monitorChoice && monitorChoice !== "auto"
+      ? { monitor: monitorChoice }
+      : {}),
+    appearance: getRadioValue("dock-appearance", "auto"),
+    opacity: clampOpacity(opacityInput.value),
+    cue: cueInput.checked,
+  };
+}
+function orderedPreviewEntries() {
+  return entries
+    .slice()
+    .sort(
+      (left, right) =>
+        Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) ||
+        (left.pinned
+          ? left.pinOrder - right.pinOrder
+          : (right.recent ?? 0) - (left.recent ?? 0)),
+    )
+    .slice(0, 3);
+}
+function updatePreviewCaption(index = previewActiveIndex) {
+  const nodes = [...previewBar.querySelectorAll(".preview-dock-btn")];
+  if (!nodes.length) {
+    previewCaption.textContent = "";
+    return;
+  }
+  const safeIndex = Math.min(Math.max(0, index), nodes.length - 1);
+  previewActiveIndex = safeIndex;
+  nodes.forEach((node, at) => {
+    if (at === safeIndex) node.dataset.active = "true";
+    else delete node.dataset.active;
+  });
+  previewCaption.textContent =
+    nodes[safeIndex].getAttribute("aria-label") ?? "";
+  previewScreen.style.setProperty("--preview-index", String(safeIndex));
+}
+function renderPreviewIcons() {
+  const sample = orderedPreviewEntries();
+  const nodes = sample.map((entry, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "preview-dock-btn";
+    btn.setAttribute("aria-label", entry.name);
+    btn.append(entryMark(entry));
+    btn.addEventListener("pointerenter", () => updatePreviewCaption(idx));
+    btn.addEventListener("focus", () => updatePreviewCaption(idx));
+    return btn;
+  });
+  const moreBtn = document.createElement("button");
+  moreBtn.type = "button";
+  moreBtn.className = "preview-dock-btn";
+  moreBtn.setAttribute("aria-label", "搜索全部功能");
+  const more = document.createElement("span");
+  more.className = "item-mark dock-more";
+  more.setAttribute("aria-hidden", "true");
+  more.innerHTML =
+    '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><rect x="14" y="14" width="6" height="6" rx="1.2"/></svg>';
+  moreBtn.append(more);
+  const moreIdx = nodes.length;
+  moreBtn.addEventListener("pointerenter", () => updatePreviewCaption(moreIdx));
+  moreBtn.addEventListener("focus", () => updatePreviewCaption(moreIdx));
+  nodes.push(moreBtn);
+  previewBar.replaceChildren(...nodes);
+  previewActiveIndex = 0;
+  updatePreviewCaption(0);
+}
+function syncDockAppearance() {
+  const draft = readDraftEdge();
+  opacityValue.textContent = `${draft.opacity}%`;
+  const previewTheme = resolveDockTheme(draft.appearance);
+  const previewTileAlpha = Math.min(100, Math.round(52 + draft.opacity * 0.48));
+  previewScreen.dataset.side = draft.side;
+  previewScreen.dataset.dockTheme = previewTheme;
+  previewScreen.dataset.backdrop = stageBackdrop;
+  previewScreen.dataset.state =
+    stagePeek || hoveringCueField ? "hidden" : "open";
+  previewScreen.dataset.cue = draft.cue ? "on" : "off";
+  previewScreen.style.setProperty("--dock-alpha", `${draft.opacity}%`);
+  previewScreen.style.setProperty("--dock-tile-alpha", `${previewTileAlpha}%`);
+
+  dock.setStyle({
+    theme: resolveDockTheme(dockAppearance),
+    opacity: dockOpacity,
+  });
+}
+
+document.querySelectorAll(".stage-pill[data-backdrop]").forEach((pill) => {
+  pill.addEventListener("click", () => {
+    stageBackdrop = pill.dataset.backdrop ?? "split";
+    document.querySelectorAll(".stage-pill[data-backdrop]").forEach((item) => {
+      item.setAttribute("aria-pressed", String(item === pill));
+    });
+    syncDockAppearance();
+  });
+});
+peekToggle.addEventListener("click", () => {
+  stagePeek = !stagePeek;
+  peekToggle.setAttribute("aria-pressed", String(stagePeek));
+  syncDockAppearance();
+});
+$("dock-cue-label").addEventListener("pointerenter", () => {
+  hoveringCueField = true;
+  syncDockAppearance();
+});
+$("dock-cue-label").addEventListener("pointerleave", () => {
+  hoveringCueField = false;
+  syncDockAppearance();
+});
+
 function render() {
   if (surface === surfaces.edge) {
+    dock.setStyle({
+      theme: resolveDockTheme(dockAppearance),
+      opacity: dockOpacity,
+    });
     dock.render(entries, dockSide);
     return;
   }
+  renderPreviewIcons();
   const term = query.value.trim().toLowerCase();
   const searching = Boolean(term) || showAll;
   const matches = entries.filter((entry) =>
@@ -167,8 +403,6 @@ function render() {
     : entries
         .filter((entry) => entry.pinned)
         .sort((a, b) => a.pinOrder - b.pinOrder);
-  // 行数按可用高度算，而不是写死。之前固定只显示 1 行（=列数），于是窗口
-  // 下方空着 1/3，同时又因为内容被切成两段而出现滚动条。
   const capacity = columns * visibleRows(columns, pinnedEntries.length);
   const shown = searching
     ? matches
@@ -196,24 +430,20 @@ function render() {
   buttons = [...document.querySelectorAll(".item")];
   choose(0);
 }
+
 const shortcutHint = "点击输入框后按组合键，需包含 Ctrl、Alt 或 Shift。";
 let savedShortcut = "Alt+Space";
+let shortcutReady = true;
 function hint(text) {
-  $("shortcut-hint").textContent = text || shortcutHint;
+  if (text) {
+    $("shortcut-hint").textContent = text;
+    return;
+  }
+  $("shortcut-hint").textContent = shortcutReady
+    ? shortcutHint
+    : "当前快捷键被其他程序占用，请点击输入框按下新的组合键并保存。";
 }
-/**
- * 修饰键单独按下时必须忽略。
- *
- * 用户想录 Alt+Space，先按下的是 Alt——这一下 `event.code` 是 `AltLeft`，
- * 既不可能成为主键，也不该报错。以前这里照常走校验，于是用户刚碰到 Alt
- * 就看到"这个键不能作为主键"，以为 Alt+Space 不被允许。
- */
 const modifierKeys = new Set(["Alt", "AltGraph", "Control", "Shift", "Meta"]);
-/**
- * Ctrl + 这些字母在各家应用里几乎都是固定含义。它们能被注册成全局热键
- * （实测 Ctrl+A 注册返回 true），代价是那些操作会从所有窗口里被抢走：
- * 用户在浏览器里按 Ctrl+A 得到的是唤起 AAW，而不是全选。不禁止，但要先说清楚。
- */
 const editingKeys = {
   A: "全选",
   C: "复制",
@@ -236,13 +466,11 @@ function conflictHint(value) {
   if (!action) return "";
   return `${value.replace("Control", "Ctrl")} 在大多数应用里是「${action}」；设为全局唤起键后，那些地方会变成打开 AAW。想避开就再加一个 Shift 或 Alt。`;
 }
-/** 把 KeyboardEvent.code 映射成 Electron accelerator 的主键；返回空串表示不能当主键。 */
 function acceleratorKey(code, key) {
   if (code === "Space") return "Space";
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit\d$/.test(code)) return code.slice(5);
   if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
-  // 某些 Windows 输入设备只提供 key，例如只发送虚拟键的辅助输入设备。
   if (code && code !== "Unidentified") return "";
   if (key === " ") return "Space";
   if (/^(?:[a-zA-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4]))$/.test(key))
@@ -263,7 +491,6 @@ function shortcutFromEvent(event) {
     return { error: "需要至少一个修饰键：Ctrl、Alt 或 Shift。" };
   return { value: [...modifiers, key].join("+") };
 }
-/** 保存前的本地校验：不发 IPC 也能立刻告诉用户"这不像一个快捷键"。 */
 function validShortcut(value) {
   const parts = String(value)
     .split("+")
@@ -279,12 +506,15 @@ function validShortcut(value) {
 }
 function shortcutState(result) {
   savedShortcut = result.shortcut;
+  shortcutReady = Boolean(result.shortcutReady);
   $("shortcut").hidden = edgeMode;
   $("shortcut").textContent = result.shortcutReady
     ? result.shortcut.replace("Control", "Ctrl").replaceAll("+", " + ")
     : "快捷键被占用 · 点击设置";
-  // 正在编辑时不回写：refresh 每次唤起都会调到这里，覆盖就等于抹掉草稿。
-  if (!acceleratorDirty) $("accelerator").value = result.shortcut;
+  if (!acceleratorDirty) {
+    $("accelerator").value = result.shortcut;
+    if (settingsOpen) hint("");
+  }
 }
 function applySurface(kind, side) {
   const next = kind === "edge" ? "edge" : "center";
@@ -295,80 +525,167 @@ function applySurface(kind, side) {
   $("dock").hidden = next !== "edge";
   if (!surface.focusSearch && settingsOpen) settings(false, false);
 }
-const surfaceForm = $("surface-form");
-const edgeDelay = $("edge-delay");
-const edgeOption = surfaceForm.elements.namedItem("surface");
-const sideInput = $("dock-side");
 function updateDockSettings() {
-  const enabled = edgeOption.value === "edge";
-  edgeDelay.disabled = !enabled;
-  $("dock-location").hidden = !enabled;
-  $("keyboard-settings").hidden = edgeMode || enabled;
+  const edgeSelected =
+    !surfaceForm.hidden && getRadioValue("surface", "keyboard") === "edge";
+  for (const input of surfaceForm.querySelectorAll("#dock-location input")) {
+    input.disabled = !edgeSelected;
+  }
+  $("dock-location").hidden = !edgeSelected;
+  $("test-edge-now").hidden = !edgeSelected;
+  $("keyboard-settings").hidden = edgeSelected;
+  syncDockAppearance();
 }
 function applyEdgePreference(preference) {
-  edgeOption.value = preference.enabled ? "edge" : "keyboard";
-  const delay = String(preference.delayMs);
-  if (!Array.from(edgeDelay.options).some((option) => option.value === delay)) {
-    edgeDelay.add(new window.Option(`${preference.delayMs / 1000} 秒`, delay));
-  }
-  edgeDelay.value = delay;
-  sideInput.value = preference.side ?? "right";
+  setRadioValue(
+    "surface",
+    preference.enabled ? "edge" : "keyboard",
+    "keyboard",
+  );
+  renderMonitorOptions(availableMonitors, preference.monitor);
+  setDelayValue(preference.delayMs ?? 350);
+  setRadioValue("dock-side", preference.side ?? "right", "right");
+  dockSide = preference.side ?? "right";
+  dockAppearance = preference.appearance ?? "auto";
+  dockOpacity = clampOpacity(preference.opacity ?? 88);
+  setRadioValue("dock-appearance", dockAppearance, "auto");
+  opacityInput.value = String(dockOpacity);
+  cueInput.checked = preference.cue !== false;
   updateDockSettings();
 }
-function surfaceStatus(text) {
-  $("surface-status").hidden = !text;
-  $("surface-status").textContent = text;
+function surfaceStatus(text, tone = "muted") {
+  const node = $("surface-status");
+  node.hidden = !text;
+  node.dataset.tone = tone;
+  node.textContent = text;
 }
-function editSurface() {
-  surfaceDirty = true;
-  updateDockSettings();
-  surfaceStatus("");
-}
-surfaceForm.addEventListener("change", editSurface);
-surfaceForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (savingSurface) return;
-  savingSurface = true;
-  const button = surfaceForm.querySelector('button[type="submit"]');
-  button.disabled = true;
-  try {
-    const result = await window.launcher.configureEdge({
-      enabled: edgeOption.value === "edge",
-      delayMs: Number(edgeDelay.value),
-      side: sideInput.value,
-    });
-    edgeMode = result.edge.enabled;
-    shortcutState(result);
-    surfaceDirty = false;
-    applyEdgePreference(result.edge);
-    surfaceStatus("启动方式已更新。");
-    // 两种启动方式共用一个窗口，居中设置收起后贴边监听才能展示工具栏。
-    if (edgeMode) await window.launcher.hide();
-  } catch (error) {
-    surfaceStatus(error.message);
-  } finally {
-    savingSurface = false;
-    button.disabled = false;
+async function flushEdgeSave() {
+  if (opacityTimer !== undefined) {
+    window.clearTimeout(opacityTimer);
+    opacityTimer = undefined;
+    pendingSaveEdge = readDraftEdge();
   }
+  if (edgeSaveInFlight || !pendingSaveEdge) return;
+  edgeSaveInFlight = true;
+  while (pendingSaveEdge) {
+    const payload = pendingSaveEdge;
+    pendingSaveEdge = null;
+    try {
+      const result = await window.launcher.configureEdge(payload);
+      const saved = result?.edge ?? payload;
+      committedEdge = {
+        enabled: Boolean(saved.enabled),
+        delayMs: Number(saved.delayMs ?? payload.delayMs),
+        side: saved.side ?? payload.side,
+        monitor: saved.monitor ?? payload.monitor,
+        appearance: saved.appearance ?? payload.appearance,
+        opacity: clampOpacity(saved.opacity ?? payload.opacity),
+        cue: saved.cue !== false,
+      };
+      // 仅当用户在等待 IPC 期间没有继续操作更新的选项时，才落地确认态，避免旧回包倒覆盖新选择。
+      if (!pendingSaveEdge && opacityTimer === undefined) {
+        edgeMode = committedEdge.enabled;
+        dockSide = committedEdge.side;
+        dockAppearance = committedEdge.appearance;
+        dockOpacity = committedEdge.opacity;
+        if (result?.shortcut) shortcutState(result);
+        else $("shortcut").hidden = edgeMode;
+        applyEdgePreference(committedEdge);
+        surfaceStatus(
+          committedEdge.enabled
+            ? "已实时生效 · 窗口保持打开，可继续对比配色或透明度"
+            : "已切回快捷键小窗唤起模式",
+          "ok",
+        );
+      }
+    } catch (error) {
+      pendingSaveEdge = null;
+      edgeMode = committedEdge.enabled;
+      applyEdgePreference(committedEdge);
+      surfaceStatus(error.message, "error");
+    }
+  }
+  edgeSaveInFlight = false;
+}
+function scheduleEdgeSave(delayMs = 0) {
+  const draft = readDraftEdge();
+  edgeMode = draft.enabled;
+  dockSide = draft.side;
+  dockAppearance = draft.appearance;
+  dockOpacity = draft.opacity;
+  $("shortcut").hidden = edgeMode;
+  updateDockSettings();
+  pendingSaveEdge = draft;
+  window.clearTimeout(opacityTimer);
+  opacityTimer = undefined;
+  if (delayMs > 0) {
+    surfaceStatus("正在实时预览，松手自动保存…", "muted");
+    opacityTimer = window.setTimeout(() => {
+      opacityTimer = undefined;
+      void flushEdgeSave();
+    }, delayMs);
+    return Promise.resolve();
+  }
+  surfaceStatus("正在应用…", "muted");
+  return flushEdgeSave();
+}
+
+surfaceForm.addEventListener("change", (event) => {
+  if (event.target?.closest?.(".stage-pills")) return;
+  void scheduleEdgeSave(0);
 });
+opacityInput.addEventListener("input", () => {
+  void scheduleEdgeSave(120);
+});
+surfaceForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void scheduleEdgeSave(0);
+});
+$("test-edge-now").addEventListener("click", async () => {
+  await flushEdgeSave();
+  await window.launcher.hide();
+});
+window.addEventListener("blur", () => {
+  void flushEdgeSave();
+});
+
 async function refresh(reset = true) {
   const generation = ++refreshing;
   try {
     const result = await window.launcher.entries();
     if (generation !== refreshing) return;
-    // 主题跟着主窗走（默认深色，warm 才切浅色）：主进程随列表一起下发，
-    // 页面不再单发一次 IPC——那会再把 preferences.json 读一遍。
-    if (result.theme === "warm" || result.theme === "dark")
+    if (result.theme === "warm" || result.theme === "dark") {
+      mainTheme = result.theme;
       document.documentElement.dataset.theme = result.theme;
+    }
     applySurface(result.surface, result.edge?.side);
-    edgeMode = result.edge?.enabled === true;
     surfaceForm.hidden = !result.edgeSupported;
-    if (result.edge && !surfaceDirty && !savingSurface)
-      applyEdgePreference(result.edge);
-    else updateDockSettings();
+    availableMonitors = Array.isArray(result.monitors) ? result.monitors : [];
+    const editingEdge =
+      edgeSaveInFlight ||
+      pendingSaveEdge !== null ||
+      opacityTimer !== undefined;
+    if (result.edge && !editingEdge) {
+      committedEdge = {
+        enabled: result.edge.enabled === true,
+        delayMs: result.edge.delayMs ?? 350,
+        side: result.edge.side ?? "right",
+        monitor: result.edge.monitor,
+        appearance: result.edge.appearance ?? "auto",
+        opacity: clampOpacity(result.edge.opacity ?? 88),
+        cue: result.edge.cue !== false,
+      };
+      edgeMode = committedEdge.enabled;
+      applyEdgePreference(committedEdge);
+    } else {
+      renderMonitorOptions(
+        availableMonitors,
+        (pendingSaveEdge ?? committedEdge).monitor,
+      );
+      updateDockSettings();
+    }
     entries = result.entries;
     shortcutState(result);
-    // reset 只重置"浏览态"（搜索词、展开、全部功能），不重置设置页与草稿。
     if (reset) {
       query.value = "";
       showAll = false;
@@ -376,9 +693,12 @@ async function refresh(reset = true) {
       status("");
     }
     render();
+    if (openSettingsOnNextRefresh && surface === surfaces.center) {
+      openSettingsOnNextRefresh = false;
+      settings(true);
+      return;
+    }
     if (settingsOpen) {
-      // 唤起（或刷新）不把焦点塞进录制框：焦点在框里就等于"正在录"，全局热键
-      // 会让开，用户反而没法用快捷键把这个面板收回去。录制由用户点一下框开始。
       if (document.activeElement === $("accelerator")) $("accelerator").blur();
     } else if (reset && surface.focusSearch) query.focus();
   } catch (error) {
@@ -386,6 +706,7 @@ async function refresh(reset = true) {
   }
 }
 function settings(visible, restoreFocus = true) {
+  if (!visible) void flushEdgeSave();
   settingsOpen = visible;
   $("settings").hidden = !visible;
   $("settings-heading").hidden = !visible;
@@ -395,24 +716,16 @@ function settings(visible, restoreFocus = true) {
   if (visible) {
     if (!acceleratorDirty) $("accelerator").value = savedShortcut;
     hint("");
+    syncDockAppearance();
     $("settings-close").focus();
-    // 点击录制框后才开始录制，设置页打开时仍可用快捷键收起启动器。
   } else {
     setShortcutCapture(false);
     if (restoreFocus) query.focus();
   }
 }
-/**
- * 录制期间由宿主把当前全局快捷键回送到录制框。
- *
- * 让出的范围只跟录制框的焦点走，不是整个设置页——用户点开设置页只是想看看，
- * 或者把光标挪到别处时，仍然要能按快捷键把这个面板唤出/收回。窗口被隐藏时
- * 主进程会兜底恢复，渲染进程没发出去也不会把热键永久弄丢。
- */
 function setShortcutCapture(active) {
   try {
     const result = window.launcher.capture?.(active);
-    // 宿主失焦时会退出录制，IPC 报错不应影响页面的按键处理。
     if (result?.catch) result.catch(() => {});
   } catch {
     /* 旧版 preload 没有这个方法，录制仍然可用 */
@@ -430,8 +743,6 @@ async function saveShortcut(value) {
     hint("");
     status("快捷键已保存，即刻生效。");
   } catch (error) {
-    // 失败时把输入框退回仍然生效的那组。留着新值只会让人以为已经改好了——
-    // 之前就是这样：看起来存了 Ctrl+A，实际按下去没反应。
     acceleratorDirty = false;
     $("accelerator").value = savedShortcut;
     hint(error.message);
@@ -460,7 +771,6 @@ $("accelerator").addEventListener("input", () => {
 });
 $("accelerator").addEventListener("focus", () => setShortcutCapture(true));
 $("accelerator").addEventListener("blur", () => setShortcutCapture(false));
-// 快捷键用"按下组合键"捕获，而不是让用户默写字符串——之前拼错只能等保存后看报错。
 $("accelerator").addEventListener("keydown", (event) => {
   if (!settingsOpen) return;
   if (event.key === "Escape") {
@@ -469,10 +779,7 @@ $("accelerator").addEventListener("keydown", (event) => {
     hint("");
     return;
   }
-  // 只按了修饰键：这是组合键的第一步，等主键按下来再判断。
   if (modifierKeys.has(event.key)) return;
-  // Preserve focus navigation and form submission instead of trapping the
-  // keyboard inside this read-only shortcut capture field.
   const navigation = !event.ctrlKey && !event.altKey && !event.metaKey;
   if (
     navigation &&
@@ -493,7 +800,10 @@ $("settings-close").addEventListener("click", () => {
   settings(false);
   status("");
 });
-$("close").addEventListener("click", () => window.launcher.hide());
+$("close").addEventListener("click", async () => {
+  await flushEdgeSave();
+  window.launcher.hide();
+});
 $("shortcut-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void saveShortcut($("accelerator").value);
@@ -512,7 +822,10 @@ document.addEventListener("keydown", (event) => {
       query.value = "";
       showAll = false;
       render();
-    } else window.launcher.hide();
+    } else {
+      void flushEdgeSave();
+      window.launcher.hide();
+    }
   }
   if (!buttons.length || event.target !== query) return;
   if (event.key.startsWith("Arrow")) {
@@ -548,7 +861,6 @@ document.addEventListener("keydown", (event) => {
 });
 window.addEventListener("resize", render);
 window.launcher.onRefresh(() => void refresh());
-// 宿主将已注册的快捷键回送给录制框，包含 Windows 的 Alt+Space 系统菜单键。
 window.launcher.onShortcutPressed?.((value) => {
   if (document.activeElement !== $("accelerator") || typeof value !== "string")
     return;

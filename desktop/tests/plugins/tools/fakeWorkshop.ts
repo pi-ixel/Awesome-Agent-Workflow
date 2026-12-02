@@ -27,6 +27,8 @@ export function fakeWorkshop(
     projectsLoading: false,
     projectsRoot: "E:/AAW/tools/projects",
     customRoot: null,
+    availableSkills: [],
+    refinementSkills: {},
     ...overrides,
   }));
   const idle = async () => {};
@@ -47,6 +49,8 @@ export function fakeWorkshop(
     rollback: () => Promise.resolve({ text: "没有可回退的版本。" }),
     rename: () => Promise.resolve({ text: "已改名。" }),
     resume: idle,
+    requestRefinement: idle,
+    setRefinementSkill: () => {},
     select: idle,
     refreshProjects: idle,
     migrateLegacy: () => Promise.resolve({ created: [], skipped: [] }),

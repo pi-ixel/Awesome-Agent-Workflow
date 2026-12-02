@@ -33,7 +33,16 @@ import {
   splitViolations,
   type ToolRuleOptions,
 } from "./rules.ts";
-import { toolGuide, toolGuideFromDoc, type ToolGuideContext } from "./guide.ts";
+import {
+  defaultGuideModules,
+  guideModuleIds,
+  toolGuide,
+  toolGuideFromDoc,
+  type GuideComposeOptions,
+  type GuideModuleId,
+  type GuideModulesConfig,
+  type ToolGuideContext,
+} from "./guide.ts";
 
 /** 宿主回收孤儿版本副本的报告（字段与 Rust 侧 `ToolPruneReport` 一一对应）。 */
 export interface ToolPruneReport {
@@ -91,7 +100,12 @@ export interface ToolProjectIO {
    * 副本为随包默认。项目的 `AGENTS.md` 生成时读它——改文档后 AI 读到的
    * 规范跟着变。省略（浏览器预览 / 测试）或读不到时退回编译模板。
    */
-  readGuideDoc?(): Promise<string | undefined>;
+  readGuideDoc?(section?: string): Promise<string | undefined>;
+  /**
+   * 当前生效的指导模块勾选状态（哪些可选模块写入 `AGENTS.md`）。
+   * 省略或读取失败时默认全部开启。
+   */
+  readGuideModules?(): Promise<Partial<GuideModulesConfig> | undefined>;
 }
 
 export interface ToolProjectSummary {
@@ -107,42 +121,96 @@ export interface ToolProjectSummary {
 }
 
 /**
+ * 判断一个目录是否是 AAW 工具项目：存在 `.aaw-project.json` 身份锚点，或存在
+ * `schemaVersion === 1` 的 `manifest.json`。
+ *
+ * 用于两处防呆：
+ * 1. 用户把「更改目录」指向某个含普通子文件夹或 Chrome 扩展（`manifest_version`）
+ *    的目录时，只识别真正的 AAW 工具，不把普通目录报成坏项目、也不往里写 AGENTS.md；
+ * 2. 用户误把某个工具项目目录自身选作根目录时及时拦截，避免嵌套建项目搞脏原工具。
+ */
+export async function isToolProjectDir(
+  io: Pick<ToolProjectIO, "pathExists" | "readTextFile">,
+  dir: string,
+): Promise<boolean> {
+  if (await io.pathExists(joinPath(dir, toolProjectFileNames.identity)))
+    return true;
+  if (!(await io.pathExists(joinPath(dir, toolProjectFileNames.manifest))))
+    return false;
+  try {
+    const parsed = JSON.parse(
+      await io.readTextFile(joinPath(dir, toolProjectFileNames.manifest)),
+    ) as unknown;
+    return (
+      !!parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>).schemaVersion === 1
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 扫描工具项目目录，只读 manifest 头，不整页读 index.html。
  *
  * 列表页要的是"有哪些项目、哪几个能装"，不是渲染；整目录读会随项目数量
  * 线性变慢，所以这里只碰 manifest.json，html 只判存在与否。
+ *
+ * 自定义根目录（`options.parent`）可能包含用户的普通文件夹或其他软件的
+ * `manifest.json`（如浏览器扩展），因此只纳入真正的 AAW 工具目录，跳过杂项。
  */
 export async function listToolProjectSummaries(
   io: ToolProjectIO,
   options: { readonly parent?: string; readonly owner?: string } = {},
 ): Promise<readonly ToolProjectSummary[]> {
   const dirs = await listToolProjects(io, options);
+  const strictFilter = options.parent !== undefined;
   const text = (value: unknown) =>
     typeof value === "string" && value.trim() ? value : undefined;
   // 并发读：每个项目要读一次清单、探一次 index.html，串行时项目一多就能感觉到
   // 面板"卡一下才出来"。这些目录之间互不依赖，直接并行。
-  return Promise.all(
-    dirs.map(async (dir) => {
-      const [hasHtml, manifestResult] = await Promise.all([
+  const summaries = await Promise.all(
+    dirs.map(async (dir): Promise<ToolProjectSummary | null> => {
+      const [hasHtml, hasIdentity, hasManifest] = await Promise.all([
         io.pathExists(joinPath(dir, toolProjectFileNames.html)),
-        (async () => {
-          try {
-            const raw = await io.readTextFile(
-              joinPath(dir, toolProjectFileNames.manifest),
-            );
-            const parsed = JSON.parse(raw) as unknown;
-            if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-              return { manifest: parsed as Record<string, unknown> };
-            return { broken: "manifest.json 不是对象" };
-          } catch (error) {
-            return {
-              broken: error instanceof Error ? error.message : String(error),
-            };
-          }
-        })(),
+        strictFilter
+          ? io.pathExists(joinPath(dir, toolProjectFileNames.identity))
+          : Promise.resolve(false),
+        strictFilter
+          ? io.pathExists(joinPath(dir, toolProjectFileNames.manifest))
+          : Promise.resolve(true),
       ]);
+      if (strictFilter && !hasIdentity && !hasManifest) return null;
+      let manifestResult:
+        | { readonly manifest: Record<string, unknown> }
+        | { readonly broken: string };
+      try {
+        const raw = await io.readTextFile(
+          joinPath(dir, toolProjectFileNames.manifest),
+        );
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+          manifestResult = { manifest: parsed as Record<string, unknown> };
+        else manifestResult = { broken: "manifest.json 不是对象" };
+      } catch (error) {
+        manifestResult = {
+          broken: error instanceof Error ? error.message : String(error),
+        };
+      }
       const manifest =
         "manifest" in manifestResult ? manifestResult.manifest : undefined;
+      // 自定义目录下存在 manifest.json 但既没有 AAW 身份锚点、又不是 schemaVersion: 1
+      // （例如 Chrome 扩展的 manifest_version: 3），属于外部目录，直接跳过。
+      if (
+        strictFilter &&
+        !hasIdentity &&
+        manifest !== undefined &&
+        manifest.schemaVersion !== 1
+      ) {
+        return null;
+      }
       return {
         dir,
         dirName: pathName(dir),
@@ -153,6 +221,9 @@ export async function listToolProjectSummaries(
         broken: "broken" in manifestResult ? manifestResult.broken : undefined,
       };
     }),
+  );
+  return summaries.filter(
+    (entry): entry is ToolProjectSummary => entry !== null,
   );
 }
 
@@ -174,6 +245,11 @@ export const toolProjectFileNames = {
    * 当成项目；导出与安装副本都明确跳过它（见 `readToolDirFiles`）。
    */
   identity: ".aaw-project.json",
+  /**
+   * 项目内测试脚本目录（Gherkin 场景与蒙特卡洛抗压测试）。
+   * 只留在开发目录供迭代回归，安装运行副本与导出源码 ZIP 时自动跳过。
+   */
+  testsDir: ".aaw-tests",
 } as const;
 
 /** 身份文件的内容。故意只有两个字段：它要能被用户打开看懂、能手写修复。 */
@@ -325,21 +401,68 @@ export async function defaultInstalledToolsDir(
 }
 
 /**
+ * 读取当前生效的指导文档与模块勾选组合，供 `AGENTS.md` 与 `SKILL.md` 共用。
+ */
+export async function readGuideComposeState(io: ToolProjectIO): Promise<{
+  readonly mainDoc?: string;
+  readonly compose?: GuideComposeOptions;
+}> {
+  if (!io.readGuideDoc && !io.readGuideModules) return {};
+  const [mainDoc, rawModules] = await Promise.all([
+    io.readGuideDoc
+      ? io.readGuideDoc().catch(() => undefined)
+      : Promise.resolve(undefined),
+    io.readGuideModules
+      ? io.readGuideModules().catch(() => undefined)
+      : Promise.resolve(undefined),
+  ]);
+  const modules: GuideModulesConfig = {
+    ...defaultGuideModules,
+    ...(rawModules?.["ui-craft"] !== undefined
+      ? { "ui-craft": rawModules["ui-craft"] }
+      : {}),
+    ...(rawModules?.testing !== undefined
+      ? { testing: rawModules.testing }
+      : {}),
+    ...(rawModules?.perf !== undefined ? { perf: rawModules.perf } : {}),
+  };
+  const moduleDocs: Partial<Record<GuideModuleId, string>> = {};
+  if (io.readGuideDoc) {
+    await Promise.all(
+      guideModuleIds.map(async (id) => {
+        if (!modules[id]) return;
+        const custom = await io.readGuideDoc!(id).catch(() => undefined);
+        if (custom && custom.trim() && custom !== mainDoc)
+          moduleDocs[id] = custom;
+      }),
+    );
+  }
+  return {
+    ...(mainDoc ? { mainDoc } : {}),
+    compose: {
+      modules,
+      ...(Object.keys(moduleDocs).length ? { moduleDocs } : {}),
+    },
+  };
+}
+
+/**
  * 一个工具项目的 `AGENTS.md` 应该长什么样。
  *
- * 「开发指导」窗口里用户改过的正文优先：那是团队自己的规范，AI 每个会话
- * 读到的应该跟着它走。正文里定位不到项目段落（结构被改坏）时退回编译
- * 模板——宁可回到默认，也不能把一份残稿直接塞给 AI。
+ * 「开发指导」窗口里用户改过的正文与模块勾选状态优先：未勾选的模块（如测试）
+ * 不会写入 `AGENTS.md`；正文里定位不到项目段落（结构被改坏）时退回编译模板。
  */
 export async function projectGuide(
   io: ToolProjectIO,
   context: ToolGuideContext,
 ): Promise<string> {
-  if (!io.readGuideDoc) return toolGuide(context);
+  if (!io.readGuideDoc && !io.readGuideModules) return toolGuide(context);
   try {
-    const doc = await io.readGuideDoc();
-    if (!doc) return toolGuide(context);
-    return toolGuideFromDoc(doc, context) ?? toolGuide(context);
+    const { mainDoc, compose } = await readGuideComposeState(io);
+    if (!mainDoc) return toolGuide(context, compose);
+    return (
+      toolGuideFromDoc(mainDoc, context, compose) ?? toolGuide(context, compose)
+    );
   } catch {
     return toolGuide(context);
   }
@@ -361,6 +484,12 @@ export async function syncToolProjectGuide(
     const parsed = JSON.parse(
       await io.readTextFile(joinPath(dir, toolProjectFileNames.manifest)),
     ) as Record<string, unknown>;
+    if (
+      parsed.schemaVersion !== 1 &&
+      !(await io.pathExists(joinPath(dir, toolProjectFileNames.identity)))
+    ) {
+      return false;
+    }
     context = {
       id:
         typeof parsed.id === "string" && parsed.id ? parsed.id : pathName(dir),
@@ -1049,12 +1178,14 @@ export async function readToolDirFiles(
   let bytes = 0;
   // 串行读：这里不是热路径（用户主动点导出），串行换来可预测的内存占用。
   for (const name of names) {
-    // 平台生成的三份不进包：AGENTS.md / NOTES.md 是给人看的说明，身份文件是
-    // 这台机器对这个目录的记录。带出去再导入，等于让对方的项目顶着别人的身份。
+    // 平台生成的说明/身份文件与项目内测试目录（.aaw-tests/）不进包：
+    // 它们只服务于开发与回归，不该污染运行副本与分享出去的 ZIP。
     if (
       name === toolProjectFileNames.guide ||
       name === toolProjectFileNames.notes ||
-      name === toolProjectFileNames.identity
+      name === toolProjectFileNames.identity ||
+      name === toolProjectFileNames.testsDir ||
+      name.startsWith(`${toolProjectFileNames.testsDir}/`)
     )
       continue;
     try {

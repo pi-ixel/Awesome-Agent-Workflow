@@ -132,7 +132,6 @@ export function ToolsPanel({
   visible: panelVisible = true,
   onPreviewProject,
   onOpenInstalled,
-  windowTopmost,
 }: {
   service: ToolsService;
   host: HostService;
@@ -154,7 +153,6 @@ export function ToolsPanel({
    */
   onPreviewProject?: (dir: string, name?: string) => void;
   onOpenInstalled?: (id: string, target: "tab" | "window") => Promise<void>;
-  windowTopmost?: { read(): boolean; write(enabled: boolean): void };
 }) {
   const tools = useStore(service.state);
   const workshopState = useStore(workshop.state);
@@ -163,13 +161,6 @@ export function ToolsPanel({
   const [removing, setRemoving] = useState<{ id: string; files: boolean }>();
   const [feedback, setFeedback] = useState<{ text: string; error?: true }>();
   const [busy, setBusy] = useState(false);
-  const [isTopmost, setIsTopmost] = useState(() => {
-    try {
-      return windowTopmost?.read() ?? false;
-    } catch {
-      return false;
-    }
-  });
   const cardMenu = useMenuController();
   const picker = useRef<HTMLInputElement>(null);
   const active = view.kind === "preview" ? view : undefined;
@@ -709,25 +700,6 @@ export function ToolsPanel({
           >
             开发工具 · {projectCount}
           </button>
-          {host.isNative() && windowTopmost && (
-            <ActionButton
-              tone={isTopmost ? "secondary" : "ghost"}
-              type="button"
-              aria-pressed={isTopmost}
-              title="下次打开工具时应用"
-              onClick={() => {
-                try {
-                  windowTopmost.write(!isTopmost);
-                  setIsTopmost(!isTopmost);
-                  setFeedback({ text: "工具窗口设置将在下次打开时应用。" });
-                } catch (error) {
-                  setFeedback({ text: errorText(error), error: true });
-                }
-              }}
-            >
-              工具窗口置顶
-            </ActionButton>
-          )}
           {/* 开发指导独立成窗口：内容是全平台通用的规范，不该混在"做某个工具"的流程里。 */}
           <ActionButton
             tone="ghost"

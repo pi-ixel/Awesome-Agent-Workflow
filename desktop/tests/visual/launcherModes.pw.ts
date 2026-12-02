@@ -11,17 +11,27 @@ async function openLauncher(
 ) {
   await page.setViewportSize(
     surface === "center"
-      ? { width: 800, height: 360 }
+      ? { width: 800, height: 416 }
       : side === "top" || side === "bottom"
-        ? { width: 572, height: 106 }
-        : { width: 106, height: 572 },
+        ? { width: 572, height: 128 }
+        : { width: 248, height: 572 },
   );
   await page.addInitScript(
     ({ initialSurface, initialSide, extraEntries, theme }) => {
-      let edge = {
+      let edge: {
+        enabled: boolean;
+        delayMs: number;
+        side: Side;
+        appearance?: "auto" | "light" | "warm" | "dark";
+        opacity?: number;
+        cue?: boolean;
+      } = {
         enabled: initialSurface === "edge",
         delayMs: 350,
         side: initialSide,
+        appearance: "auto",
+        opacity: 88,
+        cue: true,
       };
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
@@ -108,7 +118,9 @@ async function openLauncher(
   await expect(page.locator("html")).toHaveAttribute("data-surface", surface);
 }
 
-test("居中小窗保留键盘操作，应用贴边模式后收起小窗", async ({ page }) => {
+test("居中小窗保留键盘操作，贴边设置即改即存且不强行关闭窗口", async ({
+  page,
+}) => {
   await openLauncher(page, "center");
   const search = page.getByRole("textbox", { name: "搜索功能" });
   await expect(search).toBeFocused();
@@ -120,51 +132,77 @@ test("居中小窗保留键盘操作，应用贴边模式后收起小窗", async
   );
 
   await page.getByRole("button", { name: "启动器设置" }).click();
-  const delay = page.getByLabel("停留时间");
-  await expect(delay).toBeDisabled();
-  await expect(delay).toBeHidden();
+  const delayGroup = page.getByRole("radiogroup", { name: "停留时间" });
+  await expect(delayGroup).toBeHidden();
+
   await page.getByRole("radio", { name: /贴边工具栏/ }).check();
   await expect(page.getByLabel("全局唤起快捷键")).toBeHidden();
-  await expect(delay).toBeVisible();
-  await page.getByLabel("贴边方向").selectOption("bottom");
-  await delay.selectOption("500");
-  await page.getByRole("button", { name: "应用启动方式" }).click();
-  await expect(page.getByText("启动方式已更新。")).toBeVisible();
+  await expect(delayGroup).toBeVisible();
+
+  await page
+    .getByRole("radiogroup", { name: "贴边方向" })
+    .getByRole("radio", { name: "下侧" })
+    .check();
+  await page
+    .getByRole("radiogroup", { name: "外观配色" })
+    .getByRole("radio", { name: "浅色纯粹" })
+    .check();
+  await delayGroup.getByRole("radio", { name: "0.5s" }).check();
+
+  await expect(page.locator("#dock-preview-screen")).toHaveAttribute(
+    "data-side",
+    "bottom",
+  );
+  await expect(page.locator("#dock-preview-screen")).toHaveAttribute(
+    "data-dock-theme",
+    "light",
+  );
   await expect(page.locator("html")).toHaveAttribute(
     "data-edge-saved",
     JSON.stringify({
       enabled: true,
       delayMs: 500,
       side: "bottom",
+      appearance: "light",
+      opacity: 88,
+      cue: true,
     }),
   );
-  await expect(page.locator("html")).toHaveAttribute("data-hide-count", "1");
-  await expect(page.getByLabel("全局唤起快捷键")).toBeHidden();
+  // 修改选项时不自动关窗，用户可连续切换对比。
+  expect(await page.locator("html").getAttribute("data-hide-count")).toBeNull();
+
+  // 切回快捷键小窗时，立即展开快捷键输入框。
   await page.getByRole("radio", { name: /快捷键小窗/ }).check();
-  await page.getByRole("button", { name: "应用启动方式" }).click();
   await expect(page.getByLabel("全局唤起快捷键")).toBeVisible();
+
+  // 再次切回贴边模式并点击“收起窗口去边缘试试”主动收起。
+  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
+  await page.getByRole("button", { name: "收起窗口去边缘试试" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-hide-count", "1");
 });
 
-test("贴边模式保存失败时保留设置，重试成功后收起小窗", async ({ page }) => {
+test("贴边模式保存失败时原地提示并无损回滚，恢复后可直接重试", async ({
+  page,
+}) => {
   await openLauncher(page, "center");
   const root = page.locator("html");
   await root.evaluate((html) => (html.dataset.rejectEdgeSave = "true"));
   await page.getByRole("button", { name: "启动器设置" }).click();
-  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
-  const apply = page.getByRole("button", { name: "应用启动方式" });
-  await apply.click();
+  await page.getByRole("radio", { name: /贴边工具栏/ }).click();
   await expect(page.getByText("保存启动方式失败。")).toBeVisible();
   expect(await root.getAttribute("data-hide-count")).toBeNull();
-  await expect(page.getByRole("radio", { name: /贴边工具栏/ })).toBeChecked();
+  // 失败后自动回滚回原本生效的快捷键小窗选中态。
+  await expect(page.getByRole("radio", { name: /快捷键小窗/ })).toBeChecked();
+
   await root.evaluate((html) => delete html.dataset.rejectEdgeSave);
-  await apply.click();
-  await expect(root).toHaveAttribute("data-hide-count", "1");
+  await page.getByRole("radio", { name: /贴边工具栏/ }).check();
+  await expect(page.locator("#surface-status")).toContainText("已实时生效");
+  expect(await root.getAttribute("data-hide-count")).toBeNull();
 });
 
-test("窄窗口浅色设置页保留键盘焦点和可操作的选项", async ({ page }) => {
+test("窄窗口浅色设置页保留键盘焦点且无横向溢出", async ({ page }) => {
   await openLauncher(page, "center", "right", 0, "warm");
-  await page.setViewportSize({ width: 360, height: 360 });
+  await page.setViewportSize({ width: 360, height: 416 });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "warm");
   await page.getByRole("button", { name: "启动器设置" }).click();
   await expect(page.getByRole("button", { name: "返回" })).toBeFocused();
@@ -172,13 +210,14 @@ test("窄窗口浅色设置页保留键盘焦点和可操作的选项", async ({
   await expect(page.getByRole("radio", { name: /快捷键小窗/ })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("radio", { name: /贴边工具栏/ })).toBeChecked();
-  await expect(page.getByLabel("贴边方向")).toBeVisible();
+  await expect(
+    page.getByRole("radiogroup", { name: "贴边方向" }),
+  ).toBeVisible();
   const settings = page.getByRole("region", { name: "启动器设置" });
   expect(
     await settings.evaluate((view) => view.scrollWidth - view.clientWidth),
   ).toBe(0);
-  await page.getByRole("button", { name: "应用启动方式" }).click();
-  await expect(page.getByText("启动方式已更新。")).toBeInViewport();
+  await expect(page.locator("#surface-status")).toContainText("已实时生效");
   await page.getByRole("button", { name: "返回" }).click();
   await expect(page.getByRole("textbox", { name: "搜索功能" })).toBeFocused();
 });

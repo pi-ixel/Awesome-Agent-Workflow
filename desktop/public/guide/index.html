@@ -15,6 +15,57 @@
   <body>
     <header class="bar">
       <span class="bar-title">工具开发指导</span>
+      <div
+        id="sections"
+        class="section-tabs"
+        role="tablist"
+        aria-label="指导文档切换"
+      >
+        <button
+          type="button"
+          role="tab"
+          class="section-tab is-active"
+          data-section="main"
+          aria-selected="true"
+        >
+          总规范
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="section-tab"
+          data-section="ui-craft"
+          aria-selected="false"
+        >
+          UI 精修
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="section-tab"
+          data-section="testing"
+          aria-selected="false"
+        >
+          场景与测试
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="section-tab"
+          data-section="perf"
+          aria-selected="false"
+        >
+          性能自检
+        </button>
+      </div>
+      <label id="module-toggle-wrap" class="module-toggle" hidden>
+        <input id="module-toggle" type="checkbox" checked />
+        <span class="module-toggle-box" aria-hidden="true"></span>
+        <span id="module-toggle-text">写入 AGENTS.md</span>
+      </label>
+      <span id="module-lock" class="badge badge-subtle" hidden
+        >核心契约 · 始终写入 AGENTS.md</span
+      >
       <span id="mode" class="badge" hidden>编辑中</span>
       <span id="badge" class="badge" hidden>已自定义</span>
       <span id="status" class="status" role="status"></span>

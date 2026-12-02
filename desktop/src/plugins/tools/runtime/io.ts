@@ -42,9 +42,17 @@ export function hostToolIO(host: HostService): ToolProjectIO {
     ...(host.skills.listToolFiles
       ? { listFiles: (root, limit) => host.skills.listToolFiles!(root, limit) }
       : {}),
-    // 开发指导正文：桌面宿主才提供；缺省时 AGENTS.md 退回编译模板。
+    // 开发指导正文与模块开关：桌面宿主才提供；缺省时 AGENTS.md 退回编译模板。
     ...(host.skills.readGuideDoc
-      ? { readGuideDoc: () => host.skills.readGuideDoc!() }
+      ? {
+          readGuideDoc: (section?: string) =>
+            host.skills.readGuideDoc!(section),
+        }
+      : {}),
+    ...(host.skills.readGuideModules
+      ? {
+          readGuideModules: () => host.skills.readGuideModules!(),
+        }
       : {}),
   };
 }

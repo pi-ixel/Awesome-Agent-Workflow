@@ -57,6 +57,9 @@ export function ToolPreviewTab({
     tools?.state.subscribe ?? (() => () => {}),
     tools?.state.getState ?? (() => [] as const),
   );
+  const installedVersion = installed.find(
+    (item) => item.sourceDir && pathKey(item.sourceDir) === pathKey(dir),
+  )?.package.version;
 
   const reread = () => setReloads((value) => value + 1);
 
@@ -96,7 +99,7 @@ export function ToolPreviewTab({
     return () => {
       cancelled = true;
     };
-  }, [dir, host, revision, reloads]);
+  }, [dir, host, revision, reloads, installedVersion]);
 
   // AI 在这个项目里停下 → 内容可能变了，安静地重读一次。
   useEffect(() => {

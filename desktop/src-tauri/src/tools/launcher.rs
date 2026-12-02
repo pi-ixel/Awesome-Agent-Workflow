@@ -22,11 +22,14 @@
 //! 要序列化 payload，还不如直接调一个函数清楚。
 
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicIsize;
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+mod cue;
 mod edge;
 pub use edge::Preference as EdgePreference;
 
@@ -37,7 +40,7 @@ use super::ToolsHost;
 /// 启动器窗口的 label。固定一个，复用同一个窗口。
 const LABEL: &str = "launcher";
 const CENTER_WIDTH: f64 = 800.0;
-const CENTER_HEIGHT: f64 = 360.0;
+const CENTER_HEIGHT: f64 = 432.0;
 
 /// 录制期间，已注册的全局快捷键会回送给录制框。
 pub struct LauncherState {
@@ -49,6 +52,8 @@ pub struct LauncherState {
     edge_enabled: AtomicBool,
     #[cfg(windows)]
     dock_dragging: AtomicBool,
+    #[cfg(windows)]
+    cue_hwnd: AtomicIsize,
     #[cfg(windows)]
     edge_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     presentation_busy: AtomicBool,
@@ -65,6 +70,8 @@ impl Default for LauncherState {
             edge_enabled: AtomicBool::new(false),
             #[cfg(windows)]
             dock_dragging: AtomicBool::new(false),
+            #[cfg(windows)]
+            cue_hwnd: AtomicIsize::new(0),
             #[cfg(windows)]
             edge_task: Mutex::new(None),
             presentation_busy: AtomicBool::new(false),
@@ -205,6 +212,7 @@ fn entries_of(app: &AppHandle) -> Result<Value, String> {
         "shortcutReady": state.ready(),
         "surface": if state.is_edge_surface() { "edge" } else { "center" },
         "edge": launcher.edge_preference(),
+        "monitors": edge::describe_monitors(app),
         "edgeSupported": cfg!(windows),
         "broken": library.broken,
     }))
@@ -277,9 +285,9 @@ pub fn show(app: &AppHandle, toggle: bool) -> Result<(), String> {
         let _ = window.hide();
         return Ok(());
     }
-    if state.is_edge_surface() {
-        window.set_size(tauri::LogicalSize::new(CENTER_WIDTH, CENTER_HEIGHT)).map_err(|error| error.to_string())?;
-    }
+    window
+        .set_size(tauri::LogicalSize::new(CENTER_WIDTH, CENTER_HEIGHT))
+        .map_err(|error| error.to_string())?;
     state.edge_surface.store(false, Ordering::Release);
     window.center().ok();
     window.show().map_err(|error| error.to_string())?;
@@ -304,6 +312,7 @@ fn reveal_edge(app: &AppHandle, placement: edge::Placement) -> Result<(), String
     let outer = window.outer_size().map_err(|error| error.to_string())?;
     window.set_position(placement.fit_outer(outer)).map_err(|error| error.to_string())?;
     state.edge_surface.store(true, Ordering::Release);
+    edge::hide_cue(app);
     edge::set_inactive_visibility(&window, true).map_err(|error| error.to_string())?;
     if !state.edge_enabled.load(Ordering::Acquire) {
         let _ = conceal(&window);
@@ -326,17 +335,22 @@ fn hide_edge(app: &AppHandle) {
 
 #[cfg(windows)]
 fn apply_edge_preference(app: &AppHandle, preference: EdgePreference) {
+    let enabled = preference.enabled;
+    let cue = preference.cue;
     let state = app.state::<LauncherState>();
-    state.edge_enabled.store(preference.enabled, Ordering::Release);
+    state.edge_enabled.store(enabled, Ordering::Release);
     if let Ok(mut task) = state.edge_task.lock() {
         if let Some(previous) = task.take() {
             previous.abort();
         }
-        if preference.enabled {
+        if enabled {
             *task = Some(tauri::async_runtime::spawn(edge::watch(app.clone(), preference)));
         }
     }
-    if !preference.enabled {
+    if !enabled || !cue {
+        edge::hide_cue(app);
+    }
+    if !enabled {
         hide_edge(app);
     }
 }
@@ -494,7 +508,7 @@ fn save_edge_mode(app: &AppHandle, preference: EdgePreference) -> Result<Value, 
         app.global_shortcut().unregister(shortcut.as_str()).map_err(|error| error.to_string())?;
         state.ready.store(false, Ordering::Release);
     }
-    if let Err(error) = launcher.set_edge_preference(preference) {
+    if let Err(error) = launcher.set_edge_preference(preference.clone()) {
         if release {
             if let Err(restore) = apply_shortcut(app, &shortcut) {
                 return Err(format!("保存启动方式失败，原快捷键也未能恢复。{error} {restore}"));
@@ -502,7 +516,7 @@ fn save_edge_mode(app: &AppHandle, preference: EdgePreference) -> Result<Value, 
         }
         return Err(error);
     }
-    apply_edge_preference(app, preference);
+    apply_edge_preference(app, preference.clone());
     if !preference.enabled {
         register_saved_shortcut(app, &launcher);
     }

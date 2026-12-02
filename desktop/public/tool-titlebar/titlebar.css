@@ -1,0 +1,214 @@
+:root {
+  color-scheme: light dark;
+  --surface: #f5f6f8;
+  --ink: #1c2635;
+  --line: #dce0e7;
+  --hover: #e7eaf0;
+  --accent: #165ca5;
+  --accent-bg: #dcecff;
+  --danger: #b82135;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #1d222b;
+    --ink: #edf1f6;
+    --line: #333a46;
+    --hover: #343d4c;
+    --accent: #a8d1ff;
+    --accent-bg: #253f5d;
+    --danger: #b82135;
+  }
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  font:
+    13px "Segoe UI",
+    "Microsoft YaHei",
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--surface);
+  user-select: none;
+}
+
+.titlebar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: stretch;
+  height: 36px;
+  border-bottom: 1px solid var(--line);
+}
+
+body[data-workspace="true"] .titlebar {
+  height: 40px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#tool-tabs {
+  display: flex;
+  flex: 1;
+  align-items: end;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px 0 0 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tool-tab {
+  display: flex;
+  height: 32px;
+  min-width: 92px;
+  max-width: 180px;
+  flex: 0 0 auto;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 7px 7px 0 0;
+}
+
+.tool-tab:hover {
+  background: var(--hover);
+}
+
+.tool-tab[data-active="true"] {
+  border-color: var(--line);
+  background: var(--hover);
+}
+
+.tool-tab .tool-tab-select {
+  display: block;
+  min-width: 0;
+  width: auto;
+  flex: 1;
+  padding: 5px 8px 5px 10px;
+  overflow: hidden;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-tab .tool-tab-close {
+  width: 24px;
+  height: 24px;
+  margin-right: 3px;
+  border-radius: 4px;
+  font:
+    17px system-ui,
+    sans-serif;
+}
+
+.tool-tab .tool-tab-close:hover {
+  background: var(--accent-bg);
+}
+
+#drag-gap {
+  width: 28px;
+}
+
+#confirm-close {
+  box-sizing: border-box;
+  display: flex;
+  height: 44px;
+  gap: 7px;
+  align-items: center;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+#close-message {
+  flex: 1;
+  line-height: 1.3;
+}
+
+#confirm-close button {
+  width: auto;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: inherit;
+}
+
+#confirm-close .close-all {
+  border-color: var(--danger);
+  color: white;
+  background: var(--danger);
+}
+
+.window-title {
+  flex: 1;
+  min-width: 0;
+  align-content: center;
+  padding-inline: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button {
+  display: grid;
+  width: 44px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  color: inherit;
+  background: transparent;
+}
+
+button:hover {
+  background: var(--hover);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+button[data-action="close"]:hover {
+  color: white;
+  background: var(--danger);
+}
+
+#pin {
+  width: 38px;
+  margin-right: 4px;
+  border-radius: 5px;
+}
+
+#pin[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+#pin[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.restore,
+button[data-maximized="true"] .maximize {
+  display: none;
+}
+
+button[data-maximized="true"] .restore {
+  display: block;
+}
+
+#feedback {
+  align-content: center;
+  padding-inline: 6px;
+}

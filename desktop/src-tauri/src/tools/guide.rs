@@ -22,8 +22,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use serde::Serialize;
-use tauri::Manager;
+use serde::{Deserialize, Serialize};
+use tauri::{Emitter, Manager};
 
 use super::ToolsHost;
 
@@ -32,9 +32,50 @@ use super::ToolsHost;
 pub const LABEL: &str = "tool-guide";
 /// 随包发布的默认正文。改完 `public/guide/guide.md` 需要重新编译。
 pub const DEFAULT_GUIDE: &str = include_str!("../../../public/guide/guide.md");
+/// 随包发布的专项参考卡默认正文（与前端 `skillAssets` 同一真源）。
+pub const DEFAULT_UI_CRAFT: &str =
+    include_str!("../../../src/plugins/tools/runtime/skillAssets/ui-craft.md");
+pub const DEFAULT_TESTING: &str =
+    include_str!("../../../src/plugins/tools/runtime/skillAssets/testing-gherkin-mc.md");
+pub const DEFAULT_PERF: &str =
+    include_str!("../../../src/plugins/tools/runtime/skillAssets/perf-hygiene.md");
+
+fn section_spec(section: Option<&str>) -> Result<(&'static str, &'static str), String> {
+    match section.unwrap_or("main") {
+        "" | "main" => Ok(("guide.md", DEFAULT_GUIDE)),
+        "ui-craft" => Ok(("ui-craft.md", DEFAULT_UI_CRAFT)),
+        "testing" => Ok(("testing-gherkin-mc.md", DEFAULT_TESTING)),
+        "perf" => Ok(("perf-hygiene.md", DEFAULT_PERF)),
+        other => Err(format!("未知的开发指导文档：{other}")),
+    }
+}
 /// 用户副本的字节上限。正文是给人读的文档，512 KB 已经宽得离谱；
 /// 设上限只是防止"把整个仓库粘进 textarea"把窗口拖死。
 const MAX_BYTES: usize = 512 * 1024;
+
+fn default_true() -> bool {
+    true
+}
+
+/// 可选指导模块是否注入项目 `AGENTS.md` 与技能目录 `SKILL.md`。
+/// 默认全部开启；用户在指导窗口取消勾选某模块（例如不想跑测试浪费时间）后，
+/// 新建和同步项目时不再写入该模块。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct GuideModules {
+    #[serde(default = "default_true")]
+    pub ui_craft: bool,
+    #[serde(default = "default_true")]
+    pub testing: bool,
+    #[serde(default = "default_true")]
+    pub perf: bool,
+}
+
+impl Default for GuideModules {
+    fn default() -> Self {
+        Self { ui_craft: true, testing: true, perf: true }
+    }
+}
 
 /// 一次正文读写的结果。`edited` 决定界面上要不要挂"已自定义"标记——
 /// 用户改过之后必须看得见自己在读一份改过的文档。
@@ -48,6 +89,9 @@ const MAX_BYTES: usize = 512 * 1024;
 pub struct GuideDoc {
     pub text: String,
     pub edited: bool,
+    pub required: bool,
+    pub enabled: bool,
+    pub modules: GuideModules,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -117,6 +161,131 @@ fn copy_path(root: &Path) -> PathBuf {
     root.join("guide").join("guide.md")
 }
 
+fn modules_path(root: &Path) -> PathBuf {
+    root.join("guide").join("modules.json")
+}
+
+/// 读取模块注入开关配置；无配置文件或格式损坏时安全回落为全部开启。
+pub fn load_modules(root: &Path) -> GuideModules {
+    std::fs::read_to_string(modules_path(root))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<GuideModules>(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// 设置某个可选模块是否写入 `AGENTS.md` / `SKILL.md`（同盘原子写）。
+pub fn set_module_enabled(root: &Path, section: &str, enabled: bool) -> Result<GuideModules, String> {
+    let mut modules = load_modules(root);
+    match section {
+        "" | "main" => {
+            return Err("「总规范」是平台核心契约，始终写入 AGENTS.md，不能关闭。".into());
+        }
+        "ui-craft" => modules.ui_craft = enabled,
+        "testing" => modules.testing = enabled,
+        "perf" => modules.perf = enabled,
+        other => return Err(format!("未知的开发指导模块：{other}")),
+    }
+    let path = modules_path(root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("创建目录失败：{error}"))?;
+    }
+    let serialized = serde_json::to_string_pretty(&modules)
+        .map_err(|error| format!("序列化模块配置失败：{error}"))?;
+    let temp = temp_path(&path);
+    if let Err(error) = std::fs::write(&temp, format!("{serialized}\n")) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("保存模块开关失败：{error}"));
+    }
+    if let Err(error) = std::fs::rename(&temp, &path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("更新模块开关失败：{error}"));
+    }
+    Ok(modules)
+}
+
+fn build_doc(
+    root: &Path,
+    section: Option<&str>,
+    text: String,
+    edited: bool,
+    note: Option<String>,
+) -> GuideDoc {
+    let modules = load_modules(root);
+    let key = section.unwrap_or("main");
+    let required = matches!(key, "" | "main");
+    let enabled = match key {
+        "" | "main" => true,
+        "ui-craft" => modules.ui_craft,
+        "testing" => modules.testing,
+        "perf" => modules.perf,
+        _ => true,
+    };
+    GuideDoc { text, edited, required, enabled, modules, note }
+}
+
+/// 按文档标识读取对应正文（默认 `main`，也支持 `ui-craft` / `testing` / `perf`）。
+pub fn load_section(root: &Path, section: Option<&str>) -> Result<GuideDoc, String> {
+    let (file_name, default_text) = section_spec(section)?;
+    let path = root.join("guide").join(file_name);
+    Ok(match std::fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => build_doc(root, section, text, true, None),
+        Ok(_) => build_doc(root, section, default_text.to_string(), false, None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            build_doc(root, section, default_text.to_string(), false, None)
+        }
+        Err(error) => build_doc(
+            root,
+            section,
+            default_text.to_string(),
+            false,
+            Some(format!(
+                "你改过的正文读不出来（{error}），现在显示的是随包版本。先别在这里保存，否则会覆盖掉原文件。"
+            )),
+        ),
+    })
+}
+
+/// 按文档标识写入用户副本（同盘原子写入，失败清理临时文件）。
+pub fn save_section(root: &Path, section: Option<&str>, text: &str) -> Result<GuideDoc, String> {
+    let (file_name, _) = section_spec(section)?;
+    if text.trim().is_empty() {
+        return Err("正文不能为空；想回到随包的默认内容请点「恢复默认」。".into());
+    }
+    if text.len() > MAX_BYTES {
+        return Err(format!(
+            "正文超过 {} KB 上限，保存被拒绝。请把大段内容留在工具仓库里，这里只放给人看的说明。",
+            MAX_BYTES / 1024
+        ));
+    }
+    let path = root.join("guide").join(file_name);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("创建目录失败：{error}"))?;
+    }
+    let temp = temp_path(&path);
+    if let Err(error) = std::fs::write(&temp, text) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("写入失败：{error}"));
+    }
+    if let Err(error) = std::fs::rename(&temp, &path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("替换正文失败：{error}"));
+    }
+    Ok(build_doc(root, section, text.to_string(), true, None))
+}
+
+/// 按文档标识恢复默认正文（删除用户副本）。
+pub fn reset_section(root: &Path, section: Option<&str>) -> Result<GuideDoc, String> {
+    let (file_name, default_text) = section_spec(section)?;
+    match std::fs::remove_file(root.join("guide").join(file_name)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("恢复默认失败：{error}")),
+    }
+    Ok(build_doc(root, section, default_text.to_string(), false, None))
+}
+
 /// 读正文：有非空副本读副本，否则回默认。**不因为副本坏掉就报错**——
 /// 一个坏文件不该让用户连文档都看不到。
 ///
@@ -126,20 +295,22 @@ fn copy_path(root: &Path) -> PathBuf {
 pub fn load_from(root: &Path) -> GuideDoc {
     let path = copy_path(root);
     match std::fs::read_to_string(&path) {
-        Ok(text) if !text.trim().is_empty() => GuideDoc { text, edited: true, note: None },
+        Ok(text) if !text.trim().is_empty() => build_doc(root, None, text, true, None),
         // 空副本按"没有副本"处理：用户清空编辑器后保存，期望的是默认正文，
         // 而不是一片空白。
-        Ok(_) => GuideDoc { text: DEFAULT_GUIDE.to_string(), edited: false, note: None },
+        Ok(_) => build_doc(root, None, DEFAULT_GUIDE.to_string(), false, None),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            GuideDoc { text: DEFAULT_GUIDE.to_string(), edited: false, note: None }
+            build_doc(root, None, DEFAULT_GUIDE.to_string(), false, None)
         }
-        Err(error) => GuideDoc {
-            text: DEFAULT_GUIDE.to_string(),
-            edited: false,
-            note: Some(format!(
+        Err(error) => build_doc(
+            root,
+            None,
+            DEFAULT_GUIDE.to_string(),
+            false,
+            Some(format!(
                 "你改过的正文读不出来（{error}），现在显示的是随包版本。先别在这里保存，否则会覆盖掉原文件。"
             )),
-        },
+        ),
     }
 }
 
@@ -175,7 +346,7 @@ pub fn save_to(root: &Path, text: &str) -> Result<GuideDoc, String> {
         let _ = std::fs::remove_file(&temp);
         return Err(format!("替换正文失败：{error}"));
     }
-    Ok(GuideDoc { text: text.to_string(), edited: true, note: None })
+    Ok(build_doc(root, None, text.to_string(), true, None))
 }
 
 /// 临时文件名：只要求同进程内不重名。
@@ -193,7 +364,7 @@ pub fn reset_at(root: &Path) -> Result<GuideDoc, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(format!("恢复默认失败：{error}")),
     }
-    Ok(GuideDoc { text: DEFAULT_GUIDE.to_string(), edited: false, note: None })
+    Ok(build_doc(root, None, DEFAULT_GUIDE.to_string(), false, None))
 }
 
 /// 数据根。与工具存储、设置同一个根，理由见 `store.rs` 的 `storage_root`。
@@ -318,9 +489,10 @@ fn theme_of(app: &tauri::AppHandle) -> String {
 pub fn tools_guide_load(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
+    section: Option<String>,
 ) -> Result<GuideDoc, String> {
     ensure_guide_window(&window)?;
-    Ok(load_from(&data_root(&app)?))
+    load_section(&data_root(&app)?, section.as_deref())
 }
 
 #[tauri::command]
@@ -328,18 +500,37 @@ pub fn tools_guide_save(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     text: String,
+    section: Option<String>,
 ) -> Result<GuideDoc, String> {
     ensure_guide_window(&window)?;
-    save_to(&data_root(&app)?, &text)
+    let saved = save_section(&data_root(&app)?, section.as_deref(), &text)?;
+    let _ = app.emit("tools-guide-updated", ());
+    Ok(saved)
 }
 
 #[tauri::command]
 pub fn tools_guide_reset(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
+    section: Option<String>,
 ) -> Result<GuideDoc, String> {
     ensure_guide_window(&window)?;
-    reset_at(&data_root(&app)?)
+    let reset = reset_section(&data_root(&app)?, section.as_deref())?;
+    let _ = app.emit("tools-guide-updated", ());
+    Ok(reset)
+}
+
+#[tauri::command]
+pub fn tools_guide_set_module(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    section: String,
+    enabled: bool,
+) -> Result<GuideModules, String> {
+    ensure_guide_window(&window)?;
+    let modules = set_module_enabled(&data_root(&app)?, &section, enabled)?;
+    let _ = app.emit("tools-guide-updated", ());
+    Ok(modules)
 }
 
 /// 页面上报"有没有没保存的改动"。只有它能告诉窗口事件要不要拦 ×。
@@ -372,11 +563,23 @@ pub fn tools_guide_theme(
 pub fn tools_guide_runtime_text(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
+    section: Option<String>,
 ) -> Result<String, String> {
     if window.label() != "main" {
         return Err("只有主窗口可以读取开发指导正文。".into());
     }
-    Ok(load_from(&data_root(&app)?).text)
+    Ok(load_section(&data_root(&app)?, section.as_deref())?.text)
+}
+
+#[tauri::command]
+pub fn tools_guide_runtime_modules(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<GuideModules, String> {
+    if window.label() != "main" {
+        return Err("只有主窗口可以读取开发指导模块配置。".into());
+    }
+    Ok(load_modules(&data_root(&app)?))
 }
 
 /// 页面确认过"可以关"之后真正销毁窗口。`destroy()` 不触发 `CloseRequested`，
@@ -511,5 +714,59 @@ mod tests {
             .filter(|name| name.ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "残留了临时文件：{leftovers:?}");
+    }
+
+    #[test]
+    fn sections_load_save_reset_independently_and_reject_unknown() {
+        let root = temp_root("sections");
+        let ui_default = load_section(&root, Some("ui-craft")).unwrap();
+        assert_eq!(ui_default.text, DEFAULT_UI_CRAFT);
+        assert!(!ui_default.edited);
+
+        let saved = save_section(&root, Some("ui-craft"), "# 我的 UI 规范\n").unwrap();
+        assert!(saved.edited);
+        assert_eq!(load_section(&root, Some("ui-craft")).unwrap().text, "# 我的 UI 规范\n");
+        // 其他文档不受影响
+        assert_eq!(load_section(&root, Some("testing")).unwrap().text, DEFAULT_TESTING);
+        assert_eq!(load_section(&root, Some("perf")).unwrap().text, DEFAULT_PERF);
+        assert!(!load_section(&root, None).unwrap().edited);
+
+        let reset = reset_section(&root, Some("ui-craft")).unwrap();
+        assert!(!reset.edited);
+        assert_eq!(reset.text, DEFAULT_UI_CRAFT);
+        assert!(!root.join("guide/ui-craft.md").exists());
+
+        assert!(load_section(&root, Some("../evil")).is_err());
+        assert!(save_section(&root, Some("unknown"), "x").is_err());
+        assert!(reset_section(&root, Some("unknown")).is_err());
+    }
+
+    #[test]
+    fn modules_default_to_all_enabled_and_persist_independently() {
+        let root = temp_root("modules");
+        let main_doc = load_section(&root, Some("main")).unwrap();
+        assert!(main_doc.required);
+        assert!(main_doc.enabled);
+        assert_eq!(main_doc.modules, GuideModules::default());
+
+        let updated = set_module_enabled(&root, "testing", false).unwrap();
+        assert!(!updated.testing);
+        assert!(updated.ui_craft);
+        assert!(updated.perf);
+
+        let testing_doc = load_section(&root, Some("testing")).unwrap();
+        assert!(!testing_doc.required);
+        assert!(!testing_doc.enabled);
+        assert!(!testing_doc.modules.testing);
+        assert!(load_section(&root, Some("ui-craft")).unwrap().enabled);
+
+        // 总规范不允许关闭，未知模块名直接拒绝
+        assert!(set_module_enabled(&root, "main", false).is_err());
+        assert!(set_module_enabled(&root, "", false).is_err());
+        assert!(set_module_enabled(&root, "unknown", false).is_err());
+
+        // 配置文件损坏时安全回落为全部开启，不阻断指导窗口加载
+        std::fs::write(modules_path(&root), "{ not valid json").unwrap();
+        assert_eq!(load_modules(&root), GuideModules::default());
     }
 }

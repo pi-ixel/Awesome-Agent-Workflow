@@ -20,7 +20,13 @@ import { listen } from "@tauri-apps/api/event";
 
 import { asSsoLoginPollWire } from "./ssoWire.ts";
 import type { SsoLoginPollWire } from "../types.ts";
-import type { CommandResult, HostRuntime, ToolPruneReport, ToolPurgeReport } from "../types.ts";
+import type {
+  CommandResult,
+  HostRuntime,
+  ToolGuideModules,
+  ToolPruneReport,
+  ToolPurgeReport,
+} from "../types.ts";
 import { createBridgeHost } from "../dev/bridgeClient.ts";
 
 // ---------------------------------------------------------------------------
@@ -64,13 +70,16 @@ function asRunCommandResult(raw: unknown): RunCommandWire {
 }
 
 /** 创建 Tauri 宿主实现（导出供 webview 单测在 mock invoke 下直接覆盖）。 */
-export function createTauriHost(invoke: NativeInvoke = defaultInvoke): HostRuntime {
+export function createTauriHost(
+  invoke: NativeInvoke = defaultInvoke,
+): HostRuntime {
   return {
     kind: "tauri",
     deleteAgentSession: (agentId, sessionId, cwd) =>
       invoke("agent_delete_session", { agentId, sessionId, cwd }),
     homeDir,
-    readAgentHistoryEvidence: (agentId, sessionId, cwd) => invoke("agent_history_evidence", { agentId, sessionId, cwd }),
+    readAgentHistoryEvidence: (agentId, sessionId, cwd) =>
+      invoke("agent_history_evidence", { agentId, sessionId, cwd }),
     async runCommand(program, args) {
       // Rust 侧 commands.rs 的 run_command：spawn 失败 / 超时折进
       // failure + code=-1，统一映射为非零 code，让上层只看 code/stderr
@@ -119,7 +128,10 @@ export function createTauriHost(invoke: NativeInvoke = defaultInvoke): HostRunti
       return invoke<string>("read_binary_file", { path, limit: limit ?? null });
     },
     async listToolFiles(root, limit) {
-      return invoke<string[]>("list_tool_files", { root, limit: limit ?? null });
+      return invoke<string[]>("list_tool_files", {
+        root,
+        limit: limit ?? null,
+      });
     },
     async userDataDir(namespace, directory) {
       // 工具目录不再走裸 `%APPDATA%/tools`：统一由位置指针
@@ -130,10 +142,32 @@ export function createTauriHost(invoke: NativeInvoke = defaultInvoke): HostRunti
       }
       return invoke<string>("user_data_dir", { namespace, directory });
     },
-    async readGuideDoc() {
+    async readGuideDoc(section?: string) {
       // Rust 侧保证永远有正文可回（有副本读副本，没副本读编译默认），失败才抛错；
       // 上层（projectGuide）会退回编译模板，不让一次 IPC 抖动打断 AGENTS.md 生成。
-      return invoke<string>("tools_guide_runtime_text");
+      return invoke<string>(
+        "tools_guide_runtime_text",
+        section ? { section } : {},
+      );
+    },
+    async readGuideModules() {
+      return invoke<ToolGuideModules>("tools_guide_runtime_modules");
+    },
+    onGuideUpdated(listener) {
+      let disposed = false;
+      let unlisten: (() => void) | undefined;
+      void listen("tools-guide-updated", () => {
+        if (!disposed) listener();
+      })
+        .then((stop) => {
+          if (disposed) stop();
+          else unlisten = stop;
+        })
+        .catch(() => {});
+      return () => {
+        disposed = true;
+        unlisten?.();
+      };
     },
     async toolPurge(input) {
       return invoke<ToolPurgeReport>("tool_purge", {
@@ -251,7 +285,8 @@ function demoDir(): DemoDirNode {
 /** UTF-8 文本 → base64。宿主读二进制时不区分作者写的是文本还是图片，一律回字节。 */
 function textToBase64(text: string): string {
   let binary = "";
-  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  for (const byte of new TextEncoder().encode(text))
+    binary += String.fromCharCode(byte);
   return btoa(binary);
 }
 
@@ -295,7 +330,10 @@ export function createDemoHost(): DemoHost {
   const root = demoDir();
   const scripts = new Map<string, CommandResult>();
   const dataDirs = new Map<string, string>();
-  const stagedRemovals = new Map<string, Array<{ segments: string[]; node: DemoNode }>>();
+  const stagedRemovals = new Map<
+    string,
+    Array<{ segments: string[]; node: DemoNode }>
+  >();
   const ssoPollScript: (SsoLoginPollWire | Error)[] = [];
 
   function nodeAt(segments: readonly string[]): DemoNode | undefined {
@@ -446,7 +484,11 @@ export function createDemoHost(): DemoHost {
       if (parent.children.get(name)?.type === "dir") {
         return Promise.reject(new Error(`目标已是目录：${path}`));
       }
-      parent.children.set(name, { type: "file", contents: base64, encoding: "base64" });
+      parent.children.set(name, {
+        type: "file",
+        contents: base64,
+        encoding: "base64",
+      });
       return Promise.resolve();
     },
     readBinaryFile(path, limit) {
@@ -455,10 +497,15 @@ export function createDemoHost(): DemoHost {
         return Promise.reject(new Error(`文件不存在：${path}`));
       }
       // 文本文件也按原始字节回 base64：宿主侧只认"文件"，不区分作者写的类型。
-      const base64 = node.encoding === "base64" ? node.contents : textToBase64(node.contents);
+      const base64 =
+        node.encoding === "base64"
+          ? node.contents
+          : textToBase64(node.contents);
       const bytes = Math.floor((base64.length * 3) / 4);
       if (limit !== undefined && bytes > limit) {
-        return Promise.reject(new Error(`文件超过单包上限（${limit} 字节）：${path}`));
+        return Promise.reject(
+          new Error(`文件超过单包上限（${limit} 字节）：${path}`),
+        );
       }
       return Promise.resolve(base64);
     },
@@ -477,14 +524,18 @@ export function createDemoHost(): DemoHost {
         }
       };
       walk(node, "");
-      return Promise.resolve(names.sort((left, right) => left.localeCompare(right)));
+      return Promise.resolve(
+        names.sort((left, right) => left.localeCompare(right)),
+      );
     },
     dropToolStaging(path) {
       // 与 Rust 侧同一条纪律：只接受 `<…>/versions/<目录>`。
       // 删目录不可逆，宁可让它窄到只能干"清理本次安装"这一件事。
       const segments = normalizeKey(path);
       if (segments[segments.length - 2] !== "versions") {
-        return Promise.reject(new Error(`只允许清理 versions 下的暂存目录：${path}`));
+        return Promise.reject(
+          new Error(`只允许清理 versions 下的暂存目录：${path}`),
+        );
       }
       if (nodeAt(segments) === undefined) {
         return Promise.reject(new Error(`暂存目录不存在：${path}`));
@@ -518,17 +569,23 @@ export function createDemoHost(): DemoHost {
         const segments = normalizeKey(dir);
         const node = nodeAt(segments);
         const manifest = nodeAt([...segments, "manifest.json"]);
-        const staging = segments.at(-1)?.startsWith(".staging-") === true
-          && segments.at(-2) === "versions" && segments.at(-3) === input.toolId;
+        const staging =
+          segments.at(-1)?.startsWith(".staging-") === true &&
+          segments.at(-2) === "versions" &&
+          segments.at(-3) === input.toolId;
         // 按解析后的 id 认领，不按字面量匹配：作者用别的排版写清单（`"id" : "x"`）
         // 时，字符串包含判断会漏掉，卸载就留下一个再没人能清的目录。
         let owns = false;
         if (node?.type === "dir" && manifest?.type === "file") {
           try {
             const parsed: unknown = JSON.parse(manifest.contents);
-            owns = !!parsed && typeof parsed === "object"
-              && (parsed as Record<string, unknown>)["id"] === input.toolId;
-          } catch { owns = false; }
+            owns =
+              !!parsed &&
+              typeof parsed === "object" &&
+              (parsed as Record<string, unknown>)["id"] === input.toolId;
+          } catch {
+            owns = false;
+          }
         }
         if (!owns && !(staging && node?.type === "dir")) {
           skippedDirs.push(dir);
@@ -537,11 +594,25 @@ export function createDemoHost(): DemoHost {
         remove(segments);
         removedDirs.push(dir);
       }
-      const dataSegments = ["%LOCALAPPDATA%", "com.aaw.desktop", "tools", "storage", input.owner, `${input.toolId}.json`];
+      const dataSegments = [
+        "%LOCALAPPDATA%",
+        "com.aaw.desktop",
+        "tools",
+        "storage",
+        input.owner,
+        `${input.toolId}.json`,
+      ];
       const removedData = nodeAt(dataSegments)?.type === "file";
       if (removedData) remove(dataSegments);
       // 工具存的密钥：与数据文件同一个根，按工具 id 一个 json。
-      const secretSegments = ["%LOCALAPPDATA%", "com.aaw.desktop", "tools", "secrets", input.owner, `${input.toolId}.json`];
+      const secretSegments = [
+        "%LOCALAPPDATA%",
+        "com.aaw.desktop",
+        "tools",
+        "secrets",
+        input.owner,
+        `${input.toolId}.json`,
+      ];
       const removedSecrets = nodeAt(secretSegments)?.type === "file";
       if (removedSecrets) remove(secretSegments);
       // 上一版清单同样落在一个独立目录里，卸载后没有任何记录指它。预览环境
@@ -551,8 +622,17 @@ export function createDemoHost(): DemoHost {
       const removedBackup = nodeAt(backupSegments)?.type === "dir";
       if (removedBackup) remove(backupSegments);
       // 预览环境是一棵内存树，`removeAt` 不会失败：没有"该删但没删掉"这一类。
-      if (input.stage) stagedRemovals.set(`${input.owner}/${input.toolId}`, staged);
-      return Promise.resolve({ removedDirs, skippedDirs, failedDirs: [], removedData, removedBackup, removedSecrets, staged: input.stage === true });
+      if (input.stage)
+        stagedRemovals.set(`${input.owner}/${input.toolId}`, staged);
+      return Promise.resolve({
+        removedDirs,
+        skippedDirs,
+        failedDirs: [],
+        removedData,
+        removedBackup,
+        removedSecrets,
+        staged: input.stage === true,
+      });
     },
     finishToolPurge(toolId, owner, commit) {
       const key = `${owner}/${toolId}`;
@@ -569,7 +649,11 @@ export function createDemoHost(): DemoHost {
     pruneToolVersions() {
       // 预览环境没有安装记录，也就没有"谁引用了哪份副本"这回事。按路径猜着删
       // 会把演示里的工具删掉，所以一律回空报告：真回收只在桌面宿主发生。
-      return Promise.resolve<ToolPruneReport>({ removed: [], kept: [], skipped: [] });
+      return Promise.resolve<ToolPruneReport>({
+        removed: [],
+        kept: [],
+        skipped: [],
+      });
     },
     moveToolPath(from, to) {
       const sourceSegments = normalizeKey(from);
@@ -578,8 +662,13 @@ export function createDemoHost(): DemoHost {
       if (node === undefined) {
         return Promise.reject(new Error(`源路径不存在：${from}`));
       }
-      if (node.type === "dir" && nodeAt([...sourceSegments, "manifest.json"]) === undefined) {
-        return Promise.reject(new Error(`只允许移动工具项目目录（缺少 manifest.json）：${from}`));
+      if (
+        node.type === "dir" &&
+        nodeAt([...sourceSegments, "manifest.json"]) === undefined
+      ) {
+        return Promise.reject(
+          new Error(`只允许移动工具项目目录（缺少 manifest.json）：${from}`),
+        );
       }
       if (nodeAt(targetSegments) !== undefined) {
         return Promise.reject(new Error(`目标已经存在：${to}`));
@@ -646,7 +735,9 @@ export function isTauriEnv(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export function createHostRuntime(invoke: NativeInvoke = defaultInvoke): HostRuntime {
+export function createHostRuntime(
+  invoke: NativeInvoke = defaultInvoke,
+): HostRuntime {
   if (isTauriEnv()) return createTauriHost(invoke);
   if (import.meta.env.DEV && !import.meta.env.VITEST) return createBridgeHost();
   return createDemoHost();

@@ -260,6 +260,7 @@ pub fn run() {
             // 工具载体。P3 之后这里只有一份实现：没有第二种载体可以对照了。
             tools::tools_open,
             tools::tools_panel_layout,
+            tools::window_chrome::tools_window_caption,
             tools::tools_panel_close,
             tools::tools_write_archive,
             tools::tools_host_info,
@@ -282,11 +283,13 @@ pub fn run() {
             tools::guide::tools_guide_load,
             tools::guide::tools_guide_save,
             tools::guide::tools_guide_reset,
+            tools::guide::tools_guide_set_module,
             tools::guide::tools_guide_dirty,
             tools::guide::tools_guide_theme,
             tools::guide::tools_guide_close,
             tools::guide::tools_guide_open_url,
             tools::guide::tools_guide_runtime_text,
+            tools::guide::tools_guide_runtime_modules,
             // 工具目录解析（工具库位置固定跟着数据目录，不再单独设置）
             tools::location::tools_root_dir,
             codeagent_history::agent_history_evidence,
