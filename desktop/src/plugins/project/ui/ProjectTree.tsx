@@ -253,14 +253,14 @@ function ProjectNodeRow({
   isPinned,
   isExpanded,
   isSelected,
-  sessionCount,
+  sessions,
   menu,
 }: {
   readonly path: string;
   readonly isPinned: boolean;
   readonly isExpanded: boolean;
   readonly isSelected: boolean;
-  readonly sessionCount: number;
+  readonly sessions: readonly SessionSummary[] | undefined;
   readonly menu: SidebarMenuApi;
 }) {
   const projectService = useProject();
@@ -271,6 +271,7 @@ function ProjectNodeRow({
   const toggleExpanded = useProjectSidebarValue((state) => state.toggleExpanded);
   const config = useWorkspaceValue((state) => state.projectFolders?.[pathKey(path)]);
   const name = useProjectName(path);
+  const sessionCount = sessions?.length ?? 0;
   const row = useRef<HTMLDivElement>(null);
   const hoverTimer = useRef<number>(0);
   const [card, setCard] = useState<{ left: number; top: number }>();
@@ -526,6 +527,9 @@ function ProjectNodeRow({
           {name}
         </span>
       </NavigationRow>
+      {!isExpanded && (
+        <CollapsedProjectActivity path={path} sessions={sessions} />
+      )}
       {/* 收起后保留按钮的聚焦能力，菜单关闭时可以归还焦点并露出操作。 */}
       <div className="flex max-w-0 shrink-0 items-center gap-1 overflow-hidden group-hover/project-row:max-w-none group-hover/project-row:overflow-visible group-focus-within/project-row:max-w-none group-focus-within/project-row:overflow-visible [@media(hover:none)]:max-w-none [@media(hover:none)]:overflow-visible">
         <IconButton iconSize="compact"
@@ -714,6 +718,44 @@ function SessionActivityBadge({
     default:
       return null;
   }
+}
+
+function CollapsedProjectActivity({
+  path,
+  sessions,
+}: {
+  readonly path: string;
+  readonly sessions: readonly SessionSummary[] | undefined;
+}) {
+  const agentKey = useCatalogOwner();
+  const isArchived = useArchiveFilter();
+  const groups = useSessionGroups(path);
+  const sessionIds = arrangeSessionChildren(sessions ?? [], groups, (id) =>
+    isArchived(path, id),
+  ).flatMap((item) =>
+    item.kind === "session"
+      ? [item.session.id]
+      : item.members.map(({ session }) => session.id),
+  );
+  const activity = useProjectActivity(({ entries }) => {
+    let running: SessionActivityState["entries"][string] | undefined;
+    for (const id of sessionIds) {
+      const entry = entries[sessionActivityKey(path, id, agentKey)];
+      if (entry?.status === "completed" && entry.unread) return entry;
+      if (entry?.status === "running") running ??= entry;
+    }
+    return running;
+  });
+  if (!activity) return null;
+  return (
+    <span className="mr-1 flex ui-icon-16 shrink-0 items-center justify-center">
+      {activity.status === "running" ? (
+        <SessionRunningIndicator />
+      ) : (
+        <SessionActivityBadge activity={activity} placement="marker" />
+      )}
+    </span>
+  );
 }
 
 /** 会话的置顶判定（订阅单一键的 includes 布尔，避免整组数组订阅）。 */
@@ -1713,7 +1755,7 @@ function ProjectsView({
           isPinned={isPinned}
           isExpanded={isExpanded}
           isSelected={isSelected}
-          sessionCount={sessions?.length ?? 0}
+          sessions={sessions}
           menu={menu}
         />
         <TreeBranch open={isExpanded}>
