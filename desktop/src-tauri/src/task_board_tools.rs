@@ -7,7 +7,7 @@
 use crate::browser::mcp::{bearer_token, negotiate_protocol_version, random_id, read_http_request};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
@@ -19,7 +19,30 @@ const SERVER_NAME: &str = "aaw-task-board";
 const CALL_EVENT: &str = "aaw://task-board-tool-call";
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const FALLBACK_PROTOCOL_VERSION: &str = "2025-06-18";
-const INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，用 task_set_dates 排期，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
+const SESSION_INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，用 task_set_dates 排期，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
+const BOARD_INSTRUCTIONS: &str = "你是任务看板内置的事务助理，可使用全局看板工具（board_*）查询、新建、更新、排期、移动任务及代派给 Agent。常规整理直接执行并简明汇报；禁止删除任务；批量派发（2 条及以上）或任务未挂项目时先列清单请用户确认。";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolScope {
+    Session,
+    Board,
+}
+
+impl ToolScope {
+    fn from_arg(scope: Option<&str>) -> Self {
+        match scope {
+            Some("board") => Self::Board,
+            _ => Self::Session,
+        }
+    }
+
+    fn instructions(self) -> &'static str {
+        match self {
+            Self::Session => SESSION_INSTRUCTIONS,
+            Self::Board => BOARD_INSTRUCTIONS,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,7 +69,7 @@ struct Reply {
 #[derive(Default)]
 struct Inner {
     url: Mutex<Option<String>>,
-    tokens: Mutex<HashSet<String>>,
+    tokens: Mutex<HashMap<String, ToolScope>>,
     pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
 }
 
@@ -58,6 +81,7 @@ pub struct TaskBoardToolsHost(Arc<Inner>);
 pub async fn task_board_tools_bind(
     app: AppHandle,
     state: State<'_, TaskBoardToolsHost>,
+    scope: Option<String>,
 ) -> Result<TaskBoardToolsEndpoint, String> {
     let inner = state.0.clone();
     let url = {
@@ -89,7 +113,11 @@ pub async fn task_board_tools_bind(
         }
     };
     let token = random_id(32)?;
-    inner.tokens.lock().await.insert(token.clone());
+    inner
+        .tokens
+        .lock()
+        .await
+        .insert(token.clone(), ToolScope::from_arg(scope.as_deref()));
     Ok(TaskBoardToolsEndpoint {
         name: SERVER_NAME.into(),
         url,
@@ -126,15 +154,14 @@ async fn serve(mut stream: TcpStream, inner: &Inner, app: &AppHandle) -> Result<
         return Ok(());
     };
     let token = bearer_token(&headers);
-    let authorized = match token.as_ref() {
-        Some(token) => inner.tokens.lock().await.contains(token),
-        None => false,
+    let scope = match token.as_ref() {
+        Some(token) => inner.tokens.lock().await.get(token).copied(),
+        None => None,
     };
     let request = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let response = if !authorized {
-        Some(rpc_error(Value::Null, -32001, "UNAUTHORIZED"))
-    } else {
-        match respond(&request) {
+    let response = match scope {
+        None => Some(rpc_error(Value::Null, -32001, "UNAUTHORIZED")),
+        Some(scope) => match respond(&request, scope) {
             Step::Reply(reply) => reply,
             Step::Call {
                 id,
@@ -144,7 +171,7 @@ async fn serve(mut stream: TcpStream, inner: &Inner, app: &AppHandle) -> Result<
                 let token = token.unwrap_or_default();
                 Some(call(inner, app, id, token, name, arguments).await)
             }
-        }
+        },
     };
     let reply = match response {
         Some(body) => {
@@ -209,7 +236,7 @@ enum Step {
 }
 
 /// 处理一条 JSON-RPC 消息。
-fn respond(request: &Value) -> Step {
+fn respond(request: &Value, scope: ToolScope) -> Step {
     let Some(id) = request.get("id").cloned() else {
         return Step::Reply(None);
     };
@@ -225,17 +252,17 @@ fn respond(request: &Value) -> Step {
                     .unwrap_or_else(|_| FALLBACK_PROTOCOL_VERSION.into()),
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": SERVER_NAME, "version": "1.0"},
-                "instructions": INSTRUCTIONS,
+                "instructions": scope.instructions(),
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools()}),
+        "tools/list" => json!({"tools": tools(scope)}),
         "tools/call" => {
             let name = request
                 .pointer("/params/name")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if !tools().iter().any(|tool| tool["name"] == name) {
+            if !tools(scope).iter().any(|tool| tool["name"] == name) {
                 return Step::Reply(Some(rpc_error(id, -32602, "UNKNOWN_TOOL")));
             }
             let arguments = request
@@ -253,7 +280,14 @@ fn respond(request: &Value) -> Step {
     Step::Reply(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
 }
 
-fn tools() -> Vec<Value> {
+fn tools(scope: ToolScope) -> Vec<Value> {
+    match scope {
+        ToolScope::Session => session_tools(),
+        ToolScope::Board => board_tools(),
+    }
+}
+
+fn session_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "task_view",
@@ -311,6 +345,105 @@ fn tools() -> Vec<Value> {
     ]
 }
 
+fn board_tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "board_list_tasks",
+            "description": "按条件查询看板任务（含 id、标题、列、项目、日期、逾期标记与关联会话实时状态）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "column": {"type": "string", "enum": ["todo", "doing", "done", "open"], "description": "按列筛选；open 表示未完成（待办+进行中）"},
+                    "project": {"type": "string", "description": "按项目名或路径筛选；传 none 表示仅看未挂项目的任务"},
+                    "overdueOnly": {"type": "boolean", "description": "仅看已逾期的未完成任务"},
+                    "dueFrom": {"type": "string", "description": "截止日起始 YYYY-MM-DD（含）"},
+                    "dueTo": {"type": "string", "description": "截止日结束 YYYY-MM-DD（含）"},
+                    "query": {"type": "string", "description": "标题或备注关键词"},
+                },
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "board_get_task",
+            "description": "按 taskId 查看单条任务的完整备注与关联会话列表。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": {"type": "string", "description": "任务 ID"},
+                },
+                "required": ["taskId"],
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "board_list_projects",
+            "description": "列出桌面端已知项目（名称、路径、未完成任务数），用于给任务准确归类项目。",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "board_create_task",
+            "description": "在看板上新建一条任务。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "任务标题，一句话"},
+                    "notes": {"type": "string", "description": "补充说明（可选）"},
+                    "project": {"type": "string", "description": "所属项目路径或名称；留空表示不挂项目"},
+                    "column": {"type": "string", "enum": ["todo", "doing", "done"], "description": "目标列，默认 todo"},
+                    "dueDate": {"type": "string", "description": "截止日 YYYY-MM-DD（可选）"},
+                    "startDate": {"type": "string", "description": "开始日 YYYY-MM-DD（可选，需同时给截止日）"},
+                },
+                "required": ["title"],
+            },
+        }),
+        json!({
+            "name": "board_update_task",
+            "description": "更新指定任务的标题、备注、所属项目或日期（未传字段保持不变；clearDates 为 true 时清除日期）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": {"type": "string", "description": "任务 ID"},
+                    "title": {"type": "string", "description": "新标题"},
+                    "notes": {"type": "string", "description": "备注内容"},
+                    "notesMode": {"type": "string", "enum": ["append", "replace"], "description": "append 追加（默认），replace 整体改写"},
+                    "project": {"type": "string", "description": "所属项目路径或名称；传空字符串或 none 取消项目归属"},
+                    "dueDate": {"type": "string", "description": "截止日 YYYY-MM-DD"},
+                    "startDate": {"type": "string", "description": "开始日 YYYY-MM-DD（需有截止日）"},
+                    "clearDates": {"type": "boolean", "description": "为 true 时清除起止日期"},
+                },
+                "required": ["taskId"],
+            },
+        }),
+        json!({
+            "name": "board_move_task",
+            "description": "把指定任务移动到目标列或调整列内顺序（置顶 / 置底 / 插到某任务前）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": {"type": "string", "description": "任务 ID"},
+                    "column": {"type": "string", "enum": ["todo", "doing", "done"], "description": "目标列（缺省保留当前列）"},
+                    "position": {"type": "string", "enum": ["top", "bottom"], "description": "放到列顶或列底（默认 top）"},
+                    "beforeId": {"type": "string", "description": "放到指定任务之前（优先于 position）"},
+                },
+                "required": ["taskId"],
+            },
+        }),
+        json!({
+            "name": "board_dispatch_task",
+            "description": "把指定任务新建会话派给项目 Agent 处理（与看板上点「新建会话处理」相同）。批量派发或任务未挂项目时应先请用户确认。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "taskId": {"type": "string", "description": "任务 ID"},
+                    "project": {"type": "string", "description": "任务未挂项目时指定的项目路径或名称"},
+                },
+                "required": ["taskId"],
+            },
+        }),
+    ]
+}
+
 fn tool_result(id: Value, text: &str, is_error: bool) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": {
         "content": [{"type": "text", "text": text}],
@@ -326,8 +459,8 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Value {
 mod tests {
     use super::*;
 
-    fn reply(request: Value) -> Value {
-        match respond(&request) {
+    fn reply(request: Value, scope: ToolScope) -> Value {
+        match respond(&request, scope) {
             Step::Reply(Some(reply)) => reply,
             _ => panic!("应直接回复"),
         }
@@ -335,23 +468,36 @@ mod tests {
 
     #[test]
     fn initialize_carries_instructions() {
-        let result = reply(json!({"jsonrpc":"2.0","id":1,"method":"initialize",
-            "params":{"protocolVersion":"2025-03-26"}}));
+        let result = reply(
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize",
+                "params":{"protocolVersion":"2025-03-26"}}),
+            ToolScope::Session,
+        );
         assert_eq!(result["result"]["protocolVersion"], "2025-03-26");
-        assert_eq!(result["result"]["instructions"], INSTRUCTIONS);
+        assert_eq!(result["result"]["instructions"], SESSION_INSTRUCTIONS);
+
+        let board = reply(
+            json!({"jsonrpc":"2.0","id":2,"method":"initialize",
+                "params":{"protocolVersion":"2025-03-26"}}),
+            ToolScope::Board,
+        );
+        assert_eq!(board["result"]["instructions"], BOARD_INSTRUCTIONS);
     }
 
     #[test]
-    fn lists_five_tools() {
-        let list = reply(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
-        let names: Vec<_> = list["result"]["tools"]
+    fn lists_scoped_tools() {
+        let session_list = reply(
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            ToolScope::Session,
+        );
+        let session_names: Vec<_> = session_list["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect();
         assert_eq!(
-            names,
+            session_names,
             [
                 "task_view",
                 "task_update_notes",
@@ -360,13 +506,38 @@ mod tests {
                 "task_create"
             ]
         );
+
+        let board_list = reply(
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            ToolScope::Board,
+        );
+        let board_names: Vec<_> = board_list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            board_names,
+            [
+                "board_list_tasks",
+                "board_get_task",
+                "board_list_projects",
+                "board_create_task",
+                "board_update_task",
+                "board_move_task",
+                "board_dispatch_task",
+            ]
+        );
     }
 
     #[test]
     fn known_tool_calls_go_to_the_frontend() {
-        match respond(&json!({"jsonrpc":"2.0","id":7,"method":"tools/call",
-            "params":{"name":"task_create","arguments":{"title":"写周报"}}}))
-        {
+        match respond(
+            &json!({"jsonrpc":"2.0","id":7,"method":"tools/call",
+                "params":{"name":"task_create","arguments":{"title":"写周报"}}}),
+            ToolScope::Session,
+        ) {
             Step::Call {
                 id,
                 name,
@@ -378,15 +549,27 @@ mod tests {
             }
             Step::Reply(_) => panic!("应交给前端"),
         }
-        let unknown = reply(json!({"jsonrpc":"2.0","id":8,"method":"tools/call",
-            "params":{"name":"other"}}));
+        let cross_scope = reply(
+            json!({"jsonrpc":"2.0","id":8,"method":"tools/call",
+                "params":{"name":"board_list_tasks"}}),
+            ToolScope::Session,
+        );
+        assert_eq!(cross_scope["error"]["code"], -32602);
+        let unknown = reply(
+            json!({"jsonrpc":"2.0","id":9,"method":"tools/call",
+                "params":{"name":"other"}}),
+            ToolScope::Board,
+        );
         assert_eq!(unknown["error"]["code"], -32602);
     }
 
     #[test]
     fn notifications_get_no_reply() {
         assert!(matches!(
-            respond(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})),
+            respond(
+                &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+                ToolScope::Session
+            ),
             Step::Reply(None)
         ));
     }

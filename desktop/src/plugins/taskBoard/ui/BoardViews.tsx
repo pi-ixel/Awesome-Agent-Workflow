@@ -44,6 +44,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import type { ProjectService } from "../../project/service.ts";
 import {
+  assistantWidthBounds,
   columnTasks,
   columnWidth,
   draftProject,
@@ -56,6 +57,8 @@ import {
   type TaskColumn,
   type TaskSessionLink,
 } from "../board/state.ts";
+import { AssistantPane } from "../assistant/AssistantPane.tsx";
+import type { AssistantController } from "../assistant/session.ts";
 import type { DateKey } from "../board/dates.ts";
 import { taskStatus, type ActivityLookup } from "../board/sessionStatus.ts";
 import {
@@ -213,11 +216,13 @@ export function BoardWorkspace({
   project,
   dispatch,
   openSession,
+  assistant,
 }: {
   readonly board: Board;
   readonly project: ProjectService;
   readonly dispatch: Dispatch;
   readonly openSession: OpenSession;
+  readonly assistant?: AssistantController;
 }) {
   const {
     tasks,
@@ -230,6 +235,9 @@ export function BoardWorkspace({
     view,
     calendarMode,
     timelineScale,
+    assistantOpen,
+    assistantWidth,
+    highlightedIds,
   } = useStore(board.store);
   const projects = useProjects(project);
   const lookup = useActivity(project);
@@ -254,120 +262,148 @@ export function BoardWorkspace({
       : undefined;
   const message = viewError || error;
   return (
-    <section
-      aria-label="任务看板"
-      className="flex h-full min-h-0 w-full flex-col"
-    >
-      <PageHeader
-        className="shrink-0 px-6 pt-5 pb-4"
-        title={title}
-        count={
-          visible.filter((task) => task.column !== "done").length || undefined
-        }
-        description={
-          filter.kind === "project" ? (
-            <span className="font-mono">{filter.path}</span>
-          ) : undefined
-        }
-        actions={
-          <SegmentedControl<BoardViewMode>
-            groupLabel="视图"
-            value={view}
-            options={viewOptions}
-            onChange={(next) => board.store.setState({ view: next })}
-          />
-        }
-      />
-      {message && (
-        <p
-          role="alert"
-          className="mx-6 mb-3 shrink-0 text-ui-sm text-danger-ink"
-        >
-          {message}
-        </p>
-      )}
-      {view === "calendar" && (
-        <CalendarView
-          board={board}
-          tasks={visible}
-          today={today}
-          mode={calendarMode}
-          filter={filter}
-          projects={projects}
-          onError={run}
-        />
-      )}
-      {view === "timeline" && (
-        <TimelineView
-          board={board}
-          tasks={visible}
-          today={today}
-          scale={timelineScale}
-          filter={filter}
-          projects={projects}
-          onError={run}
-        />
-      )}
-      {view === "board" && (
-        <div className="min-h-0 flex-1 overflow-x-auto px-6 pb-6">
-          {/* 展开的列按各自宽度排开（可拖右缘调节），收起的列是窄条；多出来的宽度留在右侧，卡片不会被拉得过宽。 */}
-          <div className="flex h-full gap-1">
-            {taskColumns.map((column) => (
-              <BoardColumn
-                key={column}
-                column={column}
-                width={widths[column] ?? columnWidth.default}
-                onWidthChange={(width) =>
-                  board.store.setState(({ widths: current }) => {
-                    const next = { ...current };
-                    if (width === null) delete next[column];
-                    else next[column] = width;
-                    return { widths: next };
-                  })
-                }
-                isCollapsed={collapsed.includes(column)}
-                onCollapsedChange={(isCollapsed) =>
-                  board.store.setState(({ collapsed: current }) => ({
-                    collapsed: taskColumns.filter((item) =>
-                      item === column ? isCollapsed : current.includes(item),
-                    ),
-                  }))
-                }
-                tasks={columnTasks(visible, column)}
-                today={today}
-                board={board}
-                filter={filter}
-                lookup={lookup}
-                showProject={filter.kind === "all"}
-                projects={projects}
-                sending={sending}
-                dispatch={dispatch}
-                dragging={dragging}
-                drop={drop?.column === column ? drop : null}
-                onDragState={setDragging}
-                onDropTarget={setDrop}
-                onError={run}
-                openSession={openSession}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-      {(detailTask || (detail && typeof detail === "object")) && (
-        <TaskDetail
-          key="task-detail"
-          task={detailTask}
-          draft={
-            detail && typeof detail === "object" ? detail : { column: "todo" }
+    <div className="flex h-full min-h-0 w-full">
+      <section
+        aria-label="任务看板"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+      >
+        <PageHeader
+          className="shrink-0 px-6 pt-5 pb-4"
+          title={title}
+          count={
+            visible.filter((task) => task.column !== "done").length || undefined
           }
-          today={today}
+          description={
+            filter.kind === "project" ? (
+              <span className="font-mono">{filter.path}</span>
+            ) : undefined
+          }
+          actions={
+            <div className="flex items-center gap-2">
+              <SegmentedControl<BoardViewMode>
+                groupLabel="视图"
+                value={view}
+                options={viewOptions}
+                onChange={(next) => board.store.setState({ view: next })}
+              />
+              {assistant && (
+                <ActionButton
+                  tone={assistantOpen ? "primary" : "secondary"}
+                  size="compact"
+                  leadingIcon={<SparklesIcon className="ui-icon-14" />}
+                  aria-pressed={assistantOpen}
+                  onClick={() =>
+                    board.store.setState({ assistantOpen: !assistantOpen })
+                  }
+                >
+                  事务助理
+                </ActionButton>
+              )}
+            </div>
+          }
+        />
+        {message && (
+          <p
+            role="alert"
+            className="mx-6 mb-3 shrink-0 text-ui-sm text-danger-ink"
+          >
+            {message}
+          </p>
+        )}
+        {view === "calendar" && (
+          <CalendarView
+            board={board}
+            tasks={visible}
+            today={today}
+            mode={calendarMode}
+            filter={filter}
+            projects={projects}
+            onError={run}
+          />
+        )}
+        {view === "timeline" && (
+          <TimelineView
+            board={board}
+            tasks={visible}
+            today={today}
+            scale={timelineScale}
+            filter={filter}
+            projects={projects}
+            onError={run}
+          />
+        )}
+        {view === "board" && (
+          <div className="min-h-0 flex-1 overflow-x-auto px-6 pb-6">
+            {/* 展开的列按各自宽度排开（可拖右缘调节），收起的列是窄条；多出来的宽度留在右侧，卡片不会被拉得过宽。 */}
+            <div className="flex h-full gap-1">
+              {taskColumns.map((column) => (
+                <BoardColumn
+                  key={column}
+                  column={column}
+                  width={widths[column] ?? columnWidth.default}
+                  onWidthChange={(width) =>
+                    board.store.setState(({ widths: current }) => {
+                      const next = { ...current };
+                      if (width === null) delete next[column];
+                      else next[column] = width;
+                      return { widths: next };
+                    })
+                  }
+                  isCollapsed={collapsed.includes(column)}
+                  onCollapsedChange={(isCollapsed) =>
+                    board.store.setState(({ collapsed: current }) => ({
+                      collapsed: taskColumns.filter((item) =>
+                        item === column ? isCollapsed : current.includes(item),
+                      ),
+                    }))
+                  }
+                  tasks={columnTasks(visible, column)}
+                  today={today}
+                  board={board}
+                  filter={filter}
+                  lookup={lookup}
+                  showProject={filter.kind === "all"}
+                  projects={projects}
+                  sending={sending}
+                  highlightedIds={highlightedIds}
+                  dispatch={dispatch}
+                  dragging={dragging}
+                  drop={drop?.column === column ? drop : null}
+                  onDragState={setDragging}
+                  onDropTarget={setDrop}
+                  onError={run}
+                  openSession={openSession}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+        {(detailTask || (detail && typeof detail === "object")) && (
+          <TaskDetail
+            key="task-detail"
+            task={detailTask}
+            draft={
+              detail && typeof detail === "object" ? detail : { column: "todo" }
+            }
+            today={today}
+            board={board}
+            project={project}
+            dispatch={dispatch}
+            openSession={openSession}
+          />
+        )}
+      </section>
+      {assistant && assistantOpen && (
+        <AssistantPane
           board={board}
+          assistant={assistant}
           project={project}
-          dispatch={dispatch}
-          openSession={openSession}
+          width={assistantWidth ?? assistantWidthBounds.default}
+          onWidthChange={(next) => board.store.setState({ assistantWidth: next })}
+          onClose={() => board.store.setState({ assistantOpen: false })}
         />
       )}
-    </section>
+    </div>
   );
 }
 
@@ -385,6 +421,7 @@ function BoardColumn({
   showProject,
   projects,
   sending,
+  highlightedIds,
   dispatch,
   dragging,
   drop,
@@ -407,6 +444,7 @@ function BoardColumn({
   readonly showProject: boolean;
   readonly projects: ReturnType<typeof useProjects>;
   readonly sending: readonly string[];
+  readonly highlightedIds: readonly string[];
   readonly dispatch: Dispatch;
   readonly dragging: string | null;
   readonly drop: DropTarget | null;
@@ -561,6 +599,7 @@ function BoardColumn({
                 projects={projects}
                 showProject={showProject}
                 isSending={sending.includes(task.id)}
+                isHighlighted={highlightedIds.includes(task.id)}
                 dispatch={dispatch}
                 isDragging={dragging === task.id}
                 onDragState={onDragState}
@@ -604,6 +643,7 @@ function TaskCard({
   projects,
   showProject,
   isSending,
+  isHighlighted,
   dispatch,
   isDragging,
   onDragState,
@@ -617,6 +657,7 @@ function TaskCard({
   readonly projects: ReturnType<typeof useProjects>;
   readonly showProject: boolean;
   readonly isSending: boolean;
+  readonly isHighlighted: boolean;
   readonly dispatch: Dispatch;
   readonly isDragging: boolean;
   readonly onDragState: (id: string | null) => void;
@@ -708,7 +749,7 @@ function TaskCard({
             side: "bottom",
           });
         }}
-        className={`group relative flex cursor-pointer flex-col gap-1 rounded-popover border border-line bg-surface px-3 py-2.5 transition-[border-color,opacity] hover:border-line-strong ${isDragging ? "opacity-40" : ""}`}
+        className={`group relative flex cursor-pointer flex-col gap-1 rounded-popover border bg-surface px-3 py-2.5 transition-[border-color,box-shadow,opacity] ${isHighlighted ? "border-focus-ring ring-1 ring-focus-ring/40" : "border-line hover:border-line-strong"} ${isDragging ? "opacity-40" : ""}`}
       >
         <div className="flex items-start">
           <NavigationRow

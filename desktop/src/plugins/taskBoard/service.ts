@@ -1,3 +1,4 @@
+import type { McpServer } from "../../contracts/acp/protocol.ts";
 import type { Board, TaskSessionLink } from "./board/state.ts";
 
 import type {} from "cordis";
@@ -18,4 +19,12 @@ export interface TaskBoardService extends Omit<Board, "dispose"> {
   openSession(
     link: Pick<TaskSessionLink, "workspacePath" | "agentKey" | "sessionId">,
   ): Promise<void>;
+  /**
+   * 领取全局看板 MCP 端点（供看板事务助理或未来的全职管家挂载）。
+   * 桌面端外或宿主不支持时返回 undefined。
+   */
+  bindBoardTools?: () => Promise<{
+    readonly server: McpServer;
+    readonly release: () => Promise<void>;
+  }>;
 }

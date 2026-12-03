@@ -22,6 +22,7 @@ import { MarkdownView } from "../../../../shared/ui/MarkdownView.tsx";
 import { Disclosure } from "../../../../shared/ui/Disclosure.tsx";
 import { Callout } from "../../../../shared/ui/Callout.tsx";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
+import { ColumnResizer } from "../../../../shared/ui/controls/ColumnResizer.tsx";
 import { Spinner } from "../../../../shared/ui/controls.tsx";
 import { composerFieldClass } from "../../../../shared/ui/inputStyles.ts";
 import {
@@ -200,6 +201,8 @@ function EmbeddedWorkingIndicator({
   );
 }
 
+const embeddedComposerHeightBounds = { default: 84, min: 60, max: 360 } as const;
+
 function BoundEmbeddedSession({
   store,
   target,
@@ -207,6 +210,9 @@ function BoundEmbeddedSession({
   emptyText,
   header,
   headerActions,
+  hideHeader,
+  runningText,
+  ariaLabel,
   send,
   cancel,
 }: EmbeddedSessionProps & {
@@ -219,6 +225,10 @@ function BoundEmbeddedSession({
   const connectionFailure = useStore(store, (s) => s.connectionFailure);
   const turnStartedAt = isRunning ? currentTurnStartedAt(items) : null;
   const [draft, setDraft] = useState("");
+  const [composerHeight, setComposerHeight] = useState<number>(
+    embeddedComposerHeightBounds.default,
+  );
+  const composerBoxRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickBottomRef = useRef(true);
 
@@ -240,16 +250,16 @@ function BoundEmbeddedSession({
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-base"
-      aria-label="AI 编辑对话"
+      aria-label={ariaLabel ?? "AI 编辑对话"}
     >
-      {(header || headerActions || isRunning) && (
+      {!hideHeader && (header || headerActions || isRunning) && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
           <div className="min-w-0 flex-1">{header}</div>
           <div className="flex shrink-0 items-center gap-2">
             {isRunning && (
               <span className="inline-flex shrink-0 items-center gap-1.5 text-ui-xs text-ink-mute">
                 <Spinner className="ui-icon-14" />
-                <span>AI 正在编辑…</span>
+                <span>{runningText ?? "AI 正在编辑…"}</span>
               </span>
             )}
             {headerActions}
@@ -285,12 +295,35 @@ function BoundEmbeddedSession({
           </>
         )}
       </div>
+      <ColumnResizer
+        axis="y"
+        growDirection="start"
+        label="调整输入框高度"
+        hint="拖动调整输入框高度，双击恢复默认"
+        defaultWidthPx={embeddedComposerHeightBounds.default}
+        minPx={embeddedComposerHeightBounds.min}
+        maxPx={embeddedComposerHeightBounds.max}
+        paneRef={composerBoxRef}
+        readWidth={() =>
+          composerBoxRef.current?.getBoundingClientRect().height ??
+          composerHeight
+        }
+        onPreviewWidth={(next) => {
+          if (composerBoxRef.current)
+            composerBoxRef.current.style.height = `${next}px`;
+        }}
+        onCommitWidth={(next) => setComposerHeight(Math.round(next))}
+        onReset={() => setComposerHeight(embeddedComposerHeightBounds.default)}
+      />
       <div className="shrink-0 border-t border-line p-2.5">
-        <div className="flex items-end gap-2 rounded-control border border-line bg-surface px-2.5 py-2">
+        <div
+          ref={composerBoxRef}
+          style={{ height: composerHeight }}
+          className="flex items-end gap-2 rounded-control border border-line bg-surface px-2.5 py-2"
+        >
           <textarea
-            className={`${composerFieldClass} max-h-28 min-h-9 flex-1 resize-none text-ui-sm leading-5 outline-none focus:outline-none`}
+            className={`${composerFieldClass} h-full min-h-0 flex-1 resize-none overflow-y-auto text-ui-sm leading-5 outline-none focus:outline-none`}
             aria-label="向 AI 补充修改要求"
-            rows={2}
             value={draft}
             placeholder={
               placeholder ?? "继续告诉 AI 怎么改（Enter 发送，Shift+Enter 换行）"

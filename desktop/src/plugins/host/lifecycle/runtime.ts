@@ -304,8 +304,13 @@ export class DesktopHost implements HostService {
       : undefined;
     this.taskBoardTools = isTauriEnv()
       ? {
-          bind: () =>
-            this.resources.run(() => this.invoke("task_board_tools_bind")),
+          bind: (scope) =>
+            this.resources.run(() =>
+              this.invoke(
+                "task_board_tools_bind",
+                scope ? { scope } : undefined,
+              ),
+            ),
           unbind: (token) =>
             this.resources.run(() =>
               this.invoke("task_board_tools_unbind", { token }),

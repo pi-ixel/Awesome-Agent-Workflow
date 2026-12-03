@@ -530,10 +530,12 @@ export interface TaskBoardToolCall {
   readonly arguments: Readonly<Record<string, unknown>>;
 }
 
+export type TaskBoardToolScope = "session" | "board";
+
 /** 任务看板 MCP（task_board_tools.rs）：本机端点只做传输，工具在前端执行。 */
 export interface TaskBoardToolsHost {
-  /** 为一个会话领取令牌（首次调用时启动端点）。 */
-  bind(): Promise<VisualGuideEndpoint>;
+  /** 为一个会话领取令牌（首次调用时启动端点）；默认 session，看板助理用 board。 */
+  bind(scope?: TaskBoardToolScope): Promise<VisualGuideEndpoint>;
   unbind(token: string): Promise<void>;
   listen(receive: (call: TaskBoardToolCall) => void): Promise<() => void>;
   reply(callId: string, text: string, isError: boolean): Promise<void>;
