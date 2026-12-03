@@ -123,20 +123,6 @@
   text-decoration: none;
 }
 
-.markdown-table :is(td, th) code {
-  white-space: nowrap;
-}
-.markdown-table tbody td:first-child {
-  font-weight: 650;
-}
-.markdown-table [data-markdown-number] {
-  font-family: "JetBrains Mono Variable", var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.markdown-table td[data-markdown-long] {
-  min-inline-size: 190px;
-}
 .markdown-diagram-grid {
   background-image: radial-gradient(
     var(--color-line-strong) 1px,

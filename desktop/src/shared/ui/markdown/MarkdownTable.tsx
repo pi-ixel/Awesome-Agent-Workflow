@@ -153,7 +153,7 @@ function TablePreviewDialog({
       <div className="min-h-0 flex-1 p-3">
         <div tabIndex={0} aria-label="预览表格滚动" className="h-full overflow-auto rounded-popover border border-line bg-surface focus-visible:keyboard-focus-marker">
           <table
-            className="markdown-table w-max min-w-full border-separate border-spacing-0 text-ui-base [&_th]:sticky [&_th]:top-0 [&_th]:z-10"
+            className="w-max min-w-full border-separate border-spacing-0 text-ui-base [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-surface"
             {...tableProps}
           >
             {children}
@@ -257,11 +257,11 @@ export function MarkdownTable({
   const closePreview = useCallback(() => setPreviewOpen(false), []);
 
   return (
-    <div className="group/table my-4 flex w-full min-w-0 flex-col overflow-hidden rounded-popover border border-line bg-surface">
+    <div className="group/table my-3 flex w-full min-w-0 flex-col gap-2">
       <div
         data-markdown-count-ignore
         data-file-find-ignore
-        className="flex flex-wrap items-center justify-between gap-1 border-b border-line px-2.5 py-1"
+        className="flex flex-wrap items-center justify-between gap-1"
       >
         <span className="markdown-mono whitespace-nowrap text-ui-caption text-ink-mute">
           {String(rows)} 行 · {String(columns)} 列
@@ -320,7 +320,7 @@ export function MarkdownTable({
           </IconButton>
         </div>
       </div>
-      <div className="relative w-full overflow-hidden">
+      <div className="relative w-full overflow-hidden rounded-popover border border-line">
         <div
           ref={scrollViewportRef}
           role="region"
@@ -331,7 +331,7 @@ export function MarkdownTable({
         >
           <table
             ref={setTable}
-            className="markdown-table w-max min-w-full border-separate border-spacing-0 text-ui-base"
+            className="w-max min-w-full border-separate border-spacing-0 text-ui-base"
             {...props}
           >
             {children}
