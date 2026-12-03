@@ -9,7 +9,7 @@ it("浏览器插件注册本机 HTML 和网页地址的打开方式", () => {
   const register = vi.fn();
   const ctx = {
     host: { browser: { isLocalHtmlAvailable: () => true } },
-    workbench: { register },
+    workbench: { register, registerExit: vi.fn() },
     effect: (callback: () => unknown, name: string) => {
       if (name === "browser:path-resolver") callback();
     },
@@ -66,6 +66,7 @@ describe("TD-024-A02 原生即时接管后的 ACP 后台取消", () => {
       },
       workbench: {
         register: vi.fn(),
+        registerExit: vi.fn(),
         navigation: {
           getState: () => ({ contextPath: "C:/workspace" }),
         },
@@ -138,6 +139,7 @@ describe("TD-026-B01 Browser Workbench 元素引用接线", () => {
       },
       workbench: {
         register: vi.fn(),
+        registerExit: vi.fn(),
         navigation: {
           getState: () => ({ contextPath: "C:/workspace" }),
         },

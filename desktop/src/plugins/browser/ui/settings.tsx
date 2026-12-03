@@ -17,6 +17,7 @@ export interface BrowserSettingsSession {
     readonly enabled: boolean;
     readonly isSaving: boolean;
     readonly toggle: (enabled: boolean) => Promise<void>;
+    readonly flush?: () => Promise<void>;
   };
 }
 

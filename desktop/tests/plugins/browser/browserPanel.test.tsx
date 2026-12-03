@@ -151,10 +151,41 @@ describe("浏览器标签恢复存储", () => {
     await waitFor(() => expect(createTab).toHaveBeenCalledOnce());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
     expect(saveRestore).not.toHaveBeenCalled();
-    resolveTab(tab);
+    resolveTab({ ...tab, committedUrl: "about:blank" });
+    await screen.findByRole("button", { name: "关闭标签 tab-1" });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+    expect(saveRestore).not.toHaveBeenCalled();
+  });
+
+  it("按原顺序显示页签，先加载上次选中的网页，再按点击加载其他网页", async () => {
+    const fake = host();
+    const live = spaceWithTab();
+    const urls = ["https://first.test/", "https://second.test/", "https://third.test/"];
+    fake.createSpace = vi.fn().mockResolvedValue({ ...live, tabs: [] });
+    fake.readRestore = vi.fn().mockResolvedValue({
+      epoch: "", revision: "saved", urls, activeIndex: 1,
+    });
+    const createTab = vi.fn<BrowserHost["createTab"]>((_, url) => Promise.resolve({
+      ...live.tabs[0]!, committedUrl: url, tabId: "tab-" + urls.indexOf(url),
+    }));
+    const saveRestore = vi.fn().mockResolvedValue({ epoch: "", revision: "updated", urls, activeIndex: 2 });
+    fake.createTab = createTab;
+    fake.saveRestore = saveRestore;
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    const first = await screen.findByRole("button", { name: "first.test" });
+    const second = screen.getByRole("button", { name: "second.test" });
+    const third = screen.getByRole("button", { name: "third.test" });
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(second.compareDocumentPosition(third) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(second).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(1));
+    expect(createTab).toHaveBeenNthCalledWith(1, "session-a", urls[1], expect.any(Object));
+    fireEvent.click(third);
+    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(2));
+    expect(createTab).toHaveBeenNthCalledWith(2, "session-a", urls[2], expect.any(Object));
     await waitFor(() => expect(saveRestore).toHaveBeenCalledWith(
-      { workspaceId: "workspace", sessionId: "session-a" },
-      { epoch: "", revision: "old", enabled: true, urls: [tab.committedUrl] },
+      { sessionId: "session-a", workspaceId: "session-a" },
+      expect.objectContaining({ urls, activeIndex: 2 }),
     ));
   });
 });
@@ -939,9 +970,10 @@ it("会话链接只在浏览器面板可见且恢复完毕后打开一次", asyn
   const takeTarget = vi.fn().mockReturnValueOnce({ kind: "url", path: "https://example.test/report" });
   const props = { host: fake, sessionId: "session-a", requestId: "request-1", takeTarget };
   const view = render(<BrowserPanel {...props} visible={false} />);
-  await waitFor(() => expect(readRestore).toHaveBeenCalled());
+  expect(readRestore).not.toHaveBeenCalled();
   expect(createTab).not.toHaveBeenCalled();
   view.rerender(<BrowserPanel {...props} visible />);
+  await waitFor(() => expect(readRestore).toHaveBeenCalled());
   await waitFor(() => expect(createTab).toHaveBeenCalledWith("session-a", "https://example.test/report", expect.anything()));
   view.rerender(<BrowserPanel {...props} visible />);
   expect(createTab).toHaveBeenCalledTimes(1);

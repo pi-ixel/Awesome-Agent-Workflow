@@ -29,6 +29,7 @@ import * as scheduledTasksPlugin from "../plugins/scheduledTasks/index.ts";
 import * as taskBoardPlugin from "../plugins/taskBoard/index.ts";
 import * as visualPlugin from "../plugins/visual/index.ts";
 import { desktopPanelLayouts } from "./panelLayouts.ts";
+import { bindWorkbenchResume } from "./workbenchResume.ts";
 
 export type DesktopSessionOperations = NonNullable<
   Parameters<typeof projectPlugin.apply>[1]["operations"]
@@ -92,7 +93,9 @@ export function createDesktopRuntime(
       await context.plugin(documentsPlugin);
       await context.plugin(tracePlugin);
       await context.plugin(gitPlugin);
-      await context.plugin(terminalPlugin);
+      await context.plugin(terminalPlugin, {
+        restoreTabs: options.observeWindowClose === true,
+      });
       await context.plugin(workflowPlugin);
       await context.plugin(skillsPlugin);
       await context.plugin(optimizationPlugin);
@@ -108,6 +111,11 @@ export function createDesktopRuntime(
       await context.plugin(scheduledTasksPlugin);
       await context.plugin(taskBoardPlugin);
       context.project.sessions.resumePendingDeletions?.();
+      if (options.observeWindowClose)
+        context.effect(
+          () => bindWorkbenchResume(context),
+          "desktop:workbench-resume",
+        );
       return {
         ...foundation,
         acpConnection: context.acpConnection,

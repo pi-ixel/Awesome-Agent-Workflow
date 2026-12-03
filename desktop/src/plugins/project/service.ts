@@ -13,7 +13,7 @@ import type {
   DeleteSessionTarget,
   SessionDeletionSnapshot,
 } from "./sessions/sessionDeletion.ts";
-export { projectOverviewPageId } from "./workspace/pageIds.ts";
+export { projectConversationPageId, projectOverviewPageId } from "./workspace/pageIds.ts";
 export { knownWorkspacePaths } from "./workspace/knownPaths.ts";
 export { prepareProjectLauncher } from "./workspace/launcherContext.ts";
 import type { ForegroundSessionListener } from "./events.ts";

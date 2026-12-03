@@ -89,6 +89,12 @@ export class ExitCoordinator implements WorkbenchExit {
     if (this.disposed || this.inFlight || this.gate.isExiting()) return false;
     this.inFlight = true;
     let releaseGate: (() => void) | undefined;
+    const checkpoint = () =>
+      Promise.all(
+        [...this.participants.values()].map(async (item) =>
+          item.checkpoint?.(),
+        ),
+      );
     try {
       if (request.reason === "idle-update") {
         if (this.hasExitWork(request.reason)) return false;
@@ -98,6 +104,7 @@ export class ExitCoordinator implements WorkbenchExit {
         // 同一调用栈内锁住新任务并通知原生更新器。
         const startedAt = Date.now();
         await request.prepareUpdate();
+        await checkpoint();
         await Promise.all(
           [...this.participants.values()].map(async (item) =>
             item.flushForUpdate?.(),
@@ -131,6 +138,10 @@ export class ExitCoordinator implements WorkbenchExit {
       releaseGate = this.gate.begin();
       if (!releaseGate) return false;
       const prepare = async () => {
+        await checkpoint().catch((error: unknown) => {
+          if (request.reason === "update") throw error;
+          console.error("Workspace checkpoint failed", error);
+        });
         const outcomes = await Promise.allSettled(
           [...this.participants.values()].map(async (item) =>
             item.prepare?.(request.reason, request.force),

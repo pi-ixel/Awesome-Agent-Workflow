@@ -2,6 +2,7 @@ import type { DesktopWindowHost, WindowChromeHost } from "../types.ts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauriEnv } from "../adapters/host.ts";
 import { invoke } from "../adapters/invoke.ts";
+import { observePlacement, readPlacement, restorePlacement } from "./windowPlacement.ts";
 
 export const windowChromeHost = {
   minimize: async () => getCurrentWindow().minimize(),
@@ -21,6 +22,9 @@ export const windowChromeHost = {
 } satisfies WindowChromeHost;
 
 export const windowHost: DesktopWindowHost = {
+  observePlacement,
+  readPlacement,
+  restorePlacement,
   listenForScheduledTasksTick: async (tick) => {
     const { listen } = await import("@tauri-apps/api/event");
     return listen("aaw://scheduled-tasks-tick", tick);

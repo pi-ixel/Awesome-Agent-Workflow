@@ -10,6 +10,8 @@
  */
 import { createStore } from "zustand";
 import type { TerminalTab, TerminalTabsSnapshot } from "../types.ts";
+import type { HostStorage } from "../../host/types.ts";
+import { asRecord } from "../../../shared/valueGuards.ts";
 
 import {
   attachShellName as attachShellNamePure,
@@ -29,10 +31,51 @@ interface TerminalTabState extends TerminalTabsSnapshot {
   setConnectionError(this: void, tabId: string, message: string | null): void;
 }
 
-export function createTerminalTabStore() {
-  const initial = createTerminalTabs();
+const storageKey = "aaw-desktop/layout/terminal-tabs.v1";
+
+function restoreTabs(storage?: HostStorage) {
+  const state = createTerminalTabs();
+  try {
+    const saved = asRecord(JSON.parse(storage?.getItem(storageKey) ?? "null"));
+    if (!Array.isArray(saved?.projects)) return state;
+    const projects: unknown[] = saved.projects;
+    for (const [index, project] of projects.slice(0, 100).entries()) {
+      if (
+        project !== null &&
+        (typeof project !== "string" || !project || project.length > 4096)
+      )
+        continue;
+      const { tab } = openShellTabPure(
+        state.tabs,
+        project,
+        `shell-${index + 1}`,
+      );
+      state.tabs.push({ ...tab, deferred: true });
+    }
+    const activeTabId =
+      typeof saved.active === "number"
+        ? (state.tabs[saved.active]?.id ?? null)
+        : null;
+    return {
+      tabs: state.tabs,
+      activeTabId: activeTabId ?? state.tabs[0]?.id ?? null,
+    };
+  } catch {
+    // 损坏的布局快照回到空面板。
+  }
+  return state;
+}
+
+export function createTerminalTabStore(
+  storage?: HostStorage,
+  isExiting = () => false,
+) {
+  const initial = restoreTabs(storage);
   let active = true;
-  let sequence = 0;
+  let sequence = initial.tabs.reduce(
+    (max, tab) => Math.max(max, Number(tab.id.slice(6))),
+    0,
+  );
   const store = createStore<TerminalTabState>((update, get) => {
     const set: typeof update = (patch) => {
       if (active) update(patch);
@@ -112,12 +155,45 @@ export function createTerminalTabStore() {
       },
     };
   });
+  const snapshot = () => {
+    const { tabs, activeTabId } = store.getState();
+    return JSON.stringify({
+      projects: tabs.map((tab) => tab.project),
+      active: tabs.findIndex((tab) => tab.id === activeTabId),
+    });
+  };
+  let previous = snapshot();
+  const stop =
+    storage &&
+    store.subscribe((state, prior) => {
+      if (
+        isExiting() ||
+        (state.tabs === prior.tabs && state.activeTabId === prior.activeTabId)
+      )
+        return;
+      const value = snapshot();
+      if (previous === value) return;
+      try {
+        storage.setItem(storageKey, value);
+        previous = value;
+      } catch {
+        // 关闭前再次尝试保存。
+      }
+    });
   return {
     store,
     isActive: () => active,
+    async checkpoint(this: void) {
+      if (!storage) return;
+      const value = snapshot();
+      if (storage.setConfigurationItem)
+        await storage.setConfigurationItem(storageKey, value);
+      else storage.setItem(storageKey, value);
+    },
     dispose() {
       active = false;
-      store.setState({ ...initial, connectionErrors: {} });
+      stop?.();
+      store.setState({ ...createTerminalTabs(), connectionErrors: {} });
     },
   };
 }

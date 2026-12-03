@@ -293,7 +293,7 @@ describe("右栏路径与恢复", () => {
       useRightPanelStore.getState().projects["d:/a"]?.fullView,
     ).toBeUndefined();
   });
-  it("persist 剥离 recentlyClosed / fullView / new-tab；恢复迁移补单例并校验单例形状", () => {
+  it("持久化完整视图，同时剥离最近关闭和新建占位；兼容旧单例", () => {
     useRightPanelStore.setState({ projects: {} });
     const store = useRightPanelStore.getState();
     store.tool("D:/a", "aaw");
@@ -310,17 +310,17 @@ describe("右栏路径与恢复", () => {
       recentlyClosed?: unknown;
       fullView?: unknown;
     };
-    // recentlyClosed / fullView / new-tab 占位剥离后写盘（active 是自由串不剥离）
+    // 最近关闭和新建占位不跨进程恢复。
     expect(
       persistedPanel.tabs.some((tab) => tab.kind === "new-tab"),
     ).toBe(false);
     expect(persistedPanel.recentlyClosed).toBeUndefined();
-    expect(persistedPanel.fullView).toBeUndefined();
+    expect(persistedPanel.fullView).toEqual({ surface: "side-pane", floating: "collapsed" });
     const restored = restorePanels(raw)["d:/a"]!;
-    // new-tab 是激活 tab 但被剥离 → 回落首个 tab；栈与 fullView 不落盘
+    // 新建占位被剥离，激活项回到首个标签。
     expect(restored.active).toBe("aaw");
     expect(restored.tabs.map((tab) => tab.id)).toEqual(["aaw"]);
-    expect(restored.fullView).toBeUndefined();
+    expect(restored.fullView).toEqual(persistedPanel.fullView);
     expect(restored.recentlyClosed).toBeUndefined();
     // 旧数据迁移：active 指向单例而 tabs 缺对应单例 → 自动补建
     const migrated = restorePanels(

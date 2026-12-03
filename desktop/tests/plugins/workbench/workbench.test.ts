@@ -311,6 +311,29 @@ it("waits for update participants to finish even when one fails and allows retry
   expect(handoff).toHaveBeenCalledOnce();
 });
 
+it("persists restart state before manual or automatic update cleanup", async () => {
+  for (const reason of ["update", "idle-update"] as const) {
+    const exit = new ExitCoordinator(windowHost(), createHostExitGate());
+    let finish!: () => void;
+    const persisted = new Promise<void>((resolve) => { finish = resolve; });
+    const checkpoint = vi.fn(() => persisted);
+    const cleanup = vi.fn();
+    const handoff = vi.fn(() => Promise.resolve());
+    exit.registerExit({ id: "workspace", checkpoint });
+    exit.registerExit({ id: "resources", prepare: cleanup, flushForUpdate: cleanup });
+    const request = reason === "update"
+      ? exit.requestExit({ reason, force: true, handoff })
+      : exit.requestExit({ reason, version: "1.0.0", prepareUpdate: () => Promise.resolve(), handoff });
+    await vi.waitFor(() => expect(checkpoint).toHaveBeenCalledOnce());
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(handoff).not.toHaveBeenCalled();
+    finish();
+    await expect(request).resolves.toBe(true);
+    expect(cleanup).toHaveBeenCalledBefore(handoff);
+    exit.dispose();
+  }
+});
+
 it("restores both feature references and generic layout from the old panel key", async () => {
   const previousKey = "aaw-desktop/right-panel/v1";
   const currentKey = "aaw-desktop/right-panel/zcode-v1";
@@ -499,7 +522,7 @@ it("rebinds navigation on the same Cordis root and drops retired confirmations",
       "file:d:/reload/keep.md",
     ]);
     expect(restored?.recentlyClosed).toBeUndefined();
-    expect(restored?.fullView).toBeUndefined();
+    expect(restored?.fullView).toEqual({ surface: "side-pane", floating: "collapsed" });
     expect(localStorage.getItem(keys[0]!)).toBe("1");
   } finally {
     unsubscribe();

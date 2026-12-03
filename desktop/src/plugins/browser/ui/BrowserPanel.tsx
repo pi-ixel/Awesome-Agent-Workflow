@@ -30,7 +30,7 @@ import {
   normalizeBrowserAddressInput,
 } from "../domain/model.ts";
 import { isNativeOccludingLayer } from "../domain/occlusion.ts";
-import { useBrowserRestore } from "./useBrowserRestore.ts";
+import { isUnloadedBrowserTab, useBrowserRestore } from "./useBrowserRestore.ts";
 import type { BrowserSettingsSession } from "./settings.tsx";
 
 export interface BrowserPanelProps {
@@ -47,7 +47,7 @@ export interface BrowserPanelProps {
 export type BrowserOpenTarget = { kind: "url" | "html"; path: string };
 
 export function BrowserPanel(props: BrowserPanelProps) {
-  return <BrowserPanelSession key={JSON.stringify([props.workspaceId, props.sessionId])} {...props} />;
+  return <BrowserPanelSession key={JSON.stringify([props.workspaceId, props.sessionId, props.agentKey])} {...props} />;
 }
 
 function BrowserPanelSession({
@@ -62,6 +62,8 @@ function BrowserPanelSession({
 }: BrowserPanelProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState<BrowserSpace | null>(null);
+  const [hasOpened, setHasOpened] = useState(visible);
+  if (visible && !hasOpened) setHasOpened(true);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [pageZooms, setPageZooms] = useState<Record<string, number>>({});
@@ -155,7 +157,7 @@ function BrowserPanelSession({
     const liveTabs = snapshot.tabs.filter((tab) => tab.lifecycle !== "closed");
     setSpace(snapshot);
     setActiveTabId((id) =>
-      liveTabs.some((tab) => tab.tabId === id)
+      isUnloadedBrowserTab(id) || liveTabs.some((tab) => tab.tabId === id)
         ? id
         : liveTabs[0]?.tabId ?? null,
     );
@@ -276,7 +278,7 @@ function BrowserPanelSession({
   }, []);
 
   const createTab = useCallback(
-    async (path = "about:blank", kind: BrowserOpenTarget["kind"] = "url") => {
+    async (path = "about:blank", kind: BrowserOpenTarget["kind"] = "url", activate = true) => {
       try {
         const tab =
           kind === "html"
@@ -294,7 +296,7 @@ function BrowserPanelSession({
               }
             : current,
         );
-        setActiveTabId(tab.tabId);
+        if (activate) setActiveTabId(tab.tabId);
         setError(null);
         return tab;
       } catch (cause) {
@@ -303,11 +305,16 @@ function BrowserPanelSession({
     },
     [bounds, host, sessionId],
   );
-  const restore = useBrowserRestore(host, workspaceId, sessionId, space, createTab, agentKey);
+  const createRestoredTab = useCallback((url: string) => createTab(url, "url", false), [createTab]);
+  const restore = useBrowserRestore({
+    host, workspaceId, sessionId, agentKey, space, activeTabId, setActiveTabId,
+    createTab: createRestoredTab, canLoad: visible && userCanControl,
+  });
   const {
     enabled: restoreEnabled,
     isSaving: isRestoreSaving,
     toggle: toggleRestore,
+    flush: flushRestore,
   } = restore;
   const hasReadyTab =
     space?.tabs.some((tab) => tab.lifecycle === "ready") ?? false;
@@ -324,6 +331,7 @@ function BrowserPanelSession({
               enabled: restoreEnabled,
               isSaving: isRestoreSaving,
               toggle: toggleRestore,
+              flush: flushRestore,
             },
           }
         : null,
@@ -337,6 +345,7 @@ function BrowserPanelSession({
     refresh,
     restoreEnabled,
     toggleRestore,
+    flushRestore,
   ]);
   useEffect(() => () => onSettingsSession?.(null), [onSettingsSession]);
   useEffect(() => {
@@ -459,6 +468,7 @@ function BrowserPanelSession({
   }, [host, refresh, sessionId]);
 
   useEffect(() => {
+    if (!hasOpened) return;
     let active = true;
     const open = async () => {
       try {
@@ -484,7 +494,7 @@ function BrowserPanelSession({
     return () => {
       active = false;
     };
-  }, [host, refresh, sessionId, workspaceId]);
+  }, [hasOpened, host, refresh, sessionId, workspaceId]);
 
   const nativeTabId = activeTab?.tabId;
   useEffect(() => {
@@ -966,29 +976,27 @@ function BrowserPanelSession({
           <PlusIcon className="ui-icon-16" />
         </IconButton>
       </div>
-      {space && space.tabs.length > 0 && (
+      {restore.tabs.length > 0 && (
         <div className="flex min-h-8 items-center gap-1 overflow-x-auto border-b border-line px-2">
-          {space.tabs
-            .filter((tab) => tab.lifecycle !== "closed")
-            .map((tab) => {
-              const label = browserTabLabel(tab.title, tab.committedUrl);
-              const FallbackIcon = tab.committedUrl?.startsWith("file:")
+          {restore.tabs.map(({ id, url, native: tab }) => {
+              const label = browserTabLabel(tab?.title, url);
+              const FallbackIcon = url?.startsWith("file:")
                 ? FileIcon
                 : GlobeIcon;
               return (
                 <div
-                  key={tab.tabId}
-                  className={`flex min-w-24 max-w-48 items-center gap-1 rounded-control pr-1 text-xs ${tab.tabId === activeTabId ? "bg-tab-selected" : "hover:bg-hover"}`}
+                  key={id}
+                  className={`flex min-w-24 max-w-48 items-center gap-1 rounded-control pr-1 text-xs ${id === activeTabId ? "bg-tab-selected" : "hover:bg-hover"}`}
                 >
                   <NavigationRow
                     layout="compound"
                     type="button"
-                    aria-current={tab.tabId === activeTabId ? "page" : undefined}
+                    aria-current={id === activeTabId ? "page" : undefined}
                     data-hint={label}
                     className="min-w-0 items-center gap-1.5 px-2 py-1"
-                    onClick={() => setActiveTabId(tab.tabId)}
+                    onClick={() => restore.activate(id)}
                   >
-                    {tab.favicon?.startsWith("data:image/png;base64,") ? (
+                    {tab?.favicon?.startsWith("data:image/png;base64,") ? (
                       <img
                         src={tab.favicon}
                         alt=""
@@ -1004,10 +1012,14 @@ function BrowserPanelSession({
                     <span className="truncate">{label}</span>
                   </NavigationRow>
                   <IconButton
-                    aria-label={`关闭标签 ${tab.tabId}`}
+                    aria-label={`关闭标签 ${id}`}
                     disabled={!userCanControl}
                     className="rounded-control p-1 text-ink-mute hover:bg-hover"
                     onClick={() => {
+                      if (!tab) {
+                        restore.closeUnloaded(id);
+                        return;
+                      }
                       void host
                         .closeTab(sessionId, tab.tabId)
                         .then(refresh)

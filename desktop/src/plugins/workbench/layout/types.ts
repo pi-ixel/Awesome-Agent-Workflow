@@ -58,7 +58,7 @@ export interface ProjectPanel {
   readonly toolViews?: Readonly<Record<string, string | undefined>>;
   /** 最近关闭的 tab（新→旧，cap 10；会话级状态不落盘）。 */
   readonly recentlyClosed?: readonly { readonly tab: PanelTab; readonly closedAt: number }[];
-  /** 完整视图状态（会话级状态不落盘）。 */
+  /** 完整视图状态，与项目面板布局一起保存。 */
   readonly fullView?: PanelFullView;
 }
 

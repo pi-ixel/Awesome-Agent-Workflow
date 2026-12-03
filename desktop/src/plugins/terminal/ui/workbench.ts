@@ -2,6 +2,7 @@ import { createElement } from "react";
 import type { TerminalService } from "../service.ts";
 import type { Context } from "cordis";
 import type { WorkbenchContributions } from "../../workbench/types.ts";
+import type { HostStorage } from "../../host/types.ts";
 import { SquareTerminalIcon } from "../../../shared/ui/icons.tsx";
 import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
 import { registerTerminalExit } from "../pty/lifecycle.ts";
@@ -16,6 +17,7 @@ export function terminalDock(
   terminal: TerminalService,
   openExternal: (url: string) => Promise<void>,
   scope?: ToolProjectSource,
+  storage?: HostStorage,
 ): WorkbenchContributions["docks"] {
   return {
     id: "terminal",
@@ -30,6 +32,7 @@ export function terminalDock(
       return createElement(TerminalPanel, {
         ...props,
         terminal,
+        storage,
         openExternal,
         project: selection.project,
         projectSelector:
@@ -54,7 +57,7 @@ export function terminalDock(
 }
 
 export const name = "terminal-workbench";
-export const inject = ["terminal", "workbench", "project"];
+export const inject = ["terminal", "workbench", "project", "host"];
 
 export function apply(ctx: Context): void {
   const { terminal, workbench, project } = ctx;
@@ -66,6 +69,7 @@ export function apply(ctx: Context): void {
           terminal,
           workbench.openExternal,
           project.projects.workspace,
+          ctx.host.storage,
         ),
       ),
     "terminal:workbench-dock",

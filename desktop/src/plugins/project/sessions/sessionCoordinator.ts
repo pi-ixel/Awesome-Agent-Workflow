@@ -1762,10 +1762,11 @@ export function createSessionCoordinator({
       // 恢复了历史会话：内容区自动切到该项目的会话视图（重启后直接回到
       // 上次对话）；全新 newSession 不切，保持项目总览——是否进会话由
       // 用户的动作决定（连接按钮 = 只看状态，新建会话 = 直接进对话）
-      if (restoredHistoric && activeRuntime === candidate) {
-        navigation
-          .getState()
-          .openView(projectConversationPageId, workspacePath);
+      if (restoredHistoric && activeRuntime === candidate && options.shouldFocus?.() !== false) {
+        const current = navigation.getState();
+        if (current.viewId !== projectConversationPageId ||
+            pathKey(current.contextPath ?? "") !== pathKey(workspacePath))
+          current.openView(projectConversationPageId, workspacePath);
         activity.getState().read(workspacePath, restoredId, agentKey);
       }
 

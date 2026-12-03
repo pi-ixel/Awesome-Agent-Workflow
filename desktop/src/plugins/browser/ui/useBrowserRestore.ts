@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type {
   BrowserSpace,
   BrowserTab,
@@ -9,144 +17,292 @@ import { createBrowserRestorePlan } from "../domain/model.ts";
 type RestoreSnapshot = Awaited<
   ReturnType<HostService["browser"]["readRestore"]>
 >;
+type RestoredTab = {
+  readonly id: string;
+  readonly url: string;
+  readonly tabId?: string;
+  readonly committed?: boolean;
+};
+type VisibleTab = {
+  readonly id: string;
+  readonly url: string | null;
+  readonly native?: BrowserTab;
+};
+type RestorePlan = Pick<RestoreSnapshot, "urls" | "activeIndex">;
+const restorePrefix = "saved-tab:";
 
-export function useBrowserRestore(
-  host: HostService["browser"],
-  workspaceId: string,
-  sessionId: string,
-  space: BrowserSpace | null,
-  createTab: (url: string) => Promise<BrowserTab | undefined>,
-  agentKey?: string,
-) {
+export function isUnloadedBrowserTab(id: string | null): boolean {
+  return id?.startsWith(restorePrefix) === true;
+}
+
+/** 恢复标签顺序，只有可见并被选中的标签才分配原生 WebView。 */
+export function useBrowserRestore({
+  host,
+  workspaceId,
+  sessionId,
+  agentKey,
+  space,
+  activeTabId,
+  setActiveTabId,
+  createTab,
+  canLoad,
+}: {
+  readonly host: HostService["browser"];
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly agentKey?: string;
+  readonly space: BrowserSpace | null;
+  readonly activeTabId: string | null;
+  readonly setActiveTabId: Dispatch<SetStateAction<string | null>>;
+  readonly createTab: (url: string) => Promise<BrowserTab | undefined>;
+  readonly canLoad: boolean;
+}) {
   const scope = useMemo(
     () => ({ workspaceId, sessionId, ...(agentKey ? { agentKey } : {}) }),
     [workspaceId, sessionId, agentKey],
   );
-  const hasSpace = space !== null;
+  const [snapshot, setSnapshot] = useState<RestoreSnapshot>();
+  const currentSnapshot = useRef<RestoreSnapshot>(undefined);
+  const [initialized, setInitialized] = useState(false);
+  const [restored, setRestored] = useState<readonly RestoredTab[]>([]);
+  const [error, setError] = useState<string>();
+  const [isSaving, setIsSaving] = useState(false);
+  const [loadRetry, setLoadRetry] = useState(0);
+  const loading = useRef(new Set<string>());
   const liveSpace = useRef(space);
+  const writing = useRef(Promise.resolve());
+  const savedPlan = useRef("");
+  const pending = useRef<RestorePlan>(undefined);
+  const current = useRef<RestorePlan>({ urls: [] });
+  const alive = useRef(false);
+  const hasSpace = space !== null;
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   useEffect(() => {
     liveSpace.current = space;
   }, [space]);
-  const [snapshot, setSnapshot] = useState<RestoreSnapshot>();
-  const [pendingTabs, setPendingTabs] = useState<string[] | null>(null);
-  const [error, setError] = useState<string>();
-  const [isSaving, setIsSaving] = useState(false);
-  const inFlight = useRef(false);
-  const lastAttempt = useRef<string | undefined>(undefined);
-  const pendingSave = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => {
-    const flush = () => pendingSave.current?.();
-    window.addEventListener("pagehide", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
-    };
-  }, []);
 
   useEffect(() => {
     if (!hasSpace) return;
-    let isActive = true;
-    void (async () => {
-      try {
-        const saved = await host.readRestore(scope);
-        if (!isActive) return;
+    let active = true;
+    void host
+      .readRestore(scope)
+      .then((saved) => {
+        if (!active) return;
+        currentSnapshot.current = saved;
         setSnapshot(saved);
-        const restored: string[] = [];
-        if (saved.revision !== null && liveSpace.current?.tabs.length === 0) {
-          for (const url of saved.urls) {
-            if (!isActive) return;
-            const tab = await createTab(url);
-            if (!tab) {
-              if (isActive)
-                setError(
-                  "部分浏览器标签未能恢复。上次保存的快照仍可在下次打开时重试。",
-                );
-              return;
-            }
-            restored.push(tab.tabId);
-          }
+        if (
+          saved.revision !== null &&
+          !liveSpace.current?.tabs.some((tab) => tab.lifecycle !== "closed")
+        ) {
+          const slots = saved.urls.map((url, index) => ({
+            id: restorePrefix + index,
+            url,
+          }));
+          const selected = slots[saved.activeIndex ?? 0] ?? slots[0];
+          setRestored(slots);
+          if (selected) setActiveTabId((id) => id ?? selected.id);
+          savedPlan.current = JSON.stringify({
+            urls: saved.urls,
+            activeIndex: selected ? slots.indexOf(selected) : null,
+          });
         }
-        if (isActive) setPendingTabs(restored);
-      } catch {
-        if (isActive)
-          setError("无法读取浏览器标签恢复数据。当前浏览仍可使用。");
-      }
-    })();
+      })
+      .catch(() => {
+        if (active) setError("无法读取浏览器标签恢复数据。当前浏览仍可使用。");
+      })
+      .finally(() => {
+        if (active) setInitialized(true);
+      });
     return () => {
-      isActive = false;
+      active = false;
     };
-  }, [createTab, hasSpace, host, scope]);
+  }, [hasSpace, host, scope, setActiveTabId]);
 
-  const committed = JSON.stringify(
-    createBrowserRestorePlan(
-      space?.tabs.flatMap((tab) =>
-        tab.lifecycle !== "closed" && tab.committedUrl
-          ? [tab.committedUrl]
-          : [],
-      ) ?? [],
-    ),
+  useEffect(() => {
+    if (!canLoad) return;
+    const tab = restored.find(({ id, tabId }) => id === activeTabId && !tabId);
+    if (!tab || loading.current.has(tab.id)) return;
+    loading.current.add(tab.id);
+    void createTab(tab.url)
+      .then((opened) => {
+        if (!alive.current) return;
+        if (!opened) {
+          setError("此标签加载失败，可点击标签重试。");
+          return;
+        }
+        setRestored((tabs) =>
+          tabs.map((item) =>
+            item.id === tab.id ? { ...item, tabId: opened.tabId } : item,
+          ),
+        );
+        setActiveTabId((id) => (id === tab.id ? opened.tabId : id));
+        setError(undefined);
+      })
+      .finally(() => loading.current.delete(tab.id));
+  }, [activeTabId, canLoad, createTab, loadRetry, restored, setActiveTabId]);
+
+  const tabs = useMemo(() => {
+    const live = new Map(
+      space?.tabs
+        .filter((tab) => tab.lifecycle !== "closed")
+        .map((tab) => [tab.tabId, tab]),
+    );
+    const ordered: VisibleTab[] = [];
+    for (const tab of restored) {
+      if (!tab.tabId) {
+        ordered.push({ id: tab.id, url: tab.url });
+        continue;
+      }
+      const native = live.get(tab.tabId);
+      if (!native) continue;
+      live.delete(tab.tabId);
+      const committedUrl = native.committedUrl;
+      const url =
+        committedUrl === "about:blank" && !tab.committed
+          ? tab.url
+          : (committedUrl ?? tab.url);
+      ordered.push({
+        id: native.tabId,
+        url,
+        native,
+      });
+    }
+    for (const native of live.values())
+      ordered.push({ id: native.tabId, url: native.committedUrl, native });
+    return ordered;
+  }, [space?.tabs, restored]);
+  const newlyCommitted = tabs.filter(
+    ({ native }) =>
+      native?.committedUrl &&
+      native.committedUrl !== "about:blank" &&
+      restored.some((tab) => tab.tabId === native.tabId && !tab.committed),
   );
+  if (newlyCommitted.length)
+    setRestored(
+      restored.map((tab) =>
+        newlyCommitted.some(({ id }) => id === tab.tabId)
+          ? { ...tab, committed: true }
+          : tab,
+      ),
+    );
+  const plan = useMemo(
+    () => createBrowserRestorePlan(tabs, activeTabId),
+    [tabs, activeTabId],
+  );
+  const enabled = snapshot?.revision != null;
 
   const save = useCallback(
-    async (enabled: boolean, value: string) => {
-      if (inFlight.current) return;
-      inFlight.current = true;
-      setIsSaving(true);
-      try {
-        const current = snapshot ?? (await host.readRestore(scope));
-        const urls = (JSON.parse(value) as string[])
-          .filter((url) => url.length <= 4096)
-          .slice(0, 32);
-        lastAttempt.current = value;
-        setSnapshot(
-          await host.saveRestore(scope, { ...current, enabled, urls }),
-        );
-        setPendingTabs([]);
-        setError(undefined);
-      } catch (cause) {
-        if (String(cause).includes("BROWSER_RESTORE_CHANGED")) {
-          const latest = await host.readRestore(scope).catch(() => undefined);
-          if (latest) {
-            setSnapshot(latest);
-            if (enabled === (latest.revision !== null)) return;
+    (nextEnabled: boolean | undefined, requested: RestorePlan) => {
+      const task = writing.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            const base =
+              currentSnapshot.current ?? (await host.readRestore(scope));
+            const value = JSON.stringify(requested);
+            if (
+              nextEnabled === undefined &&
+              (base.revision === null || value === savedPlan.current)
+            )
+              return;
+            if (alive.current) setIsSaving(true);
+            const next = await host.saveRestore(scope, {
+              ...base,
+              ...requested,
+              enabled: nextEnabled ?? true,
+            });
+            currentSnapshot.current = next;
+            savedPlan.current = value;
+            if (alive.current) {
+              setSnapshot(next);
+              setError(undefined);
+            }
+          } catch (cause) {
+            if (String(cause).includes("BROWSER_RESTORE_CHANGED")) {
+              const latest = await host
+                .readRestore(scope)
+                .catch(() => undefined);
+              if (latest) {
+                currentSnapshot.current = latest;
+                if (alive.current) setSnapshot(latest);
+                // 清理先于本次写入生效，保留清理结果。
+                savedPlan.current = JSON.stringify(requested);
+                if (
+                  nextEnabled === undefined ||
+                  nextEnabled === (latest.revision !== null)
+                )
+                  return;
+              }
+            }
+            if (alive.current)
+              setError("无法保存浏览器标签恢复数据。当前浏览仍可使用。");
+            throw cause;
+          } finally {
+            if (alive.current) setIsSaving(false);
           }
-        }
-        setError("无法保存浏览器标签恢复数据。当前浏览仍可使用。");
-      } finally {
-        inFlight.current = false;
-        setIsSaving(false);
-      }
+        });
+      writing.current = task;
+      return task;
     },
-    [host, scope, snapshot],
+    [host, scope],
+  );
+  const flush = useCallback(() => {
+    const value = pending.current;
+    pending.current = undefined;
+    return value ? save(undefined, value) : writing.current;
+  }, [save]);
+  useEffect(() => {
+    current.current = plan;
+    pending.current = undefined;
+    if (!initialized || !enabled || JSON.stringify(plan) === savedPlan.current)
+      return;
+    pending.current = plan;
+    const timer = setTimeout(() => {
+      void flush().catch(() => {});
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [enabled, flush, initialized, plan]);
+  useEffect(() => {
+    const onHide = () => {
+      void flush().catch(() => {});
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      onHide();
+    };
+  }, [flush]);
+  const toggle = useCallback(
+    (next: boolean) => save(next, current.current).catch(() => {}),
+    [save],
   );
 
-  const enabled = snapshot?.revision != null;
-  const isReady =
-    pendingTabs !== null &&
-    pendingTabs.every((tabId) => {
-      const tab = space?.tabs.find((item) => item.tabId === tabId);
-      return tab && (tab.lifecycle === "closed" || tab.committedUrl !== null);
-    });
-  useEffect(() => {
-    pendingSave.current = undefined;
-    if (!enabled || !isReady || isSaving || committed === lastAttempt.current)
-      return;
-    const savePending = () => {
-      if (pendingSave.current !== savePending) return;
-      pendingSave.current = undefined;
-      void save(true, committed);
-    };
-    pendingSave.current = savePending;
-    const timer = setTimeout(savePending, 300);
-    return () => clearTimeout(timer);
-  }, [committed, enabled, isReady, isSaving, save]);
-
-  const toggle = useCallback((next: boolean) => save(next, committed), [committed, save]);
   return {
-    initialized: pendingTabs !== null || Boolean(error),
     enabled,
-    isSaving: isSaving || (!snapshot && !error),
+    initialized,
+    isSaving,
     error,
+    tabs,
     toggle,
+    flush,
+    activate(id: string) {
+      setActiveTabId(id);
+      if (id === activeTabId && isUnloadedBrowserTab(id))
+        setLoadRetry((value) => value + 1);
+    },
+    closeUnloaded(id: string) {
+      if (loading.current.has(id)) return;
+      setRestored((items) => items.filter((item) => item.id !== id));
+      setActiveTabId((selected) =>
+        selected === id
+          ? (tabs.find((tab) => tab.id !== id)?.id ?? null)
+          : selected,
+      );
+    },
   };
 }

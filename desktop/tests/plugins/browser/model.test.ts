@@ -93,7 +93,7 @@ describe("TD-08-B08 页面上下文脱敏", () => {
 });
 
 describe("TD-07-U08 标签恢复", () => {
-  it("只恢复合法且不重复的 URL", async () => {
+  it("只恢复合法 URL，保留重复标签及其选中位置", async () => {
     const { createBrowserRestorePlan } =
       await import("../../../src/plugins/browser/domain/model.ts");
     expect(
@@ -105,7 +105,10 @@ describe("TD-07-U08 标签恢复", () => {
         "file:///D:/site/index.html",
         "http://127.0.0.1:5173/",
         "about:blank",
-      ]),
-    ).toEqual(["https://a.test", "http://127.0.0.1:5173/", "about:blank"]);
+      ].map((url, index) => ({ id: String(index), url })), "5"),
+    ).toEqual({
+      urls: ["https://a.test", "https://a.test", "http://127.0.0.1:5173/", "about:blank"],
+      activeIndex: 2,
+    });
   });
 });

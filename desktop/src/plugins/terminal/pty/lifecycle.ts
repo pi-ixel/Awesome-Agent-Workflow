@@ -7,6 +7,7 @@ export function registerTerminalExit(
 ): () => void {
   return workbench.registerExit({
     id: "terminal",
+    checkpoint: terminal.checkpoint,
     describeWork: (reason) => {
       if (reason !== "update") return null;
       // The PTY manager tracks native exits even while the tab view is detached.
