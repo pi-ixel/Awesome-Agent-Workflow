@@ -167,3 +167,17 @@ it("排期：记待办可带日期，task_set_dates 设起止或清除，格式�
   expect(await call("task_set_dates", {})).toBe("已清除日期");
   expect(task().dueDate).toBeNull();
 });
+
+it("MCP 页面检测：临时领令牌给出 HTTP 端点，检测完释放", async () => {
+  const { tools, unbind } = setup();
+  const { server, release } = await tools.probeServer();
+  expect(server).toEqual({
+    type: "http",
+    name: "aaw-task-board",
+    url: "http://127.0.0.1:1/mcp",
+    headers: [{ name: "Authorization", value: "Bearer tok" }],
+  });
+  expect(unbind).not.toHaveBeenCalled();
+  await release();
+  expect(unbind).toHaveBeenCalledWith("tok");
+});

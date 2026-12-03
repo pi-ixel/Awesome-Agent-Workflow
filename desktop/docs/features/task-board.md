@@ -41,7 +41,7 @@
 
 ## 给 Agent 的任务工具
 
-AAW 会话随会话附加工具（`registerSessionTools`）拿到任务看板 MCP `aaw-task-board`，规则与内置浏览器工具相同：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给。
+AAW 会话随会话附加工具（`registerSessionTools`）拿到任务看板 MCP `aaw-task-board`，规则与内置浏览器工具相同：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给。它同时登记在插件管理的 MCP 页「内置」里，可在那里查看说明并检测工具清单。
 
 | 工具                | 作用                                                       |
 | ------------------- | ---------------------------------------------------------- |

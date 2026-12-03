@@ -5,7 +5,10 @@
  * - Agent 调用工具时，宿主把调用连同令牌转来，这里按会话找到关联的任务执行；
  * - 工具只做人在看板上也能做的事（看任务、改备注、排期、标完成、记待办），结果都在看板上可见、可改。
  */
-import type { McpServer } from "../../../contracts/acp/protocol.ts";
+import type {
+  McpServer,
+  McpServerHttp,
+} from "../../../contracts/acp/protocol.ts";
 import type {
   TaskBoardToolCall,
   TaskBoardToolsHost,
@@ -146,6 +149,23 @@ export function createAgentTools(
     return [server];
   };
 
+  /** MCP 页面检测用：临时领一个令牌列出工具，查完即释放（不绑会话，调用不会落到任何任务）。 */
+  async function probeServer(): Promise<{
+    readonly server: McpServerHttp;
+    readonly release: () => Promise<void>;
+  }> {
+    const endpoint = await host.bind("session");
+    return {
+      server: {
+        type: "http",
+        name: endpoint.name,
+        url: endpoint.url,
+        headers: [{ name: "Authorization", value: `Bearer ${endpoint.token}` }],
+      },
+      release: () => host.unbind(endpoint.token),
+    };
+  }
+
   const linkedTask = (session: BoundSession): BoardTask | undefined => {
     const { sessionId } = session;
     if (!sessionId) return undefined;
@@ -235,5 +255,12 @@ export function createAgentTools(
         .catch(() => {});
     });
 
-  return { provider, listen, run, bindBoardTools, setAssistantScope };
+  return {
+    provider,
+    listen,
+    run,
+    bindBoardTools,
+    setAssistantScope,
+    probeServer,
+  };
 }

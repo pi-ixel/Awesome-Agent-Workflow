@@ -201,6 +201,21 @@ export function apply(ctx: Context) {
         void listening.then((stop) => stop()).catch(() => {});
       };
     }, "taskBoard:tool-calls");
+    // 随会话下发的工具同时登记到 MCP 页面，用户能看到、能检测。
+    ctx.inject(["mcp"], (scoped) => {
+      scoped.effect(
+        () =>
+          scoped.mcp.registerBuiltin({
+            id: "aaw-task-board",
+            name: "任务看板",
+            description:
+              "查看、记录、排期会话关联的任务，标记完成，帮用户记新待办；事务助理会话改用整个看板的工具。",
+            scope: "支持 HTTP MCP 的 Desktop 会话",
+            probe: { transport: "http", acquire: tools.probeServer },
+          }),
+        "taskBoard:mcp-catalog",
+      );
+    });
   }
 
   const attentionCount = () => {

@@ -278,7 +278,9 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "src/plugins/optimization/ui/workbench.tsx",
       "project.projects.workspace.getState()",
     ],
-    ...(["browser", "remoteProject", "visual", "workflow"] as const).map(
+    ...(
+      ["browser", "remoteProject", "taskBoard", "visual", "workflow"] as const
+    ).map(
       (owner) =>
         [
           owner,
@@ -556,7 +558,9 @@ it("keeps plugin names and dependency relations aligned with their production ow
     undefined,
     async (context) => {
       await installDesktopWorkbench(context);
-      for (const name of plugins.filter((item) => item !== "scheduledTasks" && item !== "taskBoard"))
+      for (const name of plugins.filter(
+        (item) => item !== "scheduledTasks" && item !== "taskBoard",
+      ))
         expect(context.get(name), name).toBeDefined();
       expect(
         context.mcp.builtins
