@@ -1588,15 +1588,12 @@ describe("036 浏览器审批桥接线", () => {
 
 describe("后台会话执行隔离", () => {
   it("在 A 和加载中的 B 之间切换时立即显示 B 的加载态及已有名称", async () => {
+    fakeSessionControl.listed = [
+      { sessionId: "A", cwd: WORKSPACE, title: "A 标题" },
+      { sessionId: "B", cwd: WORKSPACE, title: "B 标题" },
+    ];
     await openRealWorkspace(WORKSPACE, { sessionId: "A" });
     useWorkspaceStore.setState({ activePath: WORKSPACE });
-    useSessionStore.getState().setSessions(
-      [
-        { id: "A", title: "A 标题", updatedAt: null },
-        { id: "B", title: "B 标题", updatedAt: null },
-      ],
-      WORKSPACE,
-    );
     let release!: () => void;
     const wait = new Promise<void>((resolve) => {
       release = resolve;
@@ -1700,6 +1697,57 @@ describe("后台会话执行隔离", () => {
         .filter((session) => session.sessionId !== null)
         .every((session) => !session.isReleased),
     ).toBe(true);
+  });
+
+  it("旧会话的标题和时间迟到更新时，新会话仍在项目列表中", async () => {
+    useWorkspaceStore.getState().openWorkspace(WORKSPACE);
+    fakeSessionControl.newSessionId = "A";
+    expect(await navigationProject.sessions.startNewSession(WORKSPACE)).toEqual({
+      ok: true,
+    });
+    const older = workingSession()!;
+    fakeSessionControl.newSessionId = "B";
+    expect(await navigationProject.sessions.startNewSession(WORKSPACE)).toEqual({
+      ok: true,
+    });
+
+    const row = (id: string) =>
+      projectIndexes.catalog.store
+        .getState()
+        .sessionsByPath[WORKSPACE]?.find((entry) => entry.id === id);
+    const previousTime = "2026-11-24T10:00:00.000Z";
+    fakeSessionControl.listed = [
+      { sessionId: "A", cwd: WORKSPACE, updatedAt: previousTime },
+    ];
+    await preloadSessionList(WORKSPACE, true);
+    const newer = row("B");
+    expect(newer).toBeDefined();
+    expect(row("A")?.updatedAt).toBe(previousTime);
+
+    older.emit({
+      type: "session_info_update",
+      sessionId: "A",
+      title: "迟到的会话标题",
+    });
+    expect(row("B")).toBe(newer);
+    expect(row("A")).toMatchObject({
+      title: "迟到的会话标题",
+      updatedAt: previousTime,
+    });
+
+    const updatedAt = "2026-11-24T11:00:00.000Z";
+    older.emit({
+      type: "session_info_update",
+      sessionId: "A",
+      title: null,
+      updatedAt,
+    });
+    expect(row("B")).toBe(newer);
+    expect(row("A")).toMatchObject({
+      title: "迟到的会话标题",
+      updatedAt,
+    });
+    expect(useSessionStore.getState().activeSessionId).toBe("B");
   });
 
   it.each([WORKSPACE, "D:/another-project"])(

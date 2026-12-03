@@ -347,6 +347,53 @@ export function createSessionCatalog(
     });
   }
 
+  function updateCatalogEntry(
+    selectedAgentKey: string,
+    owner: CatalogOwner,
+    before: SessionSummary,
+    after: SessionSummary,
+  ): boolean {
+    const { agentKey, sessionsByPath } = store.getState();
+    if (
+      signal.aborted ||
+      owner.agentKey !== selectedAgentKey ||
+      agentKey !== owner.agentKey
+    )
+      return false;
+    const ownerPath = pathKey(owner.workspacePath);
+    const path = Object.keys(sessionsByPath).find(
+      (key) => pathKey(key) === ownerPath,
+    );
+    if (path === undefined) return false;
+    const entries = sessionsByPath[path];
+    const index = entries?.findIndex((entry) => entry.id === after.id) ?? -1;
+    const entry = entries?.[index];
+    if (!entries || !entry) return false;
+
+    // 只从运行时取实际变化的字段，其余沿用目录里的最新值。
+    const nativeTitle =
+      before.nativeTitle !== after.nativeTitle
+        ? (after.nativeTitle ?? entry.nativeTitle)
+        : entry.nativeTitle;
+    const title =
+      before.title !== after.title || before.nativeTitle !== after.nativeTitle
+        ? displayTitleOf(after.id, nativeTitle ?? after.title, agentKey, path)
+        : entry.title;
+    const updatedAt =
+      before.updatedAt !== after.updatedAt ? after.updatedAt : entry.updatedAt;
+    if (
+      title === entry.title &&
+      nativeTitle === entry.nativeTitle &&
+      updatedAt === entry.updatedAt
+    )
+      return false;
+
+    const next = [...entries];
+    next[index] = { ...entry, title, nativeTitle, updatedAt };
+    store.setState({ sessionsByPath: { ...sessionsByPath, [path]: next } });
+    return true;
+  }
+
   function resetCatalog(): void {
     catalogCache.clear();
     store.setState(emptyCatalog, true);
@@ -358,6 +405,7 @@ export function createSessionCatalog(
     writeCatalogStatus,
     renameCatalogEntry,
     updateCatalog,
+    updateCatalogEntry,
     resetCatalog,
     excludeSessions,
     refreshVisibility,
