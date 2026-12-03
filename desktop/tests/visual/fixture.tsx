@@ -10,6 +10,9 @@ import SettingsPage from "../../src/plugins/workbench/ui/SettingsPage.tsx";
 import { ArrowDownToLineIcon } from "../../src/shared/ui/icons.tsx";
 import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
 import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
+import { createNavigationGuard } from "../../src/plugins/workbench/navigation/navigationGuard.ts";
+import { createWorkbenchNavigation } from "../../src/plugins/workbench/navigation/navigationStore.ts";
+import { webviewStorage } from "../../src/plugins/host/storage/storage.ts";
 import { createUsageSettingsEntry } from "../../src/plugins/project/usage/settingsEntry.ts";
 import { bindProjectStorage } from "../../src/plugins/project/lifecycle/persistence.ts";
 import type { HostManagedStorage } from "../../src/plugins/host/types.ts";
@@ -206,6 +209,7 @@ const fixture = {
   ],
 };
 const workbench = {
+  navigation: createWorkbenchNavigation(webviewStorage, createNavigationGuard()).snapshot,
   getSnapshot: () => fixture,
   subscribe: () => () => {},
 } as unknown as WorkbenchService;
