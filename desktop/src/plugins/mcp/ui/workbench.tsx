@@ -1,9 +1,8 @@
 import { lazy, Suspense, useCallback, useSyncExternalStore } from "react";
-import type { CapabilityPageTabs } from "../../../shared/ui/CapabilityPage.tsx";
 import { useStore } from "zustand";
 import type { AgentsService } from "../../agents/service.ts";
 import type { ProjectService } from "../../project/service.ts";
-import type { McpService } from "../service.ts";
+import type { McpMarketplaceProps, McpService } from "../service.ts";
 import type { McpManagement } from "../runtime/management.ts";
 import { activeMcpProfile } from "../runtime/profile.ts";
 
@@ -16,16 +15,13 @@ export function McpWorkbench({
   project,
   service,
   builtins,
-  marketplace,
-  marketplaceSelection,
+  ...marketplaceProps
 }: {
   agents: AgentsService;
   project: ProjectService;
   service: McpManagement | null;
   builtins: McpService["builtins"];
-  marketplace?: CapabilityPageTabs;
-  marketplaceSelection?: string;
-}) {
+} & McpMarketplaceProps) {
   const agentId = useStore(
     agents.configuration,
     (state) => state.activeAgentId,
@@ -82,8 +78,7 @@ export function McpWorkbench({
         agentId={agentId}
         activeProfile={profile}
         builtins={builtinEntries}
-        marketplace={marketplace}
-        marketplaceSelection={marketplaceSelection}
+        {...marketplaceProps}
         canManageNative={!!capabilities?.native}
         nativeTransports={capabilities?.native?.editableTransports}
         canManageInjected={!!capabilities?.injection}

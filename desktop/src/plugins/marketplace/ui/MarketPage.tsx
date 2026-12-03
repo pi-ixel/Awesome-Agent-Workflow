@@ -4,6 +4,7 @@ import type {
   MarketplaceEntry,
   MarketplaceHost,
   MarketplaceKind,
+  MarketplaceMcpConfiguration,
   MarketplacePage,
   MarketplacePreview,
   MarketplaceSession,
@@ -34,6 +35,7 @@ interface Props {
   onPageChange?: (page: number) => void;
   onInstalled: () => void;
   onViewLocal: (name: string) => void;
+  onConfigureMcp?: (configuration?: MarketplaceMcpConfiguration) => void;
 }
 
 type Operation = "list" | "detail" | "prepare" | "install";
@@ -100,6 +102,7 @@ export function MarketPage({
   onPageChange,
   onInstalled,
   onViewLocal,
+  onConfigureMcp,
 }: Props) {
   const feedback = useFeedback();
   const session = useRef<Promise<MarketplaceSession> | null>(null);
@@ -779,7 +782,20 @@ export function MarketPage({
                       </>
                     ) : (
                       detail.incompatible && (
-                        <p className="text-warn-ink">{detail.incompatible}</p>
+                        <div className="space-y-2">
+                          <p className="text-warn-ink">{detail.incompatible}</p>
+                          {kind === "mcp" && onConfigureMcp && (
+                            <ActionButton
+                              tone="secondary"
+                              size="compact"
+                              onClick={() =>
+                                onConfigureMcp(detail.manualConfiguration)
+                              }
+                            >
+                              去本地配置
+                            </ActionButton>
+                          )}
+                        </div>
                       )
                     )}
                   </>

@@ -200,32 +200,34 @@ fn validate_url(value: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn display_url(value: &str) -> Option<String> {
+pub(crate) fn display_url(value: &str) -> Option<String> {
     let url = validate_url(value).ok()?;
-    if url.fragment().is_some()
-        || url.query_pairs().any(|(name, _)| {
-            let name = name.to_ascii_lowercase().replace('-', "_");
-            name.contains("token")
-                || name.contains("secret")
-                || name.contains("password")
-                || matches!(
-                    name.as_str(),
-                    "key"
-                        | "api_key"
-                        | "apikey"
-                        | "auth"
-                        | "code"
-                        | "sig"
-                        | "signature"
-                        | "credential"
-                        | "x_amz_credential"
-                        | "x_amz_signature"
-                )
-        })
-    {
+    if url.fragment().is_some() || has_credential_query(&url) {
         return None;
     }
     Some(value.to_owned())
+}
+
+pub(crate) fn has_credential_query(url: &Url) -> bool {
+    url.query_pairs().any(|(name, _)| {
+        let name = name.to_ascii_lowercase().replace('-', "_");
+        name.contains("token")
+            || name.contains("secret")
+            || name.contains("password")
+            || matches!(
+                name.as_str(),
+                "key"
+                    | "api_key"
+                    | "apikey"
+                    | "auth"
+                    | "code"
+                    | "sig"
+                    | "signature"
+                    | "credential"
+                    | "x_amz_credential"
+                    | "x_amz_signature"
+            )
+    })
 }
 
 #[derive(Deserialize)]

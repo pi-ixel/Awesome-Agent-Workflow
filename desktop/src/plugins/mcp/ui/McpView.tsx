@@ -24,17 +24,14 @@ import { EdgeDrawer } from "../../../shared/ui/controls/EdgeDrawer.tsx";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
 import { BrandMark } from "../../../shared/ui/BrandMark.tsx";
 import { CapabilityListRow } from "../../../shared/ui/CapabilityListRow.tsx";
-import {
-  CapabilityPage,
-  type CapabilityPageTabs,
-} from "../../../shared/ui/CapabilityPage.tsx";
+import { CapabilityPage } from "../../../shared/ui/CapabilityPage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   PageFilterListbox,
   PageFilterSearch,
 } from "../../../shared/ui/PageFilterControls.tsx";
 import { PlugIcon, PlusIcon, TrashIcon } from "../../../shared/ui/icons.tsx";
-import type { BuiltinMcp } from "../service.ts";
+import type { BuiltinMcp, McpMarketplaceProps } from "../service.ts";
 import {
   inspectBuiltin,
   matchesBuiltin,
@@ -260,6 +257,7 @@ export function McpView({
   service,
   marketplace,
   marketplaceSelection,
+  marketplaceSetup,
   agentId,
   activeProfile,
   builtins = noBuiltins,
@@ -274,8 +272,6 @@ export function McpView({
   runtime,
 }: {
   service: McpManagement | null;
-  marketplace?: CapabilityPageTabs;
-  marketplaceSelection?: string;
   agentId: string;
   activeProfile: string | null;
   builtins?: readonly BuiltinMcp[];
@@ -288,7 +284,7 @@ export function McpView({
   hasHostInspection?: boolean;
   sessionId?: string;
   runtime?: RuntimeSnapshot;
-}) {
+} & McpMarketplaceProps) {
   const feedback = useFeedback();
   const [refresh, setRefresh] = useState(0);
   const [search, setSearch] = useState(marketplaceSelection ?? "");
@@ -1064,6 +1060,11 @@ export function McpView({
     setFailure(null);
     setRefresh((version) => version + 1);
   }
+  const editorTarget: Target | null =
+    editing ??
+    (marketplaceSetup && marketplace?.value === "local" && managed.data
+      ? { source: "managed", snapshot: managed.data }
+      : null);
   return (
     <div
       className="@container flex h-full min-h-0 flex-col bg-base"
@@ -1515,12 +1516,18 @@ export function McpView({
           </div>
         )}
       </CapabilityPage>
-      {service && editing && (
+      {service && editorTarget && (
         <McpEditor
-          close={() => setEditing(null)}
-          initialTab={initialEditorTab}
+          close={() => {
+            setEditing(null);
+            marketplaceSetup?.onClose();
+          }}
+          initialTab={marketplaceSetup ? "form" : initialEditorTab}
+          initialSetup={marketplaceSetup?.draft}
           importer={
-            editing.source === "managed" && !editing.entry
+            editorTarget.source === "managed" &&
+            !editorTarget.entry &&
+            !marketplaceSetup
               ? {
                   preview: (definitions) =>
                     service.previewInstall(agentId, activeProfile, definitions),
@@ -1531,31 +1538,31 @@ export function McpView({
                 }
               : undefined
           }
-          reload={() => reloadEditor(editing)}
+          reload={() => reloadEditor(editorTarget)}
           editor={
-            editing.source === "native"
+            editorTarget.source === "native"
               ? {
                   source: "native",
-                  entry: editing.entry,
+                  entry: editorTarget.entry,
                   transports: nativeTransports,
                   scoped: hasScopedNative,
                   testStdio: hasHostInspection,
                   submit: async (draft) => {
                     const change = {
                       kind: "save" as const,
-                      previousName: editing.entry?.name ?? null,
+                      previousName: editorTarget.entry?.name ?? null,
                       draft,
                     };
                     checkName(change);
                     const revision = await service.nativeChange(
                       agentId,
-                      editing.profile,
-                      editing.snapshot.revision,
+                      editorTarget.profile,
+                      editorTarget.snapshot.revision,
                       change,
                     );
                     if (
                       hasScopedNative &&
-                      revision !== editing.snapshot.revision
+                      revision !== editorTarget.snapshot.revision
                     )
                       feedback?.({
                         message: "原生 MCP 配置已保存，将在新会话中生效",
@@ -1568,30 +1575,31 @@ export function McpView({
                       ? (draft) =>
                           service.test(agentId, {
                             source: "native",
-                            profile: editing.profile,
-                            previousName: editing.entry?.name ?? null,
-                            entryId: editing.entry?.id,
-                            entryRevision: editing.entry?.connectionRevision,
+                            profile: editorTarget.profile,
+                            previousName: editorTarget.entry?.name ?? null,
+                            entryId: editorTarget.entry?.id,
+                            entryRevision:
+                              editorTarget.entry?.connectionRevision,
                             workspace: nativeWorkspace,
-                            revision: editing.snapshot.revision,
+                            revision: editorTarget.snapshot.revision,
                             draft,
                           })
                       : undefined,
                 }
               : {
                   source: "managed",
-                  entry: editing.entry,
+                  entry: editorTarget.entry,
                   submit: async (draft) => {
                     const change = {
                       kind: "save" as const,
-                      previousName: editing.entry?.name ?? null,
+                      previousName: editorTarget.entry?.name ?? null,
                       draft,
                     };
                     checkName(change);
                     await service.managedChange(
                       agentId,
                       activeProfile,
-                      editing.snapshot.revision,
+                      editorTarget.snapshot.revision,
                       change,
                     );
                     setRefresh((version) => version + 1);
