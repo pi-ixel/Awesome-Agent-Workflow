@@ -557,12 +557,6 @@ fn normalize_http(data: &Value, remote: &Value, name: &str) -> Result<McpPackage
     let mut references = Vec::new();
     let mut credentials = Vec::new();
     for (key, prefix) in headers? {
-        if url.scheme() != "https" {
-            return Err(Failure::new(
-                "incompatible",
-                "需要凭据的市场 MCP 必须使用 HTTPS 地址",
-            ));
-        }
         let reference = format!("aaw/agentcenter/mcp/{name}/{key}");
         references.push(
             json!({ "name": key, "source": "system", "reference": reference, "prefix": prefix }),
@@ -638,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_discards_values_and_rejects_multiple_connections_or_credentials_over_http() {
+    fn mcp_discards_values_and_rejects_multiple_connections() {
         let remote = json!({"name": "samples", "type": "streamableHttp", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer hidden-value"}});
         let mapped = normalize_mcp(&json!({"config":{"remote":[remote.clone()]}})).unwrap();
         assert_eq!(mapped.credentials, ["authorization"]);
@@ -653,9 +647,6 @@ mod tests {
         assert!(
             normalize_mcp(&json!({"config":{"remote":[remote.clone(), remote.clone()]}})).is_err()
         );
-        let mut http = remote;
-        http["url"] = json!("http://example.com/mcp");
-        assert!(normalize_mcp(&json!({"config":{"remote":[http]}})).is_err());
     }
 
     #[test]

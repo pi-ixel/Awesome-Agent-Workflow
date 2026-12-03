@@ -498,15 +498,25 @@ mod tests {
     }
 
     #[test]
-    fn mcp_preview_leaves_local_state_alone_and_install_is_disabled() {
+    fn http_mcp_with_credentials_is_imported_disabled() {
         let fixture = tempfile::tempdir().unwrap();
         let store = fixture.path().join("store");
         let package = package::normalize_mcp(&json!({
-            "config": {"remote": [{"type":"streamableHttp","name":"market-example","url":"https://example.com/mcp"}]}
-        })).unwrap();
+            "config": {"remote": [{
+                "type": "streamableHttp",
+                "name": "market-example",
+                "url": "http://example.invalid/mcp",
+                "headers": {"Authorization": "Bearer market-test-value"}
+            }]}
+        }))
+        .unwrap();
         let (install, preview) =
             prepare_install(fixture.path(), &store, Some(&package), None).unwrap();
-        assert_eq!(preview.endpoint.as_deref(), Some("https://example.com/mcp"));
+        assert_eq!(
+            preview.endpoint.as_deref(),
+            Some("http://example.invalid/mcp")
+        );
+        assert_eq!(preview.credentials, ["authorization"]);
         assert!(!store.exists());
         let Install::Mcp(plan) = install else {
             panic!("MCP 预检应返回 MCP 草稿")
@@ -521,6 +531,7 @@ mod tests {
         .unwrap();
         assert_eq!(state["entries"][0]["enabled"], false);
         assert_eq!(state["entries"][0]["agentId"], "codeagent");
+        assert!(!state.to_string().contains("market-test-value"));
         assert!(prepare_install(fixture.path(), &store, Some(&package), None).is_err());
     }
 
