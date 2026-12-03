@@ -12,6 +12,11 @@ html.theme-glass {
     transparent
   );
   --glass-raised-fill: color-mix(in srgb, var(--color-raised) 88%, transparent);
+  --glass-inline-code-fill: color-mix(
+    in srgb,
+    var(--color-inline-code) 88%,
+    transparent
+  );
   --glass-menu-fill: color-mix(in srgb, var(--color-menu) 84%, transparent);
   --glass-reading-fill: color-mix(in srgb, var(--color-base) 96%, transparent);
   --glass-edge: color-mix(in srgb, var(--color-ink) 14%, var(--color-line));
@@ -53,6 +58,9 @@ html.theme-glass {
     }
     :where(html.theme-glass) .bg-raised {
       background-color: var(--glass-raised-fill);
+    }
+    :where(html.theme-glass) .bg-inline-code {
+      background-color: var(--glass-inline-code-fill);
     }
     :where(html.theme-glass) .bg-menu {
       background-color: var(--glass-menu-fill);
@@ -102,6 +110,7 @@ html.theme-glass {
     --glass-surface-fill: var(--color-surface);
     --glass-sidebar-fill: var(--color-sidebar);
     --glass-raised-fill: var(--color-raised);
+    --glass-inline-code-fill: var(--color-inline-code);
     --glass-menu-fill: var(--color-menu);
     --glass-reading-fill: var(--color-base);
     --glass-backdrop: var(--color-base);

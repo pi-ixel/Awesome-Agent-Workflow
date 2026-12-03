@@ -23,11 +23,13 @@ import {
   XIcon,
 } from "../../../shared/ui/icons.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
+import { MarkdownView } from "../../../shared/ui/MarkdownView.tsx";
 
 interface Props {
   host: MarketplaceHost;
   kind: MarketplaceKind;
   checkCodeAgent: () => Promise<boolean>;
+  onOpenExternal: (url: string) => Promise<void>;
   onConfigure: () => void;
   initialKeyword?: string;
   initialPage?: number;
@@ -43,6 +45,11 @@ type MarketError = { code: string; message: string };
 
 type Catalog = MarketplacePage & { page: number };
 const numberFormat = new Intl.NumberFormat("zh-CN");
+
+function canOpenMarketUrl(url: string): boolean {
+  const target = new URL(url);
+  return target.protocol === "https:" && !target.username && !target.password;
+}
 
 async function readPage(
   opened: MarketplaceSession,
@@ -95,6 +102,7 @@ export function MarketPage({
   host,
   kind,
   checkCodeAgent,
+  onOpenExternal,
   onConfigure,
   initialKeyword = "",
   initialPage = 1,
@@ -762,9 +770,17 @@ export function MarketPage({
                 ) : (
                   <>
                     {detail.content && (
-                      <p className="whitespace-pre-wrap break-words text-ink-mute">
-                        {detail.content}
-                      </p>
+                      <section
+                        aria-label="市场条目正文"
+                        className="min-w-0 [overflow-wrap:anywhere] [&_h1]:text-ui-lg [&_h2]:text-ui-base [&_h3]:text-ui-base"
+                      >
+                        <MarkdownView
+                          text={detail.content}
+                          onOpenExternal={onOpenExternal}
+                          canOpenUrl={canOpenMarketUrl}
+                          canRenderMedia={false}
+                        />
+                      </section>
                     )}
                     {installed ? (
                       <>

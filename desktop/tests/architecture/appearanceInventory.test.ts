@@ -8,6 +8,30 @@ import {
 
 const productionAppearance = scanAppearanceInventory();
 
+it("行内代码和活动页签使用独立的主题语义", () => {
+  const inlineCode = [
+    "shared/ui/MarkdownView.tsx",
+    "plugins/trace/ui/StepDetail.tsx",
+    "plugins/skills/ui/SkillsInstallerSection.tsx",
+  ];
+  const selectedTabs = [
+    "plugins/workbench/ui/right-panel/PanelTabStrip.tsx",
+    "plugins/browser/ui/BrowserPanel.tsx",
+    "plugins/terminal/ui/TerminalPanel.tsx",
+  ];
+  for (const file of inlineCode)
+    expect(readFileSync(join("src", file), "utf8"), file).toContain(
+      "bg-inline-code",
+    );
+  for (const file of selectedTabs)
+    expect(readFileSync(join("src", file), "utf8"), file).toContain(
+      "bg-tab-selected",
+    );
+  expect(
+    readFileSync("src/plugins/documents/ui/FileTree.tsx", "utf8"),
+  ).not.toContain("bg-tab-selected");
+});
+
 it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () => {
   const uses = Object.entries(productionAppearance).flatMap(([file, entries]) =>
     entries

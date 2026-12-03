@@ -45,7 +45,7 @@ describe("AssistantMessage", () => {
     render(<AssistantMessage item={makeItem()} />);
     expect(screen.queryByText("Agent")).not.toBeInTheDocument();
     expect(screen.getByText(/普通段落/)).toBeInTheDocument();
-    expect(screen.getByText("行内代码")).toHaveClass("bg-raised");
+    expect(screen.getByText("行内代码")).toHaveClass("bg-inline-code");
   });
 
   it("回复操作栏与悬浮提示使用完整日期，缺少时间时留空", () => {

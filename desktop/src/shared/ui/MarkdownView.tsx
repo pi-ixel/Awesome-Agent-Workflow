@@ -707,7 +707,7 @@ function MarkdownCode({
       </code>
     );
   }
-  const codeClassName = `markdown-inline-code mx-0.5 rounded-control bg-raised px-1.5 py-0.5 font-mono text-ui-sm ${className ?? ""}`;
+  const codeClassName = `markdown-inline-code mx-0.5 rounded-control bg-inline-code px-1.5 py-0.5 font-mono text-ui-sm ${className ?? ""}`;
   const code = (
     <code className={codeClassName} {...props}>
       {children}
@@ -886,6 +886,7 @@ function buildMarkdownComponents(options: {
   onOpenExternal?: (url: string) => Promise<void>;
   assetUrl?: (path: string) => string | undefined;
   renderLocalImage?: (src: string, alt: string) => ReactNode;
+  canRenderMedia: boolean;
   /** 消息级 streaming 透传 CodeBlock:流式期跳过 mermaid 分支。 */
   streaming: boolean;
 }): Components {
@@ -897,6 +898,7 @@ function buildMarkdownComponents(options: {
     onOpenExternal,
     assetUrl,
     renderLocalImage,
+    canRenderMedia,
     streaming,
     logger,
   } = options;
@@ -933,6 +935,7 @@ function buildMarkdownComponents(options: {
               : undefined
           }
           streaming={streaming}
+          canRenderDiagram={canRenderMedia}
         >
           <BlockCodeContext.Provider value={true}>
             {trimTrailingNewlinesInCodeTree(children)}
@@ -941,8 +944,9 @@ function buildMarkdownComponents(options: {
       );
     },
     code: MarkdownCode,
-    p: MarkdownImageParagraph,
+    ...(canRenderMedia ? { p: MarkdownImageParagraph } : {}),
     img: ({ src, alt, ...props }) => {
+      if (!canRenderMedia) return alt ? <span>{alt}</span> : null;
       if (typeof src === "string" && fileRoot !== undefined) {
         const reference = resolveLocalReference(fileRoot, src, fileBase);
         if (reference !== null && renderLocalImage !== undefined) {
@@ -1198,8 +1202,10 @@ function MarkdownViewBase({
   replyFiles,
   onOpenFile,
   onOpenExternal,
+  canOpenUrl = replyFiles?.canOpenUrl,
   assetUrl,
   renderLocalImage,
+  canRenderMedia = true,
   onToggleTask,
   streaming = false,
   canUseCodeRenderers = false,
@@ -1210,8 +1216,11 @@ function MarkdownViewBase({
   readonly replyFiles?: ReplyFiles;
   readonly onOpenFile?: (path: string, line?: number, anchor?: HTMLElement) => void;
   readonly onOpenExternal?: (url: string) => Promise<void>;
+  readonly canOpenUrl?: (url: string) => boolean;
   readonly assetUrl?: (path: string) => string | undefined;
   readonly renderLocalImage?: (src: string, alt: string) => ReactNode;
+  /** 关闭时，图片使用替代文字，图表围栏使用普通代码块。 */
+  readonly canRenderMedia?: boolean;
   readonly onToggleTask?: TaskChange;
   /** 流式输出中:streaming 解析模式 + remend 补全未闭合 markdown。 */
   readonly streaming?: boolean;
@@ -1232,15 +1241,27 @@ function MarkdownViewBase({
       buildMarkdownComponents({
         fileRoot,
         fileBase,
-        canOpenUrl: replyFiles?.canOpenUrl,
+        canOpenUrl,
         onOpenFile,
         onOpenExternal,
         assetUrl,
         renderLocalImage,
+        canRenderMedia,
         logger,
         streaming,
       }),
-    [fileRoot, fileBase, replyFiles?.canOpenUrl, onOpenFile, onOpenExternal, assetUrl, renderLocalImage, streaming, logger],
+    [
+      fileRoot,
+      fileBase,
+      canOpenUrl,
+      onOpenFile,
+      onOpenExternal,
+      assetUrl,
+      renderLocalImage,
+      canRenderMedia,
+      streaming,
+      logger,
+    ],
   );
   const { normalized, toggleTask } = useMemo(() => {
     const originalLines =

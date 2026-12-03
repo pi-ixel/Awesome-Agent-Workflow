@@ -172,6 +172,7 @@ export type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   /** 原文以及纯文本代码块内的文件链接。 */
   readonly children?: ReactNode;
   readonly appTheme?: "dark" | "warm";
+  readonly canRenderDiagram?: boolean;
   /**
    * 消息是否仍在流式输出(由 MarkdownView 的 pre 映射从消息级 streaming
    * 透传;缺省 false 兼容静态渲染)。流式期按 ZCode 跳过 mermaid 分支、
@@ -187,6 +188,7 @@ export function CodeBlock({
   meta,
   children,
   appTheme,
+  canRenderDiagram = true,
   streaming = false,
   ...props
 }: CodeBlockProps) {
@@ -210,7 +212,8 @@ export function CodeBlock({
     () => ({ code, toggleWrapLongLines, wrapLongLines: isWrapped }),
     [code, isWrapped, toggleWrapLongLines],
   );
-  const canRenderMermaidCode = shouldRenderMermaidCodeBlock(language, code);
+  const canRenderMermaidCode =
+    canRenderDiagram && shouldRenderMermaidCodeBlock(language, code);
   const documentVisibilityRevision =
     useDocumentVisibilityRevision(canRenderMermaidCode);
   // 渲染预算门禁(移植 ZCode):可见性 + 源码规模 + 复杂度评分,
@@ -359,7 +362,8 @@ export function CodeBlock({
           <div className="-my-1 -mr-1 flex items-center gap-1">
             {/* 有意偏离 ZCode：启发式命中的无标注块也显示放大钮（ZCode 只看
                 isMermaidLanguage，启发式块给出的是对图主体无效的换行钮）。 */}
-            {isMermaidLanguage(language) || canRenderMermaid ? (
+            {canRenderDiagram &&
+            (isMermaidLanguage(language) || canRenderMermaid) ? (
               <>
                 {showMermaid && (
                   <SegmentedControl

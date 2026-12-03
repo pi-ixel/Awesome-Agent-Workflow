@@ -41,3 +41,19 @@ it("企业市场与本地 MCP 共用列表行和右侧详情容器", () => {
     expect(view).toContain("<EdgeDrawer");
   }
 });
+
+it("市场详情复用共享 Markdown 并通过宿主打开外链", () => {
+  const renderer = readFileSync(
+    "src/plugins/marketplace/ui/MarketPage.tsx",
+    "utf8",
+  );
+  const plugin = readFileSync("src/plugins/marketplace/index.ts", "utf8");
+  expect(renderer).toContain("shared/ui/MarkdownView.tsx");
+  expect(renderer).toMatch(
+    /<MarkdownView\s+text=\{detail\.content\}[^>]*canRenderMedia=\{false\}/,
+  );
+  expect(renderer).not.toMatch(
+    /<MarkdownView[^>]*(fileRoot|replyFiles|canUseCodeRenderers)=/,
+  );
+  expect(plugin).toContain("onOpenExternal: host.shell.openExternal");
+});

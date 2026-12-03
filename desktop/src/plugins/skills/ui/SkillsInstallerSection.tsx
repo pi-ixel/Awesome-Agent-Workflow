@@ -90,7 +90,7 @@ function SkillsInstallerSection({
       </div>
       <p className="mt-2 text-xs text-ink-faint">
         安装目标：
-        <code className="rounded-control bg-raised px-1.5 py-0.5 text-ink-soft">
+        <code className="rounded-control bg-inline-code px-1.5 py-0.5 text-ink-soft">
           {destDir ?? "解析中…"}
         </code>
         {capability.description}

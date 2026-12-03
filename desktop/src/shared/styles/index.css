@@ -537,6 +537,7 @@ html.theme-warm {
   --color-surface-subtle: var(--color-surface); /* 无边框的行内确认和只读状态 */
   --color-content-inset: var(--color-base); /* 面板内的输出区和日志 */
   --color-raised: #363636; /* 浮起元素 / 行悬停：Zai dark menu-hover / secondary */
+  --color-inline-code: var(--color-raised);
 
   /* 暗夜常态边框统一使用输入框的柔和线色；焦点使用独立颜色。 */
   --color-line: #484848;
@@ -609,6 +610,7 @@ html.theme-warm {
 
   /* 选中行 / 激活页签底：Zai 的 selected = 白 10%（中性，无色相） */
   --color-selected: rgb(255 255 255 / 0.1);
+  --color-tab-selected: var(--color-selected);
 
   /* 文本层级使用清晰可读的暗色前景。 */
   --color-ink: #d4d4d4; /* 主文字（neutral-300） */
@@ -826,6 +828,7 @@ html.theme-warm {
   --color-surface-subtle: var(--color-sidebar);
   --color-content-inset: var(--color-surface-subtle);
   --color-raised: #dcdcdc; /* 浮起元素 / 行悬停（随窄栏档位下移，保持悬停可辨） */
+  --color-inline-code: #f1f1f3;
 
   --color-line: #e4e4e7; /* 常规描边 */
   --color-line-strong: #d3d3d3; /* 强描边 / hover（黑 15%） */
@@ -900,7 +903,8 @@ html.theme-warm {
   --usage-heatmap-3: color-mix(in oklab, #0b7fff 58%, var(--color-surface));
   --usage-heatmap-4: color-mix(in oklab, #0066dd 82%, var(--color-surface));
 
-  --color-selected: #ebebee; /* 选中行 / 激活页签 */
+  --color-selected: #ebebee; /* 选中行 */
+  --color-tab-selected: #f1f1f4;
 
   --color-ink: #262626; /* 主文字（neutral-800，Zai light foreground） */
   --color-markdown-body: #334155;

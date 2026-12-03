@@ -978,7 +978,7 @@ function BrowserPanelSession({
               return (
                 <div
                   key={tab.tabId}
-                  className={`flex min-w-24 max-w-48 items-center gap-1 rounded-control pr-1 text-xs ${tab.tabId === activeTabId ? "bg-selected" : "hover:bg-hover"}`}
+                  className={`flex min-w-24 max-w-48 items-center gap-1 rounded-control pr-1 text-xs ${tab.tabId === activeTabId ? "bg-tab-selected" : "hover:bg-hover"}`}
                 >
                   <NavigationRow
                     layout="compound"
