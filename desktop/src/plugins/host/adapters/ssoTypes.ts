@@ -2,6 +2,7 @@
 export interface SsoFetchWire {
   readonly status: number;
   readonly body: string;
+  readonly verifiedSubject?: string;
 }
 
 /** 单次 SSO 登录轮询的传输结果（wire 形状，sso_login.rs SsoLoginPollResult）。 */

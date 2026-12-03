@@ -379,7 +379,7 @@ export function createAccount(
             }
             if (identity) {
               const user: UserIdentity = {
-                id: identity.userId,
+                id: wire.verifiedSubject ?? identity.userId,
                 name: identity.name,
                 employeeId: identity.employeeId ?? "",
                 email: identity.email,
