@@ -14,7 +14,8 @@ if (process.platform !== "win32")
   throw new Error("Windows-only IPC smoke test");
 const workspaceSwitch = process.argv[2] === "--isolated-workspace-switch";
 const layoutRestore = process.argv[2] === "--isolated-layout-restore";
-const handoff = process.argv[2] === "--isolated-handoff";
+const workbenchResume = process.argv[2] === "--isolated-workbench-resume";
+const handoff = process.argv[2] === "--isolated-handoff" || workbenchResume;
 const diagnostics = process.argv[2] === "--isolated-diagnostics";
 const promptLatency = process.argv[2] === "--isolated-prompt-latency";
 const sessionAbsent = process.argv[2] === "--isolated-session-absent";
@@ -267,7 +268,52 @@ try {
   const dialog = `document.querySelector('[role="dialog"][aria-label="关闭确认"]')`;
   const clickDialog = (name) =>
     `[...${dialog}.querySelectorAll('button')].find(b => b.textContent.trim() === '${name}').click()`;
-  if (workspaceSwitch) {
+  if (workbenchResume) {
+    const { seedWorkbench, assertResumedWorkbench } = await import("./verifyWorkbenchResume.mjs");
+    const close = async () => {
+      await evaluate(invoke("set_close_to_tray", { enabled: false }));
+      await evaluate(click("close"));
+      await waitFor("退出确认", () => evaluate(`Boolean(${dialog})`));
+      await evaluate(clickDialog("退出"));
+    };
+    const expected = await seedWorkbench({
+      evaluate, waitFor, workspace: fixture.removalProjects[0], origin: fixture.origin,
+    });
+    await close();
+    await Promise.race([exited, delay(15000)]);
+    assert.ok(ended && exitCode === 0, "Desktop did not exit normally");
+    const saved = JSON.parse(await fs.readFile(path.join(fixture.dataDirectory, "configuration/preferences.json"), "utf8"));
+    const checkpoint = JSON.parse(saved["aaw-desktop/layout/workbench-resume.v1"]);
+    assert.equal(checkpoint.session?.id, expected.sessionId);
+    console.log(JSON.stringify({ savedWindow: checkpoint.placement, beforeClose: expected.placement }));
+    ended = false;
+    socket.close();
+    const started = performance.now();
+    child = launch();
+    exited = observeExit();
+    socket = await connectPage(desktopPage);
+    await assertResumedWorkbench({ evaluate, waitFor, expected });
+    console.log(JSON.stringify({ normalRestartMs: Math.round(performance.now() - started) }));
+    await waitFor("签名更新准备完成", () =>
+      evaluate(`(${invoke("update_status")}).then(s => s.installed && s.phase === "ready")`),
+    );
+    await evaluate(`(async () => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      const { preferences } = await invoke("update_status");
+      await invoke("update_preferences", { preferences: { ...preferences, autoInstall: true } });
+    })()`);
+    await Promise.race([exited, delay(20000)]);
+    assert.ok(ended && exitCode === 0, "Automatic update did not hand off");
+    await fixture.verifyHandoff();
+    socket.close();
+    socket = await connectPage(desktopPage, true);
+    await assertResumedWorkbench({ evaluate, waitFor, expected });
+    const disconnected = new Promise((resolve) => socket.addEventListener("close", resolve, { once: true }));
+    await close();
+    assert.equal(await Promise.race([disconnected.then(() => true), delay(15000, false)]), true);
+    await fixture.uninstall();
+    console.log("PASS: ordinary exit and automatic upgrade restored workspace, session and tabs");
+  } else if (workspaceSwitch) {
     const { verifyWorkspaceSwitch } = await import("./verifyWorkspaceSwitch.mjs");
     await verifyWorkspaceSwitch({ evaluate, pid: child.pid, bootMs: Date.now() - launchStartedAt });
   } else if (layoutRestore) {
@@ -762,11 +808,16 @@ async function prepareIsolatedWindow(handoff) {
   const seed = `<script>
     localStorage.setItem("aaw-desktop.auth.v1", ${JSON.stringify(account)});
     localStorage.setItem("aaw-desktop.settings.v1", ${JSON.stringify(preferences)});
-    ${handoff ? "" : `if (!location.search) localStorage.setItem("aaw-desktop/workspace/v1", ${JSON.stringify(workspaces)});`}
+    ${handoff && !workbenchResume ? "" : `if (!location.search) localStorage.setItem("aaw-desktop/workspace/v1", ${JSON.stringify(workspaces)});`}
   </script>`;
   const server = http.createServer(async (request, response) => {
     try {
       const incoming = new URL(request.url, "http://fixture");
+      if (workbenchResume && incoming.pathname.startsWith("/restore-page/")) {
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        response.end("<!doctype html><title>Restore fixture</title><p>Restore fixture</p>");
+        return;
+      }
       const url = new URL(devOrigin);
       url.pathname = incoming.pathname;
       url.search = incoming.search;
@@ -820,7 +871,7 @@ async function prepareIsolatedWindow(handoff) {
   };
   try {
     if (
-      (layoutRestore || workspaceSwitch || promptLatency || sessionRecovery || lifecycle) &&
+      (layoutRestore || workspaceSwitch || promptLatency || sessionRecovery || lifecycle || workbenchResume) &&
       !process.env.AAW_CORDIS_SMOKE_DEV_ORIGIN
     ) {
       const { createServer } = await import("vite");
@@ -841,7 +892,7 @@ async function prepareIsolatedWindow(handoff) {
     );
     await fs.mkdir(dataDirectory);
     ownsData = true;
-    if (!handoff)
+    if (!handoff || workbenchResume)
       await Promise.all(
         removalProjects
           .filter((p) => !realWorkspaces.includes(p))
@@ -860,7 +911,24 @@ async function prepareIsolatedWindow(handoff) {
         sessionAbsent ? "absent" : "retry",
       );
     }
-    if (promptLatency || sessionRecovery) {
+    if (workbenchResume) {
+      await fs.writeFile(peer, `
+        import { createInterface } from "node:readline";
+        for await (const line of createInterface({ input: process.stdin })) {
+          const { id, method, params } = JSON.parse(line);
+          if (id === undefined) continue;
+          const result = {
+            initialize: { protocolVersion: 1, agentInfo: { name: "workbench-resume" }, agentCapabilities: { loadSession: true } },
+            "session/new": { sessionId: "aaw-workbench-resume" },
+            "session/list": { sessions: params?.cwd?.endsWith("remove-project")
+              ? [{ sessionId: "aaw-workbench-resume", cwd: params.cwd, title: "恢复会话" }] : [] },
+            "session/load": {},
+          }[method];
+          const response = result ? { result } : { error: { code: -32601, message: "Unsupported" } };
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...response }) + "\\n");
+        }
+      `);
+    } else if (promptLatency || sessionRecovery) {
       await fs.copyFile(
         new URL("../tests/fixtures/promptLatencyAgent.mjs", import.meta.url),
         peer,
@@ -888,6 +956,7 @@ async function prepareIsolatedWindow(handoff) {
       JSON.stringify({
         autoCheck: false,
         autoDownload: false,
+        autoInstall: false,
         acceleration: false,
         contribute: false,
       }),
@@ -908,13 +977,14 @@ async function prepareIsolatedWindow(handoff) {
           {
             ...config.app.windows[0],
             title: "AAW Cordis native smoke",
-            visible: false,
+            visible: workbenchResume,
             focus: false,
           },
         ],
       },
     };
     const keys = handoff ? generateKeyPairSync("ed25519") : undefined;
+    const targetDir = path.resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
     await run(
       "cargo",
       [
@@ -937,7 +1007,7 @@ async function prepareIsolatedWindow(handoff) {
         cwd: path.resolve("src-tauri"),
         env: {
           ...process.env,
-          CARGO_TARGET_DIR: path.resolve("src-tauri/target"),
+          CARGO_TARGET_DIR: targetDir,
           TAURI_CONFIG: JSON.stringify(override),
           ...(keys && {
             AAW_DESKTOP_UPDATE_PUBLIC_KEY: keys.publicKey
@@ -950,7 +1020,7 @@ async function prepareIsolatedWindow(handoff) {
     );
     const environment = { AAW_CORDIS_SMOKE_IDENTIFIER: identifier };
     const executable = path.resolve(
-      "src-tauri/target/debug/examples/cordis_native_smoke.exe",
+      targetDir, "debug/examples/cordis_native_smoke.exe",
     );
     if (keys)
       installedFixture = await prepareInstalledUpdate(
@@ -961,6 +1031,7 @@ async function prepareIsolatedWindow(handoff) {
       );
     return {
       origin: override.build.devUrl,
+      dataDirectory,
       executable,
       environment,
       latencyWorkspaces: realWorkspaces.length

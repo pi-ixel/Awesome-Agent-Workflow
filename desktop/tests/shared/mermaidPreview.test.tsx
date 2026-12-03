@@ -90,9 +90,11 @@ describe("ZCode Mermaid 预览", () => {
     const open = screen.getByRole("button", { name: "放大预览图表" });
     await waitFor(() => expect(open).toBeEnabled());
     // 行内和全屏画布使用相同的 SVG 坐标；SVG 缩放由外层 transform 控制。
-    const inlineSvg = container.querySelector("svg[viewBox='0 0 3000 1200']");
-    expect(inlineSvg).toHaveStyle({ "max-width": "none" });
-    expect(inlineSvg).not.toHaveStyle({ width: "3000px", height: "1200px" });
+    await waitFor(() => {
+      const inlineSvg = container.querySelector("svg[viewBox='0 0 3000 1200']");
+      expect(inlineSvg).toHaveStyle({ "max-width": "none" });
+      expect(inlineSvg).not.toHaveStyle({ width: "3000px", height: "1200px" });
+    });
     open.focus();
     fireEvent.click(open);
     const dialog = screen.getByRole("dialog", { name: "Mermaid 图表" });

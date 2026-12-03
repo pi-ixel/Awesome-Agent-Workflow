@@ -62,6 +62,7 @@ export interface BrowserRestoreSnapshot {
   readonly epoch: string;
   readonly revision: string | null;
   readonly urls: readonly string[];
+  readonly activeIndex?: number | null;
 }
 
 export interface BrowserHost {

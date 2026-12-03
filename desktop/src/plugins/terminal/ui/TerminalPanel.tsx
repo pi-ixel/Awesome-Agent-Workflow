@@ -36,11 +36,13 @@ import type { TerminalService } from "../service.ts";
 import { useLogger } from "../../../shared/logging/react.ts";
 import { TerminalSessionView } from "./TerminalSessionView.tsx";
 import type { TerminalTab } from "../tabs/terminalTabState.ts";
+import type { HostStorage } from "../../host/types.ts";
 
 /** 面板最小高度（px，ZCode AnimatedTerminalPanel min 同值）。 */
 export const TERMINAL_MIN_HEIGHT_PX = 140;
 /** 面板最大高度占容器高度的比例（ZCode max 50% 同值）。 */
 export const TERMINAL_MAX_RATIO = 0.5;
+const heightKey = "aaw-desktop/layout/terminal-height";
 
 /** 面板高度钳制：[140px, 容器 50%]（导出供测试）。 */
 export function clampTerminalHeight(
@@ -150,6 +152,7 @@ export function TerminalPanel({
   visible,
   close,
   restoreLauncherFocus,
+  storage,
 }: {
   readonly terminal: TerminalService;
   readonly openExternal?: (url: string) => Promise<void>;
@@ -159,6 +162,7 @@ export function TerminalPanel({
   readonly visible: boolean;
   readonly close: () => void;
   readonly restoreLauncherFocus?: () => void;
+  readonly storage?: HostStorage;
 }) {
   const logger = useLogger("terminal");
   const tabs = useStore(terminal.tabs, (state) => state.tabs);
@@ -170,10 +174,20 @@ export function TerminalPanel({
   const visibleTab =
     projectTabs.find((tab) => tab.id === activeTabId) ??
     (projectSelector ? projectTabs[0] : undefined);
+  const [mountedTabs, setMountedTabs] = useState<ReadonlySet<string>>(() => new Set());
+  if (visible && visibleTab?.deferred && !mountedTabs.has(visibleTab.id))
+    setMountedTabs(new Set([...mountedTabs, visibleTab.id]));
 
   const sectionRef = useRef<HTMLElement | null>(null);
   // null = 未拖拽过，按默认 30% 呈现（ZCode defaultSize 0→展开 30%）
-  const [height, setHeight] = useState<number | null>(null);
+  const [height, setHeight] = useState<number | null>(() => {
+    const saved = Number(storage?.getItem(heightKey));
+    return Number.isFinite(saved) && saved >= TERMINAL_MIN_HEIGHT_PX ? saved : null;
+  });
+  function saveHeight(next: number | null) {
+    setHeight(next);
+    storage?.setItem(heightKey, next === null ? "" : String(next));
+  }
   const [dragging, setDragging] = useState(false);
   // 页签钮 DOM（roving tabindex 的左右方向键聚焦用）
   const chipRefsRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -261,7 +275,8 @@ export function TerminalPanel({
           }}
           readWidth={() => sectionRef.current?.offsetHeight || height || TERMINAL_MIN_HEIGHT_PX}
           onPreviewWidth={setHeight}
-          onReset={() => setHeight(null)}
+          onCommitWidth={saveHeight}
+          onReset={() => saveHeight(null)}
           onDraggingChange={setDragging}
         />
       )}
@@ -343,7 +358,7 @@ export function TerminalPanel({
         </IconHoverProvider>
         {/* 页签体：keep-alive，全部常驻挂载、非活动置 hidden（hidden 落
             在 TerminalSessionView 的 xterm 宿主上） */}
-        {tabs.map((tab) => (
+        {tabs.filter((tab) => !tab.deferred || mountedTabs.has(tab.id) || (visible && tab.id === visibleTab?.id)).map((tab) => (
           <TerminalSessionView
             key={tab.id}
             terminal={terminal}

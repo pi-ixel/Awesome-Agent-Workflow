@@ -33,6 +33,10 @@ if (import.meta.env.DEV) {
     configurable: true,
     get: () => readDesktopProjectService()?.projects.workspace,
   });
+  Object.defineProperty(window, "__aawDesktopReady", {
+    configurable: true,
+    get: () => runtime.ready,
+  });
   // 归档"忙判定"排查：控制台执行 __aawRuntimeDebug() 看每个 runtime 的
   // 运行态/审批/排队/崩溃明细
   (window as unknown as Record<string, unknown>).__aawRuntimeDebug =

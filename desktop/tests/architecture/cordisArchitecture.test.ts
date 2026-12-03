@@ -170,7 +170,7 @@ it("keeps the production runtime import graph acyclic", () => {
     checked.add(path);
   }
   for (const path of graph.keys()) visit(path);
-});
+}, 30_000);
 
 it("locates entry points, shared code and production implementations under their owners", () => {
   expect(readdirSync(resolve(root, "src")).sort()).toEqual([

@@ -130,11 +130,18 @@ export function calculateBrowserBounds(
   };
 }
 
-export function createBrowserRestorePlan(urls: readonly string[]): string[] {
-  const result: string[] = [];
-  for (const value of urls) {
-    const target = normalizeBrowserNavigationTarget(value);
-    if (target.url && !result.includes(target.url)) result.push(target.url);
+export function createBrowserRestorePlan(
+  tabs: readonly { readonly id: string; readonly url: string | null }[],
+  activeTabId: string | null,
+): { urls: string[]; activeIndex: number | null } {
+  const urls: string[] = [];
+  let activeIndex: number | null = null;
+  for (const tab of tabs) {
+    const url = tab.url && normalizeBrowserNavigationTarget(tab.url).url;
+    if (!url || url.length > 4096) continue;
+    if (tab.id === activeTabId) activeIndex = urls.length;
+    urls.push(url);
+    if (urls.length === 32) break;
   }
-  return result;
+  return { urls, activeIndex };
 }

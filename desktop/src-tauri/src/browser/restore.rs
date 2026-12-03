@@ -61,6 +61,8 @@ fn workspace_key(path: &str) -> String {
 struct Record {
     scope: RestoreScope,
     urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_index: Option<usize>,
     revision: String,
     touched: u128,
 }
@@ -328,7 +330,7 @@ fn stored_transaction<T>(
     Ok(result)
 }
 
-fn safe_urls(urls: Vec<String>) -> Vec<String> {
+fn safe_urls(urls: Vec<String>, active_index: Option<usize>) -> (Vec<String>, Option<usize>) {
     let sensitive = |name: &str| {
         let name = name.to_ascii_lowercase();
         name.contains("token")
@@ -349,7 +351,8 @@ fn safe_urls(urls: Vec<String>) -> Vec<String> {
             || name.starts_with("x-goog-")
     };
     let mut result = Vec::new();
-    for value in urls {
+    let mut selected = None;
+    for (index, value) in urls.into_iter().enumerate() {
         let value = value.trim();
         if value.len() > MAX_URL_BYTES {
             continue;
@@ -377,19 +380,20 @@ fn safe_urls(urls: Vec<String>) -> Vec<String> {
                 continue;
             }
         }
-        if !result.iter().any(|url| url == value) {
-            result.push(value.to_owned());
+        if Some(index) == active_index {
+            selected = Some(result.len());
         }
+        result.push(value.to_owned());
         if result.len() == MAX_URLS {
             break;
         }
     }
-    result
+    (result, selected)
 }
 
 fn view(store: &Store, key: &str) -> Value {
     let record = store.records.get(key);
-    json!({"epoch": store.epoch, "revision": record.map(|r| &r.revision), "urls": record.map_or(&[][..], |r| r.urls.as_slice())})
+    json!({"epoch": store.epoch, "revision": record.map(|r| &r.revision), "urls": record.map_or(&[][..], |r| r.urls.as_slice()), "activeIndex": record.and_then(|r| r.active_index)})
 }
 
 fn ensure_main(webview: &Webview) -> Result<(), String> {
@@ -448,6 +452,8 @@ pub struct RestoreUpdate {
     revision: Option<String>,
     enabled: bool,
     urls: Vec<String>,
+    #[serde(default)]
+    active_index: Option<usize>,
 }
 
 #[tauri::command]
@@ -492,12 +498,12 @@ pub async fn browser_restore_save(
             store.epoch = id();
             return Ok((view(store, &key), true));
         }
-        let urls = safe_urls(update.urls);
+        let (urls, active_index) = safe_urls(update.urls, update.active_index);
         let touched = now();
         if let Some(record) = store
             .records
             .get_mut(&key)
-            .filter(|record| record.urls == urls)
+            .filter(|record| record.urls == urls && record.active_index == active_index)
         {
             let changed = touched.saturating_sub(record.touched) >= 60_000;
             if changed {
@@ -510,6 +516,7 @@ pub async fn browser_restore_save(
             Record {
                 scope,
                 urls,
+                active_index,
                 revision: id(),
                 touched,
             },
@@ -531,6 +538,7 @@ pub async fn browser_restore_save(
                 }
                 bytes -= url_bytes(&record.urls);
                 record.urls.clear();
+                record.active_index = None;
                 record.revision = id();
             }
             if bytes > LIMIT {
@@ -572,6 +580,7 @@ pub(crate) fn clear(
                     return false;
                 }
                 record.urls.clear();
+                record.active_index = None;
                 record.revision = id();
             }
             true
@@ -623,6 +632,7 @@ pub async fn browser_restore_remove(
             return Ok((false, false));
         };
         record.urls.clear();
+        record.active_index = None;
         record.revision = id();
         Ok((true, true))
     })
@@ -649,6 +659,7 @@ mod tests {
                 Record {
                     scope,
                     urls: vec![format!("https://example.test/{session}")],
+                    active_index: None,
                     revision: "original".into(),
                     touched: 5,
                 },
@@ -687,10 +698,12 @@ mod tests {
             format!("https://example.test/{}", "x".repeat(MAX_URL_BYTES)),
         ];
         urls.extend((0..50).map(|index| format!("https://example.test/item/{index}")));
-        let output = safe_urls(urls);
+        let (output, selected) = safe_urls(urls, Some(1));
         assert_eq!(output.len(), MAX_URLS);
         assert_eq!(output[0], ordinary);
-        assert_eq!(output[1], "https://example.test/item/0");
+        assert_eq!(output[1], ordinary);
+        assert_eq!(output[2], "https://example.test/item/0");
+        assert_eq!(selected, Some(1));
     }
 
     #[test]
@@ -714,6 +727,7 @@ mod tests {
             revision: None,
             enabled: true,
             urls: vec![],
+            active_index: None,
         };
         assert!(is_current(&store, &one_key, &update));
         store.epoch = id();
@@ -724,6 +738,7 @@ mod tests {
             Record {
                 scope: one,
                 urls: vec![],
+                active_index: None,
                 revision: "new".into(),
                 touched: 0,
             },
@@ -733,6 +748,7 @@ mod tests {
             Record {
                 scope: two,
                 urls: vec![],
+                active_index: None,
                 revision: "old".into(),
                 touched: 0,
             },

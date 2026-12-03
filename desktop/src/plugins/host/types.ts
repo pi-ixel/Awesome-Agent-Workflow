@@ -293,6 +293,19 @@ export interface DesktopWindowHost extends WindowHost {
   setTaskbarUnread?(count: number): Promise<void>;
   claimScheduledTasks?(): Promise<boolean>;
   listenForScheduledTasksTick?(tick: () => void): Promise<() => void>;
+  restorePlacement?(saved: unknown): Promise<void>;
+  readPlacement?(): Promise<MainWindowPlacement | undefined>;
+  observePlacement?(
+    receive: (placement: MainWindowPlacement) => void,
+  ): Promise<() => void>;
+}
+
+export interface MainWindowPlacement {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly maximized: boolean;
 }
 
 export interface WindowChromeHost {

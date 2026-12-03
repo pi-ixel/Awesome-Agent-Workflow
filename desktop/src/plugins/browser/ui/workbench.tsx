@@ -18,6 +18,20 @@ export const inject = ["host", "workbench", "project", "account"];
 
 export function apply(ctx: Context): void {
   const sessions = createStore(() => new Map<string, BrowserSettingsSession>());
+  ctx.effect(
+    () =>
+      ctx.workbench.registerExit({
+        id: "browser-tabs",
+        checkpoint: async () => {
+          await Promise.all(
+            [...sessions.getState().values()].map(
+              async (session) => await session.restore.flush?.(),
+            ),
+          );
+        },
+      }),
+    "browser:tabs-checkpoint",
+  );
   const scopeKey = (
     workspaceId: string | undefined,
     sessionId: string | undefined,

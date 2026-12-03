@@ -15,6 +15,7 @@ export interface PtyConnection {
 }
 
 export interface TerminalTab {
+  readonly deferred?: boolean;
   readonly id: string;
   readonly kind: "shell";
   readonly project: string | null;

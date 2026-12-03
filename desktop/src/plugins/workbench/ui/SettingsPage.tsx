@@ -117,17 +117,7 @@ function SettingsContent({
       ),
     [entries],
   );
-  const [selection, setSelection] = useState({
-    initialTab,
-    tabRequest,
-    selected: initialTab,
-  });
-  const hasNewRequest =
-    selection.initialTab !== initialTab || selection.tabRequest !== tabRequest;
-  const selectedTab = hasNewRequest ? initialTab : selection.selected;
-  if (hasNewRequest)
-    setSelection({ initialTab, tabRequest, selected: initialTab });
-  const activeEntry = tabs.find((tab) => tab.id === selectedTab) ?? tabs[0];
+  const activeEntry = tabs.find((tab) => tab.id === initialTab) ?? tabs[0];
   const activeTab = activeEntry?.id;
   const [visited, setVisited] = useState(() => new Set<string>());
   if (activeTab !== undefined && !visited.has(activeTab)) {
@@ -251,15 +241,7 @@ function SettingsContent({
                         aria-selected={isActive}
                         aria-controls={`settings-panel-${tab.id}`}
                         tabIndex={isActive ? 0 : -1}
-                        onClick={() => {
-                          setSelection({
-                            initialTab,
-                            tabRequest,
-                            selected: tab.id,
-                          });
-                          if (contentRef.current)
-                            contentRef.current.scrollTop = 0;
-                        }}
+                        onClick={() => readWorkbenchUi(workbenchLayout).openSettingsTab(tab.id)}
                         className={isActive ? "text-ink" : "text-ink-soft hover:text-ink"}
                       >
                         <tab.Icon

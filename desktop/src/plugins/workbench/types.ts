@@ -31,6 +31,7 @@ export interface ExitParticipant {
   describeWork?(reason: ExitReason): string | null;
   subscribeWork?(listener: () => void): () => void;
   beforeUpdateHandoff?(version: string, startedAt: number): () => void;
+  checkpoint?(): void | Promise<void>;
   flushForUpdate?(): void | Promise<void>;
   check?(): boolean | Promise<boolean>;
   prepare?(reason: ExitReason, force: boolean): void | Promise<void>;

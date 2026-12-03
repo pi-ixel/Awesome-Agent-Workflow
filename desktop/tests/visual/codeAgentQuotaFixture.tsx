@@ -9,6 +9,9 @@ import type {
 import SettingsPage from "../../src/plugins/workbench/ui/SettingsPage.tsx";
 import { WorkbenchContext } from "../../src/plugins/workbench/ui/bindings/react.ts";
 import type { WorkbenchService } from "../../src/plugins/workbench/service.ts";
+import { createNavigationGuard } from "../../src/plugins/workbench/navigation/navigationGuard.ts";
+import { createWorkbenchNavigation } from "../../src/plugins/workbench/navigation/navigationStore.ts";
+import { webviewStorage } from "../../src/plugins/host/storage/storage.ts";
 import { createUsageSettingsEntry } from "../../src/plugins/project/usage/settingsEntry.ts";
 import { ActivityRail } from "../../src/plugins/workbench/ui/ActivityRail.tsx";
 import type { WorkbenchContributions } from "../../src/plugins/workbench/types.ts";
@@ -24,9 +27,8 @@ const configuration = createStore(() => ({ activeAgentId: "codeagent" }));
 const views = createStore(() => ({
   rail: null as WorkbenchContributions["activityRailActions"] | null,
   settings: null as WorkbenchContributions["settings"] | null,
-  isSettingsOpen: false,
 }));
-const navigation = createStore(() => ({ settingsInitialTab: "general" }));
+const navigation = createWorkbenchNavigation(webviewStorage, createNavigationGuard());
 const calls = {
   credit: 0,
   token: [] as (string | undefined)[],
@@ -128,14 +130,7 @@ apply({
         views.setState({ rail: entry });
       return () => {};
     },
-    navigation: {
-      getState: () => ({
-        openSettingsTab: (tab: string) => {
-          navigation.setState({ settingsInitialTab: tab });
-          views.setState({ isSettingsOpen: true });
-        },
-      }),
-    },
+    navigation: navigation.snapshot,
   },
   effect: (effect: () => () => void) => {
     effect();
@@ -146,14 +141,14 @@ const snapshot = {
   settings: [createUsageSettingsEntry([]), views.getState().settings!],
 };
 const settingsWorkbench = {
-  navigation,
+  navigation: navigation.snapshot,
   getSnapshot: () => snapshot,
   subscribe: () => () => {},
 } as unknown as WorkbenchService;
 
 export function Fixture() {
   const rail = useStore(views, (state) => state.rail);
-  const isSettingsOpen = useStore(views, (state) => state.isSettingsOpen);
+  const isSettingsOpen = useStore(navigation.store, (state) => state.overlay === "settings");
   const Rail = rail?.View;
   return (
     <main className="grid h-dvh grid-cols-[48px_1fr] bg-base text-ink">

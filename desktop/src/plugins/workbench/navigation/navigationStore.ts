@@ -79,7 +79,8 @@ export function createWorkbenchNavigation(
       focusElementId?: string,
     ) => {
       if (!active || !isCurrent()) return;
-      if (!guard.guard(() => openSettingsTab(tab, isCurrent, focusElementId))) return;
+      if (get().overlay !== "settings" &&
+          !guard.guard(() => openSettingsTab(tab, isCurrent, focusElementId))) return;
       set((state) => ({
         overlay: "settings",
         settingsInitialTab: tab,

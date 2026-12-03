@@ -83,6 +83,9 @@ export function restorePanels(
       const resolvedActive = migrated.some((tab) => tab.id === active)
         ? active
         : (migrated[0]?.id ?? "");
+      const fullView = asRecord(data.fullView);
+      const surface = fullView?.surface;
+      const floating = fullView?.floating;
       projects[pathKey(path)] = {
         open: data.open === true,
         active: resolvedActive,
@@ -92,6 +95,10 @@ export function restorePanels(
             : undefined,
         tabs: migrated,
         toolViews: restoreToolViews(data, compatibility),
+        ...((surface === "conversation" || surface === "side-pane") &&
+          (floating === "collapsed" || floating === "expanded" || floating === "minimized")
+          ? { fullView: { surface, floating } }
+          : {}),
       };
     }
     return projects;
@@ -132,15 +139,13 @@ export function persistPanels(
 ): void {
   try {
     const flatKinds = new Set(compatibility.flatMap(({ tabs }) => tabs.map(({ kind }) => kind)));
-    // 会话级状态不落盘（对齐 ZCode taskSidePaneMemory 内存语义）：
-    // recentlyClosed / fullView / new-tab 占位剥离后写盘，旧读取方兼容。
+    // 最近关闭和新建占位只在当前进程有效。
     const serialized = Object.fromEntries(
       Object.entries(projects).map(([key, panel]) => [
         key,
         {
           ...panel,
           recentlyClosed: undefined,
-          fullView: undefined,
           tabs: panel.tabs
             .filter((tab) => tab.kind !== "new-tab")
             .map(({ data, id, kind, openedAt }) =>
