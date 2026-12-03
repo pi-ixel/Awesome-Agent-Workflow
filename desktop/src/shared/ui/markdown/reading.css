@@ -1,10 +1,10 @@
 @import "@fontsource-variable/plus-jakarta-sans";
-@import "@fontsource-variable/noto-sans-sc";
 @import "@fontsource-variable/jetbrains-mono";
 
 .markdown-reading {
   font-family:
-    "Plus Jakarta Sans Variable", "Noto Sans SC Variable", var(--font-sans);
+    "Plus Jakarta Sans Variable", "Noto Sans SC", "Noto Sans CJK SC",
+    var(--font-sans);
   font-size: calc(var(--ui-font-size) + 1px);
   line-height: 1.75;
   color: var(--color-markdown-body);

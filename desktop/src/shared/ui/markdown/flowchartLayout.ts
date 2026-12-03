@@ -336,7 +336,7 @@ export function renderFlowchartSvg(
       );
   }
   const escapedFont =
-    "Plus Jakarta Sans Variable,Noto Sans SC Variable,system-ui,sans-serif";
+    "Plus Jakarta Sans Variable,Noto Sans SC,Noto Sans CJK SC,Microsoft YaHei UI,system-ui,sans-serif";
   const groupSvg = [...graph.groups].map(([id, label]) => {
     const b = boxes.get(id)!;
     return (
