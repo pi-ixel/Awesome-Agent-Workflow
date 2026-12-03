@@ -2210,10 +2210,14 @@ export function createSessionCoordinator({
   ): void {
     if (closing || retired) return;
     directory.updateCatalog(selectedAgentKey(), owner, entries);
+    syncForegroundCatalog(owner.agentKey);
+  }
+
+  function syncForegroundCatalog(agentKey: string): void {
     const catalog = catalogStore.getState();
     if (
-      catalog.agentKey === owner.agentKey &&
-      foregroundSession.getState().agentKey === owner.agentKey
+      catalog.agentKey === agentKey &&
+      foregroundSession.getState().agentKey === agentKey
     )
       foregroundSession.setState({ sessionsByPath: catalog.sessionsByPath });
   }
@@ -2746,15 +2750,25 @@ export function createSessionCoordinator({
           scheduleRecovery(runtime);
       });
       const stopCatalog = viewStore.subscribe((state, previous) => {
+        const sessionId = runtime.session.sessionId;
         if (
+          closing ||
+          retired ||
           runtime.listOnly ||
           runtime.disposed ||
-          state.sessionsByPath === previous.sessionsByPath ||
-          runtime.agentKey !== selectedAgentKey()
+          !sessionId ||
+          state.sessions === previous.sessions
         )
           return;
-        const entries = state.sessionsByPath[workspacePath];
-        if (entries) publishCatalog(runtime, entries);
+        const before = previous.sessions.find((entry) => entry.id === sessionId);
+        const after = state.sessions.find((entry) => entry.id === sessionId);
+        if (
+          before &&
+          after &&
+          before !== after &&
+          directory.updateCatalogEntry(selectedAgentKey(), runtime, before, after)
+        )
+          syncForegroundCatalog(runtime.agentKey);
       });
       runtime.disposeActivity = () => {
         stopActivity();
