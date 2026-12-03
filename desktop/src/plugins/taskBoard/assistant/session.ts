@@ -161,9 +161,7 @@ function resolveAssistantWorkspace(
 export interface AssistantSessionDeps {
   readonly board: Board;
   readonly project: ProjectService;
-  readonly bindBoardTools?: (
-    agent: AcpSessionPort["agentInfo"],
-  ) => Promise<{
+  readonly bindBoardTools?: (agent: AcpSessionPort["agentInfo"]) => Promise<{
     readonly server: McpServer;
     readonly release: () => Promise<void>;
   } | null>;
@@ -239,7 +237,9 @@ export function createAssistantController(deps: AssistantSessionDeps) {
   }
 
   function setSelectedTaskIds(ids: readonly string[]) {
-    const validIds = new Set(deps.board.store.getState().tasks.map((t) => t.id));
+    const validIds = new Set(
+      deps.board.store.getState().tasks.map((t) => t.id),
+    );
     const unique = Array.from(new Set(ids.filter((id) => validIds.has(id))));
     store.setState({ selectedTaskIds: unique });
   }
@@ -327,8 +327,7 @@ export function createAssistantController(deps: AssistantSessionDeps) {
       deps.project,
       deps.board.store.getState().filter,
     );
-    if (!workspacePath)
-      throw new Error("请先打开至少一个项目后再使用事务助理");
+    if (!workspacePath) throw new Error("请先打开至少一个项目后再使用事务助理");
 
     store.setState({ starting: true, error: "" });
     let boundServer: McpServer | null = null;

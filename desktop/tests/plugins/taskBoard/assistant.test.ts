@@ -4,7 +4,10 @@ import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
 import { createAgentTools } from "../../../src/plugins/taskBoard/agent/agentTools.ts";
 import { createBoardCapabilities } from "../../../src/plugins/taskBoard/assistant/capabilities.ts";
 import { createAssistantController } from "../../../src/plugins/taskBoard/assistant/session.ts";
-import type { ProjectService, SessionTurnEvent } from "../../../src/plugins/project/service.ts";
+import type {
+  ProjectService,
+  SessionTurnEvent,
+} from "../../../src/plugins/project/service.ts";
 import type { TaskBoardToolsHost } from "../../../src/plugins/host/types.ts";
 
 function createMockProject(options?: {
@@ -42,7 +45,10 @@ function createMockProject(options?: {
       },
       openPluginSession,
       closePluginSession,
-      watchTurns: (_target: unknown, listener: (event: SessionTurnEvent) => void) => {
+      watchTurns: (
+        _target: unknown,
+        listener: (event: SessionTurnEvent) => void,
+      ) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
@@ -148,7 +154,10 @@ it("事务助理会话：懒启动、跳过单任务 MCP 重复挂载，并支�
     read: () => null,
     write: () => Promise.resolve(),
   });
-  const initialId = await board.create({ title: "原有任务", project: "D:/repo" });
+  const initialId = await board.create({
+    title: "原有任务",
+    project: "D:/repo",
+  });
   const { project, send, openPluginSession, closePluginSession, emitTurn } =
     createMockProject();
 
@@ -214,7 +223,12 @@ it("事务助理会话：懒启动、跳过单任务 MCP 重复挂载，并支�
     name: "board_create_task",
     arguments: { title: "新任务 B" },
   });
-  emitTurn({ type: "ended", outcome: "completed", stopReason: null, error: null });
+  emitTurn({
+    type: "ended",
+    outcome: "completed",
+    stopReason: null,
+    error: null,
+  });
 
   expect(board.store.getState().tasks).toHaveLength(3);
   expect(assistant.store.getState().undoBatch?.count).toBe(2);

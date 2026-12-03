@@ -147,12 +147,11 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
         const dueFrom = parseDateArg(args.dueFrom, "dueFrom");
         const dueTo = parseDateArg(args.dueTo, "dueTo");
         const query = text(args.query).toLowerCase();
-        const projectFilter =
-          !projectArg
-            ? undefined
-            : projectArg.toLowerCase() === "none"
-              ? null
-              : resolveProject(projectArg, projects.list);
+        const projectFilter = !projectArg
+          ? undefined
+          : projectArg.toLowerCase() === "none"
+            ? null
+            : resolveProject(projectArg, projects.list);
 
         const ordered = taskColumns.flatMap((c) => columnTasks(tasks, c));
         const filtered = ordered.filter((task) => {
@@ -164,13 +163,17 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
           if (projectFilter === null) {
             if (task.project !== null) return false;
           } else if (projectFilter !== undefined) {
-            if (!task.project || pathKey(task.project) !== pathKey(projectFilter))
+            if (
+              !task.project ||
+              pathKey(task.project) !== pathKey(projectFilter)
+            )
               return false;
           }
           if (overdueOnly) {
             if (dueMark(task, today)?.kind !== "overdue") return false;
           }
-          if (dueFrom && (!task.dueDate || task.dueDate < dueFrom)) return false;
+          if (dueFrom && (!task.dueDate || task.dueDate < dueFrom))
+            return false;
           if (dueTo && (!task.dueDate || task.dueDate > dueTo)) return false;
           if (
             query &&
@@ -271,8 +274,11 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
         const taskId = text(args.taskId);
         const task = tasks.find((item) => item.id === taskId);
         if (!task) throw new Error(`未找到任务：${taskId}`);
-        const patch: { title?: string; notes?: string; project?: string | null } =
-          {};
+        const patch: {
+          title?: string;
+          notes?: string;
+          project?: string | null;
+        } = {};
         if ("title" in args && args.title !== undefined) {
           const title = text(args.title);
           if (!title) throw new Error("任务标题不能为空");
@@ -294,7 +300,8 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
               ? null
               : resolveProject(raw, projects.list);
         }
-        if (Object.keys(patch).length > 0) await deps.board.change(taskId, patch);
+        if (Object.keys(patch).length > 0)
+          await deps.board.change(taskId, patch);
 
         if (args.clearDates === true) {
           await deps.board.setDates(taskId, { startDate: null, dueDate: null });

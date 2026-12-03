@@ -455,17 +455,17 @@ for (const theme of ["warm", "dark"]) {
     await drawer.getByRole("button", { name: "指定任务" }).click();
     const picker = drawer.getByRole("region", { name: "指定相关任务" });
     await expect(picker).toBeVisible();
-    await picker.getByRole("tab", { name: /aaw-desktop/ }).click();
+    await picker.getByRole("button", { name: /^aaw-desktop/ }).click();
     await picker.getByRole("button", { name: "进行中", exact: true }).click();
     await expect(
       picker.getByRole("button", { name: "确定（已选 3 项）" }),
     ).toBeVisible();
-    await picker.getByRole("tab", { name: /company-site/ }).click();
-    await picker.getByRole("checkbox", { name: /首页改版/ }).click();
+    await picker.getByRole("button", { name: /^company-site/ }).click();
+    await picker.getByText("首页改版").click();
     await expect(
       picker.getByRole("button", { name: "确定（已选 4 项）" }),
     ).toBeVisible();
-    await picker.getByRole("tab", { name: "已选 4" }).click();
+    await picker.getByRole("button", { name: "已选 4", exact: true }).click();
     await expect(picker.getByRole("checkbox")).toHaveCount(4);
     await shoot(page, `assistant-picker-${theme}`);
     await picker.getByRole("button", { name: "确定（已选 4 项）" }).click();

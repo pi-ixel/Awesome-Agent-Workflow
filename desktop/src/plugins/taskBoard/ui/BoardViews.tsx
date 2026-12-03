@@ -399,7 +399,9 @@ export function BoardWorkspace({
           assistant={assistant}
           project={project}
           width={assistantWidth ?? assistantWidthBounds.default}
-          onWidthChange={(next) => board.store.setState({ assistantWidth: next })}
+          onWidthChange={(next) =>
+            board.store.setState({ assistantWidth: next })
+          }
           onClose={() => board.store.setState({ assistantOpen: false })}
         />
       )}

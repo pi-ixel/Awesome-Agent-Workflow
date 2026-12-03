@@ -12,14 +12,17 @@ import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import {
   ActionButton,
+  Checkbox,
   Spinner,
-  keyboardFocusClass,
 } from "../../../shared/ui/controls.tsx";
-import { composerFieldClass } from "../../../shared/ui/inputStyles.ts";
+import {
+  composerFieldClass,
+  settingsInputClass,
+  settingsTextareaClass,
+} from "../../../shared/ui/inputStyles.ts";
 import {
   ArrowLeftIcon,
   ArrowUpIcon,
-  CheckIcon,
   ListFilterIcon,
   MessageCirclePlusIcon,
   PanelRightCloseIcon,
@@ -255,7 +258,9 @@ export function AssistantPane({
         maxPx={assistantWidthBounds.max}
         growDirection="start"
         paneRef={paneRef}
-        readWidth={() => paneRef.current?.getBoundingClientRect().width ?? width}
+        readWidth={() =>
+          paneRef.current?.getBoundingClientRect().width ?? width
+        }
         onPreviewWidth={(next) => {
           if (paneRef.current) paneRef.current.style.width = `${next}px`;
         }}
@@ -378,14 +383,14 @@ export function AssistantPane({
                     <span className="truncate font-medium text-ink">
                       仅限 {validSelectedIds.length} 项指定任务
                     </span>
-                    <button
-                      type="button"
+                    <IconButton
+                      iconSize="compact"
                       aria-label="清空指定任务"
+                      data-hint="清空指定任务"
                       onClick={() => assistant.clearSelectedTasks()}
-                      className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-control text-ink-mute hover:bg-raised hover:text-ink ${keyboardFocusClass}`}
                     >
                       <XIcon className="ui-icon-12" />
-                    </button>
+                    </IconButton>
                   </>
                 ) : (
                   <span className="truncate text-ink-mute">
@@ -395,17 +400,19 @@ export function AssistantPane({
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {target && quickActions.length > 0 && (
-                  <button
-                    type="button"
+                  <ActionButton
+                    tone={quickBarOpen ? "secondary" : "ghost"}
+                    size="compact"
                     aria-expanded={quickBarOpen}
                     onClick={() => setQuickBarOpen((prev) => !prev)}
-                    className={`inline-flex items-center gap-1 rounded-control px-2 py-0.5 text-ui-xs transition-colors ${quickBarOpen ? "bg-raised text-ink" : "text-ink-mute hover:bg-raised hover:text-ink"} ${keyboardFocusClass}`}
                   >
-                    <span>快捷指令</span>
-                  </button>
+                    快捷指令
+                  </ActionButton>
                 )}
-                <button
-                  type="button"
+                <ActionButton
+                  tone={validSelectedIds.length > 0 ? "secondary" : "ghost"}
+                  size="compact"
+                  leadingIcon={<ListFilterIcon className="ui-icon-12" />}
                   onClick={() => {
                     setPickerTab(
                       filter.kind === "project"
@@ -417,11 +424,9 @@ export function AssistantPane({
                     setQuickBarOpen(false);
                     setMode("picker");
                   }}
-                  className={`inline-flex items-center gap-1 rounded-control px-2 py-0.5 text-ui-xs transition-colors ${validSelectedIds.length > 0 ? "bg-raised text-ink" : "text-ink-mute hover:bg-raised hover:text-ink"} ${keyboardFocusClass}`}
                 >
-                  <ListFilterIcon className="ui-icon-12" />
-                  <span>{validSelectedIds.length > 0 ? "调整任务" : "指定任务"}</span>
-                </button>
+                  {validSelectedIds.length > 0 ? "调整任务" : "指定任务"}
+                </ActionButton>
               </div>
             </div>
 
@@ -429,15 +434,15 @@ export function AssistantPane({
             {target && quickBarOpen && (
               <div className="flex shrink-0 flex-wrap gap-1.5 border-b border-line bg-surface px-3 py-2">
                 {quickActions.map((item) => (
-                  <button
+                  <ActionButton
                     key={item.id}
-                    type="button"
+                    tone="secondary"
+                    size="compact"
                     disabled={starting || running}
                     onClick={() => runQuickAction(item)}
-                    className={`rounded-control border border-line bg-base px-2.5 py-1 text-left text-ui-xs text-ink-soft transition-colors hover:border-line-strong hover:bg-raised hover:text-ink disabled:opacity-50 ${keyboardFocusClass}`}
                   >
                     {item.label}
-                  </button>
+                  </ActionButton>
                 ))}
               </div>
             )}
@@ -481,15 +486,15 @@ export function AssistantPane({
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {quickActions.map((item) => (
-                          <button
+                          <ActionButton
                             key={item.id}
-                            type="button"
+                            tone="secondary"
+                            size="compact"
                             disabled={starting}
                             onClick={() => runQuickAction(item)}
-                            className={`rounded-control border border-line bg-surface px-2.5 py-1.5 text-left text-ui-xs text-ink-soft transition-colors hover:border-line-strong hover:bg-raised hover:text-ink disabled:opacity-50 ${keyboardFocusClass}`}
                           >
                             {item.label}
-                          </button>
+                          </ActionButton>
                         ))}
                       </div>
                     </div>
@@ -514,7 +519,9 @@ export function AssistantPane({
                       composerBoxRef.current.style.height = `${next}px`;
                   }}
                   onCommitWidth={(next) => setComposerHeight(Math.round(next))}
-                  onReset={() => setComposerHeight(composerHeightBounds.default)}
+                  onReset={() =>
+                    setComposerHeight(composerHeightBounds.default)
+                  }
                 />
                 <div className="shrink-0 border-t border-line p-2.5">
                   <div
@@ -603,8 +610,28 @@ function TaskScopePicker({
   readonly onClear: () => void;
   readonly onDone: () => void;
 }) {
-  const pillClass = (active: boolean) =>
-    `inline-flex shrink-0 items-center gap-1 rounded-control border px-2 py-1 text-ui-xs transition-colors ${active ? "border-ink bg-ink text-foreground-inverse font-medium" : "border-line bg-surface text-ink-soft hover:border-line-strong hover:bg-raised hover:text-ink"} ${keyboardFocusClass}`;
+  /** 范围切换：选中的一项用主按钮。 */
+  const scopeButton = (
+    key: string,
+    itemTab: PickerTab,
+    label: string,
+    count?: number,
+  ) => {
+    const active = samePickerTab(tab, itemTab);
+    return (
+      <ActionButton
+        key={key}
+        tone={active ? "primary" : "secondary"}
+        size="compact"
+        aria-pressed={active}
+        onClick={() => onTabChange(itemTab)}
+        className="max-w-40"
+        labelOverflow="truncate"
+      >
+        {count ? `${label} ${count}` : label}
+      </ActionButton>
+    );
+  };
 
   return (
     <section
@@ -622,72 +649,36 @@ function TaskScopePicker({
           aria-label="筛选任务"
           placeholder="搜索任务标题或项目…"
           onChange={(event) => onQueryChange(event.target.value)}
-          className="w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-ui-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+          className={settingsInputClass}
         />
         <div
-          role="tablist"
+          role="group"
           aria-label="按项目筛选任务"
           className="flex flex-wrap items-center gap-1.5"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={samePickerTab(tab, { kind: "all" })}
-            onClick={() => onTabChange({ kind: "all" })}
-            className={pillClass(samePickerTab(tab, { kind: "all" }))}
-          >
-            全部
-          </button>
-          {selectedIds.length > 0 && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={samePickerTab(tab, { kind: "selected" })}
-              onClick={() => onTabChange({ kind: "selected" })}
-              className={pillClass(samePickerTab(tab, { kind: "selected" }))}
-            >
-              已选 {selectedIds.length}
-            </button>
+          {scopeButton("all", { kind: "all" }, "全部")}
+          {selectedIds.length > 0 &&
+            scopeButton(
+              "selected",
+              { kind: "selected" },
+              "已选",
+              selectedIds.length,
+            )}
+          {projectTabs.projects.map((item) =>
+            scopeButton(
+              item.path,
+              { kind: "project", path: item.path },
+              projectName(item.path),
+              item.selected,
+            ),
           )}
-          {projectTabs.projects.map((item) => {
-            const itemTab: PickerTab = { kind: "project", path: item.path };
-            const active = samePickerTab(tab, itemTab);
-            return (
-              <button
-                key={item.path}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onTabChange(itemTab)}
-                className={pillClass(active)}
-              >
-                <span className="max-w-28 truncate">
-                  {projectName(item.path)}
-                </span>
-                {item.selected > 0 && (
-                  <span className="tabular-nums opacity-80">
-                    {item.selected}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-          {projectTabs.hasUnassigned && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={samePickerTab(tab, { kind: "none" })}
-              onClick={() => onTabChange({ kind: "none" })}
-              className={pillClass(samePickerTab(tab, { kind: "none" }))}
-            >
-              <span>不挂项目</span>
-              {projectTabs.unassignedSelected > 0 && (
-                <span className="tabular-nums opacity-80">
-                  {projectTabs.unassignedSelected}
-                </span>
-              )}
-            </button>
-          )}
+          {projectTabs.hasUnassigned &&
+            scopeButton(
+              "none",
+              { kind: "none" },
+              "不挂项目",
+              projectTabs.unassignedSelected,
+            )}
         </div>
       </div>
 
@@ -695,34 +686,30 @@ function TaskScopePicker({
       <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2.5 pb-1 text-ui-xs text-ink-mute">
         <span>当前列表（{tasks.length}）</span>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onToggleAll}
-            className={`rounded-control px-1.5 py-0.5 hover:bg-raised hover:text-ink ${keyboardFocusClass}`}
-          >
+          <ActionButton tone="ghost" size="compact" onClick={onToggleAll}>
             全选当前
-          </button>
-          <button
-            type="button"
+          </ActionButton>
+          <ActionButton
+            tone="ghost"
+            size="compact"
             onClick={() => onToggleColumn("todo")}
-            className={`rounded-control px-1.5 py-0.5 hover:bg-raised hover:text-ink ${keyboardFocusClass}`}
           >
             待办
-          </button>
-          <button
-            type="button"
+          </ActionButton>
+          <ActionButton
+            tone="ghost"
+            size="compact"
             onClick={() => onToggleColumn("doing")}
-            className={`rounded-control px-1.5 py-0.5 hover:bg-raised hover:text-ink ${keyboardFocusClass}`}
           >
             进行中
-          </button>
-          <button
-            type="button"
+          </ActionButton>
+          <ActionButton
+            tone="ghost"
+            size="compact"
             onClick={() => onToggleColumn("done")}
-            className={`rounded-control px-1.5 py-0.5 hover:bg-raised hover:text-ink ${keyboardFocusClass}`}
           >
             已完成
-          </button>
+          </ActionButton>
         </div>
       </div>
 
@@ -737,36 +724,29 @@ function TaskScopePicker({
             const checked = selectedIds.includes(task.id);
             return (
               <li key={task.id}>
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={checked}
-                  onClick={() => onToggle(task.id)}
-                  className={`flex w-full items-start gap-2.5 rounded-popover border px-2.5 py-2 text-left transition-colors ${checked ? "border-line-strong bg-raised" : "border-line bg-surface hover:border-line-strong hover:bg-raised/60"} ${keyboardFocusClass}`}
-                >
-                  <span
-                    aria-hidden={true}
-                    className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border ${checked ? "border-ink bg-ink text-foreground-inverse" : "border-line-strong bg-base"}`}
-                  >
-                    {checked && <CheckIcon className="ui-icon-12" />}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="line-clamp-2 text-ui-sm leading-snug text-ink">
-                      {task.title}
-                    </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-ui-2xs text-ink-mute">
-                      <span>{columnLabel[task.column]}</span>
-                      {tab.kind !== "project" && task.project && (
-                        <>
-                          <span>·</span>
-                          <span className="truncate">
-                            {projectName(task.project)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </button>
+                <Checkbox
+                  checked={checked}
+                  onChange={() => onToggle(task.id)}
+                  className={`flex w-full items-start gap-2.5 rounded-popover border px-2.5 py-2 transition-colors ${checked ? "border-line-strong bg-raised" : "border-line bg-surface hover:border-line-strong hover:bg-raised/60"}`}
+                  label={
+                    <>
+                      <span className="line-clamp-2 block text-ui-sm leading-snug text-ink">
+                        {task.title}
+                      </span>
+                      <span className="mt-1 flex items-center gap-1.5 text-ui-2xs text-ink-mute">
+                        <span>{columnLabel[task.column]}</span>
+                        {tab.kind !== "project" && task.project && (
+                          <>
+                            <span>·</span>
+                            <span className="truncate">
+                              {projectName(task.project)}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    </>
+                  }
+                />
               </li>
             );
           })
@@ -826,7 +806,7 @@ function QuickActionsManager({
             onChange={(event) =>
               onEdit({ ...editing, label: event.target.value })
             }
-            className="rounded-control border border-line bg-surface px-2.5 py-1.5 text-ui-sm text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+            className={settingsInputClass}
           />
         </div>
         <div className="flex flex-col gap-1">
@@ -844,20 +824,15 @@ function QuickActionsManager({
             onChange={(event) =>
               onEdit({ ...editing, prompt: event.target.value })
             }
-            className="resize-y rounded-control border border-line bg-surface px-2.5 py-2 text-ui-sm leading-relaxed text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+            className={settingsTextareaClass}
           />
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-ui-xs text-ink-soft">
-          <input
-            type="checkbox"
-            checked={editing.fillOnly}
-            onChange={(event) =>
-              onEdit({ ...editing, fillOnly: event.target.checked })
-            }
-            className="h-3.5 w-3.5 accent-ink"
-          />
-          <span>空态点击时仅填入输入框（方便补充内容后再发送）</span>
-        </label>
+        <Checkbox
+          checked={editing.fillOnly}
+          onChange={(fillOnly) => onEdit({ ...editing, fillOnly })}
+          className="inline-flex items-center gap-2 text-ui-xs text-ink-soft"
+          label="空态点击时仅填入输入框（方便补充内容后再发送）"
+        />
         <div className="flex items-center justify-end gap-2 pt-1">
           <ActionButton
             tone="ghost"

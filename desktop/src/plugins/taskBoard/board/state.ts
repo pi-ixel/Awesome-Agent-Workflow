@@ -95,7 +95,11 @@ export type BoardView = Pick<
   | "assistantWidth"
 >;
 
-export const assistantWidthBounds = { default: 380, min: 300, max: 640 } as const;
+export const assistantWidthBounds = {
+  default: 380,
+  min: 300,
+  max: 640,
+} as const;
 
 export const defaultView: BoardView = {
   collapsed: [],
