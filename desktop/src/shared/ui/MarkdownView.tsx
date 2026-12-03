@@ -1087,7 +1087,7 @@ function buildMarkdownComponents(options: {
       void _node;
       return (
         <th
-          className="min-w-16 whitespace-nowrap border-b border-line bg-raised px-2.5 py-1.5 text-left font-semibold text-ink-soft"
+          className="min-w-16 max-w-md whitespace-normal break-words border-b border-line px-2.5 py-1.5 text-left font-normal text-ink-faint"
           {...props}
         >
           {children}

@@ -121,15 +121,6 @@ export const rehypeReadingMarkup: Plugin<[], Root> = () => (root, file) => {
           node.properties["data-task-line"] = line;
           node.properties["data-task-source"] = sourceLines[line - 1] ?? "";
         }
-      } else if (node.tagName === "td") {
-        const label = visibleText(node).trim();
-        if (
-          /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:%|‰)?$/u.test(label)
-        ) {
-          node.properties["data-markdown-number"] = "";
-        } else if (label.length >= 28) {
-          node.properties["data-markdown-long"] = "";
-        }
       }
     }
     for (const child of node.children)

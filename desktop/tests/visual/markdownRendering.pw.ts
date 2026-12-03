@@ -48,6 +48,20 @@ test("Markdown 文件预览中的大纲、路径、复选框和表格", async ({
   ).toHaveCount(2);
 
   await expect(preview.getByText("3 行 · 3 列")).toBeVisible();
+  const tableScroll = preview.getByRole("region", { name: "表格横向滚动" });
+  const tableHeading = tableScroll.getByRole("columnheader", {
+    name: "说明与交付物",
+  });
+  await expect(tableScroll.locator("..")).toHaveCSS("border-top-width", "1px");
+  await expect(tableHeading).toHaveCSS("white-space", "normal");
+  await expect(tableHeading).toHaveCSS("font-weight", "400");
+  await expect(tableScroll.getByRole("cell", { name: "sr-design" })).toHaveCSS(
+    "font-weight",
+    "400",
+  );
+  const duration = tableScroll.getByRole("cell", { name: "1.25" });
+  await expect(duration).toHaveCSS("text-align", "right");
+  await expect(duration).toHaveCSS("font-variant-numeric", "normal");
   await preview.getByRole("button", { name: "复制 Markdown" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
     "| `sr-design` | 整理需求、关联 [项目约定](docs/conventions.md) 并确认验收边界 | 1.25 |",
