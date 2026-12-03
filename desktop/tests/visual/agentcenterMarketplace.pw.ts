@@ -48,6 +48,19 @@ for (const kind of ["skill", "mcp"] as const) {
       expect(row.x + row.width).toBeLessThanOrEqual(details.x);
     }).toPass();
     await page.setViewportSize({ width: 520, height: 520 });
+    const details = drawer.getByRole("region", { name: "市场条目正文" });
+    await expect(
+      details.getByRole("heading", { name: "使用说明" }),
+    ).toBeVisible();
+    await expect(details.getByRole("listitem")).toHaveCount(2);
+    await expect(details.getByRole("table")).toContainText("文档名称");
+    await expect(details.getByText("检索示意图")).toBeVisible();
+    await expect(details.locator("img")).toHaveCount(0);
+    await details.getByRole("button", { name: "参考文档" }).click();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-opened-url",
+      "https://example.invalid/docs",
+    );
     await expect(async () => {
       const first = (await firstCard.boundingBox())!;
       const second = (await secondCard.boundingBox())!;

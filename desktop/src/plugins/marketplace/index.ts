@@ -56,6 +56,7 @@ export function apply(ctx: Context): void {
             ...props,
             host: marketHost,
             checkCodeAgent,
+            onOpenExternal: host.shell.openExternal,
             onConfigure: () => {
               onViewLocal();
               workbench.navigation.getState().openSettingsTab("agents");

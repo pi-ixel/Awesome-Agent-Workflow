@@ -25,6 +25,20 @@ const item = {
   downloads: 1284,
   rating: 4.8,
 };
+const sampleDetails = [
+  "## 使用说明",
+  "",
+  "1. 选择一个工作区。",
+  "2. 输入 `sample` 检索文档。",
+  "",
+  "| 参数 | 说明 |",
+  "| --- | --- |",
+  "| `name` | 文档名称 |",
+  "",
+  "[参考文档](https://example.invalid/docs)",
+  "",
+  "![检索示意图](https://example.invalid/preview.png)",
+].join("\n");
 const entries = [
   item,
   {
@@ -99,7 +113,7 @@ const host: MarketplaceHost = {
         return entry
           ? Promise.resolve({
               entry,
-              content: entry.description,
+              content: entry === item ? sampleDetails : entry.description,
               incompatible: null,
             })
           : Promise.reject(new Error("示例条目不存在"));
@@ -142,6 +156,10 @@ function MarketplaceFixture() {
               host={host}
               kind={kind}
               checkCodeAgent={checkCodeAgent}
+              onOpenExternal={(url) => {
+                document.body.dataset.openedUrl = url;
+                return Promise.resolve();
+              }}
               onConfigure={() => {}}
               onSearch={() => {}}
               onInstalled={() => {}}

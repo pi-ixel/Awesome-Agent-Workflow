@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { MarketPage } from "../../../src/plugins/marketplace/ui/MarketPage.tsx";
 import type {
@@ -24,15 +30,17 @@ function setup({
   initialKeyword,
   initialPage,
   kind = "mcp",
+  content = "详细说明",
 }: {
   ready?: boolean;
   initialKeyword?: string;
   initialPage?: number;
   kind?: "mcp" | "skill";
+  content?: string;
 } = {}) {
   const detail: MarketplaceDetail = {
     entry,
-    content: "详细说明",
+    content,
     incompatible: null,
   };
   const session = {
@@ -64,6 +72,7 @@ function setup({
   const onInstalled = vi.fn();
   const onConfigure = vi.fn();
   const onPageChange = vi.fn();
+  const onOpenExternal = vi.fn().mockResolvedValue(undefined);
   const view = render(
     <MarketPage
       host={host}
@@ -72,6 +81,7 @@ function setup({
       initialPage={initialPage}
       checkCodeAgent={() => Promise.resolve(ready)}
       onConfigure={onConfigure}
+      onOpenExternal={onOpenExternal}
       onSearch={() => {}}
       onPageChange={onPageChange}
       onInstalled={onInstalled}
@@ -85,6 +95,7 @@ function setup({
     onConfigure,
     onInstalled,
     onPageChange,
+    onOpenExternal,
     view,
   };
 }
@@ -93,6 +104,57 @@ async function openItem() {
   fireEvent.click(await screen.findByRole("button", { name: /示例工具/ }));
   await screen.findByRole("heading", { name: "示例工具" });
 }
+
+it.each(["skill", "mcp"] as const)(
+  "%s 详情渲染 Markdown，只有 HTTPS 链接可以打开",
+  async (kind) => {
+    const content = [
+      "## 使用说明",
+      "",
+      "1. 请运行 `sample`。",
+      "",
+      "| 参数 | 类型 |",
+      "| --- | --- |",
+      "| name | string |",
+      "",
+      "[官方文档](https://example.invalid/docs) [旧文档](http://example.invalid/docs) [本地文档](./README.md) [带凭据的链接](https://user:password@example.invalid/docs)",
+      "",
+      "![用法图](https://example.invalid/image.png)",
+      "",
+      '<img src="https://example.invalid/html.png" alt="说明图">',
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  A --> B",
+      "```",
+    ].join("\n");
+    const { onOpenExternal } = setup({ kind, content });
+    expect(
+      await screen.findByRole("button", { name: /示例工具/ }),
+    ).not.toHaveTextContent("使用说明");
+    await openItem();
+    const body = within(screen.getByRole("region", { name: "市场条目正文" }));
+    expect(
+      body.getByRole("heading", { name: "使用说明", level: 2 }),
+    ).toBeVisible();
+    expect(body.getByRole("listitem")).toHaveTextContent("请运行 sample");
+    expect(body.getByRole("table")).toHaveTextContent("name");
+    expect(body.getByText("用法图")).toBeVisible();
+    expect(body.getByText("说明图")).toBeVisible();
+    expect(body.queryByRole("img")).toBeNull();
+    expect(body.getByText(/flowchart LR/)).toBeVisible();
+    expect(body.queryByRole("group", { name: "Mermaid 显示方式" })).toBeNull();
+    for (const name of ["旧文档", "本地文档", "带凭据的链接"]) {
+      expect(body.getByText(name)).toBeVisible();
+      expect(body.queryByRole("button", { name })).toBeNull();
+    }
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    fireEvent.click(body.getByRole("button", { name: "官方文档" }));
+    expect(onOpenExternal).toHaveBeenCalledExactlyOnceWith(
+      "https://example.invalid/docs",
+    );
+  },
+);
 
 it("页码只请求目标页并替换结果，新搜索从第一页开始", async () => {
   const { session, onPageChange } = setup({

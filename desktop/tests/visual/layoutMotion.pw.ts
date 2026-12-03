@@ -179,10 +179,25 @@ test("新标签页入口在窄栏换肤时保留焦点和完整标签，仍可�
       ).toBe(true);
   }
   await file.press("Enter");
-  await expect(panel.getByRole("tab", { name: /^文件/ })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  const fileTab = panel.getByRole("tab", { name: /^文件/ });
+  await expect(fileTab).toHaveAttribute("aria-selected", "true");
+  await expect(fileTab).toHaveCSS("background-color", "rgb(241, 241, 244)");
+  const glass = page.getByRole("switch", { name: "玻璃效果", exact: true });
+  for (const glassEnabled of [false, true]) {
+    if ((await glass.isChecked()) !== glassEnabled) await glass.press("Space");
+    for (const [theme, fill] of [
+      ["暖白", "rgb(241, 241, 244)"],
+      ["暗夜", "rgba(255, 255, 255, 0.1)"],
+    ] as const) {
+      await page.getByRole("button", { name: theme, exact: true }).click();
+      await expect(fileTab).toHaveCSS("background-color", fill);
+      const tabFill = await color(fileTab, "background-color");
+      const background = blend(tabFill, await color(fileTab, "--color-base"));
+      expect(
+        ratio(await color(fileTab, "color"), background),
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  }
   await expect(
     panel.getByRole("treeitem", { name: "README.md" }),
   ).toBeVisible();

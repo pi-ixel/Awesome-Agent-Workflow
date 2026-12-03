@@ -110,7 +110,7 @@ function TerminalTabChip({
       }}
       className={`group flex min-h-7 min-w-0 max-w-36 shrink-0 cursor-default select-none items-center gap-1 rounded-control pl-2 pr-1 text-ui-base font-medium transition-colors ${keyboardFocusClass} ${
         active
-          ? "bg-selected text-ink"
+          ? "bg-tab-selected text-ink"
           : "text-ink-subtle hover:bg-hover hover:text-ink"
       }`}
     >

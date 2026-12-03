@@ -1,4 +1,41 @@
 import { expect, test } from "@playwright/test";
+import { blend, color, ratio } from "./contrast.ts";
+
+test("Markdown 的行内代码在正文与表格使用较浅的专用底色", async ({
+  page,
+}) => {
+  await page.goto("/tests/visual/markdownRenderingFixture.html");
+  const inlineCode = page.locator(".markdown-inline-code");
+  const samples = [
+    inlineCode.filter({ hasText: /^project-configuration$/ }),
+    inlineCode.filter({ hasText: /^sr-design$/ }),
+  ];
+  for (const warm of [true, false]) {
+    for (const glass of [false, true]) {
+      await page.locator("html").evaluate(
+        (html, settings) => {
+          html.classList.toggle("theme-warm", settings.warm);
+          html.classList.toggle("theme-glass", settings.glass);
+        },
+        { warm, glass },
+      );
+      for (const sample of samples) {
+        await expect(sample).toBeVisible();
+        const fill = await color(sample, "background-color");
+        const themeFill = await color(sample, "--color-inline-code");
+        expect(themeFill).toEqual(warm ? [241, 241, 243, 1] : [54, 54, 54, 1]);
+        expect(fill).toEqual(
+          glass ? await color(sample, "--glass-inline-code-fill") : themeFill,
+        );
+        expect(fill[3]).toBeCloseTo(glass ? 0.88 : 1);
+        const background = blend(fill, await color(sample, "--color-base"));
+        await expect
+          .poll(async () => ratio(await color(sample, "color"), background))
+          .toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  }
+});
 
 test("Markdown 文件预览中的大纲、路径、复选框和表格", async ({
   page,

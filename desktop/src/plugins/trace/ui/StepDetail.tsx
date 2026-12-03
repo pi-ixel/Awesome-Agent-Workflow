@@ -94,7 +94,7 @@ function Content({
   return (
     <div className="trace-value group flex min-w-0 flex-1 items-start gap-2">
       {formatted && value != null ? (
-        <div className="min-w-0 flex-1 space-y-2 break-words leading-relaxed [&_code]:rounded-control [&_code]:bg-raised [&_code]:px-1 [&_li]:ml-4 [&_ol]:list-decimal [&_pre]:overflow-auto [&_ul]:list-disc">
+        <div className="min-w-0 flex-1 space-y-2 break-words leading-relaxed [&_code]:rounded-control [&_code]:px-1 [&_code:not(pre_code)]:bg-inline-code [&_li]:ml-4 [&_ol]:list-decimal [&_pre]:overflow-auto [&_pre_code]:bg-raised [&_ul]:list-disc">
           <Suspense
             fallback={<pre className="whitespace-pre-wrap">{value}</pre>}
           >
