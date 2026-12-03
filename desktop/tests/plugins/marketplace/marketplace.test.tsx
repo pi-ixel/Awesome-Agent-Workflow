@@ -133,7 +133,8 @@ it.each(["skill", "mcp"] as const)(
       await screen.findByRole("button", { name: /示例工具/ }),
     ).not.toHaveTextContent("使用说明");
     await openItem();
-    const body = within(screen.getByRole("region", { name: "市场条目正文" }));
+    const contentRegion = screen.getByRole("region", { name: "市场条目正文" });
+    const body = within(contentRegion);
     expect(
       body.getByRole("heading", { name: "使用说明", level: 2 }),
     ).toBeVisible();
@@ -142,7 +143,9 @@ it.each(["skill", "mcp"] as const)(
     expect(body.getByText("用法图")).toBeVisible();
     expect(body.getByText("说明图")).toBeVisible();
     expect(body.queryByRole("img")).toBeNull();
-    expect(body.getByText(/flowchart LR/)).toBeVisible();
+    expect(contentRegion.querySelector("pre code")).toHaveTextContent(
+      "flowchart LR A --> B",
+    );
     expect(body.queryByRole("group", { name: "Mermaid 显示方式" })).toBeNull();
     for (const name of ["旧文档", "本地文档", "带凭据的链接"]) {
       expect(body.getByText(name)).toBeVisible();
