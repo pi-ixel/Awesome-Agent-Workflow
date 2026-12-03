@@ -12,11 +12,14 @@ for (const theme of ["warm", "dark"]) {
     }, theme);
     const region = page.getByRole("region", { name: "项目状态" });
     const guide = region.getByRole("status");
+    const art = guide.locator(".project-welcome-art");
     const action = region.getByRole("button", {
       name: "新建会话",
       exact: true,
     });
     await expect(action).toBeEnabled();
+    await expect(art).toHaveAttribute("src", /welcome-fox-3d.*\.png/);
+    await expect(art).toHaveJSProperty("naturalWidth", 1526);
     await expect(region).toHaveCSS("border-top-width", "0px");
     await expect(
       region.getByText("在当前项目中开始与 agent 对话。"),
@@ -36,6 +39,7 @@ for (const theme of ["warm", "dark"]) {
           `${size}px`,
         );
       }, fontSize);
+      await expect(art).toBeInViewport();
       await expect(action).toBeInViewport();
       await expect(
         page.getByRole("heading", { name: "status-overlay", exact: true }),
@@ -61,3 +65,50 @@ for (const theme of ["warm", "dark"]) {
     }
   });
 }
+
+test("空会话插画在欢迎文字上方，窄窗口仍可输入", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 640 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?send-morph");
+  const hero = page.getByTestId("draft-greeting-hero");
+  const art = hero.locator(".project-welcome-art");
+  const brand = hero.getByText("Awesome Agent Workspace");
+  const greeting = hero.getByRole("heading", { name: /今天想推进什么/ });
+  await expect(art).toBeInViewport();
+  await expect(art).toHaveJSProperty("naturalWidth", 1526);
+  await expect(brand).toBeVisible();
+  await expect(greeting).toBeVisible();
+  const bounds = (await art.boundingBox())!;
+  expect(bounds.y + bounds.height).toBeLessThan((await brand.boundingBox())!.y);
+  await expect(
+    page.getByRole("textbox", { name: "消息输入框" }),
+  ).toBeInViewport();
+});
+
+test("添加项目和新建会话空态的插画与输入框上方同尺寸", async ({ page }) => {
+  const fixture = "/tests/visual/sessionStatusOverlayFixture.html";
+  const art = page.locator(".project-welcome-art");
+  for (const [width, height] of [
+    [1280, 800],
+    [960, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${fixture}?send-morph`);
+    await expect(art).toHaveJSProperty("naturalWidth", 1526);
+    const composerArt = (await art.boundingBox())!;
+
+    for (const [view, action] of [
+      ["project-setup", "添加项目"],
+      ["project-overview", "新建会话"],
+    ]) {
+      await page.goto(`${fixture}?right-panel&workbench&${view}`);
+      await expect(art).toBeInViewport();
+      await expect(art).toHaveJSProperty("naturalWidth", 1526);
+      await expect(
+        page.getByRole("button", { name: action, exact: true }),
+      ).toBeInViewport();
+      const emptyStateArt = (await art.boundingBox())!;
+      expect(emptyStateArt.width).toBeCloseTo(composerArt.width, 1);
+      expect(emptyStateArt.height).toBeCloseTo(composerArt.height, 1);
+    }
+  }
+});

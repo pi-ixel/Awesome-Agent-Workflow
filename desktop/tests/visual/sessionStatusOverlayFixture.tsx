@@ -362,7 +362,9 @@ const { Monitor: StorageNoticeMonitor } = createStorageSettings(
 export function RightPanelFixture() {
   const { Wrapper, workbench } = createGitWorkbench();
   const params = new URLSearchParams(location.search);
-  const OverviewPage = params.has("project-overview")
+  const isProjectSetup = params.has("project-setup");
+  const overviewProject = isProjectSetup ? null : path;
+  const OverviewPage = isProjectSetup || params.has("project-overview")
     ? createProjectPages({
         skills: createStore(() => ({})),
         gitReview: createStore(() => ({})),
@@ -377,7 +379,7 @@ export function RightPanelFixture() {
   workbench.navigation
     .getState()
     .restoreContextView({
-      contextPath: path,
+      contextPath: overviewProject,
       viewId: OverviewPage ? projectOverviewPageId : null,
     });
   if (OverviewPage || params.has("conversation-header")) {
@@ -453,7 +455,7 @@ export function RightPanelFixture() {
           {params.has("floating-chat") || isPeekPanel ? (
             <FullViewHost project={path}>{conversation}</FullViewHost>
           ) : OverviewPage ? (
-            <OverviewPage project={path} />
+            <OverviewPage project={overviewProject} />
           ) : conversation}
         </PanelWorkspace>
       </div>

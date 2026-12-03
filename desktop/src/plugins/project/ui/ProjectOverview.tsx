@@ -1,4 +1,5 @@
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
+import { ProjectWelcomeArt } from "./ProjectWelcomeArt.tsx";
 import { useSessionValue } from "./bindings/conversationView.ts";
 import { useWorkspaceValue } from "./bindings/workspaceView.ts";
 import { useProject, useProjectNavigation } from "./bindings/projectView.tsx";
@@ -81,8 +82,10 @@ function ProjectSetup() {
   return (
     <div className="mx-auto flex h-full w-full max-w-4xl flex-col items-center justify-center text-center">
       <EmptyState
+        icon={<ProjectWelcomeArt />}
         title="从左侧选择或新建一个项目目录，开始与 agent 对话。"
         description="添加后自动检查项目环境。"
+        className="w-full [&>span:first-child]:w-full"
         action={
           <ActionButton
             tone="primary"
@@ -118,10 +121,11 @@ function ProjectOverview({
         className="flex flex-1 flex-col items-center justify-center text-center"
       >
         <EmptyState
+          icon={<ProjectWelcomeArt />}
           title="在当前项目中开始与 agent 对话。"
           description="从左侧选择已有会话，或新建一个会话。"
           action={<ProjectStatusRow path={path} />}
-          className="[&>span]:max-w-none"
+          className="w-full [&>span:first-child]:w-full [&>span]:max-w-none"
         />
       </section>
       {ExtensionOverview && <ExtensionOverview project={path} />}

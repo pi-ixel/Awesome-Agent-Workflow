@@ -91,6 +91,7 @@ import {
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ChatInput } from "./ChatInput.tsx";
 import { ComposerPet, type ComposerPetPose } from "./ComposerPet.tsx";
+import { ProjectWelcomeArt } from "../../ui/ProjectWelcomeArt.tsx";
 import { pathKey, projectFolderPath } from "../../../../shared/panelPaths.ts";
 import { isRelatedScopeBlocked } from "../../sessions/relatedProjects.ts";
 import { PlanCard } from "./PlanCard.tsx";
@@ -232,8 +233,7 @@ function resolveDraftGreetingFontSizePx(
   );
 }
 
-/** 空会话的 hero（ZCode ConversationDraftEmptyState 式空态）：大 logo 水印
- * 垫底（底部渐隐）、品牌名独立行、时段问候按共享标题字号和容器宽度自适应。
+/** 空会话的欢迎区：品牌插画、品牌名与时段问候按容器宽度自适应。
  * 入口 chips 不在这里——它们跟随输入区渲染（见 DraftPromptChips）。 */
 function EmptyPrompts() {
   const greeting = `${greetingOfHour(new Date().getHours())}，今天想推进什么？`;
@@ -301,8 +301,9 @@ function EmptyPrompts() {
   return (
     <div
       data-testid="draft-greeting-hero"
-      className="draft-greeting-hero relative flex flex-col items-center gap-4 pb-2 pt-1 text-center"
+      className="relative flex flex-col items-center gap-4 pb-2 pt-1 text-center"
     >
+      <ProjectWelcomeArt />
       <p aria-hidden={true} className="draft-greeting-brand">
         Awesome Agent <span>Workspace</span>
       </p>
