@@ -131,6 +131,25 @@ describe("SSO 登录", () => {
     openSpy.mockRestore();
   });
 
+  it("用原生已校验的 W3 主体作为当前账号 ID", async () => {
+    enableDevSso();
+    demoHost.scriptSsoLoginPoll([
+      {
+        windowClosed: false,
+        fetched: {
+          status: 200,
+          body: '{"data":{"uid":"w3-user","userId":"legacy-alias","givenName":"张三"}}',
+          verifiedSubject: "w3-user",
+        },
+      },
+    ]);
+    await expect(account.loginWithSso()).resolves.toBe(true);
+    expect(account.state.getState().currentUser).toMatchObject({
+      id: "w3-user",
+      name: "张三",
+    });
+  });
+
   it("cookie 未落地 → 唤起登录窗 → 落地后成功（轮询间隔由假时钟推进）", async () => {
     vi.useFakeTimers();
     try {

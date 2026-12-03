@@ -52,9 +52,10 @@ if (!$W3Only) {
 }
 try {
     $w3 = Join-Path $data 'w3'
-    foreach ($phase in @('w3-seed', 'w3-reopen', 'w3-logout', 'w3-clean')) {
+    foreach ($phase in @('w3-seed', 'w3-rotate-reopen', 'w3-reopen', 'w3-logout', 'w3-clean')) {
         Invoke-WebViewCase $phase $phase $w3 $true 1 | Out-Null
     }
+    Invoke-WebViewCase 'w3-race' 'w3-race' (Join-Path $data 'w3-race') $true 1 | Out-Null
 } catch {
     $acceptanceErrors += $_.Exception.Message
 }

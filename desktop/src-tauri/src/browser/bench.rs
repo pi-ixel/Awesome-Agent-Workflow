@@ -129,16 +129,28 @@ async fn run(app: &AppHandle) -> Result<Value, String> {
     let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let served_cache = requests.clone();
     let w3_fixture = phase.starts_with("w3-");
+    let (gateway_requests, mut gateway_received) = tokio::sync::mpsc::channel(2);
+    let gateway_release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let release = gateway_release.clone();
+    let pause_validation = matches!(phase.as_str(), "w3-seed" | "w3-race");
     let server = tauri::async_runtime::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let served_cache = served_cache.clone();
+            let gateway_requests = gateway_requests.clone();
+            let release = release.clone();
             tauri::async_runtime::spawn(async move {
                 let mut request = [0; 8192];
                 if let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(3), socket.read(&mut request)).await
                     && n > 0
                 {
                     if w3_fixture && request.starts_with(b"GET /w3/") {
-                        let response = w3_response(&String::from_utf8_lossy(&request[..n]));
+                        let request = String::from_utf8_lossy(&request[..n]);
+                        let cookie = w3_fixture_cookie(&request);
+                        if pause_validation && request.starts_with("GET /w3/validate ") {
+                            let _ = gateway_requests.try_send(cookie.map(str::to_owned));
+                            let _ = tokio::time::timeout(Duration::from_secs(4), release.notified()).await;
+                        }
+                        let response = w3_response(&request, cookie);
                         let _ = socket.write_all(response.as_bytes()).await;
                         return;
                     }
@@ -169,7 +181,7 @@ async fn run(app: &AppHandle) -> Result<Value, String> {
     } else if phase == "perf" {
         measure(app, &url, sessions, shared, settle).await
     } else if w3_fixture {
-        verify_w3_session(app, &url, &phase).await
+        verify_w3_session(app, &url, &phase, &mut gateway_received, &gateway_release).await
     } else {
         verify_profile_lifecycle(app, &url, &phase, &root).await
     };
@@ -177,16 +189,25 @@ async fn run(app: &AppHandle) -> Result<Value, String> {
     result.map_err(|error| format!("{phase}: {error}"))
 }
 
-fn w3_response(request: &str) -> String {
+fn w3_fixture_cookie(request: &str) -> Option<&str> {
+    request
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+        .flat_map(|(_, header)| header.split(';'))
+        .find_map(|cookie| cookie.trim().strip_prefix("aaw_w3_fixture="))
+}
+
+fn w3_response(request: &str, cookie: Option<&str>) -> String {
     let target = request.split_ascii_whitespace().nth(1).unwrap_or_default();
-    let signed_in = request.lines().any(|line| {
-        line.to_ascii_lowercase().starts_with("cookie:") && line.contains("aaw_w3_fixture=")
-    });
+    let signed_in = matches!(cookie, Some("first" | "rotated" | "browser" | "renewed"));
     let (status, headers, body) = match target {
-        "/w3/validate" if signed_in => ("200 OK", "", r#"{"uid":"fixture-user","givenName":"Fixture"}"#),
+        "/w3/validate" if signed_in => ("200 OK", "", r#"{"data":{"uid":"fixture-user","givenName":"Fixture"}}"#),
         "/w3/validate" => ("401 Unauthorized", "", ""),
         "/w3/login" if signed_in => ("200 OK", "Set-Cookie: aaw_w3_fixture=renewed; Path=/; HttpOnly\r\n", PAGE),
         "/w3/login" => ("200 OK", "Set-Cookie: aaw_w3_fixture=first; Path=/; HttpOnly\r\n", PAGE),
+        "/w3/rotate" => ("200 OK", "Set-Cookie: aaw_w3_fixture=rotated; Path=/; HttpOnly\r\n", PAGE),
+        "/w3/other-cookie" => ("200 OK", "Set-Cookie: sample_locale=zh; Path=/\r\n", PAGE),
         "/w3/browser-renew" => ("200 OK", "Set-Cookie: aaw_w3_fixture=browser; Path=/; HttpOnly\r\n", PAGE),
         "/w3/logout" => ("200 OK", "Set-Cookie: aaw_w3_fixture=; Path=/; Max-Age=0; HttpOnly\r\n", PAGE),
         _ => ("200 OK", "", PAGE),
@@ -194,7 +215,11 @@ fn w3_response(request: &str) -> String {
     format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n{headers}Cache-Control: no-store\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 
-async fn verify_w3_session(app: &AppHandle, root_url: &str, phase: &str) -> Result<Value, String> {
+async fn verify_w3_session(
+    app: &AppHandle, root_url: &str, phase: &str,
+    gateway_received: &mut tokio::sync::mpsc::Receiver<Option<String>>,
+    gateway_release: &tokio::sync::Notify,
+) -> Result<Value, String> {
     const SESSION: &str = "w3-fixture";
     let [login, validate, home] = super::w3_session::endpoints();
     let backup = super::profile::directory(app)?.join(".w3-session-v1.dpapi");
@@ -205,22 +230,74 @@ async fn verify_w3_session(app: &AppHandle, root_url: &str, phase: &str) -> Resu
             .map_err(|_| "读取测试 Cookie 失败".to_owned())
     };
     match phase {
-        "w3-seed" => {
+        "w3-seed" | "w3-race" => {
             let attempt = "w3-fixture".to_owned();
             crate::sso_login::sso_open_login(app.clone(), login.into(), attempt.clone()).await?;
-            for _ in 0..30 {
-                let result = crate::sso_login::sso_poll_login(app.clone(), validate.into(), attempt.clone(), Some(2)).await?;
-                if result.fetched.is_some_and(|wire| wire.status == 200) && backup.is_file() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(200)).await;
+            let window = app.get_webview_window("sso-w3-fixture").ok_or("登录窗未启动")?;
+            for _ in 0..40 {
+                if cookie(window.as_ref())?.is_some() { break; }
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            if !backup.is_file() { return Err("企业登录未创建加密备份".into()); }
+            if cookie(window.as_ref())?.map(|value| value.0).as_deref() != Some("first") {
+                return Err("首个模拟登录 Cookie 未就绪".into());
+            }
+            let poll = crate::sso_login::sso_poll_login(app.clone(), validate.into(), attempt.clone(), Some(5));
+            let change = async {
+                let first = tokio::time::timeout(Duration::from_secs(3), gateway_received.recv())
+                    .await.map_err(|_| "首次模拟认证请求未到达")?;
+                if first.flatten().as_deref() != Some("first") {
+                    return Err("首次模拟认证请求未携带初始 Cookie".to_owned());
+                }
+                if phase == "w3-race" {
+                    super::data::sso_clear_cookies(app.clone(), app.state(), login.into(), validate.into()).await?;
+                    gateway_release.notify_one();
+                    return Ok(());
+                }
+                window.navigate(format!("{root_url}w3/rotate").parse().unwrap()).map_err(|error| error.to_string())?;
+                for _ in 0..25 {
+                    if cookie(window.as_ref())?.map(|value| value.0).as_deref() == Some("rotated") {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                if cookie(window.as_ref())?.map(|value| value.0).as_deref() != Some("rotated") {
+                    return Err("网关响应前的模拟 Cookie 轮换未完成".into());
+                }
+                gateway_release.notify_one();
+                let second = tokio::time::timeout(Duration::from_secs(4), gateway_received.recv())
+                    .await.map_err(|_| "模拟网关未收到轮换 Cookie 的复验请求")?;
+                if second.flatten().as_deref() != Some("rotated") {
+                    return Err("复验请求未携带轮换后的 Cookie".into());
+                }
+                if backup.exists() {
+                    return Err("轮换 Cookie 通过网关复验前已写入备份".into());
+                }
+                gateway_release.notify_one();
+                Ok(())
+            };
+            let (result, changed) = tokio::join!(poll, change);
+            changed?;
+            let result = result?;
             crate::sso_login::sso_close_login(app.clone(), attempt).await?;
+            if phase == "w3-race" {
+                if !result.window_closed || backup.exists() {
+                    return Err("注销后在途成功结果重新保存了登录态".into());
+                }
+                return Ok(json!({ "status": "ok", "phase": phase }));
+            }
+            if !backup.is_file() || result.fetched.and_then(|wire| wire.verified_subject).as_deref() != Some("fixture-user") {
+                return Err("包裹层身份校验后未创建加密备份".into());
+            }
             tokio::time::sleep(Duration::from_secs(1)).await;
             let view = open_session(app, SESSION, home).await?;
-            if cookie(&view)? != Some(("first".into(), true, true)) {
+            if cookie(&view)? != Some(("rotated".into(), true, true)) {
                 return Err("关闭登录窗后首个浏览器标签未恢复会话 Cookie".into());
+            }
+        }
+        "w3-rotate-reopen" => {
+            let view = open_session(app, SESSION, home).await?;
+            if cookie(&view)? != Some(("rotated".into(), true, true)) {
+                return Err("重启后未恢复已通过复验的轮换 Cookie".into());
             }
             let previous = std::fs::read(&backup).map_err(|_| "读取加密测试备份失败")?;
             view.navigate(format!("{root_url}w3/browser-renew").parse().unwrap()).map_err(|e| e.to_string())?;
@@ -256,6 +333,23 @@ async fn verify_w3_session(app: &AppHandle, root_url: &str, phase: &str) -> Resu
             if cookie(&view)? != Some(("renewed".into(), true, true)) {
                 return Err("重启后未恢复后台续期结果".into());
             }
+            let prior = std::fs::read(&backup).map_err(|_| "读取加密测试备份失败")?;
+            call_cdp(&view, "Network.deleteCookies", json!({"name":"aaw_w3_fixture","url":home})).await?;
+            let empty = open_session(app, "w3-empty", home).await?;
+            if cookie(&empty)?.is_some() { return Err("无 Cookie 标签夹具未建立".into()); }
+            for route in ["w3/other-cookie", "w3/logout"] {
+                open_tab(app, "w3-empty", &format!("{root_url}{route}")).await?;
+                tokio::time::sleep(Duration::from_millis(750)).await;
+                if std::fs::read(&backup).ok().as_ref() != Some(&prior) {
+                    return Err("无 Cookie 标签误删了备份".into());
+                }
+            }
+            view.navigate(format!("{root_url}w3/browser-renew").parse().unwrap()).map_err(|e| e.to_string())?;
+            for _ in 0..30 {
+                if std::fs::read(&backup).is_ok_and(|bytes| bytes != prior) { break; }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            if cookie(&view)?.is_none() { return Err("模拟重新登录未落地".into()); }
             view.navigate(format!("{root_url}w3/logout").parse().unwrap()).map_err(|e| e.to_string())?;
             for _ in 0..30 {
                 if !backup.is_file() { break; }

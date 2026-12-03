@@ -54,9 +54,13 @@ pub(super) async fn browser_process_id(webview: &Webview) -> Result<u32, String>
 }
 
 pub(super) async fn observe_w3_cookies(app: &AppHandle, view: &Webview) -> Result<(), String> {
+    use super::w3_session;
+    use std::{collections::BTreeSet, sync::{Arc, Mutex}};
     use webview2_com::WebResourceResponseReceivedEventHandler;
     use windows_core::w;
     let (send, mut receive) = tokio::sync::mpsc::channel(1);
+    let pending = Arc::new(Mutex::new(None::<(u64, u64, BTreeSet<w3_session::CookieKey>)>));
+    let signals = pending.clone();
     with_core(view, move |core| unsafe {
         let handler = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
@@ -64,12 +68,39 @@ pub(super) async fn observe_w3_cookies(app: &AppHandle, view: &Webview) -> Resul
                 args.Request()?.Uri(&mut uri)?;
                 let raw = CoTaskMemPWSTR::from(uri).to_string();
                 if let Ok(url) = tauri::Url::parse(&raw)
-                    && super::w3_session::trusted(&url)
+                    && w3_session::trusted(&url)
                 {
+                    let response = args.Response()?;
+                    let headers = response.Headers()?;
                     let mut changed = BOOL(0);
-                    args.Response()?.Headers()?.Contains(w!("Set-Cookie"), &mut changed)?;
+                    headers.Contains(w!("Set-Cookie"), &mut changed)?;
                     if changed.as_bool() {
-                        let _ = send.try_send(super::w3_session::generation());
+                        let epoch = w3_session::generation();
+                        let revision = w3_session::revision();
+                        let mut expired = BTreeSet::new();
+                        if let Ok(values) = headers.GetHeaders(w!("Set-Cookie")) {
+                            let mut current = BOOL(0);
+                            values.HasCurrentHeader(&mut current)?;
+                            while current.as_bool() {
+                                let (mut name, mut value) = (PWSTR::null(), PWSTR::null());
+                                values.GetCurrentHeader(&mut name, &mut value)?;
+                                let _ = CoTaskMemPWSTR::from(name);
+                                let value = CoTaskMemPWSTR::from(value);
+                                if let Some(key) = w3_session::expired_auth_cookie(&url, &value.to_string()) {
+                                    expired.insert(key);
+                                }
+                                values.MoveNext(&mut current)?;
+                            }
+                        }
+                        if let Ok(mut pending) = signals.lock() {
+                            let item = pending.get_or_insert_with(|| (epoch, revision, BTreeSet::new()));
+                            if item.0 != epoch || item.1 != revision {
+                                *item = (epoch, revision, BTreeSet::new());
+                            }
+                            // 合并信号，避免普通 Cookie 更新占满队列后丢失注销。
+                            item.2.extend(expired.into_iter().take(32usize.saturating_sub(item.2.len())));
+                        }
+                        let _ = send.try_send(());
                     }
                 }
             }
@@ -81,9 +112,12 @@ pub(super) async fn observe_w3_cookies(app: &AppHandle, view: &Webview) -> Resul
     let app = app.clone();
     let view = view.clone();
     tauri::async_runtime::spawn(async move {
-        while let Some(epoch) = receive.recv().await {
+        while receive.recv().await.is_some() {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            let _ = super::w3_session::observe(&app, &view, epoch).await;
+            let signal = pending.lock().ok().and_then(|mut signal| signal.take());
+            if let Some((epoch, revision, expired)) = signal {
+                let _ = w3_session::observe(&app, &view, epoch, revision, expired).await;
+            }
         }
     });
     Ok(())

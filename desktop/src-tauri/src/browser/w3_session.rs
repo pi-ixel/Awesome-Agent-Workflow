@@ -21,12 +21,14 @@ const RENEWAL_VIEW: &str = "aaw-w3-renewal";
 const RENEWAL_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const MAX_BACKUP_BYTES: u64 = 256 * 1024;
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+static REVISION: AtomicU64 = AtomicU64::new(0);
 static OBSERVATION: Mutex<()> = Mutex::const_new(());
 static STATE: Mutex<SessionState> = Mutex::const_new(SessionState {
     loaded: false,
     backup: None,
     restored_process: None,
     restored_views: BTreeSet::new(),
+    authenticated_views: BTreeSet::new(),
     validated_gateway: None,
     next_renewal: None,
     retry: Duration::from_secs(60),
@@ -44,6 +46,7 @@ struct SessionState {
     backup: Option<Backup>,
     restored_process: Option<u32>,
     restored_views: BTreeSet<String>,
+    authenticated_views: BTreeSet<String>,
     validated_gateway: Option<[u8; 32]>,
     next_renewal: Option<Instant>,
     retry: Duration,
@@ -82,6 +85,9 @@ fn save(path: &Path, backup: &Backup) -> Result<(), String> {
     file.as_file()
         .sync_all()
         .map_err(|_| "W3_BACKUP_WRITE_FAILED")?;
+    if load(file.path()).ok().flatten().as_ref() != Some(backup) {
+        return Err("W3_BACKUP_VERIFY_FAILED".into());
+    }
     file.persist(path).map_err(|_| "W3_BACKUP_WRITE_FAILED")?;
     Ok(())
 }
@@ -107,6 +113,10 @@ fn load_once(app: &AppHandle, state: &mut SessionState) {
 
 pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::Acquire)
+}
+
+pub(crate) fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
 }
 
 pub(crate) fn endpoints() -> [&'static str; 3] {
@@ -161,7 +171,9 @@ async fn cookies_for_url(view: &Webview, url: &str) -> Result<Vec<Value>, String
         .ok_or_else(|| "W3_COOKIE_READ_FAILED".into())
 }
 
-fn cookie_key(cookie: &Value) -> (String, String, String, String) {
+pub(super) type CookieKey = (String, String, String, String);
+
+fn cookie_key(cookie: &Value) -> CookieKey {
     let host = cookie["url"]
         .as_str()
         .and_then(|url| Url::parse(url).ok())
@@ -178,29 +190,84 @@ fn cookie_key(cookie: &Value) -> (String, String, String, String) {
     )
 }
 
-#[derive(PartialEq)]
-struct Cookies {
+fn is_auth_cookie(name: &str) -> bool {
+    #[cfg(feature = "webview2-profile-ci")]
+    if endpoints()[0] != LOGIN && name == "aaw_w3_fixture" {
+        return true;
+    }
+    matches!(name, "hwssot" | "hwssot3")
+}
+
+pub(super) fn expired_auth_cookie(url: &Url, header: &str) -> Option<CookieKey> {
+    let cookie = tauri::webview::Cookie::parse(header).ok()?;
+    if !trusted(url) || !is_auth_cookie(cookie.name()) || cookie.partitioned() == Some(true) {
+        return None;
+    }
+    let expired = cookie.max_age().map_or_else(
+        || {
+            cookie.expires_datetime().is_some_and(|expires| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .is_ok_and(|now| expires.unix_timestamp() <= now.as_secs() as i64)
+            })
+        },
+        |age| age.whole_seconds() <= 0,
+    );
+    if !expired {
+        return None;
+    }
+    let host = url.host_str()?;
+    if cookie.domain().is_some_and(|domain| {
+        let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+        host != domain && !host.ends_with(&format!(".{domain}"))
+    }) {
+        return None;
+    }
+    let domain = cookie.domain().map_or_else(
+        || host.to_owned(),
+        |domain| format!(".{}", domain.trim_start_matches('.').to_ascii_lowercase()),
+    );
+    let default_path =
+        url.path().rsplit_once('/').map_or(
+            "/",
+            |(parent, _)| {
+                if parent.is_empty() { "/" } else { parent }
+            },
+        );
+    Some((
+        cookie.name().to_owned(),
+        domain,
+        cookie
+            .path()
+            .filter(|path| path.starts_with('/'))
+            .unwrap_or(default_path)
+            .to_owned(),
+        "null".into(),
+    ))
+}
+
+pub(crate) struct Cookies {
     session: Vec<Value>,
     gateway: Vec<Value>,
     keys: BTreeSet<(String, String, String, String)>,
 }
 
-async fn snapshot(view: &Webview) -> Result<Cookies, String> {
+pub(crate) async fn snapshot(view: &Webview) -> Result<Cookies, String> {
     let [login, validate, home] = endpoints();
     let gateway = cookies_for_url(view, validate).await?;
     let mut session = std::collections::BTreeMap::new();
     let mut keys = BTreeSet::new();
     for (url, cookies) in [
-        (login, cookies_for_url(view, login).await?),
         (validate, gateway.clone()),
+        (login, cookies_for_url(view, login).await?),
         (home, cookies_for_url(view, home).await?),
     ] {
         for cookie in &cookies {
             if let Some(entry) = profile::cookie_for_url(cookie, url) {
                 let key = cookie_key(&entry);
-                keys.insert(key.clone());
-                if cookie["session"] == true {
-                    session.entry(key).or_insert(entry);
+                let first = keys.insert(key.clone());
+                if first && cookie["session"] == true {
+                    session.insert(key, entry);
                 }
             }
         }
@@ -213,9 +280,28 @@ async fn snapshot(view: &Webview) -> Result<Cookies, String> {
 }
 
 impl Cookies {
+    fn matches(&self, other: &Self) -> bool {
+        self.session == other.session && self.gateway_signature() == other.gateway_signature()
+    }
+
+    pub(crate) fn header(&self) -> String {
+        self.gateway
+            .iter()
+            .filter_map(|cookie| {
+                Some(format!(
+                    "{}={}",
+                    cookie["name"].as_str()?,
+                    cookie["value"].as_str()?
+                ))
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     fn gateway_signature(&self) -> [u8; 32] {
         let mut cookies: Vec<_> = self.gateway.iter().collect();
-        cookies.sort_by_key(|cookie| cookie_key(cookie));
+        // 不同名称的顺序可变，同名 Cookie 保留网关实际收到的顺序。
+        cookies.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
         Sha256::digest(json!(cookies).to_string().as_bytes()).into()
     }
 
@@ -223,7 +309,13 @@ impl Cookies {
         Backup {
             subject,
             cookies: self.session,
-            gateway_keys: self.gateway.iter().map(cookie_key).collect(),
+            gateway_keys: self
+                .gateway
+                .iter()
+                .map(cookie_key)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
         }
     }
 }
@@ -233,8 +325,18 @@ pub(crate) fn verified_subject(status: u16, body: &str) -> Option<String> {
         return None;
     }
     let response: Value = serde_json::from_str(body).ok()?;
-    let uid = response["uid"].as_str()?.trim();
-    (!uid.is_empty() && uid.len() <= 256).then(|| uid.to_owned())
+    let mut subject = None;
+    for envelope in [&response, &response["data"]] {
+        let Some(value) = envelope.get("uid") else {
+            continue;
+        };
+        let uid = value.as_str()?.trim();
+        if uid.is_empty() || uid.len() > 256 || subject.is_some_and(|previous| previous != uid) {
+            return None;
+        }
+        subject = Some(uid);
+    }
+    subject.map(str::to_owned)
 }
 
 enum Validation {
@@ -247,19 +349,7 @@ async fn validate(cookies: &Cookies) -> Validation {
     if cookies.gateway.is_empty() {
         return Validation::Rejected;
     }
-    let header = cookies
-        .gateway
-        .iter()
-        .filter_map(|cookie| {
-            Some(format!(
-                "{}={}",
-                cookie["name"].as_str()?,
-                cookie["value"].as_str()?
-            ))
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    match fetch_with_cookie(endpoints()[1], &header, 8).await {
+    match fetch_with_cookie(endpoints()[1], &cookies.header(), 8).await {
         Ok(wire) if wire.status == 401 => Validation::Rejected,
         Ok(wire) => verified_subject(wire.status, &wire.body)
             .map_or(Validation::Unavailable, Validation::Valid),
@@ -276,13 +366,18 @@ pub(super) async fn restore(app: &AppHandle, view: &Webview) -> Result<(), Strin
     let pid = webview2::browser_process_id(view).await?;
     if state.restored_process != Some(pid) {
         state.restored_views.clear();
+        state.authenticated_views.clear();
     }
     // WebView2 释放最后一个控制器时可能丢掉会话 Cookie，即使进程 ID 未变。
     state
         .restored_views
         .retain(|label| app.get_webview(label).is_some());
+    state
+        .authenticated_views
+        .retain(|label| app.get_webview(label).is_some());
     if !state.restored_views.is_empty() {
         state.restored_views.insert(view.label().to_owned());
+        mark_authenticated_view(&mut state, view).await?;
         return Ok(());
     }
     let live = snapshot(view).await?;
@@ -298,6 +393,7 @@ pub(super) async fn restore(app: &AppHandle, view: &Webview) -> Result<(), Strin
             .map_err(|_| "W3_COOKIE_RESTORE_FAILED")?;
     }
     mark_live_view(&mut state, view, pid);
+    mark_authenticated_view(&mut state, view).await?;
     Ok(())
 }
 
@@ -319,9 +415,20 @@ fn remember(
 ) -> Result<(), String> {
     let signature = cookies.gateway_signature();
     let backup = cookies.to_backup(subject);
-    if state.backup.as_ref() != Some(&backup) {
+    let changed = state.backup.as_ref() != Some(&backup);
+    if changed {
         save(&backup_path(app)?, &backup)?;
+        if state
+            .backup
+            .as_ref()
+            .is_some_and(|previous| previous.subject != backup.subject)
+        {
+            state.authenticated_views.clear();
+        }
         state.backup = Some(backup);
+    }
+    if changed || state.validated_gateway != Some(signature) {
+        REVISION.fetch_add(1, Ordering::AcqRel);
     }
     state.validated_gateway = Some(signature);
     state.next_renewal = Some(Instant::now() + RENEWAL_INTERVAL);
@@ -333,33 +440,63 @@ pub(crate) async fn login_verified(
     app: &AppHandle,
     view: &Webview,
     subject: String,
-    received_header: &str,
+    original: Cookies,
     epoch: u64,
+    version: u64,
 ) -> Result<(), String> {
-    let mut state = STATE.lock().await;
     if generation() != epoch {
-        return Ok(());
+        return Err("W3_SAVE_CANCELLED".into());
+    }
+    let latest = snapshot(view).await?;
+    let cookies = if latest.gateway_signature() == original.gateway_signature() {
+        original
+    } else {
+        if generation() != epoch {
+            return Err("W3_SAVE_CANCELLED".into());
+        }
+        match validate(&latest).await {
+            Validation::Valid(current) if current == subject => latest,
+            Validation::Valid(_) => return Err("W3_SAVE_SUBJECT_CHANGED".into()),
+            Validation::Rejected => return Err("W3_SAVE_GATEWAY_REJECTED".into()),
+            Validation::Unavailable => return Err("W3_SAVE_GATEWAY_UNAVAILABLE".into()),
+        }
+    };
+    let pid = webview2::browser_process_id(view)
+        .await
+        .map_err(|_| "W3_SAVE_VIEW_UNAVAILABLE")?;
+    let mut state = STATE.lock().await;
+    if generation() != epoch || app.get_webview(view.label()).is_none() {
+        return Err("W3_SAVE_CANCELLED".into());
+    }
+    if revision() != version {
+        return Err("W3_SAVE_SUPERSEDED".into());
     }
     load_once(app, &mut state);
-    let latest = view
-        .cookies_for_url(Url::parse(endpoints()[1]).map_err(|_| "W3_URL_INVALID")?)
-        .map_err(|_| "W3_COOKIE_READ_FAILED")?;
-    if crate::sso_login::join_cookie_header(&latest) != received_header {
-        return Ok(());
-    }
-    let cookies = snapshot(view).await?;
-    let pid = webview2::browser_process_id(view).await?;
-    if app.get_webview(view.label()).is_none() {
-        return Ok(());
-    }
     remember(app, &mut state, subject, cookies)?;
     mark_live_view(&mut state, view, pid);
+    state.authenticated_views.insert(view.label().to_owned());
+    Ok(())
+}
+
+async fn mark_authenticated_view(state: &mut SessionState, view: &Webview) -> Result<(), String> {
+    let gateway = cookies_for_url(view, endpoints()[1]).await?;
+    if state.backup.as_ref().is_some_and(|backup| {
+        gateway.iter().any(|live| {
+            is_auth_cookie(&cookie_key(live).0)
+                && backup.cookies.iter().any(|saved| {
+                    cookie_key(saved) == cookie_key(live) && saved["value"] == live["value"]
+                })
+        })
+    }) {
+        state.authenticated_views.insert(view.label().to_owned());
+    }
     Ok(())
 }
 
 fn mark_live_view(state: &mut SessionState, view: &Webview, pid: u32) {
     if state.restored_process != Some(pid) {
         state.restored_views.clear();
+        state.authenticated_views.clear();
     }
     state.restored_process = Some(pid);
     state.restored_views.insert(view.label().to_owned());
@@ -371,6 +508,7 @@ fn invalidate(app: &AppHandle, state: &mut SessionState) -> Result<Option<String
     state.next_renewal = None;
     state.restored_process = None;
     state.restored_views.clear();
+    state.authenticated_views.clear();
     state.validated_gateway = None;
     if let Some(window) = app.get_webview_window(RENEWAL_VIEW) {
         let _ = window.destroy();
@@ -395,11 +533,18 @@ pub(super) async fn clear_with(
 }
 
 // 使用响应信号后重新读取浏览器状态，避免将响应头或失效的异步校验结果落盘。
-pub(super) async fn observe(app: &AppHandle, view: &Webview, epoch: u64) -> Result<(), String> {
+pub(super) async fn observe(
+    app: &AppHandle,
+    view: &Webview,
+    epoch: u64,
+    expiry_revision: u64,
+    expired: BTreeSet<CookieKey>,
+) -> Result<(), String> {
     let _observation = OBSERVATION.lock().await;
     if generation() != epoch {
         return Ok(());
     }
+    let version = revision();
     let current = snapshot(view).await?;
     {
         let mut state = STATE.lock().await;
@@ -415,7 +560,7 @@ pub(super) async fn observe(app: &AppHandle, view: &Webview, epoch: u64) -> Resu
     }
     let validation = validate(&current).await;
     let mut state = STATE.lock().await;
-    if generation() != epoch || snapshot(view).await? != current {
+    if generation() != epoch || revision() != version || !snapshot(view).await?.matches(&current) {
         return Ok(());
     }
     match validation {
@@ -427,17 +572,20 @@ pub(super) async fn observe(app: &AppHandle, view: &Webview, epoch: u64) -> Resu
         {
             remember(app, &mut state, subject, current)?;
             mark_live_view(&mut state, view, webview2::browser_process_id(view).await?);
+            state.authenticated_views.insert(view.label().to_owned());
         }
         Validation::Rejected
-            if state.backup.as_ref().is_some_and(|backup| {
-                current.gateway.is_empty()
-                    || backup.gateway_keys.iter().any(|key| {
-                        !current
-                            .gateway
-                            .iter()
-                            .any(|cookie| cookie_key(cookie) == *key)
+            if expiry_revision == version
+                && state.authenticated_views.contains(view.label())
+                && state.backup.as_ref().is_some_and(|backup| {
+                    backup.gateway_keys.iter().any(|key| {
+                        expired.contains(key)
+                            && !current
+                                .gateway
+                                .iter()
+                                .any(|cookie| cookie_key(cookie) == *key)
                     })
-            }) =>
+                }) =>
         {
             let subject = invalidate(app, &mut state)?;
             let result =
@@ -514,14 +662,16 @@ async fn renew(app: &AppHandle, epoch: u64) -> Result<(), String> {
         if latest.gateway_signature() == before {
             continue;
         }
+        let version = revision();
         if let Validation::Valid(subject) = validate(&latest).await {
             let mut state = STATE.lock().await;
             if generation() == epoch
+                && revision() == version
                 && state
                     .backup
                     .as_ref()
                     .is_some_and(|old| old.subject == subject)
-                && snapshot(view).await? == latest
+                && snapshot(view).await?.matches(&latest)
             {
                 remember(app, &mut state, subject, latest)?;
                 return Ok(());
@@ -575,10 +725,66 @@ mod tests {
         );
         assert_eq!(verified_subject(401, r#"{"uid":"tester"}"#), None);
         assert_eq!(verified_subject(200, r#"{"uid":""}"#), None);
+        assert_eq!(
+            verified_subject(200, r#"{"data":{"uid":"tester","userId":"unrelated"}}"#).as_deref(),
+            Some("tester")
+        );
+        for response in [
+            r#"{"uid":"one","data":{"uid":"two"}}"#,
+            r#"{"uid":17}"#,
+            r#"{"userId":"tester"}"#,
+        ] {
+            assert_eq!(verified_subject(200, response), None);
+        }
         assert!(!trusted(
             &Url::parse("https://w3.huawei.com.example.test/").unwrap()
         ));
         assert!(!trusted(&Url::parse("https://w3.huawei.com:444/").unwrap()));
+    }
+
+    #[test]
+    fn gateway_cookie_order_only_matters_for_duplicate_names() {
+        let snapshot = |gateway| Cookies {
+            gateway,
+            session: vec![],
+            keys: BTreeSet::new(),
+        };
+        let a = json!({"name":"ticket","value":"a","path":"/x"});
+        let b = json!({"name":"ticket","value":"b","path":"/"});
+        let other = json!({"name":"locale","value":"zh"});
+        let original = snapshot(vec![a.clone(), b.clone(), other.clone()]);
+        assert!(original.matches(&snapshot(vec![other.clone(), a.clone(), b.clone()])));
+        assert!(!original.matches(&snapshot(vec![b, a, other])));
+    }
+
+    #[test]
+    fn only_explicit_expiry_of_a_scoped_auth_cookie_is_a_logout_signal() {
+        let url = Url::parse("https://login.huawei.com/aa/logout").unwrap();
+        assert_eq!(
+            expired_auth_cookie(&url, "hwssot=; Domain=.huawei.com; Path=/; Max-Age=0"),
+            Some((
+                "hwssot".into(),
+                ".huawei.com".into(),
+                "/".into(),
+                "null".into()
+            ))
+        );
+        assert_eq!(
+            expired_auth_cookie(&url, "hwssot3=; Expires=Sat, 01 Jan 2000 00:00:00 GMT")
+                .map(|key| key.2)
+                .as_deref(),
+            Some("/aa")
+        );
+        for header in [
+            "locale=; Path=/; Max-Age=0",
+            "hwssot=rotation; Path=/; Max-Age=3600",
+            "hwssot=; Path=/",
+            "hwssot=; Path=/; Max-Age=0; Secure; Partitioned",
+        ] {
+            assert!(expired_auth_cookie(&url, header).is_none());
+        }
+        let other = Url::parse("https://huawei.com.example.test/logout").unwrap();
+        assert!(expired_auth_cookie(&other, "hwssot=; Max-Age=0").is_none());
     }
 }
 
