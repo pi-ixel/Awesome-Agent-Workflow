@@ -237,6 +237,11 @@ export class DesktopProject {
         groups: indexes.groups.snapshot,
         registerSessionGroups: () => indexes.groups.register(),
         excludeSessionsFromCatalog: (sessions) => indexes.catalog.excludeSessions(sessions, true),
+        relocateProjectSessions: async (from, to) => {
+          this.assertOpen();
+          this.workspace.getState().relocateSessionPins(from, to);
+          await indexes.relocateProjectSessions(from, to);
+        },
         dismissArchiveNotice: dismissNotice,
         archiveWithNotice,
         unarchiveSession,

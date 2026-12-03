@@ -19,9 +19,9 @@
  */
 export const toolLimits = {
   /** 动作超时（毫秒）。载体无关：页面与进程同一套语义。 */
-  actionTimeoutMs: 20_000,
+  actionTimeoutMs: 600_000,
   /** 动作返回值上限（字节）。超了直接报错，不截断。 */
-  resultBytes: 512 * 1024,
+  resultBytes: 8 * 1024 * 1024,
   /** 每个工具的键值存储上限。 */
   storeBytes: 5 * 1024 * 1024,
   /** 清单里 `sourceFiles` 最多几个文件。 */
@@ -31,5 +31,5 @@ export const toolLimits = {
   /** 单个工具包（`html` 快照 + 清单）上限。 */
   packageBytes: 4 * 1024 * 1024,
   /** 整包 ZIP（源码 + `bin/`）上限。 */
-  archiveBytes: 32 * 1024 * 1024,
+  archiveBytes: 128 * 1024 * 1024,
 } as const;

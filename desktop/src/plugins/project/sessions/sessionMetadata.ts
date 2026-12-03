@@ -127,6 +127,34 @@ export function createSessionMetadata(
     write,
     forget: (project: string, agent: string, sessionId: string) =>
       records.delete(key(owner(project, agent, sessionId))),
+    async relocateProject(from: string, to: string): Promise<void> {
+      const fromRoot = pathKey(from);
+      const toRoot = pathKey(to);
+      if (!fromRoot || !toRoot || fromRoot === toRoot) return;
+      if (storage.managed?.available()) {
+        await storage.managed.request<void>("session_metadata_relocate_project", {
+          from,
+          to,
+        });
+      }
+      for (const [recordKey, entry] of [...records.entries()]) {
+        if (pathKey(entry.project) !== fromRoot) continue;
+        records.delete(recordKey);
+        const nextIdentity = owner(to, entry.agentId, entry.sessionId);
+        const nextKey = key(nextIdentity);
+        if (!records.has(nextKey)) {
+          const nextCwd =
+            entry.metadata.cwd && pathKey(entry.metadata.cwd) === fromRoot
+              ? to
+              : entry.metadata.cwd;
+          records.set(nextKey, {
+            ...entry,
+            project: nextIdentity.project,
+            metadata: { ...entry.metadata, cwd: nextCwd },
+          });
+        }
+      }
+    },
   };
 }
 

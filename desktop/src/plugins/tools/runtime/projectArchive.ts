@@ -9,13 +9,7 @@ import { toolCapabilities, toolContractVersion } from "./contract.ts";
 import { isRuntimeBinPath, safeSourcePath } from "./sourceFiles.ts";
 import { toolLimits } from "./limits.ts";
 
-/**
- * 源码 ZIP 的上限。
- *
- * 从 1 MB / 72 个条目放宽到 32 MB / 4000 个条目：工具开始能自带 `node_modules`
- * 之后，一个带 `ssh2` 的包大约是 90 个文件、2 MB；带前端构建产物的包通常是
- * 几十到几百个文件。再往上（几百 MB）就不该用"发个 ZIP"这种方式分发了。
- */
+/** 源码 ZIP 在压缩前后使用同一个字节上限。 */
 export const toolArchiveLimit = toolLimits.archiveBytes;
 export const toolArchiveEntries = 4000;
 
@@ -71,7 +65,9 @@ export function scanUsedCapabilities(
   if (!text) return [];
   const used = new Set<string>();
   for (const capability of toolCapabilities) {
-    if (capability.direction !== "down") continue;
+    // Agent 需要作者显式声明，扫描旧包中的同名变量不能替作者申请。
+    if (capability.direction !== "down" || capability.name === "agent")
+      continue;
     if (text.includes(capability.entry)) used.add(capability.name);
   }
   // `aawStore.scope` 挂在 `aawStore` 上：用 scope 的必然也用 store，但
@@ -259,7 +255,24 @@ export function exportToolProject(
   );
   // 工具目录里的文件（node_modules、图片、wasm…）优先于清单里的同路径文本，
   // 因为磁盘上的那份才是作者实际在用的。
-  return zipSync({ ...text, ...extra }, { level: 6 });
+  const files = { ...text, ...extra };
+  const entries = Object.values(files);
+  const expandedBytes = entries.reduce(
+    (total, file) => total + file.byteLength,
+    0,
+  );
+  if (entries.length > toolArchiveEntries || expandedBytes > toolArchiveLimit) {
+    throw new Error(
+      `源码 ZIP 解压后不能超过 ${Math.round(toolArchiveLimit / 1024 / 1024)} MB 或 ${toolArchiveEntries} 个条目。`,
+    );
+  }
+  const archive = zipSync(files, { level: 6 });
+  if (archive.length > toolArchiveLimit) {
+    throw new Error(
+      `源码 ZIP 不能超过 ${Math.round(toolArchiveLimit / 1024 / 1024)} MB。`,
+    );
+  }
+  return archive;
 }
 
 export function importToolArchive(bytes: Uint8Array): ToolArchive {

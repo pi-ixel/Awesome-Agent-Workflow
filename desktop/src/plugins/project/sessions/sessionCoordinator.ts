@@ -1950,7 +1950,9 @@ export function createSessionCoordinator({
     options: PluginSessionOptions,
   ): Promise<SessionTarget> {
     const { workspacePath } = options;
-    const bound = options.agentId ? boundBackgroundAgent(workspacePath, options.agentId) : undefined;
+    const bound = options.agentId
+      ? boundBackgroundAgent(workspacePath, options.agentId, options.ephemeral === true)
+      : undefined;
     const agentKey = bound?.agentKey ?? selectedAgentKey();
     const current = () =>
       !retired &&
@@ -3399,7 +3401,7 @@ export function createSessionCoordinator({
     return disposeRuntime(runtime);
   }
 
-  function boundBackgroundAgent(workspacePath: string, agentId: string) {
+  function boundBackgroundAgent(workspacePath: string, agentId: string, isEphemeral = false) {
     const workspace = workspaceStore.getState();
     const agents = getAgents();
     const adapter = agents.resolve(agentId);
@@ -3407,9 +3409,10 @@ export function createSessionCoordinator({
       retired ||
       closing ||
       !adapter ||
-      !knownWorkspacePaths(workspace).some(
-        (path) => pathKey(path) === pathKey(workspacePath),
-      )
+      !(isEphemeral && isAbsolutePath(workspacePath) && !isRemoteProjectPath(workspacePath)) &&
+        !knownWorkspacePaths(workspace).some(
+          (path) => pathKey(path) === pathKey(workspacePath),
+        )
     )
       throw new Error("任务绑定的项目或 Agent 不可用");
     return {

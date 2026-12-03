@@ -99,12 +99,11 @@ function fakeProject(): ProjectService {
       workspace: createStore<{ activePath: string | null }>(() => ({
         activePath: null,
       })),
-      setRecentExclusions: vi.fn(),
-      registerProject: vi.fn(),
+      registerProject: vi.fn((dir: string) => dir),
       pickDirectory: vi.fn(),
     },
     sessions: {
-      catalog: createStore(() => ({ agentKey: "agent" })),
+      catalog: createStore(() => ({ agentKey: "agent", sessionsByPath: {} })),
       startNewSession: vi.fn(),
     },
     conversation: {

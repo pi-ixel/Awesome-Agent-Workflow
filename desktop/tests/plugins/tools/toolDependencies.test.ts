@@ -137,7 +137,7 @@ it("imports a dependency tree far past the sourceFiles cap", () => {
   // 600 个文本文件全在 node_modules 下：以前它们会被当成 sourceFiles 灌进清单，
   // 撞上"最多 512 个文件"直接**导入失败**，而报错指向 sourceFiles，作者只会以为
   // 是自己的清单写错了。依赖只走 files 之后，这条路上限由 ZIP 自己那份管
-  // （32 MB / 4000 条目），与清单无关。
+  // （128 MB / 4000 条目），与清单无关。
   const archive: Record<string, Uint8Array> = {
     "manifest.json": strToU8(
       JSON.stringify({

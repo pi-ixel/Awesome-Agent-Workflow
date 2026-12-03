@@ -160,11 +160,17 @@ pub(crate) fn dispatch(
     command: &str,
     body: &[u8],
 ) -> Response<Vec<u8>> {
-    if body.len() > LIMITS.call_body_bytes {
+    // 页面动作把 JSON 结果作为字符串传输。外层转义最多使其体积翻倍。
+    let max_body = if command == "act.result" {
+        LIMITS.result_bytes * 2 + 1024
+    } else {
+        LIMITS.call_body_bytes
+    };
+    if body.len() > max_body {
         return fail(format!(
             "请求体超过上限：收到 {} 字节，最多 {} 字节。",
             body.len(),
-            LIMITS.call_body_bytes
+            max_body
         ));
     }
     // 空 body 视为 `{}`：`store.keys()` / `host.info()` 这类无参调用不必凑一个空对象。
@@ -186,6 +192,11 @@ pub(crate) fn dispatch(
     };
 
     let result: Result<Value, String> = match command {
+        command if command.starts_with("agent.") => (|| {
+            let caller = need_session()?.agent.as_ref()
+                .ok_or_else(|| "工具清单未声明 agent 能力。".to_string())?;
+            caller.call(host, &command["agent.".len()..], payload)
+        })(),
         // ── 存储 ────────────────────────────────────────────────────────
         "store.get" => (|| {
             let owner = storage_owner(tool_id, optional_text(&payload, "scope").unwrap_or(""))?;
@@ -395,14 +406,18 @@ pub(crate) fn dispatch(
 
         // ── 动作 ────────────────────────────────────────────────────────
         // 动作结果的回传。等待方在 `mod.rs::tool_act`。
-        // 只接受等待表里存在的 requestId——否则任何人都能塞一个假结果进去。
+        // 仅允许所属会话交回等待中的动作结果。
         "act.result" => (|| {
             let request_id = text(&payload, "requestId")?;
+            let session = session.ok_or_else(|| "没有活动的工具会话。".to_string())?;
             let sender = host
-                .take_pending(&request_id)?
+                .take_pending(&request_id, session)?
                 .ok_or_else(|| "没有等待中的动作。".to_string())?;
             let outcome = if payload.get("ok").and_then(Value::as_bool).unwrap_or(false) {
                 match payload.get("value").and_then(Value::as_str) {
+                    Some(encoded) if encoded.len() > LIMITS.result_bytes => {
+                        Err(format!("动作返回值超过 {} MB 上限。", LIMITS.result_bytes / 1024 / 1024))
+                    }
                     Some(encoded) => serde_json::from_str::<Value>(encoded)
                         .map_err(|error| format!("动作返回值不是合法 JSON：{error}")),
                     None => Ok(Value::Null),
@@ -623,6 +638,7 @@ mod tests {
             carrier: "process".into(),
             target: crate::tools::presentation::Target::Window,
             settings: "{}".into(),
+            agent: None,
             keep_alive: std::sync::atomic::AtomicBool::new(false),
             schedule: std::sync::Mutex::new(None),
         };

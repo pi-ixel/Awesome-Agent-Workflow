@@ -18,7 +18,7 @@
 //!
 //! # 动作语义与页面载体完全一致
 //!
-//! 20 秒超时、返回 ≤ 512 KB、同一输入结果相同。工具中心、启动器、AI 调用都不
+//! 10 分钟超时、返回 ≤ 8 MB、同一输入结果相同。工具中心、启动器、AI 调用都不
 //! 知道后面是哪一种载体——它们只认"有个动作能调"。
 //!
 //! # 生命周期
@@ -43,9 +43,8 @@ use super::limits::LIMITS;
 use super::manifest::ToolManifest;
 use super::ToolsHost;
 
-/// 与页面载体一样：20 秒。
+/// 动作超时和返回上限与页面载体一致，见 `LIMITS`。
 /// initialize 的窗口：5 秒。冷启动一个 Rust/Go 二进制足够，Node/Python 可能要 2–3 秒。
-/// 返回上限：512 KB。
 /// 宿主支持的协议代际。与 `types.ts` 的 `toolProcessProtocol` 一致。
 pub const PROTOCOL: u32 = 1;
 
@@ -71,6 +70,7 @@ pub struct ProcessHandle {
     /// `initialize` 返回的动作表。用于在窗口/工具中心显示"它能做什么"。
     pub actions: Mutex<Vec<Value>>,
     pub broken: Mutex<Option<String>>,
+    agent: Option<super::agent::Caller>,
 }
 
 impl ProcessHandle {
@@ -101,7 +101,10 @@ impl ProcessHandle {
                 self.pending.lock().ok().map(|mut map| map.remove(&id));
                 // 超时直接杀进程：它可能卡在死循环里，留着会一直吃 CPU。
                 self.kill();
-                Err("工具动作执行超时（20 秒），已停止这个进程。".into())
+                Err(format!(
+                    "工具动作执行超时（{} 分钟），已停止这个进程。",
+                    LIMITS.action_timeout.as_secs() / 60
+                ))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err("工具进程已退出。".into()),
         }
@@ -140,6 +143,9 @@ impl ProcessHandle {
     /// 持有本结构体的 Arc 克隆，指望"对象析构时顺手杀"只会得到孤儿进程。
     /// 关窗、停止、退出应用都要走到这里（2026-11-22 修过一次全漏）。
     pub fn kill(&self) {
+        if let Some(caller) = &self.agent {
+            caller.detach();
+        }
         if let Ok(mut child) = self.child.lock() {
             let _ = child.kill();
             // 收尸：不 wait 的话句柄与退出码会一直挂着。
@@ -195,6 +201,7 @@ pub fn start(
         seq: AtomicU64::new(0),
         actions: Mutex::new(Vec::new()),
         broken: Mutex::new(None),
+        agent: super::agent::Caller::for_tool(app, &app.state::<ToolsHost>(), manifest),
     });
 
     // 写线程：独占 stdin。write_rx 一断（所有发送方都掉了）就退出。
@@ -277,7 +284,10 @@ pub fn start(
                     let _ = sender.send(outcome);
                 }
             }
-            // 读循环结束 = 进程退出。挂断所有等待者，别让它们等到 20 秒超时。
+            // 读循环结束 = 进程退出。挂断所有等待者，别让它们等到动作超时。
+            if let Some(caller) = &handle.agent {
+                caller.detach();
+            }
             if let Ok(mut map) = handle.pending.lock() {
                 for (_, sender) in map.drain() {
                     let _ = sender.send(Err("工具进程已退出。".into()));
@@ -304,7 +314,8 @@ pub fn start(
             "method": "initialize",
             "params": {
                 "protocol": PROTOCOL,
-                "capabilities": super::caps_capability_names(),
+                "capabilities": super::caps_capability_names().into_iter()
+                    .filter(|name| *name != "agent" || handle.agent.is_some()).collect::<Vec<_>>(),
                 "tool": { "id": tool_id, "name": manifest.name },
             },
         }));
@@ -361,9 +372,23 @@ fn answer(
             let args = params.get("args").cloned().unwrap_or(json!({}));
             let command = format!("{cap}.{function}");
             let host = app.state::<ToolsHost>();
-            let body = serde_json::to_vec(&args).unwrap_or_else(|_| b"{}".to_vec());
-            let response = bridge.call(&host, app, tool_id, None, &command, &body);
-            let payload: Value = serde_json::from_slice(response.body()).unwrap_or_else(|_| json!({ "ok": false, "error": "宿主返回了无法解析的结果。" }));
+            let payload = if cap == "agent" {
+                let result = if serde_json::to_vec(&args).map_or(true, |bytes| bytes.len() > LIMITS.call_body_bytes) {
+                    Err("Agent 请求体超过上限。".to_string())
+                } else {
+                    handle.agent.as_ref()
+                    .ok_or_else(|| "工具清单未声明 agent 能力。".to_string())
+                    .and_then(|caller| caller.call(&host, function, args))
+                };
+                match result {
+                    Ok(value) => json!({ "ok": true, "value": value }),
+                    Err(error) => json!({ "ok": false, "error": error }),
+                }
+            } else {
+                let body = serde_json::to_vec(&args).unwrap_or_else(|_| b"{}".to_vec());
+                let response = bridge.call(&host, app, tool_id, None, &command, &body);
+                serde_json::from_slice(response.body()).unwrap_or_else(|_| json!({ "ok": false, "error": "宿主返回了无法解析的结果。" }))
+            };
             let reply = json!({
                 "id": id.unwrap_or(0),
                 "result": {
@@ -427,12 +452,16 @@ pub fn respawn(app: &AppHandle, host: &ToolsHost, tool_id: &str) -> Result<(), S
 /// 调一个动作。调用方是 `tool_act`（窗口打开时）或工具中心的"运行"。
 pub fn invoke(host: &ToolsHost, tool_id: &str, action: &str, input: Value) -> Result<Value, String> {
     let handle = host.process(tool_id).ok_or_else(|| "这个工具的进程没有在运行。".to_string())?;
-    // 结果上限与页面载体一致：512 KB。超了不是截断，而是错误——截断会让 AI
+    // 结果上限与页面载体一致。超了不是截断，而是错误——截断会让 AI
     // 拿到一段看似完整、实际残缺的 JSON，比直接失败难查得多。
     let value = handle.invoke(action, input)?;
     let size = serde_json::to_vec(&value).map(|bytes| bytes.len()).unwrap_or(0);
     if size > LIMITS.result_bytes {
-        return Err(format!("动作返回值 {} KB，超过 512 KB 上限。", size / 1024));
+        return Err(format!(
+            "动作返回值 {} KB，超过 {} MB 上限。",
+            size / 1024,
+            LIMITS.result_bytes / 1024 / 1024
+        ));
     }
     Ok(value)
 }
@@ -455,7 +484,7 @@ mod tests {
 
     #[test]
     fn result_limit_matches_the_page_carrier() {
-        assert_eq!(LIMITS.result_bytes, 512 * 1024);
-        assert_eq!(LIMITS.action_timeout, Duration::from_secs(20));
+        assert_eq!(LIMITS.result_bytes, 8 * 1024 * 1024);
+        assert_eq!(LIMITS.action_timeout, Duration::from_secs(600));
     }
 }

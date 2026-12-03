@@ -50,6 +50,33 @@ export class DesktopHost implements HostService {
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
   readonly taskBoardTools: HostService["taskBoardTools"];
+  readonly toolAgent: HostService["toolAgent"] = isTauriEnv()
+    ? {
+        listenRequest: (receive) =>
+          this.resources.listen(async () => {
+            const { listen } = await import("@tauri-apps/api/event");
+            return listen<Parameters<typeof receive>[0]>(
+              "aaw://tool-agent-request",
+              ({ payload }) => receive(payload),
+            );
+          }),
+        listenDetach: (receive) =>
+          this.resources.listen(async () => {
+            const { listen } = await import("@tauri-apps/api/event");
+            return listen<string>("aaw://tool-agent-detach", ({ payload }) =>
+              receive(payload),
+            );
+          }),
+        reply: async (requestId, value, error) => {
+          if (!this.resources.isActive()) return false;
+          return this.invoke<boolean>("tools_agent_reply", {
+            requestId,
+            value,
+            error,
+          });
+        },
+      }
+    : undefined;
   readonly diagnostics = diagnosticsHost;
   readonly writeToolArchive: HostService["writeToolArchive"] = (path, bytes) => this.resources.run(async () => {
     // 工具打包和原生命令按同一归档限额校验。

@@ -10,6 +10,7 @@ import { ToolPreviewTab } from "./ToolPreviewTab.tsx";
 import { ToolRuntimePanel } from "./ToolRuntimePanel.tsx";
 import { createToolPresentation, runtimeTabKind } from "./presentation.ts";
 import { createWorkshop } from "./workshop.ts";
+import { createToolAgentSessions } from "../runtime/agentSessions.ts";
 import {
   prepareProjectLauncher,
   projectOverviewPageId,
@@ -53,6 +54,45 @@ export function previewTabId(dir: string): string {
 
 export function apply(ctx: Context): void {
   const { workbench, tools, host, project, account } = ctx;
+
+  const agentHost = host.toolAgent;
+  if (agentHost) {
+    ctx.effect(() => {
+      const store = ctx.configuration.register(
+        "aaw-desktop.tool-agent-sessions.v1",
+      );
+      const agent = createToolAgentSessions(
+        project,
+        store,
+        () => account.state.getState().currentUser?.id,
+      );
+      const offAccount = account.state.subscribe(() => agent.accountChanged());
+      let disposed = false;
+      const listeners: (() => void)[] = [];
+      for (const listening of [
+        agentHost.listenDetach((instance) => agent.detach(instance)),
+        agentHost.listenRequest((request) => {
+          void agent.receive(agentHost, request);
+        }),
+      ]) {
+        void listening
+          .then((off) => {
+            if (disposed) off();
+            else listeners.push(off);
+          })
+          .catch((error: unknown) =>
+            console.warn("工具 Agent 服务监听失败", error),
+          );
+      }
+      return () => {
+        disposed = true;
+        for (const off of listeners) off();
+        offAccount();
+        agent.dispose();
+        store.dispose();
+      };
+    }, "tools:agent");
+  }
 
   /**
    * 自定义项目根目录的持久化：读出来是合法路径才算设置过；写入 undefined

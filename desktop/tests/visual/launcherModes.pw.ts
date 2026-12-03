@@ -37,7 +37,13 @@ async function openLauncher(
         value: {
           invoke(
             command: string,
-            args?: { id?: string; edge?: typeof edge; dockDrag?: boolean },
+            args?: {
+              id?: string;
+              edge?: typeof edge;
+              dockDrag?: boolean;
+              openSettings?: boolean;
+              edgeExit?: number;
+            },
           ) {
             if (command === "launcher_entries") {
               return Promise.resolve({
@@ -92,7 +98,11 @@ async function openLauncher(
             }
             if (command === "launcher_hide") {
               const flags = document.documentElement.dataset;
-              flags.hideCount = String(Number(flags.hideCount ?? 0) + 1);
+              if (args?.edgeExit !== undefined) {
+                flags.finishedExit = String(args.edgeExit);
+              } else {
+                flags.hideCount = String(Number(flags.hideCount ?? 0) + 1);
+              }
               return Promise.resolve();
             }
             if (command === "launcher_shortcut" && args?.dockDrag) {
@@ -104,7 +114,9 @@ async function openLauncher(
               return Promise.resolve();
             }
             if (command === "launcher_show") {
-              document.documentElement.dataset.showCenter = "true";
+              document.documentElement.dataset.showCenter = args?.openSettings
+                ? "settings"
+                : "search";
               return Promise.resolve();
             }
             return Promise.reject(new Error(`意外的宿主调用 ${command}`));
@@ -117,6 +129,278 @@ async function openLauncher(
   await page.goto("/launcher/index.html");
   await expect(page.locator("html")).toHaveAttribute("data-surface", surface);
 }
+
+test("首页和设置页共用字号层级，窄窗底栏仍完整", async ({ page }) => {
+  await openLauncher(page, "center");
+  await page.setViewportSize({ width: 340, height: 416 });
+  const headingSize = await page
+    .locator("#caption")
+    .evaluate((element) => getComputedStyle(element).fontSize);
+  const labelSize = await page
+    .locator("#pinned .item-label")
+    .first()
+    .evaluate((element) => getComputedStyle(element).fontSize);
+  const footer = page.locator("footer");
+  await expect(page.locator("#query")).toHaveCSS("font-size", labelSize);
+  await expect(footer).toHaveCSS("font-size", "12px");
+  await expect(footer.locator("kbd")).toHaveCount(3);
+  await expect(footer.locator("kbd").first()).toHaveCSS("font-size", "12px");
+  const geometry = await footer.evaluate((element) => ({
+    width: element.clientWidth,
+    contentWidth: element.scrollWidth,
+    bottom: element.getBoundingClientRect().bottom,
+    viewport: window.innerHeight,
+  }));
+  expect(geometry.contentWidth).toBeLessThanOrEqual(geometry.width);
+  expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewport);
+
+  await page.getByRole("button", { name: "启动器设置" }).click();
+  await expect(page.locator("#surface-form legend")).toHaveCSS(
+    "font-size",
+    headingSize,
+  );
+  const option = page.locator(".surface-option").first();
+  await expect(option.locator("strong")).toHaveCSS("font-size", labelSize);
+  await expect(option.locator("small")).toHaveCSS("font-size", "12px");
+});
+
+test("贴边栏在重复刷新和尺寸变化时只入场一次", async ({ page }) => {
+  await page.addInitScript(() => {
+    const animate = Reflect.get<typeof Element.prototype, "animate">(
+      Element.prototype,
+      "animate",
+    );
+    Element.prototype.animate = function (frames, options) {
+      if (this.id === "dock-items") {
+        const root = document.documentElement;
+        root.dataset.dockEnters = String(
+          Number(root.dataset.dockEnters ?? 0) + 1,
+        );
+      }
+      return animate.call(this, frames, options);
+    };
+  });
+  await openLauncher(page, "edge");
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-dock-enters", "1");
+  const button = page.getByRole("button", { name: "JSON 格式化", exact: true });
+  await button.evaluate((item) => item.setAttribute("data-retained", "true"));
+  await page.setViewportSize({ width: 248, height: 550 });
+  await page.evaluate(() => {
+    const refresh = Reflect.get(window, "__launcherRefresh") as () => void;
+    refresh();
+    refresh();
+  });
+  await expect(button).toHaveAttribute("data-retained", "true");
+  await expect(root).toHaveAttribute("data-dock-enters", "1");
+  await page.evaluate(() => {
+    const park = Reflect.get(window, "__launcherParkEdge") as () => void;
+    const refresh = Reflect.get(window, "__launcherRefresh") as () => void;
+    park();
+    refresh();
+  });
+  await expect(root).toHaveAttribute("data-dock-enters", "2");
+  await expect(button).toHaveAttribute("data-retained", "true");
+  await page.locator("#dock-items").click({ button: "right" });
+  await expect(root).toHaveAttribute("data-show-center", "settings");
+});
+
+for (const side of ["left", "right", "top", "bottom"] as const) {
+  test(`贴边栏从 ${side} 展开后轻微回弹，长工具栏的两端完整`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const animate = Reflect.get<typeof Element.prototype, "animate">(
+        Element.prototype,
+        "animate",
+      );
+      Element.prototype.animate = function (frames, options) {
+        const animation = animate.call(this, frames, options);
+        if (this.id === "dock-items") animation.pause();
+        return animation;
+      };
+    });
+    await openLauncher(page, "edge", side, 14);
+    const items = page.locator("#dock-items");
+    await expect
+      .poll(() => items.evaluate((element) => element.getAnimations().length))
+      .toBe(1);
+
+    const vertical = side === "left" || side === "right";
+    const { start, peak, rest, viewport } = await items.evaluate(
+      (element, vertical) => {
+        const animation = element.getAnimations()[0]!;
+        const duration = animation.effect?.getComputedTiming().activeDuration;
+        if (typeof duration !== "number")
+          throw new Error("入场动画缺少毫秒时长");
+        const sample = (fraction: number) => {
+          animation.currentTime = duration * fraction;
+          const rect = element.getBoundingClientRect();
+          return {
+            center: vertical
+              ? rect.x + rect.width / 2
+              : rect.y + rect.height / 2,
+            length: vertical ? rect.height : rect.width,
+            from: vertical ? rect.top : rect.left,
+            to: vertical ? rect.bottom : rect.right,
+            opacity: Number(getComputedStyle(element).opacity),
+          };
+        };
+        return {
+          start: sample(0),
+          peak: sample(0.64),
+          rest: sample(1),
+          viewport: vertical ? innerHeight : innerWidth,
+        };
+      },
+      vertical,
+    );
+    const direction = side === "left" || side === "top" ? -1 : 1;
+    expect((start.center - rest.center) * direction).toBeGreaterThan(0);
+    expect(start.length / rest.length).toBeCloseTo(0.38);
+    expect(start.opacity).toBe(0);
+    expect(peak.length).toBeGreaterThan(rest.length);
+    expect(peak.from).toBeGreaterThanOrEqual(0);
+    expect(peak.to).toBeLessThanOrEqual(viewport);
+    expect(rest.opacity).toBe(1);
+  });
+}
+
+test("贴边栏连续折返沿用当前画面，只回报完整退出", async ({ page }) => {
+  await openLauncher(page, "edge");
+  const items = page.locator("#dock-items");
+  await expect
+    .poll(() => items.evaluate((element) => element.getAnimations().length))
+    .toBe(0);
+
+  const samples = await items.evaluate((element) => {
+    const motion = Reflect.get(window, "__launcherEdgeMotion") as (
+      visible: boolean,
+      sequence?: number,
+      duration?: number,
+    ) => void;
+    const sample = () => {
+      const { opacity, transform } = getComputedStyle(element);
+      const matrix = new DOMMatrixReadOnly(transform);
+      return { opacity: Number(opacity), scale: matrix.a, position: matrix.e };
+    };
+    const seek = (fraction: number) => {
+      const animation = element.getAnimations()[0];
+      const duration = animation?.effect?.getComputedTiming().activeDuration;
+      if (!animation || typeof duration !== "number")
+        throw new Error("贴边栏动画未开始");
+      animation.pause();
+      animation.currentTime = duration * fraction;
+      return animation;
+    };
+    return [0.1, 0.48, 0.9].map((fraction, index) => {
+      const beforeExit = sample();
+      motion(false, index + 1, 190);
+      seek(0);
+      const atExit = sample();
+      seek(fraction);
+      const beforeResume = sample();
+      motion(true);
+      seek(0);
+      const atResume = sample();
+      seek(0.64);
+      const peak = sample();
+      seek(0.12);
+      return { beforeExit, atExit, beforeResume, atResume, peak };
+    });
+  });
+  for (const sample of samples) {
+    for (const property of ["opacity", "scale", "position"] as const) {
+      expect(sample.atExit[property]).toBeCloseTo(
+        sample.beforeExit[property],
+        5,
+      );
+      expect(sample.atResume[property]).toBeCloseTo(
+        sample.beforeResume[property],
+        5,
+      );
+    }
+    expect(sample.beforeResume.scale).toBeLessThan(sample.atExit.scale);
+    expect(sample.peak.scale).toBeGreaterThan(1);
+  }
+  expect(samples[2]!.beforeResume.opacity).toBeLessThan(1);
+  expect(samples[2]!.peak.scale).toBeGreaterThan(samples[0]!.peak.scale);
+  await items.evaluate((element) => element.getAnimations()[0]?.finish());
+  await expect(items).toHaveCSS("opacity", "1");
+  await expect(page.locator("html")).not.toHaveAttribute("data-finished-exit");
+
+  await page.evaluate(() => {
+    const motion = Reflect.get(window, "__launcherEdgeMotion") as (
+      visible: boolean,
+      sequence: number,
+      duration: number,
+    ) => void;
+    motion(false, 4, 190);
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-finished-exit", "4");
+  await expect(items).toHaveCSS("opacity", "0");
+  const closedScale = await items.evaluate(
+    (element) => new DOMMatrixReadOnly(getComputedStyle(element).transform).a,
+  );
+  expect(closedScale).toBeCloseTo(0.38);
+});
+
+test("刚唤出尚未走完入场动画时鼠标立刻移开，直接从半途帧丝滑收起且无停顿", async ({
+  page,
+}) => {
+  await openLauncher(page, "edge");
+  const items = page.locator("#dock-items");
+  const tool = page.getByRole("button", { name: "JSON 格式化", exact: true });
+  await tool.hover();
+  await expect(page.locator("#dock-caption")).toHaveAttribute(
+    "data-open",
+    "true",
+  );
+
+  // 模拟刚弹出到 35% 进度时鼠标立即离开感应区触发退场。
+  const transition = await items.evaluate(async (element) => {
+    const park = Reflect.get(window, "__launcherParkEdge") as () => void;
+    const refresh = Reflect.get(window, "__launcherRefresh") as () => void;
+    const motion = Reflect.get(window, "__launcherEdgeMotion") as (
+      visible: boolean,
+      sequence?: number,
+      duration?: number,
+    ) => void;
+    park();
+    refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const enterAnim = element.getAnimations()[0]!;
+    const enterDur = enterAnim.effect!.getComputedTiming()
+      .activeDuration as number;
+    enterAnim.pause();
+    enterAnim.currentTime = enterDur * 0.35;
+    const midEnterScale = new DOMMatrixReadOnly(
+      getComputedStyle(element).transform,
+    ).a;
+
+    motion(false, 9, 180);
+    const exitAnim = element.getAnimations()[0]!;
+    exitAnim.pause();
+    exitAnim.currentTime = 0;
+    const exitStartScale = new DOMMatrixReadOnly(
+      getComputedStyle(element).transform,
+    ).a;
+    // 验证前 15% 帧即明显启动收缩，无前段静止停滞。
+    exitAnim.currentTime = 180 * 0.15;
+    const earlyRetractScale = new DOMMatrixReadOnly(
+      getComputedStyle(element).transform,
+    ).a;
+    exitAnim.play();
+    return { midEnterScale, exitStartScale, earlyRetractScale };
+  });
+
+  expect(transition.exitStartScale).toBeCloseTo(transition.midEnterScale, 4);
+  expect(transition.earlyRetractScale).toBeLessThan(
+    transition.exitStartScale - 0.08,
+  );
+  await expect(page.locator("#dock-caption")).not.toHaveAttribute("data-open");
+  await expect(page.locator("html")).toHaveAttribute("data-finished-exit", "9");
+});
 
 test("居中小窗保留键盘操作，贴边设置即改即存且不强行关闭窗口", async ({
   page,
@@ -132,12 +416,22 @@ test("居中小窗保留键盘操作，贴边设置即改即存且不强行关�
   );
 
   await page.getByRole("button", { name: "启动器设置" }).click();
-  const delayGroup = page.getByRole("radiogroup", { name: "停留时间" });
-  await expect(delayGroup).toBeHidden();
+  const delaySlider = page.getByRole("slider", { name: "停留时间" });
+  const opacitySlider = page.getByRole("slider", { name: "不透明度" });
+  await expect(delaySlider).toBeHidden();
 
   await page.getByRole("radio", { name: /贴边工具栏/ }).check();
   await expect(page.getByLabel("全局唤起快捷键")).toBeHidden();
-  await expect(delayGroup).toBeVisible();
+  await expect(delaySlider).toBeVisible();
+  await expect(page.locator("#dock-delay-value")).toHaveText("0.35s");
+
+  // 停留时间与不透明度两条滑杆及右侧数值读数严格对齐。
+  const delayBox = await delaySlider.boundingBox();
+  const opacityBox = await opacitySlider.boundingBox();
+  expect(delayBox).not.toBeNull();
+  expect(opacityBox).not.toBeNull();
+  expect(Math.abs(delayBox!.x - opacityBox!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(delayBox!.width - opacityBox!.width)).toBeLessThanOrEqual(1);
 
   await page
     .getByRole("radiogroup", { name: "贴边方向" })
@@ -147,7 +441,24 @@ test("居中小窗保留键盘操作，贴边设置即改即存且不强行关�
     .getByRole("radiogroup", { name: "外观配色" })
     .getByRole("radio", { name: "浅色纯粹" })
     .check();
-  await delayGroup.getByRole("radio", { name: "0.5s" }).check();
+
+  // 支持 0~1s 拖动调节并实时显示秒数（含 0.00s 与任意 0.01s 档位）。
+  await delaySlider.fill("0");
+  await expect(page.locator("#dock-delay-value")).toHaveText("0.00s");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-edge-saved",
+    JSON.stringify({
+      enabled: true,
+      delayMs: 0,
+      side: "bottom",
+      appearance: "light",
+      opacity: 88,
+      cue: true,
+    }),
+  );
+
+  await delaySlider.fill("480");
+  await expect(page.locator("#dock-delay-value")).toHaveText("0.48s");
 
   await expect(page.locator("#dock-preview-screen")).toHaveAttribute(
     "data-side",
@@ -161,7 +472,7 @@ test("居中小窗保留键盘操作，贴边设置即改即存且不强行关�
     "data-edge-saved",
     JSON.stringify({
       enabled: true,
-      delayMs: 500,
+      delayMs: 480,
       side: "bottom",
       appearance: "light",
       opacity: 88,
@@ -276,7 +587,7 @@ for (const side of ["left", "right", "top", "bottom"] as const) {
     await page.getByRole("button", { name: "搜索全部功能" }).click();
     await expect(page.locator("html")).toHaveAttribute(
       "data-show-center",
-      "true",
+      "search",
     );
   });
 }

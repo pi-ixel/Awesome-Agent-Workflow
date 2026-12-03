@@ -317,13 +317,13 @@ HTTP 请求（\`fetch\`）。**代价**：作者要会跑一条命令。脚手�
 | 工具→宿主 | \`aaw.call\` | \`{ cap, fn, args }\` | \`{ ok, value }\` |
 | 工具→宿主 | \`aaw.emit\` | \`{ topic, payload }\` | 无 |
 
-**动作语义与页面载体完全一致**：20 秒超时、返回 ≤ 512 KB、同一输入重复调用结果相同。
+**动作语义与页面载体完全一致**：10 分钟超时、返回 ≤ 8 MB、同一输入重复调用结果相同。
 所以工具中心、启动器、AI 调用、导出校验对你用哪种载体一无所知。
 
 **三条硬限制，缺一条它就变成纯负资产**：
 
 - **显式声明**：\`runtime.kind === "process"\`。验收时平台会出一条提示，说明"打开这个工具会启动独立进程，它以你的身份运行"，并把 \`bin/\` 里的文件逐个点名——来源由用户自己确认。
-- **体积单列**：\`bin/\` 不计入 4 MB 源码限额。
+- **体积单列**：\`bin/\` 不计入 4 MB 源码限额。工具 ZIP 导入和导出均受 128 MB 整包限额约束，也检查解压后体积。
 - **入口必须真的在**：清单写得出 \`bin/run.exe\`，但写清单不等于有那个文件。验收前平台会按磁盘查一遍，入口不存在直接拦下（装上也打不开）；存在就把 \`bin/\` 里的文件点名给用户看，让他自己确认来源。
 
 L3 里 \`store\` / \`sharedStore\` / \`secrets\` / \`settings\` 这四项**必须走宿主**
@@ -393,8 +393,8 @@ L3 里 \`store\` / \`sharedStore\` / \`secrets\` / \`settings\` 这四项**必�
 ## 运行时能力
 
 下面每一项在两种载体里都有，只是调用方式不同：页面载体（L1/L2）注入到 \`window\`；
-进程载体（L3）走 \`aaw.call(能力名, 方法, 参数)\`。**动作语义完全一致**——20 秒超时、
-返回 ≤ 512 KB、同一输入结果相同。
+进程载体（L3）走 \`aaw.call(能力名, 方法, 参数)\`。**动作语义完全一致**——10 分钟超时、
+返回 ≤ 8 MB、同一输入结果相同。
 
 **下行**（宿主 → 工具，注入到 \`window\` 上）：
 
@@ -413,10 +413,11 @@ L3 里 \`store\` / \`sharedStore\` / \`secrets\` / \`settings\` 这四项**必�
 7. \`window.aawLifecycle\` — \`notify(title, body)\` 弹系统通知；\`keepAlive({ reason })\` 声明常驻——**声明后**用户关窗只是隐藏、进程继续，可从托盘或工具中心「⋯ → 停止后台运行」彻底停掉；**不声明 keepAlive 的工具，关窗就是退出**。\`schedule(seconds)\` 定时唤醒（至少 60 秒，更小会失败）配 \`onSchedule(cb)\` 收回调。常驻与定时必须在清单 \`background\` 里声明（格式见 manifest 一节），否则视为未申请——\`reason\` 写清楚为什么需要常驻，别把常驻当成用户看不见的事。
 8. \`window.aawContext\` — \`selection\`（唤起时可用的文本，没有就是空串）、\`origin\`（\`hotkey\` / \`launcher\` / \`action\`）、\`probe()\` 主动再取一次。需要它就在清单写 \`"needsSelection": true\`。
 9. \`window.aawBus\` — \`emit(topic, payload)\` / \`on(topic, cb)\`，工具之间在线广播，**不保留历史**（对方不在线就收不到）。
+10. \`window.aawAgent\` — 使用用户在 AAW 中配置的 Agent。要使用它，须在清单的 \`requires.capabilities\` 中显式声明 \`"agent"\`。
 
 **上行**（工具 → 宿主）：
 
-10. \`window.aawActions\` — \`{ [actionId]: async (input) => 结果 }\`，界面上按钮必须调用同一个函数；20 秒内返回、结果 < 512 KB、幂等（同一输入重复调用结果相同，平台在用户重试时会再次调用）。进程载体的动作在 \`initialize\` 的返回里声明，收到 \`invoke\` 时回 \`{ ok, value }\`。
+11. \`window.aawActions\` — \`{ [actionId]: async (input) => 结果 }\`，界面上按钮必须调用同一个函数；10 分钟内返回、结果 ≤ 8 MB、幂等（同一输入重复调用结果相同，平台在用户重试时会再次调用）。进程载体的动作在 \`initialize\` 的返回里声明，收到 \`invoke\` 时回 \`{ ok, value }\`。
 
 补充规则：
 
@@ -428,6 +429,22 @@ L3 里 \`store\` / \`sharedStore\` / \`secrets\` / \`settings\` 这四项**必�
 - \`localStorage\` 也能用，但是否保留取决于 WebView 的资料目录，不属于 AAW 工具备份或迁移的数据。需要留存或迁移时使用 \`aawStore\`（R6）。
 - 读剪切板只在用户点击或动作被显式调用时做，不要在页面一加载就静默读取。
 - 布局不要给容器写死固定像素宽度：用 \`width:100%\` + \`max-width\`。红线 R7 查的是 ≥800px 的写死宽度，但任何写死宽度在窄窗口（最小约 360px）都会坏；宽内容（表格、代码行）放进自身 \`overflow-x: auto\` 的容器里滚动，不要撑破页面。
+
+## 工具调用 Agent
+
+清单写入 \`"requires": { "capabilities": ["agent"] }\` 后，工具可以直接新建或恢复自己的 Agent 会话。在用户主动开始任务时调用 \`aawAgent.create()\`。Agent 在工具专用目录运行，使用 AAW 已配置的 Agent 和连接池，工具提交的消息会交给该 Agent。开发预览里可检测入口，安装后在桌面版验证完整的会话创建和续聊流程。
+
+| 页面接口 | 结果或用途 |
+| --- | --- |
+| \`create()\` | 新建会话，返回 \`{ sessionId, cursor }\` |
+| \`resume(sessionId)\` | 恢复本工具此前保存的会话。Agent 须支持恢复。以返回的游标开始读，本次连接不重放旧事件 |
+| \`send(sessionId, text)\` | 向同一会话发下一轮消息，返回 \`{ turnId }\`。当前轮结束后才能继续发送 |
+| \`events(sessionId, cursor)\` | 返回 \`{ events, cursor, dropped, activeTurnId, waitingForUser }\`，用返回的游标继续读取。事件包括文本片段、工具进度、告警和轮次结局 |
+| \`cancel(sessionId)\` | 取消当前轮，保留会话供下一轮使用 |
+| \`show(sessionId)\` | 打开 AAW 会话供用户确认权限或回答问题。可在 \`waitingForUser\` 为真时给用户提供按钮 |
+| \`close(sessionId)\` | 释放连接资源，保存会话的恢复编号 |
+
+进程工具使用同名方法，例如 \`aaw.call("agent", "send", { sessionId, text })\`。进程应先完成 \`initialize\`，再创建 Agent 会话。每个事件携带 \`cursor\` 和 \`turnId\`。工具应及时保存需要留存的文本，事件缓冲只保留近期数据。遇到 \`dropped\` 时提醒进度有缺口。短时间内避免并行轮询。
 
 ## 红线
 
@@ -577,7 +594,7 @@ export function refinementMessage(
 3. 直接修复测试暴露出的所有问题并重跑至全绿；测试脚本保留在 \`.aaw-tests/\`（平台打包会自动忽略），回复末尾附「质量交付卡」（场景数、蒙特卡洛轮数/种子/异常数、修复项）。`;
   }
   return `请先读取参考卡 ${asset("references/perf-hygiene.md")}，然后对当前工具「${context.name}」（id: \`${context.id}\`）做一次 **性能与资源自检**：
-1. **防阻塞**：高频输入（搜索/格式化/正则等）加防抖，大文本/大列表避免一次性拼接大量 DOM 节点，确保 \`aawActions\` 20 秒内返回且结果 ≤ 512 KB。
+1. **防阻塞**：高频输入（搜索/格式化/正则等）加防抖，大文本/大列表避免一次性拼接大量 DOM 节点，确保 \`aawActions\` 10 分钟内返回且结果 ≤ 8 MB。
 2. **防泄漏**：检查 \`setInterval\`/\`setTimeout\`、\`aawBus.on\`、\`aawFiles.onDrop\` 与动态列表事件监听，避免重复绑定或未清理。
 3. **存储安全**：\`aawStore\` 写入包裹 \`try/catch\`，历史类数据设上限防止触达 256 KB 单值 / 5 MB 总量报错，超限时给出清晰中文提示。
 修复发现的问题后，在回复末尾给出自检与优化摘要。`;

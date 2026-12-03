@@ -399,6 +399,59 @@ export function createSessionCatalog(
     store.setState(emptyCatalog, true);
   }
 
+  function relocateCatalogProject(from: string, to: string): void {
+    if (signal.aborted) return;
+    const fromKey = pathKey(from);
+    const toKey = pathKey(to);
+    if (!fromKey || !toKey || fromKey === toKey) return;
+    const migrateState = (state: SessionCatalogState): SessionCatalogState => {
+      const matchingKeys = Object.keys(state.sessionsByPath).filter(
+        (key) => pathKey(key) === fromKey,
+      );
+      const statusKeys = Object.keys(state.statusByPath).filter(
+        (key) => pathKey(key) === fromKey,
+      );
+      if (!matchingKeys.length && !statusKeys.length) return state;
+      const nextByPath = { ...state.sessionsByPath };
+      const existingTargetKey = Object.keys(nextByPath).find(
+        (key) => pathKey(key) === toKey,
+      );
+      const targetKey = existingTargetKey ?? to;
+      const merged = new Map<string, SessionSummary>();
+      for (const entry of nextByPath[targetKey] ?? []) {
+        merged.set(entry.id, entry);
+      }
+      for (const key of matchingKeys) {
+        for (const entry of nextByPath[key] ?? []) {
+          if (!merged.has(entry.id)) merged.set(entry.id, entry);
+        }
+        delete nextByPath[key];
+      }
+      const combined = [...merged.values()].sort((a, b) =>
+        (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
+      );
+      nextByPath[targetKey] = visibleEntries(
+        state.agentKey ?? "",
+        targetKey,
+        combined,
+      );
+      const nextStatus = { ...state.statusByPath };
+      for (const key of statusKeys) {
+        nextStatus[toKey] ??= nextStatus[key]!;
+        delete nextStatus[key];
+      }
+      return {
+        ...state,
+        sessionsByPath: nextByPath,
+        statusByPath: nextStatus,
+      };
+    };
+    for (const [agent, state] of catalogCache) {
+      catalogCache.set(agent, migrateState(state));
+    }
+    store.setState(migrateState(store.getState()));
+  }
+
   return {
     store,
     selectCatalog,
@@ -407,6 +460,7 @@ export function createSessionCatalog(
     updateCatalog,
     updateCatalogEntry,
     resetCatalog,
+    relocateCatalogProject,
     excludeSessions,
     refreshVisibility,
     isExternal,

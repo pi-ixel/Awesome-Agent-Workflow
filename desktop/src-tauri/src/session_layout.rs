@@ -485,6 +485,201 @@ pub(crate) fn indexed_sessions(data: &Path, agent: Option<&str>) -> io::Result<V
     Ok(result)
 }
 
+fn display_slash_path(path: &Path) -> String {
+    let value = path.to_string_lossy().replace('\\', "/");
+    if let Some(unc) = value.strip_prefix("//?/UNC/") {
+        return format!("//{unc}");
+    }
+    value
+        .strip_prefix("//?/")
+        .unwrap_or(&value)
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+fn comparable_slash_path(value: &str) -> String {
+    let normalized = value.replace('\\', "/");
+    let stripped = if let Some(unc) = normalized.strip_prefix("//?/UNC/") {
+        format!("//{unc}")
+    } else {
+        normalized
+            .strip_prefix("//?/")
+            .unwrap_or(&normalized)
+            .to_owned()
+    };
+    let trimmed = stripped.trim_end_matches('/').to_owned();
+    if cfg!(windows) && !trimmed.starts_with("//aaw-remote/") {
+        trimmed.to_lowercase()
+    } else {
+        trimmed
+    }
+}
+
+fn rewrite_project_str(raw: &str, changes: &[(PathBuf, PathBuf)]) -> Option<String> {
+    if let Some(rest) = raw.strip_prefix("//aaw-project/") {
+        let (id, encoded) = rest.split_once('/')?;
+        let decoded = percent_encoding::percent_decode_str(encoded)
+            .decode_utf8()
+            .ok()?;
+        let updated = rewrite_project_str(&decoded, changes)?;
+        let reencoded =
+            percent_encoding::utf8_percent_encode(&updated, percent_encoding::NON_ALPHANUMERIC);
+        return Some(format!("//aaw-project/{id}/{reencoded}"));
+    }
+    let normalized = raw.replace('\\', "/");
+    let value = if let Some(unc) = normalized.strip_prefix("//?/UNC/") {
+        format!("//{unc}")
+    } else {
+        normalized
+            .strip_prefix("//?/")
+            .unwrap_or(&normalized)
+            .trim_end_matches('/')
+            .to_owned()
+    };
+    let key = comparable_slash_path(&value);
+    let (source, target) = changes
+        .iter()
+        .filter(|(from, _)| {
+            let from_key = comparable_slash_path(&display_slash_path(from));
+            !from_key.is_empty()
+                && (key == from_key
+                    || key
+                        .strip_prefix(&from_key)
+                        .is_some_and(|tail| tail.starts_with('/')))
+        })
+        .max_by_key(|(from, _)| comparable_slash_path(&display_slash_path(from)).len())?;
+    let from_len = comparable_slash_path(&display_slash_path(source)).len();
+    let next = format!("{}{}", display_slash_path(target), &value[from_len..]);
+    (comparable_slash_path(&next) != key).then_some(next)
+}
+
+fn move_dir_fallback(source: &Path, target: &Path) -> io::Result<()> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match fs::rename(source, target) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            crate::storage_location::copy_verified(source, target)?;
+            fs::remove_dir_all(source)
+        }
+    }
+}
+
+/// 当受管工具项目目录搬迁或改名（`old -> new`）时，将该目录下的原生会话快照、
+/// 标题与元数据整体迁移并重绑到新项目路径下，确保点「继续开发」能直接打开原会话。
+pub(crate) fn relocate_project_prefix(
+    data: &Path,
+    changes: &[(PathBuf, PathBuf)],
+) -> Result<(), String> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let agents_root = data.join("agents");
+    if !agents_root.try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    for agent_dir in children(&agents_root).map_err(|e| e.to_string())? {
+        for project_dir in children(&agent_dir.join("projects")).map_err(|e| e.to_string())? {
+            let old_owner: Option<SessionIdentity> = fs::File::open(project_dir.join("project.json"))
+                .ok()
+                .and_then(|file| serde_json::from_reader(file).ok())
+                .or_else(|| {
+                    children(&project_dir.join("sessions"))
+                        .ok()?
+                        .into_iter()
+                        .find_map(|dir| {
+                            let entry: SessionIdentity =
+                                serde_json::from_reader(fs::File::open(dir.join("identity.json")).ok()?)
+                                    .ok()?;
+                            Some(SessionIdentity {
+                                session_id: None,
+                                ..entry
+                            })
+                        })
+                });
+            let Some(old_owner) = old_owner else {
+                continue;
+            };
+            let Some(rewritten) = rewrite_project_str(&old_owner.project, changes) else {
+                continue;
+            };
+            let Some(new_owner) = SessionIdentity::new(&old_owner.agent_id, &rewritten, None) else {
+                continue;
+            };
+            let target_project_dir = new_owner.project_directory(data);
+            if target_project_dir == project_dir {
+                continue;
+            }
+            fs::create_dir_all(target_project_dir.join("sessions")).map_err(|e| e.to_string())?;
+            fs::File::create(target_project_dir.join(".index-pending"))
+                .and_then(|file| file.sync_all())
+                .map_err(|e| e.to_string())?;
+
+            for dir in children(&project_dir.join("sessions")).map_err(|e| e.to_string())? {
+                let entry: SessionIdentity = match fs::File::open(dir.join("identity.json")) {
+                    Ok(file) => serde_json::from_reader(file).map_err(|e| e.to_string())?,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error.to_string()),
+                };
+                let Some(session_id) = entry.session_id.as_deref() else {
+                    continue;
+                };
+                let Some(new_entry) =
+                    SessionIdentity::new(&new_owner.agent_id, &new_owner.project, Some(session_id))
+                else {
+                    continue;
+                };
+                let dest = new_entry.directory(data);
+                if !dest.try_exists().map_err(|e| e.to_string())? {
+                    move_dir_fallback(&dir, &dest).map_err(|e| e.to_string())?;
+                    crate::storage_preferences::write_record(&dest.join("identity.json"), &new_entry)?;
+                    let meta_path = dest.join("metadata.json");
+                    if meta_path.try_exists().map_err(|e| e.to_string())? {
+                        let mut meta: serde_json::Value =
+                            crate::storage_preferences::read_record(&meta_path)?;
+                        if let Some(cwd) = meta.get("cwd").and_then(serde_json::Value::as_str) {
+                            if let Some(next_cwd) = rewrite_project_str(cwd, changes) {
+                                meta["cwd"] = serde_json::Value::String(next_cwd);
+                                crate::storage_preferences::write_record(&meta_path, &meta)?;
+                            }
+                        }
+                    }
+                } else {
+                    fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+                }
+            }
+
+            let old_draft = project_dir.join("draft");
+            if old_draft.try_exists().map_err(|e| e.to_string())? {
+                let new_draft = target_project_dir.join("draft");
+                if !new_draft.try_exists().map_err(|e| e.to_string())? {
+                    move_dir_fallback(&old_draft, &new_draft).map_err(|e| e.to_string())?;
+                    let draft_identity = new_draft.join("identity.json");
+                    if draft_identity.try_exists().map_err(|e| e.to_string())? {
+                        crate::storage_preferences::write_record(&draft_identity, &new_owner)?;
+                    }
+                } else {
+                    fs::remove_dir_all(&old_draft).map_err(|e| e.to_string())?;
+                }
+            }
+
+            rebuild_index(data, &target_project_dir, &new_owner).map_err(|e| e.to_string())?;
+            if project_dir.try_exists().map_err(|e| e.to_string())? {
+                fs::remove_dir_all(&project_dir).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn relocate_project(data: &Path, from: &str, to: &str) -> Result<(), String> {
+    if from.trim().is_empty() || to.trim().is_empty() {
+        return Ok(());
+    }
+    relocate_project_prefix(data, &[(PathBuf::from(from), PathBuf::from(to))])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

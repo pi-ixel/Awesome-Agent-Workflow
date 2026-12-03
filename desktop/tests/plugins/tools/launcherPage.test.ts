@@ -84,6 +84,7 @@ type LauncherEntriesResult = {
   signedIn: boolean;
   theme?: "dark" | "warm";
   surface?: "center" | "edge";
+  openSettings?: boolean;
   edgeSupported?: boolean;
   monitors?: MonitorOption[];
   edge?: EdgePayload;
@@ -686,9 +687,27 @@ it("auto-applies edge appearance, side, delay, and opacity with live preview wit
 
   chooseRadio("dock-side", "left");
   expect(previewScreen.dataset.side).toBe("left");
-  chooseRadio("edge-delay", "500");
+  const delayInput = document.getElementById("dock-delay") as HTMLInputElement;
+  const delayOutput = document.getElementById("dock-delay-value")!;
+  expect(delayOutput.textContent).toBe("0.35s");
+  delayInput.value = "0";
+  delayInput.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(delayOutput.textContent).toBe("0.00s");
+  expect(delayInput.getAttribute("aria-valuetext")).toBe("0.00 秒");
+  expect(document.getElementById("surface-status")!.textContent).toContain(
+    "0.00s（触边立即展开）",
+  );
+  delayInput.value = "420";
+  delayInput.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(delayOutput.textContent).toBe("0.42s");
+  expect(delayInput.getAttribute("aria-valuetext")).toBe("0.42 秒");
 
   // 预览台背景底色与隐身态切换不会误触发宿主保存。
+  await vi.waitFor(() =>
+    expect(launcher.configureEdge).toHaveBeenLastCalledWith(
+      expect.objectContaining({ delayMs: 420 }),
+    ),
+  );
   const callsBeforeStage = launcher.configureEdge.mock.calls.length;
   document
     .querySelector<HTMLButtonElement>('.stage-pill[data-backdrop="light"]')!
@@ -713,7 +732,7 @@ it("auto-applies edge appearance, side, delay, and opacity with live preview wit
   await vi.waitFor(() =>
     expect(launcher.configureEdge).toHaveBeenLastCalledWith({
       enabled: true,
-      delayMs: 500,
+      delayMs: 420,
       side: "left",
       appearance: "warm",
       opacity: 52,
@@ -790,13 +809,15 @@ it("opens launcher settings directly when right-clicking the edge dock and block
   dock.dispatchEvent(menuEvent);
   expect(menuEvent.defaultPrevented).toBe(true);
   expect(launcher.showCenter).toHaveBeenCalledTimes(1);
+  expect(launcher.showCenter).toHaveBeenCalledWith(true);
 
-  // 宿主切回 center 并触发刷新后，直接停在“启动器设置”界面而非搜索首页。
+  // 居中窗口收到宿主下发的设置意图后，直接打开启动器设置。
   launcher.entries.mockResolvedValueOnce({
     entries,
     signedIn: true,
     theme: "dark",
     surface: "center",
+    openSettings: true,
     edgeSupported: true,
     edge: {
       enabled: true,
@@ -931,8 +952,8 @@ it("survives a 120-step Monte Carlo rapid user interaction simulation with consi
   };
   const sides = ["left", "right", "top", "bottom"] as const;
   const appearances = ["auto", "light", "warm", "dark"] as const;
-  const delays = ["200", "350", "500", "750", "1000"] as const;
   const backdrops = ["split", "light", "dark"] as const;
+  const delayInput = document.getElementById("dock-delay") as HTMLInputElement;
   const opacityInput = document.getElementById(
     "dock-opacity",
   ) as HTMLInputElement;
@@ -947,7 +968,9 @@ it("survives a 120-step Monte Carlo rapid user interaction simulation with consi
     } else if (action === 2) {
       chooseRadio("dock-appearance", appearances[rand(appearances.length)]!);
     } else if (action === 3) {
-      chooseRadio("edge-delay", delays[rand(delays.length)]!);
+      delayInput.value = String(rand(101) * 10);
+      delayInput.dispatchEvent(new Event("input", { bubbles: true }));
+      if (rand(2) === 0) window.dispatchEvent(new Event("blur"));
     } else if (action === 4) {
       opacityInput.value = String(20 + rand(81));
       opacityInput.dispatchEvent(new Event("input", { bubbles: true }));
@@ -973,9 +996,13 @@ it("survives a 120-step Monte Carlo rapid user interaction simulation with consi
       '#surface-form input[name="surface"]:checked',
     )!.value;
     expect(hostState.enabled).toBe(checkedSurface === "edge");
+    expect(hostState.delayMs).toBe(Number(delayInput.value));
     expect(hostState.opacity).toBe(Number(opacityInput.value));
     expect(hostState.cue).toBe(cueCheckbox.checked);
   });
+  expect(document.getElementById("dock-delay-value")!.textContent).toBe(
+    `${(hostState.delayMs / 1000).toFixed(2)}s`,
+  );
   const previewScreen = document.getElementById("dock-preview-screen")!;
   expect(previewScreen.dataset.side).toBe(hostState.side);
   expect(previewScreen.style.getPropertyValue("--dock-alpha")).toBe(

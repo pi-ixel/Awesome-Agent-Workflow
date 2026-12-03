@@ -232,6 +232,132 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
       return owner;
     },
     claimSessionProject,
+    async relocateProjectSessions(from: string, to: string): Promise<void> {
+      const fromKey = pathKey(projectFolderPath(from));
+      const toKey = pathKey(projectFolderPath(to));
+      if (!fromKey || !toKey || fromKey === toKey || scope.signal.aborted) return;
+
+      const operation = writes.then(async () => {
+        if (metadata) {
+          await metadata.relocateProject(from, to);
+        }
+        let ownersChanged = false;
+        const nextOwners: Record<string, string> = {};
+        for (const [rawKey, rawProject] of Object.entries(owners)) {
+          const identity = readOwnerKey(rawKey);
+          if (identity && (identity[1] === fromKey || pathKey(rawProject) === fromKey)) {
+            const [agentId, , sessionId] = identity;
+            const migratedKey = ownerKey(to, agentId, sessionId);
+            nextOwners[migratedKey] ??= to;
+            if (crossProjectOwners.get(crossProjectKey(agentId, sessionId)) !== null) {
+              rememberOwner(to, agentId, sessionId);
+            }
+            ownersChanged = true;
+          } else {
+            nextOwners[rawKey] ??= rawProject;
+          }
+        }
+        if (ownersChanged) {
+          owners = nextOwners;
+          if (!metadata) {
+            const serialized = JSON.stringify(nextOwners);
+            if (storage.setConfigurationItem)
+              await storage.setConfigurationItem(ownersKey, serialized);
+            else storage.setItem(ownersKey, serialized);
+          }
+        }
+
+        for (const [legacyKey, legacyProject] of [...legacyOwners.entries()]) {
+          const identity = readOwnerKey(legacyKey);
+          if (identity && (identity[1] === fromKey || pathKey(legacyProject) === fromKey)) {
+            legacyOwners.delete(legacyKey);
+            const migratedKey = ownerKey(to, identity[0], identity[2]);
+            if (!legacyOwners.has(migratedKey)) legacyOwners.set(migratedKey, to);
+          }
+        }
+
+        let wdChanged = false;
+        for (const [rawKey, cwd] of Object.entries(workingDirectories)) {
+          try {
+            const parsed: unknown = JSON.parse(rawKey);
+            if (
+              Array.isArray(parsed) &&
+              typeof parsed[0] === "string" &&
+              typeof parsed[1] === "string" &&
+              typeof parsed[2] === "string" &&
+              pathKey(parsed[1]) === fromKey
+            ) {
+              delete workingDirectories[rawKey];
+              const nextKey = sessionActivityKey(to, parsed[2], parsed[0]);
+              workingDirectories[nextKey] ??=
+                typeof cwd === "string" && pathKey(cwd) === fromKey ? to : cwd;
+              wdChanged = true;
+            }
+          } catch {
+            /* ignore malformed legacy key */
+          }
+        }
+        if (wdChanged && !metadata) saveWorkingDirectories();
+
+        const actState = activity.getState();
+        let actChanged = false;
+        const nextEntries = { ...actState.entries };
+        for (const [key, entry] of Object.entries(actState.entries)) {
+          if (pathKey(entry.project) !== fromKey) continue;
+          delete nextEntries[key];
+          const nextKey = sessionActivityKey(to, entry.sessionId, entry.agentKey);
+          nextEntries[nextKey] ??= { ...entry, project: to };
+          actChanged = true;
+        }
+        const nextUnread = { ...actState.unreadReplies };
+        for (const [key, entry] of Object.entries(actState.unreadReplies)) {
+          if (pathKey(entry.project) !== fromKey) continue;
+          delete nextUnread[key];
+          const nextKey = sessionActivityKey(to, entry.sessionId, entry.agentId);
+          nextUnread[nextKey] ??= { ...entry, project: to };
+          actChanged = true;
+        }
+        if (actChanged) {
+          activity.setState({ entries: nextEntries, unreadReplies: nextUnread });
+        }
+
+        const archState = archive.getState();
+        let archChanged = false;
+        const nextArchived = new Set<string>();
+        const nextArchMeta = { ...archState.metadata };
+        for (const key of archState.archivedSessions) {
+          const parts = key.split("\0");
+          if (parts[0] === fromKey && parts[1]) {
+            const migratedKey =
+              parts.length >= 3 ? `${toKey}\0${parts[1]}\0${parts[2]}` : `${toKey}\0${parts[1]}`;
+            nextArchived.add(migratedKey);
+            const existingMeta = nextArchMeta[key];
+            if (existingMeta) {
+              nextArchMeta[migratedKey] ??= { ...existingMeta, projectPath: to };
+              delete nextArchMeta[key];
+            }
+            archChanged = true;
+          } else {
+            nextArchived.add(key);
+          }
+        }
+        if (archChanged) {
+          if (!metadata) {
+            storage.setItem("aaw-desktop/archived-sessions.v1", JSON.stringify([...nextArchived]));
+            storage.setItem(
+              "aaw-desktop/archived-session-metadata.v1",
+              JSON.stringify(nextArchMeta),
+            );
+          }
+          archive.setState({ archivedSessions: nextArchived, metadata: nextArchMeta });
+        }
+
+        catalog.relocateCatalogProject(from, to);
+        catalog.refreshVisibility();
+      });
+      writes = operation.catch(() => {});
+      return operation;
+    },
     finishSessionRecovery: storage.managed?.finishSessionRecovery,
     isModelProbe,
     rememberModelProbe(target: DeleteSessionTarget) {

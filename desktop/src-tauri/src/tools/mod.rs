@@ -14,7 +14,7 @@
 //!
 //! P3 删掉了 `tools-runtime/`（Electron 载体）。所以「同一工具在两个载体里行为
 //! 一致」这个对照条件已经不存在，取而代之的是两条：**11 项能力的语义在
-//! `contract.ts` 里只有一份**，以及**动作语义（20 秒 / 512 KB / 幂等）在 L1/L2/L3
+//! `contract.ts` 里只有一份**，以及**动作语义（时限 / 返回值大小 / 幂等）在 L1/L2/L3
 //! 三种载体上完全一样**。改任何一项能力前，先看 `caps.rs` 与 `inject.rs` 是不是
 //! 一起改了——它们是同一件事的两半（下行注入、上行命令面）。
 //!
@@ -31,6 +31,7 @@
 //! | `launcher.rs` | 全局快捷键唤出的启动器窗口 |
 
 mod bridge;
+pub mod agent;
 pub mod caps;
 pub mod catalog;
 pub mod compat;
@@ -70,7 +71,7 @@ pub const CONTRACT_GENERATION: u32 = 3;
 pub fn caps_capability_names() -> Vec<&'static str> {
     vec![
         "settings", "store", "sharedStore", "files", "clipboard", "actions",
-        "system", "secrets", "lifecycle", "context", "bus",
+        "system", "secrets", "lifecycle", "context", "bus", "agent",
     ]
 }
 
@@ -79,9 +80,6 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use limits::LIMITS;
 use store::ToolStore;
-
-/// 动作执行的超时。与 Electron 版一致（`runtime.mjs:478` 的 20 秒），
-/// 不因为换了运行时就改语义——作者按 20 秒写的代码不该在新宿主里失效。
 
 /// 一个打开着的工具窗口的身份。
 ///
@@ -109,6 +107,7 @@ pub(crate) struct ToolSession {
     /// 复用窗口前拿它和"现在生效的设置"比：不一样就重建窗口。注入脚本是建窗
     /// 时的常量，复用旧窗口等于用户保存了设置、打开还是旧值。
     pub(crate) settings: String,
+    agent: Option<agent::Caller>,
     /// `aawLifecycle.keepAlive` 的开关：声明之后关窗只是隐藏。
     pub(crate) keep_alive: AtomicBool,
     /// 定时唤醒：`(间隔秒, 下次到点)`。
@@ -134,6 +133,11 @@ impl ToolSession {
     }
 }
 
+struct PendingAction {
+    session: Arc<ToolSession>,
+    sender: mpsc::SyncSender<Result<serde_json::Value, String>>,
+}
+
 /// 宿主状态。
 #[derive(Default)]
 pub struct ToolsHost {
@@ -142,8 +146,9 @@ pub struct ToolsHost {
     sessions: Mutex<HashMap<String, Arc<ToolSession>>>,
     /// 串行化同一个工具的打开与版本切换。
     opening: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    /// 动作调用的一次性等待者：`requestId → 结果通道`。
-    pending: Mutex<HashMap<String, mpsc::SyncSender<Result<serde_json::Value, String>>>>,
+    /// 动作调用的一次性等待者，随所属会话一起释放。
+    pending: Mutex<HashMap<String, PendingAction>>,
+    agent: agent::Bridge,
     data_root: Mutex<Option<PathBuf>>,
     tools_root: Mutex<Option<PathBuf>>,
     /// 工具间广播。进程内一条总线，页面与进程共用同一份。
@@ -196,6 +201,12 @@ impl ToolsHost {
             if sessions.get(label).is_some_and(|current| Arc::ptr_eq(current, session)) {
                 self.remove_process(&session.tool_id);
                 sessions.remove(label);
+                if let Some(caller) = &session.agent {
+                    caller.detach();
+                }
+                if let Ok(mut pending) = self.pending.lock() {
+                    pending.retain(|_, action| !Arc::ptr_eq(&action.session, session));
+                }
             }
         }
     }
@@ -204,12 +215,16 @@ impl ToolsHost {
     pub(super) fn take_pending(
         &self,
         request_id: &str,
+        session: &ToolSession,
     ) -> Result<Option<mpsc::SyncSender<Result<serde_json::Value, String>>>, String> {
-        Ok(self
-            .pending
-            .lock()
-            .map_err(|error| error.to_string())?
-            .remove(request_id))
+        let mut pending = self.pending.lock().map_err(|error| error.to_string())?;
+        if !pending
+            .get(request_id)
+            .is_some_and(|action| std::ptr::eq(action.session.as_ref(), session))
+        {
+            return Ok(None);
+        }
+        Ok(pending.remove(request_id).map(|action| action.sender))
     }
 
     pub fn bus(&self) -> &native::Bus {
@@ -899,6 +914,10 @@ fn open_page_window(
         selection: String::new(),
         origin: "launcher".into(),
     });
+    let agent = agent::Caller::for_tool(app, &host, manifest);
+    if agent.is_some() {
+        script.push_str(inject::AGENT_SCRIPT);
+    }
     script.push_str(&bridge.page_script(manifest, dir)?);
 
     let session = Arc::new(ToolSession {
@@ -911,6 +930,7 @@ fn open_page_window(
         carrier: carrier.to_string(),
         target: target.clone(),
         settings: settings_created,
+        agent,
         keep_alive: AtomicBool::new(false),
         schedule: Mutex::new(None),
     });
@@ -1034,7 +1054,7 @@ pub async fn tools_panel_close(
 /// 把导出的源码 ZIP 写到用户选定的路径。
 ///
 /// 写盘限额（`archive_write_bytes`）与导入的整包限额（`archive_bytes`）同为
-/// 32 MB——能导进来的就应该能导出去；曾经这里只有 1 MB，L3 工具的 `bin/`
+/// 128 MB，导入和导出采用同一个额度；曾经这里只有 1 MB，L3 工具的 `bin/`
 /// 一超限就报一句莫名的「无效的源码导出请求」。
 ///
 /// 其余校验防的是"页面借参数写到别处"：来源必须是主窗、扩展名必须是
@@ -1147,10 +1167,19 @@ pub(super) fn run_action(
 
     let request_id = uuid::Uuid::new_v4().to_string();
     let (sender, receiver) = mpsc::sync_channel::<Result<serde_json::Value, String>>(1);
-    host.pending
-        .lock()
-        .map_err(|error| error.to_string())?
-        .insert(request_id.clone(), sender);
+    let session = {
+        // 与 close 使用相同的锁顺序，关闭后不会再登记新的等待者。
+        let sessions = host.sessions.lock().map_err(|error| error.to_string())?;
+        let session = sessions
+            .get(window.label())
+            .cloned()
+            .ok_or_else(|| "工具窗口已关闭。".to_string())?;
+        host.pending
+            .lock()
+            .map_err(|error| error.to_string())?
+            .insert(request_id.clone(), PendingAction { session: session.clone(), sender });
+        session
+    };
 
     let script = format!(
         r#"(async function () {{
@@ -1176,7 +1205,7 @@ pub(super) fn run_action(
     var value = await handlers[id]({input});
     var encoded = JSON.stringify(value);
     if (encoded === undefined) throw new Error("动作必须返回可 JSON 序列化的值");
-    if (new TextEncoder().encode(encoded).length > 524288) throw new Error("动作必须返回 512 KB 以内的 JSON 值");
+    if (new TextEncoder().encode(encoded).length > {result_bytes}) throw new Error("动作必须返回 {result_megabytes} MB 以内的 JSON 值");
     await call("act.result", {{ requestId: requestId, ok: true, value: encoded }});
   }} catch (error) {{
     await call("act.result", {{ requestId: requestId, ok: false, error: String((error && error.message) || error) }});
@@ -1185,17 +1214,23 @@ pub(super) fn run_action(
         request_id = serde_json::to_string(&request_id).unwrap_or_else(|_| "\"\"".into()),
         action = serde_json::to_string(&action).unwrap_or_else(|_| "\"\"".into()),
         input = input.to_string(),
+        result_bytes = LIMITS.result_bytes,
+        result_megabytes = LIMITS.result_bytes / 1024 / 1024,
     );
 
-    window.eval(&script).map_err(|error| format!("执行失败：{error}"))?;
+    if let Err(error) = window.eval(&script) {
+        let _ = host.take_pending(&request_id, &session);
+        return Err(format!("执行失败：{error}"));
+    }
 
     let waited = receiver.recv_timeout(LIMITS.action_timeout);
-    if let Ok(mut map) = host.pending.lock() {
-        map.remove(&request_id);
-    }
+    let _ = host.take_pending(&request_id, &session);
     match waited {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err("工具动作执行超时（20 秒）。".into()),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "工具动作执行超时（{} 分钟）。",
+            LIMITS.action_timeout.as_secs() / 60
+        )),
         Err(mpsc::RecvTimeoutError::Disconnected) => Err("工具窗口已关闭。".into()),
     }
 }
@@ -1206,12 +1241,11 @@ pub async fn tool_act(
     action: String,
     input: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    // 身份校验放在 await 之前：不是工具窗口就立刻失败，别让调用方等 20 秒。
+    // 在等待前校验调用窗口的身份。
     let session = window.state::<ToolsHost>().session(window.label())?;
     let is_process = session.carrier == "process";
     let tool_id = session.tool_id.clone();
-    // 阻塞等待必须离开 async 线程：一个动作最长 20 秒，占住 worker 会拖慢
-    // 其它窗口的 IPC。
+    // 阻塞等待使用专用线程，其他窗口的 IPC 可以继续处理。
     tauri::async_runtime::spawn_blocking(move || {
         let host = window.state::<ToolsHost>();
         // 同一份动作语义，两种载体：L3 没有可 eval 的 `aawActions`，走 stdio。
@@ -1303,6 +1337,7 @@ mod tests {
             carrier: "page".into(),
             target: presentation::Target::Window,
             settings: String::new(),
+            agent: None,
             keep_alive: AtomicBool::new(false),
             schedule: Mutex::new(None),
         }
@@ -1316,6 +1351,51 @@ mod tests {
         assert!(storage_scope(&session, "team").is_err());
     }
 
+    #[test]
+    fn undeclared_page_tools_cannot_call_agent_and_keep_existing_capabilities() {
+        let host = ToolsHost::default();
+        let session = session();
+        let invoke = |command| caps::dispatch(&host, None, "pilot", Some(&session), command, b"{}");
+        let denied: serde_json::Value = serde_json::from_slice(invoke("agent.create").body()).unwrap();
+        assert_eq!(denied["ok"], false);
+        assert!(denied["error"].as_str().unwrap().contains("未声明"));
+        let existing: serde_json::Value = serde_json::from_slice(invoke("host.info").body()).unwrap();
+        assert_eq!(existing["ok"], true);
+        assert_eq!(existing["value"]["carrier"], "page");
+    }
+
+    #[test]
+    fn pending_action_result_is_scoped_and_cleared_on_close() {
+        let host = ToolsHost::default();
+        let current = Arc::new(session());
+        host.sessions.lock().unwrap().insert("tool-pilot".into(), Arc::clone(&current));
+        let (sender, receiver) = mpsc::sync_channel(1);
+        host.pending.lock().unwrap().insert(
+            "request".into(), PendingAction { session: Arc::clone(&current), sender },
+        );
+        assert!(host.take_pending("request", &session()).unwrap().is_none());
+        host.release_session("tool-pilot", &current);
+        assert!(matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+    }
+
+    #[test]
+    fn page_action_replies_accept_a_quoted_result_at_the_new_limit() {
+        let host = ToolsHost::default();
+        let current = Arc::new(session());
+        let encoded = serde_json::to_string(&"\\".repeat((LIMITS.result_bytes - 2) / 2)).unwrap();
+        assert_eq!(encoded.len(), LIMITS.result_bytes);
+        for (value, expected_ok) in [(encoded.clone(), true), (encoded + " ", false)] {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            host.pending.lock().unwrap().insert(
+                "request".into(), PendingAction { session: Arc::clone(&current), sender },
+            );
+            let body = serde_json::to_vec(&serde_json::json!({
+                "requestId": "request", "ok": true, "value": value,
+            })).unwrap();
+            caps::dispatch(&host, None, "pilot", Some(&current), "act.result", &body);
+            assert_eq!(receiver.try_recv().unwrap().is_ok(), expected_ok);
+        }
+    }
 
 
     /// 运行目录注册表：打开时登记的目录优先于 tools_root；登记的目录被删后

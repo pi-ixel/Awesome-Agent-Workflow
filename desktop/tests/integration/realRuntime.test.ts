@@ -970,6 +970,24 @@ describe("openRealWorkspace：会话恢复装配", () => {
     expect(fakeSessionControl.loadCalls).toEqual(["sess-old"]);
   });
 
+  it("在未登记的本地工具目录恢复绑定 Agent 的临时会话", async () => {
+    const cwd = "D:/tool-library/private-tool";
+    const options = {
+      workspacePath: cwd,
+      cwd,
+      resumeSessionId: "tool-session",
+      agentId: agentService.selectedId,
+    };
+    await expect(openPluginSessionRuntime(options)).rejects.toThrow(
+      "任务绑定的项目或 Agent 不可用",
+    );
+    await expect(
+      openPluginSessionRuntime({ ...options, ephemeral: true }),
+    ).resolves.toMatchObject({ workspacePath: cwd, sessionId: "tool-session" });
+    expect(fakeSessionControl.loadCalls).toEqual(["tool-session"]);
+    expect(useSessionStore.getState().sessionsByPath[cwd]).toBeUndefined();
+  });
+
   it("会话恢复沿用已记住的工作目录，并将它绑定到当前信息流", async () => {
     const cwd = "D:/worktrees/feature";
     const load = vi.spyOn(FakeAcpSession.prototype, "loadSession");

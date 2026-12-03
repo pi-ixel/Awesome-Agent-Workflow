@@ -403,6 +403,7 @@ export interface HostManagedStorage {
       | "session_metadata_list"
       | "session_metadata_update"
       | "session_metadata_save_listings"
+      | "session_metadata_relocate_project"
       | "session_data_delete"
       | "session_data_remove"
       | "storage_titles_load"

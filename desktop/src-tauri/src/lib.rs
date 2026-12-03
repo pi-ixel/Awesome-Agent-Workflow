@@ -286,6 +286,7 @@ pub fn run() {
             tools::launcher::launcher_stop,
             // 开发指导窗口：打开 + 正文读写（默认正文编在二进制里，用户副本在
             // 数据目录；「恢复默认」是删副本，不是写快照——见 tools/guide.rs）
+            tools::agent::tools_agent_reply,
             tools::guide::tools_guide_open,
             tools::guide::tools_guide_load,
             tools::guide::tools_guide_save,
@@ -338,6 +339,7 @@ pub fn run() {
             session_metadata::session_metadata_list,
             session_metadata::session_metadata_update,
             session_metadata::session_metadata_save_listings,
+            session_metadata::session_metadata_relocate_project,
             storage_preferences::storage_configuration_load,
             storage_preferences::storage_configuration_write,
             session_snapshots::session_data_read,

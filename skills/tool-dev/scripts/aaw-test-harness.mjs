@@ -10,7 +10,7 @@
 const STORE_VALUE_LIMIT = 256 * 1024;
 const STORE_TOTAL_LIMIT = 5 * 1024 * 1024;
 const CLIPBOARD_LIMIT = 1024 * 1024;
-const ACTION_RESULT_LIMIT = 512 * 1024;
+const ACTION_RESULT_LIMIT = 8 * 1024 * 1024;
 
 function utf8Bytes(value) {
   return new TextEncoder().encode(
@@ -220,11 +220,11 @@ export function createAawMock(options = {}) {
   };
 }
 
-/** 校验单次 aawActions 调用返回值是否满足契约上限（≤ 512 KB 且可 JSON 序列化）。 */
+/** 校验单次 aawActions 调用返回值是否满足契约上限（≤ 8 MB 且可 JSON 序列化）。 */
 export function assertActionResult(result) {
   const bytes = utf8Bytes(result ?? null);
   if (bytes > ACTION_RESULT_LIMIT) {
-    throw new Error(`动作返回超过 512 KB 上限（${bytes} 字节）`);
+    throw new Error(`动作返回超过 8 MB 上限（${bytes} 字节）`);
   }
 }
 

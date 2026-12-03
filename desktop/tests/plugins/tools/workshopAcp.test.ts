@@ -69,12 +69,11 @@ function harness() {
   const project = {
     projects: {
       workspace: createStore(() => ({ activePath: dir })),
-      setRecentExclusions: vi.fn(),
-      registerProject: vi.fn(),
+      registerProject: vi.fn((d: string) => d),
       pickDirectory: vi.fn(),
     },
     sessions: {
-      catalog: createStore(() => ({ agentKey: "echo" })),
+      catalog: createStore(() => ({ agentKey: "echo", sessionsByPath: {} })),
       startNewSession: vi.fn(),
     },
     conversation: {

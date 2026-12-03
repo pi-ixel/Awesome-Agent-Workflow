@@ -56,7 +56,7 @@ export interface ToolCapability {
    * 载体。这一栏回答"这个能力在进程工具里有没有"：
    * - `page`：只有页面载体；
    * - `process`：只有进程载体；
-   * - `both`：两种载体都有，语义一致（20 秒超时、512 KB 返回、幂等）。
+   * - `both`：两种载体都有，语义一致（10 分钟超时、8 MB 返回、幂等）。
    *
    * 它存在的理由很实际：作者从页面载体迁到进程载体时，要能一眼看出哪几项
    * 必须改成 `aaw.call(...)`（store / secrets / settings 三项强制走宿主）。
@@ -157,6 +157,14 @@ export const toolCapabilities: readonly ToolCapability[] = [
     since: 1,
     carrier: "both",
     summary: "工具间在线事件广播",
+  },
+  {
+    name: "agent",
+    entry: "aawAgent",
+    direction: "down",
+    since: 3,
+    carrier: "both",
+    summary: "使用 AAW 配置的 Agent 建立工具专用会话，支持多轮、进度与取消",
   },
 ];
 
