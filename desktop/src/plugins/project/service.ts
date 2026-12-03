@@ -269,6 +269,9 @@ export interface EmbeddedSessionProps {
   readonly emptyText?: string;
   readonly header?: ReactNode;
   readonly headerActions?: ReactNode;
+  readonly hideHeader?: boolean;
+  readonly runningText?: string;
+  readonly ariaLabel?: string;
 }
 
 export interface ProjectConversation {

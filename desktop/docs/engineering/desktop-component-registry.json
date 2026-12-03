@@ -1094,6 +1094,17 @@
       "apply/sidebar/section/WorkArea → (inline)"
     ]
   },
+  "plugins/taskBoard/assistant/AssistantPane.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "AssistantPane",
+        "QuickActionsManager",
+        "TaskScopePicker",
+        "TaskScopePicker/scopeButton"
+      ]
+    },
+    "targets": []
+  },
   "plugins/taskBoard/ui/BoardViews.tsx": {
     "definitions": {
       "布局与操纵": ["BoardColumn", "BoardWorkspace", "TaskCard"],

@@ -5,7 +5,10 @@
  * - Agent 调用工具时，宿主把调用连同令牌转来，这里按会话找到关联的任务执行；
  * - 工具只做人在看板上也能做的事（看任务、改备注、排期、标完成、记待办），结果都在看板上可见、可改。
  */
-import type { McpServer } from "../../../contracts/acp/protocol.ts";
+import type {
+  McpServer,
+  McpServerHttp,
+} from "../../../contracts/acp/protocol.ts";
 import type {
   TaskBoardToolCall,
   TaskBoardToolsHost,
@@ -20,12 +23,20 @@ import {
   type DateKey,
   type TaskDates,
 } from "../board/dates.ts";
+import type { BoardCapabilities } from "../assistant/capabilities.ts";
 
 interface BoundSession {
+  readonly scope: "session";
   readonly workspacePath: string;
   readonly agentKey: string;
   sessionId: string | null;
 }
+
+interface BoundBoard {
+  readonly scope: "board";
+}
+
+type BoundToken = BoundSession | BoundBoard;
 
 const columnText = { todo: "待办", doing: "进行中", done: "已完成" } as const;
 
@@ -57,10 +68,53 @@ const datesText = (dates: TaskDates) =>
       (dates.startDate ? "" : " 截止")
     : "未排期";
 
-export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
-  const sessions = new Map<string, BoundSession>();
+export function createAgentTools(
+  board: Board,
+  host: TaskBoardToolsHost,
+  capabilities?: BoardCapabilities,
+) {
+  const tokens = new Map<string, BoundToken>();
+  const assistantSessionIds = new Set<string>();
+  let openingAssistant = 0;
+
+  /** 标记事务助理会话（打开中或已建立），避免普通 session provider 重复下发单任务 MCP。 */
+  const setAssistantScope = (active: boolean, sessionId?: string) => {
+    if (sessionId) {
+      if (active) assistantSessionIds.add(sessionId);
+      else assistantSessionIds.delete(sessionId);
+      return;
+    }
+    openingAssistant = Math.max(0, openingAssistant + (active ? 1 : -1));
+  };
+
+  /** 为事务助理（或未来的全职管家）领取全局看板 MCP 端点。 */
+  async function bindBoardTools(): Promise<{
+    readonly server: McpServer;
+    readonly release: () => Promise<void>;
+  }> {
+    const endpoint = await host.bind("board");
+    tokens.set(endpoint.token, { scope: "board" });
+    const server: McpServer = {
+      type: "http",
+      name: endpoint.name,
+      url: endpoint.url,
+      headers: [{ name: "Authorization", value: `Bearer ${endpoint.token}` }],
+    };
+    return {
+      server,
+      release: async () => {
+        tokens.delete(endpoint.token);
+        await host.unbind(endpoint.token);
+      },
+    };
+  }
 
   const provider: SessionToolProvider = async (context) => {
+    if (
+      openingAssistant > 0 ||
+      (context.sessionId && assistantSessionIds.has(context.sessionId))
+    )
+      return [];
     // 与内置浏览器工具同一规则：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给
     // （不少 Agent 支持 HTTP 却不声明，如 OpenCode）。
     const mcp = context.agent?.agentCapabilities.mcpCapabilities;
@@ -71,18 +125,19 @@ export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
       mcp.http === false
     )
       return [];
-    const endpoint = await host.bind();
+    const endpoint = await host.bind("session");
     const bound: BoundSession = {
+      scope: "session",
       workspacePath: context.workspacePath,
       agentKey: context.agentKey,
       sessionId: context.sessionId,
     };
-    sessions.set(endpoint.token, bound);
+    tokens.set(endpoint.token, bound);
     context.onEstablished?.((sessionId) => {
       bound.sessionId = sessionId;
     });
     context.onDispose?.(async () => {
-      sessions.delete(endpoint.token);
+      tokens.delete(endpoint.token);
       await host.unbind(endpoint.token);
     });
     const server: McpServer = {
@@ -93,6 +148,23 @@ export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
     };
     return [server];
   };
+
+  /** MCP 页面检测用：临时领一个令牌列出工具，查完即释放（不绑会话，调用不会落到任何任务）。 */
+  async function probeServer(): Promise<{
+    readonly server: McpServerHttp;
+    readonly release: () => Promise<void>;
+  }> {
+    const endpoint = await host.bind("session");
+    return {
+      server: {
+        type: "http",
+        name: endpoint.name,
+        url: endpoint.url,
+        headers: [{ name: "Authorization", value: `Bearer ${endpoint.token}` }],
+      },
+      release: () => host.unbind(endpoint.token),
+    };
+  }
 
   const linkedTask = (session: BoundSession): BoardTask | undefined => {
     const { sessionId } = session;
@@ -105,8 +177,13 @@ export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
 
   /** 执行一次调用，返回给 Agent 的文字；出错时抛出（文字即原因）。 */
   async function run(call: TaskBoardToolCall): Promise<string> {
-    const session = sessions.get(call.token);
-    if (!session) throw new Error("这个会话已关闭");
+    const bound = tokens.get(call.token);
+    if (!bound) throw new Error("这个会话已关闭");
+    if (bound.scope === "board") {
+      if (!capabilities) throw new Error("全局看板工具当前不可用");
+      return capabilities.run(call.name, call.arguments);
+    }
+    const session = bound;
     const args = call.arguments;
     if (call.name === "task_create") {
       const title = text(args.title);
@@ -178,5 +255,12 @@ export function createAgentTools(board: Board, host: TaskBoardToolsHost) {
         .catch(() => {});
     });
 
-  return { provider, listen, run };
+  return {
+    provider,
+    listen,
+    run,
+    bindBoardTools,
+    setAssistantScope,
+    probeServer,
+  };
 }

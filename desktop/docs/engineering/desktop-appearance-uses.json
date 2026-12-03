@@ -144,6 +144,12 @@
     "TaskEditor · <textarea>",
     "TaskWorkspace · <h1>"
   ],
+  "plugins/taskBoard/assistant/AssistantPane.tsx": [
+    "AssistantPane · <textarea>",
+    "QuickActionsManager · <input>",
+    "QuickActionsManager · <textarea>",
+    "TaskScopePicker · <input>"
+  ],
   "plugins/taskBoard/ui/TaskDetail.tsx": [
     "TaskDetail · <input>",
     "TaskDetail · <input>",

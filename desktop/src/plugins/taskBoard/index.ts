@@ -28,6 +28,8 @@ import {
   needsAttention,
 } from "./board/sessionStatus.ts";
 import { createAgentTools } from "./agent/agentTools.ts";
+import { createBoardCapabilities } from "./assistant/capabilities.ts";
+import { createAssistantController } from "./assistant/session.ts";
 import type { TaskBoardService } from "./service.ts";
 import type { SessionTurnEvent } from "../project/service.ts";
 import { BoardSidebar, BoardWorkspace } from "./ui/BoardViews.tsx";
@@ -37,6 +39,7 @@ export const inject = ["host", "project", "agents", "workbench"];
 
 const storageKey = "aaw-desktop/task-board.v1";
 const viewKey = "aaw-desktop/task-board-view.v2";
+const assistantStorageKey = "aaw-desktop/task-board-assistant.v1";
 const section = "task-board";
 
 export function apply(ctx: Context) {
@@ -67,6 +70,8 @@ export function apply(ctx: Context) {
     view: state.view,
     calendarMode: state.calendarMode,
     timelineScale: state.timelineScale,
+    assistantOpen: state.assistantOpen,
+    assistantWidth: state.assistantWidth,
   });
   ctx.effect(
     () =>
@@ -152,17 +157,40 @@ export function apply(ctx: Context) {
     }
   };
 
+  // 给 Agent 的任务工具：普通会话拿单任务 MCP，事务助理（及未来全职管家）拿全局看板 MCP。
+  const toolsHost = host.taskBoardTools;
+  const mutationSink: { current?: (ids: readonly string[]) => void } = {};
+  const capabilities = createBoardCapabilities({
+    board,
+    project,
+    dispatch,
+    onMutated: (ids) => mutationSink.current?.(ids),
+  });
+  const tools = toolsHost
+    ? createAgentTools(board, toolsHost, capabilities)
+    : undefined;
+  const assistant = createAssistantController({
+    board,
+    project,
+    bindBoardTools: tools ? () => tools.bindBoardTools() : undefined,
+    onSessionScope: tools?.setAssistantScope,
+    readQuickActions: () => host.storage.getItem(assistantStorageKey),
+    writeQuickActions: (raw) => {
+      host.storage.setItem(assistantStorageKey, raw);
+      void flushNativeConfiguration();
+    },
+  });
+  mutationSink.current = assistant.recordMutation;
+
   const { dispose: disposeBoard, ...operations } = board;
   ctx.provide("taskBoard", {
     ...operations,
     dispatch,
     openSession,
+    bindBoardTools: tools?.bindBoardTools,
   } satisfies TaskBoardService);
 
-  // 给 Agent 的任务工具：随会话下发任务看板 MCP（仅桌面端）。
-  const toolsHost = host.taskBoardTools;
-  if (toolsHost) {
-    const tools = createAgentTools(board, toolsHost);
+  if (tools) {
     ctx.effect(
       () => project.sessions.registerSessionTools(tools.provider),
       "taskBoard:session-tools",
@@ -173,6 +201,21 @@ export function apply(ctx: Context) {
         void listening.then((stop) => stop()).catch(() => {});
       };
     }, "taskBoard:tool-calls");
+    // 随会话下发的工具同时登记到 MCP 页面，用户能看到、能检测。
+    ctx.inject(["mcp"], (scoped) => {
+      scoped.effect(
+        () =>
+          scoped.mcp.registerBuiltin({
+            id: "aaw-task-board",
+            name: "任务看板",
+            description:
+              "查看、记录、排期会话关联的任务，标记完成，帮用户记新待办；事务助理会话改用整个看板的工具。",
+            scope: "支持 HTTP MCP 的 Desktop 会话",
+            probe: { transport: "http", acquire: tools.probeServer },
+          }),
+        "taskBoard:mcp-catalog",
+      );
+    });
   }
 
   const attentionCount = () => {
@@ -200,6 +243,7 @@ export function apply(ctx: Context) {
           project,
           dispatch,
           openSession,
+          assistant,
         }),
       unread: {
         getCount: attentionCount,
@@ -319,6 +363,7 @@ export function apply(ctx: Context) {
       stopBoard();
       for (const stop of watching.values()) stop();
       watching.clear();
+      assistant.dispose();
       disposeBoard();
       void registration?.then((unlisten) => unlisten()).catch(() => {});
     };

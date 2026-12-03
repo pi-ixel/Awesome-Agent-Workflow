@@ -72,17 +72,34 @@ export interface BoardState {
   readonly view: BoardViewMode;
   readonly calendarMode: CalendarMode;
   readonly timelineScale: TimelineScale;
+  /** 事务助理抽屉是否展开及宽度（像素）。 */
+  readonly assistantOpen: boolean;
+  readonly assistantWidth?: number;
+  /** 事务助理最近修改的任务 ID（短暂高亮提示，不落盘）。 */
+  readonly highlightedIds: readonly string[];
 }
 
 export type BoardViewMode = "board" | "calendar" | "timeline";
 export type CalendarMode = "month" | "week";
 export type TimelineScale = "day" | "week";
 
-/** 看板外观偏好：收起的列、列宽与所选视图。 */
+/** 看板外观偏好：收起的列、列宽、视图与助理抽屉状态。 */
 export type BoardView = Pick<
   BoardState,
-  "collapsed" | "widths" | "view" | "calendarMode" | "timelineScale"
+  | "collapsed"
+  | "widths"
+  | "view"
+  | "calendarMode"
+  | "timelineScale"
+  | "assistantOpen"
+  | "assistantWidth"
 >;
+
+export const assistantWidthBounds = {
+  default: 380,
+  min: 300,
+  max: 640,
+} as const;
 
 export const defaultView: BoardView = {
   collapsed: [],
@@ -90,6 +107,8 @@ export const defaultView: BoardView = {
   view: "board",
   calendarMode: "month",
   timelineScale: "day",
+  assistantOpen: false,
+  assistantWidth: undefined,
 };
 
 /** 列宽范围；卡片宽度另有上限，列拉宽时多排几张卡片而不是把卡片拉宽。 */
@@ -174,6 +193,18 @@ export function parseView(raw: string | null): BoardView {
             : [];
         }),
       ),
+      assistantOpen: value.assistantOpen === true,
+      assistantWidth:
+        typeof value.assistantWidth === "number" &&
+        Number.isFinite(value.assistantWidth)
+          ? Math.min(
+              assistantWidthBounds.max,
+              Math.max(
+                assistantWidthBounds.min,
+                Math.round(value.assistantWidth),
+              ),
+            )
+          : undefined,
     };
   } catch {
     return empty;
@@ -305,6 +336,7 @@ export function createBoard(deps: BoardDeps) {
     filter: { kind: "all" },
     detail: null,
     sending: [],
+    highlightedIds: [],
     ...defaultView,
   }));
   let writing: Promise<unknown> = Promise.resolve();
@@ -523,6 +555,10 @@ export function createBoard(deps: BoardDeps) {
             }
           : task,
       );
+    },
+    /** 整批恢复任务列表（事务助理批次撤销用）。 */
+    restore(tasks: readonly BoardTask[]): Promise<void> {
+      return commit(() => tasks);
     },
     dispose: () => {
       disposed = true;

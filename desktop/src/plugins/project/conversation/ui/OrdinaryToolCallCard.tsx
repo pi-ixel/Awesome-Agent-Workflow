@@ -86,6 +86,13 @@ const WORKFLOW_MCP_TOOLS: readonly {
   { pattern: /list_workflow_results/i, label: "查看前序步骤", runningLabel: "正在查看前序步骤" },
   { pattern: /(?:read|get)_workflow_(?:var|result)/i, label: "读取步骤数据", runningLabel: "正在读取步骤数据" },
   { pattern: /check_workflow/i, label: "编译检查工作流", runningLabel: "正在检查工作流" },
+  { pattern: /board_list_tasks/i, label: "查看看板任务", runningLabel: "正在查看看板任务" },
+  { pattern: /board_get_task/i, label: "查看任务详情", runningLabel: "正在查看任务详情" },
+  { pattern: /board_list_projects/i, label: "查看项目列表", runningLabel: "正在查看项目列表" },
+  { pattern: /board_create_task/i, label: "新建任务", runningLabel: "正在新建任务" },
+  { pattern: /board_update_task/i, label: "更新任务", runningLabel: "正在更新任务" },
+  { pattern: /board_move_task/i, label: "移动任务", runningLabel: "正在移动任务" },
+  { pattern: /board_dispatch_task/i, label: "派发给 Agent", runningLabel: "正在派发给 Agent" },
 ];
 
 function unwrapMcpOutputSummary(text: string): string {
