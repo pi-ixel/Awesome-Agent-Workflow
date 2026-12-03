@@ -842,6 +842,12 @@
     },
     "targets": []
   },
+  "plugins/project/ui/ProjectWelcomeArt.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["ProjectWelcomeArt"]
+    },
+    "targets": []
+  },
   "plugins/project/ui/SessionForkDialog.tsx": {
     "definitions": {
       "提示与确认": ["SessionForkDialog"]

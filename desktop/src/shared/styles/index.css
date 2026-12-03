@@ -1442,26 +1442,6 @@ html.theme-warm .composer-card {
   display: none !important;
 }
 
-/* 空会话草稿态 hero（ZCode ConversationDraftEmptyState 式）：大 logo 水印
-   垫底、底部渐隐；暗色直接呈现白线稿，暖白 invert 沉黑线（透明底素材）。 */
-.draft-greeting-hero {
-  position: relative;
-}
-.draft-greeting-hero {
-  /* 水印=hero 自身背景层（背景不存在绘制剔除问题）：透明度预烘进素材
-     alpha，完整呈现不裁切。min-height 给完整 logo 留画布（背景置顶），
-     品牌行+问候沉到画布底部、不遮挡 logo（用户定稿：字在下、图完整）。 */
-  min-height: min(calc(416 * var(--ui-icon-unit)), 72vh);
-  justify-content: flex-end;
-  padding-bottom: 4px;
-  background-image: url("../assets/aaw-logo-mark.png");
-  background-repeat: no-repeat;
-  background-position: center top;
-  background-size: min(100%, calc(400 * var(--ui-icon-unit)), 65vh) auto;
-}
-html.theme-warm .draft-greeting-hero {
-  background-image: url("../assets/aaw-logo-mark-light.png");
-}
 .draft-greeting-brand {
   position: relative;
   z-index: 10;
