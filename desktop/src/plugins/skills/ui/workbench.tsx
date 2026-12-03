@@ -9,7 +9,10 @@ import {
   type CapabilityPageTabs,
   type CapabilityView,
 } from "../../../shared/ui/CapabilityPage.tsx";
-import type { MarketplaceKind } from "../../../contracts/marketplace/types.ts";
+import type {
+  MarketplaceKind,
+  MarketplaceMcpConfiguration,
+} from "../../../contracts/marketplace/types.ts";
 import { knownWorkspacePaths } from "../../project/service.ts";
 import type { SkillsSettingsView } from "../types.ts";
 import type { McpService } from "../../mcp/service.ts";
@@ -26,6 +29,7 @@ interface MarketNavigation {
   readonly page: number;
   readonly localRevision: number;
   readonly selection?: { name: string; revision: number };
+  readonly mcpConfiguration?: MarketplaceMcpConfiguration;
 }
 
 const initialMarket: MarketNavigation = {
@@ -201,6 +205,15 @@ export function apply(ctx: Context): void {
                         }),
                       }))
                     }
+                    onConfigureMcp={
+                      kind === "mcp"
+                        ? (mcpConfiguration) =>
+                            updateMarket("mcp", () => ({
+                              view: "local",
+                              mcpConfiguration,
+                            }))
+                        : undefined
+                    }
                   />
                 ),
               }
@@ -215,6 +228,18 @@ export function apply(ctx: Context): void {
                 key={filter?.revision}
                 marketplace={marketplace}
                 marketplaceSelection={filter?.name}
+                marketplaceSetup={
+                  market.mcpConfiguration &&
+                  configuration.activeAgentId === "codeagent"
+                    ? {
+                        draft: market.mcpConfiguration,
+                        onClose: () =>
+                          updateMarket("mcp", () => ({
+                            mcpConfiguration: undefined,
+                          })),
+                      }
+                    : undefined
+                }
               />
             );
           if (!adapter?.skillLibrary) {

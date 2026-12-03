@@ -1,5 +1,8 @@
 import type { ComponentType } from "react";
-import type { MarketplaceKind } from "../../contracts/marketplace/types.ts";
+import type {
+  MarketplaceKind,
+  MarketplaceMcpConfiguration,
+} from "../../contracts/marketplace/types.ts";
 
 export interface MarketplacePageProps {
   kind: MarketplaceKind;
@@ -9,6 +12,7 @@ export interface MarketplacePageProps {
   onPageChange: (page: number) => void;
   onInstalled: () => void;
   onViewLocal: (name?: string) => void;
+  onConfigureMcp?: (configuration?: MarketplaceMcpConfiguration) => void;
 }
 
 export interface MarketplaceService {

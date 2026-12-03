@@ -6,6 +6,7 @@ import type {
   NativeMcpDraft,
   NativeMcpEntry,
 } from "../../../contracts/mcp/management.ts";
+import type { MarketplaceMcpConfiguration } from "../../../contracts/marketplace/types.ts";
 import { ActionButton, Listbox } from "../../../shared/ui/controls.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { SegmentedControl } from "../../../shared/ui/SettingsPageParts.tsx";
@@ -174,17 +175,19 @@ export function McpEditor({
   reload,
   importer,
   initialTab = "form",
+  initialSetup,
 }: {
   editor: Editor;
   close: () => void;
   reload: () => Promise<void>;
   importer?: McpImporter;
   initialTab?: "form" | "json";
+  initialSetup?: MarketplaceMcpConfiguration;
 }) {
   const entry = editor.entry;
   const native = editor.source === "native" ? editor.entry : undefined;
   const form = useRef<HTMLFormElement>(null);
-  const [nameEdit, setName] = useState<string>();
+  const [nameEdit, setName] = useState(initialSetup?.name);
   const [descriptionEdit, setDescription] = useState<string>();
   const [tab, setTab] = useState<"form" | "json" | "templates">(initialTab);
   const [transportEdit, setTransport] = useState<"stdio" | "http">();
@@ -194,8 +197,16 @@ export function McpEditor({
   const [replaceArgs, setReplaceArgs] = useState(false);
   const [args, setArgs] = useState("");
   const [secrets, setSecrets] = useState({ http: "", stdio: "" });
-  const [headersEdit, setHeaders] =
-    useState<readonly McpCredentialReference[]>();
+  const [headersEdit, setHeaders] = useState<
+    readonly McpCredentialReference[] | undefined
+  >(() =>
+    initialSetup?.headers.map((name) => ({
+      name,
+      source: "environment",
+      reference: "",
+      prefix: "",
+    })),
+  );
   const [pending, setPending] = useState<
     "save" | "test" | "reload" | "import" | null
   >(null);
@@ -259,6 +270,13 @@ export function McpEditor({
           headers,
           ...(description.trim() ? { description: description.trim() } : {}),
         };
+        if (
+          initialSetup &&
+          headers.length &&
+          new URL(draft.url).protocol !== "https:"
+        ) {
+          throw new Error("带请求头凭据的 MCP 必须使用 HTTPS 地址");
+        }
         if (mode === "test") {
           if (editor.test) setTestResult(await editor.test(draft));
         } else {

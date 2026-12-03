@@ -23,6 +23,12 @@ export interface MarketplaceDetail {
   entry: MarketplaceEntry;
   content: string;
   incompatible: string | null;
+  manualConfiguration?: MarketplaceMcpConfiguration;
+}
+
+export interface MarketplaceMcpConfiguration {
+  name: string;
+  headers: string[];
 }
 
 export interface MarketplacePreview {

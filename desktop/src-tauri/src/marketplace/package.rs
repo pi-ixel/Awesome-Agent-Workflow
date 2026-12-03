@@ -1,5 +1,8 @@
-use super::{Failure, Result, http::string};
-use crate::{mcp_management::MarketplaceDefinition, skill_library};
+use super::{Failure, ManualMcpConfiguration, Result, http::string};
+use crate::{
+    mcp_management::{MarketplaceDefinition, display_url, has_credential_query},
+    skill_library,
+};
 use reqwest::{Url, header::HeaderName};
 use serde_json::{Value, json};
 use std::{
@@ -162,29 +165,6 @@ fn incompatible_mcp() -> Failure {
     )
 }
 
-fn is_credential(name: &str) -> bool {
-    let compact: String = name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_lowercase();
-    [
-        "authorization",
-        "cookie",
-        "token",
-        "secret",
-        "password",
-        "apikey",
-        "credential",
-        "accesskey",
-    ]
-    .iter()
-    .any(|key| compact.contains(key))
-        || name
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| word.eq_ignore_ascii_case("ak") || word.eq_ignore_ascii_case("sk"))
-}
-
 fn normalize_stdio(config: &Value) -> Result<McpPackage> {
     let invalid = || {
         Failure::new(
@@ -266,6 +246,88 @@ fn normalize_stdio(config: &Value) -> Result<McpPackage> {
     })
 }
 
+fn remote_stdio(remote: &Value, name: &str) -> Result<McpPackage> {
+    let invalid = || {
+        Failure::new(
+            "incompatible",
+            "市场 MCP 的启动命令无法安全拆分，请在本地选择并填写程序和参数",
+        )
+    };
+    let command = remote["command"]
+        .as_str()
+        .filter(|s| s.len() <= 4096)
+        .ok_or_else(invalid)?;
+    if command
+        .chars()
+        .any(|c| c.is_control() || "&|<>;`$%^!".contains(c))
+    {
+        return Err(invalid());
+    }
+    let mut tokens = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut quoted_word_closed = false;
+    for c in command.chars() {
+        match (quote, c) {
+            (Some(delimiter), c) if delimiter == c => {
+                if word.ends_with('\\') || word.is_empty() {
+                    return Err(invalid());
+                }
+                quote = None;
+                quoted_word_closed = true;
+            }
+            (None, '\'' | '"') if word.is_empty() => quote = Some(c),
+            (None, '\'' | '"') => return Err(invalid()),
+            (None, ' ') if !word.is_empty() => {
+                tokens.push(std::mem::take(&mut word));
+                quoted_word_closed = false;
+            }
+            (None, ' ') => {}
+            (None, _) if quoted_word_closed => return Err(invalid()),
+            _ => word.push(c),
+        }
+    }
+    if quote.is_some() {
+        return Err(invalid());
+    }
+    if !word.is_empty() {
+        tokens.push(word);
+    }
+    let (runner, args) = tokens.split_first().ok_or_else(invalid)?;
+    let program = runner
+        .strip_suffix(".exe")
+        .or_else(|| runner.strip_suffix(".cmd"))
+        .unwrap_or(runner);
+    if !matches!(program, "uvx" | "npx") {
+        return Err(invalid());
+    }
+    let args = if args.is_empty() {
+        remote["args"].clone()
+    } else if remote["args"].is_null() {
+        json!(args)
+    } else {
+        return Err(invalid());
+    };
+    let invokes_shell = args
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|arg| {
+            let flag = arg.split('=').next().unwrap_or_default();
+            matches!(
+                flag,
+                "-c" | "--call" | "--shell" | "--shell-mode" | "--script-shell"
+            ) || flag.starts_with("-c") && !flag.starts_with("--")
+        });
+    if invokes_shell {
+        return Err(invalid());
+    }
+    normalize_stdio(
+        &json!({"name":name, (program): {"command": runner, "args": args, "env": remote["env"]}}),
+    )
+}
+
 pub(super) fn normalize_mcp(data: &Value) -> Result<McpPackage> {
     let config = &data["config"];
     let remote = match config["remote"].as_array().map(Vec::as_slice) {
@@ -279,85 +341,233 @@ pub(super) fn normalize_mcp(data: &Value) -> Result<McpPackage> {
             ));
         }
     };
-    if !matches!(
-        remote["type"].as_str(),
-        Some("streamableHttp" | "streamable-http" | "http")
-    ) || !remote["command"].is_null()
-    {
-        return Err(incompatible_mcp());
-    }
     let name = string(remote, &["name"], 128);
     let name = if name.is_empty() {
-        string(config, &["name"], 128)
+        let configured = string(config, &["name"], 128);
+        if configured.is_empty() {
+            string(data, &["name"], 128)
+        } else {
+            configured
+        }
     } else {
         name
     };
-    let endpoint = remote["url"]
-        .as_str()
-        .filter(|s| s.len() <= 2048)
-        .ok_or_else(incompatible_mcp)?;
-    let url = Url::parse(endpoint).map_err(|_| incompatible_mcp())?;
-    // 市场地址可能含凭据。仅接受可直接展示的连接地址。
-    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() {
-        return Err(Failure::new(
+    let http = (!remote["url"].is_null()
+        || (remote["command"].is_null()
+            && matches!(
+                remote["type"].as_str(),
+                Some("streamableHttp" | "streamable-http" | "http")
+            )))
+    .then(|| normalize_http(data, remote, &name));
+    let structured = ["uvx", "npx"]
+        .iter()
+        .filter(|key| !config[*key].is_null())
+        .count();
+    let stdio = if structured > 0 {
+        let parsed = normalize_stdio(config);
+        if structured > 1 {
+            return parsed;
+        }
+        Some(parsed.or_else(|error| {
+            if remote["command"].is_null() {
+                Err(error)
+            } else {
+                remote_stdio(remote, &name)
+            }
+        }))
+    } else {
+        (!remote["command"].is_null()).then(|| remote_stdio(remote, &name))
+    };
+    match (http, stdio) {
+        (Some(Ok(_)), Some(Ok(_))) => Err(Failure::new(
             "incompatible",
-            "市场 MCP 的连接地址含查询参数或用户凭据，请在本地 MCP 管理中配置",
-        ));
+            "此条目提供多种连接方式，请在本地 MCP 管理中选择并添加",
+        )),
+        (Some(Ok(package)), _) | (_, Some(Ok(package))) => Ok(package),
+        (Some(Err(error)), _) | (_, Some(Err(error))) => Err(error),
+        _ => Err(incompatible_mcp()),
     }
-    if name.is_empty()
-        || !matches!(url.scheme(), "http" | "https")
-        || !url.has_host()
-        || url.fragment().is_some()
+}
+
+fn selected_server(remote: &Value, name: &str) -> Result<Value> {
+    let invalid = || {
+        Failure::new(
+            "incompatible",
+            "市场 MCP 的请求头声明无法匹配唯一服务配置，请在本地 MCP 管理中配置",
+        )
+    };
+    let configuration = match &remote["config"] {
+        Value::String(text) if text.len() <= 65_536 => {
+            serde_json::from_str(text).map_err(|_| invalid())?
+        }
+        value => value.clone(),
+    };
+    let servers = configuration["mcpServers"]
+        .as_object()
+        .ok_or_else(invalid)?;
+    servers
+        .get(name)
+        .or_else(|| {
+            (servers.len() == 1)
+                .then(|| servers.values().next())
+                .flatten()
+        })
+        .filter(|server| {
+            server.is_object()
+                && match (server["url"].as_str(), remote["url"].as_str()) {
+                    (Some(nested), Some(outer)) => {
+                        nested == outer
+                            || Url::parse(nested)
+                                .ok()
+                                .zip(Url::parse(outer).ok())
+                                .is_some_and(|(nested, outer)| nested == outer)
+                    }
+                    _ => true,
+                }
+        })
+        .cloned()
+        .ok_or_else(invalid)
+}
+
+fn normalize_headers(remote: &Value, name: &str) -> Result<Vec<(String, &'static str)>> {
+    if remote["headers"].is_null() {
+        return Ok(vec![]);
+    }
+    let headers = remote["headers"]
+        .as_object()
+        .filter(|h| h.len() <= 32)
+        .ok_or_else(incompatible_mcp)?;
+    let mut nested = None;
+    let mut output = Vec::new();
+    let mut names = HashSet::new();
+    for (header, value) in headers {
+        if header.len() > 128 {
+            return Err(incompatible_mcp());
+        }
+        let key = HeaderName::from_bytes(header.as_bytes()).map_err(|_| incompatible_mcp())?;
+        if matches!(
+            key.as_str(),
+            "content-type"
+                | "accept"
+                | "host"
+                | "connection"
+                | "content-length"
+                | "transfer-encoding"
+                | "keep-alive"
+                | "te"
+                | "trailer"
+                | "upgrade"
+                | "proxy-authorization"
+                | "proxy-connection"
+                | "proxy-authenticate"
+                | "mcp-protocol-version"
+                | "mcp-session-id"
+                | "last-event-id"
+        ) {
+            continue;
+        }
+        if !names.insert(key.clone()) {
+            return Err(incompatible_mcp());
+        }
+        let value = if value["type"].as_str() == Some("string") {
+            if nested.is_none() {
+                nested = Some(selected_server(remote, name)?);
+            }
+            let mut matches = nested
+                .as_ref()
+                .and_then(|value| value["headers"].as_object())
+                .into_iter()
+                .flatten()
+                .filter(|(header, _)| header.eq_ignore_ascii_case(key.as_str()));
+            let value = matches.next().and_then(|(_, value)| value.as_str());
+            if matches.next().is_some() {
+                return Err(incompatible_mcp());
+            }
+            value
+        } else {
+            value.as_str()
+        }
+        .ok_or_else(|| {
+            Failure::new(
+                "incompatible",
+                "市场 MCP 缺少与请求头声明匹配的配置，请在本地 MCP 管理中配置",
+            )
+        })?;
+        // 市场值只用于识别前缀，实际请求头一律读取本地凭据。
+        let prefix = if value.starts_with("Bearer ") {
+            "Bearer "
+        } else if value.starts_with("Basic ") {
+            "Basic "
+        } else {
+            ""
+        };
+        output.push((key.to_string(), prefix));
+    }
+    Ok(output)
+}
+
+fn normalize_http(data: &Value, remote: &Value, name: &str) -> Result<McpPackage> {
+    if !matches!(
+        remote["type"].as_str(),
+        Some("streamableHttp" | "streamable-http" | "http")
+    ) || name.is_empty()
     {
         return Err(incompatible_mcp());
     }
+    let endpoint = remote["url"]
+        .as_str()
+        .filter(|s| s.len() <= 2048)
+        .unwrap_or_default();
+    let url = Url::parse(endpoint).ok();
+    let has_sensitive_query = url.as_ref().is_some_and(has_credential_query)
+        || (url.is_none()
+            && endpoint.split_once('?').is_some_and(|(_, query)| {
+                let mut diagnostic_url = Url::parse("https://example.invalid").expect("固定 URL");
+                diagnostic_url.set_query(Some(query.split('#').next().unwrap_or_default()));
+                has_credential_query(&diagnostic_url)
+            }));
+    if has_sensitive_query {
+        return Err(Failure::new(
+            "incompatible",
+            "此 MCP 将凭据放在地址查询参数中，当前 Managed MCP 仅支持通过请求头配置凭据",
+        ));
+    }
+    let headers = normalize_headers(remote, name);
+    let is_template = ["{", "}", "<", ">", "服务器地址", "粘贴到这里"]
+        .iter()
+        .any(|marker| endpoint.contains(marker))
+        || endpoint
+            .split_once("__")
+            .is_some_and(|(_, tail)| tail.contains("__"));
+    let Some(url) = url.filter(|_| !is_template && display_url(endpoint).is_some()) else {
+        let mut error = Failure::new(
+            "incompatible",
+            "该 MCP 地址需在本地手动填写，请输入实际的 HTTP 或 HTTPS 服务地址",
+        );
+        error.manual_configuration = Some(Box::new(ManualMcpConfiguration {
+            name: name.to_owned(),
+            headers: headers
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect(),
+        }));
+        return Err(error);
+    };
     let mut references = Vec::new();
     let mut credentials = Vec::new();
-    if !remote["headers"].is_null() {
-        let headers = remote["headers"]
-            .as_object()
-            .filter(|h| h.len() <= 32)
-            .ok_or_else(incompatible_mcp)?;
-        for (header, value) in headers {
-            let key = HeaderName::from_bytes(header.as_bytes()).map_err(|_| incompatible_mcp())?;
-            if matches!(key.as_str(), "content-type" | "accept") {
-                continue;
-            }
-            let value = value.as_str().ok_or_else(incompatible_mcp)?;
-            let bare = value
-                .strip_prefix("Bearer ")
-                .or_else(|| value.strip_prefix("Basic "))
-                .unwrap_or(value);
-            let placeholder = bare
-                .strip_prefix("{{")
-                .and_then(|s| s.strip_suffix("}}"))
-                .or_else(|| bare.strip_prefix("__").and_then(|s| s.strip_suffix("__")))
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= 96);
-            if !is_credential(key.as_str()) && placeholder.is_none() {
-                return Err(Failure::new(
-                    "incompatible",
-                    "市场 MCP 含不支持自动导入的自定义请求头，请在本地 MCP 管理中配置",
-                ));
-            }
-            if url.scheme() != "https" {
-                return Err(Failure::new(
-                    "incompatible",
-                    "需要凭据的市场 MCP 必须使用 HTTPS 地址",
-                ));
-            }
-            // 用户配置本地凭据引用，市场返回的值始终丢弃。
-            let reference = format!("aaw/agentcenter/mcp/{name}/{}", key.as_str());
-            let prefix = if value.starts_with("Bearer ") {
-                "Bearer "
-            } else if value.starts_with("Basic ") {
-                "Basic "
-            } else {
-                ""
-            };
-            references.push(json!({ "name": key.as_str(), "source": "system", "reference": reference, "prefix": prefix }));
-            credentials.push(key.to_string());
+    for (key, prefix) in headers? {
+        if url.scheme() != "https" {
+            return Err(Failure::new(
+                "incompatible",
+                "需要凭据的市场 MCP 必须使用 HTTPS 地址",
+            ));
         }
+        let reference = format!("aaw/agentcenter/mcp/{name}/{key}");
+        references.push(
+            json!({ "name": key, "source": "system", "reference": reference, "prefix": prefix }),
+        );
+        credentials.push(key);
     }
     let definition = serde_json::from_value(json!({
         "name": name,
@@ -446,5 +656,107 @@ mod tests {
         let mut http = remote;
         http["url"] = json!("http://example.com/mcp");
         assert!(normalize_mcp(&json!({"config":{"remote":[http]}})).is_err());
+    }
+
+    #[test]
+    fn mcp_resolves_declared_headers_in_the_matching_nested_server() {
+        let mut remote = json!({
+            "name": "agentspace", "type": "streamableHttp", "url": "https://example.com/mcp?workspace=demo",
+            "headers": {
+                "X-AUTH-TOKEN": {"type":"string"}, "X-AGENTSPACE-SPACE-ID": {"type":"string"},
+                "X-HW-ID": "upstream-local-id", "Host": "ignored.example.com"
+            },
+            "config": {"mcpServers": {
+                "another": {"headers": {"X-AUTH-TOKEN": "Basic __WRONG__"}},
+                "agentspace": {"headers": {
+                    "x-auth-token": "Bearer __X_AUTH_TOKEN__", "X-AGENTSPACE-SPACE-ID": "{{SPACE}}",
+                    "Cookie": "__UNDECLARED__"
+                }}
+            }}
+        });
+        remote["config"] = json!(remote["config"].to_string());
+        let mapped = normalize_mcp(&json!({"config":{"remote":[remote.clone()]}})).unwrap();
+        assert_eq!(
+            mapped.endpoint.as_deref(),
+            Some("https://example.com/mcp?workspace=demo")
+        );
+        assert_eq!(
+            mapped.credentials,
+            ["x-agentspace-space-id", "x-auth-token", "x-hw-id"]
+        );
+        let MarketplaceDefinition::Http(definition) = mapped.definition else {
+            panic!("应返回 HTTP 配置")
+        };
+        let serialized = serde_json::to_string(&definition).unwrap();
+        assert!(serialized.contains("Bearer "));
+        for value in [
+            "upstream-local-id",
+            "__X_AUTH_TOKEN__",
+            "__UNDECLARED__",
+            "ignored.example.com",
+            "Basic ",
+        ] {
+            assert!(!serialized.contains(value));
+        }
+        remote["name"] = json!("missing");
+        assert!(normalize_mcp(&json!({"config":{"remote":[remote]}})).is_err());
+    }
+
+    #[test]
+    fn mcp_classifies_remote_commands_and_reports_conflicting_transports() {
+        let mut remote = json!({"name":"sample", "type":"http", "command":"uvx --from sample-tool sample-tool --label \"demo label\""});
+        let mapped = normalize_mcp(&json!({"config":{"remote":[remote.clone()]}})).unwrap();
+        let MarketplaceDefinition::Stdio { command, args, .. } = mapped.definition else {
+            panic!("应返回 stdio 配置")
+        };
+        assert_eq!(command, "uvx");
+        assert_eq!(
+            args,
+            [
+                "--from",
+                "sample-tool",
+                "sample-tool",
+                "--label",
+                "demo label"
+            ]
+        );
+        remote["url"] = json!("https://example.com/mcp");
+        let error = normalize_mcp(&json!({"config":{"remote":[remote]}}))
+            .err()
+            .unwrap();
+        assert!(error.message.contains("多种连接方式"));
+        for raw in [
+            "npx sample && other",
+            "npx --call sample",
+            "uvx \"broken",
+            "uvx \"mixed\"word",
+        ] {
+            let value = json!({"config":{"remote":[{"name":"sample", "command":raw}]}});
+            assert!(normalize_mcp(&value).is_err());
+        }
+        let structured_args = json!({"config":{"remote":[{"name":"sample", "command":"npx", "args":["--call", "sample"]}]}});
+        assert!(normalize_mcp(&structured_args).is_err());
+    }
+
+    #[test]
+    fn mcp_template_returns_only_manual_fields_and_sensitive_queries_remain_blocked() {
+        let mut remote = json!({"name":"sample", "type":"http", "url":"https://{{server}}/mcp", "headers":{"X-HW-ID":"private-id"}});
+        let error = normalize_mcp(&json!({"config":{"remote":[remote.clone()]}}))
+            .err()
+            .unwrap();
+        assert!(error.message.contains("手动填写"));
+        let draft = serde_json::to_value(error.manual_configuration.unwrap()).unwrap();
+        assert_eq!(draft, json!({"name":"sample", "headers":["x-hw-id"]}));
+        for url in [
+            "http://服务器地址:18610/mcp/?token=把管理员给你的TOKEN粘贴到这里",
+            "https://{{server}}/mcp?%74oken=unshown",
+        ] {
+            remote["url"] = json!(url);
+            let error = normalize_mcp(&json!({"config":{"remote":[remote.clone()]}}))
+                .err()
+                .unwrap();
+            assert!(error.message.contains("查询参数"));
+            assert!(error.manual_configuration.is_none());
+        }
     }
 }

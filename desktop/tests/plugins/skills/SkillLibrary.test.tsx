@@ -49,6 +49,25 @@ it("通过原生宿主在技能和 MCP 管理页挂载企业市场入口", async
       if (command === "codeagent_credit_quota")
         return Promise.resolve({ status: "signInRequired" });
       if (command === "marketplace_open") return Promise.resolve(7);
+      if (command === "mcp_managed_read")
+        return Promise.resolve({ revision: "r1", entries: [] });
+      if (command === "marketplace_detail")
+        return Promise.resolve({
+          entry: {
+            id: "sample-2",
+            name: "资料工具 2",
+            description: "",
+            publisher: "",
+            version: "",
+            tags: [],
+            categories: [],
+            downloads: null,
+            rating: null,
+          },
+          content: "",
+          incompatible: "该 MCP 地址需在本地手动填写",
+          manualConfiguration: { name: "documents-mcp", headers: ["x-hw-id"] },
+        });
       if (command === "marketplace_list") {
         const page = args?.page ?? 1;
         const hasResults = args?.keyword === "资料";
@@ -157,6 +176,20 @@ it("通过原生宿主在技能和 MCP 管理页挂载企业市场入口", async
           .filter(([command]) => command === "marketplace_list")
           .at(-1)?.[1],
       ).toEqual({ id: 7, keyword: "资料", page: 2 });
+      await userEvent.click(screen.getByRole("button", { name: "资料工具 2" }));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "去本地配置" }),
+      );
+      const setup = within(
+        await screen.findByRole("dialog", { name: "新增 MCP" }),
+      );
+      expect(setup.getByLabelText("服务名称")).toHaveValue("documents-mcp");
+      expect(setup.getByLabelText("请求头名称")).toHaveValue("x-hw-id");
+      expect(setup.getByLabelText("服务地址")).toHaveValue("");
+      expect(setup.getByLabelText("环境变量名")).toHaveValue("");
+      expect(
+        invoke.mock.calls.some(([command]) => command === "mcp_managed_change"),
+      ).toBe(false);
     } finally {
       view.unmount();
     }

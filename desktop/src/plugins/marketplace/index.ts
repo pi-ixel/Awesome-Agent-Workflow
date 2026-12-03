@@ -51,7 +51,7 @@ export function apply(ctx: Context): void {
   }
   ctx.provide("marketplace", {
     Page: marketHost
-      ? ({ onViewLocal, ...props }) =>
+      ? ({ onViewLocal, onConfigureMcp, ...props }) =>
           createElement(MarketPage, {
             ...props,
             host: marketHost,
@@ -65,6 +65,15 @@ export function apply(ctx: Context): void {
                 agents.select("codeagent");
               onViewLocal(name);
             },
+            onConfigureMcp:
+              onConfigureMcp &&
+              ((configuration) => {
+                if (
+                  agents.configuration.getState().activeAgentId !== "codeagent"
+                )
+                  agents.select("codeagent");
+                onConfigureMcp(configuration);
+              }),
           })
       : null,
   } satisfies MarketplaceService);

@@ -22,11 +22,17 @@ type Result<T> = std::result::Result<T, Failure>;
 pub struct Failure {
     code: &'static str,
     message: &'static str,
+    #[serde(skip)]
+    manual_configuration: Option<Box<ManualMcpConfiguration>>,
 }
 
 impl Failure {
     fn new(code: &'static str, message: &'static str) -> Self {
-        Self { code, message }
+        Self {
+            code,
+            message,
+            manual_configuration: None,
+        }
     }
     fn login() -> Self {
         Self::new("login", "需要企业市场授权，授权恢复后可重试")
@@ -95,10 +101,19 @@ struct Selection {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Detail {
     entry: Entry,
     content: String,
     incompatible: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manual_configuration: Option<Box<ManualMcpConfiguration>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct ManualMcpConfiguration {
+    name: String,
+    headers: Vec<String>,
 }
 
 enum Install {
@@ -297,12 +312,12 @@ pub async fn marketplace_detail(webview: Webview, id: ResourceId, item: String) 
         Kind::Skill => Candidate::Skill,
         Kind::Mcp => Candidate::Mcp(package::normalize_mcp(&data).map(std::sync::Arc::new)),
     };
-    let incompatible = if !compatible {
-        Some("该条目缺少可确认的发布版本")
+    let (incompatible, manual_configuration) = if !compatible {
+        (Some("该条目缺少可确认的发布版本"), None)
     } else if let Candidate::Mcp(Err(error)) = &candidate {
-        Some(error.message)
+        (Some(error.message), error.manual_configuration.clone())
     } else {
-        None
+        (None, None)
     };
     let content = http::string(&data, &["content", "readme", "description"], 32_768);
     state.selected = Some(Selection {
@@ -313,6 +328,7 @@ pub async fn marketplace_detail(webview: Webview, id: ResourceId, item: String) 
         entry,
         content,
         incompatible,
+        manual_configuration,
     })
 }
 
