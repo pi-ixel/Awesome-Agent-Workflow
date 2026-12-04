@@ -6,6 +6,7 @@
 
 - Windows x64 安装包上限为 20 MiB。打包作业在计算校验和之前检查安装包、便携 ZIP 和嵌入的前端资源，发现旧 Office 编辑器或转换运行时即终止。
 - 指向 main 的 PR，以及 main 上涉及 `desktop/**` 或该工作流的更新：运行 TypeScript、ESLint、Vitest、Edge 界面回归、生产前端构建和原生 Rust 测试。
+- TypeScript 与 ESLint、Vitest、前端生产构建与安装相关脚本各自并行运行。Edge 按测试文件分成 6 片，每片使用 2 个 worker。工作流引擎和 Desktop 原生 Rust 测试也独立并行执行。
 - 发版 PR 只改发布说明和五个文件里的版本号行时，跳过上述检查，只核对版本号一致、新版本高于 main、标签未占用以及发布说明存在。合入后的 main 和发版标签仍运行完整检查。
 - Actions 中可手动运行 **Desktop Windows**（首次手动运行需该工作流已合入默认分支）。
 - 手动构建与正式标签会并行运行 Windows 打包、前端检查和 Rust 检查。三项通过后，在对应 Actions 页的 Artifacts 下载 `desktop-windows-x64-<run_id>-<attempt>`，保留 14 天。`desktop-windows-x64-candidate-*` 是供验证作业读取的中间产物，保留 2 天。
@@ -26,7 +27,9 @@ Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续�
 
 ## 缓存、签名与失败处理
 
-npm 依赖恢复使用 Node.js 缓存。Rust 测试缓存由 main push 更新，Windows x64 release 打包使用独立的 `desktop-windows-x64-release` 缓存。需要预热时，在 Actions 手动运行 **Desktop Windows** 并选择 `main`，也可用 `gh workflow run desktop.yml --ref main`。成功的手动打包会把 release 依赖缓存写入 main，后续正式标签从这套缓存恢复。预热完成后，对同一提交再运行一次，比较打包作业的 Rust 缓存日志和正式编译耗时。
+npm 依赖恢复使用 Node.js 缓存。main push 更新 Rust 测试缓存，并在正式 release 依赖缓存没有精确命中时编译 release 可执行文件。正式标签从 main 恢复 `desktop-windows-x64-release` 缓存。
+
+在同一提交手动运行 **Desktop Windows** 可比较打包性能。`release_profile` 默认 `standard`，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，缓存独立。`release_cache` 默认 `warm`，`cold` 跳过 Rust 缓存恢复和保存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数。手动构建会执行安装包校验并交付未签名候选产物，标签发布使用标准 release 配置。
 
 CI 取消过期分支构建，标签发布不自动取消。正式下载包含安装包、便携 ZIP、SHA256 校验文件、发布说明和签名更新清单。
 
