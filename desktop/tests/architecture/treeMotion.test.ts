@@ -53,9 +53,7 @@ describe("tree motion architecture", () => {
     expect(code).not.toMatch(/<(?:details|summary)\b/);
     const sections = code.replace(/aria-haspopup="menu"\s+aria-expanded=\{[^}]+\}/, "");
     expect(sections.match(/aria-expanded=/g)).toHaveLength(1);
-    for (const title of ["Git 工具", "任务进度"]) {
-      expect(code).toMatch(new RegExp(`<Section\\s+title="${title}"`));
-    }
+    expect(code).toMatch(/<Section\s+title="任务进度"/);
     // 扩展的活动分组（如「AAW 工作流」）标题由扩展给，同样走 Section。
     expect(code).toMatch(/<Section\s+title=\{extension\.activityTitle\}/);
   });

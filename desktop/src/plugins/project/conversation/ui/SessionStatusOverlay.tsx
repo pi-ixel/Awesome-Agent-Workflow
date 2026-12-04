@@ -13,7 +13,7 @@ import type { ProjectWorkspace } from "../../service.ts";
 import type { ProjectActivity, ProjectExtension } from "../../ui/extension.ts";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { pathKey } from "../../../../shared/panelPaths.ts";
+import { pathKey, pathName } from "../../../../shared/panelPaths.ts";
 import {
   compactStatusSummary,
   gitStatusSummary,
@@ -22,7 +22,7 @@ import {
 import type { StatusCardMode } from "../../types.ts";
 import { ScopedErrorBoundary } from "../../../../shared/ui/ErrorBoundary.tsx";
 import { StatusTaskProgress } from "./StatusTaskProgress.tsx";
-import { CheckIcon, ChevronRightIcon, EllipsisIcon, Maximize2Icon, Minimize2Icon } from "../../../../shared/ui/icons.tsx";
+import { CheckIcon, ChevronRightIcon, EllipsisIcon, GitBranchIcon, Maximize2Icon, Minimize2Icon } from "../../../../shared/ui/icons.tsx";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { TreeBranch, treeChevronClass } from "../../../../shared/ui/TreeMotion.tsx";
 import { useLayoutMotion } from "../../../../shared/ui/controls/useLayoutMotion.ts";
@@ -130,6 +130,9 @@ export function SessionStatusOverlay({
   }, [mode]);
   const git = useProjectGit(enabled ? project : null, queryGit, watchActivity);
   const gitModel = useMemo(() => gitStatusSummary(git.data), [git.data]);
+  const gitLabel = git.data?.repoRoot
+    ? `${pathName(git.data.repoRoot)}: ${git.data.branch}`
+    : null;
   const activeProject = useWorkspaceValue((state) => state.activePath);
   const matchingSession =
     !!project && !!activeProject && pathKey(project) === pathKey(activeProject);
@@ -182,7 +185,7 @@ export function SessionStatusOverlay({
     enabled &&
     !!project &&
     !!(
-      gitModel ||
+      gitLabel ||
       task ||
       leadRun ||
       git.error ||
@@ -197,11 +200,13 @@ export function SessionStatusOverlay({
         ? "状态读取失败"
         : git.watchError
           ? "自动刷新不可用"
-          : "正在读取状态…";
+          : gitLabel
+            ? miniText
+            : "正在读取状态…";
   const hasWarning = !!(git.error || git.watchError || leadRun?.attention);
   const leadTone = hasWarning ? "alert" : currentActivity?.tone ?? leadRun?.tone ?? "running";
   const openGit = (): void => {
-    if (!project || !gitModel) return;
+    if (!project || !gitLabel) return;
     openGitReview?.(project, "changes");
   };
   return (
@@ -325,44 +330,55 @@ export function SessionStatusOverlay({
                   )}
                 </div>
                 <div className="max-h-[min(64dvh,32rem)] overflow-y-auto px-2 pb-2">
-                  {(gitModel ||
+                  {(gitLabel ||
                     git.error ||
                     git.watchError ||
                     (git.loading && !git.data)) && (
-                    <Section title="Git 工具">
-                      {gitModel && (
-                        <>
-                          <NavigationRow
-                            onClick={openGit}
-                            aria-label="查看 Git 更改"
-                            className="font-sans tabular-nums"
-                          >
-                            <span aria-hidden="true">▤</span>
-                            <span className="flex-1">
-                              Changes ({gitModel.count})
-                            </span>
-                            {gitModel.statsUnavailable ? (
-                              <span className="text-xs text-ink-subtle">
-                                统计暂不可用
+                    <section className="border-b border-line py-2 last:border-b-0">
+                      {gitLabel ? (
+                        <NavigationRow
+                          onClick={openGit}
+                          className="session-git-entry tabular-nums"
+                        >
+                          <span className="flex min-w-0 flex-1 flex-col gap-1">
+                            <span className="text-ink-faint">变更</span>
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <GitBranchIcon
+                                aria-hidden="true"
+                                className="ui-icon-14 shrink-0"
+                              />
+                              <span
+                                className="session-git-viewport min-w-0 flex-1 overflow-hidden"
+                                data-hint={gitLabel}
+                              >
+                                <span className="session-git-label">
+                                  {gitLabel}
+                                </span>
                               </span>
-                            ) : (
-                              <>
-                                <span className="text-ok-ink">
-                                  +{gitModel.added}
-                                </span>
-                                <span className="text-danger-ink">
-                                  −{gitModel.removed}
-                                </span>
-                              </>
-                            )}
-                          </NavigationRow>
-                          <p
-                            className="truncate px-2 py-1 text-xs text-ink-soft"
-                            data-hint={gitModel.branch}
-                          >
-                            ⑂ {gitModel.branch}
-                          </p>
-                        </>
+                              {gitModel &&
+                                (gitModel.statsUnavailable ? (
+                                  <span className="shrink-0 text-ui-xs text-ink-subtle">
+                                    统计暂不可用
+                                  </span>
+                                ) : (
+                                  <>
+                                    <span className="shrink-0 text-ok-ink">
+                                      +{gitModel.added}
+                                    </span>
+                                    <span className="shrink-0 text-danger-ink">
+                                      −{gitModel.removed}
+                                    </span>
+                                  </>
+                                ))}
+                            </span>
+                          </span>
+                          <ChevronRightIcon
+                            aria-hidden="true"
+                            className="ui-icon-12 shrink-0 text-ink-faint"
+                          />
+                        </NavigationRow>
+                      ) : (
+                        <p className="px-2 py-1 text-ui-sm text-ink-faint">变更</p>
                       )}
                       {git.error && (
                         <p className="break-words px-2 py-1 text-xs text-danger-ink">
@@ -387,7 +403,7 @@ export function SessionStatusOverlay({
                           正在读取 Git 状态…
                         </p>
                       )}
-                    </Section>
+                    </section>
                   )}
                   {task && (
                     <Section

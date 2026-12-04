@@ -17,6 +17,7 @@ import {
 } from "../../src/plugins/project/ui/bindings/projectView.tsx";
 import { createTestProjectPreferences } from "../helpers/projectPreferences.tsx";
 import { createGitWorkbench } from "../helpers/gitWorkbench.tsx";
+import type { ProjectGitState } from "../../src/plugins/git/types.ts";
 import { ContextBar } from "../../src/plugins/workbench/ui/ContextBar.tsx";
 import { PanelWorkspace } from "../../src/plugins/workbench/ui/right-panel/RightPanel.tsx";
 import { WorkbenchShell } from "../../src/plugins/workbench/ui/WorkbenchShell.tsx";
@@ -36,7 +37,8 @@ import { MessageCircleIcon, WorkflowIcon } from "../../src/shared/ui/icons.tsx";
 import "../../src/shared/styles/index.css";
 
 const params = new URLSearchParams(location.search);
-const path = "D:/status-overlay";
+const gitScenario = params.get("git");
+const path = gitScenario ? "D:/Awesome-Agent-Workflow/desktop" : "D:/status-overlay";
 const preferences = createTestProjectPreferences();
 preferences.setChatWidth("full");
 const items: SessionItem[] = [];
@@ -58,6 +60,14 @@ for (let i = 0; i < queryCount; i++) {
       : "这段会话正文用于检查悬浮状态卡切换时，消息是否保持原来的换行和阅读位置。".repeat(7),
     isStreaming: false,
     createdAt: "",
+  });
+}
+if (params.has("task-progress")) {
+  items.push({
+    kind: "plan",
+    id: "review-plan",
+    sourceSessionId: "sample",
+    entries: [{ content: "核对变更范围", status: "in_progress", priority: "high" }],
   });
 }
 const foreground = createProjectForeground();
@@ -223,7 +233,38 @@ const binding = {
   },
   isActive: () => true,
 } as unknown as ProjectViewBinding;
-const gitState = { loading: true };
+const gitState: ProjectGitState = gitScenario
+  ? {
+      loading: false,
+      data: {
+        repoRoot: "D:/Awesome-Agent-Workflow",
+        branch: gitScenario === "changed"
+          ? "codex/session-status-and-repository-review"
+          : "main",
+        changes:
+          gitScenario === "changed"
+            ? [
+                {
+                  path: "README.md",
+                  oldPath: null,
+                  source: "unstaged",
+                  status: "M",
+                  added: 23,
+                  removed: 8,
+                },
+                {
+                  path: "notes.txt",
+                  oldPath: null,
+                  source: "untracked",
+                  status: "?",
+                  added: 40,
+                },
+              ]
+            : [],
+        watchPaths: [],
+      },
+    }
+  : { loading: true };
 const queryGit = () => ({
   getSnapshot: () => gitState,
   subscribe: () => () => {},
@@ -360,7 +401,11 @@ const { Monitor: StorageNoticeMonitor } = createStorageSettings(
 );
 
 export function RightPanelFixture() {
-  const { Wrapper, workbench } = createGitWorkbench();
+  const { Wrapper, workbench, git, review } = createGitWorkbench();
+  if (gitScenario) git.query = queryGit;
+  const session = gitScenario
+    ? cloneElement(conversation, { openGitReview: review.navigation.open })
+    : conversation;
   const params = new URLSearchParams(location.search);
   const isProjectSetup = params.has("project-setup");
   const overviewProject = isProjectSetup ? null : path;
@@ -456,7 +501,7 @@ export function RightPanelFixture() {
             <FullViewHost project={path}>{conversation}</FullViewHost>
           ) : OverviewPage ? (
             <OverviewPage project={overviewProject} />
-          ) : conversation}
+          ) : session}
         </PanelWorkspace>
       </div>
     </div>
