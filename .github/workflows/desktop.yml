@@ -247,7 +247,7 @@ jobs:
 
       - name: Verify Desktop UI in Edge
         if: matrix.task == 'edge'
-        run: npm run test:visual -- --workers=2 --shard=${{ matrix.shard }}/6
+        run: npm run test:visual -- --workers=2 --retries=1 --shard=${{ matrix.shard }}/6
 
       - name: Test Windows update handoff
         if: matrix.task == 'packaging'

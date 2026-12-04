@@ -6,7 +6,7 @@
 
 - Windows x64 安装包上限为 20 MiB。打包作业在计算校验和之前检查安装包、便携 ZIP 和嵌入的前端资源，发现旧 Office 编辑器或转换运行时即终止。
 - 指向 main 的 PR，以及 main 上涉及 `desktop/**` 或该工作流的更新：运行 TypeScript、ESLint、Vitest、Edge 界面回归、生产前端构建和原生 Rust 测试。
-- TypeScript 与 ESLint、Vitest、前端生产构建与安装相关脚本各自并行运行。Edge 按测试文件分成 6 片，每片使用 2 个 worker。工作流引擎和 Desktop 原生 Rust 测试也独立并行执行。
+- TypeScript 与 ESLint、Vitest、前端生产构建与安装相关脚本各自并行运行。Edge 按测试文件分成 6 片，每片使用 2 个 worker，单个失败用例可重试一次，重试仍失败就终止交付。工作流引擎和 Desktop 原生 Rust 测试也独立并行执行。
 - 发版 PR 只改发布说明和五个文件里的版本号行时，跳过上述检查，只核对版本号一致、新版本高于 main、标签未占用以及发布说明存在。合入后的 main 和发版标签仍运行完整检查。
 - Actions 中可手动运行 **Desktop Windows**（首次手动运行需该工作流已合入默认分支）。
 - 手动构建与正式标签会并行运行 Windows 打包、前端检查和 Rust 检查。三项通过后，在对应 Actions 页的 Artifacts 下载 `desktop-windows-x64-<run_id>-<attempt>`，保留 14 天。`desktop-windows-x64-candidate-*` 是供验证作业读取的中间产物，保留 2 天。

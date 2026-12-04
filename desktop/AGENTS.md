@@ -64,7 +64,7 @@ Rust 测试分别位于 `src-tauri/` 与 `workflow-engine-rs/` 各自 crate 内�
 - 改 `workflow-engine-rs/` → `cargo test` + `npm run workflow:build`
 - 改界面观感 → `npm run test:visual`
 
-CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 依次执行 TypeScript、ESLint、Vitest、前端生产构建、Rust 测试与 NSIS 打包，见 [CI/CD](docs/engineering/CI-CD.md)。
+CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执行 TypeScript、ESLint、Vitest、Edge 回归、前端生产构建和 Rust 测试。Windows 安装包构建与验证见 [CI/CD](docs/engineering/CI-CD.md)。
 
 编码硬约束（依据[工程约定](docs/engineering/conventions.md)与[前端风格约束](docs/engineering/frontend-style.md)）：TypeScript strict、禁 `any`；界面文案与代码注释一律中文，标识符用英文；布尔命名 `is/has/can` 前缀；zustand 一域一 store（`use<域>Store`）；界面复用语义 token 与既有控件（`ToggleSwitch`、`SegmentedControl`、`Listbox`），新增颜色先检查两套主题下同用途 token；提交信息格式 `type(scope): 中文描述`。
 
