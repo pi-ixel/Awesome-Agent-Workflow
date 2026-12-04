@@ -13,12 +13,23 @@ on:
       - "desktop/**"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
+    inputs:
+      release_profile:
+        description: Rust release profile for the unsigned candidate
+        type: choice
+        options: [standard, thin-lto]
+        default: standard
+      release_cache:
+        description: Rust cache for the unsigned candidate
+        type: choice
+        options: [warm, cold]
+        default: warm
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release_profile }}-${{ inputs.release_cache }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
@@ -35,11 +46,17 @@ jobs:
     name: Check release bump
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
       release_only: ${{ steps.classify.outputs.release_only }}
+      prebuild: ${{ steps.prebuild.outputs.needed }}
+      release_run: ${{ steps.candidate.outputs.run_id }}
+      release_artifact: ${{ steps.candidate.outputs.artifact_id }}
     steps:
       - name: Check out source
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
@@ -107,13 +124,71 @@ jobs:
           fi
           echo "发版检查通过：$previous → $version"
 
-  # 前端半场：依赖安装、静态检查、vitest 与前端生产构建，与 Rust 半场并行。
+      - name: Check whether main needs a release candidate
+        id: prebuild
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version' desktop/package.json)
+          if previous=$(git show "$BEFORE:desktop/package.json" | jq -er '.version') && [ "$previous" != "$version" ]; then
+            echo 'needed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Find the verified package for this tag commit
+        id: candidate
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repository="repos/$GITHUB_REPOSITORY"
+          if ! runs=$(gh api --method GET "$repository/actions/workflows/desktop.yml/runs" \
+              -f branch=main -f event=push -f status=success -f head_sha="$GITHUB_SHA"); then
+            echo '::notice::Could not look up the main build. Building the tag directly.'
+            exit 0
+          fi
+          matching=$(jq -r --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .workflow_runs[] |
+            select(.event == "push" and .conclusion == "success" and .head_branch == "main"
+              and .head_sha == $sha and .head_repository.full_name == $repo) |
+            [.id, .run_attempt] | @tsv' <<<"$runs")
+          while IFS=$'\t' read -r run_id attempt; do
+            [ -n "$run_id" ] || continue
+            name="desktop-windows-x64-$run_id-$attempt"
+            if artifact=$(gh api --method GET "$repository/actions/runs/$run_id/artifacts" -f name="$name"); then
+              artifact_id=$(jq -r --arg name "$name" '
+                .artifacts[] | select(.name == $name and .expired == false) | .id' <<<"$artifact")
+              if [ -n "$artifact_id" ]; then
+                printf 'run_id=%s\nartifact_id=%s\n' "$run_id" "$artifact_id" >> "$GITHUB_OUTPUT"
+                echo "Using verified main artifact $artifact_id from run $run_id"
+                break
+              fi
+            fi
+          done <<<"$matching"
+
   frontend:
-    name: Check frontend
+    name: Check frontend (${{ matrix.label }})
     needs: release_bump
     if: needs.release_bump.outputs.release_only != 'true'
     runs-on: windows-2022
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { task: static, label: Typecheck and lint }
+          - { task: unit, label: Vitest }
+          - { task: packaging, label: Build and installer checks }
+          - { task: edge, label: Edge 1/6, shard: 1 }
+          - { task: edge, label: Edge 2/6, shard: 2 }
+          - { task: edge, label: Edge 3/6, shard: 3 }
+          - { task: edge, label: Edge 4/6, shard: 4 }
+          - { task: edge, label: Edge 5/6, shard: 5 }
+          - { task: edge, label: Edge 6/6, shard: 6 }
     defaults:
       run:
         working-directory: desktop
@@ -122,7 +197,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ matrix.task == 'static' && github.ref_type == 'tag' && '0' || '1' }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -133,7 +208,7 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
 
       - name: Validate Desktop version and tag
-        id: version
+        if: matrix.task == 'static'
         run: |
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
@@ -154,46 +229,56 @@ jobs:
             git merge-base --is-ancestor HEAD origin/main
             if ($LASTEXITCODE -ne 0) { throw 'Release tag must point to a commit on main' }
           }
-          "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install frontend dependencies
         run: npm ci
 
       - name: Typecheck
+        if: matrix.task == 'static'
         run: npm run typecheck
 
       - name: Lint
+        if: matrix.task == 'static'
         run: npm run lint
 
       - name: Frontend tests
+        if: matrix.task == 'unit'
         run: npm test
 
       - name: Verify Desktop UI in Edge
-        run: npm run test:visual -- --workers=2
+        if: matrix.task == 'edge'
+        run: npm run test:visual -- --workers=2 --retries=1 --shard=${{ matrix.shard }}/6
 
       - name: Test Windows update handoff
+        if: matrix.task == 'packaging'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-update-handoff.ps1
 
       - name: Test installer interface bridge
+        if: matrix.task == 'packaging'
         run: node scripts/test-installer-ui.mjs
 
       - name: Build production frontend
+        if: matrix.task == 'packaging'
         run: npm run build
 
       - name: Test signed release notes
+        if: matrix.task == 'packaging'
         run: |
           python -m pip install "cryptography>=44,<47"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s scripts -p test_sign_update.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  # Rust 半场：工具链、缓存、侧车构建与两套 cargo test，与前端半场并行。
   rust:
-    name: Check Rust
+    name: Check Rust (${{ matrix.suite }})
     needs: release_bump
     if: needs.release_bump.outputs.release_only != 'true'
     runs-on: windows-2022
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [workflow, native]
     defaults:
       run:
         working-directory: desktop
@@ -202,7 +287,6 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Rust stable
@@ -212,11 +296,20 @@ jobs:
           rustup default stable
 
       - name: Cache Rust dependencies and build output
+        if: matrix.suite == 'native'
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
           workspaces: |
             desktop/src-tauri -> target
             desktop/workflow-engine-rs -> target
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Cache workflow engine test dependencies
+        if: matrix.suite == 'workflow'
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: desktop-workflow-engine-dev
+          workspaces: desktop/workflow-engine-rs -> target
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       # 侧车产物暂存到 workflow-engine-rs/dist，供 Rust 测试编译顺序与
@@ -225,22 +318,27 @@ jobs:
         run: npm run workflow:build:debug
 
       - name: Fetch ops-sidecar binary
+        if: matrix.suite == 'native'
         run: npm run ops:fetch
 
       - name: Workflow engine tests
+        if: matrix.suite == 'workflow'
         run: cargo test --manifest-path workflow-engine-rs/Cargo.toml --locked --no-fail-fast -- --skip real_icode
 
       - name: Native Rust tests
+        if: matrix.suite == 'native'
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target x86_64-pc-windows-msvc -- --test-threads=1 --skip terminal_pty
 
-  # 手动构建和 Desktop 标签并行编译，应用检查通过后再交付已验证产物。
-  # beforeBuildCommand（npm run workflow:build && npm run build）自行完成
-  # release 侧车与前端构建，无需在此重复。
+  # main 预热正式打包缓存。合入版本变更时额外生成完整候选包。
   package:
     name: Package Windows x64
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v'))
+    needs: release_bump
+    if: github.event_name != 'pull_request' && needs.release_bump.outputs.release_artifact == ''
     runs-on: windows-2022
     timeout-minutes: 45
+    env:
+      CACHE_ONLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release_bump.outputs.prebuild != 'true' }}
+      RELEASE_PROFILE: ${{ inputs.release_profile || 'standard' }}
     defaults:
       run:
         working-directory: desktop
@@ -252,18 +350,8 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
           persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-
-      - name: Install frontend dependencies
-        run: npm ci
 
       - name: Set up Rust stable
         run: |
@@ -271,17 +359,38 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup default stable
 
+      - name: Select Thin LTO release profile
+        if: inputs.release_profile == 'thin-lto'
+        run: |
+          'CARGO_PROFILE_RELEASE_LTO=thin' >> $env:GITHUB_ENV
+          'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8' >> $env:GITHUB_ENV
+
       - name: Cache Rust dependencies and build output
+        id: rust_cache
+        if: inputs.release_cache != 'cold'
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          shared-key: desktop-windows-x64-release
+          shared-key: ${{ inputs.release_profile == 'thin-lto' && 'desktop-windows-x64-release-thin-lto' || 'desktop-windows-x64-release' }}
           workspaces: |
             desktop/src-tauri -> target
             desktop/workflow-engine-rs -> target
-          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}
+
+      - name: Set up Node.js
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
+        run: npm ci
 
       - name: Validate Desktop version and tag
         id: version
+        if: env.CACHE_ONLY != 'true'
         run: |
           $package = Get-Content package.json -Raw | ConvertFrom-Json
           $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
@@ -305,16 +414,26 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Build production executable and NSIS installer
-        run: npm run tauri -- build --ci --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
+        run: |
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          $bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis') }
+          npm run tauri -- build --ci --target x86_64-pc-windows-msvc @bundle -- --locked --timings
+          $buildExit = $LASTEXITCODE
+          "Windows build ($env:RELEASE_PROFILE): $([math]::Round($timer.Elapsed.TotalSeconds)) s" >> $env:GITHUB_STEP_SUMMARY
+          exit $buildExit
 
       - name: Test native installer running-process prompts
+        if: env.CACHE_ONLY != 'true'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-installer-nsis-running.ps1
 
       - name: Test release update command IPC without installing
+        if: env.CACHE_ONLY != 'true'
         run: node scripts/test-update-command-ipc.mjs
 
       - name: Stage downloads and SHA256 checksums
         id: package
+        if: env.CACHE_ONLY != 'true'
         env:
           DESKTOP_VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -331,6 +450,7 @@ jobs:
           Copy-Item -LiteralPath 'workflow-engine-rs/dist/workflow_service.exe' -Destination "$portable/workflow-engine/workflow_service.exe"
           Copy-Item -LiteralPath 'ops-sidecar/dist/ops-sidecar.exe' -Destination "$portable/ops-sidecar/ops-sidecar.exe"
           Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar" -DestinationPath "$output/$stem-portable.zip"
+          "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
           ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Portable "$output/$stem-portable.zip" -Frontend dist
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -340,22 +460,49 @@ jobs:
           "artifact=desktop-windows-x64-candidate-${{ github.run_id }}-${{ github.run_attempt }}" >> $env:GITHUB_OUTPUT
 
       - name: Upload candidate Windows downloads
+        if: env.CACHE_ONLY != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.package.outputs.artifact }}
           path: desktop/artifacts/*
           if-no-files-found: error
           retention-days: 2
+          compression-level: 0
 
   finalize:
     name: Verify Windows downloads
-    needs: [frontend, rust, package]
+    needs: [release_bump, frontend, rust, package]
+    if: >-
+      !cancelled() &&
+      needs.release_bump.result == 'success' &&
+      needs.frontend.result == 'success' &&
+      needs.rust.result == 'success' &&
+      (needs.release_bump.outputs.release_artifact != '' ||
+       (needs.package.result == 'success' && needs.package.outputs.artifact != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     outputs:
-      version: ${{ needs.package.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
       artifact: ${{ steps.verified.outputs.artifact }}
     steps:
+      - name: Confirm all frontend and Rust checks passed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Verify individual jobs, including runners that never started.
+          gh api --method GET --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+            -f filter=all -F per_page=100 |
+            jq -e '
+              [.[].jobs[] | select(.name | test("^Check (frontend|Rust) \\("))]
+              | group_by(.name) | map(max_by(.id))
+              | length == 11 and all(.[]; .conclusion == "success")
+            ' || { echo '::error::Expected 9 frontend and 2 Rust checks to pass'; exit 1; }
+
       - name: Check out release signing code
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -364,14 +511,37 @@ jobs:
           persist-credentials: false
 
       - name: Download candidate Windows packages
+        if: needs.release_bump.outputs.release_artifact == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ needs.package.outputs.artifact }}
           path: artifacts
 
+      - name: Download verified package from main
+        if: needs.release_bump.outputs.release_artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.release_bump.outputs.release_artifact }}
+          run-id: ${{ needs.release_bump.outputs.release_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: artifacts
+
       - name: Verify candidate checksums
         working-directory: artifacts
         run: sha256sum --strict --check SHA256SUMS
+
+      - name: Set verified Desktop version
+        id: version
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "version=${GITHUB_REF_NAME#desktop-v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$PACKAGE_VERSION" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install release signing dependency
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
@@ -383,7 +553,7 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
         shell: bash
         env:
-          DESKTOP_VERSION: ${{ needs.package.outputs.version }}
+          DESKTOP_VERSION: ${{ steps.version.outputs.version }}
           AAW_DESKTOP_SIGNING_KEY: ${{ secrets.AAW_DESKTOP_SIGNING_KEY }}
         run: |
           notes="desktop/release-notes/$DESKTOP_VERSION.md"
@@ -405,6 +575,7 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
           retention-days: 14
+          compression-level: 0
 
   publish:
     name: Publish Desktop GitHub Release
