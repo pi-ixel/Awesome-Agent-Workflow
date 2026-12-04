@@ -1,6 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
+import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import type { InspectorRound } from "../model/inspector.ts";
 import type { Agent, Step } from "../model/index.ts";
 import { duration } from "./StepDetail.tsx";
@@ -18,75 +19,162 @@ export function RoundTimeline({
   choose: (step: Step) => void;
 }) {
   const [limit, setLimit] = useState(100);
-  const { round, label, steps, start, end } = group;
+  const { round, steps, start, end } = group;
+  const failed = new Set(group.failedSteps);
   const span = end >= start ? end - start : undefined;
   return (
     <section
-      className="overflow-hidden rounded-panel border border-line bg-surface"
+      className="trace-timeline"
       data-trace-round={round.id}
+      aria-label="本轮执行时间线"
     >
-      <header className="flex flex-wrap items-center gap-2 bg-raised/40 px-3 py-2">
-        <h4 className="min-w-0 flex-1 truncate font-medium">
-          {label} · {round.title}
-        </h4>
-        <span className="text-ui-caption text-ink-mute">
-          {steps.length} 个步骤 · 执行跨度 {span == null ? "—" : duration(span)}
-        </span>
-      </header>
-      {!steps.length && <p className="p-3 text-ink-mute">没有执行步骤记录。</p>}
-      {steps.slice(0, limit).map((s) => {
-        const agent = agents.get(s.source),
-          ms = s.metric?.duration_ms;
-        const total =
-          s.usage?.input_tokens != null && s.usage.output_tokens != null
-            ? s.usage.input_tokens + s.usage.output_tokens
-            : undefined;
-        return (
-          <NavigationRow
-            key={s.id}
-            aria-current={s === selected}
-            onClick={() => choose(s)}
-            className="trace-lane border-t border-line px-3 py-2.5"
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block truncate">{s.title}</span>
-              <span className="text-ui-caption text-ink-mute">
-                {agent && (agent.file.meta?.agentType ?? agent.id) + " · "}
-                {total == null ? "—" : total.toLocaleString()} tokens
-              </span>
-            </span>
-            <span className="relative min-w-0">
-              {s.start != null &&
-              Number.isFinite(s.start) &&
-              ms != null &&
-              ms >= 0 &&
-              span != null ? (
-                <span className="block h-2 rounded-pill bg-raised">
-                  <span
-                    className={`absolute h-2 min-w-px rounded-pill ${s.status === "failed" ? "bg-danger-ink" : "bg-info-ink"}`}
-                    style={{
-                      left: (100 * (s.start - start)) / (span || 1) + "%",
-                      width: (100 * ms) / (span || 1) + "%",
-                    }}
-                  />
+      {span != null && (
+        <div
+          aria-hidden
+          className="trace-lane px-2 pb-1 text-ui-caption tabular-nums text-ink-mute"
+        >
+          <span />
+          <span className="flex justify-between gap-1">
+            <span>0 s</span>
+            <span>{duration(span)}</span>
+          </span>
+        </div>
+      )}
+      {steps
+        .filter((step, index) => index < limit || step === selected)
+        .map((s) => {
+          const agent = agents.get(s.source),
+            ms = s.metric?.duration_ms;
+          const status = failed.has(s) ? "failed" : s.status;
+          return (
+            <NavigationRow
+              key={s.id}
+              aria-current={s === selected}
+              onClick={() => choose(s)}
+              aria-label={
+                s.title + (ms == null ? " · 时间未记录" : " · " + duration(ms))
+              }
+              className="trace-lane border-b border-line px-2 py-2 last:border-b-0"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate" data-hint={s.title}>
+                  {s.title}
                 </span>
-              ) : (
-                <small className="text-ui-caption text-ink-mute">
-                  时间未记录
-                </small>
-              )}
-            </span>
-            <span className="text-right text-ui-caption tabular-nums">
-              {s.status && <StatusLabel status={s.status} compact />}{" "}
-              {ms == null ? "—" : duration(ms)}
-            </span>
-          </NavigationRow>
-        );
-      })}
+                <span
+                  className={
+                    agent
+                      ? "text-ui-caption text-subagent-purple"
+                      : "text-ui-caption text-ink-mute"
+                  }
+                >
+                  {agent
+                    ? "子代理 · " + (agent.file.meta?.agentType ?? agent.id)
+                    : "主代理"}
+                </span>
+              </span>
+              <span className="relative min-w-0">
+                {s.start != null &&
+                Number.isFinite(s.start) &&
+                ms != null &&
+                ms >= 0 &&
+                span != null ? (
+                  <span className="block h-2 rounded-pill bg-raised">
+                    <span
+                      className={`absolute h-2 min-w-px rounded-pill ${status === "failed" ? "bg-danger-ink" : agent ? "bg-subagent-purple" : "bg-info-ink"}`}
+                      style={{
+                        left: (100 * (s.start - start)) / (span || 1) + "%",
+                        width: (100 * ms) / (span || 1) + "%",
+                      }}
+                    />
+                  </span>
+                ) : (
+                  <small className="text-ui-caption text-ink-mute">
+                    时间未记录
+                  </small>
+                )}
+              </span>
+              <span className="text-right text-ui-caption tabular-nums">
+                {status && status !== "success" && (
+                  <StatusLabel status={status} compact />
+                )}{" "}
+                {ms == null ? "—" : duration(ms)}
+              </span>
+            </NavigationRow>
+          );
+        })}
       {steps.length > limit && (
         <TextLink onClick={() => setLimit(limit + 100)}>显示更多步骤</TextLink>
       )}
     </section>
+  );
+}
+
+export function TraceUsage({
+  group,
+  groups,
+  jump,
+  partial,
+  isMissingMetrics,
+}: {
+  group: InspectorRound;
+  groups: InspectorRound[];
+  jump: (group: InspectorRound) => void;
+  partial: boolean;
+  isMissingMetrics: boolean;
+}) {
+  const [scope, setScope] = useState("round");
+  const [sort, setSort] = useState(initialTokenOptions);
+  const { totals, cached, elapsed } = group;
+  return (
+    <div className="space-y-3">
+      <SegmentedControl
+        groupLabel="用量范围"
+        value={scope}
+        onChange={setScope}
+        options={[
+          { value: "round", label: "本轮" },
+          { value: "session", label: "整个会话" },
+        ]}
+      />
+      {isMissingMetrics && (
+        <p className="text-ui-caption text-ink-mute">
+          此会话没有观测指标文件。
+        </p>
+      )}
+      {scope === "session" ? (
+        <TokenAnalysis
+          groups={groups}
+          jump={jump}
+          partial={partial}
+          options={sort}
+          setOptions={setSort}
+        />
+      ) : (
+        <>
+          {!totals && (
+            <p className="text-ink-mute">此分组没有可确认的 Token 用量。</p>
+          )}
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 tabular-nums @min-[48rem]/trace:grid-cols-4">
+            {[
+              ["输入", totals && totals.input.toLocaleString() + " tok"],
+              ["输出", totals && totals.output.toLocaleString() + " tok"],
+              [
+                "缓存命中率",
+                cached != null && totals?.input
+                  ? percent(cached / totals.input)
+                  : undefined,
+              ],
+              ["累计模型耗时", elapsed == null ? undefined : duration(elapsed)],
+            ].map(([name, value]) => (
+              <div key={name}>
+                <dt className="text-ui-caption text-ink-mute">{name}</dt>
+                <dd className="font-medium">{value ?? "—"}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
+    </div>
   );
 }
 const columns = [
@@ -105,12 +193,12 @@ interface TokenOptions {
   desc: boolean;
   limit: number;
 }
-export const initialTokenOptions: TokenOptions = {
+const initialTokenOptions: TokenOptions = {
   key: "index",
   desc: false,
   limit: 100,
 };
-export function TokenAnalysis({
+function TokenAnalysis({
   groups,
   jump,
   partial,

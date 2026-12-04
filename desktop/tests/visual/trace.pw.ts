@@ -1,287 +1,296 @@
-import { test, expect } from "@playwright/test";
-test("左树筛选保持整场统计，点击轮次返回上次查看的子代理步骤", async ({
-  page,
-}) => {
-  await page.goto("/tests/visual/traceFixture.html?contract");
+import { test, expect, type Page } from "@playwright/test";
+
+const trace = "/tests/visual/traceFixture.html?";
+const roundList = (page: Page) =>
+  page.getByRole("complementary", { name: "会话轮次" });
+const chooseRound = (page: Page, name: string | RegExp) =>
+  roundList(page).getByRole("button", { name });
+const execution = (page: Page) =>
+  page.getByRole("region", { name: "执行过程" });
+const step = (page: Page, name: string) =>
+  execution(page).getByRole("button", { name, exact: true });
+const fold = (page: Page, label: string) =>
+  page.locator("summary").filter({ hasText: new RegExp("^" + label + "$") });
+const openSessionScope = async (page: Page, label: string, group: string) => {
+  await fold(page, label).click();
+  await page
+    .getByRole("group", { name: group })
+    .getByRole("button", { name: "整个会话" })
+    .click();
+};
+
+test("筛选轮次只影响导航，整场用量可返回读过的子代理步骤", async ({ page }) => {
+  await page.goto(trace + "contract");
+  await step(page, "已核对索引").click();
   await expect(
-    page.getByRole("button", { name: "主模型", exact: true }),
-  ).toHaveCount(0);
-  await page.getByRole("tab", { name: "Token 分析" }).click();
+    page.getByRole("article", { name: "已核对索引详情" }),
+  ).toBeVisible();
+  await openSessionScope(page, "用量详情", "用量范围");
   const table = page.getByRole("table");
   const before = await table.innerText();
+  await page.getByRole("button", { name: "搜索轨迹" }).click();
   await page.getByRole("searchbox").fill("无匹配的记录");
   await expect(page.getByText("没有匹配的步骤。")).toBeVisible();
   expect(await table.innerText()).toBe(before);
   await page.getByRole("searchbox").fill("");
-  await page.getByRole("button", { name: "子代理", exact: true }).click();
-  await expect(page.getByRole("button", { name: "1 · Read" })).toHaveCount(0);
+  await roundList(page)
+    .getByRole("button", { name: "子代理", exact: true })
+    .click();
+  await expect(
+    roundList(page).getByRole("button", { name: "Read", exact: true }),
+  ).toHaveCount(0);
   await table.getByRole("button", { name: /第 1 轮/ }).click();
-  await expect(page.getByRole("heading", { name: "已核对索引" })).toBeVisible();
-  await page.getByRole("button", { name: "上一步", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Read", exact: true }),
-  ).toBeVisible();
+  await expect(step(page, "已核对索引")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
 });
-test("时间条定位后切回长时间线保留滚动位置", async ({ page }) => {
-  await page.goto("/tests/visual/traceFixture.html?rounds=long");
-  await page.getByRole("tab", { name: "轮次时间线" }).click();
-  const entry = page
-    .locator("[data-trace-round]")
-    .first()
-    .getByRole("button")
-    .first();
-  await entry.click();
+
+test("按时间查看只展开本轮，保留并行起点和选中的步骤", async ({ page }) => {
+  await page.goto(trace + "design");
+  await chooseRound(page, /第 1 轮/).click();
+  await page.getByRole("button", { name: "按时间查看" }).click();
+  const timeline = page.locator("[data-trace-round]");
+  await expect(timeline).toHaveCount(1);
+  const bars = timeline.locator("button .absolute");
+  await expect(bars).toHaveCount(3);
+  const positions = await bars.evaluateAll((elements) =>
+    elements.map((element) => {
+      const rect = element.getBoundingClientRect();
+      return { start: rect.left, end: rect.right };
+    }),
+  );
+  expect(positions[1]!.end).toBeGreaterThan(positions[2]!.start);
+  await timeline.getByRole("button", { name: /仓库结构勘察/ }).click();
   await expect(
-    page.getByRole("heading", { name: "Read", exact: true }),
+    page.getByRole("article", { name: "仓库结构勘察详情" }),
   ).toBeVisible();
-  await page.getByRole("tab", { name: "轮次时间线" }).click();
-  const viewport = page.locator("[data-trace-round]").first().locator("../..");
-  await viewport.evaluate((el) => (el.scrollTop = 700));
-  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(700);
-  await page.getByRole("tab", { name: "步骤详情" }).click();
-  await page.getByRole("tab", { name: "轮次时间线" }).click();
-  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(700);
+  await page.getByRole("button", { name: "按步骤查看" }).click();
+  await expect(step(page, "仓库结构勘察")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await page.getByRole("button", { name: "按时间查看" }).click();
+  await expect(
+    timeline.getByRole("button", { name: /仓库结构勘察/ }),
+  ).toHaveAttribute("aria-current", "true");
 });
-test("Chrys 三视图按原始轮号定位，工具状态有语义色，旧快照按轮显示提示", async ({
-  page,
-}) => {
-  await page.goto("/tests/visual/traceFixture.html?chrys");
+
+test("Chrys 保留原始轮号、已确认文件变更和仅对话的旧轮次", async ({ page }) => {
+  await page.goto(trace + "chrys");
+  await expect(chooseRound(page, "第 5 轮 · 检查项目文件")).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
   await expect(
-    page.getByRole("button", { name: "第 5 轮 · 检查项目文件" }),
-  ).toHaveAttribute("aria-expanded", "false");
-  await expect(
-    page.locator("summary .text-danger-ink").filter({ hasText: "失败" }),
-  ).toHaveClass(/text-danger-ink/);
-  await page.getByRole("button", { name: "按文件查看", exact: true }).click();
+    page
+      .locator("summary .text-danger-ink")
+      .filter({ hasText: "失败" })
+      .first(),
+  ).toBeVisible();
+  await fold(page, "文件与子代理").click();
   await expect(page.getByText("已变更 1")).toBeVisible();
   await expect(
-    page.getByRole("row").filter({ hasText: "changes.ts" }),
-  ).toContainText("失败");
-  await page.getByRole("tab", { name: "轮次时间线" }).click();
-  await page.getByRole("button", { name: "子代理泳道与上下文" }).click();
+    page
+      .getByRole("region", { name: "文件操作" })
+      .getByRole("button", { name: /changes.ts.*失败/ }),
+  ).toBeVisible();
+  await fold(page, "子代理泳道与上下文").click();
   await page.getByRole("button", { name: "探索代理", exact: true }).click();
   await expect(page.getByText("未找到子代理步骤")).toBeVisible();
-  await page.getByRole("tab", { name: "步骤详情", exact: true }).click();
-  await page
-    .getByRole("button", { name: "第 2 轮 · 你好", exact: true })
-    .click();
+  await chooseRound(page, "第 2 轮 · 你好").click();
   await expect(
     page.getByText("这轮只保存了对话，没有执行步骤记录。"),
   ).toBeVisible();
   await expect(page.getByText("你好！", { exact: true })).toBeVisible();
 });
-test("宽窄面板均按 1 到 5 排列，文件和子代理步骤仍能定位首轮", async ({
-  page,
-}) => {
-  await page.goto("/tests/visual/traceFixture.html?rounds");
-  const titles = [
-    "第 1 轮 · 检查搜索",
-    ...[2, 3, 4, 5].map((i) => "第 " + i + " 轮 · 请求 " + i),
-  ];
-  await expect(
-    page.getByRole("button", { name: /^(第 \d+ 轮|未归属) · / }),
-  ).toHaveCount(titles.length + 1);
-  await expect(
-    page
-      .getByRole("complementary")
-      .locator("button[aria-description^=轮次耗时] [data-hint]"),
-  ).toHaveText([...titles, "未归属 · 未归属"]);
-  await expect(
-    page.getByRole("button", { name: titles[4], exact: true }),
-  ).not.toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("button", { name: "按文件查看", exact: true }).click();
-  await page.getByRole("button", { name: "第 1 轮 · 步骤 1" }).click();
-  await expect(page.getByText("输入 7 / 输出 2")).toBeVisible();
-  await expect(page.getByText("未找到文件", { exact: true })).toBeVisible();
-  await page.getByRole("tab", { name: "轮次时间线" }).click();
-  await page.getByRole("button", { name: "子代理泳道与上下文" }).click();
-  await page.getByRole("button", { name: "Explore", exact: true }).click();
-  await page.getByRole("button", { name: "步骤 1 · 已核对索引" }).click();
-  await expect(
-    page.getByRole("button", { name: titles[0], exact: true }),
-  ).toHaveAttribute("aria-expanded", "false");
-  await page.setViewportSize({ width: 390, height: 720 });
-  await page.getByRole("button", { name: "选择轮次和步骤" }).click();
-  await expect(
-    page.getByRole("button", { name: /^(第 \d+ 轮|未归属) · / }),
-  ).toHaveCount(titles.length + 1);
-  await expect(
-    page
-      .getByRole("complementary")
-      .locator("button[aria-description^=轮次耗时] [data-hint]"),
-  ).toHaveText([...titles, "未归属 · 未归属"]);
-});
 
-test("长会话从第 1 轮开始，加载更多后保留正序和当前轮次", async ({ page }) => {
-  await page.goto("/tests/visual/traceFixture.html?rounds=long");
-  const rows = page.getByRole("button", { name: /^第 \d+ 轮 · / });
-  await expect(rows.first()).toHaveAccessibleName("第 1 轮 · 检查搜索");
-  await expect(rows.last()).not.toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("button", { name: "显示更多轮次" }).click();
-  await expect(rows).toHaveCount(105);
-  expect(
-    (await rows.allTextContents()).map((text) =>
-      Number(text.match(/第 (\d+) 轮/)?.[1]),
-    ),
-  ).toEqual(Array.from({ length: 105 }, (_, i) => i + 1));
-});
-test("未归属分组在宽窄布局都能往返查看主代理与子代理", async ({ page }) => {
-  await page.goto("/tests/visual/traceFixture.html?orphan");
-  const heading = (name: string) =>
-    page.getByRole("heading", { name, exact: true });
-  await expect(heading("已核对索引")).toBeVisible();
-  await page
-    .getByRole("button", { name: "未归属 · 未归属", exact: true })
-    .click();
-  await page.getByRole("button", { name: "1 · Read" }).click();
-  await expect(heading("Read")).toBeVisible();
-  await page.getByRole("button", { name: "2 · 已核对索引" }).click();
-  await expect(heading("已核对索引")).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 720 });
-  const drawer = page.getByRole("button", { name: "选择轮次和步骤" });
-  await drawer.click();
-  await page.getByRole("button", { name: "1 · Read" }).click();
-  await expect(heading("Read")).toBeVisible();
-  await drawer.click();
-  await page.getByRole("button", { name: "2 · 已核对索引" }).click();
-  await expect(heading("已核对索引")).toBeVisible();
-});
-test("文件操作定位同一工具并展开详情，窄面板可以查看子代理步骤", async ({
+test("文件和子代理按轮浏览，全场入口可跳到具体失败调用和原始输入", async ({
   page,
 }) => {
-  await page.goto("/tests/visual/traceFixture.html?contract");
-  await page.getByRole("button", { name: "按文件查看", exact: true }).click();
-  await expect(page.getByRole("cell", { name: /读取.*失败/ })).toBeVisible();
-  await page.getByRole("button", { name: "第 1 轮 · 步骤 1" }).click();
+  await page.goto(trace + "rounds");
+  await expect(chooseRound(page, /第 5 轮/)).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await fold(page, "文件与子代理").click();
+  await expect(page.getByText("暂无文件操作记录。")).toBeVisible();
+  await page
+    .getByRole("group", { name: "文件与子代理范围" })
+    .getByRole("button", { name: "整个会话" })
+    .click();
+  await page
+    .getByRole("region", { name: "文件操作" })
+    .getByRole("button", { name: /读取.*失败/ })
+    .click();
+  await expect(chooseRound(page, /第 1 轮/)).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
   await expect(page.getByText("未找到文件", { exact: true })).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 720 });
-  await expect(
-    page.getByRole("button", { name: "选择轮次和步骤" }),
-  ).toBeVisible();
-  await page.getByRole("tab", { name: "轮次时间线" }).click();
-  await page.getByRole("button", { name: "子代理泳道与上下文" }).click();
-  await page.getByRole("button", { name: "Explore", exact: true }).click();
-  await page.getByRole("button", { name: "步骤 1 · 已核对索引" }).click();
-  await expect(
-    page.getByText("已核对索引", { exact: true }).last(),
-  ).toBeVisible();
+  await expect(fold(page, "参数").first()).toBeVisible();
+  await fold(page, "文件与子代理").click();
+  await page.getByRole("button", { name: /Explore · 已核对索引/ }).click();
+  await expect(step(page, "已核对索引")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await fold(page, "子代理输入").click();
   await expect(page.getByText("请核对索引", { exact: true })).toBeVisible();
 });
 
-test("手动刷新能恢复已展开的失败详情，未改动的轨迹无需切换步骤", async ({
+test("长会话按原轮号分页，初次打开仍定位最新轮", async ({ page }) => {
+  await page.goto(trace + "rounds=long");
+  const rows = chooseRound(page, /^第 \d+ 轮 · /);
+  await expect(rows.first()).toHaveAccessibleName("第 1 轮 · 检查搜索");
+  await expect(rows.last()).toHaveAccessibleName("第 105 轮 · 请求 105");
+  await expect(rows.last()).toHaveAttribute("aria-current", "true");
+  await page.getByRole("button", { name: "显示更多轮次" }).click();
+  await expect(rows).toHaveCount(105);
+  expect(
+    (
+      await rows.evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("aria-label")),
+      )
+    ).map((label) => Number(label?.match(/第 (\d+) 轮/)?.[1])),
+  ).toEqual(Array.from({ length: 105 }, (_, index) => index + 1));
+});
+
+test("未归属保留主代理和子代理步骤，窄面板可用键盘回到轮次选择", async ({
   page,
 }) => {
-  await page.goto("/tests/visual/traceFixture.html?retryDetail");
-  await expect(page.getByText("详情不可用，请刷新轨迹。")).toBeVisible();
-  await page.getByRole("button", { name: "刷新轨迹" }).click();
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.goto(trace + "orphan");
+  await expect(page.getByRole("heading", { name: "未归属" })).toBeVisible();
+  await step(page, "已核对索引").click();
+  await expect(step(page, "已核对索引")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await fold(page, "文件与子代理").click();
+  await page
+    .getByRole("group", { name: "文件与子代理范围" })
+    .getByRole("button", { name: "整个会话" })
+    .click();
+  await page
+    .locator("summary")
+    .filter({ hasText: /^未归属$/ })
+    .click();
   await expect(
-    page.locator("pre").filter({ hasText: "检查搜索" }),
+    page.getByRole("button", { name: /Explore · 已核对索引/ }),
   ).toBeVisible();
-  await expect(page.getByText("详情不可用，请刷新轨迹。")).toHaveCount(0);
+  const drawer = page.getByRole("button", { name: "选择轮次", exact: true });
+  await drawer.press("Enter");
+  await expect(chooseRound(page, "未归属")).toBeVisible();
+  await chooseRound(page, "未归属").press("Escape");
+  await expect(drawer).toBeFocused();
 });
 
-test("详情持续无法读取时手动刷新显示失败", async ({ page }) => {
-  await page.goto("/tests/visual/traceFixture.html?retryDetail=always");
-  await expect(page.getByText("详情不可用，请刷新轨迹。")).toBeVisible();
-  const refresh = page.getByRole("button", { name: "刷新轨迹" });
-  await refresh.click();
-  await expect(refresh).toHaveAttribute("data-hint", /刷新失败/);
+test("刷新新增轮次时保留打开的详情与滚动，点击后才切到新轮", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 480 });
+  await page.goto(trace + "design&refresh");
+  await step(page, "整理仓库定位与入口").click();
+  await expect(page.getByText("桌面工作台", { exact: true })).toBeVisible();
+  const viewport = page.locator(".trace-canvas");
+  await viewport.evaluate((element) => {
+    element.scrollTop = 110;
+  });
+  const before = await viewport.evaluate((element) => element.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "刷新轨迹" }).click();
+  const latest = page.getByRole("button", { name: "查看最新轮" });
+  await expect(latest).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "用三句话总结仓库定位" }),
+  ).toBeAttached();
+  await expect(step(page, "整理仓库定位与入口")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBe(before);
+  await latest.click();
+  await expect(
+    page.getByRole("heading", { name: "核对工作台启动方式" }),
+  ).toBeFocused();
+  await expect(latest).toHaveCount(0);
 });
+
+for (const retryMode of ["once", "always"]) {
+  test("刷新轨迹处理仍展开的读取错误 · " + retryMode, async ({ page }) => {
+    await page.goto(trace + "retryDetail=" + retryMode);
+    await fold(page, "查看完整提问").click();
+    await expect(page.getByText("详情不可用，请刷新轨迹。")).toBeVisible();
+    const refresh = page.getByRole("button", { name: "刷新轨迹" });
+    await refresh.click();
+    if (retryMode === "always") {
+      await expect(refresh).toHaveAttribute("data-hint", /刷新失败/);
+    } else {
+      await expect(
+        page.locator("pre").filter({ hasText: "检查搜索" }),
+      ).toBeVisible();
+      await expect(page.getByText("详情不可用，请刷新轨迹。")).toHaveCount(0);
+    }
+  });
+}
 
 for (const theme of ["warm", "dark"]) {
-  test(`设计稿结构在 ${theme} 下保持导航、提问和时间线对齐`, async ({
-    page,
-  }) => {
+  test("宽窄面板复用语义色与同一阅读顺序 · " + theme, async ({ page }) => {
     await page.setViewportSize({ width: 1320, height: 780 });
-    await page.goto("/tests/visual/traceFixture.html?design&theme=" + theme);
-    const tree = page.getByRole("complementary", { name: "轨迹轮次树" });
-    await expect(tree.locator('[aria-expanded="false"]')).toHaveCount(6);
-    await expect(tree.locator(".trace-leaf")).toHaveCount(0);
-    const round = tree.getByRole("button", {
-      name: "第 5 轮 · 检查缺失的文件",
-      exact: true,
-    });
-    await expect(round).toContainText("4.33 s");
-    await round.click();
-    for (const [state, time, token] of [
-      ["失败", "2.34 s", "--color-danger-bg"],
-      ["成功", "1.92 s", "--color-ok-bg"],
-    ] as const) {
-      const leaf = tree.locator(".trace-leaf").filter({ hasText: time });
-      await expect(leaf).toHaveAccessibleDescription(state);
-      await expect(leaf).not.toContainText(/[✓×]/);
-      const color = await leaf.evaluate((node, variable) => {
-        const probe = document.createElement("span");
-        probe.style.backgroundColor = "var(" + variable + ")";
-        node.append(probe);
-        const result = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return result;
-      }, token);
-      await leaf.click();
-      await expect(leaf).toHaveCSS("background-color", color);
-    }
-    await round.click();
-    await tree.getByRole("button", { name: /第 6 轮/ }).click();
-    await tree.getByRole("button", { name: /整理仓库定位与入口/ }).click();
-    const header = page.locator(".trace-toolbar");
-    const tab = page.getByRole("tab", { name: "步骤详情" });
-    await expect(tab).toHaveCSS("border-bottom-width", "2px");
-    const tabs = await header.getByRole("tablist").boundingBox();
-    const refresh = await header
-      .getByRole("button", { name: "刷新轨迹" })
-      .boundingBox();
-    expect(Math.abs(tabs!.x + tabs!.width / 2 - 660)).toBeLessThan(2);
-    expect(refresh!.x).toBeGreaterThan(1250);
-    const prompt = page.locator(".trace-query");
-    await expect(prompt).toContainText("用三句话总结仓库定位");
-    const bounds = await prompt.boundingBox();
-    expect(bounds!.width).toBeCloseTo(840, 0);
-    expect(bounds!.height).toBeLessThan(52);
-    const copy = await prompt
-      .getByRole("button", { name: "复制" })
-      .boundingBox();
-    expect(copy!.x).toBeGreaterThan(bounds!.x + bounds!.width - 60);
-    await expect(page.getByText("桌面工作台", { exact: true })).toBeVisible();
-    await page.getByRole("tab", { name: "轮次时间线" }).click();
-    const times = await page
-      .locator("[data-trace-round]")
-      .first()
-      .locator(".trace-lane > :nth-child(2)")
-      .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().x));
-    expect(times.length).toBe(3);
-    expect(new Set(times).size).toBe(1);
-    await page.getByRole("tab", { name: "Token 分析" }).click();
-    await expect(page.getByRole("row")).toHaveCount(7);
+    await page.goto(trace + "design&theme=" + theme);
+    await expect(chooseRound(page, /第 6 轮/)).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(execution(page).locator("[aria-expanded=true]")).toHaveCount(
+      0,
+    );
+    await expect(page.getByRole("tab", { name: "Token 分析" })).toHaveCount(0);
+    await chooseRound(page, /第 5 轮/).click();
+    const failure = step(page, "读取架构索引");
+    await expect(failure).toHaveAttribute("aria-expanded", "true");
+    await expect(step(page, "查找替代入口")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(page.getByText("未找到文件", { exact: true })).toBeVisible();
+    await expect(failure.locator(".trace-step-mark")).toHaveClass(
+      /bg-danger-bg/,
+    );
+    await chooseRound(page, /第 3 轮/).click();
+    await fold(page, "用量详情").click();
+    await expect(
+      page.getByText("此分组没有可确认的 Token 用量。"),
+    ).toBeVisible();
     await page.setViewportSize({ width: 390, height: 720 });
-    await page.getByRole("button", { name: "选择轮次和步骤" }).click();
-    await expect(page.getByRole("searchbox")).toBeVisible();
+    const drawer = page.getByRole("button", { name: "选择轮次", exact: true });
+    await drawer.click();
+    await chooseRound(page, /第 6 轮/).click();
+    await expect(drawer).toHaveAttribute("aria-expanded", "false");
+    await expect(
+      page.getByRole("heading", { name: "用三句话总结仓库定位" }),
+    ).toBeFocused();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
   });
 }
 
-test("轮次分支复用文件树动效，支持反向切换和减少动态效果", async ({ page }) => {
-  await page.goto("/tests/visual/traceFixture.html?design");
-  const round = page.getByRole("button", {
-    name: "第 1 轮 · 启动一个子代理",
-    exact: true,
-  });
-  const branch = round.locator("..").locator(".tree-branch");
-  await expect(branch).toHaveAttribute("data-open", "false");
-  await round.click();
-  await expect(branch).toHaveCSS("transition-duration", /0.18s/);
-  await round.dispatchEvent("click");
-  await expect(branch).toHaveAttribute("inert", "");
-  await round.dispatchEvent("click");
-  await expect(branch.getByRole("button").first()).toBeVisible();
-  await expect(round.locator(".tree-chevron")).toHaveClass(/rotate-90/);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await round.click();
-  await expect(branch).toHaveCSS("transition-duration", "0s");
-  await expect(round.locator(".tree-chevron")).toHaveCSS(
-    "transition-duration",
-    "0s",
-  );
+test("工作台由新标签选择轨迹，切换前台会话会重新定位最新轮", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.goto(trace + "design&workbench");
+  await page.getByRole("button", { name: /轨迹/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "用三句话总结仓库定位" }),
+  ).toBeVisible();
+  await step(page, "整理仓库定位与入口").click();
+  await page.getByRole("button", { name: "切换示例会话" }).click();
+  await expect(
+    page.getByRole("heading", { name: "检查项目文件" }),
+  ).toBeVisible();
+  await expect(step(page, "整理仓库定位与入口")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "查看最新轮" })).toHaveCount(0);
 });

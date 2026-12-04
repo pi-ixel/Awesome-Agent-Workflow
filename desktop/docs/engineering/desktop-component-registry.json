@@ -1310,12 +1310,26 @@
   "plugins/trace/ui/StepDetail.tsx": {
     "definitions": {
       "状态与统计": ["Metrics"],
-      "内容与专用绘制": ["Content", "Fold", "Markdown", "StepDetail"]
+      "内容与专用绘制": [
+        "Content",
+        "Fold",
+        "Markdown",
+        "RoundConversation",
+        "StepDetail"
+      ]
     },
     "targets": ["import → react-markdown"]
   },
   "plugins/trace/ui/TraceAnalysis.tsx": {
-    "definitions": { "状态与统计": ["RoundTimeline", "TokenAnalysis"] },
+    "definitions": {
+      "状态与统计": ["RoundTimeline", "TokenAnalysis", "TraceUsage"]
+    },
+    "targets": []
+  },
+  "plugins/trace/ui/TraceEvidence.tsx": {
+    "definitions": {
+      "导航与列表": ["TraceEvidence", "TraceEvidence/agentRows"]
+    },
     "targets": []
   },
   "plugins/trace/ui/TraceFiles.tsx": {
@@ -1323,7 +1337,10 @@
     "targets": []
   },
   "plugins/trace/ui/TraceInspector.tsx": {
-    "definitions": { "布局与操纵": ["TraceInspector"] },
+    "definitions": {
+      "导航与列表": ["RoundSteps"],
+      "布局与操纵": ["TraceInspector"]
+    },
     "targets": []
   },
   "plugins/trace/ui/TracePanel.tsx": {

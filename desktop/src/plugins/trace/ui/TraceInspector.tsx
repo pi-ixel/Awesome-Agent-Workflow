@@ -1,22 +1,42 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TraceReader } from "../service.ts";
-import type { Step, TraceModel } from "../model/index.ts";
+import {
+  toolStatus,
+  type Agent,
+  type Step,
+  type TraceModel,
+} from "../model/index.ts";
 import { inspectRounds, type InspectorRound } from "../model/inspector.ts";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
+import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
-import { ArrowLeftIcon, ArrowRightIcon } from "../../../shared/ui/icons.tsx";
-import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import {
+  ArrowRightIcon,
+  BarChart3Icon,
+  BotIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CodeIcon,
+  FileIcon,
+  FolderGlyph,
+  TriangleAlertIcon,
+} from "../../../shared/ui/icons.tsx";
 import { StatusLabel } from "./TraceStatus.tsx";
 import { TraceTree } from "./TraceTree.tsx";
+import { RoundTimeline, TraceUsage } from "./TraceAnalysis.tsx";
 import {
-  RoundTimeline,
-  TokenAnalysis,
-  initialTokenOptions,
-} from "./TraceAnalysis.tsx";
-import { StepDetail } from "./StepDetail.tsx";
-import { AgentView } from "./AgentView.tsx";
-import { TraceFiles } from "./TraceFiles.tsx";
-export type TraceTab = "steps" | "timeline" | "tokens";
+  duration,
+  Fold,
+  RoundConversation,
+  StepDetail,
+} from "./StepDetail.tsx";
+import { TraceEvidence } from "./TraceEvidence.tsx";
+
+type Selection = { round: string; step?: string; tool?: string };
+
+function firstSelection(group: InspectorRound): Selection {
+  return { round: group.round.id, step: group.failedSteps[0]?.id };
+}
 
 export function TraceInspector({
   model,
@@ -24,8 +44,6 @@ export function TraceInspector({
   agentId,
   active,
   retries,
-  tab,
-  setTab,
   partial,
 }: {
   model: TraceModel;
@@ -33,124 +51,184 @@ export function TraceInspector({
   agentId: string;
   active?: ReadonlySet<string>;
   retries: Set<() => Promise<void>>;
-  tab: TraceTab;
-  setTab: (t: TraceTab) => void;
   partial: boolean;
 }) {
-  const groups = useMemo(
-    () => inspectRounds(model, agentId === "chrys"),
-    [model, agentId],
-  );
+  const isChrys = agentId === "chrys";
+  const groups = useMemo(() => inspectRounds(model, isChrys), [model, isChrys]);
   const agents = useMemo(
-    () => new Map(model.agents.map((a) => [a.file.name, a])),
-    [model],
+    () => new Map(model.agents.map((agent) => [agent.file.name, agent])),
+    [model.agents],
   );
-  const byRound = useMemo(
-    () => new Map(groups.map((g) => [g.round.id, g])),
-    [groups],
+  const last = groups.at(-1);
+  const latest = last?.round.id ? last : groups.at(-2);
+  const fallback = latest ?? groups.at(-1);
+  const [selection, setSelection] = useState(
+    () => fallback && firstSelection(fallback),
   );
-  const ordered = useMemo(() => groups.flatMap((g) => g.steps), [groups]);
-  const [selection, select] = useState<{
-    round: string;
-    step?: string;
-    focus?: string;
-  }>();
-  const group =
-    (selection && byRound.get(selection.round)) ??
-    (groups.at(-1)?.round.id ? groups.at(-1) : groups.at(-2)) ??
-    groups.at(-1);
-  const step =
-      group?.steps.find((s) => s.id === selection?.step) ?? group?.steps.at(-1),
-    child = step && agents.get(step.source);
-  const pos = step ? ordered.indexOf(step) : -1;
-  const remembered = useRef(new Map<string, string>()),
-    pane = useRef<HTMLDivElement>(null),
-    scroll = useRef({ steps: 0, timeline: 0, tokens: 0 });
-  const [drawer, setDrawer] = useState(false),
-    [files, setFiles] = useState(false),
-    [agent, setAgent] = useState(""),
-    [agentOpen, setAgentOpen] = useState(false);
-  const [tokenOptions, setTokenOptions] = useState(initialTokenOptions);
-  const [timelineLimit, setTimelineLimit] = useState(100);
-  const targetRound = useRef<string | undefined>(undefined);
-  const [timelineAnchor, setTimelineAnchor] = useState<string>();
+  const [seenLatest, setSeenLatest] = useState(latest?.round.id);
+  const group = groups.find((entry) => entry.round.id === selection?.round);
+  if (!group && fallback) {
+    setSelection(firstSelection(fallback));
+    setSeenLatest(latest?.round.id);
+  } else if (
+    latest &&
+    seenLatest != null &&
+    !groups.some((entry) => entry.round.id === seenLatest)
+  ) {
+    setSeenLatest(latest.round.id);
+  }
+  const hasNewRound = latest && group && latest.round.id !== seenLatest;
+  const step = group?.steps.find((entry) => entry.id === selection?.step);
+  const child = step && agents.get(step.source);
+  const [isTime, setTime] = useState(false);
+  const [isDrawerOpen, setDrawerOpen] = useState(false);
+  const [focusedAgent, setFocusedAgent] = useState<string>();
+  const remembered = useRef(new Map<string, string>());
+  const pane = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const evidence = useRef<HTMLDivElement>(null);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const timelineDetail = useRef<HTMLDivElement>(null);
   const drawerButton = useRef<HTMLButtonElement>(null);
+  const scroll = useRef({ steps: 0, time: 0 });
+  const nextFocus = useRef<
+    "round" | "step" | "timeDetail" | "evidence" | "restore"
+  >(undefined);
+  const detailId = useId();
+  const drawerId = useId();
+
   useLayoutEffect(() => {
-    const p = pane.current;
-    if (!p) return;
-    const target = targetRound.current;
-    if (tab === "timeline" && target != null) {
-      const node = Array.from(
-        p.querySelectorAll<HTMLElement>("[data-trace-round]"),
-      ).find((n) => n.dataset.traceRound === target);
-      if (node)
-        p.scrollTop +=
-          node.getBoundingClientRect().top - p.getBoundingClientRect().top;
-      targetRound.current = undefined;
-    } else p.scrollTop = scroll.current[tab];
-  }, [tab, selection]);
-  useLayoutEffect(() => {
-    if (step) remembered.current.set(step.round, step.id);
-  }, [step]);
-  const choose = (s: Step, focus?: string) => {
-    scroll.current.steps = 0;
-    select({ round: s.round, step: s.id, focus });
-    setDrawer(false);
-    setFiles(false);
-    setTab("steps");
+    const target = nextFocus.current;
+    nextFocus.current = undefined;
+    if (target === "restore" && pane.current) {
+      pane.current.scrollTop = scroll.current[isTime ? "time" : "steps"];
+    } else if (target === "round") {
+      if (pane.current) pane.current.scrollTop = 0;
+      title.current?.focus({ preventScroll: true });
+    } else if (
+      target === "step" ||
+      target === "timeDetail" ||
+      target === "evidence"
+    ) {
+      const node =
+        target === "step"
+          ? selectedRow.current
+          : target === "timeDetail"
+            ? timelineDetail.current
+            : evidence.current;
+      node?.scrollIntoView({ block: "nearest" });
+      node?.focus({ preventScroll: true });
+    }
+  }, [selection, isTime, focusedAgent]);
+
+  const pickRound = (entry: InspectorRound, restoreStep = false) => {
+    const rememberedStep = restoreStep
+      ? remembered.current.get(entry.round.id)
+      : undefined;
+    nextFocus.current = "round";
+    scroll.current = { steps: 0, time: 0 };
+    setSelection(
+      rememberedStep && entry.numbers.has(rememberedStep)
+        ? { round: entry.round.id, step: rememberedStep }
+        : firstSelection(entry),
+    );
+    setDrawerOpen(false);
+    setFocusedAgent(undefined);
+    if (entry === latest) setSeenLatest(entry.round.id);
   };
-  const jump = (g: InspectorRound) => {
-    const s =
-      g.steps.find((x) => x.id === remembered.current.get(g.round.id)) ??
-      g.steps[0];
-    if (s) choose(s);
-    else {
-      scroll.current.steps = 0;
-      select({ round: g.round.id });
-      setFiles(false);
-      setDrawer(false);
-      setTab("steps");
+  const choose = (entry: Step, tool?: string) => {
+    nextFocus.current = "step";
+    if (entry.round !== group?.round.id) {
+      scroll.current = { steps: 0, time: 0 };
+      setFocusedAgent(undefined);
+    }
+    remembered.current.set(entry.round, entry.id);
+    setSelection({ round: entry.round, step: entry.id, tool });
+    setTime(false);
+    setDrawerOpen(false);
+    if (entry.round === latest?.round.id) setSeenLatest(entry.round);
+  };
+  const selectTimeStep = (entry: Step) => {
+    nextFocus.current = "timeDetail";
+    remembered.current.set(entry.round, entry.id);
+    setSelection({
+      round: entry.round,
+      step: entry.id,
+      tool: step?.id === entry.id ? selection?.tool : undefined,
+    });
+  };
+  const openAgent = (id: string) => {
+    const agent = model.agents.find(
+      (entry) => entry.id === id || entry.file.name === id,
+    );
+    const entry =
+      agent?.steps.find((candidate) => candidate.round === group?.round.id) ??
+      agent?.steps[0];
+    if (entry) choose(entry);
+    else if (agent) {
+      nextFocus.current = "evidence";
+      setFocusedAgent(agent.id);
+      setSelection({ ...selection! });
     }
   };
-  const toTimeline = () => {
-    targetRound.current = group?.round.id;
-    setTimelineAnchor(group?.round.id);
-    setTab("timeline");
-  };
-  const stepNumber = (s: Step) => byRound.get(s.round)?.numbers.get(s.id) ?? 0;
-  const narrowClose = () => {
-    setDrawer(false);
+  const closeDrawer = () => {
+    setDrawerOpen(false);
     drawerButton.current?.focus();
   };
+  const openDetail = step && (
+    <StepDetail
+      key={JSON.stringify([step.id, selection?.tool])}
+      step={step}
+      childUser={child?.user}
+      reader={reader}
+      retries={retries}
+      focus={selection?.tool}
+      active={active}
+      isChrys={isChrys}
+      onAgent={openAgent}
+    />
+  );
+  const span =
+    group && group.end >= group.start
+      ? duration(group.end - group.start)
+      : undefined;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col @min-[40rem]/trace:flex-row">
-      <ActionButton
-        ref={drawerButton}
-        tone="ghost"
-        size="compact"
-        className="m-1 self-start @min-[40rem]/trace:hidden"
-        aria-expanded={drawer}
-        aria-label="选择轮次和步骤"
-        onClick={() => setDrawer(!drawer)}
-      >
-        {group?.label ?? "轮次"}
-        {step && " · 步骤 " + stepNumber(step) + "/" + group?.steps.length} ⌄
-      </ActionButton>
-      {drawer && (
+      <div className="shrink-0 border-b border-line bg-surface px-2 @min-[40rem]/trace:hidden">
+        <ActionButton
+          ref={drawerButton}
+          tone="ghost"
+          size="compact"
+          trailingIcon={<ChevronDownIcon />}
+          className="max-w-full"
+          labelOverflow="truncate"
+          data-hint={group?.round.title}
+          aria-expanded={isDrawerOpen}
+          aria-controls={drawerId}
+          aria-label="选择轮次"
+          onClick={() => setDrawerOpen(!isDrawerOpen)}
+        >
+          {group
+            ? group.label + (group.round.id ? " · " + group.round.title : "")
+            : "轮次"}
+        </ActionButton>
+      </div>
+      {isDrawerOpen && (
         <ActionButton
           tone="ghost"
-          aria-label="关闭轮次树"
+          aria-label="关闭轮次选择"
           className="absolute inset-0 z-10 bg-overlay-shade/30 @min-[40rem]/trace:hidden"
-          onClick={narrowClose}
+          onClick={closeDrawer}
         />
       )}
       <aside
-        data-glass-layer={drawer ? "floating" : "chrome"}
-        aria-label="轨迹轮次树"
-        onKeyDown={(e) => {
-          if (e.key === "Escape") narrowClose();
+        id={drawerId}
+        data-glass-layer={isDrawerOpen ? "floating" : "chrome"}
+        aria-label="会话轮次"
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && isDrawerOpen) closeDrawer();
         }}
-        className={`${drawer ? "absolute inset-y-0 left-0 z-20 flex w-4/5 max-w-72" : "hidden"} min-h-0 flex-col border-r border-line bg-surface @min-[40rem]/trace:static @min-[40rem]/trace:flex @min-[40rem]/trace:w-[clamp(12.5rem,24%,16.375rem)] @min-[40rem]/trace:shrink-0`}
+        className={`${isDrawerOpen ? "absolute inset-y-0 left-0 z-20 flex w-4/5 max-w-72" : "hidden"} min-h-0 flex-col border-r border-line bg-surface @min-[40rem]/trace:static @min-[40rem]/trace:flex @min-[40rem]/trace:w-[clamp(11rem,24%,15rem)] @min-[40rem]/trace:shrink-0`}
       >
         <TraceTree
           groups={groups}
@@ -158,146 +236,287 @@ export function TraceInspector({
           selected={group}
           step={step}
           choose={choose}
-          jump={jump}
+          jump={pickRound}
         />
       </aside>
-      <div
-        key={tab}
-        ref={pane}
-        onScroll={(e) => {
-          scroll.current[tab] = e.currentTarget.scrollTop;
-        }}
-        className="trace-canvas min-h-0 min-w-0 flex-1 overflow-auto px-3 py-4 @min-[40rem]/trace:px-[clamp(1rem,3cqw,2.5rem)] @min-[40rem]/trace:pt-6 @min-[40rem]/trace:pb-8"
-      >
-        <div className="mx-auto max-w-[52.5rem] space-y-3 text-ui-sm">
-          {tab === "steps" && (
-            <>
-              <div className="flex flex-wrap items-center gap-2 text-ui-caption text-ink-mute">
-                <span>
-                  {group?.label ?? "暂无轮次"}
-                  {step &&
-                    " · 步骤 " + stepNumber(step) + "/" + group?.steps.length}
-                  {child && " · " + (child.file.meta?.agentType ?? child.id)}
-                  {group?.round.compressed && " · 上下文已压缩"}
-                </span>
-                {step?.status && <StatusLabel status={step.status} />}
-                <div className="ml-auto flex gap-1">
-                  <IconButton
-                    appearance="toolbar"
-                    iconSize="standard"
-                    aria-label="上一步"
-                    className="flex items-center justify-center rounded-control border border-line bg-surface disabled:opacity-40"
-                    disabled={pos <= 0}
-                    onClick={() => choose(ordered[pos - 1]!)}
-                  >
-                    <ArrowLeftIcon />
-                  </IconButton>
-                  <IconButton
-                    appearance="toolbar"
-                    iconSize="standard"
-                    aria-label="下一步"
-                    className="flex items-center justify-center rounded-control border border-line bg-surface disabled:opacity-40"
-                    disabled={pos < 0 || pos >= ordered.length - 1}
-                    onClick={() => choose(ordered[pos + 1]!)}
-                  >
-                    <ArrowRightIcon />
-                  </IconButton>
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {hasNewRound && (
+          <div className="absolute top-3 right-4 z-1 @min-[40rem]/trace:top-5 @min-[40rem]/trace:right-[clamp(1rem,3cqw,2.5rem)]">
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              trailingIcon={<ArrowRightIcon />}
+              onClick={() => pickRound(latest)}
+            >
+              查看最新轮
+            </ActionButton>
+          </div>
+        )}
+        <span className="sr-only" role="status">
+          {hasNewRound ? "轨迹有新一轮记录" : ""}
+        </span>
+        <div
+          ref={pane}
+          className="trace-canvas min-h-0 min-w-0 flex-1 overflow-auto px-3 py-4 @min-[40rem]/trace:px-[clamp(1rem,3cqw,2.5rem)] @min-[40rem]/trace:py-6"
+        >
+          {!group ? (
+            <p className="text-ui-sm text-ink-mute">暂无轮次记录。</p>
+          ) : (
+            <div className="mx-auto max-w-[52.5rem] space-y-3 text-ui-sm">
+              <header className="space-y-2 border-b border-line pb-4">
+                <div className="flex min-h-6 items-center">
+                  <span className="text-ui-caption font-medium text-ink-mute">
+                    {group.round.id ? group.label : "会话轨迹"}
+                  </span>
                 </div>
-              </div>
-              {group &&
-                agentId === "chrys" &&
-                group.round.user &&
-                !group.steps.length &&
-                !model.agents.some((a) => a.round === group.round.id) && (
+                <h2
+                  ref={title}
+                  tabIndex={-1}
+                  className="break-words text-ui-settings-title font-semibold leading-tight tracking-tight"
+                >
+                  {group.round.id ? group.round.title : "未归属"}
+                </h2>
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-caption tabular-nums text-ink-mute">
+                  {span && <span>记录跨度 {span}</span>}
+                  <span>{group.steps.length} 个步骤</span>
+                  {group.failedSteps.length > 0 && (
+                    <span className="inline-flex items-center gap-1 text-danger-ink">
+                      <TriangleAlertIcon aria-hidden className="ui-icon-14" />
+                      {group.failedSteps.length} 个步骤含失败
+                    </span>
+                  )}
+                  {group.round.compressed && <span>上下文已压缩</span>}
+                </p>
+              </header>
+              <section aria-label="执行过程" className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold">执行过程</h3>
+                  {group.steps.length > 0 && (
+                    <ActionButton
+                      tone="ghost"
+                      size="compact"
+                      leadingIcon={<BarChart3Icon />}
+                      onClick={() => {
+                        scroll.current[isTime ? "time" : "steps"] =
+                          pane.current?.scrollTop ?? 0;
+                        nextFocus.current = "restore";
+                        setTime(!isTime);
+                      }}
+                    >
+                      {isTime ? "按步骤查看" : "按时间查看"}
+                    </ActionButton>
+                  )}
+                </div>
+                {group.round.user && !group.steps.length && (
                   <p className="text-ink-mute">
                     这轮只保存了对话，没有执行步骤记录。
                   </p>
                 )}
-              <StepDetail
-                key={JSON.stringify([
-                  step?.id,
-                  group?.round.id,
-                  selection?.focus,
-                ])}
-                user={group?.round.user}
-                childUser={child?.user}
-                step={step}
+                {isTime && group.steps.length > 0 ? (
+                  <>
+                    <RoundTimeline
+                      key={group.round.id}
+                      group={group}
+                      agents={agents}
+                      selected={step}
+                      choose={selectTimeStep}
+                    />
+                    {openDetail && (
+                      <div
+                        ref={timelineDetail}
+                        tabIndex={-1}
+                        className="rounded-control border border-line bg-surface p-3"
+                      >
+                        <h4 className="mb-2 font-semibold">{step?.title}</h4>
+                        {openDetail}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <RoundSteps
+                    key={group.round.id}
+                    group={group}
+                    agents={agents}
+                    active={active}
+                    step={step}
+                    select={(entry) => {
+                      if (entry !== step)
+                        remembered.current.set(entry.round, entry.id);
+                      setSelection({
+                        round: entry.round,
+                        step: entry === step ? undefined : entry.id,
+                      });
+                    }}
+                    selectedRow={selectedRow}
+                    detailId={detailId}
+                  >
+                    {openDetail}
+                  </RoundSteps>
+                )}
+              </section>
+              <RoundConversation
+                key={group.round.id}
+                user={group.round.user}
+                replies={group.round.replies}
                 reader={reader}
                 retries={retries}
-                replies={child ? undefined : group?.round.replies}
-                focus={selection?.focus}
-                active={active}
-                onTimeline={toTimeline}
-                isChrys={agentId === "chrys"}
-                onAgent={(id) => {
-                  setAgent(id);
-                  setAgentOpen(true);
-                  toTimeline();
-                }}
               />
-              <TextLink aria-expanded={files} onClick={() => setFiles(!files)}>
-                按文件查看
-              </TextLink>
-              {files && (
-                <TraceFiles
-                  model={model}
-                  active={active}
-                  agentId={agentId}
-                  choose={choose}
-                  stepNumber={stepNumber}
-                  roundName={(id) => byRound.get(id)?.label ?? "未归属"}
-                />
-              )}
-            </>
-          )}
-          {tab === "timeline" && (
-            <>
-              <h3 className="text-ui-xl font-semibold">轮次执行时间线</h3>
-              {groups
-                .filter(
-                  (g, i) => i < timelineLimit || g.round.id === timelineAnchor,
-                )
-                .map((g) => (
-                  <RoundTimeline
-                    key={g.round.id}
-                    group={g}
-                    agents={agents}
-                    selected={step}
+              <div ref={evidence} tabIndex={-1}>
+                <Fold
+                  key={JSON.stringify([group.round.id, focusedAgent])}
+                  section
+                  initial={!!focusedAgent}
+                  title={
+                    <>
+                      <FolderGlyph className="ui-icon-14 text-ink-mute" />
+                      文件与子代理
+                    </>
+                  }
+                >
+                  <TraceEvidence
+                    model={model}
+                    round={group.round.id}
+                    roundName={(id) =>
+                      groups.find((entry) => entry.round.id === id)?.label ??
+                      "未归属"
+                    }
+                    active={active}
+                    isChrys={isChrys}
                     choose={choose}
+                    focusedAgent={focusedAgent}
                   />
-                ))}
-              {groups.length > timelineLimit && (
-                <TextLink onClick={() => setTimelineLimit(timelineLimit + 100)}>
-                  显示更多轮次
-                </TextLink>
-              )}
-              <TextLink
-                aria-expanded={agentOpen}
-                onClick={() => setAgentOpen(!agentOpen)}
-              >
-                子代理泳道与上下文
-              </TextLink>
-              {agentOpen && (
-                <AgentView
-                  model={model}
-                  selected={agent}
-                  select={setAgent}
-                  go={choose}
-                />
-              )}
-            </>
-          )}
-          {tab === "tokens" && (
-            <TokenAnalysis
-              groups={groups}
-              jump={jump}
-              partial={partial}
-              options={tokenOptions}
-              setOptions={setTokenOptions}
-            />
+                </Fold>
+                <Fold section title="用量详情">
+                  <TraceUsage
+                    group={group}
+                    groups={groups}
+                    partial={partial}
+                    isMissingMetrics={!isChrys && !model.hasMetrics}
+                    jump={(entry) => pickRound(entry, true)}
+                  />
+                </Fold>
+              </div>
+            </div>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+function RoundSteps({
+  group,
+  agents,
+  active,
+  step,
+  select,
+  selectedRow,
+  detailId,
+  children,
+}: {
+  group: InspectorRound;
+  agents: Map<string, Agent>;
+  active?: ReadonlySet<string>;
+  step?: Step;
+  select: (step: Step) => void;
+  selectedRow: React.RefObject<HTMLButtonElement | null>;
+  detailId: string;
+  children: React.ReactNode;
+}) {
+  const [limit, setLimit] = useState(100);
+  const failures = useMemo(
+    () => new Set(group.failedSteps),
+    [group.failedSteps],
+  );
+  return (
+    <>
+      {group.steps.length > 0 && (
+        <div className="trace-step-rail">
+          {group.steps
+            .filter((entry, index) => index < limit || entry === step)
+            .map((entry) => {
+              const isOpen = entry === step;
+              const agent = agents.get(entry.source);
+              const failed = failures.has(entry);
+              const tool =
+                !entry.rows.length && entry.tools.length === 1
+                  ? entry.tools[0]
+                  : undefined;
+              const ms = entry.metric?.duration_ms ?? tool?.duration;
+              const status = failed
+                ? "failed"
+                : (entry.status ?? (tool && toolStatus(tool, active)));
+              return (
+                <div
+                  key={entry.id}
+                  className="trace-step-row border-b border-line last:border-b-0"
+                >
+                  <NavigationRow
+                    ref={isOpen ? selectedRow : undefined}
+                    aria-expanded={isOpen}
+                    aria-controls={isOpen ? detailId : undefined}
+                    aria-label={entry.title}
+                    className="min-h-12 px-1 py-2"
+                    onClick={() => select(entry)}
+                  >
+                    <span
+                      aria-hidden
+                      className={`trace-step-mark ${failed ? "bg-danger-bg text-danger-ink" : agent ? "trace-agent-mark text-subagent-purple" : "bg-info-bg text-info-ink"}`}
+                    >
+                      {failed ? (
+                        <TriangleAlertIcon className="ui-icon-14" />
+                      ) : agent ? (
+                        <BotIcon className="ui-icon-14" />
+                      ) : tool ? (
+                        <CodeIcon className="ui-icon-14" />
+                      ) : (
+                        <FileIcon className="ui-icon-14" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block break-words font-medium">
+                        {entry.title}
+                      </span>
+                      <span
+                        className={`block break-words text-ui-caption ${agent ? "text-subagent-purple" : "text-ink-mute"}`}
+                      >
+                        {agent
+                          ? "子代理 · " +
+                            (agent.file.meta?.agentType ?? agent.id)
+                          : "主代理"}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right text-ui-caption tabular-nums text-ink-mute">
+                      {status && status !== "success" && (
+                        <StatusLabel status={status} />
+                      )}
+                      {ms != null && (
+                        <span className="block">
+                          {duration(ms, tool?.approx)}
+                        </span>
+                      )}
+                    </span>
+                    <ChevronRightIcon
+                      aria-hidden
+                      className={`ui-icon-14 shrink-0 text-ink-mute ${isOpen ? "rotate-90" : ""}`}
+                    />
+                  </NavigationRow>
+                  {isOpen && (
+                    <div
+                      id={detailId}
+                      className="mb-2 rounded-control border border-line bg-surface p-3"
+                    >
+                      {children}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+      )}
+      {group.steps.length > limit && (
+        <TextLink onClick={() => setLimit(limit + 100)}>显示更多步骤</TextLink>
+      )}
+    </>
   );
 }

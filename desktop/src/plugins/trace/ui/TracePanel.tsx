@@ -1,19 +1,13 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import type { TraceTarget } from "../../../contracts/trace/types.ts";
 import type { ProjectService, SessionTarget } from "../../project/service.ts";
-import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import { ActivityIcon } from "../../../shared/ui/icons.tsx";
 import { RefreshButton } from "../../../shared/ui/controls/RefreshButton.tsx";
 import type { TraceService, TraceView } from "../service.ts";
-import { TraceInspector, type TraceTab } from "./TraceInspector.tsx";
+import { TraceInspector } from "./TraceInspector.tsx";
 
 import "./inspector.css";
 
-const tabs = [
-  { value: "steps", label: "步骤详情" },
-  { value: "timeline", label: "轮次时间线" },
-  { value: "tokens", label: "Token 分析" },
-] as const;
 export function TracePanel({
   target,
   visible,
@@ -33,8 +27,7 @@ export function TracePanel({
     [service, cwd, sessionId, agentId],
   );
   const [view, setView] = useState<TraceView>(),
-    [error, setError] = useState(""),
-    [tab, setTab] = useState<TraceTab>("steps");
+    [error, setError] = useState("");
   const [detailRetries] = useState(() => new Set<() => Promise<void>>());
   const generation = useRef(0);
   const activeRead = useRef<Promise<void> | undefined>(undefined);
@@ -98,23 +91,15 @@ export function TracePanel({
     >
       <header
         data-glass-layer="chrome"
-        className="trace-toolbar grid shrink-0 items-center gap-2 border-b border-line bg-surface px-3 @min-[40rem]/trace:px-4"
+        className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 py-1 @min-[40rem]/trace:px-4"
       >
         <span
-          className="hidden items-center gap-2 text-ui-base font-semibold @min-[40rem]/trace:flex"
+          className="flex items-center gap-2 text-ui-sm font-medium text-ink-mute"
           data-hint={target.title || sessionId}
         >
           <ActivityIcon className="ui-icon-16 text-info-ink" />
-          Agent Trace
+          轨迹
         </span>
-        <SegmentedControl
-          appearance="quiet"
-          tabs
-          groupLabel="轨迹视图"
-          value={tab}
-          options={tabs}
-          onChange={setTab}
-        />
         <div className="justify-self-end">
           <RefreshButton
             onRefresh={async () => {
@@ -125,14 +110,6 @@ export function TracePanel({
           />
         </div>
       </header>
-      {agentId !== "chrys" &&
-        view &&
-        !view.missing &&
-        !view.model.hasMetrics && (
-          <p className="px-3 pt-2 text-ui-caption text-ink-mute">
-            本地轨迹 · 此会话没有观测指标文件
-          </p>
-        )}
       {view?.partial && (
         <p role="status" className="px-3 py-2 text-ui-sm text-warn-ink">
           部分轨迹可用，有记录缺损或达到读取上限。
@@ -159,8 +136,6 @@ export function TracePanel({
           agentId={agentId ?? "codeagent"}
           active={active}
           retries={detailRetries}
-          tab={tab}
-          setTab={setTab}
           partial={view.partial}
         />
       )}
