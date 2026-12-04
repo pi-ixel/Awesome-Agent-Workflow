@@ -50,37 +50,6 @@ import type {
 /** 最近打开列表上限。 */
 const RECENT_LIMIT = 8;
 
-/**
- * 「不进入最近项目」的路径前缀（由工具中心注册）。
- *
- * 工具项目是 AI 按需求生成的小工具，归工具中心自己管；如果它们也进最近
- * 项目，8 条上限很快被一堆生成物占满，真正的代码项目反而在侧栏里找不到。
- * 只影响最近列表，不影响当前打开的项目本身。
- */
-let recentExclusions: readonly string[] = [];
-
-export function setRecentExclusions(prefixes: readonly string[]): void {
-  recentExclusions = prefixes.map((prefix) => pathKey(prefix));
-}
-
-function excludedFromRecent(path: string): boolean {
-  if (!recentExclusions.length) return false;
-  const key = pathKey(path);
-  return recentExclusions.some((prefix) => key === prefix || key.startsWith(`${prefix}/`));
-}
-
-/**
- * 「不进入最近项目」的判定（导出给侧栏树用）。
- *
- * 工具项目的目录被排除出最近列表后，它们上面的会话在项目树里就没有了
- * 落点——用户点「继续开发」新开的会话在侧栏完全不可见，只能看到时间上
- * 巧合的其他项目会话行，点了就切进错误的会话。树据此把「有会话记录且
- * 被排除」的路径渲染成「工具项目」分区，会话重新可见（Z-21）。
- */
-export function isExcludedFromRecent(path: string): boolean {
-  return excludedFromRecent(path);
-}
-
 /** localStorage 持久化键（带版本号，形状变更时升版本）。 */
 const STORAGE_KEY = "aaw-desktop/workspace/v1";
 
@@ -276,7 +245,6 @@ function withRecentEntry(
   configured?: WorkspaceSnapshot["projectFolders"],
   lastOpenedAt = new Date().toISOString(),
 ): readonly WorkspaceEntry[] {
-  if (excludedFromRecent(path)) return recent;
   const key = pathKey(path);
   if (recent.some((entry) => pathKey(entry.path) === key)) {
     return recent.map((entry) =>
@@ -337,6 +305,8 @@ export function workspaceCommands(source: ReadonlySnapshot<WorkspaceStoreState>)
     toggleSessionStarred,
     dismissConnectError,
     hydrateFromStorage,
+    backfillWorkspaces,
+    relocateSessionPins,
     updateProjectFolders,
     renameProject,
     restoreRemovedProject,
@@ -345,6 +315,8 @@ export function workspaceCommands(source: ReadonlySnapshot<WorkspaceStoreState>)
   return {
     findProjectByFolders: (primary: string, related: readonly string[], except?: string) =>
       findProjectByFolders(source.getState(), primary, related, except),
+    backfillWorkspaces,
+    relocateSessionPins,
     updateProjectFolders,
     renameProject,
     restoreRemovedProject,
@@ -361,11 +333,6 @@ export function workspaceCommands(source: ReadonlySnapshot<WorkspaceStoreState>)
       setToolPaths({ ...toolPaths, ...paths });
     },
     reloadWorkspacePreferences: hydrateFromStorage,
-    /**
-     * 注册「不进入最近项目」的路径前缀。工具中心用它在拿到工具项目根目录后
-     * 调用一次，避免 AI 生成的工具把侧栏 8 条最近项目挤满。
-     */
-    setRecentExclusions,
   };
 }
 
@@ -445,6 +412,90 @@ export function createWorkspaceStore(
       set(plan.apply);
       persistWorkspace();
       return plan.target;
+    },
+
+    backfillWorkspaces: (entries) => {
+      if (signal.aborted || !entries.length) return [];
+      const added: string[] = [];
+      set((state) => {
+        const known = new Set(knownWorkspacePaths(state).map(pathKey));
+        const removed = new Set(
+          state.removedProjects.map((entry) => pathKey(entry.path)),
+        );
+        const nextEntries: WorkspaceEntry[] = [];
+        const nextFolders: Record<string, ProjectFolders> = {
+          ...state.projectFolders,
+        };
+        const fallbackAt = new Date().toISOString();
+        for (const item of entries) {
+          const trimmed = item.path.trim();
+          if (!trimmed || !isAbsolutePath(trimmed)) continue;
+          const key = pathKey(trimmed);
+          if (known.has(key) || removed.has(key)) continue;
+          known.add(key);
+          added.push(trimmed);
+          const parsedTime = item.lastOpenedAt
+            ? Date.parse(item.lastOpenedAt)
+            : NaN;
+          nextEntries.push({
+            path: trimmed,
+            lastOpenedAt: Number.isNaN(parsedTime)
+              ? fallbackAt
+              : item.lastOpenedAt!,
+          });
+          nextFolders[key] ??= { name: "", relatedPaths: [] };
+        }
+        if (!nextEntries.length) return state;
+        nextEntries.sort((a, b) =>
+          b.lastOpenedAt.localeCompare(a.lastOpenedAt),
+        );
+        return {
+          recentWorkspaces: [...state.recentWorkspaces, ...nextEntries],
+          projectFolders: nextFolders,
+        };
+      });
+      if (added.length) persistWorkspace();
+      return added;
+    },
+
+    relocateSessionPins: (from, to) => {
+      if (signal.aborted) return;
+      const fromKey = pathKey(from);
+      const toKey = pathKey(to);
+      if (!fromKey || !toKey || fromKey === toKey) return;
+      const rewritePins = (list: readonly string[]): readonly string[] => {
+        let changed = false;
+        const seen = new Set<string>();
+        const out: string[] = [];
+        for (const key of list) {
+          const parsed = parseSessionPinKey(key);
+          const next =
+            parsed && parsed.path === fromKey
+              ? sessionPinKey(to, parsed.sessionId, parsed.agentKey)
+              : key;
+          if (next !== key) changed = true;
+          if (!seen.has(next)) {
+            seen.add(next);
+            out.push(next);
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? out : list;
+      };
+      let updated = false;
+      set((state) => {
+        const pinnedSessions = rewritePins(state.pinnedSessions);
+        const starredSessions = rewritePins(state.starredSessions);
+        if (
+          pinnedSessions === state.pinnedSessions &&
+          starredSessions === state.starredSessions
+        )
+          return state;
+        updated = true;
+        return { pinnedSessions, starredSessions };
+      });
+      if (updated) persistWorkspace();
     },
 
     updateProjectFolders: (path, folders) => {
@@ -638,8 +689,7 @@ export function createWorkspaceStore(
         return;
       }
       set((state) => ({
-        recentWorkspaces: (persisted.recent ?? state.recentWorkspaces)
-          .filter((entry) => !excludedFromRecent(entry.path)),
+        recentWorkspaces: persisted.recent ?? state.recentWorkspaces,
         removedProjects: persisted.removedProjects ?? [],
         pinnedPaths: persisted.favorites ?? state.pinnedPaths,
         pinnedSessions: persisted.pinnedSessions ?? state.pinnedSessions,

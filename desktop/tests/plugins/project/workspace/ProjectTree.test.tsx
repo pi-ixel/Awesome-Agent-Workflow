@@ -20,7 +20,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ProjectTree } from "../../../../src/plugins/project/ui/ProjectTree.tsx";
 import { useProject } from "../../../../src/plugins/project/ui/bindings/projectView.tsx";
 import type { ProjectExtension } from "../../../../src/plugins/project/service.ts";
-import { setRecentExclusions } from "../../../../src/plugins/project/workspace/workspaceStore.ts";
 import { createTestWorkspace } from "../../../helpers/workspace.ts";
 const useWorkspaceStore = createTestWorkspace();
 
@@ -880,94 +879,104 @@ describe("异步列表状态", () => {
   });
 });
 
-describe("ProjectTree 工具项目分区（Z-21）", () => {
+describe("ProjectTree 工具项目归入普通「项目」分区与升级兼容/移除回归", () => {
   const TOOL_ROOT = "C:/users/u/appdata/roaming/tools/projects";
   const TOOL = `${TOOL_ROOT}/owner-1/quick-notes`;
   const TOOL_OTHER = `${TOOL_ROOT}/owner-1/json-formatter`;
 
-  /** 工具项目目录被排除出最近列表；目录里的会话按路径回填进目录。 */
-  function seedToolSessions(): void {
-    setRecentExclusions([TOOL_ROOT]);
-    useWorkspaceStore.setState({
-      recentWorkspaces: [{ path: PATH, lastOpenedAt: "2026-10-20T10:00:00Z" }],
-      pinnedPaths: [],
-    });
+  it("工具开发目录直接挂在普通「项目」分组下，不再单独渲染「工具项目」分组", () => {
+    useWorkspaceStore.getState().registerProject(PATH, { name: "", relatedPaths: [] });
+    useWorkspaceStore.getState().registerProject(TOOL, { name: "", relatedPaths: [] });
     indexes.catalog.setState({
       sessionsByPath: {
-        [PATH]: [{ id: "s-1", title: "项目会话", updatedAt: null }],
-        [TOOL]: [
-          { id: "t-1", title: "工具会话", updatedAt: "2026-10-22T10:00:00Z" },
-        ],
-        [TOOL_OTHER]: [
-          { id: "t-2", title: "旧工具会话", updatedAt: "2026-10-21T10:00:00Z" },
-        ],
+        [PATH]: [{ id: "s-1", title: "项目会话", updatedAt: "2026-10-20T10:00:00Z" }],
+        [TOOL]: [{ id: "t-1", title: "工具会话", updatedAt: "2026-10-22T10:00:00Z" }],
       },
     });
-  }
-
-  it("有会话记录的排除路径在「工具项目」分区渲染，会话可点；不进「项目」分区", () => {
-    seedToolSessions();
     render(<ProjectTree />, { wrapper: fixture.Wrapper });
-    const section = screen.getByLabelText("工具项目");
-    expect(getByHint(section, TOOL)).toBeInTheDocument();
-    expect(getByHint(section, TOOL_OTHER)).toBeInTheDocument();
-    expect(
-      within(section).getByRole("button", { name: "工具会话" }),
-    ).toBeEnabled();
-    // 正常项目仍在「项目」分区；工具路径不在那里重复出现
-    expect(getByHint(screen.getByLabelText("项目"), PATH)).toBeInTheDocument();
+    expect(screen.queryByLabelText("工具项目")).not.toBeInTheDocument();
+    const projectSection = screen.getByLabelText("项目");
+    expect(getByHint(projectSection, PATH)).toBeInTheDocument();
+    expect(getByHint(projectSection, TOOL)).toBeInTheDocument();
+    expect(within(projectSection).getByRole("button", { name: "工具会话" })).toBeEnabled();
+  });
+
+  it("旧版升级静默回填（backfillWorkspaces）：保留全部旧会话、不抢当前选中焦点、超过 8 个项目互不挤占", () => {
+    // 先放 8 个普通项目并选中第一个项目
+    for (let i = 1; i <= 8; i += 1) {
+      useWorkspaceStore.getState().registerProject(`D:/dev/repo-${i}`, {
+        name: "",
+        relatedPaths: [],
+      });
+    }
+    useWorkspaceStore.getState().selectWorkspace("D:/dev/repo-1");
+    useWorkspaceStore.getState().openWorkspace("D:/dev/repo-1");
+
+    indexes.catalog.setState({
+      sessionsByPath: {
+        [TOOL]: [{ id: "t-1", title: "旧版遗留工具会话", updatedAt: "2026-10-22T10:00:00Z" }],
+        [TOOL_OTHER]: [{ id: "t-2", title: "更早工具会话", updatedAt: "2026-10-21T10:00:00Z" }],
+      },
+    });
+
+    const added = useWorkspaceStore.getState().backfillWorkspaces([
+      { path: TOOL_OTHER, lastOpenedAt: "2026-10-21T10:00:00Z" },
+      { path: TOOL, lastOpenedAt: "2026-10-22T10:00:00Z" },
+    ]);
+    expect(added).toEqual([TOOL_OTHER, TOOL]);
+    // 不抢占用户当前选中的项目焦点
+    expect(useWorkspaceStore.getState().selectedPath).toBe("D:/dev/repo-1");
+    expect(useWorkspaceStore.getState().activePath).toBe("D:/dev/repo-1");
+    // 8 个普通项目 + 2 个迁移工具项目共 10 个，谁也没被 RECENT_LIMIT=8 挤掉
+    expect(useWorkspaceStore.getState().recentWorkspaces).toHaveLength(10);
+
+    render(<ProjectTree />, { wrapper: fixture.Wrapper });
+    expect(screen.queryByLabelText("工具项目")).not.toBeInTheDocument();
+    const projectSection = screen.getByLabelText("项目");
+    expect(getByHint(projectSection, TOOL)).toBeInTheDocument();
+    expect(getByHint(projectSection, TOOL_OTHER)).toBeInTheDocument();
+    expect(within(projectSection).getByRole("button", { name: "旧版遗留工具会话" })).toBeEnabled();
+  });
+
+  it("在侧栏对工具项目执行「从列表移除」后立即消失，且即使 sessionsByPath 仍有历史会话也不会复活", async () => {
+    const user = userEvent.setup();
+    fixture.register({
+      sessions: indexes,
+      projects: {
+        workspace: useWorkspaceStore,
+        removeProject: async (path) => {
+          await useWorkspaceStore.getState().removeFromRecent(path);
+          return true;
+        },
+      },
+    });
+    useWorkspaceStore.getState().registerProject(PATH, { name: "", relatedPaths: [] });
+    useWorkspaceStore.getState().registerProject(TOOL, { name: "", relatedPaths: [] });
+    indexes.catalog.setState({
+      sessionsByPath: {
+        [PATH]: [{ id: "s-1", title: "项目会话", updatedAt: "2026-10-20T10:00:00Z" }],
+        [TOOL]: [{ id: "t-1", title: "工具会话", updatedAt: "2026-10-22T10:00:00Z" }],
+      },
+    });
+
+    render(<ProjectTree />, { wrapper: fixture.Wrapper });
+    const projectSection = screen.getByLabelText("项目");
+    const toolRow = getByHint(projectSection, TOOL).closest("li")!;
+    await user.click(within(toolRow).getByRole("button", { name: "更多操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "从列表移除" }));
+    await user.click(await screen.findByRole("button", { name: "确认移除" }));
+
+    await waitFor(() => {
+      expect(queryByHint(screen.getByLabelText("项目"), TOOL)).not.toBeInTheDocument();
+    });
+    expect(screen.queryByLabelText("工具项目")).not.toBeInTheDocument();
+
+    // 模拟重启或刷新再次触发 backfillWorkspaces：因为已在 removedProjects 中，绝不会复活
+    const reAdded = useWorkspaceStore.getState().backfillWorkspaces([
+      { path: TOOL, lastOpenedAt: "2026-10-22T10:00:00Z" },
+    ]);
+    expect(reAdded).toEqual([]);
     expect(queryByHint(screen.getByLabelText("项目"), TOOL)).not.toBeInTheDocument();
-    setRecentExclusions([]);
-  });
-
-  it("排序 = 最新会话 updatedAt 倒序（刚动过的工具在前）", () => {
-    seedToolSessions();
-    const { container } = render(<ProjectTree />, { wrapper: fixture.Wrapper });
-    const rows = getAllByHint(container.querySelector('[aria-label="工具项目"]')!, /quick-notes|json-formatter/)
-      .map((el) => el.getAttribute("data-hint"));
-    expect(rows).toEqual([TOOL, TOOL_OTHER]);
-    setRecentExclusions([]);
-  });
-
-  it("没有被排除的会话路径时分区不渲染", () => {
-    setRecentExclusions([TOOL_ROOT]);
-    useWorkspaceStore.setState({
-      recentWorkspaces: [{ path: PATH, lastOpenedAt: "2026-10-20T10:00:00Z" }],
-    });
-    indexes.catalog.setState({
-      sessionsByPath: { [PATH]: [{ id: "s-1", title: "项目会话", updatedAt: null }] },
-    });
-    render(<ProjectTree />, { wrapper: fixture.Wrapper });
-    expect(screen.queryByLabelText("工具项目")).not.toBeInTheDocument();
-    setRecentExclusions([]);
-  });
-
-  it("排除前缀未注册（启动早期）时按普通路径处理，不出分区", () => {
-    useWorkspaceStore.setState({ recentWorkspaces: [] });
-    indexes.catalog.setState({
-      sessionsByPath: {
-        [TOOL]: [{ id: "t-1", title: "工具会话", updatedAt: null }],
-      },
-    });
-    render(<ProjectTree />, { wrapper: fixture.Wrapper });
-    expect(screen.queryByLabelText("工具项目")).not.toBeInTheDocument();
-    setRecentExclusions([]);
-  });
-
-  it("只有工具会话、没有普通项目时，不再显示「还没有项目」指引", () => {
-    setRecentExclusions([TOOL_ROOT]);
-    useWorkspaceStore.setState({ recentWorkspaces: [], pinnedPaths: [] });
-    indexes.catalog.setState({
-      sessionsByPath: {
-        [TOOL]: [{ id: "t-1", title: "工具会话", updatedAt: null }],
-      },
-    });
-    render(<ProjectTree />, { wrapper: fixture.Wrapper });
-    expect(screen.getByLabelText("工具项目")).toBeInTheDocument();
-    expect(
-      screen.queryByText("还没有项目，点分组标题行的 ＋ 添加"),
-    ).not.toBeInTheDocument();
-    setRecentExclusions([]);
   });
 });
 

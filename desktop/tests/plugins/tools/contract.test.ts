@@ -131,6 +131,7 @@ describe("工具运行契约", () => {
         "lifecycle|aawLifecycle|down|1|both",
         "context|aawContext|down|1|both",
         "bus|aawBus|down|1|both",
+        "agent|aawAgent|down|3|both",
       ]
     `);
   });

@@ -187,8 +187,7 @@ function harness(
   const project = {
     projects: {
       workspace,
-      setRecentExclusions: vi.fn(),
-      registerProject: vi.fn(),
+      registerProject: vi.fn((dir: string) => dir),
       pickDirectory,
     },
     sessions: {
@@ -1877,4 +1876,250 @@ it("live-syncs SKILL.md and project AGENTS.md when guide modules toggle", async 
 
   workshop2.dispose();
   h.workshop.dispose();
+});
+
+it("legacy upgrade backfill, sidebar workspace removal, and relocated session resume work end-to-end", async () => {
+  const { createWorkspaceStore } = await import(
+    "../../../src/plugins/project/workspace/workspaceStore.ts"
+  );
+  const { createProjectSessionIndexes } = await import(
+    "../../../src/plugins/project/sessions/sessionIndexes.ts"
+  );
+
+  const backing = new Map<string, string>();
+  const wsStorage = {
+    getItem: (key: string) => backing.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      backing.set(key, value);
+    },
+    removeItem: (key: string) => {
+      backing.delete(key);
+    },
+  };
+  const realWorkspace = createWorkspaceStore(wsStorage, () => true);
+  // 模拟用户当前正在查看一个普通代码仓库
+  realWorkspace.store.getState().registerProject("E:/work/main-repo", {
+    name: "",
+    relatedPaths: [],
+  });
+  realWorkspace.store.getState().selectWorkspace("E:/work/main-repo");
+  realWorkspace.store.getState().openWorkspace("E:/work/main-repo");
+
+  const realIndexes = createProjectSessionIndexes(wsStorage);
+  realIndexes.catalog.selectCatalog("claude", () => {});
+
+  // 模拟旧版遗留状态：
+  // 1) inPlaceDir 仍在原位置，但旧版未写入 recentWorkspaces，只在 catalog 里有历史会话 s-keep
+  // 2) oldMovedDir 是旧版外置工具库路径（已搬家到 newMovedDir），历史会话 s-moved 仍挂在旧路径下
+  const inPlaceDir = "E:/aaw-data/tools/projects/u1/quick-notes";
+  const oldMovedDir = "D:/legacy/tool-library/550e8400/projects/u1/json-table";
+  const newMovedDir = "E:/aaw-data/tools/projects/u1/json-table";
+
+  await realIndexes.claimSessionProject(inPlaceDir, "claude", "s-keep");
+  await realIndexes.claimSessionProject(oldMovedDir, "claude", "s-moved");
+  realIndexes.catalog.updateCatalog(
+    "claude",
+    { workspacePath: inPlaceDir, agentKey: "claude" },
+    [{ id: "s-keep", title: "速记小工具对话", updatedAt: "2026-11-20T09:00:00Z" }],
+  );
+  realIndexes.catalog.updateCatalog(
+    "claude",
+    { workspacePath: oldMovedDir, agentKey: "claude" },
+    [{ id: "s-moved", title: "旧位置 JSON 工具对话", updatedAt: "2026-11-22T10:00:00Z" }],
+  );
+  realWorkspace.store
+    .getState()
+    .toggleSessionPinned(oldMovedDir, "s-moved", "claude");
+
+  const io = memoryToolIO();
+  for (const [dir, id, name] of [
+    [inPlaceDir, "quick-notes", "速记"],
+    [newMovedDir, "json-table", "JSON 表格"],
+  ] as const) {
+    await io.writeTextFile(
+      `${dir}/manifest.json`,
+      JSON.stringify({ schemaVersion: 1, id, name, version: "1.0.0" }),
+    );
+    await io.writeTextFile(
+      `${dir}/index.html`,
+      "<p>ok</p><script>window.aawActions={run:async()=>({ok:true})}</script>",
+    );
+  }
+
+  let savedSessions: Record<string, string> = {
+    [oldMovedDir.toLowerCase()]: "s-moved",
+  };
+  let savedRemoved: string[] = [];
+
+  const session = createStore(() => ({
+    isAgentRunning: false,
+    activeSessionId: "s-init",
+  }));
+  const openSessionFromEntry = vi.fn((path: string, id: string) => {
+    // 验证打开时归属已重定向到目标路径（不再被判为外部项目会话）
+    const owner = realIndexes.ownerOf(path, "claude", id);
+    if (owner && owner.toLowerCase() !== path.toLowerCase()) {
+      return Promise.reject(new Error("该会话属于其他项目"));
+    }
+    realWorkspace.store.getState().openWorkspace(path);
+    session.setState({ activeSessionId: id });
+    return Promise.resolve();
+  });
+  const startNewSession = vi.fn((path: string) => {
+    realWorkspace.store.getState().openWorkspace(path);
+    session.setState({ activeSessionId: "s-brand-new" });
+    return Promise.resolve({ ok: true as const });
+  });
+
+  const host = {
+    isNative: () => true,
+    closeTool: vi.fn().mockResolvedValue(undefined),
+    skills: {
+      toolPurge: vi.fn().mockResolvedValue({
+        removedDirs: [inPlaceDir],
+        skippedDirs: [],
+        failedDirs: [],
+        removedData: true,
+        removedBackup: false,
+        removedSecrets: false,
+      }),
+      userDataDir: (ns: string, dir: string) =>
+        Promise.resolve(
+          ns === "tools" && dir === "projects"
+            ? "E:/aaw-data/tools/projects/u1"
+            : `E:/aaw-data/${ns}/${dir}`,
+        ),
+      pathExists: (p: string) => io.pathExists(p),
+      listDirNames: (p: string) => io.listDirNames(p),
+      writeTextFile: (p: string, c: string) => io.writeTextFile(p, c),
+      moveToolPath: (from: string, to: string) => io.movePath(from, to),
+    },
+    archives: { readTextFile: (p: string) => io.readTextFile(p) },
+    files: { openInFileManager: vi.fn().mockResolvedValue(undefined) },
+  } as unknown as HostService;
+
+  const toolsService = {
+    state: createStore<readonly PersonalTool[]>(() => []),
+    install: vi.fn(),
+    rollback: vi.fn(),
+    setRunDir: vi.fn(),
+    setSourceDir: vi.fn(),
+    open: vi.fn(),
+    remove: vi.fn().mockResolvedValue(undefined),
+    saveSettings: vi.fn(),
+  } as unknown as ToolsService;
+
+  const projectService = {
+    projects: {
+      workspace: realWorkspace.view,
+      ...realWorkspace.commands,
+      registerProject: (path: string, folders?: { name: string; relatedPaths: readonly string[] }) =>
+        realWorkspace.store.getState().registerProject(path, folders),
+      removeProject: async (path: string) => {
+        await realWorkspace.store.getState().removeFromRecent(path);
+        return true;
+      },
+      pickDirectory: vi.fn(),
+    },
+    sessions: {
+      catalog: realIndexes.catalogView,
+      startNewSession,
+      openSessionFromEntry,
+      relocateProjectSessions: async (from: string, to: string) => {
+        realWorkspace.store.getState().relocateSessionPins(from, to);
+        await realIndexes.relocateProjectSessions(from, to);
+      },
+    },
+    conversation: {
+      send: vi.fn(() => true),
+      foreground: { session },
+    },
+  } as unknown as ProjectService;
+
+  const workshop = createWorkshop({
+    tools: toolsService,
+    project: projectService,
+    host,
+    owner: () => "u1",
+    settings: {
+      read: () => undefined,
+      write: () => {},
+      sessions: {
+        read: () => savedSessions,
+        readRemovedPaths: () => savedRemoved,
+        write: (next, removed) => {
+          savedSessions = { ...next };
+          savedRemoved = [...removed];
+        },
+      },
+    },
+  });
+
+  // 1. 启动即自动静默迁移：无需点开工具中心，旧版原位工具与搬家工具都已补挂到普通「项目」列表，且不抢当前焦点
+  await vi.waitFor(() => {
+    const recentPaths = realWorkspace.store
+      .getState()
+      .recentWorkspaces.map((e) => e.path);
+    expect(recentPaths).toContain(inPlaceDir);
+    expect(recentPaths).toContain(newMovedDir);
+  });
+  expect(realWorkspace.store.getState().selectedPath).toBe("E:/work/main-repo");
+  expect(realWorkspace.store.getState().activePath).toBe("E:/work/main-repo");
+  // 旧路径的会话目录与置顶键已自动重定向到 newMovedDir
+  expect(
+    realIndexes.catalog.store.getState().sessionsByPath[newMovedDir]?.map((s) => s.id),
+  ).toEqual(["s-moved"]);
+  expect(
+    realIndexes.catalog.store.getState().sessionsByPath[oldMovedDir],
+  ).toBeUndefined();
+  expect(realWorkspace.store.getState().pinnedSessions[0]).toContain(
+    newMovedDir.toLowerCase(),
+  );
+
+  // 2. 点击旧工具的「继续开发」：直接重定向打开迁移到新位置的历史会话 s-moved，不新建空白会话
+  await workshop.resume(newMovedDir);
+  expect(openSessionFromEntry).toHaveBeenCalledWith(newMovedDir, "s-moved");
+  expect(startNewSession).not.toHaveBeenCalled();
+  expect(session.getState().activeSessionId).toBe("s-moved");
+
+  // 3. 用户在左侧项目树执行「从列表移除」：立即移除，刷新工具列表也不会复活
+  await projectService.projects.removeProject(newMovedDir);
+  expect(
+    realWorkspace.store
+      .getState()
+      .recentWorkspaces.some((e) => e.path === newMovedDir),
+  ).toBe(false);
+  await workshop.refreshProjects();
+  expect(
+    realWorkspace.store
+      .getState()
+      .recentWorkspaces.some((e) => e.path === newMovedDir),
+  ).toBe(false);
+
+  // 4. 移除后用户再次在工具中心点「继续开发」：重新回到普通「项目」列表并恢复原会话 s-moved
+  openSessionFromEntry.mockClear();
+  await workshop.resume(newMovedDir);
+  expect(
+    realWorkspace.store
+      .getState()
+      .recentWorkspaces.some((e) => e.path === newMovedDir),
+  ).toBe(true);
+  expect(openSessionFromEntry).toHaveBeenCalledWith(newMovedDir, "s-moved");
+
+  // 5. 在工具中心彻底卸载并删除 quick-notes 源码目录：自动从左侧「项目」列表清理干净
+  await workshop.purge("quick-notes", true);
+  expect(
+    realWorkspace.store
+      .getState()
+      .recentWorkspaces.some((e) => e.path === inPlaceDir),
+  ).toBe(false);
+  expect(
+    realWorkspace.store
+      .getState()
+      .removedProjects.some((e) => e.path === inPlaceDir),
+  ).toBe(false);
+
+  workshop.dispose();
+  realIndexes.dispose();
+  realWorkspace.dispose();
 });

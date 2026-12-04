@@ -58,6 +58,15 @@ export interface WorkspaceSnapshot {
 
 export interface WorkspaceStoreState extends WorkspaceSnapshot {
   registerProject: (path: string, folders?: ProjectFolders) => string;
+  /**
+   * 静默补录存量项目（旧版升级迁移用）：不抢占 selectedPath / activePath，
+   * 跳过已在列表或已被用户「从列表移除」（removedProjects）的路径。
+   */
+  backfillWorkspaces: (
+    entries: readonly { readonly path: string; readonly lastOpenedAt?: string | null }[],
+  ) => readonly string[];
+  /** 目录搬迁或改名时迁移会话级置顶与星标键（oldPath -> newPath）。 */
+  relocateSessionPins: (from: string, to: string) => void;
   updateProjectFolders: (path: string, folders: ProjectFolders) => void;
   renameProject: (path: string, name: string) => Promise<void>;
   selectWorkspace: (path: string) => void;

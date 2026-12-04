@@ -1,4 +1,4 @@
-/* global window */
+/* global document, window */
 /*
  * 启动器与宿主之间的一层薄 shim。
  *
@@ -12,6 +12,9 @@
 (function () {
   "use strict";
   var internals = window.__TAURI_INTERNALS__;
+  if (window.__aawLauncherSurface === "edge") {
+    document.documentElement.dataset.surface = "edge";
+  }
 
   function invoke(command, args) {
     if (!internals || typeof internals.invoke !== "function") {
@@ -28,6 +31,8 @@
 
   var refresh = null;
   var shortcutPressed = null;
+  var parkEdge = null;
+  var edgeMotion = null;
 
   window.launcher = {
     entries: function () {
@@ -36,11 +41,14 @@
     open: function (id) {
       return invoke("launcher_open", { id: id });
     },
-    showCenter: function () {
-      return invoke("launcher_show");
+    showCenter: function (openSettings) {
+      return invoke("launcher_show", { openSettings: openSettings === true });
     },
     hide: function () {
       return invoke("launcher_hide");
+    },
+    finishEdgeExit: function (sequence) {
+      return invoke("launcher_hide", { edgeExit: sequence });
     },
     pin: function (id, pinned) {
       return invoke("launcher_pin", { id: id, pinned: pinned === true });
@@ -66,15 +74,31 @@
     onShortcutPressed: function (callback) {
       shortcutPressed = callback;
     },
+    onParkEdge: function (callback) {
+      parkEdge = callback;
+    },
+    onEdgeMotion: function (callback) {
+      edgeMotion = callback;
+    },
   };
 
-  // 宿主用 eval 调这两个钩子：刷新目录、回送录制中的组合键。
-  window.__launcherRefresh = function () {
+  // 宿主用 eval 调这些钩子：支持直接附带同步目录快照，避免弹出后再走一轮异步 IPC 引起闪烁或二次重绘。
+  window.__launcherRefresh = function (payload) {
     try {
-      if (refresh) refresh();
+      if (refresh) refresh(payload);
     } catch {
       /* 页面自己的错不该冒到宿主 */
     }
+  };
+  window.__launcherParkEdge = function () {
+    try {
+      if (parkEdge) parkEdge();
+    } catch {
+      /* 同上 */
+    }
+  };
+  window.__launcherEdgeMotion = function (visible, sequence, duration) {
+    if (edgeMotion) edgeMotion(visible, sequence, duration);
   };
   window.__launcherShortcut = function (value) {
     try {

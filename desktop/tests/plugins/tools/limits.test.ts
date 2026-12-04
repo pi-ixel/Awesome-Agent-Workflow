@@ -80,11 +80,11 @@ it("keeps the two sides on the same numbers", () => {
 
 it("keeps the documented values, so the manual cannot drift silently", () => {
   // 作者手册（`guide.ts`）与 `contract.ts` 都写着这几个数字。改它等于改契约。
-  expect(toolLimits.actionTimeoutMs).toBe(20_000);
-  expect(toolLimits.resultBytes).toBe(512 * 1024);
+  expect(toolLimits.actionTimeoutMs).toBe(600_000);
+  expect(toolLimits.resultBytes).toBe(8 * 1024 * 1024);
   expect(toolLimits.storeBytes).toBe(5 * 1024 * 1024);
   expect(toolLimits.sourceFiles).toBe(512);
   expect(toolLimits.sourceBytes).toBe(4 * 1024 * 1024);
   expect(toolLimits.packageBytes).toBe(4 * 1024 * 1024);
-  expect(toolLimits.archiveBytes).toBe(32 * 1024 * 1024);
+  expect(toolLimits.archiveBytes).toBe(128 * 1024 * 1024);
 });

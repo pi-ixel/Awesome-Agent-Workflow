@@ -122,12 +122,6 @@ it("rejects traversal, ambiguous archives and invalid setting schemas", () => {
       zipSync({ ...files, "other/manifest.json": files["manifest.json"]! }),
     ),
   ).toThrow("唯一");
-  // 上限是 32 MB：这里造一个超限的条目，确认它仍然会被拦下来。
-  expect(() =>
-    importToolProject(
-      zipSync({ ...files, "bomb.bin": new Uint8Array(33 * 1024 * 1024) }),
-    ),
-  ).toThrow("解压后");
   expect(() =>
     parseToolPackage(
       JSON.stringify({
@@ -138,6 +132,23 @@ it("rejects traversal, ambiguous archives and invalid setting schemas", () => {
       }),
     ),
   ).toThrow();
+});
+
+it("round-trips a process payload over 32 MB and rejects oversized expanded archives", () => {
+  const payload = new Uint8Array(33 * 1024 * 1024);
+  const imported = importToolArchive(
+    exportToolProject(sampleTool, { "bin/data.bin": payload }),
+  );
+  expect(imported.files["bin/data.bin"]?.byteLength).toBe(payload.byteLength);
+
+  const oversized = new Uint8Array(128 * 1024 * 1024);
+  expect(() =>
+    exportToolProject(sampleTool, { "bin/data.bin": oversized }),
+  ).toThrow("解压后");
+  const files = unzipSync(exportToolProject(sampleTool));
+  expect(() =>
+    importToolProject(zipSync({ ...files, "bin/data.bin": oversized })),
+  ).toThrow("解压后");
 });
 
 it("validates settings, drops obsolete keys and escapes script boundaries", () => {

@@ -66,7 +66,7 @@ impl Preference {
             .map(|item| item.trim().to_owned())
             .filter(|item| !item.is_empty() && item != "auto");
         Self {
-            delay_ms: self.delay_ms.clamp(200, 1000),
+            delay_ms: self.delay_ms.min(1000),
             monitor,
             opacity: self.opacity.clamp(20, 100),
             ..self
@@ -84,15 +84,16 @@ use tauri::{Manager, Monitor, PhysicalPosition, PhysicalSize};
 
 #[cfg(windows)]
 use windows_sys::Win32::{
-    Foundation::RECT,
+    Foundation::{POINT, RECT},
     UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetGUIThreadInfo, GetShellWindow, GetWindowRect, ShowWindow,
-        GUITHREADINFO, GUI_INMENUMODE, GUI_INMOVESIZE, SW_HIDE, SW_SHOWNOACTIVATE,
+        GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetShellWindow, GetWindowRect,
+        IsWindowVisible, SetWindowPos, ShowWindow, GUITHREADINFO, GUI_INMENUMODE, GUI_INMOVESIZE,
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
     },
 };
 
 #[cfg(windows)]
-use super::{LauncherState, LABEL};
+use super::{LauncherState, EDGE_LABEL};
 
 #[cfg(windows)]
 const VERTICAL_WINDOW_CROSS: f64 = 248.0;
@@ -353,12 +354,34 @@ fn contains_dock_bar(
     }
 }
 
-const HIDE_DELAY: Duration = Duration::from_millis(600);
+const LEAVE_DELAY: Duration = Duration::from_millis(65);
+const EXIT_DURATION: Duration = Duration::from_millis(180);
+const EXIT_TIMEOUT: Duration = Duration::from_millis(340);
+#[cfg(windows)]
+const IDLE_POLL: Duration = Duration::from_millis(60);
+#[cfg(windows)]
+const ACTIVE_POLL: Duration = Duration::from_millis(24);
+
+#[derive(Default)]
+enum Leave {
+    #[default]
+    Inside,
+    Waiting(Instant),
+    Exiting(Instant),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Dismiss {
+    None,
+    Start,
+    Resume,
+    Hide,
+}
 
 #[derive(Default)]
 struct Dwell {
     since: Option<(usize, Instant)>,
-    left: Option<Instant>,
+    leave: Leave,
     blocked: bool,
 }
 
@@ -372,27 +395,47 @@ impl Dwell {
         if self.blocked {
             return false;
         }
-        match self.since {
-            Some((last, since)) if last == edge => {
-                if now.duration_since(since) < delay {
-                    return false;
-                }
-                self.blocked = true;
-                true
-            }
+        let since = match self.since {
+            Some((last, since)) if last == edge => since,
             _ => {
                 self.since = Some((edge, now));
-                false
+                now
             }
-        }
-    }
-
-    fn dismiss(&mut self, inside: bool, now: Instant) -> bool {
-        if inside {
-            self.left = None;
+        };
+        if now.duration_since(since) < delay {
             return false;
         }
-        now.duration_since(*self.left.get_or_insert(now)) >= HIDE_DELAY
+        self.blocked = true;
+        true
+    }
+
+    fn dismiss(&mut self, inside: bool, now: Instant, animation_finished: bool) -> Dismiss {
+        if inside {
+            return if matches!(std::mem::take(&mut self.leave), Leave::Exiting(_)) {
+                Dismiss::Resume
+            } else {
+                Dismiss::None
+            };
+        }
+        match self.leave {
+            Leave::Inside => {
+                self.leave = Leave::Waiting(now);
+                Dismiss::None
+            }
+            Leave::Waiting(since) if now.duration_since(since) >= LEAVE_DELAY => {
+                self.leave = Leave::Exiting(now);
+                Dismiss::Start
+            }
+            Leave::Exiting(since)
+                if now.duration_since(since) >= EXIT_TIMEOUT
+                    || animation_finished && now.duration_since(since) >= EXIT_DURATION =>
+            {
+                // 此时指针已离开触发区，立即重新允许停留，避免下一帧折返被忽略。
+                *self = Self::default();
+                Dismiss::Hide
+            }
+            _ => Dismiss::None,
+        }
     }
 }
 
@@ -410,7 +453,7 @@ fn foreground_blocks(monitor: &Monitor, dragging: bool) -> bool {
     unsafe {
         let foreground = GetForegroundWindow();
         if foreground.is_null() {
-            return true;
+            return false;
         }
         if dragging {
             let mut info = GUITHREADINFO {
@@ -439,14 +482,38 @@ fn foreground_blocks(monitor: &Monitor, dragging: bool) -> bool {
 }
 
 #[cfg(windows)]
-pub(super) fn set_inactive_visibility(
-    window: &tauri::WebviewWindow,
-    visible: bool,
-) -> tauri::Result<()> {
+pub(super) fn hide_inactive(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     let hwnd = window.hwnd()?;
     // SAFETY: hwnd 由仍持有的启动器窗口提供，ShowWindow 只请求变更显示状态。
     unsafe {
-        ShowWindow(hwnd.0, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        ShowWindow(hwnd.0, SW_HIDE);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn show_at(
+    window: &tauri::WebviewWindow,
+    monitor: &Monitor,
+    side: Side,
+    entries: usize,
+) -> Result<(), String> {
+    let placement = placement(monitor, side, entries);
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    // 无边框窗口按物理像素一次设置位置、尺寸及可见性。
+    let shown = unsafe {
+        SetWindowPos(
+            hwnd.0,
+            HWND_TOPMOST,
+            placement.position.x,
+            placement.position.y,
+            placement.size.width as i32,
+            placement.size.height as i32,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        )
+    };
+    if shown == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
     }
     Ok(())
 }
@@ -505,17 +572,55 @@ fn resolve_dark(app: &AppHandle, appearance: Appearance) -> bool {
 }
 
 #[cfg(windows)]
+fn cursor_pos() -> Option<(i32, i32)> {
+    let mut point = POINT::default();
+    // SAFETY: POINT 为栈上值对象，GetCursorPos 为线程安全的无锁只读查询，无需唤醒主线程事件循环。
+    (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+}
+
+#[cfg(windows)]
+fn hwnd_visible(raw: isize) -> bool {
+    // SAFETY: raw 来源于当前进程持有且随 Destroyed 清零的原生窗口句柄。
+    raw != 0 && unsafe { IsWindowVisible(raw as _) != 0 }
+}
+
+#[cfg(windows)]
+fn hwnd_outer_rect(raw: isize) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    if raw == 0 {
+        return None;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: rect 为栈上缓冲，GetWindowRect 为线程安全查询。
+    if unsafe { GetWindowRect(raw as _, &mut rect) } == 0 {
+        return None;
+    }
+    Some((
+        PhysicalPosition::new(rect.left, rect.top),
+        PhysicalSize::new(
+            rect.right.saturating_sub(rect.left) as u32,
+            rect.bottom.saturating_sub(rect.top) as u32,
+        ),
+    ))
+}
+
+#[cfg(windows)]
 pub(super) async fn watch(app: AppHandle, preference: Preference) {
+    use std::sync::atomic::Ordering;
     let mut dwell = Dwell::default();
     let delay = Duration::from_millis(preference.delay_ms);
     let mut last_cue: Option<super::cue::CueSpec> = None;
+    let mut exit_sequence = None;
     let mut dark = resolve_dark(&app, preference.appearance);
     let mut theme_checked_at = Instant::now();
-    let mut tick = tokio::time::interval(Duration::from_millis(60));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut monitors = app.available_monitors().unwrap_or_default();
+    let mut screens = screen_specs_of(&monitors);
+    let mut monitors_checked_at = Instant::now();
+    let mut last_idle_cursor: Option<(i32, i32)> = None;
+    let mut last_cue_check_at = Instant::now() - Duration::from_secs(1);
+    let mut active_poll = false;
 
     loop {
-        tick.tick().await;
+        tokio::time::sleep(if active_poll { ACTIVE_POLL } else { IDLE_POLL }).await;
         let now = Instant::now();
         if matches!(preference.appearance, Appearance::Auto)
             && now.duration_since(theme_checked_at) >= Duration::from_secs(2)
@@ -524,56 +629,112 @@ pub(super) async fn watch(app: AppHandle, preference: Preference) {
             theme_checked_at = now;
         }
         let state = app.state::<LauncherState>();
-        if state
-            .dock_dragging
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
+        if state.dock_dragging.load(Ordering::Acquire) {
+            if dwell.dismiss(true, now, false) == Dismiss::Resume {
+                if let Some(window) = app.get_webview_window(EDGE_LABEL) {
+                    let _ = window.eval("window.__launcherEdgeMotion?.(true)");
+                }
+            }
+            exit_sequence = None;
             dwell = Dwell::default();
+            last_idle_cursor = None;
+            active_poll = true;
             if last_cue.take().is_some() {
                 super::cue::sync(&app, None);
             }
             continue;
         }
-        let window = app.get_webview_window(LABEL);
-        let visible = window
-            .as_ref()
-            .is_some_and(|window| window.is_visible().unwrap_or(false));
-        let edge_visible = visible && state.is_edge_surface();
-        let center_visible = visible && !edge_visible;
-        let (Ok(point), Ok(monitors)) = (app.cursor_position(), app.available_monitors()) else {
+        let edge_hwnd = state.edge_hwnd.load(Ordering::Acquire);
+        let center_hwnd = state.center_hwnd.load(Ordering::Acquire);
+        let edge_visible = hwnd_visible(edge_hwnd);
+        let center_visible = hwnd_visible(center_hwnd);
+        let Some((x, y)) = cursor_pos() else {
             dwell.since = None;
+            active_poll = false;
             continue;
         };
-        let screens = screen_specs_of(&monitors);
-        let (x, y) = (point.x as i32, point.y as i32);
-        let current_index = screens
+
+        // 静默快速路径：指针未移动、未处于触边计时且距上次全屏检查不足 500ms 时，零跨线程消息直接跳过。
+        if !edge_visible
+            && !center_visible
+            && dwell.since.is_none()
+            && last_idle_cursor == Some((x, y))
+            && now.duration_since(last_cue_check_at) < Duration::from_millis(500)
+        {
+            active_poll = false;
+            continue;
+        }
+
+        let mut current_index = screens
             .iter()
             .position(|screen| contains(screen.screen_position, screen.screen_size, x, y));
+        if screens.is_empty()
+            || current_index.is_none()
+            || now.duration_since(monitors_checked_at) >= Duration::from_secs(2)
+        {
+            if let Ok(fresh) = app.available_monitors() {
+                monitors = fresh;
+                screens = screen_specs_of(&monitors);
+                monitors_checked_at = now;
+                current_index = screens
+                    .iter()
+                    .position(|screen| contains(screen.screen_position, screen.screen_size, x, y));
+            }
+        }
 
         if edge_visible {
+            active_poll = true;
+            last_idle_cursor = None;
             if last_cue.take().is_some() {
                 super::cue::sync(&app, None);
             }
             dwell.since = None;
             dwell.blocked = true;
-            let Some(window) = window else { continue };
             let on_edge = hit_target_index(&screens, &preference, x, y).is_some();
-            let scale = window
-                .scale_factor()
-                .ok()
+            let rect = hwnd_outer_rect(edge_hwnd);
+            let scale = rect
+                .and_then(|(pos, size)| {
+                    let cx = pos.x + size.width as i32 / 2;
+                    let cy = pos.y + size.height as i32 / 2;
+                    screens
+                        .iter()
+                        .find(|screen| contains(screen.screen_position, screen.screen_size, cx, cy))
+                        .map(|screen| screen.scale)
+                })
                 .or_else(|| current_index.map(|idx| screens[idx].scale))
                 .unwrap_or(1.0);
-            let inside = window
-                .outer_position()
-                .ok()
-                .zip(window.outer_size().ok())
-                .is_some_and(|(position, size)| {
-                    contains_dock_bar(position, size, preference.side, scale, x, y)
-                });
-            if current_index.is_some_and(|idx| foreground_blocks(&monitors[idx], false))
-                || dwell.dismiss(inside || on_edge, now)
-            {
+            let inside = rect.is_some_and(|(position, size)| {
+                contains_dock_bar(position, size, preference.side, scale, x, y)
+            });
+            if current_index.is_some_and(|idx| foreground_blocks(&monitors[idx], false)) {
                 super::hide_edge(&app);
+                active_poll = false;
+            } else {
+                let finished = exit_sequence
+                    == Some(state.edge_exit_finished.load(Ordering::Acquire));
+                match dwell.dismiss(inside || on_edge, now, finished) {
+                    Dismiss::None => {}
+                    Dismiss::Start => {
+                        let sequence = state.edge_exit_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+                        exit_sequence = Some(sequence);
+                        if let Some(window) = app.get_webview_window(EDGE_LABEL) {
+                            let _ = window.eval(format!(
+                                "window.__launcherEdgeMotion?.(false, {sequence}, {})",
+                                EXIT_DURATION.as_millis()
+                            ));
+                        }
+                    }
+                    Dismiss::Resume => {
+                        exit_sequence = None;
+                        if let Some(window) = app.get_webview_window(EDGE_LABEL) {
+                            let _ = window.eval("window.__launcherEdgeMotion?.(true)");
+                        }
+                    }
+                    Dismiss::Hide => {
+                        super::hide_edge(&app);
+                        active_poll = false;
+                    }
+                }
             }
             continue;
         }
@@ -596,33 +757,42 @@ pub(super) async fn watch(app: AppHandle, preference: Preference) {
             super::cue::sync(&app, desired_cue);
             last_cue = desired_cue;
         }
+        last_idle_cursor = Some((x, y));
+        last_cue_check_at = now;
 
         if center_visible {
             dwell = Dwell::default();
+            active_poll = false;
             continue;
         }
 
-        dwell.left = None;
+        dwell.leave = Leave::Inside;
+        exit_sequence = None;
         if left_is_down() {
             // 按住左键拖拽滚动条、调整分屏或跨屏拖动窗口时不触发边缘唤出。
             dwell.since = None;
+            active_poll = false;
             continue;
         }
         let active = hit_target_index(&screens, &preference, x, y).map(|idx| (idx, &monitors[idx]));
         let target = active.filter(|(_, monitor)| !foreground_blocks(monitor, true));
         if active.is_some() && target.is_none() {
             dwell.since = None;
+            active_poll = false;
             continue;
         }
         if dwell.reveal(target.map(|(index, _)| index), now, delay) {
             if let Some((_, monitor)) = target {
-                let count = super::dock_entry_count(&app).unwrap_or(2);
-                if let Err(error) =
-                    super::reveal_edge(&app, placement(monitor, preference.side, count))
+                if let Err(error) = super::reveal_edge(&app, monitor, &preference)
                 {
                     eprintln!("[aaw-tools] 贴边栏显示失败：{error}");
+                    active_poll = false;
+                } else {
+                    active_poll = true;
                 }
             }
+        } else {
+            active_poll = dwell.since.is_some();
         }
     }
 }
@@ -682,7 +852,7 @@ pub(super) fn start_drag(app: AppHandle, window: &tauri::WebviewWindow) -> Resul
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
         let state = app.state::<LauncherState>();
-        if state.edge_enabled.load(Ordering::Acquire) && state.is_edge_surface() {
+        if state.edge_enabled.load(Ordering::Acquire) {
             if let Err(error) = snap_after_drag(&app) {
                 eprintln!("[aaw-tools] 工具栏停靠失败：{error}");
             }
@@ -716,14 +886,7 @@ fn snap_after_drag(app: &AppHandle) -> Result<(), String> {
     launcher.set_edge_preference(preference.clone())?;
     super::hide_edge(app);
     super::apply_edge_preference(app, preference.clone());
-    super::reveal_edge(
-        app,
-        placement(
-            monitor,
-            preference.side,
-            super::dock_entry_count(app).unwrap_or(2),
-        ),
-    )
+    super::reveal_edge(app, monitor, &preference)
 }
 
 #[cfg(test)]
@@ -743,16 +906,53 @@ mod tests {
         assert!(!dwell.reveal(None, now + delay * 3, delay));
         assert!(!dwell.reveal(Some(1), now + delay * 4, delay));
         assert!(dwell.reveal(Some(1), now + delay * 5, delay));
+
+        // 0s 停留设置：首次触边即刻触发，但未离开边缘前不会重复触发。
+        let mut instant_dwell = Dwell::default();
+        assert!(instant_dwell.reveal(Some(0), now, Duration::ZERO));
+        assert!(!instant_dwell.reveal(Some(0), now + Duration::from_millis(60), Duration::ZERO));
+        assert!(!instant_dwell.reveal(None, now + Duration::from_millis(120), Duration::ZERO));
+        assert!(instant_dwell.reveal(Some(0), now + Duration::from_millis(180), Duration::ZERO));
     }
 
     #[test]
     fn leaving_and_returning_restarts_the_hide_timer() {
+        assert!(
+            LEAVE_DELAY <= Duration::from_millis(100),
+            "鼠标离开感应区后的防抖不应超过 100ms，避免产生滞留卡顿感"
+        );
+        let mut dwell = Dwell {
+            blocked: true,
+            ..Dwell::default()
+        };
+        let now = Instant::now();
+        assert_eq!(dwell.dismiss(false, now, false), Dismiss::None);
+        assert_eq!(dwell.dismiss(true, now + LEAVE_DELAY, false), Dismiss::None);
+        assert_eq!(dwell.dismiss(false, now + LEAVE_DELAY, false), Dismiss::None);
+        let start = now + LEAVE_DELAY * 2;
+        assert_eq!(dwell.dismiss(false, start, false), Dismiss::Start);
+        assert_eq!(dwell.dismiss(false, start + EXIT_DURATION, false), Dismiss::None);
+        let hidden = start + EXIT_DURATION;
+        assert_eq!(dwell.dismiss(false, hidden, true), Dismiss::Hide);
+        // 指针可能在收起后的第一次采样就已回到边缘。
+        assert!(!dwell.reveal(Some(0), hidden, LEAVE_DELAY));
+        assert!(dwell.reveal(Some(0), hidden + LEAVE_DELAY, LEAVE_DELAY));
+    }
+
+    #[test]
+    fn returning_during_exit_resumes_and_restarts_the_wait_on_the_next_leave() {
         let mut dwell = Dwell::default();
         let now = Instant::now();
-        assert!(!dwell.dismiss(false, now));
-        assert!(!dwell.dismiss(true, now + HIDE_DELAY));
-        assert!(!dwell.dismiss(false, now + HIDE_DELAY));
-        assert!(dwell.dismiss(false, now + HIDE_DELAY * 2));
+        assert_eq!(dwell.dismiss(false, now, false), Dismiss::None);
+        let start = now + LEAVE_DELAY;
+        assert_eq!(dwell.dismiss(false, start, false), Dismiss::Start);
+        let back = start + EXIT_DURATION / 2;
+        assert_eq!(dwell.dismiss(true, back, true), Dismiss::Resume);
+        let next_leave = back + EXIT_DURATION;
+        assert_eq!(dwell.dismiss(false, next_leave, false), Dismiss::None);
+        let next_start = next_leave + LEAVE_DELAY;
+        assert_eq!(dwell.dismiss(false, next_start, false), Dismiss::Start);
+        assert_eq!(dwell.dismiss(false, next_start + EXIT_TIMEOUT, false), Dismiss::Hide);
     }
 
     #[cfg(windows)]
@@ -952,12 +1152,25 @@ mod tests {
         )
         .unwrap()
         .normalized();
-        assert_eq!(auto_mon.delay_ms, 200);
+        assert_eq!(auto_mon.delay_ms, 50);
         assert_eq!(auto_mon.side, Side::Left);
         assert_eq!(auto_mon.monitor, None);
         assert_eq!(auto_mon.appearance, Appearance::Light);
         assert_eq!(auto_mon.opacity, 20);
         assert!(!auto_mon.cue);
+
+        let zero_and_over = serde_json::from_str::<Preference>(
+            r#"{"enabled":true,"delayMs":0}"#,
+        )
+        .unwrap()
+        .normalized();
+        assert_eq!(zero_and_over.delay_ms, 0);
+        let over_max = serde_json::from_str::<Preference>(
+            r#"{"enabled":true,"delayMs":1500}"#,
+        )
+        .unwrap()
+        .normalized();
+        assert_eq!(over_max.delay_ms, 1000);
 
         let pinned = serde_json::from_str::<Preference>(
             r#"{"enabled":true,"delayMs":350,"side":"right","monitor":"\\\\.\\DISPLAY1"}"#,

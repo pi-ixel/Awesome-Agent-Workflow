@@ -76,15 +76,15 @@ pub struct Limits {
 }
 
 pub const LIMITS: Limits = Limits {
-    action_timeout: Duration::from_secs(20),
-    result_bytes: 512 * 1024,
+    action_timeout: Duration::from_secs(600),
+    result_bytes: 8 * 1024 * 1024,
     store_bytes: 5 * 1024 * 1024,
     source_files: 512,
     source_bytes: 4 * 1024 * 1024,
     package_bytes: 4 * 1024 * 1024,
-    archive_bytes: 32 * 1024 * 1024,
+    archive_bytes: 128 * 1024 * 1024,
     // 与 archive_bytes 同值：导入导出必须是对称的两扇门（见字段注释）。
-    archive_write_bytes: 32 * 1024 * 1024,
+    archive_write_bytes: 128 * 1024 * 1024,
     user_file_bytes: 32 * 1024 * 1024,
     save_bytes: 8 * 1024 * 1024,
     clipboard_text_bytes: 1024 * 1024,
@@ -103,12 +103,12 @@ mod tests {
     /// 必须说同一句话；改这个测试等于改契约，得连 `contract.ts` 的说明一起改。
     #[test]
     fn the_contractual_numbers_are_what_the_manual_says() {
-        assert_eq!(LIMITS.action_timeout, Duration::from_secs(20));
-        assert_eq!(LIMITS.result_bytes, 512 * 1024);
+        assert_eq!(LIMITS.action_timeout, Duration::from_secs(600));
+        assert_eq!(LIMITS.result_bytes, 8 * 1024 * 1024);
         assert_eq!(LIMITS.source_files, 512);
         assert_eq!(LIMITS.source_bytes, 4 * 1024 * 1024);
         assert_eq!(LIMITS.store_bytes, 5 * 1024 * 1024);
-        assert_eq!(LIMITS.archive_bytes, 32 * 1024 * 1024);
+        assert_eq!(LIMITS.archive_bytes, 128 * 1024 * 1024);
         assert_eq!(LIMITS.package_bytes, 4 * 1024 * 1024);
     }
 

@@ -309,6 +309,31 @@ pub fn script(context: &InjectContext) -> String {
     )
 }
 
+/// 只有在清单声明能力时注入。旧包保留原来的页面全局对象。
+pub(super) const AGENT_SCRIPT: &str = r#"
+;(() => {
+  async function request(operation, args) {
+    const response = await fetch("/__aaw/call/agent." + operation, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-aaw-token": window.__aawToken },
+      body: JSON.stringify(args),
+    });
+    const payload = await response.json();
+    if (!payload.ok) throw new Error(payload.error || "Agent 请求失败");
+    return payload.value;
+  }
+  window.aawAgent = Object.freeze({
+    create: () => request("create", {}),
+    resume: (sessionId) => request("resume", { sessionId }),
+    send: (sessionId, text) => request("send", { sessionId, text }),
+    events: (sessionId, cursor = 0) => request("events", { sessionId, cursor }),
+    cancel: (sessionId) => request("cancel", { sessionId }),
+    close: (sessionId) => request("close", { sessionId }),
+    show: (sessionId) => request("show", { sessionId }),
+  });
+})();
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;

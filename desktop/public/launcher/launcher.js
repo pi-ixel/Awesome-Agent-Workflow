@@ -12,7 +12,6 @@ let busy = false;
 // 之前每次唤起都 settings(false) 并把输入框重置回已保存值，用户正在改的
 // 快捷键就这样被吞掉了。
 let settingsOpen = false;
-let openSettingsOnNextRefresh = false;
 let acceleratorDirty = false;
 const surfaces = {
   center: { focusSearch: true },
@@ -36,7 +35,7 @@ let committedEdge = {
 let availableMonitors = [];
 let pendingSaveEdge = null;
 let edgeSaveInFlight = false;
-let opacityTimer;
+let rangeTimer;
 let stageBackdrop = "split";
 let stagePeek = false;
 let hoveringCueField = false;
@@ -150,13 +149,8 @@ const dock = window.launcherDock.create({
   open,
   showCenter: () =>
     window.launcher.showCenter().catch((error) => status(error.message)),
-  openSettings: () => {
-    openSettingsOnNextRefresh = true;
-    window.launcher.showCenter().catch((error) => {
-      openSettingsOnNextRefresh = false;
-      status(error.message);
-    });
-  },
+  openSettings: () =>
+    window.launcher.showCenter(true).catch((error) => status(error.message)),
   drag: () =>
     window.launcher.dragDock().catch((error) => status(error.message)),
   hide: () => window.launcher.hide(),
@@ -200,10 +194,22 @@ function clampOpacity(value) {
   if (!Number.isFinite(parsed)) return 88;
   return Math.min(100, Math.max(20, Math.round(parsed)));
 }
+function clampDelay(value) {
+  if (value === null || value === undefined || value === "") return 350;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 350;
+  const clamped = Math.min(1000, Math.max(0, Math.round(parsed)));
+  return Math.round(clamped / 10) * 10;
+}
+function formatDelay(delayMs) {
+  return `${(clampDelay(delayMs) / 1000).toFixed(2)}s`;
+}
 
 // ── 设置面板：分段选择与实时效果预览台 ──────────────────────────────────────
 
 const surfaceForm = $("surface-form");
+const delayInput = $("dock-delay");
+const delayValue = $("dock-delay-value");
 const opacityInput = $("dock-opacity");
 const opacityValue = $("dock-opacity-value");
 const cueInput = $("dock-cue");
@@ -226,12 +232,10 @@ function setRadioValue(name, value, fallback) {
   if (target) target.checked = true;
 }
 function setDelayValue(delayMs) {
-  const presets = [200, 350, 500, 750, 1000];
-  const numeric = Number(delayMs) || 350;
-  const nearest = presets.reduce((best, item) =>
-    Math.abs(item - numeric) < Math.abs(best - numeric) ? item : best,
-  );
-  setRadioValue("edge-delay", numeric, nearest);
+  const safe = clampDelay(delayMs);
+  delayInput.value = String(safe);
+  delayValue.textContent = formatDelay(safe);
+  delayInput.setAttribute("aria-valuetext", `${(safe / 1000).toFixed(2)} 秒`);
 }
 function renderMonitorOptions(monitors, selectedMonitor) {
   availableMonitors = Array.isArray(monitors) ? monitors : [];
@@ -270,7 +274,7 @@ function readDraftEdge() {
       : "auto";
   return {
     enabled: getRadioValue("surface", "keyboard") === "edge",
-    delayMs: Number(getRadioValue("edge-delay", "350")),
+    delayMs: clampDelay(delayInput.value),
     side: getRadioValue("dock-side", "right"),
     ...(monitorChoice && monitorChoice !== "auto"
       ? { monitor: monitorChoice }
@@ -340,7 +344,13 @@ function renderPreviewIcons() {
 }
 function syncDockAppearance() {
   const draft = readDraftEdge();
+  delayValue.textContent = formatDelay(draft.delayMs);
+  delayInput.setAttribute(
+    "aria-valuetext",
+    `${(draft.delayMs / 1000).toFixed(2)} 秒`,
+  );
   opacityValue.textContent = `${draft.opacity}%`;
+  opacityInput.setAttribute("aria-valuetext", `${draft.opacity}%`);
   const previewTheme = resolveDockTheme(draft.appearance);
   const previewTileAlpha = Math.min(100, Math.round(52 + draft.opacity * 0.48));
   previewScreen.dataset.side = draft.side;
@@ -519,7 +529,11 @@ function shortcutState(result) {
 function applySurface(kind, side) {
   const next = kind === "edge" ? "edge" : "center";
   dockSide = side ?? "right";
-  if (document.documentElement.dataset.surface === next) return;
+  if (
+    surface === surfaces[next] &&
+    document.documentElement.dataset.surface === next
+  )
+    return;
   surface = surfaces[next];
   document.documentElement.dataset.surface = next;
   $("dock").hidden = next !== "edge";
@@ -560,9 +574,9 @@ function surfaceStatus(text, tone = "muted") {
   node.textContent = text;
 }
 async function flushEdgeSave() {
-  if (opacityTimer !== undefined) {
-    window.clearTimeout(opacityTimer);
-    opacityTimer = undefined;
+  if (rangeTimer !== undefined) {
+    window.clearTimeout(rangeTimer);
+    rangeTimer = undefined;
     pendingSaveEdge = readDraftEdge();
   }
   if (edgeSaveInFlight || !pendingSaveEdge) return;
@@ -575,7 +589,7 @@ async function flushEdgeSave() {
       const saved = result?.edge ?? payload;
       committedEdge = {
         enabled: Boolean(saved.enabled),
-        delayMs: Number(saved.delayMs ?? payload.delayMs),
+        delayMs: clampDelay(saved.delayMs ?? payload.delayMs),
         side: saved.side ?? payload.side,
         monitor: saved.monitor ?? payload.monitor,
         appearance: saved.appearance ?? payload.appearance,
@@ -583,7 +597,7 @@ async function flushEdgeSave() {
         cue: saved.cue !== false,
       };
       // 仅当用户在等待 IPC 期间没有继续操作更新的选项时，才落地确认态，避免旧回包倒覆盖新选择。
-      if (!pendingSaveEdge && opacityTimer === undefined) {
+      if (!pendingSaveEdge && rangeTimer === undefined) {
         edgeMode = committedEdge.enabled;
         dockSide = committedEdge.side;
         dockAppearance = committedEdge.appearance;
@@ -593,7 +607,7 @@ async function flushEdgeSave() {
         applyEdgePreference(committedEdge);
         surfaceStatus(
           committedEdge.enabled
-            ? "已实时生效 · 窗口保持打开，可继续对比配色或透明度"
+            ? "已实时生效 · 窗口保持打开，可继续调整停留时间、配色或透明度"
             : "已切回快捷键小窗唤起模式",
           "ok",
         );
@@ -607,7 +621,7 @@ async function flushEdgeSave() {
   }
   edgeSaveInFlight = false;
 }
-function scheduleEdgeSave(delayMs = 0) {
+function scheduleEdgeSave(debounceMs = 0, liveHint = "") {
   const draft = readDraftEdge();
   edgeMode = draft.enabled;
   dockSide = draft.side;
@@ -616,14 +630,14 @@ function scheduleEdgeSave(delayMs = 0) {
   $("shortcut").hidden = edgeMode;
   updateDockSettings();
   pendingSaveEdge = draft;
-  window.clearTimeout(opacityTimer);
-  opacityTimer = undefined;
-  if (delayMs > 0) {
-    surfaceStatus("正在实时预览，松手自动保存…", "muted");
-    opacityTimer = window.setTimeout(() => {
-      opacityTimer = undefined;
+  window.clearTimeout(rangeTimer);
+  rangeTimer = undefined;
+  if (debounceMs > 0) {
+    surfaceStatus(liveHint || "正在实时预览，松手自动保存…", "muted");
+    rangeTimer = window.setTimeout(() => {
+      rangeTimer = undefined;
       void flushEdgeSave();
-    }, delayMs);
+    }, debounceMs);
     return Promise.resolve();
   }
   surfaceStatus("正在应用…", "muted");
@@ -634,8 +648,17 @@ surfaceForm.addEventListener("change", (event) => {
   if (event.target?.closest?.(".stage-pills")) return;
   void scheduleEdgeSave(0);
 });
+delayInput.addEventListener("input", () => {
+  const ms = clampDelay(delayInput.value);
+  const label =
+    ms === 0
+      ? "停留时间 0.00s（触边立即展开），松手自动保存…"
+      : `停留时间 ${formatDelay(ms)}，松手自动保存…`;
+  void scheduleEdgeSave(120, label);
+});
 opacityInput.addEventListener("input", () => {
-  void scheduleEdgeSave(120);
+  const alpha = clampOpacity(opacityInput.value);
+  void scheduleEdgeSave(120, `不透明度 ${alpha}%，松手自动保存…`);
 });
 surfaceForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -649,58 +672,69 @@ window.addEventListener("blur", () => {
   void flushEdgeSave();
 });
 
-async function refresh(reset = true) {
+function applyEntriesResult(result, reset = true) {
+  if (result.theme === "warm" || result.theme === "dark") {
+    mainTheme = result.theme;
+    document.documentElement.dataset.theme = result.theme;
+  }
+  applySurface(result.surface, result.edge?.side);
+  surfaceForm.hidden = !result.edgeSupported;
+  availableMonitors = Array.isArray(result.monitors) ? result.monitors : [];
+  const editingEdge =
+    edgeSaveInFlight || pendingSaveEdge !== null || rangeTimer !== undefined;
+  if (result.edge && !editingEdge) {
+    committedEdge = {
+      enabled: result.edge.enabled === true,
+      delayMs: clampDelay(result.edge.delayMs ?? 350),
+      side: result.edge.side ?? "right",
+      monitor: result.edge.monitor,
+      appearance: result.edge.appearance ?? "auto",
+      opacity: clampOpacity(result.edge.opacity ?? 88),
+      cue: result.edge.cue !== false,
+    };
+    edgeMode = committedEdge.enabled;
+    applyEdgePreference(committedEdge);
+  } else {
+    renderMonitorOptions(
+      availableMonitors,
+      (pendingSaveEdge ?? committedEdge).monitor,
+    );
+    updateDockSettings();
+  }
+  entries = result.entries;
+  shortcutState(result);
+  if (reset) {
+    query.value = "";
+    showAll = false;
+    expanded = false;
+    status("");
+  }
+  render();
+  if (reset && surface === surfaces.edge) dock.enter();
+  if (
+    reset &&
+    result.openSettings &&
+    surface === surfaces.center &&
+    !settingsOpen
+  ) {
+    settings(true);
+    return;
+  }
+  if (settingsOpen) {
+    if (document.activeElement === $("accelerator")) $("accelerator").blur();
+  } else if (reset && surface.focusSearch) query.focus();
+}
+
+async function refresh(reset = true, injectedResult) {
   const generation = ++refreshing;
+  if (injectedResult && typeof injectedResult === "object") {
+    applyEntriesResult(injectedResult, reset);
+    return;
+  }
   try {
     const result = await window.launcher.entries();
     if (generation !== refreshing) return;
-    if (result.theme === "warm" || result.theme === "dark") {
-      mainTheme = result.theme;
-      document.documentElement.dataset.theme = result.theme;
-    }
-    applySurface(result.surface, result.edge?.side);
-    surfaceForm.hidden = !result.edgeSupported;
-    availableMonitors = Array.isArray(result.monitors) ? result.monitors : [];
-    const editingEdge =
-      edgeSaveInFlight ||
-      pendingSaveEdge !== null ||
-      opacityTimer !== undefined;
-    if (result.edge && !editingEdge) {
-      committedEdge = {
-        enabled: result.edge.enabled === true,
-        delayMs: result.edge.delayMs ?? 350,
-        side: result.edge.side ?? "right",
-        monitor: result.edge.monitor,
-        appearance: result.edge.appearance ?? "auto",
-        opacity: clampOpacity(result.edge.opacity ?? 88),
-        cue: result.edge.cue !== false,
-      };
-      edgeMode = committedEdge.enabled;
-      applyEdgePreference(committedEdge);
-    } else {
-      renderMonitorOptions(
-        availableMonitors,
-        (pendingSaveEdge ?? committedEdge).monitor,
-      );
-      updateDockSettings();
-    }
-    entries = result.entries;
-    shortcutState(result);
-    if (reset) {
-      query.value = "";
-      showAll = false;
-      expanded = false;
-      status("");
-    }
-    render();
-    if (openSettingsOnNextRefresh && surface === surfaces.center) {
-      openSettingsOnNextRefresh = false;
-      settings(true);
-      return;
-    }
-    if (settingsOpen) {
-      if (document.activeElement === $("accelerator")) $("accelerator").blur();
-    } else if (reset && surface.focusSearch) query.focus();
+    applyEntriesResult(result, reset);
   } catch (error) {
     status(error.message);
   }
@@ -859,8 +893,30 @@ document.addEventListener("keydown", (event) => {
     void open(buttons[selected].dataset.id);
   }
 });
-window.addEventListener("resize", render);
-window.launcher.onRefresh(() => void refresh());
+// 仅居中网格模式需要根据窗口宽度重算每行列数；贴边模式下窗口尺寸变化不能重跑 render()，
+// 否则会在唤出瞬间与 refresh() 撞车，打断并重播入场动画造成弹出抖动。
+window.addEventListener("resize", () => {
+  if (surface !== surfaces.edge) render();
+});
+window.launcher.onRefresh((payload) => void refresh(true, payload));
+window.launcher.onParkEdge?.(() => {
+  // 收起后取消仍在等待的目录回执，避免已隐藏的工具栏再次开始动画。
+  refreshing += 1;
+  dock.park();
+});
+window.launcher.onEdgeMotion?.((visible, sequence, duration) => {
+  if (surface !== surfaces.edge) return;
+  if (visible) {
+    dock.resume();
+  } else {
+    void dock
+      .exit(duration)
+      .then((finished) => finished && window.launcher.finishEdgeExit(sequence))
+      .catch(() => {
+        // 宿主会在渲染无响应时兜底收起。
+      });
+  }
+});
 window.launcher.onShortcutPressed?.((value) => {
   if (document.activeElement !== $("accelerator") || typeof value !== "string")
     return;
@@ -868,4 +924,7 @@ window.launcher.onShortcutPressed?.((value) => {
   acceleratorDirty = true;
   hint("");
 });
+if (document.documentElement.dataset.surface === "edge") {
+  applySurface("edge", dockSide);
+}
 void refresh();

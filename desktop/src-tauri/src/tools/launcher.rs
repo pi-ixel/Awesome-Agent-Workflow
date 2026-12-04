@@ -23,7 +23,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
-use std::sync::atomic::AtomicIsize;
+use std::sync::atomic::{AtomicIsize, AtomicU64};
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
@@ -37,8 +37,9 @@ use super::catalog::{self, LauncherStore};
 use super::store::ToolStore;
 use super::ToolsHost;
 
-/// 启动器窗口的 label。固定一个，复用同一个窗口。
+/// 两个展示面共用目录与设置，各自保留 WebView 画面。
 const LABEL: &str = "launcher";
+const EDGE_LABEL: &str = "launcher-edge";
 const CENTER_WIDTH: f64 = 800.0;
 const CENTER_HEIGHT: f64 = 432.0;
 
@@ -47,7 +48,7 @@ pub struct LauncherState {
     capturing: AtomicBool,
     shortcut: Mutex<String>,
     ready: AtomicBool,
-    edge_surface: AtomicBool,
+    open_center_settings: AtomicBool,
     #[cfg(windows)]
     edge_enabled: AtomicBool,
     #[cfg(windows)]
@@ -55,7 +56,15 @@ pub struct LauncherState {
     #[cfg(windows)]
     cue_hwnd: AtomicIsize,
     #[cfg(windows)]
+    center_hwnd: AtomicIsize,
+    #[cfg(windows)]
+    edge_hwnd: AtomicIsize,
+    #[cfg(windows)]
     edge_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    #[cfg(windows)]
+    edge_exit_sequence: AtomicU64,
+    #[cfg(windows)]
+    edge_exit_finished: AtomicU64,
     presentation_busy: AtomicBool,
 }
 
@@ -65,7 +74,7 @@ impl Default for LauncherState {
             capturing: AtomicBool::new(false),
             shortcut: Mutex::new("Alt+Space".into()),
             ready: AtomicBool::new(false),
-            edge_surface: AtomicBool::new(false),
+            open_center_settings: AtomicBool::new(false),
             #[cfg(windows)]
             edge_enabled: AtomicBool::new(false),
             #[cfg(windows)]
@@ -73,7 +82,15 @@ impl Default for LauncherState {
             #[cfg(windows)]
             cue_hwnd: AtomicIsize::new(0),
             #[cfg(windows)]
+            center_hwnd: AtomicIsize::new(0),
+            #[cfg(windows)]
+            edge_hwnd: AtomicIsize::new(0),
+            #[cfg(windows)]
             edge_task: Mutex::new(None),
+            #[cfg(windows)]
+            edge_exit_sequence: AtomicU64::new(0),
+            #[cfg(windows)]
+            edge_exit_finished: AtomicU64::new(0),
             presentation_busy: AtomicBool::new(false),
         }
     }
@@ -86,10 +103,6 @@ impl LauncherState {
 
     pub fn ready(&self) -> bool {
         self.ready.load(Ordering::Relaxed)
-    }
-
-    fn is_edge_surface(&self) -> bool {
-        self.edge_surface.load(Ordering::Acquire)
     }
 
     fn is_edge_mode(&self) -> bool {
@@ -132,7 +145,7 @@ pub(super) fn record_tool_open(app: &AppHandle, tool_id: &str) {
 }
 
 /// 启动器的数据。形状与 `catalog.mjs` 的下发结构一致，页面不用改。
-fn entries_of(app: &AppHandle) -> Result<Value, String> {
+fn entries_of(app: &AppHandle, surface: &str) -> Result<Value, String> {
     let store = store_of(app)?;
     let library = catalog::read(&store)?;
     let launcher = LauncherStore::new(&store);
@@ -210,7 +223,8 @@ fn entries_of(app: &AppHandle) -> Result<Value, String> {
         "theme": library.theme,
         "shortcut": state.shortcut(),
         "shortcutReady": state.ready(),
-        "surface": if state.is_edge_surface() { "edge" } else { "center" },
+        "surface": surface,
+        "openSettings": surface == "center" && state.open_center_settings.load(Ordering::Acquire),
         "edge": launcher.edge_preference(),
         "monitors": edge::describe_monitors(app),
         "edgeSupported": cfg!(windows),
@@ -218,17 +232,17 @@ fn entries_of(app: &AppHandle) -> Result<Value, String> {
     }))
 }
 
-fn launcher_window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
-    match app.get_webview_window(LABEL) {
+fn launcher_window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow, String> {
+    match app.get_webview_window(label) {
         Some(window) => Ok(window),
         None => {
-            let window = tauri::WebviewWindowBuilder::new(
+            let mut builder = tauri::WebviewWindowBuilder::new(
                 app,
-                LABEL,
+                label,
                 // `public/launcher/index.html` 会被 Vite 原样复制到 dist 根下。
                 tauri::WebviewUrl::App("launcher/index.html".into()),
             )
-            .title("AAW 启动器")
+            .title(if label == EDGE_LABEL { "AAW 贴边工具栏" } else { "AAW 启动器" })
             .inner_size(CENTER_WIDTH, CENTER_HEIGHT)
             .resizable(false)
             .decorations(false)
@@ -236,89 +250,120 @@ fn launcher_window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
             .always_on_top(true)
             .skip_taskbar(true)
             .transparent(true)
-            .visible(false)
-            .build()
+            .visible(false);
+            if label == EDGE_LABEL {
+                builder = builder.initialization_script("window.__aawLauncherSurface = 'edge'");
+            }
+            let window = builder.build()
             .map_err(|error| format!("建启动器窗口失败：{error}"))?;
+            #[cfg(windows)]
+            if let Ok(hwnd) = window.hwnd() {
+                let state = app.state::<LauncherState>();
+                let slot = if label == EDGE_LABEL {
+                    &state.edge_hwnd
+                } else {
+                    &state.center_hwnd
+                };
+                slot.store(hwnd.0 as isize, Ordering::Release);
+            }
             // 失焦即收起。与 Electron 版一致：按一下快捷键弹出来，点别处就消失。
             let handle = app.clone();
-            window.on_window_event(move |event| {
-                if matches!(event, tauri::WindowEvent::Focused(false)) {
+            let label_is_center = label == LABEL;
+            window.on_window_event(move |event| match event {
+                tauri::WindowEvent::Focused(false) if label_is_center => {
                     let state = handle.state::<LauncherState>();
                     state.capturing.store(false, Ordering::Relaxed);
-                    if !state.is_edge_surface() {
-                        if let Some(window) = handle.get_webview_window(LABEL) {
-                            let _ = window.hide();
-                        }
+                    if let Some(window) = handle.get_webview_window(LABEL) {
+                        let _ = window.hide();
                     }
                 }
+                #[cfg(windows)]
+                tauri::WindowEvent::Destroyed => {
+                    let state = handle.state::<LauncherState>();
+                    let slot = if label_is_center {
+                        &state.center_hwnd
+                    } else {
+                        &state.edge_hwnd
+                    };
+                    slot.store(0, Ordering::Release);
+                }
+                _ => {}
             });
             Ok(window)
         }
     }
 }
 
-fn refresh(window: &tauri::WebviewWindow) {
-    let _ = window.eval("window.__launcherRefresh && window.__launcherRefresh()");
+fn refresh(window: &tauri::WebviewWindow, snapshot: Option<&Value>) {
+    let payload = snapshot.map_or_else(|| "undefined".to_owned(), Value::to_string);
+    let _ = window.eval(format!("window.__launcherRefresh?.({payload})"));
 }
 
-#[cfg(windows)]
-fn dock_entry_count(app: &AppHandle) -> Result<usize, String> {
-    Ok(entries_of(app)?["entries"].as_array().map_or(0, Vec::len))
+fn surface_label(window: &tauri::WebviewWindow) -> &str {
+    if window.label() == EDGE_LABEL { "edge" } else { "center" }
 }
 
 fn conceal(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     #[cfg(windows)]
-    if window.label() == LABEL && window.state::<LauncherState>().is_edge_surface() {
-        // 贴边展示由 Win32 完成，Tauri 的可见状态仍是隐藏。
-        return edge::set_inactive_visibility(window, false);
+    if window.label() == EDGE_LABEL {
+        let _ = window.eval("window.__launcherParkEdge?.()");
+        return edge::hide_inactive(window);
     }
     window.hide()
 }
 
 /// 用快捷键或工具中心打开居中小窗。
-pub fn show(app: &AppHandle, toggle: bool) -> Result<(), String> {
+fn show(app: &AppHandle, toggle: bool, open_settings: bool) -> Result<(), String> {
     let state = app.state::<LauncherState>();
     let Some(_guard) = state.begin_presentation() else { return Ok(()) };
-    let window = launcher_window(app)?;
+    state.open_center_settings.store(open_settings, Ordering::Release);
+    let window = launcher_window(app, LABEL)?;
 
-    if toggle && !state.is_edge_surface() && window.is_visible().unwrap_or(false) {
+    if toggle && window.is_visible().unwrap_or(false) {
         let _ = window.hide();
         return Ok(());
     }
-    window
-        .set_size(tauri::LogicalSize::new(CENTER_WIDTH, CENTER_HEIGHT))
-        .map_err(|error| error.to_string())?;
-    state.edge_surface.store(false, Ordering::Release);
+    #[cfg(windows)]
+    if let Some(dock) = app.get_webview_window(EDGE_LABEL) {
+        let _ = conceal(&dock);
+    }
     window.center().ok();
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().ok();
-    refresh(&window);
+    refresh(&window, None);
     Ok(())
 }
 
 #[cfg(windows)]
-fn reveal_edge(app: &AppHandle, placement: edge::Placement) -> Result<(), String> {
+fn reveal_edge(app: &AppHandle, monitor: &tauri::Monitor, preference: &EdgePreference) -> Result<(), String> {
     let state = app.state::<LauncherState>();
     let Some(_guard) = state.begin_presentation() else { return Ok(()) };
     if !state.edge_enabled.load(Ordering::Acquire) {
         return Ok(());
     }
-    let window = launcher_window(app)?;
+    if app.get_webview_window(LABEL).is_some_and(|window| window.is_visible().unwrap_or(false)) {
+        return Ok(());
+    }
+    let window = launcher_window(app, EDGE_LABEL)?;
     if window.is_visible().unwrap_or(false) {
         return Ok(());
     }
-    window.set_position(placement.position).map_err(|error| error.to_string())?;
-    window.set_size(placement.size).map_err(|error| error.to_string())?;
-    let outer = window.outer_size().map_err(|error| error.to_string())?;
-    window.set_position(placement.fit_outer(outer)).map_err(|error| error.to_string())?;
-    state.edge_surface.store(true, Ordering::Release);
+    let snapshot = entries_of(app, "edge")?;
+    if !state.edge_enabled.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let count = snapshot["entries"].as_array().map_or(0, Vec::len);
+    // 快照里的停靠偏好可能刚改过。旧侦测任务不应在错误一侧显示。
+    if snapshot["edge"] != serde_json::to_value(preference).map_err(|error| error.to_string())? {
+        return Ok(());
+    }
     edge::hide_cue(app);
-    edge::set_inactive_visibility(&window, true).map_err(|error| error.to_string())?;
+    edge::show_at(&window, monitor, preference.side, count)?;
     if !state.edge_enabled.load(Ordering::Acquire) {
         let _ = conceal(&window);
         return Ok(());
     }
-    refresh(&window);
+    refresh(&window, Some(&snapshot));
     Ok(())
 }
 
@@ -326,10 +371,8 @@ fn reveal_edge(app: &AppHandle, placement: edge::Placement) -> Result<(), String
 fn hide_edge(app: &AppHandle) {
     let state = app.state::<LauncherState>();
     let Some(_guard) = state.begin_presentation() else { return };
-    if state.is_edge_surface() {
-        if let Some(window) = app.get_webview_window(LABEL) {
-            let _ = conceal(&window);
-        }
+    if let Some(window) = app.get_webview_window(EDGE_LABEL) {
+        let _ = conceal(&window);
     }
 }
 
@@ -344,6 +387,9 @@ fn apply_edge_preference(app: &AppHandle, preference: EdgePreference) {
             previous.abort();
         }
         if enabled {
+            if let Some(window) = app.get_webview_window(EDGE_LABEL) {
+                let _ = window.eval("window.__launcherEdgeMotion?.(true)");
+            }
             *task = Some(tauri::async_runtime::spawn(edge::watch(app.clone(), preference)));
         }
     }
@@ -358,7 +404,7 @@ fn apply_edge_preference(app: &AppHandle, preference: EdgePreference) {
 // ── 命令 ─────────────────────────────────────────────────────────────────
 
 fn ensure_launcher(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() != LABEL && window.label() != "main" {
+    if !matches!(window.label(), LABEL | EDGE_LABEL | "main") {
         return Err("调用来源无效。".into());
     }
     Ok(())
@@ -367,7 +413,7 @@ fn ensure_launcher(window: &tauri::WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 pub fn launcher_entries(window: tauri::WebviewWindow, app: AppHandle) -> Result<Value, String> {
     ensure_launcher(&window)?;
-    entries_of(&app)
+    entries_of(&app, surface_label(&window))
 }
 
 /// 从启动器打开条目。`async` 的理由同 `tools_guide_open`：`personal:*`
@@ -383,7 +429,8 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
         // 什么都没发生"，连失败原因都读不到——而首次从这条路径打开时，运行
         // 目录恰好是最容易缺的那一步（小窗没有主窗那套解析）。
         super::open_installed(app.clone(), tool_id.to_owned(), None, None).await?;
-        if let Some(panel) = app.get_webview_window(LABEL) {
+        let label = if window.label() == EDGE_LABEL { EDGE_LABEL } else { LABEL };
+        if let Some(panel) = app.get_webview_window(label) {
             let _ = conceal(&panel);
         }
         return Ok(());
@@ -394,7 +441,8 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
         other => return Err(format!("此功能已移除或当前账号不可用：{other}")),
     };
     // 非工具条目：焦点要交回主窗，先把启动器收起来。
-    if let Some(panel) = app.get_webview_window(LABEL) {
+    let label = if window.label() == EDGE_LABEL { EDGE_LABEL } else { LABEL };
+    if let Some(panel) = app.get_webview_window(label) {
         let _ = conceal(&panel);
     }
     // 复用原来的回环意图：前端已经在监听 `aaw://launcher-open`。
@@ -413,8 +461,22 @@ pub async fn launcher_open(window: tauri::WebviewWindow, app: AppHandle, id: Str
 }
 
 #[tauri::command]
-pub fn launcher_hide(window: tauri::WebviewWindow) -> Result<(), String> {
+pub fn launcher_hide(window: tauri::WebviewWindow, edge_exit: Option<u64>) -> Result<(), String> {
     ensure_launcher(&window)?;
+    #[cfg(windows)]
+    if let Some(sequence) = edge_exit {
+        if window.label() != EDGE_LABEL {
+            return Err("只有贴边工具栏可以回报退场结束。".into());
+        }
+        let state = window.state::<LauncherState>();
+        if sequence == state.edge_exit_sequence.load(Ordering::Acquire) {
+            state.edge_exit_finished.store(sequence, Ordering::Release);
+        }
+        // 由光标侦测任务确认仍在外侧后隐藏，动画回执本身不直接隐藏。
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    let _ = edge_exit;
     conceal(&window).map_err(|error| error.to_string())
 }
 
@@ -442,13 +504,13 @@ pub fn launcher_shortcut(
 ) -> Result<Value, String> {
     ensure_launcher(&window)?;
     if let Some(drag) = dock_drag {
-        if !drag || value.is_some() || edge.is_some() || window.label() != LABEL {
+        if !drag || value.is_some() || edge.is_some() || window.label() != EDGE_LABEL {
             return Err("无效的工具栏拖动请求。".into());
         }
         #[cfg(windows)]
         {
             let state = app.state::<LauncherState>();
-            if !state.is_edge_mode() || !state.is_edge_surface() {
+            if !state.is_edge_mode() || !window.is_visible().unwrap_or(false) {
                 return Err("请先唤出贴边工具栏再拖动。".into());
             }
             edge::start_drag(app, &window)?;
@@ -538,8 +600,8 @@ pub fn launcher_capture(window: tauri::WebviewWindow, app: AppHandle, active: bo
 
 /// 显示启动器。`async`：首次调用会建启动器窗口，理由同 `tools_guide_open`。
 #[tauri::command]
-pub async fn launcher_show(app: AppHandle) -> Result<(), String> {
-    show(&app, false)
+pub async fn launcher_show(app: AppHandle, open_settings: Option<bool>) -> Result<(), String> {
+    show(&app, false, open_settings.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -688,7 +750,7 @@ pub fn on_hotkey(app: &AppHandle) {
             return;
         }
     }
-    if let Err(error) = show(app, true) {
+    if let Err(error) = show(app, true, false) {
         eprintln!("[aaw-tools] 显示启动器失败：{error}");
     }
 }

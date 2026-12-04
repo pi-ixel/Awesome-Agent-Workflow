@@ -10,7 +10,7 @@
 2. **边界与畸形输入**：空串、纯空白、超长文本（`50 KB+`）、非法格式、中英混排 / Emoji / HTML 特殊字符（`<img onerror=...>` 等不得触发脚本执行）；
 3. **取消与失败兜底**：`aawFiles.open()` 返回 `null`、接口报错/超时、`aawStore.set()` 超限抛错——均给出中文提示且**保留用户原输入**；
 4. **持久化恢复**：写入 `aawStore` / `aawSecrets` 或变更 `aawSettings` 后重新初始化，状态准确还原；
-5. **界面与 `aawActions` 同源幂等**：`window.aawActions.<id>(input)` 与界面按钮结果一致，同入参连续调用两次结果相同，且返回 `< 512 KB`。
+5. **界面与 `aawActions` 同源幂等**：`window.aawActions.<id>(input)` 与界面按钮结果一致，同入参连续调用两次结果相同，且返回 `≤ 8 MB`。
 
 ```gherkin
 Feature: 核心动作与边界保护
@@ -34,7 +34,7 @@ Feature: 核心动作与边界保护
   1. `0` 未捕获同步异常、`0` 未处理 Promise 拒绝；
   2. 可见文本不出现 `undefined`、`NaN`、`[object Object]` 泄漏；
   3. `aawStore` 内数据始终可 JSON 序列化且总体积 `≤ 5 MB`；
-  4. 任意 `aawActions` 在 `20s` 内返回且体积 `≤ 512 KB`。
+  4. 任意 `aawActions` 在 `10 分钟` 内返回且体积 `≤ 8 MB`。
 
 ## 3. 执行方式（内置零依赖基座）
 

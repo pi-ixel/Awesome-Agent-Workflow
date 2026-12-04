@@ -568,6 +568,21 @@ pub async fn session_metadata_save_listings(
         .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+pub async fn session_metadata_relocate_project(
+    app: tauri::AppHandle,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    let data = crate::storage_location::data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = migration_lock(&data)?;
+        crate::session_layout::relocate_project(&data, &from, &to)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 pub(crate) const LEGACY_KEYS: [&str; 5] = [
     "aaw-desktop/session-project-owners.v1",
     "aaw-desktop/session-working-directories.v1",

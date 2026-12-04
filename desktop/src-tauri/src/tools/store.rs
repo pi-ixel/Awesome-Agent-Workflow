@@ -108,6 +108,17 @@ impl ToolStore {
         owner_segment(super::catalog::owner_of(&self.preferences()?).as_deref())
     }
 
+    /// Agent 会话按当前登录账号隔离，与本机工具库沿用的账号标识分开。
+    pub(super) fn user_id(&self) -> Result<String, String> {
+        let auth = super::catalog::decode(self.preferences()?.get("aaw-desktop.auth.v1"));
+        auth.as_ref()
+            .and_then(|auth| auth.get("user")?.get("id")?.as_str())
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "工具需要有效的账号才能使用 Agent，请先登录 AAW。".into())
+    }
+
     /// 整份 `preferences.json`。
     ///
     /// 工具设置、启动器目录、主题都在这一个文件里。读它要能容忍"还没有"：
@@ -125,7 +136,7 @@ impl ToolStore {
     /// 账号的工具数据目录：按账号指针解析（自定义 home 在 `<home>/storage`，
     /// 默认在 `<数据根>/tools/storage/<账号>`）。与 `location.rs` 是同一规则
     /// 的两半——那边的解析供迁移命令用，这边供逐次读写用。
-    fn tool_data_root(&self) -> Result<PathBuf, String> {
+    pub(super) fn tool_data_root(&self) -> Result<PathBuf, String> {
         let owner = self.owner()?;
         crate::tools::location::tool_partition(&self.storage_root(), &owner, "storage")
     }
@@ -288,6 +299,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(store.owner().unwrap(), "old-account");
+        assert_eq!(store.user_id().unwrap(), "new-account");
         assert_eq!(store.get("pilot", "count").unwrap(), serde_json::json!(9));
         assert!(!root.join("tools/storage/new-account").exists());
         let _ = std::fs::remove_dir_all(&root);

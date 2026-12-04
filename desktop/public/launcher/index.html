@@ -10,7 +10,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AAW 启动器</title>
     <link rel="stylesheet" href="launcher.css" />
-    <script src="tauri-bridge.js" defer></script>
+    <script src="tauri-bridge.js"></script>
     <script src="dock.js" defer></script>
     <script src="launcher.js" defer></script>
   </head>
@@ -187,36 +187,18 @@
               </div>
             </div>
             <div class="dock-control-row">
-              <span class="row-label">停留时间</span>
-              <div class="seg-group" role="radiogroup" aria-label="停留时间">
-                <label class="seg-pill"
-                  ><input type="radio" name="edge-delay" value="200" /><span
-                    >0.2s</span
-                  ></label
-                >
-                <label class="seg-pill"
-                  ><input
-                    type="radio"
-                    name="edge-delay"
-                    value="350"
-                    checked
-                  /><span>0.35s</span></label
-                >
-                <label class="seg-pill"
-                  ><input type="radio" name="edge-delay" value="500" /><span
-                    >0.5s</span
-                  ></label
-                >
-                <label class="seg-pill"
-                  ><input type="radio" name="edge-delay" value="750" /><span
-                    >0.75s</span
-                  ></label
-                >
-                <label class="seg-pill"
-                  ><input type="radio" name="edge-delay" value="1000" /><span
-                    >1.0s</span
-                  ></label
-                >
+              <label class="row-label" for="dock-delay">停留时间</label>
+              <div class="dock-range-wrap">
+                <input
+                  id="dock-delay"
+                  type="range"
+                  min="0"
+                  max="1000"
+                  step="10"
+                  value="350"
+                  aria-valuetext="0.35 秒"
+                />
+                <output id="dock-delay-value" for="dock-delay">0.35s</output>
               </div>
             </div>
             <div class="dock-control-row">
@@ -344,10 +326,12 @@
     </section>
     <p id="message" role="status" hidden></p>
     <footer>
-      <span
-        ><kbd>↑ ↓ ← →</kbd> 选择 <kbd>Enter</kbd> 打开
-        <button id="close"><kbd>Esc</kbd> 收起</button></span
-      ><button id="shortcut" title="更改快捷键"></button>
+      <span class="shortcut-guide">
+        <span><kbd>↑ ↓ ← →</kbd> 选择</span>
+        <span><kbd>Enter</kbd> 打开</span>
+        <button id="close"><kbd>Esc</kbd> 收起</button>
+      </span>
+      <button id="shortcut" title="更改快捷键"></button>
     </footer>
   </body>
 </html>

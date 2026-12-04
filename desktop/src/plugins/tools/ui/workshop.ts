@@ -15,7 +15,13 @@
  */
 import { createStore } from "zustand";
 import { strToU8 } from "fflate";
-import { insidePath, joinPath, pathKey } from "../../../shared/panelPaths.ts";
+import {
+  insidePath,
+  joinPath,
+  normalizePath,
+  pathKey,
+  pathName,
+} from "../../../shared/panelPaths.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import type { HostService } from "../../host/service.ts";
@@ -774,50 +780,230 @@ export function createWorkshop(deps: {
   });
 
   let rootOpToken = 0;
+  let disposed = false;
 
   async function resolveDefaultRoot(): Promise<string | undefined> {
     const cached = store.getState().projectsRoot;
     if (cached) return cached;
     try {
       const root = await io.userDataDir("tools", "projects");
-      patch({ projectsRoot: root });
+      if (!disposed) patch({ projectsRoot: root });
       return root;
     } catch {
       return undefined;
     }
   }
 
-  /**
-   * 同步侧栏「最近项目」排除表：默认受管根目录整棵排除；自定义根目录只排除
-   * 已确认的 AAW 工具目录，避免把用户公共工作区里的普通代码仓库一起藏掉。
-   */
-  async function syncRecentExclusions(
-    list: readonly ToolProjectSummary[] = store.getState().projects,
-    expectedOp?: number,
-  ): Promise<void> {
-    const root = await resolveDefaultRoot();
-    if (expectedOp !== undefined && expectedOp !== rootOpToken) return;
-    if (!root) return;
-    const exclusions = [root];
-    if (customRoot) {
-      const rootKey = pathKey(root);
-      const customKey = pathKey(customRoot);
-      for (const entry of list) {
-        const entryKey = pathKey(entry.dir);
-        if (
-          entryKey !== rootKey &&
-          entryKey !== customKey &&
-          insidePath(customRoot, entry.dir)
-        ) {
-          exclusions.push(entry.dir);
-        }
-      }
-    }
-    project.projects.setRecentExclusions(exclusions);
+  const legacyManagedToolPattern =
+    /(?:^|\/)(?:\.?tools|tool-library\/[^/]+)\/projects\/(?:[^/]+\/)?([^/]+)$/i;
+
+  function legacyManagedToolSlug(rawPath: string): string | undefined {
+    const match = legacyManagedToolPattern.exec(normalizePath(rawPath));
+    return match?.[1] || undefined;
   }
 
-  // 工具项目不进侧栏「最近项目」：它们由工具中心自己管。
-  void syncRecentExclusions();
+  function catalogEntriesOf(dir: string) {
+    const catalog = project.sessions.catalog.getState();
+    return (
+      Object.entries(catalog.sessionsByPath ?? {}).find(
+        ([path]) => pathKey(path) === pathKey(dir),
+      )?.[1] ?? []
+    );
+  }
+
+  function latestUpdatedAtOf(dir: string): string | null {
+    let latest: string | null = null;
+    for (const entry of catalogEntriesOf(dir)) {
+      if (entry.updatedAt && (!latest || entry.updatedAt > latest)) {
+        latest = entry.updatedAt;
+      }
+    }
+    return latest;
+  }
+
+  /**
+   * 将工具开发目录纳入普通「项目」列表（与标准「添加项目」共用正式登记语义，
+   * 写入 projectFolders 以免受 8 条临时最近上限挤压，同时兼容测试桩）。
+   */
+  function ensureToolWorkspace(dir: string): string {
+    const existing = project.projects.findProjectByFolders?.(dir, []);
+    if (existing) return existing;
+    const ws = project.projects.workspace.getState();
+    if (
+      !project.projects.findProjectByFolders ||
+      ws.projectFolders?.[pathKey(dir)]
+    ) {
+      return project.projects.registerProject(dir) ?? dir;
+    }
+    return (
+      project.projects.registerProject(dir, {
+        name: "",
+        relatedPaths: [],
+      }) ?? dir
+    );
+  }
+
+  /** 从侧栏移除失效/已彻底卸载的工具目录，返回移除前是否处于项目置顶态。 */
+  async function removeToolWorkspace(dir: string): Promise<boolean> {
+    const key = pathKey(dir);
+    const ws = project.projects.workspace.getState();
+    const wasPinned = ws.pinnedPaths?.some((p) => pathKey(p) === key) ?? false;
+    const matched =
+      project.projects.findProjectByFolders?.(dir, []) ??
+      ws.recentWorkspaces?.find((entry) => pathKey(entry.path) === key)?.path ??
+      ws.pinnedPaths?.find((p) => pathKey(p) === key) ??
+      (ws.selectedPath && pathKey(ws.selectedPath) === key
+        ? ws.selectedPath
+        : undefined) ??
+      (ws.activePath && pathKey(ws.activePath) === key
+        ? ws.activePath
+        : undefined);
+    if (matched && project.projects.removeProject) {
+      await project.projects.removeProject(matched).catch(() => {});
+    }
+    return wasPinned;
+  }
+
+  /**
+   * 识别已搬迁到新路径 `targetDir` 的旧版受管工具目录历史会话，
+   * 将会话归属、星标/置顶与工坊最近会话指针统一重定向到新目录。
+   */
+  async function adoptRelocatedSessionsFor(
+    targetDir: string,
+    toolId?: string,
+  ): Promise<void> {
+    const targetKey = pathKey(targetDir);
+    const slugs = new Set<string>([
+      pathName(targetDir).toLowerCase(),
+      ...(toolId ? [toolId.toLowerCase()] : []),
+    ]);
+    const catalogByPath =
+      project.sessions.catalog.getState().sessionsByPath ?? {};
+    const candidates = new Set<string>([
+      ...lastSessions.keys(),
+      ...Object.keys(catalogByPath),
+    ]);
+    const liveKeys = new Set(
+      store.getState().projects.map((entry) => pathKey(entry.dir)),
+    );
+    for (const candidate of candidates) {
+      const candKey = pathKey(candidate);
+      if (!candKey || candKey === targetKey || liveKeys.has(candKey)) continue;
+      const slug = legacyManagedToolSlug(candidate);
+      if (!slug || !slugs.has(slug.toLowerCase())) continue;
+      const existsAtOld = await io
+        .pathExists(joinPath(candidate, toolProjectFileNames.manifest))
+        .catch(() => false);
+      if (existsAtOld) continue;
+
+      const carried = lastSessions.get(candKey);
+      const hadRemembered = lastSessions.delete(candKey);
+      removedProjectPaths.add(candKey);
+      if (carried && !lastSessions.has(targetKey)) {
+        lastSessions.set(targetKey, carried);
+      }
+      if (hadRemembered || carried) saveSessionRecovery();
+
+      await project.sessions
+        .relocateProjectSessions?.(candidate, targetDir)
+        .catch(() => {});
+      await removeToolWorkspace(candidate);
+      await project.projects.forgetRemovedProjects?.(candidate).catch(() => {});
+    }
+  }
+
+  let legacySyncChain = Promise.resolve();
+
+  /**
+   * 旧版升级无损兼容：旧版工具目录曾被排除在 `recentWorkspaces` 之外，升级后
+   * 「工具项目」独立分区已取消，需将存量有历史会话的工具目录静默补挂进普通
+   * 「项目」列表（不抢当前选中焦点、尊重用户已手动「从列表移除」的记录）。
+   */
+  function syncLegacyToolWorkspaces(
+    scannedList?: readonly ToolProjectSummary[],
+  ): Promise<void> {
+    if (!project.projects.backfillWorkspaces || disposed) {
+      return Promise.resolve();
+    }
+    const run = legacySyncChain.then(async () => {
+      if (disposed) return;
+      const defaultRoot = await resolveDefaultRoot();
+      if (disposed) return;
+      const list = scannedList ?? store.getState().projects;
+      for (const entry of list) {
+        if (disposed) return;
+        await adoptRelocatedSessionsFor(entry.dir, entry.id ?? entry.dirName);
+      }
+
+      const byKey = new Map<string, string>();
+      for (const entry of list) {
+        const key = pathKey(entry.dir);
+        if (removedProjectPaths.has(key)) continue;
+        if (lastSessions.has(key) || catalogEntriesOf(entry.dir).length > 0) {
+          byKey.set(key, entry.dir);
+        }
+      }
+
+      const catalogByPath =
+        project.sessions.catalog.getState().sessionsByPath ?? {};
+      const rawCandidates = new Set<string>([
+        ...Object.entries(catalogByPath)
+          .filter(([, entries]) => entries.length > 0)
+          .map(([path]) => path),
+        ...lastSessions.keys(),
+      ]);
+      const activeRoot = customRoot ?? defaultRoot;
+      for (const rawPath of rawCandidates) {
+        if (disposed) return;
+        const rawKey = pathKey(rawPath);
+        if (!rawKey || byKey.has(rawKey) || removedProjectPaths.has(rawKey))
+          continue;
+        const slug = legacyManagedToolSlug(rawPath);
+        if (!isToolProject(rawPath) && !slug) continue;
+        const matched = list.find((entry) => pathKey(entry.dir) === rawKey);
+        if (matched) {
+          byKey.set(rawKey, matched.dir);
+          continue;
+        }
+        const alive = await io
+          .pathExists(joinPath(rawPath, toolProjectFileNames.manifest))
+          .catch(() => false);
+        if (alive) {
+          byKey.set(rawKey, rawPath);
+          continue;
+        }
+        if (slug && activeRoot) {
+          const relocated = joinPath(activeRoot, slug);
+          const relocatedAlive = await io
+            .pathExists(joinPath(relocated, toolProjectFileNames.manifest))
+            .catch(() => false);
+          if (relocatedAlive) {
+            await adoptRelocatedSessionsFor(relocated, slug);
+            byKey.set(pathKey(relocated), relocated);
+          }
+        }
+      }
+
+      if (disposed || !byKey.size) return;
+      project.projects.backfillWorkspaces?.(
+        [...byKey.values()].map((dir) => ({
+          path: dir,
+          lastOpenedAt: latestUpdatedAtOf(dir),
+        })),
+      );
+    });
+    legacySyncChain = run.catch(() => {});
+    return legacySyncChain;
+  }
+
+  // 启动与切 Agent 回填会话目录时，自动把旧版存量工具会话补挂到普通「项目」列表。
+  void resolveDefaultRoot().then(() => syncLegacyToolWorkspaces());
+  let lastCatalogByPath = project.sessions.catalog.getState().sessionsByPath;
+  const unsubscribeCatalog = project.sessions.catalog.subscribe((next) => {
+    if (next.sessionsByPath === lastCatalogByPath) return;
+    lastCatalogByPath = next.sessionsByPath;
+    void syncLegacyToolWorkspaces();
+  });
 
   /**
    * 开发规范默认交给 AI，不需要用户点按钮。
@@ -900,7 +1086,7 @@ export function createWorkshop(deps: {
       );
       const ordered = orderProjects(projects);
       patch({ projects: ordered, availableSkills: skills });
-      void syncRecentExclusions(ordered);
+      void syncLegacyToolWorkspaces(ordered);
       // 改过开发指导后，存量项目的 AGENTS.md 也要跟着变：列表刷新顺手把每个
       // 项目的 AGENTS.md 刷成当前该有的样子（内容没变不写盘）。失败静默——
       // 下次刷新还会再试，不该让文档同步打断列表本身。
@@ -1340,18 +1526,26 @@ export function createWorkshop(deps: {
       // select 自己会清掉上一个项目的提示；这里不再补一句 note: null——
       // 那会连本次读盘的失败原因一起擦掉，用户只看到"没反应"。
       await select(dir);
-      project.projects.registerProject(dir);
-      // 回到这个项目上次待着的那条会话，而不是每次都新开一条。
+      const currentSummary = store.getState().project;
+      await adoptRelocatedSessionsFor(
+        dir,
+        currentSummary && pathKey(currentSummary.dir) === pathKey(dir)
+          ? currentSummary.id
+          : undefined,
+      );
+      const target = ensureToolWorkspace(dir);
+      // 回到这个项目上次待着的那条会话（含从旧版位置重定向过来的历史会话），而不是每次都新开一条。
       const remembered =
+        lastSessions.get(pathKey(target)) ??
         lastSessions.get(pathKey(dir)) ??
         (removedProjectPaths.has(pathKey(dir))
           ? undefined
-          : latestSessionOf(dir));
-      if (remembered && (await reopenSession(dir, remembered))) {
-        rememberSession(dir, remembered);
+          : (latestSessionOf(target) ?? latestSessionOf(dir)));
+      if (remembered && (await reopenSession(target, remembered))) {
+        rememberSession(target, remembered);
         return;
       }
-      const started = await project.sessions.startNewSession(dir);
+      const started = await project.sessions.startNewSession(target);
       if (!started.ok) {
         patch({
           note: {
@@ -1362,7 +1556,7 @@ export function createWorkshop(deps: {
         return;
       }
       rememberSession(
-        dir,
+        target,
         project.conversation.foreground.session.getState().activeSessionId,
       );
     } catch (error) {
@@ -1443,8 +1637,8 @@ export function createWorkshop(deps: {
         } catch (error) {
           patch({ note: { text: errorText(error), error: true } });
         }
-        project.projects.registerProject(created.dir);
-        const started = await project.sessions.startNewSession(created.dir);
+        const target = ensureToolWorkspace(created.dir);
+        const started = await project.sessions.startNewSession(target);
         if (!started.ok) {
           patch({
             note: {
@@ -1457,7 +1651,7 @@ export function createWorkshop(deps: {
         }
         // 这条会话就是「这个工具最后用的那条」：下次从这里「继续开发」回到它。
         rememberSession(
-          created.dir,
+          target,
           project.conversation.foreground.session.getState().activeSessionId,
         );
         const agentKey = project.sessions.catalog.getState().agentKey ?? "";
@@ -1465,7 +1659,7 @@ export function createWorkshop(deps: {
           !!agentKey &&
           project.conversation.send(
             {
-              workspacePath: created.dir,
+              workspacePath: target,
               agentKey,
               sessionId:
                 project.conversation.foreground.session.getState()
@@ -1562,6 +1756,21 @@ export function createWorkshop(deps: {
           removedProjectPaths.add(oldKey);
           if (carried) rememberSession(result.dir, carried);
           else saveSessionRecovery();
+
+          await project.sessions
+            .relocateProjectSessions?.(dir, result.dir)
+            .catch(() => {});
+          const ws = project.projects.workspace.getState();
+          const inSidebar =
+            Boolean(project.projects.findProjectByFolders?.(dir, [])) ||
+            ws.recentWorkspaces?.some((e) => pathKey(e.path) === oldKey) ||
+            ws.pinnedPaths?.some((p) => pathKey(p) === oldKey);
+          if (inSidebar) {
+            const wasPinned = await removeToolWorkspace(dir);
+            await project.projects.forgetRemovedProjects?.(dir).catch(() => {});
+            const nextTarget = ensureToolWorkspace(result.dir);
+            if (wasPinned) project.projects.togglePinned?.(nextTarget);
+          }
         }
         if (current?.dir === dir)
           patch({
@@ -1622,9 +1831,13 @@ export function createWorkshop(deps: {
         skillDir,
         customSkill,
       );
+      const activeWorkspacePath =
+        project.projects.workspace.getState().activePath ??
+        project.projects.findProjectByFolders?.(dir, []) ??
+        dir;
       const sent = project.conversation.send(
         {
-          workspacePath: dir,
+          workspacePath: activeWorkspacePath,
           agentKey,
           sessionId:
             project.conversation.foreground.session.getState().activeSessionId,
@@ -1712,7 +1925,7 @@ export function createWorkshop(deps: {
                 : Promise.resolve([]),
             ]);
             projectDirs = [...defaultProjects, ...customProjects]
-              .filter((entry) => entry.id === id)
+              .filter((entry) => (entry.id ?? entry.dirName) === id)
               .map((entry) => entry.dir);
             const root = await installedToolRoot(io, owner, id);
             dirs = [
@@ -1816,6 +2029,8 @@ export function createWorkshop(deps: {
             const key = pathKey(dir);
             lastSessions.delete(key);
             removedProjectPaths.add(key);
+            await removeToolWorkspace(dir);
+            await project.projects.forgetRemovedProjects?.(dir).catch(() => {});
           }
           if (projectDirs.length) saveSessionRecovery();
           await refreshProjects();
@@ -1851,7 +2066,6 @@ export function createWorkshop(deps: {
         customRoot = null;
         patch({ customRoot: null, note: null });
         deps.settings?.write(undefined);
-        await syncRecentExclusions([], op);
         if (op === rootOpToken) await refreshProjects();
         return;
       }
@@ -1873,11 +2087,10 @@ export function createWorkshop(deps: {
     },
 
     resetProjectsRoot() {
-      const op = ++rootOpToken;
+      ++rootOpToken;
       customRoot = null;
       patch({ customRoot: null });
       deps.settings?.write(undefined);
-      void syncRecentExclusions([], op);
       void refreshProjects();
     },
 
@@ -1932,7 +2145,9 @@ export function createWorkshop(deps: {
     },
 
     dispose() {
+      disposed = true;
       unsubscribe();
+      unsubscribeCatalog();
       unsubscribeTools();
       unsubscribeGuide?.();
       view.dispose();

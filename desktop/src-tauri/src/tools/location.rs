@@ -280,8 +280,100 @@ fn rewrite_preferences(prefs: &mut Preferences, changes: &PathChanges) -> Result
     if let Some(Some(text)) = prefs.get_mut("aaw-desktop/workspace/v1") {
         let mut workspace: Value =
             serde_json::from_str(text).map_err(|error| format!("无法读取工作区设置：{error}"))?;
-        rewrite_fields(&mut workspace, &["recentExclusions", "path"], changes);
+        rewrite_fields(&mut workspace, &["recentExclusions", "path", "favorites"], changes);
+        if let Some(folders) = workspace
+            .get_mut("projectFolders")
+            .and_then(Value::as_object_mut)
+        {
+            let entries: Vec<(String, Value)> =
+                std::mem::take(folders).into_iter().collect();
+            for (mut key, value) in entries {
+                rewrite_path(&mut key, changes);
+                let normalized = comparable(Path::new(&key));
+                folders.entry(normalized).or_insert(value);
+            }
+        }
+        for field in ["pinnedSessions", "starredSessions"] {
+            if let Some(items) = workspace.get_mut(field).and_then(Value::as_array_mut) {
+                for item in items {
+                    if let Value::String(pin_key) = item {
+                        if let Some((path_part, rest)) = pin_key.split_once('\u{0000}') {
+                            let mut rewritten = path_part.to_owned();
+                            rewrite_path(&mut rewritten, changes);
+                            let normalized = comparable(Path::new(&rewritten));
+                            if normalized != path_part {
+                                *pin_key = format!("{normalized}\u{0000}{rest}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
         *text = workspace.to_string();
+    }
+    if let Some(Some(text)) = prefs.get_mut("aaw-desktop.tools-workshop.v1") {
+        let mut workshop: Value =
+            serde_json::from_str(text).map_err(|error| format!("无法读取工具工坊设置：{error}"))?;
+        if let Some(obj) = workshop.as_object_mut() {
+            if let Some(Value::String(parent)) = obj.get_mut("projectsParent") {
+                rewrite_path(parent, changes);
+            }
+            if let Some(sessions) = obj
+                .get_mut("projectSessions")
+                .and_then(Value::as_object_mut)
+            {
+                let entries: Vec<(String, Value)> =
+                    std::mem::take(sessions).into_iter().collect();
+                for (orig_key, session_id) in entries {
+                    let mut rewritten = orig_key.clone();
+                    rewrite_path(&mut rewritten, changes);
+                    let next_key = comparable(Path::new(&rewritten));
+                    if next_key == comparable(Path::new(&orig_key)) {
+                        sessions.insert(orig_key, session_id);
+                    } else {
+                        sessions.entry(next_key).or_insert(session_id);
+                    }
+                }
+            }
+            if let Some(removed) = obj
+                .get_mut("removedProjectPaths")
+                .and_then(Value::as_array_mut)
+            {
+                for item in removed {
+                    if let Value::String(path) = item {
+                        let orig = path.clone();
+                        rewrite_path(path, changes);
+                        if comparable(Path::new(path)) != comparable(Path::new(&orig)) {
+                            *path = comparable(Path::new(path));
+                        }
+                    }
+                }
+            }
+        }
+        *text = workshop.to_string();
+    }
+    if let Some(Some(text)) = prefs.get_mut("aaw-desktop/session-project-owners.v1") {
+        if let Ok(mut owners) = serde_json::from_str::<serde_json::Map<String, Value>>(text) {
+            let entries: Vec<(String, Value)> = std::mem::take(&mut owners).into_iter().collect();
+            for (raw_key, mut raw_project) in entries {
+                if let Value::String(ref mut project_str) = raw_project {
+                    rewrite_path(project_str, changes);
+                }
+                let next_key = serde_json::from_str::<(String, String, String)>(&raw_key)
+                    .ok()
+                    .and_then(|(agent, mut root, sid)| {
+                        let before = root.clone();
+                        rewrite_path(&mut root, changes);
+                        let normalized = comparable(Path::new(&root));
+                        (normalized != before)
+                            .then(|| serde_json::to_string(&(agent, normalized, sid)).ok())
+                            .flatten()
+                    })
+                    .unwrap_or(raw_key);
+                owners.entry(next_key).or_insert(raw_project);
+            }
+            *text = Value::Object(owners).to_string();
+        }
     }
     Ok(())
 }
@@ -289,12 +381,13 @@ fn rewrite_preferences(prefs: &mut Preferences, changes: &PathChanges) -> Result
 /// AAW 改数据根时，默认工具目录随之复制，安装清单的绝对地址也一起更新。
 pub(crate) fn remap_after_app_move(from: &Path, to: &Path) -> Result<(), String> {
     let mut prefs = preferences(to)?;
-    let changes = [default_tool_root(from), from.join(DEFAULT_VERSIONS)]
+    let changes: PathChanges = [default_tool_root(from), from.join(DEFAULT_VERSIONS)]
         .into_iter()
         .zip([default_tool_root(to), to.join(DEFAULT_VERSIONS)])
         .collect();
     rewrite_preferences(&mut prefs, &changes)?;
-    write_record(&configuration(to, "preferences.json"), &prefs)
+    write_record(&configuration(to, "preferences.json"), &prefs)?;
+    crate::session_layout::relocate_project_prefix(to, &changes)
 }
 
 /// 新版不再提供独立工具位置：工具库统一放在数据目录下。旧版遗留的外置库
@@ -329,6 +422,7 @@ pub(crate) fn absorb_legacy_home(data: &Path) -> Result<(), String> {
         changes.push((source, target));
     }
     rewrite_preferences(&mut prefs, &changes)?;
+    crate::session_layout::relocate_project_prefix(data, &changes)?;
     let _ = prefs.remove(LOCATION_KEY);
     write_record(&configuration(data, "preferences.json"), &prefs)
 }
@@ -548,5 +642,101 @@ mod tests {
         assert_eq!(library["user:alice"][1]["dir"], display_path(&external));
         assert_eq!(library["user:alice"][1]["previousDir"], display_path(&external));
         assert_eq!(tool_home(&to).unwrap(), home.path(&to));
+    }
+
+    #[test]
+    fn legacy_absorb_relocates_workshop_sessions_and_native_session_snapshots() {
+        use crate::session_layout::{SessionIdentity, indexed_sessions};
+
+        let fixture = tempfile::tempdir().unwrap();
+        let data = fixture.path().join("app");
+        let external = fixture.path().join("aaw-tools");
+        let old_project = external.join("projects/alice/notes");
+        put(&old_project.join("manifest.json"), r#"{"schemaVersion":1,"id":"notes","name":"笔记","version":"1.0.0"}"#);
+
+        // 在旧路径下建立原生会话索引与元数据
+        let old_identity = SessionIdentity::new(
+            "claude",
+            &display_path(&old_project),
+            Some("sess-legacy-1"),
+        )
+        .unwrap();
+        let old_sess_dir = old_identity.ensure(&data).unwrap();
+        write_record(
+            &old_sess_dir.join("metadata.json"),
+            &json!({
+                "archive": null,
+                "unread": false,
+                "cwd": display_path(&old_project),
+                "listing": { "title": "旧版笔记工具开发会话", "updatedAt": "2026-11-30T10:00:00Z" }
+            }),
+        )
+        .unwrap();
+
+        let old_key = comparable(&old_project);
+        let prefs = Preferences::from([
+            (LOCATION_KEY.into(), Some(library(Some(external.clone())))),
+            (
+                "aaw-desktop.tools-workshop.v1".into(),
+                Some(
+                    json!({
+                        "projectSessions": { old_key: "sess-legacy-1" },
+                        "removedProjectPaths": [comparable(&external.join("projects/alice/deleted-tool"))]
+                    })
+                    .to_string(),
+                ),
+            ),
+            (
+                "aaw-desktop/workspace/v1".into(),
+                Some(
+                    json!({
+                        "version": 1,
+                        "recent": [{ "path": display_path(&old_project), "lastOpenedAt": "2026-11-30T10:00:00Z" }],
+                        "favorites": [],
+                        "pinnedSessions": [format!("{}\u{0000}sess-legacy-1\u{0000}claude", comparable(&old_project))],
+                        "projectFolders": {
+                            comparable(&old_project): { "name": "", "relatedPaths": [] }
+                        },
+                        "toolPaths": {}
+                    })
+                    .to_string(),
+                ),
+            ),
+        ]);
+        write_record(&configuration(&data, "preferences.json"), &prefs).unwrap();
+
+        absorb_legacy_home(&data).unwrap();
+
+        let new_project = default_tool_root(&data).join("projects/alice/notes");
+        let new_key = comparable(&new_project);
+        let updated_prefs = preferences(&data).unwrap();
+
+        let workshop: Value = serde_json::from_str(
+            updated_prefs["aaw-desktop.tools-workshop.v1"]
+                .as_deref()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(workshop["projectSessions"][&new_key], "sess-legacy-1");
+
+        let workspace: Value = serde_json::from_str(
+            updated_prefs["aaw-desktop/workspace/v1"].as_deref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(workspace["recent"][0]["path"], display_path(&new_project));
+        assert!(workspace["projectFolders"].get(&new_key).is_some());
+        assert_eq!(
+            workspace["pinnedSessions"][0],
+            format!("{new_key}\u{0000}sess-legacy-1\u{0000}claude")
+        );
+
+        let sessions = indexed_sessions(&data, Some("claude")).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].project, new_key);
+        assert_eq!(sessions[0].session_id.as_deref(), Some("sess-legacy-1"));
+        let new_meta: Value =
+            read_record(&sessions[0].directory(&data).join("metadata.json")).unwrap();
+        assert_eq!(new_meta["listing"]["title"], "旧版笔记工具开发会话");
+        assert_eq!(new_meta["cwd"], display_path(&new_project));
     }
 }

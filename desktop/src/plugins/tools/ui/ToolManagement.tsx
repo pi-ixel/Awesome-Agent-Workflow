@@ -498,7 +498,7 @@ export function ToolManagement({
                   <p className="mg-note">
                     AI 通过宿主的 <code>tool_act</code>{" "}
                     调用这些功能。每项描述说明处理的输入、结果和副作用。返回值上限
-                    512 KB，动作需在 20 秒内返回。
+                    8 MB，动作需在 10 分钟内返回。
                   </p>
                 )}
               </div>

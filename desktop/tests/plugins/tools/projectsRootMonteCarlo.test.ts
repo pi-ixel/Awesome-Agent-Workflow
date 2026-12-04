@@ -25,7 +25,6 @@ function createHarness() {
   const io = memoryToolIO();
   let storedRoot: string | undefined;
   let savedSessions: Record<string, string> = {};
-  const recentExclusionsLog: Array<readonly string[]> = [];
 
   const toolPurge = vi.fn((): Promise<ToolPurgeReport> =>
     Promise.resolve({
@@ -97,15 +96,11 @@ function createHarness() {
     return Promise.resolve({ ok: true as const });
   });
   const pickDirectory = vi.fn<() => Promise<string | null>>();
-  const setRecentExclusions = vi.fn((paths: readonly string[]) => {
-    recentExclusionsLog.push([...paths]);
-  });
 
   const project = {
     projects: {
       workspace,
-      setRecentExclusions,
-      registerProject: vi.fn(),
+      registerProject: vi.fn((dir: string) => dir),
       pickDirectory,
     },
     sessions: {
@@ -143,8 +138,6 @@ function createHarness() {
     io,
     workshop,
     pickDirectory,
-    setRecentExclusions,
-    recentExclusionsLog,
     session,
     workspace,
     send,
@@ -236,7 +229,7 @@ describe("更改目录（chooseProjectsRoot / resetProjectsRoot）边界与蒙�
     h.workshop.dispose();
   });
 
-  it("选择与默认目录相同的路径时归一化为默认，且恢复默认会刷新排除列表", async () => {
+  it("选择与默认目录相同的路径时归一化为默认，且恢复默认后自动刷新项目列表", async () => {
     const h = createHarness();
     await seedMixedWorkspace(h.io);
 
@@ -245,11 +238,12 @@ describe("更改目录（chooseProjectsRoot / resetProjectsRoot）边界与蒙�
     await h.workshop.chooseProjectsRoot();
     expect(h.workshop.state.getState().customRoot).toBe("work/mixed");
 
-    // 2. 点恢复默认：customRoot 清空，且排除列表不能残留旧自定义目录
+    // 2. 点恢复默认：customRoot 清空，列表回到仅包含默认目录工具
     h.workshop.resetProjectsRoot();
     await vi.waitFor(() => {
-      const latest = h.recentExclusionsLog.at(-1);
-      expect(latest).toEqual(["tools/projects/u1"]);
+      expect(
+        h.workshop.state.getState().projects.map((entry) => entry.dirName),
+      ).toEqual(["default-tool"]);
     });
     expect(h.workshop.state.getState().customRoot).toBeNull();
     expect(h.getStoredRoot()).toBeUndefined();

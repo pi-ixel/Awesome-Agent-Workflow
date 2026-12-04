@@ -22,6 +22,7 @@ const configurationKeys = new Set([
   // 换一个 WebView2 profile，这两项全丢——「继续开发」回到哪条会话就没保证了。
   // 2026-11-24 实机 `workshop-store-difference.json` 记的就是这个差异。
   "aaw-desktop.tools-workshop.v1",
+  "aaw-desktop.tool-agent-sessions.v1",
   "aaw-desktop/close-to-tray.v1",
   "aaw-desktop/right-panel/zcode-v1",
   "aaw-desktop/right-panel/v1",

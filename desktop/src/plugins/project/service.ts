@@ -121,8 +121,11 @@ export interface ProjectWorkspace {
   readonly dismissConnectError: (path: string) => void;
   readonly patchToolPaths: (paths: Partial<WorkspaceToolPaths>) => void;
   readonly reloadWorkspacePreferences: () => void;
-  /** 注册不进入「最近项目」的路径前缀（工具项目用）。 */
-  readonly setRecentExclusions: (prefixes: readonly string[]) => void;
+  /** 静默补录旧版存量项目到普通「项目」列表（不抢焦点、尊重已移除记录）。 */
+  readonly backfillWorkspaces?: (
+    entries: readonly { readonly path: string; readonly lastOpenedAt?: string | null }[],
+  ) => readonly string[];
+  readonly relocateSessionPins?: (from: string, to: string) => void;
   pickDirectory(): Promise<string | null>;
   registerProject(path: string, folders?: ProjectFolders): string;
   updateProjectFolders(path: string, folders: ProjectFolders): void;
@@ -183,6 +186,8 @@ export interface ProjectSessions extends Pick<
   ): Promise<BackgroundPromptOptions>;
   /** Sessions managed by another plugin stay outside project and recent catalogs. */
   excludeSessionsFromCatalog(sessions: readonly SessionTarget[]): void;
+  /** 工具目录搬迁或改名时，将该目录下的历史会话归属整体重定向到新路径。 */
+  relocateProjectSessions?(from: string, to: string): Promise<void>;
   showConversation(this: void, path: string): void;
   isConversationVisible(this: void, path: string): boolean;
   openSessionFromEntry(

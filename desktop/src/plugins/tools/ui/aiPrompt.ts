@@ -61,12 +61,13 @@ export function developerPrompt(): string {
 - icon：可选，1–2 个字符（一个 emoji 或一个字），显示在卡片和小窗图标上
 - html：必填，完整自包含 HTML（内联 <style> 与 <script>）
 - actions：可选，最多 32 个，见下
+- requires：仅在工具需要宿主能力时声明。例如使用 AAW Agent 时填写 { "capabilities": ["agent"] }。
 - settingsSchema：可选，最多 32 项，见下
 
 ## 运行环境（重要限制）
 - 工具运行在沙箱窗口里：没有 Node、没有任意路径的文件读写、没有 Electron API。
 - 不能引用外部 script/css/font 或图片外链——加载不到，用户会看到没样式的页面。图片只能用 data URL。
-- 整个工具包（含 html）不超过 512 KB。
+- 清单和 HTML 快照不超过 4 MB。
 - 窗口宽度不固定（最小约 360px），布局用 max-width / 百分比，不要写死宽度。
 
 ## 能用的 window 接口（平台框架提供，不要自己造）
@@ -81,6 +82,7 @@ export function developerPrompt(): string {
 - window.aawLifecycle：await aawLifecycle.notify(title, body) 弹通知；keepAlive({ reason }) 声明关窗后继续运行；schedule(seconds) 定时（≥60）配 onSchedule(cb)。常驻与定时必须在清单 background 里声明。
 - window.aawContext：{ selection, origin } 加 probe()，需要时在清单写 "needsSelection": true。
 - window.aawBus：await aawBus.emit(topic, payload) / aawBus.on(topic, cb)，工具间在线广播，不保留历史。
+- window.aawAgent：清单显式声明 agent 后可用。通过 create / send / events 管理多轮对话，支持 cancel / show / close / resume。create 和 resume 由宿主向用户请求授权。
 
 上行（工具赋值给宿主）：
 - window.aawActions：{ [动作id]: async (input) => 结果 }，界面按钮必须调用同一个函数。
@@ -91,7 +93,7 @@ export function developerPrompt(): string {
 - 每项形如 { "id": "...", "description": "一句话说明", "inputSchema": { JSON Schema 对象 } }
 - 在 html 里把实现写成：window.aawActions = { [id]: async (input) => 结果 }
 - 界面上的按钮必须调用同一个函数，不要另写一份逻辑。
-- 动作必须在 8 秒内返回，结果必须是 512 KB 以内的可 JSON 序列化值。
+- 动作必须在 10 分钟内返回，结果必须是 8 MB 以内的可 JSON 序列化值。
 
 ## settingsSchema（让用户可配置）
 - 每项形如 { "id": "...", "label": "...", "description": "可选", "type": "text|number|boolean|select", "default": ... }

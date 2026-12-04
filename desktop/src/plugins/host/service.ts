@@ -77,6 +77,7 @@ export interface HostService {
   readonly visualGuide?: VisualGuideHost;
   /** 仅桌面端提供。 */
   readonly taskBoardTools?: TaskBoardToolsHost;
+  readonly toolAgent?: ToolAgentHost;
   isNative(): boolean;
   readonly acpProcess: AcpProcessHost;
   readonly browser: BrowserHost;
@@ -124,6 +125,22 @@ export interface HostService {
   openToolsGuide(this: void): Promise<void>;
   writeToolArchive(this: void, path: string, bytes: Uint8Array): Promise<void>;
   listenLauncher(this: void, open: (target: string) => void | Promise<void>): Promise<() => void>;
+}
+
+export interface ToolAgentRequest {
+  readonly requestId: string;
+  readonly instance: string;
+  readonly owner: string;
+  readonly toolId: string;
+  readonly operation: string;
+  readonly workspace: string | null;
+  readonly args: unknown;
+}
+
+export interface ToolAgentHost {
+  listenRequest(receive: (request: ToolAgentRequest) => void): Promise<() => void>;
+  listenDetach(receive: (instance: string) => void): Promise<() => void>;
+  reply(requestId: string, value: unknown, error: string | null): Promise<boolean>;
 }
 export { AcpWriteError } from "./process/transportErrors.ts";
 export { prepareSessionRecovery, type MigrationReport } from "./storage/sessionRecovery.ts";
