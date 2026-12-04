@@ -1,148 +1,94 @@
 import { useState } from "react";
 import {
-  type TraceModel,
+  type FileOp,
   type Step,
   toolLocation,
   toolStatus,
 } from "../model/index.ts";
-import { StatusLabel } from "./TraceStatus.tsx";
+import { FileIcon } from "../../../shared/ui/icons.tsx";
+import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
+import { StatusLabel } from "./TraceStatus.tsx";
 import { duration } from "./StepDetail.tsx";
+
 export function TraceFiles({
-  model,
+  files,
   active,
-  agentId,
+  isChrys,
   choose,
   roundName,
-  stepNumber,
 }: {
-  model: TraceModel;
+  files: FileOp[];
   active?: ReadonlySet<string>;
-  agentId: string;
+  isChrys: boolean;
   choose: (step: Step, focus: string) => void;
-  roundName: (id: string) => string;
-  stepNumber: (s: Step) => number;
+  roundName?: (id: string) => string;
 }) {
-  const fileList = model.files;
   const [limit, setLimit] = useState(100);
-  const hasLines = fileList.some((f) => f.tool.result?.block.added != null);
-  const hasBytes = fileList.some(
-    (f) => f.op === "读取" && f.tool.result?.block.bytes != null,
-  );
-  const hasTime = fileList.some((f) => !!f.tool.ref.row.timestamp);
-  const hasDuration = fileList.some((f) => f.tool.duration != null);
+  const changes =
+    isChrys &&
+    new Set(
+      files.filter((file) => file.confirmedChange).map((file) => file.path),
+    ).size;
   return (
-    <section className="p-3">
-      <h3 className="text-ui-base font-semibold">
-        全部文件 {new Set(fileList.map((f) => f.path)).size}
-        {agentId === "chrys" && fileList.length > 0 && (
-          <span className="ml-2 text-ui-caption font-normal text-ink-mute">
-            已变更{" "}
-            {
-              new Set(
-                fileList.filter((f) => f.confirmedChange).map((f) => f.path),
-              ).size
-            }
+    <section className="space-y-1" aria-label="文件操作">
+      <div className="flex items-baseline gap-2 px-2 pt-1">
+        <h4 className="font-medium">文件操作</h4>
+        {isChrys && files.length > 0 && (
+          <span className="text-ui-caption text-ink-mute">
+            已变更 {changes}
           </span>
         )}
-      </h3>
-      {fileList.length === 0 ? (
-        <p className="py-2 text-ui-sm text-ink-mute">暂无文件操作记录。</p>
-      ) : (
-        <div className="overflow-auto">
-          <table className="w-full text-left text-ui-sm">
-            <thead>
-              <tr>
-                {[
-                  ...(hasTime ? ["时间"] : []),
-                  "操作",
-                  "文件",
-                  ...(hasLines ? ["变更行"] : []),
-                  ...(hasBytes ? ["读取量"] : []),
-                  ...(hasDuration ? ["耗时"] : []),
-                  "轨迹步骤",
-                ].map((h) => (
-                  <th key={h} className="whitespace-nowrap p-2 font-medium">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {fileList.slice(0, limit).map((f) => {
-                const t = f.tool,
-                  b = t.result?.block;
-                return (
-                  <tr
-                    key={
-                      f.path +
-                      ":" +
-                      f.step.id +
-                      ":" +
-                      t.ref.row.at +
-                      ":" +
-                      t.block.index
-                    }
-                    className="border-t border-line hover:bg-surface"
-                    onClick={() => choose(f.step, toolLocation(t))}
-                  >
-                    {hasTime && (
-                      <td className="whitespace-nowrap p-2">
-                        {t.ref.row.timestamp
-                          ? new Date(t.ref.row.timestamp).toLocaleTimeString()
-                          : "—"}
-                      </td>
-                    )}
-                    <td className="whitespace-nowrap">
-                      {f.op} · <StatusLabel status={toolStatus(t, active)} />
-                    </td>
-                    <td className="break-all p-2">{f.path}</td>
-                    {hasLines && (
-                      <td className="whitespace-nowrap">
-                        {b?.added != null
-                          ? "+" + b.added + " −" + b.removed
-                          : "—"}
-                      </td>
-                    )}
-                    {hasBytes && (
-                      <td>
-                        {f.op === "读取" && b?.bytes != null
-                          ? (b.bytes / 1024).toFixed(1) + " KB"
-                          : "—"}
-                      </td>
-                    )}
-                    {hasDuration && (
-                      <td className="whitespace-nowrap">
-                        {t.duration != null
-                          ? duration(t.duration, t.approx)
-                          : "—"}
-                      </td>
-                    )}
-                    <td>
-                      <TextLink
-                        className="whitespace-nowrap p-1 text-ui-sm underline"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          choose(f.step, toolLocation(t));
-                        }}
-                      >
-                        {roundName(f.step.round)} · 步骤 {stepNumber(f.step)}
-                      </TextLink>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {limit < fileList.length && (
-            <TextLink
-              className="p-2 text-ui-sm underline"
-              onClick={() => setLimit((n) => n + 100)}
-            >
-              显示更多操作
-            </TextLink>
-          )}
-        </div>
+      </div>
+      {files.length === 0 && (
+        <p className="px-2 text-ink-mute">暂无文件操作记录。</p>
+      )}
+      {files.slice(0, limit).map(({ tool, step, path, op }) => {
+        const result = tool.result?.block;
+        const detail = [
+          op,
+          roundName?.(step.round),
+          result?.added == null
+            ? undefined
+            : "+" + result.added + " −" + result.removed,
+          op === "读取" && result?.bytes != null
+            ? (result.bytes / 1024).toFixed(1) + " KB"
+            : undefined,
+          tool.duration == null
+            ? undefined
+            : duration(tool.duration, tool.approx),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <NavigationRow
+            key={JSON.stringify([step.id, path, toolLocation(tool)])}
+            onClick={() => choose(step, toolLocation(tool))}
+            className="border-b border-line"
+          >
+            <FileIcon
+              aria-hidden
+              className="ui-icon-14 shrink-0 text-ink-mute"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-mono" data-hint={path}>
+                {path}
+              </span>
+              <span
+                className="block text-ui-caption text-ink-mute"
+                data-hint={tool.ref.row.timestamp}
+              >
+                {detail}
+              </span>
+            </span>
+            <StatusLabel status={toolStatus(tool, active)} />
+          </NavigationRow>
+        );
+      })}
+      {limit < files.length && (
+        <TextLink className="px-2 py-1" onClick={() => setLimit(limit + 100)}>
+          显示更多操作
+        </TextLink>
       )}
     </section>
   );

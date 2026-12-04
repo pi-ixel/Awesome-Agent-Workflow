@@ -1,4 +1,9 @@
-import { tokenTotals, type Step, type TraceModel } from "./index.ts";
+import {
+  tokenTotals,
+  toolStatus,
+  type Step,
+  type TraceModel,
+} from "./index.ts";
 
 export function inspectRounds(model: TraceModel, chrys: boolean) {
   const groups = new Map<string, Step[]>();
@@ -60,10 +65,16 @@ export function inspectRounds(model: TraceModel, chrys: boolean) {
       end = Math.max(end, s.start + s.metric.duration_ms);
     }
     const numbers = new Map(steps.map((s, index) => [s.id, index + 1]));
+    const failedSteps = steps.filter(
+      (step) =>
+        step.status === "failed" ||
+        step.tools.some((tool) => toolStatus(tool, undefined) === "failed"),
+    );
     return {
       round,
       steps,
       numbers,
+      failedSteps,
       totals,
       cached,
       elapsed,

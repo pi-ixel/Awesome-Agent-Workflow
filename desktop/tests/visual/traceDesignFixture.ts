@@ -35,11 +35,16 @@ const rounds: [string, [string, string | null, number, number][]][] = [
 ];
 
 // 通过生产 Chrys 解析器渲染设计用例，所有数据均为示例。
-export function inspectorDesignFixture(): SessionTraceArchive {
+export function inspectorDesignFixture(
+  includeNewRound = false,
+): SessionTraceArchive {
   const messages: object[] = [],
     events: object[] = [],
     children: object[] = [];
-  const turn_log = rounds.map(([topic, steps], r) => {
+  const sample: typeof rounds = includeNewRound
+    ? [...rounds, ["核对工作台启动方式", [["确认启动命令", null, 0, 1620]]]]
+    : rounds;
+  const turn_log = sample.map(([topic, steps], r) => {
     const turn_id = "round-" + r;
     const opening_item_id = turn_id + "-prompt";
     messages.push({
