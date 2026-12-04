@@ -619,9 +619,10 @@ for (const width of [1550, 950]) {
 
 test("session status sections animate through the shared tree branch", async ({ page }) => {
   await page.setViewportSize({ width: 950, height: 760 });
-  await page.goto("/tests/visual/sessionStatusOverlayFixture.html");
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?task-progress");
   await page.getByRole("button", { name: /^展开会话状态/ }).click();
-  const toggle = page.getByRole("button", { name: "Git 工具" });
+  const card = page.getByRole("region", { name: "会话状态", exact: true });
+  const toggle = card.getByRole("button", { name: /^任务进度/ });
   const heights = await toggle.evaluate(async (button) => {
     const branch = document.getElementById(button.getAttribute("aria-controls")!)!;
     const height = () => branch.getBoundingClientRect().height;
@@ -640,5 +641,73 @@ test("session status sections animate through the shared tree branch", async ({ 
   await toggle.focus();
   await toggle.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByText("正在读取 Git 状态…")).toBeVisible();
+  await expect(card.getByText("核对变更范围")).toBeVisible();
+});
+
+for (const scenario of ["changed", "clean"] as const) {
+  test(`会话状态的分支入口直接打开审查（${scenario}）`, async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 760 });
+    await page.goto(
+      `/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=${scenario}`,
+    );
+    await page.getByRole("button", { name: /^展开会话状态/ }).click();
+    const card = page.getByRole("region", { name: "会话状态", exact: true });
+    const branch = scenario === "changed"
+      ? "codex/session-status-and-repository-review"
+      : "main";
+    const gitLabel = `Awesome-Agent-Workflow: ${branch}`;
+    const entry = card.getByRole("button", {
+      name: new RegExp(`^变更 ${gitLabel}`),
+    });
+    await expect(entry.getByText(gitLabel)).toBeVisible();
+    await expect(entry).not.toHaveAttribute("aria-expanded");
+    if (scenario === "changed") {
+      await expect(entry).toContainText("+23");
+      await expect(entry).toContainText("−8");
+      await entry.getByText("变更", { exact: true }).click();
+    } else {
+      await expect(entry).toHaveAccessibleName(`变更 ${gitLabel}`);
+      await entry.getByText(gitLabel).click();
+    }
+    const review = page.getByLabel("Git 文件导航");
+    await expect(
+      review.getByRole("button", { name: "Changes", exact: true }),
+    ).toHaveAttribute("aria-expanded", "true");
+    if (scenario === "changed") {
+      await expect(review.getByText("README.md", { exact: true })).toBeVisible();
+    } else {
+      await expect(page.getByLabel("Git 变更文件列表")).toContainText(
+        "暂无已打开的差异",
+      );
+    }
+  });
+}
+
+test("仓库与分支标签溢出时悬停滚动，移开后复位", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 760 });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=changed",
+  );
+  await page.getByRole("button", { name: /^展开会话状态/ }).click();
+  const entry = page.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ });
+  const label = entry.getByText(/^Awesome-Agent-Workflow:/);
+  await page.mouse.move(0, 0);
+  await expect(label).toHaveCSS("text-overflow", "ellipsis");
+  expect(await label.evaluate((element) => element.scrollWidth)).toBeGreaterThan(
+    await label.evaluate((element) => element.clientWidth),
+  );
+  await entry.hover();
+  await expect.poll(() => label.evaluate((element) => {
+    const viewport = element.parentElement!.getBoundingClientRect();
+    const text = element.getBoundingClientRect();
+    return text.left < viewport.left && text.right <= viewport.right + 1;
+  })).toBe(true);
+  await expect(entry.getByText("+23")).toBeInViewport();
+  await page.mouse.move(0, 0);
+  await expect(label).toHaveCSS("transform", "none");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await entry.hover();
+  await expect(label).toHaveCSS("animation-name", "none");
+  await expect(label).toHaveCSS("transform", "none");
 });

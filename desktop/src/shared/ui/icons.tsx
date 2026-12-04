@@ -13,6 +13,16 @@ import { useId } from "react";
 
 export type { IconProps } from "./UiIcon.tsx";
 
+export function GitBranchIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6 3v12m12-6a9 9 0 0 1-9 9" />
+      <circle cx="18" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+    </Svg>
+  );
+}
+
 /** ZCode's SubAgent summary uses lucide's Bot geometry. */
 export function BotIcon(props: IconProps) {
   return (

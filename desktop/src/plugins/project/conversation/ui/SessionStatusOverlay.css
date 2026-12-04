@@ -23,6 +23,32 @@
   scale: calc(0.94 + 0.06 * var(--status-panel-visible));
 }
 
+.session-git-viewport {
+  container-type: inline-size;
+}
+
+.session-git-label {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .session-git-entry:is(:hover, :focus-visible) .session-git-label {
+    max-width: none;
+    animation: session-git-reveal 3s linear 180ms forwards;
+  }
+}
+
+@keyframes session-git-reveal {
+  to {
+    transform: translateX(min(0px, calc(100cqw - 100%)));
+  }
+}
+
 [data-status-mode="panel"] .session-status-mini,
 [data-status-mode="mini"] .session-status-panel,
 [data-status-mode="auto"] .session-status-panel {
