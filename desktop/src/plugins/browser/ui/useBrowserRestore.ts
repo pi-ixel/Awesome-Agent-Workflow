@@ -88,6 +88,10 @@ export function useBrowserRestore({
 
   useEffect(() => {
     if (!hasSpace) return;
+    // 只检查读取开始前的标签，读取期间新建的标签会追加在恢复列表后。
+    const hadLiveTabs = liveSpace.current?.tabs.some(
+      (tab) => tab.lifecycle !== "closed",
+    );
     let active = true;
     void host
       .readRestore(scope)
@@ -95,10 +99,7 @@ export function useBrowserRestore({
         if (!active) return;
         currentSnapshot.current = saved;
         setSnapshot(saved);
-        if (
-          saved.revision !== null &&
-          !liveSpace.current?.tabs.some((tab) => tab.lifecycle !== "closed")
-        ) {
+        if (saved.revision !== null && !hadLiveTabs) {
           const slots = saved.urls.map((url, index) => ({
             id: restorePrefix + index,
             url,

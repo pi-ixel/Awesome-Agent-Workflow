@@ -417,7 +417,7 @@ jobs:
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
         run: |
           $timer = [Diagnostics.Stopwatch]::StartNew()
-          $bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis') }
+          [string[]]$bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis') }
           npm run tauri -- build --ci --target x86_64-pc-windows-msvc @bundle -- --locked --timings
           $buildExit = $LASTEXITCODE
           "Windows build ($env:RELEASE_PROFILE): $([math]::Round($timer.Elapsed.TotalSeconds)) s" >> $env:GITHUB_STEP_SUMMARY
