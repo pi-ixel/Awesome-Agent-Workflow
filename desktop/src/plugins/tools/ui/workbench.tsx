@@ -2,6 +2,7 @@ import type { Context } from "cordis";
 import { useStore } from "zustand";
 import { ToolboxIcon, WrenchIcon } from "../../../shared/ui/icons.tsx";
 import { pathKey } from "../../../shared/panelPaths.ts";
+import { accountToolLibraryOwner } from "../../account/service.ts";
 import type { PanelViewProps } from "../../workbench/types.ts";
 import { ToolsPanel } from "./ToolsPanel.tsx";
 import { ToolsPanelSurface } from "./surface.tsx";
@@ -162,7 +163,7 @@ export function apply(ctx: Context): void {
     tools,
     project,
     host,
-    owner: () => account.state.getState().currentUser?.id,
+    owner: () => accountToolLibraryOwner(account.state.getState()),
     settings: rootSettings,
   });
   const presentation = createToolPresentation({
@@ -189,17 +190,11 @@ export function apply(ctx: Context): void {
     "tools:workshop",
   );
 
-  /**
-   * 换账号要连工坊状态一起换。
-   *
-   * `ToolsPanel` 用 `key={user.id}` 重挂了，但工坊是插件级单例：不重置的话，
-   * 新账号进来会看到上一个账号的项目还展开着（含「已安装」结论），点「确认
-   * 安装」就把那个目录里的工具写进新账号的配置——跨账号串数据。
-   */
+  /** 登录或退出时刷新工具入口，静默切换 W3 身份不影响本机工具库。 */
   ctx.effect(
     () =>
       account.state.subscribe((next, previous) => {
-        if ((next.currentUser?.id ?? "") === (previous.currentUser?.id ?? ""))
+        if (accountToolLibraryOwner(next) === accountToolLibraryOwner(previous))
           return;
         if (previous.currentUser) presentation.resetTabs();
         workshop.dismiss();
@@ -217,12 +212,11 @@ export function apply(ctx: Context): void {
    * 同一策略：留在 DOM 里只切 hidden，状态就不会丢。
    */
   function ToolsView({ visible, project: panelProject }: PanelViewProps) {
-    const user = useStore(account.state).currentUser;
-    // 换账号后目录与安装记录都换了一层，用 key 让面板重新挂载、重新拉列表。
+    const library = useStore(account.state, accountToolLibraryOwner);
     return (
       <ToolsPanelSurface visible={visible}>
         <ToolsPanel
-          key={user?.id ?? "anonymous"}
+          key={library ?? "anonymous"}
           service={tools}
           host={host}
           project={project}

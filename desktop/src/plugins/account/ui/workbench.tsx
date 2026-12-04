@@ -8,6 +8,31 @@ export const inject = ["account", "workbench"];
 
 export function apply(ctx: Context): void {
   const { account, workbench } = ctx;
+  ctx.effect(() => {
+    let active = true;
+    let warned = false;
+    const notifyToolMigration = () => {
+      if (warned || !account.state.getState().toolLibrarySaveFailed) return;
+      warned = true;
+      workbench.showToast({
+        message: "本机工具库迁移失败，仍可使用原工具库。下次启动时重试。",
+        variant: "warn",
+      });
+    };
+    const release = account.state.subscribe(notifyToolMigration);
+    notifyToolMigration();
+    void account.refreshSsoProfile().then((user) => {
+      if (!active || !user || account.state.getState().currentUser !== user) return;
+      workbench.showToast({
+        message: user.displayName ? `已切换至 ${user.displayName}` : "已切换 W3 账号",
+        variant: "ok",
+      });
+    });
+    return () => {
+      active = false;
+      release();
+    };
+  }, "account:startup-profile");
   ctx.effect(() =>
     workbench.register("accessGates", {
       id: "account-login",
@@ -25,13 +50,23 @@ export function apply(ctx: Context): void {
     workbench.register("sidebarFooters", {
       id: "account-profile",
       View: function AccountFooter({ Footer }) {
-        const user = useStore(account.state, (state) => state.currentUser);
+        const { currentUser: user, profileCheckedAt } = useStore(account.state);
         if (!user) return <Footer />;
+        const name = user.source === "dev" ? user.name : user.displayName;
+        const employee = /^\d{5,16}$/.test(user.employeeId)
+          ? user.employeeId
+          : !user.employeeId
+            ? /^[a-z]?(\d{5,16})$/i.exec(user.id)?.[1]
+            : undefined;
+        const avatarUrl = user.source === "sso" && profileCheckedAt !== undefined && employee
+          ? `https://w3.huawei.com/w3lab/rest/yellowpage/face/${employee}/120?profile=${profileCheckedAt}`
+          : undefined;
         return (
           <Footer
             badge={{
-              tooltip: `${user.name} · 工号 ${user.employeeId}`,
-              avatar: user.name.slice(0, 1),
+              tooltip: [name, user.employeeId && `工号 ${user.employeeId}`].filter(Boolean).join(" · ") || "打开账号菜单",
+              avatar: Array.from(name ?? "")[0] ?? "",
+              avatarUrl,
             }}
             menuEntries={[{
               id: "logout",

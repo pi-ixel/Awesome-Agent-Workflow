@@ -16,6 +16,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "cordis";
+import { accountToolLibraryOwner } from "../../../src/plugins/account/service.ts";
 import { createStore } from "zustand";
 import { createTestDesktopRuntime } from "../../helpers/desktopRuntime.ts";
 import { createDemoHost } from "../../../src/plugins/host/adapters/host.ts";
@@ -242,7 +243,8 @@ function machine() {
       tools: context.tools,
       project: fakeProject(),
       host: context.host,
-      owner: () => context?.account.state.getState().currentUser?.id,
+      owner: () =>
+        context && accountToolLibraryOwner(context.account.state.getState()),
     });
     await settle();
   }
@@ -268,9 +270,10 @@ function machine() {
 
   const api = {
     backend,
-    /** 当前账号在配置里的那一栏（`user:<uuid>`）。 */
+    /** 本机工具库在配置里的那一栏。 */
     userKey() {
-      const id = context?.account.state.getState().currentUser?.id;
+      const id =
+        context && accountToolLibraryOwner(context.account.state.getState());
       return id ? `user:${id}` : undefined;
     },
     savedEntries() {
@@ -1470,20 +1473,18 @@ describe("工具模块的状态转换（并发与降级）", () => {
     await expectConsistent(app);
   });
 
-  it("换账号：另一个人的工具列表、记录、磁盘互不影响，切回来还是原样", async () => {
+  it("换账号后继续更新原来的本机工具库", async () => {
     const app = await device();
     const mine = packageOf("1.0.0", "<p>A 的页面</p>");
     await app.workshopOf().installArchive(mine, runtimeFiles(mine));
     const dirA = app.tools().state.getState()[0]?.dir as string;
     expect(dirA).toBeDefined();
 
-    // 换一个人登录：不该看见前一个人的工具，也不该把它的记录读出来。
     app.loginAs({ name: "另一个人", employeeId: "lifecycle-other" });
     await app.settle();
-    expect(app.tools().state.getState()).toEqual([]);
-    expect(app.savedEntries()).toEqual([]);
+    expect(app.tools().state.getState()[0]?.dir).toBe(dirA);
+    expect(app.savedEntries()[0]?.dir).toBe(dirA);
 
-    // 这一个人装同一个 id：两边的副本各自独立，谁也不能动谁的页面。
     const other = packageOf("2.0.0", "<p>B 的页面</p>");
     await app.workshopOf().installArchive(other, runtimeFiles(other));
     const dirB = app.tools().state.getState()[0]?.dir as string;
@@ -1495,12 +1496,11 @@ describe("工具模块的状态转换（并发与降级）", () => {
       "<p>A 的页面</p>",
     );
 
-    // 切回第一个人：还是他那一版，目录没被换掉。
     app.loginAs({ name: "生命周期", employeeId: ownerId });
     await app.settle();
-    expect(app.tools().state.getState()[0]?.dir).toBe(dirA);
-    expect(app.tools().state.getState()[0]?.package.version).toBe("1.0.0");
-    expect(app.savedEntries()[0]?.dir).toBe(dirA);
+    expect(app.tools().state.getState()[0]?.dir).toBe(dirB);
+    expect(app.tools().state.getState()[0]?.package.version).toBe("2.0.0");
+    expect(app.savedEntries()[0]?.dir).toBe(dirB);
     await expectConsistent(app);
   });
 });
@@ -1510,15 +1510,14 @@ describe("工具模块的状态转换（并发与降级）", () => {
  *
  * 前四轮都在验"同一个人、按顺序点按钮"。这一轮问三个更靠底层的问题：
  *
- * 1. 排队把操作推到"以后"执行，而"以后"可能换了个人登录——记录会被写到谁名下？
+ * 1. 排队操作进行中切换身份，结果仍写回同一个本机工具库。
  * 2. 卸载是"删目录 + 删记录"两件事，中间失败会留下什么？
  * 3. 清理失败之后，用户还有没有重试的入口？
  *
- * 前两个的答案都必须是"要么全做，要么全不做"，否则就会出现"工具从列表里消失、
- * 几十 MB 还在盘上"或者"记录跑到别人账下"这类没有界面的脏状态。
+ * 安装和卸载结束后，工具清单与运行目录必须一致。
  */
 describe("工具模块的状态转换（账号与事务边界）", () => {
-  it("安装进行中换了账号：这一版不会落到别人名下，也不留半份副本", async () => {
+  it("安装进行中换账号，完成后只保留一份完整副本", async () => {
     const app = await device();
     const release = app.blockNextWrite(
       (path) => path.includes(".staging-") && path.endsWith("index.html"),
@@ -1534,37 +1533,19 @@ describe("工具模块的状态转换（账号与事务边界）", () => {
     await app.settle();
     release();
 
-    // 落地前发现换了人：这次安装整体作废。
-    await expect(installing).rejects.toThrow(/账号已切换/);
-    // 新账号名下没有这条记录，也没有它的运行副本。
-    expect(app.tools().state.getState()).toEqual([]);
-    expect(app.savedEntries()).toEqual([]);
-
-    // 换回原账号：同样没有——既然取消，就不该留一份"装了一半"的东西。
-    app.loginAs({ name: "生命周期", employeeId: ownerId });
-    await app.settle();
-    expect(app.tools().state.getState()).toEqual([]);
-    expect(app.savedEntries()).toEqual([]);
-    expect(await app.versionDirs("notes")).toEqual([]);
+    await installing;
+    expect(app.savedEntries()).toHaveLength(1);
+    expect(await app.versionDirs("notes")).toEqual(["1.0.0"]);
+    expect(await app.stagingLeftovers("notes")).toEqual([]);
+    await expectConsistent(app);
   });
 
-  it("卸载做到一半换了账号：谁的目录、谁的记录都不动", async () => {
+  it("卸载做到一半换账号，提交后运行副本和记录一起移除", async () => {
     const app = await device();
     const mine = packageOf("1.0.0", "<p>A 的页面</p>");
     await app.workshopOf().installArchive(mine, runtimeFiles(mine));
     const dirA = app.tools().state.getState()[0]?.dir as string;
 
-    // 另一个人也装了同一个 id：卸载如果"按当前账号继续做"，会把他这份一起抹掉。
-    app.loginAs({ name: "另一个人", employeeId: "lifecycle-other" });
-    await app.settle();
-    const other = packageOf("2.0.0", "<p>B 的页面</p>");
-    await app.workshopOf().installArchive(other, runtimeFiles(other));
-    const dirB = app.tools().state.getState()[0]?.dir as string;
-    expect(dirB).not.toBe(dirA);
-
-    // 切回 A 发起卸载，并在"扫完盘、删之前"把它停住。
-    app.loginAs({ name: "生命周期", employeeId: ownerId });
-    await app.settle();
     const originalExists = app.backend.pathExists.bind(app.backend);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -1590,22 +1571,10 @@ describe("工具模块的状态转换（账号与事务边界）", () => {
     release();
     const note = await purging;
 
-    // 整体作废：两边的目录一个都没删，记录也都在。
-    expect(note.error).toBe(true);
-    expect(note.text).toContain("账号已切换");
-    expect(await app.exists(dirA)).toBe(true);
-    expect(await app.text(joinPath(dirA, "index.html"))).toBe(
-      "<p>A 的页面</p>",
-    );
-    expect(await app.exists(dirB)).toBe(true);
-    expect(app.savedEntries()[0]?.dir).toBe(dirB);
-    expect(app.tools().state.getState()[0]?.dir).toBe(dirB);
-
-    // 切回 A：记录与副本都还在，用户可以直接再点一次卸载。
-    app.loginAs({ name: "生命周期", employeeId: ownerId });
-    await app.settle();
-    expect(app.tools().state.getState()[0]?.dir).toBe(dirA);
-    expect(app.savedEntries()[0]?.dir).toBe(dirA);
+    expect(note.error).toBeUndefined();
+    expect(await app.exists(dirA)).toBe(false);
+    expect(app.savedEntries()).toEqual([]);
+    expect(app.tools().state.getState()).toEqual([]);
   });
 
   it("卸载时磁盘清理失败：记录与卡片都留着，重试一次才真正删干净", async () => {
@@ -1641,7 +1610,7 @@ describe("工具模块的状态转换（账号与事务边界）", () => {
  * 已经不用了的那个人名下（没人引用它，还白占一份体积）。
  */
 describe("工具模块的状态转换（自愈与账号）", () => {
-  it("启动自愈重建副本时换了账号：副本当场丢掉，不在旧账号下留孤儿", async () => {
+  it("启动自愈重建副本时换账号，本机工具库只得到一份引用的副本", async () => {
     const app = await device();
     const tool = packageOf("1.0.0", "<p>页面</p>");
     await app.workshopOf().installArchive(tool, runtimeFiles(tool));
@@ -1674,16 +1643,11 @@ describe("工具模块的状态转换（自愈与账号）", () => {
     release();
     await app.settle();
 
-    // 这份副本没人引用：不该出现在磁盘上（否则每换一次账号就攒一份孤儿）。
-    expect(await app.versionDirs("notes")).toEqual([]);
-
-    // 切回原账号：自愈重新跑一遍，这次能正常补好。
-    app.loginAs({ name: "生命周期", employeeId: ownerId });
-    await app.settle();
     const healed = app.tools().state.getState()[0];
     expect(healed?.broken).toBeUndefined();
     expect(await app.exists(healed?.dir as string)).toBe(true);
     expect(await app.versionDirs("notes")).toEqual(["1.0.0"]);
+    expect(app.savedEntries()[0]?.dir).toBe(healed?.dir);
   });
 });
 

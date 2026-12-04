@@ -1463,9 +1463,11 @@ html.theme-warm .composer-card {
   color: var(--color-ink);
   font-size: var(--draft-greeting-font-size, var(--text-ui-settings-title-lg));
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 .draft-greeting-measure {
   position: absolute;
+  inline-size: max-content;
   visibility: hidden;
   pointer-events: none;
   white-space: nowrap;

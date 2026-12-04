@@ -221,7 +221,11 @@ export interface HostRuntime {
    */
   ssoClearCookies(loginUrl: string, endpoint: string): Promise<void>;
   listenForW3SignOut?(receive: (subject: string) => void): Promise<() => void>;
-  ssoOpenLogin(loginUrl: string, attemptId: string): Promise<void>;
+  ssoOpenLogin(
+    loginUrl: string,
+    attemptId: string,
+    profileOnly?: boolean,
+  ): Promise<void>;
   /**
    * 轮询一次登录状态：读 WebView cookie → 有则以 `Cookie` 头调网关带回
    * 响应原文（非 2xx 也原文返回）；`fetched: null` = cookie 未落地；

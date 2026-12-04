@@ -84,6 +84,23 @@ test("空会话插画在欢迎文字上方，窄窗口仍可输入", async ({ pa
   ).toBeInViewport();
 });
 
+test("窄窗口能显示完整的长姓名欢迎语，输入框仍可见", async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 640 });
+  const name = "AlexandriaExampleLongDisplayNameWithoutSpaces";
+  await page.goto(
+    `/tests/visual/sessionStatusOverlayFixture.html?send-morph&greeting-name=${name}`,
+  );
+  const greeting = page.getByTestId("draft-greeting-hero").getByRole("heading");
+  await expect(greeting).toContainText(`，${name}，今天想推进什么？`);
+  const fits = await greeting.evaluate(
+    (element) => element.scrollWidth <= element.clientWidth,
+  );
+  expect(fits).toBe(true);
+  await expect(
+    page.getByRole("textbox", { name: "消息输入框" }),
+  ).toBeInViewport();
+});
+
 test("添加项目和新建会话空态的插画与输入框上方同尺寸", async ({ page }) => {
   const fixture = "/tests/visual/sessionStatusOverlayFixture.html";
   const art = page.locator(".project-welcome-art");

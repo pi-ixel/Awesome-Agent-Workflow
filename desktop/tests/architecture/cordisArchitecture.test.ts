@@ -362,6 +362,13 @@ it("keeps plugin names and dependency relations aligned with their production ow
     ],
     [
       "project",
+      "可选：欢迎语姓名",
+      "account",
+      "src/plugins/project/ui/workbench.ts",
+      'ctx.inject(["account"]',
+    ],
+    [
+      "project",
       "可选：技能设置视图",
       "skills",
       "src/plugins/project/ui/workbench.ts",

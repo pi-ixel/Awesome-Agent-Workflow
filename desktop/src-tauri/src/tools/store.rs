@@ -103,27 +103,9 @@ impl ToolStore {
         self.data_root.clone()
     }
 
-    /// 仓库里现在登录的是谁。读不到就当未登录，由 `owner_segment` 报错。
+    /// 当前设备工具库的目录标识。旧记录尚未迁移时读原账号分区。
     pub fn owner(&self) -> Result<String, String> {
-        let path = self.storage_root().join("configuration").join("preferences.json");
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return owner_segment(None);
-            }
-            Err(error) => return Err(format!("读不到账号信息：{error}")),
-        };
-        let prefs: serde_json::Value =
-            serde_json::from_str(&text).map_err(|_| "账号信息格式无效，请重新登录 AAW。".to_string())?;
-        // 注意 `aaw-desktop.auth.v1` 存的是 **JSON 文本**（双重编码），
-        // 直接当对象取字段会永远拿到 None。
-        let auth_text = prefs.get("aaw-desktop.auth.v1").and_then(|item| item.as_str());
-        let auth: serde_json::Value = match auth_text {
-            Some(text) => serde_json::from_str(text).map_err(|_| "账号信息格式无效，请重新登录 AAW。".to_string())?,
-            None => serde_json::Value::Null,
-        };
-        let user_id = auth.get("user").and_then(|user| user.get("id")).and_then(|id| id.as_str());
-        owner_segment(user_id)
+        owner_segment(super::catalog::owner_of(&self.preferences()?).as_deref())
     }
 
     /// 整份 `preferences.json`。
@@ -285,6 +267,29 @@ mod tests {
 
         assert!(store.delete("pilot", "count").unwrap());
         assert!(!store.delete("pilot", "count").unwrap());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn local_library_keeps_using_the_old_partition_after_w3_switch() {
+        let root = temp_root("local-library");
+        login(&root, "old-account");
+        let store = ToolStore::new(&root);
+        store.set("pilot", "count", serde_json::json!(9)).unwrap();
+        let auth = serde_json::json!({
+            "version": 1,
+            "user": { "id": "new-account" },
+            "toolLibraryOwner": "old-account"
+        });
+        std::fs::write(
+            root.join("configuration/preferences.json"),
+            serde_json::json!({ "aaw-desktop.auth.v1": auth.to_string() }).to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(store.owner().unwrap(), "old-account");
+        assert_eq!(store.get("pilot", "count").unwrap(), serde_json::json!(9));
+        assert!(!root.join("tools/storage/new-account").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

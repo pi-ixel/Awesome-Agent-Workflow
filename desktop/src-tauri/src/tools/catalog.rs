@@ -49,7 +49,16 @@ pub(super) fn decode(value: Option<&Value>) -> Option<Value> {
 pub(super) fn owner_of(preferences: &Value) -> Option<String> {
     let auth = decode(preferences.get("aaw-desktop.auth.v1"))?;
     let id = auth.get("user")?.get("id")?.as_str()?;
-    Some(id.to_string())
+    if id.trim().is_empty() {
+        return None;
+    }
+    Some(
+        auth.get("toolLibraryOwner")
+            .and_then(Value::as_str)
+            .filter(|owner| !owner.trim().is_empty())
+            .unwrap_or(id)
+            .to_owned(),
+    )
 }
 
 /// 主窗外观。`warm` 是浅色主题的名字（与 `catalog.mjs` 同一口径）。

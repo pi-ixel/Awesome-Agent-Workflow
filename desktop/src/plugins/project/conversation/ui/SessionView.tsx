@@ -236,7 +236,9 @@ function resolveDraftGreetingFontSizePx(
 /** 空会话的欢迎区：品牌插画、品牌名与时段问候按容器宽度自适应。
  * 入口 chips 不在这里——它们跟随输入区渲染（见 DraftPromptChips）。 */
 function EmptyPrompts() {
-  const greeting = `${greetingOfHour(new Date().getHours())}，今天想推进什么？`;
+  const profile = useProjectView()?.greetingProfile;
+  const name = useRegisteredSnapshot(profile, (state) => state?.name.trim() ?? "");
+  const greeting = `${greetingOfHour(new Date().getHours())}，${name ? `${name}，` : ""}今天想推进什么？`;
   const [greetingFontSizePx, setGreetingFontSizePx] = useState<number>();
   const greetingContainerRef = useRef<HTMLHeadingElement | null>(null);
   const greetingMeasureRef = useRef<HTMLSpanElement | null>(null);
@@ -318,12 +320,10 @@ function EmptyPrompts() {
               } as CSSProperties)
         }
       >
-        <span
-          ref={greetingMeasureRef}
-          aria-hidden={true}
-          className="draft-greeting-measure"
-        >
-          {greeting}
+        <span aria-hidden={true} className="absolute size-0 overflow-hidden">
+          <span ref={greetingMeasureRef} className="draft-greeting-measure">
+            {greeting}
+          </span>
         </span>
         {greeting}
       </h2>

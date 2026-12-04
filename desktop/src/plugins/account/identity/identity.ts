@@ -20,6 +20,7 @@ export interface SsoIdentity {
   readonly userId: string;
   /** 姓名（响应缺姓名字段时回落 userId）。 */
   readonly name: string;
+  readonly displayName?: string;
   /** 工号（响应未提供时为 null）。 */
   readonly employeeId: string | null;
   readonly email: string | null;
@@ -80,8 +81,9 @@ const ID_AS_EMPLOYEE_ALIASES: ReadonlySet<string> = new Set([
   "employeenumber",
 ]);
 const NAME_ALIASES: readonly string[] = [
+  "displaynamecn",
+  "displaynameen",
   "name",
-  "username",
   "displayname",
   // W3 网关的姓名字段（Issue #247：`{uid, givenName}`）
   "givenname",
@@ -92,13 +94,13 @@ const NAME_ALIASES: readonly string[] = [
   "cn",
 ];
 const EMPLOYEE_ALIASES: readonly string[] = [
+  "employeenumber",
   "employeeid",
   "jobnumber",
   "workno",
   "workcode",
   "staffid",
   "staffnumber",
-  "employeenumber",
   "employeeno",
   "empid",
   "jobno",
@@ -239,10 +241,14 @@ export function parseSsoIdentity(bodyText: string): SsoIdentity {
   const employeeId = idHit.isEmployee
     ? idHit.value
     : byAliases(EMPLOYEE_ALIASES);
-  const name = byAliases(NAME_ALIASES) ?? idHit.value;
+  const displayName = NAME_ALIASES.map((alias) => byAliases([alias])).find(
+    (value) => value && value !== idHit.value && value !== employeeId,
+  );
+  const name = displayName ?? byAliases(["username"]) ?? idHit.value;
   return {
     userId: idHit.value,
     name,
+    ...(displayName ? { displayName } : {}),
     employeeId,
     email: byAliases(EMAIL_ALIASES),
     department: byAliases(DEPARTMENT_ALIASES),

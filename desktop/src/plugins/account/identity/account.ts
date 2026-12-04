@@ -19,6 +19,7 @@ import type { ConfigurationScope } from "../../configuration/types.ts";
  */
 import { createStore } from "zustand";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
+import { asRecord } from "../../../shared/valueGuards.ts";
 
 import { describeSsoHttpFailure, parseSsoIdentity } from "./identity.ts";
 import { SSO_ENDPOINT, SSO_LOGIN_URL } from "../sso/authConfig.ts";
@@ -118,6 +119,7 @@ export function getDevUuidFor(
 interface AuthPersistRecord {
   readonly version: 1;
   readonly user: UserIdentity | null;
+  readonly toolLibraryOwner?: string;
 }
 
 function isAuthSource(value: unknown): value is AuthSource {
@@ -151,9 +153,11 @@ function asUserIdentity(raw: unknown): UserIdentity | null {
   if (!isAuthSource(record["source"])) {
     return null;
   }
+  const displayName = asOptionalString(record["displayName"])?.trim();
   return {
     id,
     name,
+    ...(displayName ? { displayName } : {}),
     employeeId,
     email: asOptionalString(record["email"]),
     department: asOptionalString(record["department"]),
@@ -168,6 +172,7 @@ function asUserIdentity(raw: unknown): UserIdentity | null {
  */
 export function parsePersistedAuth(raw: string | null): {
   user: UserIdentity | null;
+  toolLibraryOwner?: string;
 } {
   if (raw === null) {
     return { user: null };
@@ -177,10 +182,10 @@ export function parsePersistedAuth(raw: string | null): {
     if (typeof parsed !== "object" || parsed === null) {
       return { user: null };
     }
+    const record = parsed as Readonly<Record<string, unknown>>;
     return {
-      user: asUserIdentity(
-        (parsed as Readonly<Record<string, unknown>>)["user"],
-      ),
+      user: asUserIdentity(record["user"]),
+      toolLibraryOwner: asOptionalString(record["toolLibraryOwner"]) ?? undefined,
     };
   } catch {
     return { user: null };
@@ -190,7 +195,7 @@ export function parsePersistedAuth(raw: string | null): {
 function readPersistedAuth(
   storage: HostStorage,
   scope?: ConfigurationScope,
-): { user: UserIdentity | null } {
+): ReturnType<typeof parsePersistedAuth> {
   try {
     return parsePersistedAuth(
       scope ? JSON.stringify(scope.read()) : storage.getItem(accountStorageKey),
@@ -204,10 +209,11 @@ function persistAuth(
   storage: HostStorage,
   scope: ConfigurationScope | undefined,
   user: UserIdentity | null,
+  toolLibraryOwner: string | undefined,
   logger: Logger,
 ): void {
   try {
-    const record: AuthPersistRecord = { version: 1, user };
+    const record: AuthPersistRecord = { version: 1, user, toolLibraryOwner };
     if (scope) scope.update({ ...record });
     else storage.setItem(accountStorageKey, JSON.stringify(record));
   } catch (error) {
@@ -281,25 +287,90 @@ export function createAccount(
   let closeTask = Promise.resolve();
   const closeLoginWindow = (id: string) => {
     const closing = Promise.resolve().then(() => host.ssoCloseLogin(id));
-    closeTask = waitForSso(closing, SSO_HOST_TIMEOUT_MS).catch((error: unknown) => {
-      logger.warn("SSO 登录窗关闭失败", { error: describeError(error) });
-    });
+    closeTask = Promise.all([
+      closeTask,
+      waitForSso(closing, SSO_HOST_TIMEOUT_MS).catch((error: unknown) => {
+        logger.warn("SSO 登录窗关闭失败", { error: describeError(error) });
+      }),
+    ]).then(() => {});
   };
   const initial = readPersistedAuth(storage, scope);
+  // 接入旧工具库只保存目录指针，工具文件与加密密钥继续使用原位置。
+  let toolLibraryOwner = initial.toolLibraryOwner ?? initial.user?.id;
   const state = createStore<AccountSnapshot>(() => ({
     currentUser: initial.user,
+    toolLibraryOwner,
     ssoPending: false,
     ssoAttemptId: 0,
     ssoError: null,
   }));
   const { setState: set, getState: get } = state;
   const view = createSnapshotView(state, (snapshot) => snapshot);
+  if (initial.user && !initial.toolLibraryOwner) {
+    const save = async () => {
+      if (scope) {
+        scope.update({ toolLibraryOwner });
+      } else {
+        const previous = asRecord(JSON.parse(storage.getItem(accountStorageKey) ?? "null"));
+        storage.setItem(accountStorageKey, JSON.stringify({ ...previous, toolLibraryOwner }));
+      }
+      const managed = storage.managed;
+      if (managed?.available()) {
+        await (managed.flushConfiguration?.() ?? managed.flush());
+        const error = managed.configurationError();
+        if (error) throw new Error(error);
+      }
+    };
+    void save().catch(() => {
+      if (!disposed) set({ toolLibrarySaveFailed: true });
+      logger.warn("本机工具库迁移失败");
+    });
+  }
+  let profileRefreshStarted = false;
+  let profileRefresh: { id: string; controller: AbortController } | undefined;
+  function cancelProfileRefresh() {
+    const current = profileRefresh;
+    if (!current) return;
+    profileRefresh = undefined;
+    current.controller.abort();
+    closeLoginWindow(current.id);
+  }
+
+  function applySsoIdentity(
+    wire: { readonly verifiedSubject?: string },
+    identity: ReturnType<typeof parseSsoIdentity>,
+    previous?: UserIdentity,
+  ) {
+    const id = wire.verifiedSubject ?? identity.userId;
+    const user: UserIdentity = {
+      id,
+      name: identity.name,
+      displayName: identity.displayName,
+      employeeId: identity.employeeId ?? "",
+      email: identity.email,
+      department: identity.department,
+      source: "sso",
+      loggedInAt: previous?.id === id ? previous.loggedInAt : new Date().toISOString(),
+    };
+    toolLibraryOwner ??= user.id;
+    persistAuth(storage, scope, user, toolLibraryOwner, logger);
+    set({
+      currentUser: user,
+      toolLibraryOwner,
+      profileCheckedAt: Date.now(),
+      ssoPending: false,
+      ssoError: null,
+    });
+    return user;
+  }
+
   const commands: Pick<
     AccountService,
     "loginWithSso" | "cancelSsoLogin" | "loginAsDev" | "logout"
   > = {
     async loginWithSso() {
       if (disposed) return false;
+      cancelProfileRefresh();
       const endpoint = resolveSsoEndpoint(storage);
       if (endpoint === "") {
         set({ ssoError: "本构建未配置企业 SSO 登录" });
@@ -378,18 +449,8 @@ export function createAccount(
               lastError = describeError(error);
             }
             if (identity) {
-              const user: UserIdentity = {
-                id: wire.verifiedSubject ?? identity.userId,
-                name: identity.name,
-                employeeId: identity.employeeId ?? "",
-                email: identity.email,
-                department: identity.department,
-                source: "sso",
-                loggedInAt: new Date().toISOString(),
-              };
-              persistAuth(storage, scope, user, logger);
-              set({ currentUser: user, ssoPending: false, ssoError: null });
-              logger.info("SSO 登录成功", { userId: user.id, name: user.name });
+              applySsoIdentity(wire, identity);
+              logger.info("SSO 登录成功");
               return true;
             }
           } else if (wire) {
@@ -438,6 +499,7 @@ export function createAccount(
       if (name === "" || employeeId === "") {
         throw new Error("请填写用户名和工号");
       }
+      cancelProfileRefresh();
       commands.cancelSsoLogin();
       const user: UserIdentity = {
         id: getDevUuidFor(employeeId, storage), // 按工号内部分配，同一工号永远同一个 ID
@@ -448,8 +510,15 @@ export function createAccount(
         source: "dev",
         loggedInAt: new Date().toISOString(),
       };
-      persistAuth(storage, scope, user, logger);
-      set({ currentUser: user, ssoPending: false, ssoError: null });
+      toolLibraryOwner ??= user.id;
+      persistAuth(storage, scope, user, toolLibraryOwner, logger);
+      set({
+        currentUser: user,
+        toolLibraryOwner,
+        profileCheckedAt: undefined,
+        ssoPending: false,
+        ssoError: null,
+      });
       logger.info("手动身份登录", { userId: user.id, employeeId });
       return user;
     },
@@ -457,6 +526,7 @@ export function createAccount(
     logout(options) {
       if (disposed) return Promise.resolve();
       if (loggingOut) return loggingOut;
+      cancelProfileRefresh();
       commands.cancelSsoLogin();
       ssoAutoAttempted = true;
       loggingOut = (async () => {
@@ -466,8 +536,8 @@ export function createAccount(
           await host.ssoClearCookies(resolveSsoLoginUrl(storage), endpoint);
         }
         if (disposed) return;
-        persistAuth(storage, scope, null, logger);
-        set({ currentUser: null, ssoPending: false, ssoError: null });
+        persistAuth(storage, scope, null, toolLibraryOwner, logger);
+        set({ currentUser: null, profileCheckedAt: undefined, ssoPending: false, ssoError: null });
         logger.info("已退出登录");
       })().finally(() => { loggingOut = undefined; });
       return loggingOut;
@@ -491,6 +561,52 @@ export function createAccount(
   return {
     state: view.snapshot,
     ...commands,
+    async refreshSsoProfile() {
+      const previous = initial.user;
+      if (
+        disposed ||
+        profileRefreshStarted ||
+        previous?.source !== "sso" ||
+        get().currentUser !== previous
+      ) return;
+      const endpoint = resolveSsoEndpoint(storage);
+      const loginUrl = resolveSsoLoginUrl(storage);
+      if (!endpoint || !loginUrl) return;
+      profileRefreshStarted = true;
+      const controller = new AbortController();
+      const id = crypto.randomUUID();
+      profileRefresh = { id, controller };
+      const { signal } = controller;
+      try {
+        const opening = host.ssoOpenLogin(loginUrl, id, true).then(() => {
+          // 取消可能发生在宿主创建窗口之前，创建完成后再补一次关闭。
+          if (signal.aborted) closeLoginWindow(id);
+        });
+        await waitForSso(opening, SSO_HOST_TIMEOUT_MS, signal);
+        const poll = await waitForSso(
+          host.ssoPollLogin(endpoint, id),
+          SSO_HOST_TIMEOUT_MS,
+          signal,
+        );
+        const wire = poll.fetched;
+        if (
+          signal.aborted ||
+          get().currentUser !== previous ||
+          poll.windowClosed ||
+          !wire ||
+          wire.status < 200 ||
+          wire.status >= 300
+        ) return;
+        const identity = parseSsoIdentity(wire.body);
+        if (!wire.verifiedSubject && identity.userId !== previous.id) return;
+        const user = applySsoIdentity(wire, identity, previous);
+        if (user.id !== previous.id) return user;
+      } catch {
+        if (!signal.aborted) logger.warn("启动时刷新 SSO 资料失败");
+      } finally {
+        if (profileRefresh?.id === id) cancelProfileRefresh();
+      }
+    },
     isSsoConfigured: () => isSsoConfigured(storage),
     trySsoOnce() {
       if (disposed || ssoAutoAttempted || !isSsoConfigured(storage)) return;
@@ -500,6 +616,7 @@ export function createAccount(
     async dispose(this: void) {
       if (disposed) return closeTask;
       disposed = true;
+      cancelProfileRefresh();
       removeW3SignOut?.();
       view.dispose();
       commands.cancelSsoLogin();
