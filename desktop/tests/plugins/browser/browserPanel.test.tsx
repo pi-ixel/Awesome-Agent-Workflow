@@ -7,7 +7,10 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { BrowserPanel } from "../../../src/plugins/browser/ui/BrowserPanel.tsx";
-import type { BrowserHost } from "../../../src/plugins/host/browser/types.ts";
+import type {
+  BrowserHost,
+  BrowserRestoreSnapshot,
+} from "../../../src/plugins/host/browser/types.ts";
 import type { BrowserPageEvent, BrowserSpace } from "../../../src/contracts/browser/types.ts";
 import { browserElement } from "../../helpers/browserElement.ts";
 
@@ -155,6 +158,65 @@ describe("浏览器标签恢复存储", () => {
     await screen.findByRole("button", { name: "关闭标签 tab-1" });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
     expect(saveRestore).not.toHaveBeenCalled();
+  });
+
+  it("读取旧标签期间新建的标签仍选中，保存时保留旧标签且按需加载", async () => {
+    const live = spaceWithTab();
+    const urls = ["https://first.test/", "https://second.test/"];
+    let finishRead!: (snapshot: BrowserRestoreSnapshot) => void;
+    const reading = new Promise<BrowserRestoreSnapshot>((resolve) => {
+      finishRead = resolve;
+    });
+    const createTab = vi.fn<BrowserHost["createTab"]>((_, url) =>
+      Promise.resolve({
+        ...live.tabs[0]!,
+        tabId: url === "about:blank" ? "new-tab" : "restored-tab",
+        committedUrl: url,
+      }),
+    );
+    const saveRestore = vi.fn<BrowserHost["saveRestore"]>((_, update) =>
+      Promise.resolve({ ...update, revision: "updated" }),
+    );
+    const readRestore = vi.fn(() => reading);
+    const fake = {
+      ...host(),
+      createSpace: vi.fn().mockResolvedValue({ ...live, tabs: [] }),
+      createTab,
+      readRestore,
+      saveRestore,
+    };
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    await waitFor(() => expect(readRestore).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "新建标签页" }));
+    await screen.findByRole("button", { name: "关闭标签 new-tab" });
+    expect(saveRestore).not.toHaveBeenCalled();
+
+    await act(async () => {
+      finishRead({ epoch: "", revision: "saved", urls, activeIndex: 1 });
+      await reading;
+    });
+    await waitFor(() => expect(saveRestore).toHaveBeenCalledOnce());
+    expect(saveRestore).toHaveBeenCalledWith(
+      { sessionId: "session-a", workspaceId: "session-a" },
+      expect.objectContaining({
+        urls: [...urls, "about:blank"],
+        activeIndex: 2,
+      }),
+    );
+    expect(
+      screen.getByRole("button", { current: "page" }),
+    ).toHaveAccessibleName("新标签页");
+    expect(screen.getByRole("button", { name: "second.test" })).toBeVisible();
+    expect(createTab).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole("button", { name: "first.test" }));
+    await waitFor(() => expect(createTab).toHaveBeenCalledTimes(2));
+    expect(createTab).toHaveBeenNthCalledWith(
+      2,
+      "session-a",
+      urls[0],
+      expect.any(Object),
+    );
   });
 
   it("按原顺序显示页签，先加载上次选中的网页，再按点击加载其他网页", async () => {
