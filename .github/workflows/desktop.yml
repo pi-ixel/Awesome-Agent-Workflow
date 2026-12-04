@@ -46,11 +46,17 @@ jobs:
     name: Check release bump
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
       release_only: ${{ steps.classify.outputs.release_only }}
+      prebuild: ${{ steps.prebuild.outputs.needed }}
+      release_run: ${{ steps.candidate.outputs.run_id }}
+      release_artifact: ${{ steps.candidate.outputs.artifact_id }}
     steps:
       - name: Check out source
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
@@ -117,6 +123,52 @@ jobs:
             [ "$status" -eq 2 ] || fail "无法查询标签 desktop-v$version"
           fi
           echo "发版检查通过：$previous → $version"
+
+      - name: Check whether main needs a release candidate
+        id: prebuild
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version' desktop/package.json)
+          if previous=$(git show "$BEFORE:desktop/package.json" | jq -er '.version') && [ "$previous" != "$version" ]; then
+            echo 'needed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Find the verified package for this tag commit
+        id: candidate
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repository="repos/$GITHUB_REPOSITORY"
+          if ! runs=$(gh api --method GET "$repository/actions/workflows/desktop.yml/runs" \
+              -f branch=main -f event=push -f status=success -f head_sha="$GITHUB_SHA"); then
+            echo '::notice::Could not look up the main build. Building the tag directly.'
+            exit 0
+          fi
+          matching=$(jq -r --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .workflow_runs[] |
+            select(.event == "push" and .conclusion == "success" and .head_branch == "main"
+              and .head_sha == $sha and .head_repository.full_name == $repo) |
+            [.id, .run_attempt] | @tsv' <<<"$runs")
+          while IFS=$'\t' read -r run_id attempt; do
+            [ -n "$run_id" ] || continue
+            name="desktop-windows-x64-$run_id-$attempt"
+            if artifact=$(gh api --method GET "$repository/actions/runs/$run_id/artifacts" -f name="$name"); then
+              artifact_id=$(jq -r --arg name "$name" '
+                .artifacts[] | select(.name == $name and .expired == false) | .id' <<<"$artifact")
+              if [ -n "$artifact_id" ]; then
+                printf 'run_id=%s\nartifact_id=%s\n' "$run_id" "$artifact_id" >> "$GITHUB_OUTPUT"
+                echo "Using verified main artifact $artifact_id from run $run_id"
+                break
+              fi
+            fi
+          done <<<"$matching"
 
   frontend:
     name: Check frontend (${{ matrix.label }})
@@ -277,14 +329,15 @@ jobs:
         if: matrix.suite == 'native'
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target x86_64-pc-windows-msvc -- --test-threads=1 --skip terminal_pty
 
-  # main 预热正式打包的依赖缓存。手动构建和标签还会生成并验证安装包。
+  # main 预热正式打包缓存。合入版本变更时额外生成完整候选包。
   package:
     name: Package Windows x64
-    if: github.event_name != 'pull_request'
+    needs: release_bump
+    if: github.event_name != 'pull_request' && needs.release_bump.outputs.release_artifact == ''
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      CACHE_ONLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      CACHE_ONLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release_bump.outputs.prebuild != 'true' }}
       RELEASE_PROFILE: ${{ inputs.release_profile || 'standard' }}
     defaults:
       run:
@@ -321,7 +374,7 @@ jobs:
           workspaces: |
             desktop/src-tauri -> target
             desktop/workflow-engine-rs -> target
-          save-if: ${{ env.CACHE_ONLY == 'true' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' }}
 
       - name: Set up Node.js
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
@@ -418,14 +471,38 @@ jobs:
 
   finalize:
     name: Verify Windows downloads
-    needs: [frontend, rust, package]
-    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    needs: [release_bump, frontend, rust, package]
+    if: >-
+      !cancelled() &&
+      needs.release_bump.result == 'success' &&
+      needs.frontend.result == 'success' &&
+      needs.rust.result == 'success' &&
+      (needs.release_bump.outputs.release_artifact != '' ||
+       (needs.package.result == 'success' && needs.package.outputs.artifact != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     outputs:
-      version: ${{ needs.package.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
       artifact: ${{ steps.verified.outputs.artifact }}
     steps:
+      - name: Confirm all frontend and Rust checks passed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Verify individual jobs, including runners that never started.
+          gh api --method GET --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+            -f filter=all -F per_page=100 |
+            jq -e '
+              [.[].jobs[] | select(.name | test("^Check (frontend|Rust) \\("))]
+              | group_by(.name) | map(max_by(.id))
+              | length == 11 and all(.[]; .conclusion == "success")
+            ' || { echo '::error::Expected 9 frontend and 2 Rust checks to pass'; exit 1; }
+
       - name: Check out release signing code
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -434,14 +511,37 @@ jobs:
           persist-credentials: false
 
       - name: Download candidate Windows packages
+        if: needs.release_bump.outputs.release_artifact == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ needs.package.outputs.artifact }}
           path: artifacts
 
+      - name: Download verified package from main
+        if: needs.release_bump.outputs.release_artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.release_bump.outputs.release_artifact }}
+          run-id: ${{ needs.release_bump.outputs.release_run }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: artifacts
+
       - name: Verify candidate checksums
         working-directory: artifacts
         run: sha256sum --strict --check SHA256SUMS
+
+      - name: Set verified Desktop version
+        id: version
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "version=${GITHUB_REF_NAME#desktop-v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$PACKAGE_VERSION" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install release signing dependency
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
@@ -453,7 +553,7 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
         shell: bash
         env:
-          DESKTOP_VERSION: ${{ needs.package.outputs.version }}
+          DESKTOP_VERSION: ${{ steps.version.outputs.version }}
           AAW_DESKTOP_SIGNING_KEY: ${{ secrets.AAW_DESKTOP_SIGNING_KEY }}
         run: |
           notes="desktop/release-notes/$DESKTOP_VERSION.md"
@@ -475,6 +575,7 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
           retention-days: 14
+          compression-level: 0
 
   publish:
     name: Publish Desktop GitHub Release
