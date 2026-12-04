@@ -19,7 +19,7 @@ export function createAccountHost(
           backend.listenForW3SignOut?.(receive) ?? Promise.resolve(() => {}),
       );
     },
-    ssoOpenLogin(loginUrl, attemptId) {
+    ssoOpenLogin(loginUrl, attemptId, profileOnly) {
       if (!resources.isActive()) {
         return Promise.reject(new Error("宿主实例正在卸载"));
       }
@@ -34,7 +34,9 @@ export function createAccountHost(
       const previous = window.opening;
       const opening = resources.acquire(async () => {
         await previous;
-        return resources.run(() => backend.ssoOpenLogin(loginUrl, attemptId));
+        return resources.run(() =>
+          backend.ssoOpenLogin(loginUrl, attemptId, profileOnly),
+        );
       });
       window.opening = opening.catch(() => {});
       return opening;

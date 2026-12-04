@@ -170,7 +170,9 @@ const page = createStore(() => ({
 const archive = params.has("archive-notice")
   ? createProjectSessionIndexes({ getItem: () => null, setItem: () => {} }).archive
   : null;
+const greetingName = params.get("greeting-name");
 const binding = {
+  ...(greetingName ? { greetingProfile: createStore(() => ({ name: greetingName })) } : {}),
   project: {
     projects: { workspace: createStore(() => ({
       ...emptyWorkspace,

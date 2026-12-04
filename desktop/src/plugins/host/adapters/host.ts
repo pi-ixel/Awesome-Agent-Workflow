@@ -207,9 +207,9 @@ export function createTauriHost(
         { target: "main" },
       );
     },
-    async ssoOpenLogin(loginUrl, attemptId) {
+    async ssoOpenLogin(loginUrl, attemptId, profileOnly) {
       try {
-        await invoke("sso_open_login", { loginUrl, attemptId });
+        await invoke("sso_open_login", { loginUrl, attemptId, profileOnly });
       } catch (error) {
         // invoke 的 reject 是 string：统一折成 Error，调用方按文案展示
         throw error instanceof Error

@@ -75,10 +75,15 @@ pub async fn sso_open_login(
     app: tauri::AppHandle,
     login_url: String,
     attempt_id: String,
+    profile_only: Option<bool>,
 ) -> Result<(), String> {
     validate_endpoint(&login_url)?;
     let label = window_label(&attempt_id);
+    let profile_only = profile_only.unwrap_or(false);
     if let Some(window) = app.get_webview_window(&label) {
+        if profile_only {
+            return Ok(());
+        }
         window.show().map_err(|e| e.to_string())?;
         window.unminimize().map_err(|e| e.to_string())?;
         return window.set_focus().map_err(|e| e.to_string());
@@ -88,7 +93,11 @@ pub async fn sso_open_login(
     #[cfg(windows)]
     let initial = tauri::Url::parse("about:blank").map_err(|e| e.to_string())?;
     #[cfg(not(windows))]
-    let initial = url.clone();
+    let initial = if profile_only {
+        tauri::Url::parse("about:blank").map_err(|e| e.to_string())?
+    } else {
+        url.clone()
+    };
     let builder = tauri::WebviewWindowBuilder::new(
         &app,
         label,
@@ -113,7 +122,10 @@ pub async fn sso_open_login(
             if login_url.trim() == crate::browser::w3_session::endpoints()[0] {
                 crate::browser::w3_session::restore_for_navigation(&app, _window.as_ref()).await;
             }
-            _window.navigate(url).map_err(|e| e.to_string())
+            if !profile_only {
+                _window.navigate(url).map_err(|e| e.to_string())?;
+            }
+            Ok::<(), String>(())
         }.await;
         if initialized.is_err() { let _ = _window.destroy(); }
         initialized?;

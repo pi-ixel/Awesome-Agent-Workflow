@@ -1,4 +1,5 @@
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { useState } from "react";
 import { useWorkbenchUiValue } from "./bindings/layoutView.ts";
 
 import type { SidebarFooterProps } from "../types.ts";
@@ -13,6 +14,8 @@ import { keyboardFocusClass } from "../../../shared/ui/controls.tsx";
 export function SidebarFooter({ badge, menuEntries }: SidebarFooterProps) {
   const toggleOverlay = useWorkbenchUiValue((state) => state.toggleOverlay);
   const { menu, open, dismiss } = useMenuController();
+  const [loadedAvatar, setLoadedAvatar] = useState<string>();
+  const avatarUrl = badge?.avatarUrl;
 
   function toggleFooterMenu(trigger: HTMLButtonElement): void {
     if (menu !== null && !menu.closing) {
@@ -58,10 +61,19 @@ export function SidebarFooter({ badge, menuEntries }: SidebarFooterProps) {
           aria-hidden="true"
           className={`grid size-7 place-items-center overflow-hidden rounded-pill ${badge ? "sidebar-account-avatar" : "bg-base text-ink"}`}
         >
-          {!badge ? (
-            <SparkleIcon className="ui-icon-16" />
-          ) : (
-            <span className="text-ui-sm font-semibold">{badge.avatar}</span>
+          <span className="col-start-1 row-start-1 text-ui-sm font-semibold">
+            {badge?.avatar || <SparkleIcon className="ui-icon-16" />}
+          </span>
+          {avatarUrl && (
+            <img
+              key={avatarUrl}
+              src={avatarUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              onLoad={() => setLoadedAvatar(avatarUrl)}
+              onError={() => setLoadedAvatar(undefined)}
+              className={`col-start-1 row-start-1 size-full object-cover ${loadedAvatar === avatarUrl ? "" : "invisible"}`}
+            />
           )}
         </span>
       </IconButton>

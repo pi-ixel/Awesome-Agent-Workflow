@@ -129,6 +129,7 @@ export interface SidebarFooterProps {
   readonly badge?: {
     readonly tooltip: string;
     readonly avatar: string;
+    readonly avatarUrl?: string;
   };
   readonly menuEntries?: readonly ContextMenuEntry[];
 }

@@ -2,6 +2,7 @@ import type { Context } from "cordis";
 import { createStore } from "zustand";
 import { createSnapshotView } from "../../shared/state/readonlySnapshot.ts";
 import { pathKey } from "../../shared/panelPaths.ts";
+import { accountToolLibraryOwner } from "../account/service.ts";
 import type {
   InstallOptions,
   InstallOutcome,
@@ -209,14 +210,11 @@ export function apply(ctx: Context): void {
   const scope = ctx.configuration.register("aaw-desktop.personal-tools.v1");
   const account = ctx.account.state;
   const io = hostToolIO(ctx.host);
-  const backups = createBackupQueue(
-    io,
-    () => account.getState().currentUser?.id,
-  );
-  const owner = () => account.getState().currentUser?.id;
+  const owner = () => accountToolLibraryOwner(account.getState());
+  const backups = createBackupQueue(io, owner);
   const userKey = () => {
-    const user = account.getState().currentUser;
-    return user ? `user:${user.id}` : undefined;
+    const library = owner();
+    return library ? `user:${library}` : undefined;
   };
   // 目录丢失探测的结果。放在 readCurrent 之前声明：createStore 会立即调用
   // 它，声明在后会撞 TDZ。
@@ -701,7 +699,7 @@ export function apply(ctx: Context): void {
       await auditMissingDirs();
     })();
     const offState = account.subscribe((next, previous) => {
-      if (next.currentUser?.id !== previous.currentUser?.id) {
+      if (accountToolLibraryOwner(next) !== accountToolLibraryOwner(previous)) {
         missingDirs.clear();
         store.setState(readCurrent(), true);
         auditBroken();

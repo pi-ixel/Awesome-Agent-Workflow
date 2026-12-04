@@ -33,6 +33,7 @@ export const inject = ["project", "workbench", "agents", "host", "diagnostics"];
 export function apply(ctx: Context): void {
   const { project, workbench, agents, diagnostics } = ctx;
   const sidebar = createProjectSidebarState(ctx.host.storage);
+  const greetingProfile = createStore(() => ({ name: "" }));
   const gitReview = createStore<{
     query?: GitService["query"];
     open?: GitReviewNavigation["open"];
@@ -79,6 +80,7 @@ export function apply(ctx: Context): void {
     sidebar: sidebar.snapshot,
     navigation: navigation.commands,
     gitReview,
+    greetingProfile,
     extension,
     isActive: isCurrent,
   };
@@ -87,6 +89,26 @@ export function apply(ctx: Context): void {
     navigation.dispose();
   }, "project:workbench-view");
   ctx.effect(() => () => sidebar.dispose(), "project:sidebar-state");
+  ctx.effect(() => {
+    const binding = ctx.inject(["account"], function projectGreetingProfile(scoped) {
+      const { state } = scoped.account;
+      scoped.effect(() => {
+        const update = () => {
+          const user = state.getState().currentUser;
+          greetingProfile.setState({
+            name: (user?.source === "dev" ? user.name : user?.displayName) ?? "",
+          });
+        };
+        const release = state.subscribe(update);
+        update();
+        return () => {
+          release();
+          greetingProfile.setState({ name: "" });
+        };
+      });
+    });
+    return () => binding.dispose();
+  }, "project:greeting-profile");
   ctx.effect(
     () => workbench.onViewOpened(() => sidebar.snapshot.getState().closeAddPanel()),
     "project:sidebar-navigation",

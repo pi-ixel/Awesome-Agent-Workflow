@@ -4,6 +4,7 @@ import { bindTestLayout, useRightPanelStore, useWorkbenchUiStore } from "../help
 import { useApprovalStore, useSessionStore } from "../helpers/foreground.ts";
 import type * as ProjectOperationsModule from "../../src/plugins/project/sessions/operations.ts";
 import { createDesktopRuntime } from "../../src/bootstrap/bootstrap.ts";
+import { bindWorkbenchResume } from "../../src/bootstrap/workbenchResume.ts";
 import type * as RealRuntimeModule from "../helpers/projectCoordinatorFixture.ts";
 import type { ReactNode } from "react";
 /**
@@ -105,6 +106,7 @@ const NAME_B = "other-project";
 
 let services: Awaited<ReturnType<typeof createDesktopRuntime>["ready"]>;
 let browserHost: BrowserHost;
+let resumeContext: Parameters<typeof bindWorkbenchResume>[0];
 
 function resetAll(): void {
   // 登录门槛：App 渲染用例一律以已登录（开发者降级）身份出发
@@ -241,6 +243,7 @@ beforeEach(async ({ onTestFinished }) => {
   const runtime = createDesktopRuntime(undefined, undefined, undefined, async (context) => {
     await installDesktopWorkbench(context);
     browserHost = context.host.browser;
+    resumeContext = context;
   });
   onTestFinished(() => runtime.shutdown());
   services = await runtime.ready;
@@ -257,6 +260,24 @@ function treeSession(name: RegExp | string): HTMLElement {
   });
 }
 describe("项目树 → 项目总览", () => {
+  it("使用另一份 W3 账号留下的本机工作台记录恢复项目", () => {
+    seedProjectWithSessions();
+    const navigation = services.workbench.navigation.getState();
+    navigation.restoreContextView({ contextPath: null, viewId: null });
+    localStorage.setItem("aaw-desktop/layout/workbench-resume.v1", JSON.stringify({
+      user: "legacy-w3-account",
+      contextPath: PATH,
+      viewId: "project-overview",
+    }));
+    const dispose = bindWorkbenchResume(resumeContext);
+    try {
+      expect(useWorkbenchUiStore.getState().contextPath).toBe(PATH);
+      expect(useWorkbenchUiStore.getState().viewId).toBe("project-overview");
+    } finally {
+      dispose();
+    }
+  });
+
   it("已安装的 Project 在打开视图和重选同一视图时收起新建面板", async () => {
     seedProjectWithSessions();
     renderDesktopApp(services.workbench);
@@ -1030,6 +1051,12 @@ describe("【+】弹出面板", () => {
       screen.getAllByRole("button", { name: "新建会话或添加项目" })[0]!,
     ).toHaveAttribute("aria-expanded", "false");
     expect(await screen.findByLabelText("会话视图")).toBeInTheDocument();
+    expect(useWorkbenchUiStore.getState().contextPath).toBe(PATH);
+    const greeting = within(await screen.findByTestId("draft-greeting-hero")).getByRole("heading");
+    const oldUser = services.account.state.getState().currentUser;
+    expect(greeting).toHaveTextContent(`，${oldUser?.name}，今天想推进什么？`);
+    act(() => { services.account.loginAsDev({ name: "新显示名", employeeId: "100002" }); });
+    expect(greeting).toHaveTextContent("，新显示名，今天想推进什么？");
     expect(useWorkbenchUiStore.getState().contextPath).toBe(PATH);
   });
 

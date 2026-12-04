@@ -42,6 +42,7 @@ it("restores the legacy account record and contributes the account views", async
     expect(configuration.read(accountStorageKey)).toEqual({
       version: 1,
       user: null,
+      toolLibraryOwner: "fixture",
       other: true,
     });
   } finally {

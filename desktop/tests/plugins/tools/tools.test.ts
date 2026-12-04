@@ -1,10 +1,12 @@
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { Context } from "cordis";
 import { createTestDesktopRuntime } from "../../helpers/desktopRuntime.ts";
 import { parseToolPackage } from "../../../src/plugins/tools/runtime/package.ts";
 import { toolContractVersion } from "../../../src/plugins/tools/runtime/contract.ts";
 import { readTools } from "../../../src/plugins/tools/index.ts";
 import * as backupRuntime from "../../../src/plugins/tools/runtime/backup.ts";
+
+beforeEach(() => localStorage.clear());
 
 const makeTool = (id: string) =>
   parseToolPackage(
@@ -41,10 +43,6 @@ async function seedRunDir(
 
 /** 起一个真桌面上下文：安装记录、备份、配置都是真的。 */
 async function withContext(run: (context: Context) => Promise<void>) {
-  // 每个上下文一副新宿主（内存文件系统），但配置存在 localStorage 里会跨用例
-  // 留着：不清掉的话，上一条用例记的 `dir` 指向的是上一副宿主的目录，启动自愈
-  // 会把它当"目录丢了"重新物化一份，断言就对着别人的记录说话了。
-  localStorage.clear();
   let context: Context | undefined;
   const runtime = createTestDesktopRuntime(
     { attachPreloading: () => () => {}, close: () => Promise.resolve() },
@@ -73,7 +71,7 @@ it("validates the portable package without evaluating its contents", () => {
   expect(() => parseToolPackage("broken")).toThrow("JSON");
 });
 
-it("maintains distinct personal libraries and keeps recent use when updating", async () => {
+it("shares the local tool library across sign-ins and keeps recent use when updating", async () => {
   let context: Context | undefined;
   const runtime = createTestDesktopRuntime(
     { attachPreloading: () => () => {}, close: () => Promise.resolve() },
@@ -138,8 +136,10 @@ it("maintains distinct personal libraries and keeps recent use when updating", a
       "a",
     ]);
     account.loginAsDev(second);
-    expect(tools.state.getState()).toEqual([]);
-    account.loginAsDev(first);
+    expect(tools.state.getState().map((entry) => entry.package.id)).toEqual([
+      "b",
+      "a",
+    ]);
     expect(
       tools.state.getState().find((entry) => entry.package.id === a.id)
         ?.settings,
@@ -227,7 +227,7 @@ it("keeps the previous version on disk so a bad upgrade can be undone", async ()
 });
 
 it.each(["queue", "read"])(
-  "does not roll back another account when login changes during backup %s",
+  "keeps a rollback in the device library when login changes during backup %s",
   async (phase) => {
     let context: Context | undefined;
     const runtime = createTestDesktopRuntime(
@@ -255,13 +255,6 @@ it.each(["queue", "read"])(
         { ...makeTool("shared-id"), version: "1.1.0" },
         { replace: true },
       );
-      account.loginAsDev(second);
-      await tools.install({ ...makeTool("shared-id"), version: "2.0.0" });
-      await tools.install(
-        { ...makeTool("shared-id"), version: "2.1.0" },
-        { replace: true },
-      );
-      account.loginAsDev(first);
       let started = () => {};
       let finish = () => {};
       const reading = new Promise<void>((resolve) => {
@@ -284,10 +277,10 @@ it.each(["queue", "read"])(
       if (phase === "read") await reading;
       account.loginAsDev(second);
       finish();
-      await expect(pending).rejects.toThrow("账号");
-      expect(tools.state.getState()[0]?.package.version).toBe("2.1.0");
+      await expect(pending).resolves.toMatchObject({ version: "1.0.0" });
+      expect(tools.state.getState()[0]?.package.version).toBe("1.0.0");
       account.loginAsDev(first);
-      expect(tools.state.getState()[0]?.package.version).toBe("1.1.0");
+      expect(tools.state.getState()[0]?.package.version).toBe("1.0.0");
     } finally {
       vi.restoreAllMocks();
       await runtime.shutdown();

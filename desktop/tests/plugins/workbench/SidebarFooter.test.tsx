@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import { useWorkbenchUiStore } from "../../helpers/layout.ts";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -24,6 +24,21 @@ describe("SidebarFooter（侧栏底部 footer，ZCode WorkspaceSidebarFooter 同
     expect(identity).toHaveTextContent(/^测$/);
     expect(identity).toHaveAccessibleDescription("测试用户 · 工号 100001");
     expect(screen.queryByTestId("task-settings-button")).not.toBeInTheDocument();
+  });
+
+  it("图片加载前显示首字，换头像后等待新图片且失败时保留首字", () => {
+    const badge = { avatar: "测", tooltip: "测试用户", avatarUrl: "/avatar-1.jpg" };
+    const { container, rerender } = render(<SidebarFooter badge={badge} />);
+    const first = container.querySelector("img")!;
+    expect(first).toHaveClass("invisible");
+    fireEvent.load(first);
+    expect(first).not.toHaveClass("invisible");
+    rerender(<SidebarFooter badge={{ ...badge, avatarUrl: "/avatar-2.jpg" }} />);
+    const second = container.querySelector("img")!;
+    expect(second).toHaveClass("invisible");
+    fireEvent.error(second);
+    expect(second).toHaveClass("invisible");
+    expect(screen.getByRole("button", { name: "打开账号菜单" })).toHaveTextContent("测");
   });
 
   it("头像菜单只剩「设置」一项（诊断已并入设置页「诊断」页签）", async () => {

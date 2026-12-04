@@ -232,7 +232,7 @@ async fn verify_w3_session(
     match phase {
         "w3-seed" | "w3-race" => {
             let attempt = "w3-fixture".to_owned();
-            crate::sso_login::sso_open_login(app.clone(), login.into(), attempt.clone()).await?;
+            crate::sso_login::sso_open_login(app.clone(), login.into(), attempt.clone(), None).await?;
             let window = app.get_webview_window("sso-w3-fixture").ok_or("登录窗未启动")?;
             for _ in 0..40 {
                 if cookie(window.as_ref())?.is_some() { break; }
@@ -540,7 +540,7 @@ async fn verify_profile_lifecycle(
             let b = open_session(app, B, url).await?;
             check_markers(&b, Some(1)).await?;
             let attempt = "shared-profile-test".to_owned();
-            crate::sso_login::sso_open_login(app.clone(), url.into(), attempt.clone()).await?;
+            crate::sso_login::sso_open_login(app.clone(), url.into(), attempt.clone(), None).await?;
             let login = app.get_webview("sso-shared-profile-test").ok_or("SSO window missing")?;
             let site = tauri::Url::parse(url).map_err(|err| err.to_string())?;
             if !login.cookies_for_url(site.clone()).map_err(|err| err.to_string())?

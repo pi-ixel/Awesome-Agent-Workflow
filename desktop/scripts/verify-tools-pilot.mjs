@@ -12,7 +12,7 @@ const port = process.env.AAW_PILOT_CDP_PORT || "9222";
 const outDir = process.env.AAW_PILOT_SHOT_DIR || join(tmpdir(), "aaw-pilot");
 mkdirSync(outDir, { recursive: true });
 
-// 落盘位置与 Electron 版一致：`<AAW 数据目录>/tools/storage/<账号>/<工具 id>.json`。
+// 优先使用本机工具库目录标识，兼容还未登记指针的旧配置。
 // 这里只是"顺手指一下"，真正的路径由 Rust 决定；找不到就算了，不阻断验证。
 const dataRoot =
   process.env.AAW_TOOLS_TAURI_DATA_ROOT ||
@@ -25,7 +25,10 @@ try {
     readFileSync(join(dataRoot, "configuration", "preferences.json"), "utf8"),
   );
   const auth = JSON.parse(prefs["aaw-desktop.auth.v1"] || "null");
-  const owner = String(auth?.user?.id || "")
+  const owner = String(
+    auth?.user?.id ? (auth.toolLibraryOwner ?? auth.user.id) : "",
+  )
+    .trim()
     .replace(/[^A-Za-z0-9._-]/g, "_")
     .replace(/^[._]+|\.+$/g, "");
   if (owner) dataFile = join(dataRoot, "tools", "storage", owner, "pilot.json");

@@ -15,10 +15,10 @@ function textField(value: unknown): string | null {
     : null;
 }
 
-function readResume(raw: string | null, user: string) {
+function readResume(raw: string | null) {
   try {
     const saved = asRecord(JSON.parse(raw ?? "null"));
-    if (saved?.user !== user) return null;
+    if (!saved) return null;
     const session = asRecord(saved.session);
     return {
       viewId: textField(saved.viewId),
@@ -47,19 +47,19 @@ export function bindWorkbenchResume(
   const { account, agents, host, project, workbench } = ctx;
   const { storage, window } = host;
   const log = ctx.diagnostics.createLogger("ui");
-  const userId = () => account.state.getState().currentUser?.id;
+  const isSignedIn = () => account.state.getState().currentUser !== null;
   const session = project.conversation.foreground.session;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let placement: MainWindowPlacement | undefined;
   let releasePlacement: (() => void) | undefined;
-  let owner: string | undefined;
+  let signedIn = false;
   let restoring: (() => boolean) | undefined;
   let appliedPlacement = false;
   let lastWritten: string | null = null;
   let writing = Promise.resolve();
 
-  function capture(user: string) {
+  function capture() {
     const {
       viewId,
       contextPath,
@@ -88,7 +88,6 @@ export function bindWorkbenchResume(
         ? { id, agentId: agents.selectedId, agentKey: foreground.agentKey }
         : undefined;
     return JSON.stringify({
-      user,
       viewId,
       contextPath,
       sidebarId,
@@ -111,15 +110,13 @@ export function bindWorkbenchResume(
   }
   function save(checkpoint = false): Promise<void> {
     clearTimeout(timer);
-    const user = userId();
     if (
-      !user ||
-      owner !== user ||
+      !signedIn ||
       restoring?.() ||
       (!checkpoint && host.exitGate.isExiting())
     )
       return writing;
-    const value = capture(user);
+    const value = capture();
     const next = writing
       .catch(() => {})
       .then(async () => {
@@ -133,7 +130,7 @@ export function bindWorkbenchResume(
     return next;
   }
   function changed() {
-    if (disposed || !owner || restoring?.() || host.exitGate.isExiting())
+    if (disposed || !signedIn || restoring?.() || host.exitGate.isExiting())
       return;
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -159,19 +156,19 @@ export function bindWorkbenchResume(
   };
 
   function onAccount() {
-    const user = userId();
-    if (user === owner) return;
+    const nextSignedIn = isSignedIn();
+    if (nextSignedIn === signedIn) return;
     userNavigation++;
     clearTimeout(timer);
-    owner = user;
-    if (!user || disposed) return;
+    signedIn = nextSignedIn;
+    if (!signedIn || disposed) return;
     let raw: string | null = null;
     try {
       raw = storage.getItem(storageKey);
     } catch (error) {
       log.warn("读取上次工作台位置失败", { reason: String(error) });
     }
-    const saved = readResume(raw, user);
+    const saved = readResume(raw);
     lastWritten = saved ? raw : null;
     if (!appliedPlacement) {
       appliedPlacement = true;
@@ -197,7 +194,7 @@ export function bindWorkbenchResume(
     if (!saved || initial.contextPath || initial.viewId) return;
     const revision = userNavigation;
     const isCurrent = () =>
-      !disposed && owner === user && userNavigation === revision;
+      !disposed && signedIn && userNavigation === revision;
     const canFocus = () => isCurrent() && !host.exitGate.isExiting();
     const { pages, sidebar, docks, settings } = workbench.getSnapshot();
     const workspace = project.projects.workspace.getState();
