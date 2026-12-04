@@ -337,7 +337,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      CACHE_ONLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release_bump.outputs.prebuild != 'true' }}
+      CACHE_ONLY: "true"
       RELEASE_PROFILE: ${{ inputs.release_profile || 'standard' }}
     defaults:
       run:
