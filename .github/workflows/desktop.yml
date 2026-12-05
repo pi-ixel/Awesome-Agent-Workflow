@@ -173,7 +173,7 @@ jobs:
   frontend:
     name: Check frontend (${{ matrix.label }})
     needs: release_bump
-    if: needs.release_bump.outputs.release_only != 'true'
+    if: needs.release_bump.outputs.release_only != 'true' && needs.release_bump.outputs.release_artifact == ''
     runs-on: windows-2022
     timeout-minutes: 30
     strategy:
@@ -272,7 +272,7 @@ jobs:
   rust:
     name: Check Rust (${{ matrix.suite }})
     needs: release_bump
-    if: needs.release_bump.outputs.release_only != 'true'
+    if: needs.release_bump.outputs.release_only != 'true' && needs.release_bump.outputs.release_artifact == ''
     runs-on: windows-2022
     timeout-minutes: 30
     strategy:
@@ -524,10 +524,9 @@ jobs:
     if: >-
       !cancelled() &&
       needs.release_bump.result == 'success' &&
-      needs.frontend.result == 'success' &&
-      needs.rust.result == 'success' &&
       (needs.release_bump.outputs.release_artifact != '' ||
-       (needs.package.result == 'success' && needs.package.outputs.artifact != ''))
+       (needs.frontend.result == 'success' && needs.rust.result == 'success' &&
+        needs.package.result == 'success' && needs.package.outputs.artifact != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -538,6 +537,7 @@ jobs:
       artifact: ${{ steps.verified.outputs.artifact }}
     steps:
       - name: Confirm all frontend and Rust checks passed
+        if: needs.release_bump.outputs.release_artifact == ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
