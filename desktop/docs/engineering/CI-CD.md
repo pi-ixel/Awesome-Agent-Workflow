@@ -29,7 +29,9 @@ Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续�
 
 npm 依赖恢复使用 Node.js 缓存。main push 更新 Rust 测试缓存，并在正式 release 依赖缓存没有精确命中时编译 release 可执行文件。正式标签需要打包时从 main 恢复 `desktop-windows-x64-release` 缓存。比较发布性能时，分别记录从合入版本到候选包可用、从推送标签到正式发布，以及全程耗时。
 
-在同一提交手动运行 **Desktop Windows** 可比较打包性能。`release_profile` 默认 `standard`，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，缓存独立。`release_cache` 默认 `warm`，`cold` 跳过 Rust 缓存恢复和保存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数。手动构建会执行安装包校验并交付未签名候选产物，标签发布使用标准 release 配置。
+Windows 桌面程序编译 Rust 库和 `desktop.exe`。打包时同时准备前端资源、ops-sidecar 与工作流服务。工作流服务的可执行文件按其源码树、Rust 工具链和构建配置精确缓存，预置工作流和问题池可执行文件由当前提交暂存。CI 的 TypeScript 检查和生产前端构建仍由并行前端作业验证。
+
+在同一提交手动运行 **Desktop Windows** 可比较打包性能。`release_profile` 默认 `standard`，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，`thin-size` 再启用体积优先优化。配置档只影响桌面程序。`release_cache` 默认 `warm`，`cold` 跳过 Rust 缓存和工作流服务二进制缓存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数，手动运行还提供 Cargo 计时报告。手动构建会执行安装包校验并交付未签名候选产物，标签发布使用标准 release 配置。
 
 CI 取消过期分支构建，标签发布不自动取消。正式下载包含安装包、便携 ZIP、SHA256 校验文件、发布说明和签名更新清单。
 
