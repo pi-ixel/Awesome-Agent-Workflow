@@ -22,7 +22,10 @@ function run(command, args, options = {}) {
     child.once("error", reject);
     child.once("exit", (code, signal) => {
       if (code === 0) resolve();
-      else reject(new Error(`${command} ${args.join(" ")} 失败（${signal ?? code}）`));
+      else
+        reject(
+          new Error(`${command} ${args.join(" ")} 失败（${signal ?? code}）`),
+        );
     });
   });
 }

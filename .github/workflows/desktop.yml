@@ -17,7 +17,7 @@ on:
       release_profile:
         description: Rust release profile for the unsigned candidate
         type: choice
-        options: [standard, thin-lto, thin-size]
+        options: [standard, thin-lto, thin-size, local-size]
         default: standard
       release_cache:
         description: Rust cache for the unsigned candidate
@@ -367,12 +367,14 @@ jobs:
           "rust=$rustCommit" >> $env:GITHUB_OUTPUT
           "workflow=$workflowSource" >> $env:GITHUB_OUTPUT
 
-      - name: Select Thin LTO release profile
-        if: inputs.release_profile == 'thin-lto' || inputs.release_profile == 'thin-size'
+      - name: Select desktop release profile
+        if: env.RELEASE_PROFILE != 'standard'
         run: |
-          'CARGO_PROFILE_RELEASE_LTO=thin' >> $env:GITHUB_ENV
-          'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8' >> $env:GITHUB_ENV
-          if ($env:RELEASE_PROFILE -eq 'thin-size') {
+          $lto = if ($env:RELEASE_PROFILE -eq 'local-size') { 'false' } else { 'thin' }
+          $units = if ($env:RELEASE_PROFILE -eq 'local-size') { 16 } else { 8 }
+          "CARGO_PROFILE_RELEASE_LTO=$lto" >> $env:GITHUB_ENV
+          "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$units" >> $env:GITHUB_ENV
+          if ($env:RELEASE_PROFILE -like '*-size') {
             'CARGO_PROFILE_RELEASE_OPT_LEVEL=s' >> $env:GITHUB_ENV
           }
 
@@ -447,6 +449,12 @@ jobs:
       - name: Warm Workflow service when Desktop Rust cache is ready
         if: env.CACHE_ONLY == 'true' && steps.rust_cache.outputs.cache-hit == 'true' && steps.workflow_cache.outputs.cache-hit != 'true'
         run: node scripts/build-workflow-service.mjs --locked
+
+      - name: Smoke test staged Workflow service
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true' || steps.workflow_cache.outputs.cache-hit != 'true'
+        run: |
+          & ./workflow-engine-rs/dist/workflow_service.exe check ./workflow-engine-rs/dist/workflows/aaw-dev
+          exit $LASTEXITCODE
 
       - name: Upload Cargo timings for the benchmark
         if: github.event_name == 'workflow_dispatch' && !cancelled()
