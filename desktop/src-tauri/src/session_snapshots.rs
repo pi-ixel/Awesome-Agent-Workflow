@@ -101,6 +101,32 @@ fn write(path: &Path, scope: Option<&str>, value: &str) -> io::Result<()> {
     fs::rename(temporary, path)
 }
 
+pub(crate) fn read_snapshot_raw(data: &Path, scope: &str) -> Result<Option<String>, String> {
+    if let Some(owner) = SessionIdentity::from_scope(scope) {
+        if owner
+            .deleted_marker(data)
+            .and_then(|marker| marker.try_exists())
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(None);
+        }
+    }
+    let path = SessionData::Snapshot
+        .target(data, scope, false)
+        .map_err(|e| e.to_string())?;
+    let Some((mut reader, Some(stored_scope))) = open(&path).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    if !matches_scope(&stored_scope, scope) {
+        return Err("快照标识不匹配".into());
+    }
+    let mut value = String::new();
+    reader
+        .read_to_string(&mut value)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(value))
+}
+
 #[tauri::command]
 pub async fn session_data_read(
     app: tauri::AppHandle,

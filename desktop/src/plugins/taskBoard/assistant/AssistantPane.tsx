@@ -454,6 +454,7 @@ export function AssistantPane({
                 ariaLabel="事务助理对话"
                 placeholder="告诉事务助理要整理、排期或派发什么…"
                 emptyText="可以直接告诉我你要整理、排期或派发的任务。"
+                onSend={(text) => submit(text)}
               />
             ) : (
               <section

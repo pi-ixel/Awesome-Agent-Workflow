@@ -20,7 +20,7 @@ const CALL_EVENT: &str = "aaw://task-board-tool-call";
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const FALLBACK_PROTOCOL_VERSION: &str = "2025-06-18";
 const SESSION_INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，用 task_set_dates 排期，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
-const BOARD_INSTRUCTIONS: &str = "你是任务看板内置的事务助理，可使用全局看板工具（board_*）查询、新建、更新、排期、移动任务及代派给 Agent。常规整理直接执行并简明汇报；禁止删除任务；批量派发（2 条及以上）或任务未挂项目时先列清单请用户确认。";
+const BOARD_INSTRUCTIONS: &str = "你是任务看板内置的事务助理，可使用全局看板工具（board_*）查询任务、检视关联或近期会话内容（先 overview 扫全貌，必要时 outline/read 下钻），并新建、更新、排期、移动任务或代派给 Agent。常规整理直接执行并简明汇报；禁止删除任务；批量派发（2 条及以上）或任务未挂项目时先列清单请用户确认。";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ToolScope {
@@ -382,6 +382,70 @@ fn board_tools() -> Vec<Value> {
             "annotations": {"readOnlyHint": true},
         }),
         json!({
+            "name": "board_list_sessions",
+            "description": "列出桌面端近期/活跃会话（含 sessionId、标题、项目、实时状态、更新时间及是否已关联看板任务），可用于发现尚未建卡的工作或定位要查看的会话。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "按项目名或路径筛选（可选）"},
+                    "unlinkedOnly": {"type": "boolean", "description": "为 true 时仅看尚未关联任何看板任务的会话"},
+                    "activeOnly": {"type": "boolean", "description": "为 true 时仅看正在运行/待处理/出错/未读的活跃会话"},
+                    "limit": {"type": "integer", "description": "最多返回条数（默认 20，上限 50）"},
+                },
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "board_sessions_overview",
+            "description": "批量读取多个会话的轮廓（L1）：每个会话返回第 1 轮原始需求 + 最近 N 轮精简问答 + 元信息（总轮数、实时状态、待确认卡点）。仅读内存与本地快照，不拉起新进程。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sessionIds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "会话 ID 列表（可从 board_get_task 或 board_list_sessions 获取，单次最多 12 个）",
+                    },
+                    "taskIds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "任务 ID 列表（可选，自动展开这些任务关联的会话，与 sessionIds 合并）",
+                    },
+                    "recentTurns": {"type": "integer", "description": "每个会话保留的最近轮数（默认 4，范围 1～10）"},
+                },
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "board_session_outline",
+            "description": "查看单个长会话的完整轮次目录（L2）：每轮一行索引（轮次号、用户摘要、助手摘要、改过的文件与失败工具标记），用于快速定位关键轮次后再用 board_session_read 精读。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sessionId": {"type": "string", "description": "会话 ID"},
+                },
+                "required": ["sessionId"],
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "board_session_read",
+            "description": "深入精读或检索单个会话的具体轮次（L3）：支持按 fromTurn/toTurn 区间读取，或按 query 关键词搜索命中轮次，可选附带工具调用摘要。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sessionId": {"type": "string", "description": "会话 ID"},
+                    "fromTurn": {"type": "integer", "description": "起始轮次（从 1 开始，可选）"},
+                    "toTurn": {"type": "integer", "description": "结束轮次（含，可选）"},
+                    "query": {"type": "string", "description": "关键词检索（匹配用户/助手正文、工具名或文件路径；提供时优先按关键词筛选）"},
+                    "includeTools": {"type": "boolean", "description": "为 true 时附带每轮的工具调用标题、状态与涉及文件（默认 false）"},
+                    "maxCharsPerTurn": {"type": "integer", "description": "单轮单侧最大字符数（默认 2000，上限 6000）"},
+                },
+                "required": ["sessionId"],
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
             "name": "board_create_task",
             "description": "在看板上新建一条任务。",
             "inputSchema": {
@@ -523,6 +587,10 @@ mod tests {
                 "board_list_tasks",
                 "board_get_task",
                 "board_list_projects",
+                "board_list_sessions",
+                "board_sessions_overview",
+                "board_session_outline",
+                "board_session_read",
                 "board_create_task",
                 "board_update_task",
                 "board_move_task",

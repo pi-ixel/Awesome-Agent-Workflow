@@ -1,6 +1,6 @@
 import type { ProjectFolders, ProjectFolderSave } from "./workspace/types.ts";
 import type { ComponentType, ReactNode } from "react";
-import type { SessionHandoff } from "./conversation/types.ts";
+import type { SessionHandoff, SessionItem } from "./conversation/types.ts";
 import type { AcpSessionEvent } from "../acpRuntime/events.ts";
 import type {
   PluginSessionOptions,
@@ -265,7 +265,18 @@ export interface ProjectSessions extends Pick<
   subscribeSessionActivity(listener: ForegroundSessionListener): () => void;
   hasRunningSessions(includePending?: boolean): boolean;
   busySessionIds(agentKey?: string, path?: string): ReadonlySet<string>;
+  /** 只读读取当前窗口已打开会话的内存消息与卡点状态；未打开时返回 undefined。 */
+  readLiveSession?(target: SessionTarget): LiveSessionSnapshot | undefined;
   runtimeDebugSnapshot(): readonly ProjectRuntimeDebugEntry[];
+}
+
+export interface LiveSessionSnapshot {
+  readonly items: readonly SessionItem[];
+  readonly isAgentRunning: boolean;
+  readonly isAwaitingUser: boolean;
+  readonly connectionFailure: string | null;
+  readonly turnError: string | null;
+  readonly agentCrashed: string | null;
 }
 
 export interface EmbeddedSessionProps {
@@ -277,6 +288,8 @@ export interface EmbeddedSessionProps {
   readonly hideHeader?: boolean;
   readonly runningText?: string;
   readonly ariaLabel?: string;
+  /** 可选自定义发送逻辑（如事务助理按勾选任务注入范围）；未传时直接走 conversation.send。 */
+  readonly onSend?: (text: string) => boolean | void | Promise<unknown>;
 }
 
 export interface ProjectConversation {
