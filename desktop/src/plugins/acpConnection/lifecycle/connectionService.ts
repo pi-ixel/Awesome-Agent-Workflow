@@ -121,7 +121,7 @@ export class DesktopAcpConnection implements AcpConnectionService {
                 withDeadline(
                   this.host.diagnostics.request<void>(
                     "diagnostics_resource_turn",
-                    { mark },
+                    { mark: { ...mark, handle: transport.processHandle } },
                   ),
                   3000,
                   "诊断轮次记录超时",

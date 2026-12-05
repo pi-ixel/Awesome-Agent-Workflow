@@ -222,6 +222,7 @@ export interface WorkbenchContributions {
   };
   overlays: { id: string; scope: "sidebar" | "workspace" | "window"; View: ComponentType };
   headerIndicators: { id: string; View: ComponentType<{ readonly compact: boolean }> };
+  rightHeaderIndicators: { id: string; View: ComponentType };
   helpItems: {
     id: string;
     label: string;

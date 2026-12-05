@@ -22,6 +22,11 @@ export function createDiagnosticsReader(
     probeConnection: (id) => read("diagnostics_probe_request", { id }),
     resources: (session) =>
       read("diagnostics_resources", session ? { session } : undefined),
+    anomalies: () => read("diagnostics_anomalies"),
+    ignoreAnomaly: (pid, birth) =>
+      read("diagnostics_anomaly_ignore", { pid, birth }),
+    killDescendant: (handle, pid, birth) =>
+      read("diagnostics_kill_descendant", { handle, pid, birth }),
     query: (query) => read("diagnostics_query", { query }),
     raw: (id) => read("diagnostics_raw", { id }),
     async export(query) {

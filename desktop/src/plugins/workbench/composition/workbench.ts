@@ -47,6 +47,7 @@ const empty: WorkbenchSnapshot = {
   docks: [],
   overlays: [],
   headerIndicators: [],
+  rightHeaderIndicators: [],
   helpItems: [],
   settings: [],
   settingsReset: [],

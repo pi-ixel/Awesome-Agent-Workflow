@@ -145,7 +145,7 @@ pub fn run() {
                 }
             }
             tray::start_task_clock(app.handle().clone());
-            resource_monitor::start();
+            resource_monitor::start(app.handle().clone());
             desktop_update::start(app.handle().clone());
             Ok(())
         })
@@ -332,6 +332,9 @@ pub fn run() {
             diagnostics::diagnostics_probe_take,
             resource_monitor::diagnostics_resources,
             resource_monitor::diagnostics_resource_turn,
+            resource_monitor::diagnostics_anomalies,
+            resource_monitor::diagnostics_anomaly_ignore,
+            resource_monitor::diagnostics_kill_descendant,
             diagnostics::diagnostics_export,
             storage_preferences::storage_thresholds_read,
             storage_location::storage_location_read,
