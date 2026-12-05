@@ -302,7 +302,7 @@ jobs:
           workspaces: |
             desktop/src-tauri -> target
             desktop/workflow-engine-rs -> target
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.release_cache != 'cold' }}
 
       - name: Cache workflow engine test dependencies
         if: matrix.suite == 'workflow'
