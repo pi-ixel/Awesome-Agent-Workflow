@@ -312,14 +312,9 @@ jobs:
           workspaces: desktop/workflow-engine-rs -> target
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      # 侧车产物暂存到 workflow-engine-rs/dist，供 Rust 测试编译顺序与
-      # tauri bundle resources 的稳定路径要求使用。
       - name: Build workflow engine sidecar
+        if: matrix.suite == 'workflow'
         run: npm run workflow:build:debug
-
-      - name: Fetch ops-sidecar binary
-        if: matrix.suite == 'native'
-        run: npm run ops:fetch
 
       - name: Workflow engine tests
         if: matrix.suite == 'workflow'
@@ -327,7 +322,10 @@ jobs:
 
       - name: Native Rust tests
         if: matrix.suite == 'native'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target x86_64-pc-windows-msvc -- --test-threads=1 --skip terminal_pty
+        env:
+          # 单测使用独立进程和临时文件。实际打包资源由 Windows 打包作业检查。
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: node scripts/test-native-ci.mjs
 
   # main 预热正式打包缓存。合入版本变更时额外生成完整候选包。
   package:
