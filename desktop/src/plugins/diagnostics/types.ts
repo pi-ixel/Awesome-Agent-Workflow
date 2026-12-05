@@ -65,6 +65,9 @@ export interface DiagnosticsReader {
   probeConnection(id: string): Promise<void>;
   resources(session?: DiagnosticSessionKey): Promise<ResourceSnapshot>;
   anomalies?(): Promise<ResourceAnomaliesSnapshot>;
+  subscribeAnomalies?(
+    listener: (summary: ResourceAnomalySummary) => void,
+  ): () => void;
   ignoreAnomaly?(pid: number, birth: string): Promise<ResourceAnomalySummary>;
   killDescendant?(handle: number, pid: number, birth: string): Promise<void>;
   query(

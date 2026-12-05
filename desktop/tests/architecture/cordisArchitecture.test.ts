@@ -650,6 +650,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
     ]);
     expect(view.helpItems.map(({ id }) => id)).toEqual(["diagnostics"]);
     expect(view.overlays.map(({ id, scope }) => [id, scope])).toEqual([
+      ["resource-anomaly-modal", "window"],
       ["storage-monitor", "sidebar"],
       ["agent-switch-progress", "window"],
       ["project-dialogs", "workspace"],

@@ -6,6 +6,7 @@ import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { ActivityIcon, XIcon } from "../../../shared/ui/icons.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
+import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import type {
   DiagnosticsReader,
   ResourceAnomaly,
@@ -142,7 +143,11 @@ interface MonitorState {
 export function createResourceAnomalyMonitor(
   reader: Pick<
     DiagnosticsReader,
-    "isNative" | "anomalies" | "ignoreAnomaly" | "killDescendant"
+    | "isNative"
+    | "anomalies"
+    | "subscribeAnomalies"
+    | "ignoreAnomaly"
+    | "killDescendant"
   >,
   openDiagnostics: () => void,
 ) {
@@ -238,21 +243,9 @@ export function createResourceAnomalyMonitor(
     void (async () => {
       await loadSnapshot(false);
       if (disposed || !store.getState().supported) return;
-      try {
-        const { listen } = await import("@tauri-apps/api/event");
-        if (disposed) return;
-        const stop = await listen<ResourceAnomalySummary>(
-          ANOMALIES_CHANGED_EVENT,
-          (event) => handleSummaryEvent(event.payload),
-        );
-        if (disposed) {
-          stop();
-        } else {
-          unlisten = stop;
-        }
-      } catch {
-        // Non-Tauri or test environments gracefully stay silent.
-      }
+      unlisten = reader.subscribeAnomalies?.((summary) =>
+        handleSummaryEvent(summary),
+      );
     })();
 
     return () => {
@@ -339,7 +332,7 @@ export function createResourceAnomalyMonitor(
             aria-hidden="true"
             data-testid="resource-anomaly-dot"
             data-severity={severity ?? undefined}
-            className={`pointer-events-none absolute right-0.5 bottom-0.5 h-1.5 w-1.5 rounded-full ${dotClass} ring-[1.5px] ring-base`}
+            className={`pointer-events-none absolute right-0.5 bottom-0.5 h-1.5 w-1.5 rounded-pill ${dotClass} ring-[1.5px] ring-base`}
           />
         )}
       </IconButton>
@@ -392,19 +385,21 @@ export function createResourceAnomalyMonitor(
             <div className="flex shrink-0 items-center gap-1">
               {anomalies.length > 1 && (
                 <div className="mr-1 flex items-center gap-1 text-ui-caption text-ink-mute tabular-nums">
-                  <button
+                  <ActionButton
+                    tone="ghost"
                     type="button"
                     disabled={index <= 0}
                     onClick={() => store.setState({ index: Math.max(0, index - 1) })}
-                    className="rounded px-1.5 py-0.5 hover:bg-hover disabled:opacity-35"
+                    className="px-1.5 py-0.5 text-ui-caption"
                     aria-label="上一条异常"
                   >
                     ‹
-                  </button>
+                  </ActionButton>
                   <span>
                     {index + 1} / {anomalies.length}
                   </span>
-                  <button
+                  <ActionButton
+                    tone="ghost"
                     type="button"
                     disabled={index >= anomalies.length - 1}
                     onClick={() =>
@@ -412,11 +407,11 @@ export function createResourceAnomalyMonitor(
                         index: Math.min(anomalies.length - 1, index + 1),
                       })
                     }
-                    className="rounded px-1.5 py-0.5 hover:bg-hover disabled:opacity-35"
+                    className="px-1.5 py-0.5 text-ui-caption"
                     aria-label="下一条异常"
                   >
                     ›
-                  </button>
+                  </ActionButton>
                 </div>
               )}
               <IconButton
@@ -435,7 +430,7 @@ export function createResourceAnomalyMonitor(
             <>
               <div className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className={`font-mono text-2xl font-bold tracking-tight tabular-nums ${toneClass}`}>
+                  <span className={`font-mono text-ui-xl font-bold tracking-tight tabular-nums ${toneClass}`}>
                     {presentation.heroValue}
                   </span>
                   <span className="text-sm font-medium text-ink-soft">
@@ -459,19 +454,19 @@ export function createResourceAnomalyMonitor(
                       {current.primaryName}
                     </span>
                   </span>
-                  <button
+                  <TextLink
                     type="button"
                     onClick={() => {
                       closeModal();
                       openDiagnostics();
                     }}
-                    className="shrink-0 text-xs text-info hover:underline"
+                    className="shrink-0 text-xs"
                   >
                     打开诊断 ↗
-                  </button>
+                  </TextLink>
                 </div>
 
-                <div className="rounded bg-base px-2.5 py-2 font-mono text-xs break-all text-ink">
+                <div className="rounded-control bg-base px-2.5 py-2 font-mono text-xs break-all text-ink">
                   {current.commandLine ?? current.primaryName}
                 </div>
 
@@ -526,7 +521,7 @@ export function createResourceAnomalyMonitor(
                 <div className="grid grid-cols-3 gap-2">
                   <div className="flex flex-col gap-0.5 rounded-control border border-line bg-base/70 px-3 py-2.5">
                     <span className="text-ui-caption text-ink-mute">Agent 句柄</span>
-                    <span className="font-mono text-base font-semibold text-ink tabular-nums">
+                    <span className="font-mono text-ui-lg font-semibold text-ink tabular-nums">
                       {formatNumber(overview.totalHandles)}
                     </span>
                     <span className="text-ui-caption text-ink-faint">
@@ -535,7 +530,7 @@ export function createResourceAnomalyMonitor(
                   </div>
                   <div className="flex flex-col gap-0.5 rounded-control border border-line bg-base/70 px-3 py-2.5">
                     <span className="text-ui-caption text-ink-mute">Agent 内存</span>
-                    <span className="font-mono text-base font-semibold text-ink tabular-nums">
+                    <span className="font-mono text-ui-lg font-semibold text-ink tabular-nums">
                       {formatBytes(overview.totalMemoryBytes)}
                     </span>
                     <span className="text-ui-caption text-ink-faint">
@@ -544,7 +539,7 @@ export function createResourceAnomalyMonitor(
                   </div>
                   <div className="flex flex-col gap-0.5 rounded-control border border-line bg-base/70 px-3 py-2.5">
                     <span className="text-ui-caption text-ink-mute">托管进程</span>
-                    <span className="font-mono text-base font-semibold text-ink tabular-nums">
+                    <span className="font-mono text-ui-lg font-semibold text-ink tabular-nums">
                       {overview.processCount} 个
                     </span>
                     <span className="text-ui-caption text-ink-faint">
@@ -561,16 +556,16 @@ export function createResourceAnomalyMonitor(
                       ? ` · ${formatNumber(overview.desktopHandles)} 句柄`
                       : ""}
                   </span>
-                  <button
+                  <TextLink
                     type="button"
                     onClick={() => {
                       closeModal();
                       openDiagnostics();
                     }}
-                    className="text-xs text-info hover:underline"
+                    className="text-xs"
                   >
                     打开诊断 ↗
-                  </button>
+                  </TextLink>
                 </div>
               )}
             </div>

@@ -466,6 +466,7 @@ export interface DiagnosticsHost {
     command: DiagnosticsCommand,
     args?: Record<string, unknown>,
   ): Promise<T>;
+  listenAnomalies?(listener: (payload: unknown) => void): () => void;
   flush(finalEntry?: LogEntry): Promise<void>;
 }
 

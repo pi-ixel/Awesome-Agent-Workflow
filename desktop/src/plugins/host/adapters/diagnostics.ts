@@ -1,13 +1,34 @@
 import type { LogEntry } from "../../../shared/logging/types.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { DiagnosticsHost } from "../types.ts";
+
+const RESOURCE_ANOMALIES_CHANGED_EVENT = "aaw://resource-anomalies-changed";
 
 /** 诊断使用原生 IPC，避免采集链路记录自己的批量写入。 */
 export const diagnosticsHost: DiagnosticsHost = {
   isNative: () => isTauri(),
   request: (command, args) =>
     args === undefined ? invoke(command) : invoke(command, args),
+  listenAnomalies: (listener) => {
+    if (!isTauri()) return () => {};
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void listen(RESOURCE_ANOMALIES_CHANGED_EVENT, (event) => {
+      if (!disposed) listener(event.payload);
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      stop?.();
+      stop = undefined;
+    };
+  },
   flush: (entry) => flushFinalDiagnostics(entry),
 };
 
