@@ -12,7 +12,12 @@ import {
   queuedSkillOptions,
 } from "../queuedPrompt.ts";
 import { promptWithEditableSkills } from "../../composer/skillReferences.ts";
-import { GripVerticalIcon, PencilIcon, TrashIcon } from "../../../../shared/ui/icons.tsx";
+import { decodeAnnotationMessage } from "../../composer/annotationMessage.ts";
+import {
+  GripVerticalIcon,
+  PencilIcon,
+  TrashIcon,
+} from "../../../../shared/ui/icons.tsx";
 
 export function QueueDock(): React.JSX.Element | null {
   const composer = useProjectComposer();
@@ -71,6 +76,7 @@ export function QueueDock(): React.JSX.Element | null {
           const id = idOf(item);
           const steer = isSteerOutboxEntry(item);
           const content = queuedText(item);
+          const parsed = decodeAnnotationMessage(content);
           const count = queuedAttachments(item).length;
           return (
             <li
@@ -141,9 +147,13 @@ export function QueueDock(): React.JSX.Element | null {
               </IconButton>
               <span
                 className="min-w-0 flex-1 truncate text-sm text-ink"
-                data-hint={content}
+                data-hint={parsed?.text ?? content}
               >
-                {content || "图片"}
+                {(parsed?.text ?? content) ||
+                  (parsed?.files?.length ? "文件与目录" : "图片")}
+                {parsed?.files?.length
+                  ? ` · ${parsed.files.length} 项引用`
+                  : ""}
                 {count ? ` · ${count} 张图片` : ""}
               </span>
               <IconButton iconSize="compact"

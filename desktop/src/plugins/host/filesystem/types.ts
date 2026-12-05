@@ -60,7 +60,24 @@ export interface RemoteGitProvider {
 }
 
 export interface DocumentFileHost {
-  openInFileManager(path: string, action: "open-directory" | "reveal" | "open-document"): Promise<void>;
+  readonly fileClipboard?: {
+    read(): Promise<{
+      readonly reference: string | null;
+      readonly paths: readonly string[];
+    }>;
+    write(reference: string, path: string): Promise<void>;
+    listenDrop(
+      receive: (event: {
+        readonly paths: readonly string[];
+        readonly x: number;
+        readonly y: number;
+      }) => void,
+    ): Promise<() => void>;
+  };
+  openInFileManager(
+    path: string,
+    action: "open-directory" | "reveal" | "open-document",
+  ): Promise<void>;
   assetUrl(this: void, path: string): string | undefined;
   stat(path: string): Promise<FileEntry>;
   directory(path: string): Promise<DirectoryResult>;

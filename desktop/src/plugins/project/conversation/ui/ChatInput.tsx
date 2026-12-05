@@ -34,7 +34,7 @@ import {
 import type { SendOptions } from "../sessionStore.ts";
 import type { ProjectSlashEntry } from "../../ui/extension.ts";
 import { ImageAttachments } from "./ImageAttachments.tsx";
-import { readImageFiles, imageLimitError } from "./imageFiles.ts";
+import { imageLimitError } from "./imageFiles.ts";
 import type { ImageDrafts, ImageDraftStorage } from "../../composer/types.ts";
 import type { ContentBlock } from "../../../../contracts/acp/protocol.ts";
 import { isSteerOutboxEntry } from "../queuedPrompt.ts";
@@ -69,7 +69,9 @@ import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
  */
 import {
   useCallback,
+  useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -83,9 +85,27 @@ import type { ApprovalMode } from "../../types.ts";
 import { useProjectPreferences } from "../../ui/preferencesView.tsx";
 import { chatWidthClassOf } from "./chatWidth.ts";
 import { StatusChipMenu } from "./StatusChipMenu.tsx";
-import type { FileCandidates } from "./documentView.ts";
 import {
+  ConversationDocumentContext,
+  type FileCandidates,
+} from "./documentView.ts";
+import { FileReferenceList } from "./FileReferenceList.tsx";
+import { importFileTransfer } from "./importFileTransfer.ts";
+import {
+  encodeFileReferenceMessage,
+  readFileReferenceDraft,
+  writeFileReferenceDraft,
+} from "../../composer/fileReferences.ts";
+import {
+  canReferencePath,
+  mergeFileReferences,
+  parseWorkspaceFileReference,
+  WORKSPACE_FILE_MIME,
+} from "../../../../shared/workspaceFileReference.ts";
+import {
+  isAbsolutePath,
   parseRemoteProjectPath,
+  pathKey,
   pathName,
 } from "../../../../shared/panelPaths.ts";
 import { InputStatusRight } from "./InputStatusBar.tsx";
@@ -329,10 +349,14 @@ export function ChatInput({
     [resolveSlashSkills, sessionAgent],
   );
   const usesSkillReferences = slashSkills !== undefined;
-  const { text: draftText, references: skillReferences } = useMemo(
-    () => readSkillReferences(draft),
-    [draft],
-  );
+  const {
+    text: draftText,
+    references: skillReferences,
+    files: fileReferences,
+  } = useMemo(() => {
+    const parsed = readFileReferenceDraft(draft);
+    return { ...readSkillReferences(parsed.text), files: parsed.files };
+  }, [draft]);
   const hasSkillReferences = skillReferences.length > 0 || sendTarget !== null;
   // 引用浮在首行，文本域只缩进首行，后续行仍使用完整宽度。
   useLayoutEffect(() => {
@@ -364,6 +388,7 @@ export function ChatInput({
       ? null
       : draftScopeKey(activePath, activeSessionId, agentKey);
   const imageScope = draftKey ?? "unbound";
+  const draftKeyRef = useRef<string | null>(null);
   const agentInteraction = steerAgentId
     ? interactionByAgent[steerAgentId]
     : undefined;
@@ -378,43 +403,113 @@ export function ChatInput({
     imageStorage && imagesLoaded ? (imagesByScope[imageScope] ?? []) : [];
   const hasUnsupportedImages =
     images.length > 0 && !supportsImages && !sendDisabled;
-  async function addImageFiles(files: File[]) {
-    if (!supportsImages) {
-      setAttachmentError("当前 Agent 不支持图片");
-      return;
-    }
-    if (disabled || loadingImage || !imagesLoaded) return;
+  const fileContext = useContext(ConversationDocumentContext);
+  const clipboard = fileContext?.fileReferences?.fileClipboard;
+  const transferPending = useRef(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const transferToast = (message: string) => {
+    if (fileContext?.showToast)
+      fileContext.showToast({
+        message,
+        variant: "warn",
+        dedupeKey: "composer-file-transfer",
+      });
+    else setAttachmentError(message);
+  };
+  async function addTransfer(
+    input: Pick<
+      Parameters<typeof importFileTransfer>[0],
+      "references" | "paths" | "files"
+    >,
+  ) {
+    if (disabled || transferPending.current || !imagesLoaded) return;
     const scope = imageScope;
+    transferPending.current = true;
     setLoadingImage(true);
     const imported = (async () => {
-      const added = await readImageFiles(files);
-      const combined = [...(imagesRef.current[scope] ?? []), ...added];
-      const error = imageLimitError(combined);
-      if (error) throw new Error(error);
-      const next = { ...imagesRef.current, [scope]: combined };
-      imagesRef.current = next;
-      importedSnapshot.current = next;
-      setImagesByScope(next);
-      try {
-        await imageStorage?.save(next);
-        setImageSaveFailed(false);
-      } catch (error) {
-        setImageSaveFailed(true);
-        throw error;
+      const result = await importFileTransfer({
+        ...input,
+        project: activePath,
+        documents: fileContext?.fileReferences,
+        images: imagesRef.current[scope] ?? [],
+        canPreviewImages: !!imageStorage && !!supportsImages,
+      });
+      if (result.references.length) {
+        const merge = (current: string) => {
+          const draft = readFileReferenceDraft(current);
+          return writeFileReferenceDraft(
+            draft.text,
+            mergeFileReferences([...draft.files, ...result.references]),
+          );
+        };
+        if (draftKeyRef.current === draftKey) setDraft(merge);
+        else if (draftKey) writeDraft(draftKey, merge(readDraft(draftKey)));
       }
-      setAttachmentError(null);
+      if (result.images.length) {
+        const next = {
+          ...imagesRef.current,
+          [scope]: [...(imagesRef.current[scope] ?? []), ...result.images],
+        };
+        imagesRef.current = next;
+        importedSnapshot.current = next;
+        setImagesByScope(next);
+        try {
+          await imageStorage?.save(next);
+          setImageSaveFailed(false);
+        } catch {
+          setImageSaveFailed(true);
+        }
+      }
+      if (result.failures.size) {
+        const added = result.references.length + result.images.length;
+        const reasons = [...result.failures]
+          .map(([reason, count]) =>
+            added || count > 1 ? `${count} 项未添加（${reason}）` : reason,
+          )
+          .join("，");
+        transferToast(added ? `已添加 ${added} 项，${reasons}` : reasons);
+      } else setAttachmentError(null);
     })();
     imageStorage?.trackImport?.(imported);
     try {
       await imported;
-    } catch (error) {
-      setAttachmentError(
-        error instanceof Error ? error.message : "图片读取失败",
-      );
+    } catch {
+      transferToast("无法添加文件，请重试");
     } finally {
+      transferPending.current = false;
       setLoadingImage(false);
     }
   }
+  const dropAtComposer = useEffectEvent(
+    ({
+      paths,
+      x,
+      y,
+    }: {
+      readonly paths: readonly string[];
+      readonly x: number;
+      readonly y: number;
+    }) => {
+      const card = cardRef.current;
+      if (card?.contains(document.elementFromPoint(x, y)))
+        void addTransfer({ paths });
+    },
+  );
+  useEffect(() => {
+    let active = true;
+    let stop: (() => void) | undefined;
+    void clipboard
+      ?.listenDrop(dropAtComposer)
+      .then((release) => {
+        if (active) stop = release;
+        else release();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [clipboard]);
   const annotationDrafts = useAnnotationDraftService();
   const annotationDraft = useAnnotationDraft(annotationDrafts, draftKey);
   const annotationError = useRegisteredSnapshot(
@@ -426,7 +521,6 @@ export function ChatInput({
     annotationDraft.annotations.length > 0 ||
     annotationDraft.browserElements.length > 0 ||
     images.length > 0;
-  const draftKeyRef = useRef<string | null>(null);
   const draftTextRef = useRef("");
   // 草稿镜像（渲染外维护）：scope 切换 effect 落旧盘时取最新草稿。
   // 声明在切换 effect 之前——同一 commit 内先镜像后切换，读到的总是新值
@@ -679,7 +773,11 @@ export function ChatInput({
       }
       const parsed = decodeAnnotationMessage(text);
       const scope = draftKeyRef.current;
-      if (parsed && scope) {
+      if (
+        parsed &&
+        scope &&
+        (parsed.annotations.length || parsed.browserElements.length)
+      ) {
         const store = annotationDrafts;
         if (!store) return false;
         store.ensure(scope);
@@ -718,7 +816,12 @@ export function ChatInput({
         setAttachmentError(null);
       }
       setDraft((current) =>
-        [current, parsed?.text ?? text].filter(Boolean).join("\n\n"),
+        [
+          current,
+          writeFileReferenceDraft(parsed?.text ?? text, parsed?.files ?? []),
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
       );
       requestAnimationFrame(() => {
         const element = textareaRef.current;
@@ -959,7 +1062,12 @@ export function ChatInput({
         ? [...skillReferences, reference]
         : skillReferences;
     slashCaretRef.current = result.caret;
-    setDraft(withSkillReferences(result.text, references));
+    setDraft(
+      writeFileReferenceDraft(
+        withSkillReferences(result.text, references),
+        fileReferences,
+      ),
+    );
     setSlash(null);
     if (item.kind === "action" && !item.submit) {
       if (item.actionId) runSlashAction(item.actionId);
@@ -984,7 +1092,12 @@ export function ChatInput({
       nextText = `${draftText.slice(0, atIndex)}${insert}${draftText.slice(caret)}`;
       caretAfter = atIndex + insert.length;
     }
-    setDraft(withSkillReferences(nextText, skillReferences));
+    setDraft(
+      writeFileReferenceDraft(
+        withSkillReferences(nextText, skillReferences),
+        fileReferences,
+      ),
+    );
     setMention(null);
     requestAnimationFrame(() => {
       const node = textareaRef.current;
@@ -1002,8 +1115,10 @@ export function ChatInput({
   const submitToTarget = (target: SlashItem): void => {
     const text = draftText.trim();
     if (!target.submit || targetBusy || disabled || text === "") return;
-    if (images.length) {
-      setAttachmentError(`「${target.label}」不接收图片，可以用 @ 引用文件`);
+    if (images.length || fileReferences.length) {
+      setAttachmentError(
+        `「${target.label}」只接收文字，可以用 @ 在正文中引用文件`,
+      );
       return;
     }
     if (activePath === null || agentKey === undefined || activeSessionId === null) {
@@ -1060,16 +1175,29 @@ export function ChatInput({
       );
       return;
     }
-    const prompt = encodeAnnotationMessage(
-      message.text,
-      annotationDraft.annotations,
-      annotationDraft.browserElements,
+    if (
+      fileReferences.some(
+        (file) => !activePath || !canReferencePath(activePath, file.path),
+      )
+    ) {
+      transferToast("存在当前会话无法访问的文件引用，请先移除");
+      return;
+    }
+    const prompt = encodeFileReferenceMessage(
+      encodeAnnotationMessage(
+        message.text,
+        annotationDraft.annotations,
+        annotationDraft.browserElements,
+      ),
+      fileReferences,
     );
     const submittedScope = draftKeyRef.current;
     if (
+      annotationDrafts &&
       (annotationDraft.annotations.length ||
-        annotationDraft.browserElements.length) &&
-      (!submittedScope || !annotationDrafts?.submit(submittedScope, prompt))
+        annotationDraft.browserElements.length ||
+        fileReferences.length) &&
+      (!submittedScope || !annotationDrafts.submit(submittedScope, prompt))
     )
       return;
     const rejected = () => {
@@ -1106,7 +1234,10 @@ export function ChatInput({
     promptHistory?.setScope(activePath, sentSessionId ?? "__new__", agentKey);
     if (sentSessionId !== null || activePath === null) {
       promptHistory?.record(
-        promptWithEditableSkills(message.text, message.skillReferences),
+        writeFileReferenceDraft(
+          promptWithEditableSkills(message.text, message.skillReferences),
+          fileReferences,
+        ),
       );
     }
     historyIndexRef.current = null;
@@ -1133,7 +1264,12 @@ export function ChatInput({
       skillReferences.length
     ) {
       event.preventDefault();
-      setDraft(withSkillReferences(draftText, skillReferences.slice(0, -1)));
+      setDraft(
+        writeFileReferenceDraft(
+          withSkillReferences(draftText, skillReferences.slice(0, -1)),
+          fileReferences,
+        ),
+      );
       return;
     }
     if (
@@ -1240,12 +1376,16 @@ export function ChatInput({
               ? []
               : (foregroundSession?.getState().items ?? [])
                   .filter((item) => item.kind === "user")
-                  .map((item) =>
-                    promptWithEditableSkills(
-                      decodeAnnotationMessage(item.text)?.text ?? item.text,
-                      item.skillReferences,
-                    ),
-                  ),
+                  .map((item) => {
+                    const parsed = decodeAnnotationMessage(item.text);
+                    return writeFileReferenceDraft(
+                      promptWithEditableSkills(
+                        parsed?.text ?? item.text,
+                        item.skillReferences,
+                      ),
+                      parsed?.files ?? [],
+                    );
+                  }),
           ) ?? []);
     if (
       event.key === "ArrowUp" &&
@@ -1283,7 +1423,12 @@ export function ChatInput({
   };
 
   const handleChange = (value: string, caret: number): void => {
-    setDraft(withSkillReferences(value, skillReferences));
+    setDraft(
+      writeFileReferenceDraft(
+        withSkillReferences(value, skillReferences),
+        fileReferences,
+      ),
+    );
     const before = value.slice(0, caret);
     // 行首 / 命令面板（顿号归一）；与 @ 提及互斥
     const slashTrigger = detectSlashTrigger(before);
@@ -1454,29 +1599,94 @@ export function ChatInput({
         </div>
       ) : null}
       <div
+        ref={cardRef}
         onPaste={(event) => {
+          if (disabled) return;
           const files = Array.from(event.clipboardData.files);
-          if (!files.length) return;
+          const text = event.clipboardData.getData?.("text/plain") ?? "";
+          const couldBePath =
+            text && !/[\r\n]/.test(text) && isAbsolutePath(text);
+          const hasFiles =
+            files.length > 0 || event.clipboardData.types?.includes("Files");
+          if (!hasFiles && !(clipboard && (!text || couldBePath))) return;
           event.preventDefault();
-          void addImageFiles(files);
+          const scope = draftKeyRef.current;
+          const target = textareaRef.current;
+          void (async () => {
+            let data;
+            try {
+              data = await clipboard?.read();
+            } catch {
+              if (!files.length && !text)
+                transferToast("剪贴板暂不可用，请重试");
+            }
+            if (scope !== draftKeyRef.current) return;
+            const reference = data?.reference
+              ? parseWorkspaceFileReference(data.reference)
+              : null;
+            if (reference || data?.paths.length || hasFiles) {
+              await addTransfer({
+                references: reference ? [reference] : [],
+                paths: data?.paths,
+                files: reference || data?.paths.length ? [] : files,
+              });
+              return;
+            }
+            if (target && text && target === document.activeElement)
+              document.execCommand("insertText", false, text);
+          })();
         }}
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes("Files")) {
+          if (
+            !disabled &&
+            event.dataTransfer.types.some(
+              (type) => type === "Files" || type === WORKSPACE_FILE_MIME,
+            )
+          ) {
             event.preventDefault();
-            event.dataTransfer.dropEffect = supportsImages ? "copy" : "none";
+            event.dataTransfer.dropEffect = "copy";
           }
         }}
         onDrop={(event) => {
-          if (!event.dataTransfer.files.length) return;
+          if (disabled) return;
+          const files = Array.from(event.dataTransfer.files);
+          const reference = parseWorkspaceFileReference(
+            event.dataTransfer.getData?.(WORKSPACE_FILE_MIME) ?? "",
+          );
+          if (!reference && !files.length) return;
           event.preventDefault();
-          void addImageFiles(Array.from(event.dataTransfer.files));
+          void addTransfer({ references: reference ? [reference] : [], files });
         }}
-        className={compact
-          ? `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 [&>:not([data-composer-core])]:col-span-full ${hideDetails ? "[&>:not([data-composer-core])]:hidden" : ""}`
-          : `composer-card @container/composer mx-auto w-full overflow-hidden rounded-panel bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:calc(var(--spacing)*4.5_+_var(--ui-icon-unit)*2)] ${widthClass}`}
+        className={
+          compact
+            ? `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 [&>:not([data-composer-core])]:col-span-full ${hideDetails ? "[&>:not([data-composer-core]):not([data-file-references])]:hidden" : ""}`
+            : `composer-card @container/composer mx-auto w-full overflow-hidden rounded-panel bg-surface transition-[max-width] duration-150 ease-out [--composer-inline-inset:calc(var(--spacing)*4.5_+_var(--ui-icon-unit)*2)] ${widthClass}`
+        }
       >
         {header}
         {queue}
+        {fileReferences.length > 0 && (
+          <div
+            data-file-references=""
+            className={compact ? "min-w-0" : "px-3 pt-2"}
+          >
+            <FileReferenceList
+              files={fileReferences}
+              project={activePath}
+              remove={(item) =>
+                setDraft((current) => {
+                  const parsed = readFileReferenceDraft(current);
+                  return writeFileReferenceDraft(
+                    parsed.text,
+                    parsed.files.filter(
+                      (file) => pathKey(file.path) !== pathKey(item.path),
+                    ),
+                  );
+                })
+              }
+            />
+          </div>
+        )}
         {imageSaveFailed && (
           <div role="alert">
             图片草稿未保存，关闭后可能丢失。{" "}
@@ -1546,7 +1756,7 @@ export function ChatInput({
               key={id}
               className="flex items-center justify-between gap-2 px-3 py-1 text-ui-caption text-ink-mute"
             >
-              <span>上次批注消息未确认完成，请先查看会话，避免重复执行</span>
+              <span>上次引用消息未确认完成，请先查看会话，避免重复执行</span>
               {entry.state === "uncertain" && (
                 <ActionButton
                   tone="ghost"
@@ -1585,9 +1795,7 @@ export function ChatInput({
           }
         />
         {loadingImage && (
-          <p className="px-3 pt-2 text-ui-caption text-ink-mute">
-            正在添加图片…
-          </p>
+          <p className="px-3 pt-2 text-ui-caption text-ink-mute">正在添加…</p>
         )}
         {(attachmentError || hasUnsupportedImages) && (
           <p role="alert" className="px-3 pt-2 text-ui-caption text-danger-ink">
@@ -1728,6 +1936,7 @@ export function ChatInput({
                   disabled ||
                   sendDisabled ||
                   steerDisabled ||
+                  loadingImage ||
                   !hasContent ||
                   hasUnsupportedImages
                 }

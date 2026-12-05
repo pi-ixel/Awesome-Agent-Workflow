@@ -2,6 +2,14 @@ import type { DocumentAnnotation } from "../../documents/types.ts";
 import { validAnnotation } from "../../documents/service.ts";
 import type { BrowserElement } from "../../../contracts/browser/types.ts";
 import {
+  mergeFileReferences,
+  type WorkspaceFileReference,
+} from "../../../shared/workspaceFileReference.ts";
+import {
+  decodeFileReferenceMessage,
+  encodeFileReferenceMessage,
+} from "./fileReferences.ts";
+import {
   BROWSER_ELEMENT_MESSAGE_HEADER,
   encodeBrowserElementMessage,
 } from "../../../shared/browser/elementReferenceMessage.ts";
@@ -14,6 +22,7 @@ interface AnnotationMessage {
   readonly text: string;
   readonly annotations: readonly DocumentAnnotation[];
   readonly browserElements: readonly BrowserElement[];
+  readonly files?: readonly WorkspaceFileReference[];
 }
 const ANNOTATION_LIMIT = 20;
 const BROWSER_ELEMENT_LIMIT = 20;
@@ -101,6 +110,22 @@ export function encodeAnnotationMessage(
 }
 
 export function decodeAnnotationMessage(raw: string): AnnotationMessage | null {
+  const files = decodeFileReferenceMessage(raw);
+  if (files) {
+    const annotation = decodeAnnotations(files.text);
+    return {
+      annotations: [],
+      browserElements: [],
+      ...annotation,
+      id: files.id,
+      text: annotation?.text ?? files.text,
+      files: files.files,
+    };
+  }
+  return decodeAnnotations(raw);
+}
+
+function decodeAnnotations(raw: string): AnnotationMessage | null {
   if (raw.length > 500_000) return null;
   const legacyMarker = HEADER.trimStart();
   const browserMarker = BROWSER_HEADER.trimStart();
@@ -155,8 +180,21 @@ export function mergePromptText(first: string, second: string): string | null {
   const supplement = decodeAnnotationMessage(second);
   const annotations = [...(original?.annotations ?? []), ...(supplement?.annotations ?? [])];
   if (annotationLimitError(annotations)) return null;
-  return encodeAnnotationMessage(
-    [original?.text ?? first, supplement?.text ?? second].filter(Boolean).join("\n\n"),
+  const text = encodeAnnotationMessage(
+    [original?.text ?? first, supplement?.text ?? second]
+      .filter(Boolean)
+      .join("\n\n"),
     annotations,
+    [
+      ...(original?.browserElements ?? []),
+      ...(supplement?.browserElements ?? []),
+    ],
+  );
+  return encodeFileReferenceMessage(
+    text,
+    mergeFileReferences([
+      ...(original?.files ?? []),
+      ...(supplement?.files ?? []),
+    ]),
   );
 }

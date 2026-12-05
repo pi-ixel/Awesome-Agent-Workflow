@@ -1,5 +1,10 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import type { DocumentFileHost, FileSearchPage, RemoteDocumentFileProvider } from "../types.ts";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type {
+  DocumentFileHost,
+  FileSearchPage,
+  RemoteDocumentFileProvider,
+} from "../types.ts";
 import { isTauriEnv } from "../adapters/host.ts";
 import { invoke as defaultInvoke, type NativeInvoke } from "../adapters/invoke.ts";
 import { guardPanelRequest, panelService } from "./panelService.ts";
@@ -20,16 +25,42 @@ export function createDocumentFileHost(
     return provider;
   };
   return {
+    fileClipboard: isTauriEnv()
+      ? {
+          read: () => invoke("read_file_clipboard"),
+          write: (reference, path) =>
+            invoke("write_file_clipboard", { reference, path }),
+          listenDrop: (receive) =>
+            getCurrentWebview().onDragDropEvent(({ payload }) => {
+              if (payload.type !== "drop") return;
+              const scale = window.devicePixelRatio;
+              receive({
+                paths: payload.paths,
+                x: payload.position.x / scale,
+                y: payload.position.y / scale,
+              });
+            }),
+        }
+      : undefined,
     assetUrl: (path) =>
-      isRemoteProjectPath(path) ? undefined : isTauriEnv() ? convertFileSrc(path) : undefined,
-    openInFileManager: (path, action) => guardPanelRequest(isExiting, () => {
-      if (isRemoteProjectPath(path)) {
-        return Promise.reject(new Error("远端项目文件暂不支持在本地文件管理器中打开"));
-      }
-      if (!isTauriEnv())
-        return Promise.reject(new Error("此功能需要在 desktop 桌面客户端中使用"));
-      return invoke<void>("panel_open_file_manager", { path, action });
-    }),
+      isRemoteProjectPath(path)
+        ? undefined
+        : isTauriEnv()
+          ? convertFileSrc(path)
+          : undefined,
+    openInFileManager: (path, action) =>
+      guardPanelRequest(isExiting, () => {
+        if (isRemoteProjectPath(path)) {
+          return Promise.reject(
+            new Error("远端项目文件暂不支持在本地文件管理器中打开"),
+          );
+        }
+        if (!isTauriEnv())
+          return Promise.reject(
+            new Error("此功能需要在 desktop 桌面客户端中使用"),
+          );
+        return invoke<void>("panel_open_file_manager", { path, action });
+      }),
     stat: (path) =>
       guardPanelRequest(isExiting, () =>
         isRemoteProjectPath(path) ? requireRemote().stat(path) : panel.stat(path),

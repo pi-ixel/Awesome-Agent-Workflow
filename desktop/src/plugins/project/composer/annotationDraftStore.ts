@@ -2,6 +2,7 @@ import { createStore } from "zustand";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 import type { HostStorage } from "../../host/types.ts";
 import type { ProjectAnnotationDrafts } from "../service.ts";
+import { writeFileReferenceDraft } from "./fileReferences.ts";
 import {
   emptyAnnotationDraft,
   type AnnotationDraft,
@@ -133,7 +134,7 @@ export function createAnnotationDraftStore(storage: HostStorage) {
         if (!message) return true;
         const draft = load(scope);
         if (Object.keys(draft.submissions).length >= 20) {
-          set({ error: "待确认的批注消息过多，请先处理后再发送。" });
+          set({ error: "待确认的引用消息过多，请先处理后再发送。" });
           return false;
         }
         const ids = new Set(message.annotations.map((a) => a.id));
@@ -201,7 +202,7 @@ export function createAnnotationDraftStore(storage: HostStorage) {
         const submissions = { ...draft.submissions };
         delete submissions[id];
         return save(scope, { annotations, browserElements, submissions })
-          ? parsed.text
+          ? writeFileReferenceDraft(parsed.text, parsed.files ?? [])
           : null;
       },
       consumeMigration: (from, to) => {

@@ -4,6 +4,7 @@ mod acp_process;
 mod acp_proxy;
 pub mod browser;
 mod commands;
+mod file_clipboard;
 mod turn_changes;
 mod skill_library;
 mod optimization;
@@ -196,6 +197,8 @@ pub fn run() {
         // 工作区目录选择（@tauri-apps/plugin-dialog）
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            file_clipboard::read_file_clipboard,
+            file_clipboard::write_file_clipboard,
             ops_service::ops_service_running,
             ops_service::ops_service_start,
             ops_service::ops_service_write,
