@@ -17,7 +17,7 @@ on:
       release_profile:
         description: Rust release profile for the unsigned candidate
         type: choice
-        options: [standard, thin-lto, thin-size, local-size, fast-size]
+        options: [standard, thin-lto, thin-size, local-size]
         default: local-size
       release_cache:
         description: Rust cache for the unsigned candidate
@@ -368,9 +368,8 @@ jobs:
       - name: Select desktop release profile
         if: env.RELEASE_PROFILE != 'standard'
         run: |
-          $localLto = $env:RELEASE_PROFILE -in @('local-size', 'fast-size')
-          $lto = if ($localLto) { 'false' } else { 'thin' }
-          $units = if ($localLto) { 16 } else { 8 }
+          $lto = if ($env:RELEASE_PROFILE -eq 'local-size') { 'false' } else { 'thin' }
+          $units = if ($env:RELEASE_PROFILE -eq 'local-size') { 16 } else { 8 }
           "CARGO_PROFILE_RELEASE_LTO=$lto" >> $env:GITHUB_ENV
           "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$units" >> $env:GITHUB_ENV
           if ($env:RELEASE_PROFILE -like '*-size') {
@@ -382,7 +381,7 @@ jobs:
         if: inputs.release_cache != 'cold'
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          shared-key: ${{ env.RELEASE_PROFILE == 'standard' && 'desktop-windows-x64-release' || env.RELEASE_PROFILE == 'fast-size' && 'desktop-windows-x64-release-local-size' || format('desktop-windows-x64-release-{0}', env.RELEASE_PROFILE) }}
+          shared-key: ${{ env.RELEASE_PROFILE == 'standard' && 'desktop-windows-x64-release' || format('desktop-windows-x64-release-{0}', env.RELEASE_PROFILE) }}
           workspaces: |
             desktop/src-tauri -> target
             desktop/workflow-engine-rs -> target
@@ -440,11 +439,7 @@ jobs:
         run: |
           $timer = [Diagnostics.Stopwatch]::StartNew()
           [string[]]$bundle = if ($env:CACHE_ONLY -eq 'true') { @('--no-bundle') } else { @('--bundles', 'nsis') }
-          $cargoArgs = @('--locked', '--timings')
-          if ($env:RELEASE_PROFILE -eq 'fast-size') {
-            $cargoArgs += @('--config', 'profile.release.package.desktop.opt-level=1')
-          }
-          npm run tauri -- build --ci --target x86_64-pc-windows-msvc @bundle -- @cargoArgs
+          npm run tauri -- build --ci --target x86_64-pc-windows-msvc @bundle -- --locked --timings
           $buildExit = $LASTEXITCODE
           "Windows build ($env:RELEASE_PROFILE): $([math]::Round($timer.Elapsed.TotalSeconds)) s" >> $env:GITHUB_STEP_SUMMARY
           exit $buildExit
