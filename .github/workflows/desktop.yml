@@ -629,7 +629,10 @@ jobs:
   publish:
     name: Publish Desktop GitHub Release
     needs: finalize
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+    # Reusing a verified main artifact intentionally skips upstream build jobs.
+    if: >-
+      !cancelled() && needs.finalize.result == 'success' &&
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
