@@ -6,6 +6,11 @@
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
+import type {
+  SessionSnapshotInspectRequest,
+  SessionSnapshotInspectResponse,
+  SessionSnapshotOverviewItem,
+} from "../../host/types.ts";
 import type { ProjectService } from "../../project/service.ts";
 import {
   dateRangeText,
@@ -30,11 +35,25 @@ import {
   type BoardTask,
   type TaskColumn,
 } from "../board/state.ts";
+import {
+  extractLiveOutline,
+  extractLiveOverview,
+  extractLiveRead,
+  formatSessionOutline,
+  formatSessionOverview,
+  formatSessionRead,
+  indexKnownSessions,
+  snapshotScopeOf,
+  type KnownSession,
+} from "./sessionPerception.ts";
 
 export interface BoardCapabilitiesDeps {
   readonly board: Board;
   readonly project: ProjectService;
   readonly dispatch: (taskId: string, workspacePath?: string) => Promise<void>;
+  readonly inspectSessionSnapshot?: (
+    request: SessionSnapshotInspectRequest,
+  ) => Promise<SessionSnapshotInspectResponse>;
   readonly now?: () => Date;
   readonly onMutated?: (taskIds: readonly string[]) => void;
 }
@@ -220,7 +239,7 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
           ? task.sessions
               .map((link) => {
                 const status = linkStatus(activity(link));
-                return `  - ${link.title || link.sessionId}（${status ? statusLabel[status] : "空闲/未打开"}）`;
+                return `  - [${link.sessionId}] ${link.title || link.sessionId}（${status ? statusLabel[status] : "空闲/未打开"}）`;
               })
               .join("\n")
           : "  （无）";
@@ -247,6 +266,255 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
           return `- ${item.name} | 路径：${item.path} | 未完成任务：${open}`;
         });
         return `已知项目（${projects.list.length} 个）：\n${lines.join("\n")}`;
+      }
+
+      case "board_list_sessions": {
+        const projectArg = text(args.project);
+        const projectFilter = projectArg
+          ? resolveProject(projectArg, projects.list)
+          : undefined;
+        const unlinkedOnly = args.unlinkedOnly === true;
+        const activeOnly = args.activeOnly === true;
+        const rawLimit =
+          typeof args.limit === "number" && Number.isFinite(args.limit)
+            ? Math.trunc(args.limit)
+            : 20;
+        const limit = Math.max(1, Math.min(50, rawLimit));
+
+        const allSessions = indexKnownSessions(tasks, deps.project);
+        const filtered = allSessions.filter((s) => {
+          if (
+            projectFilter &&
+            pathKey(s.workspacePath) !== pathKey(projectFilter)
+          )
+            return false;
+          if (unlinkedOnly && s.linkedTaskIds.length > 0) return false;
+          if (activeOnly && !s.status) return false;
+          return true;
+        });
+        if (!filtered.length) return "共 0 个匹配的会话。";
+        const shown = filtered.slice(0, limit);
+        const lines = shown.map((s) => {
+          const proj = s.workspacePath
+            ? projects.nameOf(s.workspacePath)
+            : "未知项目";
+          const st = s.status ? statusLabel[s.status] : "空闲/未打开";
+          const linked = s.linkedTaskIds.length
+            ? `已关联任务 ${s.linkedTaskIds.join(", ")}`
+            : "未关联看板任务";
+          const updated = s.updatedAt
+            ? ` | 更新：${s.updatedAt.slice(0, 16).replace("T", " ")}`
+            : "";
+          return `- [${s.sessionId}] ${s.title}\n  项目：${proj} | 状态：${st} | ${linked}${updated}`;
+        });
+        return `共 ${filtered.length} 个会话${filtered.length > shown.length ? `（展示前 ${shown.length} 个）` : ""}：\n${lines.join("\n")}`;
+      }
+
+      case "board_sessions_overview": {
+        const rawSessionIds = Array.isArray(args.sessionIds)
+          ? args.sessionIds
+              .filter(
+                (v): v is string =>
+                  typeof v === "string" && v.trim().length > 0,
+              )
+              .map((v) => v.trim())
+          : [];
+        const rawTaskIds = Array.isArray(args.taskIds)
+          ? args.taskIds
+              .filter(
+                (v): v is string =>
+                  typeof v === "string" && v.trim().length > 0,
+              )
+              .map((v) => v.trim())
+          : [];
+        const targetIds: string[] = [];
+        const seen = new Set<string>();
+        const pushId = (id: string) => {
+          if (!seen.has(id)) {
+            seen.add(id);
+            targetIds.push(id);
+          }
+        };
+        for (const id of rawSessionIds) pushId(id);
+        for (const tid of rawTaskIds) {
+          const task = tasks.find((t) => t.id === tid);
+          if (task) {
+            for (const link of task.sessions) pushId(link.sessionId);
+          }
+        }
+        if (!targetIds.length)
+          throw new Error("请提供 sessionIds 或包含关联会话的 taskIds");
+
+        const recentTurns =
+          typeof args.recentTurns === "number" &&
+          Number.isFinite(args.recentTurns)
+            ? Math.max(1, Math.min(10, Math.trunc(args.recentTurns)))
+            : 4;
+        const cappedIds = targetIds.slice(0, 12);
+        const knownMap = new Map(
+          indexKnownSessions(tasks, deps.project).map((s) => [s.sessionId, s]),
+        );
+
+        const resolved: {
+          readonly id: string;
+          readonly session?: KnownSession;
+          readonly scope?: string;
+          readonly live?: ReturnType<
+            NonNullable<ProjectService["sessions"]["readLiveSession"]>
+          >;
+        }[] = cappedIds.map((id) => {
+          const session = knownMap.get(id);
+          if (!session) return { id };
+          const live = deps.project.sessions.readLiveSession?.({
+            workspacePath: session.workspacePath,
+            agentKey: session.agentKey,
+            sessionId: session.sessionId,
+          });
+          return { id, session, scope: snapshotScopeOf(session), live };
+        });
+
+        const diskScopes = resolved
+          .filter((r) => r.session && !r.live && r.scope)
+          .map((r) => r.scope!);
+        const diskByScope = new Map<string, SessionSnapshotOverviewItem>();
+        if (diskScopes.length > 0 && deps.inspectSessionSnapshot) {
+          const resp = await deps.inspectSessionSnapshot({
+            mode: "overview",
+            scopes: diskScopes,
+            recentTurns,
+          });
+          if (resp.mode === "overview") {
+            for (const item of resp.items) diskByScope.set(item.scope, item);
+          }
+        }
+
+        const sections = resolved.map((entry) => {
+          if (!entry.session) {
+            return `### [${entry.id}]\n未在已知会话或看板关联中找到该会话。`;
+          }
+          const proj = entry.session.workspacePath
+            ? projects.nameOf(entry.session.workspacePath)
+            : "未知项目";
+          const overview: SessionSnapshotOverviewItem = entry.live
+            ? extractLiveOverview(entry.scope!, entry.live, recentTurns, 420)
+            : (diskByScope.get(entry.scope!) ?? {
+                scope: entry.scope!,
+                found: false,
+                totalTurns: 0,
+                recentTurns: [],
+              });
+          return formatSessionOverview(
+            entry.session,
+            overview,
+            proj,
+            entry.live,
+          );
+        });
+        return sections.join("\n\n");
+      }
+
+      case "board_session_outline": {
+        const sessionId = text(args.sessionId);
+        if (!sessionId) throw new Error("请提供 sessionId");
+        const session = indexKnownSessions(tasks, deps.project).find(
+          (s) => s.sessionId === sessionId,
+        );
+        if (!session) throw new Error(`未找到会话：${sessionId}`);
+        const proj = session.workspacePath
+          ? projects.nameOf(session.workspacePath)
+          : "未知项目";
+        const live = deps.project.sessions.readLiveSession?.({
+          workspacePath: session.workspacePath,
+          agentKey: session.agentKey,
+          sessionId: session.sessionId,
+        });
+        if (live) {
+          return formatSessionOutline(
+            session,
+            extractLiveOutline(live),
+            proj,
+            live,
+          );
+        }
+        if (!deps.inspectSessionSnapshot) {
+          return formatSessionOutline(
+            session,
+            { found: false, totalTurns: 0, truncated: false, turns: [] },
+            proj,
+          );
+        }
+        const resp = await deps.inspectSessionSnapshot({
+          mode: "outline",
+          scope: snapshotScopeOf(session),
+        });
+        if (resp.mode !== "outline")
+          throw new Error("会话目录读取返回格式异常");
+        return formatSessionOutline(session, resp, proj);
+      }
+
+      case "board_session_read": {
+        const sessionId = text(args.sessionId);
+        if (!sessionId) throw new Error("请提供 sessionId");
+        const session = indexKnownSessions(tasks, deps.project).find(
+          (s) => s.sessionId === sessionId,
+        );
+        if (!session) throw new Error(`未找到会话：${sessionId}`);
+        const proj = session.workspacePath
+          ? projects.nameOf(session.workspacePath)
+          : "未知项目";
+        const fromTurn =
+          typeof args.fromTurn === "number" && Number.isFinite(args.fromTurn)
+            ? Math.max(1, Math.trunc(args.fromTurn))
+            : undefined;
+        const toTurn =
+          typeof args.toTurn === "number" && Number.isFinite(args.toTurn)
+            ? Math.max(1, Math.trunc(args.toTurn))
+            : undefined;
+        const query = text(args.query) || undefined;
+        const includeTools = args.includeTools === true;
+        const maxChars =
+          typeof args.maxCharsPerTurn === "number" &&
+          Number.isFinite(args.maxCharsPerTurn)
+            ? Math.max(200, Math.min(6000, Math.trunc(args.maxCharsPerTurn)))
+            : 2000;
+
+        const live = deps.project.sessions.readLiveSession?.({
+          workspacePath: session.workspacePath,
+          agentKey: session.agentKey,
+          sessionId: session.sessionId,
+        });
+        if (live) {
+          return formatSessionRead(
+            session,
+            extractLiveRead(live, {
+              fromTurn,
+              toTurn,
+              query,
+              includeTools,
+              maxChars,
+            }),
+            proj,
+            live,
+          );
+        }
+        if (!deps.inspectSessionSnapshot) {
+          return formatSessionRead(
+            session,
+            { found: false, totalTurns: 0, truncated: false, turns: [] },
+            proj,
+          );
+        }
+        const resp = await deps.inspectSessionSnapshot({
+          mode: "read",
+          scope: snapshotScopeOf(session),
+          ...(fromTurn !== undefined ? { fromTurn } : {}),
+          ...(toTurn !== undefined ? { toTurn } : {}),
+          ...(query ? { query } : {}),
+          includeTools,
+          maxChars,
+        });
+        if (resp.mode !== "read") throw new Error("会话详情读取返回格式异常");
+        return formatSessionRead(session, resp, proj);
       }
 
       case "board_create_task": {

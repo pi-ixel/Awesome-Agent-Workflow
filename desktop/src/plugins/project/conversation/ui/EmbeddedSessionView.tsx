@@ -213,6 +213,7 @@ function BoundEmbeddedSession({
   hideHeader,
   runningText,
   ariaLabel,
+  onSend,
   send,
   cancel,
 }: EmbeddedSessionProps & {
@@ -241,6 +242,14 @@ function BoundEmbeddedSession({
   const submit = () => {
     const text = draft.trim();
     if (!text || isRunning) return;
+    if (onSend) {
+      const result = onSend(text);
+      if (result !== false) {
+        setDraft("");
+        stickBottomRef.current = true;
+      }
+      return;
+    }
     if (send(target, text)) {
       setDraft("");
       stickBottomRef.current = true;

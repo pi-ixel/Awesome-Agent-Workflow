@@ -59,6 +59,8 @@ Rust 端 `src-tauri/src/task_board_tools.rs` 只做传输：应用内一个本�
 
 - 复用 `ephemeral` 插件会话与 `EmbeddedView`，不污染业务项目侧栏；首次发消息或点快捷指令时懒启动，支持「新对话」重置；
 - 支持在抽屉内**自定义快捷指令**（自由新增、编辑日报/周报等提示词、删除或恢复默认，保存在 `aaw-desktop/task-board-assistant.v1`），并支持在抽屉顶部**指定相关任务**（搜索、按列快选或逐条勾选，排除无需纳入汇报的杂事，发送时仅针对已指定任务处理）；
-- 通过 `aaw-task-board` MCP 的 `board` 作用域领取全局看板工具（`board_list_tasks`、`board_get_task`、`board_list_projects`、`board_create_task`、`board_update_task`、`board_move_task`、`board_dispatch_task`），覆盖速记拆解、今日梳理、批量调期、复盘汇总与代派 Agent，不开放删除工具；
+- 通过 `aaw-task-board` MCP 的 `board` 作用域领取全局看板工具：
+  - 看板读写：`board_list_tasks`、`board_get_task`、`board_list_projects`、`board_create_task`、`board_update_task`、`board_move_task`、`board_dispatch_task`（不开放删除工具）；
+  - 只读会话感知：`board_list_sessions`（发现近期/未建卡会话）、`board_sessions_overview`（批量轮廓：首轮需求 + 最近 N 轮 + 状态/卡点）、`board_session_outline`（长会话轮次目录）、`board_session_read`（按轮次区间或关键词深挖，可选附带工具摘要）。已打开会话直读内存，历史会话由 Rust 侧 `session_snapshot_inspect` 在后台线程读本地 `messages.json` 裁剪，不拉起 ACP 进程；
 - 助理改动任务时，左侧卡片短暂高亮描边，并在抽屉底部提供单轮「撤销」条，一键回滚该轮全部增改；
 - 全局能力层（`assistant/capabilities.ts`）与 `TaskBoardService.bindBoardTools` 独立解耦，供未来应用级「全职管家」直接复用。

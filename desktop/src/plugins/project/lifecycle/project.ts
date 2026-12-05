@@ -302,6 +302,19 @@ export class DesktopProject {
         subscribeSessionActivity: this.subscribeSessionActivity.bind(this),
         hasRunningSessions: this.hasRunningSessions.bind(this),
         busySessionIds: this.busySessionIds.bind(this),
+        readLiveSession: (target) => {
+          const view = this.operations.findSession(target);
+          if (!view || view.disposed) return undefined;
+          const state = view.store.getState();
+          return {
+            items: state.items,
+            isAgentRunning: state.isAgentRunning,
+            isAwaitingUser: state.isAwaitingUser,
+            connectionFailure: state.connectionFailure,
+            turnError: state.turnError?.message ?? null,
+            agentCrashed: state.agentCrashed?.reason ?? null,
+          };
+        },
         foregroundSessionSource: (project) => this.operations.foregroundSessionSource?.(project),
         runtimeDebugSnapshot: this.runtimeDebugSnapshot.bind(this),
       },

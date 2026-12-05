@@ -550,6 +550,83 @@ export interface TaskBoardToolCall {
 
 export type TaskBoardToolScope = "session" | "board";
 
+export interface SessionSnapshotToolDigest {
+  readonly title: string;
+  readonly status?: string;
+  readonly files?: readonly string[];
+}
+
+export interface SessionSnapshotTurnDigest {
+  readonly turn: number;
+  readonly createdAt?: string;
+  readonly user: string;
+  readonly assistant: string;
+  readonly editedFiles?: readonly string[];
+  readonly failedTools: number;
+  readonly toolCount: number;
+  readonly tools?: readonly SessionSnapshotToolDigest[];
+}
+
+export interface SessionSnapshotOverviewItem {
+  readonly scope: string;
+  readonly found: boolean;
+  readonly totalTurns: number;
+  readonly lastActivityAt?: string;
+  readonly firstTurn?: SessionSnapshotTurnDigest;
+  readonly recentTurns: readonly SessionSnapshotTurnDigest[];
+}
+
+export interface SessionSnapshotOutlineItem {
+  readonly turn: number;
+  readonly createdAt?: string;
+  readonly userPreview: string;
+  readonly assistantPreview: string;
+  readonly editedFiles?: readonly string[];
+  readonly failedTools: number;
+  readonly toolCount: number;
+}
+
+export type SessionSnapshotInspectRequest =
+  | {
+      readonly mode: "overview";
+      readonly scopes: readonly string[];
+      readonly recentTurns?: number;
+      readonly maxChars?: number;
+    }
+  | {
+      readonly mode: "outline";
+      readonly scope: string;
+    }
+  | {
+      readonly mode: "read";
+      readonly scope: string;
+      readonly fromTurn?: number;
+      readonly toTurn?: number;
+      readonly query?: string;
+      readonly includeTools?: boolean;
+      readonly maxChars?: number;
+    };
+
+export type SessionSnapshotInspectResponse =
+  | {
+      readonly mode: "overview";
+      readonly items: readonly SessionSnapshotOverviewItem[];
+    }
+  | {
+      readonly mode: "outline";
+      readonly found: boolean;
+      readonly totalTurns: number;
+      readonly truncated: boolean;
+      readonly turns: readonly SessionSnapshotOutlineItem[];
+    }
+  | {
+      readonly mode: "read";
+      readonly found: boolean;
+      readonly totalTurns: number;
+      readonly truncated: boolean;
+      readonly turns: readonly SessionSnapshotTurnDigest[];
+    };
+
 /** 任务看板 MCP（task_board_tools.rs）：本机端点只做传输，工具在前端执行。 */
 export interface TaskBoardToolsHost {
   /** 为一个会话领取令牌（首次调用时启动端点）；默认 session，看板助理用 board。 */
@@ -557,6 +634,10 @@ export interface TaskBoardToolsHost {
   unbind(token: string): Promise<void>;
   listen(receive: (call: TaskBoardToolCall) => void): Promise<() => void>;
   reply(callId: string, text: string, isError: boolean): Promise<void>;
+  /** 在 Rust 侧只读检视本地会话快照（不拉起 ACP 进程）。 */
+  readonly inspectSessionSnapshot?: (
+    request: SessionSnapshotInspectRequest,
+  ) => Promise<SessionSnapshotInspectResponse>;
 }
 
 /** 运维/远程项目 sidecar（ops_service_* / aaw://ops-service*）的受限 IPC 面。 */

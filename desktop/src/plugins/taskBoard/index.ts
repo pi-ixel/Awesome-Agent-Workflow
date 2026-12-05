@@ -164,6 +164,7 @@ export function apply(ctx: Context) {
     board,
     project,
     dispatch,
+    inspectSessionSnapshot: toolsHost?.inspectSessionSnapshot,
     onMutated: (ids) => mutationSink.current?.(ids),
   });
   const tools = toolsHost

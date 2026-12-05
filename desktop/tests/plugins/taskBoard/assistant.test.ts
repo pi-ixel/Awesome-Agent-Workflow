@@ -309,3 +309,191 @@ it("自定义快捷指令持久化与指定任务范围注入", async () => {
     assistant.store.getState().quickActions.some((a) => a.label === "研发日报"),
   ).toBe(false);
 });
+
+it("只读会话感知工具：支持发现会话与三层检视（内存+快照）", async () => {
+  const board = createBoard({
+    read: () => null,
+    write: () => Promise.resolve(),
+  });
+  const taskId = await board.create({
+    title: "重构登录刷新",
+    project: "D:/repo",
+    column: "doing",
+  });
+  await board.link(taskId, {
+    workspacePath: "D:/repo",
+    agentKey: "chrys",
+    sessionId: "live-s1",
+    title: "重构登录刷新",
+  });
+
+  const { project } = createMockProject({
+    activityEntries: {
+      a1: {
+        project: "D:/repo",
+        sessionId: "live-s1",
+        agentKey: "chrys",
+        status: "waiting",
+        unread: false,
+      },
+    },
+  });
+  (project.sessions as unknown as Record<string, unknown>).catalog = {
+    getState: () => ({
+      agentKey: "chrys",
+      sessionsByPath: {
+        "D:/repo": [
+          {
+            id: "live-s1",
+            title: "重构登录刷新",
+            updatedAt: "2026-12-03T10:00:00Z",
+          },
+          {
+            id: "disk-s2",
+            title: "排查缓存穿透",
+            updatedAt: "2026-12-03T09:00:00Z",
+          },
+        ],
+      },
+    }),
+  };
+  (project.sessions as unknown as Record<string, unknown>).readLiveSession =
+    (target: { sessionId?: string }) => {
+      if (target.sessionId !== "live-s1") return undefined;
+      return {
+        isAgentRunning: false,
+        isAwaitingUser: true,
+        connectionFailure: null,
+        turnError: null,
+        agentCrashed: null,
+        items: [
+          {
+            kind: "user",
+            id: "u1",
+            text: "实现 token 自动刷新并补单测",
+            createdAt: "2026-12-03T09:00:00Z",
+          },
+          {
+            kind: "thought",
+            id: "th1",
+            text: "不应泄露的思考内容",
+            isStreaming: false,
+            startedAt: null,
+            endedAt: null,
+          },
+          {
+            kind: "tool",
+            id: "tl1",
+            toolCallId: "tc1",
+            title: "edit src/auth.ts",
+            toolKind: "edit",
+            status: "completed",
+            rawInput: null,
+            rawOutput: null,
+            locations: [{ path: "src/auth.ts" }],
+          },
+          {
+            kind: "assistant",
+            id: "a1",
+            text: "已重构 auth.ts 的刷新队列。",
+            isStreaming: false,
+            createdAt: "2026-12-03T09:05:00Z",
+          },
+          {
+            kind: "user",
+            id: "u2",
+            text: "顺便切回 main 分支",
+            createdAt: "2026-12-03T09:30:00Z",
+          },
+          {
+            kind: "assistant",
+            id: "a2",
+            text: "已切回 main，但需要确认是否保留本地缓存改动。",
+            isStreaming: false,
+            createdAt: "2026-12-03T09:31:00Z",
+          },
+        ],
+      };
+    };
+
+  const inspectSessionSnapshot = vi.fn(
+    (req: { mode: string; scopes?: readonly string[] }) => {
+      if (req.mode === "overview") {
+        return Promise.resolve({
+          mode: "overview" as const,
+          items: (req.scopes ?? []).map((scope) => ({
+            scope,
+            found: true,
+            totalTurns: 6,
+            lastActivityAt: "2026-12-03T08:50:00Z",
+            firstTurn: {
+              turn: 1,
+              user: "排查 Redis 缓存穿透原因",
+              assistant: "定位到空值未缓存。",
+              failedTools: 0,
+              toolCount: 2,
+            },
+            recentTurns: [
+              {
+                turn: 6,
+                user: "补一下回归测试",
+                assistant: "测试全部通过。",
+                editedFiles: ["tests/cache.test.ts"],
+                failedTools: 0,
+                toolCount: 1,
+              },
+            ],
+          })),
+        });
+      }
+      return Promise.resolve({
+        mode: "outline" as const,
+        found: false,
+        totalTurns: 0,
+        truncated: false,
+        turns: [],
+      });
+    },
+  );
+  const caps = createBoardCapabilities({
+    board,
+    project,
+    dispatch: vi.fn(async () => {}),
+    inspectSessionSnapshot,
+  });
+
+  // 1. 发现未关联看板任务的会话
+  const unlinked = await caps.run("board_list_sessions", {
+    unlinkedOnly: true,
+  });
+  expect(unlinked).toContain("disk-s2");
+  expect(unlinked).not.toContain("live-s1");
+
+  // 2. 批量轮廓：live-s1 走内存直读（含卡点提示、不含 thought），disk-s2 走 Rust 快照
+  const overview = await caps.run("board_sessions_overview", {
+    taskIds: [taskId],
+    sessionIds: ["disk-s2"],
+    recentTurns: 1,
+  });
+  expect(overview).toContain("实现 token 自动刷新并补单测");
+  expect(overview).toContain("等待用户确认/回答");
+  expect(overview).not.toContain("不应泄露的思考内容");
+  expect(overview).toContain("排查 Redis 缓存穿透原因");
+  expect(overview).toContain("测试全部通过");
+  expect(inspectSessionSnapshot).toHaveBeenCalledTimes(1);
+
+  // 3. 单会话目录与关键词检索（L2 / L3）
+  const outline = await caps.run("board_session_outline", {
+    sessionId: "live-s1",
+  });
+  expect(outline).toContain("#1 [改:src/auth.ts");
+  expect(outline).toContain("#2");
+
+  const search = await caps.run("board_session_read", {
+    sessionId: "live-s1",
+    query: "auth.ts",
+    includeTools: true,
+  });
+  expect(search).toContain("edit src/auth.ts");
+  expect(search).not.toContain("顺便切回 main 分支");
+});

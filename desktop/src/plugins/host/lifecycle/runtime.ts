@@ -354,6 +354,10 @@ export class DesktopHost implements HostService {
                 ({ payload }) => receive(payload),
               );
             }),
+          inspectSessionSnapshot: (request) =>
+            this.resources.run(() =>
+              this.invoke("session_snapshot_inspect", { request }),
+            ),
         }
       : undefined;
     this.mcp = isTauriEnv()
