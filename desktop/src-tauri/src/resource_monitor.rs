@@ -1,6 +1,8 @@
 //! Process-wide diagnostic sampler. It owns its timer and bounded in-memory history.
+mod anomaly;
 mod desktop;
 
+use anomaly::{AnomalyDetector, AnomalySummary, HostPressure, summarize_overview};
 use desktop::{MemoryPoint, SessionKey, TurnMark, Turns};
 use serde::Serialize;
 use std::{
@@ -8,26 +10,36 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(windows)]
+use tauri::Emitter;
+
+pub const ANOMALIES_CHANGED_EVENT: &str = "aaw://resource-anomalies-changed";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProcessSample {
-    pid: u32,
-    parent_pid: u32,
-    name: String,
-    cpu_percent: Option<f64>,
-    memory_bytes: Option<u64>,
+pub(super) struct ProcessSample {
+    pub pid: u32,
+    pub parent_pid: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub birth: Option<u64>,
+    pub name: String,
+    pub cpu_percent: Option<f64>,
+    pub memory_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handle_count: Option<u32>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct GroupSample {
-    id: String,
-    handle: Option<u32>,
-    root_pid: u32,
-    cpu_percent: Option<f64>,
-    memory_bytes: Option<u64>,
-    incomplete: bool,
-    processes: Vec<ProcessSample>,
+pub(super) struct GroupSample {
+    pub id: String,
+    pub handle: Option<u32>,
+    pub root_pid: u32,
+    pub cpu_percent: Option<f64>,
+    pub memory_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handle_count: Option<u64>,
+    pub incomplete: bool,
+    pub processes: Vec<ProcessSample>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +74,10 @@ struct State {
     collection_ms: Option<u64>,
     exited: VecDeque<ExitedAgent>,
     turns: Turns,
+    host_pressure: HostPressure,
+    anomalies: AnomalyDetector,
+    #[cfg(windows)]
+    app: Option<tauri::AppHandle>,
     #[cfg(windows)]
     webviews: HashMap<u32, (u64, desktop::WebviewRole, u64)>,
 }
@@ -212,19 +228,156 @@ pub(crate) fn observe_webview(view: &tauri::Webview, is_embedded_browser: bool) 
     });
 }
 
-pub fn start() {
+pub fn start(app: tauri::AppHandle) {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
         #[cfg(windows)]
-        if let Err(error) = std::thread::Builder::new()
-            .name("diagnostics-resources".into())
-            .spawn(run)
         {
             if let Ok(mut state) = state().lock() {
-                state.error = Some(format!("无法启动资源采样：{error}"));
+                state.app = Some(app);
+            }
+            if let Err(error) = std::thread::Builder::new()
+                .name("diagnostics-resources".into())
+                .spawn(run)
+            {
+                if let Ok(mut state) = state().lock() {
+                    state.error = Some(format!("无法启动资源采样：{error}"));
+                }
             }
         }
+        #[cfg(not(windows))]
+        let _ = app;
     });
+}
+
+#[tauri::command]
+pub fn diagnostics_anomalies(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    if webview.label() != "main" && !crate::diagnostics::is_diagnostics_view(webview.label()) {
+        return Err("无权读取环境异常状态".into());
+    }
+    #[cfg(not(windows))]
+    {
+        return Ok(serde_json::json!({
+            "supported": false,
+            "anomalies": [],
+            "severity": null,
+            "overview": anomaly::ResourceOverview::default(),
+            "host": HostPressure::default(),
+            "revision": 0,
+        }));
+    }
+    #[cfg(windows)]
+    {
+        let (mut anomalies, summary, overview, host, revision) = {
+            let state = state().lock().map_err(|e| e.to_string())?;
+            (
+                state.anomalies.active().to_vec(),
+                state.anomalies.summary(true),
+                summarize_overview(&state.groups, state.host_pressure),
+                state.host_pressure,
+                state.anomalies.revision(),
+            )
+        };
+        // On-demand forensic enrichment: read command lines only when the user inspects anomalies.
+        for item in &mut anomalies {
+            item.command_line = platform::read_command_line(item.primary_pid);
+            for proc in &mut item.processes {
+                if proc.pid == item.primary_pid {
+                    proc.command_line = item.command_line.clone();
+                } else if !proc.is_root {
+                    proc.command_line = platform::read_command_line(proc.pid);
+                }
+            }
+        }
+        Ok(serde_json::json!({
+            "supported": true,
+            "anomalies": anomalies,
+            "severity": summary.severity,
+            "overview": overview,
+            "host": host,
+            "revision": revision,
+        }))
+    }
+}
+
+#[tauri::command]
+pub fn diagnostics_anomaly_ignore(
+    webview: tauri::Webview,
+    pid: u32,
+    birth: String,
+) -> Result<AnomalySummary, String> {
+    if webview.label() != "main" && !crate::diagnostics::is_diagnostics_view(webview.label()) {
+        return Err("无权操作环境异常状态".into());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, birth);
+        return Ok(AnomalySummary {
+            supported: false,
+            count: 0,
+            severity: None,
+            revision: 0,
+        });
+    }
+    #[cfg(windows)]
+    {
+        let birth_u64 = birth
+            .parse::<u64>()
+            .map_err(|_| "无效的进程创建时间戳".to_string())?;
+        let (changed, summary, app) = {
+            let mut state = state().lock().map_err(|e| e.to_string())?;
+            let changed = state.anomalies.ignore(pid, birth_u64);
+            (changed, state.anomalies.summary(true), state.app.clone())
+        };
+        if changed && let Some(app) = app {
+            let _ = app.emit(ANOMALIES_CHANGED_EVENT, &summary);
+        }
+        Ok(summary)
+    }
+}
+
+#[tauri::command]
+pub async fn diagnostics_kill_descendant(
+    webview: tauri::Webview,
+    handle: u32,
+    pid: u32,
+    birth: String,
+) -> Result<(), String> {
+    if webview.label() != "main" && !crate::diagnostics::is_diagnostics_view(webview.label()) {
+        return Err("无权终止子进程".into());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (handle, pid, birth);
+        return Err("当前平台未启用该功能".into());
+    }
+    #[cfg(windows)]
+    {
+        let expected_birth = birth
+            .parse::<u64>()
+            .map_err(|_| "无效的进程创建时间戳".to_string())?;
+        let agent = {
+            let state = state().lock().map_err(|e| e.to_string())?;
+            state.agents.get(&handle).copied()
+        };
+        let Some((root_pid, root_birth, job)) = agent else {
+            return Err("目标会话已退出，无法终止其子进程".into());
+        };
+        if pid == root_pid {
+            return Err("拒绝终止会话根进程".into());
+        }
+        tokio::task::spawn_blocking(move || {
+            platform::terminate_verified_descendant_tree(
+                pid,
+                expected_birth,
+                root_pid,
+                root_birth,
+                job,
+            )
+        })
+        .await
+        .map_err(|e| format!("进程终止任务异常：{e}"))?
+    }
 }
 
 #[cfg(windows)]
@@ -290,8 +443,12 @@ fn run() {
                 );
                 groups.sort_by(|a, b| a.id.cmp(&b.id));
                 previous = next_previous;
+                let host_pressure = platform::read_host_pressure();
+                let cpu_cores = platform::cpu_count();
+                let mut emit_payload: Option<(tauri::AppHandle, AnomalySummary)> = None;
                 if let Ok(mut state) = state().lock() {
                     state.collection_ms = Some(started.elapsed().as_millis() as u64);
+                    state.host_pressure = host_pressure;
                     let births: HashMap<_, _> = processes
                         .iter()
                         .map(|process| {
@@ -322,7 +479,21 @@ fn run() {
                                 at: sampled_at,
                                 memory: desktop::summarize(group, &roles),
                             });
+                    let idle_by_handle = state.turns.idle_states_by_handle();
+                    let changed = state.anomalies.observe(
+                        sampled_at,
+                        &groups,
+                        host_pressure,
+                        cpu_cores,
+                        &idle_by_handle,
+                    );
+                    if changed && let Some(app) = state.app.clone() {
+                        emit_payload = Some((app, state.anomalies.summary(true)));
+                    }
                     state.record(sampled_at, groups, desktop_memory);
+                }
+                if let Some((app, summary)) = emit_payload {
+                    let _ = app.emit(ANOMALIES_CHANGED_EVENT, &summary);
                 }
             }
             Err(error) => {
@@ -377,6 +548,7 @@ fn collect_groups(
                     root_pid: pid,
                     cpu_percent: None,
                     memory_bytes: None,
+                    handle_count: None,
                     incomplete: true,
                     processes: Vec::new(),
                 },
@@ -431,12 +603,15 @@ fn collect_groups(
             })
         });
         let memory_bytes = process.metrics.as_ref().and_then(|m| m.memory);
+        let handle_count = process.metrics.as_ref().and_then(|m| m.handles);
+        let birth = process.metrics.as_ref().and_then(|m| m.birth);
         let group = groups.entry(id.clone()).or_insert_with(|| GroupSample {
             id,
             handle,
             root_pid,
             cpu_percent: Some(0.0),
             memory_bytes: Some(0),
+            handle_count: Some(0),
             incomplete: false,
             processes: Vec::new(),
         });
@@ -445,15 +620,23 @@ fn collect_groups(
             .memory_bytes
             .zip(memory_bytes)
             .map(|(a, b)| a.saturating_add(b));
+        group.handle_count = match (group.handle_count, handle_count) {
+            (Some(a), Some(b)) => Some(a.saturating_add(b as u64)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b as u64),
+            (None, None) => None,
+        };
         group.incomplete |= cpu_percent.is_none()
             || memory_bytes.is_none()
             || handle.is_some_and(|h| unknown_jobs.contains(&h));
         group.processes.push(ProcessSample {
             pid: process.pid,
             parent_pid: process.parent,
+            birth,
             name: process.name.clone(),
             cpu_percent,
             memory_bytes,
+            handle_count,
         });
     }
     groups.into_values().collect()
@@ -461,9 +644,11 @@ fn collect_groups(
 
 #[cfg(windows)]
 mod platform {
+    use super::anomaly::HostPressure;
+    use std::ffi::c_void;
     use std::mem::{size_of, zeroed};
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE},
+        Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE},
         System::{
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -473,17 +658,33 @@ mod platform {
                 JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList,
                 QueryInformationJobObject,
             },
-            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            ProcessStatus::{
+                K32GetPerformanceInfo, K32GetProcessMemoryInfo, PERFORMANCE_INFORMATION,
+                PROCESS_MEMORY_COUNTERS,
+            },
+            SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
             Threading::{
-                ALL_PROCESSOR_GROUPS, GetActiveProcessorCount, GetProcessTimes, OpenProcess,
-                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+                ALL_PROCESSOR_GROUPS, GetActiveProcessorCount, GetProcessHandleCount,
+                GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+                PROCESS_VM_READ, TerminateProcess,
             },
         },
     };
+    struct OwnedHandle(HANDLE);
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
     pub struct Metrics {
         pub birth: Option<u64>,
         pub cpu: Option<u64>,
         pub memory: Option<u64>,
+        pub handles: Option<u32>,
     }
     pub struct Process {
         pub pid: u32,
@@ -548,12 +749,282 @@ mod platform {
             let mut memory: PROCESS_MEMORY_COUNTERS = zeroed();
             memory.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
             let has_memory = K32GetProcessMemoryInfo(handle, &mut memory, memory.cb) != 0;
+            let mut handle_count: u32 = 0;
+            let has_handles = GetProcessHandleCount(handle, &mut handle_count) != 0;
             CloseHandle(handle);
             Some(Metrics {
                 birth: has_times.then(|| ticks(birth)),
                 cpu: has_times.then(|| ticks(kernel).saturating_add(ticks(user))),
                 memory: has_memory.then_some(memory.WorkingSetSize as u64),
+                handles: has_handles.then_some(handle_count),
             })
+        }
+    }
+
+    pub fn read_host_pressure() -> HostPressure {
+        unsafe {
+            let mut perf: PERFORMANCE_INFORMATION = zeroed();
+            perf.cb = size_of::<PERFORMANCE_INFORMATION>() as u32;
+            let total_handles = (K32GetPerformanceInfo(&mut perf, perf.cb) != 0)
+                .then_some(perf.HandleCount as u64);
+
+            let mut mem: MEMORYSTATUSEX = zeroed();
+            mem.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+            let (memory_total_bytes, memory_avail_bytes) = if GlobalMemoryStatusEx(&mut mem) != 0 {
+                (Some(mem.ullTotalPhys), Some(mem.ullAvailPhys))
+            } else {
+                (None, None)
+            };
+
+            HostPressure {
+                total_handles,
+                memory_total_bytes,
+                memory_avail_bytes,
+            }
+        }
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    pub fn read_command_line(pid: u32) -> Option<String> {
+        #[repr(C)]
+        struct ProcessBasicInformation {
+            reserved1: usize,
+            peb_base_address: usize,
+            reserved2: [usize; 2],
+            unique_process_id: usize,
+            reserved3: usize,
+        }
+        #[repr(C)]
+        struct UnicodeString {
+            length: u16,
+            maximum_length: u16,
+            buffer: usize,
+        }
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn NtQueryInformationProcess(
+                process_handle: HANDLE,
+                process_information_class: u32,
+                process_information: *mut c_void,
+                process_information_length: u32,
+                return_length: *mut u32,
+            ) -> i32;
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn ReadProcessMemory(
+                h_process: HANDLE,
+                lp_base_address: *const c_void,
+                lp_buffer: *mut c_void,
+                n_size: usize,
+                lp_number_of_bytes_read: *mut usize,
+            ) -> i32;
+        }
+
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
+            if handle.is_null() {
+                return None;
+            }
+            let result = (|| {
+                let mut pbi: ProcessBasicInformation = zeroed();
+                let mut ret_len: u32 = 0;
+                let status = NtQueryInformationProcess(
+                    handle,
+                    0, // ProcessBasicInformation
+                    (&mut pbi as *mut ProcessBasicInformation).cast(),
+                    size_of::<ProcessBasicInformation>() as u32,
+                    &mut ret_len,
+                );
+                if status != 0 || pbi.peb_base_address == 0 {
+                    return None;
+                }
+                // In 64-bit Windows PEB, ProcessParameters pointer is at offset 0x20.
+                let mut params_ptr: usize = 0;
+                let mut read: usize = 0;
+                if ReadProcessMemory(
+                    handle,
+                    (pbi.peb_base_address + 0x20) as *const c_void,
+                    (&mut params_ptr as *mut usize).cast(),
+                    size_of::<usize>(),
+                    &mut read,
+                ) == 0
+                    || params_ptr == 0
+                {
+                    return None;
+                }
+                // In 64-bit RTL_USER_PROCESS_PARAMETERS, CommandLine UNICODE_STRING is at offset 0x70.
+                let mut cmd: UnicodeString = zeroed();
+                if ReadProcessMemory(
+                    handle,
+                    (params_ptr + 0x70) as *const c_void,
+                    (&mut cmd as *mut UnicodeString).cast(),
+                    size_of::<UnicodeString>(),
+                    &mut read,
+                ) == 0
+                    || cmd.length == 0
+                    || cmd.buffer == 0
+                {
+                    return None;
+                }
+                let byte_len = (cmd.length as usize).min(4096);
+                let u16_len = byte_len / 2;
+                let mut buf = vec![0u16; u16_len];
+                if ReadProcessMemory(
+                    handle,
+                    cmd.buffer as *const c_void,
+                    buf.as_mut_ptr().cast(),
+                    u16_len * 2,
+                    &mut read,
+                ) == 0
+                {
+                    return None;
+                }
+                let text = String::from_utf16_lossy(&buf)
+                    .trim_matches('\0')
+                    .trim()
+                    .to_string();
+                (!text.is_empty()).then_some(text)
+            })();
+            CloseHandle(handle);
+            result
+        }
+    }
+
+    #[cfg(not(target_pointer_width = "64"))]
+    pub fn read_command_line(_pid: u32) -> Option<String> {
+        None
+    }
+
+    fn read_birth_from_handle(handle: HANDLE) -> Option<u64> {
+        unsafe {
+            let (mut birth, mut exit, mut kernel, mut user) =
+                (zeroed(), zeroed(), zeroed(), zeroed());
+            (GetProcessTimes(handle, &mut birth, &mut exit, &mut kernel, &mut user) != 0)
+                .then(|| ticks(birth))
+        }
+    }
+
+    /// Safely terminate a verified managed descendant and its live child subtree.
+    /// Holds open Win32 process handles across birth-time + membership checks through
+    /// `TerminateProcess` so the OS cannot recycle the PID in between.
+    pub fn terminate_verified_descendant_tree(
+        target_pid: u32,
+        expected_birth: u64,
+        root_pid: u32,
+        root_birth: Option<u64>,
+        job: Option<usize>,
+    ) -> Result<(), String> {
+        if target_pid == root_pid {
+            return Err("拒绝终止会话根进程".into());
+        }
+        let target_handle = unsafe {
+            OpenProcess(
+                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                target_pid,
+            )
+        };
+        if target_handle.is_null() {
+            // Already exited.
+            return Ok(());
+        }
+        let target_guard = OwnedHandle(target_handle);
+
+        // 1. Verify exact process instance creation time while holding the handle.
+        let actual_birth = read_birth_from_handle(target_guard.0);
+        if actual_birth != Some(expected_birth) {
+            return Err("目标进程已退出或 PID 已被复用，已取消终止".into());
+        }
+
+        // 2. Verify live membership in this agent's Job Object or live parent chain to root.
+        let job_set: Option<std::collections::HashSet<u32>> = job
+            .and_then(job_members)
+            .map(|pids| pids.into_iter().collect());
+        let procs = processes()?;
+        let parents: std::collections::HashMap<u32, u32> =
+            procs.iter().map(|p| (p.pid, p.parent)).collect();
+
+        let in_job = job_set.as_ref().is_some_and(|set| set.contains(&target_pid));
+        let in_parent_chain = {
+            let mut cur = target_pid;
+            let mut visited = std::collections::HashSet::new();
+            let mut found = false;
+            while visited.insert(cur) {
+                match parents.get(&cur) {
+                    Some(&ppid) if ppid == root_pid => {
+                        let root_ok = root_birth.is_some()
+                            && read_metrics(root_pid).and_then(|m| m.birth) == root_birth;
+                        found = root_ok;
+                        break;
+                    }
+                    Some(&ppid) if ppid != 0 && ppid != cur => cur = ppid,
+                    _ => break,
+                }
+            }
+            found
+        };
+
+        if !in_job && !in_parent_chain {
+            return Err("目标进程当前不属于指定会话的托管进程树，拒绝终止".into());
+        }
+
+        // 3. Collect and open handles for verified live descendants of `target_pid`
+        //    (created at or after `expected_birth`, and inside the same job if known).
+        let mut descendants: Vec<OwnedHandle> = Vec::new();
+        for p in &procs {
+            if p.pid == target_pid || p.pid == root_pid {
+                continue;
+            }
+            if let Some(ref set) = job_set
+                && !set.contains(&p.pid)
+            {
+                continue;
+            }
+            let mut cur = p.pid;
+            let mut visited = std::collections::HashSet::new();
+            let mut is_desc = false;
+            while visited.insert(cur) {
+                match parents.get(&cur) {
+                    Some(&ppid) if ppid == target_pid => {
+                        is_desc = true;
+                        break;
+                    }
+                    Some(&ppid) if ppid == root_pid || ppid == 0 || ppid == cur => break,
+                    Some(&ppid) => cur = ppid,
+                    None => break,
+                }
+            }
+            if !is_desc {
+                continue;
+            }
+            let child_h = unsafe {
+                OpenProcess(
+                    PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    p.pid,
+                )
+            };
+            if child_h.is_null() {
+                continue;
+            }
+            let child_guard = OwnedHandle(child_h);
+            if read_birth_from_handle(child_guard.0).is_some_and(|b| b >= expected_birth) {
+                descendants.push(child_guard);
+            }
+        }
+
+        // 4. Terminate verified descendants first, then the verified target handle.
+        for child in &descendants {
+            unsafe {
+                let _ = TerminateProcess(child.0, 1);
+            }
+        }
+        let ok = unsafe { TerminateProcess(target_guard.0, 1) != 0 };
+        if ok || read_birth_from_handle(target_guard.0).is_none() {
+            Ok(())
+        } else {
+            Err(format!("终止进程 {target_pid} 失败"))
         }
     }
     pub fn processes() -> Result<Vec<Process>, String> {
@@ -615,6 +1086,7 @@ mod tests {
                 birth: Some(birth),
                 cpu: Some(cpu),
                 memory: Some(memory),
+                handles: Some(50),
             }),
         }
     }

@@ -450,6 +450,9 @@ export type DiagnosticsCommand =
   | "diagnostics_probe_take"
   | "diagnostics_resources"
   | "diagnostics_resource_turn"
+  | "diagnostics_anomalies"
+  | "diagnostics_anomaly_ignore"
+  | "diagnostics_kill_descendant"
   | "diagnostics_append"
   | "diagnostics_acp_append"
   | "diagnostics_flush"
@@ -463,6 +466,7 @@ export interface DiagnosticsHost {
     command: DiagnosticsCommand,
     args?: Record<string, unknown>,
   ): Promise<T>;
+  listenAnomalies?(listener: (payload: unknown) => void): () => void;
   flush(finalEntry?: LogEntry): Promise<void>;
 }
 

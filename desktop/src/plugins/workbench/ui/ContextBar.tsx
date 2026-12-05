@@ -145,6 +145,7 @@ export function ContextBar() {
   const sidebarPage = useWorkbenchEntries("sidebar").find((entry) => entry.id === sidebarId && entry.WorkArea);
   const header = useWorkbenchEntries("headers").find(({ id }) => id === basePage?.id);
   const collapsedActions = useWorkbenchEntries("collapsedHeaderActions");
+  const rightIndicators = useWorkbenchEntries("rightHeaderIndicators");
   const docks = useWorkbenchEntries("docks");
   const Title = header?.View;
   const Banner = header?.Banner;
@@ -178,6 +179,9 @@ export function ContextBar() {
           </div>
         )}
         <div className="flex shrink-0 items-center gap-0.5">
+          {rightIndicators.map(({ id, View }) => (
+            <View key={id} />
+          ))}
           <HelpMenuButton />
           {overlay === null && !sidebarPage && docks.map(({ id, launcher }) =>
             launcher && <DockToggle key={id} id={id} launcher={launcher} />,

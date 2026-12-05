@@ -145,6 +145,16 @@
     },
     "targets": []
   },
+  "plugins/diagnostics/ui/ResourceAnomalyMonitor.tsx": {
+    "definitions": {
+      "状态与统计": ["createResourceAnomalyMonitor/Indicator"],
+      "提示与确认": ["createResourceAnomalyMonitor/Modal"]
+    },
+    "targets": [
+      "createResourceAnomalyMonitor/Indicator → plugins/diagnostics/ui/ResourceAnomalyMonitor.tsx#createResourceAnomalyMonitor/Indicator",
+      "createResourceAnomalyMonitor/Modal → plugins/diagnostics/ui/ResourceAnomalyMonitor.tsx#createResourceAnomalyMonitor/Modal"
+    ]
+  },
   "plugins/diagnostics/ui/ResourceReport.tsx": {
     "definitions": {
       "内容与专用绘制": ["Chart"],
@@ -195,9 +205,11 @@
   "plugins/diagnostics/ui/workbench.ts": {
     "definitions": {},
     "targets": [
-      "apply/helpItems/\"diagnostics\"/Icon → shared/ui/icons.tsx#ActivityIcon",
+      "apply/helpItems/\"diagnostics\"/Icon → shared/ui/icons.tsx#StethoscopeIcon",
+      "apply/overlays/\"resource-anomaly-modal\"/View → plugins/diagnostics/ui/ResourceAnomalyMonitor.tsx#createResourceAnomalyMonitor/Modal",
       "apply/overlays/\"storage-monitor\"/View → plugins/diagnostics/ui/StorageSettings.tsx#createStorageSettings/Monitor",
-      "apply/settings/\"storage\"/Icon → shared/ui/icons.tsx#ActivityIcon",
+      "apply/rightHeaderIndicators/\"resource-anomaly\"/View → plugins/diagnostics/ui/ResourceAnomalyMonitor.tsx#createResourceAnomalyMonitor/Indicator",
+      "apply/settings/\"storage\"/Icon → shared/ui/icons.tsx#DatabaseIcon",
       "apply/settings/\"storage\"/View → plugins/diagnostics/ui/StorageSettings.tsx#createStorageSettings/Settings"
     ]
   },
@@ -2247,6 +2259,7 @@
         "SquareTerminalIcon",
         "StarFilledIcon",
         "StarOutlineIcon",
+        "StethoscopeIcon",
         "TerminalIcon",
         "ToolboxIcon",
         "TrashIcon",
