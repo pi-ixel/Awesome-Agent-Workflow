@@ -18,7 +18,7 @@
 Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续发布 AAW skills/CLI。
 
 1. 同步修改 `desktop/package.json`、`desktop/package-lock.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml`、`desktop/src-tauri/Cargo.lock` 中的 Desktop 版本，并将版本变更合入 main。
-2. main 的版本变更会自动生成并校验标准 Windows 候选包。该次构建成功后，在同一提交上创建并推送标签，例如 `git tag desktop-v0.1.0 <commit>`、`git push origin desktop-v0.1.0`。
+2. main 的版本变更会自动生成并校验 Windows 候选包。该次构建成功后，在同一提交上创建并推送标签，例如 `git tag desktop-v0.1.0 <commit>`、`git push origin desktop-v0.1.0`。
 3. 标签运行完整前端与 Rust 检查，并优先复用同一 SHA 的成功 main push 中经校验且未过期的包。查不到匹配产物时，仍与完整检查并行打包。版本必须与标签匹配，标签提交必须在 main 的历史中。
 4. 三项均通过后，验证作业核对安装包及便携包的 SHA256，并从该标签的源码读取发布说明、生成签名更新清单。
 5. 独立 publish 作业校验已签名的产物，随后创建正式 GitHub Release。该作业只在 Desktop 标签 push 时执行，并单独持有 `contents: write`。
@@ -27,11 +27,11 @@ Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续�
 
 ## 缓存、签名与失败处理
 
-npm 依赖恢复使用 Node.js 缓存。main push 更新 Rust 测试缓存，并在正式 release 依赖缓存没有精确命中时编译 release 可执行文件。正式标签需要打包时从 main 恢复 `desktop-windows-x64-release` 缓存。比较发布性能时，分别记录从合入版本到候选包可用、从推送标签到正式发布，以及全程耗时。
+npm 依赖恢复使用 Node.js 缓存。main push 更新 Rust 测试缓存，并在正式 release 依赖缓存没有精确命中时编译 release 可执行文件。正式标签需要打包时从 main 恢复 `desktop-windows-x64-release-local-size` 缓存。比较发布性能时，分别记录从合入版本到候选包可用、从推送标签到正式发布，以及全程耗时。
 
 Windows 桌面程序编译 Rust 库和 `desktop.exe`。打包时同时准备前端资源、ops-sidecar 与工作流服务。工作流服务的可执行文件按其源码树、Rust 工具链和构建配置精确缓存，预置工作流和问题池可执行文件由当前提交暂存。CI 的 TypeScript 检查和生产前端构建仍由并行前端作业验证。
 
-在同一提交手动运行 **Desktop Windows** 可比较打包性能。`release_profile` 默认 `standard`，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，`thin-size` 再启用体积优先优化，`local-size` 使用体积优先优化、crate 内部 LTO 和 16 个代码生成单元。配置档只影响桌面程序。`release_cache` 默认 `warm`，`cold` 跳过 Rust 缓存和工作流服务二进制缓存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数，手动运行还提供 Cargo 计时报告。手动构建会执行安装包校验并交付未签名候选产物，标签发布使用标准 release 配置。
+正式发布和手动打包默认使用 `local-size`，即体积优先优化、crate 内部 LTO 和 16 个代码生成单元。在同一提交手动运行 **Desktop Windows** 可对照其他配置。`standard` 使用原来的 Cargo release 配置，`thin-lto` 使用 Thin LTO 和 8 个代码生成单元，`thin-size` 再启用体积优先优化。配置档只影响桌面程序。`release_cache` 默认 `warm`，`cold` 跳过 Rust 缓存和工作流服务二进制缓存。第一次未命中的 `warm` 运行会在当前分支保存缓存，之后可对同一提交测热缓存。打包摘要显示实际构建耗时与 NSIS 安装包字节数，手动运行还提供 Cargo 计时报告。手动构建会执行安装包校验并交付未签名候选产物。
 
 CI 取消过期分支构建，标签发布不自动取消。正式下载包含安装包、便携 ZIP、SHA256 校验文件、发布说明和签名更新清单。
 

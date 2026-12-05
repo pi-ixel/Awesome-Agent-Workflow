@@ -18,7 +18,7 @@ on:
         description: Rust release profile for the unsigned candidate
         type: choice
         options: [standard, thin-lto, thin-size, local-size]
-        default: standard
+        default: local-size
       release_cache:
         description: Rust cache for the unsigned candidate
         type: choice
@@ -338,7 +338,7 @@ jobs:
     timeout-minutes: 45
     env:
       CACHE_ONLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release_bump.outputs.prebuild != 'true' }}
-      RELEASE_PROFILE: ${{ inputs.release_profile || 'standard' }}
+      RELEASE_PROFILE: ${{ inputs.release_profile || 'local-size' }}
       AAW_DESKTOP_CI_RELEASE: "true"
     defaults:
       run:
