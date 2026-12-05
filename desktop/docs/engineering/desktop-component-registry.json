@@ -499,6 +499,12 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/FileReferenceList.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["FileReferenceList"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/ImageAttachmentThumbnail.tsx": {
     "definitions": {
       "图标与内容标识": ["ImageAttachmentThumbnail"]

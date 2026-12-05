@@ -6,6 +6,11 @@ import type { DocumentAnnotation } from "../../../documents/types.ts";
 export type FileCandidates = Pick<DocumentsService, "listWorkspaceFiles" | "isActive">;
 
 export interface ConversationDocumentView {
+  readonly fileReferences: Pick<
+    DocumentsService,
+    "stat" | "preview" | "fileClipboard"
+  > &
+    Partial<Pick<DocumentsService, "openInFileManager">>;
   readonly assetUrl: DocumentsService["assetUrl"];
   readonly openAnnotation: (
     annotation: DocumentAnnotation,
@@ -16,9 +21,16 @@ export interface ConversationDocumentView {
 }
 
 export const ConversationDocumentContext = createContext<
-  Partial<Pick<ConversationDocumentView, "assetUrl" | "openAnnotation">> & {
-    readonly openPath?: WorkbenchService["openPath"];
-    readonly createReferenceInspector?: WorkbenchService["createReferenceInspector"];
-    readonly canOpenUrl?: (url: string) => boolean;
-  } | undefined
+  | (Partial<
+      Pick<
+        ConversationDocumentView,
+        "assetUrl" | "openAnnotation" | "fileReferences"
+      >
+    > & {
+      readonly showToast?: WorkbenchService["showToast"];
+      readonly openPath?: WorkbenchService["openPath"];
+      readonly createReferenceInspector?: WorkbenchService["createReferenceInspector"];
+      readonly canOpenUrl?: (url: string) => boolean;
+    })
+  | undefined
 >(undefined);

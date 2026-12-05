@@ -16,9 +16,6 @@ export const FILE_TREE_DEPTH_LIMIT = 32;
 export const FILE_TREE_MASK_OFFSET_PROPERTY =
   "--workspace-file-tree-mask-offset";
 
-/** 拖拽自定义 MIME（ZCode WORKSPACE_FILE_DRAG_MIME 的 desktop 命名）。 */
-export const FILE_TREE_DRAG_MIME = "application/x-aaw-workspace-file";
-
 /** 列表顶部吸顶遮罩：只隐藏视口顶部的吸顶高度（transparent→hiddenHeight），
  *  不改变列表布局与滚动范围；位置随 scrollTop 平移（ZCode
  *  WorkspaceFileTreeList.tsx:25-50）。 */

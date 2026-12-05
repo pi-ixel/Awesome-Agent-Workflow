@@ -87,6 +87,8 @@ export function createProjectPages({
     const links = useMemo(
       () =>
         ({
+          fileReferences: documents?.fileReferences,
+          showToast: workbench.showToast,
           assetUrl: documents?.assetUrl,
           openAnnotation: (annotation, draft) =>
             annotation.diff
@@ -101,7 +103,7 @@ export function createProjectPages({
         }) satisfies NonNullable<
           React.ContextType<typeof ConversationDocumentContext>
         >,
-      [openDiffAnnotation, documents, resolvers],
+      [openDiffAnnotation, documents, resolvers, workbench],
     );
     return (
       <ConversationDocumentContext.Provider value={links}>

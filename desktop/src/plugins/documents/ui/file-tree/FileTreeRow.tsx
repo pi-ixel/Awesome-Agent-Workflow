@@ -19,7 +19,7 @@ import {
 import { AlertCircleIcon } from "../../../../shared/ui/file-icons/icons.tsx";
 import { Spinner } from "../../../../shared/ui/controls.tsx";
 import { FileEntryLabel } from "../../../../shared/ui/file-icons/FileEntryLabel.tsx";
-import { FILE_TREE_DRAG_MIME } from "./constants.ts";
+import { WORKSPACE_FILE_MIME } from "../../../../shared/workspaceFileReference.ts";
 import { getHierarchyGuideStyle } from "./hierarchyGuides.ts";
 import { buildFileMentionMarkdown } from "./helpers.ts";
 import {
@@ -33,6 +33,7 @@ import type { FileTreeGitStatus, FileTreeRow } from "./model.ts";
 
 export interface FileTreeRowHandlers {
   onSelect: (row: FileTreeRow) => void;
+  onCopy?: (row: FileTreeRow) => void;
   onToggleDirectory: (row: FileTreeRow) => void;
   onOpenFile: (row: FileTreeRow, anchor: HTMLElement) => void;
   onOpenContextMenu: (row: FileTreeRow, x: number, y: number, anchor: HTMLElement) => void;
@@ -123,7 +124,22 @@ export function FileTreeRow({
         handlers.onOpenContextMenu(row, event.clientX, event.clientY, event.currentTarget);
       }}
       onKeyDown={(event) => {
-        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === "c" &&
+          handlers.onCopy &&
+          !isDeleted
+        ) {
+          event.preventDefault();
+          handlers.onCopy(row);
+          return;
+        }
+        if (
+          event.key === "ContextMenu" ||
+          (event.shiftKey && event.key === "F10")
+        ) {
           event.preventDefault();
           const bounds = event.currentTarget.getBoundingClientRect();
           handlers.onOpenContextMenu(row, bounds.left, bounds.bottom, event.currentTarget);
@@ -152,7 +168,7 @@ export function FileTreeRow({
         }
         event.dataTransfer.effectAllowed = "copy";
         event.dataTransfer.setData(
-          FILE_TREE_DRAG_MIME,
+          WORKSPACE_FILE_MIME,
           JSON.stringify({
             type: isDirectory ? "directory" : "file",
             workspacePath: root,

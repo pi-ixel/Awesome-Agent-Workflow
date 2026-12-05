@@ -1,6 +1,63 @@
 import { expect, test } from "@playwright/test";
 
 for (const theme of ["warm", "dark"]) {
+  test(`${theme}：文件引用在窄窗口折叠、展开并可移除`, async ({ page }) => {
+    await page.setViewportSize({ width: 480, height: 640 });
+    await page.goto(
+      "/tests/visual/sessionStatusOverlayFixture.html?send-morph&file-references",
+    );
+    await page.evaluate((mode) => {
+      document.documentElement.classList.toggle("theme-warm", mode === "warm");
+      document.documentElement.style.setProperty("--ui-font-size", "20px");
+    }, theme);
+    const input = page.getByRole("textbox", { name: "消息输入框" });
+    await input.fill("请看这几个文件");
+    const names = [
+      "a-very-long-file-name-without-spaces.pdf",
+      "src",
+      "project.zip",
+    ];
+    for (const name of names) {
+      await input.evaluate((element, name) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.setData(
+          "application/x-aaw-workspace-file",
+          JSON.stringify({
+            name,
+            type: name === "src" ? "directory" : "file",
+            path: `D:/status-overlay/${name}`,
+          }),
+        );
+        element.dispatchEvent(
+          new DragEvent("drop", {
+            dataTransfer,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }, name);
+      if (name !== "project.zip")
+        await expect(
+          page.getByRole("button", { name: `移除 ${name}` }),
+        ).toBeVisible();
+    }
+    const row = page.getByLabel("文件与目录引用");
+    const overflow = row.getByRole("button", { name: "查看另外 1 项引用" });
+    await expect(overflow).toBeVisible();
+    await expect(row.getByText("project.zip")).toHaveCount(0);
+    await expect
+      .poll(() =>
+        row.evaluate((element) => element.scrollWidth - element.clientWidth),
+      )
+      .toBeLessThanOrEqual(1);
+    await overflow.click();
+    await row.getByRole("button", { name: "移除 project.zip" }).click();
+    await expect(row.getByText("project.zip")).toHaveCount(0);
+    await expect(input).toHaveValue("请看这几个文件");
+  });
+}
+
+for (const theme of ["warm", "dark"]) {
   test(`${theme}：项目总览引导在内容区居中，缩放后保留顶部项目信息`, async ({
     page,
   }) => {

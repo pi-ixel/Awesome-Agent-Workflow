@@ -43,6 +43,7 @@ export function createDocuments(
   }
 
   return {
+    fileClipboard: files.fileClipboard,
     editor,
     fileFind,
     annotationNavigation: annotationNavigation.snapshot,

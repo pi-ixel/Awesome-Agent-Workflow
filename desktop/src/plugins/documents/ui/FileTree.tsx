@@ -717,8 +717,34 @@ export function FileTree({
       onToggleDirectory: directoryAction,
       onOpenFile: openPrimary,
       onOpenContextMenu: openRowMenu,
+      onCopy: (row) => {
+        const clipboard = documents.fileClipboard;
+        if (!clipboard) {
+          void copyPath(formatCopyablePath(row.path));
+          return;
+        }
+        void clipboard
+          .write(
+            JSON.stringify({ type: row.type, path: row.path, name: row.name }),
+            row.path,
+          )
+          .then(
+            () =>
+              notify?.({
+                message: "已复制",
+                variant: "ok",
+                dedupeKey: "file-tree-copy",
+              }),
+            () =>
+              notify?.({
+                message: "复制失败，请重试",
+                variant: "danger",
+                dedupeKey: "file-tree-copy",
+              }),
+          );
+      },
     }),
-    [documents, directoryAction, openPrimary, openRowMenu],
+    [documents, directoryAction, openPrimary, openRowMenu, copyPath, notify],
   );
 
   const virtualItems = rowVirtualizer.getVirtualItems();

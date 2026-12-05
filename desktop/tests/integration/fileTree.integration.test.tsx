@@ -35,6 +35,7 @@ import { createGitHost } from "../../src/plugins/host/filesystem/git.ts";
 import { panelService } from "../../src/plugins/host/filesystem/panelService.ts";
 import { webviewStorage } from "../../src/plugins/host/service.ts";
 import { pathKey } from "../../src/shared/panelPaths.ts";
+import { parseWorkspaceFileReference } from "../../src/shared/workspaceFileReference.ts";
 
 let documents: ReturnType<typeof createTestDocuments>;
 const readGitStatus = createGitHost(() => false).status;
@@ -119,6 +120,56 @@ beforeEach(() => {
 afterEach(() => documents.dispose());
 
 describe("文件树仓库根集成", () => {
+  it("选中的文件和目录用 Ctrl+C 写入结构化剪贴板", async () => {
+    const write = vi
+      .fn<(reference: string, path: string) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    const root = "D:/program/Awesome-Agent-Workflow";
+    const clipboard = {
+      write,
+      read: () => Promise.resolve({ reference: null, paths: [] }),
+      listenDrop: () => Promise.resolve(() => {}),
+    };
+    render(
+      <DocumentFileTree
+        root={root}
+        onOpen={() => {}}
+        documents={{ ...documents, fileClipboard: clipboard }}
+        readGitStatus={readGitStatus}
+      />,
+    );
+    const file = await screen.findByText("README.md");
+    const directory = await screen.findByText("docs");
+    fireEvent.keyDown(file.closest("[role=treeitem]")!, {
+      key: "c",
+      ctrlKey: true,
+    });
+    fireEvent.keyDown(directory.closest("[role=treeitem]")!, {
+      key: "c",
+      ctrlKey: true,
+    });
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(
+      write.mock.calls.map(([raw, path]) => {
+        const reference = parseWorkspaceFileReference(raw);
+        return [
+          reference?.type,
+          reference?.name,
+          pathKey(reference?.path ?? ""),
+          pathKey(path),
+        ];
+      }),
+    ).toEqual([
+      [
+        "file",
+        "README.md",
+        pathKey(`${root}/README.md`),
+        pathKey(`${root}/README.md`),
+      ],
+      ["directory", "docs", pathKey(`${root}/docs`), pathKey(`${root}/docs`)],
+    ]);
+  });
+
   it("本地搜索先显示首批匹配，改词复用扫描并丢弃迟到的结果", async () => {
     const root = "D:/program/Awesome-Agent-Workflow";
     const close = vi.fn().mockResolvedValue(undefined);

@@ -15,7 +15,7 @@
       {
         "title": "AAW 桌面客户端",
         "decorations": false,
-        "dragDropEnabled": false,
+        "dragDropEnabled": true,
         "width": 1280,
         "height": 800,
         "minWidth": 960,

@@ -201,6 +201,7 @@ export function apply(ctx: Context): void {
         documentView.setState({
           openFileTree: documentsUi.openFileTree,
           view: {
+            fileReferences: documents,
             assetUrl: documents.assetUrl,
             openAnnotation: (annotation, draft) => openAnnotation(annotationNavigation, annotation, draft),
             ownsFindShortcut: (event) => documents.fileFind.owner(event) !== null,

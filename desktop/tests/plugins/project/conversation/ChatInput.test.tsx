@@ -23,7 +23,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PropsWithChildren } from "react";
 import { createStore } from "zustand";
 import type { ReadonlySnapshot } from "../../../../src/shared/state/readonlySnapshot.ts";
-import type { FileCandidates } from "../../../../src/plugins/project/conversation/ui/documentView.ts";
+import {
+  ConversationDocumentContext,
+  type FileCandidates,
+} from "../../../../src/plugins/project/conversation/ui/documentView.ts";
+import { decodeAnnotationMessage } from "../../../../src/plugins/project/composer/annotationMessage.ts";
+import { WORKSPACE_FILE_MIME } from "../../../../src/shared/workspaceFileReference.ts";
+import type { ContextType } from "react";
 import type { SkillCatalog } from "../../../../src/plugins/host/types.ts";
 import type { SkillsService } from "../../../../src/plugins/skills/service.ts";
 import type { ProjectSlashEntry } from "../../../../src/plugins/project/ui/extension.ts";
@@ -39,7 +45,10 @@ import {
 
 const openDiagnostics = vi.fn();
 
-import { ChatInput } from "../../../../src/plugins/project/conversation/ui/ChatInput.tsx";
+import {
+  ChatInput,
+  type ChatInputProps,
+} from "../../../../src/plugins/project/conversation/ui/ChatInput.tsx";
 import { createAnnotationDraftStore } from "../../../../src/plugins/project/composer/annotationDraftStore.ts";
 import { webviewStorage } from "../../../../src/plugins/host/storage/storage.ts";
 import {
@@ -63,17 +72,20 @@ function setup(
     skillWorkspace?: string | null;
     extensionEntries?: readonly ProjectSlashEntry[];
     extensionGroup?: string;
+    fileContext?: ContextType<typeof ConversationDocumentContext>;
   } = {},
 ) {
-  const onSend = vi.fn();
-  const onEnqueue = vi.fn();
+  const onSend = vi.fn<ChatInputProps["onSend"]>();
+  const onEnqueue = vi.fn<ChatInputProps["onEnqueue"]>();
   const onCancel = vi.fn();
   const Workbench =
     options.skills?.Wrapper ?? options.documentsWorkbench?.Wrapper;
   function Wrapper({ children }: PropsWithChildren) {
     return (
       <PreferencesWrapper>
-        {Workbench ? <Workbench>{children}</Workbench> : children}
+        <ConversationDocumentContext.Provider value={options.fileContext}>
+          {Workbench ? <Workbench>{children}</Workbench> : children}
+        </ConversationDocumentContext.Provider>
       </PreferencesWrapper>
     );
   }
@@ -1082,7 +1094,7 @@ describe("图片粘贴和拖入", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "预览 shot.png" })).toBeNull();
   });
-  it("拖入多图可逐个移除，超过五张整批拒绝", async () => {
+  it("拖入多图时保留上限内的图片，并可逐个移除", async () => {
     useSessionStore.setState({ supportsImages: true });
     setup();
     await act(async () => {});
@@ -1092,17 +1104,197 @@ describe("图片粘贴和拖入", () => {
     );
     fireEvent.drop(getTextarea(), { dataTransfer: { files } });
     expect(
-      await screen.findByText("每条消息最多添加 5 张图片"),
+      await screen.findByText(/每条消息最多添加 5 张图片/),
     ).toBeInTheDocument();
-    fireEvent.drop(getTextarea(), {
-      dataTransfer: { files: files.slice(0, 2) },
-    });
     await screen.findByRole("button", { name: "预览 1.png" });
+    expect(screen.queryByRole("button", { name: "预览 5.png" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "移除 0.png" }));
     expect(screen.queryByRole("button", { name: "预览 0.png" })).toBeNull();
     expect(
       screen.getByRole("button", { name: "预览 1.png" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("文件和目录引用", () => {
+  const project = "D:/compose-refs";
+  const folder = { type: "directory", path: `${project}/src`, name: "src" };
+  const pdf = `${project}/design notes.pdf`;
+  const image = `${project}/preview.png`;
+  function options(paths: readonly string[]) {
+    const stat = vi.fn((path: string) => {
+      if (path.endsWith("missing.txt"))
+        return Promise.reject(new Error("路径不存在"));
+      return Promise.resolve({
+        path,
+        name: path.split("/").at(-1) ?? path,
+        directory: path === folder.path,
+        symlink: false,
+      });
+    });
+    const fileClipboard = {
+      read: vi.fn(() =>
+        Promise.resolve({ paths, reference: null as string | null }),
+      ),
+      write: vi.fn(() => Promise.resolve()),
+      listenDrop: vi.fn(() => Promise.resolve(() => {})),
+    };
+    const showToast = vi.fn();
+    const openPath = vi.fn(() => Promise.resolve(true));
+    const fileContext = {
+      showToast,
+      openPath,
+      fileReferences: {
+        stat,
+        fileClipboard,
+        preview: vi.fn(() =>
+          Promise.resolve({
+            kind: "image" as const,
+            content: "aW1hZ2U=",
+            mime: "image/png",
+            bytes: 5,
+          }),
+        ),
+      },
+    };
+    return { fileContext, fileClipboard, showToast, openPath, stat };
+  }
+  const paste = () =>
+    fireEvent.paste(getTextarea(), {
+      clipboardData: { files: [], types: ["Files"], getData: () => "" },
+    });
+
+  it("系统多选保留文件目录和图片，部分失败仅提示一次，引用随消息发送", async () => {
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({
+      activeSessionId: "multi-files",
+      agentKey: "chrys",
+      supportsImages: true,
+    });
+    const { fileContext, showToast } = options([
+      pdf,
+      folder.path,
+      image,
+      `${project}/missing.txt`,
+    ]);
+    const { onSend } = setup({ fileContext });
+    await act(async () => {});
+    paste();
+    await screen.findByRole("button", { name: "预览 preview.png" });
+    await screen.findByRole("button", { name: "目录 src" });
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "已添加 3 项，1 项未添加（文件或目录不可访问）",
+      }),
+    );
+    expect(getTextarea()).toHaveValue("");
+    fireEvent.keyDown(getTextarea(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledOnce();
+    const [prompt, attachments] = onSend.mock.calls[0]!;
+    expect(decodeAnnotationMessage(String(prompt))).toMatchObject({
+      text: "",
+      files: [{ path: pdf }, folder],
+    });
+    expect(attachments).toMatchObject([
+      { type: "image", mimeType: "image/png" },
+    ]);
+    expect(screen.queryByLabelText("文件与目录引用")).toBeNull();
+  });
+
+  it("文件树拖入和复制粘贴去重，草稿重开后可继续编辑并排队", async () => {
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({
+      activeSessionId: "file-queue",
+      agentKey: "chrys",
+      supportsImages: false,
+    });
+    const { fileContext, fileClipboard } = options([]);
+    fileClipboard.read.mockResolvedValue({
+      paths: [],
+      reference: JSON.stringify(folder),
+    });
+    const first = setup({ fileContext });
+    await act(async () => {});
+    fireEvent.drop(getTextarea(), {
+      dataTransfer: {
+        files: [],
+        getData: (format: string) =>
+          format === WORKSPACE_FILE_MIME ? JSON.stringify(folder) : "",
+      },
+    });
+    await screen.findByRole("button", { name: "目录 src" });
+    await act(async () => {
+      paste();
+      await Promise.resolve();
+    });
+    expect(screen.getAllByRole("button", { name: "目录 src" })).toHaveLength(1);
+    first.unmount();
+    const resumed = setup({ fileContext, isAgentRunning: true });
+    await screen.findByRole("button", { name: "目录 src" });
+    await userEvent.type(getTextarea(), "查看目录{Enter}");
+    const [prompt] = resumed.onEnqueue.mock.calls[0]!;
+    expect(decodeAnnotationMessage(String(prompt))).toMatchObject({
+      text: "查看目录",
+      files: [folder],
+    });
+  });
+
+  it("SSH 会话拦截本机路径，在引用中使用远程原路径", async () => {
+    const remote = "//aaw-remote/dev/workspace";
+    useWorkspaceStore.setState({ activePath: remote });
+    useSessionStore.setState({
+      activeSessionId: "file-ssh",
+      agentKey: "chrys",
+      supportsImages: false,
+    });
+    const { fileContext, showToast } = options([pdf]);
+    const { onSend } = setup({ fileContext });
+    await act(async () => {});
+    paste();
+    await waitFor(() => expect(showToast).toHaveBeenCalledOnce());
+    const remoteFile = {
+      type: "file",
+      path: `${remote}/remote.txt`,
+      name: "remote.txt",
+    };
+    fireEvent.drop(getTextarea(), {
+      dataTransfer: { files: [], getData: () => JSON.stringify(remoteFile) },
+    });
+    await screen.findByRole("button", { name: "文件 remote.txt" });
+    fireEvent.keyDown(getTextarea(), { key: "Enter" });
+    const [prompt] = onSend.mock.calls[0]!;
+    expect(prompt).toContain('"path":"/workspace/remote.txt"');
+    expect(decodeAnnotationMessage(String(prompt))?.files).toEqual([
+      remoteFile,
+    ]);
+  });
+
+  it("发送未确认后可取回引用，重开时标记已经删除的文件", async () => {
+    useWorkspaceStore.setState({ activePath: project });
+    useSessionStore.setState({
+      activeSessionId: "file-failure",
+      agentKey: "chrys",
+      supportsImages: false,
+    });
+    const { fileContext, stat } = options([pdf]);
+    const { onSend } = setup({ fileContext });
+    await act(async () => {});
+    paste();
+    await screen.findByRole("button", { name: "文件 design notes.pdf" });
+    fireEvent.keyDown(getTextarea(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledOnce();
+    stat.mockRejectedValue(new Error("文件已删除"));
+    act(() => annotationDrafts.settle(onSend.mock.calls[0]![0], true));
+    await userEvent.click(screen.getByRole("button", { name: "取回输入框" }));
+    expect(
+      await screen.findByRole("button", {
+        name: "文件 design notes.pdf，路径不可用",
+      }),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "移除 design notes.pdf" }),
+    );
+    expect(screen.queryByLabelText("文件与目录引用")).toBeNull();
   });
 });
 

@@ -24,6 +24,7 @@ import { SkillReferenceToken } from "./SkillReferenceTokens.tsx";
 import { useProjectComposer } from "../../ui/bindings/composerView.ts";
 import { CopyButton } from "../../../../shared/ui/CopyButton.tsx";
 import { formatClock } from "./clock.ts";
+import { FileReferenceList } from "./FileReferenceList.tsx";
 
 function UserMessageBase({
   item,
@@ -56,6 +57,9 @@ function UserMessageBase({
     >
       {item.steer && <span className="text-ui-caption text-ink-mute">补充</span>}
       <MessageAttachments blocks={item.attachments} compact />
+      {!!annotated?.files?.length && (
+        <FileReferenceList files={annotated.files} />
+      )}
       {annotated && (
         <AnnotationSummary className="" annotations={annotated.annotations} />
       )}
@@ -77,7 +81,7 @@ function UserMessageBase({
           <p className="max-h-80 overflow-y-auto rounded-control border border-line bg-surface px-3 py-2 text-ui-sm leading-relaxed whitespace-pre-wrap break-words text-ink-soft">{foldedText(item.text, item.display)}</p>
         </Disclosure>
       )}
-      {showActions && text.trim() && (
+      {showActions && (text.trim() || annotated?.files?.length) ? (
         <div className="flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
           <IconButton iconSize="compact"
             type="button"
@@ -95,7 +99,7 @@ function UserMessageBase({
           </IconButton>
           <CopyButton getText={() => item.text} label="复制消息" iconOnly />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

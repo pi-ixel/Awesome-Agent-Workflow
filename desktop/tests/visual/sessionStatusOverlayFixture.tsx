@@ -7,6 +7,7 @@ import { createProjectForeground } from "../../src/plugins/project/conversation/
 import type { SessionItem } from "../../src/plugins/project/conversation/types.ts";
 import type { QuestionDraft } from "../../src/plugins/project/interactions/types.ts";
 import { SessionView } from "../../src/plugins/project/conversation/ui/SessionView.tsx";
+import { ConversationDocumentContext } from "../../src/plugins/project/conversation/ui/documentView.ts";
 import { FullViewHost } from "../../src/plugins/workbench/ui/right-panel/FullViewHost.tsx";
 import type { ComposerPetPose } from "../../src/plugins/project/conversation/ui/ComposerPet.tsx";
 import type { SessionStatusViewState } from "../../src/plugins/project/types.ts";
@@ -528,6 +529,23 @@ const NavigationDetails = params.has("row-audit")
   ? (await import("./navigationDetailsFixture.tsx")).NavigationDetails
   : null;
 
+const fileReferenceFixture = params.has("file-references")
+  ? {
+      fileReferences: {
+        stat(path: string) {
+          return Promise.resolve({
+            path,
+            name: path.split("/").at(-1) ?? path,
+            directory: path.endsWith("/src"),
+            symlink: false,
+          });
+        },
+        preview: () => Promise.reject(new Error("此场景只验证路径引用")),
+      },
+      openPath: () => Promise.resolve(true),
+    }
+  : undefined;
+
 createRoot(document.getElementById("root")!).render(
   <ProjectViewContext.Provider value={binding}>
     <ProjectPreferencesContext.Provider value={preferences}>
@@ -541,7 +559,9 @@ createRoot(document.getElementById("root")!).render(
           <div className="h-screen">{conversation}</div>
         </WorkbenchContext.Provider>
       ) : (
-        <div className="h-screen">{conversation}</div>
+        <ConversationDocumentContext.Provider value={fileReferenceFixture}>
+          <div className="h-screen">{conversation}</div>
+        </ConversationDocumentContext.Provider>
       )}
     </ProjectPreferencesContext.Provider>
   </ProjectViewContext.Provider>,
