@@ -198,6 +198,7 @@ it.each<Failure>(["empty", "create", "bind", "begin", "snapshot"])(
         expect.any(String),
         "same-session",
         "/scheduled-browser",
+        ["/scheduled-browser"],
       );
       expect(begin).toHaveBeenCalledWith("same-session");
       expect(revoke).toHaveBeenCalled();

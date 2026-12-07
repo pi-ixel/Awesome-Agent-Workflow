@@ -19,6 +19,8 @@ pub struct McpEndpoint {
     pub token: String,
     pub session_id: Option<String>,
     pub workspace_id: Option<String>,
+    #[serde(skip)]
+    pub(super) local_roots: Vec<std::path::PathBuf>,
     pub generation: u64,
     pub revoked: bool,
     pub image_capable: bool,
@@ -62,6 +64,7 @@ fn register_endpoint(
         endpoint_id,
         session_id: None,
         workspace_id: None,
+        local_roots: Vec::new(),
         generation: 1,
         revoked: false,
         image_capable: false,
@@ -374,10 +377,33 @@ pub fn browser_mcp_bind(
     endpoint_id: String,
     session_id: String,
     workspace_id: Option<String>,
+    local_roots: Option<Vec<String>>,
+    webview: tauri::Webview,
     state: State<'_, BrowserHost>,
 ) -> Result<McpEndpoint, String> {
+    if webview.label() != "main" {
+        return Err("ACCESS_DENIED".into());
+    }
+    let roots = local_roots
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|root| super::preview::is_local_path(std::path::Path::new(root)))
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .filter(|root| root.is_dir() && super::preview::is_local_path(root))
+        .collect();
     let mut registry = state.mcp.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
-    bind_endpoint(&mut registry, &endpoint_id, &session_id, workspace_id.as_deref())
+    bind_endpoint(
+        &mut registry,
+        &endpoint_id,
+        &session_id,
+        workspace_id.as_deref(),
+    )?;
+    let endpoint = registry
+        .endpoints
+        .get_mut(&endpoint_id)
+        .ok_or("ENDPOINT_UNKNOWN")?;
+    endpoint.local_roots = roots;
+    Ok(endpoint.clone())
 }
 
 #[tauri::command]
@@ -665,11 +691,117 @@ async fn open_agent_tab(
         super::host::NativeBounds { x: 0.0, y: 0.0, width: 800.0, height: 600.0 },
         super::model::PageSource::Agent,
     ).await?;
+    show_agent_tab(app, session_id, &tab.tab_id)?;
+    Ok(tab)
+}
+
+fn show_agent_tab(app: &AppHandle, session_id: &str, tab_id: &str) -> Result<(), String> {
     tauri::Emitter::emit(
         app,
         "aaw://browser-visibility",
         json!({"sessionId":session_id,"visible":true}),
     ).map_err(|error| error.to_string())?;
+    tauri::Emitter::emit(app, "aaw://browser-select", json!({"sessionId":session_id,"tabId":tab_id}))
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(windows)]
+async fn open_agent_preview(
+    app: &AppHandle,
+    host: &BrowserHost,
+    endpoint: &McpEndpoint,
+    session_id: &str,
+    source_tab: Option<&str>,
+    url: tauri::Url,
+    approval_id: Option<&str>,
+) -> Result<super::model::Tab, String> {
+    use super::{host::NativeBounds, model::PageSource, preview::LocalPreview, security};
+    let (generation, source_generation) = {
+        let runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        let space = runtime.spaces.get(session_id).ok_or("SESSION_NOT_FOUND")?;
+        let source_generation = source_tab
+            .map(|tab_id| {
+                space
+                    .tabs
+                    .get(tab_id)
+                    .map(|tab| tab.generation)
+                    .ok_or("ACCESS_DENIED")
+            })
+            .transpose()?;
+        (space.generation, source_generation)
+    };
+    let roots = endpoint.local_roots.clone();
+    let preview =
+        tokio::task::spawn_blocking(move || LocalPreview::prepare_agent(url.as_str(), &roots))
+            .await
+            .map_err(|error| error.to_string())??;
+    let kind = if preview.requires_file_selection() {
+        "pick-preview"
+    } else {
+        "preview"
+    };
+    let action = format!("{kind}:{}", preview.url);
+    let tab_id = source_tab.unwrap_or("");
+    let approval_id = if let Some(approval_id) = approval_id {
+        approval_id.to_owned()
+    } else {
+        let approval = security::require_approval(
+            &mut *host.approvals.lock().map_err(|_| "BROWSER_LOCK_FAILED")?,
+            session_id,
+            tab_id,
+            &action,
+            generation,
+        )?;
+        let id = approval.approval_id.clone();
+        tauri::Emitter::emit(app, "aaw://browser-approval", approval)
+            .map_err(|error| error.to_string())?;
+        security::wait_for_approval(&host.approvals, &id, security::APPROVAL_WAIT_TIMEOUT).await?;
+        id
+    };
+    {
+        let registry = host.mcp.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        if resolve_endpoint(&registry, &endpoint.token)?.local_roots != endpoint.local_roots {
+            return Err("APPROVAL_INVALIDATED".into());
+        }
+    }
+    {
+        let runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        runtime.assert_session_control(session_id, PageSource::Agent)?;
+        let current = runtime.spaces.get(session_id).ok_or("SESSION_NOT_FOUND")?;
+        if let Some(tab_id) = source_tab {
+            runtime.assert_agent_control(session_id, tab_id)?;
+            if current.tabs.get(tab_id).map(|tab| tab.generation) != source_generation {
+                return Err("APPROVAL_INVALIDATED".into());
+            }
+        }
+        let mut approvals = host.approvals.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        let approval = security::validate_approval(
+            &approvals,
+            &approval_id,
+            session_id,
+            tab_id,
+            current.generation,
+        )?;
+        if approval.action != action {
+            return Err("APPROVAL_INVALIDATED".into());
+        }
+        security::consume_approval(&mut approvals, &approval_id)?;
+    }
+    let tab = super::host::create_local_tab(
+        app,
+        host,
+        session_id,
+        preview,
+        NativeBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        },
+        PageSource::Agent,
+    )
+    .await?;
+    show_agent_tab(app, session_id, &tab.tab_id)?;
     Ok(tab)
 }
 
@@ -694,6 +826,26 @@ async fn call_tool(
     let host = app.state::<BrowserHost>();
     let session_id = endpoint.session_id.as_deref().ok_or("ENDPOINT_NOT_BOUND")?;
     super::identity::resolve_session(session_id, runtime_meta)?;
+    if name == "browser_handoff" {
+        if !host.agent_control_enabled() {
+            return Err("AGENT_CONTROL_DISABLED".into());
+        }
+        let tab_id = arguments["tabId"].as_str().ok_or("MISSING_ARGUMENT")?;
+        let space = host
+            .runtime
+            .lock()
+            .map_err(|_| "BROWSER_LOCK_FAILED")?
+            .handoff_to_user(session_id, tab_id)?;
+        host.invalidate_session_approvals(session_id)?;
+        super::host::publish_activity(
+            app,
+            &host,
+            &super::host::BrowserSpaceSnapshot::from(&space),
+        )?;
+        return Ok(
+            json!({"content":[{"type":"text","text":"浏览器已交还给用户"}],"structuredContent":{"status":"handed_off","tabId":tab_id}}),
+        );
+    }
     host.prepare_agent_space(
         session_id,
         endpoint.workspace_id.as_deref(),
@@ -878,7 +1030,29 @@ async fn call_tool(
                 .get("url")
                 .and_then(Value::as_str)
                 .unwrap_or("about:blank");
-            let tab = open_agent_tab(app, &host, session_id, url).await?;
+            let target: tauri::Url = url.trim().parse().map_err(|_| "INVALID_URL")?;
+            let tab = if target.scheme() == "file" {
+                ensure_tool_enabled(&disabled, "browser_open")?;
+                #[cfg(windows)]
+                {
+                    open_agent_preview(
+                        app,
+                        &host,
+                        endpoint,
+                        session_id,
+                        None,
+                        target,
+                        arguments["approvalId"].as_str(),
+                    )
+                    .await?
+                }
+                #[cfg(not(windows))]
+                {
+                    return Err("LOCAL_PREVIEW_UNSUPPORTED".into());
+                }
+            } else {
+                open_agent_tab(app, &host, session_id, url).await?
+            };
             Ok(
                 json!({"content":[{"type":"text","text":serde_json::to_string(&tab).map_err(|error| error.to_string())?}],"structuredContent":tab}),
             )
@@ -900,7 +1074,6 @@ async fn call_tool(
             let text = serde_json::to_string(&tab).map_err(|error| error.to_string())?;
             Ok(json!({"content":[{"type":"text","text":text}],"structuredContent":tab}))
         }
-        "browser_handoff" => Err("CONTROL_SWITCH_REQUIRED".into()),
         "browser_list_tabs" => {
             let runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
             let space = runtime.spaces.get(session_id).ok_or("SESSION_NOT_FOUND")?;
@@ -973,12 +1146,30 @@ async fn call_tool(
                 .get("url")
                 .and_then(Value::as_str)
                 .ok_or("MISSING_ARGUMENT")?;
-            let url = super::host::validate_navigation_target(url)?;
-            let target: tauri::Url = url.parse().map_err(|_| "INVALID_URL")?;
-            let tab = if is_local_preview && matches!(target.scheme(), "http" | "https") {
+            let target: tauri::Url = url.trim().parse().map_err(|_| "INVALID_URL")?;
+            let tab = if target.scheme() == "file" {
+                #[cfg(windows)]
+                {
+                    open_agent_preview(
+                        app,
+                        &host,
+                        endpoint,
+                        session_id,
+                        Some(tab_id),
+                        target,
+                        arguments["approvalId"].as_str(),
+                    )
+                    .await?
+                }
+                #[cfg(not(windows))]
+                {
+                    return Err("LOCAL_PREVIEW_UNSUPPORTED".into());
+                }
+            } else if is_local_preview && matches!(target.scheme(), "http" | "https") {
                 ensure_tool_enabled(&disabled, "browser_open")?;
-                open_agent_tab(app, &host, session_id, &url).await?
+                open_agent_tab(app, &host, session_id, url).await?
             } else {
+                super::host::validate_navigation_target(target.as_str())?;
                 find_webview(app, &host, session_id, tab_id)?
                     .navigate(target)
                     .map_err(|error| error.to_string())?;
@@ -999,10 +1190,6 @@ async fn call_tool(
                 .ok_or("MISSING_ARGUMENT")?;
             let request_id = random_id(12)?;
             let webview = find_webview(app, &host, session_id, tab_id)?;
-            host.runtime
-                .lock()
-                .map_err(|_| "BROWSER_LOCK_FAILED")?
-                .begin_request(&request_id, session_id, tab_id)?;
             let selector = super::action::locator_query(&super::action::parse_locator(
                 arguments
                     .get("selector")
@@ -1027,11 +1214,27 @@ async fn call_tool(
             let click = if is_local_preview {
                 "window.__aawClickLocalPreview ? window.__aawClickLocalPreview(el) : el.click()"
             } else {
-                "el.click()"
+                r#"(() => {
+                    const link = el.closest('a[href], area[href]');
+                    const target = link?.target || link?.ownerDocument.querySelector('base[target]')?.target;
+                    if (link?.ownerDocument !== document || target?.toLowerCase() !== '_blank'
+                        || link.hasAttribute('download')) return el.click();
+                    let clickEvent;
+                    const capture = event => { clickEvent = event; };
+                    el.addEventListener('click', capture, {capture: true, once: true});
+                    try { el.click(); }
+                    finally { el.removeEventListener('click', capture, true); }
+                    // WebView2 can suppress new windows opened by a synthetic click.
+                    const finalTarget = link.target || link.ownerDocument.querySelector('base[target]')?.target;
+                    if (clickEvent && !clickEvent.defaultPrevented && finalTarget?.toLowerCase() === '_blank'
+                        && link.hasAttribute('href') && !link.hasAttribute('download') && /^https?:\/\//i.test(link.href)) {
+                        return { url: link.href };
+                    }
+                })()"#
             };
             let script = match name {
                 "browser_click" => format!(
-                    r#"(()=>{{const all={selector};if(all.length===0)return JSON.stringify({{error:'NOT_FOUND'}});if(all.length>1)return JSON.stringify({{error:'AMBIGUOUS_TARGET'}});const el=all[0];if(el.disabled||el.getAttribute('aria-disabled')==='true')return JSON.stringify({{error:'ELEMENT_DISABLED'}});const r=el.getBoundingClientRect();if(r.width===0||r.height===0)return JSON.stringify({{error:'NOT_VISIBLE'}});const preview={click};return JSON.stringify({{status:'completed',target:el.tagName,error:preview?.error,previewLink:preview?.url}})}})()"#
+                    r#"(()=>{{const all={selector};if(all.length===0)return JSON.stringify({{error:'NOT_FOUND'}});if(all.length>1)return JSON.stringify({{error:'AMBIGUOUS_TARGET'}});const el=all[0];if(el.disabled||el.getAttribute('aria-disabled')==='true')return JSON.stringify({{error:'ELEMENT_DISABLED'}});const r=el.getBoundingClientRect();if(r.width===0||r.height===0)return JSON.stringify({{error:'NOT_VISIBLE'}});const clickResult={click};return JSON.stringify({{status:'completed',target:el.tagName,error:clickResult?.error,newTabUrl:clickResult?.url}})}})()"#
                 ),
                 "browser_fill" => format!(
                     r#"(()=>{{const all={selector};if(all.length!==1)return JSON.stringify({{error:all.length===0?'NOT_FOUND':'AMBIGUOUS_TARGET'}});const el=all[0];if(el.disabled)return JSON.stringify({{error:'ELEMENT_DISABLED'}});if(el.readOnly)return JSON.stringify({{error:'ELEMENT_READONLY',value:el.value}});el.focus();el.value={value};el.dispatchEvent(new Event('input',{{bubbles:true}}));el.dispatchEvent(new Event('change',{{bubbles:true}}));return JSON.stringify({{status:'completed',value:el.value,sideEffect:'draft_only'}})}})()"#
@@ -1043,6 +1246,10 @@ async fn call_tool(
                     r#"(()=>{{window.scrollBy({delta_x},{delta_y});return JSON.stringify({{status:'completed',x:scrollX,y:scrollY}})}})()"#
                 ),
             };
+            host.runtime
+                .lock()
+                .map_err(|_| "BROWSER_LOCK_FAILED")?
+                .begin_request(&request_id, session_id, tab_id)?;
             let outcome = evaluate(&webview, &script)
                 .await
                 .and_then(|raw| decode_evaluation(&raw));
@@ -1051,6 +1258,9 @@ async fn call_tool(
                 match &outcome {
                     Ok(result) if result.get("error").is_none() => {
                         runtime.complete_request(&request_id)?;
+                        if result.get("newTabUrl").is_some() {
+                            runtime.assert_agent_control(session_id, tab_id)?;
+                        }
                     }
                     _ => {
                         runtime.timeout_request(&request_id)?;
@@ -1059,7 +1269,9 @@ async fn call_tool(
             }
             super::host::refresh_tab_memory(app, session_id, tab_id);
             let mut result = outcome?;
-            let preview_link = result.as_object_mut().and_then(|object| object.remove("previewLink"));
+            let new_tab_url = result
+                .as_object_mut()
+                .and_then(|object| object.remove("newTabUrl"));
             let text = result.to_string();
             if let Some(code) = result.get("error").and_then(Value::as_str) {
                 if code == "ELEMENT_READONLY" {
@@ -1077,7 +1289,7 @@ async fn call_tool(
             }
             let mut response =
                 json!({"content":[{"type":"text","text":text}],"structuredContent":{"action":name,"requestId":request_id,"result":result}});
-            if is_local_preview && let Some(url) = preview_link.as_ref().and_then(Value::as_str) {
+            if let Some(url) = new_tab_url.as_ref().and_then(Value::as_str) {
                 let target: tauri::Url = url.parse().map_err(|_| "INVALID_URL")?;
                 if !matches!(target.scheme(), "http" | "https") {
                     return Err("NAVIGATION_DENIED".into());

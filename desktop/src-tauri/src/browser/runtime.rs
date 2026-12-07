@@ -38,6 +38,7 @@ impl BrowserRuntime {
             generation: 1,
             agent_active: false,
             manual_takeover: false,
+            agent_handoff: false,
             tabs: BTreeMap::new(),
         };
         self.spaces.insert(session_id.into(), space.clone());
@@ -74,6 +75,7 @@ impl BrowserRuntime {
     pub fn begin_turn(&mut self, session_id: &str) -> Result<BrowserSpace, String> {
         let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
         space.manual_takeover = false;
+        space.agent_handoff = false;
         space.agent_active = false;
         Self::set_space_controller(space, Controller::User);
         let snapshot = space.clone();
@@ -96,6 +98,9 @@ impl BrowserRuntime {
 
     pub fn end_turn(&mut self, session_id: &str) -> Result<BrowserSpace, String> {
         let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
+        if space.agent_handoff {
+            space.agent_handoff = false;
+        }
         if !space.agent_active {
             return Ok(space.clone());
         }
@@ -127,6 +132,36 @@ impl BrowserRuntime {
         let snapshot = space.clone();
         self.cancel_session_requests(session_id);
         Ok(snapshot)
+    }
+
+    pub fn handoff_to_user(
+        &mut self,
+        session_id: &str,
+        tab_id: &str,
+    ) -> Result<BrowserSpace, String> {
+        self.assert_agent_control(session_id, tab_id)?;
+        let generation = self.spaces[session_id].tabs[tab_id].control.generation;
+        self.user_takeover(session_id, tab_id, generation)?;
+        let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
+        space.agent_handoff = true;
+        Ok(space.clone())
+    }
+
+    pub fn resume_agent(
+        &mut self,
+        session_id: &str,
+        generation: u64,
+    ) -> Result<BrowserSpace, String> {
+        let space = self.spaces.get_mut(session_id).ok_or("SESSION_NOT_FOUND")?;
+        if space.generation != generation {
+            return Err("STALE_GENERATION".into());
+        }
+        if !space.agent_handoff {
+            return Err("CONTROL_NOT_GRANTED".into());
+        }
+        space.agent_handoff = false;
+        space.manual_takeover = false;
+        self.begin_agent_activity(session_id)
     }
 
     pub fn assert_session_control(

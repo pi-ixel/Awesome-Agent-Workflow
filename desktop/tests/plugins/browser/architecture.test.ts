@@ -153,15 +153,16 @@ describe("TD-024-U03 原生接管桥安全边界", () => {
     expect(host).toContain("controlGeneration");
     const requestControl = mcp.slice(
       mcp.indexOf('"browser_request_control"'),
-      mcp.indexOf('"browser_handoff"'),
+      mcp.indexOf('"browser_list_tabs" =>'),
     );
     expect(requestControl).not.toContain("require_approval");
     expect(requestControl).not.toContain("grant_control");
     const handoff = mcp.slice(
-      mcp.indexOf('"browser_handoff"'),
-      mcp.indexOf('"browser_list_tabs"'),
+      mcp.indexOf('if name == "browser_handoff"'),
+      mcp.indexOf("host.prepare_agent_space"),
     );
-    expect(handoff).toContain("CONTROL_SWITCH_REQUIRED");
-    expect(handoff).not.toContain("release_control");
+    expect(handoff).toContain("handoff_to_user");
+    expect(handoff).not.toContain("begin_agent_activity");
+    expect(handoff).not.toContain("browser-user-takeover");
   });
 });

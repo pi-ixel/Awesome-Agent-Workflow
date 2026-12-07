@@ -897,6 +897,20 @@ function BrowserPanelSession({
             </span>
           )}
         </form>
+        {space?.agentHandoff && (
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            onClick={() => {
+              void host
+                .resumeAgent(sessionId, space.generation)
+                .then(setSpace)
+                .catch((cause) => setError(String(cause)));
+            }}
+          >
+            交还给 Agent
+          </ActionButton>
+        )}
         <IconButton
           type="button"
           aria-label={picking ? "取消拾取" : "拾取元素"}

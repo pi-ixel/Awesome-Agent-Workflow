@@ -9,6 +9,7 @@ use tauri::{AppHandle, State, Url};
 pub(super) struct LocalPreview {
     pub(super) entry: PathBuf,
     root: PathBuf,
+    single_file: bool,
     pub(super) url: Url,
 }
 
@@ -60,7 +61,7 @@ pub(super) const LINK_SCRIPT: &str = r#"(() => {
     });
 })();"#;
 
-fn is_local_path(path: &Path) -> bool {
+pub(super) fn is_local_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};
@@ -128,13 +129,45 @@ impl LocalPreview {
             url.set_query(input.query());
             url.set_fragment(input.fragment());
         }
-        Ok(Self { entry, root, url })
+        Ok(Self {
+            entry,
+            root,
+            single_file: false,
+            url,
+        })
+    }
+
+    #[cfg(windows)]
+    pub(super) fn prepare_agent(target: &str, roots: &[PathBuf]) -> Result<Self, String> {
+        let mut preview = Self::prepare(target)?;
+        preview.single_file = !roots.iter().any(|root| within_root(&preview.entry, root));
+        Ok(preview)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn requires_file_selection(&self) -> bool {
+        self.single_file
+    }
+
+    #[cfg(windows)]
+    pub(super) fn matches_file(target: &str, chosen: &Path) -> bool {
+        Self::prepare(target)
+            .ok()
+            .zip(chosen.canonicalize().ok())
+            .is_some_and(|(preview, chosen)| preview.entry == chosen)
     }
 
     pub(super) fn allows(&self, url: &Url) -> bool {
         url_path(url)
             .and_then(|path| path.canonicalize().ok())
-            .is_some_and(|path| within_root(&path, &self.root) && path.is_file())
+            .is_some_and(|path| {
+                path.is_file()
+                    && if self.single_file {
+                        path == self.entry
+                    } else {
+                        within_root(&path, &self.root)
+                    }
+            })
     }
 
     pub(super) fn navigation(&self, url: &Url) -> PreviewNavigation {
@@ -191,13 +224,54 @@ pub async fn browser_open_html_preview(
             }
             return navigate_user_tab_to(&app, &state, &session_id, &tab_id, preview.url);
         }
-        create_local_tab(&app, &state, &session_id, preview, bounds).await
+        create_local_tab(
+            &app,
+            &state,
+            &session_id,
+            preview,
+            bounds,
+            super::model::PageSource::User,
+        )
+        .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn project_preview_allows_assets_but_picker_grants_only_the_selected_html() {
+        let fixture = tempfile::tempdir().unwrap();
+        let project = fixture.path().join("project");
+        let outside = fixture.path().join("outside");
+        for folder in [&project, &outside] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("index.html"), "page").unwrap();
+            std::fs::write(folder.join("style.css"), "body {}").unwrap();
+        }
+        let roots = [project.canonicalize().unwrap()];
+        let from_project =
+            LocalPreview::prepare_agent(project.join("index.html").to_str().unwrap(), &roots)
+                .unwrap();
+        let picked =
+            LocalPreview::prepare_agent(outside.join("index.html").to_str().unwrap(), &roots)
+                .unwrap();
+        assert!(!from_project.requires_file_selection());
+        assert!(from_project.allows(&from_project.url.join("style.css").unwrap()));
+        assert!(picked.requires_file_selection());
+        assert!(picked.allows(&picked.url));
+        assert!(!picked.allows(&picked.url.join("style.css").unwrap()));
+        assert!(!LocalPreview::matches_file(
+            picked.url.as_str(),
+            &project.join("index.html")
+        ));
+        assert!(LocalPreview::matches_file(
+            picked.url.as_str(),
+            &outside.join("index.html")
+        ));
+    }
 
     #[test]
     fn local_html_urls_round_trip_and_assets_stay_in_the_preview_directory() {

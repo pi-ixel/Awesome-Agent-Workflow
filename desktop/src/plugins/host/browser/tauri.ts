@@ -160,6 +160,11 @@ export function createBrowserHost(
       ),
     beginWork: (sessionId) =>
       nativeInvoke<BrowserSpace | null>("browser_begin_work", { sessionId }),
+    resumeAgent: (sessionId, generation) =>
+      nativeInvoke<BrowserSpace>("browser_resume_agent", {
+        sessionId,
+        generation,
+      }),
     cancelRequests: (sessionId) =>
       nativeInvoke<string[]>("browser_cancel_requests", { sessionId }),
     cancelWork: (sessionId) =>
@@ -224,11 +229,12 @@ export function createBrowserHost(
       nativeInvoke<BrowserMcpStatus>("browser_mcp_status", { sessionId }),
     mcpRegistration: (sessionId) =>
       nativeInvoke<BrowserMcpRegistration | null>("browser_mcp_registration", { sessionId }),
-    bindMcpEndpoint: (endpointId, sessionId, workspaceId) =>
+    bindMcpEndpoint: (endpointId, sessionId, workspaceId, localRoots) =>
       nativeInvoke<BrowserMcpEndpoint>("browser_mcp_bind", {
         endpointId,
         sessionId,
         workspaceId,
+        localRoots,
       }),
     setMcpCapabilities: (endpointId, imageCapable) =>
       nativeInvoke<BrowserMcpEndpoint>("browser_mcp_capabilities", {

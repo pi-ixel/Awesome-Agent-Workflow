@@ -15,10 +15,20 @@ import { createLogger, type Logger } from "../../../shared/logging/logger.ts";
 
 const ALLOW_OPTION_ID = "allow";
 const REJECT_OPTION_ID = "reject";
+const REJECT_OPTION: PermissionOption = {
+  optionId: REJECT_OPTION_ID,
+  name: "拒绝",
+  kind: "reject_once",
+};
 
 const BROWSER_PERMISSION_OPTIONS: readonly PermissionOption[] = [
   { optionId: ALLOW_OPTION_ID, name: "允许一次", kind: "allow_once" },
-  { optionId: REJECT_OPTION_ID, name: "拒绝", kind: "reject_once" },
+  REJECT_OPTION,
+];
+
+const FILE_PICKER_OPTIONS: readonly PermissionOption[] = [
+  { optionId: ALLOW_OPTION_ID, name: "选择文件", kind: "allow_once" },
+  REJECT_OPTION,
 ];
 
 export interface BrowserApprovalPermission {
@@ -32,6 +42,10 @@ function approvalTitle(action: string): string {
   if (action === "submit") return "允许 Agent 提交浏览器表单？";
   if (action.startsWith("upload:")) return "允许 Agent 上传指定文件？";
   if (action.startsWith("script:")) return "允许 Agent 在浏览器中执行脚本？";
+  if (action.startsWith("preview:"))
+    return "允许 Agent 预览项目中的 HTML 文件？";
+  if (action.startsWith("pick-preview:"))
+    return "请点选 Agent 请求预览的 HTML 文件";
   return "允许 Agent 执行受限浏览器操作？";
 }
 
@@ -45,7 +59,9 @@ export function browserApprovalPermission(
       kind: "other",
       rawInput: { action: approval.action, tabId: approval.tabId },
     },
-    options: BROWSER_PERMISSION_OPTIONS,
+    options: approval.action.startsWith("pick-preview:")
+      ? FILE_PICKER_OPTIONS
+      : BROWSER_PERMISSION_OPTIONS,
   };
 }
 
@@ -107,7 +123,9 @@ export function attachBrowserApprovals({
     handled.add(approval.approvalId);
 
     const { toolCall, options } = browserApprovalPermission(approval);
-    const auto = resolveAutoPermission(getApprovalMode(), options);
+    const auto = approval.action.startsWith("pick-preview:")
+      ? null
+      : resolveAutoPermission(getApprovalMode(), options);
     if (auto !== null) {
       const approved =
         auto.outcome === "selected" && auto.optionId === ALLOW_OPTION_ID;

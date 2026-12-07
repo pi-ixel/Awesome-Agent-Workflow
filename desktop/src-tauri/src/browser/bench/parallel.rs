@@ -195,7 +195,14 @@ pub(super) async fn measure(app: &AppHandle, url: &str, sessions: usize) -> Resu
             app.state(),
         )?;
         let endpoint = browser_mcp_create(app.clone(), app.state()).await?;
-        let endpoint = browser_mcp_bind(endpoint.endpoint_id, session.clone(), None, app.state())?;
+        let endpoint = browser_mcp_bind(
+            endpoint.endpoint_id,
+            session.clone(),
+            None,
+            None,
+            app.get_webview("main").ok_or("WINDOW_NOT_FOUND")?,
+            app.state(),
+        )?;
         let client = Client {
             http: http.clone(),
             endpoint,
@@ -361,6 +368,8 @@ pub(super) async fn cold_start(app: &AppHandle, url: &str) -> Result<Value, Stri
             endpoint.endpoint_id,
             session.clone(),
             Some("cold-workspace".into()),
+            None,
+            app.get_webview("main").ok_or("WINDOW_NOT_FOUND")?,
             app.state(),
         )?;
         let client = Client {
