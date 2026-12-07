@@ -654,6 +654,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       ["storage-monitor", "sidebar"],
       ["agent-switch-progress", "window"],
       ["project-dialogs", "workspace"],
+      ["explorer-project", "window"],
       ["updates-dialog", "window"],
       ["documents-dialogs", "window"],
       ["remote-project-recovery", "workspace"],

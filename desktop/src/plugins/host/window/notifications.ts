@@ -2,8 +2,9 @@ import type { HostNotification, HostNotificationAction, HostNotifications } from
 import { isTauriEnv } from "../adapters/host.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
 
-/** 通知点击打开的链接（ADR 034）；Rust 侧 notification_links.rs 只接受这一前缀。 */
+/** 通知点击打开的链接（ADR 034）。 */
 export const NOTIFICATION_ROUTE_PREFIX = "aaw://notification?";
+const PROJECT_ROUTE_PREFIX = "aaw://open-project?";
 /** Windows 协议启动会将空路径规范化为斜杠，两种形式都需接受。 */
 const NORMALIZED_NOTIFICATION_ROUTE_PREFIX = "aaw://notification/?";
 const ROUTE_EVENT = "aaw://notification-route";
@@ -50,9 +51,8 @@ export function createNotificationHost(deps: NotificationHostDeps): HostNotifica
   const take = async () => {
     const routes = await deps.invoke<string[]>("notification_routes_take");
     for (const route of routes) {
-      const extra = parseNotificationRoute(route);
-      if (!extra) continue;
-      const action = { actionId: "tap", extra };
+      const action = parseLaunchAction(route);
+      if (!action) continue;
       recent.push({ at: deps.now(), action });
       fanOut(action);
     }
@@ -109,6 +109,17 @@ export function createNotificationHost(deps: NotificationHostDeps): HostNotifica
       await deps.invoke("notification_remove", { tag });
     },
   };
+}
+
+function parseLaunchAction(route: string): HostNotificationAction | null {
+  if (route.startsWith(PROJECT_ROUTE_PREFIX)) {
+    const paths = new URLSearchParams(route.slice(PROJECT_ROUTE_PREFIX.length)).getAll("path");
+    return paths.length === 1 && paths[0]
+      ? { actionId: "open-project", extra: { path: paths[0] } }
+      : null;
+  }
+  const extra = parseNotificationRoute(route);
+  return extra ? { actionId: "tap", extra } : null;
 }
 
 export const notificationHost: HostNotifications = createNotificationHost({

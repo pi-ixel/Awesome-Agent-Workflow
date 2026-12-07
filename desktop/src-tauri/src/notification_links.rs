@@ -15,6 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const ROUTE_PREFIX: &str = "aaw://notification?";
 /// Windows 协议启动会给空路径补上斜杠。
 const NORMALIZED_ROUTE_PREFIX: &str = "aaw://notification/?";
+const PROJECT_ROUTE_PREFIX: &str = "aaw://open-project?";
 /// 有新链接待取时发给前端的事件；前端收到后调用 `notification_routes_take`。
 const ROUTE_EVENT: &str = "aaw://notification-route";
 const ROUTE_LIMIT: usize = 4096;
@@ -47,7 +48,32 @@ pub fn valid_route(route: &str) -> bool {
 
 /// 命令行里带的通知链接（由系统按 `aaw://` 链接拉起时）。
 pub fn launch_route() -> Option<String> {
-    std::env::args().skip(1).find(|arg| valid_route(arg))
+    route_from_args(std::env::args_os().skip(1))
+}
+
+fn route_from_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<String> {
+    let first = args.next()?;
+    if first == "--open-project" {
+        let path = args.next()?;
+        if args.next().is_some() || !std::path::Path::new(&path).is_absolute() {
+            return None;
+        }
+        let mut route = tauri::Url::parse(PROJECT_ROUTE_PREFIX).ok()?;
+        route.query_pairs_mut().append_pair("path", path.to_str()?);
+        let route = route.to_string();
+        return valid_launch_route(&route).then_some(route);
+    }
+    std::iter::once(first)
+        .chain(args)
+        .filter_map(|arg| arg.into_string().ok())
+        .find(|arg| valid_route(arg))
+}
+
+fn valid_launch_route(route: &str) -> bool {
+    valid_route(route)
+        || (route.starts_with(PROJECT_ROUTE_PREFIX)
+            && route.len() <= ROUTE_LIMIT
+            && !route.contains(['\r', '\n', '\0']))
 }
 
 fn deliver(app: &AppHandle, route: String) {
@@ -310,6 +336,25 @@ mod tests {
         let normalized = maximum.replacen(ROUTE_PREFIX, NORMALIZED_ROUTE_PREFIX, 1);
         assert!(valid_route(&normalized));
         assert!(!valid_route(&(normalized + "a")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn explorer_launch_encodes_one_absolute_path() {
+        fn launch(args: &[&str]) -> Option<String> {
+            route_from_args(args.iter().map(std::ffi::OsString::from))
+        }
+        let path = r"D:\中文 项目 & #100%";
+        let route = launch(&["--open-project", path]).unwrap();
+        assert!(valid_launch_route(&route));
+        assert!(!valid_route(&route));
+        assert_eq!(
+            tauri::Url::parse(&route).unwrap().query_pairs().collect::<Vec<_>>(),
+            vec![("path".into(), path.into())],
+        );
+        assert!(launch(&["--open-project", "relative"]).is_none());
+        assert!(launch(&["--open-project", path, "another"]).is_none());
+        assert!(launch(&[&route]).is_none());
     }
 
     #[test]

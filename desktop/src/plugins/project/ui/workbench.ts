@@ -26,6 +26,7 @@ import { createProjectSidebarState } from "./sidebarState.ts";
 import { openAnnotation } from "../conversation/ui/openAnnotation.ts";
 import type { ConversationDocumentView } from "../conversation/ui/documentView.ts";
 import { projectFolderPath } from "../../../shared/panelPaths.ts";
+import { createExplorerProjectEntry } from "./explorerProject.tsx";
 
 export const name = "project-workbench";
 export const inject = ["project", "workbench", "agents", "host", "diagnostics"];
@@ -286,6 +287,16 @@ export function apply(ctx: Context): void {
       View: withProjectView(projectOverlay.View, projectView),
     }),
   );
+  const explorerProject = createExplorerProjectEntry(project, workbench, ctx.host);
+  ctx.effect(() =>
+    workbench.register("overlays", {
+      id: "explorer-project",
+      scope: "window",
+      View: explorerProject.View,
+    }),
+  );
+  if (ctx.host.notifications.isAvailable())
+    ctx.effect(explorerProject.attach, "project:explorer-open");
   const LegacyAgentData = createLegacyAgentDataView(agents, project.projects);
   if (ctx.host.storage.managed?.available()) ctx.effect(() =>
     workbench.register("settings", createUsageSettingsEntry(
