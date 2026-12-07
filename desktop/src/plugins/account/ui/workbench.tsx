@@ -58,8 +58,8 @@ export function apply(ctx: Context): void {
           : !user.employeeId
             ? /^[a-z]?(\d{5,16})$/i.exec(user.id)?.[1]
             : undefined;
-        const avatarUrl = user.source === "sso" && profileCheckedAt !== undefined && employee
-          ? `https://w3.huawei.com/w3lab/rest/yellowpage/face/${employee}/120?profile=${profileCheckedAt}`
+        const avatarUrl = user.source === "sso" && employee
+          ? `https://w3.huawei.com/w3lab/rest/yellowpage/face/${employee}/120?profile=${encodeURIComponent(profileCheckedAt ?? user.loggedInAt)}`
           : undefined;
         return (
           <Footer
