@@ -53,6 +53,7 @@ export function createTestBrowserHost(): TestBrowserHost {
       return Promise.resolve(() => controlListeners.delete(receive));
     },
     beginWork: () => Promise.resolve(null),
+    resumeAgent: () => Promise.reject(new Error("NOT_IMPLEMENTED")),
     cancelRequests: () => Promise.resolve([]),
     cancelWork: () => Promise.resolve([]),
     closeSession: () => Promise.resolve([]),

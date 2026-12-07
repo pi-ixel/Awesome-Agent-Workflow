@@ -177,7 +177,8 @@ pub fn run() {
                 .invoke_handler(tauri::generate_handler![tools::tool_act])
                 .build(),
         )
-        .plugin(tauri_plugin_opener::init())
+        // Child browser WebViews route new tabs through their own window handler.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
@@ -230,6 +231,7 @@ pub fn run() {
             browser::host::browser_agent_control_status,
             browser::host::browser_set_agent_control,
             browser::host::browser_begin_work,
+            browser::host::browser_resume_agent,
             browser::host::browser_cancel_requests,
             browser::host::browser_cancel_work,
             browser::host::browser_close_session,

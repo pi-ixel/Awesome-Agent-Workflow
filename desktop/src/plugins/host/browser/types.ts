@@ -66,6 +66,7 @@ export interface BrowserRestoreSnapshot {
 }
 
 export interface BrowserHost {
+  resumeAgent(sessionId: string, generation: number): Promise<BrowserSpace>;
   isAvailable(): boolean;
   isLocalHtmlAvailable(): boolean;
   readRestore(scope: BrowserRestoreScope): Promise<BrowserRestoreSnapshot>;
@@ -127,6 +128,7 @@ export interface BrowserHost {
     endpointId: string,
     sessionId: string,
     workspaceId?: string,
+    localRoots?: readonly string[],
   ): Promise<BrowserMcpEndpoint>;
   revokeMcpEndpoint(endpointId: string): Promise<BrowserMcpEndpoint>;
   setMcpCapabilities(

@@ -85,6 +85,7 @@ pub struct BrowserSpace {
     pub generation: u64,
     pub agent_active: bool,
     pub manual_takeover: bool,
+    pub agent_handoff: bool,
     pub tabs: BTreeMap<String, Tab>,
 }
 

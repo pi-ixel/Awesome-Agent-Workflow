@@ -74,6 +74,8 @@ pub struct BrowserSpaceSnapshot {
     agent_active: bool,
     #[serde(rename = "manualTakeover")]
     manual_takeover: bool,
+    #[serde(rename = "agentHandoff")]
+    agent_handoff: bool,
     #[serde(serialize_with = "serialize_browser_tabs")]
     tabs: Vec<Tab>,
 }
@@ -103,6 +105,7 @@ impl From<&BrowserSpace> for BrowserSpaceSnapshot {
             generation: space.generation,
             agent_active: space.agent_active,
             manual_takeover: space.manual_takeover,
+            agent_handoff: space.agent_handoff,
             tabs: space.tabs.values().cloned().collect(),
         }
     }
@@ -468,9 +471,10 @@ pub(super) async fn create_local_tab(
     session_id: &str,
     preview: LocalPreview,
     bounds: NativeBounds,
+    source: PageSource,
 ) -> Result<Tab, String> {
     let url = preview.url.to_string();
-    create_validated_tab(app, host, session_id, &url, bounds, PageSource::User, Some(preview)).await
+    create_validated_tab(app, host, session_id, &url, bounds, source, Some(preview)).await
 }
 
 async fn create_validated_tab(
@@ -538,7 +542,19 @@ async fn create_native_tab(
     let popup_app = app.clone();
     let popup_session = session_id.to_owned();
     let popup_tab = tab.tab_id.clone();
+    let popup_generation = tab.generation;
     let open_popup = move |target: &tauri::Url| {
+        let host = popup_app.state::<BrowserHost>();
+        let can_open = host.runtime.lock().is_ok_and(|runtime| {
+            runtime.assert_session_control(&popup_session, PageSource::User).is_ok()
+                && runtime.spaces.get(&popup_session)
+                    .and_then(|space| space.tabs.get(&popup_tab))
+                    .is_some_and(|tab| tab.generation == popup_generation
+                        && tab.lifecycle == super::model::TabLifecycle::Ready)
+        });
+        if !can_open {
+            return;
+        }
         let _ = popup_app.emit(
             "aaw://browser-popup",
             serde_json::json!({
@@ -1159,12 +1175,62 @@ pub async fn browser_stop(
 }
 
 #[tauri::command]
-pub fn browser_approval_decide(
+pub async fn browser_approval_decide(
     app: AppHandle,
+    webview: tauri::Webview,
     state: State<'_, BrowserHost>,
     approval_id: String,
     approved: bool,
 ) -> Result<super::security::ApprovalRecord, String> {
+    if webview.label() != "main" {
+        return Err("ACCESS_DENIED".into());
+    }
+    let approved = if approved {
+        let picker_target = {
+            let approvals = state.approvals.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+            let record = approvals
+                .records
+                .get(&approval_id)
+                .ok_or("APPROVAL_NOT_FOUND")?;
+            if record.status != "pending" {
+                return Err("APPROVAL_CLOSED".into());
+            }
+            record
+                .action
+                .strip_prefix("pick-preview:")
+                .map(str::to_owned)
+        };
+        if let Some(target) = picker_target {
+            #[cfg(windows)]
+            {
+                use tauri_plugin_dialog::DialogExt;
+                let picker = app
+                    .dialog()
+                    .file()
+                    .set_title("选择本次要预览的 HTML 文件")
+                    .add_filter("HTML", &["html"]);
+                let (send, receive) = tokio::sync::oneshot::channel();
+                picker.pick_file(move |path| {
+                    let _ = send.send(path);
+                });
+                receive
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|path| path.into_path().ok())
+                    .is_some_and(|path| LocalPreview::matches_file(&target, &path))
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = target;
+                false
+            }
+        } else {
+            true
+        }
+    } else {
+        false
+    };
     let record = super::security::decide_approval(
         &mut *state.approvals.lock().map_err(|_| "BROWSER_LOCK_FAILED")?,
         &approval_id,
@@ -2107,7 +2173,7 @@ impl BrowserHost {
         super::data::ensure_partition_available(self, session_id)
     }
 
-    fn invalidate_session_approvals(&self, session_id: &str) -> Result<(), String> {
+    pub(super) fn invalidate_session_approvals(&self, session_id: &str) -> Result<(), String> {
         let mut approvals = self.approvals.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
         for approval in approvals.records.values_mut() {
             if approval.session_id == session_id
@@ -2158,6 +2224,30 @@ impl BrowserHost {
         }
         Ok(runtime.cancel_session_requests(session_id))
     }
+}
+
+#[tauri::command]
+pub fn browser_resume_agent(
+    app: AppHandle,
+    webview: tauri::Webview,
+    state: State<'_, BrowserHost>,
+    session_id: String,
+    generation: u64,
+) -> Result<BrowserSpaceSnapshot, String> {
+    if webview.label() != "main" {
+        return Err("ACCESS_DENIED".into());
+    }
+    if !state.agent_control_enabled() {
+        return Err("AGENT_CONTROL_DISABLED".into());
+    }
+    let space = state
+        .runtime
+        .lock()
+        .map_err(|_| "BROWSER_LOCK_FAILED")?
+        .resume_agent(&session_id, generation)?;
+    let snapshot = BrowserSpaceSnapshot::from(&space);
+    publish_activity(&app, &state, &snapshot)?;
+    Ok(snapshot)
 }
 
 #[tauri::command]

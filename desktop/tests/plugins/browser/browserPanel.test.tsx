@@ -28,6 +28,7 @@ function host(): BrowserHost {
       .mockImplementation((enabled) => Promise.resolve(enabled)),
     onAgentControl: vi.fn().mockResolvedValue(() => {}),
     beginWork: vi.fn().mockRejectedValue(new Error("NOT_IMPLEMENTED")),
+    resumeAgent: vi.fn(),
     cancelRequests: vi.fn().mockResolvedValue([]),
     cancelWork: vi.fn().mockResolvedValue([]),
     closeSession: vi.fn().mockResolvedValue([]),
@@ -299,6 +300,29 @@ describe("TD-024-U02 活动驱动浏览器控件", () => {
     expect(screen.getByRole("button", { name: "新建标签页" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "拾取元素" })).toBeEnabled();
     expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("Agent 主动交还后用户可操作，点击按钮交还给 Agent", async () => {
+    const fake = host();
+    const handedOff = {
+      ...spaceWithTab(),
+      manualTakeover: true,
+      agentHandoff: true,
+    };
+    vi.spyOn(fake, "createSpace").mockResolvedValue(handedOff);
+    vi.spyOn(fake, "snapshot").mockResolvedValue(handedOff);
+    const resumeAgent = vi.spyOn(fake, "resumeAgent").mockResolvedValue({
+      ...spaceWithTab(),
+      generation: 2,
+      agentActive: true,
+    });
+    render(<BrowserPanel host={fake} sessionId="session-a" visible />);
+    const resume = await screen.findByRole("button", { name: "交还给 Agent" });
+    expect(screen.getByRole("textbox", { name: "地址栏" })).toBeEnabled();
+    fireEvent.click(resume);
+    await waitFor(() => expect(resume).not.toBeInTheDocument());
+    expect(resumeAgent).toHaveBeenCalledWith("session-a", 1);
+    expect(screen.getByRole("textbox", { name: "地址栏" })).toBeDisabled();
   });
 });
 

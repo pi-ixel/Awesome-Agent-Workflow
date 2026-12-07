@@ -13,6 +13,28 @@ fn runtime_with_tab() -> (BrowserRuntime, String) {
 }
 
 #[test]
+fn voluntary_handoff_cancels_browser_work_and_waits_for_user_resume() {
+    let (mut runtime, tab) = runtime_with_tab();
+    assert!(runtime.handoff_to_user("session-a", &tab).is_err());
+    runtime.begin_agent_activity("session-a").unwrap();
+    runtime.begin_request("click", "session-a", &tab).unwrap();
+    let handed_off = runtime.handoff_to_user("session-a", &tab).unwrap();
+    assert!(handed_off.agent_handoff && !handed_off.agent_active);
+    assert_eq!(runtime.requests["click"].status, RequestStatus::Cancelled);
+    assert!(runtime.begin_agent_activity("session-a").is_err());
+    assert!(
+        runtime
+            .resume_agent("session-a", handed_off.generation - 1)
+            .is_err()
+    );
+    let resumed = runtime
+        .resume_agent("session-a", handed_off.generation)
+        .unwrap();
+    assert!(resumed.agent_active && !resumed.agent_handoff);
+    assert!(runtime.assert_agent_control("session-a", &tab).is_ok());
+}
+
+#[test]
 fn tab_presentation_is_projected_for_desktop_and_reset_on_recovery() {
     let (mut runtime, tab_id) = runtime_with_tab();
     let space = runtime.spaces.get_mut("session-a").unwrap();

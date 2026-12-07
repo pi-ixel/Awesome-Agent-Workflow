@@ -46,6 +46,7 @@ export interface BrowserSpace {
   generation: number;
   agentActive: boolean;
   manualTakeover: boolean;
+  agentHandoff?: boolean;
   tabs: BrowserTab[];
 }
 

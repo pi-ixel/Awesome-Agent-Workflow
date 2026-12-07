@@ -47,8 +47,8 @@ const fn boolean(name: &'static str, required: bool) -> Field {
 fn fields(name: &str) -> Option<&'static [Field]> {
     const TAB: &[Field] = &[string("tabId", true), object("expect", false), number("timeoutMs")];
     const NONE: &[Field] = &[];
-    const OPEN: &[Field] = &[string("url", false), object("expect", false), number("timeoutMs")];
-    const NAVIGATE: &[Field] = &[string("tabId", true), string("url", true), object("expect", false), number("timeoutMs")];
+    const OPEN: &[Field] = &[string("url", false), string("approvalId", false), object("expect", false), number("timeoutMs")];
+    const NAVIGATE: &[Field] = &[string("tabId", true), string("url", true), string("approvalId", false), object("expect", false), number("timeoutMs")];
     const CLICK: &[Field] = &[string("tabId", true), string("selector", true), object("expect", false), number("timeoutMs")];
     const FILL: &[Field] = &[
         string("tabId", true),
@@ -189,14 +189,18 @@ const PUBLISHED_TOOLS: &[&str] = &[
 
 fn description(name: &str) -> &'static str {
     match name {
-        "browser_open" => "为当前会话新建浏览器标签。没有可用任务标签、需要保留原页或并排查看时使用。同一查询链优先列出标签并在原任务标签内导航。",
+        "browser_open" => {
+            "为当前会话新建浏览器标签。本机 HTML 走受限预览，按会话权限处理。没有可用任务标签、需要保留原页或并排查看时使用。"
+        }
         "browser_request_control" => "请求获得指定标签的 Agent 控制权",
-        "browser_handoff" => "将指定标签交给用户控制",
+        "browser_handoff" => "从指定标签将本会话浏览器交还用户，用户可在面板恢复 Agent 操作",
         "browser_list_tabs" => "列出当前会话的标签与页面状态",
         "browser_dialogs" => "查看当前会话中等待处理的网页对话框",
         "browser_handle_dialog" => "确认或取消指定的网页对话框",
         "browser_snapshot" => "读取页面结构与可交互元素",
-        "browser_navigate" => "在当前会话的指定标签打开目标地址。同一查询链优先复用本任务的可用标签。",
+        "browser_navigate" => {
+            "在当前会话打开目标地址。普通网页优先复用指定标签，本机 HTML 在受限预览标签打开。"
+        }
         "browser_click" => "点击指定页面元素",
         "browser_fill" => "为页面输入控件填写内容",
         "browser_scroll" => "滚动指定标签的页面视口",

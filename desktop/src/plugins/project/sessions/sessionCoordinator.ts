@@ -2507,6 +2507,13 @@ export function createSessionCoordinator({
         ...(browserEndpoint
           ? {
               onSessionReady: async (sessionId: string) => {
+                const relatedPaths = retained
+                  ? (scopeOverrides.get(retained) ?? requestedScope(retained))
+                  : projectScope(workspacePath);
+                const localRoots =
+                  plugin?.ephemeral || isRemoteProjectPath(workspacePath)
+                    ? []
+                    : [projectFolderPath(workspacePath), ...relatedPaths];
                 const endpoint = await browserOperation(
                   "绑定浏览器工具",
                   () =>
@@ -2514,6 +2521,7 @@ export function createSessionCoordinator({
                       browserEndpoint.endpointId,
                       sessionId,
                       workspacePath,
+                      localRoots,
                     ),
                   sessionId,
                 );

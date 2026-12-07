@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { chromium, expect } from "@playwright/test";
 
 // 在 1420 启动当前工作树的 Vite，并传入用下列标识编译的 cordis_native_smoke.exe。
@@ -25,6 +26,15 @@ const server = createServer((request, response) => {
     return;
   }
   response.setHeader("Content-Type", "text/html; charset=utf-8");
+  if (request.url === "/popup-source") {
+    response.end(
+      `<!doctype html>
+      <title>链接测试首页</title>
+      <a id="popup" href="/popup-target" target="_blank">打开新标签</a>
+      <a id="cancelled-popup" href="/cancelled" target="_blank" onclick="event.preventDefault()">取消跳转</a>`,
+    );
+    return;
+  }
   response.end(
     '<!doctype html><meta charset="utf-8"><title>测试网页</title><link rel="icon" href="/favicon.ico"><h1>测试网页</h1>',
   );
@@ -273,6 +283,7 @@ try {
   await invoke("browser_mcp_bind", {
     endpointId: endpoint.endpointId,
     sessionId,
+    localRoots: [project],
   });
   await invoke("browser_begin_work", { sessionId });
   let id = 0;
@@ -302,10 +313,10 @@ try {
     ).result,
   );
   await rpc("notifications/initialized", {}, true);
-  const tool = (name, args) =>
+  const tool = (name, args, tabId = original.tabId) =>
     rpc("tools/call", {
       name,
-      arguments: { tabId: original.tabId, ...args },
+      arguments: name === "browser_open" ? args : { tabId, ...args },
     });
   const toolToggle = (enabled) =>
     invoke("mcp_browser_set_tools", { tools: ["browser_open"], enabled });
@@ -349,7 +360,89 @@ try {
     timeoutMs: 350,
   });
   assert.equal(timedOut.result?.structuredContent?.expectation?.timedOut, true);
-  console.log("本地链接、表单拦截、MCP 权限与跨标签结果确认通过");
+  const timedOutTabId = timedOut.result.structuredContent.tabId;
+  assert.ok((await tool("browser_close_tab", {}, timedOutTabId)).result);
+
+  const source = await tool("browser_open", { url: `${origin}/popup-source` });
+  const sourceId = source.result?.structuredContent?.tabId;
+  assert.ok(sourceId, JSON.stringify(source));
+  await expect
+    .poll(async () => (await findTab(`${origin}/popup-source`))?.tabId)
+    .toBe(sourceId);
+  const popup = await tool(
+    "browser_click",
+    {
+      selector: "#popup",
+      expect: { urlIncludes: "/popup-target" },
+    },
+    sourceId,
+  );
+  const popupId = popup.result?.structuredContent?.tabId;
+  assert.ok(popupId && popupId !== sourceId, JSON.stringify(popup));
+  assert.equal(popup.result.structuredContent.expectation.matched, true);
+  assert.equal((await findTab(`${origin}/popup-source`))?.tabId, sourceId);
+  await expect(main.getByRole("textbox", { name: "地址栏" })).toHaveValue(
+    /\/popup-target$/,
+  );
+  const popupCount = (await tabs()).length;
+  const cancelled = await tool(
+    "browser_click",
+    { selector: "#cancelled-popup" },
+    sourceId,
+  );
+  assert.ok(cancelled.result, JSON.stringify(cancelled));
+  assert.equal((await tabs()).length, popupCount);
+
+  await main.evaluate(async () => {
+    const { event, core } = globalThis.__TAURI__;
+    await event.listen("aaw://browser-approval", ({ payload }) => {
+      if (payload.action.startsWith("preview:"))
+        void core.invoke("browser_approval_decide", {
+          approvalId: payload.approvalId,
+          approved: true,
+        });
+    });
+  });
+  for (const [name, file] of [
+    ["browser_open", "index.html"],
+    ["browser_navigate", "next.html"],
+  ]) {
+    const url = pathToFileURL(path.join(project, file)).href;
+    const preview = await tool(name, { url }, popupId);
+    const previewId = preview.result?.structuredContent?.tabId;
+    assert.ok(previewId && previewId !== popupId, JSON.stringify(preview));
+    await expect
+      .poll(
+        async () =>
+          (await tabs()).find((tab) => tab.tabId === previewId)?.committedUrl,
+      )
+      .toBe(url);
+  }
+
+  const handoff = await tool("browser_handoff", {}, popupId);
+  assert.equal(
+    handoff.result?.structuredContent?.status,
+    "handed_off",
+    JSON.stringify(handoff),
+  );
+  const resume = main.getByRole("button", { name: "交还给 Agent" });
+  await expect(resume).toBeVisible();
+  const blocked = await tool("browser_snapshot", {}, popupId);
+  assert.match(blocked.error?.message ?? "", /CONTROL_NOT_GRANTED/);
+  await panel.getByRole("button", { name: "链接测试首页", exact: true }).click();
+  const sourcePage = pages().find(
+    (page) => page.url() === `${origin}/popup-source`,
+  );
+  assert.ok(sourcePage);
+  await sourcePage.getByRole("link", { name: "打开新标签", exact: true }).click();
+  await expect
+    .poll(async () => (await tabs()).filter((tab) => tab.committedUrl === `${origin}/popup-target`).length)
+    .toBe(2);
+  await resume.click();
+  await expect(resume).toHaveCount(0);
+  assert.ok((await tool("browser_snapshot", {}, popupId)).result);
+
+  console.log("本地 HTML、MCP 新标签选中及控制权交还通过");
 } finally {
   await browser?.close().catch(() => {});
   child.kill();
