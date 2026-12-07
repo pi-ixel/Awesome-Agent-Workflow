@@ -27,6 +27,12 @@ NSIS 在运行时已存在的机器上提取同包 `desktop.exe` 到临时目录
 
 日志：`%LOCALAPPDATA%\com.aaw.desktop\updates\last-install.log`（助手）、`setup-shell.log`（生产安装界面、阶段与退出码）、`setup-last.log`（原生引导）。日志不包含私钥或访问令牌。
 
+## Windows 资源管理器菜单
+
+在 Windows 11 中，右键单个文件夹，选择「显示更多选项」→「在 AAW 中打开」。NSIS 安装和覆盖升级时为当前用户注册菜单，卸载时移除指向本安装目录的入口。
+
+可以通过 `desktop.exe --open-project "D:\测试 项目"` 单独验证项目打开和单实例转发。
+
 ## 验证
 
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-update-handoff.ps1`：就绪确认、退出等待、带空格路径、失败重试、校验失败不执行安装。

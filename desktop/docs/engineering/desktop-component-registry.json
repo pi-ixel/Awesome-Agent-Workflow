@@ -904,6 +904,12 @@
       "createProjectViewNavigation/renderEditProjectForm → (inline)"
     ]
   },
+  "plugins/project/ui/explorerProject.tsx": {
+    "definitions": {
+      "选择控件": ["createExplorerProjectEntry/View"]
+    },
+    "targets": ["createExplorerProjectEntry/View → (inline)"]
+  },
   "plugins/project/ui/preferencesView.tsx": {
     "definitions": {
       "布局与操纵": [
@@ -967,6 +973,7 @@
       "apply/exitDetails/\"project-approvals\"/View → (inline)",
       "apply/headers/header.id/Banner → header.Banner && withProjectView(header.Banner, projectView)",
       "apply/headers/header.id/View → withProjectView(header.View, projectView)",
+      "apply/overlays/\"explorer-project\"/View → plugins/project/ui/explorerProject.tsx#createExplorerProjectEntry/View",
       "apply/overlays/View → withProjectView(projectOverlay.View, projectView)",
       "apply/pages/View → withProjectView(page.View, projectView)",
       "apply/renderAddProjectForm → (inline)",

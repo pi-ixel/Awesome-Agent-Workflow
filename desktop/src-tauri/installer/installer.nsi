@@ -64,6 +64,8 @@ ${StrLoc}
 !define UNINSTALLERHEADERIMAGE "{{uninstaller_header_image}}"
 !define MAINBINARYNAME "{{main_binary_name}}"
 !define MAINBINARYSRCPATH "{{main_binary_path}}"
+!define AAW_EXPLORER_VERB "Software\Classes\Directory\shell\AAWDesktop.OpenProject"
+!define AAW_EXPLORER_COMMAND '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --open-project $\"%1$\"'
 !define BUNDLEID "{{bundle_id}}"
 !define COPYRIGHT "{{copyright}}"
 !define OUTFILE "{{out_file}}"
@@ -1138,6 +1140,12 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
 
+  ; Register the classic File Explorer menu for a single folder.
+  WriteRegStr HKCU "${AAW_EXPLORER_VERB}" "" "在 AAW 中打开"
+  WriteRegStr HKCU "${AAW_EXPLORER_VERB}" "Icon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+  WriteRegStr HKCU "${AAW_EXPLORER_VERB}" "MultiSelectModel" "Single"
+  WriteRegStr HKCU "${AAW_EXPLORER_VERB}\command" "" "${AAW_EXPLORER_COMMAND}"
+
   ; Create uninstaller
   StrCpy $AawStage "register"
   Call AawReportStage
@@ -1251,6 +1259,12 @@ Section Uninstall
   !endif
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+
+  ; Leave the menu registered if a newer installer has claimed it at a different path.
+  ReadRegStr $R7 HKCU "${AAW_EXPLORER_VERB}\command" ""
+  ${If} $R7 == "${AAW_EXPLORER_COMMAND}"
+    DeleteRegKey HKCU "${AAW_EXPLORER_VERB}"
+  ${EndIf}
 
   ; Delete the app directory and its content from disk
   ; Copy main executable

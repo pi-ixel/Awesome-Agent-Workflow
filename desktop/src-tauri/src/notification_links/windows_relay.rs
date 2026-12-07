@@ -4,7 +4,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::{ROUTE_LIMIT, valid_route};
+use super::{ROUTE_LIMIT, valid_launch_route, valid_route};
 
 const INSTANCE_SUFFIX: &str = "&aawNotificationInstance=";
 pub(super) const ACTIVATE: &str = "aaw://activate";
@@ -267,7 +267,7 @@ fn handle_request(
         .and_then(|line| line.split_once(' '));
     match request {
         Some((given, request))
-            if given == token && (request == ACTIVATE || valid_route(request)) =>
+            if given == token && (request == ACTIVATE || valid_launch_route(request)) =>
         {
             // 主窗口实际处理完唤起请求后才确认成功。
             deliver(request.to_owned())?;
@@ -436,6 +436,22 @@ mod tests {
             Ok(())
         });
         assert!(prepare_in(root.path(), Some(&route))?.is_none());
+        receiver.join().expect("receiver")?;
+        Ok(())
+    }
+
+    #[test]
+    fn explorer_project_is_forwarded_to_the_running_instance() -> io::Result<()> {
+        let root = TestDirectory::new()?;
+        let _resident = admit(root.path())?.expect("resident");
+        let route = "aaw://open-project?path=D%3A%5C%E9%A1%B9%E7%9B%AE+%26+demo";
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        descriptor(root.path(), "notification-relay", &listener)?;
+        let receiver = serve_once(listener, move |request| {
+            assert_eq!(request, route);
+            Ok(())
+        });
+        assert!(prepare_in(root.path(), Some(route))?.is_none());
         receiver.join().expect("receiver")?;
         Ok(())
     }
