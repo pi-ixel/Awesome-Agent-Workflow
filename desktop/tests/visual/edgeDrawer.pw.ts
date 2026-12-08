@@ -132,7 +132,7 @@ test("活动栏在两种主题和三档字号下保持键盘焦点与当前入�
     await expect
       .poll(() =>
         workflow
-          .locator("svg")
+          .locator("img")
           .evaluate((icon) => parseFloat(getComputedStyle(icon).width)),
       )
       .toBeCloseTo((18 * px) / 14, 1);
@@ -156,6 +156,121 @@ test("活动栏在两种主题和三档字号下保持键盘焦点与当前入�
   await expect(workflow).toHaveAttribute("aria-expanded", "false");
   await expect(workflow).toHaveAttribute("aria-current", "location");
   await expect(workflow).toBeFocused();
+});
+
+test("选中的活动栏入口使用各自的磨砂图标，打开设置时同时点亮齿轮", async ({
+  page,
+}) => {
+  await page.goto(`${fixture}&activity-rail&activity-rail-icons`);
+  const rail = page.getByRole("navigation", { name: "工作台导航" });
+  const names = ["会话", "工作流", "任务看板", "定时任务", "插件管理"];
+  const assets = new Set<string>();
+
+  for (const name of names) {
+    const entry = rail.getByRole("button", { name, exact: true });
+    if ((await entry.getAttribute("aria-current")) !== "location") {
+      await entry.click();
+    }
+    await expect(entry).toHaveAttribute("aria-current", "location");
+    const icon = entry.locator("img");
+    await expect(icon).toBeVisible();
+    await expect
+      .poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBe(80);
+    assets.add((await icon.getAttribute("src"))!);
+    for (const other of names.filter((label) => label !== name)) {
+      const inactive = rail.getByRole("button", { name: other, exact: true });
+      await expect(inactive.locator("svg")).toBeVisible();
+      await expect(inactive.locator("img")).toBeHidden();
+    }
+  }
+  expect(assets.size).toBe(names.length);
+
+  const scheduled = rail.getByRole("button", { name: "定时任务" });
+  await scheduled.click();
+  await expect(scheduled.getByText("15", { exact: true })).toBeVisible();
+  await expect(scheduled).toHaveAccessibleDescription("15 项未读");
+  const settings = rail.getByTestId("task-settings-button");
+  await expect(settings.locator("svg")).toBeVisible();
+  await settings.click();
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  await expect(dialog).toBeVisible();
+  await expect(settings).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .poll(() =>
+      settings.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth),
+    )
+    .toBe(80);
+  await expect(scheduled.locator("img")).toBeVisible();
+  await dialog.getByRole("button", { name: "关闭设置" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(settings).toHaveAttribute("aria-expanded", "false");
+  await expect(settings.locator("svg")).toBeVisible();
+  await expect(scheduled.locator("img")).toBeVisible();
+});
+
+test("悬停活动栏时显示磨砂图标，任务看板的图形与线稿同尺寸", async ({ page }) => {
+  await page.goto(`${fixture}&activity-rail&activity-rail-icons`);
+  const rail = page.getByRole("navigation", { name: "工作台导航" });
+  const board = rail.getByRole("button", { name: "任务看板" });
+  const outline = board.locator("svg");
+  const icon = board.locator("img");
+  await expect(outline).toBeVisible();
+  await expect(icon).toBeHidden();
+  const clickArea = await board.boundingBox();
+  const outlineSize = await outline.evaluate((svg: SVGSVGElement) => {
+    const { width, height } = svg.getBBox();
+    const stroke = Number(svg.getAttribute("stroke-width"));
+    return [(width + stroke) / 24, (height + stroke) / 24];
+  });
+
+  await board.hover();
+  await expect(outline).toBeHidden();
+  await expect(icon).toBeVisible();
+  await expect(board).not.toHaveAttribute("aria-current", "location");
+  await expect
+    .poll(() =>
+      board
+        .locator(".icon-hover-glyph")
+        .evaluate((el) => parseFloat(getComputedStyle(el).scale)),
+    )
+    .toBeGreaterThan(1);
+  expect(await board.boundingBox()).toEqual(clickArea);
+  const iconSize = await icon.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(img, 0, 0);
+    const { width, height } = canvas;
+    const { data } = context.getImageData(0, 0, width, height);
+    const columns = new Set<number>();
+    const rows = new Set<number>();
+    for (let pixel = 0; pixel < width * height; pixel++) {
+      if (data[pixel * 4 + 3]! < 128) continue;
+      columns.add(pixel % width);
+      rows.add(Math.floor(pixel / width));
+    }
+    return [columns.size / width, rows.size / height];
+  });
+  expect(iconSize[0]).toBeCloseTo(outlineSize[0]!, 1);
+  expect(iconSize[1]).toBeCloseTo(outlineSize[1]!, 1);
+
+  await page.mouse.move(600, 520);
+  await expect(outline).toBeVisible();
+  await expect(icon).toBeHidden();
+  await board.click();
+  await page.mouse.move(600, 520);
+  await expect(board).toHaveAttribute("aria-current", "location");
+  await expect(icon).toBeVisible();
+
+  const settings = rail.getByTestId("task-settings-button");
+  await settings.hover();
+  await expect(settings.locator("img")).toBeVisible();
+  await expect(settings).toHaveAttribute("aria-expanded", "false");
+  await page.mouse.move(600, 520);
+  await expect(settings.locator("svg")).toBeVisible();
 });
 
 test("the activity rail has a full-height divider and keeps icons in place on collapse", async ({

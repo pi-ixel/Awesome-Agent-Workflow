@@ -1460,9 +1460,12 @@
   },
   "plugins/workbench/ui/ActivityRail.tsx": {
     "definitions": {
-      "导航与列表": ["ActivityRail", "ActivityRailEntry"]
+      "导航与列表": ["ActivityRail", "ActivityRailEntry"],
+      "图标与内容标识": ["ActivityRailIcon"]
     },
-    "targets": []
+    "targets": [
+      "ActivityRail/plugins/workbench/ui/ActivityRail.tsx#ActivityRailIcon@Icon → shared/ui/icons.tsx#SettingsIcon"
+    ]
   },
   "plugins/workbench/ui/CloseConfirmModal.tsx": {
     "definitions": {

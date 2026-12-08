@@ -34,7 +34,20 @@ import { emptyWorkspace } from "../../src/plugins/project/workspace/types.ts";
 import { createProjectSessionIndexes } from "../../src/plugins/project/sessions/sessionIndexes.ts";
 import { ActionButton } from "../../src/shared/ui/controls.tsx";
 import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
-import { MessageCircleIcon, WorkflowIcon } from "../../src/shared/ui/icons.tsx";
+import {
+  ClockIcon,
+  KanbanIcon,
+  MessageCircleIcon,
+  PuzzleIcon,
+  WorkflowIcon,
+} from "../../src/shared/ui/icons.tsx";
+import activeConversationsIcon from "../../src/shared/assets/activity-rail/conversations.webp";
+import activeWorkflowIcon from "../../src/shared/assets/activity-rail/workflow.webp";
+import activeTaskBoardIcon from "../../src/shared/assets/activity-rail/task-board.webp";
+import activeScheduledTasksIcon from "../../src/shared/assets/activity-rail/scheduled-tasks.webp";
+import activePluginManagementIcon from "../../src/shared/assets/activity-rail/plugin-management.webp";
+import SettingsPage from "../../src/plugins/workbench/ui/SettingsPage.tsx";
+import { useWorkbenchUiValue } from "../../src/plugins/workbench/ui/bindings/layoutView.ts";
 import "../../src/shared/styles/index.css";
 
 const params = new URLSearchParams(location.search);
@@ -403,6 +416,11 @@ const { Monitor: StorageNoticeMonitor } = createStorageSettings(
   () => { document.documentElement.dataset.openedStorage = "true"; },
 );
 
+function ActivityRailSettingsFixture() {
+  const isOpen = useWorkbenchUiValue((state) => state.overlay === "settings");
+  return isOpen ? <SettingsPage /> : null;
+}
+
 export function RightPanelFixture() {
   const { Wrapper, workbench, git, review } = createGitWorkbench();
   if (gitScenario) git.query = queryGit;
@@ -449,9 +467,10 @@ export function RightPanelFixture() {
   if (params.has("activity-rail")) {
     const unread = createStore(() => ({ count: 101 }));
     workbench.register("sidebar", {
-      id: "conversations",
+      id: "project-tree",
       label: "会话",
       Icon: MessageCircleIcon,
+      activeIconSrc: activeConversationsIcon,
       unread: params.has("unread") ? {
         getCount: () => unread.getState().count,
         subscribe: unread.subscribe,
@@ -469,8 +488,33 @@ export function RightPanelFixture() {
       id: "workflow",
       label: "工作流",
       Icon: WorkflowIcon,
+      activeIconSrc: activeWorkflowIcon,
       View: () => <p className="px-2">当前项目的工作流</p>,
     });
+    if (params.has("activity-rail-icons")) {
+      workbench.register("sidebar", {
+        id: "task-board",
+        label: "任务看板",
+        Icon: KanbanIcon,
+        activeIconSrc: activeTaskBoardIcon,
+        View: () => null,
+      });
+      workbench.register("sidebar", {
+        id: "scheduled-tasks",
+        label: "定时任务",
+        Icon: ClockIcon,
+        activeIconSrc: activeScheduledTasksIcon,
+        unread: { getCount: () => 15, subscribe: () => () => {} },
+        View: () => null,
+      });
+      workbench.register("sidebar", {
+        id: "plugin-management",
+        label: "插件管理",
+        Icon: PuzzleIcon,
+        activeIconSrc: activePluginManagementIcon,
+        View: () => null,
+      });
+    }
     workbench.register("overlays", {
       id: "storage-notice",
       scope: "sidebar",
@@ -484,6 +528,7 @@ export function RightPanelFixture() {
   const workspace = (
     <div className="flex h-full flex-col">
       <ContextBar />
+      {params.has("activity-rail-icons") && <ActivityRailSettingsFixture />}
       {isPeekPanel && (
         <div className="px-3 py-2">
           <ActionButton size="compact" tone="secondary" onClick={openPetQuestion}>

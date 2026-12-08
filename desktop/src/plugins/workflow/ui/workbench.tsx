@@ -29,6 +29,7 @@ import { openRunFromNotification } from "../status/notifications.ts";
 import { errorLine } from "../status/errorText.ts";
 import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
 import { WorkflowIcon } from "../../../shared/ui/icons.tsx";
+import activeWorkflowIcon from "../../../shared/assets/activity-rail/workflow.webp";
 import type { ProjectActivities, ProjectActivity, ProjectExtension, ProjectQuickAction, ProjectService } from "../../project/service.ts";
 import { prepareProjectLauncher } from "../../project/service.ts";
 import type { WorkflowDraftEditor, WorkflowEntry, WorkflowFileTransfer,
@@ -457,6 +458,7 @@ export function createWorkflowWorkbench(
     label: "工作流",
     order: 10,
     Icon: WorkflowIcon,
+    activeIconSrc: activeWorkflowIcon,
     View: function WorkflowSidebarView() {
       return <WorkflowSidebar service={workflow} navigation={templates} canCompose={editor !== undefined} />;
     },

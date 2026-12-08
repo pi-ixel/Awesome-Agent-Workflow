@@ -3,6 +3,7 @@ import type { ComponentType } from "react";
 import { SkillLibrary } from "./SkillLibrary.tsx";
 import { createStore, useStore } from "zustand";
 import { PlugIcon, PuzzleIcon, SkillIcon } from "../../../shared/ui/icons.tsx";
+import activePluginManagementIcon from "../../../shared/assets/activity-rail/plugin-management.webp";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import {
   CapabilityPage,
@@ -162,6 +163,7 @@ export function apply(ctx: Context): void {
         label: "插件管理",
         order: 30,
         Icon: PuzzleIcon,
+        activeIconSrc: activePluginManagementIcon,
         View: Sidebar,
         WorkArea: function SkillsWorkArea() {
           const { page, McpPage, OptimizationPage, MarketPage, markets } =

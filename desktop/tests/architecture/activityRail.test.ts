@@ -19,6 +19,19 @@ describe("Desktop sidebar navigation contributions", () => {
       expect(entry).not.toContain("ActivityRail");
     },
   );
+
+  it.each([
+    ["project/ui/workbench.ts", "conversations", "activeConversationsIcon"],
+    ["workflow/ui/workbench.tsx", "workflow", "activeWorkflowIcon"],
+    ["taskBoard/index.ts", "task-board", "activeTaskBoardIcon"],
+    ["scheduledTasks/index.ts", "scheduled-tasks", "activeScheduledTasksIcon"],
+    ["skills/ui/workbench.tsx", "plugin-management", "activePluginManagementIcon"],
+  ])("requires %s to supply its own active rail asset", (path, file, identifier) => {
+    const entry = readFileSync(`src/plugins/${path}`, "utf8");
+    expect(entry).toContain(`import ${identifier} from "`);
+    expect(entry).toContain(`/assets/activity-rail/${file}.webp"`);
+    expect(entry).toContain(`activeIconSrc: ${identifier}`);
+  });
 });
 
 it.each(["project/ui/NewTaskButtonGroup.tsx", "scheduledTasks/ui/TaskViews.tsx"])(
