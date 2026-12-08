@@ -4,6 +4,7 @@ import {
 } from "../../../shared/ui/IconButton.tsx";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { SettingsIcon } from "../../../shared/ui/icons.tsx";
+import activeSettingsIcon from "../../../shared/assets/activity-rail/settings.webp";
 import { keyboardFocusClass } from "../../../shared/ui/controls.tsx";
 import { BrandMark } from "../../../shared/ui/BrandMark.tsx";
 import {
@@ -11,12 +12,39 @@ import {
   sidebarFooterInset,
 } from "../../../shared/ui/SidebarFooterRow.tsx";
 import type { WorkbenchSnapshot } from "../types.ts";
-import { readWorkbenchUi, useWorkbenchLayout } from "./bindings/layoutView.ts";
+import {
+  readWorkbenchUi,
+  useWorkbenchLayout,
+  useWorkbenchUiValue,
+} from "./bindings/layoutView.ts";
 
-const iconButton = `grid shrink-0 place-items-center rounded-control text-ink-mute transition-colors hover:bg-hover hover:text-ink data-[active=true]:bg-(--color-selected) data-[active=true]:text-ink ${keyboardFocusClass}`;
+const iconButton = `group/rail grid shrink-0 place-items-center rounded-control text-ink-mute transition-colors hover:bg-hover hover:text-ink data-[active=true]:bg-(--color-selected) data-[active=true]:text-ink ${keyboardFocusClass}`;
 
 const noUnread = () => 0;
 const noSubscription = () => () => {};
+
+function ActivityRailIcon({
+  Icon,
+  activeIconSrc,
+  selected,
+}: {
+  readonly Icon: WorkbenchSnapshot["sidebar"][number]["Icon"];
+  readonly activeIconSrc: string | undefined;
+  readonly selected: boolean;
+}) {
+  if (!activeIconSrc) return <Icon className="ui-icon-18" />;
+  return (
+    <>
+      {!selected && <Icon className="ui-icon-18 group-hover/rail:hidden" />}
+      <img
+        src={activeIconSrc}
+        alt=""
+        className={`ui-icon-18 ${selected ? "" : "hidden group-hover/rail:block"}`}
+        draggable={false}
+      />
+    </>
+  );
+}
 
 function ActivityRailEntry({
   entry,
@@ -27,7 +55,7 @@ function ActivityRailEntry({
   readonly selected: boolean;
   readonly expanded: boolean;
 }) {
-  const { id, label, Icon, unread } = entry;
+  const { id, label, Icon, activeIconSrc, unread } = entry;
   const layout = useWorkbenchLayout();
   const count = useSyncExternalStore(
     unread?.subscribe ?? noSubscription,
@@ -52,7 +80,11 @@ function ActivityRailEntry({
       }}
     >
       <span className="relative inline-flex">
-        <Icon className="ui-icon-18" />
+        <ActivityRailIcon
+          Icon={Icon}
+          activeIconSrc={activeIconSrc}
+          selected={selected}
+        />
         {count > 0 && (
           <span className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 inline-flex min-w-[1.25em] items-center justify-center rounded-pill bg-danger-solid px-0.5 text-ui-xs leading-tight font-semibold text-danger-solid-ink tabular-nums ring-1 ring-sidebar">
             {count > 99 ? "99+" : count}
@@ -77,6 +109,9 @@ export function ActivityRail({
   readonly account: ReactNode;
 }) {
   const layout = useWorkbenchLayout();
+  const isSettingsOpen = useWorkbenchUiValue(
+    (state) => state.overlay === "settings",
+  );
   return (
     <IconHoverProvider placement="left">
       <nav
@@ -121,12 +156,19 @@ export function ActivityRail({
               iconSize="rail"
               type="button"
               aria-label="设置"
+              aria-haspopup="dialog"
+              aria-expanded={isSettingsOpen}
+              data-active={isSettingsOpen}
               data-hint="设置"
               data-testid="task-settings-button"
               className={iconButton}
               onClick={() => readWorkbenchUi(layout).toggleOverlay("settings")}
             >
-              <SettingsIcon className="ui-icon-18" />
+              <ActivityRailIcon
+                Icon={SettingsIcon}
+                activeIconSrc={activeSettingsIcon}
+                selected={isSettingsOpen}
+              />
             </IconButton>
             {actions}
             <SidebarFooterRow className="justify-center">
