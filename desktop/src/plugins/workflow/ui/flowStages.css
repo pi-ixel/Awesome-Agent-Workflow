@@ -98,7 +98,8 @@ html.theme-warm .wf-flow, html.theme-warm .wf-fx, html.theme-warm .wf-strip {
 .wf-step.tone-running { background-color:color-mix(in srgb, var(--wf-running) 15%, var(--color-surface)); border-color:color-mix(in srgb, var(--wf-running) 58%, var(--color-line));
   background-image:linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--wf-running) 10%, transparent) 50%, transparent 70%); background-size:300% 100%; background-repeat:no-repeat; animation:wf-sheen 9s ease-in-out infinite; }
 .wf-step.is-flow.open { border-style:solid; border-color:var(--color-info-line); box-shadow:0 0 0 3px var(--color-info-bg); }
-.wf-step-main { flex:1; display:flex; flex-direction:column; gap:2px; min-width:0; padding:9px 12px 10px; border:0; border-radius:inherit; background:transparent; color:inherit; font:inherit; text-align:left; }
+/* 只裁剪内容区，保留卡片外的节点连线。 */
+.wf-step-main { flex:1; display:flex; flex-direction:column; gap:2px; min-width:0; max-inline-size:100%; overflow:hidden; padding:9px 12px 10px; border:0; border-radius:inherit; background:transparent; color:inherit; font:inherit; text-align:left; }
 button.wf-step-main { cursor:pointer; }
 .wf-step.is-flow .wf-step-main { padding-right:34px; }
 .wf-step.has-session .wf-step-main { padding-right:40px; }
@@ -113,6 +114,7 @@ button.wf-step-main { cursor:pointer; }
 .wf-tag { flex:none; padding:0 7px; border:1px solid var(--color-line-strong); border-radius:var(--radius-pill); color:var(--color-ink-soft); font-size:var(--text-2xs); white-space:nowrap; }
 .wf-confirm { flex:none; color:var(--color-ink-mute); }
 .wf-does, .wf-meta, .wf-note { padding-left:26px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--text-2xs); color:var(--color-ink-mute); }
+.wf-does { display:block; box-sizing:border-box; inline-size:100%; max-inline-size:100%; }
 .wf-note.attention { color:var(--color-warn-ink); }
 .wf-stop { color:var(--color-warn-ink); font-weight:600; }
 .wf-step-main .wf-pills { margin:8px 0 1px 26px; }
