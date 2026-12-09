@@ -1,0 +1,13 @@
+---
+name: pptx
+description: 使用 AAW Desktop 和 aaw-slides 查看、新建或编辑本机 PPTX 文稿。
+---
+
+# 编辑演示文稿
+
+- 用本轮提供的 CLI 路径和会话描述文件执行命令。每次都传 `--session`。第一次写入时会取得本轮编辑权，后续每条成功的写入都会保存到原件。用户可在 Desktop 同步查看。
+- 用 `get` 查看文稿，使用 `query` 找到页面或对象。批注提供了稳定对象 ID 时，先执行 `get --object <ID>`，仅修改指定的对象或区域。用 `query slide` 返回的 `id` 与 `path` 对照当前页序。XML 文件名里的数字与页序分别读取。查到多个同名单元格时，用所在页、表头及相邻单元格核对，再用稳定 ID 约束写入。
+- 写操作使用 `set`、`add`、`remove` 或 `apply`。根据 `aaw-slides --help` 获得语法，提供当前版本 `--expect-version`。批量修改前先读目标，遇到版本冲突时重新读取并判断用户的更新，避免覆盖其他人的修改。对整个单元格执行 `format` 采用该单元格的 `version`。对段落或文字区间执行支持对应路径的命令时，读取该路径自身的 `version`。
+- `get` 返回的位置和尺寸以 px 计。把这些值传回 CLI 时写成 `100px` 或明确的 `75pt`，裸数字会按 EMU 解析。新增文本框时，将文字和最终位置一次提交，例如 `add /slide[1] --type textbox --prop "text=汇报标题" --prop x=100px --prop y=200px --prop width=1080px --prop height=150px --expect-version <页序版本> --session <会话描述文件>`。修改现有文本框时，同一条 `set` 提交需要一起变化的属性。
+- 修改后按稳定 ID 重新读取目标。验证字号时，从 `paragraphs[].runs` 读取覆盖该选区的文字，纯文本则看 `plainFlow.runs`。返回的 `size` 单位是 px（18 pt = 24 px），写入字号可用 `--prop size=18pt`。核对页码、文字和属性后，再向用户概述改动。如果 Desktop 提示有未保存的人工编辑，请告知用户先在 Desktop 保存或放弃，再发起新一轮。仅通过本轮会话进行修改，不使用无会话的 `create` 或其他方式写文件。
+- 如果本轮没有有效的 PPTX 会话，先按 Desktop 提示让用户指定演示文稿。远程文稿只读，旧版 `.ppt` 不在此技能范围内。

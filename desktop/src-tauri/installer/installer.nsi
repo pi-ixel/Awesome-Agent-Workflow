@@ -14,6 +14,10 @@ ManifestDPIAwareness PerMonitorV2
 !else
   ; Set the compression algorithm. We default to LZMA.
   SetCompressor /SOLID "{{compression}}"
+  !if "{{compression}}" == "lzma"
+    ; 让固实压缩覆盖 Desktop 与本机 PPTX 编辑器的共同代码和资源。
+    SetCompressorDictSize 64
+  !endif
 !endif
 
 ; Keep above !include to stay ahead of any plugin command

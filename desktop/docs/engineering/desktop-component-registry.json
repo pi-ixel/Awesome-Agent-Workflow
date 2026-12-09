@@ -403,6 +403,19 @@
       "import → ./McpView.tsx"
     ]
   },
+  "plugins/office/ui/PresentationEditor.tsx": {
+    "definitions": {
+      "内容与专用绘制": ["PresentationEditor"]
+    },
+    "targets": []
+  },
+  "plugins/office/ui/workbench.tsx": {
+    "definitions": {
+      "布局与操纵": ["apply/panels/panelId/View"],
+      "图标与内容标识": ["PresentationTabIcon"]
+    },
+    "targets": ["apply/panels/panelId/View → (inline)"]
+  },
   "plugins/project/conversation/changes/DiffAnnotationReview.tsx": {
     "definitions": {
       "提示与确认": ["DiffAnnotationReview"]

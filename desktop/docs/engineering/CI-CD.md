@@ -10,7 +10,8 @@
 - 发版 PR 只改发布说明和五个文件里的版本号行时，只核对版本号一致、新版本高于 main、标签未占用以及发布说明存在。合入后的 main 运行完整检查。
 - Actions 中可手动运行 **Desktop Windows**（首次手动运行需该工作流已合入默认分支）。
 - 手动构建会并行运行 Windows 打包、前端检查和 Rust 检查。三项通过后，在对应 Actions 页的 Artifacts 下载 `desktop-windows-x64-<run_id>-<attempt>`，保留 14 天。`desktop-windows-x64-candidate-*` 是供验证作业读取的中间产物，保留 2 天。
-- 下载包含 `AAW-Desktop-<version>-windows-x64-setup.exe`、`AAW-Desktop-<version>-windows-x64-portable.zip` 和 `SHA256SUMS`。完整解压 ZIP 后运行 `desktop.exe`，同目录下的 `workflow-engine/` 和 `ops-sidecar/` 分别提供工作流和远程项目服务。
+- 下载包含 `AAW-Desktop-<version>-windows-x64-setup.exe`、`AAW-Desktop-<version>-windows-x64-portable.zip` 和 `SHA256SUMS`。完整解压 ZIP 后运行 `desktop.exe`。同目录的 `workflow-engine/`、`ops-sidecar/` 和 `presentation/` 分别提供工作流、远程项目和 PPTX 编辑器。安装包和便携包都必须包含 `presentation/aaw-slides.exe`。
+- Windows 打包从 `ops-sidecar/version.json` 锁定的 OpsCopilot 提交构建运维服务，将远程 PPTX 所需的 SFTP 读取补丁应用于构建副本。产物检查会解包比较安装包、便携包内的运维服务与构建产物的 SHA256。开发时可运行 `npm run ops:fetch` 准备同一版本；已有本地 OpsCopilot Git 检出时可通过 `OPSCOPILOT_REPO` 复用其锁定提交。
 - 流水线不需要本机 iCode 或 AAW 配置；原生测试使用测试子进程。安装后的应用需用户自行配置 ACP agent、AAW 工具及 WebView2。
 
 ## 正式发布

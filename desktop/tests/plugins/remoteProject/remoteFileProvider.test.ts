@@ -35,8 +35,10 @@ describe("createDocumentFileHost + remoteFileProvider routing", () => {
       ],
     ]);
 
+    const startBinaryRead = vi.fn().mockResolvedValue(7);
     const remoteProvider = createRemoteDocumentFileProvider({
       getById: (id) => records.get(id) ?? null,
+      startBinaryRead,
       listDirectory: (_connectionId, remotePath) =>
         Promise.resolve({
           path: remotePath,
@@ -106,6 +108,15 @@ describe("createDocumentFileHost + remoteFileProvider routing", () => {
     const previewB = await files.preview(dirB.entries[0]!.path);
     expect(previewA.content).toBe("alice-data");
     expect(previewB.content).toBe("bob-data");
+    const remoteDeck = (projectId: string) => formatRemoteProjectPath(projectId, "/srv/app/deck.pptx");
+    await expect(remoteProvider.resolveBinarySource?.(remoteDeck("rp_alice"))).resolves.toEqual({
+      generation: 7, connectionId: "conn-alice", remotePath: "/srv/app/deck.pptx",
+    });
+    await expect(remoteProvider.resolveBinarySource?.(remoteDeck("rp_bob"))).resolves.toEqual({
+      generation: 7, connectionId: "conn-bob", remotePath: "/srv/app/deck.pptx",
+    });
+    await expect(remoteProvider.resolveBinarySource?.(remoteDeck("missing"))).rejects.toThrow("未找到远程项目记录");
+    expect(startBinaryRead).toHaveBeenCalledTimes(2);
 
     // 3. 远端只读语义：watch 返回空释放器，saveMarkdown 与 openInFileManager 拒绝
     const unwatch = await files.watch(

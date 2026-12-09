@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { watchHostAppearance } from "../../../src/plugins/visual/render/frameBridge.ts";
+import { watchHostAppearance } from "../../../src/shared/styles/watchHostAppearance.ts";
 
 const root = document.documentElement;
 

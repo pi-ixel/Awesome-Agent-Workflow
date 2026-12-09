@@ -16,6 +16,7 @@ const plugins = [
   "acpRuntime",
   "project",
   "documents",
+  "office",
   "trace",
   "git",
   "terminal",
@@ -38,6 +39,7 @@ const uiOwners = [
   "agents",
   "project",
   "documents",
+  "office",
   "trace",
   "git",
   "terminal",
@@ -250,6 +252,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
     }
   }
   const optional = [
+    ["office", "批注写入会话输入框", "project", "src/plugins/office/ui/workbench.tsx", "ctx.project.drafts.composer.prefill"],
     [
       "trace",
       "绑定会话身份与轮末通知",

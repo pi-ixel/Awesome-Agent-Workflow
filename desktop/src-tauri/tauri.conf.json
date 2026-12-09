@@ -4,7 +4,7 @@
   "version": "0.1.90",
   "identifier": "com.aaw.desktop",
   "build": {
-    "beforeDevCommand": "node scripts/dev-doctor.mjs --fix && npm run workflow:build:debug && npm run dev",
+    "beforeDevCommand": "node scripts/dev-doctor.mjs --fix && npm run workflow:build:debug && npm run presentation:build:debug && npm run dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "node scripts/prepare-release-assets.mjs",
     "frontendDist": "../dist"
@@ -35,6 +35,7 @@
     "active": true,
     "resources": {
       "../workflow-engine-rs/dist/": "workflow-engine/",
+      "../prototypes/presentation/dist/": "presentation/",
       "../ops-sidecar/dist/": "ops-sidecar/"
     },
     "windows": {

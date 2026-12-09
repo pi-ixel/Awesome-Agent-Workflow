@@ -9,6 +9,7 @@ flowchart TB
     acpRuntime["acpRuntime<br/>ACP 运行时"]
     project["project<br/>项目 / 会话 / 对话 / 审批 / 表单"]
     documents["documents<br/>文件与文档"]
+    office["office<br/>演示文稿"]
     trace["trace<br/>会话轨迹"]
     git["git<br/>Git"]
     terminal["terminal<br/>终端"]
@@ -65,6 +66,7 @@ flowchart TB
   project --> host
   trace --> host
   documents --> host
+  office --> host
   documents --> configuration
   documents --> diagnostics
   git --> host
@@ -123,6 +125,8 @@ flowchart TB
   agents -. "UI 注册" .-> workbench
   project -. "UI 注册" .-> workbench
   documents -. "UI 注册" .-> workbench
+  office -. "UI 注册" .-> workbench
+  office -. "批注写入会话输入框" .-> project
   trace -. "UI 注册" .-> workbench
   trace -. "绑定会话身份与轮末通知" .-> project
   git -. "UI 注册" .-> workbench
@@ -174,5 +178,5 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agents,acpConnection,acpRuntime runtime
-  class project,documents,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,visual product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,visual product
   class rust external

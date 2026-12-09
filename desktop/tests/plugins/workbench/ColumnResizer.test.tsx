@@ -7,7 +7,7 @@ import { webviewStorage } from "../../../src/plugins/host/storage/storage.ts";
  * 携带），断言落在根元素的内联 CSS 变量与 localStorage 上。
  */
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   bindPersistedColumnWidths,
@@ -39,10 +39,42 @@ beforeEach(() => {
   window.localStorage.clear();
   document.documentElement.style.removeProperty(LEFT_WIDTH_VAR);
   document.documentElement.style.removeProperty(START_WIDTH_VAR);
-  document.body.style.removeProperty("user-select");
 });
 
 describe("ColumnResizer", () => {
+  it("抵达宽度上限后，继续拖动不重复更新布局", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      const preview = vi.fn();
+      render(
+        <ColumnResizer
+          readWidth={() => START_DEFAULT_PX}
+          onPreviewWidth={preview}
+          defaultWidthPx={START_DEFAULT_PX}
+          minPx={START_MIN_PX}
+          maxPx={START_MAX_PX}
+          growDirection="start"
+          label="调整侧栏宽度"
+        />,
+      );
+      const resizer = screen.getByRole("separator", { name: "调整侧栏宽度" });
+      fireEvent.pointerDown(resizer, {
+        button: 0,
+        clientX: 900,
+        isPrimary: true,
+        pointerId: 1,
+      });
+      fireEvent.pointerMove(window, { clientX: 400, pointerId: 1 });
+      vi.advanceTimersToNextFrame();
+      fireEvent.pointerMove(window, { clientX: 300, pointerId: 1 });
+      vi.advanceTimersToNextFrame();
+      expect(preview.mock.calls).toEqual([[START_MAX_PX]]);
+      fireEvent.pointerUp(window, { clientX: 300, pointerId: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("拖拽左栏分隔线：向右拖增宽，写入 CSS 变量并持久化", () => {
     render(
       <ColumnResizer
@@ -66,7 +98,9 @@ describe("ColumnResizer", () => {
       pointerId: 1,
     });
     // 拖拽期间禁文字划选
-    expect(document.body.style.getPropertyValue("user-select")).toBe("none");
+    expect(
+      fireEvent(document, new Event("selectstart", { cancelable: true })),
+    ).toBe(false);
     fireEvent.pointerMove(window, { clientX: 560, pointerId: 1 });
     fireEvent.pointerUp(window, { clientX: 560, pointerId: 2 });
     expect(window.localStorage.getItem(LEFT_WIDTH_STORAGE_KEY)).toBeNull();
@@ -75,7 +109,9 @@ describe("ColumnResizer", () => {
     expect(readVar(LEFT_WIDTH_VAR)).toBe("324px");
     expect(window.localStorage.getItem(LEFT_WIDTH_STORAGE_KEY)).toBe("324");
     // 收口后解除禁划选
-    expect(document.body.style.getPropertyValue("user-select")).toBe("");
+    expect(
+      fireEvent(document, new Event("selectstart", { cancelable: true })),
+    ).toBe(true);
   });
 
   it("拖拽 start 方向分隔线：向左拖增宽，并钳制在上限", () => {

@@ -5,13 +5,14 @@
 //! ops-sidecar/dist/ 后由 tauri 打包）。数据目录通过 OPSCOPILOT_DATA_DIR 注入，
 //! 指向用户配置的 OpsCopilot 数据目录，实现连接树/白名单/凭据共享。
 //! 协议：NDJSON over stdio，请求 {"id","method","params"}，响应 {"id","ok",...}。
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::ChildStdin;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, oneshot};
 
 /// 服务 stderr 落盘（每次启动截断重写）：sidecar 初始化失败（数据目录不可读、
 /// 配置损坏）时 stdout 不出协议行，stderr 是唯一诊断来源。
@@ -84,6 +85,47 @@ fn sidecar_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 pub struct OpsHost {
     current: Mutex<Option<Running>>,
     generation: AtomicU64,
+    native_calls: Mutex<HashMap<(u64, String), oneshot::Sender<serde_json::Value>>>,
+}
+
+const NATIVE_REQUEST_PREFIX: &str = "native-ops-";
+
+impl OpsHost {
+    pub async fn request_native(
+        &self,
+        generation: u64,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let id = format!("{NATIVE_REQUEST_PREFIX}{}", uuid::Uuid::new_v4());
+        let key = (generation, id.clone());
+        let (tx, rx) = oneshot::channel();
+        self.native_calls.lock().await.insert(key.clone(), tx);
+        let result = async {
+            self.write_message(
+                generation,
+                serde_json::json!({ "id": id, "method": method, "params": params }),
+            )
+            .await?;
+            let mut response = tokio::time::timeout(std::time::Duration::from_secs(60), rx)
+                .await
+                .map_err(|_| "远程项目文件读取超时")?
+                .map_err(|_| "运维 sidecar 已退出或重启")?;
+            if response["ok"] == true {
+                Ok(response["data"].take())
+            } else if response["error"]["code"] == "method_not_found" {
+                Err("当前随包的运维服务不支持远程 PPTX 预览，请更新运维服务".into())
+            } else {
+                Err(response["error"]["message"]
+                    .as_str()
+                    .unwrap_or("远程项目文件读取失败")
+                    .into())
+            }
+        }
+        .await;
+        self.native_calls.lock().await.remove(&key);
+        result
+    }
 }
 struct Running {
     generation: u64,
@@ -280,6 +322,21 @@ pub async fn ops_service_start(
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             if let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) {
+                if let Some(id) = message["id"]
+                    .as_str()
+                    .filter(|id| id.starts_with(NATIVE_REQUEST_PREFIX))
+                {
+                    let host = output_app.state::<OpsHost>();
+                    let pending = host
+                        .native_calls
+                        .lock()
+                        .await
+                        .remove(&(generation, id.to_owned()));
+                    if let Some(pending) = pending {
+                        let _ = pending.send(message);
+                    }
+                    continue;
+                }
                 let _ = output_app.emit(
                     "aaw://ops-service",
                     serde_json::json!({ "generation": generation, "message": message }),
@@ -302,6 +359,10 @@ pub async fn ops_service_start(
         let _ = output.await;
         let _ = errors.await;
         let host = app.state::<OpsHost>();
+        host.native_calls
+            .lock()
+            .await
+            .retain(|(owner, _), _| *owner != generation);
         let mut current = host.current.lock().await;
         if current
             .as_ref()
@@ -320,26 +381,36 @@ pub async fn ops_service_write(
     generation: u64,
     message: serde_json::Value,
 ) -> Result<(), String> {
-    let line = serde_json::to_string(&message).map_err(|e| e.to_string())?;
-    if line.len() > 4 * 1024 * 1024 {
-        return Err("运维请求过大".to_string());
+    host.write_message(generation, message).await
+}
+
+impl OpsHost {
+    async fn write_message(
+        &self,
+        generation: u64,
+        message: serde_json::Value,
+    ) -> Result<(), String> {
+        let line = serde_json::to_string(&message).map_err(|e| e.to_string())?;
+        if line.len() > 4 * 1024 * 1024 {
+            return Err("运维请求过大".to_string());
+        }
+        let mut current = self.current.lock().await;
+        let active = current
+            .as_mut()
+            .filter(|running| running.generation == generation)
+            .ok_or("运维 sidecar 已退出或重启")?;
+        active
+            .stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        active
+            .stdin
+            .write_all(b"\n")
+            .await
+            .map_err(|e| e.to_string())?;
+        active.stdin.flush().await.map_err(|e| e.to_string())
     }
-    let mut current = host.current.lock().await;
-    let active = current
-        .as_mut()
-        .filter(|running| running.generation == generation)
-        .ok_or("运维 sidecar 已退出或重启")?;
-    active
-        .stdin
-        .write_all(line.as_bytes())
-        .await
-        .map_err(|e| e.to_string())?;
-    active
-        .stdin
-        .write_all(b"\n")
-        .await
-        .map_err(|e| e.to_string())?;
-    active.stdin.flush().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -1,3 +1,4 @@
+import type { PromptSkills } from "./composer/promptSkills.ts";
 import type { ProjectFolders, ProjectFolderSave } from "./workspace/types.ts";
 import type { ComponentType, ReactNode } from "react";
 import type { SessionHandoff, SessionItem } from "./conversation/types.ts";
@@ -293,6 +294,7 @@ export interface EmbeddedSessionProps {
 }
 
 export interface ProjectConversation {
+  readonly promptSkills?: PromptSkills;
   readonly foreground: ProjectForeground;
   readonly expansion: ConversationExpansion;
   readonly statusView: ReadonlySnapshot<SessionStatusViewState>;

@@ -23,7 +23,8 @@ import { CodeIcon, TriangleAlertIcon } from "../../../shared/ui/icons.tsx";
 import { visualIconAliases, visualIcons } from "../kit/icons.ts";
 import { installVisualKit } from "../kit/runtime.ts";
 import { visualHostTokensCss, visualKitCss } from "../kit/styles.ts";
-import { listenVisualFrame, watchHostAppearance } from "./frameBridge.ts";
+import { watchHostAppearance } from "../../../shared/styles/watchHostAppearance.ts";
+import { listenVisualFrame } from "./frameBridge.ts";
 import {
   buildVisualFrameDocument,
   readVisualTheme,

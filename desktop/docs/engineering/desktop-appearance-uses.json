@@ -68,6 +68,9 @@
   ],
   "plugins/mcp/ui/McpImportDialog.tsx": ["McpImportDialog · <textarea>"],
   "plugins/mcp/ui/McpServiceDetails.tsx": ["McpServiceDetails · <input>"],
+  "plugins/office/ui/PresentationEditor.tsx": [
+    "PresentationEditor/syncAppearance/scheme · 主题分支 styles.colorScheme === \"dark\""
+  ],
   "plugins/optimization/ui/JobDetail.tsx": [
     "PlanEditor · <input>",
     "PlanEditor · <input>",

@@ -45,6 +45,11 @@ export interface RemoteDocumentFileProvider {
   stat(path: string): Promise<FileEntry>;
   directory(path: string): Promise<DirectoryResult>;
   preview(path: string): Promise<FilePreview>;
+  resolveBinarySource?(path: string): Promise<{
+    readonly generation: number;
+    readonly connectionId: string;
+    readonly remotePath: string;
+  }>;
   listWorkspaceFiles(path: string): Promise<readonly string[] | null>;
   saveMarkdown?(
     path: string,

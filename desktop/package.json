@@ -39,6 +39,8 @@
     "test:browser:coverage": "tsx scripts/browserCoverage.ts",
     "workflow:build": "node scripts/build-workflow-service.mjs",
     "workflow:build:debug": "node scripts/build-workflow-service.mjs --debug",
+    "presentation:build": "node scripts/build-presentation.mjs",
+    "presentation:build:debug": "node scripts/build-presentation.mjs --debug",
     "ops:build": "node scripts/build-ops-sidecar.mjs",
     "ops:fetch": "node scripts/fetch-ops-sidecar.mjs"
   },

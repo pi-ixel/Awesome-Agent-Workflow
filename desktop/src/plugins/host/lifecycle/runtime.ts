@@ -77,6 +77,18 @@ export class DesktopHost implements HostService {
         },
       }
     : undefined;
+  readonly presentation: HostService["presentation"] = isTauriEnv() ? {
+    open: (path, createDraft) => this.resources.run(async () => {
+      if (!isRemoteProjectPath(path)) return this.invoke("presentation_open", { path, createDraft });
+      const source = await this.remoteDocumentFiles?.resolveBinarySource?.(path);
+      if (!source) throw new Error("远程项目文件服务尚未就绪");
+      return this.invoke("presentation_open_remote", source);
+    }),
+    release: (lease) => this.invoke("presentation_release", { lease }),
+    readClipboardText: () => this.invoke("plugin:clipboard-manager|read_text"),
+    chooseCopyPath: (defaultPath) =>
+      this.dialogs.saveFile({ defaultPath, filters: [{ name: "PowerPoint 演示文稿", extensions: ["pptx"] }] }),
+  } : undefined;
   readonly diagnostics = diagnosticsHost;
   readonly writeToolArchive: HostService["writeToolArchive"] = (path, bytes) => this.resources.run(async () => {
     // 工具打包和原生命令按同一归档限额校验。

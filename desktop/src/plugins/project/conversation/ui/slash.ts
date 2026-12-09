@@ -109,8 +109,8 @@ export function buildSlashItems(
     ...STATIC_ITEMS,
     ...extensionEntries.map((entry): SlashItem => ({
       ...entry,
-      group: extensionGroup,
-      kind: "action",
+      group: entry.insertText === undefined ? extensionGroup : "内置技能",
+      kind: entry.insertText === undefined ? "action" : "insert",
     })),
     ...(localSkills?.skills ?? []).map((skill): SlashItem => ({
       id: `local-skill:${skill.path}`,

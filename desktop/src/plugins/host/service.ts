@@ -69,6 +69,7 @@ export interface ToolPanelHost {
 
 export interface HostService {
   readonly marketplace?: MarketplaceHost;
+  readonly presentation?: PresentationHost;
   readonly optimization?: OptimizationHost;
   readonly trace?: TraceHost;
   readonly turnChanges?: TurnChangesHost;
@@ -141,6 +142,21 @@ export interface ToolAgentHost {
   listenRequest(receive: (request: ToolAgentRequest) => void): Promise<() => void>;
   listenDetach(receive: (instance: string) => void): Promise<() => void>;
   reply(requestId: string, value: unknown, error: string | null): Promise<boolean>;
+}
+
+export interface PresentationHandle {
+  readonly url: string;
+  readonly readOnly: boolean;
+  readonly executable?: string;
+  readonly sessionFile?: string;
+  readonly lease: string;
+}
+
+export interface PresentationHost {
+  open(path: string, createDraft?: boolean): Promise<PresentationHandle>;
+  release(lease: string): Promise<void>;
+  readClipboardText(): Promise<string>;
+  chooseCopyPath(path: string): Promise<string | null>;
 }
 export { AcpWriteError } from "./process/transportErrors.ts";
 export { prepareSessionRecovery, type MigrationReport } from "./storage/sessionRecovery.ts";

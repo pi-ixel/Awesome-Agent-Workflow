@@ -13,6 +13,7 @@ import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
 import type { SessionSummary } from "../sessions/indexTypes.ts";
 export type { SessionSummary } from "../sessions/indexTypes.ts";
 import { createSessionActions } from "./actions.ts";
+import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 import type { createMessageImageHistory } from "./messageImageHistory.ts";
 import { readPersistedPromptQueue, readPromptQueue, writePromptQueue } from "./queuePersistence.ts";
 import { nativeSnapshots, sessionLogKey } from "./snapshotStorage.ts";
@@ -806,8 +807,9 @@ export const createSessionStore = (
   annotationDrafts?: AnnotationDraftService,
   messageImages?: ReturnType<typeof createMessageImageHistory>,
   logger = createLogger("session"),
-  { playbackActive: playbackInitiallyActive = true, workspacePath: ownerPath }:
-    { readonly playbackActive?: boolean; readonly workspacePath?: string } = {},
+  { playbackActive: playbackInitiallyActive = true, workspacePath: ownerPath, prepareSkillPrompt }:
+    { readonly playbackActive?: boolean; readonly workspacePath?: string;
+      readonly prepareSkillPrompt?: (text: string, isCurrent: () => boolean) => Promise<PreparedSkillPrompt> | undefined } = {},
 ) => {
   const storeId = crypto.randomUUID();
   let itemSequence = 0;
@@ -1388,6 +1390,7 @@ export const createSessionStore = (
     const actions = createSessionActions(
       {
         settleAnnotation,
+        prepareSkillPrompt,
         persistSteer: async () => {
           if (!get().queueStorageScope) throw new Error("会话队列尚未就绪");
           persistQueue();

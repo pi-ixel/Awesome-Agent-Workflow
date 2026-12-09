@@ -8,6 +8,7 @@
     "opener:default",
     "dialog:default",
     "notification:default",
+    "clipboard-manager:allow-read-text",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-unminimize",

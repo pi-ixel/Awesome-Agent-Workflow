@@ -31,6 +31,7 @@ if (new URLSearchParams(location.search).has("native")) {
         service: ctx.optimization,
         host: ctx.host,
         agents: ctx.agents,
+        project: ctx.project,
         workbench: ctx.workbench,
         acp: ctx.acpRuntime,
       };
