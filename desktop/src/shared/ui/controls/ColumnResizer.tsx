@@ -105,6 +105,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
     const pane = paneRef?.current;
     if (!pane || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      // 指针拖动的每次预览已经更新了滑块数值。
       if (divider.current && !stopDrag.current)
         syncRange(divider.current, current.current);
     });
@@ -131,9 +132,8 @@ export function ColumnResizer(props: ColumnResizerProps) {
     const direction = growDirection === "end" ? 1 : -1;
     let width = initial;
     let resized = false;
-    const selection = document.body.style.getPropertyValue("user-select");
-    const priority = document.body.style.getPropertyPriority("user-select");
-    document.body.style.setProperty("user-select", "none");
+    // 拦截拖动产生的选区，避免切换整个文档的 user-select 样式。
+    const preventSelection = (event: Event) => event.preventDefault();
     const apply = (next: number, preview = false) => {
       if (movingGuide && preview) {
         const delta = (next - initial) * direction;
@@ -150,8 +150,9 @@ export function ColumnResizer(props: ColumnResizerProps) {
     };
     const move = (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return;
-      width = measure(event);
-      if (!resized && width === initial) return;
+      const next = measure(event);
+      if (next === width) return;
+      width = next;
       resized = true;
       frame.schedule(() => apply(width, true));
     };
@@ -161,12 +162,10 @@ export function ColumnResizer(props: ColumnResizerProps) {
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("blur", finish);
       handle.removeEventListener("lostpointercapture", lost);
+      document.removeEventListener("selectstart", preventSelection, true);
       frame.cancel();
       if (movingGuide) movingGuide.style.transform = "";
       stopDrag.current = null;
-      if (selection)
-        document.body.style.setProperty("user-select", selection, priority);
-      else document.body.style.removeProperty("user-select");
     };
     const finish = () => {
       detach();
@@ -205,6 +204,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("blur", finish);
     handle.addEventListener("lostpointercapture", lost);
+    document.addEventListener("selectstart", preventSelection, true);
     stopDrag.current = () => {
       detach();
       current.current.onDraggingChange?.(false);

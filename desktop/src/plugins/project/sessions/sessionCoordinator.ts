@@ -57,6 +57,7 @@ import { AcpResponseError } from "../../acpRuntime/service.ts";
 import { isAbsolutePath, pathKey } from "../../../shared/panelPaths.ts";
 import type { createProjectForeground } from "../conversation/foreground.ts";
 import { createSessionStore, flushSavedSessionLog } from "../conversation/sessionStore.ts";
+import { createPromptSkills } from "../composer/promptSkills.ts";
 import { replyForkPoint, type SessionItem } from "../conversation/types.ts";
 import { restoreMessageImages } from "../conversation/messageImageHistory.ts";
 import { createApprovalStore } from "../interactions/approvalStore.ts";
@@ -190,6 +191,7 @@ export function createSessionCoordinator({
   let focusRevision = 0;
   const projectFactory = new ProjectFactory<SessionRuntime>();
   const sessionTools = createSessionTools(logger);
+  const promptSkills = createPromptSkills();
   const toolDisposals = new WeakMap<
     AcpSessionPort,
     Set<(strict?: boolean) => Promise<void>>
@@ -2392,7 +2394,16 @@ export function createSessionCoordinator({
           annotationDrafts,
           messageImages,
           sessionLogger,
-          { playbackActive: false, workspacePath },
+          {
+            playbackActive: false,
+            workspacePath,
+            prepareSkillPrompt: (text, isCurrent) => {
+              for (const skill of promptSkills.getState()) {
+                const prepared = skill.prepare(text, { workspacePath, cwd: resolvedCwd, isCurrent });
+                if (prepared) return prepared;
+              }
+            },
+          },
         ),
       approvalStore = retained?.approval ?? createApprovalStore(approvalLogger),
       statusStore = retained?.status ?? createRuntimeStatusStore(usageLogger);
@@ -3919,6 +3930,7 @@ export function createSessionCoordinator({
     forkSession,
     closeProjectRuntime,
     findSessionRuntime,
+    promptSkills,
     closeSessionRuntime,
     deleteArchivedSession,
     canDeleteArchivedSession: (agentKey: string) =>

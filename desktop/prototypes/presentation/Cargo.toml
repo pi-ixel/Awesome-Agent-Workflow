@@ -1,0 +1,27 @@
+[package]
+name = "aaw-slides"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+roxmltree = "0.20"
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+tiny_http = "0.12"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Graphics_GdiPlus", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_UI_Shell"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

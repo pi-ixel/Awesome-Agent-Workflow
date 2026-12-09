@@ -47,12 +47,24 @@ export function PanelWorkspace({
   const asideRef = useRef<HTMLElement>(null);
   const scrimRef = useRef<HTMLButtonElement>(null);
   const focusBeforeScrim = useRef<HTMLElement | null>(null);
+  const previewWidth = (next: number) => {
+    const workspace = ref.current;
+    if (workspace?.dataset.panelDragging === "true") {
+      workspace.style.gridTemplateColumns = `minmax(0, 1fr) ${next}px`;
+      return;
+    }
+    if (asideRef.current) asideRef.current.style.width = `${next}px`;
+  };
   const [available, setAvailable] = useState(1200);
   const [drag, setDrag] = useState<{
     project: string;
     width: number;
   } | null>(null);
   const [widthHold] = useState(createRightPanelWidthHold);
+  useLayoutEffect(() => {
+    if (drag) return;
+    ref.current?.style.removeProperty("grid-template-columns");
+  }, [drag]);
   // 完整视图 slot：右栏内容区根 div（tab 条下方）的 ref state（fullViewContext）。
   // setSlot 恒稳定，Provider 值只需随 slot 变化；ref 镜像会在渲染期读写
   // ref，被 react-hooks/refs 禁止。
@@ -95,7 +107,8 @@ export function PanelWorkspace({
     });
   }
   const sliding = slide.heldOpen !== null;
-  const isWidthHeld = sliding || drag?.project === project;
+  const isPresentationActive = panel.tabs.some((tab) => tab.id === panel.active && tab.kind === "presentation");
+  const isWidthHeld = sliding || (drag?.project === project && !isPresentationActive);
   useLayoutEffect(() => widthHold.publish(isWidthHeld), [isWidthHeld, widthHold]);
   const slideMotion = sliding && slide.animated;
   const finishSlide = useCallback(() => {
@@ -182,7 +195,7 @@ export function PanelWorkspace({
       className="relative flex h-full min-h-0 min-w-0"
     >
       <RightPanelSlotContext.Provider value={slotValue}>
-        <div className={`min-h-0 min-w-0 flex-1 ${sidePaneFullScreen ? "pointer-events-none" : ""}`}>
+        <div data-workbench-conversation className={`min-h-0 min-w-0 flex-1 ${sidePaneFullScreen ? "pointer-events-none" : ""}`}>
           <RightPanelWidthHoldContext.Provider value={widthHold.subscribe}>
             {children}
           </RightPanelWidthHoldContext.Provider>
@@ -231,11 +244,16 @@ export function PanelWorkspace({
                 defaultWidthPx={resolvePanelLayout(available).width}
                 paneRef={asideRef}
                 readWidth={() => asideRef.current?.clientWidth || width}
-                previewMode="guide"
+                previewMode={isPresentationActive ? undefined : "guide"}
+                onPreviewWidth={previewWidth}
                 onCommitWidth={(next) => saveWidth(project, next)}
                 onReset={() => readRightPanel(workbenchLayout).resize(project, DEFAULT_PANEL_RATIO)}
                 cancelBehavior="revert"
-                onDraggingChange={(dragging) => setDrag(dragging ? { project, width } : null)}
+                onDraggingChange={(dragging) => {
+                  if (dragging && ref.current)
+                    ref.current.style.gridTemplateColumns = `minmax(0, 1fr) ${width}px`;
+                  setDrag(dragging ? { project, width } : null);
+                }}
               />
             )}
             <div className="flex min-h-0 w-full justify-end overflow-hidden border-l border-line">

@@ -32,6 +32,7 @@ function run(command, args, options = {}) {
 
 const results = await Promise.allSettled([
   run(process.execPath, workflowArgs, { env: workflowEnv }),
+  run(process.execPath, ["scripts/build-presentation.mjs"]),
   run("npm run ops:fetch", [], { shell: true }),
   ciRelease
     ? run(process.execPath, ["node_modules/vite/bin/vite.js", "build"])

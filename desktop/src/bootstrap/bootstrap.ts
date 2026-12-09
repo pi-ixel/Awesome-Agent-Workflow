@@ -12,6 +12,7 @@ import type { WorkbenchService } from "../plugins/workbench/service.ts";
 import * as agentsPlugin from "../plugins/agents/index.ts";
 import * as workbenchPlugin from "../plugins/workbench/index.ts";
 import * as documentsPlugin from "../plugins/documents/index.ts";
+import * as officePlugin from "../plugins/office/index.ts";
 import * as tracePlugin from "../plugins/trace/index.ts";
 import * as gitPlugin from "../plugins/git/index.ts";
 import * as terminalPlugin from "../plugins/terminal/index.ts";
@@ -91,6 +92,7 @@ export function createDesktopRuntime(
         startBackground: startProjectBackground,
       });
       await context.plugin(documentsPlugin);
+      await context.plugin(officePlugin);
       await context.plugin(tracePlugin);
       await context.plugin(gitPlugin);
       await context.plugin(terminalPlugin, {

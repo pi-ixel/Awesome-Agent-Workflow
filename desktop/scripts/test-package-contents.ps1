@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][string]$Portable,
     [Parameter(Mandatory)][string]$Frontend,
-    [string]$SevenZip = '7z'
+    [string]$SevenZip = '7z',
+    [string]$OpsSidecar,
+    [string]$SlidesBinary
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,11 +20,61 @@ function Assert-CleanPaths([string]$Source, [string[]]$Paths) {
     }
 }
 
+function Get-ArchiveEntrySHA256([string]$Archive, [string]$Entry) {
+    $info = [System.Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $SevenZip
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    foreach ($argument in @('x', '-so', '-bsp0', '--', $Archive, $Entry)) {
+        $info.ArgumentList.Add($argument)
+    }
+    $process = [System.Diagnostics.Process]::Start($info)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $algorithm.ComputeHash($process.StandardOutput.BaseStream)
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw "Cannot extract $Entry from $Archive" }
+        return [Convert]::ToHexString($hash)
+    } finally {
+        $algorithm.Dispose()
+        $process.Dispose()
+    }
+}
+
+$builtSidecarHash = if ($OpsSidecar) {
+    (Get-FileHash -LiteralPath $OpsSidecar -Algorithm SHA256).Hash
+}
+$builtSlidesHash = if ($SlidesBinary) {
+    (Get-FileHash -LiteralPath $SlidesBinary -Algorithm SHA256).Hash
+}
 foreach ($archive in @($setup, (Get-Item -LiteralPath $Portable))) {
     $listing = & $SevenZip l -ba -slt -- $archive.FullName
     if ($LASTEXITCODE -ne 0) { throw "Cannot inspect $($archive.Name)" }
     $entries = @($listing | Where-Object { $_ -like 'Path = *' } | ForEach-Object { $_.Substring(7) })
     if (-not ($entries -match '(^|[/\\])desktop\.exe$')) { throw "Missing desktop.exe in $($archive.Name)" }
+    foreach ($workflowEntry in @('workflow_service\.exe', 'question-tracker\.exe', 'workflows[/\\][^/\\]+[/\\]workflow\.yaml')) {
+        if (-not ($entries -match "(^|[/\\])workflow-engine[/\\]$workflowEntry$")) {
+            throw "Missing workflow-engine resource ($workflowEntry) in $($archive.Name)"
+        }
+    }
+    $editors = @($entries -match '(^|[/\\])aaw-slides\.exe$')
+    if ($editors.Count -ne 1 -or $editors[0] -notmatch '(^|[/\\])presentation[/\\]aaw-slides\.exe$') {
+        throw "Expected exactly one presentation/aaw-slides.exe in $($archive.Name)"
+    }
+    if ($builtSlidesHash -and
+        (Get-ArchiveEntrySHA256 $archive.FullName $editors[0]) -cne $builtSlidesHash) {
+        throw "PPTX editor in $($archive.Name) does not match the staged build"
+    }
+    if ($builtSidecarHash) {
+        $sidecars = @($entries -match '(^|[/\\])ops-sidecar\.exe$')
+        if ($sidecars.Count -ne 1 -or $sidecars[0] -notmatch '(^|[/\\])ops-sidecar[/\\]ops-sidecar\.exe$') {
+            throw "Expected exactly one ops-sidecar/ops-sidecar.exe in $($archive.Name)"
+        }
+        if ((Get-ArchiveEntrySHA256 $archive.FullName $sidecars[0]) -cne $builtSidecarHash) {
+            throw "Ops sidecar in $($archive.Name) does not match the staged build"
+        }
+    }
     Assert-CleanPaths $archive.Name $entries
     Write-Output "$($archive.Name): $($archive.Length) bytes"
 }

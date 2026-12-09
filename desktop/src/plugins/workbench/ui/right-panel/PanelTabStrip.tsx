@@ -297,41 +297,40 @@ export function PanelTabStrip({
       );
       return;
     }
+    let previousOverflow: boolean | undefined;
+    let previousEdges: { left: boolean; right: boolean } | undefined;
     const updateOverflowState = (): void => {
+      const viewportWidth = viewport.clientWidth;
       const maxScrollLeft = Math.max(
         0,
-        viewport.scrollWidth - viewport.clientWidth,
+        viewport.scrollWidth - viewportWidth,
       );
-      const addButton = viewport.parentElement?.querySelector<HTMLElement>(
-        "[data-side-pane-add-trigger]",
-      );
-      const addButtonWidth = addButton?.getBoundingClientRect().width ?? 0;
+      const addButton = addTabRef.current;
+      const scrollLeft = viewport.scrollLeft;
       const isOverflowing = resolveTabsOverflow({
         addButtonInside: Boolean(addButton && content.contains(addButton)),
-        addButtonWidth,
+        addButtonWidth: addButton?.getBoundingClientRect().width ?? 0,
         tabCount: tabs.length,
-        viewportWidth: viewport.clientWidth,
+        viewportWidth,
       });
-      setOverflowing(isOverflowing);
-      setMaskEdges((current) => {
-        const next = {
-          left: isOverflowing && viewport.scrollLeft > 1,
-          right: isOverflowing && viewport.scrollLeft < maxScrollLeft - 1,
-        };
-        if (current.left === next.left && current.right === next.right) {
-          return current;
-        }
-        return next;
-      });
+      const left = isOverflowing && scrollLeft > 1;
+      const right = isOverflowing && scrollLeft < maxScrollLeft - 1;
+      if (previousOverflow !== isOverflowing) {
+        previousOverflow = isOverflowing;
+        setOverflowing(isOverflowing);
+      }
+      if (previousEdges?.left !== left || previousEdges?.right !== right) {
+        previousEdges = { left, right };
+        setMaskEdges(previousEdges);
+      }
     };
     // RAF 去抖合并 resize 批次（ZCode :680-689）
     let rafId: number | null = null;
-    let latestCallback = updateOverflowState;
     const debouncedUpdate = (): void => {
       if (rafId !== null) return;
       rafId = requestAnimationFrame(() => {
         rafId = null;
-        latestCallback();
+        updateOverflowState();
       });
     };
     updateOverflowState();
@@ -346,10 +345,7 @@ export function PanelTabStrip({
         if (rafId !== null) cancelAnimationFrame(rafId);
       };
     }
-    const resizeObserver = new ResizeObserver(() => {
-      latestCallback = updateOverflowState;
-      debouncedUpdate();
-    });
+    const resizeObserver = new ResizeObserver(debouncedUpdate);
     resizeObserver.observe(viewport);
     resizeObserver.observe(content);
     window.addEventListener("resize", debouncedUpdate);

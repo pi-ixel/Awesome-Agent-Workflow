@@ -293,6 +293,7 @@ export interface EmbeddedSessionProps {
 }
 
 export interface ProjectConversation {
+  readonly promptSkills?: import("./composer/promptSkills.ts").PromptSkills;
   readonly foreground: ProjectForeground;
   readonly expansion: ConversationExpansion;
   readonly statusView: ReadonlySnapshot<SessionStatusViewState>;

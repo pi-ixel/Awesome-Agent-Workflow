@@ -242,7 +242,10 @@ export function apply(ctx: Context): void {
   });
 
   const unregisterFiles = ctx.host.registerRemoteDocumentFiles(
-    createRemoteDocumentFileProvider(service),
+    createRemoteDocumentFileProvider({
+      ...service,
+      startBinaryRead: () => sidecar.ensureStarted(),
+    }),
   );
   const unregisterGit = ctx.host.registerRemoteGit(
     createRemoteGitProvider(service),

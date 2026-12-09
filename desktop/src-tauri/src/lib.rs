@@ -43,6 +43,7 @@ mod tray;
 mod usage_statistics;
 mod visual_guide;
 mod workflow_service;
+mod presentation_service;
 mod ops_service;
 
 use tauri::{Emitter, Manager};
@@ -103,6 +104,7 @@ pub fn run() {
         .manage(tools::ToolsHost::default())
         .manage(tools::launcher::LauncherState::default())
         .manage(workflow_service::WorkflowHost::default())
+        .manage(presentation_service::PresentationHost::default())
         .manage(ops_service::OpsHost::default())
         .manage(visual_guide::VisualGuideHost::default())
         .manage(task_board_tools::TaskBoardToolsHost::default())
@@ -472,7 +474,10 @@ pub fn run() {
             workflow_service::workflow_service_running,
             workflow_service::workflow_service_write,
             workflow_service::workflow_service_host_frame_response,
-            workflow_service::workflow_service_shutdown
+            workflow_service::workflow_service_shutdown,
+            presentation_service::presentation_open,
+            presentation_service::presentation_open_remote,
+            presentation_service::presentation_release
         ])
         .on_window_event(|window, event| {
             // 关闭守卫的 Rust 半边：CloseRequested 一律拦下转交前端——

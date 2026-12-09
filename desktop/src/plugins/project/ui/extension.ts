@@ -48,6 +48,7 @@ export interface ProjectSlashEntry {
   readonly id: string;
   readonly label: string;
   readonly description: string;
+  readonly insertText?: string;
   /** 条目前的图标（同技能行的位置）；给了图标时不再在名称前加「/」。 */
   readonly Icon?: ComponentType<{ readonly className?: string }>;
   /** 选中即执行；发送对象（给了 submit）不用它。 */

@@ -1,0 +1,130 @@
+diff --git a/pkg/opssidecar/project_browse.go b/pkg/opssidecar/project_browse.go
+index 6c5b03f..1193d56 100644
+--- a/pkg/opssidecar/project_browse.go
++++ b/pkg/opssidecar/project_browse.go
+@@ -18,6 +18,7 @@ import (
+ )
+ 
+ const (
++	maxProjectBinaryBytes      = 32 * 1024 * 1024
+ 	defaultProjectListLimit    = 2000
+ 	defaultProjectPreviewBytes = 512 * 1024
+ 	defaultProjectImageBytes   = 4 * 1024 * 1024
+@@ -260,6 +261,57 @@ func imageMimeForPath(p string) string {
+ 	}
+ }
+ 
++func (s *Service) handleProjectFSBinary(req Request) (Response, bool) {
++	var params struct {
++		ConnectionID string `json:"connectionId"`
++		Path         string `json:"path"`
++		MaxBytes     int64  `json:"maxBytes,omitempty"`
++	}
++	if err := json.Unmarshal(req.Params, &params); err != nil ||
++		strings.TrimSpace(params.ConnectionID) == "" || cleanRemotePath(params.Path) == "" {
++		return invalidParams(req.ID, "connectionId 与 path 必填"), false
++	}
++	limit := params.MaxBytes
++	if limit < 0 || limit > maxProjectBinaryBytes {
++		return invalidParams(req.ID, "maxBytes 超出允许范围"), false
++	}
++	if limit == 0 {
++		limit = maxProjectBinaryBytes
++	}
++	target := cleanRemotePath(params.Path)
++	var content []byte
++	unsupported := errors.New("目标不是普通文件或超过二进制预览上限")
++	err := s.withProjectSFTP(params.ConnectionID, func(client *sftp.Client) error {
++		info, err := client.Stat(target)
++		if err != nil {
++			return err
++		}
++		if !info.Mode().IsRegular() || info.Size() > limit {
++			return unsupported
++		}
++		file, err := client.Open(target)
++		if err != nil {
++			return err
++		}
++		defer file.Close()
++		content, err = io.ReadAll(io.LimitReader(file, limit+1))
++		if err != nil {
++			return err
++		}
++		if int64(len(content)) > limit {
++			return unsupported
++		}
++		return nil
++	})
++	if errors.Is(err, unsupported) {
++		return errorResponse(req.ID, CodeUnsupported, err.Error(), ""), false
++	}
++	if err != nil {
++		return classifyProjectFSError(req.ID, err), false
++	}
++	return okResponse(req.ID, map[string]any{"base64": base64.StdEncoding.EncodeToString(content), "bytes": len(content)}), false
++}
++
+ func (s *Service) handleProjectFSPreview(req Request) (Response, bool) {
+ 	var params struct {
+ 		ConnectionID string `json:"connectionId"`
+diff --git a/pkg/opssidecar/project_test.go b/pkg/opssidecar/project_test.go
+index 7e016aa..5b52546 100644
+--- a/pkg/opssidecar/project_test.go
++++ b/pkg/opssidecar/project_test.go
+@@ -315,6 +315,30 @@ func TestProjectConnections_TOFU_Mismatch_And_MultiAccountIsolation(t *testing.T
+ 		t.Fatalf("expected unsupported error for binary file, got %+v", binResp)
+ 	}
+ 
++	binaryPath := aliceHome + "/app/bin.dat"
++	binary := mustDataMap(t, callRPC(t, svc, MethodProjectFSBinary, map[string]any{
++		"connectionId": aliceID, "path": binaryPath, "maxBytes": 3,
++	}))
++	if binary["base64"] != "AAEC" || binary["bytes"] != float64(3) {
++		t.Fatalf("expected all binary bytes, got %+v", binary)
++	}
++	for _, test := range []struct {
++		connection, path string
++		limit            int
++		code             string
++	}{
++		{aliceID, binaryPath, 2, CodeUnsupported},
++		{aliceID, aliceHome + "/app", 0, CodeUnsupported},
++		{bobID, bobHome + "/app/bin.dat", 0, CodeNotFound},
++	} {
++		failed := callRPC(t, svc, MethodProjectFSBinary, map[string]any{
++			"connectionId": test.connection, "path": test.path, "maxBytes": test.limit,
++		})
++		if failed.OK || failed.Error == nil || failed.Error.Code != test.code {
++			t.Fatalf("expected %s reading %s, got %+v", test.code, test.path, failed)
++		}
++	}
++
+ 	// 递归文件列表跳过 .git。
+ 	filesResp := mustDataMap(t, callRPC(t, svc, MethodProjectFSListFiles, map[string]any{
+ 		"connectionId": aliceID,
+diff --git a/pkg/opssidecar/protocol.go b/pkg/opssidecar/protocol.go
+index 7165c83..a5d28b1 100644
+--- a/pkg/opssidecar/protocol.go
++++ b/pkg/opssidecar/protocol.go
+@@ -110,6 +110,7 @@ const (
+ 	MethodProjectFSList           = "project/fs-list"
+ 	MethodProjectFSStat           = "project/fs-stat"
+ 	MethodProjectFSPreview        = "project/fs-preview"
++	MethodProjectFSBinary         = "project/fs-binary"
+ 	MethodProjectFSListFiles      = "project/fs-list-files"
+ 	MethodProjectFSRead           = "project/fs-read"
+ 	MethodProjectFSWrite          = "project/fs-write"
+diff --git a/pkg/opssidecar/service.go b/pkg/opssidecar/service.go
+index 501912f..a60ea06 100644
+--- a/pkg/opssidecar/service.go
++++ b/pkg/opssidecar/service.go
+@@ -493,6 +493,8 @@ func (s *Service) handle(req Request) (resp Response, exit bool) {
+ 		return s.handleProjectFSStat(req)
+ 	case MethodProjectFSPreview:
+ 		return s.handleProjectFSPreview(req)
++	case MethodProjectFSBinary:
++		return s.handleProjectFSBinary(req)
+ 	case MethodProjectFSListFiles:
+ 		return s.handleProjectFSListFiles(req)
+ 	case MethodProjectFSRead:

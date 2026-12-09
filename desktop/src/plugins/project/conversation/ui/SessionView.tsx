@@ -520,6 +520,19 @@ export function SessionView({
     extension?.slashEntries,
     (state) => state ?? NO_EXTENSION_ENTRIES,
   );
+  const promptSkills = useRegisteredSnapshot(
+    projectView?.project.conversation.promptSkills,
+    (state) => state,
+  );
+  const slashEntries = useMemo(() => [
+    ...extensionEntries,
+    ...(promptSkills ?? []).map(({ command, description }) => ({
+      id: `builtin-skill:${command}`,
+      label: command,
+      description,
+      insertText: `/${command}`,
+    })),
+  ], [extensionEntries, promptSkills]);
   const quickAction =
     extensionAction && contextPath
       ? { label: extensionAction.label, run: () => extensionAction.run(contextPath) }
@@ -643,20 +656,6 @@ export function SessionView({
     };
   }, [findOpen, findQuery, findActiveIndex, findIndex, findMatchedItemIds, messageStreamMode]);
   const footerRef = useRef<HTMLDivElement | null>(null);
-  // 消息流的原生滚动条占位也同步给底部，标准/宽/全宽均沿同一边界居中。
-  useLayoutEffect(() => {
-    const scroll = scrollRef.current;
-    const footer = footerRef.current;
-    if (!scroll || !footer) return;
-    const align = (): void => {
-      footer.style.paddingRight = `${scroll.offsetWidth - scroll.clientWidth}px`;
-    };
-    align();
-    const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(align);
-    observer?.observe(scroll);
-    return () => observer?.disconnect();
-  }, []);
   const [visibleCount, setVisibleCount] = useState(WINDOW_CHUNK);
   // 渐进上屏：首帧只挂尾部少量回合（视口在底部），其余用 rAF 分批补完。
   // 首次加载的 reconcile 从「150 条一帧做完」变成「头部立刻可见，后台追赶」。
@@ -803,10 +802,14 @@ export function SessionView({
   const syncActiveQuery = useCallback((): void => {
     const scroll = scrollRef.current;
     if (!scroll) return;
+    const anchor = queryAnchorRef.current;
+    if (queries.length < 2 && !anchor) {
+      setActiveQueryId(queries[0]?.id ?? null);
+      return;
+    }
     const positions = Array.from(
       scroll.querySelectorAll<HTMLElement>("[data-query-id]"),
     ).map((node) => ({ id: node.dataset.queryId ?? "", top: node.offsetTop }));
-    const anchor = queryAnchorRef.current;
     const anchored = navigationPausedRef.current && anchor
       ? positions.find(position => position.id === anchor.id)
       : undefined;
@@ -1016,6 +1019,7 @@ export function SessionView({
       if (viewport === layout?.viewport && height === layout.height) return;
       lastAnchorLayoutRef.current = { viewport, height };
       if (!followingRef.current || getActiveUserScrollIntent() === "awayFromBottom") return;
+      if (Math.abs(element.scrollTop - Math.max(0, height - viewport)) < 1) return;
       markLayoutScrollGuard();
       markProgrammaticScroll();
       element.scrollTop = height;
@@ -1063,7 +1067,9 @@ export function SessionView({
     if (!scroll || !footer) return;
     const align = () => {
       const inset = Math.max(0, scroll.offsetWidth - scroll.clientWidth) / 2;
-      footer.style.paddingInline = `${inset}px`;
+      const padding = `${inset}px`;
+      if (footer.style.paddingInline !== padding)
+        footer.style.paddingInline = padding;
     };
     align();
     if (typeof ResizeObserver === "undefined") return;
@@ -1470,7 +1476,7 @@ export function SessionView({
                       skillCandidates={skillCandidates}
                       resolveSlashSkills={resolveSlashSkills}
                       skillWorkspace={projectFolderPath(contextPath ?? activePath ?? "") || null}
-                      extensionEntries={extensionEntries}
+                      extensionEntries={slashEntries}
                       extensionGroup={extension?.slashGroup}
                       openDiagnostics={openDiagnostics}
                       isAgentRunning={isAgentRunning}

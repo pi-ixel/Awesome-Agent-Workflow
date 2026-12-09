@@ -35,6 +35,7 @@ import type {
 } from "../types.ts";
 import type {
   ProjectService,
+  ProjectConversation,
   ProjectWorkspace,
   ProjectSessions,
 } from "../service.ts";
@@ -70,6 +71,7 @@ interface ProjectSessionView {
 
 /** 项目操作与现有会话资源之间的装配端口。 */
 export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
+  Pick<ProjectConversation, "promptSkills"> &
   Pick<
     ProjectSessions,
     | "renameSession"
@@ -319,6 +321,7 @@ export class DesktopProject {
         runtimeDebugSnapshot: this.runtimeDebugSnapshot.bind(this),
       },
       conversation: {
+        promptSkills: this.operations.promptSkills,
         foreground: foregroundOwner.snapshot,
         expansion: this.expansion,
         statusView: this.statusViewOwner.view,

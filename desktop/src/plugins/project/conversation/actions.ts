@@ -37,9 +37,11 @@ import {
 } from "./queuedPrompt.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
 import { isRelatedScopeBlocked } from "../sessions/relatedProjects.ts";
+import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 
 interface SessionActionContext {
   get: () => SessionStoreState;
+  prepareSkillPrompt?: (text: string, isCurrent: () => boolean) => Promise<PreparedSkillPrompt> | undefined;
   persistSteer?: () => Promise<void>;
   settleAnnotation(this: void, text: string, failed: boolean): void;
   set: StoreApi<SessionStoreState>["setState"];
@@ -559,7 +561,17 @@ export function createSessionActions(
             generation, binding, sessionId: get().activeSessionId, delivery, progress: false,
           };
         } : beforeDispatch;
-        const wireText = trimmed || imageFallbackText;
+        const sendWire = (wireText: string | undefined) => {
+          if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
+          if (attachments.length) {
+            const blocks: readonly ContentBlock[] = [
+              ...(wireText ? [{ type: "text", text: wireText } as const] : []),
+              ...attachments,
+            ];
+            return markDispatch ? binding.promptBlocks!(blocks, markDispatch) : binding.promptBlocks!(blocks);
+          }
+          return markDispatch ? binding.prompt(wireText ?? "", markDispatch) : binding.prompt(wireText ?? "");
+        };
         if (get().firstPromptPending) {
           startsAtZero =
             get().hasCumulativePromptUsage === true && !context.replaying;
@@ -578,14 +590,17 @@ export function createSessionActions(
             break;
           }
         }
-        if (attachments.length) {
-          const blocks: readonly ContentBlock[] = [
-            ...(wireText ? [{ type: "text", text: wireText } as const] : []),
-            ...attachments,
-          ];
-          return markDispatch ? binding.promptBlocks!(blocks, markDispatch) : binding.promptBlocks!(blocks);
-        }
-        return markDispatch ? binding.prompt(trimmed, markDispatch) : binding.prompt(trimmed);
+        const canDispatchSkill = () => isCurrent() && !first?.stopped && !context.cancelledByUser;
+        const prepared = trimmed ? context.prepareSkillPrompt?.(trimmed, canDispatchSkill) : undefined;
+        if (!prepared) return sendWire(trimmed || imageFallbackText);
+        return prepared.then(async ({ text, release }) => {
+          try {
+            if (!canDispatchSkill()) throw new Error("已停止发送");
+            return await sendWire(text);
+          } finally {
+            await release?.().catch(() => {});
+          }
+        });
       };
       const send = (beforeDispatch?: () => void) => {
         get().turnChanges?.recordSubmission();

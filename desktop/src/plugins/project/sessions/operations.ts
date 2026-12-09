@@ -19,6 +19,7 @@ export function projectOperationsFrom(
   workspace: ProjectSessionDependencies["workspace"],
 ): ProjectOperations {
   return {
+    promptSkills: coordinator.promptSkills,
     registerProject: (path, folders) =>
       workspace.getState().registerProject(path, folders),
     beginDraft: coordinator.beginDraftWorkspace,

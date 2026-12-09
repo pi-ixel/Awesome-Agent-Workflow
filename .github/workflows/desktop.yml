@@ -316,6 +316,25 @@ jobs:
         if: matrix.suite == 'workflow'
         run: npm run workflow:build:debug
 
+      - name: Set up Go for the ops-sidecar
+        if: matrix.suite == 'native'
+        uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+        with:
+          go-version: "1.25.0"
+          cache: false
+
+      - name: Build and test the ops-sidecar
+        if: matrix.suite == 'native'
+        run: npm run ops:fetch -- --test
+
+      - name: Prepare presentation resources
+        if: matrix.suite == 'native'
+        run: npm run presentation:build:debug
+
+      - name: Presentation editor tests
+        if: matrix.suite == 'native'
+        run: cargo test --manifest-path prototypes/presentation/Cargo.toml --locked
+
       - name: Workflow engine tests
         if: matrix.suite == 'workflow'
         run: cargo test --manifest-path workflow-engine-rs/Cargo.toml --locked --no-fail-fast -- --skip real_icode
@@ -407,6 +426,13 @@ jobs:
         if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
         run: npm ci
 
+      - name: Set up Go for the ops-sidecar
+        if: env.CACHE_ONLY != 'true' || steps.rust_cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+        with:
+          go-version: "1.25.0"
+          cache: false
+
       - name: Validate Desktop version and tag
         id: version
         if: env.CACHE_ONLY != 'true'
@@ -485,13 +511,14 @@ jobs:
           $stem = "AAW-Desktop-$env:DESKTOP_VERSION-windows-x64"
           Copy-Item -LiteralPath $installers[0].FullName -Destination "$output/$stem-setup.exe"
           $portable = Join-Path $env:RUNNER_TEMP 'aaw-desktop-portable'
-          New-Item -ItemType Directory -Path "$portable/workflow-engine", "$portable/ops-sidecar" -Force | Out-Null
+          New-Item -ItemType Directory -Path "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation" -Force | Out-Null
           Copy-Item -LiteralPath "$release/desktop.exe" -Destination "$portable/desktop.exe"
-          Copy-Item -LiteralPath 'workflow-engine-rs/dist/workflow_service.exe' -Destination "$portable/workflow-engine/workflow_service.exe"
+          Get-ChildItem -LiteralPath 'workflow-engine-rs/dist' | Copy-Item -Destination "$portable/workflow-engine" -Recurse
           Copy-Item -LiteralPath 'ops-sidecar/dist/ops-sidecar.exe' -Destination "$portable/ops-sidecar/ops-sidecar.exe"
-          Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar" -DestinationPath "$output/$stem-portable.zip"
+          Copy-Item -LiteralPath 'prototypes/presentation/dist/aaw-slides.exe' -Destination "$portable/presentation/aaw-slides.exe"
+          Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation" -DestinationPath "$output/$stem-portable.zip"
           "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
-          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Portable "$output/$stem-portable.zip" -Frontend dist
+          ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Portable "$output/$stem-portable.zip" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
