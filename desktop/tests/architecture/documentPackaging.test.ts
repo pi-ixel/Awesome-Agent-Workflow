@@ -20,8 +20,11 @@ it("桌面仅随包交付 Rust PPTX 编辑器并继续禁止旧转换运行时",
   expect(config.bundle.resources["../prototypes/presentation/dist/"]).toBe(
     "presentation/",
   );
-  expect(config.build.beforeBuildCommand).toContain(
-    "npm run presentation:build &&",
+  expect(config.build.beforeBuildCommand).toBe(
+    "node scripts/prepare-release-assets.mjs",
+  );
+  expect(readFileSync("scripts/prepare-release-assets.mjs", "utf8")).toContain(
+    'run(process.execPath, ["scripts/build-presentation.mjs"])',
   );
   expect(config.build.beforeDevCommand).toContain(
     "npm run presentation:build:debug &&",

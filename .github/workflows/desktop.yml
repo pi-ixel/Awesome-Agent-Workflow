@@ -333,6 +333,8 @@ jobs:
 
       - name: Presentation editor tests
         if: matrix.suite == 'native'
+        env:
+          RUST_MIN_STACK: '16777216'
         run: cargo test --manifest-path prototypes/presentation/Cargo.toml --locked
 
       - name: Workflow engine tests
@@ -516,8 +518,8 @@ jobs:
           Get-ChildItem -LiteralPath 'workflow-engine-rs/dist' | Copy-Item -Destination "$portable/workflow-engine" -Recurse
           Copy-Item -LiteralPath 'ops-sidecar/dist/ops-sidecar.exe' -Destination "$portable/ops-sidecar/ops-sidecar.exe"
           Copy-Item -LiteralPath 'prototypes/presentation/dist/aaw-slides.exe' -Destination "$portable/presentation/aaw-slides.exe"
-          Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation" -DestinationPath "$output/$stem-portable.zip"
           "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
+          Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation" -DestinationPath "$output/$stem-portable.zip"
           ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Portable "$output/$stem-portable.zip" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

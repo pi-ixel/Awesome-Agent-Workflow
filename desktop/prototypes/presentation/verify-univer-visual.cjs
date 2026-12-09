@@ -264,7 +264,7 @@ async function compare(page, editor, reference, powerpoint) {
     const [aaw, univer, native] = await Promise.all([
       inspect(editor), inspect(reference), powerpoint ? inspect(powerpoint) : null,
     ]);
-    const report = ({ data, ...result }) => result;
+    const report = (capture) => Object.fromEntries(Object.entries(capture).filter(([key]) => key !== "data"));
     const referenceDifference = difference(aaw, univer);
     const nativeDifference = native && difference(aaw, native);
     const categories = native && attribution(aaw, univer, native);

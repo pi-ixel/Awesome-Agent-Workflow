@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { spawn, execFile } = require("node:child_process");
+const { spawn, execFile, execFileSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { promisify } = require("node:util");
 const { once } = require("node:events");

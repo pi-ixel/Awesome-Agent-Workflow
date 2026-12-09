@@ -1508,7 +1508,7 @@ async function run() {
       assert.ok(ui.ok(), await ui.text());
       assert.equal(read(shape).textboxBody.anchor, "center");
       await page.waitForFunction(
-        (y) =>
+        () =>
           document.querySelector("#canvas .shape-text").getBoundingClientRect()
             .top +
             30 <
@@ -8055,7 +8055,7 @@ async function run() {
       assert.match(xml, /<c:rotY val="130"\/>/);
       assert.match(xml, /<c:depthPercent val="135"\/><c:rAngAx val="0"\/>/);
       const [firstSlice, secondSlice] = xml.match(/<c:dPt\b[\s\S]*?<\/c:dPt>/g);
-      assert.match(firstSlice, /<a:ln\b[^>]*w="31750"[\s\S]*?<a:srgbClr val="2266AA"[>\/]/);
+      assert.match(firstSlice, /<a:ln\b[^>]*w="31750"[\s\S]*?<a:srgbClr val="2266AA"[>/]/);
       assert.match(secondSlice, /<a:ln\b[^>]*><a:noFill\b/);
       assert.match(xml, /<a:sp3d\b[^>]*contourW="25400"/);
       const reopened = await restartDraft();
@@ -26750,7 +26750,6 @@ async function run() {
         ({ id }) => id === source.slides[0].layout,
       );
       const layout = source.layouts[index];
-      const layoutPath = `/slideLayout[${index + 1}]`;
       const masterPath = `/slideMaster[${source.masters.findIndex(({ id }) => id === layout.master) + 1}]`;
       const edges = (i) => cli("get", `/slide[${i}]`).background_edges;
       const shadow = (i) => cli("get", `/slide[${i}]`).background_inner_shadow;
@@ -26921,7 +26920,6 @@ async function run() {
         ({ id }) => id === source.slides[0].layout,
       );
       const layout = source.layouts[layoutIndex];
-      const layoutPath = `/slideLayout[${layoutIndex + 1}]`;
       const masterPath = `/slideMaster[${source.masters.findIndex(({ id }) => id === layout.master) + 1}]`;
       const patterns = () =>
         [1, 2, 3].map((i) => cli("get", `/slide[${i}]`).background_pattern);

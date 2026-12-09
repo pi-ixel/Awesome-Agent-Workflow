@@ -121,12 +121,23 @@ export default tseslint.config(
   },
   // 原型验收通过 Node 启动浏览器，页面回调使用浏览器全局。
   {
-    files: ["prototypes/presentation/verify-*.cjs"],
+    files: ["prototypes/presentation/verify-*.{cjs,mjs}"],
     languageOptions: {
       globals: globals.browser,
     },
     rules: {
       "@typescript-eslint/no-require-imports": "off",
+    },
+  },
+  // Playwright 回调读取嵌入式编辑器脚本提供的状态。
+  {
+    files: ["prototypes/presentation/verify-{ui,native-presentation}.cjs"],
+    languageOptions: {
+      globals: {
+        state: "readonly", page: "readonly", objectNumber: "readonly",
+        groupScene: "readonly", projectShape: "readonly", chartGraphic: "readonly",
+        runInputs: "readonly", inputs: "readonly", portPosition: "readonly",
+      },
     },
   },
   // The installer visual prototype runs in a browser, without a native bridge.
