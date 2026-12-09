@@ -287,6 +287,44 @@ test("capture workflow canvas fixture", async ({ page }) => {
   });
 });
 
+test("节点摘要不依赖 Flex 默认拉伸即可在卡片内截断", async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 760 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/tests/visual/workflowFixture.html");
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--ui-font-size", "20px");
+  });
+  await page.getByRole("button", { name: /展开步骤/ }).first().click();
+  const card = page.locator('.wf-step[data-site="design"]');
+  const summary = card.locator(".wf-does");
+  await expect(summary).toBeVisible();
+
+  // 模拟摘要失去纵向 Flex 容器的默认拉伸。
+  await page.addStyleTag({
+    content: ".wf-step-main { align-items: flex-start; }",
+  });
+  const geometry = await summary.evaluate((el) => ({
+    available: el.clientWidth,
+    full: el.scrollWidth,
+    overhang:
+      el.getBoundingClientRect().right -
+      el.closest(".wf-step")!.getBoundingClientRect().right,
+  }));
+  expect(geometry.overhang).toBeLessThanOrEqual(0);
+  expect(geometry.full).toBeGreaterThan(geometry.available);
+  await expect(summary).toHaveCSS("text-overflow", "ellipsis");
+  await expect(summary).toHaveCSS("overflow-x", "hidden");
+  await expect(summary).toHaveAttribute(
+    "data-hint",
+    "查证项目与问题池 · 形成设计并自检",
+  );
+
+  // 摘要自身的裁剪失效时，内容区仍保留裁剪边界。
+  await page.addStyleTag({ content: ".wf-does { overflow: visible; }" });
+  await expect(summary).toHaveCSS("overflow-x", "visible");
+  await expect(card.locator(".wf-step-main")).toHaveCSS("overflow-x", "hidden");
+});
+
 test("窄面板大字号时可打开指定轮次，详情操作在面板内换行", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
   await page.goto("/tests/visual/workflowFixture.html?inspector");
