@@ -4407,7 +4407,7 @@ fn pptx_theme_paint_preserves_the_native_style_after_undo_and_restart() -> Resul
     let mut source = zip::ZipArchive::new(Cursor::new(blank))?;
     let mut fixture = ZipWriter::new(Cursor::new(Vec::new()));
     let slide_path = "ppt/slides/slide1.xml";
-    let shape = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Themed"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:style><a:lnRef idx="2"><a:schemeClr val="accent3"><a:shade val="15000"/></a:schemeClr></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef></p:style></p:sp>"#;
+    let shape = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Themed"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:style><a:lnRef idx="2"><a:schemeClr val="accent3"><a:shade val="15000"/><a:lumMod val="65000"/><a:lumOff val="35000"/></a:schemeClr></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef></p:style></p:sp>"#;
     for i in 0..source.len() {
         let mut part = source.by_index(i)?;
         let mut xml = String::new();
@@ -4431,7 +4431,11 @@ fn pptx_theme_paint_preserves_the_native_style_after_undo_and_restart() -> Resul
     assert_eq!(before.fill.as_deref(), Some("#008576"));
     let stroke_binding = PaintBinding::Scheme {
         name: "accent3".into(),
-        tones: vec![Tone::Shade(15000)],
+        tones: vec![
+            Tone::Shade(15000),
+            Tone::Transform { name: "lumMod".into(), value: Some(65000) },
+            Tone::Transform { name: "lumOff".into(), value: Some(35000) },
+        ],
     };
     assert_eq!(before.line_binding.as_ref(), Some(&stroke_binding));
     assert_eq!(before.line_width, 2.);
@@ -4449,12 +4453,13 @@ fn pptx_theme_paint_preserves_the_native_style_after_undo_and_restart() -> Resul
         ],
     )?;
     assert_eq!(fs::read(&path)?, original);
+    let edited_binding = draft.shape(&id)?.geometry.as_ref().unwrap().line_binding.clone();
     let revision = draft.rev;
     draft.save()?;
     draft.checkpoint(&checkpoint)?;
     let mut reopened = Draft::open(&path)?;
     let styled = reopened.shape(&id)?.geometry.as_ref().unwrap();
-    assert_eq!(styled.line_binding.as_ref(), Some(&stroke_binding));
+    assert_eq!(styled.line_binding, edited_binding);
     assert_eq!(styled.line_opacity, 0.75);
     assert_eq!(styled.fill_binding, None);
     reopened.recover(&checkpoint)?;
@@ -9527,5 +9532,52 @@ fn page_size_is_one_recoverable_edit_for_shapes_groups_and_tables() -> Result<()
     let keep_x = keep.shape(&top)?.x;
     keep.resize_deck(keep.rev, width, height, false, "用户")?;
     assert_eq!(keep.shape(&top)?.x, keep_x);
+    Ok(())
+}
+
+#[test]
+fn import_warning_preserves_opaque_object_and_allows_unrelated_text_edit() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("mixed.pptx");
+    let mut draft = Draft::create(&path)?;
+    draft.insert_text_box(0, 0, None, "Before".into(), "用户")?;
+    draft.save()?;
+    let slide = "ppt/slides/slide1.xml";
+    let original = fs::read(&path)?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(&original))?;
+    let opaque = r#"<p:sp><p:nvSpPr><p:cNvPr id="128" name="Unsupported"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:effectLst><a:glow rad="10000"><a:srgbClr val="FF0000"/></a:glow></a:effectLst></p:spPr></p:sp>"#;
+    use std::io::Read as _;
+    let mut fixture = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let mut part = archive.by_index(index)?;
+        if part.name() == slide {
+            let mut xml = String::new();
+            part.read_to_string(&mut xml)?;
+            fixture.start_file(slide, SimpleFileOptions::default())?;
+            fixture.write_all(xml.replace("</p:spTree>", &format!("{opaque}</p:spTree>")).as_bytes())?;
+        } else {
+            fixture.raw_copy_file(part)?;
+        }
+    }
+    let original = fixture.finish()?.into_inner();
+    fs::write(&path, &original)?;
+
+    let mut draft = Draft::open(&path)?;
+    assert_eq!(draft.deck.warnings.len(), 1);
+    let blocked = format!("{slide}#128");
+    assert!(draft.remove_object(&blocked, draft.rev, "用户").is_err());
+    let shape = draft.deck.slides[0].shapes.iter().find(|shape| shape.text == "Before").unwrap();
+    draft.replace_text_flow(&shape.id.clone(), 0..6, shape.version, "After", "用户")?;
+    assert_eq!(fs::read(&path)?, original);
+    draft.save()?;
+
+    let saved = fs::read(&path)?;
+    let mut zip = zip::ZipArchive::new(Cursor::new(&saved))?;
+    let mut xml = String::new();
+    zip.by_name(slide)?.read_to_string(&mut xml)?;
+    assert!(xml.contains(opaque));
+    let reopened = Draft::open(&path)?;
+    assert_eq!(reopened.deck.warnings, draft.deck.warnings);
+    assert!(reopened.deck.slides[0].shapes.iter().any(|shape| shape.text == "After"));
     Ok(())
 }

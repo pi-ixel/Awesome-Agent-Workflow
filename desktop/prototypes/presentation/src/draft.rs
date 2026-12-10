@@ -1568,6 +1568,23 @@ impl Draft {
         self.history = saved.history;
         Ok(())
     }
+    fn require_preserved_imports(&self, target: Option<&str>) -> Result<()> {
+        let limits = &self.deck.import_restrictions;
+        let conflicts = match target {
+            None => !limits.is_empty(),
+            Some(id) => {
+                let page = id.split_once('#').map_or(id, |(page, _)| page);
+                let object = id.split_once("/cell[").map_or(id, |(parent, _)| parent);
+                limits.get(page).is_some_and(|entries| {
+                    id == page || entries.contains(&None)
+                        || entries.iter().flatten().any(|entry| entry == object)
+                })
+            }
+        };
+        ensure!(!conflicts, "此操作可能改写暂未支持的 PPTX 内容");
+        Ok(())
+    }
+
     pub fn shape(&self, id: &str) -> Result<&Shape> {
         self.deck
             .slides
@@ -1658,9 +1675,9 @@ impl Draft {
         mut spec: crate::pptx::TableSpec,
         actor: &str,
     ) -> Result<String> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         self.validate_insertion(version, placement)?;
         let slide = self.deck.slides.get(page).context("页号越界")?;
+        self.require_preserved_imports(Some(&slide.id))?;
         let slot = if let Some(selector) = spec.placeholder.as_deref() {
             ensure!(placement.is_none(), "占位符表格沿用槽位的叠放顺序");
             let layout_version = spec
@@ -1740,7 +1757,6 @@ impl Draft {
         operation: crate::pptx::TableOp,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let table = self.table(id)?;
         ensure!(
             table.structure_version == version,
@@ -2286,7 +2302,6 @@ impl Draft {
         }
     }
     pub fn set(&mut self, actor: &str, changes: &[Change]) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(!changes.is_empty(), "空修改");
         let topology = changes
             .iter()
@@ -3143,6 +3158,18 @@ impl Draft {
             }),
             "请从画布或 CLI 单独调整占位符位置"
         );
+        for (id, _, _, _) in &values {
+            self.require_preserved_imports(Some(id))?;
+        }
+        for (table, _) in &tables {
+            self.require_preserved_imports(Some(&table.id))?;
+        }
+        if let Some(grouping) = &grouping {
+            self.require_preserved_imports(Some(&grouping.slide))?;
+        }
+        if page_size.is_some() {
+            self.require_preserved_imports(None)?;
+        }
         let mut note_updates = Vec::with_capacity(notes.len());
         for edit in &mut notes {
             let note = self.prepare_notes(&edit.slide, edit.after.clone(), self.rev + 1)?;
@@ -3261,7 +3288,6 @@ impl Draft {
         self.set(actor, &changes)
     }
     pub fn move_slide(&mut self, id: &str, to: usize, version: u64, actor: &str) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(version == self.order_version, "页面顺序已更改，请重新读取");
         let from = self
             .deck
@@ -3486,9 +3512,9 @@ impl Draft {
         version: u64,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(version == self.order_version, "页序已更改，请重新读取");
         let slide = self.deck.slides.get(source).context("页号越界")?;
+        if !blank { self.require_preserved_imports(Some(&slide.id))?; }
         ensure!(at <= self.deck.slides.len(), "插页位置越界");
         let base = self.additions.iter().find(|a| a.id == slide.id);
         let template = base.map_or(&slide.id, |s| &s.template).clone();
@@ -3581,10 +3607,10 @@ impl Draft {
         Ok(())
     }
     pub fn remove_slide(&mut self, at: usize, version: u64, actor: &str) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(version == self.order_version, "页序已更改，请重新读取");
         ensure!(at < self.deck.slides.len(), "页号越界");
         ensure!(self.deck.slides.len() > 1, "请保留至少一页幻灯片");
+        self.require_preserved_imports(Some(&self.deck.slides[at].id))?;
         let slide = self.deck.slides.remove(at);
         let id = slide.id.clone();
         self.removed.push(slide);
@@ -3674,7 +3700,6 @@ impl Draft {
         actor: &str,
     ) -> Result<()> {
         ensure!(version == self.rev, "草稿版本已改变，请重新读取");
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let shape = self.shape(id)?;
         ensure!(shape.editable, "此图表只读");
         let chart = shape.chart.as_ref().context("需要图表对象")?;
@@ -3691,7 +3716,6 @@ impl Draft {
         actor: &str,
     ) -> Result<usize> {
         ensure!(version == self.rev, "草稿版本已改变，请重新读取");
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let shape = self.shape(id)?;
         ensure!(shape.editable, "此图表只读");
         let mut next = shape.chart.clone().context("需要图表对象")?;
@@ -3871,7 +3895,9 @@ impl Draft {
     }
 
     pub fn remove_object(&mut self, id: &str, version: u64, actor: &str) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
+        self.require_preserved_imports(Some(id))?;
+        let page = id.split_once('#').context("无效的对象标识")?.0;
+        self.require_preserved_imports(Some(page))?;
         ensure!(self.rev == version, "草稿已更改，请重新读取");
         let shape = self.shape(id)?;
         ensure!(shape.cell.is_none(), "请按形状或图片定位对象");
@@ -4747,7 +4773,6 @@ impl Draft {
         text: &str,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let shape = self.shape(id)?;
         ensure!(shape.version == version, "日期内容已改变，请重新读取");
         let mut paragraph = date_paragraph(shape)?;
@@ -5244,7 +5269,6 @@ impl Draft {
         data: Vec<u8>,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let shape = self.shape(id)?;
         ensure!(
             shape.editable && editable_value(shape, Field::MediaSource),
@@ -5337,9 +5361,9 @@ impl Draft {
             .as_ref()
             .map(|style| style.connections)
             .unwrap_or_default();
-        ensure!(self.deck.warnings.is_empty(), "当前文档暂不支持插入此对象");
         self.validate_insertion(version, placement)?;
         let slide = self.deck.slides.get(page).context("页号越界")?;
+        self.require_preserved_imports(Some(&slide.id))?;
         let prefix = format!("{}#", slide.id);
         let hidden = self
             .removed_objects
@@ -5595,7 +5619,6 @@ impl Draft {
     }
 
     pub fn set_notes(&mut self, actor: &str, slide: &str, version: u64, text: &str) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let text = normalize_notes_text(text)?;
         let note = self.speaker_notes(slide)?;
         ensure!(note.version == version, "备注已更新，请重新读取后再编辑");
@@ -6818,6 +6841,7 @@ impl Draft {
             vec![]
         };
         let bytes = patched.as_deref().unwrap_or(&bytes);
+        crate::pptx::verify_imported_content(&self.source, bytes, &self.deck.import_restrictions)?;
         let destination = copy.unwrap_or(&self.path);
         let mut tmp =
             tempfile::NamedTempFile::new_in(destination.parent().context("文件缺少目录")?)?;

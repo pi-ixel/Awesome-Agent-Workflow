@@ -5840,13 +5840,15 @@ impl Gradient {
 #[serde(rename_all = "camelCase")]
 pub enum PaintBinding {
     Scheme { name: String, tones: Vec<Tone> },
+    Direct { model: String, attributes: Vec<(String, String)>, tones: Vec<Tone> },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Tone {
     Tint(u32),
     Shade(u32),
+    Transform { name: String, value: Option<i32> },
 }
 impl Default for Paint {
     fn default() -> Self {
@@ -5888,18 +5890,12 @@ impl Paint {
             self.opacity = 1.;
             self.binding = None;
         }
-        if let Some(binding) = &self.binding {
+        if let Some(binding) = &mut self.binding {
             anyhow::ensure!(
-                match binding {
-                    PaintBinding::Scheme { name, tones } =>
-                        !name.is_empty()
-                            && name.bytes().all(|b| b.is_ascii_alphanumeric())
-                            && tones.iter().all(|tone| match tone {
-                                Tone::Tint(value) | Tone::Shade(value) => *value <= 100000,
-                            }),
-                },
+                crate::pptx::drawing_color::valid_binding(binding),
                 "无效的主题色绑定"
             );
+            crate::pptx::drawing_color::normalize_opacity(binding, self.opacity);
         }
         Ok(())
     }
@@ -9519,6 +9515,8 @@ pub struct Deck {
     #[serde(skip)]
     pub(crate) bullet_pictures: BTreeMap<String, Picture>,
     pub warnings: Vec<String>,
+    #[serde(rename = "editRestrictions", skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) import_restrictions: BTreeMap<String, BTreeSet<Option<String>>>,
     pub themes: BTreeMap<String, ThemePalette>,
     pub masters: Vec<SlideMaster>,
     pub layouts: Vec<SlideLayout>,

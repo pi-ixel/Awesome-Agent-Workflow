@@ -89,7 +89,7 @@ impl Draft {
         change: StructureChange,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
+        self.require_preserved_imports(Some(slide))?;
         let page = self
             .deck
             .slides
@@ -228,7 +228,6 @@ impl Draft {
         change: AnimationTiming,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(change.duration_ms != Some(0), "动画时长必须大于 0 毫秒");
         ensure!(change != AnimationTiming::default(), "缺少动画设置");
         let page = self.timing_slide_mut(slide)?;

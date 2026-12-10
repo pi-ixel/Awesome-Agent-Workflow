@@ -22,7 +22,6 @@ impl Draft {
         mut changes: serde_json::Map<String, serde_json::Value>,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let master = &self.deck.print_masters[&target];
         ensure!(master.version == version, "页眉页脚已更改，请重新读取");
         let before = master.settings.clone();

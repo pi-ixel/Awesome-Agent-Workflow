@@ -63,10 +63,7 @@ impl Draft {
         actor: &str,
     ) -> Result<()> {
         ensure!(version == self.rev, "演示文稿已更改，请重新打开页面设置");
-        ensure!(
-            self.deck.warnings.is_empty(),
-            "当前文稿暂不支持修改页面尺寸"
-        );
+        self.require_preserved_imports(None)?;
         let before = [self.deck.width, self.deck.height];
         let after = [width, height].map(pptx::page_size_px);
         ensure!(

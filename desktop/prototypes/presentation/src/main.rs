@@ -593,7 +593,7 @@ fn get_deck_path(d: &Draft, deck: &document::Deck, path: &str) -> Result<Value> 
                     .as_ref()
                     .and_then(|paint| match &paint.binding {
                         Some(document::PaintBinding::Scheme { name, .. }) => Some(name.as_str()),
-                        None => paint.color.as_deref(),
+                        _ => paint.color.as_deref(),
                     });
                 if let Some(width) = &width {
                     result["textOutline.width"] = json!(width);

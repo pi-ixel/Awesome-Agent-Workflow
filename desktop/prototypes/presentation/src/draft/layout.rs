@@ -143,7 +143,7 @@ impl Draft {
         edits: &[Change],
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文稿无法安全编辑");
+        self.require_preserved_imports(None)?;
         let before = self
             .deck
             .part_appearances()
@@ -246,7 +246,6 @@ impl Draft {
         version: u64,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文稿无法安全编辑");
         ensure!(
             name.chars()
                 .all(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}')),
@@ -300,7 +299,6 @@ impl Draft {
         version: u64,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文稿无法安全编辑");
         let rev = self.rev + 1;
         let page = self.timing_slide_mut(slide)?;
         ensure!(
@@ -395,7 +393,7 @@ impl Draft {
         uploaded: Option<(InsertedImage, [f64; 2])>,
         actor: &str,
     ) -> Result<Option<u32>> {
-        ensure!(self.deck.warnings.is_empty(), "当前文稿无法安全编辑");
+        self.require_preserved_imports(None)?;
         let page_background = self.deck.slides.iter().any(|slide| slide.id == part);
         if page_background {
             ensure!(
@@ -2356,7 +2354,7 @@ impl Draft {
         version: u64,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文稿无法安全编辑");
+        self.require_preserved_imports(Some(slide))?;
         let page = self
             .deck
             .slides

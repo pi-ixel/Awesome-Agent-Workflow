@@ -30,7 +30,6 @@ impl Draft {
         changes: serde_json::Map<String, serde_json::Value>,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let properties = &self.deck.show_properties;
         ensure!(properties.version == version, "放映设置已更新，请重新读取");
         let before = properties.settings.clone();

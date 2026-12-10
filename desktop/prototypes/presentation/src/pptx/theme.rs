@@ -67,12 +67,8 @@ pub(super) fn palette(document: &Document<'_>) -> Option<ThemePalette> {
                 return None;
             }
             let value = slot.first_element_child()?;
-            let rgb = match value.tag_name().name() {
-                "srgbClr" => value.attribute("val")?,
-                "sysClr" => value.attribute("lastClr")?,
-                _ => return None,
-            };
-            Some((key.to_owned(), color(rgb)?))
+            let binding = super::drawing_color::direct(value, super::drawing_color::read_tones(value).ok()?);
+            Some((key.to_owned(), super::drawing_color::resolve_direct(&binding).ok()?.0))
         })
         .collect();
     Some(ThemePalette {
@@ -128,19 +124,10 @@ pub(crate) fn apply(
                 .context("主题缺少对应颜色")?;
             let original = slot.first_element_child().context("主题颜色节点为空")?;
             let rgb = color(value).context("主题颜色需要 RGB 十六进制值")?;
-            if original.has_tag_name((A, "srgbClr")) {
-                let attr = original.attribute_node("val").context("主题颜色缺少 RGB")?;
-                changes.push((attr.range_value(), rgb[1..].to_owned()));
-            } else {
-                ensure!(
-                    original.has_tag_name((A, "sysClr")),
-                    "主题颜色使用了暂不支持的类型"
-                );
-                changes.push((
-                    original.range(),
-                    format!(r#"<a:srgbClr xmlns:a="{A}" val="{}"/>"#, &rgb[1..]),
-                ));
-            }
+            changes.push((
+                original.range(),
+                format!(r#"<a:srgbClr xmlns:a="{A}" val="{}"/>"#, &rgb[1..]),
+            ));
         }
         changes.sort_by_key(|(range, _)| range.start);
         for (range, value) in changes.into_iter().rev() {

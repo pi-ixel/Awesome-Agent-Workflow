@@ -289,7 +289,7 @@ impl Draft {
         let digest = fingerprint(&bytes);
         let shape = self.shape(id)?;
         ensure!(
-            self.deck.warnings.is_empty() && shape.editable,
+            shape.editable,
             "请选择可编辑的文本对象或表格单元格"
         );
         let mut paragraphs = shape.flow_paragraphs().into_owned();
@@ -380,7 +380,7 @@ impl Draft {
     ) -> Result<()> {
         let shape = self.shape(id)?;
         ensure!(
-            self.deck.warnings.is_empty() && shape.editable,
+            shape.editable,
             "请选择可编辑的段落"
         );
         ensure!(!targets.is_empty() && targets.windows(2).all(|pair| pair[0].0 < pair[1].0),
@@ -417,7 +417,7 @@ impl Draft {
     ) -> Result<()> {
         let shape = self.shape(id)?;
         ensure!(
-            self.deck.warnings.is_empty() && shape.editable,
+            shape.editable,
             "此对象的段落只读"
         );
         let mut paragraphs = shape.flow_paragraphs().into_owned();
@@ -458,7 +458,6 @@ impl Draft {
         style: RunStyle,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(selected.start < selected.end, "请选择要设置样式的文字");
         ensure!(style != RunStyle::default(), "请选择要修改的文字样式");
         let shape = self.shape(id)?;
@@ -518,7 +517,6 @@ impl Draft {
         style: RunStyle,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(selected.start < selected.end, "请选择要设置样式的文字");
         ensure!(style != RunStyle::default(), "请选择要修改的文字样式");
         let note = self.speaker_notes(slide)?;
@@ -548,7 +546,6 @@ impl Draft {
         text: Option<&str>,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let shape = self.shape(id)?;
         ensure!(shape.editable, "此对象的文字样式只读");
         let mut paragraphs = shape.flow_paragraphs().into_owned();
@@ -736,7 +733,6 @@ impl Draft {
         replacement: &str,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let shape = self.shape(id)?;
         ensure!(
             shape.version == version,

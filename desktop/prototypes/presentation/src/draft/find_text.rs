@@ -32,7 +32,6 @@ impl Draft {
         edit: FindEdit,
         actor: &str,
     ) -> Result<usize> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(version == self.rev, "草稿已更改，请重新查找");
         ensure!(!edit.find.is_empty(), "查找内容不能为空");
         ensure!(

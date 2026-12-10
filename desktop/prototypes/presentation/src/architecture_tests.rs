@@ -322,3 +322,18 @@ fn draft_opens_only_pptx_packages() -> Result<()> {
     assert_eq!(Draft::open(&path)?.deck.slides.len(), 1);
     Ok(())
 }
+
+#[test]
+fn compatibility_diagnostics_do_not_gate_all_desktop_or_cli_edits() {
+    let storage = include_str!("draft.rs");
+    let editor = include_str!("editor.html");
+    let service = include_str!("main.rs");
+    assert!(storage.contains("require_preserved_imports(Some(id))?"));
+    assert!(storage.contains("verify_imported_content(&self.source, bytes"));
+    assert!(service.contains("dispatch(draft, v, human)"));
+    assert!(!storage.contains("warnings.is_empty()"));
+    assert!(!include_str!("draft/text_flow.rs").contains("warnings.is_empty()"));
+    for line in editor.lines().filter(|line| line.contains(".warnings.length")) {
+        assert!(!line.contains("disabled") && !line.contains("return;"), "{line}");
+    }
+}
