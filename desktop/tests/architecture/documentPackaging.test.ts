@@ -225,3 +225,16 @@ it("PPTX 形状和字体工具复用文稿渲染与格式化能力", () => {
   expect(placement).toContain("connectorCorners(");
   expect(placement).toContain("routePath(");
 });
+
+it("PPTX 格式控件共用图形预览，色标只在拖动结束时提交", () => {
+  const editor = readFileSync("prototypes/presentation/src/editor.html", "utf8");
+  const ribbon = readFileSync("prototypes/presentation/src/home-ribbon.js", "utf8");
+  expect(editor).toContain("formatPicker(select, shapeGalleryIcon)");
+  expect(editor).toContain("formatPicker(mask, shapeGalleryIcon)");
+  expect(ribbon).toContain("button.replaceChildren(shapeGalleryIcon(option))");
+  expect(editor).toContain("dashSample(option.value, geometry.lineDashPattern)");
+  expect(editor).toContain("marker.setPointerCapture(pointer)");
+  expect(editor).toMatch(/if \(commit && marker\.isConnected && next !== stop\.position\)\s+void action\(\(\) => moveStop\(index, next\)\)\(\)/);
+  expect(editor).not.toContain("#cropEditor[hidden] + #pictureAppearanceEditor");
+  expect(editor).toContain('$("pictureAppearanceEditor").hidden = !canCrop');
+});
