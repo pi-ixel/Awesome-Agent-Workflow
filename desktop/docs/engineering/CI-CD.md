@@ -20,7 +20,7 @@ Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续�
 
 1. 同步修改 `desktop/package.json`、`desktop/package-lock.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml`、`desktop/src-tauri/Cargo.lock` 中的 Desktop 版本，并将版本变更合入 main。
 2. main 的版本变更会自动生成并校验 Windows 候选包。该次构建成功后，在同一提交上创建并推送标签，例如 `git tag desktop-v0.1.0 <commit>`、`git push origin desktop-v0.1.0`。
-3. 标签复用同一 SHA 的成功 main push 中经完整检查且未过期的校验产物。查不到匹配产物时，并行运行完整检查和 Windows 打包。版本必须与标签匹配，标签提交必须在 main 的历史中。
+3. 标签复用 main 上同一 SHA 经完整检查且未过期的校验产物，包括 main push 和在 main 上手动运行的构建。修复发版构建后，可在新提交上手动生成候选包，通过后再打标签。查不到匹配产物时，并行运行完整检查和 Windows 打包。版本必须与标签匹配，标签提交必须在 main 的历史中。
 4. 验证作业核对安装包及便携包的 SHA256，并从该标签的源码读取发布说明、生成签名更新清单。
 5. 独立 publish 作业校验已签名的产物，随后创建正式 GitHub Release。该作业只在 Desktop 标签 push 时执行，并单独持有 `contents: write`。
 
