@@ -4845,11 +4845,15 @@ fn pptx_plain_line_ports_follow_chains_and_keep_native_site_indices() -> Result<
         )
     };
     let dir = fixture_with(&format!(
-        "{}{}{}{}",
+        "{}{}{}{}{}",
         line(9, "curvedConnector5", [100, 80, 250, 20], Some((8, 0))),
         line(8, "line", [100, 80, 150, 80], Some((7, 1))),
         line(7, "line", [20, 30, 80, 50], None),
         line(6, "straightConnector1", [150, 160, 250, 10], None),
+        line(10, "line", [20, 30, 80, 50], None)
+            .replace("p:cxnSp", "p:sp")
+            .replace("p:nvCxnSpPr", "p:nvSpPr")
+            .replace("p:cNvCxnSpPr", "p:cNvSpPr"),
     ))?;
     let source = dir.path().join("demo.pptx");
     let mut draft = Draft::open(&source)?;
@@ -4868,6 +4872,7 @@ fn pptx_plain_line_ports_follow_chains_and_keep_native_site_indices() -> Result<
         })
     };
     assert_eq!(draft.shape(&id(7))?.ports.len(), 2);
+    assert!(draft.deck.warnings.is_empty());
     assert!(draft.shape(&id(6))?.ports.is_empty());
     let original = fs::read(&source)?;
     draft.set(
@@ -4895,6 +4900,13 @@ fn pptx_plain_line_ports_follow_chains_and_keep_native_site_indices() -> Result<
     draft.undo(moved, false)?;
     assert_eq!(ends(&draft, 9)?, [100., 80., 350., 100.]);
     draft.undo(moved, true)?;
+    draft.set(
+        "用户",
+        &[Change {
+            property: Field::Endpoints,
+            ..edit(&id(10), draft.shape(&id(10))?.endpoints_version, "[20,30,140,110]")
+        }],
+    )?;
     let group = draft.group_objects(0, draft.rev, &[6, 7], None, "用户")?;
     let x = draft.deck.slides[0]
         .grouping
@@ -4925,6 +4937,7 @@ fn pptx_plain_line_ports_follow_chains_and_keep_native_site_indices() -> Result<
     recovered.recover(&snapshot)?;
     recovered.save()?;
     let reopened = Draft::open(&source)?;
+    assert_eq!(ends(&reopened, 10)?, [20., 30., 140., 110.]);
     assert_eq!(ends(&reopened, 9)?, [160., 110., 350., 100.]);
     assert_eq!(
         reopened.shape(&id(8))?.connections[0],

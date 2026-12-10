@@ -826,7 +826,8 @@ pub(super) fn read(
     } = if let Some(preset) = preset {
         let name = preset.attribute("prst").context("缺少预设图形名称")?;
         let kind = match name {
-            "line" | "straightConnector1" if connector => Some(GeometryKind::Line),
+            "line" => Some(GeometryKind::Line),
+            "straightConnector1" if connector => Some(GeometryKind::Line),
             _ if connector => GeometryKind::ROUTED_CONNECTORS
                 .into_iter()
                 .find(|kind| kind.preset() == name),
@@ -1840,13 +1841,15 @@ pub(super) fn patch_endpoints(
     straight: Option<StraightFrame>,
     spans: &mut Vec<(std::ops::Range<usize>, String)>,
 ) -> Result<()> {
-    ensure!(sp.has_tag_name("cxnSp"), "端点编辑需要直线");
+    let preset = named(sp, "prstGeom").and_then(|node| node.attribute("prst"));
+    ensure!(
+        sp.has_tag_name("cxnSp") || (sp.has_tag_name("sp") && preset == Some("line")),
+        "端点编辑需要直线"
+    );
     let transform = named(sp, "xfrm").context("缺少直线变换")?;
-    let routed = named(sp, "prstGeom")
-        .and_then(|node| node.attribute("prst"))
-        .is_some_and(|kind| {
-            kind.starts_with("bentConnector") || kind.starts_with("curvedConnector")
-        });
+    let routed = preset.is_some_and(|kind| {
+        kind.starts_with("bentConnector") || kind.starts_with("curvedConnector")
+    });
     let rotation = if routed {
         new_rotation
             .unwrap_or(transform.attribute("rot").unwrap_or("0").parse::<i32>()? as f64 / 60000.)
