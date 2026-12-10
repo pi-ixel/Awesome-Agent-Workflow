@@ -343,6 +343,93 @@ async function main() {
       console.log(JSON.stringify({ work, verified: ["theme sync", "message source", "document color", "draft"] }));
       return;
     }
+    if (mode === "--format-controls") {
+      await frame.locator("#canvas .sheet").waitFor();
+      const start = await human({ op: "get" });
+      const added = await human({
+        op: "insertShape", path: "/slide[1]", version: start.orderVersion, geometry: "rect",
+        drag: [80, 90, 320, 250],
+      });
+      const object = added.insertedObject;
+      const stops = [
+        { position: 0, color: "#163459", opacity: 1 },
+        { position: 0.45, color: "#246C41", opacity: 1 },
+        { position: 1, color: "#FFFFFF", opacity: 1 },
+      ];
+      const inserted = await human({ op: "get", object });
+      await human({ op: "set", changes: [
+        { object, property: "fill", version: inserted.fill_version, text: JSON.stringify({ gradient: {
+          angle: 0, scaled: true, rotateWithShape: true, stops,
+        } }) },
+        { object, property: "stroke", version: inserted.stroke_version, text: JSON.stringify({ color: "#334455", width: 2, dash: "dash" }) },
+      ] });
+      const track = frame.locator("#paintEditor .inspector-gradient-track");
+      await frame.locator("#canvas canvas.shape-geometry").first().click();
+      if (await frame.locator("#inspector").isHidden())
+        await frame.locator("#footerInspector").click();
+      await track.waitFor();
+      const panel = frame.locator("#paintEditor");
+      assert.equal(await frame.locator("#pictureAppearanceEditor").isHidden(), true);
+      assert.equal(await panel.locator(".inspector-gradient-stops").evaluate((node) =>
+        getComputedStyle(node).borderInlineStartWidth), "0px");
+      assert.ok(await panel.locator('option[value="lgDash"] line').count());
+      assert.ok(await panel.locator('option[value="ellipse"] svg').count());
+      assert.ok(await panel.locator('option[value="45"] .swatch').count());
+      const samples = await panel.locator(".inspector-gradient-types .swatch").evaluateAll(async (swatches) =>
+        Promise.all(swatches.slice(1).map((swatch) => {
+          const image = new Image();
+          const background = getComputedStyle(swatch).backgroundImage;
+          image.src = background.slice(5, -2);
+          return image.decode().then(() => image.naturalWidth);
+        })),
+      );
+      assert.deepEqual(samples, [32, 32, 32]);
+      const picker = panel.getByLabel("边框线条类型");
+      await picker.focus();
+      await page.keyboard.press("Space");
+      await page.keyboard.press("Escape");
+      const checkpoint = await human({ op: "get" });
+      const art = frame.locator("#canvas canvas.shape-geometry").first();
+      const beforePaint = await art.evaluate((node) => node.toDataURL());
+      const first = track.getByRole("button", { name: /^色标 1/ });
+      await first.scrollIntoViewIfNeeded();
+      const left = await first.boundingBox();
+      const rail = await track.boundingBox();
+      await page.mouse.move(left.x + left.width / 2, left.y + left.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(rail.x + rail.width * 0.73, left.y + left.height / 2, { steps: 5 });
+      assert.match(await first.getAttribute("style"), /left: 7[0-9]/);
+      const duringPaint = await art.evaluate((node) => node.toDataURL());
+      assert.notEqual(duringPaint, beforePaint);
+      const during = await human({ op: "get" });
+      assert.equal(during.rev, checkpoint.rev);
+      await page.mouse.up();
+      const reordered = track.getByRole("button", { name: /^色标 2，7/ });
+      await reordered.waitFor();
+      const after = await human({ op: "get" });
+      assert.equal(after.rev, checkpoint.rev + 1);
+      const result = after.deck.slides[0].shapes.find((shape) => shape.id === object).geometry.fillGradient.stops;
+      assert.deepEqual(result.map((stop) => stop.color), ["#246C41", "#163459", "#FFFFFF"]);
+      await frame.locator("#undo").click();
+      await track.getByRole("button", { name: "色标 1，0%" }).waitFor();
+      const last = track.getByRole("button", { name: "色标 3，100%" });
+      await last.press("ArrowLeft");
+      await track.getByRole("button", { name: "色标 3，99%" }).waitFor();
+      await frame.locator("#undo").click();
+      await track.getByRole("button", { name: "色标 3，100%" }).waitFor();
+      assert.equal(digest(), initial);
+      await track.scrollIntoViewIfNeeded();
+      await page.locator("iframe").screenshot({ path: path.join(work, "format-controls.png") });
+      await panel.getByLabel("填充方向", { exact: true }).click();
+      await panel.locator("select[data-preview-grid]:open").waitFor();
+      await page.locator("iframe").screenshot({ path: path.join(work, "gradient-directions.png") });
+      await page.keyboard.press("Escape");
+      await picker.click();
+      await panel.locator("select[aria-label='边框线条类型']:open").waitFor();
+      await page.locator("iframe").screenshot({ path: path.join(work, "line-types.png") });
+      console.log(JSON.stringify({ work, verified: ["graphic options", "picture visibility", "crossing endpoint drag", "one undo", "unchanged source"] }));
+      return;
+    }
     if (mode === "--inspector") {
       const panel = frame.locator("#inspector");
       await frame.locator('[data-tools="viewTools"]').click();

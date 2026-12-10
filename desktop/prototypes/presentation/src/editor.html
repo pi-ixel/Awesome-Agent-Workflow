@@ -465,6 +465,7 @@
     #paintEditor { --paint-control-width: min(118px, 50%); }
     .inspector-paint-section + .inspector-paint-section { margin-top: 18px; }
     .inspector-paint-section > summary { padding: 3px 0 6px; cursor: pointer; }
+    .inspector-paint-section > summary::marker { font-size: 0.65em; }
     #inspectorSections .inspector-paint-controls {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
@@ -498,7 +499,7 @@
       color: inherit;
       font: inherit;
     }
-    .inspector-paint-row .inspector-swatch, .inspector-paint-row .inspector-dash {
+    .inspector-paint-row .inspector-swatch {
       position: relative;
       display: block;
       min-width: 0;
@@ -563,13 +564,10 @@
     .inspector-gradient-types { display: flex; justify-content: flex-end; gap: 2px; }
     .inspector-gradient-types button, .inspector-gradient-actions button { padding: 3px; min-width: 22px; }
     .inspector-gradient-types button[aria-pressed="true"] { background: var(--editor-selected); }
-    .inspector-gradient-types svg { width: 15px; height: 15px; display: block; }
+    .inspector-gradient-types .swatch { display: block; width: 24px; height: 18px; border-radius: var(--editor-radius-control); }
     .inspector-gradient-stops, .inspector-gradient-stop-fields { display: grid; gap: 8px; }
-    .inspector-gradient-stops {
-      padding: 8px;
-      border: 1px solid var(--editor-line);
-      border-radius: var(--editor-radius-control);
-    }
+    .inspector-gradient-stops { padding-block: 4px; }
+    .inspector-gradient-track button { touch-action: none; cursor: ew-resize; }
     .inspector-gradient-actions { display: flex; justify-content: flex-end; gap: 3px; }
     .inspector-gradient-track {
       position: relative;
@@ -597,11 +595,35 @@
       margin: 0;
       accent-color: var(--editor-focus);
     }
-    .inspector-dash select:not(:focus) { color: transparent; }
-    .inspector-dash select::picker-icon { color: var(--editor-muted); }
-    .inspector-dash select option { color: var(--editor-ink); }
-    .inspector-dash svg { position: absolute; inset: 6px 25px 6px 9px; width: calc(100% - 34px); height: 16px; pointer-events: none; color: var(--editor-ink); }
-    .inspector-dash:focus-within svg { visibility: hidden; }
+    .format-sample { display: none; }
+    @supports (appearance: base-select) {
+      main .format-picker { min-width: 3.5em; }
+      main .format-picker selectedcontent { display: flex; align-items: center; flex: 1; min-width: 0; }
+      main .format-picker selectedcontent .line { max-width: 100%; }
+      main .format-picker option { min-height: 32px; align-items: center; }
+      main .format-picker[data-preview-grid]:open::picker(select) {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 4px;
+      }
+      main .format-picker[data-preview-grid] option { position: relative; padding: 4px; }
+      main .format-picker[data-preview-grid] option::checkmark { display: none; }
+      main .format-picker[data-preview-grid] option:checked {
+        outline: 1px solid var(--editor-focus);
+        outline-offset: -1px;
+      }
+      main .format-picker :is(option, selectedcontent) .format-option-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      .format-sample { display: inline-block; flex: none; vertical-align: middle; }
+      .format-sample.swatch { width: 27px; height: 20px; border: 1px solid var(--editor-line); border-radius: var(--editor-radius-control); }
+      .format-sample.line { width: clamp(48px, 12vw, 112px); height: 18px; color: var(--editor-ink); }
+      main .format-picker .shape-gallery-icon { width: 22px; height: 22px; }
+    }
     .inspector-dimensions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .inspector-dimensions input { width: 100%; }
     .inspector h3 {
@@ -799,9 +821,15 @@
     .crop-context .picture-window {
       overflow: visible;
     }
-    #cropEditor[hidden] + #pictureAppearanceEditor {
-      display: none;
+    #pictureAppearanceEditor[hidden] { display: none; }
+    #inspectorPaint #pictureAppearanceEditor > label {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: center;
+      gap: 8px;
+      margin-block: 6px;
     }
+    #inspectorPaint #pictureAppearanceEditor > label[hidden] { display: none; }
     .crop-values {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -1312,7 +1340,7 @@
     }
     .home-font-line .home-paint svg { grid-column: 1; grid-row: 1; }
     .home-font-line .home-paint::after { grid-column: 2; grid-row: 1; }
-    #homeShapeChoices .shape-gallery-icon {
+    :is(#homeShapeChoices, .format-picker) .shape-gallery-icon {
       display: block;
       flex: none;
       width: 24px;
@@ -4060,7 +4088,7 @@
           </button>
           <button id="applyCrop" type="submit">应用裁切</button>
         </form>
-        <form id="pictureAppearanceEditor">
+        <form id="pictureAppearanceEditor" hidden>
           <label>
             填充方式
             <select id="pictureFillMode">
@@ -18924,6 +18952,7 @@
               $("rangeEditor").hidden = true;
               $("chartStyleEditor").hidden =
                 $("chartEditor").hidden =
+                $("pictureAppearanceEditor").hidden =
                 $("cropEditor").hidden =
                 $("mediaPlaybackEditor").hidden =
                 $("arrowEditor").hidden =
@@ -19706,6 +19735,113 @@
       editor.append(group);
     }
 
+    function formatPicker(select, sample) {
+      if (!CSS.supports("appearance", "base-select")) return select;
+      select.classList.add("format-picker");
+      if (!select.querySelector(":scope > button")) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.append(document.createElement("selectedcontent"));
+        select.prepend(button);
+      }
+      for (const option of select.options) {
+        const label = option.dataset.formatLabel ?? option.textContent;
+        const preview = sample(option);
+        if (!preview) continue;
+        option.dataset.formatLabel = label;
+        option.dataset.hint = option.title = label;
+        option.setAttribute("aria-label", label);
+        const text = document.createElement("span");
+        text.className = "format-option-label";
+        text.textContent = label;
+        preview.classList.add("format-sample");
+        preview.setAttribute("aria-hidden", "true");
+        option.replaceChildren(text, preview);
+      }
+      return select;
+    }
+
+    function formatSwatch(background) {
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.style.background = background;
+      return swatch;
+    }
+
+    function dashSample(kind, custom) {
+      const pattern = lineDashes[kind] ?? custom?.flat();
+      if (!pattern) return null;
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.classList.add("line");
+      const line = document.createElementNS(svg.namespaceURI, "line");
+      line.setAttribute("x2", "100%");
+      line.setAttribute("y1", "50%");
+      line.setAttribute("y2", "50%");
+      line.setAttribute("stroke", "currentColor");
+      line.setAttribute("stroke-width", "2");
+      if (pattern.length) line.setAttribute("stroke-dasharray", pattern.map((value) => value * 1.5).join(" "));
+      svg.append(line);
+      return svg;
+    }
+
+    const gradientTypeSwatches = new Map();
+    function gradientSample(kind, angle = 0, first = "#555B65", last = "#F4F5F7") {
+      if (!["gradient", "circle", "rect", "shape"].includes(kind)) return null;
+      if (kind === "gradient") return formatSwatch(`linear-gradient(${90 + Number(angle)}deg, ${first}, ${last})`);
+      if (!gradientTypeSwatches.has(kind)) {
+        const gradient = {
+          angle: 0, scaled: true, rotateWithShape: true,
+          path: { kind, insets: [0.5, 0.5, 0.5, 0.5] },
+          stops: [{ position: 0, color: first, opacity: 1 }, { position: 1, color: last, opacity: 1 }],
+        };
+        const bitmap = gradientBitmap(gradient,
+          { w: 32, h: 24, rotation: 0, geometry: { kind: kind === "shape" ? "diamond" : "rect" } }, 0, kind);
+        const encoded = bitmap.toDataURL().split(",")[1];
+        const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+        gradientTypeSwatches.set(kind, URL.createObjectURL(new Blob([bytes], { type: "image/png" })));
+      }
+      return formatSwatch(`url("${gradientTypeSwatches.get(kind)}") center / cover`);
+    }
+
+    function strokeStyleSample(style, value) {
+      const svg = dashSample("solid");
+      const ns = svg.namespaceURI;
+      const line = svg.firstElementChild;
+      line.setAttribute("x1", "12%");
+      line.setAttribute("x2", "88%");
+      if (style === "cap") {
+        line.setAttribute("stroke-width", "5");
+        line.setAttribute("stroke-linecap", value === "flat" ? "butt" : value);
+      } else if (style === "compound") {
+        const widths = { single: [2], double: [2, 2], thinThick: [1, 4], thickThin: [4, 1], triple: [1, 3, 1] };
+        svg.replaceChildren(...widths[value].map((width, index, strokes) => {
+          const stroke = line.cloneNode();
+          const y = 9 + (index - (strokes.length - 1) / 2) * 4;
+          stroke.setAttribute("y1", String(y));
+          stroke.setAttribute("y2", String(y));
+          stroke.setAttribute("stroke-width", String(width));
+          return stroke;
+        }));
+      } else {
+        const path = document.createElementNS(ns, "path");
+        svg.setAttribute("viewBox", "0 0 48 18");
+        path.setAttribute("d", "M7 15 24 4 41 15");
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", "currentColor");
+        path.setAttribute("stroke-width", "4");
+        path.setAttribute("stroke-linejoin", value);
+        svg.replaceChildren(path);
+      }
+      return svg;
+    }
+
+    function relocateGradientStop(stops, index, position) {
+      const next = { ...stops[index], position };
+      const ordered = stops.map((stop, i) => i === index ? next : stop)
+        .sort((a, b) => a.position - b.position);
+      return { stops: ordered, index: ordered.indexOf(next) };
+    }
+
     function shapePresetPicker(kind, disabled, connector = false) {
       const select = document.createElement("select");
       select.setAttribute("aria-label", connector ? "更改连线类型" : "更改形状");
@@ -19713,6 +19849,7 @@
         ? $("insertShape").querySelectorAll("[data-connector] option")
         : [...$("insertShape").options].filter(option => editableShapePresets.has(option.value));
       select.append(...Array.from(options, option => option.cloneNode(true)));
+      formatPicker(select, shapeGalleryIcon);
       select.value = kind;
       select.disabled = disabled;
       return select;
@@ -19789,6 +19926,17 @@
             },
           ],
         }),
+        "shape",
+        (property, gradient) => {
+          const slide = state.deck.slides[page];
+          const key = property === "fill" ? "fillGradient" : "lineGradient";
+          if (!gradient) return paintCanvas();
+          paintCanvas({
+            ...slide,
+            shapes: slide.shapes.map((item) => item.id === shape.id
+              ? { ...item, geometry: { ...item.geometry, [key]: gradient } } : item),
+          });
+        },
       );
       if (desktopEditing) editor.prepend(...[...editor.children].slice(geometryControls));
       if (focus) editor.querySelector(`[aria-label="${CSS.escape(focus)}"]:enabled`)
@@ -19799,6 +19947,7 @@
       shape,
       apply,
       target = "shape",
+      preview,
     ) {
       const backgroundGradient = target === "background";
       const textOutline = target === "textOutline";
@@ -19846,27 +19995,11 @@
             swatch.className = "inspector-swatch";
             swatch.append(control, ribbonIcon("palette"));
             field.append(swatch);
-          } else if (inspectorPaint && label === "线条类型") {
-            const sample = document.createElement("span");
-            sample.className = "inspector-dash";
-            const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-            svg.setAttribute("aria-hidden", "true");
-            const line = document.createElementNS(svg.namespaceURI, "line");
-            line.setAttribute("x2", "100%");
-            line.setAttribute("y1", "50%");
-            line.setAttribute("y2", "50%");
-            line.setAttribute("stroke", "currentColor");
-            line.setAttribute("stroke-width", "2");
-            const strokes = geometry.lineDashPattern?.flat() ?? lineDashes[control.value] ?? [];
-            if (strokes.length) line.setAttribute("stroke-dasharray", strokes.map((value) => value * 1.5).join(" "));
-            svg.append(line);
-            sample.append(control, svg);
-            field.append(sample);
           } else field.append(control);
           group.append(field);
           return field;
         };
-        const select = (label, choices, current, apply) => {
+        const select = (label, choices, current, apply, visual) => {
           if (target === "shape" && desktopEditing && label === "类型") {
             const options = document.createElement("div");
             options.className = "inspector-paint-type";
@@ -19894,12 +20027,11 @@
             types.className = "inspector-gradient-types";
             types.setAttribute("role", "group");
             types.setAttribute("aria-label", sectionTitle + "渐变类型");
-            for (const [kind, icon] of [["gradient", "gradientLinear"], ["circle", "gradientCircle"],
-              ["rect", "gradientRectangle"], ["shape", "gradientShape"]]) {
+            for (const kind of ["gradient", "circle", "rect", "shape"]) {
               if (!Object.hasOwn(choices, kind)) continue;
               const button = document.createElement("button");
               button.type = "button";
-              button.append(ribbonIcon(icon));
+              button.append(gradientSample(kind));
               button.setAttribute("aria-label", choices[kind]);
               button.dataset.hint = choices[kind];
               button.setAttribute("aria-pressed", String(current === kind));
@@ -19913,6 +20045,10 @@
           const control = document.createElement("select");
           for (const [key, label] of Object.entries(choices))
             control.add(new Option(label, key));
+          const hasGradientChoices = label === "类型" && Object.hasOwn(choices, "gradient");
+          if (visual || hasGradientChoices)
+            formatPicker(control, visual ?? ((option) => gradientSample(option.value)));
+          if (label === "方向") control.dataset.previewGrid = "";
           control.value = current;
           append(label, control, () => apply(control.value));
         };
@@ -20063,17 +20199,6 @@
               edit("pattern", {...pattern, [side]: {...paint, opacity: opacity / 100}}), true);
           }
         } else if (gradient) {
-          if (!backgroundGradient && !inspectorPaint)
-            select(
-              "渐变旋转",
-              { shape: "跟随图形", slide: "固定在页面" },
-              gradient.rotateWithShape ? "shape" : "slide",
-              (value) =>
-                edit("gradient", {
-                  ...gradient,
-                  rotateWithShape: value === "shape",
-                }),
-            );
           const path = gradient.path;
           if (path) {
             const [l, t, r, b] = path.insets;
@@ -20134,12 +20259,13 @@
             });
             group.append(tiles);
           } else {
-            if (inspectorPaint) select("方向", {
+            select("方向", {
               0: "向右", 45: "右下", 90: "向下", 135: "左下", 180: "向左",
               225: "左上", 270: "向上", 315: "右上", ...(
                 gradient.angle % 45 ? { [gradient.angle]: "自定义" } : {}
               ),
-            }, String(gradient.angle % 360), (angle) => edit("gradient", { ...gradient, angle: Number(angle) }));
+            }, String(gradient.angle % 360), (angle) => edit("gradient", { ...gradient, angle: Number(angle) }),
+            (option) => gradientSample("gradient", option.value, gradient.stops[0].color, gradient.stops.at(-1).color));
             number(
               "角度 (°)",
               gradient.angle,
@@ -20149,7 +20275,7 @@
             );
           }
           const editStops = (stops) => edit("gradient", { ...gradient, stops });
-          if (inspectorPaint) {
+          {
             const stops = gradient.stops;
             const key = property + "ActiveStop";
             const controls = document.createElement("div");
@@ -20160,8 +20286,16 @@
             track.className = "inspector-gradient-track";
             track.setAttribute("role", "group");
             track.setAttribute("aria-label", sectionTitle + "渐变色标");
-            track.style.backgroundImage = `linear-gradient(to right, ${stops.map((stop) =>
-              `color-mix(in srgb, ${stop.color} ${stop.opacity * 100}%, transparent) ${stop.position * 100}%`).join(", ")})`;
+            const paintTrack = (items) => {
+              track.style.backgroundImage = `linear-gradient(to right, ${items.map((stop) =>
+                `color-mix(in srgb, ${stop.color} ${stop.opacity * 100}%, transparent) ${stop.position * 100}%`).join(", ")})`;
+            };
+            paintTrack(stops);
+            const moveStop = (index, position) => {
+              const moved = relocateGradientStop(stops, index, position);
+              editor.dataset[key] = String(moved.index);
+              return editStops(moved.stops);
+            };
             const stopFields = document.createElement("div");
             stopFields.className = "inspector-gradient-stop-fields";
             let active = Math.min(Number(editor.dataset[key] ?? 0), stops.length - 1);
@@ -20202,12 +20336,8 @@
                 return update({ ...paint, color: color.value });
               });
               const alpha = transparency(stop.opacity, (opacity) => update({ ...stop, opacity }));
-              const position = number("位置 (%)", stop.position * 100, 100, (value) => {
-                const next = { ...stop, position: value / 100 };
-                editor.dataset[key] = String(stops.filter((item, i) =>
-                  i !== index && (item.position < next.position || (item.position === next.position && i < index))).length);
-                return update(next);
-              }, true);
+              const position = number("位置 (%)", stop.position * 100, 100,
+                (value) => moveStop(index, value / 100), true);
               stopFields.replaceChildren(swatch, position, alpha);
             };
             stops.forEach((stop, index) => {
@@ -20217,6 +20347,59 @@
               marker.style.left = `${stop.position * 100}%`;
               marker.style.backgroundColor = stop.color;
               marker.onclick = () => selectStop(index);
+              marker.onkeydown = (event) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const step = (event.shiftKey ? 10 : 1) / 100;
+                const position = event.key === "Home" ? 0 : event.key === "End" ? 1
+                  : Math.max(0, Math.min(1, stop.position + (event.key === "ArrowLeft" ? -step : step)));
+                if (position !== stop.position) void action(() => moveStop(index, position))();
+              };
+              marker.onpointerdown = (event) => {
+                if (!event.isPrimary || event.button !== 0 || marker.matches(":disabled")) return;
+                const bounds = track.getBoundingClientRect();
+                const offset = event.clientX;
+                const pointer = event.pointerId;
+                let next = stop.position;
+                let moved = false;
+                let frame = 0;
+                const update = (clientX) => {
+                  next = Math.max(0, Math.min(1, stop.position + (clientX - offset) / bounds.width));
+                  const result = relocateGradientStop(stops, index, next);
+                  marker.style.left = `${next * 100}%`;
+                  paintTrack(result.stops);
+                  stopFields.querySelector('input[type="number"]').value = String(Math.round(next * 100000) / 1000);
+                  if (preview && !frame) frame = requestAnimationFrame(() => {
+                    frame = 0;
+                    if (marker.isConnected) preview(property, { ...gradient, stops: relocateGradientStop(stops, index, next).stops });
+                  });
+                };
+                const finish = (commit) => {
+                  marker.onpointermove = marker.onpointerup = marker.onpointercancel = marker.onlostpointercapture = null;
+                  cancelAnimationFrame(frame);
+                  marker.style.left = `${stop.position * 100}%`;
+                  if (moved) {
+                    paintTrack(stops);
+                    selectStop(index);
+                    preview?.(property, null);
+                  }
+                  if (commit && marker.isConnected && next !== stop.position)
+                    void action(() => moveStop(index, next))();
+                };
+                selectStop(index);
+                marker.setPointerCapture(pointer);
+                marker.onpointermove = (move) => {
+                  if (move.pointerId !== pointer || (!moved && Math.abs(move.clientX - offset) < 2)) return;
+                  moved = true;
+                  update(move.clientX);
+                };
+                marker.onpointerup = (up) => {
+                  if (up.pointerId !== pointer) return;
+                  if (moved) update(up.clientX);
+                  finish(moved);
+                };
+                marker.onpointercancel = marker.onlostpointercapture = () => finish(false);
+              };
               track.append(marker);
             });
             selectStop(active);
@@ -20229,60 +20412,7 @@
             checkbox.checked = gradient.rotateWithShape;
             checkbox.onchange = action(() => edit("gradient", { ...gradient, rotateWithShape: checkbox.checked }));
             rotate.append(checkbox, "与形状一起旋转");
-            group.append(rotate);
-          } else {
-            gradient.stops.forEach((stop, index) => {
-                const label = "色标 " + (index + 1);
-                const update = (next) =>
-                  editStops(
-                    gradient.stops.map((item, i) => (i === index ? next : item)),
-                  );
-                const picker = document.createElement("input");
-                picker.type = "color";
-                picker.value = stop.color;
-                append(label + "颜色", picker, () => {
-                  const { binding, ...color } = stop;
-                  return update({ ...color, color: picker.value });
-                });
-                number(
-                  label + "位置 (%)",
-                  stop.position * 100,
-                  100,
-                  (position) => update({ ...stop, position: position / 100 }),
-                  true,
-                );
-                number(
-                  label + "不透明度 (%)",
-                  stop.opacity * 100,
-                  100,
-                  (opacity) => update({ ...stop, opacity: opacity / 100 }),
-                  true,
-                );
-                if (gradient.stops.length > 2) {
-                  const remove = document.createElement("button");
-                  remove.type = "button";
-                  remove.textContent = "移除" + label;
-                  remove.onclick = action(() =>
-                    editStops(gradient.stops.filter((_, i) => i !== index)),
-                  );
-                  group.append(remove);
-                }
-            });
-            if (gradient.stops.length < 64) {
-              const add = document.createElement("button");
-              add.type = "button";
-              add.textContent = "添加色标";
-              add.onclick = action(() => {
-                const stops = gradient.stops;
-                const start = stops[0],
-                  end = stops.at(-1);
-                return editStops([
-                  ...stops,
-                  newStop((start.position + end.position) / 2, start.color),
-                ]);
-              });
-              group.append(add);
-            }
+            if (!backgroundGradient) group.append(rotate);
           }
         } else {
           if (!inspectorPaint || color) {
@@ -20314,6 +20444,7 @@
                     [4, 2],
                   ])
                 : edit("dash", value),
+            (option) => dashSample(option.value, geometry.lineDashPattern),
           );
           if (inspectorPaint) {
             group.insertBefore(group.lastElementChild, widthRow);
@@ -20334,6 +20465,7 @@
             { flat: "平头", round: "圆头", square: "方头" },
             geometry.lineCap,
             (value) => edit("cap", value),
+            (option) => strokeStyleSample("cap", option.value),
           );
           select(
             "线条组合",
@@ -20346,6 +20478,7 @@
             },
             geometry.lineCompound,
             (value) => edit("compound", value),
+            (option) => strokeStyleSample("compound", option.value),
           );
           if (!shape.endpoints || geometry.kind.startsWith("elbow")) {
             select(
@@ -20353,6 +20486,7 @@
               { miter: "斜接", round: "圆角", bevel: "斜切" },
               geometry.lineJoin,
               (value) => edit("join", value),
+              (option) => strokeStyleSample("join", option.value),
             );
             if (geometry.lineJoin === "miter")
               number("斜接限制", geometry.lineMiterLimit ?? 8, 32767, (value) =>
@@ -20678,7 +20812,20 @@
         return setFill({color: Object.hasOwn(patch, "color") ? patch.color : fill.color,
           opacity: patch.opacity ?? fill?.opacity ?? 1,
           ...(!Object.hasOwn(patch, "color") && fill?.binding ? {binding: fill.binding} : {})});
-      }, "tableFill");
+      }, "tableFill", (_, gradient) => {
+        const slide = state.deck.slides[page];
+        if (!gradient) return paintCanvas();
+        paintCanvas({
+          ...slide,
+          tables: slide.tables.map((item) => item.id === table.id ? {
+            ...item,
+            rows: item.rows.map((cells) => cells.map((entry) => entry.id === cell.id ? {
+              ...entry,
+              cell: { ...entry.cell, fill_style: { gradient, opacity: 1 } },
+            } : entry)),
+          } : item),
+        });
+      });
       if (cell.cell.direct_fill) {
         const restore = document.createElement("button");
         restore.type = "button";
@@ -21219,6 +21366,8 @@
         if (choices) {
           for (const [value, title] of choices)
             input.append(new Option(title, value));
+          if (choices.some(([key]) => key === "solid") && choices.some(([key]) => key === "sysDash"))
+            formatPicker(input, (option) => dashSample(option.value));
         } else if (type === "textarea") {
           input.rows = 1;
         } else {
@@ -24328,7 +24477,7 @@
         : graphicOnly
           ? s.name
           : "对象文字";
-      $("cropEditor").hidden = !canCrop;
+      $("cropEditor").hidden = $("pictureAppearanceEditor").hidden = !canCrop;
       editMediaPlayback(s);
       editChart(s);
       editChartStyle(s);
@@ -24356,6 +24505,10 @@
         const appearance = $("pictureAppearanceEditor");
         const tileEditor = $("pictureTileEditor");
         const fillMode = $("pictureFillMode");
+        if (!fillMode.classList.contains("format-picker"))
+          formatPicker(fillMode, (option) => formatSwatch(option.value === "tile"
+            ? "repeating-conic-gradient(#697c94 0% 25%, #d9e1eb 0% 50%) 0 / 9px 9px"
+            : "linear-gradient(135deg, #d9e1eb 20%, #697c94 80%)"));
         fillMode.value = s.picture.tile ? "tile" : "stretch";
         fillMode.disabled = $("applyCrop").disabled;
         const tileValues = tileEditor.querySelector(".crop-values");
@@ -24381,6 +24534,7 @@
               }),
           );
         }
+        formatPicker(mask, shapeGalleryIcon);
         mask.value = s.picture.mask?.kind ?? "rect";
         mask.dataset.original = mask.value;
         mask.disabled = $("applyCrop").disabled;
@@ -24395,6 +24549,13 @@
         };
         mask.onchange();
         const colorMode = $("pictureColorMode");
+        if (!colorMode.classList.contains("format-picker"))
+          formatPicker(colorMode, (option) => formatSwatch({
+            original: "linear-gradient(135deg, #6884b0, #edba72)",
+            grayscale: "linear-gradient(135deg, #4a4a4a, #d1d1d1)",
+            bilevel: "linear-gradient(135deg, #121212 50%, #fff 50%)",
+            duotone: "linear-gradient(135deg, #14345a, #d4e8fc)",
+          }[option.value]));
         colorMode.value = colorMode.dataset.original = s.picture.duotone
           ? "duotone"
           : s.picture.bilevel_threshold != null ? "bilevel" : s.picture.grayscale ? "grayscale" : "original";
@@ -25693,6 +25854,7 @@
           if (mixed && type !== "checkbox") input.placeholder = "混合";
           if (mixed && type === "color") input.pattern = "#?[0-9a-fA-F]{6}";
         }
+        if (key === "outline_dash") formatPicker(input, (option) => dashSample(option.value));
         input.disabled = !shape.editable;
         input.required = type === "text" || type === "number";
         if (type === "checkbox") {
@@ -26691,9 +26853,8 @@
       event.stopPropagation();
     });
 
-    function paintCanvas() {
+    function paintCanvas(slide = state.deck.slides[page]) {
       updateInspector();
-      const slide = state.deck.slides[page];
       $("showObjects").disabled = false;
       if (
         activeMedia &&
@@ -26758,7 +26919,8 @@
         $("edit").disabled = $("commit").disabled = true;
         $("chartStyleEditor").hidden =
           $("chartEditor").hidden =
-          $("cropEditor").hidden =
+          $("pictureAppearanceEditor").hidden =
+        $("cropEditor").hidden =
           $("mediaPlaybackEditor").hidden =
           $("arrowEditor").hidden =
           $("connectionEditor").hidden =
@@ -27304,6 +27466,7 @@
       $("rangeEditor").hidden = true;
       $("chartStyleEditor").hidden =
         $("chartEditor").hidden =
+        $("pictureAppearanceEditor").hidden =
         $("cropEditor").hidden =
         $("mediaPlaybackEditor").hidden =
         $("arrowEditor").hidden =
@@ -31602,6 +31765,7 @@
             refresh();
           },
           "background",
+          slide ? (_, gradient) => paintCanvas(gradient ? { ...slide, background_gradient: gradient } : slide) : undefined,
         );
       };
       background.onchange = refresh;
@@ -31913,6 +32077,7 @@
               ...(run.style[key] == null ? [new Option("继承", "")] : []),
               ...Object.entries(choices).map(([value, label]) => new Option(label, value)),
             );
+          if (key === "outline_dash") formatPicker(control, (option) => dashSample(option.value));
           const value = run.style[key];
           control.value = value == null ? "" : runNumberUnits[key] ? value / runNumberUnits[key] : value;
         }

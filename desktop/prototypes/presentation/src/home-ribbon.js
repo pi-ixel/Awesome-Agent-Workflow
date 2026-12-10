@@ -1411,7 +1411,9 @@
     const curvedGalleryAngles = { curvedRightArrow: 0, curvedDownArrow: 90, curvedLeftArrow: 180, curvedUpArrow: 270 };
 
     function shapeGalleryIcon(option) {
-      const [kind, route, connector, presetScale] = shapeGalleryPresets[option.value];
+      const entry = shapeGalleryPresets[option.value];
+      if (!entry) return null;
+      const [kind, route, connector, presetScale] = entry;
       const namespace = "http://www.w3.org/2000/svg";
       const icon = document.createElementNS(namespace, "svg");
       icon.classList.add("shape-gallery-icon");
@@ -1450,6 +1452,7 @@
       } else {
         const wide = /Arrow|^flowChart|[Rr]ibbon|[Ww]ave/.test(kind);
         const width = 72, height = wide ? 53 : 72;
+        icon.setAttribute("viewBox", `0 0 ${width} ${height}`);
         const layout = shapeLayout({ kind, route, presetScale }, width, height);
         if (layout?.layers) {
           for (const layer of layout.layers) {
@@ -1651,7 +1654,7 @@
       $("inspectorHeader").hidden = $("inspectorSections").hidden = false;
       for (const id of ["objectHeading", "selection", "editDate", "edit", "rangeEditor", "runEditor", "textConflicts", "commit", "colorEditor"])
         $("inspectorText").append($(id));
-      for (const id of ["paintEditor", "chartEditor", "chartStyleEditor", "tableEditor", "tableDrafts", "arrowEditor"])
+      for (const id of ["paintEditor", "pictureAppearanceEditor", "chartEditor", "chartStyleEditor", "tableEditor", "tableDrafts", "arrowEditor"])
         $("inspectorPaint").append($(id));
       for (const id of ["mediaPlaybackEditor", "showActionEditor"])
         $("inspectorEffects").append($(id));
