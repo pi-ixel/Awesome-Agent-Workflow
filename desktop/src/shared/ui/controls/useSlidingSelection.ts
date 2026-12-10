@@ -25,7 +25,8 @@ export function useSlidingSelection(
     const indicator = indicatorRef.current;
     const container = indicator?.parentElement;
     if (!indicator || !container) return;
-    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!media) return;
     const stop = () => {
       animationRef.current?.cancel();
       animationRef.current = null;
@@ -47,7 +48,7 @@ export function useSlidingSelection(
   useLayoutEffect(() => {
     const indicator = indicatorRef.current;
     const container = indicator?.parentElement;
-    if (!indicator || !container) return;
+    if (!container || !indicator?.animate || !window.matchMedia) return;
     const target =
       key &&
       container.querySelector<HTMLElement>(
