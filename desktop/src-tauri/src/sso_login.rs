@@ -104,7 +104,7 @@ pub async fn sso_open_login(
         tauri::WebviewUrl::External(initial),
     );
     #[cfg(windows)]
-    let builder = builder.data_directory(crate::browser::profile::directory(&app)?).webview2_profile_name(crate::browser::profile::NAME.into());
+    let builder = builder.data_directory(crate::browser::profile::directory(&app)?).profile_identifier(*crate::browser::profile::ID.as_bytes());
     let _window = builder
     .title("企业身份登录")
     .inner_size(520.0, 680.0)

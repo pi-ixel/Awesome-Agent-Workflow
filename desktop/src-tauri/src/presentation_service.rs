@@ -104,12 +104,12 @@ fn is_pptx(path: &Path) -> bool {
 
 #[tauri::command]
 pub async fn presentation_open(
-    window: tauri::WebviewWindow,
+    webview: tauri::Webview,
     host: tauri::State<'_, PresentationHost>,
     path: PathBuf,
     create_draft: Option<bool>,
 ) -> Result<EditorHandle, String> {
-    if window.label() != "main" || !path.is_absolute() || !is_pptx(&path) {
+    if webview.label() != "main" || !path.is_absolute() || !is_pptx(&path) {
         return Err("请选择本机 PPTX 文件".into());
     }
     let create = create_draft.unwrap_or(false);
@@ -137,14 +137,14 @@ pub async fn presentation_open(
         return existing_editor(&mut *host.0.lock().await, &key)?
             .ok_or_else(|| "找不到本机 PPTX 文件".into());
     }
-    open_editor(&window, &host, key, EditorSource::Local { path, create }).await
+    open_editor(&webview, &host, key, EditorSource::Local { path, create }).await
 }
 
 const MAX_REMOTE_PPTX_BYTES: usize = 32 * 1024 * 1024;
 
 #[tauri::command]
 pub async fn presentation_open_remote(
-    window: tauri::WebviewWindow,
+    webview: tauri::Webview,
     host: tauri::State<'_, PresentationHost>,
     ops: tauri::State<'_, OpsHost>,
     generation: u64,
@@ -152,7 +152,7 @@ pub async fn presentation_open_remote(
     remote_path: String,
 ) -> Result<EditorHandle, String> {
     let filename = remote_path.rsplit('/').next().unwrap_or_default();
-    if window.label() != "main" || !remote_path.starts_with('/') || !is_pptx(Path::new(filename)) {
+    if webview.label() != "main" || !remote_path.starts_with('/') || !is_pptx(Path::new(filename)) {
         return Err("请选择远程 PPTX 文件".into());
     }
     let key = EditorKey::Remote {
@@ -187,7 +187,7 @@ pub async fn presentation_open_remote(
         return Err("远程 PPTX 下载不完整".into());
     }
     open_editor(
-        &window,
+        &webview,
         &host,
         key,
         EditorSource::Remote {
@@ -216,12 +216,12 @@ fn existing_editor(
 }
 
 async fn open_editor(
-    window: &tauri::WebviewWindow,
+    webview: &tauri::Webview,
     host: &PresentationHost,
     key: EditorKey,
     source: EditorSource,
 ) -> Result<EditorHandle, String> {
-    let origin = window.url().map_err(|e| e.to_string())?;
+    let origin = webview.url().map_err(|e| e.to_string())?;
     let origin = format!(
         "{}://{}{}",
         origin.scheme(),
@@ -234,7 +234,7 @@ async fn open_editor(
     if let Some(handle) = existing_editor(&mut editors, &key)? {
         return Ok(handle);
     }
-    let executable = executable(window.app_handle())?;
+    let executable = executable(webview.app_handle())?;
     let session = tempfile::Builder::new()
         .prefix("aaw-presentation-")
         .tempdir()

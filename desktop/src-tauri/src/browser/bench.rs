@@ -55,9 +55,8 @@ pub(super) fn use_legacy_fixture() -> bool {
     }
 }
 
-pub(super) fn simulate_bad_profile(name: Option<&str>) -> bool {
-    name.is_some()
-        && output_path().is_some()
+pub(super) fn simulate_bad_profile() -> bool {
+    output_path().is_some()
         && std::env::var("AAW_WEBVIEW2_BENCH_PHASE").as_deref() == Ok("reject")
 }
 
@@ -734,7 +733,7 @@ async fn measure(
         }
         // 独立数据目录的隐式默认 Profile 在部分运行时返回空名称。
         // 共享模式仍严格要求会话名；进程组与存储隔离另外验证。
-        let profile_matches = if shared { snapshot.profile.eq_ignore_ascii_case(super::profile::NAME) } else { snapshot.profile.is_empty() || snapshot.profile.eq_ignore_ascii_case("Default") };
+        let profile_matches = if shared { snapshot.profile.eq_ignore_ascii_case(&super::profile::name()) } else { snapshot.profile.is_empty() || snapshot.profile.eq_ignore_ascii_case("Default") };
         if !profile_matches {
             return Err(format!(
                 "unexpected actual profile in {session}: {}",

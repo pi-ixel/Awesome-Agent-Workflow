@@ -4,7 +4,12 @@ use serde_json::json;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Webview};
 
-pub(crate) const NAME: &str = "AAWSites";
+// 发布后保持标识不变，WebView2 用它的十六进制形式保存站点数据。
+pub(crate) const ID: uuid::Uuid = uuid::uuid!("fb576a4a-4cd2-4ea2-a20e-c5a9d15367c2");
+
+pub(super) fn name() -> String {
+    ID.simple().to_string()
+}
 
 pub(crate) fn directory(app: &AppHandle) -> Result<PathBuf, String> {
     // WebView2 的环境变量优先于 builder；开发实例也使用独立的命名 Profile。
@@ -25,7 +30,7 @@ pub(super) fn tab_directory(app: &AppHandle, _session: &str) -> Result<PathBuf, 
 }
 
 pub(crate) async fn verify(app: &AppHandle, view: &Webview) -> Result<(), String> {
-    super::webview2::verify_profile(view, NAME.into(), directory(app)?).await
+    super::webview2::verify_profile(view, name(), directory(app)?).await
 }
 
 // 串行完成一次迁移。关闭会话或清理网站数据后不能重新导入旧凭证。
