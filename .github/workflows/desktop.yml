@@ -583,8 +583,8 @@ jobs:
             jq -e '
               [.[].jobs[] | select(.name | test("^Check (frontend|Rust) \\("))]
               | group_by(.name) | map(max_by(.id))
-              | length == 11 and all(.[]; .conclusion == "success")
-            ' || { echo '::error::Expected 9 frontend and 2 Rust checks to pass'; exit 1; }
+              | length == 12 and all(.[]; .conclusion == "success")
+            ' || { echo '::error::Expected 9 frontend and 3 Rust checks to pass'; exit 1; }
 
       - name: Check out release signing code
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
