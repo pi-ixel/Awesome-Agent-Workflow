@@ -37,7 +37,7 @@ it("桌面仅随包交付 Rust PPTX 编辑器并继续禁止旧转换运行时",
 it("发布校验覆盖全部前端和 Rust 矩阵作业", () => {
   const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
   const frontend = Array.from(workflow.matchAll(/^\s*- \{ task:/gm)).length;
-  const rust = workflow.match(/^\s+suite: \[([^\]]+)\]/m)?.[1].split(",").length;
+  const rust = workflow.match(/^\s+suite: \[(.+)\]$/m)?.[1]?.split(",").length;
   expect(frontend).toBeGreaterThan(0);
   expect(rust).toBeGreaterThan(0);
   expect(workflow).toContain(`length == ${frontend + (rust ?? 0)} and all(.[];`);
