@@ -31,21 +31,29 @@ it("首次加载与宿主换肤都向同一只读预览发送主题", async () =
       .mockImplementation(() => {});
     root.style.colorScheme = "dark";
     root.style.setProperty("--color-base", "#161616");
+    root.style.setProperty("--radius-popover", "12px");
+    root.style.setProperty("--shadow-md", "0 4px 6px gray");
     fireEvent.load(frame);
     expect(post.mock.lastCall?.[0]).toMatchObject({
       kind: "aaw:presentation:appearance",
       scheme: "dark",
       colors: { base: "#161616" },
+      controls: {
+        "radius-popover": "12px",
+        "shadow-floating": "0 4px 6px gray",
+      },
     });
     expect(post.mock.lastCall?.[1]).toBe(origin);
     root.style.colorScheme = "light";
     root.style.setProperty("--color-base", "#ffffff");
+    root.style.setProperty("--radius-popover", "14px");
     root.classList.add("theme-warm");
     await waitFor(() => {
       expect(post.mock.lastCall?.[0]).toMatchObject({
         kind: "aaw:presentation:appearance",
         scheme: "light",
         colors: { base: "#ffffff" },
+        controls: { "radius-popover": "14px" },
       });
       expect(post.mock.lastCall?.[1]).toBe(origin);
     });
@@ -56,6 +64,8 @@ it("首次加载与宿主换肤都向同一只读预览发送主题", async () =
     root.classList.remove("theme-warm");
     root.style.removeProperty("color-scheme");
     root.style.removeProperty("--color-base");
+    root.style.removeProperty("--radius-popover");
+    root.style.removeProperty("--shadow-md");
   }
 });
 

@@ -409,6 +409,12 @@
     },
     "targets": []
   },
+  "plugins/office/ui/PresentationOverlays.tsx": {
+    "definitions": {
+      "提示与确认": ["PresentationOverlays"]
+    },
+    "targets": []
+  },
   "plugins/office/ui/workbench.tsx": {
     "definitions": {
       "布局与操纵": ["apply/panels/panelId/View"],
@@ -1574,6 +1580,12 @@
   "plugins/workbench/ui/bindings/react.ts": {
     "definitions": {
       "布局与操纵": ["WorkbenchContext"]
+    },
+    "targets": []
+  },
+  "plugins/workbench/ui/columnResizeContext.ts": {
+    "definitions": {
+      "布局与操纵": ["ColumnResizeContext"]
     },
     "targets": []
   },

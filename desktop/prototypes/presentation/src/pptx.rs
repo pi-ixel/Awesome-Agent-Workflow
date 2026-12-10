@@ -55,6 +55,28 @@ pub(crate) use text_outline::{edit_color as edit_text_color, text_rgb};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+pub(crate) fn font_families(bytes: &[u8]) -> Result<Vec<String>> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes))?;
+    let mut names = std::collections::BTreeSet::new();
+    let mut xml = String::new();
+    for index in 0..archive.len() {
+        let mut part = archive.by_index(index)?;
+        if !part.name().starts_with("ppt/") || !part.name().ends_with(".xml") {
+            continue;
+        }
+        xml.clear();
+        part.read_to_string(&mut xml)?;
+        let Ok(document) = Document::parse(&xml) else { continue };
+        names.extend(document.descendants().filter(|node| node.is_element())
+            .filter_map(|node| node.attribute("typeface"))
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && !value.starts_with('+'))
+            .map(str::to_owned));
+    }
+    Ok(names.into_iter().collect())
+}
+
 fn named<'a, 'b>(n: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> {
     n.descendants()
         .find(|c| c.is_element() && c.tag_name().name() == name)

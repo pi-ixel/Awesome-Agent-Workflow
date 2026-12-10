@@ -3,6 +3,7 @@ import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { useRightPanelValue, readRightPanel, readWorkbenchUi, useWorkbenchLayout } from "../bindings/layoutView.ts";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -31,6 +32,7 @@ import "./RightPanel.css";
 import { useLayoutMotion } from "../../../../shared/ui/controls/useLayoutMotion.ts";
 import { ColumnResizer } from "../../../../shared/ui/controls/ColumnResizer.tsx";
 import { EdgeDrawer } from "../../../../shared/ui/controls/EdgeDrawer.tsx";
+import { ColumnResizeContext } from "../columnResizeContext.ts";
 
 /** 内容区的子节点位置保持固定，右栏开关仅改变布局，不重挂聊天输入框。 */
 export function PanelWorkspace({
@@ -43,6 +45,7 @@ export function PanelWorkspace({
   enabled: boolean;
 }) {
   const workbenchLayout = useWorkbenchLayout();
+  const resizingLeft = useContext(ColumnResizeContext);
   const ref = useRef<HTMLDivElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const scrimRef = useRef<HTMLButtonElement>(null);
@@ -196,9 +199,11 @@ export function PanelWorkspace({
     >
       <RightPanelSlotContext.Provider value={slotValue}>
         <div data-workbench-conversation className={`min-h-0 min-w-0 flex-1 ${sidePaneFullScreen ? "pointer-events-none" : ""}`}>
-          <RightPanelWidthHoldContext.Provider value={widthHold.subscribe}>
-            {children}
-          </RightPanelWidthHoldContext.Provider>
+          <ColumnResizeContext.Provider value={resizingLeft || !!drag}>
+            <RightPanelWidthHoldContext.Provider value={widthHold.subscribe}>
+              {children}
+            </RightPanelWidthHoldContext.Provider>
+          </ColumnResizeContext.Provider>
         </div>
         <div
           aria-hidden="true"

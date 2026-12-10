@@ -39,6 +39,115 @@ it("随 Rust 编辑器打包的内联脚本可以解析", () => {
   for (const script of scripts) {
     new Script(script[1] ?? "", { filename: "presentation/editor.html" });
   }
+  new Script(
+    readFileSync("prototypes/presentation/src/home-ribbon.js", "utf8"),
+  );
+});
+
+it("独立 PPTX 编辑器使用 Desktop 控件 token，功能区命令与选区批注共用浮层样式", () => {
+  const editor = readFileSync(
+    "prototypes/presentation/src/editor.html",
+    "utf8",
+  );
+  const host = readFileSync(
+    "src/plugins/office/ui/PresentationEditor.tsx",
+    "utf8",
+  );
+  const ribbon = readFileSync(
+    "prototypes/presentation/src/home-ribbon.js",
+    "utf8",
+  );
+  for (const token of [
+    "radius-control",
+    "radius-popover",
+    "radius-panel",
+    "icon-unit",
+  ]) {
+    expect(host).toContain(
+      `"${token}": "--${token === "icon-unit" ? "ui-" : ""}${token}"`,
+    );
+  }
+  expect(host).toContain('"shadow-floating": "--shadow-md"');
+  for (const selector of [
+    ".toolbar-menu, #zoomPicker, #selectionTools, #selectionNote, #homeFindDialog",
+    "main select::picker(select)",
+  ]) {
+    const rule = editor
+      .split(selector)
+      .slice(1)
+      .map((part) => part.split("}")[0] ?? "");
+    expect(
+      rule.some(
+        (body) =>
+          body.includes("var(--editor-radius-popover)") &&
+          body.includes("var(--editor-shadow-floating)"),
+      ),
+    ).toBe(true);
+  }
+  expect(editor).toMatch(/main dialog \{[^}]*var\(--editor-radius-panel\)/);
+  for (const command of ["insertShape", "insertChart", "insertPlaceholder"]) {
+    expect(ribbon).toMatch(new RegExp(`${command}: \\["\\w+Menu",`));
+  }
+  expect(editor).not.toMatch(/inspectorOpenTimer|inspectorPointerActive/);
+  expect(editor).not.toContain('id="history"');
+  expect(editor).toContain("state.history.filter((b) => !b.undone)");
+  expect(editor).toContain('op: "redo", id: state.redoTarget');
+  expect(ribbon).toContain('op: "setParagraphBatch"');
+  expect(ribbon).toContain("paragraphHost.append(paragraphControls)");
+  expect(editor).toMatch(
+    /\.inspector-paint-row\s*:is\([\s\S]*?border-radius: var\(--editor-radius-control\)/,
+  );
+  expect(editor).toMatch(
+    /\.inspector-swatch input\s*\{[^}]*var\(--editor-radius-control\)/,
+  );
+  expect(editor).toMatch(
+    /\.inspector-paint-type input\s*\{[^}]*accent-color: var\(--editor-focus\)/,
+  );
+  expect(editor).toMatch(
+    /\.editor-footer \.footer-button:not\(\[hidden\]\)\s*\{[^}]*var\(--editor-radius-control\)/,
+  );
+  expect(editor).toContain('$("footerSlideshow").onclick = startPresentation(');
+  expect(editor).toContain('$("footerFitCanvas").onclick = () => setCanvasZoom(null)');
+  expect(editor).toMatch(/#inspectorBody\s*\{[^}]*overflow: auto;[^}]*scrollbar-gutter: stable;/);
+  expect(ribbon).toContain("sections.append(body)");
+});
+
+it("PPTX 属性开关、原位文本和插入入口复用同一编辑路径", () => {
+  const editor = readFileSync(
+    "prototypes/presentation/src/editor.html",
+    "utf8",
+  );
+  const ribbon = readFileSync(
+    "prototypes/presentation/src/home-ribbon.js",
+    "utf8",
+  );
+  for (const [command, menu] of [
+    ["insertTextBox", "insertTextBoxMenu"],
+    ["insertTable", "insertTableMenu"],
+    ["insertShape", "homeShapeMenu"],
+    ["insertChart", "homeChartMenu"],
+  ]) {
+    expect(editor).toContain(`popovertarget="${menu}"`);
+    expect(ribbon).toContain(`${command}: ["${menu}",`);
+  }
+  expect(editor).toMatch(/id="closeInspector"[^>]+aria-label="关闭属性"/);
+  expect(ribbon).toMatch(
+    /closeInspector"\)\.onclick[^]*?setInspectorOpen\(false\)/,
+  );
+  expect(ribbon).toContain('$("inspectorText").append($(id))');
+  expect(ribbon).toContain('$("inspectorPaint").append($(id))');
+  expect(ribbon).toContain("shapeFrameEdits(shape, values, initial)");
+  expect(editor.match(/field\.dataset\.inlineText = ""/g)).toHaveLength(1);
+  expect(editor).toContain(
+    'addEventListener("aaw:edit-slide-text", (event) => editHere(event, false))',
+  );
+  expect(editor).toContain('dispatchEvent(new Event("aaw:edit-slide-text"))');
+  expect(editor).toContain("return editHere(e, false)");
+  expect(ribbon).toContain("return placeTable(rows, cols)");
+  expect(editor).toContain('placeTable($("newTableRows").valueAsNumber');
+  expect(editor).toContain('beginObjectPlacement("放置表格"');
+  expect(editor).toContain('beginObjectPlacement("放置形状"');
+  expect(editor).toContain("placement.place(frame, [...start, ...end])");
 });
 
 it("发布前核对安装包与便携包都携带唯一的 PPTX 编辑器", () => {
@@ -60,4 +169,47 @@ it("发布前核对安装包与便携包都携带唯一的 PPTX 编辑器", () =
   expect(verifier).toContain(
     "(Get-ArchiveEntrySHA256 $archive.FullName $editors[0]) -cne $builtSlidesHash",
   );
+});
+
+it("PPTX 形状和字体工具复用文稿渲染与格式化能力", () => {
+  const source = readFileSync(
+    "prototypes/presentation/src/editor.html",
+    "utf8",
+  );
+  const ribbon = readFileSync(
+    "prototypes/presentation/src/home-ribbon.js",
+    "utf8",
+  );
+  const service = readFileSync("prototypes/presentation/src/main.rs", "utf8");
+  expect(source).not.toContain('list="homeFonts"');
+  for (const name of [
+    "homeFontChoices",
+    "homeSizeChoices",
+    "homeHighlightMenu",
+    "homeColorMenu",
+    "homeSpacingMenu",
+  ]) {
+    expect(source).toMatch(
+      new RegExp(`id="${name}" class="toolbar-menu[^"]*" popover`),
+    );
+  }
+  expect(ribbon).toContain("installHomeTypography(format)");
+  expect(ribbon).toContain('cmd({ op: "fontFamilies" })');
+  expect(service).toContain("kind.default_guides()");
+  const gallery =
+    ribbon
+      .split("function shapeGalleryIcon(")[1]
+      ?.split("function installInsertMenus")[0] ?? "";
+  expect(gallery).toContain("shapeLayout(");
+  expect(gallery).toContain("connectorCorners(");
+  expect(gallery).toContain("icon.getBBox()");
+  expect(gallery).not.toContain("drawShape(");
+  expect(gallery).not.toContain('ribbonIcon("shape")');
+  const placement =
+    source
+      .split("function paintObjectPlacement(")[1]
+      ?.split("function pathSegment(")[0] ?? "";
+  expect(placement).toContain("drawShape(");
+  expect(placement).toContain("connectorCorners(");
+  expect(placement).toContain("routePath(");
 });

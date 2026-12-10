@@ -1,3 +1,4 @@
+/* global change */
 const assert = require("node:assert/strict");
 const { execFileSync, spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
@@ -367,6 +368,133 @@ async function run() {
     };
     await openFromTree();
     const editor = iframe.contentFrame();
+    if (mode === "--draft-conflict") {
+      const canvas = editor.locator("#canvas");
+      const originalTitle = "研发工作方式升级";
+      const draftTitle = "需要找回的旧草稿";
+      const latestTitle = "磁盘上的更新版本";
+      await expect(canvas.getByRole("button", { name: originalTitle, exact: true })).toBeVisible();
+      await canvas.evaluate(async (_, { originalTitle, draftTitle }) => {
+        const shape = state.deck.slides[page].shapes.find((item) => item.text === originalTitle);
+        await change({ op: "set", changes: [
+          { object: shape.id, property: "text", text: draftTitle, version: shape.version },
+        ] });
+      }, { originalTitle, draftTitle });
+      await expect(canvas.getByRole("button", { name: draftTitle, exact: true })).toBeVisible();
+      assert.equal(digest(), initial);
+
+      const zip = unzipSync(fs.readFileSync(sample));
+      const part = "ppt/slides/slide1.xml";
+      const markup = strFromU8(zip[part]);
+      assert.ok(markup.includes(originalTitle));
+      zip[part] = strToU8(markup.replace(originalTitle, latestTitle));
+      const latest = zipSync(zip);
+      await reopenFromTree(() => fs.writeFileSync(sample, latest));
+      await expect(canvas.getByRole("button", { name: latestTitle, exact: true })).toBeVisible();
+      const banner = editor.locator("#draftConflictBanner");
+      await expect(banner).toBeVisible();
+      await banner.getByRole("button", { name: "查看草稿" }).click();
+      const details = editor.getByRole("dialog", { name: "旧草稿" });
+      await expect(details.getByText(draftTitle, { exact: false })).toBeVisible();
+      await expect(details.getByRole("button", { name: "恢复为副本" })).toBeEnabled();
+      await details.getByRole("button", { name: "关闭", exact: true }).click();
+      const confirmSave = async (accept = true) => {
+        await editor.locator("#save").click();
+        const confirmation = editor.getByRole("dialog", { name: "保存并清理旧草稿" });
+        await expect(confirmation).toContainText("手动保存成功后会清理此文稿的旧草稿");
+        await confirmation.getByRole("button", { name: accept ? "保存并清理" : "取消", exact: true }).click();
+      };
+      await confirmSave(false);
+      await expect(banner).toBeVisible();
+      zip[part] = strToU8(markup.replace(originalTitle, "窗口打开后再次修改"));
+      fs.writeFileSync(sample, zipSync(zip));
+      await confirmSave();
+      await expect(editor.locator("#notice")).toContainText("草稿仍保留");
+      await expect(banner).toBeVisible();
+
+      fs.writeFileSync(sample, latest);
+      await confirmSave();
+      await expect(banner).toBeHidden();
+      await reopenFromTree();
+      await expect(canvas.getByRole("button", { name: latestTitle, exact: true })).toBeVisible();
+      await expect(banner).toBeHidden();
+      assert.deepEqual(fs.readFileSync(sample), Buffer.from(latest));
+      console.log(JSON.stringify({ openedLatest: true, review: true, blockedSaveRetainedDraft: true, manualSaveClearedDraft: true }));
+      return;
+    }
+    const insertChart = async (kind) => {
+      const tabs = editor.getByRole("group", { name: "工具分组" });
+      await tabs.getByRole("button", { name: "插入", exact: true }).click();
+      const chart = editor.locator('button[popovertarget="homeChartMenu"]').filter({ visible: true });
+      if (!(await chart.count())) {
+        await editor.locator("#insertTools").getByRole("button", { name: "更多", exact: true }).click();
+      }
+      await chart.click();
+      const family = editor.locator(`#homeChartMenu button[data-chart-options~="${kind}"]`);
+      if (await family.count()) await family.press("ArrowRight");
+      await editor.locator(`.toolbar-menu:popover-open button[data-option-value="${kind}"]`).click();
+    };
+    if (mode === "--home-commands") {
+      const peer = path.join(__dirname, "verify-presentation-acp-peer.cjs");
+      const command = [process.execPath, peer, filename].map((value) => `"${value}"`).join(" ");
+      const started = await main.evaluate(async ({ command, workspace }) => {
+        const { agents, project } = globalThis.optimizationFixture;
+        const name = "PPTX 批注验收";
+        const find = () => agents.configuration.getState().agents.find((item) => item.name === name);
+        const existing = find();
+        const error = existing ? agents.updateCustomAgent(existing.id, name, command) : agents.addCustomAgent(name, command);
+        if (error) throw new Error(error);
+        await project.sessions.switchAgent(find().id);
+        return project.sessions.startNewSession(workspace);
+      }, { command, workspace: project });
+      assert.ok(started.ok, started.reason);
+      if (!(await iframe.isVisible())) {
+        const tab = main.getByRole("tab", { name: filename, exact: true });
+        if (await tab.isVisible()) {
+          await tab.click();
+        } else {
+          await main.evaluate((workspace) => {
+            globalThis.optimizationFixture.workbench.panels.getState()
+              .openTab(workspace, { id: "files", kind: "files" });
+          }, project);
+          await openFromTree();
+        }
+      }
+      const { verifyHomeCommands } = require("./verify-home-commands.cjs");
+      await verifyHomeCommands({ main, editor, project, work });
+      assert.equal(digest(), initial);
+      await editor.locator("#save").click();
+      await expect.poll(digest).not.toBe(initial);
+      console.log(JSON.stringify({ work, homeCommands: true, savedCopy: true }));
+      return;
+    }
+    if (mode === "--ordinary-line") {
+      const cli = path.join(__dirname, "target", "desktop-dist", "aaw-slides.exe");
+      const inspect = () => JSON.parse(execFileSync(cli, ["inspect", sample], { encoding: "utf8" })).deck;
+      const before = inspect();
+      assert.deepEqual(before.warnings, []);
+      const line = before.slides[0].shapes.find((shape) => shape.endpoints);
+      assert.ok(line, "验收文件缺少普通直线");
+      const points = [...line.endpoints];
+      points[2] += 8;
+      const canvas = editor.locator("#canvas .sheet");
+      await expect(canvas).toBeVisible();
+      await canvas.evaluate(async (_, { object, version, points }) => {
+        await change({ op: "set", changes: [{ object, version, property: "endpoints", text: JSON.stringify(points) }] });
+      }, { object: line.id, version: line.endpoints_version, points });
+      assert.equal(digest(), initial);
+      await editor.getByRole("button", { name: "保存", exact: true }).click();
+      await expect.poll(digest).not.toBe(initial);
+      await reopenFromTree();
+      await expect(editor.locator("#canvas .sheet")).toBeVisible();
+      const saved = inspect();
+      const result = saved.slides[0].shapes.find((shape) => shape.id === line.id);
+      assert.deepEqual(saved.warnings, []);
+      assert.ok(result.endpoints.every((value, index) => Math.abs(value - points[index]) < 0.001));
+      assert.deepEqual(result.geometry, line.geometry);
+      console.log(JSON.stringify({ work, object: line.id, before: line.endpoints, after: result.endpoints }));
+      return;
+    }
     if (mode === "--resize-performance" || mode === "--resize-performance-with-feed") {
       if (mode.endsWith("-with-feed")) {
         const peer = path.join(__dirname, "verify-presentation-acp-peer.cjs");
@@ -2536,7 +2664,7 @@ async function run() {
       await reopenFromTree();
       await expect(north).toHaveAttribute("data-box-q1", "-1.5");
       await editor.getByRole("button", { name: "插入", exact: true }).click();
-      await editor.locator("#insertChart").selectOption("boxWhisker");
+      await insertChart("boxWhisker");
       await expect(boxPlot).toHaveCount(2);
       assert.equal(digest(), afterData);
       await editor.locator("#save").click();
@@ -2650,7 +2778,7 @@ async function run() {
       await reopenFromTree();
       await checkValues(editedValues);
       await editor.getByRole("button", { name: "插入", exact: true }).click();
-      await editor.locator("#insertChart").selectOption(kind);
+      await insertChart(kind);
       await expect(statistics).toHaveCount(2);
       assert.equal(digest(), afterData);
       await editor.locator("#save").click();
@@ -2768,7 +2896,7 @@ async function run() {
       await expect(updated).toHaveAttribute("data-hierarchy-value", "27");
       await expect(south).toHaveAttribute("fill", new RegExp(color, "i"));
       await editor.getByRole("button", { name: "插入", exact: true }).click();
-      await editor.locator("#insertChart").selectOption(kind);
+      await insertChart(kind);
       await expect(hierarchy).toHaveCount(2);
       assert.equal(digest(), afterData);
       await editor.locator("#save").click();
@@ -2929,7 +3057,7 @@ async function run() {
       await reopenFromTree();
       await expect(bar(1)).toHaveAttribute("data-value", "29");
       await editor.getByRole("button", { name: "插入", exact: true }).click();
-      await editor.locator("#insertChart").selectOption("waterfall");
+      await insertChart("waterfall");
       await expect(waterfall).toHaveCount(2);
       assert.equal(digest(), afterData);
       await editor.locator("#save").click();
@@ -3023,7 +3151,7 @@ async function run() {
       const edited = path.join(work, "已编辑的漏斗图.pptx");
       fs.copyFileSync(sample, edited);
       await editor.getByRole("button", { name: "插入", exact: true }).click();
-      await editor.locator("#insertChart").selectOption("funnel");
+      await insertChart("funnel");
       await expect(funnel).toHaveCount(2);
       assert.equal(digest(), afterData);
       await editor.locator("#save").click();
@@ -3104,7 +3232,7 @@ async function run() {
       const savedDigest = digest();
       await editor.getByRole("button", { name: "插入", exact: true }).click();
       for (const [index, kind] of ["pieOfPie", "barOfPie"].entries()) {
-        await editor.locator("#insertChart").selectOption(kind);
+        await insertChart(kind);
         await expect(split).toHaveCount(index + 2);
         await expect(split.last()).toHaveAttribute("data-chart-split-pie", index ? "bar" : "pie");
       }
@@ -3174,7 +3302,7 @@ async function run() {
       await expect(guides).toHaveCount(8);
       const savedDigest = digest();
       await editor.getByRole("button", { name: "插入", exact: true }).click();
-      await editor.locator("#insertChart").selectOption("line3D");
+      await insertChart("line3D");
       await expect(layer).toHaveCount(2);
       await expect(layer.last().locator("[data-chart-line-ribbon]").first()).toBeAttached();
       assert.equal(digest(), savedDigest);
@@ -3264,7 +3392,7 @@ async function run() {
       const savedDigest = digest();
       await editor.getByRole("button", { name: "插入", exact: true }).click();
       for (const [index, kind] of ["area3D", "areaStacked3D", "areaPercentStacked3D"].entries()) {
-        await editor.locator("#insertChart").selectOption(kind);
+        await insertChart(kind);
         await expect(chart).toHaveCount(index + 2);
         await expect(chart.last().locator("[data-chart-area-3d]")).toHaveAttribute(
           "data-chart-area-depth-series", String(index === 0));
@@ -5735,7 +5863,7 @@ async function run() {
     }
     if (mode === "--chart-label-font") {
       await editor.getByRole("button", { name: "插入", exact: true }).click();
-      await editor.locator("#insertChart").selectOption("column");
+      await insertChart("column");
       await editor.locator("#canvas .chart-object").click();
       const style = editor.locator("#chartStyleEditor");
       await style.getByText("图表样式", { exact: true }).click();
@@ -7649,6 +7777,19 @@ async function run() {
         }, project);
         await expect.poll(async () => (await measure()).width).toBeLessThan(535);
         await iframe.screenshot({ path: path.join(work, "Desktop 开始窄栏.png") });
+        const categories = editor.getByRole("group", { name: "工具分组" });
+        await categories.getByRole("button", { name: "插入", exact: true }).click();
+        const insert = editor.locator("#insertTools");
+        await expect(insert).toHaveClass(/home-ribbon/);
+        await expect(insert.getByRole("button", { name: "文本框", exact: true }).locator("svg")).toBeVisible();
+        await insert.getByRole("button", { name: "更多", exact: true }).click();
+        await expect(editor.locator("#insertToolsMore")).toBeVisible();
+        await categories.getByRole("button", { name: "视图", exact: true }).click();
+        const view = editor.locator("#viewTools");
+        await expect(view).toHaveClass(/home-ribbon/);
+        await expect(view.locator("#toggleRulers svg")).toBeVisible();
+        await view.locator("#toggleRulers").click();
+        await expect(editor.locator("#horizontalRuler")).toBeHidden();
       }
       console.log(JSON.stringify({ work, widths, initialGeometry, sameEditor: true }));
       return;
@@ -7898,7 +8039,7 @@ async function run() {
     const secondSlide = editor.locator("#pages [data-page='1']");
     await secondSlide.click();
     await editor.getByRole("button", { name: "插入", exact: true }).click();
-    await editor.locator("#insertChart").selectOption("column");
+    await insertChart("column");
     await editor.locator("#canvas .chart-object").click();
     const chartStyle = editor.locator("#chartStyleEditor");
     await chartStyle.getByText("图表样式", { exact: true }).click();

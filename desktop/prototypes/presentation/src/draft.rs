@@ -13,6 +13,8 @@ pub(crate) use grouping::{GroupGeometry, StackOrder};
 mod layout;
 mod page_size;
 mod print_fields;
+mod recovery;
+pub(crate) use recovery::DraftConflicts;
 mod show_settings;
 mod text_flow;
 mod theme;
@@ -28,7 +30,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
-pub(crate) use text_flow::TextAnchor;
+pub(crate) use text_flow::{ParagraphEdit, TextAnchor};
 
 fn object_name(raw: &str) -> Result<&str> {
     let name = raw.trim();
@@ -48,10 +50,11 @@ pub(crate) struct InsertGeometry {
     pub arrows: Option<[ArrowEnd; 2]>,
     pub connections: Connections,
     pub fill: Option<FillStyle>,
+    pub drag: Option<[f64; 4]>,
 }
 
 enum ObjectContent {
-    Text(String, [Option<f64>; 4]),
+    Text(String, [Option<f64>; 4], bool),
     Placeholder(document::InsertedPlaceholder, String),
     Picture(
         InsertedImage,
@@ -148,6 +151,7 @@ impl From<GeometryKind> for InsertGeometry {
             arrows: None,
             connections: [None; 2],
             fill: None,
+            drag: None,
         }
     }
 }
@@ -302,6 +306,7 @@ pub struct Draft {
     pub path: PathBuf,
     is_new: bool,
     source: Arc<Vec<u8>>,
+    saved_source: Arc<Vec<u8>>,
     source_order: Vec<String>,
     source_values: Edits,
     removed: Vec<Slide>,
@@ -585,6 +590,8 @@ struct Snapshot {
     #[serde(default)]
     is_new: bool,
     fingerprint: String,
+    #[serde(default)]
+    has_unsaved_edits: Option<bool>,
     rev: u64,
     history: Vec<Batch>,
     #[serde(default)]
@@ -820,6 +827,7 @@ impl Draft {
             saved_order.iter().collect::<BTreeSet<_>>().len() == saved_order.len(),
             "页面标识重复"
         );
+        let source = Arc::new(source);
         Ok(Self {
             date_clock,
             reference_order: saved_order.clone(),
@@ -839,7 +847,8 @@ impl Draft {
             path,
             is_new,
             fingerprint: Arc::new(OnceLock::new()),
-            source: Arc::new(source),
+            saved_source: Arc::clone(&source),
+            source,
             deck,
             original,
             history: vec![],
@@ -850,14 +859,14 @@ impl Draft {
         })
     }
     fn file_fingerprint(&self) -> &str {
-        self.fingerprint.get_or_init(|| fingerprint(&self.source))
+        self.fingerprint.get_or_init(|| fingerprint(&self.saved_source))
     }
 
     pub(crate) fn prepare_file_fingerprint(&self) {
         if self.fingerprint.get().is_some() {
             return;
         }
-        let source = Arc::clone(&self.source);
+        let source = Arc::clone(&self.saved_source);
         let digest = Arc::clone(&self.fingerprint);
         // Both paths hash the bytes captured at open, even if another app changes the file.
         let _ = std::thread::Builder::new()
@@ -867,8 +876,16 @@ impl Draft {
             });
     }
 
+    pub(crate) fn font_families(&self) -> Result<Vec<String>> {
+        crate::pptx::font_families(&self.saved_source)
+    }
+
     pub fn checkpoint(&self, path: &Path) -> Result<()> {
         let directory = path.parent().context("缺少草稿目录")?;
+        let has_unsaved_edits = self.has_unsaved_human_edits();
+        if has_unsaved_edits {
+            self.preserve_recovery_source(path)?;
+        }
         let assets = self
             .images
             .iter()
@@ -1085,6 +1102,7 @@ impl Draft {
             path: self.path.clone(),
             is_new: self.is_new,
             fingerprint: self.file_fingerprint().to_owned(),
+            has_unsaved_edits: Some(has_unsaved_edits),
             rev: self.rev,
             history: self.history.clone(),
             undo_floor: self.undo_floor,
@@ -1164,33 +1182,28 @@ impl Draft {
         if !path.try_exists()? {
             return Ok(());
         }
-        std::thread::scope(|scope| {
-            // 反序列化图表历史会在同一调用栈上展开多层样式和撤销记录。
-            std::thread::Builder::new()
-                .name("presentation-recovery".into())
-                .stack_size(8 * 1024 * 1024)
-                .spawn_scoped(scope, || self.restore_snapshot(path))?
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        })
+        recovery::on_recovery_stack(|| self.restore_snapshot(path, path))
     }
 
-    fn restore_snapshot(&mut self, path: &Path) -> Result<()> {
+    fn restore_snapshot(&mut self, path: &Path, assets: &Path) -> Result<()> {
         let mut saved: Snapshot = serde_json::from_reader(fs::File::open(path)?)?;
+        if saved.path != self.path
+            || saved.is_new != self.is_new
+            || saved.fingerprint != self.file_fingerprint()
+        {
+            return Err(recovery::SourceChanged {
+                checkpoint: path.to_owned(),
+                has_unsaved_edits: saved.has_unsaved_edits != Some(false),
+            }
+            .into());
+        }
         self.undo_floor = saved.undo_floor;
-        ensure!(
-            saved.path == self.path
-                && saved.is_new == self.is_new
-                && saved.fingerprint == self.file_fingerprint(),
-            "源文件已改变，历史草稿仍保留在 {}",
-            path.display()
-        );
         if let Some(hash) = &saved.base_hash {
             ensure!(
                 hash.len() == 64 && hash.bytes().all(|v| v.is_ascii_hexdigit()),
                 "草稿源摘要无效"
             );
-            let bytes = fs::read(path.with_extension(format!("{hash}.base")))?;
+            let bytes = fs::read(assets.with_extension(format!("{hash}.base")))?;
             ensure!(fingerprint(&bytes) == *hash, "草稿源文件已改变");
             let mut deck = document::read(&bytes)?;
             deck.refresh_dates(&self.date_clock);
@@ -1207,7 +1220,7 @@ impl Draft {
             [self.deck.width, self.deck.height] = [width, height];
         }
         self.restore_themes(saved.themes, &saved.history, saved.rev)?;
-        self.restore_template_pictures(path, &saved.template_appearances, &saved.history)?;
+        self.restore_template_pictures(assets, &saved.template_appearances, &saved.history)?;
         if !saved.show_catalogue_aware {
             let imported = &self.deck.show_properties.settings.custom_shows;
             if let Some((settings, _)) = &mut saved.show_settings {
@@ -1276,7 +1289,7 @@ impl Draft {
             page.name = name;
             page.name_version = version;
         }
-        self.restore_transition_audio_assets(path, &saved.slide_transitions, &saved.history)?;
+        self.restore_transition_audio_assets(assets, &saved.slide_transitions, &saved.history)?;
         for (id, version, value) in saved.slide_transitions {
             ensure!(version <= saved.rev, "转场草稿版本错误");
             self.restore_transition(&id, value, version)?;
@@ -1294,10 +1307,10 @@ impl Draft {
         }
         for spec in saved.insertions {
             if let Some(media) = &spec.media {
-                self.restore_media_asset(path, &media.part())?;
+                self.restore_media_asset(assets, &media.part())?;
             }
             if let Some(image) = &spec.image {
-                self.restore_image_asset(path, image)?;
+                self.restore_image_asset(assets, image)?;
             }
             self.register_object(spec, 0, &saved.history)?;
         }
@@ -1306,13 +1319,13 @@ impl Draft {
         for batch in &saved.history {
             for (_, field, before, after) in &batch.values {
                 if *field == Field::TextFlow {
-                    self.restore_bullet_images(path, before)?;
-                    self.restore_bullet_images(path, after)?;
+                    self.restore_bullet_images(assets, before)?;
+                    self.restore_bullet_images(assets, after)?;
                 }
             }
         }
         for image in saved.cell_pictures {
-            self.restore_image_asset(path, &image)?;
+            self.restore_image_asset(assets, &image)?;
             self.cell_pictures
                 .insert(crate::pptx::cell_picture_relation(&image), image);
         }
@@ -1324,21 +1337,21 @@ impl Draft {
         }
         for (key, flow) in &mut saved.saved_text_flows {
             if let Some(id) = key.strip_suffix(":flow") {
-                self.restore_bullet_images(path, flow)?;
+                self.restore_bullet_images(assets, flow)?;
                 self.restore_run_typography(id, flow)?;
             }
         }
         self.original.extend(saved.saved_text_flows);
         for change in &mut saved.changes {
             if change.property == Field::TextFlow {
-                self.restore_bullet_images(path, &change.text)?;
+                self.restore_bullet_images(assets, &change.text)?;
                 self.restore_run_typography(&change.object, &mut change.text)?;
             }
             if change.property == Field::ChartStyle {
                 self.restore_chart_style(&change.object, &mut change.text)?;
             }
             if change.property == Field::MediaSource {
-                self.restore_media_source(path, &change.object, &change.text)?;
+                self.restore_media_source(assets, &change.object, &change.text)?;
             }
             if change.property == Field::MediaPlayback {
                 self.restore_media_playback(&change.object, &mut change.text)?;
@@ -1355,8 +1368,8 @@ impl Draft {
                     self.restore_chart_style(id, after)?;
                 }
                 if *field == Field::MediaSource {
-                    self.restore_media_source(path, id, before)?;
-                    self.restore_media_source(path, id, after)?;
+                    self.restore_media_source(assets, id, before)?;
+                    self.restore_media_source(assets, id, after)?;
                 }
                 if *field == Field::MediaPlayback {
                     self.restore_media_playback(id, before)?;
@@ -4793,7 +4806,7 @@ impl Draft {
         text: String,
         actor: &str,
     ) -> Result<String> {
-        self.insert_text_box_with_frame(page, version, placement, text, [None; 4], actor)
+        self.insert_text_box_with_frame(page, version, placement, text, ([None; 4], false), actor)
     }
 
     pub(crate) fn insert_text_box_with_frame(
@@ -4802,7 +4815,7 @@ impl Draft {
         version: u64,
         placement: Option<StackOrder>,
         text: String,
-        frame: [Option<f64>; 4],
+        (frame, vertical): ([Option<f64>; 4], bool),
         actor: &str,
     ) -> Result<String> {
         let text = text.replace("\r\n", "\n");
@@ -4828,7 +4841,7 @@ impl Draft {
             page,
             version,
             actor,
-            ObjectContent::Text(text, frame),
+            ObjectContent::Text(text, frame, vertical),
             placement,
         )
     }
@@ -4852,6 +4865,12 @@ impl Draft {
         if let Some(fill) = &mut geometry.fill {
             ensure!(!geometry.kind.is_connector(), "连线没有填充");
             fill.normalize()?;
+        }
+        if let Some(points) = geometry.drag {
+            let normalized = serde_json::from_str(&normalized_endpoints(points, 0.)?)?;
+            let bounds = document::line_bounds(normalized);
+            ensure!(geometry.kind.is_connector() || (bounds[2] > 0. && bounds[3] > 0.), "形状需要宽度和高度");
+            geometry.drag = Some(normalized);
         }
         self.insert_object(
             page,
@@ -5269,11 +5288,15 @@ impl Draft {
         placement: Option<StackOrder>,
     ) -> Result<String> {
         let mut freeform = None;
+        let mut vertical_text = false;
         let (text, image, style, chart, media, frame, placeholder) = match content {
             ObjectContent::Placeholder(slot, text) => {
                 (text, None, None, None, None, [None; 4], Some(slot))
             }
-            ObjectContent::Text(text, frame) => (text, None, None, None, None, frame, None),
+            ObjectContent::Text(text, frame, vertical) => {
+                vertical_text = vertical;
+                (text, None, None, None, None, frame, None)
+            }
             ObjectContent::Picture(image, size, slot) => (
                 String::new(),
                 Some((image, size)),
@@ -5283,15 +5306,10 @@ impl Draft {
                 [None; 4],
                 slot,
             ),
-            ObjectContent::Geometry(style) => (
-                String::new(),
-                None,
-                Some(style),
-                None,
-                None,
-                [None; 4],
-                None,
-            ),
+            ObjectContent::Geometry(style) => {
+                let frame = style.drag.map_or([None; 4], |points| document::line_bounds(points).map(Some));
+                (String::new(), None, Some(style), None, None, frame, None)
+            }
             ObjectContent::Freeform(path) => {
                 let frame = path.bounds([self.deck.width, self.deck.height])?.map(Some);
                 freeform = Some(path);
@@ -5429,12 +5447,11 @@ impl Draft {
                 "对象位置或大小无效"
             );
         }
-        let mut endpoints = geometry.is_some_and(GeometryKind::is_connector).then_some([
-            bounds[0],
-            bounds[1],
-            bounds[0] + bounds[2],
-            bounds[1] + bounds[3],
-        ]);
+        let mut endpoints = geometry.is_some_and(GeometryKind::is_connector).then(|| {
+            style.as_ref().and_then(|style| style.drag).unwrap_or([
+                bounds[0], bounds[1], bounds[0] + bounds[2], bounds[1] + bounds[3],
+            ])
+        });
         if let Some(points) = &mut endpoints
             && connections.iter().any(Option::is_some)
         {
@@ -5462,6 +5479,7 @@ impl Draft {
             text,
             hidden: false,
             bounds,
+            vertical_text,
             placeholder,
             font: None,
             image,
@@ -6811,6 +6829,7 @@ impl Draft {
             return Ok(());
         }
         let saved_fingerprint = fingerprint(bytes);
+        let saved_source = Arc::new(bytes.to_vec());
         if self.is_new {
             tmp.persist_noclobber(&self.path)
                 .context("新建目标已存在或不可写，草稿仍保留")?;
@@ -6823,6 +6842,7 @@ impl Draft {
             tmp.persist(&self.path)?;
         }
         self.fingerprint = Arc::new(OnceLock::from(saved_fingerprint));
+        self.saved_source = saved_source;
         // Styled cell runs still refer to the source XML when restoring an earlier edit.
         for (draft_page, saved_page) in self.deck.slides.iter_mut().zip(round.slides) {
             for table in draft_page.tables.iter_mut().filter(|table| {

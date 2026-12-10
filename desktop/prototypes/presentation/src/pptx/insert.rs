@@ -46,7 +46,7 @@ pub(crate) fn inserted_textbox(
         None,
         None,
         None,
-        &spec.text,
+        (&spec.text, spec.vertical_text),
     );
     let document = Document::parse(&markup)?;
     let mut shape = spec.model(version);
@@ -298,7 +298,7 @@ pub(crate) fn append_objects(
                         .or_else(|| spec.gradient.clone().map(FillStyle::gradient))
                         .as_ref(),
                     spec.freeform.as_ref(),
-                    &spec.text,
+                    (&spec.text, spec.vertical_text),
                 );
             }
         }
@@ -624,7 +624,7 @@ pub(super) fn ordinary_shape(
     kind: Option<GeometryKind>,
     fill: Option<&FillStyle>,
     freeform: Option<&super::FreeformPath>,
-    text: &str,
+    (text, vertical): (&str, bool),
 ) -> String {
     let [x, y, w, h] = bounds.map(|n| (n * 9525.).round() as i64);
     let (preset, tx_box, paint, body) = if let Some(kind) = kind {
@@ -655,7 +655,12 @@ pub(super) fn ordinary_shape(
             "rect",
             r#" txBox="1""#,
             "<a:noFill/>".into(),
-            text_body(text, r#"lIns="0" tIns="0" rIns="0" bIns="0""#, ""),
+            text_body(
+                text,
+                if vertical { r#"lIns="0" tIns="0" rIns="0" bIns="0" vert="eaVert""# }
+                else { r#"lIns="0" tIns="0" rIns="0" bIns="0""# },
+                "",
+            ),
         )
     };
     let action = kind

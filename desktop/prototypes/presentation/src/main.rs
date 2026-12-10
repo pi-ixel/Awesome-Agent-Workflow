@@ -12,7 +12,7 @@ mod tests;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use document::{LineCap, LineCompound, LineDash, Paint, length_px};
 use draft::{
-    Change, Draft, FindEdit, FindScope, GroupGeometry, InsertGeometry, StackOrder, TextAnchor,
+    Change, Draft, FindEdit, FindScope, GroupGeometry, InsertGeometry, ParagraphEdit, StackOrder, TextAnchor,
 };
 use serde_json::{Value, json};
 use std::{
@@ -1796,16 +1796,13 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
             let placement = request_stack_order(d, page, version, &v)?;
             let text = v["text"].as_str().unwrap_or_default().into();
             let actor = if human { "用户" } else { "Agent" };
-            let id = match v.get("frame") {
-                Some(frame) => d.insert_text_box_with_frame(
-                    page,
-                    version,
-                    placement,
-                    text,
-                    serde_json::from_value(frame.clone())?,
-                    actor,
+            let frame = v.get("frame").map(|frame| serde_json::from_value(frame.clone())).transpose()?;
+            let vertical = v["vertical"].as_bool().unwrap_or_default();
+            let id = match (frame, vertical) {
+                (None, false) => d.insert_text_box(page, version, placement, text, actor)?,
+                (frame, vertical) => d.insert_text_box_with_frame(
+                    page, version, placement, text, (frame.unwrap_or([None; 4]), vertical), actor,
                 )?,
-                None => d.insert_text_box(page, version, placement, text, actor)?,
             };
             let mut result = state(d);
             result["insertedObject"] = json!(id);
@@ -1832,6 +1829,7 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
                     kind,
                     arrows,
                     connections,
+                    drag: serde_json::from_value(v["drag"].clone())?,
                     fill: document::FillStyle::insert_fill(
                         serde_json::from_value(v["fill"].clone())?,
                         serde_json::from_value(v["gradient"].clone())?,
@@ -2882,6 +2880,25 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
                 };
                 d.set_paragraph_format(&id, index, version, None, Some(rtl), actor)?;
             }
+        }
+        Some("setParagraphBatch") => {
+            ensure!(human, "仅编辑器可以批量设置段落");
+            let id = v["object"].as_str().context("缺少对象")?;
+            let targets = serde_json::from_value::<Vec<(usize, u64)>>(v["paragraphs"].clone())?;
+            let value = v["value"].as_str().context("缺少段落格式")?;
+            let edit = match v["field"].as_str() {
+                Some("marker") => ParagraphEdit::Marker(document::MarkerChoice::parse(value)?),
+                Some("align") => ParagraphEdit::Format(Some(document::ParagraphAlign::parse(value)?), None),
+                Some("spacing") => ParagraphEdit::Spacing(document::ParagraphSpacing::parse(value)?),
+                Some("indent") => ParagraphEdit::Indent(document::ParagraphIndent::parse(value)?),
+                Some("shiftIndent") => ParagraphEdit::ShiftIndent(match value {
+                    "increase" => 228_600,
+                    "decrease" => -228_600,
+                    _ => bail!("缩进操作无效"),
+                }),
+                _ => bail!("未知的段落格式"),
+            };
+            d.edit_paragraphs(id, &targets, edit, "用户", false)?;
         }
         Some(op @ ("replace" | "insertRun" | "formatRange")) => {
             let node = get_path(d, v["path"].as_str().context("缺少形状或段落路径")?)?;
@@ -4301,6 +4318,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
         Sha256::digest(draft.path.as_os_str().as_encoded_bytes())
     );
     let checkpoint = draft_root.join(format!("{key}.json"));
+    let conflicts = draft::DraftConflicts::new(&checkpoint);
     let _owner = if read_only {
         None
     } else {
@@ -4312,7 +4330,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
         owner
             .try_lock()
             .context("此文档已经有一个草稿窗口，请使用已打开的会话")?;
-        draft.recover(&checkpoint)?;
+        conflicts.recover_on_open(&mut draft)?;
         Some(owner)
     };
     let reference = opt(args, "--reference-dir").map(PathBuf::from);
@@ -4467,12 +4485,24 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     .replacen(
                         "/* AAW_EMBED_SHAPE_PRESETS */",
                         &format!(
-                            "const shapePresets = {}; const editableShapePresets = new Set({});",
+                            "const shapePresets = {}; const editableShapePresets = new Set({}); const shapeGalleryPresets = {};",
                             preset_shapes::DATA,
                             json!(
                                 document::PresetOutline::editable_kinds()
                                     .map(document::GeometryKind::preset)
                                     .collect::<Vec<_>>()
+                            ),
+                            json!(
+                                document::GeometryKind::closed_presets()
+                                    .chain([document::GeometryKind::Line])
+                                    .chain(document::GeometryKind::ROUTED_CONNECTORS)
+                                    .flat_map(|kind| {
+                                        let name = json!(kind);
+                                        let model = json!([kind, kind.default_guides(), kind.is_connector(), kind.preset_scale()]);
+                                        [(kind.preset().to_owned(), model.clone()),
+                                         (name.as_str().unwrap().to_owned(), model)]
+                                    })
+                                    .collect::<std::collections::BTreeMap<_, _>>()
                             )
                         ),
                         1,
@@ -4858,8 +4888,21 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                 let unchanged = v["op"] == "get"
                     && v["object"].is_null()
                     && v["since"].as_u64() == Some(draft.rev);
+                let op = v["op"].as_str().unwrap_or_default().to_owned();
                 let mut result = if unchanged {
                     json!({"unchanged":true})
+                } else if op == "fontFamilies" {
+                    ensure!(human, "仅编辑器可以读取当前文稿字体");
+                    return Ok(json!({ "fonts": draft.font_families()? }));
+                } else if matches!(op.as_str(), "draftConflictDetails" | "restoreDraftConflict") {
+                    ensure!(human, "仅用户可以查看和恢复旧草稿");
+                    let id = Uuid::parse_str(v["id"].as_str().context("缺少旧草稿标识")?)?;
+                    if op == "draftConflictDetails" {
+                        return conflicts.details(id, &draft.path);
+                    }
+                    let destination = Path::new(v["path"].as_str().context("缺少恢复副本路径")?);
+                    conflicts.restore_copy(id, &draft.path, destination)?;
+                    return Ok(json!({}));
                 } else if v["op"] == "discardDraft" {
                     ensure!(human, "仅用户可以放弃人工草稿");
                     draft.discard(&checkpoint)?;
@@ -4875,11 +4918,22 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                             ),
                         "Agent 已写入原件的修改不支持撤销或另存"
                     );
+                    if human && op == "save" && !draft.dirty() {
+                        draft.verify_current_source()?;
+                    }
                     apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
                         dispatch(draft, v, human)
                     })?
                 };
                 if human {
+                    if !read_only && op == "save" {
+                        if conflicts.clear_after_save().is_err() {
+                            result["draftConflictNotice"] = json!("文稿已保存，部分旧草稿暂未清理");
+                        }
+                        result["draftConflicts"] = conflicts.list()?;
+                    } else if !read_only && op == "get" && !unchanged {
+                        result["draftConflicts"] = conflicts.list()?;
+                    }
                     result["agentEditing"] = json!(
                         editing.owner.is_some()
                             || editor.is_some_and(|editor| editing.awaiting_agent(editor))
@@ -4937,7 +4991,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
 fn command_reads_draft(command: &Value) -> bool {
     matches!(
         command["op"].as_str(),
-        Some("get" | "query" | "dateFormats" | "dateSettings" | "autoFitTargets")
+        Some("get" | "query" | "dateFormats" | "dateSettings" | "autoFitTargets" | "draftConflictDetails" | "fontFamilies")
     )
 }
 

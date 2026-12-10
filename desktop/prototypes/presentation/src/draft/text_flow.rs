@@ -12,6 +12,83 @@ pub(crate) struct TextAnchor {
     pub regex: bool,
 }
 
+pub(crate) enum ParagraphEdit {
+    Marker(MarkerChoice),
+    Format(Option<ParagraphAlign>, Option<bool>),
+    Spacing(ParagraphSpacing),
+    Indent(ParagraphIndent),
+    ShiftIndent(i32),
+}
+
+impl ParagraphEdit {
+    fn apply(&self, paragraph: &mut TextParagraph) -> Result<bool> {
+        match self {
+            Self::Marker(choice) => {
+                if matches!(choice, MarkerChoice::Clear)
+                    && paragraph.list_style.as_ref().and_then(|style| style.marker.as_ref()).is_none()
+                {
+                    return Ok(false);
+                }
+                let (set_indent, retained) = update_marker(paragraph, choice.kind());
+                paragraph.marker_image_override = None;
+                paragraph.marker_choice_override = Some(MarkerChoiceOverride {
+                    choice: choice.clone(),
+                    set_indent,
+                    retained,
+                });
+            }
+            Self::Format(align, rtl) => {
+                let align = align.filter(|align| paragraph.align != align.native());
+                let rtl = rtl.filter(|&rtl| paragraph.rtl.unwrap_or_default() != rtl);
+                if align.is_none() && rtl.is_none() {
+                    return Ok(false);
+                }
+                if let Some(align) = align {
+                    paragraph.align = align.native().into();
+                    paragraph.align_override = Some(align);
+                }
+                if let Some(rtl) = rtl {
+                    paragraph.rtl = Some(rtl);
+                    paragraph.rtl_override = Some(rtl);
+                }
+            }
+            Self::Spacing(spacing) => {
+                spacing.apply(paragraph.layout.as_mut().context("此段落没有可编辑的间距")?);
+                let stored = paragraph.spacing_override.get_or_insert(ParagraphSpacing([None; 3]));
+                for (current, update) in stored.0.iter_mut().zip(spacing.0) {
+                    if update.is_some() {
+                        *current = update;
+                    }
+                }
+            }
+            Self::Indent(_) | Self::ShiftIndent(_) => {
+                let style = paragraph.list_style.get_or_insert(ParagraphListStyle {
+                    level: 0,
+                    margin_left: 0,
+                    margin_right: 0,
+                    indent: 0,
+                    marker: None,
+                });
+                let indent = match self {
+                    Self::Indent(indent) => *indent,
+                    Self::ShiftIndent(delta) => {
+                        let left = style.margin_left.saturating_add(*delta).clamp(0, 51_206_400);
+                        ParagraphIndent { left, first: style.indent.max(-left) }
+                    }
+                    _ => unreachable!(),
+                };
+                style.margin_left = indent.left;
+                style.indent = indent.first;
+                if style.marker.is_none() && style.margin_left == 0 && style.margin_right == 0 && style.indent == 0 {
+                    paragraph.list_style = None;
+                }
+                paragraph.indent_override = Some(indent);
+            }
+        }
+        Ok(true)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RunPaints {
     outline: Option<(String, Paint)>,
@@ -256,41 +333,7 @@ impl Draft {
         choice: MarkerChoice,
         actor: &str,
     ) -> Result<()> {
-        let shape = self.shape(id)?;
-        ensure!(
-            self.deck.warnings.is_empty() && shape.editable,
-            "请选择可编辑的文本对象或表格单元格"
-        );
-        let mut paragraphs = shape.flow_paragraphs().into_owned();
-        marker_paragraph(shape, index, version, &mut paragraphs)?;
-        let paragraph = &mut paragraphs[index];
-        if matches!(choice, MarkerChoice::Clear)
-            && paragraph
-                .list_style
-                .as_ref()
-                .and_then(|style| style.marker.as_ref())
-                .is_none()
-        {
-            return Ok(());
-        }
-        let (set_indent, retained) = update_marker(paragraph, choice.kind());
-        paragraph.marker_image_override = None;
-        paragraph.marker_choice_override = Some(MarkerChoiceOverride {
-            choice,
-            set_indent,
-            retained,
-        });
-        let before = shape.text_flow().encode();
-        let after = TextFlow {
-            active: true,
-            plain_text: None,
-            paragraphs,
-        }
-        .encode();
-        if before != after {
-            self.apply_values(actor, vec![(id.into(), Field::TextFlow, before, after)])?;
-        }
-        Ok(())
+        self.edit_paragraphs(id, &[(index, version)], ParagraphEdit::Marker(choice), actor, true)
     }
 
     pub(crate) fn set_paragraph_format(
@@ -302,35 +345,7 @@ impl Draft {
         rtl: Option<bool>,
         actor: &str,
     ) -> Result<()> {
-        let shape = self.shape(id)?;
-        ensure!(
-            self.deck.warnings.is_empty() && shape.editable,
-            "请选择可编辑的段落"
-        );
-        let mut paragraphs = shape.flow_paragraphs().into_owned();
-        marker_paragraph(shape, index, version, &mut paragraphs)?;
-        let paragraph = &mut paragraphs[index];
-        let align = align.filter(|align| paragraph.align != align.native());
-        let rtl = rtl.filter(|&rtl| paragraph.rtl.unwrap_or_default() != rtl);
-        if align.is_none() && rtl.is_none() {
-            return Ok(());
-        }
-        if let Some(align) = align {
-            paragraph.align = align.native().into();
-            paragraph.align_override = Some(align);
-        }
-        if let Some(rtl) = rtl {
-            paragraph.rtl = Some(rtl);
-            paragraph.rtl_override = Some(rtl);
-        }
-        let before = shape.text_flow().encode();
-        let after = TextFlow {
-            active: true,
-            plain_text: None,
-            paragraphs,
-        }
-        .encode();
-        self.apply_values(actor, vec![(id.into(), Field::TextFlow, before, after)])
+        self.edit_paragraphs(id, &[(index, version)], ParagraphEdit::Format(align, rtl), actor, true)
     }
 
     pub(crate) fn set_paragraph_spacing(
@@ -341,39 +356,7 @@ impl Draft {
         spacing: ParagraphSpacing,
         actor: &str,
     ) -> Result<()> {
-        let shape = self.shape(id)?;
-        ensure!(
-            self.deck.warnings.is_empty() && shape.editable,
-            "请选择可编辑的段落"
-        );
-        let mut paragraphs = shape.flow_paragraphs().into_owned();
-        marker_paragraph(shape, index, version, &mut paragraphs)?;
-        let paragraph = &mut paragraphs[index];
-        spacing.apply(
-            paragraph
-                .layout
-                .as_mut()
-                .context("此段落没有可编辑的间距")?,
-        );
-        let stored = paragraph
-            .spacing_override
-            .get_or_insert(ParagraphSpacing([None; 3]));
-        for (current, update) in stored.0.iter_mut().zip(spacing.0) {
-            if update.is_some() {
-                *current = update;
-            }
-        }
-        let before = shape.text_flow().encode();
-        let after = TextFlow {
-            active: true,
-            plain_text: None,
-            paragraphs,
-        }
-        .encode();
-        if before != after {
-            self.apply_values(actor, vec![(id.into(), Field::TextFlow, before, after)])?;
-        }
-        Ok(())
+        self.edit_paragraphs(id, &[(index, version)], ParagraphEdit::Spacing(spacing), actor, true)
     }
 
     pub(crate) fn set_paragraph_indent(
@@ -384,40 +367,42 @@ impl Draft {
         indent: ParagraphIndent,
         actor: &str,
     ) -> Result<()> {
+        self.edit_paragraphs(id, &[(index, version)], ParagraphEdit::Indent(indent), actor, true)
+    }
+
+    pub(crate) fn edit_paragraphs(
+        &mut self,
+        id: &str,
+        targets: &[(usize, u64)],
+        edit: ParagraphEdit,
+        actor: &str,
+        require_text: bool,
+    ) -> Result<()> {
         let shape = self.shape(id)?;
         ensure!(
             self.deck.warnings.is_empty() && shape.editable,
             "请选择可编辑的段落"
         );
+        ensure!(!targets.is_empty() && targets.windows(2).all(|pair| pair[0].0 < pair[1].0),
+            "段落需按文稿顺序指定且不可重复");
         let mut paragraphs = shape.flow_paragraphs().into_owned();
-        marker_paragraph(shape, index, version, &mut paragraphs)?;
-        let paragraph = &mut paragraphs[index];
-        let style = paragraph.list_style.get_or_insert(ParagraphListStyle {
-            level: 0,
-            margin_left: 0,
-            margin_right: 0,
-            indent: 0,
-            marker: None,
-        });
-        style.margin_left = indent.left;
-        style.indent = indent.first;
-        if style.marker.is_none()
-            && style.margin_left == 0
-            && style.margin_right == 0
-            && style.indent == 0
-        {
-            paragraph.list_style = None;
+        let mut changed = false;
+        for &(index, version) in targets {
+            if require_text {
+                marker_paragraph(shape, index, version, &mut paragraphs)?;
+            } else {
+                let paragraph = paragraphs.get(index).context("找不到段落")?;
+                let current = if shape.paragraphs.is_empty() { shape.version } else { paragraph.version() };
+                ensure!(current == version, "段落已变化，请重新读取");
+            }
+            changed |= edit.apply(&mut paragraphs[index])?;
         }
-        paragraph.indent_override = Some(indent);
-        let before = shape.text_flow().encode();
-        let after = TextFlow {
-            active: true,
-            plain_text: None,
-            paragraphs,
-        }
-        .encode();
-        if before != after {
-            self.apply_values(actor, vec![(id.into(), Field::TextFlow, before, after)])?;
+        if changed {
+            let before = shape.text_flow().encode();
+            let after = TextFlow { active: true, plain_text: None, paragraphs }.encode();
+            if before != after {
+                self.apply_values(actor, vec![(id.into(), Field::TextFlow, before, after)])?;
+            }
         }
         Ok(())
     }

@@ -457,6 +457,8 @@ export function RightPanelFixture() {
     for (const header of projectHeaders) workbench.register("headers", header);
   }
   workbench.panels.getState().tool(path, "files");
+  if (params.has("presentation"))
+    workbench.panels.getState().openTab(path, { id: "presentation-fixture", kind: "presentation" });
   const isPeekPanel = params.has("peek-panel");
   if (params.has("floating-chat"))
     workbench.panels.getState().fullViewOpen(path, "side-pane");
