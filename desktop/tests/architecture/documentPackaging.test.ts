@@ -238,3 +238,28 @@ it("PPTX 格式控件共用图形预览，色标只在拖动结束时提交", ()
   expect(editor).not.toContain("#cropEditor[hidden] + #pictureAppearanceEditor");
   expect(editor).toContain('$("pictureAppearanceEditor").hidden = !canCrop');
 });
+
+it("PPTX 缩略图和属性栏共用抽屉动画，选中指示器只动画 transform", () => {
+  const editor = readFileSync(
+    "prototypes/presentation/src/editor.html",
+    "utf8",
+  );
+  const ribbon = readFileSync(
+    "prototypes/presentation/src/home-ribbon.js",
+    "utf8",
+  );
+  expect(editor).toContain('createPptxDrawer($("slideList"), "left"');
+  expect(editor).toContain('createPptxDrawer($("inspector"), "right"');
+  const drawer =
+    editor.match(/function createPptxDrawer[\s\S]*?(?=if \(desktopOrigin !== null\))/)?.[0] ??
+    "";
+  expect(drawer).toContain('matchMedia("(prefers-reduced-motion: reduce)")');
+  expect(drawer).toContain("panel.animate([{ translate:");
+  expect(drawer.match(/setDocked\(open\)/g)).toHaveLength(1);
+  expect(drawer).toMatch(/const settle = [^}]*setDocked\(open\)/);
+  expect(
+    editor.match(/class="inspector-selection-marker" aria-hidden="true"/g),
+  ).toHaveLength(2);
+  expect(ribbon).toContain("moveInspectorSelection(group, true)");
+  expect(ribbon).toContain("marker.animate([{ transform:");
+});

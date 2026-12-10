@@ -1,3 +1,4 @@
+import { useSlidingSelection } from "../../../shared/ui/controls/useSlidingSelection.ts";
 import { createPortal } from "react-dom";
 import { HintSurface } from "../../../shared/ui/controls/HintSurface.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
@@ -1123,6 +1124,7 @@ const SessionRow = memo(function SessionRow({
       inert={exiting}
       aria-hidden={exiting || undefined}
       data-session-archive-motion={archiveDirection}
+      data-selection-key={JSON.stringify([pathKey(path), session.id])}
       style={archiveDirection ? { overflow: "clip" } : undefined}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -1931,6 +1933,15 @@ function ProjectTreeContent() {
   const setTreeViewMode = useProjectSidebarValue((state) => state.setTreeViewMode);
   // 内容区当前视图：决定树的选中落点是项目行还是会话行（见文件头说明）
   const conversationPage = useProjectPageValue((state) => state.conversationPage);
+  const focusedOwner = useSessionValue((state) => state.agentKey);
+  const selectedSession = useSessionValue((state) => state.openingSessionId ?? state.activeSessionId);
+  const contextPath = useProjectPageValue((state) => state.contextPath);
+  const selection = useSlidingSelection(
+    conversationPage && focusedOwner === agentKey && contextPath && selectedSession
+      ? JSON.stringify([pathKey(contextPath), selectedSession])
+      : null,
+    JSON.stringify([agentKey, treeViewMode]),
+  );
   const { menu, api, open } = useSidebarMenuController();
 
   const viewMenuOpen = menu !== null && menu.id === "view-menu";
@@ -2004,7 +2015,8 @@ function ProjectTreeContent() {
             :224-225,:242-246 同因），横向溢出靠文本截断处理 */}
         <div className="relative min-h-0 flex-1 overflow-clip">
           <div className="h-full overflow-x-hidden overflow-y-auto">
-            <div className="flex flex-col gap-3 pb-3">
+            <div className="relative isolate flex flex-col gap-3 pb-3">
+              <span ref={selection} hidden aria-hidden="true" className="selection-slide bg-selected" />
               <ArchiveMotionContext.Provider value={archiveMotion}>
                 {treeViewMode === "projects" ? (
                   <ProjectsView

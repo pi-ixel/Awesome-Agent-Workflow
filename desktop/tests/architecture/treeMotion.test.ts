@@ -12,6 +12,24 @@ function sources(dir: string): string[] {
   );
 }
 describe("tree motion architecture", () => {
+  it("会话和内容标签共用只移动底色的选中动画", () => {
+    for (const path of [
+      "plugins/project/ui/ProjectTree.tsx",
+      "plugins/workbench/ui/right-panel/PanelTabStrip.tsx",
+    ]) {
+      const component = readFileSync(join(src, path), "utf8");
+      expect(component).toContain("useSlidingSelection(");
+      expect(component).toContain("data-selection-key=");
+      expect(component).toContain('className="selection-slide ');
+    }
+    const selection = readFileSync(
+      join(src, "shared/ui/controls/useSlidingSelection.ts"),
+      "utf8",
+    );
+    expect(selection).toContain("prefers-reduced-motion: reduce");
+    expect(selection).toContain("indicator.animate(");
+    expect(selection).toContain('{ transform: "none" }');
+  });
   it("keeps nested tree owners on the shared branch", () => {
     for (const path of [
       "plugins/project/ui/ProjectTree.tsx",

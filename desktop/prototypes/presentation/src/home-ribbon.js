@@ -1636,6 +1636,23 @@
       });
     }
 
+    function moveInspectorSelection(group, animate) {
+      const active = group.querySelector('button[aria-pressed="true"]');
+      if (!active?.offsetWidth) return;
+      const marker = group.firstElementChild;
+      const segmented = group.classList.contains("inspector-tabs");
+      const width = segmented ? active.offsetWidth : active.offsetWidth * .5;
+      const offset = active.offsetLeft + (active.offsetWidth - width) / 2;
+      const target = `translateX(${offset}px) scaleX(${width})`;
+      if (marker.style.transform === target) return;
+      const before = marker.style.transform && getComputedStyle(marker).transform;
+      for (const animation of marker.getAnimations()) animation.cancel();
+      marker.style.transform = target;
+      if (before && animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+        marker.animate([{ transform: before }, { transform: target }],
+          { duration: 140, easing: "cubic-bezier(.2,.75,.25,1)" });
+    }
+
     function setInspectorSection(section) {
       const sections = $("inspectorSections");
       const text = section === "text";
@@ -1647,6 +1664,8 @@
         item.hidden = item.dataset.inspectorSection !== section;
       for (const button of sections.querySelectorAll("[data-inspector-panel]"))
         button.setAttribute("aria-pressed", String(button.dataset.inspectorPanel === section));
+      for (const group of sections.querySelectorAll(".inspector-tabs, .inspector-categories"))
+        moveInspectorSelection(group, true);
     }
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器调用。
@@ -1679,6 +1698,11 @@
         if (button?.dataset.inspectorPanel) setInspectorSection(button.dataset.inspectorPanel);
       });
       setInspectorSection("paint");
+      const observer = new ResizeObserver(entries => {
+        for (const { target } of entries) moveInspectorSelection(target, false);
+      });
+      for (const group of sections.querySelectorAll(".inspector-tabs, .inspector-categories"))
+        observer.observe(group);
     }
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器调用。
