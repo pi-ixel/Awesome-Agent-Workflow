@@ -259,7 +259,8 @@ it("PPTX 缩略图和属性栏共用抽屉动画，选中指示器只动画 tran
   expect(drawer).toMatch(/const settle = [^}]*setDocked\(open\)/);
   expect(
     editor.match(/class="inspector-selection-marker" aria-hidden="true"/g),
-  ).toHaveLength(2);
-  expect(ribbon).toContain("moveInspectorSelection(group, true)");
+  ).toHaveLength(3);
+  expect(ribbon).toContain("moveSelectionMarker(group, true)");
+  expect(editor).toContain("moveSelectionMarker(toolbarTabs, true)");
   expect(ribbon).toContain("marker.animate([{ transform:");
 });

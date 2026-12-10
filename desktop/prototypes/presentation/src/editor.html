@@ -453,7 +453,7 @@
       margin: 0;
     }
     #inspectorSections .inspector-tabs button { min-width: 68px; padding-block: 3px; }
-    .inspector-tabs, .inspector-categories { position: relative; isolation: isolate; }
+    .inspector-tabs, .inspector-categories, .toolbar-tabs:has(> .inspector-selection-marker) { position: relative; isolation: isolate; }
     #inspectorSections :is(.inspector-tabs,.inspector-categories) button { position: relative; }
     #inspectorSections .inspector-categories button { min-height: 38px; white-space: nowrap; }
     .inspector-categories button[aria-pressed="true"] { font-weight: 600; }
@@ -484,7 +484,7 @@
       transform: scaleX(calc(1 / 68));
       transform-origin: left center;
     }
-    .inspector-categories .inspector-selection-marker { inset-block-end: 0; height: 2px; }
+    :is(.inspector-categories, .toolbar-tabs) > .inspector-selection-marker { inset-block-end: 0; height: 2px; }
     #inspectorSections { min-width: 0; overflow-wrap: anywhere; }
     main[data-desktop-editor] .inspector:is(:not([hidden]), [data-pptx-drawer]):has(#inspectorBody) {
       display: grid;
@@ -1112,7 +1112,6 @@
     }
     main[data-desktop-editor]:not([data-read-only]) .toolbar-tabs button[aria-pressed="true"] {
       border-color: transparent;
-      border-bottom: 2px solid var(--editor-ink);
       font-weight: 600;
     }
     main[data-desktop-editor]:not([data-read-only]) .toolbar-tabs button:hover {
@@ -2603,6 +2602,7 @@
   </style>
   <template id="desktopToolbar">
     <div class="toolbar-tabs">
+      <span class="inspector-selection-marker" aria-hidden="true"></span>
       <button type="button" data-tools="startTools" aria-pressed="true" aria-controls="startTools">开始</button>
       <button type="button" data-tools="insertTools" aria-pressed="false" tabindex="-1" aria-controls="insertTools">插入</button>
       <button type="button" data-tools="viewTools" aria-pressed="false" tabindex="-1" aria-controls="viewTools">视图</button>
@@ -30693,6 +30693,7 @@
       installInspector();
     }
     const toolCategories = [...slideToolbar.querySelectorAll("[data-tools]")];
+    const toolbarTabs = slideToolbar.querySelector(".toolbar-tabs");
     const selectedToolRow = () => slideToolbar
       .querySelector("[data-current-tool-group]").closest(".toolbar-row");
     function updateToolScroll() {
@@ -30708,6 +30709,7 @@
           category.tabIndex = active ? 0 : -1;
           $(category.dataset.tools).toggleAttribute("data-current-tool-group", active);
         }
+        if (desktopEditing) moveSelectionMarker(toolbarTabs, true);
         selectedToolRow().scrollLeft = 0;
         updateToolScroll();
       };
@@ -30733,7 +30735,11 @@
       };
     }
     slideToolbar.addEventListener("scroll", updateToolScroll, true);
-    const toolResize = new ResizeObserver(updateToolScroll);
+    const toolResize = new ResizeObserver(() => {
+      updateToolScroll();
+      if (desktopEditing) moveSelectionMarker(toolbarTabs, false);
+    });
+    if (desktopEditing) toolResize.observe(toolbarTabs);
     toolResize.observe(slideToolbar);
     for (const category of toolCategories) toolResize.observe($(category.dataset.tools));
     slideToolbar.addEventListener(

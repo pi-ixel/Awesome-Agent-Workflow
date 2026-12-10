@@ -1636,12 +1636,11 @@
       });
     }
 
-    function moveInspectorSelection(group, animate) {
+    function moveSelectionMarker(group, animate) {
       const active = group.querySelector('button[aria-pressed="true"]');
       if (!active?.offsetWidth) return;
       const marker = group.firstElementChild;
-      const segmented = group.classList.contains("inspector-tabs");
-      const width = segmented ? active.offsetWidth : active.offsetWidth * .5;
+      const width = group.classList.contains("inspector-categories") ? active.offsetWidth * .5 : active.offsetWidth;
       const offset = active.offsetLeft + (active.offsetWidth - width) / 2;
       const target = `translateX(${offset}px) scaleX(${width})`;
       if (marker.style.transform === target) return;
@@ -1665,7 +1664,7 @@
       for (const button of sections.querySelectorAll("[data-inspector-panel]"))
         button.setAttribute("aria-pressed", String(button.dataset.inspectorPanel === section));
       for (const group of sections.querySelectorAll(".inspector-tabs, .inspector-categories"))
-        moveInspectorSelection(group, true);
+        moveSelectionMarker(group, true);
     }
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器调用。
@@ -1699,7 +1698,7 @@
       });
       setInspectorSection("paint");
       const observer = new ResizeObserver(entries => {
-        for (const { target } of entries) moveInspectorSelection(target, false);
+        for (const { target } of entries) moveSelectionMarker(target, false);
       });
       for (const group of sections.querySelectorAll(".inspector-tabs, .inspector-categories"))
         observer.observe(group);

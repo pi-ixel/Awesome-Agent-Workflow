@@ -384,4 +384,45 @@ async function switchRepeatedly(first, second) {
   await other.dispose();
 }
 
-module.exports = { verifyPanelMotion, verifyWorkbenchSelection };
+async function verifyRibbonMotion(main, editor) {
+  await main.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(editor.locator("#canvas .sheet")).toBeVisible();
+  const ribbon = editor.locator(".toolbar-tabs");
+  await expect(ribbon.locator(".inspector-selection-marker")).toHaveCSS(
+    "width",
+    "1px",
+  );
+  await ribbon.evaluate(async (tabs) => {
+    const marker = tabs.firstElementChild;
+    for (const kind of ["insertTools", "viewTools", "startTools"]) {
+      const target = tabs.querySelector(`[data-tools="${kind}"]`);
+      target.click();
+      const animation = marker.getAnimations()[0];
+      if (
+        animation?.effect.getTiming().duration !== 140 ||
+        !document.getElementById(kind).hasAttribute("data-current-tool-group")
+      ) {
+        throw new Error("功能区下划线应滑动，工具区应立即切换");
+      }
+      await animation.finished;
+    }
+  });
+  await main.emulateMedia({ reducedMotion: "reduce" });
+  await ribbon.getByRole("button", { name: "开始" }).press("ArrowRight");
+  await expect(ribbon.getByRole("button", { name: "插入" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  assert.equal(
+    await ribbon
+      .locator(".inspector-selection-marker")
+      .evaluate((marker) => marker.getAnimations().length),
+    0,
+  );
+}
+
+module.exports = {
+  verifyPanelMotion,
+  verifyRibbonMotion,
+  verifyWorkbenchSelection,
+};

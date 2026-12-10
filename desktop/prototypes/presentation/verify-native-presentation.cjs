@@ -553,6 +553,13 @@ async function run() {
         budget.frames && budget.cpu && budget.privateMemory), "拖动性能未达到验收门槛");
       return;
     }
+    if (mode === "--ribbon-motion") {
+      const { verifyRibbonMotion } = require("./verify-panel-motion.cjs");
+      await verifyRibbonMotion(main, editor);
+      assert.equal(digest(), initial);
+      console.log("PPTX 功能区下划线、键盘切换与减少动态效果已验证");
+      return;
+    }
     if (mode === "--panel-motion") {
       const { verifyPanelMotion } = require("./verify-panel-motion.cjs");
       await verifyPanelMotion({ main, browser, editor, project, desktopPid: child.pid });
