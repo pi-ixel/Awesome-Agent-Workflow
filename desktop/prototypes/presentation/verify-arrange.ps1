@@ -16,6 +16,10 @@ if ($DragSpacing) {
         foreach ($left in @(100, 180, 290)) {
             $null = $slide.Shapes.AddShape(1, $left, 100, 40, 40)
         }
+        $blocked = $document.Slides.Add(2, 12)
+        foreach ($left in @(100, 180, 290, 260)) {
+            $null = $blocked.Shapes.AddShape(1, $left, 100, 40, 40)
+        }
         $document.SaveAs($sample, 24)
     } finally { $document.Close() }
     $original = (Get-FileHash -LiteralPath $sample).Hash

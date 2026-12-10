@@ -5232,6 +5232,18 @@ async function run() {
       await page.locator("#redo").click();
       await page.locator("#save").click();
       await page.locator("#info").filter({ hasText: "已保存" }).waitFor();
+      await page.locator('#pages [data-page="1"]').click();
+      const blocked = await third.boundingBox();
+      const x = blocked.x + blocked.width / 2;
+      const y = blocked.y + blocked.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x - 28 * 96 / 72 * scale, y, { steps: 5 });
+      assert.equal(await canvas.locator(".spacing-guide path[d*=H]").count(), 0);
+      await page.mouse.up();
+      await page.waitForFunction((left) =>
+        Math.abs(document.querySelectorAll("#canvas .shape")[2].getBoundingClientRect().left - left) < 1,
+        slide.x + 262 * 96 / 72 * scale);
       assert.deepEqual(errors, []);
       console.log(JSON.stringify({ saved: sample, edits: 1 }));
       return;

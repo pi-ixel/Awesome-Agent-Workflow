@@ -12407,7 +12407,8 @@
           ...(gap > model[size] ? [[middle, [[leftEnd, middle], [middle + model[size], rightStart]]]] : []),
         ]) {
           const distance = Math.abs(target - start);
-          if (distance <= tolerance && (!best || distance < best.distance))
+          if (distance <= tolerance && (!best || distance < best.distance) &&
+              !aligned.some((peer) => target < peer[coordinate] + peer[size] && target + model[size] > peer[coordinate]))
             best = { target, distance, segments, cross: (cross + crossLimit) / 2 };
         }
       }
