@@ -1820,6 +1820,20 @@
       line-height: var(--canvas-caption-line);
       margin-bottom: var(--canvas-caption-gap);
     }
+    .spacing-guide {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 12;
+      pointer-events: none;
+    }
+    .spacing-guide path {
+      fill: none;
+      stroke: var(--editor-focus);
+      stroke-dasharray: 3 3;
+      vector-effect: non-scaling-stroke;
+    }
     .sheet {
       color-scheme: light;
       position: relative;
@@ -12362,7 +12376,44 @@
           text: String(values[index]),
         }]);
     }
-    function attachTransform(shape, sheet, model, preview, groupEdit) {
+    function equalSpacing(model, peers, position, axis, tolerance) {
+      const horizontal = axis === 0;
+      const size = horizontal ? "w" : "h";
+      const otherSize = horizontal ? "h" : "w";
+      const coordinate = horizontal ? "x" : "y";
+      const other = horizontal ? "y" : "x";
+      const start = position[axis];
+      const crossStart = position[1 - axis];
+      const crossEnd = crossStart + model[otherSize];
+      const aligned = peers.filter((peer) =>
+        Math.max(crossStart, peer[other]) < Math.min(crossEnd, peer[other] + peer[otherSize]));
+      let best;
+      for (let i = 1; i < aligned.length; i++) {
+        const left = aligned[i - 1];
+        const right = aligned[i];
+        const cross = Math.max(crossStart, left[other], right[other]);
+        const crossLimit = Math.min(crossEnd, left[other] + left[otherSize], right[other] + right[otherSize]);
+        const leftEnd = left[coordinate] + left[size];
+        const rightStart = right[coordinate];
+        const rightEnd = rightStart + right[size];
+        const gap = rightStart - leftEnd;
+        if (gap <= 0 || cross >= crossLimit) continue;
+        const before = left[coordinate] - gap - model[size];
+        const after = rightEnd + gap;
+        const middle = leftEnd + (gap - model[size]) / 2;
+        for (const [target, segments] of [
+          [before, [[before + model[size], left[coordinate]], [leftEnd, rightStart]]],
+          [after, [[leftEnd, rightStart], [rightEnd, after]]],
+          ...(gap > model[size] ? [[middle, [[leftEnd, middle], [middle + model[size], rightStart]]]] : []),
+        ]) {
+          const distance = Math.abs(target - start);
+          if (distance <= tolerance && (!best || distance < best.distance))
+            best = { target, distance, segments, cross: (cross + crossLimit) / 2 };
+        }
+      }
+      return best;
+    }
+    function attachTransform(shape, sheet, model, preview, groupEdit, spacingTargets) {
       const cropping = !groupEdit && cropTarget === model.id;
       const tiledCrop = cropping ? model.picture.tile : null;
       const edges = [
@@ -12445,9 +12496,29 @@
           cos = Math.cos(rad),
           sin = Math.sin(rad);
         const initial = [model.x, model.y, model.w, model.h, model.rotation];
+        const peers = kind === "move" && !cropping && !groupEdit && model.rotation === 0
+          ? spacingTargets?.filter((peer) => peer.id !== model.id)
+          : null;
+        const ordered = peers && [peers.slice().sort((a, b) => a.x - b.x), peers.sort((a, b) => a.y - b.y)];
+        let guide;
+        function drawSpacing(matches) {
+          if (!guide && !matches.length) return;
+          if (!guide) {
+            guide = svgElement("svg");
+            guide.setAttribute("class", "spacing-guide");
+            guide.setAttribute("viewBox", "0 0 " + deck.width + " " + deck.height);
+            guide.setAttribute("aria-hidden", "true");
+            guide.append(svgElement("path"));
+            sheet.append(guide);
+          }
+          guide.firstElementChild.setAttribute("d", matches.flatMap(([axis, match]) =>
+            match.segments.map(([from, to]) => axis === 0
+              ? `M${from} ${match.cross} H${to}`
+              : `M${match.cross} ${from} V${to}`)).join(" "));
+        }
         let dragged = false;
         capture.setPointerCapture(event.pointerId);
-        function update(e) {
+        function update(e, showGuides = true) {
           const values = initial.slice();
           const crop = cropping && !tiledCrop ? model.picture.crop.slice() : null;
           let tileOffset;
@@ -12490,8 +12561,22 @@
             values[1] += midX * sin + midY * cos + (model.h - values[3]) / 2;
             positionImage(imageWindow, crop, inset);
           } else if (kind === "move") {
-            values[0] += dx;
-            values[1] += dy;
+            const lock = e.shiftKey
+              ? (Math.abs(e.clientX - event.clientX) >= Math.abs(e.clientY - event.clientY) ? 1 : 0)
+              : -1;
+            if (lock !== 0) values[0] += dx;
+            if (lock !== 1) values[1] += dy;
+            if (ordered) {
+              const matches = [];
+              for (const axis of [0, 1]) {
+                if (axis === lock) continue;
+                const match = equalSpacing(model, ordered[axis], values, axis, 6 * (axis === 0 ? kx : ky));
+                if (!match) continue;
+                values[axis] = match.target;
+                matches.push([axis, match]);
+              }
+              if (showGuides) drawSpacing(matches);
+            }
           } else if (kind === "rotate") {
             values[4] =
               model.rotation + ((direction(x, y) - startAngle) * 180) / Math.PI;
@@ -12528,6 +12613,7 @@
           return { values, crop, tileOffset };
         }
         const finish = () => {
+          guide?.remove();
           capture.onpointermove =
             capture.onpointerup =
             capture.onpointercancel =
@@ -12545,7 +12631,7 @@
           if (e.pointerId !== event.pointerId) return;
           finish();
           if (cropping && cropTarget !== model.id) return;
-          const { values, crop, tileOffset } = update(e);
+          const { values, crop, tileOffset } = update(e, false);
           const properties = ["x", "y", "width", "height", "rotation"];
           if (groupEdit) {
             const geometry = Object.fromEntries(
@@ -18536,6 +18622,9 @@
         }
         return containers.get(group.id);
       };
+      const spacingTargets = interactive ? slide.shapes.filter((shape) =>
+        !shape.cell && !shape.endpoints && !scene.parent(shape) && shape.rotation === 0 &&
+        shape.w > 0 && shape.h > 0) : [];
       const targets = interactive ? connectionTargets(slide) : [];
       const snapTargets = targets.map((shape) =>
         projectShape(shape, placement(scene.parent(shape))),
@@ -19044,7 +19133,7 @@
               x.classList.add("selected");
             }
           };
-          const editHere = (event, selectAll = true) => {
+          const editHere = (event, selectAll = true, restoredOffset) => {
             if (agentEditing || handingOff) return;
             if (
               !s.editable ||
@@ -19086,7 +19175,7 @@
             const originalNodes = [...container.childNodes];
             const caret = !selectAll && Number.isFinite(event.clientX) &&
               document.caretPositionFromPoint?.(event.clientX, event.clientY);
-            let offset = initial.length;
+            let offset = restoredOffset ?? initial.length;
             if (caret && container.contains(caret.offsetNode)) {
               const before = document.createRange();
               before.selectNodeContents(container);
@@ -19116,7 +19205,11 @@
                 const end = field.selectionEnd;
                 const text = field.value;
                 field.blur();
-                action(() => formatInlineRange(s, source ? paragraph : undefined, run, start, end, text, shortcut))();
+                action(async () => {
+                  const offset = await formatInlineRange(s, source ? paragraph : undefined, run, start, end, text, shortcut);
+                  if (selected === s.id && document.activeElement === document.body)
+                    restoreInlineCaret(s.id, paragraph, offset);
+                })();
                 return;
               }
               if (event.key === "Escape") {
@@ -19152,7 +19245,7 @@
             if (selectAll) field.select();
             else field.setSelectionRange(offset, offset);
           };
-          x.addEventListener("aaw:edit-slide-text", (event) => editHere(event, false));
+          x.addEventListener("aaw:edit-slide-text", (event) => editHere(event, false, event.detail));
           if (!groups.length) x.ondblclick = editHere;
           x.onkeydown = (e) => {
             if (e.key === "Enter" || e.key === "F2") {
@@ -19197,7 +19290,7 @@
                   frame = [w, h, rotation];
                 }
                 previewLinkedConnectors(s, next, bindings, paints);
-              });
+              }, undefined, spacingTargets);
             }
           }
           if (groups.length) {
@@ -26218,6 +26311,25 @@
           ? Math.max(0, ...currentRuns.map((part) => part.version)) : current.version;
       }
       await change({ op: "formatRange", ...request, style });
+      return offset + end;
+    }
+    function restoreInlineCaret(id, paragraph, offset) {
+      const shape = $("canvas").querySelector(`[data-object-id="${CSS.escape(id)}"]`);
+      if (!shape) return;
+      const current = objects(state.deck.slides[page]).find((object) => object.id === id);
+      const runs = current?.paragraphs?.[paragraph]?.runs;
+      if (!runs) {
+        shape.dispatchEvent(new CustomEvent("aaw:edit-slide-text", { detail: offset }));
+        return;
+      }
+      for (const [index, run] of runs.entries()) {
+        if (offset <= run.text.length) {
+          shape.querySelector(`[data-editable-run][data-paragraph="${paragraph}"][data-run="${index}"]`)
+            ?.dispatchEvent(new CustomEvent("aaw:edit-slide-text", { bubbles: true, detail: offset }));
+          return;
+        }
+        offset -= run.text.length;
+      }
     }
     function addRangeEditor(shape, paragraph, p) {
       const row = document.createElement("section");
@@ -27575,7 +27687,7 @@
     function updateSaveButton() {
       const dirty = state.dirty || pendingEdits().length > 0 || pendingNotes().length > 0;
       $("save").disabled = agentEditing || (!dirty && !draftConflicts.length);
-      $("discardDraft").disabled = agentEditing || !dirty;
+      if (desktopEditing) $("discardDraft").disabled = agentEditing || !dirty;
       if (desktopEditing && reportedDirty !== dirty) {
         reportedDirty = dirty;
         parent.postMessage({ kind: "aaw:presentation:dirty", dirty }, desktopOrigin);
@@ -33294,7 +33406,7 @@
       }
       return { version: rev, autoFitScales: results };
     }
-    $("discardDraft").onclick = action(async () => {
+    if (desktopEditing) $("discardDraft").onclick = action(async () => {
       if (!window.confirm("放弃此演示文稿中尚未保存的修改？")) return;
       const next = await cmd({ op: "discardDraft" });
       inputs.clear();

@@ -5202,6 +5202,41 @@ async function run() {
       console.log(JSON.stringify({ saved: sample, screenshot }));
       return;
     }
+    if (mode === "equal-spacing-drag") {
+      const canvas = page.locator("#canvas .sheet");
+      const third = canvas.locator(".shape").nth(2);
+      const slide = await canvas.boundingBox();
+      const original = await third.boundingBox();
+      assert.ok(slide && original);
+      const designWidth = 720 * 96 / 72;
+      const scale = slide.width / designWidth;
+      const start = { x: original.x + original.width / 2, y: original.y + original.height / 2 };
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.keyboard.down("Shift");
+      await page.mouse.move(start.x - 28 * 96 / 72 * scale, start.y + 14, { steps: 5 });
+      await canvas.locator(".spacing-guide path[d*=H]").waitFor({ state: "attached" });
+      const preview = await third.boundingBox();
+      assert.ok(Math.abs(preview.y - original.y) < 1);
+      assert.equal(digest(), initial);
+      await page.mouse.up();
+      await page.keyboard.up("Shift");
+      await canvas.locator(".spacing-guide").waitFor({ state: "detached" });
+      await page.waitForFunction((left) => {
+        const rect = document.querySelectorAll("#canvas .shape")[2].getBoundingClientRect();
+        return Math.abs(rect.left - left) < 1;
+      }, slide.x + 260 * 96 / 72 * scale);
+      await page.locator("#undo").click();
+      await page.waitForFunction((left) =>
+        Math.abs(document.querySelectorAll("#canvas .shape")[2].getBoundingClientRect().left - left) < 1, original.x);
+      await page.locator("#redo").click();
+      await page.locator("#save").click();
+      await page.locator("#info").filter({ hasText: "已保存" }).waitFor();
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({ saved: sample, edits: 1 }));
+      return;
+    }
+
     if (mode === "show-object-trigger") {
       const timeline = cli("get", "/slide[1]").show_animations;
       const triggers = timeline.filter((step) => step.trigger !== undefined);
@@ -5275,6 +5310,18 @@ async function run() {
             node.textContent === "甲淡入" && node.getAnimations().length > 0,
         ),
       );
+      // 换页回到同一张幻灯片后，触发对象应恢复为可重播的初始状态。
+      await page.locator("#nextShowSlide").evaluate((button) => button.click());
+      await show.locator('[data-show-slide="ppt/slides/slide2.xml"]').waitFor();
+      await page.locator("#previousShowSlide").evaluate((button) => button.click());
+      await a.waitFor({ state: "hidden" });
+      await b.waitFor();
+      await triggerB.click();
+      await b.waitFor({ state: "hidden" });
+      await a.waitFor({ state: "hidden" });
+      await triggerA.click();
+      await after.waitFor();
+
       await page.keyboard.press("Escape");
       await show.waitFor({ state: "hidden" });
       assert.equal(digest(), initial);
@@ -37137,15 +37184,18 @@ async function run() {
           inline.press(key),
         ]);
         assert.equal(response.ok(), true, await response.text());
-        await inline.waitFor({ state: "detached" });
+        await page.waitForFunction(() =>
+          document.activeElement?.matches("#canvas [data-inline-text]") &&
+          document.activeElement.selectionStart === document.activeElement.selectionEnd);
+        await inline.evaluate((field) => field.blur());
       };
       await rich.getByText("初稿方案", { exact: true }).dblclick();
       assert.equal(await inline.inputValue({ timeout: 6000 }), "初稿方案");
       await format("Control+b", 0, 2);
       const box = (name) => rich.locator("[data-editable-run]").filter({ hasText: name });
       await box("初稿").waitFor();
-      assert.equal(await box("初稿").evaluate((element) => getComputedStyle(element).fontWeight), "400");
-      assert.equal(await box("方案").evaluate((element) => getComputedStyle(element).fontWeight), "700");
+      assert.equal(await box("初稿").evaluate((element) => getComputedStyle(element).fontWeight), "700");
+      assert.equal(await box("方案").evaluate((element) => getComputedStyle(element).fontWeight), "400");
       await box("Review").dblclick();
       assert.equal((await inline.inputValue({ timeout: 6000 })).trim(), "Review");
       await inline.fill("新版Review");
@@ -37161,7 +37211,7 @@ async function run() {
       assert.equal(await underlined.evaluate((element) => getComputedStyle(element).textDecorationLine), "underline");
       await page.locator("#undo").click();
       await plain.getByText("完成文档预览", { exact: true }).waitFor();
-      await page.locator("#history").getByRole("button", { name: "重做", exact: true }).first().click();
+      await page.locator("#redo").click();
       await underlined.waitFor();
       assert.equal(digest(), initial);
       await page.locator("#save").click();

@@ -429,15 +429,15 @@ try {
         $in.TextFrame.TextRange.Text = '甲淡入'
         $after = $slide.Shapes.AddTextbox(1, 610, 125, 240, 42)
         $after.TextFrame.TextRange.Text = '甲随后出现'
-        $exit = $slide.Shapes.AddTextbox(1, 610, 185, 240, 42)
-        $exit.TextFrame.TextRange.Text = '乙消失'
+        $exitShape = $slide.Shapes.AddTextbox(1, 610, 185, 240, 42)
+        $exitShape.TextFrame.TextRange.Text = '乙消失'
         $seqA = $slide.TimeLine.InteractiveSequences.Add(1)
         $fade = $seqA.AddTriggerEffect($in, 10, 4, $triggerA, '', 0)
         $fade.Timing.TriggerDelayTime = 0.25
         $fade.Timing.Duration = 0.85
         $null = $seqA.AddEffect($after, 1, 0, 3)
         $seqB = $slide.TimeLine.InteractiveSequences.Add(2)
-        $hide = $seqB.AddTriggerEffect($exit, 1, 4, $triggerB, '', 0)
+        $hide = $seqB.AddTriggerEffect($exitShape, 1, 4, $triggerB, '', 0)
         $hide.Exit = -1
     }
     if ($Paragraphs) {
