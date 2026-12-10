@@ -81,6 +81,23 @@ fn desktop_presentation_routes_share_the_agent_persistence_transaction() {
 }
 
 #[test]
+fn conflicting_drafts_are_reviewed_locally_and_cleanup_requires_manual_save() {
+    let service = include_str!("main.rs");
+    let editor = include_str!("editor.html");
+    let recovery = include_str!("draft/recovery.rs");
+    assert!(service.contains("conflicts.recover_on_open(&mut draft)?"));
+    assert!(service.contains("仅用户可以查看和恢复旧草稿"));
+    assert!(service.split_whitespace().collect::<Vec<_>>().join(" ").contains(
+        "if human { if !read_only && op == \"save\" { if conflicts.clear_after_save()"
+    ));
+    assert_eq!(service.matches("conflicts.clear_after_save()").count(), 1);
+    assert!(recovery.contains("recovered.save_copy("));
+    assert!(recovery.contains("fingerprint(&bytes) == *hash"));
+    assert!(editor.contains("手动保存成功后会清理此文稿的旧草稿"));
+    assert!(editor.contains("requestDesktop(\"save-copy-path\", {}, \"无法选择副本路径\""));
+}
+
+#[test]
 fn editing_rights_require_clean_handoff_and_expire_with_the_turn() -> Result<()> {
     let mut editing = DraftEditing::default();
     editing.register_editor("first-editor");
@@ -252,7 +269,11 @@ fn check_format_modules(dir: &std::path::Path) {
             continue;
         }
         let name = p.file_name().unwrap().to_str().unwrap();
-        if matches!(name, "main.rs" | "draft.rs") || name.ends_with("tests.rs") {
+        // 草稿恢复模块只管理冲突检查点和备份，文稿导出仍调用 Draft::save_copy。
+        if matches!(name, "main.rs" | "draft.rs")
+            || p.ends_with("draft/recovery.rs")
+            || name.ends_with("tests.rs")
+        {
             continue;
         }
         let body = std::fs::read_to_string(&p).unwrap();

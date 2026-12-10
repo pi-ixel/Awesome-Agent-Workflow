@@ -5,48 +5,55 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { HintSurface } from "./HintSurface.tsx";
+import { positionTextHint, textHintClassName } from "./textHint.ts";
 
 const selector = "[data-hint]";
 const hoverDelay = 250;
-const margin = 8;
-const gap = 6;
 
 export function hintTooltipProps(label: string | undefined) {
   return { "data-hint": label };
 }
 
 function anchorOf(target: EventTarget | null): HTMLElement | null {
-  return target instanceof Element ? target.closest<HTMLElement>(selector) : null;
+  return target instanceof Element
+    ? target.closest<HTMLElement>(selector)
+    : null;
 }
 
 export function HintTooltip() {
   const id = useId();
   const surface = useRef<HTMLDivElement>(null);
-  const [tooltip, setTooltip] = useState<{ anchor: HTMLElement; label: string } | null>(null);
+  const [tooltip, setTooltip] = useState<{
+    anchor: HTMLElement;
+    label: string;
+  } | null>(null);
   useLayoutEffect(() => {
     const card = surface.current;
     if (!tooltip || !card) return;
     const { anchor, label } = tooltip;
     const rect = anchor.getBoundingClientRect();
-    const { width, height } = card.getBoundingClientRect();
-    const centered = rect.left + (rect.width - width) / 2;
-    const top = rect.top - height - gap;
-    const below = rect.bottom + gap;
-    card.style.left = `${Math.max(margin, Math.min(centered, window.innerWidth - width - margin))}px`;
-    card.style.top = `${Math.max(margin, Math.min(top >= margin ? top : below, window.innerHeight - height - margin))}px`;
+    positionTextHint(card, rect.left + rect.width / 2, rect.top, rect.bottom);
     const existing = anchor.getAttribute("aria-describedby");
     const alreadyDescribed =
       anchor.getAttribute("aria-label") === label ||
-      existing?.split(/\s+/).some(
-        (description) => document.getElementById(description)?.textContent?.trim() === label.trim(),
-      );
+      existing
+        ?.split(/\s+/)
+        .some(
+          (description) =>
+            document.getElementById(description)?.textContent?.trim() ===
+            label.trim(),
+        );
     if (alreadyDescribed) return;
-    anchor.setAttribute("aria-describedby", existing ? `${existing} ${id}` : id);
+    anchor.setAttribute(
+      "aria-describedby",
+      existing ? `${existing} ${id}` : id,
+    );
     return () => {
       const descriptions = (anchor.getAttribute("aria-describedby") ?? "")
         .split(/\s+/)
         .filter((description) => description && description !== id);
-      if (descriptions.length) anchor.setAttribute("aria-describedby", descriptions.join(" "));
+      if (descriptions.length)
+        anchor.setAttribute("aria-describedby", descriptions.join(" "));
       else anchor.removeAttribute("aria-describedby");
     };
   }, [id, tooltip]);
@@ -85,7 +92,10 @@ export function HintTooltip() {
         if (!target.isConnected || target.dataset.hint !== label) dismiss();
       });
       observer.observe(document.body, { childList: true, subtree: true });
-      observer.observe(target, { attributes: true, attributeFilter: ["data-hint"] });
+      observer.observe(target, {
+        attributes: true,
+        attributeFilter: ["data-hint"],
+      });
     };
 
     const open = (target: HTMLElement | null, delay: number) => {
@@ -106,7 +116,11 @@ export function HintTooltip() {
         );
     };
     const leave = (event: PointerEvent | FocusEvent) => {
-      if (anchor && anchorOf(event.target) === anchor && anchorOf(event.relatedTarget) !== anchor)
+      if (
+        anchor &&
+        anchorOf(event.target) === anchor &&
+        anchorOf(event.relatedTarget) !== anchor
+      )
         dismiss();
     };
     const focus = (event: FocusEvent) => open(anchorOf(event.target), 0);
@@ -143,7 +157,7 @@ export function HintTooltip() {
       open={tooltip !== null}
       ref={surface}
       id={id}
-      className="pointer-events-none fixed z-[110] w-max max-w-[min(20rem,calc(100vw_-_1rem))] whitespace-pre-wrap wrap-anywhere px-3 py-1.5 text-xs leading-snug"
+      className={textHintClassName}
     >
       {tooltip?.label}
     </HintSurface>,

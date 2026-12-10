@@ -642,7 +642,7 @@ fn object_markup(part: &str, object: &TemplateAddedObject, relationship: &str) -
             .or_else(|| object.gradient.clone().map(FillStyle::gradient))
             .as_ref(),
         None,
-        &object.text,
+        (&object.text, false),
     ))
 }
 

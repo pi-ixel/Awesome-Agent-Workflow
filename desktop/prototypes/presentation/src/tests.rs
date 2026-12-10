@@ -5,6 +5,89 @@ fn fixture() -> Result<tempfile::TempDir> {
     fixture_with("")
 }
 
+#[test]
+fn paragraph_batch_validates_every_target_and_undoes_as_one_edit() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("paragraphs.pptx");
+    let mut draft = Draft::create(&path)?;
+    let id = draft.insert_text_box(0, 0, None, "甲\n乙\n丙".into(), "用户")?;
+    let shape = draft.shape(&id)?;
+    let flow = shape.flow_paragraphs();
+    assert_eq!(flow.len(), 3);
+    let versions: Vec<_> = flow.iter().map(|paragraph| {
+        if shape.paragraphs.is_empty() { shape.version } else { paragraph.version() }
+    }).collect();
+    let selected = [(0, versions[0]), (1, versions[1])];
+    let choice = || document::MarkerChoice::parse("arabicParenBoth");
+    let rev = draft.rev;
+    assert!(draft.edit_paragraphs(&id, &[(0, versions[0]), (1, versions[1] + 1)],
+        ParagraphEdit::Marker(choice()?), "用户", false).is_err());
+    assert_eq!(draft.rev, rev);
+    assert!(draft.shape(&id)?.flow_paragraphs().iter().all(|paragraph|
+        paragraph.list_style.as_ref().and_then(|style| style.marker.as_ref()).is_none()));
+    draft.edit_paragraphs(&id, &selected, ParagraphEdit::Marker(choice()?), "用户", false)?;
+    let batch = draft.history.last().unwrap().id;
+    assert_eq!(draft.rev, rev + 1);
+    draft.undo(batch, false)?;
+    assert!(draft.shape(&id)?.flow_paragraphs().iter().all(|paragraph|
+        paragraph.list_style.as_ref().and_then(|style| style.marker.as_ref()).is_none()));
+    draft.undo(batch, true)?;
+    draft.save()?;
+    let reopened = Draft::open(&path)?;
+    let shape = reopened.deck.slides[0].shapes.iter().find(|shape| shape.text.contains("乙")).unwrap();
+    assert_eq!(shape.flow_paragraphs().iter().map(|paragraph|
+        paragraph.list_style.as_ref().and_then(|style| style.marker.as_ref())
+            .is_some_and(|marker| matches!(&marker.kind, document::ParagraphMarkerKind::Numbered { scheme, .. } if scheme == "arabicParenBoth"))
+    ).collect::<Vec<_>>(), [true, true, false]);
+    Ok(())
+}
+
+#[test]
+fn font_catalogue_reads_slide_theme_and_embedded_family_names() -> Result<()> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, xml) in [
+        ("ppt/slides/slide1.xml", r#"<slide><latin typeface="Arial"/><ea typeface="微软雅黑"/><latin typeface="+mn-lt"/></slide>"#),
+        ("ppt/theme/theme1.xml", r#"<theme><font typeface="맑은 고딕"/><font typeface="Arial"/><font typeface=""/></theme>"#),
+        ("ppt/presentation.xml", r#"<presentation><font typeface="Embedded Family"/></presentation>"#),
+        ("docProps/core.xml", r#"<properties typeface="not a document font"/>"#),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default())?;
+        std::io::Write::write_all(&mut zip, xml.as_bytes())?;
+    }
+    assert_eq!(
+        pptx::font_families(&zip.finish()?.into_inner())?,
+        ["Arial", "Embedded Family", "微软雅黑", "맑은 고딕"],
+    );
+    Ok(())
+}
+
+#[test]
+fn dragged_geometry_keeps_bounds_and_connector_direction_after_saving() -> Result<()> {
+    let work = fixture()?;
+    let path = work.path().join("demo.pptx");
+    let mut draft = Draft::open(&path)?;
+    let rectangle = dispatch(&mut draft, json!({
+        "op": "insertShape", "path": "/slide[1]", "version": 0,
+        "geometry": "rect", "drag": [400., 300., 100., 150.]
+    }), true)?;
+    let line = dispatch(&mut draft, json!({
+        "op": "insertShape", "path": "/slide[1]", "version": rectangle["orderVersion"],
+        "geometry": "line", "drag": [300., 50., 100., 50.]
+    }), true)?;
+    let expect_positions = |doc: &Draft| -> Result<()> {
+        let shape = doc.shape(rectangle["insertedObject"].as_str().unwrap())?;
+        assert_eq!([shape.x, shape.y, shape.w, shape.h], [100., 150., 300., 150.]);
+        let shape = doc.shape(line["insertedObject"].as_str().unwrap())?;
+        assert_eq!(shape.endpoints, Some([300., 50., 100., 50.]));
+        Ok(())
+    };
+    expect_positions(&draft)?;
+    assert_eq!(draft.history.len(), 2);
+    draft.save()?;
+    expect_positions(&Draft::open(&path)?)?;
+    Ok(())
+}
+
 fn wave_fixture() -> Vec<u8> {
     let mut wav =
         b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80>\0\0\0}\0\0\x02\0\x10\0data\x02\0\0\0\0\0"
@@ -9076,6 +9159,78 @@ fn recovering_unsaved_edits_preserves_undo_and_checks_source() -> Result<()> {
     Ok(())
 }
 #[test]
+fn draft_conflict_preserves_matching_version_and_restores_an_independent_copy() -> Result<()> {
+    let t = fixture()?;
+    let path = t.path().join("demo.pptx");
+    let checkpoint = t.path().join("draft.json");
+    let copy = t.path().join("recovered.pptx");
+    let object = "ppt/slides/x.xml#1";
+    let mut editor = Draft::open(&path)?;
+    editor.set("用户", &[edit(object, 0, "先前已保存的版本")])?;
+    editor.save()?;
+    let version = editor.shape(object)?.version;
+    editor.set("用户", &[edit(object, version, "旧草稿中的文字")])?;
+    editor.checkpoint(&checkpoint)?;
+    let mut external = Draft::open(&path)?;
+    external.set("用户", &[edit(object, 0, "磁盘上的新版")])?;
+    external.save()?;
+    let original = fs::read(&path)?;
+    let conflicts = draft::DraftConflicts::new(&checkpoint);
+    let mut latest = Draft::open(&path)?;
+    conflicts.recover_on_open(&mut latest)?;
+    assert_eq!(latest.shape(object)?.text, "磁盘上的新版");
+    assert!(!latest.dirty() && !checkpoint.exists());
+    let entries = conflicts.list()?;
+    let id = Uuid::parse_str(entries[0]["id"].as_str().unwrap())?;
+    assert_eq!(conflicts.details(id, &latest.path)?["canRestore"], true);
+    assert!(conflicts.restore_copy(id, &latest.path, &path).is_err());
+    conflicts.restore_copy(id, &latest.path, &copy)?;
+    assert_eq!(Draft::open(&copy)?.shape(object)?.text, "旧草稿中的文字");
+    assert!(conflicts.restore_copy(id, &latest.path, &copy).is_err());
+    assert_eq!(fs::read(&path)?, original);
+
+    latest.set("用户", &[edit(object, 0, "新版人工修改")])?;
+    latest.checkpoint(&checkpoint)?;
+    assert_eq!(conflicts.list()?, entries);
+    let mut reopened = Draft::open(&path)?;
+    conflicts.recover_on_open(&mut reopened)?;
+    assert_eq!(reopened.shape(object)?.text, "新版人工修改");
+    reopened.save()?;
+    conflicts.clear_after_save()?;
+    assert_eq!(conflicts.list()?, json!([]));
+    assert!(copy.exists());
+    Ok(())
+}
+
+#[test]
+fn legacy_draft_conflict_without_original_still_shows_the_text_changes() -> Result<()> {
+    let t = fixture()?;
+    let path = t.path().join("demo.pptx");
+    let checkpoint = t.path().join("draft.json");
+    let object = "ppt/slides/x.xml#1";
+    let mut old = Draft::open(&path)?;
+    old.set("用户", &[edit(object, 0, "历史文字")])?;
+    old.checkpoint(&checkpoint)?;
+    let mut snapshot: Value = serde_json::from_slice(&fs::read(&checkpoint)?)?;
+    fs::remove_file(checkpoint.with_extension(format!("{}.original", snapshot["fingerprint"].as_str().unwrap())))?;
+    snapshot.as_object_mut().unwrap().remove("has_unsaved_edits");
+    fs::write(&checkpoint, serde_json::to_vec(&snapshot)?)?;
+    let mut external = Draft::open(&path)?;
+    external.set("用户", &[edit(object, 0, "已被外部更新")])?;
+    external.save()?;
+    let mut latest = Draft::open(&path)?;
+    let conflicts = draft::DraftConflicts::new(&checkpoint);
+    conflicts.recover_on_open(&mut latest)?;
+    let entries = conflicts.list()?;
+    let id = Uuid::parse_str(entries[0]["id"].as_str().unwrap())?;
+    let details = conflicts.details(id, &latest.path)?;
+    assert_eq!(details["canRestore"], false);
+    assert!(details["changes"].as_array().unwrap().iter().any(|change| change["text"] == "历史文字"));
+    assert!(conflicts.restore_copy(id, &latest.path, &t.path().join("missing.pptx")).is_err());
+    assert_eq!(conflicts.list()?, entries);
+    Ok(())
+}
+#[test]
 #[ignore = "需要提供真实《项目复盘.pptx》样本及独立的验证输出目录"]
 fn real_roundtrip() -> Result<()> {
     let base = PathBuf::from(env::var("AAW_PPT_FIXTURES")?);
@@ -9280,6 +9435,7 @@ fn textbox_insert_commits_final_frame_and_text_in_one_undo_step() -> Result<()> 
         json!({
             "op": "textbox", "path": "/slide[1]", "version": 0,
             "text": "openEuler GTA 系列项目软件安全扫描汇报", "frame": [100.0, 200.0, 1080.0, 150.0],
+            "vertical": true,
         }),
         false,
     )?;
@@ -9295,6 +9451,7 @@ fn textbox_insert_commits_final_frame_and_text_in_one_undo_step() -> Result<()> 
             [100.0, 200.0, 1080.0, 150.0]
         );
         assert_eq!(shape.text, "openEuler GTA 系列项目软件安全扫描汇报");
+        assert_eq!(shape.textbox_body.as_ref().unwrap().orientation.native(), "eaVert");
     };
     assert_frame(&draft);
     assert_eq!(draft.history.len(), 1);

@@ -6959,6 +6959,7 @@ pub(crate) enum ParagraphAlign {
     Center,
     Right,
     Justify,
+    Distribute,
 }
 
 impl ParagraphAlign {
@@ -6968,7 +6969,8 @@ impl ParagraphAlign {
             "center" | "ctr" => Self::Center,
             "right" | "r" => Self::Right,
             "justify" | "just" => Self::Justify,
-            _ => bail!("段落对齐应为 left、center、right 或 justify"),
+            "distribute" | "dist" => Self::Distribute,
+            _ => bail!("段落对齐应为 left、center、right、justify 或 distribute"),
         })
     }
 
@@ -6978,6 +6980,7 @@ impl ParagraphAlign {
             Self::Center => "ctr",
             Self::Right => "r",
             Self::Justify => "just",
+            Self::Distribute => "dist",
         }
     }
 }
@@ -10817,6 +10820,8 @@ pub(crate) struct InsertedObject {
     pub text: String,
     pub hidden: bool,
     pub bounds: [f64; 4],
+    #[serde(default)]
+    pub vertical_text: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<InsertedPlaceholder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -15,6 +15,7 @@ import { SidebarToggle } from "./SidebarToggle.tsx";
 import { SidebarFooter } from "./SidebarFooter.tsx";
 import { HeaderIndicators } from "./HeaderIndicators.tsx";
 import { ActivityRail } from "./ActivityRail.tsx";
+import { ColumnResizeContext } from "./columnResizeContext.ts";
 import {
   LEFT_WIDTH_VAR,
   LEFT_DEFAULT_PX,
@@ -90,6 +91,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
   const overlays = useWorkbenchEntries("overlays");
   const saveWidth = useContext(WorkbenchContext)?.saveSidebarWidth;
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [resizing, setResizing] = useState(false);
   useEffect(() => {
     const resize = () => {
       // 最小化时的中间尺寸不应压缩已经展开的侧栏。
@@ -119,7 +121,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
   const sidebarWidth = `min(var(${LEFT_WIDTH_VAR}, ${LEFT_DEFAULT_PX}px), ${sidebarMaximum}px)`;
   return (
     <div
-      data-layout-moving={moving || undefined}
+      data-layout-moving={moving && !resizing || undefined}
       className="grid h-full min-h-0 data-[layout-moving=true]:motion-safe:transition-[grid-template-columns] data-[layout-moving=true]:duration-200 data-[layout-moving=true]:ease-out"
       style={{
         // 展开态：栏间距由 ColumnResizer 自身（10px 热区）承担，不叠加
@@ -182,6 +184,8 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
         <ColumnResizer
           cssVarName={LEFT_WIDTH_VAR}
           onCommitWidth={saveWidth}
+          onDraggingChange={setResizing}
+          cancelBehavior="revert"
           defaultWidthPx={LEFT_DEFAULT_PX}
           minPx={LEFT_MIN_PX}
           maxPx={sidebarMaximum}
@@ -191,9 +195,9 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
       </div>
       <main
         style={{ gridColumn: 4, gridRow: 1 }}
-        className="flex min-h-0 min-w-0 flex-col"
+        className="flex min-h-0 min-w-0 flex-col [contain:inline-size]"
       >
-        {children}
+        <ColumnResizeContext.Provider value={resizing}>{children}</ColumnResizeContext.Provider>
       </main>
     </div>
   );

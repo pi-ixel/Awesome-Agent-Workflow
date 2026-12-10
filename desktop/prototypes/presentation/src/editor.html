@@ -24,6 +24,11 @@
       --editor-selected: #e7edf7;
       --editor-focus: #416b9b;
       --editor-danger: #8b2f22;
+      --editor-radius-control: 8px;
+      --editor-radius-popover: 12px;
+      --editor-radius-panel: 16px;
+      --editor-shadow-floating: 0 4px 6px -1px rgb(0 0 0 / 10%), 0 2px 4px -2px rgb(0 0 0 / 10%);
+      --editor-icon-unit: 1px;
     }
     :root[data-editor-scheme="dark"] {
       color-scheme: dark;
@@ -48,6 +53,12 @@
     }
     main[data-desktop-editor]:not([data-read-only]) {
       grid-template-rows: auto minmax(0, 1fr);
+    }
+    main[data-desktop-editor]:has(> .editor-footer) {
+      grid-template-rows: auto minmax(0, 1fr) auto;
+    }
+    main[data-desktop-editor][data-read-only]:has(> .editor-footer) {
+      grid-template-rows: 52px minmax(0, 1fr) auto;
     }
     main > header[hidden] {
       display: none;
@@ -107,7 +118,7 @@
       cursor: pointer;
       background: var(--editor-panel);
       border: 1px solid var(--editor-line);
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
       padding: 6px 12px;
       color: inherit;
     }
@@ -128,7 +139,7 @@
       min-inline-size: 0;
       margin-inline: 0;
       border: 1px solid var(--editor-line);
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
       padding: 8px 10px 10px;
     }
     legend {
@@ -158,7 +169,7 @@
     ) {
       min-width: 260px;
       border: 1px solid var(--editor-line);
-      border-radius: 12px;
+      border-radius: var(--editor-radius-panel);
       padding: 16px;
       color: inherit;
       background: var(--editor-panel);
@@ -360,13 +371,18 @@
     .layout {
       display: grid;
       --slide-list-width: clamp(150px, calc(var(--editor-viewport-width) * .16), 218px);
-      --inspector-width: 275px;
-      grid-template-columns: var(--slide-list-width) minmax(0, 1fr) var(--inspector-width);
+      --inspector-width: 288px;
+      grid-template-columns: var(--collapsed-slide-list-width, var(--slide-list-width)) minmax(0, 1fr) var(--inspector-width);
       min-height: 0;
     }
     .layout:has(> .inspector[hidden]) {
       --inspector-width: 0px;
     }
+    main[data-desktop-editor] .layout[data-thumbnails-collapsed] {
+      --collapsed-slide-list-width: 0px;
+    }
+    .layout[data-thumbnails-collapsed] > .center { grid-column: 2; grid-row: 1; }
+    .layout[data-thumbnails-collapsed] > .inspector { grid-column: 3; grid-row: 1; }
     aside {
       padding: 16px 12px;
       overflow: auto;
@@ -378,6 +394,216 @@
       border-left: 1px solid var(--editor-line);
       background: var(--editor-panel);
     }
+    main[data-desktop-editor] .inspector {
+      min-width: 0;
+      margin: 8px 6px 8px 0;
+      padding: 0;
+      overflow-x: hidden;
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-control);
+    }
+    #inspectorHeader, .inspector-tabs, .inspector-categories {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    #inspectorHeader { min-height: 52px; justify-content: space-between; padding: 8px 12px 8px 16px; }
+    #inspectorHeader h2 { margin: 0; font-size: 1.125em; font-weight: 600; }
+    #closeInspector { display: grid; place-items: center; margin: 0; padding: 4px; border-color: transparent; background: transparent; }
+    #closeInspector svg { width: 16px; height: 16px; }
+    #closeInspector:hover { background: var(--editor-hover); }
+    .inspector-navigation { padding-top: 6px; background: var(--editor-panel); }
+    .inspector-tabs {
+      width: fit-content;
+      gap: 2px;
+      margin: 0 auto 10px;
+      padding: 2px;
+      border-radius: var(--editor-radius-control);
+      background: var(--editor-sidebar);
+    }
+    .inspector-categories { gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--editor-line); }
+    #inspectorSections :is(.inspector-tabs,.inspector-categories) button {
+      min-width: 0;
+      padding: 5px 8px;
+      border-color: transparent;
+      background: transparent;
+      margin: 0;
+    }
+    #inspectorSections .inspector-tabs button { min-width: 68px; padding-block: 3px; }
+    #inspectorSections .inspector-tabs button[aria-pressed="true"] {
+      background: var(--editor-panel);
+      border: 1px solid var(--editor-line);
+    }
+    #inspectorSections .inspector-categories button { position: relative; min-height: 38px; white-space: nowrap; }
+    .inspector-categories button[aria-pressed="true"] { font-weight: 600; }
+    .inspector-categories button[aria-pressed="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 25% 0;
+      height: 2px;
+      background: var(--editor-ink);
+    }
+    #inspectorSections { min-width: 0; overflow-wrap: anywhere; }
+    main[data-desktop-editor] .inspector:not([hidden]):has(#inspectorBody) {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      overflow: hidden;
+    }
+    #inspectorSections:has(> #inspectorBody) {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    #inspectorBody {
+      overflow: auto;
+      scrollbar-gutter: stable;
+      scrollbar-width: thin;
+    }
+    #inspectorBody > section { padding: 10px 12px 14px; }
+    #inspectorBody > :not(section) { margin-inline: 12px; }
+    #inspectorSections :is(fieldset, input, select) { min-width: 0; max-width: 100%; }
+    #inspectorSections fieldset { margin: 6px 0; }
+    #paintEditor { --paint-control-width: min(118px, 50%); }
+    .inspector-paint-section + .inspector-paint-section { margin-top: 18px; }
+    .inspector-paint-section > summary { padding: 3px 0 6px; cursor: pointer; }
+    #inspectorSections .inspector-paint-controls {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+      margin: 0;
+      border: 0;
+      padding: 0;
+    }
+    .inspector-paint-type { display: grid; gap: 2px; margin-bottom: 2px; }
+    #inspectorSections .inspector-paint-type label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 24px;
+      cursor: pointer;
+    }
+    #inspectorSections .inspector-paint-type input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--editor-focus); }
+    #inspectorSections .inspector-paint-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) var(--paint-control-width);
+      align-items: center;
+      gap: 8px;
+    }
+    .inspector-paint-row :is(select,input:not([type="color"],[type="range"])) {
+      width: 100%;
+      min-height: 28px;
+      padding-inline: 7px;
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-control);
+      background: var(--editor-panel);
+      color: inherit;
+      font: inherit;
+    }
+    .inspector-paint-row .inspector-swatch, .inspector-paint-row .inspector-dash {
+      position: relative;
+      display: block;
+      min-width: 0;
+    }
+    .inspector-swatch input {
+      width: 100%;
+      height: 29px;
+      padding: 0 27px 0 0;
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-control);
+      background: var(--editor-panel);
+      cursor: pointer;
+      overflow: hidden;
+    }
+    .inspector-swatch input::-webkit-color-swatch-wrapper { padding: 0; }
+    .inspector-swatch input::-webkit-color-swatch { border: 0; border-inline-end: 1px solid var(--editor-line); }
+    .inspector-swatch svg { position: absolute; top: 6px; right: 6px; width: 16px; height: 16px; pointer-events: none; }
+    #inspectorSections .inspector-transparency {
+      grid-template-columns: auto minmax(18px, 1fr) minmax(56px, 28%);
+    }
+    .inspector-transparency input[type="range"] {
+      appearance: none;
+      width: 100%;
+      height: 24px;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+    .inspector-transparency input[type="range"]::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: var(--editor-radius-control);
+      background: var(--editor-line);
+    }
+    .inspector-transparency input[type="range"]::-webkit-slider-thumb {
+      appearance: none;
+      width: 11px;
+      height: 11px;
+      margin-top: -3.5px;
+      border: 1px solid var(--editor-control-line);
+      border-radius: 50%;
+      background: var(--editor-panel);
+    }
+    .inspector-percent {
+      display: flex;
+      align-items: center;
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-control);
+      background: var(--editor-panel);
+    }
+    .inspector-percent span { padding-inline-end: 6px; color: var(--editor-muted); pointer-events: none; }
+    #inspectorSections .inspector-percent input {
+      appearance: textfield;
+      flex: 1;
+      width: 0;
+      min-height: 26px;
+      padding-inline: 6px 0;
+      border: 0;
+      background: transparent;
+    }
+    .inspector-percent input::-webkit-inner-spin-button { appearance: none; }
+    .inspector-gradient-types { display: flex; justify-content: flex-end; gap: 2px; }
+    .inspector-gradient-types button, .inspector-gradient-actions button { padding: 3px; min-width: 22px; }
+    .inspector-gradient-types button[aria-pressed="true"] { background: var(--editor-selected); }
+    .inspector-gradient-types svg { width: 15px; height: 15px; display: block; }
+    .inspector-gradient-stops, .inspector-gradient-stop-fields { display: grid; gap: 8px; }
+    .inspector-gradient-stops {
+      padding: 8px;
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-control);
+    }
+    .inspector-gradient-actions { display: flex; justify-content: flex-end; gap: 3px; }
+    .inspector-gradient-track {
+      position: relative;
+      height: 16px;
+      margin-inline: 5px;
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-control);
+    }
+    .inspector-gradient-track button {
+      position: absolute;
+      top: -3px;
+      translate: -50% 0;
+      width: 11px;
+      height: 20px;
+      padding: 0;
+      border: 2px solid var(--editor-panel);
+      border-radius: var(--editor-radius-control);
+      box-shadow: 0 0 0 1px var(--editor-control-line);
+    }
+    .inspector-gradient-track button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--editor-focus); z-index: 1; }
+    #inspectorSections .inspector-gradient-rotate { display: flex; gap: 8px; align-items: center; }
+    #inspectorSections .inspector-gradient-rotate input {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: var(--editor-focus);
+    }
+    .inspector-dash select:not(:focus) { color: transparent; }
+    .inspector-dash select::picker-icon { color: var(--editor-muted); }
+    .inspector-dash select option { color: var(--editor-ink); }
+    .inspector-dash svg { position: absolute; inset: 6px 25px 6px 9px; width: calc(100% - 34px); height: 16px; pointer-events: none; color: var(--editor-ink); }
+    .inspector-dash:focus-within svg { visibility: hidden; }
+    .inspector-dimensions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .inspector-dimensions input { width: 100%; }
     .inspector h3 {
       font-size: 14px;
       margin: 16px 0 6px;
@@ -419,7 +645,7 @@
       background: var(--editor-panel);
       color: inherit;
       border: 1px solid var(--editor-control-line);
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
       padding: 8px;
       font: inherit;
     }
@@ -518,7 +744,7 @@
       color: white;
       background: #24282edf;
       border: 1px solid #ffffff80;
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
       padding: 4px 8px;
     }
     .media-preview .media-status {
@@ -589,7 +815,7 @@
     .crop-values input {
       width: 100%;
       border: 1px solid var(--editor-control-line);
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
       padding: 6px;
       font: inherit;
     }
@@ -600,6 +826,24 @@
       min-height: 0;
       container-type: inline-size;
     }
+    #draftConflictBanner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 12px;
+      padding: 6px 12px;
+      background: var(--editor-panel);
+      border-bottom: 1px solid var(--editor-line);
+    }
+    #draftConflictBanner p { flex: 1 1 230px; margin: 0; }
+    :is(#draftConflictDialog, #draftConflictSaveDialog) {
+      width: min(520px, var(--editor-viewport-width) - 24px);
+      max-height: calc(100dvh - 24px);
+    }
+    :is(#draftConflictDialog, #draftConflictSaveDialog) h2 { margin-top: 0; font-size: 1.1em; }
+    #draftConflictList { padding-inline-start: 22px; overflow-wrap: anywhere; }
+    #draftConflictList li + li { margin-block-start: 5px; }
+    .draft-conflict-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
     nav,
     footer {
       min-height: 38px;
@@ -638,18 +882,128 @@
       white-space: nowrap;
       font-size: 11px;
     }
+    :is(.toolbar-menu, #zoomPicker, #selectionTools, #selectionNote, #homeFindDialog) {
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-popover);
+      background: var(--editor-panel);
+      color: var(--editor-ink);
+      box-shadow: var(--editor-shadow-floating);
+    }
+    main dialog {
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-panel);
+      background: var(--editor-panel);
+      color: var(--editor-ink);
+      box-shadow: var(--editor-shadow-floating);
+      padding: 16px;
+    }
+    main select {
+      border: 1px solid var(--editor-control-line);
+      border-radius: var(--editor-radius-control);
+      background: var(--editor-panel);
+      color: inherit;
+    }
+    main :is(button, select, input, textarea):focus-visible {
+      outline: 2px solid var(--editor-focus);
+      outline-offset: 1px;
+    }
+    @supports (appearance: base-select) {
+      main select:not([multiple]):not([size]),
+      main select::picker(select) { appearance: base-select; }
+      main select::picker(select) {
+        border: 1px solid var(--editor-line);
+        border-radius: var(--editor-radius-popover);
+        background: var(--editor-panel);
+        color: var(--editor-ink);
+        box-shadow: var(--editor-shadow-floating);
+        margin-block: 4px;
+        max-height: min(360px, 60dvh);
+        padding: 4px;
+      }
+      main select option {
+        padding: 5px 8px;
+        border-radius: var(--editor-radius-control);
+      }
+      main select option:is(:checked, :hover, :focus-visible) { background: var(--editor-hover); }
+    }
+    #selectionTools, #selectionNote {
+      position: fixed;
+      z-index: 5;
+      inset: var(--selection-top) auto auto var(--selection-left);
+      margin: 0;
+      padding: 4px;
+    }
+    #standaloneHint {
+      position: fixed;
+      z-index: 110;
+      max-width: min(20rem, calc(100vw - 16px));
+      padding: 6px 12px;
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-control);
+      box-shadow: var(--editor-shadow-floating);
+      background: var(--editor-panel);
+      font-size: 12px;
+      pointer-events: none;
+    }
+    #selectionTools {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      width: max-content;
+    }
+    #notice:empty { display: none; }
+    #selectionTools button, .toolbar-menu > button,
+    .toolbar-menu :is(.ribbon-menu-item, .tool-group > button) {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 28px;
+      background: transparent;
+      border-color: transparent;
+    }
+    #selectionTools button:hover:not(:disabled),
+    .toolbar-menu > button:hover:not(:disabled),
+    .toolbar-menu :is(.ribbon-menu-item, .tool-group > button):hover:not(:disabled) {
+      background: var(--editor-hover);
+    }
+    .toolbar-menu button[popovertarget]::after {
+      content: "";
+      margin-inline-start: auto;
+      border-block: 3px solid transparent;
+      border-inline-start: 4px solid currentColor;
+    }
+    #selectionTools svg, .toolbar-menu svg {
+      inline-size: calc(16 * var(--editor-icon-unit));
+      block-size: calc(16 * var(--editor-icon-unit));
+      flex: none;
+    }
+    #selectionNote {
+      width: min(300px, var(--editor-viewport-width) - 16px);
+      padding: 10px;
+    }
+    #selectionNote textarea {
+      width: 100%;
+      min-height: 60px;
+      resize: vertical;
+      font: inherit;
+      color: inherit;
+      background: var(--editor-panel);
+      border: 1px solid var(--editor-control-line);
+      border-radius: var(--editor-radius-control);
+      padding: 8px;
+    }
+    #selectionNoteActions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+    #selectionNoteError:empty { display: none; }
+    #selectionNoteError { color: var(--editor-danger); margin: 4px 0; }
     .toolbar-menu {
       position: fixed;
-      inset: var(--menu-top) auto auto clamp(calc(var(--editor-viewport-start) + 8px), var(--menu-left), 100vw - 288px);
+      inset: var(--menu-top, auto) auto var(--menu-bottom, auto) clamp(calc(var(--editor-viewport-start) + 8px), var(--menu-left), 100vw - var(--menu-width) - 8px);
       margin: 0;
-      width: min(280px, var(--editor-viewport-width) - 16px);
-      max-height: calc(100dvh - var(--menu-top) - 8px);
+      --menu-width: min(280px, var(--editor-viewport-width) - 16px);
+      width: var(--menu-width);
+      max-height: var(--menu-height);
       overflow: auto;
       padding: 6px;
-      border: 1px solid var(--editor-line);
-      border-radius: 12px;
-      color: var(--editor-ink);
-      background: var(--editor-panel);
     }
     .toolbar-menu > .tool-group {
       flex-direction: column;
@@ -765,20 +1119,20 @@
       display: flex;
       flex: 1 0 auto;
       min-width: 0;
-      min-height: 64px;
+      min-height: 68px;
       gap: 0;
       border: 1px solid var(--editor-line);
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
       background: var(--editor-panel);
-      box-shadow: 0 2px 5px rgb(0 0 0 / 8%);
+      box-shadow: var(--editor-shadow-floating);
     }
     .home-group {
       display: flex;
       align-items: center;
       flex: none;
       width: calc(var(--home-wide) * 1px);
-      height: 52px;
-      padding: 0 3px;
+      height: 54px;
+      padding: 0 5px;
       border-inline-end: 1px solid var(--editor-line);
     }
     .home-group[data-compact] { width: calc(var(--home-compact) * 1px); }
@@ -790,6 +1144,9 @@
       padding: 2px 4px;
       line-height: 1.15;
     }
+    .home-group :is(button, input), .home-font-fields :is(button, input) {
+      font-size: max(12px, calc(13 * var(--editor-icon-unit)));
+    }
     .home-group button:hover:not(:disabled), .home-font-fields button:hover:not(:disabled),
     .home-group button[aria-pressed="true"], .home-font-fields button[aria-pressed="true"] {
       background: var(--editor-selected);
@@ -800,8 +1157,8 @@
       align-items: center;
       justify-content: center;
       flex-direction: column;
-      gap: 7px;
-      min-height: 48px;
+      gap: 6px;
+      min-height: 52px;
       white-space: nowrap;
     }
     .home-tile[popovertarget] > svg { margin-inline-start: -4px; }
@@ -813,7 +1170,35 @@
       border-top: 3px solid currentColor;
     }
     .home-tile { position: relative; }
-    .home-ribbon svg { width: 18px; height: 18px; pointer-events: none; }
+    .home-ribbon svg { width: calc(18 * var(--editor-icon-unit)); height: calc(18 * var(--editor-icon-unit)); pointer-events: none; }
+    .secondary-ribbon-group { width: max-content; }
+    .secondary-ribbon-group .home-tile { padding-inline: 7px; }
+    .secondary-ribbon-group .home-tile:has(select[hidden]) { display: none; }
+    .ribbon-command-source { display: none; }
+    .secondary-overflow .secondary-ribbon-group {
+      width: auto;
+      height: auto;
+      display: flex;
+      flex-wrap: wrap;
+      border-inline-end: 0;
+      border-block-end: 1px solid var(--editor-line);
+    }
+    .secondary-overflow .secondary-ribbon-group .home-tile {
+      flex-direction: row;
+      justify-content: flex-start;
+      width: 100%;
+      min-height: 28px;
+      border-color: transparent;
+      background: transparent;
+    }
+    .secondary-overflow .home-tile:hover:not(:disabled) { background: var(--editor-hover); }
+    .secondary-overflow .home-tile[popovertarget]::after {
+      position: static;
+      border: 0;
+      border-block: 3px solid transparent;
+      border-inline-start: 4px solid currentColor;
+    }
+    .home-ribbon > button.home-tile { flex: 0 0 58px; align-self: center; }
     .home-history {
       --home-wide: 77;
       display: grid;
@@ -821,28 +1206,219 @@
       justify-items: center;
       gap: 1px;
     }
-    .home-history button svg { width: 15px; height: 15px; vertical-align: middle; }
+    .home-history button { min-width: 28px; min-height: 25px; }
+    .home-history button svg { width: 16px; height: 16px; vertical-align: middle; }
     .home-utilities { --home-wide: 90; margin-inline-start: auto; border-inline-end: 0; }
-    .home-font-fields { flex: 1; min-width: 0; padding: 0 5px; }
-    .home-font-line { display: flex; gap: 2px; align-items: center; }
-    .home-font-line + .home-font-line { margin-top: 4px; }
+    .home-font-fields {
+      flex: 1;
+      min-width: 0;
+      padding: 0 5px;
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(0, 1.6fr) repeat(2, minmax(0, 1.25fr));
+      grid-template-rows: 26px 24px;
+      align-items: stretch;
+      gap: 3px 2px;
+    }
+    .home-font-line { display: contents; }
+    .home-font-line:first-child > * { grid-row: 1; }
+    .home-font-line:last-child > * { grid-row: 2; }
     .home-font-line input:not([type="color"]) {
       min-width: 0;
-      height: 23px;
+      height: 100%;
       border: 1px solid var(--editor-line);
-      border-radius: 4px;
+      border-radius: var(--editor-radius-control);
       background: var(--editor-panel);
       color: inherit;
       padding-inline: 5px;
     }
-    #homeFont { flex: 1; width: 0; }
-    #homeFontSize { width: 54px; }
-    .home-font-line button { min-width: 26px; }
-    .home-paint { position: relative; min-width: 25px; text-align: center; }
-    .home-paint input { display: block; margin: 0 auto; width: 16px; height: 6px; padding: 0; border: 0; }
-    .home-font-menu { width: min(340px, var(--editor-viewport-width) - 16px); }
-    .toolbar-menu > button, #homeOverflowItems > button, #homeShapeChoices > button {
+    .home-value-field {
+      position: relative;
+      display: flex;
+      min-width: 0;
+    }
+    .home-value-field:has(#homeFont) { grid-column: 1 / span 6; }
+    .home-font-line .home-value-field input { width: 100%; padding-inline-end: 19px; }
+    .home-font-line .home-value-field button {
+      position: absolute;
+      inset: 1px 1px 1px auto;
+      min-width: 18px;
+      padding: 0;
+    }
+    .home-font-line .home-value-field button::after { content: none; }
+    .home-value-field input[type=number] { appearance: textfield; }
+    .home-value-field input::-webkit-inner-spin-button { appearance: none; }
+    .home-choice-list button { padding-inline-start: 24px; position: relative; }
+    .home-choice-list button[aria-pressed=true]::before {
+      content: "✓";
+      position: absolute;
+      inset-inline-start: 8px;
+      color: var(--editor-focus);
+    }
+    #homeFontChoices { --menu-width: min(258px, var(--editor-viewport-width) - 16px); }
+    #homeSizeChoices { --menu-width: min(96px, var(--editor-viewport-width) - 16px); }
+    #homeSpacingMenu { --menu-width: min(152px, var(--editor-viewport-width) - 16px); }
+    #homeSpacingDialog label, #homeCustomColorDialog label { display: block; margin-block: 8px; }
+    .home-tone-menu { --menu-width: min(252px, var(--editor-viewport-width) - 16px); }
+    .home-color-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; }
+    .toolbar-menu .home-color-grid > :is(.ribbon-menu-item, span) {
+      aspect-ratio: 1;
+      width: 100%;
+      min-width: 0;
+      min-height: 0;
+      padding: 0;
+      border: 1px solid var(--editor-control-line);
+      border-radius: 0;
+      background: var(--swatch, var(--editor-panel));
+    }
+    .toolbar-menu .home-color-grid button:hover:not(:disabled),
+    .toolbar-menu .home-color-grid button[aria-pressed=true] {
+      background: var(--swatch);
+      outline: 2px solid var(--editor-focus);
+      outline-offset: -1px;
+    }
+    .home-color-label { color: var(--editor-muted); margin-block: 6px 3px; font-size: 12px; }
+    .home-tone-menu > button + .home-color-label { margin-top: 7px; }
+    .home-tone-menu > button:last-child { margin-top: 6px; border-top-color: var(--editor-line); }
+    .home-font-line > button {
+      display: grid;
+      place-items: center;
+      min-width: 0;
+      padding: 0;
+    }
+    .home-font-line button > svg { width: 16px; height: 16px; }
+    .home-font-line > button[popovertarget] {
+      position: relative;
+      grid-template-columns: 16px 6px;
+      justify-content: center;
+      column-gap: 3px;
+    }
+    .home-font-line > button[popovertarget]::after {
+      content: "";
+      margin: 0;
+      border: 0;
+      border-inline: 3px solid transparent;
+      border-top: 3px solid currentColor;
+    }
+    .home-font-line .home-paint::before {
+      content: "";
+      grid-column: 1;
+      grid-row: 1;
+      align-self: end;
+      width: 14px;
+      height: 2px;
+      margin-bottom: 1px;
+      background: var(--paint-preview, transparent);
+      box-shadow: 0 0 0 0.5px color-mix(in srgb, currentColor 35%, transparent);
+    }
+    .home-font-line .home-paint svg { grid-column: 1; grid-row: 1; }
+    .home-font-line .home-paint::after { grid-column: 2; grid-row: 1; }
+    #homeShapeChoices .shape-gallery-icon {
       display: block;
+      flex: none;
+      width: 24px;
+      height: 24px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .shape-gallery-icon path { vector-effect: non-scaling-stroke; }
+    .shape-gallery-icon .gallery-detail { stroke-width: 0.85; }
+    .ribbon-submenu { --menu-width: min(208px, var(--editor-viewport-width) - 16px); }
+    #homeShapeMenu {
+      --menu-width: min(324px, var(--editor-viewport-width) - 16px);
+      padding: 8px;
+      scrollbar-width: thin;
+      scroll-padding-block: 8px;
+    }
+    #homeShapeChoices:not([data-fitted]) { visibility: hidden; }
+    .shape-gallery-group {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, 30px);
+      gap: 1px 2px;
+    }
+    .shape-gallery-group + .shape-gallery-group { margin-top: 10px; }
+    .shape-gallery-group h4 {
+      grid-column: 1 / -1;
+      font-size: 12px;
+      font-weight: 500;
+      margin: 3px 2px 4px;
+      color: var(--editor-muted);
+    }
+    #homeShapeChoices .shape-gallery-group button {
+      display: grid;
+      place-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      padding: 2px;
+    }
+    #insertTableMenu { --menu-width: min(216px, var(--editor-viewport-width) - 16px); }
+    #insertTableSize { padding: 5px; }
+    #insertTableGrid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; padding: 5px; }
+    #insertTableGrid button {
+      min-width: 0; padding: 0; aspect-ratio: 1; border-radius: 0;
+      border-color: var(--editor-line); background: var(--editor-base);
+    }
+    #insertTableGrid button[data-highlight] { background: var(--editor-selected); border-color: var(--editor-focus); }
+    .home-font-menu { --menu-width: min(340px, var(--editor-viewport-width) - 16px); }
+    #homeParagraphMenu { --menu-width: min(250px, var(--editor-viewport-width) - 16px); }
+    .home-paragraph-controls {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 32px 32px 25px 25px 32px 32px;
+      grid-auto-rows: 24px;
+      align-content: center;
+      justify-content: center;
+      gap: 3px 3px;
+    }
+    .home-paragraph-controls button {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      min-width: 0;
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+    }
+    .home-paragraph-controls button svg { width: 16px; height: 16px; flex: none; }
+    .home-paragraph-controls button[popovertarget]::after {
+      content: "";
+      margin: 0;
+      border: 0;
+      border-inline: 3px solid transparent;
+      border-top: 3px solid currentColor;
+    }
+    .home-paragraph-controls button[aria-pressed="true"] { background: var(--editor-selected); }
+    .paragraph-marker-menu { --menu-width: min(298px, var(--editor-viewport-width) - 16px); }
+    .paragraph-marker-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      padding: 5px;
+    }
+    .paragraph-marker-menu .paragraph-marker-grid button.paragraph-marker-choice {
+      display: grid;
+      align-content: center;
+      gap: 5px;
+      min-height: 64px;
+      border: 1px solid var(--editor-line);
+      background: var(--editor-panel);
+      padding: 4px;
+      text-align: center;
+    }
+    .paragraph-marker-menu .paragraph-marker-grid button.paragraph-marker-choice[aria-pressed="true"] {
+      background: var(--editor-selected);
+      border-color: var(--editor-focus);
+    }
+    .paragraph-marker-preview { display: grid; grid-template-columns: minmax(16px, auto) minmax(0, 1fr); align-items: center; gap: 3px; }
+    .paragraph-marker-preview span { overflow: hidden; font-size: 12px; }
+    .paragraph-marker-preview::after { content: ""; height: 2px; background: var(--editor-control-line); }
+    :is(#homeParagraphSpacingDialog, #homeParagraphMarkerDialog) label { display: block; margin-block: 8px; }
+    .toolbar-menu > button, #homeOverflowItems > button, #homeShapeChoices > button {
       width: 100%;
       text-align: start;
     }
@@ -904,7 +1480,7 @@
     .tool-group > select {
       color: inherit;
       border: 1px solid var(--editor-line);
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
       background: var(--editor-panel);
     }
     .tool-group > :is(#insertShape, #insertChart, #insertPlaceholder) {
@@ -919,6 +1495,62 @@
       display: flex;
       align-items: center;
       gap: 12px;
+    }
+    main[data-desktop-editor] > .editor-footer {
+      min-height: 32px;
+      justify-content: space-between;
+      padding: 2px 10px;
+      gap: 8px;
+      background: var(--editor-panel);
+      white-space: nowrap;
+    }
+    .editor-footer :is(.footer-pages, .footer-view):not([hidden]) {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .footer-pages { flex: 1 0 auto; }
+    #footerPageCount { font-variant-numeric: tabular-nums; color: var(--editor-ink); }
+    .footer-view { flex: none; }
+    .footer-view::after {
+      content: "";
+      height: 16px;
+      border-inline-end: 1px solid var(--editor-line);
+      margin-inline: 1px;
+    }
+    .editor-footer .footer-button:not([hidden]) {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      color: var(--editor-muted);
+      background: transparent;
+      border-color: transparent;
+      border-radius: var(--editor-radius-control);
+    }
+    .editor-footer .footer-button svg { width: 15px; height: 15px; pointer-events: none; }
+    .editor-footer .footer-button:hover,
+    .editor-footer .footer-button:is([aria-expanded="true"], [aria-pressed="true"]) {
+      color: var(--editor-ink);
+      background: var(--editor-selected);
+    }
+    main[data-desktop-editor] .canvas-zoom-controls { gap: 2px; }
+    main[data-desktop-editor] #zoomOptions {
+      min-width: 42px;
+      color: var(--editor-ink);
+      font-weight: 600;
+      background: transparent;
+    }
+    main[data-desktop-editor] #zoomOptions:hover { background: var(--editor-hover); }
+    main[data-desktop-editor] #canvasZoom { width: clamp(42px, 8cqw, 92px); min-width: 36px; }
+    @container editor-pane (max-width: 400px) {
+      main[data-desktop-editor] > .editor-footer { gap: 4px; padding-inline: 4px; }
+      .editor-footer :is(.footer-pages, .footer-view):not([hidden]) { gap: 2px; }
+      .footer-pages { flex: 0 1 auto; }
+      #footerPageCount { overflow: hidden; text-overflow: ellipsis; }
     }
     #speakerNotesPanel {
       display: grid;
@@ -1073,9 +1705,7 @@
       padding: 8px;
       color: var(--editor-ink);
       background: var(--editor-panel);
-      border: 1px solid var(--editor-control-line);
-      border-radius: 12px;
-      box-shadow: 0 3px 10px rgb(0 0 0 / 12%);
+      border-color: var(--editor-control-line);
     }
     #zoomEntry,
     #zoomPresets {
@@ -1097,7 +1727,7 @@
       background: var(--editor-panel);
       color: var(--editor-ink);
       border: 1px solid var(--editor-control-line);
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
       font: inherit;
     }
     #zoomPresets {
@@ -1370,6 +2000,22 @@
       cursor: crosshair;
       touch-action: none;
     }
+    .object-placement {
+      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 3v18M3 12h18' stroke='white' stroke-width='4'/%3E%3Cpath d='M12 3v18M3 12h18' stroke='black' stroke-width='2'/%3E%3C/svg%3E") 12 12, crosshair;
+    }
+    .object-placement > svg { width: 100%; height: 100%; pointer-events: none; }
+    .object-placement-frame {
+      position: absolute;
+      isolation: isolate;
+      pointer-events: none;
+    }
+    .object-placement :is(rect, path) {
+      stroke: var(--editor-focus);
+      stroke-width: 2;
+      vector-effect: non-scaling-stroke;
+    }
+    .object-placement path { fill: none; }
+    .object-placement rect { fill: color-mix(in srgb, var(--editor-focus) 13%, transparent); }
     .shape-text {
       position: absolute;
       display: flex;
@@ -1452,7 +2098,7 @@
       margin: 0 0 8px;
       padding: 8px 10px 10px;
       border: 1px solid var(--editor-line);
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
     }
     .arrow-controls label {
       display: grid;
@@ -1646,7 +2292,7 @@
       width: 100%;
       height: 28px;
       padding: 0;
-      border-radius: 8px;
+      border-radius: var(--editor-radius-control);
       font-size: 12.25px;
       font-weight: 500;
     }
@@ -1705,8 +2351,17 @@
       object-fit: contain;
     }
     #notice {
+      position: fixed;
+      z-index: 6;
+      inset: auto 12px 44px auto;
+      margin: 0;
+      padding: 8px 12px;
+      max-width: min(360px, var(--editor-viewport-width) - 24px);
+      background: var(--editor-panel);
+      border: 1px solid var(--editor-line);
+      border-radius: var(--editor-radius-popover);
+      box-shadow: var(--editor-shadow-floating);
       white-space: pre-wrap;
-      color: var(--editor-danger);
       overflow: auto;
       max-height: 100px;
     }
@@ -1742,6 +2397,8 @@
         --slide-list-width: 90px;
         --inspector-width: 205px;
       }
+      #inspectorSections .inspector-categories button { padding-inline: 4px; font-size: 12px; }
+      #inspectorBody > section { padding-inline: 10px; }
       #canvases {
         flex-direction: column;
       }
@@ -1754,11 +2411,12 @@
     }
     @container editor-pane (max-width: 630px) {
       .layout {
-        grid-template-columns: 68px minmax(0, 1fr);
+        grid-template-columns: var(--collapsed-slide-list-width, 68px) minmax(0, 1fr);
         overflow: auto;
       }
-      .inspector {
+      .inspector, .layout[data-thumbnails-collapsed] > .inspector {
         grid-column: 1/-1;
+        grid-row: 2;
         overflow: visible;
       }
       .center {
@@ -1808,19 +2466,18 @@
       main[data-desktop-editor] .inspector {
         min-height: 0;
         overflow: auto;
-        border: 0;
-        border-top: 1px solid var(--editor-line);
+        margin-inline: 6px;
       }
       main[data-desktop-editor] #canvases {
         padding: 8px;
       }
       main[data-desktop-editor][data-read-only] .layout {
-        grid-template-columns: 68px minmax(0, 1fr);
+        grid-template-columns: var(--collapsed-slide-list-width, 68px) minmax(0, 1fr);
         grid-template-rows: minmax(0, 1fr);
       }
     }
     main[data-read-only] .layout {
-      grid-template-columns: 120px minmax(0, 1fr);
+      grid-template-columns: var(--collapsed-slide-list-width, 120px) minmax(0, 1fr);
     }
     @container (max-width: 620px) {
       main:not([data-read-only]) .toolbar-categories {
@@ -1866,39 +2523,45 @@
     </div>
     <div class="tool-group home-ribbon" id="startTools" data-current-tool-group role="group" aria-label="常用命令">
       <div class="home-group home-history" role="group" aria-label="历史和剪贴板">
-        <button type="button" id="homeFormatBrush" title="格式刷" aria-label="格式刷" data-home-icon="brush" aria-pressed="false"></button>
-        <button type="button" id="homeClearFormat" title="清除文字格式" aria-label="清除文字格式" data-home-icon="erase"></button>
+        <button type="button" id="homeFormatBrush" data-hint="格式刷" aria-label="格式刷" data-home-icon="brush" aria-pressed="false"></button>
+        <button type="button" id="homeClearFormat" data-hint="清除文字格式" aria-label="清除文字格式" data-home-icon="erase"></button>
       </div>
       <div class="home-group" data-home-section="insert" style="--home-wide:137;--home-compact:56">
         <button type="button" class="home-tile" data-home-icon="insert" popovertarget="homeInsertMenu">插入</button>
-        <button type="button" class="home-tile" data-home-icon="text" data-home-wide data-home-command="insertTextBox">文本框</button>
+        <button type="button" class="home-tile" data-home-icon="text" data-home-wide popovertarget="insertTextBoxMenu">文本框</button>
         <button type="button" class="home-tile" data-home-icon="shape" data-home-wide popovertarget="homeShapeMenu">形状</button>
       </div>
       <div class="home-group" data-home-section="font" style="--home-wide:320;--home-compact:56">
         <button type="button" class="home-tile" data-home-icon="font" data-home-compact popovertarget="homeFontMenu">字体</button>
         <div class="home-font-fields" id="homeFontFields">
           <div class="home-font-line">
-            <input id="homeFont" type="text" list="homeFonts" aria-label="字体" placeholder="字体" data-home-style="font" />
-            <datalist id="homeFonts"><option>Microsoft YaHei</option><option>宋体</option><option>Arial</option><option>Calibri</option><option>Aptos</option></datalist>
-            <input id="homeFontSize" type="number" step="0.5" min="1" max="4000" aria-label="字号" placeholder="字号" data-home-style="size" />
-            <button type="button" data-home-size="1" aria-label="增大字号" title="增大字号">A⁺</button>
-            <button type="button" data-home-size="-1" aria-label="减小字号" title="减小字号">A⁻</button>
+            <div class="home-value-field">
+              <input id="homeFont" type="text" autocomplete="off" aria-label="字体" placeholder="字体" data-home-style="font" />
+              <button type="button" popovertarget="homeFontChoices" aria-label="选择字体" data-hint="选择字体">▾</button>
+            </div>
+            <div class="home-value-field">
+              <input id="homeFontSize" type="number" step="0.01" min="1" max="4000" aria-label="字号" placeholder="字号" data-home-style="size" />
+              <button type="button" popovertarget="homeSizeChoices" aria-label="选择字号" data-hint="选择字号">▾</button>
+            </div>
+            <button type="button" data-home-icon="fontGrow" data-home-size="1" aria-label="增大字号" data-hint="增大字号"></button>
+            <button type="button" data-home-icon="fontShrink" data-home-size="-1" aria-label="减小字号" data-hint="减小字号"></button>
           </div>
           <div class="home-font-line">
-            <button type="button" data-home-toggle="bold" aria-label="粗体" title="粗体"><b>B</b></button>
-            <button type="button" data-home-toggle="italic" aria-label="斜体" title="斜体"><i>I</i></button>
-            <button type="button" data-home-toggle="underline_style" aria-label="下划线" title="下划线"><u>U</u></button>
-            <button type="button" data-home-toggle="strike" aria-label="删除线" title="删除线"><s>S</s></button>
-            <button type="button" data-home-baseline="30" aria-label="上标" title="上标">x²</button>
-            <button type="button" data-home-baseline="-25" aria-label="下标" title="下标">x₂</button>
-            <button type="button" data-home-icon="spacing" aria-label="字符间距" title="字符间距" popovertarget="homeSpacingMenu"></button>
-            <label class="home-paint" title="文字高亮">▱<input type="color" aria-label="文字高亮" data-home-style="highlight_color" value="#ffff00" /></label>
-            <label class="home-paint" title="字色">A<input type="color" aria-label="字色" data-home-style="color" value="#000000" /></label>
+            <button type="button" data-home-icon="bold" data-home-toggle="bold" aria-label="粗体" data-hint="粗体"></button>
+            <button type="button" data-home-icon="italic" data-home-toggle="italic" aria-label="斜体" data-hint="斜体"></button>
+            <button type="button" data-home-icon="underline" data-home-toggle="underline_style" aria-label="下划线" data-hint="下划线"></button>
+            <button type="button" data-home-icon="strike" data-home-toggle="strike" aria-label="删除线" data-hint="删除线"></button>
+            <button type="button" data-home-icon="superscript" data-home-baseline="30" aria-label="上标" data-hint="上标"></button>
+            <button type="button" data-home-icon="subscript" data-home-baseline="-25" aria-label="下标" data-hint="下标"></button>
+            <button type="button" data-home-icon="spacing" aria-label="字符间距" data-hint="字符间距" popovertarget="homeSpacingMenu"></button>
+            <button id="homeHighlight" type="button" class="home-paint" data-home-icon="highlight" popovertarget="homeHighlightMenu" data-hint="文字高亮" aria-label="文字高亮"></button>
+            <button id="homeColor" type="button" class="home-paint" data-home-icon="ink" popovertarget="homeColorMenu" data-hint="字体颜色" aria-label="字体颜色"></button>
           </div>
         </div>
       </div>
-      <div class="home-group" data-home-section="paragraph" style="--home-wide:56">
-        <button type="button" class="home-tile" data-home-icon="paragraph" popovertarget="homeParagraphMenu">段落</button>
+      <div class="home-group" data-home-section="paragraph" style="--home-wide:230;--home-compact:56">
+        <button type="button" class="home-tile" data-home-icon="paragraph" data-home-compact popovertarget="homeParagraphMenu">段落</button>
+        <div id="homeParagraphControls" class="home-paragraph-controls" role="group" aria-label="段落工具"></div>
       </div>
       <div class="home-group" data-home-section="draw" style="--home-wide:56">
         <button type="button" class="home-tile" data-home-icon="draw" popovertarget="homeDrawMenu">绘图</button>
@@ -1914,42 +2577,85 @@
       </div>
       <div class="home-group home-utilities">
         <button type="button" class="home-tile" data-home-icon="more" popovertarget="homeMoreMenu">更多</button>
-        <button type="button" class="home-tile home-find" id="homeFind" data-home-icon="search" aria-label="查找" title="查找"></button>
+        <button type="button" class="home-tile home-find" id="homeFind" data-home-icon="search" aria-label="查找" data-hint="查找"></button>
       </div>
     </div>
     <div class="home-surfaces">
       <div id="homeInsertMenu" class="toolbar-menu" popover>
-        <button type="button" id="pasteText">粘贴</button>
-        <button type="button" data-home-command="insertTextBox">文本框</button>
-        <button type="button" data-home-command="insertPicture">图片</button>
-        <button type="button" data-home-command="insertMedia">音视频</button>
-        <button type="button" data-home-command="insertTable">表格</button>
-        <button type="button" data-home-command="insertChart">图表</button>
-        <button type="button" popovertarget="homeShapeMenu">形状</button>
+        <button type="button" data-home-icon="text" popovertarget="insertTextBoxMenu">文本框</button>
+        <button type="button" data-home-icon="shape" popovertarget="homeShapeMenu">形状</button>
+        <button type="button" data-home-icon="picture" data-home-command="insertPicture">图片</button>
+        <button type="button" data-home-icon="audio" data-insert-media="audio">音频</button>
+        <button type="button" data-home-icon="video" data-insert-media="video">视频</button>
+        <button type="button" data-home-icon="table" popovertarget="insertTableMenu">表格</button>
+        <button type="button" data-home-icon="link" id="insertSlideLink">链接</button>
+        <button type="button" data-home-icon="page" popovertarget="insertFooterMenu">页脚</button>
+        <button type="button" data-home-icon="chart" popovertarget="homeChartMenu">图表</button>
+      </div>
+      <div id="insertTextBoxMenu" class="toolbar-menu" popover>
+        <button type="button" data-textbox-direction="horizontal">横排文本框</button>
+        <button type="button" data-textbox-direction="vertical">竖排文本框</button>
+      </div>
+      <div id="insertTableMenu" class="toolbar-menu" popover>
+        <div id="insertTableSize" aria-live="polite">插入表格</div>
+        <div id="insertTableGrid" role="group" aria-label="选择表格行列"></div>
+        <button type="button" data-home-command="insertTable">自定义行列数</button>
+      </div>
+      <div id="insertFooterMenu" class="toolbar-menu" popover>
+        <button type="button" id="insertSlideFooter">插入幻灯片页脚</button>
+        <button type="button" data-print-footer="notes">设置备注页页脚</button>
+        <button type="button" data-print-footer="handout">设置讲义页页脚</button>
       </div>
       <div id="homeShapeMenu" class="toolbar-menu" popover><div id="homeShapeChoices"></div></div>
+      <div id="homeChartMenu" class="toolbar-menu" popover></div>
+      <div id="insertChartVariantMenu" class="toolbar-menu" popover></div>
+      <div id="insertPlaceholderMenu" class="toolbar-menu" popover></div>
       <div id="homeFontMenu" class="toolbar-menu home-font-menu" popover></div>
-      <div id="homeSpacingMenu" class="toolbar-menu" popover>
-        <label>字符间距（pt）<input type="number" step="0.1" min="-4000" max="4000" data-home-style="spacing" /></label>
-        <label>字偶距起始字号（pt）<input type="number" step="0.1" min="0" max="4000" data-home-style="kern" /></label>
-      </div>
-      <div id="homeParagraphMenu" class="toolbar-menu" popover>
-        <button type="button" data-home-paragraph="l">左对齐</button>
-        <button type="button" data-home-paragraph="ctr">居中</button>
-        <button type="button" data-home-paragraph="r">右对齐</button>
-        <button type="button" data-home-paragraph="just">两端对齐</button>
-        <button type="button" data-home-marker="bullet">项目符号</button>
-        <button type="button" data-home-marker="arabicPeriod">编号</button>
-        <button type="button" popovertarget="homeParagraphSpacingMenu">段落间距</button>
-      </div>
-      <div id="homeParagraphSpacingMenu" class="toolbar-menu" popover>
+      <div id="homeFontChoices" class="toolbar-menu home-choice-list" popover aria-label="字体列表"></div>
+      <div id="homeSizeChoices" class="toolbar-menu home-choice-list" popover aria-label="字号列表"></div>
+      <div id="homeHighlightMenu" class="toolbar-menu home-tone-menu" popover aria-label="文字高亮颜色"></div>
+      <div id="homeColorMenu" class="toolbar-menu home-tone-menu" popover aria-label="字体颜色"></div>
+      <div id="homeSpacingMenu" class="toolbar-menu home-choice-list" popover aria-label="字符间距选项"></div>
+      <dialog id="homeSpacingDialog" aria-labelledby="homeSpacingTitle">
+        <h3 id="homeSpacingTitle">自定义字符间距</h3>
+        <form id="homeSpacingForm">
+          <label>字符间距（pt）<input name="spacing" type="number" step="0.01" min="-4000" max="4000" required /></label>
+          <label>字偶距起始字号（pt）<input name="kern" type="number" step="0.01" min="0" max="4000" required /></label>
+          <button type="button" data-home-close>取消</button><button class="primary">应用</button>
+        </form>
+      </dialog>
+      <dialog id="homeCustomColorDialog" aria-labelledby="homeCustomColorTitle">
+        <h3 id="homeCustomColorTitle">更多颜色</h3>
+        <form id="homeCustomColorForm">
+          <label>选择颜色 <input id="homeCustomColorSwatch" type="color" /></label>
+          <label>十六进制 <input id="homeCustomColorHex" type="text" pattern="#[0-9a-fA-F]{6}" required placeholder="#000000" /></label>
+          <button type="button" data-home-close>取消</button><button class="primary">应用</button>
+        </form>
+      </dialog>
+      <div id="homeParagraphMenu" class="toolbar-menu" popover aria-label="段落"></div>
+      <div id="homeBulletMenu" class="toolbar-menu paragraph-marker-menu" popover aria-label="项目符号样式"></div>
+      <div id="homeNumberMenu" class="toolbar-menu paragraph-marker-menu" popover aria-label="编号样式"></div>
+      <div id="homeParagraphSpacingMenu" class="toolbar-menu home-choice-list" popover aria-label="行距选项"></div>
+      <div id="homeTextColumnsMenu" class="toolbar-menu home-choice-list" popover aria-label="文字分栏"></div>
+      <div id="homeTextAnchorMenu" class="toolbar-menu home-choice-list" popover aria-label="文字垂直对齐"></div>
+      <dialog id="homeParagraphSpacingDialog" aria-label="自定义行距">
         <form id="homeParagraphSpacing">
-          <label>行距（倍）<input name="line" type="number" step="0.1" min="0.1" max="10" required /></label>
-          <label>段前（pt）<input name="before" type="number" step="0.1" min="0" max="1584" required /></label>
-          <label>段后（pt）<input name="after" type="number" step="0.1" min="0" max="1584" required /></label>
+          <label>行距（倍）<input name="line" type="number" step="any" min="0.1" max="10" /></label>
+          <label>段前（pt）<input name="before" type="number" step="any" min="0" max="1584" /></label>
+          <label>段后（pt）<input name="after" type="number" step="any" min="0" max="1584" /></label>
+          <button type="button" data-home-close>取消</button>
           <button>应用</button>
         </form>
-      </div>
+      </dialog>
+      <dialog id="homeParagraphMarkerDialog" aria-label="项目符号和编号">
+        <form id="homeParagraphMarkerForm">
+          <label id="homeParagraphMarkerLabel">自定义符号 <input name="character" type="text" size="4" /></label>
+          <label id="homeParagraphNumberLabel">编号格式 <select name="scheme"></select></label>
+          <label id="homeParagraphStartLabel">起始编号 <input name="start" type="number" min="1" max="32767" value="1" /></label>
+          <button type="button" data-home-close>取消</button>
+          <button>应用</button>
+        </form>
+      </dialog>
       <div id="homeDrawMenu" class="toolbar-menu" popover>
         <button type="button" data-home-command="drawFreeform">自由绘制</button>
         <button type="button" data-home-command="drawBezier">贝塞尔曲线</button>
@@ -1957,6 +2663,7 @@
       </div>
       <div id="homeMoreMenu" class="toolbar-menu" popover>
         <div id="homeOverflowItems"></div>
+        <button type="button" id="pasteText" data-home-icon="paste">粘贴</button>
         <button type="button" id="saveCopy">另存副本</button>
         <button type="button" id="discardDraft" disabled>放弃未保存的修改</button>
         <button type="button" popovertarget="pageToolsMenu">页面管理</button>
@@ -2000,8 +2707,8 @@
       ><button id="startSlideshow">从当前页放映</button
       ><button id="chooseShowScope" hidden>放映范围</button
       ><button id="toggleInspector" aria-controls="inspector" aria-expanded="false">属性</button
-      ><button id="undo" aria-label="撤销" title="撤销" disabled>↶</button
-      ><button id="redo" aria-label="重做" title="重做" disabled>↷</button
+      ><button id="undo" aria-label="撤销" data-hint="撤销" disabled>↶</button
+      ><button id="redo" aria-label="重做" data-hint="重做" disabled>↷</button
       ><button id="save" class="primary">保存</button>
     </header>
     <dialog id="slideNameDialog" aria-labelledby="slideNameTitle">
@@ -2039,13 +2746,35 @@
       </div>
     </dialog>
     <div class="layout">
-      <aside class="slide-list" aria-label="幻灯片">
+      <aside id="slideList" class="slide-list" aria-label="幻灯片">
         <div class="slide-list-header">
           <button id="addSlide" aria-label="新增幻灯片">+ 新增</button>
         </div>
         <div id="pages"></div>
       </aside>
       <section class="center">
+        <section id="draftConflictBanner" aria-label="旧草稿提醒" hidden>
+          <p>当前已打开最新版。有旧草稿可查看，手动保存后将清理。</p>
+          <button id="viewDraftConflicts" type="button">查看草稿</button>
+        </section>
+        <dialog id="draftConflictDialog" aria-labelledby="draftConflictTitle">
+          <h2 id="draftConflictTitle">旧草稿</h2>
+          <label>草稿时间 <select id="draftConflictSelect"></select></label>
+          <p id="draftConflictDetails" role="status"></p>
+          <ul id="draftConflictList"></ul>
+          <div class="draft-conflict-actions">
+            <form method="dialog"><button>关闭</button></form>
+            <button id="restoreDraftConflict" type="button" class="primary" disabled>恢复为副本</button>
+          </div>
+        </dialog>
+        <dialog id="draftConflictSaveDialog" aria-labelledby="draftConflictSaveTitle">
+          <h2 id="draftConflictSaveTitle">保存并清理旧草稿</h2>
+          <p>手动保存成功后会清理此文稿的旧草稿。</p>
+          <div class="draft-conflict-actions">
+            <form method="dialog"><button autofocus>取消</button></form>
+            <button id="confirmDraftConflictSave" type="button" class="primary">保存并清理</button>
+          </div>
+        </dialog>
         <nav aria-label="幻灯片工具">
           <div class="toolbar-categories" role="group" aria-label="工具分组">
             <div class="toolbar-tabs">
@@ -2056,8 +2785,8 @@
             </div>
             <div class="toolbar-navigation">
               <span id="toolbarPageCount"></span>
-              <button id="previousTools" type="button" title="向左滚动工具" aria-label="向左滚动工具" disabled>‹</button>
-              <button id="nextTools" type="button" title="向右滚动工具" aria-label="向右滚动工具" disabled>›</button>
+              <button id="previousTools" type="button" data-hint="向左滚动工具" aria-label="向左滚动工具" disabled>‹</button>
+              <button id="nextTools" type="button" data-hint="向右滚动工具" aria-label="向右滚动工具" disabled>›</button>
             </div>
           </div>
           <div class="toolbar-row">
@@ -2074,7 +2803,7 @@
               <select
                 id="pageLayout"
                 aria-label="幻灯片版式"
-                title="幻灯片版式"
+                data-hint="幻灯片版式"
                 style="max-width: 12em"
                 hidden
               ></select>
@@ -2910,6 +3639,9 @@
               </select>
               <button id="insertPicture">插入图片</button>
               <button id="insertMedia">插入音视频</button>
+              <button type="button" id="insertAudio" data-insert-media="audio" hidden>音频</button>
+              <button type="button" id="insertVideo" data-insert-media="video" hidden>视频</button>
+              <button type="button" id="insertSlideLinkTab" hidden>链接</button>
               <button id="insertTable">插入表格</button>
               <select id="insertChart" aria-label="插入图表">
                 <option value="" disabled selected>插入图表</option>
@@ -3088,7 +3820,7 @@
               <button
                 id="groupObjects"
                 disabled
-                title="按住 Ctrl 或 Command 选择多个对象"
+                data-hint="按住 Ctrl 或 Command 选择多个对象"
               >
                 组合
               </button>
@@ -3165,6 +3897,11 @@
           <div id="speakerNotesStyles"></div>
         </div>
         <footer class="editor-footer">
+          <div id="footerPages" class="footer-pages" hidden>
+            <button type="button" id="toggleThumbnails" class="footer-button"
+              aria-controls="slideList" aria-expanded="true" aria-label="收起缩略图" data-hint="收起缩略图"></button>
+            <span id="footerPageCount"></span>
+          </div>
           <span id="status"></span>
           <button
             id="toggleSpeakerNotes"
@@ -3179,12 +3916,21 @@
             <option value="notes">备注页</option>
             <option value="handout">讲义</option>
           </select>
-          <button id="toggleRulers" aria-pressed="false" title="标尺（厘米）">标尺</button>
+          <button id="toggleRulers" aria-pressed="false" data-hint="标尺（厘米）">标尺</button>
+          <div id="footerView" class="footer-view" role="group" aria-label="幻灯片视图" hidden>
+            <button type="button" id="footerInspector" class="footer-button" aria-controls="inspector"
+              aria-expanded="false" aria-label="打开属性栏" data-hint="打开属性栏"></button>
+            <button type="button" id="footerNotes" class="footer-button" aria-controls="speakerNotesPanel"
+              aria-expanded="false" aria-label="打开备注" data-hint="打开备注"></button>
+            <button type="button" id="footerSlideshow" class="footer-button" aria-label="开始演示" data-hint="开始演示"></button>
+          </div>
           <div class="canvas-zoom-controls" role="group" aria-label="画布缩放">
-            <button type="button" id="zoomOut" aria-label="缩小" title="缩小">−</button>
+            <button type="button" id="footerFitCanvas" class="footer-button" aria-pressed="true"
+              aria-label="按当前窗口调整幻灯片大小" data-hint="按当前窗口调整幻灯片大小" hidden></button>
+            <button type="button" id="zoomOut" aria-label="缩小" data-hint="缩小">−</button>
             <input type="range" id="canvasZoom" min="25" max="400" step="1" value="100" aria-label="缩放百分比" />
-            <button type="button" id="zoomIn" aria-label="放大" title="放大">+</button>
-            <button type="button" id="zoomOptions" popovertarget="zoomPicker" aria-label="缩放选项" title="缩放选项">100%</button>
+            <button type="button" id="zoomOptions" popovertarget="zoomPicker" aria-label="缩放选项" data-hint="缩放选项">100%</button>
+            <button type="button" id="zoomIn" aria-label="放大" data-hint="放大">+</button>
           </div>
           <div id="zoomPicker" popover role="group" aria-label="画布缩放选项">
             <div id="zoomEntry">
@@ -3246,7 +3992,30 @@
           </dialog>
         </footer>
       </section>
-      <aside id="inspector" class="inspector" aria-label="属性和批注" hidden>
+      <aside id="inspector" class="inspector" aria-label="属性" tabindex="-1" hidden>
+        <div id="inspectorHeader" hidden>
+          <h2>设置形状格式</h2>
+          <button id="closeInspector" type="button" aria-label="关闭属性" data-hint="关闭属性">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <div id="inspectorSections" hidden>
+          <div class="inspector-navigation">
+          <div class="inspector-tabs" role="group" aria-label="属性类型">
+            <button type="button" data-inspector-kind="shape">形状</button>
+            <button type="button" data-inspector-kind="text">文本</button>
+          </div>
+          <div class="inspector-categories" role="group" aria-label="形状属性分类">
+            <button type="button" data-inspector-panel="paint">填充与边框</button>
+            <button type="button" data-inspector-panel="effects">效果</button>
+            <button type="button" data-inspector-panel="frame">大小与位置</button>
+          </div>
+          </div>
+          <section id="inspectorPaint" data-inspector-section="paint" aria-label="填充与边框"></section>
+          <section id="inspectorEffects" data-inspector-section="effects" aria-label="效果"></section>
+          <section id="inspectorFrame" data-inspector-section="frame" aria-label="大小与位置"></section>
+          <section id="inspectorText" data-inspector-section="text" aria-label="文本格式"></section>
+        </div>
         <section id="objectPane" aria-label="选择窗格" hidden>
           <h3>选择窗格</h3>
           <button id="renameObject" type="button" disabled>重命名对象</button>
@@ -3460,7 +4229,7 @@
           <button
             type="button"
             id="replaceMedia"
-            title="替换媒体会重置剪裁范围"
+            data-hint="替换媒体会重置剪裁范围"
           >
             替换媒体
           </button>
@@ -3495,7 +4264,7 @@
         </details>
         <div id="connectionEditor" hidden></div>
         <div id="arrowEditor" hidden></div>
-        <h3>批注</h3>
+        <h3 id="sidebarNoteTitle">批注</h3>
         <textarea
           id="note"
           placeholder="描述希望 Agent 如何修改"
@@ -3511,18 +4280,30 @@
           ></textarea
           ><button class="primary" id="send">发送给 Agent</button>
         </div>
-        <p role="alert" id="notice"></p>
-        <h3>修改记录</h3>
-        <div id="history"></div>
+
       </aside>
+      <div id="standaloneHint" role="tooltip" hidden></div>
+      <div id="selectionTools" role="group" aria-label="选区操作" hidden>
+        <button type="button" id="selectionAnnotate" popovertarget="selectionNote">AI 编辑</button>
+        <button type="button" id="selectionProperties" aria-label="打开属性" data-hint="打开属性"></button>
+      </div>
+      <div id="selectionNote" popover aria-label="选区批注">
+        <p id="selectionNoteError" role="alert"></p>
+        <div id="selectionNoteActions">
+          <button type="button" popovertarget="selectionNote" popovertargetaction="hide">取消</button>
+        </div>
+      </div>
+      <p role="alert" id="notice"></p>
     </div>
   </main>
   <script>
     /* AAW_EMBED_SSF */
     /* AAW_EMBED_PATTERNS */
     /* AAW_EMBED_SHAPE_PRESETS */
+    const manualShapeOptions = new Set(Array.from(document.getElementById("insertShape").options, (option) => option.value));
     document.getElementById("nativeShapeOptions").append(
-      ...Object.entries(shapePresets).map(([kind, preset]) => new Option(preset.label, kind)),
+      ...Object.entries(shapePresets).filter(([kind]) => !manualShapeOptions.has(kind))
+        .map(([kind, preset]) => new Option(preset.label, kind)),
     );
     const desktopOrigin = /* AAW_DESKTOP_ORIGIN */ null;
     const readOnly = /* AAW_READ_ONLY */ false;
@@ -3559,6 +4340,14 @@
           const color = data.colors?.[key];
           if (typeof color === "string" && CSS.supports("color", color))
             root.style.setProperty("--editor-" + key, color);
+        }
+        for (const [key, property] of Object.entries({
+          "radius-control": "border-radius", "radius-popover": "border-radius",
+          "radius-panel": "border-radius", "shadow-floating": "box-shadow", "icon-unit": "width",
+        })) {
+          const value = data.controls?.[key];
+          if (typeof value === "string" && CSS.supports(property, value))
+            root.style.setProperty("--editor-" + key, value);
         }
         if (desktopEditing && state) {
           reportedDirty = undefined;
@@ -4203,9 +4992,7 @@
       canvasTextTarget = null,
       cropTarget = null,
       expected = 0,
-      inspectorOverride = null,
-      inspectorOpenTimer = 0,
-      inspectorPointerActive = false,
+      inspectorOpen = false,
       comparing = false,
       referenceUrl = "",
       pending = 0,
@@ -4226,6 +5013,10 @@
     }
     function syncEditingAvailability() {
       if (!state) return;
+      if (agentEditing && objectPlacement) {
+        objectPlacement = null;
+        $("canvas").querySelector(".object-placement")?.remove();
+      }
       updateSaveButton();
       $("saveCopy").disabled = agentEditing;
       $("undo").disabled = agentEditing || !state.history.some((batch) => !batch.undone);
@@ -11469,6 +12260,15 @@
       const shift = amount / perPixel;
       return direction < 0 ? [shift, 0] : [0, -shift];
     }
+    function shapeFrameEdits(shape, values, initial, includeUnchanged = false) {
+      return ["x", "y", "width", "height", "rotation"].flatMap((property, index) =>
+        !includeUnchanged && Math.abs(values[index] - initial[index]) < 1e-8 ? [] : [{
+          object: shape.id,
+          property,
+          version: index === 4 ? shape.rotation_version : shape.geometry_versions[index],
+          text: String(values[index]),
+        }]);
+    }
     function attachTransform(shape, sheet, model, preview, groupEdit) {
       const cropping = !groupEdit && cropTarget === model.id;
       const tiledCrop = cropping ? model.picture.tile : null;
@@ -11527,10 +12327,8 @@
         )
           return;
         event.stopPropagation();
-        const defersInspector = !groupEdit && inspectorOverride === null;
-        if (defersInspector) inspectorPointerActive = true;
         if (!groupEdit && selected !== model.id) {
-          select(model, false, true);
+          select(model, false);
           sheet
             .querySelectorAll(".shape.selected")
             .forEach((n) => n.classList.remove("selected"));
@@ -11637,7 +12435,6 @@
           return { values, crop, tileOffset };
         }
         const finish = () => {
-          if (defersInspector) inspectorPointerActive = false;
           capture.onpointermove =
             capture.onpointerup =
             capture.onpointercancel =
@@ -11679,21 +12476,7 @@
             return;
           if (tiledCrop && (!tileOffset || values.every((value, i) => value === initial[i])))
             return;
-          const changes = properties.flatMap((property, i) =>
-            !cropping && Math.abs(values[i] - initial[i]) < 1e-8
-              ? []
-              : [
-                  {
-                    object: model.id,
-                    property,
-                    version:
-                      i === 4
-                        ? model.rotation_version
-                        : model.geometry_versions[i],
-                    text: String(values[i]),
-                  },
-                ],
-          );
+          const changes = shapeFrameEdits(model, values, initial, !!crop);
           if (crop)
             changes.push({
               object: model.id,
@@ -11725,7 +12508,7 @@
         : [...edges, ["rotate", "旋转", 0, 1]]) {
         const grip = document.createElement("span");
         grip.className = "grip " + key;
-        grip.title =
+        grip.dataset.hint =
           key === "rotate" ? "旋转" : label + (cropping ? "裁切" : "缩放");
         grip.style.left = (h + 1) * 50 + "%";
         grip.style.top =
@@ -15601,9 +16384,11 @@
           return arrowLayout(geometry, w, h);
       }
     }
-    const paragraphAlignment = (paragraph) =>
-      ({ ctr: "center", r: "right", just: "justify" })[paragraph?.align] ??
-      "left";
+    function paintParagraphAlignment(node, paragraph) {
+      const alignment = paragraph?.align;
+      node.style.textAlign = ({ ctr: "center", r: "right", just: "justify", dist: "justify" })[alignment] ?? "left";
+      node.style.textAlignLast = alignment === "dist" ? "justify" : "";
+    }
     const textOrientationOptions = [
       ["horz", "横排"], ["vert", "顺时针旋转 90°"], ["vert270", "逆时针旋转 90°"],
       ["eaVert", "东亚竖排"], ["mongolianVert", "蒙古文竖排"],
@@ -15612,6 +16397,15 @@
 
     function shapeTextBody(shape) {
       return shape.textboxBody ?? shape.geometry?.textBody ?? shape.placeholder?.text_body;
+    }
+
+    function editableTextAnchor(shape) {
+      if (shape.cell?.covered) return null;
+      const native = { top: "t", center: "ctr", bottom: "b" };
+      const slot = shape.placeholder?.can_edit_text_anchor ? shape.placeholder : null;
+      if (slot) return native[slot.local_text_anchor] ?? "inherit";
+      return shape.cell?.anchor ??
+        native[(shape.textboxBody ?? (shape.has_geometry_text_anchor ? shape.geometry?.textBody : null))?.anchor] ?? null;
     }
 
     function scaledTextLength(length) {
@@ -16260,9 +17054,9 @@
       if (stacked) spaceStackedText(label, shape);
       if (shape.paragraphs) {
         for (const [i, paragraph] of shape.paragraphs.entries())
-          label.children[i].style.textAlign = paragraphAlignment(paragraph);
+          paintParagraphAlignment(label.children[i], paragraph);
       } else {
-        label.style.textAlign = paragraphAlignment(shape.plainFlow);
+        paintParagraphAlignment(label, shape.plainFlow);
       }
       if (textBody.auto_fit) {
         const scale = textBody.auto_fit.font_scale / 100000;
@@ -17861,7 +18655,7 @@
           const listCounters = [];
           for (const [pi, paragraph] of s.paragraphs.entries()) {
             const line = document.createElement("div");
-            if (interactive) line.dataset.textParagraph = "";
+            if (interactive) line.dataset.textParagraph = pi;
             if (paragraph.rtl) line.dir = "rtl";
             if (animationTargets) line.dataset.showParagraph = pi;
             if (paragraph.layout) {
@@ -17879,7 +18673,7 @@
               paintTextSpacing(line, layout, unit, lineReduction, stackedHeight,
                 omitEdgeSpacing && pi === 0, omitEdgeSpacing && pi === s.paragraphs.length - 1);
             }
-            line.style.textAlign = paragraphAlignment(paragraph);
+            paintParagraphAlignment(line, paragraph);
             for (const [ri, run] of paragraph.runs.entries()) {
               const span = document.createElement("span");
               renderRunText(
@@ -17920,10 +18714,9 @@
           if (s.plainFlow?.rtl) label.dir = "rtl";
           const run = s.plainFlow?.runs[0];
           const layout = s.cell?.plain_layout ?? s.plainFlow?.layout;
-          const align = paragraphAlignment(s.plainFlow);
-          if (align !== "left") {
+          paintParagraphAlignment(label, s.plainFlow);
+          if (label.style.textAlign !== "left") {
             label.classList.add("rich-label");
-            label.style.textAlign = align;
           }
           if (run) {
             if (run.size)
@@ -18136,6 +18929,8 @@
                   true;
               paintCanvas();
               $("canvas").focus({ preventScroll: true });
+            } else if (desktopEditing && s.textboxBody && !s.placeholder && !e.altKey) {
+              return editHere(e, false);
             } else if (groups.length) {
               if (e.detail > 1) return editHere(e);
               const group = e.altKey ? groups[0] : groups.at(-1);
@@ -18148,14 +18943,14 @@
               }
             } else {
               const wasGroup = selectedGroup !== null;
-              select(s, false, e.detail === 1);
+              select(s, false);
               if (wasGroup) return paintCanvas();
               for (const elem of el.querySelectorAll(".shape.selected"))
                 elem.classList.remove("selected");
               x.classList.add("selected");
             }
           };
-          const editHere = (event) => {
+          const editHere = (event, selectAll = true) => {
             if (agentEditing || handingOff) return;
             if (
               !s.editable ||
@@ -18168,6 +18963,9 @@
             select(s, false);
             if (s.media || s.chart || (s.geometry && !s.geometry.hasText))
               return;
+            for (const previous of el.querySelectorAll(".shape.selected"))
+              previous.classList.remove("selected");
+            x.classList.add("selected");
             if (s.picture) {
               $("cropEditor").querySelector("input:enabled")?.focus();
               return;
@@ -18193,6 +18991,15 @@
             const version = previous?.version ?? source?.version;
             const container = span || label;
             const originalNodes = [...container.childNodes];
+            const caret = !selectAll && Number.isFinite(event.clientX) &&
+              document.caretPositionFromPoint?.(event.clientX, event.clientY);
+            let offset = initial.length;
+            if (caret && container.contains(caret.offsetNode)) {
+              const before = document.createRange();
+              before.selectNodeContents(container);
+              before.setEnd(caret.offsetNode, caret.offset);
+              offset = Math.min(initial.length, before.toString().length);
+            }
             field.value = initial;
             field.oninput = () => {
               if (source) {
@@ -18248,9 +19055,11 @@
                 queueTextOverflow(textFrame, label);
             };
             container.replaceChildren(field);
-            field.focus();
-            field.select();
+            field.focus({ preventScroll: true });
+            if (selectAll) field.select();
+            else field.setSelectionRange(offset, offset);
           };
+          x.addEventListener("aaw:edit-slide-text", (event) => editHere(event, false));
           if (!groups.length) x.ondblclick = editHere;
           x.onkeydown = (e) => {
             if (e.key === "Enter" || e.key === "F2") {
@@ -18928,6 +19737,8 @@
     function editPaint(shape) {
       const editor = $("paintEditor");
       const geometry = shape.geometry;
+      const focus = desktopEditing && editor.contains(document.activeElement)
+        ? document.activeElement.getAttribute("aria-label") : null;
       editor.hidden = !geometry;
       editor.replaceChildren();
       if (!geometry) return;
@@ -18962,6 +19773,7 @@
       editCustomPoints(editor, shape);
       editCustomArcs(editor, shape);
       editCustomNodes(editor, shape);
+      const geometryControls = editor.childElementCount;
       paintStyleControls(editor, shape, (property, values) =>
         change({
           op: "set",
@@ -18975,6 +19787,9 @@
           ],
         }),
       );
+      if (desktopEditing) editor.prepend(...[...editor.children].slice(geometryControls));
+      if (focus) editor.querySelector(`[aria-label="${CSS.escape(focus)}"]:enabled`)
+        ?.focus({ preventScroll: true });
     }
     function paintStyleControls(
       editor,
@@ -18986,6 +19801,7 @@
       const textOutline = target === "textOutline";
       const tableBorder = target === "tableBorder";
       const tableFill = target === "tableFill";
+      const inspectorPaint = desktopEditing && editor.id === "paintEditor";
       const geometry = shape.geometry;
       for (const [property, title, color, opacity] of [
         ...(shape.endpoints || geometry.pictureFill
@@ -19005,20 +19821,92 @@
         const group = document.createElement("fieldset");
         group.className = "arrow-controls paint-controls";
         group.disabled = !shape.editable || !!state.deck.warnings.length;
-        const legend = document.createElement("legend");
-        legend.textContent = title;
-        group.append(legend);
+        const sectionTitle = inspectorPaint && property === "stroke" ? "边框" : title;
+        if (inspectorPaint) {
+          group.classList.add("inspector-paint-controls");
+          group.setAttribute("aria-label", sectionTitle);
+        } else {
+          const legend = document.createElement("legend");
+          legend.textContent = title;
+          group.append(legend);
+        }
         const edit = (key, value, more = {}) =>
           apply(property, { [key]: value, ...more });
         const append = (label, control, handler) => {
           const field = document.createElement("label");
-          field.textContent = label;
-          control.setAttribute("aria-label", title + label);
+          field.textContent = inspectorPaint && label === "线条粗细 (pt)" ? "线条粗细" : label;
+          control.setAttribute("aria-label", sectionTitle + label);
           control.onchange = action(handler);
-          field.append(control);
+          if (inspectorPaint) field.className = "inspector-paint-row";
+          if (inspectorPaint && control.type === "color") {
+            const swatch = document.createElement("span");
+            swatch.className = "inspector-swatch";
+            swatch.append(control, ribbonIcon("palette"));
+            field.append(swatch);
+          } else if (inspectorPaint && label === "线条类型") {
+            const sample = document.createElement("span");
+            sample.className = "inspector-dash";
+            const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg.setAttribute("aria-hidden", "true");
+            const line = document.createElementNS(svg.namespaceURI, "line");
+            line.setAttribute("x2", "100%");
+            line.setAttribute("y1", "50%");
+            line.setAttribute("y2", "50%");
+            line.setAttribute("stroke", "currentColor");
+            line.setAttribute("stroke-width", "2");
+            const strokes = geometry.lineDashPattern?.flat() ?? lineDashes[control.value] ?? [];
+            if (strokes.length) line.setAttribute("stroke-dasharray", strokes.map((value) => value * 1.5).join(" "));
+            svg.append(line);
+            sample.append(control, svg);
+            field.append(sample);
+          } else field.append(control);
           group.append(field);
+          return field;
         };
         const select = (label, choices, current, apply) => {
+          if (target === "shape" && desktopEditing && label === "类型") {
+            const options = document.createElement("div");
+            options.className = "inspector-paint-type";
+            const gradient = !["solid", "none", "picture", "pattern"].includes(current);
+            const primary = { none: "无" + sectionTitle, solid: "纯色" + sectionTitle, gradient: "渐变" + sectionTitle };
+            if (Object.hasOwn(choices, "picture")) primary.picture = "图片填充";
+            if (Object.hasOwn(choices, "pattern")) primary.pattern = "图案填充";
+            for (const [value, caption] of Object.entries(primary)) {
+              const label = document.createElement("label");
+              const radio = document.createElement("input");
+              radio.type = "radio";
+              radio.name = property + "-paint";
+              radio.checked = gradient ? value === "gradient" : value === current;
+              radio.onchange = action(() => apply(value));
+              label.append(radio, caption);
+              options.append(label);
+            }
+            group.append(options);
+            if (!gradient) return;
+            const row = document.createElement("div");
+            row.className = "inspector-paint-row";
+            const caption = document.createElement("span");
+            caption.textContent = "类型";
+            const types = document.createElement("div");
+            types.className = "inspector-gradient-types";
+            types.setAttribute("role", "group");
+            types.setAttribute("aria-label", sectionTitle + "渐变类型");
+            for (const [kind, icon] of [["gradient", "gradientLinear"], ["circle", "gradientCircle"],
+              ["rect", "gradientRectangle"], ["shape", "gradientShape"]]) {
+              if (!Object.hasOwn(choices, kind)) continue;
+              const button = document.createElement("button");
+              button.type = "button";
+              button.append(ribbonIcon(icon));
+              button.setAttribute("aria-label", choices[kind]);
+              button.dataset.hint = choices[kind];
+              button.setAttribute("aria-pressed", String(current === kind));
+              button.onclick = action(() => { if (current !== kind) return apply(kind); });
+              types.append(button);
+            }
+            row.append(caption, types);
+            group.append(row);
+            return;
+          }
           const control = document.createElement("select");
           for (const [key, label] of Object.entries(choices))
             control.add(new Option(label, key));
@@ -19040,10 +19928,44 @@
           control.step = "any";
           control.value = String(Math.round(value * 1000) / 1000);
           control.disabled = !enabled;
-          append(label, control, () => {
+          return append(label, control, () => {
             if (control.value && control.checkValidity())
               return apply(control.valueAsNumber);
           });
+        };
+        const transparency = (currentOpacity = opacity, applyOpacity = (value) => edit("opacity", value)) => {
+          const field = document.createElement("div");
+          field.className = "inspector-paint-row inspector-transparency";
+          const label = document.createElement("span");
+          label.textContent = "透明度";
+          const range = document.createElement("input");
+          range.type = "range";
+          range.setAttribute("aria-label", sectionTitle + "透明度滑杆");
+          const input = document.createElement("input");
+          input.type = "number";
+          input.setAttribute("aria-label", sectionTitle + "透明度 (%)");
+          range.step = "0.1";
+          input.step = "any";
+          for (const control of [range, input]) {
+            control.min = "0";
+            control.max = "100";
+            control.value = String(Math.round((1 - currentOpacity) * 100000) / 1000);
+          }
+          range.oninput = () => { input.value = range.value; };
+          input.oninput = () => { if (input.value && input.checkValidity()) range.value = input.value; };
+          const commit = action(() => {
+            if (input.value && input.checkValidity()) return applyOpacity(1 - input.valueAsNumber / 100);
+          });
+          range.onchange = input.onchange = commit;
+          const percent = document.createElement("span");
+          percent.className = "inspector-percent";
+          const unit = document.createElement("span");
+          unit.setAttribute("aria-hidden", "true");
+          unit.textContent = "%";
+          percent.append(input, unit);
+          field.append(label, range, percent);
+          group.append(field);
+          return field;
         };
         const picker = document.createElement("input");
         picker.type = "color";
@@ -19090,8 +20012,8 @@
               return edit(
                 "gradient",
                 {
-                  angle: 0,
-                  scaled: true,
+                  angle: gradient?.angle ?? 0,
+                  scaled: gradient?.scaled ?? true,
                   rotateWithShape: gradient?.rotateWithShape ?? true,
                   tile: value === "gradient" ? undefined : gradient?.tile,
                   stops: gradient?.stops ?? [
@@ -19123,6 +20045,7 @@
             return edit("color", value === "none" ? null : picker.value);
           },
         );
+        let solidBorderRows;
         if (pattern) {
           select("图案", Object.fromEntries(patternPresets.map(({preset, label}) => [preset, label])),
             pattern.preset, preset => edit("pattern", {...pattern, preset}));
@@ -19137,7 +20060,7 @@
               edit("pattern", {...pattern, [side]: {...paint, opacity: opacity / 100}}), true);
           }
         } else if (gradient) {
-          if (!backgroundGradient)
+          if (!backgroundGradient && !inspectorPaint)
             select(
               "渐变旋转",
               { shape: "跟随图形", slide: "固定在页面" },
@@ -19207,7 +20130,13 @@
               tiles.append(group.lastElementChild);
             });
             group.append(tiles);
-          } else
+          } else {
+            if (inspectorPaint) select("方向", {
+              0: "向右", 45: "右下", 90: "向下", 135: "左下", 180: "向左",
+              225: "左上", 270: "向上", 315: "右上", ...(
+                gradient.angle % 45 ? { [gradient.angle]: "自定义" } : {}
+              ),
+            }, String(gradient.angle % 360), (angle) => edit("gradient", { ...gradient, angle: Number(angle) }));
             number(
               "角度 (°)",
               gradient.angle,
@@ -19215,68 +20144,156 @@
               (angle) => edit("gradient", { ...gradient, angle }),
               true,
             );
+          }
           const editStops = (stops) => edit("gradient", { ...gradient, stops });
-          gradient.stops.forEach((stop, index) => {
-            const label = "色标 " + (index + 1);
-            const update = (next) =>
-              editStops(
-                gradient.stops.map((item, i) => (i === index ? next : item)),
-              );
-            const picker = document.createElement("input");
-            picker.type = "color";
-            picker.value = stop.color;
-            append(label + "颜色", picker, () => {
-              const { binding, ...color } = stop;
-              return update({ ...color, color: picker.value });
+          if (inspectorPaint) {
+            const stops = gradient.stops;
+            const key = property + "ActiveStop";
+            const controls = document.createElement("div");
+            controls.className = "inspector-gradient-stops";
+            const actions = document.createElement("div");
+            actions.className = "inspector-gradient-actions";
+            const track = document.createElement("div");
+            track.className = "inspector-gradient-track";
+            track.setAttribute("role", "group");
+            track.setAttribute("aria-label", sectionTitle + "渐变色标");
+            track.style.backgroundImage = `linear-gradient(to right, ${stops.map((stop) =>
+              `color-mix(in srgb, ${stop.color} ${stop.opacity * 100}%, transparent) ${stop.position * 100}%`).join(", ")})`;
+            const stopFields = document.createElement("div");
+            stopFields.className = "inspector-gradient-stop-fields";
+            let active = Math.min(Number(editor.dataset[key] ?? 0), stops.length - 1);
+            const addAction = (label, symbol, handler) => {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.textContent = symbol;
+              button.setAttribute("aria-label", label);
+              button.dataset.hint = label;
+              button.onclick = action(handler);
+              actions.append(button);
+              return button;
+            };
+            const add = addAction("添加色标", "+", () => {
+              const stopsByGap = stops.slice(0, -1).map((stop, index) =>
+                ({ stop, gap: stops[index + 1].position - stop.position, index }));
+              const { stop, gap, index } = stopsByGap.reduce((largest, next) =>
+                next.gap > largest.gap ? next : largest);
+              editor.dataset[key] = String(index + 1);
+              return editStops(stops.toSpliced(index + 1, 0, newStop(stop.position + gap / 2, stop.color)));
             });
-            number(
-              label + "位置 (%)",
-              stop.position * 100,
-              100,
-              (position) => update({ ...stop, position: position / 100 }),
-              true,
-            );
-            number(
-              label + "不透明度 (%)",
-              stop.opacity * 100,
-              100,
-              (opacity) => update({ ...stop, opacity: opacity / 100 }),
-              true,
-            );
-            if (gradient.stops.length > 2) {
-              const remove = document.createElement("button");
-              remove.type = "button";
-              remove.textContent = "移除" + label;
-              remove.onclick = action(() =>
-                editStops(gradient.stops.filter((_, i) => i !== index)),
-              );
-              group.append(remove);
+            add.disabled = stops.length >= 64;
+            const remove = addAction("移除色标", "−", () => editStops(stops.toSpliced(active, 1)));
+            remove.disabled = stops.length <= 2;
+            const selectStop = (index) => {
+              active = index;
+              editor.dataset[key] = String(index);
+              Array.from(track.children).forEach((marker, i) =>
+                marker.setAttribute("aria-pressed", String(i === index)));
+              const stop = stops[index];
+              const update = (value) => editStops(stops.map((item, i) => i === index ? value : item)
+                .sort((a, b) => a.position - b.position));
+              const color = document.createElement("input");
+              color.type = "color";
+              color.value = stop.color;
+              const swatch = append("色标颜色", color, () => {
+                const { binding, ...paint } = stop;
+                return update({ ...paint, color: color.value });
+              });
+              const alpha = transparency(stop.opacity, (opacity) => update({ ...stop, opacity }));
+              const position = number("位置 (%)", stop.position * 100, 100, (value) => {
+                const next = { ...stop, position: value / 100 };
+                editor.dataset[key] = String(stops.filter((item, i) =>
+                  i !== index && (item.position < next.position || (item.position === next.position && i < index))).length);
+                return update(next);
+              }, true);
+              stopFields.replaceChildren(swatch, position, alpha);
+            };
+            stops.forEach((stop, index) => {
+              const marker = document.createElement("button");
+              marker.type = "button";
+              marker.setAttribute("aria-label", `色标 ${index + 1}，${Math.round(stop.position * 100)}%`);
+              marker.style.left = `${stop.position * 100}%`;
+              marker.style.backgroundColor = stop.color;
+              marker.onclick = () => selectStop(index);
+              track.append(marker);
+            });
+            selectStop(active);
+            controls.append(actions, track, stopFields);
+            group.append(controls);
+            const rotate = document.createElement("label");
+            rotate.className = "inspector-gradient-rotate";
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = gradient.rotateWithShape;
+            checkbox.onchange = action(() => edit("gradient", { ...gradient, rotateWithShape: checkbox.checked }));
+            rotate.append(checkbox, "与形状一起旋转");
+            group.append(rotate);
+          } else {
+            gradient.stops.forEach((stop, index) => {
+                const label = "色标 " + (index + 1);
+                const update = (next) =>
+                  editStops(
+                    gradient.stops.map((item, i) => (i === index ? next : item)),
+                  );
+                const picker = document.createElement("input");
+                picker.type = "color";
+                picker.value = stop.color;
+                append(label + "颜色", picker, () => {
+                  const { binding, ...color } = stop;
+                  return update({ ...color, color: picker.value });
+                });
+                number(
+                  label + "位置 (%)",
+                  stop.position * 100,
+                  100,
+                  (position) => update({ ...stop, position: position / 100 }),
+                  true,
+                );
+                number(
+                  label + "不透明度 (%)",
+                  stop.opacity * 100,
+                  100,
+                  (opacity) => update({ ...stop, opacity: opacity / 100 }),
+                  true,
+                );
+                if (gradient.stops.length > 2) {
+                  const remove = document.createElement("button");
+                  remove.type = "button";
+                  remove.textContent = "移除" + label;
+                  remove.onclick = action(() =>
+                    editStops(gradient.stops.filter((_, i) => i !== index)),
+                  );
+                  group.append(remove);
+                }
+            });
+            if (gradient.stops.length < 64) {
+              const add = document.createElement("button");
+              add.type = "button";
+              add.textContent = "添加色标";
+              add.onclick = action(() => {
+                const stops = gradient.stops;
+                const start = stops[0],
+                  end = stops.at(-1);
+                return editStops([
+                  ...stops,
+                  newStop((start.position + end.position) / 2, start.color),
+                ]);
+              });
+              group.append(add);
             }
-          });
-          if (gradient.stops.length < 64) {
-            const add = document.createElement("button");
-            add.type = "button";
-            add.textContent = "添加色标";
-            add.onclick = action(() => {
-              const stops = gradient.stops;
-              const start = stops[0],
-                end = stops.at(-1);
-              return editStops([
-                ...stops,
-                newStop((start.position + end.position) / 2, start.color),
-              ]);
-            });
-            group.append(add);
           }
         } else {
-          append("颜色", picker, () => edit("color", picker.value));
-          number("不透明度 (%)", opacity * 100, 100, (value) =>
-            edit("opacity", value / 100),
-          );
+          if (!inspectorPaint || color) {
+            const swatchRow = append(inspectorPaint && property === "stroke" ? "线条颜色" : "颜色", picker, () => edit("color", picker.value));
+            if (inspectorPaint) {
+              const opacityRow = transparency();
+              if (property === "stroke") solidBorderRows = [swatchRow, opacityRow];
+            }
+            else number("不透明度 (%)", opacity * 100, 100, (value) => edit("opacity", value / 100));
+          }
         }
-        if (property === "stroke") {
-          number(
-            "宽度 (pt)",
+        if (property === "stroke" && (!inspectorPaint || color || gradient)) {
+          const widthRow = number(
+            inspectorPaint ? "线条粗细 (pt)" : "宽度 (pt)",
             geometry.lineWidth * 0.75,
             1584,
             (value) => edit("width", value / 0.75),
@@ -19284,7 +20301,7 @@
           );
           const pattern = geometry.lineDashPattern;
           select(
-            "线型",
+            inspectorPaint ? "线条类型" : "线型",
             { ...lineDashNames, custom: "自定义" },
             pattern ? "custom" : geometry.lineDash,
             (value) =>
@@ -19295,6 +20312,10 @@
                   ])
                 : edit("dash", value),
           );
+          if (inspectorPaint) {
+            group.insertBefore(group.lastElementChild, widthRow);
+            if (solidBorderRows) group.append(...solidBorderRows);
+          }
           if (pattern) {
             const control = document.createElement("input");
             control.type = "text";
@@ -19306,7 +20327,7 @@
             });
           }
           select(
-            "线端",
+            inspectorPaint ? "线端类型" : "线端",
             { flat: "平头", round: "圆头", square: "方头" },
             geometry.lineCap,
             (value) => edit("cap", value),
@@ -19325,7 +20346,7 @@
           );
           if (!shape.endpoints || geometry.kind.startsWith("elbow")) {
             select(
-              "拐角",
+              inspectorPaint ? "连接类型" : "拐角",
               { miter: "斜接", round: "圆角", bevel: "斜切" },
               geometry.lineJoin,
               (value) => edit("join", value),
@@ -19343,7 +20364,16 @@
               (value) => edit("alignment", value),
             );
         }
-        editor.append(group);
+        if (inspectorPaint) {
+          const section = document.createElement("details");
+          section.className = "inspector-paint-section";
+          section.open = editor.dataset[property] !== "closed";
+          section.ontoggle = () => { editor.dataset[property] = section.open ? "open" : "closed"; };
+          const heading = document.createElement("summary");
+          heading.textContent = sectionTitle;
+          section.append(heading, group);
+          editor.append(section);
+        } else editor.append(group);
       }
     }
     function editConnections(shape) {
@@ -19592,6 +20622,7 @@
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = label;
+        button.dataset.tableCommand = label;
         button.disabled = !enabled;
         button.onclick = action(() => apply(edit, offset));
         group.append(button);
@@ -19986,7 +21017,7 @@
           const input = newInput(x, chart.data.xValues[index][category], `${point} · X`, true);
           if (group !== index) {
             input.readOnly = true;
-            input.title = `与系列 ${group + 1} 共用横坐标`;
+            input.dataset.hint = `与系列 ${group + 1} 共用横坐标`;
             const owner = xSeries.get(group + 1)[category];
             owner.addEventListener("input", () => { input.value = owner.value; });
           } else {
@@ -20090,7 +21121,7 @@
         const dirty = Array.from(form.querySelectorAll("input")).some((input) => input.value !== input.defaultValue);
         for (const button of seriesButtons) {
           button.disabled = disabled || dirty || updatingSeries;
-          button.title = dirty ? "请先应用图表数据修改" : "";
+          button.dataset.hint = dirty ? "请先应用图表数据修改" : "";
         }
         submit.disabled = disabled || updatingSeries;
       }
@@ -20209,7 +21240,7 @@
           ? "" : fill?.color ?? (fill ? "none" : "");
         const plotFill = field(scope + "填充", "text", originalFill, undefined, container);
         plotFill.placeholder = fill?.gradient ? "保留原渐变" : "#RRGGBB";
-        plotFill.title = solidFallback
+        plotFill.dataset.hint = solidFallback
           ? "实色、none（无填充）或 RRGGBB-RRGGBB:角度"
           : "实色、none（无填充）、auto（自动）或 RRGGBB-RRGGBB:角度";
         plotFill.disabled = disabled;
@@ -21634,7 +22665,7 @@
         const color = field(`雷达图系列 ${index + 1} 描边颜色`, "text", original, null, radarStrokeFields);
         const paint = chart.radarStrokePaints?.[index];
         color.placeholder = paint?.gradient ? "保留原渐变" : "#RRGGBB";
-        color.title = "实色、none（无描边）或 RRGGBB-RRGGBB:角度";
+        color.dataset.hint = "实色、none（无描边）或 RRGGBB-RRGGBB:角度";
         return { index, original, color };
       });
       const barInversion = seriesFillLabel !== "柱条系列" ? [] : fillSeries.map(index => {
@@ -21872,7 +22903,7 @@
         const point = field("柱条数据点", "select", fillPoints[0][0], fillPoints, group);
         const input = field("单点填充", "text", "", undefined, group);
         input.disabled = disabled;
-        input.title = "实色、none（无填充）、auto（继承系列）、双色渐变或预设图案";
+        input.dataset.hint = "实色、none（无填充）、auto（继承系列）、双色渐变或预设图案";
         const displayFill = () => {
           const [series, index] = point.value.split(".").map(n => Number(n) - 1);
           const saved = chart.barPointFills?.[series]?.[index];
@@ -21903,7 +22934,7 @@
         ];
         const target = field(borderLabel + "范围", "select", targets[0][0], targets, borderFields);
         const border = field(borderLabel, "text", "", undefined, borderFields);
-        border.title = "颜色[:宽度（pt）[:线型]]。none 隐藏，auto 恢复继承";
+        border.dataset.hint = "颜色[:宽度（pt）[:线型]]。none 隐藏，auto 恢复继承";
         const showBorder = () => {
           const saved = chart.barBorders?.[target.value];
           border.value = barBorderEdits[target.value] ?? "";
@@ -22160,7 +23191,7 @@
           const inner = ringIndex() < chart.data.series.length - 1;
           for (const input of [seriesExplosion, pointExplosion]) {
             input.disabled = disabled || inner;
-            input.title = inner ? "多环圆环图仅外环显示分离" : "";
+            input.dataset.hint = inner ? "多环圆环图仅外环显示分离" : "";
           }
         };
         if (ring) ring.onchange = load;
@@ -23248,7 +24279,7 @@
         add(runInputs, key, shape.paragraphs?.[paragraph]?.runs[run]);
       }
     }
-    function select(s, redraw = true, deferInspector = false) {
+    function select(s, redraw = true) {
       if (selectedGroup !== null) {
         selectedGroup = null;
         $("canvas")
@@ -23264,15 +24295,6 @@
       if (leavingTextMode) canvasTextTarget = null;
       selected = s.id;
       showTextConflicts(s);
-      clearTimeout(inspectorOpenTimer);
-      inspectorOpenTimer = 0;
-      if (deferInspector && inspectorOverride === null) {
-        // 首次打开属性会改变画布边界，等双击有机会在原文字上完成。
-        inspectorOpenTimer = setTimeout(() => {
-          inspectorOpenTimer = 0;
-          updateInspector();
-        }, 300);
-      }
       updateInspector();
       for (const controls of $("canvas").querySelectorAll(
         ".connector-controls",
@@ -23315,6 +24337,10 @@
       editTable(s);
       editPaint(s);
       editShowAction(s);
+      if (desktopEditing) {
+        updateInspectorSelection(s);
+        refreshHomeRibbon();
+      }
       editConnections(s);
       editArrows(s);
       if (canCrop) {
@@ -23464,18 +24490,9 @@
         addMarkerEditors(s);
         addRangeEditor(s);
       }
-      const nativeAnchor = { top: "t", center: "ctr", bottom: "b" };
       const slot = s.placeholder?.can_edit_text_anchor ? s.placeholder : null;
-      const anchor = slot
-        ? (nativeAnchor[slot.local_text_anchor] ?? "inherit")
-        : (s.cell?.anchor ??
-          nativeAnchor[
-            (
-              s.textboxBody ??
-              (s.has_geometry_text_anchor ? s.geometry?.textBody : null)
-            )?.anchor
-          ]);
-      if (["t", "ctr", "b", "inherit"].includes(anchor) && !s.cell?.covered) {
+      const anchor = editableTextAnchor(s);
+      if (["t", "ctr", "b", "inherit"].includes(anchor)) {
         $("runEditor").hidden = false;
         const label = document.createElement("label");
         label.textContent = "纵向对齐";
@@ -23913,7 +24930,7 @@
                 ? Number((pixels * 0.75).toFixed(2)) + "pt"
                 : Number(((scale / 1.2) * 100).toFixed(3)) + "%";
             input.disabled = choice.disabled;
-            input.title = "支持磅值（如 18pt）或百分比（如 120%）";
+            input.dataset.hint = "支持磅值（如 18pt）或百分比（如 120%）";
             label.append(input);
             spacingFields.append(label);
             return input;
@@ -23985,7 +25002,7 @@
               : (marker.scale * 100).toFixed(3).replace(/\.?0+$/, "") + "%";
         input.setAttribute("aria-label", label.textContent);
         input.disabled = !!state.deck.warnings.length;
-        input.title = "text 跟随正文，也可输入 150% 或 12pt";
+        input.dataset.hint = "text 跟随正文，也可输入 150% 或 12pt";
         const submit = document.createElement("button");
         submit.type = "button";
         submit.textContent = "应用字号";
@@ -24694,9 +25711,9 @@
         } else input.value = mixed ? "" : initial;
         if (type === "number") {
           [input.min, input.max, input.step] = limits;
-          if (key === "baseline") input.title = "30% 为上标，−25% 为下标";
+          if (key === "baseline") input.dataset.hint = "30% 为上标，−25% 为下标";
           if (key === "kern")
-            input.title = "达到此字号时开启字偶距调整，0 为关闭";
+            input.dataset.hint = "达到此字号时开启字偶距调整，0 为关闭";
         }
         const value = () =>
           type === "checkbox"
@@ -25222,6 +26239,7 @@
       zoomOptions.toggleAttribute("data-fit", fit);
       zoomOptions.setAttribute("aria-label", `缩放选项，${zoom}%`);
       $("fitCanvas").setAttribute("aria-pressed", String(fit));
+      $("footerFitCanvas").setAttribute("aria-pressed", String(fit));
       for (const preset of zoomPresets) {
         preset.setAttribute("aria-pressed", String(!fit && zoom === Number(preset.dataset.zoomPreset)));
       }
@@ -25323,6 +26341,7 @@
     $("toggleRulers").onclick = () => toggleRulers(!$("canvasWorkspace").hasAttribute("data-rulers"));
     zoomRange.oninput = () => setCanvasZoom(zoomRange.valueAsNumber);
     $("zoomOut").onclick = () => setCanvasZoom(shownCanvasZoom() - 10);
+    $("footerFitCanvas").onclick = () => setCanvasZoom(null);
     $("zoomIn").onclick = () => setCanvasZoom(shownCanvasZoom() + 10);
     zoomPicker.addEventListener("beforetoggle", (event) => {
       if (event.newState === "open") zoomInput.value = clampCanvasZoom(shownCanvasZoom());
@@ -25374,6 +26393,112 @@
     toggleRulers(!readOnly);
 
     let freeform = null;
+    let objectPlacement = null;
+
+    function beginObjectPlacement(label, place, preset) {
+      if (readOnly || agentEditing || handingOff || state.deck.warnings.length) return;
+      freeform = null;
+      setFreeformMode(null);
+      setRegionMode(false);
+      clearSelection();
+      objectPlacement = { label, place, preset };
+      paintCanvas();
+      $("canvas").focus({ preventScroll: true });
+    }
+
+    function paintObjectPlacement(sheet) {
+      if (!objectPlacement) return;
+      const placement = objectPlacement;
+      const overlay = document.createElement("div");
+      overlay.className = "freeform-overlay object-placement";
+      overlay.setAttribute("role", "group");
+      overlay.setAttribute("aria-label", `${placement.label}：拖动放置，Esc 取消`);
+      const [kind, route, connector, presetScale] = placement.preset ?? [];
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", `0 0 ${state.deck.width} ${state.deck.height}`);
+      svg.setAttribute("preserveAspectRatio", "none");
+      const preview = document.createElementNS(svg.namespaceURI, connector ? "path" : "rect");
+      const framePreview = document.createElement("div");
+      framePreview.className = "object-placement-frame";
+      const graphic = document.createElement("canvas");
+      if (kind && !connector) {
+        framePreview.append(graphic);
+        overlay.append(framePreview);
+      } else {
+        svg.append(preview);
+        overlay.append(svg);
+      }
+      sheet.append(overlay);
+      const previewLayer = kind && !connector ? framePreview : svg;
+      previewLayer.style.visibility = "hidden";
+      let start, pointer;
+      const point = (event) => {
+        const bounds = overlay.getBoundingClientRect();
+        const fraction = (value) => Math.min(1, Math.max(0, value));
+        return [fraction((event.clientX - bounds.left) / bounds.width) * state.deck.width,
+          fraction((event.clientY - bounds.top) / bounds.height) * state.deck.height];
+      };
+      function placementFrame(end) {
+        const [x1, y1] = start;
+        const [x2, y2] = end;
+        return [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)];
+      }
+      function update(end) {
+        const [x, y, w, h] = placementFrame(end);
+        if (connector) {
+          const { corners } = connectorCorners(kind, [...start, ...end], route ?? [], 0);
+          preview.setAttribute("d", routePath(corners, kind.startsWith("curve")));
+        } else if (kind) {
+          const { width, height } = state.deck;
+          Object.assign(framePreview.style, {
+            left: `${x / width * 100}%`, top: `${y / height * 100}%`,
+            width: `${w / width * 100}%`, height: `${h / height * 100}%`,
+          });
+          const open = /^(?:arc|lineInv|(?:left|right)(?:Brace|Bracket)|(?:brace|bracket)Pair)$/.test(kind);
+          drawShape({ w, h, geometry: {
+            kind, route, presetScale, fill: open ? null : "#3C78BD",
+            line: "#285683", lineWidth: 2, fillOpacity: 1, lineOpacity: 1,
+            lineDash: "solid", lineCap: "flat", lineJoin: "miter",
+            lineCompound: "single", lineAlignment: "center",
+          } }, width, false, graphic);
+        } else {
+          for (const [key, value] of Object.entries({ x, y, width: w, height: h }))
+            preview.setAttribute(key, value);
+        }
+      }
+      overlay.onpointerdown = (event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        event.preventDefault();
+        pointer = event.pointerId;
+        start = point(event);
+        overlay.setPointerCapture(pointer);
+        previewLayer.style.visibility = "";
+        update(start);
+      };
+      overlay.onpointermove = (event) => {
+        if (event.pointerId === pointer) update(point(event));
+      };
+      overlay.onpointerup = (event) => {
+        if (event.pointerId !== pointer) return;
+        const end = point(event);
+        const frame = placementFrame(end);
+        const bounds = overlay.getBoundingClientRect();
+        const distance = [frame[2] * bounds.width / state.deck.width, frame[3] * bounds.height / state.deck.height];
+        pointer = undefined;
+        if (connector ? Math.hypot(...distance) < 4 : Math.min(...distance) < 3) {
+          previewLayer.style.visibility = "hidden";
+          return;
+        }
+        objectPlacement = null;
+        overlay.remove();
+        void action(() => placement.place(frame, [...start, ...end]))();
+      };
+      overlay.onlostpointercapture = overlay.onpointercancel = (event) => {
+        if (event.pointerId !== pointer) return;
+        pointer = undefined;
+        previewLayer.style.visibility = "hidden";
+      };
+    }
 
     function pathSegment(from, to) {
       return from.outgoing || to.incoming
@@ -25550,6 +26675,7 @@
     const beginFreeform = (mode) => action(async () => {
       if (freeform?.mode === mode) return cancelFreeform();
       await commit(pendingEdits());
+      objectPlacement = null;
       clearSelection();
       regionMode = false;
       $("region").setAttribute("aria-pressed", "false");
@@ -25594,9 +26720,11 @@
       if (liveSheetWidth) updateLivePaneScale($("canvas").getBoundingClientRect().width);
       updateCanvasZoom();
       paintFreeform(el, slide);
+      paintObjectPlacement(el);
       updateRemoveObject();
       if (rect) {
         const mark = document.createElement("div");
+        mark.dataset.regionSelection = "";
         Object.assign(mark.style, {
           position: "absolute",
           pointerEvents: "none",
@@ -25670,23 +26798,23 @@
       setCanvasTextMode(canvasTextTarget === null ? selected : null);
     function updateInspector() {
       refreshHomeRibbon();
-      const hasContext = selected !== null || selectedGroup !== null || multi.size > 0 ||
-        rect !== null || regionMode || !$("objectPane").hidden;
-      if (hasContext && inspectorOverride === null && !inspectorOpenTimer && !inspectorPointerActive)
-        inspectorOverride = true;
-      const open = !readOnly && inspectorOverride === true;
+      const open = !readOnly && inspectorOpen;
       $("inspector").hidden = !open;
       $("toggleInspector").setAttribute("aria-expanded", String(open));
+      updateFooterToggle($("footerInspector"), open, "关闭属性栏", "打开属性栏");
+      $("selectionProperties").setAttribute("aria-expanded", String(open));
+      scheduleSelectionTools();
     }
-    $("toggleInspector").onclick = () => {
-      inspectorOverride = $("inspector").hidden;
+    function setInspectorOpen(open) {
+      inspectorOpen = open;
       updateInspector();
-    };
+    }
+    $("toggleInspector").onclick = $("footerInspector").onclick = () => setInspectorOpen(!inspectorOpen);
     $("showObjects").onclick = () => {
       const pane = $("objectPane");
       pane.hidden = !pane.hidden;
       $("showObjects").setAttribute("aria-expanded", String(!pane.hidden));
-      if (!pane.hidden) inspectorOverride = null;
+      if (!pane.hidden) setInspectorOpen(true);
       updateInspector();
       if (pane.hidden) return;
       updateObjectPane();
@@ -25746,7 +26874,7 @@
             const button = document.createElement("button");
             button.type = "button";
             button.dataset.target = target;
-            button.textContent = button.title = name;
+            button.textContent = button.dataset.hint = name;
             if (!children) return [button];
             const descendants = document.createElement("div");
             descendants.className = "object-list-children";
@@ -26076,6 +27204,12 @@
     }
     document.addEventListener("keydown", (event) => {
       if (zoomPicker.matches(":popover-open")) return;
+      if (objectPlacement && event.key === "Escape") {
+        objectPlacement = null;
+        event.preventDefault();
+        paintCanvas();
+        return;
+      }
       if (!event.defaultPrevented && !event.isComposing && !event.altKey &&
           (event.ctrlKey || event.metaKey) && !editorRoot.hasAttribute("data-read-only") &&
           !event.target.closest?.("input, textarea, select, [contenteditable]") &&
@@ -26101,19 +27235,22 @@
         $("removeObject").click();
         return;
       }
-      if (event.key !== "Escape" || cropTarget === null) return;
+      if (event.key !== "Escape" || (cropTarget === null && !regionMode)) return;
       event.preventDefault();
-      setCropTarget(null);
+      if (regionMode) setRegionMode(false);
+      else setCropTarget(null);
       paintCanvas();
     });
+    function setRegionMode(active) {
+      regionMode = active;
+      $("region").setAttribute("aria-pressed", String(active));
+      $("selection").textContent = active ? "在页面上拖出批注区域" : "选择页面上的文本框";
+    }
     $("region").onclick = () => {
+      objectPlacement = null;
       setCropTarget(null);
       canvasTextTarget = null;
-      regionMode = !regionMode;
-      $("region").setAttribute("aria-pressed", String(regionMode));
-      $("selection").textContent = regionMode
-        ? "在页面上拖出批注区域"
-        : "选择页面上的文本框";
+      setRegionMode(!regionMode);
       paintCanvas();
     };
     $("edit").onselect = () => {
@@ -26159,6 +27296,7 @@
       }),
     );
     function clearSelection() {
+      if (desktopEditing) updateInspectorSelection(null);
       $("color").disabled = true;
       selected = null;
       for (const controls of $("canvas").querySelectorAll(
@@ -26193,6 +27331,7 @@
       $("selection").textContent = "选择页面上的对象";
     }
     function showPage(i) {
+      objectPlacement = null;
       page = i;
       clearSelection();
       render();
@@ -26221,7 +27360,7 @@
     }
     function updateSaveButton() {
       const dirty = state.dirty || pendingEdits().length > 0 || pendingNotes().length > 0;
-      $("save").disabled = agentEditing || !dirty;
+      $("save").disabled = agentEditing || (!dirty && !draftConflicts.length);
       $("discardDraft").disabled = agentEditing || !dirty;
       if (desktopEditing && reportedDirty !== dirty) {
         reportedDirty = dirty;
@@ -28027,11 +29166,13 @@
       $("slideshowStage").focus({ preventScroll: true });
       renderShowSlide(showIndex);
     }
-    $("startSlideshow").onclick = action(async () => {
+    const startPresentation = (trigger) => action(async () => {
       await commit(pendingEdits());
       const deck = state.deck;
-      startShow(deck, deck.slides, page, $("startSlideshow"), true);
+      startShow(deck, deck.slides, page, trigger, true);
     });
+    $("startSlideshow").onclick = startPresentation($("startSlideshow"));
+    $("footerSlideshow").onclick = startPresentation($("footerSlideshow"));
     $("chooseShowScope").onclick = () => {
       const deck = state.deck;
       const props = deck.show_properties;
@@ -29051,9 +30192,10 @@
     function renderSpeakerNotes() {
       const slide = state.deck.slides[page];
       const button = $("toggleSpeakerNotes");
-      button.hidden = false;
-      $("speakerNotesPanel").hidden =
-        button.getAttribute("aria-expanded") !== "true";
+      button.hidden = desktopOrigin !== null && !desktopEditing;
+      const open = button.getAttribute("aria-expanded") === "true";
+      $("speakerNotesPanel").hidden = !open;
+      updateFooterToggle($("footerNotes"), open, "收起备注", "打开备注");
       const input = $("speakerNotes");
       const pending = noteInputs.get(slide.id);
       const text = pending?.text ?? slide.notes.text;
@@ -29134,8 +30276,8 @@
       button.toggleAttribute("data-hidden-in-show", slide.hidden_in_show);
       button.setAttribute("aria-label",
         `幻灯片 ${index + 1}${slide.name ? " · " + slide.name : ""}${slide.hidden_in_show ? "（放映时隐藏）" : ""}`);
-      if (slide.name) button.title = slide.name;
-      else button.removeAttribute("title");
+      if (slide.name) button.dataset.hint = slide.name;
+      else button.removeAttribute("data-hint");
     }
     function renderThumbnails(deck) {
       const rail = $("pages");
@@ -29209,18 +30351,47 @@
       $("pages").children[next].focus();
     };
     /* AAW_EMBED_HOME_RIBBON */
+    installPresentationOverlays();
+    function updateFooterToggle(button, expanded, closeLabel, openLabel) {
+      const label = expanded ? closeLabel : openLabel;
+      button.setAttribute("aria-expanded", String(expanded));
+      button.setAttribute("aria-label", label);
+      button.dataset.hint = label;
+    }
+    const layout = editorRoot.querySelector(".layout");
+    if (desktopOrigin !== null) {
+      editorRoot.append(editorRoot.querySelector(".editor-footer"));
+      $("footerPages").hidden = $("footerView").hidden = $("footerFitCanvas").hidden = false;
+      $("footerInspector").hidden = readOnly;
+      $("toggleSpeakerNotes").hidden = $("toggleRulers").hidden = $("editPrintFields").hidden = true;
+      for (const [id, icon] of Object.entries({
+        toggleThumbnails: "thumbnails", footerInspector: "panes", footerNotes: "notes",
+        footerSlideshow: "play", footerFitCanvas: "fitView",
+      })) {
+        $(id).append(ribbonIcon(icon));
+      }
+      $("toggleThumbnails").onclick = () => {
+        const collapsed = layout.toggleAttribute("data-thumbnails-collapsed");
+        $("slideList").hidden = collapsed;
+        updateFooterToggle($("toggleThumbnails"), !collapsed, "收起缩略图", "展开缩略图");
+      };
+    }
     const slideToolbar = document.querySelector(".center nav");
     if (desktopEditing) {
-      const layout = editorRoot.querySelector(".layout");
       const ribbon = $("desktopToolbar").content.cloneNode(true);
       slideToolbar.querySelector(".toolbar-tabs").replaceWith(ribbon.querySelector(".toolbar-tabs"));
       slideToolbar.querySelector(".toolbar-row").append(...ribbon.querySelectorAll(".tool-group"));
       editorRoot.append(...ribbon.querySelector(".home-surfaces").children);
+      editorRoot.append(...$("insertTools").querySelectorAll(":scope > dialog"));
+      $("insertAudio").hidden = $("insertVideo").hidden = $("insertSlideLinkTab").hidden = false;
+      $("insertMedia").hidden = true;
       const save = ribbon.querySelector(".toolbar-save");
       $("info").hidden = true;
       save.append($("info"), $("save"));
       slideToolbar.append(save);
       $("startTools").querySelector(".home-history").prepend($("undo"), $("redo"));
+      $("editPrintFields").hidden = $("toggleRulers").hidden = false;
+      $("pageTools").append($("editPrintFields"));
       $("viewTools").append(
         $("toggleRulers"), $("toggleSpeakerNotes"), $("toggleInspector"),
         $("compare"), $("startSlideshow"), $("chooseShowScope"),
@@ -29237,17 +30408,14 @@
         menu.addEventListener("click", (event) => {
           if (event.target.closest("button")?.parentElement === tools) menu.hidePopover();
         });
-        menu.addEventListener("beforetoggle", (event) => {
-          if (event.newState !== "open") return;
-          const rect = (event.source ?? $("startTools")).getBoundingClientRect();
-          menu.style.setProperty("--menu-top", rect.bottom + 4 + "px");
-          menu.style.setProperty("--menu-left", rect.left + "px");
-        });
+        installRibbonPopover(menu, $("startTools"));
         editorRoot.append(menu);
       }
       editorRoot.querySelector(":scope > header").hidden = true;
       layout.before(slideToolbar);
       installHomeRibbon();
+      installSelectionTools();
+      installInspector();
     }
     const toolCategories = [...slideToolbar.querySelectorAll("[data-tools]")];
     const selectedToolRow = () => slideToolbar
@@ -29317,13 +30485,22 @@
       $("referenceTitle").textContent =
         (state.referenceName || "独立渲染") + " · 参考图";
       $("file").textContent = state.file;
-      $("file").title = state.file;
+      $("file").dataset.hint = state.file;
       $("info").textContent = saveStatus();
-      $("status").textContent = presentationStatus();
+      const status = $("status");
+      if (desktopOrigin === null) {
+        status.textContent = presentationStatus();
+      } else {
+        status.hidden = !d.warnings.length;
+        status.textContent = d.warnings.length ? "只读" : "";
+        status.dataset.hint = d.warnings.length ? presentationStatus() : "";
+        status.tabIndex = d.warnings.length ? 0 : -1;
+        $("footerPageCount").textContent = `第 ${page + 1} 页 / 共 ${d.slides.length} 页`;
+      }
       const slideName = d.slides[page].name;
       const pageTitle = $("pageTitle");
       pageTitle.textContent = slideName || "幻灯片 " + (page + 1) + " / " + d.slides.length;
-      pageTitle.title = slideName;
+      pageTitle.dataset.hint = slideName;
       $("toolbarPageCount").textContent = (page + 1) + " / " + d.slides.length;
       const props = d.show_properties;
       $("chooseShowScope").hidden =
@@ -29423,13 +30600,16 @@
               .length > 1
               ? `${labelFor(slot)} · ${slot.index}`
               : labelFor(slot);
-          if (slot.kind !== "chart")
-            return new Option(
+          if (slot.kind !== "chart") {
+            const option = new Option(
               label,
               ["pic", "tbl", "dt"].includes(slot.kind)
                 ? `${slot.kind}:${slot.index}`
                 : String(slot.index),
             );
+            option.dataset.placeholderKind = slot.kind;
+            return option;
+          }
           const group = document.createElement("optgroup");
           group.label = label;
           for (const option of $("insertChart").options) {
@@ -29463,22 +30643,6 @@
       $("redo").disabled = agentEditing || state.redoTarget == null;
       renderThumbnails(d);
       paintCanvas();
-      $("history").replaceChildren(
-        ...state.history
-          .slice()
-          .reverse()
-          .map((b) => {
-            const row = document.createElement("div");
-            row.append(b.actor + " · " + b.id);
-            const btn = document.createElement("button");
-            btn.textContent = b.undone ? "重做" : "撤销";
-            btn.onclick = action(() =>
-              change({ op: b.undone ? "redo" : "undo", id: b.id }),
-            );
-            row.append(btn);
-            return row;
-          }),
-      );
     }
     function retainTableDrafts(next) {
       if (!state || !inputs.size) return false;
@@ -29516,6 +30680,10 @@
     }
     function receive(next) {
       if (state && next.rev < state.rev) return;
+      if (next.draftConflicts) {
+        draftConflicts = next.draftConflicts;
+        $("draftConflictBanner").hidden = !draftConflicts.length;
+      }
       const id = state?.deck.slides[page].id;
       const retarget = retainTableDrafts(next);
       state = next;
@@ -29799,7 +30967,7 @@
         submit.disabled = false;
       }
     };
-    async function insertTextBox(text) {
+    async function insertTextBox(text, vertical = false) {
       const slideId = state.deck.slides[page].id;
       await commit(pendingEdits());
       if (state.deck.slides[page].id !== slideId) return;
@@ -29808,15 +30976,16 @@
         path: "/slide[" + (page + 1) + "]",
         version: state.orderVersion,
         text,
+        vertical,
       });
       receive(result);
+      if (regionMode) setRegionMode(false);
       render();
-      select(
-        objects(state.deck.slides[page]).find(
-          (shape) => shape.id === result.insertedObject,
-        ),
-      );
-      $("edit").focus();
+      const object = objects(state.deck.slides[page]).find((shape) => shape.id === result.insertedObject);
+      if (!object) return;
+      select(object);
+      $("canvas").querySelector(`[data-object-id="${CSS.escape(object.id)}"]`)
+        ?.dispatchEvent(new Event("aaw:edit-slide-text"));
     }
     $("insertTextBox").onclick = action(() => insertTextBox());
     if (desktopEditing) {
@@ -29862,21 +31031,19 @@
       audio: ".wav,.m4a,.aac,.mp3,.aiff,.aif,.aifc",
     };
     const mediaFormats = Object.values(mediaAccept).join(",").split(",");
-    for (const [button, field, endpoint] of [
-      ["insertPicture", "pictureFile", "/picture/"],
-      ["insertMedia", "mediaFile", "/media/insert/"],
-    ]) {
-      $(button).onclick = () => {
-        const input = $(field);
-        if (field === "mediaFile") {
-          input.accept = mediaFormats.join(",");
-          delete input.dataset.target;
-        }
-        delete input.dataset.slot;
-        input.dataset.route = endpoint + (page + 1) + "/" + state.orderVersion;
-        input.click();
-      };
+    function openInsertFile(kind) {
+      const picture = kind === "picture";
+      const input = $(picture ? "pictureFile" : "mediaFile");
+      if (!picture) {
+        input.accept = mediaAccept[kind] ?? mediaFormats.join(",");
+        delete input.dataset.target;
+      }
+      delete input.dataset.slot;
+      input.dataset.route = (picture ? "/picture/" : "/media/insert/") + (page + 1) + "/" + state.orderVersion;
+      input.click();
     }
+    $("insertPicture").onclick = () => openInsertFile("picture");
+    $("insertMedia").onclick = () => openInsertFile("media");
     $("pageLayout").onchange = action(async () => {
       const input = $("pageLayout");
       const current = state.deck.slides[page];
@@ -30974,7 +32141,7 @@
             input.step = "any";
             input.dataset.paragraphIndent = "";
             input.placeholder = "继承";
-            input.title = "清空两项恢复继承，只填一项时另一项按 0 pt 处理";
+            input.dataset.hint = "清空两项恢复继承，只填一项时另一项按 0 pt 处理";
             input.defaultValue = indents[field] == null ? "" : Number((indents[field] / 12700).toFixed(5));
             indentLabel.append(input);
             row.append(indentLabel);
@@ -30987,7 +32154,7 @@
             const input = document.createElement("input");
             input.type = "text";
             input.placeholder = "继承";
-            input.title = "支持磅值（如 18pt）或百分比（如 120%）";
+            input.dataset.hint = "支持磅值（如 18pt）或百分比（如 120%）";
             input.defaultValue = spacing?.Points != null ? `${spacing.Points / 100}pt`
               : spacing?.Percent != null ? `${spacing.Percent / 1000}%` : "";
             spacingLabel.append(input);
@@ -31492,18 +32659,21 @@
       $("tableDialog").showModal();
     };
     $("cancelTable").onclick = () => $("tableDialog").close();
-    $("tableForm").onsubmit = (event) => {
-      event.preventDefault();
-      action(async () => {
-        const target = tableTarget;
+    async function insertTable(rows, cols, target, frame) {
+        const slideId = state.deck.slides[page].id;
         await commit(pendingEdits());
+        if (state.deck.slides[page].id !== slideId) return;
         const result = await cmd({
           op: "insertTable",
           path: target?.path ?? "/slide[" + (page + 1) + "]",
           version: target?.version ?? state.orderVersion,
           table: {
-            rows: $("newTableRows").valueAsNumber,
-            cols: $("newTableCols").valueAsNumber,
+            rows,
+            cols,
+            x: frame?.[0],
+            y: frame?.[1],
+            width: frame?.[2],
+            height: frame?.[3],
             placeholder: target?.placeholder,
             layoutVersion: target?.layoutVersion,
           },
@@ -31515,7 +32685,15 @@
           (item) => item.id === result.insertedTable,
         );
         if (table) select(table.rows[0][0]);
-      })();
+    }
+    function placeTable(rows, cols, target) {
+      if (target || !desktopEditing) return insertTable(rows, cols, target);
+      $("tableDialog").close();
+      beginObjectPlacement("放置表格", (frame) => insertTable(rows, cols, null, frame));
+    }
+    $("tableForm").onsubmit = (event) => {
+      event.preventDefault();
+      action(() => placeTable($("newTableRows").valueAsNumber, $("newTableCols").valueAsNumber, tableTarget))();
     };
     function chartRequest(kind) {
       if (kind === "pie3D") return { kind: "pie", pie3D: true };
@@ -31540,20 +32718,27 @@
         const input = $(operation);
         const value = input.value;
         input.value = "";
-        await commit(pendingEdits());
-        const result = await cmd({
-          op: operation,
-          path: "/slide[" + (page + 1) + "]",
-          version: state.orderVersion,
-          ...payload(value),
-        });
-        receive(result);
-        render();
-        select(
-          state.deck.slides[page].shapes.find(
-            (shape) => shape.id === result.insertedObject,
-          ),
-        );
+        const slideId = state.deck.slides[page].id;
+        async function insert(drag) {
+          await commit(pendingEdits());
+          if (state.deck.slides[page].id !== slideId) return;
+          const result = await cmd({
+            op: operation,
+            path: "/slide[" + (page + 1) + "]",
+            version: state.orderVersion,
+            drag,
+            ...payload(value),
+          });
+          receive(result);
+          render();
+          const shape = state.deck.slides[page].shapes.find((item) => item.id === result.insertedObject);
+          if (shape) select(shape);
+        }
+        if (desktopEditing && operation === "insertShape") {
+          beginObjectPlacement("放置形状", (_, drag) => insert(drag), shapeGalleryPresets[value]);
+        } else {
+          await insert();
+        }
       });
     }
     async function uploadObject(input, media) {
@@ -31631,7 +32816,7 @@
         });
       updateSaveButton();
     };
-    $("toggleSpeakerNotes").onclick = () => {
+    $("toggleSpeakerNotes").onclick = $("footerNotes").onclick = () => {
       const button = $("toggleSpeakerNotes");
       const open = button.getAttribute("aria-expanded") !== "true";
       button.setAttribute("aria-expanded", String(open));
@@ -31835,11 +33020,72 @@
       render();
       $("homeMoreMenu").hidePopover();
     });
-    $("save").onclick = action(async () => {
+    let draftConflicts = [];
+    const conflictDialog = $("draftConflictDialog");
+    const conflictSelect = $("draftConflictSelect");
+    const conflictDetails = $("draftConflictDetails");
+    const conflictList = $("draftConflictList");
+    const restoreConflict = $("restoreDraftConflict");
+    async function showDraftConflict() {
+      const id = conflictSelect.value;
+      restoreConflict.disabled = true;
+      conflictList.replaceChildren();
+      conflictDetails.textContent = "正在读取草稿…";
+      try {
+        const details = await cmd({ op: "draftConflictDetails", id });
+        if (id !== conflictSelect.value) return;
+        conflictDetails.textContent = (details.canRestore ? "可恢复为独立的 PPTX 副本。" :
+          "缺少匹配的旧版原件，可以查看以下修改记录。") +
+          ` 已读取 ${details.historyCount} 条操作记录。` +
+          (details.totalChanges > details.changes.length ? ` 显示前 ${details.changes.length} 项可读修改。` : "");
+        for (const entry of details.changes) {
+          const row = document.createElement("li");
+          const target = [entry.page ? `第 ${entry.page} 页` : "", entry.object ? `对象 ${entry.object}` : ""]
+            .filter(Boolean).join(" · ");
+          row.textContent = [target, entry.label, entry.text].filter(Boolean).join(" · ");
+          conflictList.append(row);
+        }
+        restoreConflict.disabled = !desktopEditing || !details.canRestore;
+      } catch (error) {
+        if (id === conflictSelect.value) conflictDetails.textContent = error.message;
+      }
+    }
+    conflictSelect.onchange = () => void showDraftConflict();
+    $("viewDraftConflicts").onclick = () => {
+      conflictSelect.replaceChildren(...draftConflicts.map((draft) =>
+        new Option(new Date(draft.modifiedAt).toLocaleString(), draft.id)));
+      conflictDialog.showModal();
+      void showDraftConflict();
+    };
+    restoreConflict.onclick = async () => {
+      const id = conflictSelect.value;
+      restoreConflict.disabled = conflictSelect.disabled = true;
+      try {
+        const result = await requestDesktop("save-copy-path", {}, "无法选择副本路径", null);
+        if (typeof result.destination !== "string") return;
+        await cmd({ op: "restoreDraftConflict", id, path: result.destination });
+        conflictDialog.close();
+        $("notice").textContent = "已恢复为 PPTX 副本";
+      } catch (error) {
+        conflictDetails.textContent = error.message;
+      } finally {
+        restoreConflict.disabled = conflictSelect.disabled = false;
+      }
+    };
+    const savePresentation = action(async () => {
       await commitNotes(pendingNotes());
       await commit(pendingEdits());
       await change({ op: "save", ...await measureAutoFitForSave() });
+      if (state.draftConflictNotice) $("notice").textContent = state.draftConflictNotice;
     });
+    $("save").onclick = () => {
+      if (draftConflicts.length) $("draftConflictSaveDialog").showModal();
+      else void savePresentation();
+    };
+    $("confirmDraftConflictSave").onclick = () => {
+      $("draftConflictSaveDialog").close();
+      void savePresentation();
+    };
     if (desktopEditing) {
       const saveCopy = $("saveCopy");
       saveCopy.onclick = action(async () => {
@@ -32075,8 +33321,14 @@
         $("append").disabled = true;
         try {
           await appendDesktopAnnotation(annotation);
-          if ($("note").value === note) $("note").value = "";
+          if ($("note").value === note) {
+            $("note").value = "";
+            $("note").dispatchEvent(new Event("input"));
+            $("selectionNote").hidePopover();
+          }
           $("notice").textContent = "已加入会话输入框";
+        } catch (error) {
+          $("selectionNoteError").textContent = error.message;
         } finally {
           $("append").disabled = false;
         }

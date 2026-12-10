@@ -7,6 +7,7 @@ import {
 } from "react";
 import { pathName } from "../../../shared/panelPaths.ts";
 import { watchHostAppearance } from "../../../shared/styles/watchHostAppearance.ts";
+import { PresentationOverlays } from "./PresentationOverlays.tsx";
 import type {
   PresentationHandle,
   PresentationHost,
@@ -24,6 +25,14 @@ const editorThemeTokens = {
   selected: "--color-selected",
   focus: "--color-focus-ring",
   danger: "--color-danger-ink",
+};
+
+const editorControlTokens = {
+  "radius-control": "--radius-control",
+  "radius-popover": "--radius-popover",
+  "radius-panel": "--radius-panel",
+  "shadow-floating": "--shadow-md",
+  "icon-unit": "--ui-icon-unit",
 };
 
 export function PresentationEditor({
@@ -69,16 +78,19 @@ export function PresentationEditor({
     if (!handle || !frame) return;
     const root = document.documentElement;
     const styles = getComputedStyle(root);
+    const resolveTokens = (tokens: Record<string, string>) =>
+      Object.fromEntries(
+        Object.entries(tokens).map(([key, token]) => [
+          key,
+          styles.getPropertyValue(token).trim(),
+        ]),
+      );
     frame.postMessage(
       {
         kind: "aaw:presentation:appearance",
         scheme: styles.colorScheme === "dark" ? "dark" : "light",
-        colors: Object.fromEntries(
-          Object.entries(editorThemeTokens).map(([key, token]) => [
-            key,
-            styles.getPropertyValue(token).trim(),
-          ]),
-        ),
+        colors: resolveTokens(editorThemeTokens),
+        controls: resolveTokens(editorControlTokens),
       },
       new URL(handle.url).origin,
     );
@@ -275,6 +287,13 @@ export function PresentationEditor({
         }
         className="absolute inset-y-0 right-0 size-full border-0"
       />
+      {isActive && (
+        <PresentationOverlays
+          key={editorUrl.href}
+          frameRef={iframe}
+          origin={editorUrl.origin}
+        />
+      )}
     </div>
   );
 }

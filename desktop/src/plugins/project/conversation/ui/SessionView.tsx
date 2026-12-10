@@ -7,6 +7,7 @@ import type { ProjectExtension, ProjectSlashEntry } from "../../ui/extension.ts"
 import {
   useFullViewConversation,
   useRightPanelWidthHold,
+  useWorkbenchColumnResizing,
 } from "../../../workbench/service.ts";
 import {
   useSessionValue,
@@ -415,6 +416,7 @@ export function SessionView({
   const page = useProjectPage();
   const projectView = useProjectView();
   const project = projectView?.project;
+  const columnResizing = useWorkbenchColumnResizing();
   const fullView = useFullViewConversation();
   const {
     sendPrompt,
@@ -704,6 +706,7 @@ export function SessionView({
     scope: string;
     anchor: ReturnType<typeof readVisibleMessageAnchor>;
   } | null>(null);
+  const resizeAnchorRef = useRef<ReturnType<typeof readVisibleMessageAnchor>>(null);
   // 最近一次已账目的可见布局：折叠思考/工具的分片也更新 items 但不改可见
   // 高度——布局未变时不重复写 scrollTop，不打断贴底阈值内的阅读位置。
   const lastAnchorLayoutRef = useRef<{
@@ -797,7 +800,7 @@ export function SessionView({
   );
   // 只让内部内容列留位，主滚动视口始终延伸到悬浮卡右边。
   const queryRailInset = queries.length >= 2
-    ? "@min-[864px]/conversation:pl-[max(28px,calc(var(--ui-icon-unit)*36_-_8px))]"
+    ? "pl-[clamp(0px,calc(100cqw_-_816px),max(28px,calc(var(--ui-icon-unit)*36_-_8px)))]"
     : "";
   const syncActiveQuery = useCallback((): void => {
     const scroll = scrollRef.current;
@@ -857,12 +860,6 @@ export function SessionView({
   }, [scope, clearUserScrollIntent]);
   useLayoutEffect(() => {
     syncActiveQuery();
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(syncActiveQuery);
-    if (messageColumnRef.current) observer?.observe(messageColumnRef.current);
-    return () => observer?.disconnect();
   }, [syncActiveQuery, visibleTurns]);
   const jumpToQuery = (query: QueryNavigationItem): void => {
     navigationPausedRef.current = true;
@@ -1007,7 +1004,13 @@ export function SessionView({
     getActiveUserScrollIntent,
   ]);
 
-  // 叶子正文独立提交，内容或视口尺寸变化时仍按原跟随状态贴底。
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    resizeAnchorRef.current = columnResizing && element && !followingRef.current &&
+      !navigationPausedRef.current ? readVisibleMessageAnchor(element) : null;
+  }, [columnResizing, scope]);
+
+  // 在同一次布局通知内先校正滚动位置，再刷新提问刻度。
   useLayoutEffect(() => {
     const element = scrollRef.current;
     const column = messageColumnRef.current;
@@ -1015,20 +1018,37 @@ export function SessionView({
     const observer = new ResizeObserver(() => {
       const viewport = element.clientHeight;
       const height = element.scrollHeight;
+      const width = element.clientWidth;
       const layout = lastAnchorLayoutRef.current;
-      if (viewport === layout?.viewport && height === layout.height) return;
+      const resized = width !== lastWidth;
+      lastWidth = width;
+      const changed = resized || viewport !== layout?.viewport || height !== layout.height;
+      if (!changed) return;
       lastAnchorLayoutRef.current = { viewport, height };
-      if (!followingRef.current || getActiveUserScrollIntent() === "awayFromBottom") return;
-      if (Math.abs(element.scrollTop - Math.max(0, height - viewport)) < 1) return;
-      markLayoutScrollGuard();
-      markProgrammaticScroll();
-      element.scrollTop = height;
-      lastObservedScrollTopRef.current = element.scrollTop;
+      const userScrolling = getActiveUserScrollIntent() === "awayFromBottom";
+      const anchor = resized && !navigationPausedRef.current ? resizeAnchorRef.current : null;
+      let top = element.scrollTop;
+      if (!userScrolling && followingRef.current) {
+        top = height - viewport;
+      } else if (!userScrolling && anchor && element.contains(anchor.item)) {
+        const rect = anchor.item.getBoundingClientRect();
+        top += rect.top - element.getBoundingClientRect().top +
+          Math.min(anchor.offset, Math.max(0, rect.height - 1));
+      }
+      top = Math.max(0, Math.min(top, height - viewport));
+      if (Math.abs(element.scrollTop - top) >= 1) {
+        markLayoutScrollGuard();
+        markProgrammaticScroll();
+        element.scrollTop = top;
+        lastObservedScrollTopRef.current = element.scrollTop;
+      }
+      syncActiveQuery();
     });
+    let lastWidth = element.clientWidth;
     observer.observe(element);
     observer.observe(column);
     return () => observer.disconnect();
-  }, [markLayoutScrollGuard, markProgrammaticScroll, getActiveUserScrollIntent]);
+  }, [markLayoutScrollGuard, markProgrammaticScroll, getActiveUserScrollIntent, syncActiveQuery]);
 
   // 右栏一次提交新宽度，绘制前恢复贴底或当前阅读位置。
   const restorePanelScroll = useCallback((held: boolean) => {
@@ -1125,6 +1145,8 @@ export function SessionView({
     if (panelScroll?.viewport === element) {
       panelScroll.anchor = followingRef.current ? null : readVisibleMessageAnchor(element);
     }
+    if (columnResizing && scrollSource === "user")
+      resizeAnchorRef.current = followingRef.current ? null : readVisibleMessageAnchor(element);
     if (
       prependAnchorRef.current === null &&
       shouldLoadOlder(element.scrollTop, items.length - visibleCount)
@@ -1644,7 +1666,7 @@ export function SessionView({
             aria-label="消息流"
             data-session-messages=""
             inert={fullView?.messagesHidden}
-            className="conversation-scroll relative h-full overflow-x-hidden overflow-y-auto px-4 py-5 [scrollbar-gutter:stable_both-edges]"
+            className="conversation-scroll relative h-full overflow-x-hidden overflow-y-auto px-4 py-5 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
           >
             <div
               ref={messageColumnRef}
