@@ -1,7 +1,8 @@
 $ErrorActionPreference='Stop'
 $root=Join-Path $env:TEMP ('aaw-nsis-running-test-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
-$makensis=Join-Path $env:LOCALAPPDATA 'tauri\NSIS\makensis.exe'
+. (Join-Path $PSScriptRoot 'find-makensis.ps1')
+$makensis = Get-AawMakeNsis
 $template=Get-Content (Join-Path $PSScriptRoot '../src-tauri/installer/installer.nsi') -Raw -Encoding UTF8
 $function=[regex]::Match($template,'(?ms)^Function AawCheckRunningApp\r?\n.*?^FunctionEnd').Value
 if (!$function) { throw 'Native check function not found' }

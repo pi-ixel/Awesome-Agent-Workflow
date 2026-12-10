@@ -19,7 +19,8 @@ $output = Join-Path $target 'installer-package-smoke.exe'
 $destination = Join-Path $target 'installer-package-smoke-app'
 $fixture = Join-Path $target 'installer-package-smoke.nsi'
 $restartMarker = Join-Path $target 'installer-package-smoke-restart.txt'
-$makensis = Join-Path $env:LOCALAPPDATA 'tauri/NSIS/makensis.exe'
+. (Join-Path $PSScriptRoot 'find-makensis.ps1')
+$makensis = Get-AawMakeNsis
 $text = [regex]::Replace($text, '(?m)^!define OUTFILE .*$', ('!define OUTFILE "' + $output + '"'))
 # Exercise legacy /R without launching the user's real Desktop services.
 $restartFunction = 'Function RunMainBinary' + "`n" + '  FileOpen $0 "' + $restartMarker + '" w' + "`n" + '  FileWrite $0 "restarted"' + "`n" + '  FileClose $0' + "`n" + 'FunctionEnd'
