@@ -366,8 +366,27 @@ async function run() {
       await openFromTree();
       assert.notEqual(await iframe.getAttribute("src"), editorUrl);
     };
+    if (mode === "--browser-coexistence") {
+      const browserUrl = origin + "/favicon.ico?pptx-coexistence";
+      await main.evaluate(async ({ project, browserUrl }) => {
+        const invoke = globalThis.__TAURI__.core.invoke;
+        const sessionId = crypto.randomUUID();
+        await invoke("browser_create_space", { windowId: "main", workspaceId: project, sessionId });
+        await invoke("browser_create_tab", {
+          sessionId, url: browserUrl, bounds: { x: 0, y: 0, width: 160, height: 120 },
+        });
+      }, { project, browserUrl });
+      await expect.poll(() => browser.contexts().flatMap((context) => context.pages())
+        .some((tab) => tab !== main && tab.url() === browserUrl)).toBe(true);
+    }
     await openFromTree();
     const editor = iframe.contentFrame();
+    if (mode === "--browser-coexistence") {
+      await expect(editor.locator("#canvas .sheet")).toBeVisible();
+      assert.equal(digest(), initial);
+      console.log("内置浏览器子 WebView 和 PPTX 编辑器可以同时打开");
+      return;
+    }
     if (mode === "--draft-conflict") {
       const canvas = editor.locator("#canvas");
       const originalTitle = "研发工作方式升级";
