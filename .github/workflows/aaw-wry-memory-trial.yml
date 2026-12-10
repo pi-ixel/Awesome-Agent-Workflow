@@ -1,0 +1,71 @@
+name: AAW Windows WRY memory trial
+on:
+  push:
+    branches: [codex/wry-tab-memory-20261210]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 105
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      TAURI_CONFIG: '{"bundle":{"resources":null}}'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install Rust and build frontend
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          npm ci
+          npm run build
+      - name: Build both trial executables
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $manifest = 'src-tauri/Cargo.toml'
+          $flags = @('build','--manifest-path',$manifest,'--locked','--target','x86_64-pc-windows-msvc','--features','tauri/custom-protocol,webview2-profile-ci')
+          $exe = 'src-tauri/target/x86_64-pc-windows-msvc/debug/desktop.exe'
+          $lock = 'src-tauri/Cargo.lock'
+          $out = Join-Path $env:RUNNER_TEMP 'aaw-wry-memory'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          if ((Get-Content $lock -Raw) -notmatch '(?m)^name = "wry"\r?\nversion = "0\.57\.0"\r?$') { throw 'unexpected baseline WRY' }
+          & cargo +stable @flags
+          Copy-Item $exe (Join-Path $out 'baseline.exe')
+          cargo +stable update --manifest-path $manifest -p wry --precise 0.57.4
+          if ((Get-Content $lock -Raw) -notmatch '(?m)^name = "wry"\r?\nversion = "0\.57\.4"\r?$') { throw 'unexpected candidate WRY' }
+          git diff -- $lock | Tee-Object -FilePath (Join-Path $out 'cargo-lock.diff')
+          & cargo +stable @flags
+          Copy-Item $exe (Join-Path $out 'candidate.exe')
+      - name: Run one and three sessions and native open-close stress
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'aaw-wry-memory'
+          ./scripts/test-wry-tab-memory.ps1 -Baseline (Join-Path $out 'baseline.exe') -Candidate (Join-Path $out 'candidate.exe')
+      - name: Do not publish executables
+        if: always()
+        run: |
+          Remove-Item (Join-Path $env:RUNNER_TEMP 'aaw-wry-memory/*.exe') -Force -ErrorAction SilentlyContinue
+      - name: Upload measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: aaw-wry-memory-results
+          path: |
+            ${{ runner.temp }}/aaw-wry-memory/**/*.json
+            ${{ runner.temp }}/aaw-wry-memory/**/*.txt
+            ${{ runner.temp }}/aaw-wry-memory/cargo-lock.diff
+            !${{ runner.temp }}/aaw-wry-memory/**/profile/**
+          if-no-files-found: ignore

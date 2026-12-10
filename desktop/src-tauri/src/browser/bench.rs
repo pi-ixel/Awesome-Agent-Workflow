@@ -1,7 +1,7 @@
 //! 仅在临时 Windows 基准测试进程中运行，不启动实际工作区。
 use super::evidence::call_cdp;
 use super::host::{
-    BrowserHost, NativeBounds, browser_close_session, browser_create_space, browser_set_visible,
+    BrowserHost, NativeBounds, browser_close_session, browser_close_tab, browser_create_space, browser_set_visible,
     create_tab_for, find_webview, session_partition,
 };
 use super::model::PageSource;
@@ -67,7 +67,12 @@ pub(crate) fn start(app: &AppHandle) -> bool {
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = tokio::time::timeout(Duration::from_secs(120), run(&app)).await;
+        let timeout = if std::env::var("AAW_WEBVIEW2_BENCH_PHASE").as_deref() == Ok("wry-retention") {
+            1200
+        } else {
+            120
+        };
+        let result = tokio::time::timeout(Duration::from_secs(timeout), run(&app)).await;
         let (payload, status) = match result {
             Ok(Ok(values)) => (values, 0),
             Ok(Err(error)) => (json!({"status":"error","error":error}), 1),
@@ -88,8 +93,9 @@ async fn run(app: &AppHandle) -> Result<Value, String> {
     let root = browser_root().ok_or("BENCH_ROOT_MISSING")??;
     let phase = std::env::var("AAW_WEBVIEW2_BENCH_PHASE").unwrap_or_else(|_| "perf".into());
     let is_cold = phase == "cold";
+    let is_retention = phase == "wry-retention";
     let is_parallel = phase == "parallel" || is_cold;
-    if (phase == "perf" || is_parallel) && root.try_exists().map_err(|err| err.to_string())? {
+    if (phase == "perf" || is_parallel || is_retention) && root.try_exists().map_err(|err| err.to_string())? {
         return Err("benchmark browser directory must not exist yet".into());
     }
     if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some() {
@@ -111,7 +117,7 @@ async fn run(app: &AppHandle) -> Result<Value, String> {
         return Err("benchmark settle delay must be from 1000 to 20000 ms".into());
     }
 
-    let port: u16 = if phase == "perf" || is_parallel {
+    let port: u16 = if phase == "perf" || is_parallel || is_retention {
         0
     } else {
         std::env::var("AAW_WEBVIEW2_BENCH_PORT")
@@ -178,6 +184,8 @@ async fn run(app: &AppHandle) -> Result<Value, String> {
         parallel::cold_start(app, &url).await
     } else if is_parallel {
         parallel::measure(app, &url, sessions).await
+    } else if is_retention {
+        measure_retention(app, &url, settle).await
     } else if phase == "perf" {
         measure(app, &url, sessions, shared, settle).await
     } else if w3_fixture {
@@ -780,5 +788,92 @@ async fn measure(
         "browserGroupCount":browser_pids.len(),"browserPids":browser_pids,"processCount":processes.len(),
         "privateBytes":sum,"processes":process_rows.into_iter().map(|(pid,kind,bytes)| json!({"pid":pid,"kind":kind,"privateBytes":bytes})).collect::<Vec<_>>(),
         "profiles":profiles,"sharedLoginVerified":shared,"targetedClearVerified":true
+    }))
+}
+
+async fn native_parent(view: &Webview) -> Result<isize, String> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    view.with_webview(move |platform| {
+        let mut hwnd = windows::Win32::Foundation::HWND::default();
+        let result = unsafe { platform.controller().ParentWindow(&mut hwnd) }
+            .map(|_| hwnd.0 as isize)
+            .map_err(|error| error.to_string());
+        let _ = send.send(result);
+    })
+    .map_err(|error| error.to_string())?;
+    tokio::time::timeout(Duration::from_secs(5), receive)
+        .await
+        .map_err(|_| "native parent lookup timed out")?
+        .map_err(|_| "native parent lookup dropped")?
+}
+
+async fn measure_retention(app: &AppHandle, url: &str, settle: u64) -> Result<Value, String> {
+    use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsWindow};
+
+    let cycles = std::env::var("AAW_WEBVIEW2_BENCH_CYCLES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|cycles| matches!(*cycles, 100 | 1000))
+        .ok_or("choose 100 or 1000 native tab cycles")?;
+    let session = "wry-retention".to_string();
+    browser_create_space(app.clone(), "main".into(), "aaw-benchmark".into(), session.clone(), app.state())?;
+    let (anchor_id, anchor) = open_tab(app, &session, url).await?;
+    let anchor_hwnd = native_parent(&anchor).await?;
+    browser_set_visible(app.clone(), app.state(), session.clone(), anchor_id, true)?;
+    let mut samples = Vec::new();
+    let mut observed_version = None;
+    let mut observed_browser = None;
+    let host_pid = std::process::id();
+    for cycle in 0..=cycles {
+        if cycle > 0 {
+            let (id, view) = open_tab(app, &session, url).await?;
+            let hwnd = native_parent(&view).await?;
+            if hwnd == 0 || hwnd == anchor_hwnd || unsafe { IsWindow(hwnd as HWND) } == 0 {
+                return Err(format!("cycle {cycle}: tab has no distinct live native container"));
+            }
+            drop(view);
+            browser_close_tab(app.clone(), app.state(), session.clone(), id)?;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            while unsafe { IsWindow(hwnd as HWND) } != 0 {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(format!("cycle {cycle}: native container did not close"));
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        if matches!(cycle, 0 | 25 | 50 | 100) || cycle % 250 == 0 {
+            tokio::time::sleep(Duration::from_millis(settle)).await;
+            let info = snapshot(&anchor).await?;
+            if !info.profile.eq_ignore_ascii_case(super::profile::NAME) {
+                return Err(format!("unexpected active profile: {}", info.profile));
+            }
+            if observed_browser.get_or_insert(info.browser_pid) != &info.browser_pid
+                || observed_version.get_or_insert_with(|| info.version.clone()) != &info.version {
+                return Err("WebView2 browser process or version changed mid-test".into());
+            }
+            let pids: std::collections::BTreeSet<_> = info.process_kinds.into_iter().map(|(pid, _)| pid).collect();
+            if !pids.contains(&info.browser_pid) || pids.contains(&host_pid) {
+                return Err("invalid embedded WebView2 process set".into());
+            }
+            let webview_bytes = pids.iter().try_fold(0u64, |total, &pid| private_bytes(pid).map(|bytes| total + bytes))?;
+            samples.push(json!({
+                "closed": cycle, "hostPrivateBytes": private_bytes(host_pid)?,
+                "webviewPrivateBytes": webview_bytes, "webviewProcessCount": pids.len()
+            }));
+        }
+    }
+    drop(anchor);
+    browser_close_session(app.clone(), app.state(), session)?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while unsafe { IsWindow(anchor_hwnd as HWND) } != 0 {
+        if tokio::time::Instant::now() >= deadline {
+            return Err("anchor native container did not close".into());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(settle)).await;
+    Ok(json!({
+        "status": "ok", "cycles": cycles, "webview2Version": observed_version,
+        "samples": samples, "hostAfterLastClosePrivateBytes": private_bytes(host_pid)?
     }))
 }
