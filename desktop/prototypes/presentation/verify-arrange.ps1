@@ -1,9 +1,48 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [Parameter(Mandatory)][string]$OfficeCli
+    [Parameter(Mandatory, ParameterSetName = "OfficeCli")][string]$OfficeCli,
+    [Parameter(Mandatory, ParameterSetName = "Drag")][switch]$DragSpacing
 )
 $ErrorActionPreference = 'Stop'
 $directory = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
+if ($DragSpacing) {
+    $sample = Join-Path $directory '等距拖拽.pptx'
+    $app = New-Object -ComObject PowerPoint.Application
+    $document = $app.Presentations.Add(0)
+    try {
+        $document.PageSetup.SlideWidth = 720
+        $document.PageSetup.SlideHeight = 405
+        $slide = $document.Slides.Add(1, 12)
+        foreach ($left in @(100, 180, 290)) {
+            $null = $slide.Shapes.AddShape(1, $left, 100, 40, 40)
+        }
+        $blocked = $document.Slides.Add(2, 12)
+        foreach ($left in @(100, 180, 290, 260)) {
+            $null = $blocked.Shapes.AddShape(1, $left, 100, 40, 40)
+        }
+        $document.SaveAs($sample, 24)
+    } finally { $document.Close() }
+    $original = (Get-FileHash -LiteralPath $sample).Hash
+    $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
+    $result = node (Join-Path $PSScriptRoot 'verify-ui.cjs') $sample $directory $edge equal-spacing-drag
+    if ($LASTEXITCODE) { throw '等距拖拽验收失败' }
+    if ((Get-FileHash -LiteralPath $sample).Hash -ne $original) { throw '验收原件发生变化' }
+    $report = $result | ConvertFrom-Json
+    $document = $app.Presentations.Open($report.saved, -1, 0, 0)
+    try {
+        $first = $document.Slides.Item(1).Shapes.Item(1)
+        $second = $document.Slides.Item(1).Shapes.Item(2)
+        $third = $document.Slides.Item(1).Shapes.Item(3)
+        $gap1 = $second.Left - ($first.Left + $first.Width)
+        $gap2 = $third.Left - ($second.Left + $second.Width)
+        if ([Math]::Abs($gap1 - $gap2) -ge 1 -or [Math]::Abs($third.Top - 100) -ge 1) {
+            throw 'PowerPoint 重开后等距或水平约束不一致'
+        }
+        @{ gap1 = $gap1; gap2 = $gap2; thirdLeft = $third.Left; thirdTop = $third.Top; edits = $report.edits } |
+            ConvertTo-Json -Compress
+    } finally { $document.Close() }
+    return
+}
 $office = (Resolve-Path -LiteralPath $OfficeCli).Path
 $sample = Join-Path $directory '三形状布局.pptx'
 $reference = Join-Path $directory 'OfficeCLI 对照.pptx'

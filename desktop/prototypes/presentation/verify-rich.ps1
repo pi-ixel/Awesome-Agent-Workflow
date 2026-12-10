@@ -14,7 +14,7 @@ try {
     $text.Font.Name='Arial'
     $first=$text.Characters(1,4).Font
     $first.Size=28
-    $first.Bold=-1
+    $first.Bold=if($InlineStyle){0}else{-1}
     $first.Color.RGB=0x905830
     $second=$text.Characters(5,7).Font
     $second.Size=18
@@ -60,7 +60,7 @@ try {
     if($InlineStyle) {
         $plain=$deck.Slides.Item(1).Shapes.Item(2).TextFrame.TextRange
         if($text.Text -ne "初稿方案 新版Review`r第二段固定" -or $plain.Text -ne '完成文档预览'){throw '快捷键修改了选区之外的文字'}
-        if($text.Characters(1,2).Font.Bold -ne 0 -or $text.Characters(3,2).Font.Bold -ne -1 -or
+        if($text.Characters(1,2).Font.Bold -ne -1 -or $text.Characters(3,2).Font.Bold -ne 0 -or
             $text.Characters(6,2).Font.Italic -ne 0 -or $text.Characters(8,6).Font.Italic -ne -1 -or
             $plain.Characters(3,2).Font.Underline -ne -1 -or $plain.Characters(1,2).Font.Underline -ne 0 -or
             $text.Paragraphs(2).Font.Size -ne 22){throw 'PowerPoint 重开后的局部样式不符'}
