@@ -1030,7 +1030,7 @@ export function SessionView({
       let top = element.scrollTop;
       if (!userScrolling && followingRef.current) {
         top = height - viewport;
-      } else if (!userScrolling && anchor && element.contains(anchor.item)) {
+      } else if (anchor && element.contains(anchor.item)) {
         const rect = anchor.item.getBoundingClientRect();
         top += rect.top - element.getBoundingClientRect().top +
           Math.min(anchor.offset, Math.max(0, rect.height - 1));

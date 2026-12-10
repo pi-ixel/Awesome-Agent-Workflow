@@ -88,7 +88,8 @@ for (const side of ["右", "左"] as const) {
   test(`拖动${side}栏时实时换行，底部和阅读位置保持稳定`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1840, height: 800 });
-    await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench");
+    const presentation = side === "右" ? "&presentation" : "";
+    await page.goto(`/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench${presentation}`);
     await page.getByTestId("side-pane-toggle").click();
     const log = page.getByRole("log", { name: "消息流" });
     const divider = page.getByRole("separator", { name: `调整${side}栏宽度` });

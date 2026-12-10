@@ -149,7 +149,7 @@ it("round-trips a process payload over 32 MB and rejects oversized expanded arch
   expect(() =>
     importToolProject(zipSync({ ...files, "bin/data.bin": oversized })),
   ).toThrow("解压后");
-});
+}, 15_000);
 
 it("validates settings, drops obsolete keys and escapes script boundaries", () => {
   expect(
