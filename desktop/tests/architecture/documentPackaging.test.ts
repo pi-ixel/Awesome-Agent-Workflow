@@ -151,9 +151,10 @@ it("PPTX 属性开关、原位文本和插入入口复用同一编辑路径", ()
   expect(ribbon).toContain("shapeFrameEdits(shape, values, initial)");
   expect(editor.match(/field\.dataset\.inlineText = ""/g)).toHaveLength(1);
   expect(editor).toContain(
-    'addEventListener("aaw:edit-slide-text", (event) => editHere(event, false))',
+    'addEventListener("aaw:edit-slide-text", (event) => editHere(event, false, event.detail))',
   );
   expect(editor).toContain('dispatchEvent(new Event("aaw:edit-slide-text"))');
+  expect(editor).toContain('new CustomEvent("aaw:edit-slide-text", { bubbles: true, detail: offset })');
   expect(editor).toContain("return editHere(e, false)");
   expect(ribbon).toContain("return placeTable(rows, cols)");
   expect(editor).toContain('placeTable($("newTableRows").valueAsNumber');
