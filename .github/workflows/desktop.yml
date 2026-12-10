@@ -278,7 +278,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [workflow, native]
+        suite: [workflow, native, presentation]
     defaults:
       run:
         working-directory: desktop
@@ -312,6 +312,14 @@ jobs:
           workspaces: desktop/workflow-engine-rs -> target
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
+      - name: Cache presentation editor test dependencies
+        if: matrix.suite == 'presentation'
+        uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: desktop-presentation-dev
+          workspaces: desktop/prototypes/presentation -> target
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
       - name: Build workflow engine sidecar
         if: matrix.suite == 'workflow'
         run: npm run workflow:build:debug
@@ -327,12 +335,8 @@ jobs:
         if: matrix.suite == 'native'
         run: npm run ops:fetch -- --test
 
-      - name: Prepare presentation resources
-        if: matrix.suite == 'native'
-        run: npm run presentation:build:debug
-
       - name: Presentation editor tests
-        if: matrix.suite == 'native'
+        if: matrix.suite == 'presentation'
         env:
           RUST_MIN_STACK: '16777216'
         run: cargo test --manifest-path prototypes/presentation/Cargo.toml --locked

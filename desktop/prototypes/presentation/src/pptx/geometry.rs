@@ -1008,7 +1008,7 @@ fn is_offset_shadow(shadow: &crate::document::BackgroundOuterShadowStyle) -> boo
 
 fn single_outer_shadow(
     list: Node<'_, '_>,
-    theme: &SlideTheme,
+    theme: &table_theme::SlideTheme,
     reference: Option<Node<'_, '_>>,
 ) -> Option<crate::document::BackgroundOuterShadowStyle> {
     if list.children().filter(Node::is_element).count() != 1 {
