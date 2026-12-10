@@ -4,15 +4,15 @@ import { fileURLToPath } from "node:url";
 const cwd = fileURLToPath(new URL("..", import.meta.url));
 const ciRelease = process.env.AAW_DESKTOP_CI_RELEASE === "true";
 const workflowArgs = ["scripts/build-workflow-service.mjs"];
-const workflowEnv = { ...process.env };
+const sidecarEnv = { ...process.env };
 if (ciRelease) {
   workflowArgs.push("--locked");
   if (process.env.AAW_WORKFLOW_CACHE_HIT === "true") {
     workflowArgs.push("--cached-release");
   }
-  // 工作流服务有自己的 release 配置，桌面主程序的编译实验不影响它。
-  for (const name of Object.keys(workflowEnv)) {
-    if (name.startsWith("CARGO_PROFILE_RELEASE_")) delete workflowEnv[name];
+  // Rust sidecar 各自使用自己的 release 配置。
+  for (const name of Object.keys(sidecarEnv)) {
+    if (name.startsWith("CARGO_PROFILE_RELEASE_")) delete sidecarEnv[name];
   }
 }
 
@@ -31,8 +31,8 @@ function run(command, args, options = {}) {
 }
 
 const results = await Promise.allSettled([
-  run(process.execPath, workflowArgs, { env: workflowEnv }),
-  run(process.execPath, ["scripts/build-presentation.mjs"]),
+  run(process.execPath, workflowArgs, { env: sidecarEnv }),
+  run(process.execPath, ["scripts/build-presentation.mjs"], { env: sidecarEnv }),
   run("npm run ops:fetch", [], { shell: true }),
   ciRelease
     ? run(process.execPath, ["node_modules/vite/bin/vite.js", "build"])

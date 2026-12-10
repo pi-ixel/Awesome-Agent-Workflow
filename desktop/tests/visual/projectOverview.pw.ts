@@ -75,7 +75,7 @@ for (const theme of ["warm", "dark"]) {
       exact: true,
     });
     await expect(action).toBeEnabled();
-    await expect(art).toHaveAttribute("src", /welcome-fox-3d.*\.png/);
+    await expect(art).toHaveAttribute("src", /welcome-fox-3d.*\.webp/);
     await expect(art).toHaveJSProperty("naturalWidth", 1526);
     await expect(region).toHaveCSS("border-top-width", "0px");
     await expect(

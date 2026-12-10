@@ -147,13 +147,14 @@ jobs:
           set -euo pipefail
           repository="repos/$GITHUB_REPOSITORY"
           if ! runs=$(gh api --method GET "$repository/actions/workflows/desktop.yml/runs" \
-              -f branch=main -f event=push -f status=success -f head_sha="$GITHUB_SHA"); then
-            echo '::notice::Could not look up the main build. Building the tag directly.'
+              -f branch=main -f status=success -f head_sha="$GITHUB_SHA"); then
+            echo '::notice::Could not look up main artifacts. Building the tag directly.'
             exit 0
           fi
           matching=$(jq -r --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
             .workflow_runs[] |
-            select(.event == "push" and .conclusion == "success" and .head_branch == "main"
+            select((.event == "push" or .event == "workflow_dispatch")
+              and .conclusion == "success" and .head_branch == "main"
               and .head_sha == $sha and .head_repository.full_name == $repo) |
             [.id, .run_attempt] | @tsv' <<<"$runs")
           while IFS=$'\t' read -r run_id attempt; do

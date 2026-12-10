@@ -56,7 +56,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
     "plugins/tools/ui/ToolPath.tsx#ToolPath · 内嵌图形",
     "shared/ui/BrandLoading.tsx#BrandLoading · 内嵌图形",
     "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo-rail.svg",
-    "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo.png",
+    "shared/ui/BrandMark.tsx#品牌图形 · ../assets/aaw-logo.webp",
     "shared/ui/Callout.tsx#ToneIcon · 内嵌图形",
     "shared/ui/UiIcon.tsx#UiIcon · <svg>",
     "shared/ui/controls.tsx#Checkbox · 内嵌图形",
@@ -69,7 +69,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
       "page.tsx",
       `import { UiIcon as Shape } from "./UiIcon.tsx";
        import { createElement as make } from "react";
-       import brand from "./aaw-logo.png";
+       import brand from "./aaw-logo.webp";
        function Page() { return <><svg />{make("svg")}{make(Shape)}<Shape /><BrandMark /></>; }`,
     ),
   ).toEqual([
@@ -77,7 +77,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
     "Page · createElement(svg)",
     "Page · 内嵌图形",
     "Page · 内嵌图形",
-    "品牌图形 · ./aaw-logo.png",
+    "品牌图形 · ./aaw-logo.webp",
   ]);
 });
 

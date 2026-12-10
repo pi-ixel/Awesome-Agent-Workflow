@@ -309,7 +309,7 @@
   "shared/ui/BrandLoading.tsx": ["BrandLoading · 内嵌图形"],
   "shared/ui/BrandMark.tsx": [
     "品牌图形 · ../assets/aaw-logo-rail.svg",
-    "品牌图形 · ../assets/aaw-logo.png"
+    "品牌图形 · ../assets/aaw-logo.webp"
   ],
   "shared/ui/BrandOrb.tsx": [
     "BrandOrb · <canvas>",

@@ -1,4 +1,4 @@
-import welcomeFox from "./assets/welcome-fox-3d.png";
+import welcomeFox from "./assets/welcome-fox-3d.webp";
 import "./ProjectWelcomeArt.css";
 
 export function ProjectWelcomeArt() {
