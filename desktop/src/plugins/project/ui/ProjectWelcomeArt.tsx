@@ -7,8 +7,8 @@ export function ProjectWelcomeArt() {
       aria-hidden="true"
       className="project-welcome-art"
       src={welcomeFox}
-      width={1526}
-      height={1031}
+      width={1152}
+      height={778}
       alt=""
       draggable={false}
     />

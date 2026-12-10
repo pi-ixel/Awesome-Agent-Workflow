@@ -76,7 +76,7 @@ for (const theme of ["warm", "dark"]) {
     });
     await expect(action).toBeEnabled();
     await expect(art).toHaveAttribute("src", /welcome-fox-3d.*\.webp/);
-    await expect(art).toHaveJSProperty("naturalWidth", 1526);
+    await expect(art).toHaveJSProperty("naturalWidth", 1152);
     await expect(region).toHaveCSS("border-top-width", "0px");
     await expect(
       region.getByText("在当前项目中开始与 agent 对话。"),
@@ -131,7 +131,7 @@ test("空会话插画在欢迎文字上方，窄窗口仍可输入", async ({ pa
   const brand = hero.getByText("Awesome Agent Workspace");
   const greeting = hero.getByRole("heading", { name: /今天想推进什么/ });
   await expect(art).toBeInViewport();
-  await expect(art).toHaveJSProperty("naturalWidth", 1526);
+  await expect(art).toHaveJSProperty("naturalWidth", 1152);
   await expect(brand).toBeVisible();
   await expect(greeting).toBeVisible();
   const bounds = (await art.boundingBox())!;
@@ -167,7 +167,7 @@ test("添加项目和新建会话空态的插画与输入框上方同尺寸", as
   ] as const) {
     await page.setViewportSize({ width, height });
     await page.goto(`${fixture}?send-morph`);
-    await expect(art).toHaveJSProperty("naturalWidth", 1526);
+    await expect(art).toHaveJSProperty("naturalWidth", 1152);
     const composerArt = (await art.boundingBox())!;
 
     for (const [view, action] of [
@@ -176,7 +176,7 @@ test("添加项目和新建会话空态的插画与输入框上方同尺寸", as
     ]) {
       await page.goto(`${fixture}?right-panel&workbench&${view}`);
       await expect(art).toBeInViewport();
-      await expect(art).toHaveJSProperty("naturalWidth", 1526);
+      await expect(art).toHaveJSProperty("naturalWidth", 1152);
       await expect(
         page.getByRole("button", { name: action, exact: true }),
       ).toBeInViewport();
