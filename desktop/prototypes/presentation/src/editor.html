@@ -372,17 +372,40 @@
       display: grid;
       --slide-list-width: clamp(150px, calc(var(--editor-viewport-width) * .16), 218px);
       --inspector-width: 288px;
-      grid-template-columns: var(--collapsed-slide-list-width, var(--slide-list-width)) minmax(0, 1fr) var(--inspector-width);
+      grid-template-columns: var(--collapsed-slide-list-width, var(--slide-list-width)) minmax(0, 1fr) var(--docked-inspector-width, var(--inspector-width));
       min-height: 0;
     }
-    .layout:has(> .inspector[hidden]) {
-      --inspector-width: 0px;
+    .layout:not([data-pptx-drawers]):has(> .inspector[hidden]),
+    .layout[data-inspector-docked="false"] {
+      --docked-inspector-width: 0px;
+    }
+    .layout[data-pptx-drawers] { position: relative; overflow: hidden; }
+    .layout[data-pptx-drawers] > .center { grid-column: 2; grid-row: 1; }
+    .layout[data-pptx-drawers] > [data-pptx-drawer] {
+      position: absolute;
+      inset-block: 0;
+      z-index: 2;
+      contain: layout paint;
+      will-change: translate;
+    }
+    .layout[data-pptx-drawers] > [data-pptx-drawer][hidden] {
+      display: block !important;
+      visibility: hidden;
+    }
+    .layout[data-pptx-drawers] > [data-pptx-drawer="right"][hidden] { display: grid !important; }
+    .layout[data-pptx-drawers] > [data-pptx-drawer="left"] {
+      inset-inline-start: 0;
+      width: var(--slide-list-width);
+    }
+    .layout[data-pptx-drawers] > [data-pptx-drawer="right"] {
+      inset-inline-end: 0;
+      width: calc(var(--inspector-width) - 6px);
     }
     main[data-desktop-editor] .layout[data-thumbnails-collapsed] {
       --collapsed-slide-list-width: 0px;
     }
     .layout[data-thumbnails-collapsed] > .center { grid-column: 2; grid-row: 1; }
-    .layout[data-thumbnails-collapsed] > .inspector { grid-column: 3; grid-row: 1; }
+    .layout[data-thumbnails-collapsed]:not([data-pptx-drawers]) > .inspector { grid-column: 3; grid-row: 1; }
     aside {
       padding: 16px 12px;
       overflow: auto;
@@ -430,21 +453,40 @@
       margin: 0;
     }
     #inspectorSections .inspector-tabs button { min-width: 68px; padding-block: 3px; }
-    #inspectorSections .inspector-tabs button[aria-pressed="true"] {
-      background: var(--editor-panel);
-      border: 1px solid var(--editor-line);
-    }
-    #inspectorSections .inspector-categories button { position: relative; min-height: 38px; white-space: nowrap; }
+    .inspector-tabs, .inspector-categories, .toolbar-tabs:has(> .inspector-selection-marker) { position: relative; isolation: isolate; }
+    #inspectorSections :is(.inspector-tabs,.inspector-categories) button { position: relative; }
+    #inspectorSections .inspector-categories button { min-height: 38px; white-space: nowrap; }
     .inspector-categories button[aria-pressed="true"] { font-weight: 600; }
-    .inspector-categories button[aria-pressed="true"]::after {
+    .inspector-selection-marker {
+      position: absolute;
+      inset-inline-start: 0;
+      width: 1px;
+      transform-origin: left center;
+      pointer-events: none;
+      z-index: -1;
+    }
+    .inspector-tabs .inspector-selection-marker {
+      inset-block: 2px;
+      border-radius: var(--editor-radius-control);
+    }
+    .inspector-selection-marker::after {
       content: "";
       position: absolute;
-      inset: auto 25% 0;
-      height: 2px;
+      inset: 0;
       background: var(--editor-ink);
     }
+    .inspector-tabs .inspector-selection-marker::after {
+      inset: 0 auto 0 0;
+      width: 68px;
+      border-radius: var(--editor-radius-control);
+      border: 1px solid var(--editor-line);
+      background: var(--editor-panel);
+      transform: scaleX(calc(1 / 68));
+      transform-origin: left center;
+    }
+    :is(.inspector-categories, .toolbar-tabs) > .inspector-selection-marker { inset-block-end: 0; height: 2px; }
     #inspectorSections { min-width: 0; overflow-wrap: anywhere; }
-    main[data-desktop-editor] .inspector:not([hidden]):has(#inspectorBody) {
+    main[data-desktop-editor] .inspector:is(:not([hidden]), [data-pptx-drawer]):has(#inspectorBody) {
       display: grid;
       grid-template-rows: auto minmax(0, 1fr);
       overflow: hidden;
@@ -1070,7 +1112,6 @@
     }
     main[data-desktop-editor]:not([data-read-only]) .toolbar-tabs button[aria-pressed="true"] {
       border-color: transparent;
-      border-bottom: 2px solid var(--editor-ink);
       font-weight: 600;
     }
     main[data-desktop-editor]:not([data-read-only]) .toolbar-tabs button:hover {
@@ -2442,7 +2483,8 @@
         grid-template-columns: var(--collapsed-slide-list-width, 68px) minmax(0, 1fr);
         overflow: auto;
       }
-      .inspector, .layout[data-thumbnails-collapsed] > .inspector {
+      .layout:not([data-pptx-drawers]) > .inspector,
+      .layout[data-thumbnails-collapsed]:not([data-pptx-drawers]) > .inspector {
         grid-column: 1/-1;
         grid-row: 2;
         overflow: visible;
@@ -2479,8 +2521,23 @@
         grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
         overflow: hidden;
       }
-      main[data-desktop-editor] .layout:has(> .inspector[hidden]) {
+      main[data-desktop-editor] .layout:not([data-pptx-drawers]):has(> .inspector[hidden]),
+      main[data-desktop-editor] .layout[data-inspector-docked="false"] {
         grid-template-rows: minmax(0, 1fr);
+      }
+      main[data-desktop-editor] .layout[data-pptx-drawers] {
+        --slide-list-width: 68px;
+      }
+      .layout[data-pptx-drawers] > [data-pptx-drawer="left"] {
+        inset-block-end: 40%;
+      }
+      .layout[data-pptx-drawers][data-inspector-docked="false"] > [data-pptx-drawer="left"] {
+        inset-block-end: 0;
+      }
+      .layout[data-pptx-drawers] > [data-pptx-drawer="right"] {
+        inset-block-start: 60%;
+        inset-inline: 0;
+        width: auto;
       }
       main[data-desktop-editor] .center {
         min-height: 0;
@@ -2545,6 +2602,7 @@
   </style>
   <template id="desktopToolbar">
     <div class="toolbar-tabs">
+      <span class="inspector-selection-marker" aria-hidden="true"></span>
       <button type="button" data-tools="startTools" aria-pressed="true" aria-controls="startTools">开始</button>
       <button type="button" data-tools="insertTools" aria-pressed="false" tabindex="-1" aria-controls="insertTools">插入</button>
       <button type="button" data-tools="viewTools" aria-pressed="false" tabindex="-1" aria-controls="viewTools">视图</button>
@@ -4030,10 +4088,12 @@
         <div id="inspectorSections" hidden>
           <div class="inspector-navigation">
           <div class="inspector-tabs" role="group" aria-label="属性类型">
+            <span class="inspector-selection-marker" aria-hidden="true"></span>
             <button type="button" data-inspector-kind="shape">形状</button>
             <button type="button" data-inspector-kind="text">文本</button>
           </div>
           <div class="inspector-categories" role="group" aria-label="形状属性分类">
+            <span class="inspector-selection-marker" aria-hidden="true"></span>
             <button type="button" data-inspector-panel="paint">填充与边框</button>
             <button type="button" data-inspector-panel="effects">效果</button>
             <button type="button" data-inspector-panel="frame">大小与位置</button>
@@ -26950,8 +27010,11 @@
       setCanvasTextMode(canvasTextTarget === null ? selected : null);
     function updateInspector() {
       refreshHomeRibbon();
+      syncInspectorVisibility();
+    }
+    function syncInspectorVisibility() {
       const open = !readOnly && inspectorOpen;
-      $("inspector").hidden = !open;
+      if (!desktopEditing) $("inspector").hidden = !open;
       $("toggleInspector").setAttribute("aria-expanded", String(open));
       updateFooterToggle($("footerInspector"), open, "关闭属性栏", "打开属性栏");
       $("selectionProperties").setAttribute("aria-expanded", String(open));
@@ -26959,7 +27022,8 @@
     }
     function setInspectorOpen(open) {
       inspectorOpen = open;
-      updateInspector();
+      if (desktopEditing) moveInspector(open);
+      syncInspectorVisibility();
     }
     $("toggleInspector").onclick = $("footerInspector").onclick = () => setInspectorOpen(!inspectorOpen);
     $("showObjects").onclick = () => {
@@ -30509,6 +30573,50 @@
       button.dataset.hint = label;
     }
     const layout = editorRoot.querySelector(".layout");
+    let moveInspector;
+    function createPptxDrawer(panel, side, trigger, setDocked) {
+      const motion = matchMedia("(prefers-reduced-motion: reduce)");
+      const offscreen = side === "left" ? "-100%" : "100%";
+      let open = !panel.hidden;
+      let animation;
+      panel.dataset.pptxDrawer = side;
+      const settle = () => {
+        panel.hidden = !open;
+        setDocked(open);
+        panel.style.translate = "";
+      };
+      motion.addEventListener("change", () => {
+        if (!motion.matches || !animation) return;
+        animation.cancel();
+        animation = undefined;
+        settle();
+      });
+      return (next) => {
+        if (next === open) return;
+        if (!next && panel.contains(document.activeElement)) trigger.focus({ preventScroll: true });
+        const from = panel.hidden ? offscreen : getComputedStyle(panel).translate;
+        animation?.cancel();
+        animation = undefined;
+        open = next;
+        panel.inert = !open;
+        if (motion.matches) {
+          settle();
+          return;
+        }
+        panel.hidden = false;
+        const to = open ? "0px" : offscreen;
+        panel.style.translate = to;
+        const current = panel.animate([{ translate: from === "none" ? "0px" : from }, { translate: to }],
+          { duration: 180, easing: "cubic-bezier(.2,.75,.25,1)" });
+        animation = current;
+        current.onfinish = () => {
+          if (animation !== current) return;
+          animation = undefined;
+          settle();
+        };
+      };
+    }
+
     if (desktopOrigin !== null) {
       editorRoot.append(editorRoot.querySelector(".editor-footer"));
       $("footerPages").hidden = $("footerView").hidden = $("footerFitCanvas").hidden = false;
@@ -30520,10 +30628,27 @@
       })) {
         $(id).append(ribbonIcon(icon));
       }
-      $("toggleThumbnails").onclick = () => {
-        const collapsed = layout.toggleAttribute("data-thumbnails-collapsed");
-        $("slideList").hidden = collapsed;
-        updateFooterToggle($("toggleThumbnails"), !collapsed, "收起缩略图", "展开缩略图");
+      const thumbnails = $("toggleThumbnails");
+      const setThumbnailsDocked = (open) => {
+        layout.toggleAttribute("data-thumbnails-collapsed", !open);
+      };
+      let moveThumbnails = (open) => {
+        setThumbnailsDocked(open);
+        $("slideList").hidden = !open;
+      };
+      if (desktopEditing) {
+        layout.dataset.pptxDrawers = "";
+        layout.dataset.inspectorDocked = "false";
+        moveThumbnails = createPptxDrawer($("slideList"), "left", thumbnails, setThumbnailsDocked);
+        moveInspector = createPptxDrawer($("inspector"), "right", $("footerInspector"), (open) => {
+          layout.dataset.inspectorDocked = String(open);
+        });
+      }
+      updateFooterToggle(thumbnails, true, "收起缩略图", "展开缩略图");
+      thumbnails.onclick = () => {
+        const open = thumbnails.getAttribute("aria-expanded") !== "true";
+        moveThumbnails(open);
+        updateFooterToggle(thumbnails, open, "收起缩略图", "展开缩略图");
       };
     }
     const slideToolbar = document.querySelector(".center nav");
@@ -30568,6 +30693,7 @@
       installInspector();
     }
     const toolCategories = [...slideToolbar.querySelectorAll("[data-tools]")];
+    const toolbarTabs = slideToolbar.querySelector(".toolbar-tabs");
     const selectedToolRow = () => slideToolbar
       .querySelector("[data-current-tool-group]").closest(".toolbar-row");
     function updateToolScroll() {
@@ -30583,6 +30709,7 @@
           category.tabIndex = active ? 0 : -1;
           $(category.dataset.tools).toggleAttribute("data-current-tool-group", active);
         }
+        if (desktopEditing) moveSelectionMarker(toolbarTabs, true);
         selectedToolRow().scrollLeft = 0;
         updateToolScroll();
       };
@@ -30608,7 +30735,11 @@
       };
     }
     slideToolbar.addEventListener("scroll", updateToolScroll, true);
-    const toolResize = new ResizeObserver(updateToolScroll);
+    const toolResize = new ResizeObserver(() => {
+      updateToolScroll();
+      if (desktopEditing) moveSelectionMarker(toolbarTabs, false);
+    });
+    if (desktopEditing) toolResize.observe(toolbarTabs);
     toolResize.observe(slideToolbar);
     for (const category of toolCategories) toolResize.observe($(category.dataset.tools));
     slideToolbar.addEventListener(

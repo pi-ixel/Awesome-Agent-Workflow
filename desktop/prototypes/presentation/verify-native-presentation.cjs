@@ -324,6 +324,15 @@ async function run() {
     main.on("console", (message) => {
       if (message.type() === "error") errors.push(message.text());
     });
+    if (mode === "--workbench-selection-motion" && process.env.AAW_MOTION_TEST_FRONTEND) {
+      await main.route(origin + "/**", async (route) => {
+        const destination = new URL(route.request().url());
+        const frontend = new URL(process.env.AAW_MOTION_TEST_FRONTEND);
+        assert.equal(frontend.hostname, "127.0.0.1");
+        destination.host = frontend.host;
+        await route.fulfill({ response: await route.fetch({ url: destination.href }) });
+      });
+    }
     const fixtureUrl = origin + "/tests/visual/optimization.html?native&workbench";
     await main.waitForURL(url => url.protocol !== "about:", { waitUntil: "domcontentloaded", timeout: 20000 });
     await main.goto(fixtureUrl);
@@ -542,6 +551,25 @@ async function run() {
       console.log(JSON.stringify({ work, ...result }));
       assert.ok(result.rounds.every(({ budget }) =>
         budget.frames && budget.cpu && budget.privateMemory), "拖动性能未达到验收门槛");
+      return;
+    }
+    if (mode === "--ribbon-motion") {
+      const { verifyRibbonMotion } = require("./verify-panel-motion.cjs");
+      await verifyRibbonMotion(main, editor);
+      assert.equal(digest(), initial);
+      console.log("PPTX 功能区下划线、键盘切换与减少动态效果已验证");
+      return;
+    }
+    if (mode === "--panel-motion") {
+      const { verifyPanelMotion } = require("./verify-panel-motion.cjs");
+      await verifyPanelMotion({ main, browser, editor, project, desktopPid: child.pid });
+      assert.equal(digest(), initial);
+      return;
+    }
+    if (mode === "--workbench-selection-motion") {
+      const { verifyWorkbenchSelection } = require("./verify-panel-motion.cjs");
+      await verifyWorkbenchSelection({ main, browser, editor, desktopPid: child.pid, origin, filename });
+      assert.equal(digest(), initial);
       return;
     }
     if (mode === "--template-navigation") {

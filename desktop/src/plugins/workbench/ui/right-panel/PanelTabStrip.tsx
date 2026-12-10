@@ -1,3 +1,4 @@
+import { useSlidingSelection } from "../../../../shared/ui/controls/useSlidingSelection.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { ActionButton, keyboardFocusClass } from "../../../../shared/ui/controls.tsx";
@@ -140,6 +141,7 @@ function PanelTabTrigger({
         aria-selected={active}
         tabIndex={active ? 0 : -1}
         data-side-pane-tab-id={tab.id}
+        data-selection-key={tab.id}
         data-active={active ? "" : undefined}
         data-hint={tooltip ?? title}
         className={`${TAB_TRIGGER_CLASS}${
@@ -250,9 +252,10 @@ function PanelTabTrigger({
 
 export function PanelTabStrip({
   project,
+  visible,
 }: {
   readonly project: string;
-  /** 与 ProjectPanel 同参；aside hidden 时按钮本就不可交互，仅作 API 对齐。 */
+  /** 右栏隐藏时暂停选中底色动画。 */
   readonly visible: boolean;
 }) {
   const workbenchLayout = useWorkbenchLayout();
@@ -418,6 +421,7 @@ export function PanelTabStrip({
     dx: number;
     width: number;
   } | null>(null);
+  const selection = useSlidingSelection(panel?.active, project, visible && !tabDrag);
   const tabDragRef = useRef<{
     id: string;
     from: number;
@@ -598,7 +602,7 @@ export function PanelTabStrip({
             role="tablist"
             aria-label="内容标签"
             data-side-pane-tabs-content=""
-            className="flex w-full gap-1 py-2.5"
+            className="relative isolate flex w-full gap-1 py-2.5"
             onKeyDown={(event) => {
               const { target, key } = event;
               if (!(target instanceof HTMLElement) || !target.dataset.sidePaneTabId ||
@@ -625,6 +629,7 @@ export function PanelTabStrip({
               Array.from(triggers).find(trigger => trigger.dataset.sidePaneTabId === tab.id)?.focus();
             }}
           >
+            <span ref={selection} hidden aria-hidden="true" className="selection-slide bg-tab-selected" />
             {tabs.map((tab, index) => {
               const isDragged = tabDrag?.id === tab.id;
               let dragTransform: string | null = null;

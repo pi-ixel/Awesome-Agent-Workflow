@@ -1664,3 +1664,15 @@ html.theme-warm {
 :root.theme-transitioning::view-transition-new(root) {
   z-index: 9999;
 }
+
+/* 选中底色独立合成，行和标签本身不参与位移。 */
+.selection-slide {
+  position: absolute;
+  z-index: -1;
+  border-radius: var(--radius-control);
+  pointer-events: none;
+  transform-origin: top left;
+}
+[data-selection-sliding] {
+  background-color: transparent !important;
+}
