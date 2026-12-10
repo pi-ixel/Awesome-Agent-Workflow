@@ -530,11 +530,8 @@ async fn create_native_tab(
     #[cfg(windows)]
     let directory = super::profile::tab_directory(app, session_id)?;
     #[cfg(windows)]
-    let expected_profile = if cfg!(feature = "webview2-profile-ci") && directory != super::profile::directory(app)? {
-        "Default"
-    } else {
-        super::profile::NAME
-    };
+    let shares_site_profile =
+        !cfg!(feature = "webview2-profile-ci") || directory == super::profile::directory(app)?;
     #[cfg(windows)]
     let initial_url = "about:blank";
     #[cfg(not(windows))]
@@ -585,9 +582,17 @@ async fn create_native_tab(
     #[cfg(windows)]
     let builder = {
         let builder = builder.data_directory(directory.clone());
-        let builder = if expected_profile == super::profile::NAME { builder.webview2_profile_name(expected_profile.into()) } else { builder };
+        let builder = if shares_site_profile {
+            builder.profile_identifier(*super::profile::ID.as_bytes())
+        } else {
+            builder
+        };
         #[cfg(feature = "webview2-profile-ci")]
-        let builder = if super::bench::simulate_bad_profile(Some("Default")) { builder.webview2_profile_name("wrong-profile".into()) } else { builder };
+        let builder = if super::bench::simulate_bad_profile() {
+            builder.profile_identifier([0xff; 16])
+        } else {
+            builder
+        };
         if is_local_preview {
             builder.initialization_script(super::preview::LINK_SCRIPT)
         } else {
@@ -661,9 +666,13 @@ async fn create_native_tab(
         created.hide().map_err(|error| error.to_string())?;
         #[cfg(windows)]
         {
-            super::webview2::verify_profile(&created, expected_profile.into(), directory).await?;
+            if shares_site_profile {
+                super::profile::verify(app, &created).await?;
+            } else {
+                super::webview2::verify_profile(&created, "Default".into(), directory).await?;
+            }
             super::profile::initialize(app, &created).await?;
-            if expected_profile == super::profile::NAME {
+            if shares_site_profile {
                 super::w3_session::restore_for_navigation(app, &created).await;
                 if super::webview2::observe_w3_cookies(app, &created).await.is_err() {
                     crate::diagnostics::log("warn", "w3-session", "安装浏览器 W3 更新监听失败", serde_json::json!({}));

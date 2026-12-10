@@ -988,7 +988,7 @@ async function prepareIsolatedWindow(handoff) {
     await run(
       "cargo",
       [
-        "rustc",
+        "build",
         ...(crashRecovery || lifecycle
           ? ["--features", "migration-smoke"]
           : []),
@@ -997,11 +997,6 @@ async function prepareIsolatedWindow(handoff) {
         "cordis_native_smoke",
         "-j",
         "2",
-        "--",
-        "-C",
-        "link-arg=/MANIFEST:EMBED",
-        "-C",
-        "link-arg=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'",
       ],
       {
         cwd: path.resolve("src-tauri"),

@@ -622,7 +622,7 @@ async fn renew(app: &AppHandle, epoch: u64) -> Result<(), String> {
                 WebviewUrl::External(Url::parse("about:blank").map_err(|_| "W3_URL_INVALID")?),
             )
             .data_directory(profile::directory(app)?)
-            .webview2_profile_name(profile::NAME.into())
+            .profile_identifier(*profile::ID.as_bytes())
             .visible(false)
             .skip_taskbar(true)
             .on_navigation(move |url| {
