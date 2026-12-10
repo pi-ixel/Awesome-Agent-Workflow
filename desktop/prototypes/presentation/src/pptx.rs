@@ -1,6 +1,7 @@
 mod background_effect;
 pub(crate) mod chart;
 mod create;
+pub(crate) mod drawing_color;
 mod geometry;
 pub(crate) use geometry::{CustomCommands, CustomGeometry, CustomNodeEdit, FreeformPath};
 mod group;
@@ -301,7 +302,7 @@ fn read_scene(
     root: Node<'_, '_>,
     defaults: Option<Node<'_, '_>>,
     text_flows: &std::collections::BTreeSet<&str>,
-    warnings: &mut Vec<String>,
+    issues: &mut Vec<(Option<String>, String)>,
     bullet_assets: &mut std::collections::BTreeMap<String, Picture>,
 ) -> Result<ParsedScene> {
     let tree = named(root, "spTree").context("缺少对象树")?;
@@ -406,6 +407,7 @@ fn read_scene(
         if is_empty_graphic_slot(sp) {
             continue;
         }
+        let mut warn = |reason: String| issues.push((id(path, sp).ok(), reason));
         match sp.tag_name().name() {
             "graphicFrame" if named(sp, "tbl").is_some() => {
                 tables.push(table::read(
@@ -422,13 +424,13 @@ fn read_scene(
             "graphicFrame" if chart::reference(sp).is_some() => {
                 match chart::read_frame(z, path, sp, layer, &theme) {
                     Ok(chart) => shapes.push(chart),
-                    Err(error) => warnings.push(format!("{path} {error}")),
+                    Err(error) => warn(error.to_string()),
                 }
                 continue;
             }
             "sp" | "pic" | "cxnSp" => {}
             other => {
-                warnings.push(format!("{path} 包含暂未呈现的对象 {other}"));
+                warn(format!("包含暂未呈现的对象 {other}"));
                 continue;
             }
         }
@@ -467,7 +469,7 @@ fn read_scene(
                         if media.is_some() {
                             None
                         } else {
-                            warnings.push(format!("{path} 中的图片资源不存在"));
+                            warn("图片资源不存在".into());
                             continue;
                         }
                     } else {
@@ -476,7 +478,7 @@ fn read_scene(
                 }
                 Err(_) if media.is_some() => None,
                 Err(e) => {
-                    warnings.push(format!("{path} 中的图片暂不可编辑：{e}"));
+                    warn(format!("图片暂不可编辑：{e}"));
                     continue;
                 }
             }
@@ -495,7 +497,7 @@ fn read_scene(
             {
                 continue;
             }
-            warnings.push(format!("{path} 使用继承布局"));
+            warn("使用继承布局".into());
             continue;
         };
         let transform = frames().next().unwrap_or(sp);
@@ -516,6 +518,7 @@ fn read_scene(
         let textbox = named(sp, "cNvSpPr")
             .and_then(|n| n.attribute("txBox"))
             .is_some_and(|v| matches!(v, "1" | "true"));
+        let mut geometry_supported = true;
         let geometry =
             if !textbox && picture.is_none() && media.is_none() && named(sp, "ph").is_none() {
                 match geometry::read(
@@ -529,7 +532,8 @@ fn read_scene(
                 ) {
                     Ok(model) => model,
                     Err(error) => {
-                        warnings.push(format!("{path} {error}"));
+                        warn(error.to_string());
+                        geometry_supported = false;
                         None
                     }
                 }
@@ -568,7 +572,7 @@ fn read_scene(
             && paragraphs[0].runs[0].editable;
         let plain_flow =
             (plain && !text_flows.contains(shape_id.as_str())).then(|| paragraphs.pop().unwrap());
-        let editable = picture.is_some()
+        let editable = geometry_supported && (picture.is_some()
             || media.is_some()
             || geometry.is_some()
             || (ph.is_some() && seed_text && plain_flow.is_some())
@@ -576,7 +580,7 @@ fn read_scene(
                 runs.len() == 1
             } else {
                 paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.editable)
-            };
+            });
         use show_action::Trigger;
         let show_action = show_action::read(sp, &action_targets, Trigger::Click);
         let show_hover_action = show_action::read(sp, &action_targets, Trigger::Hover);
@@ -1711,9 +1715,11 @@ pub fn read(bytes: &[u8], text_flows: &std::collections::BTreeSet<&str>) -> Resu
     let (masters, layouts, mut themes) =
         layout::catalog(&mut z, &presentation, &mut bullet_pictures)?;
     let mut warnings = Vec::new();
+    let mut import_restrictions = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
     for SlidePart { path, .. } in paths {
         let xml = part(&mut z, &path)?;
         let d = Document::parse(&xml)?;
+        let mut issues = Vec::new();
         let ParsedScene {
             scene:
                 TemplateScene {
@@ -1731,9 +1737,16 @@ pub fn read(bytes: &[u8], text_flows: &std::collections::BTreeSet<&str>) -> Resu
             d.root_element(),
             defaults,
             text_flows,
-            &mut warnings,
+            &mut issues,
             &mut bullet_pictures,
         )?;
+        for (object, reason) in issues {
+            import_restrictions.entry(path.clone()).or_default().insert(object);
+            let warning = format!("{path} {reason}");
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
         let theme_part = theme.palette.as_ref().map(|(part, palette)| {
             themes
                 .entry(part.clone())
@@ -1810,6 +1823,7 @@ pub fn read(bytes: &[u8], text_flows: &std::collections::BTreeSet<&str>) -> Resu
         show_properties,
         bullet_pictures,
         warnings,
+        import_restrictions,
         themes,
         masters,
         layouts,
@@ -2364,4 +2378,81 @@ pub fn save(
     }
     ensure!(applied == edits.len(), "对象定位失败");
     Ok(out.finish()?.into_inner())
+}
+
+pub(crate) fn verify_imported_content(
+    source: &[u8],
+    candidate: &[u8],
+    restrictions: &std::collections::BTreeMap<String, std::collections::BTreeSet<Option<String>>>,
+) -> Result<()> {
+    if restrictions.is_empty() {
+        return Ok(());
+    }
+    let mut source = ZipArchive::new(Cursor::new(source))?;
+    let mut candidate = ZipArchive::new(Cursor::new(candidate))?;
+    for (path, objects) in restrictions {
+        let before = part(&mut source, path)?;
+        let after = part(&mut candidate, path)?;
+        let raw_before = Document::parse(&before)?;
+        let raw_after = Document::parse(&after)?;
+        let mut relation_ids = std::collections::BTreeSet::new();
+        for target in objects {
+            if let Some(target) = target {
+                let local = target.split_once('#').context("无效的对象标识")?.1;
+                let find = |doc: &Document<'_>| {
+                    doc.descendants()
+                        .find(|node| node.has_tag_name((insert::P, "cNvPr")) && node.attribute("id") == Some(local))?
+                        .parent()?.parent().map(|node| node.range())
+                };
+                let left = find(&raw_before).context("找不到原始对象")?;
+                let right = find(&raw_after).context("保存结果缺少受保护的对象")?;
+                ensure!(before[left.clone()] == after[right], "保存结果改写了受保护的对象 {target}");
+                relation_ids.extend(raw_before.descendants()
+                    .filter(|node| left.contains(&node.range().start))
+                    .flat_map(|node| node.attributes())
+                    .filter(|attr| attr.namespace() == Some(R))
+                    .map(|attr| attr.value()));
+            } else {
+                ensure!(before == after, "保存结果改写了受保护的页面 {path}");
+                relation_ids.extend(raw_before.descendants()
+                    .flat_map(|node| node.attributes())
+                    .filter(|attr| attr.namespace() == Some(R))
+                    .map(|attr| attr.value()));
+            }
+        }
+        if relation_ids.is_empty() {
+            continue;
+        }
+        let (dir, file) = path.rsplit_once('/').context("无效的页面部件路径")?;
+        let rels = format!("{dir}/_rels/{file}.rels");
+        let get = |zip: &mut ZipArchive<Cursor<&[u8]>>| {
+            if zip.index_for_name(&rels).is_some() { part(zip, &rels) } else { Ok("<Relationships/>".into()) }
+        };
+        let left = get(&mut source)?;
+        let right = get(&mut candidate)?;
+        let read = |xml: &str| -> Result<std::collections::BTreeMap<String, (String, String, String)>> {
+            Ok(Document::parse(xml)?.root_element().children().filter_map(|node| {
+                let id = node.attribute("Id")?;
+                relation_ids.contains(id).then(|| (
+                    id.into(),
+                    (node.attribute("Type").unwrap_or_default().into(),
+                     node.attribute("Target").unwrap_or_default().into(),
+                     node.attribute("TargetMode").unwrap_or_default().into()),
+                ))
+            }).collect())
+        };
+        let left = read(&left)?;
+        ensure!(left == read(&right)?, "保存结果改写了受保护的页面关系 {path}");
+        for (kind, target, mode) in left.values() {
+            if mode != "External" {
+                let resource = remove::target(path, target)?;
+                let signature = |zip: &mut ZipArchive<Cursor<&[u8]>>| {
+                    let item = zip.by_name(&resource).ok()?;
+                    if kind.ends_with("/slide") { Some((0, 0)) } else { Some((item.crc32(), item.size())) }
+                };
+                ensure!(signature(&mut source) == signature(&mut candidate), "保存结果改写了受保护的资源 {resource}");
+            }
+        }
+    }
+    Ok(())
 }

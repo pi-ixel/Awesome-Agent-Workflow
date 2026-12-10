@@ -97,7 +97,6 @@ impl Draft {
         sound: Option<TransitionSoundEdit>,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         let page = self.transition_slide(slide)?;
         ensure!(page.transition_version == version, "转场已更新，请重新读取");
         let before = page.transition.clone();

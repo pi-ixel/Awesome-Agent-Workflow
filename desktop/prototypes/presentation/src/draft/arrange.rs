@@ -98,7 +98,6 @@ impl Draft {
         arrangement: Arrangement,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(self.rev == version, "草稿已更改，请重新读取");
         if matches!(arrangement, Arrangement::Nudge { .. }) {
             ensure!(ids.is_some_and(|ids| !ids.is_empty()), "请选择要微移的对象");

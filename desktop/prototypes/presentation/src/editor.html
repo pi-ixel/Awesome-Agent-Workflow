@@ -5003,10 +5003,14 @@
     let composing = false;
     document.addEventListener("compositionstart", () => { composing = true; }, true);
     document.addEventListener("compositionend", () => { composing = false; }, true);
+    function pageHasEditRestrictions() {
+      const deck = state.deck;
+      return Boolean(deck.editRestrictions?.[deck.slides[page]?.id]?.length);
+    }
     function presentationStatus() {
       const d = state.deck;
       return d.warnings.length
-        ? "只读 · " + d.warnings.join(" · ")
+        ? "兼容性提示 · " + d.warnings.join(" · ")
         : readOnly
           ? ""
           : "本机草稿";
@@ -5021,7 +5025,8 @@
       $("saveCopy").disabled = agentEditing;
       $("undo").disabled = agentEditing || !state.history.some((batch) => !batch.undone);
       $("redo").disabled = agentEditing || state.redoTarget == null;
-      $("addSlide").disabled = $("copySlide").disabled = agentEditing || !!state.deck.warnings.length;
+      $("addSlide").disabled = agentEditing;
+      $("copySlide").disabled = agentEditing || pageHasEditRestrictions();
       for (const id of ["inspector", "speakerNotesPanel", "insertTools", "pageTools", "designTools", "objectTools"])
         $(id).inert = agentEditing;
       $("info").hidden = desktopEditing && !agentEditing;
@@ -18954,7 +18959,6 @@
             if (agentEditing || handingOff) return;
             if (
               !s.editable ||
-              state.deck.warnings.length ||
               regionMode ||
               x.querySelector("input") ||
               canvasTextTarget === s.id
@@ -19068,7 +19072,7 @@
               editHere(e);
             }
           };
-          if (!s.cell && s.editable && !state.deck.warnings.length) {
+          if (!s.cell && s.editable) {
             if (s.endpoints)
               attachConnector(
                 x,
@@ -19144,7 +19148,7 @@
           outline(table.id, view.bounds, view.rotation);
         }
       }
-      if (focus?.transform && !regionMode && !state.deck.warnings.length) {
+      if (focus?.transform && !regionMode) {
         const shown = placement(focus).transform;
         const world = shown.bounds.map((value) => value / emuPerPixel);
         const [x, y, w, h] = world;
@@ -19388,8 +19392,7 @@
     function editShowAction(shape) {
       const editor = $("showActionEditor");
       const clickForm = editor.querySelector("form");
-      editor.hidden = !(shape?.can_edit_show_action || shape?.can_edit_show_hover_action)
-        || !!state.deck.warnings.length;
+      editor.hidden = !(shape?.can_edit_show_action || shape?.can_edit_show_hover_action);
       if (editor.hidden) return;
       let hoverForm = editor.querySelector("[data-hover-action-form]");
       if (!hoverForm) {
@@ -19482,7 +19485,7 @@
       if (!targets.length) return;
       const group = document.createElement("fieldset");
       group.className = "arrow-controls paint-controls";
-      group.disabled = !shape.editable || !!state.deck.warnings.length;
+      group.disabled = !shape.editable;
       const legend = document.createElement("legend");
       legend.textContent = "轮廓圆弧";
       const label = document.createElement("label");
@@ -19601,7 +19604,7 @@
       if (!targets.length) return;
       const group = document.createElement("fieldset");
       group.className = "arrow-controls paint-controls";
-      group.disabled = !shape.editable || !!state.deck.warnings.length;
+      group.disabled = !shape.editable;
       const legend = document.createElement("legend");
       legend.textContent = "轮廓控制点";
       group.append(legend);
@@ -19658,7 +19661,7 @@
       if (!paths) return;
       const group = document.createElement("fieldset");
       group.className = "arrow-controls paint-controls";
-      group.disabled = !shape.editable || !!state.deck.warnings.length;
+      group.disabled = !shape.editable;
       const legend = document.createElement("legend");
       legend.textContent = "轮廓节点";
       const names = { moveTo: "起点", lnTo: "直线", quadBezTo: "二次曲线",
@@ -19743,7 +19746,7 @@
       editor.replaceChildren();
       if (!geometry) return;
       if (!shape.placeholder && !shape.picture && !shape.endpoints && editableShapePresets.has(geometry.kind)) {
-        const select = shapePresetPicker(geometry.kind, !shape.editable || !!state.deck.warnings.length);
+        const select = shapePresetPicker(geometry.kind, !shape.editable);
         select.onchange = action(async () => {
           try {
             await change({ op: "set", changes: [{
@@ -19758,7 +19761,7 @@
         editor.append(label);
       }
       if (geometry.textBody && geometry.route?.length) {
-        editor.append(shapeGuideControls(shape, !shape.editable || !!state.deck.warnings.length, guides =>
+        editor.append(shapeGuideControls(shape, !shape.editable || !shape.editable, guides =>
           action(() => change({
             op: "set",
             changes: [{
@@ -19820,7 +19823,7 @@
       ]) {
         const group = document.createElement("fieldset");
         group.className = "arrow-controls paint-controls";
-        group.disabled = !shape.editable || !!state.deck.warnings.length;
+        group.disabled = !shape.editable;
         const sectionTitle = inspectorPaint && property === "stroke" ? "边框" : title;
         if (inspectorPaint) {
           group.classList.add("inspector-paint-controls");
@@ -20402,7 +20405,7 @@
         const binding = bindings[end];
         const group = document.createElement("fieldset");
         group.className = "arrow-controls connection-controls";
-        group.disabled = !shape.editable || !!state.deck.warnings.length;
+        group.disabled = !shape.editable;
         const legend = document.createElement("legend");
         legend.textContent = name + "绑定";
         const selectTarget = document.createElement("select");
@@ -20501,7 +20504,7 @@
         const legend = document.createElement("legend");
         legend.textContent = i === 0 ? "起点箭头" : "终点箭头";
         group.append(legend);
-        group.disabled = !shape.editable || !!state.deck.warnings.length;
+        group.disabled = !shape.editable;
         const controls = [
           ["kind", "样式", styles],
           ["width", "宽度", sizes],
@@ -20591,7 +20594,6 @@
       const [row, col] = cellPosition(table, cell);
       const group = document.createElement("fieldset");
       group.className = "arrow-controls";
-      group.disabled = !!state.deck.warnings.length;
       const legend = document.createElement("legend");
       legend.textContent = "表格";
       group.append(legend);
@@ -20681,7 +20683,7 @@
         const restore = document.createElement("button");
         restore.type = "button";
         restore.textContent = "恢复继承的填充";
-        restore.disabled = !!state.deck.warnings.length;
+        restore.disabled = false;
         restore.onclick = action(() => setFill(null));
         fillDetails.append(restore);
       }
@@ -20693,7 +20695,7 @@
       const choose = document.createElement("button");
       choose.type = "button";
       choose.textContent = cell.cell.fill_picture ? "替换填充图片" : "选择填充图片";
-      choose.disabled = !!state.deck.warnings.length;
+      choose.disabled = false;
       choose.onclick = () => pictureFile.click();
       pictureFile.onchange = action(async () => {
         const file = pictureFile.files[0];
@@ -20712,7 +20714,7 @@
       if (picture) {
         const layout = document.createElement("fieldset");
         layout.className = "arrow-controls paint-controls";
-        layout.disabled = !!state.deck.warnings.length;
+        layout.disabled = false;
         const legend = document.createElement("legend");
         legend.textContent = "图片布局";
         layout.append(legend);
@@ -20811,7 +20813,6 @@
         const [color, opacity] = existing ?? [first?.color ?? "#B7C6D8", first?.opacity ?? 1];
         const solid = document.createElement("fieldset");
         solid.className = "arrow-controls paint-controls";
-        solid.disabled = !!state.deck.warnings.length;
         const input = (text, type, value) => {
           const label = document.createElement("label");
           label.textContent = text;
@@ -20894,7 +20895,6 @@
           const create = document.createElement("button");
           create.type = "button";
           create.textContent = existing ? "改为渐变" : "添加渐变";
-          create.disabled = !!state.deck.warnings.length;
           create.onclick = action(() => setGradient({
             angle: 0, scaled: false, rotateWithShape: true,
             stops: [color, endColor].map((value, position) => ({ position, color: value, opacity })),
@@ -20909,7 +20909,7 @@
     }
     function editChart(shape, editor = $("chartEditor"), submitChange = change, canEditStructure = true) {
       const chart = shape.chart;
-      const disabled = !!state.deck.warnings.length || !chart?.canEditData;
+      const disabled = !chart?.canEditData;
       editor.hidden = !chart;
       const key = chart ? `${shape.id}:${chart.version}:${disabled}` : "";
       if (key === editor.dataset.chartKey) return;
@@ -21175,7 +21175,7 @@
     }
     function editChartStyle(shape, editor = $("chartStyleEditor"), submitChange = change) {
       const chart = shape.chart;
-      const disabled = !!state.deck.warnings.length;
+      const disabled = !shape.editable;
       editor.hidden = !chart;
       const nativeWaterfall = chart?.waterfall?.encoding === "chartEx";
       const extendedChart = chart?.kind === "funnel" || nativeWaterfall || chart?.hierarchy || chart?.statistical || chart?.boxWhisker;
@@ -24305,8 +24305,7 @@
       $("color").disabled =
         !s.editable ||
         !!s.paragraphs ||
-        !s.can_color ||
-        !!state.deck.warnings.length;
+        !s.can_color;
       $("color").dataset.version = s.color_version;
       const graphicOnly =
         !!s.chart || !!s.media || (!!s.geometry && !s.geometry.hasText);
@@ -24321,9 +24320,8 @@
         !!s.paragraphs ||
         !!s.picture ||
         graphicOnly ||
-        !s.editable ||
-        !!state.deck.warnings.length;
-      $("commit").disabled = !s.editable || !!state.deck.warnings.length;
+        !s.editable;
+      $("commit").disabled = !s.editable;
       $("commit").hidden = $("colorEditor").hidden = !!s.picture || graphicOnly;
       $("objectHeading").textContent = canCrop
         ? "图片裁切"
@@ -24348,9 +24346,9 @@
           .querySelectorAll("input")
           .forEach((input, index) => {
             input.value = s.picture.crop[index] / 1000;
-            input.disabled = !s.editable || !!state.deck.warnings.length;
+            input.disabled = !s.editable;
           });
-        $("applyCrop").disabled = !s.editable || !!state.deck.warnings.length;
+        $("applyCrop").disabled = !s.editable;
         $("canvasCrop").disabled =
           $("applyCrop").disabled ||
           groupScene(state.deck.slides[page]).frame(s) !== null;
@@ -24442,7 +24440,7 @@
           plainRun ||
           (s.paragraphs?.length === 1 && s.paragraphs[0].runs.length === 1)
         );
-      $("editDate").disabled = !!state.deck.warnings.length;
+      $("editDate").disabled = false;
       $("runEditor").hidden = !canEditRuns && !plainRun;
       $("runEditor").replaceChildren();
       $("rangeEditor").hidden =
@@ -24460,7 +24458,6 @@
           input.rows = 1;
           input.dataset.runKey = key;
           input.dir = p.rtl ? "rtl" : "ltr";
-          input.disabled = !!state.deck.warnings.length;
           input.value = runInputs.get(key)?.text ?? r.text;
           const version = runInputs.get(key)?.version ?? r.version;
           input.oninput = () =>
@@ -24498,7 +24495,6 @@
         label.textContent = "纵向对齐";
         const alignment = document.createElement("select");
         alignment.setAttribute("aria-label", label.textContent);
-        alignment.disabled = !!state.deck.warnings.length;
         const options = [
           ["t", "顶端"],
           ["ctr", "居中"],
@@ -24536,7 +24532,6 @@
         label.textContent = "文字方向";
         const orientation = document.createElement("select");
         orientation.setAttribute("aria-label", label.textContent);
-        orientation.disabled = !!state.deck.warnings.length;
         const options = canInheritOrientation
           ? [["inherit", "跟随版式"], ...textOrientationOptions] : textOrientationOptions;
         for (const [value, title] of options) {
@@ -24573,7 +24568,6 @@
       const group = document.createElement("fieldset");
       const legend = document.createElement("legend");
       legend.textContent = "占位符填充";
-      group.disabled = !!state.deck.warnings.length;
       const local = paint.local;
       const original = !local ? "inherit" : local.color ? "solid" : local.gradient || local.preset ? "native" : "none";
       const modeLabel = document.createElement("label");
@@ -24613,7 +24607,6 @@
       angle.type = "number";
       angle.step = "any";
       angle.value = (shapeTextBody(shape)?.rotation ?? 0) / unitsPerDegree;
-      angle.disabled = !!state.deck.warnings.length;
       angle.onchange = action(() => {
         const nativeAngle = roundNative(angle.valueAsNumber * unitsPerDegree);
         if (!Number.isFinite(nativeAngle) || nativeAngle < -2147483648 || nativeAngle > 2147483647)
@@ -24724,7 +24717,7 @@
       form.append(fieldset);
       const layout = shape.text_body_layout;
       controls.show(layout);
-      fieldset.disabled = !shape.editable || !!state.deck.warnings.length;
+      fieldset.disabled = !shape.editable;
       form.onsubmit = event => {
         event.preventDefault();
         const edit = controls.edit(layout);
@@ -24751,7 +24744,6 @@
       count.value = columns.count;
       spacing.value = columns.spacing / 12700;
       direction.value = columns.rtl ? "rtl" : "ltr";
-      form.querySelector("fieldset").disabled = !!state.deck.warnings.length;
       form.onsubmit = (event) => {
         event.preventDefault();
         return action(() => change({
@@ -24783,7 +24775,6 @@
         choiceLabel.textContent = "第 " + (index + 1) + " 段 · 项目符号";
         const choice = document.createElement("select");
         choice.setAttribute("aria-label", choiceLabel.textContent);
-        choice.disabled = !!state.deck.warnings.length;
         const listTypes = [...paragraphMarkerOptions];
         const currentType =
           marker?.kind === "numbered"
@@ -24960,7 +24951,6 @@
         const image = document.createElement("input");
         image.type = "file";
         image.accept = "image/*";
-        image.disabled = !!state.deck.warnings.length;
         image.setAttribute("aria-label", imageLabel.textContent);
         image.onchange = action(async () => {
           const file = image.files[0];
@@ -25001,7 +24991,7 @@
               ? "text"
               : (marker.scale * 100).toFixed(3).replace(/\.?0+$/, "") + "%";
         input.setAttribute("aria-label", label.textContent);
-        input.disabled = !!state.deck.warnings.length;
+        input.disabled = false;
         input.dataset.hint = "text 跟随正文，也可输入 150% 或 12pt";
         const submit = document.createElement("button");
         submit.type = "button";
@@ -25043,7 +25033,7 @@
       form.hidden = !(clip?.canTrim || clip?.canEditPlayback);
       if (form.hidden) return;
       form.dataset.version = clip.version;
-      const readonly = !shape.editable || !!state.deck.warnings.length;
+      const readonly = !shape.editable;
       for (const name of [
         "trimStartMs",
         "trimFromEndMs",
@@ -25703,7 +25693,7 @@
           if (mixed && type !== "checkbox") input.placeholder = "混合";
           if (mixed && type === "color") input.pattern = "#?[0-9a-fA-F]{6}";
         }
-        input.disabled = !!state.deck.warnings.length || !shape.editable;
+        input.disabled = !shape.editable;
         input.required = type === "text" || type === "number";
         if (type === "checkbox") {
           input.checked = !mixed && initial;
@@ -25822,7 +25812,7 @@
       outlineFill.input.onchange = syncOutline;
       const apply = document.createElement("button");
       apply.textContent = "应用文字样式";
-      apply.disabled = !!state.deck.warnings.length || !shape.editable;
+      apply.disabled = !shape.editable;
       apply.onclick = action(async () => {
         const style = {};
         for (const [key, { input, value, before }] of controls) {
@@ -26044,14 +26034,14 @@
       }
       const apply = document.createElement("button");
       apply.textContent = "替换并应用到草稿";
-      apply.disabled = !!state.deck.warnings.length;
+      apply.disabled = false;
       apply.onclick = action(() =>
         change({ ...rangeRequest("replace"), text: target.value }),
       );
       row.append(apply);
       const format = document.createElement("button");
       format.textContent = "设置选区样式";
-      format.disabled = !!state.deck.warnings.length;
+      format.disabled = false;
       const styles = document.createElement("div");
       format.onclick = action(() => {
         const request = rangeRequest("formatRange");
@@ -26396,7 +26386,7 @@
     let objectPlacement = null;
 
     function beginObjectPlacement(label, place, preset) {
-      if (readOnly || agentEditing || handingOff || state.deck.warnings.length) return;
+      if (readOnly || agentEditing || handingOff) return;
       freeform = null;
       setFreeformMode(null);
       setRegionMode(false);
@@ -26898,7 +26888,6 @@
         button.disabled = regionMode || cropTarget !== null;
       }
       $("renameObject").disabled = regionMode || cropTarget !== null || multi.size > 0 ||
-        !!state.deck.warnings.length ||
         !(slide.shapes.some(shape => shape.id === selected) || groups.has(selectedGroup) ||
           slide.tables.some(table => selected?.startsWith(table.id + "/cell[") && table.can_edit_structure));
     }
@@ -26919,7 +26908,7 @@
       }
     };
     function renameSlideObject(id) {
-      if (regionMode || cropTarget !== null || multi.size > 0 || state.deck.warnings.length) return;
+      if (regionMode || cropTarget !== null || multi.size > 0) return;
       const slide = state.deck.slides[page];
       const shape = slide.shapes.find(shape => shape.id === id);
       const group = slide.groups.find(group => String(group.id) === id);
@@ -26968,21 +26957,19 @@
         !shape?.editable ||
         !shape.placeholder?.can_reset_frame ||
         multi.size > 0 ||
-        regionMode ||
-        !!state.deck.warnings.length;
+        regionMode;
       $("removeObject").disabled =
         cropTarget !== null ||
         regionMode ||
-        !!state.deck.warnings.length ||
         !shape;
       const textShape = objects(state.deck.slides[page]).find((item) => item.id === selected);
       $("selectCanvasText").disabled = !textShape?.editable || !textShape.text ||
         !(textShape.paragraphs || textShape.plainFlow) || cropTarget !== null ||
-        regionMode || !!state.deck.warnings.length;
+        regionMode;
       $("selectCanvasText").setAttribute("aria-pressed", String(canvasTextTarget !== null));
       const tools = groupingSelection();
       const disabled =
-        cropTarget !== null || regionMode || !!state.deck.warnings.length;
+        cropTarget !== null || regionMode;
       $("groupObjects").disabled = disabled || tools.members.length < 2;
       $("ungroupObjects").disabled = disabled || !tools.group;
       const arrangement = $("arrangeObjects");
@@ -27161,7 +27148,7 @@
       const shape = objects(state.deck.slides[page]).find(
         (s) => s.id === selected,
       );
-      if (!shape?.picture || !shape.editable || state.deck.warnings.length)
+      if (!shape?.picture || !shape.editable)
         return;
       setCropTarget(cropTarget === shape.id ? null : shape.id);
       regionMode = false;
@@ -27173,7 +27160,7 @@
       if (!event.target.closest("#canvas") ||
           event.target.closest("input,textarea,button,select,[contenteditable],[data-canvas-text-range]") ||
           event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
-          cropTarget !== null || regionMode || state.deck.warnings.length) return false;
+          cropTarget !== null || regionMode) return false;
       const offset = {
         ArrowLeft: ["nudgeX", -1],
         ArrowRight: ["nudgeX", 1],
@@ -29690,7 +29677,7 @@
       if (selected && targets.has(objectNumber(selected))) objects.value = String(objectNumber(selected));
       kinds.replaceChildren(...Object.entries(names).map(([id, name]) => new Option(name, id)));
       replacement.replaceChildren(...Object.entries(names).map(([id, name]) => new Option(name, id)));
-      add.disabled = !objects.options.length || !!state.deck.warnings.length;
+      add.disabled = !objects.options.length;
       animationTarget = { slide: slide.id, version: slide.animation_version };
       pick.replaceChildren(...effects.map((effect, index) => {
         const name = targets.get(effect.target) || `对象 ${effect.target}`;
@@ -29711,7 +29698,7 @@
       };
       pick.onchange = () => {
         const effect = effects[pick.selectedIndex];
-        const editable = effect?.timingId != null && !state.deck.warnings.length;
+        const editable = effect?.timingId != null;
         renderMotionPathControls(slide, effect, editable);
         const spin = effect?.spin;
         const degrees = $("animationSpinDegrees");
@@ -30086,7 +30073,7 @@
         "transitionSoundFile",
         "applyTransition",
       ])
-        $(id).disabled = !!state.deck.warnings.length;
+        $(id).disabled = false;
       if (!transition) {
         $("transitionSummary").textContent = "本页没有单独设置转场。";
       } else {
@@ -30200,7 +30187,7 @@
       const pending = noteInputs.get(slide.id);
       const text = pending?.text ?? slide.notes.text;
       if (input.value !== text) input.value = text;
-      input.disabled = !!state.deck.warnings.length;
+      input.disabled = false;
       $("applySpeakerNotes").disabled = input.disabled || !pending;
       const paragraphs = slide.notes.paragraphs ?? [];
       $("formatSpeakerNotes").disabled =
@@ -30492,7 +30479,7 @@
         status.textContent = presentationStatus();
       } else {
         status.hidden = !d.warnings.length;
-        status.textContent = d.warnings.length ? "只读" : "";
+        status.textContent = d.warnings.length ? "兼容性提示" : "";
         status.dataset.hint = d.warnings.length ? presentationStatus() : "";
         status.tabIndex = d.warnings.length ? 0 : -1;
         $("footerPageCount").textContent = `第 ${page + 1} 页 / 共 ${d.slides.length} 页`;
@@ -30508,10 +30495,10 @@
         !showScopes(d).some(scope => scope.key !== "all");
       const pageLayout = $("pageLayout");
       const layout = d.slides[page]?.layout;
-      $("editTemplate").disabled = !!d.warnings.length || !d.masters.length;
-      $("editShowSettings").disabled = !!d.warnings.length;
-      $("editCustomShows").disabled = !!d.warnings.length;
-      $("editPageBackground").disabled = !!d.warnings.length;
+      $("editTemplate").disabled = Boolean(Object.keys(d.editRestrictions ?? {}).length) || !d.masters.length;
+      $("editShowSettings").disabled = false;
+      $("editCustomShows").disabled = false;
+      $("editPageBackground").disabled = false;
       pageLayout.hidden = !layout || !d.layouts.length;
       if (!pageLayout.hidden) {
         pageLayout.replaceChildren(
@@ -30527,7 +30514,7 @@
           }),
         );
         pageLayout.value = layout;
-        pageLayout.disabled = !!d.warnings.length;
+        pageLayout.disabled = pageHasEditRestrictions();
       }
       renderSpeakerNotes();
       const current = d.slides[page];
@@ -30574,7 +30561,7 @@
       }
       const insertPlaceholder = $("insertPlaceholder");
       insertPlaceholder.hidden = !available.length;
-      insertPlaceholder.disabled = !!d.warnings.length;
+      insertPlaceholder.disabled = pageHasEditRestrictions();
       const labels = {
         title: "标题",
         ctrTitle: "居中标题",
@@ -30622,23 +30609,25 @@
         }),
       );
       updateSaveButton();
-      $("addSlide").disabled = $("copySlide").disabled = agentEditing || !!d.warnings.length;
-      $("insertPicture").disabled = !!d.warnings.length;
-      $("insertMedia").disabled = !!d.warnings.length;
-      $("insertChart").disabled = !!d.warnings.length;
-      $("insertTable").disabled = !!d.warnings.length;
+      $("addSlide").disabled = agentEditing;
+      $("copySlide").disabled = agentEditing || pageHasEditRestrictions();
+      $("insertPicture").disabled = pageHasEditRestrictions();
+      $("insertMedia").disabled = pageHasEditRestrictions();
+      $("insertChart").disabled = pageHasEditRestrictions();
+      $("insertTable").disabled = pageHasEditRestrictions();
       $("editTheme").disabled =
-        !!d.warnings.length ||
+        d.slides.some((slide) => slide.theme === d.slides[page]?.theme &&
+          Boolean(d.editRestrictions?.[slide.id]?.length)) ||
         !Object.keys(d.themes[d.slides[page]?.theme]?.colors || {}).length;
       $("insertTextBox").disabled = $("insertShape").disabled =
         $("insertPicture").disabled;
       $("drawFreeform").disabled = $("drawBezier").disabled = $("insertShape").disabled;
-      $("removeSlide").disabled = d.slides.length <= 1 || !!d.warnings.length;
-      $("toggleSlideVisibility").disabled = !!d.warnings.length || readOnly;
-      $("renameSlide").disabled = !!d.warnings.length || readOnly;
+      $("removeSlide").disabled = d.slides.length <= 1 || pageHasEditRestrictions();
+      $("toggleSlideVisibility").disabled = readOnly;
+      $("renameSlide").disabled = readOnly;
       $("toggleSlideVisibility").setAttribute("aria-pressed", String(d.slides[page].hidden_in_show));
-      $("earlier").disabled = page === 0 || !!d.warnings.length;
-      $("later").disabled = page + 1 === d.slides.length || !!d.warnings.length;
+      $("earlier").disabled = page === 0;
+      $("later").disabled = page + 1 === d.slides.length;
       $("undo").disabled = agentEditing || !state.history.some((b) => !b.undone);
       $("redo").disabled = agentEditing || state.redoTarget == null;
       renderThumbnails(d);
@@ -31854,17 +31843,16 @@
         const replaceable = !shape.placeholder && !shape.picture && !shape.endpoints &&
           editableShapePresets.has(shape.geometry.kind);
         if ((replaceable || shape.endpoints) && shape.geometry.route?.length) {
-          controls.prepend(shapeGuideControls(shape, !!state.deck.warnings.length, guides =>
+          controls.prepend(shapeGuideControls(shape, !shape.editable, guides =>
             apply("route", guides),
           ));
         }
         if (replaceable || shape.endpoints) {
-          const preset = shapePresetPicker(shape.geometry.kind, !!state.deck.warnings.length, !!shape.endpoints);
+          const preset = shapePresetPicker(shape.geometry.kind, !shape.editable, !!shape.endpoints);
           preset.onchange = async () => {
             preset.disabled = true;
             await apply("preset", preset.value);
             preset.value = shape.geometry.kind;
-            preset.disabled = !!state.deck.warnings.length;
           };
           controls.prepend(preset);
         }
@@ -32859,7 +32847,7 @@
       $("printFooter").value = s.footer;
       $("printDate").value = s.date;
       $("printFieldsError").hidden = true;
-      $("applyPrintFields").disabled = !!state.deck.warnings.length;
+      $("applyPrintFields").disabled = false;
       printTarget = { target, version: master.version, language };
       updatePrintDateRow();
       $("printFieldsDialog").showModal();

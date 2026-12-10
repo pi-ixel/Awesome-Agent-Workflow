@@ -57,7 +57,9 @@ impl Draft {
         changes: Settings,
         actor: &str,
     ) -> Result<()> {
-        ensure!(self.deck.warnings.is_empty(), "当前文稿无法安全编辑");
+        for page in self.deck.slides.iter().filter(|page| page.theme.as_deref() == Some(part)) {
+            self.require_preserved_imports(Some(&page.id))?;
+        }
         let palette = self.deck.themes.get(part).context("找不到主题")?;
         ensure!(palette.version == version, "主题已更改，请重新读取");
         let mut before = Settings::new();

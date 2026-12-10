@@ -289,26 +289,14 @@ pub(super) fn read_paragraphs<'a, 'input>(
                                     )
                             })
                         });
-                        let run_color = fill
-                            .and_then(|node| child(node, "srgbClr"))
-                            .and_then(|c| c.attribute("val"))
-                            .filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-                            .map(|s| format!("#{s}"));
+                        let run_color = fill.and_then(|fill| theme.color(fill));
                         let (font, color) = if let Some(cell) = &cell {
                             (
                                 font.or(Some(cell.font)).map(str::to_owned),
-                                fill.and_then(|fill| theme.color(fill))
-                                    .or_else(|| Some(cell.color.to_owned())),
+                                run_color.or_else(|| Some(cell.color.to_owned())),
                             )
                         } else {
-                            (
-                                font.map(str::to_owned),
-                                if placeholder.is_some() {
-                                    fill.and_then(|fill| theme.color(fill))
-                                } else {
-                                    run_color
-                                },
-                            )
+                            (font.map(str::to_owned), run_color)
                         };
                         TextRun {
                             source: [paragraph, run],
@@ -678,10 +666,7 @@ pub(super) fn template_runs(
             let flag = |name| attribute(name).map(|value| matches!(value, "1" | "true"));
             let color = properties
                 .and_then(|node| child(node, "solidFill"))
-                .and_then(|node| child(node, "srgbClr"))
-                .filter(|node| !node.has_children())
-                .and_then(|node| node.attribute("val"))
-                .and_then(super::theme::color);
+                .and_then(|fill| theme?.color(fill));
             let line = properties.and_then(|node| child(node, "ln"));
             let outline_gradient =
                 line.and_then(|line| child(line, "gradFill"))

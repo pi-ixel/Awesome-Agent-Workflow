@@ -480,9 +480,10 @@ impl Draft {
     }
 
     fn require_grouping(&self, page: usize, version: u64) -> Result<&Slide> {
-        ensure!(self.deck.warnings.is_empty(), "当前文档只读");
         ensure!(self.rev == version, "草稿已更改，请重新读取");
-        self.deck.slides.get(page).context("页号越界")
+        let slide = self.deck.slides.get(page).context("页号越界")?;
+        self.require_preserved_imports(Some(&slide.id))?;
+        Ok(slide)
     }
 
     pub fn reorder_objects(

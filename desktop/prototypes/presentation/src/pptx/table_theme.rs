@@ -167,17 +167,8 @@ impl SlideTheme {
         if !matrix.is_empty() {
             let doc = Document::parse(&matrix)?;
             palette = path.clone().zip(super::theme::palette(&doc));
-            if let Some(scheme) = named(doc.root(), "clrScheme") {
-                for n in scheme.children().filter(Node::is_element) {
-                    if let Some(val) = n
-                        .first_element_child()
-                        .and_then(|c| c.attribute("lastClr").or(c.attribute("val")))
-                    {
-                        colors.insert(n.tag_name().name().to_string(), val.to_string());
-                    }
-                }
-            }
             if let Some((_, palette)) = &palette {
+                colors.clone_from(&palette.colors);
                 for (key, _, _, role) in super::theme::FONT_SLOTS {
                     if let Some(font) = palette.fonts.get(key).filter(|font| !font.is_empty()) {
                         fonts.insert(role, font.clone());
@@ -331,7 +322,10 @@ impl SlideTheme {
         let node = parent
             .children()
             .filter(Node::is_element)
-            .find(|n| matches!(n.tag_name().name(), "srgbClr" | "schemeClr" | "sysClr"))
+            .find(|n| {
+                n.tag_name().namespace() == Some(super::geometry::A)
+                    && super::drawing_color::MODELS.contains(&n.tag_name().name())
+            })
             .context("缺少支持的颜色")?;
         self.paint_color(node, placeholder)
     }
@@ -341,57 +335,96 @@ impl SlideTheme {
         node: Node<'_, '_>,
         placeholder: Option<&Paint>,
     ) -> Result<Paint> {
-        let name = node.attribute("val").context("缺少颜色标识")?;
-        let mut paint = match node.tag_name().name() {
-            "schemeClr" if name == "phClr" => placeholder.context("找不到主题占位颜色")?.clone(),
-            "schemeClr" => Paint {
-                binding: Some(PaintBinding::Scheme {
-                    name: name.into(),
-                    tones: Vec::new(),
-                }),
-                ..Paint::default()
-            },
-            "sysClr" => Paint {
-                color: node.attribute("lastClr").map(|color| format!("#{color}")),
-                ..Paint::default()
-            },
-            "srgbClr" => Paint {
-                color: Some(format!("#{name}")),
-                ..Paint::default()
-            },
-            _ => bail!("不支持此颜色模型"),
-        };
-        let mut tones = Vec::new();
-        for op in node.children().filter(Node::is_element) {
-            let value: u32 = op.attribute("val").context("缺少颜色调整值")?.parse()?;
-            ensure!(value <= 100000, "无效的颜色调整值");
-            match op.tag_name().name() {
-                "alpha" => paint.opacity = f64::from(value) / 100000.,
-                "tint" => tones.push(Tone::Tint(value)),
-                "shade" => tones.push(Tone::Shade(value)),
-                _ => bail!("暂未支持此主题颜色变换"),
-            }
-        }
-        let raw = if let Some(PaintBinding::Scheme {
-            name,
-            tones: inherited,
-        }) = &mut paint.binding
+        use super::drawing_color;
+        let mut tones = drawing_color::read_tones(node)?;
+        let simple_alpha = if matches!(node.tag_name().name(), "srgbClr" | "schemeClr")
+            && tones
+                .iter()
+                .filter(|tone| matches!(tone, Tone::Transform { .. }))
+                .count()
+                == 1
         {
-            inherited.append(&mut tones);
-            tones = inherited.clone();
-            paint.color = Some(self.scheme_color(name, &tones)?);
-            return Ok(paint);
+            match tones.last() {
+                Some(Tone::Transform {
+                    name,
+                    value: Some(value),
+                }) if name == "alpha" => {
+                    let alpha = f64::from(*value) / 100_000.;
+                    tones.pop();
+                    Some(alpha)
+                }
+                _ => None,
+            }
         } else {
-            paint
-                .color
-                .as_deref()
-                .and_then(|color| color.strip_prefix('#'))
-                .context("缺少颜色值")?
+            None
         };
-        paint.color = Some(shade_color(raw, &tones)?);
-        Ok(paint)
+        let binding = if node.has_tag_name("schemeClr") {
+            let name = node.attribute("val").context("缺少颜色标识")?;
+            if name == "phClr" {
+                let base = placeholder.context("找不到主题占位颜色")?;
+                let mut binding = base
+                    .binding
+                    .clone()
+                    .unwrap_or_else(|| PaintBinding::Direct {
+                        model: "srgbClr".into(),
+                        attributes: vec![(
+                            "val".into(),
+                            base.color
+                                .as_deref()
+                                .unwrap_or("#000000")
+                                .trim_start_matches('#')
+                                .into(),
+                        )],
+                        tones: Vec::new(),
+                    });
+                match &mut binding {
+                    PaintBinding::Scheme {
+                        tones: base_tones, ..
+                    }
+                    | PaintBinding::Direct {
+                        tones: base_tones, ..
+                    } => {
+                        if (drawing_color::opacity_after(base_tones, 1.) - base.opacity).abs()
+                            >= 0.000005
+                        {
+                            base_tones.push(Tone::Transform {
+                                name: "alpha".into(),
+                                value: Some((base.opacity * 100_000.).round() as i32),
+                            });
+                        }
+                        base_tones.extend(tones);
+                    }
+                }
+                binding
+            } else {
+                PaintBinding::Scheme {
+                    name: name.into(),
+                    tones,
+                }
+            }
+        } else {
+            drawing_color::direct(node, tones)
+        };
+        ensure!(drawing_color::valid_binding(&binding), "无效颜色绑定");
+        let (color, opacity) = match &binding {
+            PaintBinding::Scheme { name, tones } => {
+                drawing_color::resolve_scheme(self.scheme_base(name)?, tones)?
+            }
+            PaintBinding::Direct { .. } => drawing_color::resolve_direct(&binding)?,
+        };
+        Ok(Paint {
+            color: Some(color), opacity: simple_alpha.unwrap_or(opacity),
+            binding: (!matches!(&binding, PaintBinding::Direct { model, tones, .. } if model == "srgbClr" && tones.is_empty()))
+                .then_some(binding),
+            ..Paint::default()
+        })
     }
+
     pub(super) fn scheme_color(&self, name: &str, tones: &[Tone]) -> Result<String> {
+        Ok(super::drawing_color::resolve_scheme(self.scheme_base(name)?, tones)?.0)
+    }
+
+    fn scheme_base(&self, name: &str) -> Result<&str> {
         let alias = self
             .mapping
             .get(name)
@@ -403,42 +436,11 @@ impl SlideTheme {
                 "tx2" => "dk2",
                 _ => name,
             });
-        shade_color(self.colors.get(alias).context("主题颜色不存在")?, tones)
+        self.colors
+            .get(alias)
+            .map(String::as_str)
+            .context("主题颜色不存在")
     }
-}
-fn shade_color(raw: &str, tones: &[Tone]) -> Result<String> {
-    if raw.len() != 6 || !raw.bytes().all(|c| c.is_ascii_hexdigit()) {
-        bail!("无效颜色");
-    }
-    if tones.is_empty() {
-        return Ok(format!("#{}", raw.to_ascii_uppercase()));
-    }
-    let mut channels = [0.; 3];
-    for (i, ch) in channels.iter_mut().enumerate() {
-        let s = u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16)? as f64 / 255.;
-        *ch = if s <= 0.04045 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        };
-    }
-    for op in tones {
-        for ch in &mut channels {
-            match op {
-                Tone::Tint(percent) => *ch = 1. - (1. - *ch) * (f64::from(*percent) / 100000.),
-                Tone::Shade(percent) => *ch *= f64::from(*percent) / 100000.,
-            }
-        }
-    }
-    let [r, g, b] = channels.map(|v| {
-        ((if v <= 0.0031308 {
-            12.92 * v
-        } else {
-            1.055 * v.powf(1. / 2.4) - 0.055
-        }) * 255.)
-            .round() as u8
-    });
-    Ok(format!("#{r:02X}{g:02X}{b:02X}"))
 }
 pub(super) fn regions<'a, 'b>(
     style: Option<Node<'a, 'b>>,

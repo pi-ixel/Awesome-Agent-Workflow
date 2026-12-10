@@ -1,7 +1,7 @@
 use super::*;
 
 const CONNECTION_TAGS: [&str; 2] = ["stCxn", "endCxn"];
-const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+pub(super) const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const ARC_ATTRIBUTES: [&str; 4] = ["wR", "hR", "stAng", "swAng"];
 
 fn is_native_coordinate(value: &str) -> bool {
@@ -1586,21 +1586,7 @@ pub(super) fn paint_xml(paint: &Paint, namespace: &str) -> String {
 }
 
 pub(super) fn color_xml(color: &str, opacity: f64, binding: Option<&PaintBinding>) -> String {
-    let alpha = (opacity * 100000.).round() as u32;
-    let (tag, value, tones) = match binding {
-        Some(PaintBinding::Scheme { name, tones }) => {
-            let adjustments = tones
-                .iter()
-                .map(|tone| match tone {
-                    Tone::Tint(value) => format!(r#"<a:tint val="{value}"/>"#),
-                    Tone::Shade(value) => format!(r#"<a:shade val="{value}"/>"#),
-                })
-                .collect::<String>();
-            ("schemeClr", name.as_str(), adjustments)
-        }
-        _ => ("srgbClr", &color[1..], String::new()),
-    };
-    format!(r#"<a:{tag} val="{value}">{tones}<a:alpha val="{alpha}"/></a:{tag}>"#)
+    super::drawing_color::write(color, opacity, binding)
 }
 
 fn patch_arrows(
