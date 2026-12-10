@@ -19749,7 +19749,7 @@
         const preview = sample(option);
         if (!preview) continue;
         option.dataset.formatLabel = label;
-        option.dataset.hint = option.title = label;
+        option.dataset.hint = label;
         option.setAttribute("aria-label", label);
         const text = document.createElement("span");
         text.className = "format-option-label";
