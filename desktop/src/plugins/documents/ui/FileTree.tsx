@@ -735,6 +735,7 @@ export function FileTree({
 
   const handlers = useMemo<FileTreeRowHandlers>(
     () => ({
+      usesPointerDrag: documents.usesPointerFileDrag,
       onSelect: (row) => {
         if (row.type === "directory" || !documents.editor.unsaved().length)
           setSelectedKey(row.key);

@@ -1,4 +1,3 @@
-import { isTauri } from "@tauri-apps/api/core";
 import { createPortal } from "react-dom";
 import { treeRowEnterClass } from "../../../../shared/ui/TreeMotion.tsx";
 import { keyboardFocusClass, rowSelectedClass } from "../../../../shared/ui/controls.tsx";
@@ -35,6 +34,7 @@ import {
 import type { FileTreeGitStatus, FileTreeRow } from "./model.ts";
 
 export interface FileTreeRowHandlers {
+  readonly usesPointerDrag?: boolean;
   onSelect: (row: FileTreeRow) => void;
   onCopy?: (row: FileTreeRow) => void;
   onToggleDirectory: (row: FileTreeRow) => void;
@@ -83,7 +83,7 @@ export function FileTreeRow({
     previewPosition.current = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
     if (previewRef.current) previewRef.current.style.transform = previewPosition.current;
   };
-  const usesPointerDrag = isTauri();
+  const { usesPointerDrag } = handlers;
   const makeTransfer = (transfer: DataTransfer) => {
     transfer.effectAllowed = "copy";
     transfer.setData(WORKSPACE_FILE_MIME, JSON.stringify({
