@@ -1,3 +1,4 @@
+import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
 import {
   act,
   fireEvent,
@@ -361,4 +362,47 @@ it("通过传入的打开操作处理网页链接，并由文档服务解析本�
     "src",
     "https://asset.localhost/project-image.png",
   );
+});
+
+it("shows the full path and a thumbnail for verified Markdown and inline image links", async () => {
+  const root = "D:/repo";
+  const open = vi.fn();
+  const verify = vi.fn((_root: string, path: string) =>
+    Promise.resolve({ path, kind: "file" as const }),
+  );
+  const preview = vi.fn(() =>
+    Promise.resolve({
+      kind: "image" as const,
+      mime: "image/gif",
+      content: "R0lG",
+      bytes: 3,
+    }),
+  );
+  render(
+    <>
+      <HintTooltip />
+      <MarkdownView
+        text={"[动图](./icons/a.gif) 和 `icons/b.gif`"}
+        replyFiles={{ root, verify, open, preview }}
+      />
+    </>,
+  );
+  const markdown = await screen.findByRole("button", { name: "动图" });
+  const inline = await screen.findByRole("button", { name: "icons/b.gif" });
+  expect(preview).not.toHaveBeenCalled();
+  for (const [link, path] of [
+    [markdown, root + "/icons/a.gif"],
+    [inline, root + "/icons/b.gif"],
+  ] as const) {
+    fireEvent.pointerOver(link);
+    await waitFor(() => {
+      const hint = screen.getByRole("tooltip");
+      expect(hint).toHaveTextContent(path);
+      expect(hint.querySelector("img")?.src).toBe("data:image/gif;base64,R0lG");
+    });
+    expect(preview).toHaveBeenLastCalledWith(path);
+    fireEvent.pointerOut(link);
+  }
+  fireEvent.click(inline);
+  expect(open).toHaveBeenCalledWith(root + "/icons/b.gif", undefined, inline);
 });

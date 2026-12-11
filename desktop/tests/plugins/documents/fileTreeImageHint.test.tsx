@@ -1,22 +1,22 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FilePreview } from "../../../src/plugins/host/types.ts";
-import { FileTreeImageHint } from "../../../src/plugins/documents/ui/file-tree/FileTreeImageHint.tsx";
+import { HintTooltip } from "../../../src/shared/ui/controls/HintTooltip.tsx";
+import { useHintImage } from "../../../src/shared/ui/controls/hintImage.ts";
 
 function setup(preview: (path: string) => Promise<FilePreview>) {
-  const documents = { preview };
   function Tree() {
-    const treeRef = useRef<HTMLDivElement>(null);
+    const svg = useHintImage("/repo/icons/a.svg", preview);
+    const gif = useHintImage("/repo/images/b.gif", preview);
     return (
-      <div ref={treeRef}>
-        <span data-hint="icons/a.svg" data-file-thumbnail="/repo/icons/a.svg">
+      <div>
+        <span data-hint="icons/a.svg" ref={svg}>
           SVG
         </span>
-        <span data-hint="images/b.gif" data-file-thumbnail="/repo/images/b.gif">
+        <span data-hint="images/b.gif" ref={gif}>
           GIF
         </span>
-        <FileTreeImageHint treeRef={treeRef} documents={documents} />
+        <HintTooltip />
       </div>
     );
   }

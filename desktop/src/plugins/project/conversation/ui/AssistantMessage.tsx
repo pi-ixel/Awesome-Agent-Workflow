@@ -38,7 +38,7 @@ function AssistantMessageBase({
   readonly usage?: TurnUsageDetails | null;
 }) {
   const item = useStreamingItem(layoutItem);
-  const { assetUrl, openPath, canOpenUrl, createReferenceInspector } = useContext(ConversationDocumentContext) ?? {};
+  const { assetUrl, fileReferences, openPath, canOpenUrl, createReferenceInspector } = useContext(ConversationDocumentContext) ?? {};
   const project = useWorkspaceValue((state) => state.activePath);
   const workspace = useProject()?.projects.workspace;
   const foreground = useConversation()?.session;
@@ -86,10 +86,11 @@ function AssistantMessageBase({
     return {
       root: workingDirectory,
       canOpenUrl,
+      preview: fileReferences?.preview,
       verify: verify ? (_root: string, path: string, signal: AbortSignal) => verify(path, signal) : undefined,
       open: openPath ? onOpenFile : undefined,
     };
-  }, [project, workingDirectory, canOpenUrl, createReferenceInspector, openPath, onOpenFile]);
+  }, [project, workingDirectory, canOpenUrl, fileReferences, createReferenceInspector, openPath, onOpenFile]);
   return (
     // group：复制按钮随卡片 hover 浮现，不再常驻制造噪音
     <div

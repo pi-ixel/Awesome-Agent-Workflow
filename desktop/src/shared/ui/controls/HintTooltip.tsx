@@ -7,6 +7,8 @@ import { createPortal } from "react-dom";
 import { HintSurface } from "./HintSurface.tsx";
 import { positionTextHint, textHintClassName } from "./textHint.ts";
 
+import { hintImages } from "./hintImage.ts";
+
 const selector = "[data-hint]";
 const hoverDelay = 250;
 
@@ -26,6 +28,7 @@ export function HintTooltip() {
   const [tooltip, setTooltip] = useState<{
     anchor: HTMLElement;
     label: string;
+    src?: string;
   } | null>(null);
   useLayoutEffect(() => {
     const card = surface.current;
@@ -62,9 +65,11 @@ export function HintTooltip() {
     let anchor: HTMLElement | null = null;
     let shown = false;
     let timer: number | undefined;
+    let generation = 0;
     let observer: MutationObserver | undefined;
 
     const clear = () => {
+      generation++;
       window.clearTimeout(timer);
       timer = undefined;
       observer?.disconnect();
@@ -77,7 +82,7 @@ export function HintTooltip() {
       setTooltip(null);
     };
 
-    const show = () => {
+    const show = (loadImage?: () => Promise<string | undefined>) => {
       const target = anchor;
       const label = target?.dataset.hint;
       if (!target?.isConnected || !label?.trim()) {
@@ -87,6 +92,23 @@ export function HintTooltip() {
 
       shown = true;
       setTooltip({ anchor: target, label });
+      if (loadImage && hintImages.get(target) === loadImage) {
+        const request = generation;
+        void loadImage()
+          .then((src) => {
+            if (
+              src &&
+              generation === request &&
+              target.isConnected &&
+              hintImages.get(target) === loadImage &&
+              target.dataset.hint === label
+            )
+              setTooltip({ anchor: target, label, src });
+          })
+          .catch(() => {
+            // Keep the path visible when the image cannot be read.
+          });
+      }
 
       observer = new MutationObserver(() => {
         if (!target.isConnected || target.dataset.hint !== label) dismiss();
@@ -98,22 +120,25 @@ export function HintTooltip() {
       });
     };
 
-    const open = (target: HTMLElement | null, delay: number) => {
+    const open = (
+      target: HTMLElement | null,
+      delay: number,
+      loadImage?: () => Promise<string | undefined>,
+    ) => {
       if (target === anchor && (shown || delay > 0)) return;
       dismiss();
       if (!target?.dataset.hint?.trim()) return;
       anchor = target;
       if (delay === 0) show();
-      else timer = window.setTimeout(show, delay);
+      else timer = window.setTimeout(() => show(loadImage), delay);
     };
     const pointerOver = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
       const target = anchorOf(event.target);
-      if (target !== anchorOf(event.relatedTarget))
-        open(
-          target?.hasAttribute("data-hint-focus-only") ? null : target,
-          hoverDelay,
-        );
+      if (target === anchorOf(event.relatedTarget)) return;
+      const loadImage =
+        target && !event.buttons ? hintImages.get(target) : undefined;
+      open(target, loadImage ? 160 : hoverDelay, loadImage);
     };
     const leave = (event: PointerEvent | FocusEvent) => {
       if (
@@ -132,6 +157,7 @@ export function HintTooltip() {
     document.addEventListener("pointerout", leave, true);
     document.addEventListener("focusin", focus, true);
     document.addEventListener("focusout", leave, true);
+    document.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("click", dismiss, true);
     document.addEventListener("keydown", escape, true);
     window.addEventListener("scroll", dismiss, true);
@@ -143,6 +169,7 @@ export function HintTooltip() {
       document.removeEventListener("pointerout", leave, true);
       document.removeEventListener("focusin", focus, true);
       document.removeEventListener("focusout", leave, true);
+      document.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("click", dismiss, true);
       document.removeEventListener("keydown", escape, true);
       window.removeEventListener("scroll", dismiss, true);
@@ -159,6 +186,18 @@ export function HintTooltip() {
       id={id}
       className={textHintClassName}
     >
+      {tooltip?.src && (
+        <img
+          src={tooltip.src}
+          alt=""
+          className="mx-auto mb-1.5 block h-28 max-w-full object-contain"
+          onError={() =>
+            setTooltip((current) =>
+              current === tooltip ? { ...tooltip, src: undefined } : current,
+            )
+          }
+        />
+      )}
       {tooltip?.label}
     </HintSurface>,
     document.body,
