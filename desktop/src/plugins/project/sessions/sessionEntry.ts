@@ -80,6 +80,7 @@ export function openSessionFromEntry(
   isCurrent: () => boolean,
   supersede: () => void,
   logger = createLogger("app"),
+  onOpened?: () => void,
 ): Promise<void> {
   if (!isCurrent()) return Promise.resolve();
   if (
@@ -98,6 +99,7 @@ export function openSessionFromEntry(
             isCurrent,
             supersede,
             logger,
+            onOpened,
           )
         : undefined,
     );
@@ -108,6 +110,7 @@ export function openSessionFromEntry(
   const openingStore = session.getState();
   openingStore.beginOpenSession(sessionId);
   ui.openView(projectConversationPageId, path);
+  onOpened?.();
 
   if (project.focusSession(path, sessionId, agentKey)) {
     supersede();

@@ -1713,23 +1713,8 @@ function ProjectsView({
   );
   const isAddPanelOpen = useProjectSidebarValue((state) => state.isAddPanelOpen);
   const closeAddPanel = useProjectSidebarValue((state) => state.closeAddPanel);
-  const toggleExpanded = useProjectSidebarValue((state) => state.toggleExpanded);
+  const revealedPath = useProjectSidebarValue((state) => state.revealedPath);
   const addTriggerRef = useRef<HTMLButtonElement | null>(null);
-  // 从通知等入口定位时展开目标。路由已经切换、前台会话还在旧项目时，
-  // 旧会话不能触发新项目的展开。
-  const activeWorkspace = useWorkspaceValue((state) => state.activePath);
-  const activeSessionId = useSessionValue((state) => state.activeSessionId);
-  const openingSessionId = useSessionValue((state) => state.openingSessionId);
-  const shownSession = conversationPage && contextPath
-    ? openingSessionId ?? (pathKey(activeWorkspace ?? "") === pathKey(contextPath) ? activeSessionId : null)
-    : null;
-  useEffect(() => {
-    if (!shownSession || !contextPath) return;
-    const key = Object.keys(expandedOverrides).find((path) => pathKey(path) === pathKey(contextPath));
-    if (key !== undefined && expandedOverrides[key] === false) toggleExpanded(key, false);
-    // 只跟着会话定位变化，用户随后可以再次收起。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contextPath, shownSession]);
 
   const pinnedKeys = new Set(pinnedPaths.map(pathKey));
   const recentOnly = recentWorkspaces.filter(({ path }) => !pinnedKeys.has(pathKey(path)));
@@ -1740,10 +1725,8 @@ function ProjectsView({
       Object.entries(sessionsByPath).find(
         ([key]) => pathKey(key) === pathKey(path),
       )?.[1];
-    // 默认展开规则：有列表且有会话的项目默认展开；未加载（undefined）的
-    // 项目折叠，展开动作触发预加载（幂等去重；启动批量与添加触发的兜底，
-    // 失败重试也走这里）。
-    const isExpanded = expandedOverrides[path] ?? (sessions?.length ?? 0) > 0;
+    const key = pathKey(path);
+    const isExpanded = revealedPath === key || expandedOverrides[key] === true;
     // 选中是「内容区正在显示谁」，全树只有一个：
     // - 会话视图 → 高亮的是那个会话行（项目行只算展开的父节点）；
     // - 总览 → 高亮的是项目行。

@@ -32,6 +32,7 @@ beforeEach(() => {
   window.localStorage.clear();
   indexes = createTestProjectIndexes();
   fixture = createTestProjectWorkbench({ sessions: indexes, projects: { workspace: useWorkspaceStore } });
+  fixture.sidebar.setState({ expandedOverrides: { [pathKey(PATH)]: true } });
   bindTestLayout(fixture.workbench);
   useWorkspaceStore.setState({
     selectedPath: null,
@@ -125,6 +126,7 @@ it("已有本机会话的项目直接显示列表，并请求后台更新", () =
     projects: { workspace: useWorkspaceStore },
   });
   try {
+    local.sidebar.setState({ expandedOverrides: { [pathKey(PATH)]: true } });
     render(<ProjectTree />, { wrapper: local.Wrapper });
     expect(screen.getByText("本机会话")).toBeVisible();
     expect(preloadSessionList).toHaveBeenCalledExactlyOnceWith(PATH);
@@ -135,6 +137,7 @@ it("已有本机会话的项目直接显示列表，并请求后台更新", () =
 
 it("打开另一个置顶项目时保持项目块和原有行实例", () => {
   const other = "D:/dev/second-prj";
+  fixture.sidebar.setState({ expandedOverrides: { [pathKey(PATH)]: true, [pathKey(other)]: true } });
   useWorkspaceStore.setState({
     pinnedPaths: [PATH, other],
     recentWorkspaces: [
@@ -160,6 +163,7 @@ it("打开另一个置顶项目时保持项目块和原有行实例", () => {
 });
 
 it("路由变化时保留折叠，定位目标会话时只展开目标项目", () => {
+  fixture.sidebar.setState({ expandedOverrides: {} });
   const other = "D:/dev/second-prj";
   useWorkspaceStore.setState({
     activePath: PATH,
@@ -176,11 +180,11 @@ it("路由变化时保留折叠，定位目标会话时只展开目标项目", (
   render(<ProjectTree />, { wrapper: fixture.Wrapper });
   const toggle = (path: string) =>
     getByHint(document.body, path).closest("li")!.querySelector<HTMLElement>("[aria-expanded]")!;
-  fireEvent.click(toggle(PATH));
-  fireEvent.click(toggle(other));
+  expect(toggle(PATH)).toHaveAttribute("aria-expanded", "false");
+  expect(toggle(other)).toHaveAttribute("aria-expanded", "false");
   act(() => useWorkbenchUiStore.setState({ contextPath: other }));
   expect(toggle(other)).toHaveAttribute("aria-expanded", "false");
-  act(() => useSessionStore.setState({ openingSessionId: "b" }));
+  act(() => fixture.sidebar.getState().revealProject(other));
   expect(toggle(other)).toHaveAttribute("aria-expanded", "true");
   expect(toggle(PATH)).toHaveAttribute("aria-expanded", "false");
 });
@@ -837,7 +841,7 @@ describe("异步列表状态", () => {
     useWorkspaceStore.setState({
       recentWorkspaces: [{ path: PATH, lastOpenedAt: "now" }],
     });
-    fixture.sidebar.setState({ expandedOverrides: { [PATH]: true } });
+    fixture.sidebar.setState({ expandedOverrides: { [pathKey(PATH)]: true } });
     indexes.catalog.setState({
       agentKey: "agent",
       sessionsByPath: {},
@@ -864,7 +868,7 @@ describe("异步列表状态", () => {
     useWorkspaceStore.setState({
       recentWorkspaces: [{ path: PATH, lastOpenedAt: "now" }],
     });
-    fixture.sidebar.setState({ expandedOverrides: { [PATH]: true } });
+    fixture.sidebar.setState({ expandedOverrides: { [pathKey(PATH)]: true } });
     indexes.catalog.setState({
       agentKey: "agent",
       sessionsByPath: {},
@@ -898,6 +902,7 @@ describe("ProjectTree 工具项目归入普通「项目」分区与升级兼容/
     const projectSection = screen.getByLabelText("项目");
     expect(getByHint(projectSection, PATH)).toBeInTheDocument();
     expect(getByHint(projectSection, TOOL)).toBeInTheDocument();
+    fireEvent.click(getByHint(projectSection, TOOL));
     expect(within(projectSection).getByRole("button", { name: "工具会话" })).toBeEnabled();
   });
 
@@ -935,6 +940,7 @@ describe("ProjectTree 工具项目归入普通「项目」分区与升级兼容/
     const projectSection = screen.getByLabelText("项目");
     expect(getByHint(projectSection, TOOL)).toBeInTheDocument();
     expect(getByHint(projectSection, TOOL_OTHER)).toBeInTheDocument();
+    fireEvent.click(getByHint(projectSection, TOOL));
     expect(within(projectSection).getByRole("button", { name: "旧版遗留工具会话" })).toBeEnabled();
   });
 

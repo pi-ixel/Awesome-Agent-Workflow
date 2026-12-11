@@ -91,6 +91,13 @@ export function apply(ctx: Context): void {
     navigation.dispose();
   }, "project:workbench-view");
   ctx.effect(() => () => sidebar.dispose(), "project:sidebar-state");
+  if (project.sessions.onSessionEntryOpened) {
+    const subscribe = project.sessions.onSessionEntryOpened;
+    ctx.effect(() =>
+      subscribe((path) => sidebar.snapshot.getState().revealProject(path)),
+      "project:sidebar-session-entry",
+    );
+  }
   ctx.effect(() => {
     const binding = ctx.inject(["account"], function projectGreetingProfile(scoped) {
       const { state } = scoped.account;
