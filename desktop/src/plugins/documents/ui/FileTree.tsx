@@ -1,3 +1,4 @@
+import { FileTreeImageHint } from "./file-tree/FileTreeImageHint.tsx";
 import { WORKSPACE_FILE_MIME } from "../../../shared/workspaceFileReference.ts";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -1156,6 +1157,7 @@ export function FileTree({
           hidden
         />
       </div>
+      {treeVisible && <FileTreeImageHint treeRef={treeColRef} documents={documents} />}
       {menu !== null && (
         <ContextMenu
           entries={menu.entries}

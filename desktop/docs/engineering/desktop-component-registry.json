@@ -270,6 +270,12 @@
     },
     "targets": []
   },
+  "plugins/documents/ui/file-tree/FileTreeImageHint.tsx": {
+    "definitions": {
+      "提示与确认": ["FileTreeImageHint"]
+    },
+    "targets": []
+  },
   "plugins/documents/ui/file-tree/FileTreeList.tsx": {
     "definitions": {
       "导航与列表": [
