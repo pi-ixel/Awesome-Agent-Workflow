@@ -10,7 +10,7 @@ import {
 import type { PresentationHandle } from "../../host/service.ts";
 import { PresentationEditor } from "./PresentationEditor.tsx";
 import type { PanelTab } from "../../workbench/types.ts";
-import { FileIcon } from "../../../shared/ui/icons.tsx";
+import { FileDisplayIcon } from "../../../shared/ui/file-icons/fileDisplay.tsx";
 import pptxSkill from "../skills/pptx/SKILL.md?raw";
 import {
   annotationPrefix,
@@ -38,7 +38,7 @@ function PresentationTabIcon({
   );
   return (
     <span className="relative inline-flex">
-      <FileIcon className="ui-icon-14 shrink-0" />
+      <FileDisplayIcon name="powerpoint" className="ui-icon-16 shrink-0" />
       {dirty && (
         <span
           role="img"

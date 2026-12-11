@@ -8,7 +8,7 @@ import { UiIcon } from "../UiIcon.tsx";
 import type { FileIconGlyph } from "./fileDisplayHelpers.ts";
 import { fileIconVariantFor } from "./fileDisplayHelpers.ts";
 
-/** 文档外框（16 viewBox）：右下折角的 A4 轮廓，所有类型共用。 */
+/** 文档外框（16 viewBox）：通用文档轮廓。 */
 const DOC_OUTLINE_PATH =
   "M4.5 1.5h4.586L12.5 4.914V13a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 3.5 13V3A1.5 1.5 0 0 1 5 1.5Z";
 const DOC_FOLD_PATH = "M9.25 1.75V5h3.25";
@@ -111,6 +111,15 @@ function GlyphMotif({ glyph }: { readonly glyph: FileIconGlyph }) {
   }
 }
 
+const FILLED_FILE_MARKS: Readonly<Partial<Record<string, string>>> = {
+  excel:
+    "M6.8 10h2.7l2.5 3 2.5-3h2.7l-3.85 4.5 3.85 4.5h-2.7L12 16l-2.5 3H6.8l3.85-4.5Z",
+  word: "M5 10h2.3l1.7 6 1.8-6h2.4l1.8 6 1.7-6H19l-2.7 9h-2.6L12 13l-1.7 6H7.7Z",
+  pdf: "M6 17.9 11.2 10a1 1 0 0 1 1.6 0l5.2 7.9H10v-1.7h4.8L12 12l-3.9 5.9Z",
+  powerpoint:
+    "M8 10h4.5a3.1 3.1 0 0 1 0 6.2h-2.3V19H8Zm2.2 2v2.2h2.3a1.1 1.1 0 1 0 0-2.2Z",
+};
+
 export function FileDisplayIcon({
   name,
   className,
@@ -120,19 +129,32 @@ export function FileDisplayIcon({
   readonly className?: string;
 }) {
   const variant = fileIconVariantFor(name);
+  const filledMark = FILLED_FILE_MARKS[name];
   return (
     <UiIcon
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke={variant.color}
+      viewBox={filledMark ? "0 0 24 24" : "0 0 16 16"}
+      fill={filledMark ? variant.color : "none"}
+      stroke={filledMark ? undefined : variant.color}
       strokeWidth={1.2}
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
     >
-      <path d={DOC_OUTLINE_PATH} />
-      <path d={DOC_FOLD_PATH} />
-      <GlyphMotif glyph={variant.glyph} />
+      {filledMark ? (
+        <>
+          <path d="M5 2h9l7 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z" />
+          <g fill="var(--color-file-filled-mark)">
+            <path d="M14 2v5.5A1.5 1.5 0 0 0 15.5 9H21Z" opacity={0.55} />
+            <path d={filledMark} fillRule="evenodd" />
+          </g>
+        </>
+      ) : (
+        <>
+          <path d={DOC_OUTLINE_PATH} />
+          <path d={DOC_FOLD_PATH} />
+          <GlyphMotif glyph={variant.glyph} />
+        </>
+      )}
     </UiIcon>
   );
 }
