@@ -275,7 +275,7 @@ export interface AcpProtocolResources {
   commitSwitch(revision: number): Promise<void>;
   abortSwitch(revision: number): Promise<void>;
   setSelection(agentKey: string, agentId: string): void;
-  open(agentKey: string, options?: AcpProtocolSessionOptions): AcpSessionPort;
+  open(agentKey: string, options?: AcpProtocolSessionOptions): Promise<AcpSessionPort>;
   openModelProbe(source: AcpSessionPort, adapter: AgentAdapter): AcpSessionPort;
   openBackground?(
     adapter: AgentAdapter,

@@ -380,7 +380,7 @@ describe("openRealWorkspace：会话恢复装配", () => {
       "dispose",
       "select",
     ]);
-    expect(counts).toEqual({ starting: 4, handshake: 4, ready: 4, stopped: 1 });
+    expect(counts).toEqual({ starting: 2, handshake: 2, ready: 2, stopped: 1 });
     expect(old.disposed).toBe(true);
     expect(busyRuntimeSessionIds(ownerA, WORKSPACE).size).toBe(0);
     await openRealWorkspace(WORKSPACE, { forceNew: true });
@@ -1690,13 +1690,13 @@ describe("后台会话执行隔离", () => {
       ).toBe(true);
     },
   );
-  it("项目列表预热后打开会话复用四条连接，不额外启动进程", async () => {
+  it("项目列表预热后打开会话复用两条连接，不额外启动进程", async () => {
     await openRealWorkspace(WORKSPACE, { listOnly: true });
     const warm = fakeSessionControl.lastInstance;
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     await openRealWorkspace(WORKSPACE, { sessionId: "A" });
     expect(workingSession()).not.toBe(warm);
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     expect(fakeSessionControl.loadCalls).toEqual(["A"]);
     expect(useSessionStore.getState().isBound).toBe(true);
     expect(useSessionStore.getState().isConnecting).toBe(false);
@@ -1709,7 +1709,7 @@ describe("后台会话执行隔离", () => {
     await openRealWorkspace(WORKSPACE, { sessionId: "B" });
     await openRealWorkspace(WORKSPACE, { listOnly: true });
     expect(useSessionStore.getState().activeSessionId).toBe("B");
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     expect(
       fakeSessionControl.instances
         .filter((session) => session.sessionId !== null)
@@ -1778,7 +1778,7 @@ describe("后台会话执行隔离", () => {
       await openRealWorkspace(projectB, { sessionId: "B" });
       await openRealWorkspace(WORKSPACE, { listOnly: true });
       await openRealWorkspace(WORKSPACE, { sessionId: "A" });
-      expect(spawnTransport).toHaveBeenCalledTimes(4);
+      expect(spawnTransport).toHaveBeenCalledTimes(2);
       expect(
         fakeSessionControl.instances
           .filter((session) => session.sessionId !== null)
@@ -2025,7 +2025,7 @@ describe("preloadSessionList：项目会话列表查询", () => {
     ).toBe("已有名称");
     expect(useSessionStore.getState().activeSessionId).toBe("current");
   });
-  it("项目列表查询不加载消息，释放查询会话并保留四条连接", async () => {
+  it("项目列表查询不加载消息，释放查询会话并保留两条连接", async () => {
     fakeSessionControl.listed = [{ sessionId: "sess-pre", cwd: WORKSPACE }];
     const spawnsBefore = spawnTransport.mock.calls.length;
 
@@ -2039,7 +2039,7 @@ describe("preloadSessionList：项目会话列表查询", () => {
     ).toEqual(["sess-pre"]);
     expect(useSessionStore.getState().activeSessionId).toBeNull();
     expect(fakeSessionControl.loadCalls).toEqual([]);
-    expect(spawnTransport.mock.calls.length).toBe(spawnsBefore + 4);
+    expect(spawnTransport.mock.calls.length).toBe(spawnsBefore + 2);
     // 列表查询会话立即释放，连接由 Pool 保留。
     expect(fakeSessionControl.lastInstance?.isReleased).toBe(true);
     expect(fakeSessionControl.closeCount).toBe(1);
@@ -2052,7 +2052,7 @@ describe("preloadSessionList：项目会话列表查询", () => {
     const first = preloadSessionList(WORKSPACE);
     const second = preloadSessionList(WORKSPACE);
     await Promise.all([first, second]);
-    expect(spawnTransport.mock.calls.length).toBe(spawnsBefore + 4);
+    expect(spawnTransport.mock.calls.length).toBe(spawnsBefore + 2);
   });
 
   it("项目已有 runtime 在管：跳过预加载（列表由 runtime 权威回填）", async () => {
@@ -2084,7 +2084,7 @@ describe("preloadSessionList：项目会话列表查询", () => {
 });
 
 describe("项目目录缓存与共享连接", () => {
-  it("首次点击复用四条连接和已缓存列表，创建独立会话通道", async () => {
+  it("首次点击复用两条连接和已缓存列表，创建独立会话通道", async () => {
     const list = vi.spyOn(FakeAcpSession.prototype, "listSessions");
     await preloadSessionList(WORKSPACE);
     const prepared = fakeSessionControl.lastInstance!;
@@ -2093,7 +2093,7 @@ describe("项目目录缓存与共享连接", () => {
     expect(workingSession()).not.toBe(prepared);
     expect(initialize).not.toHaveBeenCalled();
     expect(list).toHaveBeenCalledTimes(1);
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     list.mockRestore();
   });
 
@@ -2165,7 +2165,7 @@ describe("项目目录缓存与共享连接", () => {
     expect(
       projectIndexes.catalog.store.getState().sessionsByPath[WORKSPACE],
     ).toEqual([]);
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     list.mockRestore();
   });
 
@@ -2209,7 +2209,7 @@ describe("项目目录缓存与共享连接", () => {
         recentWorkspaces: [{ path: "D:/replacement", lastOpenedAt: "now" }],
       });
       await preloadSessionList("D:/replacement");
-      expect(spawnTransport).toHaveBeenCalledTimes(4);
+      expect(spawnTransport).toHaveBeenCalledTimes(2);
       await vi.waitFor(() => expect(fakeSessionControl.closeCount).toBe(2));
       expect(
         projectIndexes.catalog.store.getState().sessionsByPath[
@@ -2271,7 +2271,7 @@ it("离开项目不终止已经打开的工作会话", async () => {
     useWorkspaceStore.getState().closeWorkspace();
     await vi.waitFor(() => expect(fakeSessionControl.closeCount).toBe(1));
     expect(closeA).not.toHaveBeenCalled();
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
   } finally {
     stop();
   }
@@ -2640,7 +2640,7 @@ it("does not start a replacement until the connection owner confirms termination
     expect(
       kills.reduce((total, kill) => total + kill.mock.calls.length, 0),
     ).toBe(1);
-    expect(spawnTransport).toHaveBeenCalledTimes(4);
+    expect(spawnTransport).toHaveBeenCalledTimes(2);
     expect(fakeSessionControl.loadCalls).toEqual([]);
     expect(useSessionStore.getState().recovery.state).toBe("failed");
   } finally {

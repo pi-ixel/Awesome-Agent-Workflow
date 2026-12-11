@@ -45,9 +45,9 @@ describe("connection diagnostics lifecycle", () => {
       expect(events.filter((kind) => kind === "starting")).toHaveLength(1);
       expect(events.filter((kind) => kind === "handshake")).toHaveLength(1);
       expect(events.filter((kind) => kind === "ready")).toHaveLength(1);
-      expect(service.diagnostics()).toHaveLength(4);
+      expect(service.diagnostics()).toHaveLength(3);
       await runtime.commitSwitch(revision);
-      expect(service.diagnostics()).toHaveLength(4);
+      expect(service.diagnostics()).toHaveLength(2);
     } finally {
       await runtime.dispose({ force: true });
       await service.shutdown();
@@ -88,7 +88,7 @@ describe("connection diagnostics lifecycle", () => {
     );
     try {
       await runtime.prepare(adapter, adapter.id, {});
-      const session = runtime.open(adapter.id, {
+      const session = await runtime.open(adapter.id, {
         project: { id: "c:/project", path: "C:/Project" },
       });
       await session.loadSession("one", "C:/Project");
@@ -124,7 +124,7 @@ describe("connection diagnostics lifecycle", () => {
       return connection;
     });
     await pool.warm();
-    expect(service.diagnostics()).toHaveLength(4);
+    expect(service.diagnostics()).toHaveLength(2);
     expect(
       service.diagnostics().every((entry) => entry.state === "ready"),
     ).toBe(true);
@@ -165,10 +165,10 @@ describe("connection diagnostics lifecycle", () => {
     );
     try {
       await runtime.prepare(selected, "selected-key", {});
-      const session = runtime.open("selected-key", {});
+      const session = await runtime.open("selected-key", {});
       await session.initialize();
       // 未选中的 Agent 没有可用的池：open 直接拒绝，不会悄悄开出第二条队伍。
-      expect(() => runtime.open("original-key", {})).toThrow();
+      await expect(runtime.open("original-key", {})).rejects.toThrow();
       expect(runtime.selection).toEqual({
         agentId: "selected",
         agentKey: "selected-key",

@@ -36,7 +36,7 @@ it("owns protocol leases without the project service and clears them on Fiber re
     expect(initialized).toHaveBeenCalled();
     expect(peers.flatMap(({ received }) => received).some(({ method }) => method === "session/new")).toBe(false);
     releaseInitialized();
-    const session = protocol.open("test-agent");
+    const session = await protocol.open("test-agent");
     await session.initialize();
     await session.newSession("/workspace");
     expect(protocol.has(session)).toBe(true);
@@ -46,7 +46,7 @@ it("owns protocol leases without the project service and clears them on Fiber re
       peers.flatMap(({ received }) => received).map(({ method }) => method),
     ).toContain("session/close");
 
-    const live = protocol.open("test-agent");
+    const live = await protocol.open("test-agent");
     await live.initialize();
     const tool = { name: "extra-tool", command: "tool.exe", args: [], env: [] };
     await protocol.restore(live, {
@@ -63,7 +63,7 @@ it("owns protocol leases without the project service and clears them on Fiber re
     const load = peers.flatMap(({ received }) => received).find(({ method }) => method === "session/load");
     expect(load?.params).toMatchObject({ sessionId: "existing", mcpServers: [tool] });
     await fiber.dispose();
-    expect(peers).toHaveLength(4);
+    expect(peers).toHaveLength(2);
     expect(peers.every(({ client }) => client.isClosed)).toBe(true);
     expect(protocol.has(live)).toBe(false);
     await expect(protocol.prepare(adapter, "test-agent", {})).rejects.toThrow(
@@ -75,7 +75,7 @@ it("owns protocol leases without the project service and clears them on Fiber re
     expect(replacement.selection).toBeUndefined();
     expect(replacement.has(live)).toBe(false);
     await replacement.prepare(adapter, "test-agent", {});
-    expect(peers).toHaveLength(8);
+    expect(peers).toHaveLength(4);
   } finally {
     await root.fiber.dispose();
   }

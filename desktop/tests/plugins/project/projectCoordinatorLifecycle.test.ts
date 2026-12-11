@@ -622,7 +622,7 @@ it("creates a new project coordinator on the same root and closes the previous s
       project.sessions.runtimeDebugSnapshot().map(({ workspacePath }) => workspacePath),
     ).toEqual(["/first"]);
     const firstPool = [...peers];
-    expect(firstPool).toHaveLength(4);
+    expect(firstPool).toHaveLength(2);
 
     await fiber.dispose();
     expect(firstPool.every(({ client }) => client.isClosed)).toBe(true);

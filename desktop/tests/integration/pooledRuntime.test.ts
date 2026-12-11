@@ -113,7 +113,7 @@ describe("main runtime with the ACP pool", () => {
     expect(observe.mock.calls[0]?.[1]).toBe(false);
     expect(peers).toHaveLength(count + 1);
     await vi.waitFor(() =>
-      expect(peers.filter(({ client }) => !client.isClosed)).toHaveLength(3),
+      expect(peers.filter(({ client }) => !client.isClosed)).toHaveLength(2),
     );
     expect(
       peers
@@ -126,7 +126,7 @@ describe("main runtime with the ACP pool", () => {
     expect([...projectFactory.sessions()]).toEqual([foreground]);
   });
 
-  it("并发读取任务模型只创建一个临时会话，和当前 Agent 共用四条连接", async () => {
+  it("并发读取任务模型只创建一个临时会话，和当前 Agent 共用两条预热连接", async () => {
     await openRealWorkspace("/models", { forceNew: true });
     useWorkspaceStore.setState({
       recentWorkspaces: [{ path: "/models", lastOpenedAt: "2026-11-18" }],
@@ -141,7 +141,7 @@ describe("main runtime with the ACP pool", () => {
       ),
     );
     expect(peers).toHaveLength(count);
-    expect(peers.filter(({ client }) => !client.isClosed)).toHaveLength(4);
+    expect(peers.filter(({ client }) => !client.isClosed)).toHaveLength(2);
     expect(
       peers
         .flatMap(({ received }) => received)
@@ -284,7 +284,7 @@ describe("main runtime with the ACP pool", () => {
       expect(create).not.toHaveBeenCalled();
       expect([...projectFactory.sessions()]).toHaveLength(0);
       expect(projectFactory.open("/catalog-only").history("chrys")).toEqual([]);
-      expect(peers).toHaveLength(4);
+      expect(peers).toHaveLength(2);
       expect(peers.every((peer) => !peer.client.isClosed)).toBe(true);
     } finally {
       create.mockRestore();
@@ -340,7 +340,7 @@ describe("main runtime with the ACP pool", () => {
     const affectedIds = peers[0]!.received.filter(
       (wire) => wire.method === "session/new",
     ).length;
-    expect(affectedIds).toBe(2);
+    expect(affectedIds).toBe(3);
     const runtimes = [...projectFactory.sessions()];
     const originals = runtimes.map((runtime) => runtime.session);
     peers[0]!.peer.exit(1);
@@ -350,12 +350,12 @@ describe("main runtime with the ACP pool", () => {
           runtimes.filter(
             (runtime, index) => runtime.session !== originals[index],
           ),
-        ).toHaveLength(2);
+        ).toHaveLength(affectedIds);
         expect(runtimes.every((runtime) => !runtime.recovering)).toBe(true);
       },
       { timeout: 4000 },
     );
-    expect(peers).toHaveLength(5);
+    expect(peers).toHaveLength(3);
     expect(
       peers
         .flatMap((peer) => peer.received)
@@ -459,14 +459,14 @@ describe("main runtime with the ACP pool", () => {
     expect(current.disposed).toBe(false);
     expect(current.store.getState().isConnecting).toBe(false);
     expect(current.store.getState().queuePaused).toBe(true);
-    expect(peers.filter((peer) => !peer.client.isClosed)).toHaveLength(4);
+    expect(peers.filter((peer) => !peer.client.isClosed)).toHaveLength(2);
   });
-  it("opens five sessions over four neutral connections with balanced allocation", async () => {
+  it("opens five sessions over two neutral connections with balanced allocation", async () => {
     const opened = [];
     for (let i = 0; i < 5; i++)
       opened.push(await openRealWorkspace(`/project-${i}`, { forceNew: true }));
     expect(opened.every(Boolean)).toBe(true);
-    expect(peers).toHaveLength(4);
+    expect(peers).toHaveLength(2);
     expect(
       peers
         .map(
@@ -475,7 +475,7 @@ describe("main runtime with the ACP pool", () => {
               .length,
         )
         .sort(),
-    ).toEqual([1, 1, 1, 2]);
+    ).toEqual([2, 3]);
     for (const [launch] of vi.mocked(createAgentTransport).mock.calls)
       expect(launch.cwd).toBeNull();
     const first = [...projectFactory.sessions()][0]!;
@@ -488,9 +488,9 @@ describe("main runtime with the ACP pool", () => {
     expect([...projectFactory.sessions()]).toHaveLength(4);
   });
 
-  it("warms four connections even without any projects", async () => {
+  it("warms two connections even without any projects", async () => {
     detach = attachSessionPreloading();
-    await vi.waitFor(() => expect(peers).toHaveLength(4));
+    await vi.waitFor(() => expect(peers).toHaveLength(2));
     expect(
       peers
         .flatMap((peer) => peer.received)
@@ -502,20 +502,20 @@ describe("main runtime with the ACP pool", () => {
     const executable = agentService.executableConfiguration("chrys")!;
     const original = executable.value;
     detach = attachSessionPreloading();
-    await vi.waitFor(() => expect(peers).toHaveLength(4));
+    await vi.waitFor(() => expect(peers).toHaveLength(2));
     const initial = [...peers];
     try {
       executable.setValue("D:/discovered/icode.exe");
       await vi.waitFor(() =>
         expect(initial.every((peer) => peer.client.isClosed)).toBe(true),
       );
-      expect(peers).toHaveLength(8);
+      expect(peers).toHaveLength(4);
       await vi.waitFor(async () => {
         expect(
           await openRealWorkspace("/after-discovery", { forceNew: true }),
         ).not.toBeNull();
       });
-      expect(peers.filter((peer) => !peer.client.isClosed)).toHaveLength(4);
+      expect(peers.filter((peer) => !peer.client.isClosed)).toHaveLength(2);
     } finally {
       detach?.();
       detach = undefined;
@@ -565,28 +565,28 @@ describe("main runtime with the ACP pool", () => {
     ).toBe(false);
   });
 
-  it("switches Agent only after target preparation, closes old sessions and retains four connections", async () => {
+  it("switches Agent only after target preparation, closes old sessions and retains two connections", async () => {
     await openRealWorkspace("/project", { forceNew: true });
     const old = [...peers];
     await switchRuntimeAgent("codeagent");
     expect(agentService.selectedId).toBe("codeagent");
     expect(old.every((peer) => peer.client.isClosed)).toBe(true);
-    expect(peers.filter((peer) => !peer.client.isClosed)).toHaveLength(4);
+    expect(peers.filter((peer) => !peer.client.isClosed)).toHaveLength(2);
     expect([...projectFactory.sessions()]).toHaveLength(0);
     expect(
       await openRealWorkspace("/project", { forceNew: true }),
     ).not.toBeNull();
-    expect(peers).toHaveLength(8);
+    expect(peers).toHaveLength(4);
   });
 });
 
-it("opens a real session when one of the four initial launches fails", async () => {
+it("opens a real session when one of the two initial launches fails", async () => {
   vi.mocked(createAgentTransport).mockRejectedValueOnce(
     new Error("one slot unavailable"),
   );
   const opened = await openRealWorkspace("/partial", { forceNew: true });
   expect(opened?.sessionId).toBeTruthy();
-  expect(peers.length).toBeGreaterThanOrEqual(3);
+  expect(peers.length).toBeGreaterThanOrEqual(1);
   expect(
     peers.filter(({ client }) => !client.isClosed).length,
   ).toBeLessThanOrEqual(4);
@@ -608,7 +608,7 @@ it("supersedes a prepared Agent and keeps the old task frozen until the latest p
   });
   const first = switchRuntimeAgent("codeagent");
   const firstResult = expect(first).rejects.toThrow("后续确认替代");
-  await vi.waitFor(() => expect(createAgentTransport).toHaveBeenCalledTimes(5));
+  await vi.waitFor(() => expect(createAgentTransport).toHaveBeenCalledTimes(3));
   vi.mocked(createAgentTransport).mockRejectedValue(
     new Error("latest unavailable"),
   );
@@ -644,12 +644,12 @@ it("queues the latest confirmation behind an atomic commit without leaking conne
   await vi.waitFor(() => expect(kill).toHaveBeenCalledTimes(1));
   const latest = switchRuntimeAgent("chrys");
   expect(await openRealWorkspace("/blocked", { forceNew: true })).toBeNull();
-  expect(peers).toHaveLength(5);
+  expect(peers).toHaveLength(3);
   release();
   await Promise.all([first, latest]);
   expect(agentService.selectedId).toBe("chrys");
-  expect(peers.filter((peer) => !peer.client.isClosed)).toHaveLength(4);
-  expect(peers).toHaveLength(12);
+  expect(peers.filter((peer) => !peer.client.isClosed)).toHaveLength(2);
+  expect(peers).toHaveLength(6);
   expect(await openRealWorkspace("/latest", { forceNew: true })).not.toBeNull();
   kill.mockRestore();
 });
@@ -672,14 +672,14 @@ it.each([false, true])(
       /退出|superseded|stopping/,
     );
     await vi.waitFor(() =>
-      expect(createAgentTransport).toHaveBeenCalledTimes(5),
+      expect(createAgentTransport).toHaveBeenCalledTimes(3),
     );
     const latest = switchRuntimeAgent("chrys");
     const latestResult = expect(latest).rejects.toThrow("退出");
     const closing = closeRealRuntime({ force });
     release();
     await Promise.all([firstResult, latestResult, closing]);
-    expect(peers).toHaveLength(5);
+    expect(peers).toHaveLength(3);
     expect(peers.every((peer) => peer.client.isClosed)).toBe(true);
   },
 );
@@ -890,13 +890,13 @@ async function openNodeSession(cwd = "/project"): Promise<string> {
   return target.sessionId!;
 }
 
-it("A1 聊天与节点会话混住同一支队伍：进程数恒为 4", async () => {
+it("A1 聊天与节点会话混住同一支队伍：复用两条预热连接", async () => {
   await openRealWorkspace("/project", { forceNew: true });
   await openNodeSession();
   await openNodeSession();
   await openRealWorkspace("/other", { forceNew: true });
   // 会话再多也不扩池：主池固定 4 个进程，混住会话共用。
-  expect(peers).toHaveLength(4);
+  expect(peers).toHaveLength(2);
   expect(peers.every((peer) => !peer.client.isClosed)).toBe(true);
   const sessions = [...projectFactory.sessions()];
   expect(sessions.filter((runtime) => runtime.pluginOpened === true)).toHaveLength(2);

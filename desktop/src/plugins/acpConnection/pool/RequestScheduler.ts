@@ -1,6 +1,7 @@
 interface RequestOptions {
   readonly background?: boolean;
   readonly signal?: AbortSignal;
+  readonly onQueued?: (background: boolean) => void;
 }
 
 function abortError(signal?: AbortSignal): Error {
@@ -21,18 +22,46 @@ interface WaitingRequest {
 
 /** Per-connection admission for list/new/load/prompt. Control traffic bypasses it. */
 export class RequestScheduler {
+  private readonly idleWaiters = new Set<() => void>();
   private readonly waiting: WaitingRequest[] = [];
   private running = 0;
+  private revision = 0;
   private backgroundRunning = 0;
   private closed: Error | undefined;
+
+  get hasQueuedRequests(): boolean {
+    return this.waiting.length > 0;
+  }
 
   get runningRequests(): number {
     return this.running;
   }
 
+  get idleRequestRevision(): number | undefined {
+    return this.running === 0 && this.waiting.length === 0
+      ? this.revision
+      : undefined;
+  }
+
+  canAdmit(background: boolean): boolean {
+    return (
+      !this.closed &&
+      this.waiting.length === 0 &&
+      this.running < this.capacity &&
+      (!background || this.backgroundRunning === 0)
+    );
+  }
+
+  whenIdle(): Promise<void> {
+    if (this.running === 0 && this.waiting.length === 0)
+      return Promise.resolve();
+    return new Promise((resolve) => this.idleWaiters.add(resolve));
+  }
+
   /** Reserve an idle connection synchronously; never queue diagnostic work. */
   requestIfIdle<T>(operation: () => Promise<T>): Promise<T> | null {
-    if (this.closed || this.running !== 0 || this.waiting.length !== 0) return null;
+    if (this.closed || this.running !== 0 || this.waiting.length !== 0)
+      return null;
     return this.request(operation, { background: true });
   }
 
@@ -48,6 +77,7 @@ export class RequestScheduler {
     if (this.closed) return Promise.reject(this.closed);
     if (options.signal?.aborted)
       return Promise.reject(abortError(options.signal));
+    this.revision++;
     return new Promise<T>((resolve, reject) => {
       const entry: WaitingRequest = {
         background: options.background === true,
@@ -64,11 +94,13 @@ export class RequestScheduler {
         entry.cleanup();
         reject(abortError(options.signal));
         this.drain();
+        this.notifyIdle();
       };
       entry.cleanup = () => options.signal?.removeEventListener("abort", abort);
       options.signal?.addEventListener("abort", abort, { once: true });
       this.waiting.push(entry);
       this.drain();
+      if (this.waiting.includes(entry)) options.onQueued?.(entry.background);
     });
   }
 
@@ -88,6 +120,7 @@ export class RequestScheduler {
       entry.cleanup();
       entry.reject(reason);
     }
+    this.notifyIdle();
   }
 
   private drain(): void {
@@ -95,7 +128,9 @@ export class RequestScheduler {
       let index = this.waiting.findIndex((entry) => !entry.background);
       if (index < 0 && this.backgroundRunning === 0)
         index = this.waiting.findIndex((entry) => entry.background);
-      if (index < 0) return;
+      if (index < 0) {
+        return;
+      }
       const entry = this.waiting.splice(index, 1)[0]!;
       entry.cleanup();
       this.running++;
@@ -112,6 +147,12 @@ export class RequestScheduler {
     }
   }
 
+  private notifyIdle(): void {
+    if (this.running !== 0 || this.waiting.length !== 0) return;
+    for (const resolve of this.idleWaiters) resolve();
+    this.idleWaiters.clear();
+  }
+
   private finish(
     entry: WaitingRequest,
     succeeded: boolean,
@@ -120,6 +161,7 @@ export class RequestScheduler {
     this.running--;
     if (entry.background) this.backgroundRunning--;
     this.drain();
+    this.notifyIdle();
     if (succeeded) entry.resolve(value);
     else entry.reject(value);
   }

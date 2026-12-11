@@ -72,6 +72,7 @@ export interface AcpChannelOptions {
   readonly requestTimeoutMs?: number;
   readonly minimumProcessRevision?: number;
   readonly onFailure?: (reason: string) => void;
+  readonly onQueued?: (background: boolean) => void;
   /** Product identity supplied by the project owner; absent for temporary channels. */
   readonly project?: { readonly id: string; readonly path: string };
 }
@@ -93,6 +94,10 @@ export interface AcpChannelLease extends AcpChannel {
 export interface AcpConnectionPort {
   readonly available: boolean;
   readonly runningRequests: number;
+  readonly hasQueuedRequests: boolean;
+  readonly idleRequestRevision: number | undefined;
+  canAdmit(background: boolean): boolean;
+  whenIdle(): Promise<void>;
   readonly boundSessions: number;
   configureDiagnosticProbe(plan: AcpDiagnosticProbePlan): void;
   onUnavailable(listener: (reason: Error) => void): () => void;
@@ -103,6 +108,7 @@ export interface AcpConnectionPort {
 
 /** Desktop 物理连接总额度，包含启动、任务及切换中的连接。 */
 export const ACP_CONNECTION_POOL_SIZE = 4;
+export const ACP_CONNECTION_WARM_SIZE = 2;
 
 export interface AcpConnectionPoolPort {
   readonly size: number;
