@@ -131,6 +131,33 @@ async function main() {
       assert.ok(response.ok(), await response.text());
       return response.json();
     };
+    if (mode === "--interaction-regression") {
+      const canvas = frame.locator("#canvas");
+      await canvas.locator(".sheet").waitFor();
+      const text = canvas.getByText("回归文字", { exact: true });
+      await text.click();
+      const inline = canvas.locator("[data-inline-text]");
+      await inline.waitFor();
+      assert.equal(await inline.evaluate((node) => node === document.activeElement), true);
+      assert.equal(await inline.evaluate((node) => getComputedStyle(node).outlineStyle), "none");
+      const selection = canvas.locator(".shape.selected + .transform-controls");
+      const bounds = await selection.boundingBox();
+      assert.ok(bounds, "输入时应保留蓝色选框");
+      await inline.fill("回归文字已修改");
+      assert.deepEqual(await selection.boundingBox(), bounds);
+      await inline.press("Escape");
+      const inspector = frame.locator("#inspector");
+      await frame.locator(".home-ribbon").getByRole("button", { name: "动画", exact: true }).click();
+      const animation = inspector.locator("#animationsDialog");
+      await animation.waitFor();
+      assert.equal(await animation.evaluate((node) => node.matches(":modal")), false);
+      assert.equal(await inspector.locator("#inspectorSections").isVisible(), false);
+      await inspector.locator("#closeInspector").click();
+      await animation.waitFor({ state: "hidden" });
+      assert.equal(digest(), initial);
+      console.log(JSON.stringify({ verified: ["单击原位输入", "蓝框稳定", "动画右侧抽屉", "原件未改"] }));
+      return;
+    }
     if (mode === "--edit-ownership") {
       const first = openTurn(), second = openTurn();
       const info = frame.locator("#info");
@@ -369,6 +396,12 @@ async function main() {
         await frame.locator("#footerInspector").click();
       await track.waitFor();
       const panel = frame.locator("#paintEditor");
+      const types = panel.locator(".inspector-gradient-types").first();
+      assert.equal(await types.getByRole("button").count(), 4);
+      assert.equal(await types.evaluate((node) => getComputedStyle(node).gap), "6px");
+      assert.match(await types.locator(".swatch").first().evaluate((node) =>
+        getComputedStyle(node).backgroundImage), /rgb\(157, 131, 215\)/);
+      assert.equal(await types.locator('[aria-pressed="true"]').count(), 1);
       assert.equal(await frame.locator("#pictureAppearanceEditor").isHidden(), true);
       assert.equal(await panel.locator(".inspector-gradient-stops").evaluate((node) =>
         getComputedStyle(node).borderInlineStartWidth), "0px");

@@ -539,6 +539,14 @@ fn stacking_keeps_groups_tables_and_image_ids_across_save_and_recovery() -> Resu
     let reopened = Draft::open(&path)?;
     assert_eq!(reopened.deck.slides[0].visible_grouping().roots, new_order);
     assert_eq!(reopened.deck.slides[0].grouping.groups[0].children, [b, a]);
+    let mut reopened = reopened;
+    reopened.reorder_objects(0, reopened.rev, &[picture_id], "backward", "用户")?;
+    assert_eq!(
+        reopened.deck.slides[0].visible_grouping().roots,
+        [table_id, c, group, picture_id, z]
+    );
+    reopened.reorder_objects(0, reopened.rev, &[picture_id], "forward", "用户")?;
+    assert_eq!(reopened.deck.slides[0].visible_grouping().roots, new_order);
     assert_eq!(
         reopened
             .media(&reopened.shape(&picture)?.picture.as_ref().unwrap().asset)?

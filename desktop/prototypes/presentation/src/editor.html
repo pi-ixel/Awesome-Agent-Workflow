@@ -495,6 +495,23 @@
       display: grid;
       grid-template-rows: auto minmax(0, 1fr);
     }
+    #inspector[data-animation-pane] > #inspectorSections { display: none; }
+    #inspector > #animationsDialog[open] {
+      position: static;
+      inset: auto;
+      width: auto;
+      max-width: none;
+      max-height: none;
+      min-height: 0;
+      margin: 0;
+      padding: 10px 12px 14px;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      overflow: auto;
+      scrollbar-gutter: stable;
+    }
+    #inspector #animationForm :is(input, select) { min-width: 0; max-width: 100%; }
     #inspectorBody {
       overflow: auto;
       scrollbar-gutter: stable;
@@ -603,9 +620,9 @@
       background: transparent;
     }
     .inspector-percent input::-webkit-inner-spin-button { appearance: none; }
-    .inspector-gradient-types { display: flex; justify-content: flex-end; gap: 2px; }
+    .inspector-gradient-types { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
     .inspector-gradient-types button, .inspector-gradient-actions button { padding: 3px; min-width: 22px; }
-    .inspector-gradient-types button[aria-pressed="true"] { background: var(--editor-selected); }
+    .inspector-gradient-types button[aria-pressed="true"] { background: var(--editor-selected); border-color: var(--editor-focus); }
     .inspector-gradient-types .swatch { display: block; width: 24px; height: 18px; border-radius: var(--editor-radius-control); }
     .inspector-gradient-stops, .inspector-gradient-stop-fields { display: grid; gap: 8px; }
     .inspector-gradient-stops { padding-block: 4px; }
@@ -2261,6 +2278,8 @@
       width: 100%;
     }
     .shape input[data-inline-text] {
+      outline: none;
+      box-shadow: none;
       field-sizing: content;
       width: auto;
       min-width: 1ch;
@@ -2290,7 +2309,7 @@
       pointer-events: none;
       border: 1px solid #8ba4ff;
     }
-    .shape.selected:not(:has(input, .custom-point-handle)) + .transform-controls {
+    .shape.selected:not(:has(.custom-point-handle)) + .transform-controls {
       display: block;
     }
     .shape.group-selection {
@@ -19065,6 +19084,10 @@
         x.dataset.objectId = s.id;
           const editableRun = (node) => node.closest("[data-editable-run]")
             ?? node.closest("[data-text-paragraph]")?.querySelector("[data-editable-run]");
+          const isTextClick = (event) =>
+            desktopEditing && s.editable && !event.altKey &&
+            (editableRun(event.target) || label.contains(event.target) ||
+              (s.textboxBody && !s.text && !s.placeholder));
           let pointerTextRun;
           x.addEventListener("pointerdown", (event) => {
             pointerTextRun = editableRun(event.target);
@@ -19113,7 +19136,7 @@
                   true;
               paintCanvas();
               $("canvas").focus({ preventScroll: true });
-            } else if (desktopEditing && s.textboxBody && !s.placeholder && !e.altKey) {
+            } else if (isTextClick(e)) {
               return editHere(e, false);
             } else if (groups.length) {
               if (e.detail > 1) return editHere(e);
@@ -19294,10 +19317,12 @@
               }, undefined, spacingTargets);
             }
           }
-          if (groups.length) {
+          if (desktopEditing || groups.length) {
             const moveShape = x.onpointerdown;
             x.onpointerdown = (e) => {
-              if (focus && selectedGroup === focus.id && groups.includes(focus))
+              if (isTextClick(e)) return;
+              if (!groups.length) moveShape?.(e);
+              else if (focus && selectedGroup === focus.id && groups.includes(focus))
                 moveGroup?.(e);
               else if (selected === s.id) moveShape?.(e);
             };
@@ -19939,7 +19964,7 @@
     }
 
     const gradientTypeSwatches = new Map();
-    function gradientSample(kind, angle = 0, first = "#555B65", last = "#F4F5F7") {
+    function gradientSample(kind, angle = 0, first = "#9D83D7", last = "#F6F0FE") {
       if (!["gradient", "circle", "rect", "shape"].includes(kind)) return null;
       if (kind === "gradient") return formatSwatch(`linear-gradient(${90 + Number(angle)}deg, ${first}, ${last})`);
       if (!gradientTypeSwatches.has(kind)) {
@@ -24597,6 +24622,11 @@
       const leavingTextMode = canvasTextTarget !== null && canvasTextTarget !== s.id;
       if (leavingTextMode) canvasTextTarget = null;
       selected = s.id;
+      if ($("inspector").hasAttribute("data-animation-pane")) {
+        const options = $("animationObject");
+        const target = String(objectNumber(s.id));
+        if ([...options.options].some((option) => option.value === target)) options.value = target;
+      }
       showTextConflicts(s);
       updateInspector();
       for (const controls of $("canvas").querySelectorAll(
@@ -27133,9 +27163,16 @@
       $("selectionProperties").setAttribute("aria-expanded", String(open));
       scheduleSelectionTools();
     }
+    function showFormatInspector() {
+      if ($("inspector").hasAttribute("data-animation-pane")) closeAnimationPanel();
+      setInspectorOpen(true);
+    }
     function setInspectorOpen(open) {
       inspectorOpen = open;
-      if (desktopEditing) moveInspector(open);
+      if (desktopEditing) {
+        if (!open && $("inspector").hasAttribute("data-animation-pane")) closeAnimationPanel();
+        moveInspector(open);
+      }
       syncInspectorVisibility();
     }
     $("toggleInspector").onclick = $("footerInspector").onclick = () => setInspectorOpen(!inspectorOpen);
@@ -27143,7 +27180,7 @@
       const pane = $("objectPane");
       pane.hidden = !pane.hidden;
       $("showObjects").setAttribute("aria-expanded", String(!pane.hidden));
-      if (!pane.hidden) setInspectorOpen(true);
+      if (!pane.hidden) showFormatInspector();
       updateInspector();
       if (pane.hidden) return;
       updateObjectPane();
@@ -29976,6 +30013,12 @@
       return { draw, center };
     }
 
+    function closeAnimationPanel() {
+      $("animationsDialog").close();
+      if (!desktopEditing) return;
+      $("inspector").removeAttribute("data-animation-pane");
+      $("inspectorHeader").querySelector("h2").textContent = "设置形状格式";
+    }
     function openAnimations(timingId) {
       const slide = state.deck.slides[page];
       const names = {
@@ -30205,10 +30248,21 @@
         animationTarget.timingId = effect?.timingId;
       };
       pick.onchange();
-      if (!$("animationsDialog").open) $("animationsDialog").showModal();
+      const panel = $("animationsDialog");
+      if (desktopEditing) {
+        const inspector = $("inspector");
+        if (panel.parentElement !== inspector) inspector.append(panel);
+        inspector.setAttribute("data-animation-pane", "");
+        $("inspectorHeader").querySelector("h2").textContent = "动画";
+        setInspectorOpen(true);
+        if (!panel.open) panel.show();
+      } else if (!panel.open) panel.showModal();
     }
     $("editAnimations").onclick = () => openAnimations();
-    $("closeAnimations").onclick = () => $("animationsDialog").close();
+    $("closeAnimations").onclick = () => {
+      if (desktopEditing) setInspectorOpen(false);
+      else closeAnimationPanel();
+    };
     async function commitAnimation(button, changes) {
       const error = $("animationError");
       if (button.disabled) return;
@@ -30220,7 +30274,8 @@
         await commit(pendingEdits());
         receive(await cmd(request));
         refresh = ["moveAnimationStep", "replaceAnimationEffect", "setAnimationDirection", "setAnimationMotionPath", "setAnimationScaleEmphasis", "setAnimationSpin", "setAnimationRewind", "setAnimationRepeat", "setAnimationSpeed"].includes(changes.op);
-        if (!refresh) $("animationsDialog").close();
+        if (desktopEditing) refresh = false;
+        else if (!refresh) closeAnimationPanel();
         render();
       } catch (failure) {
         error.textContent = failure.message;
@@ -30230,6 +30285,12 @@
       }
       if (refresh) openAnimations(request.timingId);
     }
+    $("animationsDialog").onkeydown = (event) => {
+      if (!desktopEditing || event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      $("closeInspector").click();
+    };
     $("animationForm").onsubmit = event => {
       event.preventDefault();
       const duration = $("animationDuration");
@@ -30925,6 +30986,9 @@
       }
       renderSpeakerNotes();
       const current = d.slides[page];
+      if (desktopEditing && $("animationsDialog").open &&
+        (animationTarget?.slide !== current.id || animationTarget.version !== current.animation_version))
+        openAnimations(animationTarget?.slide === current.id ? animationTarget.timingId : undefined);
       const currentLayout = d.layouts.find(({ id }) => id === layout);
       const slots = [
         ...(currentLayout?.text_slots ?? []),
