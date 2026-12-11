@@ -1215,6 +1215,17 @@ describe("文件和目录引用", () => {
     });
     const first = setup({ fileContext });
     await act(async () => {});
+    const composer = getTextarea().closest(".composer-card");
+    expect(composer).not.toBeNull();
+    fireEvent.dragOver(getTextarea(), {
+      dataTransfer: { types: [WORKSPACE_FILE_MIME] },
+    });
+    expect(composer).toHaveAttribute("data-file-drag-over");
+    fireEvent.dragLeave(getTextarea(), { relatedTarget: document.body });
+    expect(composer).not.toHaveAttribute("data-file-drag-over");
+    fireEvent.dragOver(getTextarea(), {
+      dataTransfer: { types: [WORKSPACE_FILE_MIME] },
+    });
     fireEvent.drop(getTextarea(), {
       dataTransfer: {
         files: [],
@@ -1222,6 +1233,7 @@ describe("文件和目录引用", () => {
           format === WORKSPACE_FILE_MIME ? JSON.stringify(folder) : "",
       },
     });
+    expect(composer).not.toHaveAttribute("data-file-drag-over");
     await screen.findByRole("button", { name: "目录 src" });
     await act(async () => {
       paste();
