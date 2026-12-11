@@ -191,7 +191,7 @@ export interface ProjectSessions extends Pick<
   relocateProjectSessions?(from: string, to: string): Promise<void>;
   showConversation(this: void, path: string): void;
   isConversationVisible(this: void, path: string): boolean;
-  onSessionEntryOpened?(listener: (path: string) => void): () => void;
+  onSessionEntryOpened?(this: void, listener: (path: string) => void): () => void;
   openSessionFromEntry(
     path: string,
     sessionId: string,
