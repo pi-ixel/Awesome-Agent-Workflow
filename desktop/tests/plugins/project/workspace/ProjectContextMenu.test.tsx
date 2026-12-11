@@ -45,6 +45,7 @@ describe("ContextMenu × ProjectTree 行键控", () => {
       },
       { openInFileManager },
     );
+    fixture.sidebar.setState({ expandedOverrides: { [PATH.toLowerCase()]: true } });
   });
 
   afterEach(() => {

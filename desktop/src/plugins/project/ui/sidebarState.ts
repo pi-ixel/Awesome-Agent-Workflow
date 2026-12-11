@@ -1,7 +1,8 @@
 import { createStore } from "zustand";
 import type { HostStorage } from "../../host/types.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
-import { projectSidebarViewKey } from "../config.ts";
+import { pathKey } from "../../../shared/panelPaths.ts";
+import { projectSidebarExpansionKey, projectSidebarViewKey } from "../config.ts";
 
 export const SESSION_LIST_PAGE_SIZE = 5;
 type TreeViewMode = "projects" | "sessions";
@@ -9,6 +10,8 @@ type TreeViewMode = "projects" | "sessions";
 export interface ProjectSidebarState {
   readonly treeViewMode: TreeViewMode;
   readonly expandedOverrides: Readonly<Record<string, boolean>>;
+  readonly revealedPath: string | null;
+  readonly revealProject: (path: string) => void;
   readonly sessionListLimits: Readonly<Record<string, number>>;
   readonly isAddPanelOpen: boolean;
   readonly setTreeViewMode: (mode: TreeViewMode) => void;
@@ -23,6 +26,8 @@ const noop = () => {};
 export const emptyProjectSidebar: ProjectSidebarState = {
   treeViewMode: "projects",
   expandedOverrides: {},
+  revealedPath: null,
+  revealProject: noop,
   sessionListLimits: {},
   isAddPanelOpen: false,
   setTreeViewMode: noop,
@@ -43,11 +48,27 @@ function restoreMode(storage: HostStorage): TreeViewMode {
   }
 }
 
+function restoreExpansion(storage: HostStorage): Record<string, boolean> {
+  try {
+    const value: unknown = JSON.parse(storage.getItem(projectSidebarExpansionKey) ?? "{}");
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).flatMap(([path, expanded]) =>
+      typeof expanded === "boolean" && path ? [[pathKey(path), expanded]] : [],
+    ));
+  } catch {
+    return {};
+  }
+}
+
 export function createProjectSidebarState(storage: HostStorage) {
   let active = true;
   const store = createStore<ProjectSidebarState>((set, get) => ({
     ...emptyProjectSidebar,
     treeViewMode: restoreMode(storage),
+    expandedOverrides: restoreExpansion(storage),
+    revealProject(path) {
+      if (active) set({ revealedPath: pathKey(path) });
+    },
     setTreeViewMode(mode) {
       if (!active) return;
       try {
@@ -59,13 +80,18 @@ export function createProjectSidebarState(storage: HostStorage) {
     },
     toggleExpanded(path, isExpandedNow) {
       if (!active) return;
-      const overrides = get().expandedOverrides;
-      set({
-        expandedOverrides: {
-          ...overrides,
-          [path]: !(isExpandedNow ?? overrides[path] ?? true),
-        },
-      });
+      const key = pathKey(path);
+      const { expandedOverrides, revealedPath } = get();
+      const next = {
+        ...expandedOverrides,
+        [key]: !(isExpandedNow ?? (revealedPath === key || expandedOverrides[key] === true)),
+      };
+      try {
+        storage.setItem(projectSidebarExpansionKey, JSON.stringify(next));
+      } catch {
+        // 保存失败时依然可以在当前窗口调整侧栏。
+      }
+      set({ expandedOverrides: next, revealedPath: revealedPath === key ? null : revealedPath });
     },
     expandSessionList(path) {
       if (!active) return;

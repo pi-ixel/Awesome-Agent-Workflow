@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
  * - 点会话子节点：内容区**立即**切到会话视图（乐观，连接中即加载态），
  *   连接与切换在后台完成（mock realRuntime），失败回滚点击前视图；
  * - 连接徽标三态（树行尾为纯点形态，语义在 aria-label）与健康徽标；
- * - 树展开 / 折叠（默认展开有会话的项目）；
+ * - 树展开 / 折叠（默认收起项目）；
  * - 「+ 新会话」直接开一条空会话（不强制走 AAW 入口向导）；
  * - 会话内 AAW 面板：SR 快捷 / AAW 按钮开合，启动分段可发首条 prompt；
  * - 【+】面板两个 tab：新建会话开空会话、添加项目走目录对话框；
@@ -167,6 +167,12 @@ function seedProjectWithSessions(): void {
   useSessionStore.setState({ agentKey: "test-agent", sessions, sessionsByPath });
 }
 
+function renderProjectWithExpandedSessions(): void {
+  seedProjectWithSessions();
+  renderDesktopApp(services.workbench);
+  fireEvent.click(getByHint(screen.getByLabelText("项目树"), PATH));
+}
+
 /** 预置一个没有任何历史会话的项目（新加项目 / 冷启动的树的形态）。 */
 function seedProjectNoSessions(): void {
   useWorkspaceStore.setState({
@@ -279,8 +285,7 @@ describe("项目树 → 项目总览", () => {
   });
 
   it("已安装的 Project 在打开视图和重选同一视图时收起新建面板", async () => {
-    seedProjectWithSessions();
-    renderDesktopApp(services.workbench);
+    renderProjectWithExpandedSessions();
     const navigation = services.workbench.navigation.getState();
     for (let repeat = 0; repeat < 2; repeat += 1) {
       await openAddPanel();
@@ -289,8 +294,7 @@ describe("项目树 → 项目总览", () => {
     }
   });
   it("点项目节点：内容区切到该项目总览", async () => {
-    seedProjectWithSessions();
-    renderDesktopApp(services.workbench);
+    renderProjectWithExpandedSessions();
     // 名字按钮带 title=路径，与收藏 / 移除按钮区分
     await userEvent.click(within(screen.getByLabelText("项目树")).getByRole("button", { name: "工作流" }));
 
@@ -429,8 +433,7 @@ describe("项目树 → 项目总览", () => {
   });
 
   it("置顶交互：右键菜单「置顶」后项目节点进置顶带（无分组头），「取消置顶」移回", async () => {
-    seedProjectWithSessions();
-    renderDesktopApp(services.workbench);
+    renderProjectWithExpandedSessions();
     const recentSection = screen.getByLabelText("项目");
     expect(getByHint(recentSection, PATH)).toBeInTheDocument();
 
@@ -517,6 +520,7 @@ describe("项目树 → 会话子节点", () => {
     });
     vi.mocked(switchRealSession).mockResolvedValue(true);
     renderDesktopApp(services.workbench);
+    fireEvent.click(getByHint(screen.getByLabelText("项目树"), PATH));
 
     await userEvent.click(treeSession(/会话 · 旧任务/));
 
@@ -549,6 +553,7 @@ describe("项目树 → 会话子节点", () => {
     seedProjectWithSessions();
     vi.mocked(openRealWorkspace).mockResolvedValue(null);
     renderDesktopApp(services.workbench);
+    fireEvent.click(getByHint(screen.getByLabelText("项目树"), PATH));
 
     await userEvent.click(treeSession(/会话 · 旧任务/));
 
@@ -568,6 +573,7 @@ describe("项目树 → 会话子节点", () => {
       return new Promise((resolve) => { finishConnection = resolve; });
     });
     renderDesktopApp(services.workbench);
+    fireEvent.click(getByHint(screen.getByLabelText("项目树"), PATH));
 
     await userEvent.click(treeSession(/会话 · 旧任务/));
 
@@ -594,6 +600,7 @@ describe("项目树 → 会话子节点", () => {
     });
     vi.mocked(switchRealSession).mockResolvedValue(true);
     renderDesktopApp(services.workbench);
+    fireEvent.click(getByHint(screen.getByLabelText("项目树"), PATH));
     const SELECTED_CLASS = "bg-(--color-selected)";
 
     // 先进会话视图（会话行亮）
@@ -621,6 +628,7 @@ describe("项目树 → 会话子节点", () => {
     // 高亮门控：内容区正在显示该会话（会话视图）才亮
     useWorkbenchUiStore.setState({ viewId: "session", contextPath: PATH });
     renderDesktopApp(services.workbench);
+    fireEvent.click(getByHint(screen.getByLabelText("项目树"), PATH));
     const activeNode = screen.getByRole("button", {
       name: /会话 · 旧任务/,
     });
@@ -638,6 +646,7 @@ describe("项目树 → 会话子节点", () => {
     });
     vi.mocked(switchRealSession).mockResolvedValue(true);
     renderDesktopApp(services.workbench);
+    fireEvent.click(getByHint(screen.getByLabelText("项目树"), PATH));
     const SELECTED_CLASS = "bg-(--color-selected)";
 
     // 先选中该项目（总览态 → 项目行是唯一选中项）
@@ -660,8 +669,7 @@ describe("项目树 → 会话子节点", () => {
 
 describe("项目树徽标与展开", () => {
   it("连接徽标（树行尾点形态）：未连接不渲染徽标（行尾无状态点）", () => {
-    seedProjectWithSessions();
-    renderDesktopApp(services.workbench);
+    renderProjectWithExpandedSessions();
     // 「未连接」是列表里绝大多数项目的常态：不渲染灰点，避免逐行噪声
     expect(screen.queryByLabelText("未连接")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("已连接")).not.toBeInTheDocument();
@@ -676,32 +684,26 @@ describe("项目树徽标与展开", () => {
     expect(screen.queryByLabelText("已连接")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("连接中")).not.toBeInTheDocument();
   });
-  it("默认展开有会话的项目；可折叠再展开", async () => {
+  it("主动打开会话会临时展开项目", async () => {
+    seedProjectWithSessions();
+    vi.mocked(openRealWorkspace).mockResolvedValue({ sessionId: "sess-1", draft: false });
+    renderDesktopApp(services.workbench);
+    const row = getByHint(screen.getByLabelText("项目树"), PATH);
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    await act(async () => services.project.sessions.openSessionFromEntry(PATH, "sess-1"));
+    expect(row).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("加载历史会话后项目保持收起；可手动展开", async () => {
     seedProjectWithSessions();
     renderDesktopApp(services.workbench);
-    // 默认展开：会话子节点可见
-    expect(
-      screen.getByRole("button", { name: /会话 · 旧任务/ }),
-    ).toBeInTheDocument();
-
-    await userEvent.click(
-      getByHint(screen.getByLabelText("项目树"), PATH),
-    );
-    expect(
-      screen.queryByRole("button", { name: /会话 · 旧任务/ }),
-    ).not.toBeInTheDocument();
-
-    await userEvent.click(
-      getByHint(screen.getByLabelText("项目树"), PATH),
-    );
-    expect(
-      screen.getByRole("button", { name: /会话 · 旧任务/ }),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /会话 · 旧任务/ })).not.toBeInTheDocument();
+    await userEvent.click(getByHint(screen.getByLabelText("项目树"), PATH));
+    expect(screen.getByRole("button", { name: /会话 · 旧任务/ })).toBeInTheDocument();
   });
 
   it("单击项目标题：收起 / 展开目录（折叠入口收敛到标题，行尾让位动作栏）", async () => {
-    seedProjectWithSessions();
-    renderDesktopApp(services.workbench);
+    renderProjectWithExpandedSessions();
     expect(
       screen.getByRole("button", { name: /会话 · 旧任务/ }),
     ).toBeInTheDocument();
@@ -1096,8 +1098,7 @@ describe("【+】弹出面板", () => {
 
 describe("侧边栏收起与展开", () => {
   it("点树带开关收起：树列整体隐藏（拖宽热区一并隐藏），开关移入顶栏左端；再点展开并持久化", async () => {
-    seedProjectWithSessions();
-    renderDesktopApp(services.workbench);
+    renderProjectWithExpandedSessions();
     const tree = screen.getByLabelText("项目树");
 
     // 收起的入口在树列顶部拖拽带（ZCode project-sidebar 的 h-12 拖拽带同位）
@@ -1252,6 +1253,7 @@ describe("侧栏会话重命名", () => {
       }
       renderDesktopApp(services.workbench);
       if (view === "sessions") await switchToSessionsView();
+      if (view === "projects") fireEvent.click(getByHint(screen.getByLabelText("项目树"), PATH));
       const sidebar = screen.getByLabelText(
         view === "pinned" ? "置顶任务" : "项目树",
       );
@@ -1292,6 +1294,8 @@ it("星标在项目内提升会话并保留独立置顶，通过行尾和菜单�
   seedProjectWithSessions();
   useWorkspaceStore.getState().toggleSessionPinned(PATH, "sess-1", useSessionStore.getState().agentKey);
   renderDesktopApp(services.workbench);
+  fireEvent.click(getAllByHint(screen.getByLabelText("项目树"), PATH)
+    .find((row) => row.hasAttribute("aria-expanded"))!);
   const tree = screen.getByLabelText("项目树");
   const earlier = () => within(tree).getByRole("button", { name: /会话 · 更早任务/ });
   const projectSessions = earlier().closest("ul")!;

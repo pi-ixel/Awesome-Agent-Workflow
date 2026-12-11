@@ -267,6 +267,12 @@ test.describe("工具开发会话归入普通「项目」列表 · 真实浏览�
     await expect(
       projectSection.locator(`[data-hint="${legacyOldCsvDir}"]`),
     ).toHaveCount(0);
+    // 未保存展开偏好的旧项目默认收起，手动展开后可查看迁移的会话。
+    for (const path of [inPlaceToolDir, relocatedNewCsvDir]) {
+      const project = projectSection.locator(`[data-hint="${path}"][aria-expanded]`);
+      await expect(project).toHaveAttribute("aria-expanded", "false");
+      await project.click();
+    }
     // 历史会话完整保留并挂载在新目录节点下
     await expect(
       projectSection.getByRole("button", { name: "旧版速记工具历史对话" }),

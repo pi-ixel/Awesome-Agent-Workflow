@@ -1,5 +1,6 @@
 import type { ProjectPreferenceValues } from "./types.ts";
 
+export const projectSidebarExpansionKey = "aaw-desktop/sidebar/project-expansion";
 export const projectSidebarViewKey = "aaw-desktop/sidebar/view";
 
 export const defaultProjectPreferences: ProjectPreferenceValues = {

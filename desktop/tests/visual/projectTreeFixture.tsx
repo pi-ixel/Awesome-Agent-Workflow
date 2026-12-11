@@ -72,7 +72,7 @@ export function renderProjectTree(
         : {}),
   });
   const sidebar = createProjectSidebarState(storage);
-  sidebar.store.setState({ treeViewMode: "projects" });
+  sidebar.store.setState({ treeViewMode: "projects", expandedOverrides: { [pathKey(path)]: true } });
   if (archiveRows) sidebar.store.setState({ sessionListLimits: { [path]: archiveRows } });
   const indexes = createProjectSessionIndexes(storage);
   indexes.catalog.store.setState({

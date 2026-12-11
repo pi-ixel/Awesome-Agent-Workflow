@@ -265,6 +265,7 @@ function buildWorkbenchHarness() {
           state: "ready",
         });
         persistCatalog();
+        sidebar.store.getState().revealProject(path);
         workspace.store.getState().openWorkspace(path);
         sessionStore.setState({
           agentKey: AGENT_KEY,
@@ -280,6 +281,7 @@ function buildWorkbenchHarness() {
         if (owner && pathKey(owner) !== pathKey(path)) {
           return Promise.reject(new Error("该会话属于其他项目"));
         }
+        sidebar.store.getState().revealProject(path);
         workspace.store.getState().openWorkspace(path);
         sessionStore.setState({
           agentKey: AGENT_KEY,

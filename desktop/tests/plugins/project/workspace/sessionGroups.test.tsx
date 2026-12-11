@@ -150,6 +150,7 @@ describe("ProjectTree session groups", () => {
     indexes = createTestProjectIndexes();
     fixture = createTestProjectWorkbench({ sessions: indexes, projects: { workspace: useWorkspaceStore } });
     bindTestLayout(fixture.workbench);
+    fixture.sidebar.setState({ expandedOverrides: { [PATH.toLowerCase()]: true } });
     useWorkspaceStore.setState({
       selectedPath: null,
       activePath: null,
@@ -289,7 +290,9 @@ describe("ProjectTree session groups", () => {
       useSessionStore.setState({ activeSessionId: "mine" });
       useWorkbenchUiStore.setState({ viewId: "session", contextPath: PATH });
     });
-    expect(screen.getByRole("button", { name: /pager/, expanded: true })).toBeInTheDocument();
+    expect(project).toHaveAttribute("aria-expanded", "false");
+    act(() => fixture.sidebar.getState().revealProject(PATH));
+    expect(project).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("我自己的会话")).toBeInTheDocument();
   });
 

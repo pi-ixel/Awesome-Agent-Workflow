@@ -118,6 +118,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
 export class DesktopProject {
   readonly service: ProjectService;
   private readonly navigationQueue = new SessionNavigationQueue();
+  private readonly sessionEntryListeners = new Set<(path: string) => void>();
   private readonly statusViewOwner = createSessionStatusView();
   private readonly expansionOwner = createConversationExpansion();
   readonly expansion: ProjectService["conversation"]["expansion"] =
@@ -259,6 +260,10 @@ export class DesktopProject {
           this.operations.backgroundPromptOptions?.(path, agentId) ?? Promise.reject(new Error("后台会话当前不可用")),
         isConversationVisible: this.isConversationVisible.bind(this),
         openSessionFromEntry: this.openSessionFromEntry.bind(this),
+        onSessionEntryOpened: (listener) => {
+          this.sessionEntryListeners.add(listener);
+          return () => { this.sessionEntryListeners.delete(listener); };
+        },
         forkSession: async (target, title, replyId, progress) => {
           this.assertOpen();
           if (!this.operations.forkSession) throw new Error("当前会话无法分支");
@@ -545,6 +550,7 @@ export class DesktopProject {
       () => !this.stopping && this.getLayout() === layout,
       () => this.navigationQueue.supersede(),
       this.loggerFactory("app"),
+      () => { for (const listener of this.sessionEntryListeners) listener(path); },
     );
   }
 
