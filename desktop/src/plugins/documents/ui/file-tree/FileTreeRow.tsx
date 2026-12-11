@@ -1,3 +1,4 @@
+import { useHintImage, type ReadHintImage } from "../../../../shared/ui/controls/hintImage.ts";
 import { createPortal } from "react-dom";
 import { treeRowEnterClass } from "../../../../shared/ui/TreeMotion.tsx";
 import { keyboardFocusClass, rowSelectedClass } from "../../../../shared/ui/controls.tsx";
@@ -35,6 +36,7 @@ import type { FileTreeGitStatus, FileTreeRow } from "./model.ts";
 
 export interface FileTreeRowHandlers {
   readonly usesPointerDrag?: boolean;
+  readonly preview?: ReadHintImage;
   onSelect: (row: FileTreeRow) => void;
   onCopy?: (row: FileTreeRow) => void;
   onToggleDirectory: (row: FileTreeRow) => void;
@@ -69,8 +71,7 @@ export function FileTreeRow({
   const [dragging, setDragging] = useState(false);
   const isDirectory = row.type === "directory";
   const isDeleted = !isDirectory && gitStatus === "deleted";
-  const hasThumbnail = !isDirectory && !isDeleted &&
-    /\.(?:svg|png|apng|jpe?g|gif|webp|bmp|ico|avif)$/i.test(row.name);
+  const hintImageRef = useHintImage(!isDirectory && !isDeleted ? row.path : undefined, handlers.preview);
   const pointerDrag = useRef<{
     id: number;
     x: number;
@@ -179,8 +180,7 @@ export function FileTreeRow({
       onLostPointerCapture={(event) => finishPointerDrag(event.pointerId, false)}
       data-file-tree-key={row.key}
       data-hint={relativePath}
-      data-hint-focus-only={hasThumbnail ? "" : undefined}
-      data-file-thumbnail={hasThumbnail ? row.path : undefined}
+      ref={hintImageRef}
       className={[
         // ZCode 原规格（WorkspaceFileTreeRowView :225-232）：行盒 28px
         //（h-7）、字号 text-ui-base（随 --ui-font-size 调整）。

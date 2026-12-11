@@ -1,3 +1,4 @@
+import { useHintImage, type ReadHintImage } from "./controls/hintImage.ts";
 import { TextLink } from "./TextLink.tsx";
 /**
  * Markdown 渲染(移植 ZCode 的管线形态):streamdown 流式 markdown 组件
@@ -499,6 +500,7 @@ function isExternalWebHref(href: string): boolean {
 const BlockCodeContext = createContext(false);
 const LinkLabelContext = createContext(false);
 interface ReplyFiles {
+  readonly preview?: ReadHintImage;
   readonly canOpenUrl?: (url: string) => boolean;
   readonly root?: string;
   readonly verify?: (
@@ -518,6 +520,7 @@ function createReplyChecks(files: ReplyFiles | undefined) {
   return {
     root: files.root,
     open: files.open,
+    preview: files.preview,
     check(path: string) {
       controller ??= new AbortController();
       const key = pathKey(workspaceTargetPath(files.root ?? "", path) ?? path);
@@ -565,13 +568,13 @@ function VerifiedReplyFile({
   const { path } = reference;
   const node = useRef<HTMLSpanElement>(null);
   const lookup = useMemo(() => checks ? { checks, path } : null, [checks, path]);
-  const [available, setAvailable] = useState<{ lookup: typeof lookup; directory: boolean } | null>(null);
+  const [available, setAvailable] = useState<{ lookup: typeof lookup; target: Awaited<FileCheck> } | null>(null);
   useEffect(() => {
     if (!lookup || !node.current) return;
     let active = true;
     const stop = observeOnceVisible(node.current, () => {
       void lookup.checks.check(lookup.path).then((target) => {
-        if (active) setAvailable(target ? { lookup, directory: target.kind === "directory" } : null);
+        if (active) setAvailable(target ? { lookup, target } : null);
       });
     });
     return () => {
@@ -579,6 +582,8 @@ function VerifiedReplyFile({
       stop();
     };
   }, [lookup]);
+  const target = available?.lookup === lookup ? available?.target : null;
+  const hintImageRef = useHintImage(target?.kind === "file" ? target.path : undefined, checks?.preview);
   if (!lookup) return <>{children}</>;
   return (
     <span ref={node}>
@@ -586,6 +591,7 @@ function VerifiedReplyFile({
         <TextLink
           type="button"
           className={inTextBlock ? "[white-space:inherit]" : "inline-flex max-w-full items-baseline gap-1 wrap-anywhere align-baseline"}
+          ref={hintImageRef}
           data-hint={path}
           onClick={(event) => {
             void Promise.resolve(lookup.checks.open(path, reference.line, event.currentTarget)).catch(() => {
@@ -595,7 +601,7 @@ function VerifiedReplyFile({
         >
           {inTextBlock ? linkLabel : (
             <>
-              {available.directory ? (
+              {target?.kind === "directory" ? (
                 <FolderGlyph isExpanded={false} className="ui-icon-16 shrink-0 self-center" />
               ) : (
                 <FileIcon className="ui-icon-16 shrink-0 self-center" />
