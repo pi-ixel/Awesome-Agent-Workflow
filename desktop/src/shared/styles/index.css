@@ -568,9 +568,11 @@ html.theme-warm {
   --color-file-markdown: #4099ff;
   --color-file-nodejs-alt: #528f4d;
   --color-file-npm: #d45a59;
-  --color-file-pdf: #e44a4a;
+  --color-file-pdf: #ef6172;
+  --color-file-excel: #43a76b;
   --color-file-php: #7a7eb1;
   --color-file-powerpoint: #d6593c;
+  --color-file-filled-mark: #ffffff;
   --color-file-prettier: #b96bc6;
   --color-file-python: #5186b2;
   --color-file-react: #2f9ee0;
@@ -858,7 +860,8 @@ html.theme-warm {
   --color-file-markdown: #347ccf;
   --color-file-nodejs-alt: #43853d;
   --color-file-npm: #cb3837;
-  --color-file-pdf: #e03131;
+  --color-file-pdf: #be2c3d;
+  --color-file-excel: #147643;
   --color-file-php: #7377ad;
   --color-file-powerpoint: #d24726;
   --color-file-prettier: #a660b2;
@@ -872,7 +875,7 @@ html.theme-warm {
   --color-file-typescript: #3178c6;
   --color-file-video: #be5c63;
   --color-file-vitest: #628517;
-  --color-file-word: #2b569a;
+  --color-file-word: #225bb2;
   --color-file-yarn: #2883ac;
   --color-code-text: #24292e;
   --color-code-keyword: #b0303c;
