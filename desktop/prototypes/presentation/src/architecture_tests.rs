@@ -337,3 +337,32 @@ fn compatibility_diagnostics_do_not_gate_all_desktop_or_cli_edits() {
         assert!(!line.contains("disabled") && !line.contains("return;"), "{line}");
     }
 }
+
+#[test]
+fn editor_disclosure_markers_share_one_global_size_rule() {
+    let html = include_str!("editor.html");
+    let css = html
+        .split_once("<style>")
+        .unwrap()
+        .1
+        .split_once("</style>")
+        .unwrap()
+        .0;
+    let marker_rules =
+        regex::Regex::new(r"(?m)([^{}]*::(?:marker|-webkit-details-marker)[^{}]*)\{([^{}]*)\}")
+            .unwrap();
+    let selectors = marker_rules
+        .captures_iter(css)
+        .map(|rule| (rule[1].trim().to_owned(), rule[2].trim().to_owned()))
+        .filter(|(selector, _)| {
+            selector.contains("summary") || selector.contains("-webkit-details-marker")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        selectors,
+        [(
+            "details > summary::marker".into(),
+            "font-size: calc(9 * var(--editor-icon-unit));".into()
+        )]
+    );
+}

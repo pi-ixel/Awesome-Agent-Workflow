@@ -524,7 +524,7 @@
     #paintEditor { --paint-control-width: min(118px, 50%); }
     .inspector-paint-section + .inspector-paint-section { margin-top: 18px; }
     .inspector-paint-section > summary { padding: 3px 0 6px; cursor: pointer; }
-    .inspector-paint-section > summary::marker { font-size: 0.65em; }
+    details > summary::marker { font-size: calc(9 * var(--editor-icon-unit)); }
     #inspectorSections .inspector-paint-controls {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
@@ -579,21 +579,23 @@
     #inspectorSections .inspector-transparency {
       grid-template-columns: auto minmax(18px, 1fr) minmax(56px, 28%);
     }
-    .inspector-transparency input[type="range"] {
+    .inspector-transparency input[type="range"] { width: 100%; }
+    input[type="range"] {
       appearance: none;
-      width: 100%;
       height: 24px;
       margin: 0;
       padding: 0;
       border: 0;
       background: transparent;
     }
-    .inspector-transparency input[type="range"]::-webkit-slider-runnable-track {
+    input[type="range"]::-webkit-slider-runnable-track {
       height: 4px;
       border-radius: var(--editor-radius-control);
-      background: var(--editor-line);
+      background: linear-gradient(to right,
+        var(--editor-focus) 0 var(--range-progress, 0%),
+        var(--editor-line) var(--range-progress, 0%) 100%);
     }
-    .inspector-transparency input[type="range"]::-webkit-slider-thumb {
+    input[type="range"]::-webkit-slider-thumb {
       appearance: none;
       width: 11px;
       height: 11px;
@@ -620,10 +622,42 @@
       background: transparent;
     }
     .inspector-percent input::-webkit-inner-spin-button { appearance: none; }
-    .inspector-gradient-types { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
-    .inspector-gradient-types button, .inspector-gradient-actions button { padding: 3px; min-width: 22px; }
+    .inspector-gradient-types {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      width: min(100%, 136px);
+      min-width: 0;
+      gap: 4px;
+    }
+    .inspector-gradient-actions button { padding: 3px; min-width: 22px; }
+    .inspector-gradient-types button { padding: 3px; min-width: 0; }
+    .gradient-angle-controls { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+    .gradient-angle-controls input { width: min(64px, 100%); min-width: 0; }
+    .gradient-angle-controls .gradient-angle-dial {
+      position: relative;
+      flex: none;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      border-radius: 50%;
+      touch-action: none;
+      cursor: grab;
+    }
+    .gradient-angle-dial:active { cursor: grabbing; }
+    .gradient-angle-dial::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--editor-focus);
+      transform: translate(-50%, -50%) rotate(var(--gradient-angle)) translateX(9px);
+      pointer-events: none;
+    }
     .inspector-gradient-types button[aria-pressed="true"] { background: var(--editor-selected); border-color: var(--editor-focus); }
-    .inspector-gradient-types .swatch { display: block; width: 24px; height: 18px; border-radius: var(--editor-radius-control); }
+    .inspector-gradient-types .swatch { display: block; width: 100%; height: 18px; border-radius: var(--editor-radius-control); }
     .inspector-gradient-stops, .inspector-gradient-stop-fields { display: grid; gap: 8px; }
     .inspector-gradient-stops { padding-block: 4px; }
     .inspector-gradient-track button { touch-action: none; cursor: ew-resize; }
@@ -20269,8 +20303,16 @@
             control.max = "100";
             control.value = String(Math.round((1 - currentOpacity) * 100000) / 1000);
           }
-          range.oninput = () => { input.value = range.value; };
-          input.oninput = () => { if (input.value && input.checkValidity()) range.value = input.value; };
+          updateRangeProgress(range);
+          range.oninput = () => {
+            input.value = range.value;
+            updateRangeProgress(range);
+          };
+          input.oninput = () => {
+            if (!input.value || !input.checkValidity()) return;
+            range.value = input.value;
+            updateRangeProgress(range);
+          };
           const commit = action(() => {
             if (input.value && input.checkValidity()) return applyOpacity(1 - input.valueAsNumber / 100);
           });
@@ -20445,13 +20487,74 @@
               ),
             }, String(gradient.angle % 360), (angle) => edit("gradient", { ...gradient, angle: Number(angle) }),
             (option) => gradientSample("gradient", option.value, gradient.stops[0].color, gradient.stops.at(-1).color));
-            number(
-              "角度 (°)",
-              gradient.angle,
-              360,
-              (angle) => edit("gradient", { ...gradient, angle }),
-              true,
-            );
+            const setAngle = (angle) => edit("gradient", { ...gradient, angle });
+            const field = number("角度 (°)", gradient.angle, 360, setAngle, true);
+            const input = field.querySelector("input");
+            const row = document.createElement("div");
+            row.className = field.className;
+            const controls = document.createElement("div");
+            controls.className = "gradient-angle-controls";
+            const dial = document.createElement("button");
+            dial.type = "button";
+            dial.className = "gradient-angle-dial";
+            dial.dataset.hint = "拖动调整渐变角度";
+            const displayAngle = (angle) => {
+              dial.style.setProperty("--gradient-angle", `${angle}deg`);
+              dial.setAttribute("aria-label", `${sectionTitle}渐变角度 ${angle}°`);
+            };
+            displayAngle(gradient.angle);
+            const wrapAngle = (angle) => (Math.round(angle) % 360 + 360) % 360;
+            dial.onkeydown = (event) => {
+              const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+              if (step === undefined) return;
+              event.preventDefault();
+              event.stopPropagation();
+              void action(() => setAngle(wrapAngle(gradient.angle + step)))();
+            };
+            dial.onpointerdown = (event) => {
+              if (!event.isPrimary || event.button !== 0 || dial.matches(":disabled")) return;
+              const bounds = dial.getBoundingClientRect();
+              const pointer = event.pointerId;
+              let angle = gradient.angle;
+              let frame = 0;
+              let didMove = false;
+              const update = (move) => {
+                const dx = move.clientX - (bounds.left + bounds.width / 2);
+                const dy = move.clientY - (bounds.top + bounds.height / 2);
+                if (Math.hypot(dx, dy) < 2) return;
+                didMove = true;
+                angle = wrapAngle(Math.atan2(dy, dx) * 180 / Math.PI);
+                input.value = String(angle);
+                displayAngle(angle);
+                if (preview && !frame) frame = requestAnimationFrame(() => {
+                  frame = 0;
+                  if (dial.isConnected) preview(property, { ...gradient, angle });
+                });
+              };
+              const finish = (commit) => {
+                dial.onpointermove = dial.onpointerup = dial.onpointercancel = dial.onlostpointercapture = null;
+                cancelAnimationFrame(frame);
+                if (!didMove) return;
+                preview?.(property, null);
+                if (commit && dial.isConnected && wrapAngle(gradient.angle) !== angle) {
+                  void action(() => setAngle(angle))();
+                } else {
+                  input.value = String(gradient.angle);
+                  displayAngle(gradient.angle);
+                }
+              };
+              dial.setPointerCapture(pointer);
+              dial.onpointermove = (move) => { if (move.pointerId === pointer) update(move); };
+              dial.onpointerup = (up) => {
+                if (up.pointerId !== pointer) return;
+                if (didMove) update(up);
+                finish(true);
+              };
+              dial.onpointercancel = dial.onlostpointercapture = () => finish(false);
+            };
+            row.append(field.firstChild, controls);
+            controls.append(dial, input);
+            field.replaceWith(row);
           }
           const editStops = (stops) => edit("gradient", { ...gradient, stops });
           {
@@ -26547,6 +26650,12 @@
       requestRulers();
     }
     let manualCanvasZoom = null;
+    function updateRangeProgress(range) {
+      const min = Number(range.min);
+      const max = Number(range.max);
+      const progress = (range.valueAsNumber - min) / (max - min) * 100;
+      range.style.setProperty("--range-progress", `${progress}%`);
+    }
     const zoomRange = $("canvasZoom");
     const zoomOptions = $("zoomOptions");
     const zoomPicker = $("zoomPicker");
@@ -26589,6 +26698,7 @@
       lastZoom = zoom;
       lastFit = fit;
       zoomRange.value = clampCanvasZoom(zoom);
+      updateRangeProgress(zoomRange);
       zoomRange.setAttribute("aria-valuetext", fit ? `适合窗口，${zoom}%` : `${zoom}%`);
       zoomOptions.textContent = `${zoom}%`;
       zoomOptions.toggleAttribute("data-fit", fit);
@@ -26694,7 +26804,10 @@
       });
     }
     $("toggleRulers").onclick = () => toggleRulers(!$("canvasWorkspace").hasAttribute("data-rulers"));
-    zoomRange.oninput = () => setCanvasZoom(zoomRange.valueAsNumber);
+    zoomRange.oninput = () => {
+      updateRangeProgress(zoomRange);
+      setCanvasZoom(zoomRange.valueAsNumber);
+    };
     $("zoomOut").onclick = () => setCanvasZoom(shownCanvasZoom() - 10);
     $("footerFitCanvas").onclick = () => setCanvasZoom(null);
     $("zoomIn").onclick = () => setCanvasZoom(shownCanvasZoom() + 10);

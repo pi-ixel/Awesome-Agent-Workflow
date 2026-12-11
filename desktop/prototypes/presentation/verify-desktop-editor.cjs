@@ -396,9 +396,37 @@ async function main() {
         await frame.locator("#footerInspector").click();
       await track.waitFor();
       const panel = frame.locator("#paintEditor");
+      const fillSummary = panel.locator("summary").filter({ hasText: /^填充$/ });
+      const showAction = frame.locator("#showActionEditor > summary");
+      const markerSize = (summary) => summary.evaluate((node) => getComputedStyle(node, "::marker").fontSize);
+      assert.equal(await markerSize(fillSummary), "9px");
+      await frame.getByRole("button", { name: "效果", exact: true }).click();
+      await showAction.waitFor();
+      assert.equal(await markerSize(showAction), "9px");
+      const details = showAction.locator("..");
+      const wasOpen = await details.evaluate((node) => node.open);
+      await showAction.click();
+      assert.equal(await details.evaluate((node) => node.open), !wasOpen);
+      await frame.getByRole("button", { name: "填充与边框", exact: true }).click();
+      const opacityRange = panel.locator('input[type="range"]').first();
+      const progress = (range) => range.evaluate((node) => getComputedStyle(node).getPropertyValue("--range-progress"));
+      await opacityRange.evaluate((node) => {
+        const original = node.value;
+        node.value = "35";
+        node.dispatchEvent(new Event("input", { bubbles: true }));
+        if (node.style.getPropertyValue("--range-progress") !== "35%")
+          throw new Error("透明度滑杆拖动时未同步轨道");
+        node.value = original;
+        node.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const zoomRange = frame.locator("#canvasZoom");
+      assert.match(await progress(zoomRange), /^\d+(?:\.\d+)?%$/);
       const types = panel.locator(".inspector-gradient-types").first();
       assert.equal(await types.getByRole("button").count(), 4);
-      assert.equal(await types.evaluate((node) => getComputedStyle(node).gap), "6px");
+      assert.equal(await types.evaluate((node) => getComputedStyle(node).gap), "4px");
+      const tops = await types.getByRole("button").evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().top));
+      assert.ok(tops.every((top) => top === tops[0]), "渐变类型需保持单排");
       assert.match(await types.locator(".swatch").first().evaluate((node) =>
         getComputedStyle(node).backgroundImage), /rgb\(157, 131, 215\)/);
       assert.equal(await types.locator('[aria-pressed="true"]').count(), 1);
@@ -450,6 +478,24 @@ async function main() {
       await track.getByRole("button", { name: "色标 3，99%" }).waitFor();
       await frame.locator("#undo").click();
       await track.getByRole("button", { name: "色标 3，100%" }).waitFor();
+      const angleDial = panel.getByRole("button", { name: "填充渐变角度 0°" });
+      await angleDial.scrollIntoViewIfNeeded();
+      const dialBox = await angleDial.boundingBox();
+      const x = dialBox.x + dialBox.width / 2;
+      const y = dialBox.y + dialBox.height / 2;
+      const angleCheckpoint = await human({ op: "get" });
+      const originalPaint = await art.evaluate((node) => node.toDataURL());
+      await page.mouse.move(x + 9, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + 9, { steps: 5 });
+      assert.equal(await panel.getByLabel("填充角度 (°)").inputValue(), "90");
+      assert.notEqual(await art.evaluate((node) => node.toDataURL()), originalPaint);
+      assert.equal((await human({ op: "get" })).rev, angleCheckpoint.rev);
+      await page.mouse.up();
+      await panel.getByRole("button", { name: "填充渐变角度 90°" }).waitFor();
+      assert.equal((await human({ op: "get" })).rev, angleCheckpoint.rev + 1);
+      await frame.locator("#undo").click();
+      await angleDial.waitFor();
       assert.equal(digest(), initial);
       await track.scrollIntoViewIfNeeded();
       await page.locator("iframe").screenshot({ path: path.join(work, "format-controls.png") });
