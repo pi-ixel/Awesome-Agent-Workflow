@@ -1,4 +1,4 @@
-    /* global $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
+    /* global showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
       getComputedStyle, inputs, NodeFilter, objects, page, pendingEdits, pendingNotes, requestAnimationFrame,
       MutationObserver, rect, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
       textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd, shapeFrameEdits, groupScene,
@@ -253,7 +253,7 @@
               entries.push(button("insertSlideLink", "插入链接"));
           }
           entries.push(item("properties", object?.cell ? "表格设置" : object?.picture ? "图片设置" :
-            object?.chart ? "图表设置" : object?.media ? "媒体设置" : "设置格式", () => setInspectorOpen(true)));
+            object?.chart ? "图表设置" : object?.media ? "媒体设置" : "设置格式", () => showFormatInspector()));
         } else {
           clearSelection();
           paintCanvas();
@@ -1496,7 +1496,7 @@
         };
       $("insertSlideLink").onclick = $("insertSlideLinkTab").onclick = () => {
         closeRibbonMenus();
-        setInspectorOpen(true);
+        showFormatInspector();
         setInspectorSection("effects");
         const controls = $("showActionEditor");
         controls.open = true;

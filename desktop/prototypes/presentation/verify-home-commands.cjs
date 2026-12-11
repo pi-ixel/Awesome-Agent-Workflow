@@ -69,7 +69,6 @@ async function verifyHomeCommands({ main, editor, project, work }) {
   const tabs = editor.getByRole("group", { name: "工具分组" });
   const button = (name) => ribbon.getByRole("button", { name, exact: true });
   const menu = (id) => editor.locator("#" + id);
-  const close = (id) => menu(id).evaluate((dialog) => dialog.close());
   const verifyTypographyGrid = async () => menu("homeFontFields").evaluate((fields) => {
     const [top, bottom] = [...fields.children].map((line) =>
       [...line.children].map((control) => control.getBoundingClientRect()));
@@ -341,9 +340,19 @@ async function verifyHomeCommands({ main, editor, project, work }) {
     receive(result);
     render();
     select(objects(state.deck.slides[page]).find(({ id }) => id === result.insertedObject));
-    setCanvasTextMode(selected);
     return selected;
   });
+  const sampleShape = canvas.locator(`.shape[data-object-id="${sampleId}"]`);
+  const selectionFrame = canvas.locator(`.shape[data-object-id="${sampleId}"] + .transform-controls`);
+  await expect(selectionFrame).toBeVisible();
+  const frameRect = await selectionFrame.boundingBox();
+  await sampleShape.locator("[data-editable-run]").first().click();
+  const inlineText = sampleShape.locator("[data-inline-text]");
+  await expect(inlineText).toBeFocused();
+  await expect(inlineText).toHaveCSS("outline-style", "none");
+  assert.deepEqual(await selectionFrame.boundingBox(), frameRect);
+  await inlineText.press("Escape");
+  await canvas.evaluate(() => setCanvasTextMode(selected));
   const paragraphs = canvas.locator("[data-canvas-text-range] [data-text-paragraph]");
   await expect(paragraphs).toHaveCount(3);
   await paragraphs.first().evaluate((first) => {
@@ -417,10 +426,15 @@ async function verifyHomeCommands({ main, editor, project, work }) {
   await canvas.press("Escape");
   await expect(menu("region")).toHaveAttribute("aria-pressed", "false");
   await button("动画").click();
-  await expect(menu("animationsDialog")).toBeVisible();
+  const animationPane = menu("inspector").locator("#animationsDialog");
+  await expect(animationPane).toBeVisible();
+  await expect(menu("inspectorSections")).toBeHidden();
+  assert.equal(await animationPane.evaluate((node) => node.matches(":modal")), false);
   await menu("animationAddOptions").locator("summary").click();
   await changes("动画", () => menu("addAnimation").click());
-  await close("animationsDialog");
+  await expect(animationPane).toBeVisible();
+  await menu("closeInspector").click();
+  await expect(animationPane).toBeHidden();
   await button("页面设置").click();
   const preset = menu("homePagePreset");
   await expect(menu("homePageDialog")).toHaveCSS("border-top-left-radius", "16px");
