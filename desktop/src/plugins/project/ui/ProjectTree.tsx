@@ -248,7 +248,7 @@ const sessionRowActionReveal =
   "opacity-0 group-hover/session-row:opacity-100 group-has-[:focus-visible]/session-row:opacity-100 [@media(hover:none)]:opacity-100";
 const sessionRowActionClass = `shrink-0 rounded-control transition-opacity hover:bg-surface-hover ${sessionRowActionReveal} ${keyboardFocusClass}`;
 const sessionRowFrameClass =
-  "group/session-row relative flex min-w-0 items-center gap-1 rounded-control pr-1 transition-colors";
+  "group/session-row relative flex min-w-0 items-center gap-1 rounded-control pr-1";
 // Center a status dot in the same 24px slot as the compact archive action.
 const sessionRowStatusClass =
   "flex min-w-0 shrink-0 items-center justify-end gap-2 empty:hidden has-[>[role=img]]:w-6 has-[>[role=img]]:justify-center";
@@ -1298,7 +1298,7 @@ function SessionGroupNode({
   );
   return (
     <li className="flex min-w-0 flex-col">
-      <div className={`${sessionRowFrameClass} hover:bg-surface-hover`}>
+      <div className={`${sessionRowFrameClass} transition-colors hover:bg-surface-hover`}>
         {group.open && (
           <IconButton
             iconSize="compact"

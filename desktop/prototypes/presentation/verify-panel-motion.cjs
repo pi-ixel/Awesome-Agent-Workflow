@@ -364,6 +364,12 @@ async function checkMotion(from, to, axis) {
     }
     await animation.finished;
     await new Promise((resolve) => requestAnimationFrame(resolve));
+    const settled = getComputedStyle(target).backgroundColor;
+    if (settled === "rgba(0, 0, 0, 0)" || target.getAnimations().some(
+      (motion) => motion.transitionProperty === "background-color",
+    )) {
+      throw new Error("选中底色在交接时仍处于渐变或透明状态");
+    }
     if (!marker.hidden || target.hasAttribute("data-selection-sliding")) {
       throw new Error("选中底色未正确归位");
     }

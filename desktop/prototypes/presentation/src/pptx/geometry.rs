@@ -915,7 +915,29 @@ pub(super) fn read(
     let outline = props.children().find(|n| n.has_tag_name("ln"));
     let theme_outline = matrix_style(matrix, line_reference, "lnStyleLst")?;
     let line_layers = [outline, theme_outline];
-    let line = read_stroke(line_layers, theme, line_reference, kind, false)?;
+    let line = if empty_solid_stroke(props) {
+        // 空描边沿用主题样式。无样式引用的普通文本框采用 PowerPoint 的白色默认描边。
+        let inherited = theme_outline.and_then(paint_node);
+        let paint = if inherited.is_some() {
+            read_paint(inherited, theme, line_reference, false)?
+        } else if line_reference.is_none()
+            && !connector
+            && named(sp, "cNvSpPr")
+                .and_then(|node| node.attribute("txBox"))
+                .is_some_and(|value| matches!(value, "1" | "true"))
+            && named(sp, "ph").is_none()
+        {
+            Paint {
+                color: Some("#FFFFFF".into()),
+                ..Paint::default()
+            }
+        } else {
+            bail!("缺少支持的颜色");
+        };
+        read_stroke_style(line_layers, kind, paint, false)?
+    } else {
+        read_stroke(line_layers, theme, line_reference, kind, false)?
+    };
     let arrows = if kind.is_connector() {
         Some([
             read_arrow(line_child(line_layers, "headEnd"))?,
@@ -1232,6 +1254,13 @@ fn line_child<'a, 'b>(layers: [Option<Node<'a, 'b>>; 2], tag: &str) -> Option<No
         .find_map(|node| node.children().find(|child| child.has_tag_name(tag)))
 }
 
+pub(super) fn empty_solid_stroke(properties: Node<'_, '_>) -> bool {
+    properties.children().find(|node| node.has_tag_name((A, "ln")))
+        .and_then(paint_node)
+        .is_some_and(|fill| {
+            fill.has_tag_name((A, "solidFill")) && !fill.children().any(|child| child.is_element())
+        })
+}
 pub(super) fn read_stroke(
     layers: [Option<Node<'_, '_>>; 2],
     theme: &table_theme::SlideTheme,

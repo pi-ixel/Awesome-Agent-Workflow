@@ -520,7 +520,11 @@ fn read_scene(
             .is_some_and(|v| matches!(v, "1" | "true"));
         let mut geometry_supported = true;
         let geometry =
-            if !textbox && picture.is_none() && media.is_none() && named(sp, "ph").is_none() {
+            if (!textbox || named(sp, "spPr").is_some_and(geometry::empty_solid_stroke))
+                && picture.is_none()
+                && media.is_none()
+                && named(sp, "ph").is_none()
+            {
                 match geometry::read(
                     sp,
                     transform,
