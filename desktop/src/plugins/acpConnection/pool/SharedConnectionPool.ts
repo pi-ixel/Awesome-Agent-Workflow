@@ -1,5 +1,6 @@
 import {
   ACP_CONNECTION_POOL_SIZE,
+  ACP_CONNECTION_WARM_SIZE,
   type AcpChannelLease,
   type AcpChannelOptions,
   type AcpConnectionPoolPort,
@@ -7,7 +8,7 @@ import {
   type AcpSharedConnectionPoolPort,
 } from "../types.ts";
 import { AcpConnectionPool } from "./AcpConnectionPool.ts";
-import { unconfirmedCleanup } from "../protocol/errors.ts";
+import { isAcpCapacityError, unconfirmedCleanup } from "../protocol/errors.ts";
 
 type Configuration = {
   readonly key: string;
@@ -18,10 +19,14 @@ type Slot = {
   readonly pool: AcpConnectionPool;
   readonly processRevision: number;
   users: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  idleRevision: number;
   isRetiring?: boolean;
   cleanup?: () => Promise<unknown>;
   failure?: Error;
 };
+
+const IDLE_RETIRE_MS = 60_000;
 
 function warmupFailure(errors: readonly unknown[]): Error | undefined {
   if (!errors.length) return undefined;
@@ -43,6 +48,7 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
   private candidate?: { revision: number; config: Configuration };
   private revision = 0;
   private changed = 0;
+  private readonly expanding = new Set<Configuration>();
   private readonly waiters = new Set<() => void>();
   private serial: Promise<unknown> = Promise.resolve();
   private stopping?: Promise<void>;
@@ -53,6 +59,7 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     connect: () => Promise<AcpConnectionPort>,
     key: string,
     private readonly onClosed: () => void,
+    private readonly physicalRoom = () => ACP_CONNECTION_POOL_SIZE,
   ) {
     this.current = this.configuration(key, connect);
   }
@@ -67,6 +74,17 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
       this.configs.set(key, config);
     }
     return config;
+  }
+
+  capacityChanged(): void {
+    this.notify();
+  }
+
+  private room(): number {
+    return Math.min(
+      ACP_CONNECTION_POOL_SIZE - this.slots.length,
+      this.physicalRoom(),
+    );
   }
 
   private notify(): void {
@@ -91,6 +109,7 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
 
   private async remove(slot: Slot): Promise<void> {
     // 回收失败的进程继续占额度，不能以删除数组元素的方式假装已退出。
+    this.cancelIdle(slot);
     slot.isRetiring = true;
     await slot.cleanup?.();
     await slot.pool.shutdown();
@@ -107,6 +126,7 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
       processRevision,
       pool: new AcpConnectionPool(config.connect, undefined, undefined, 1),
       users: 0,
+      idleRevision: 0,
     };
     this.slots.push(slot);
     try {
@@ -143,14 +163,19 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
       await matches[0].pool.ensureAvailable();
       return matches[0];
     }
-    if (this.slots.length >= ACP_CONNECTION_POOL_SIZE && evict) {
+    if (this.room() <= 0 && evict) {
       const idle = this.slots.find(
         (slot) => slot.users === 0 && slot.config !== this.candidate?.config,
       );
       if (idle) await this.remove(idle);
     }
-    if (this.slots.length >= ACP_CONNECTION_POOL_SIZE) return undefined;
-    return this.create(config, minimumProcessRevision);
+    if (this.room() <= 0) return undefined;
+    try {
+      return await this.create(config, minimumProcessRevision);
+    } catch (error) {
+      if (isAcpCapacityError(error)) return undefined;
+      throw error;
+    }
   }
 
   private async ensure(config: Configuration): Promise<void> {
@@ -166,15 +191,17 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
   private async fill(config: Configuration): Promise<void> {
     if (this.isStopping) throw new Error("ACP pool is stopping");
     // 健康分区无需等待其他 Agent 的握手，也不能预留第五个槽。
+    const ready = this.readySlots(config).length;
     if (
-      this.slots.length >= ACP_CONNECTION_POOL_SIZE &&
-      this.readySlots(config).length
+      ready >= ACP_CONNECTION_WARM_SIZE ||
+      (ready > 0 && this.slots.length >= ACP_CONNECTION_POOL_SIZE)
     )
       return;
     const initialized = await this.enqueue(async () => {
-      if (this.slots.length !== 0) return false;
+      if (this.slots.length !== 0 || this.room() < ACP_CONNECTION_WARM_SIZE)
+        return false;
       const results = await Promise.allSettled(
-        Array.from({ length: ACP_CONNECTION_POOL_SIZE }, () =>
+        Array.from({ length: ACP_CONNECTION_WARM_SIZE }, () =>
           this.create(config),
         ),
       );
@@ -189,7 +216,14 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     if (initialized) return;
     await this.ensure(config);
     await this.enqueue(async () => {
-      const count = ACP_CONNECTION_POOL_SIZE - this.slots.length;
+      const count = Math.max(
+        0,
+        Math.min(
+          this.room(),
+          ACP_CONNECTION_WARM_SIZE -
+            this.slots.filter((slot) => slot.config === config).length,
+        ),
+      );
       const results = await Promise.allSettled(
         Array.from({ length: count }, () => this.create(config)),
       );
@@ -200,6 +234,72 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     });
   }
 
+  private cancelIdle(slot: Slot): void {
+    slot.idleRevision++;
+    clearTimeout(slot.idleTimer);
+    slot.idleTimer = undefined;
+  }
+
+  private retireWhenIdle(slot: Slot): void {
+    const surplus = () =>
+      !this.isStopping &&
+      !slot.isRetiring &&
+      slot.users === 0 &&
+      this.slots.includes(slot) &&
+      this.readySlots(slot.config).length > ACP_CONNECTION_WARM_SIZE;
+    if (!surplus()) return;
+    const revision = slot.idleRevision;
+    void slot.pool.whenIdle().then(() => {
+      if (revision !== slot.idleRevision || !surplus()) return;
+      const requests = slot.pool.idleRequestRevisions();
+      slot.idleTimer = setTimeout(() => {
+        void this.enqueue(async () => {
+          if (revision !== slot.idleRevision || !surplus()) return;
+          const currentRequests = slot.pool.idleRequestRevisions();
+          if (
+            requests.length !== currentRequests.length ||
+            requests.some(
+              (request, index) =>
+                request === undefined || request !== currentRequests[index],
+            )
+          ) {
+            this.retireWhenIdle(slot);
+            return;
+          }
+          await this.remove(slot);
+        }).catch(() => {
+          // A failed shutdown keeps its physical slot reserved.
+        });
+      }, IDLE_RETIRE_MS);
+    });
+  }
+
+  private expandForQueue(slot: Slot, background: boolean): void {
+    const { config } = slot;
+    if (this.isStopping || this.room() <= 0 || this.expanding.has(config))
+      return;
+    this.expanding.add(config);
+    void this.enqueue(async () => {
+      const ready = this.readySlots(config, slot.processRevision);
+      if (
+        this.room() <= 0 ||
+        !ready.includes(slot) ||
+        !slot.pool.hasQueuedRequests ||
+        ready.some((candidate) => candidate.pool.canAdmit(background))
+      )
+        return;
+      const extra = await this.create(
+        config,
+        Math.max(...ready.map((item) => item.processRevision)),
+      );
+      this.retireWhenIdle(extra);
+    })
+      .catch(() => {
+        // The request remains queued on its owning connection.
+      })
+      .finally(() => this.expanding.delete(config));
+  }
+
   private lease(
     config: Configuration,
     options?: AcpChannelOptions,
@@ -207,12 +307,18 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     const slot = this.readySlots(config, options?.minimumProcessRevision).sort(
       (a, b) =>
         b.processRevision - a.processRevision ||
+        Number(b.pool.canAdmit(options?.background === true)) -
+          Number(a.pool.canAdmit(options?.background === true)) ||
         a.pool.runningRequests - b.pool.runningRequests ||
         a.users - b.users,
     )[0];
     if (this.isStopping) throw new Error("ACP pool is stopping");
     if (!slot) throw new Error("No ready ACP connection");
-    const lease = slot.pool.openChannel(options);
+    const lease = slot.pool.openChannel({
+      ...options,
+      onQueued: (background) => this.expandForQueue(slot, background),
+    });
+    this.cancelIdle(slot);
     slot.users++;
     let released = false;
     const release = () => {
@@ -220,6 +326,7 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
       released = true;
       slot.users--;
       this.notify();
+      this.retireWhenIdle(slot);
       if (
         slot.users === 0 &&
         slot.config !== this.current &&
@@ -267,12 +374,34 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     options?: AcpChannelOptions,
   ): Promise<AcpChannelLease> {
     const minimum = options?.minimumProcessRevision;
-    if (this.readySlots(config, minimum).length)
+    const newestRevision = (slots: Slot[]) =>
+      Math.max(...slots.map((slot) => slot.processRevision));
+    const canAdmit = (slots: Slot[]) => {
+      const revision = newestRevision(slots);
+      return slots.some(
+        (slot) =>
+          slot.processRevision === revision &&
+          slot.pool.canAdmit(options?.background === true),
+      );
+    };
+    const ready = this.readySlots(config, minimum);
+    if (ready.length && (this.room() <= 0 || canAdmit(ready)))
       return this.lease(config, options);
     for (;;) {
       const version = this.changed;
       const lease = await this.enqueue(async () => {
-        if (!(await this.available(config, true, minimum))) return undefined;
+        const matches = this.readySlots(config, minimum);
+        if (matches.length) {
+          if (!canAdmit(matches) && this.room() > 0) {
+            try {
+              await this.create(config, newestRevision(matches));
+            } catch (error) {
+              if (!this.readySlots(config, minimum).length) throw error;
+              // Saturated healthy connections can still queue the request.
+            }
+          }
+        } else if (!(await this.available(config, true, minimum)))
+          return undefined;
         return this.lease(config, options);
       });
       if (lease) return lease;
@@ -422,6 +551,7 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
   shutdown(options?: { force?: boolean }): Promise<void> {
     if (this.stopping) return this.stopping;
     this.isStopping = true;
+    for (const slot of this.slots) this.cancelIdle(slot);
     this.notify();
     this.stopping = this.serial.then(async () => {
       const results = await Promise.allSettled(

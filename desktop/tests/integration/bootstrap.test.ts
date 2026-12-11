@@ -149,7 +149,7 @@ describe("Cordis desktop lifecycle", () => {
     // Aborting also transfers ownership out of the standalone connection set.
     await pool.abortSwitch(revision);
     await runtime.shutdown();
-    expect(closes).toHaveLength(4);
+    expect(closes).toHaveLength(2);
     for (const close of closes) expect(close).toHaveBeenCalledTimes(1);
     for (const close of targetCloses) expect(close).toHaveBeenCalledTimes(1);
     expect(() =>

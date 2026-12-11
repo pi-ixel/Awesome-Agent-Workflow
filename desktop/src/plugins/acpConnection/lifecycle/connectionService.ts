@@ -11,7 +11,7 @@ import type {
 import { AcpConnection } from "../channels/AcpConnection.ts";
 import { SharedConnectionPool } from "../pool/SharedConnectionPool.ts";
 import { createTauriStdioTransport } from "../protocol/transport/tauriStdioTransport.ts";
-import { AcpClosedError } from "../protocol/errors.ts";
+import { AcpCapacityError, AcpClosedError } from "../protocol/errors.ts";
 import { budgetedTransport } from "./budgetedTransport.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 
@@ -56,17 +56,12 @@ export class DesktopAcpConnection implements AcpConnectionService {
     const transports = isDiagnostic
       ? this.diagnosticTransports
       : this.transports;
-    if (isDiagnostic) {
-      if (this.isDiagnosticOpening || transports.size > 0)
-        throw new Error("ACP 诊断连接正在使用或尚未退出，请稍后重试");
-      this.isDiagnosticOpening = true;
-    } else {
-      if (this.physicalCount >= ACP_CONNECTION_POOL_SIZE)
-      throw new Error(
-        "ACP 连接额度已满（最多 4 条），请等待运行中的会话结束后重试",
-      );
-      this.opening++;
-    }
+    if (isDiagnostic && (this.isDiagnosticOpening || transports.size > 0))
+      throw new Error("ACP 诊断连接正在使用或尚未退出，请稍后重试");
+    if (this.physicalCount >= ACP_CONNECTION_POOL_SIZE)
+      throw new AcpCapacityError();
+    if (isDiagnostic) this.isDiagnosticOpening = true;
+    this.opening++;
     const task = Promise.resolve()
       .then(async () => {
         const raw = this.host.isNative()
@@ -75,7 +70,7 @@ export class DesktopAcpConnection implements AcpConnectionService {
         if (!raw) return null;
         const binding: { transport?: AcpTransport } = {};
         const transport = budgetedTransport(raw, () => {
-          if (binding.transport) transports.delete(binding.transport);
+          if (binding.transport && transports.delete(binding.transport)) this.notifyCapacity();
         });
         binding.transport = transport;
         if (!transport.isClosed) transports.add(transport);
@@ -88,15 +83,20 @@ export class DesktopAcpConnection implements AcpConnectionService {
       })
       .finally(() => {
         if (isDiagnostic) this.isDiagnosticOpening = false;
-        else this.opening--;
+        this.opening--;
         this.starting.delete(task);
+        this.notifyCapacity();
       });
     this.starting.add(task);
     return task;
   }
 
+  private notifyCapacity(): void {
+    for (const pool of this.pools) pool.capacityChanged();
+  }
+
   private get physicalCount(): number {
-    return this.transports.size + this.unbudgeted.size + this.opening;
+    return this.transports.size + this.diagnosticTransports.size + this.unbudgeted.size + this.opening;
   }
   createConnection(transport: AcpTransport, capacity: number, diagnosticPrivacy?: AcpDiagnosticPrivacy): AcpConnection {
     if (this.stopping) throw new Error("ACP base is stopping");
@@ -105,14 +105,14 @@ export class DesktopAcpConnection implements AcpConnectionService {
       this.transports.has(transport) ||
       this.diagnosticTransports.has(transport);
     if (!isBudgeted && this.physicalCount >= ACP_CONNECTION_POOL_SIZE)
-      throw new Error("ACP 连接额度已满（最多 4 条）");
+      throw new AcpCapacityError();
     const connection = new AcpConnection(
       transport,
       capacity,
       { ...this.logging, diagnosticPrivacy },
       () => {
         this.connections.delete(connection);
-        this.unbudgeted.delete(connection);
+        if (this.unbudgeted.delete(connection)) this.notifyCapacity();
       },
       transport.processHandle !== undefined
         ? (mark) => {
@@ -142,9 +142,12 @@ export class DesktopAcpConnection implements AcpConnectionService {
     if (this.stopping) throw new Error("ACP base is stopping");
     if (this.pools.size > 0)
       throw new Error("Desktop 只能拥有一个共享 ACP 连接池");
-    const pool = new SharedConnectionPool(connect, key, () => {
-      this.pools.delete(pool);
-    });
+    const pool = new SharedConnectionPool(
+      connect,
+      key,
+      () => { this.pools.delete(pool); },
+      () => ACP_CONNECTION_POOL_SIZE - this.physicalCount,
+    );
     this.pools.add(pool);
     return pool;
   }

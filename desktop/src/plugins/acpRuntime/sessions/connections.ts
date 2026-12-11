@@ -291,13 +291,26 @@ export class RuntimeConnections implements AcpProtocolResources {
     this.selectionNeedsUpdate = false;
   }
 
-  open(
+  async open(
     agentKey: string,
     options: AcpProtocolSessionOptions = {},
-  ): AcpSessionPort {
+  ): Promise<AcpSessionPort> {
     this.assertOpen();
     const pool = this.poolFor(agentKey);
-    const session = this.openWithPool(pool, this.adapter, options);
+    const session = await pool.acquireSession(
+      this.sessionOptions(this.adapter, options),
+    );
+    if (
+      this.disposed ||
+      this.closing ||
+      this.pool !== pool ||
+      this.selectionNeedsUpdate ||
+      this.selected?.agentKey !== agentKey
+    ) {
+      await pool.release(session);
+      throw new Error("ACP 会话所属配置已切换或关闭");
+    }
+    this.sessions.set(session, pool);
     this.ordinary.add(session);
     return session;
   }
@@ -317,16 +330,6 @@ export class RuntimeConnections implements AcpProtocolResources {
       await pool.release(session);
       this.assertOpen();
     }
-    this.sessions.set(session, pool);
-    return session;
-  }
-
-  private openWithPool(
-    pool: AcpSessionPool,
-    adapter: AgentAdapter | undefined,
-    options: AcpProtocolSessionOptions,
-  ) {
-    const session = pool.createSession(this.sessionOptions(adapter, options));
     this.sessions.set(session, pool);
     return session;
   }

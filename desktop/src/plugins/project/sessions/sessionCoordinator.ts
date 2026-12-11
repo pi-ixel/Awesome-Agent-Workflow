@@ -2265,7 +2265,7 @@ export function createSessionCoordinator({
     try {
       protocol = await prepareProtocol(adapter, agentKey);
       if (!valid()) return null;
-      session = protocol.open(agentKey, {
+      session = await protocol.open(agentKey, {
         background: true,
         project: { id: pathKey(workspacePath), path: workspacePath },
         onQuestion: () => Promise.resolve(null),
@@ -2723,7 +2723,7 @@ export function createSessionCoordinator({
             workspaceStore.getState().toolPaths,
             sessionOptions,
           )
-        : protocol.open(agentKey, { ...sessionOptions, background: !retained });
+        : await protocol.open(agentKey, { ...sessionOptions, background: !retained });
       if (!session) throw new Error("后台 Agent 通道不可用");
       candidate = sessionFactory.create({
         workspacePath,

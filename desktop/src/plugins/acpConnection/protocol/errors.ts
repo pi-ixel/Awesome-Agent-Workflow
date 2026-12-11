@@ -46,6 +46,25 @@ export class AcpMethodNotFoundError extends AcpError {
   }
 }
 
+export class AcpCapacityError extends AcpError {
+  constructor() {
+    super(
+      "ACP_CAPACITY",
+      "ACP 连接额度已满（最多 4 条），请等待运行中的会话结束后重试",
+    );
+    this.name = "AcpCapacityError";
+  }
+}
+
+export function isAcpCapacityError(error: unknown): boolean {
+  if (error instanceof AcpCapacityError) return true;
+  return (
+    error instanceof AggregateError &&
+    error.errors.length > 0 &&
+    error.errors.every((child: unknown) => isAcpCapacityError(child))
+  );
+}
+
 /** 启动失败后仍未确认进程退出，物理额度必须保留到清理成功。 */
 export class AcpUnconfirmedCleanupError extends Error {
   constructor(

@@ -123,6 +123,10 @@ describe("ACP 资源池边界（单池原则）", () => {
     expect(read("src/plugins/acpConnection/types.ts")).toContain(
       "ACP_CONNECTION_POOL_SIZE = 4",
     );
+    expect(read("src/plugins/acpConnection/types.ts")).toContain(
+      "ACP_CONNECTION_WARM_SIZE = 2",
+    );
+    expect(pool).toContain("length: ACP_CONNECTION_WARM_SIZE");
     expect(pool).toContain("this.slots.length >= ACP_CONNECTION_POOL_SIZE");
     expect(pool).toContain("this.slots.push(slot)");
     expect(pool).toContain("slot.users === 0");
