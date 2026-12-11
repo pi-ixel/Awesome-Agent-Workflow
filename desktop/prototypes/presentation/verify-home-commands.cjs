@@ -69,7 +69,6 @@ async function verifyHomeCommands({ main, editor, project, work }) {
   const tabs = editor.getByRole("group", { name: "工具分组" });
   const button = (name) => ribbon.getByRole("button", { name, exact: true });
   const menu = (id) => editor.locator("#" + id);
-  const close = (id) => menu(id).evaluate((dialog) => dialog.close());
   const verifyTypographyGrid = async () => menu("homeFontFields").evaluate((fields) => {
     const [top, bottom] = [...fields.children].map((line) =>
       [...line.children].map((control) => control.getBoundingClientRect()));
