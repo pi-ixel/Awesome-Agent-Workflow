@@ -270,6 +270,7 @@ export function ChatInput({
 }: ChatInputProps) {
   const isSingleLine = compact && hideDetails;
   const [draft, setDraft] = useState("");
+  const [isFileDragOver, setIsFileDragOver] = useState(false);
   const supportsSteer =
     useSessionValue((state) => state.supportsSteer) && !!onSteer;
   const steerAgentId = useSessionValue((state) => state.steerAgentId);
@@ -421,6 +422,7 @@ export function ChatInput({
       Parameters<typeof importFileTransfer>[0],
       "references" | "paths" | "files"
     >,
+    asReference = false,
   ) {
     if (disabled || transferPending.current || !imagesLoaded) return;
     const scope = imageScope;
@@ -432,7 +434,7 @@ export function ChatInput({
         project: activePath,
         documents: fileContext?.fileReferences,
         images: imagesRef.current[scope] ?? [],
-        canPreviewImages: !!imageStorage && !!supportsImages,
+        canPreviewImages: !asReference && !!imageStorage && !!supportsImages,
       });
       if (result.references.length) {
         const merge = (current: string) => {
@@ -1600,6 +1602,8 @@ export function ChatInput({
       ) : null}
       <div
         ref={cardRef}
+        data-workspace-file-drop={!disabled && imagesLoaded ? "" : undefined}
+        data-file-drag-over={isFileDragOver && !disabled ? "" : undefined}
         onPaste={(event) => {
           if (disabled) return;
           const files = Array.from(event.clipboardData.files);
@@ -1645,9 +1649,17 @@ export function ChatInput({
           ) {
             event.preventDefault();
             event.dataTransfer.dropEffect = "copy";
+            if (event.dataTransfer.types.includes(WORKSPACE_FILE_MIME))
+              setIsFileDragOver(true);
           }
         }}
+        onDragLeave={(event) => {
+          if (!(event.relatedTarget instanceof Node) ||
+              !event.currentTarget.contains(event.relatedTarget))
+            setIsFileDragOver(false);
+        }}
         onDrop={(event) => {
+          setIsFileDragOver(false);
           if (disabled) return;
           const files = Array.from(event.dataTransfer.files);
           const reference = parseWorkspaceFileReference(
@@ -1655,7 +1667,7 @@ export function ChatInput({
           );
           if (!reference && !files.length) return;
           event.preventDefault();
-          void addTransfer({ references: reference ? [reference] : [], files });
+          void addTransfer({ references: reference ? [reference] : [], files }, !!reference);
         }}
         className={
           compact

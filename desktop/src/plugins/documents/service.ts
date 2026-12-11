@@ -15,6 +15,7 @@ export interface DocumentsService extends Omit<
   DocumentFileHost,
   "directory" | "watch" | "saveMarkdown" | "listWorkspaceFiles"
 > {
+  readonly usesPointerFileDrag?: boolean;
   readonly editor: DocumentEditor;
   readonly fileFind: {
     register(scope: string): () => void;

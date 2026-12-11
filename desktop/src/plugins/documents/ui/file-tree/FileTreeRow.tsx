@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { treeRowEnterClass } from "../../../../shared/ui/TreeMotion.tsx";
 import { keyboardFocusClass, rowSelectedClass } from "../../../../shared/ui/controls.tsx";
 /**
@@ -12,6 +13,7 @@ import { keyboardFocusClass, rowSelectedClass } from "../../../../shared/ui/cont
  * - deleted 虚拟行不可拖拽、点击/Enter 只选中不打开。
  */
 import {
+  useRef,
   useState,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -32,6 +34,7 @@ import {
 import type { FileTreeGitStatus, FileTreeRow } from "./model.ts";
 
 export interface FileTreeRowHandlers {
+  readonly usesPointerDrag?: boolean;
   onSelect: (row: FileTreeRow) => void;
   onCopy?: (row: FileTreeRow) => void;
   onToggleDirectory: (row: FileTreeRow) => void;
@@ -66,6 +69,45 @@ export function FileTreeRow({
   const [dragging, setDragging] = useState(false);
   const isDirectory = row.type === "directory";
   const isDeleted = !isDirectory && gitStatus === "deleted";
+  const pointerDrag = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    target: HTMLElement | null;
+    transfer: DataTransfer | null;
+  } | null>(null);
+  const suppressClick = useRef(false);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const previewPosition = useRef("");
+  const movePreview = (x: number, y: number) => {
+    previewPosition.current = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+    if (previewRef.current) previewRef.current.style.transform = previewPosition.current;
+  };
+  const { usesPointerDrag } = handlers;
+  const makeTransfer = (transfer: DataTransfer) => {
+    transfer.effectAllowed = "copy";
+    transfer.setData(WORKSPACE_FILE_MIME, JSON.stringify({
+      type: isDirectory ? "directory" : "file",
+      workspacePath: root,
+      path: row.path,
+      relativePath,
+      name: row.name,
+    }));
+    transfer.setData("text/plain", buildFileMentionMarkdown(relativePath, row.name));
+    return transfer;
+  };
+  const finishPointerDrag = (pointerId: number, dropped: boolean) => {
+    const drag = pointerDrag.current;
+    if (!drag || drag.id !== pointerId) return;
+    pointerDrag.current = null;
+    if (!drag.transfer) return;
+    drag.target?.dispatchEvent(new DragEvent(dropped ? "drop" : "dragleave", {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: drag.transfer,
+    }));
+    setDragging(false);
+  };
   const rowStyle = {
     ...style,
     "--workspace-file-tree-depth": row.depth,
@@ -87,6 +129,7 @@ export function FileTreeRow({
     !row.loading && firstDescendantStatus !== undefined;
 
   const handleRowClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (suppressClick.current && event.detail > 0) return;
     handlers.onSelect(row);
     // 双击（event.detail>1）只保留选中：主要动作用单击执行。
     if (event.detail > 1) return;
@@ -104,7 +147,34 @@ export function FileTreeRow({
       aria-expanded={isDirectory ? row.expanded : undefined}
       aria-selected={selected}
       tabIndex={0}
-      draggable={!isDeleted}
+      draggable={!isDeleted && !usesPointerDrag}
+      onPointerDown={(event) => {
+        suppressClick.current = false;
+        if (!usesPointerDrag || isDeleted || !event.isPrimary || event.pointerType !== "mouse" ||
+            event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
+        pointerDrag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, target: null, transfer: null };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        const drag = pointerDrag.current;
+        if (!drag || event.pointerId !== drag.id) return;
+        if (!drag.transfer) {
+          if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+          drag.transfer = makeTransfer(new DataTransfer());
+          suppressClick.current = true;
+          setDragging(true);
+        }
+        movePreview(event.clientX, event.clientY);
+        const target = document.elementFromPoint(event.clientX, event.clientY)
+          ?.closest<HTMLElement>("[data-workspace-file-drop]") ?? null;
+        if (target === drag.target) return;
+        drag.target?.dispatchEvent(new DragEvent("dragleave", { bubbles: true, dataTransfer: drag.transfer }));
+        drag.target = target;
+        target?.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: drag.transfer }));
+      }}
+      onPointerUp={(event) => finishPointerDrag(event.pointerId, true)}
+      onPointerCancel={(event) => finishPointerDrag(event.pointerId, false)}
+      onLostPointerCapture={(event) => finishPointerDrag(event.pointerId, false)}
       data-file-tree-key={row.key}
       data-hint={relativePath}
       className={[
@@ -113,6 +183,7 @@ export function FileTreeRow({
         animateEnter ? treeRowEnterClass : "",
         "relative flex h-7 w-full min-w-0 items-center gap-1.5 rounded-control border pr-2 text-left text-ui-base leading-tight text-ink outline-none transition-[background-color,border-color,box-shadow]",
         isDeleted ? "cursor-default" : "cursor-pointer",
+        usesPointerDrag && !isDeleted ? "select-none" : "",
         "pl-[calc(var(--workspace-file-tree-depth)*0.75rem+0.5rem)]",
         "border-transparent",
         selected ? rowSelectedClass : "hover:bg-surface-hover",
@@ -124,6 +195,14 @@ export function FileTreeRow({
         handlers.onOpenContextMenu(row, event.clientX, event.clientY, event.currentTarget);
       }}
       onKeyDown={(event) => {
+        if (event.key === "Escape" && pointerDrag.current?.transfer) {
+          event.preventDefault();
+          event.stopPropagation();
+          const pointerId = pointerDrag.current.id;
+          finishPointerDrag(pointerId, false);
+          event.currentTarget.releasePointerCapture(pointerId);
+          return;
+        }
         if (
           (event.ctrlKey || event.metaKey) &&
           !event.altKey &&
@@ -166,21 +245,7 @@ export function FileTreeRow({
           event.preventDefault();
           return;
         }
-        event.dataTransfer.effectAllowed = "copy";
-        event.dataTransfer.setData(
-          WORKSPACE_FILE_MIME,
-          JSON.stringify({
-            type: isDirectory ? "directory" : "file",
-            workspacePath: root,
-            path: row.path,
-            relativePath,
-            name: row.name,
-          }),
-        );
-        event.dataTransfer.setData(
-          "text/plain",
-          buildFileMentionMarkdown(relativePath, row.name),
-        );
+        makeTransfer(event.dataTransfer);
         setDragging(true);
       }}
       onDragEnd={() => setDragging(false)}
@@ -236,6 +301,20 @@ export function FileTreeRow({
       style={rowStyle}
     >
       {rowElement}
+      {usesPointerDrag && dragging && createPortal(
+        <div
+          ref={(node) => {
+            previewRef.current = node;
+            if (node) node.style.transform = previewPosition.current;
+          }}
+          aria-hidden="true"
+          data-file-drag-preview=""
+          className="pointer-events-none fixed left-0 top-0 z-[100] flex max-w-[min(20rem,calc(100vw-16px))] rounded-popover border border-line bg-surface px-2.5 py-1.5 text-ui-base text-ink shadow-floating"
+        >
+          <FileEntryLabel name={row.name} folder={isDirectory ? "closed" : undefined} />
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

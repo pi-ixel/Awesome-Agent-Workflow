@@ -1,3 +1,4 @@
+import { WORKSPACE_FILE_MIME } from "../../../shared/workspaceFileReference.ts";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { ActionButton, Spinner } from "../../../shared/ui/controls.tsx";
@@ -627,6 +628,9 @@ export function FileTree({
       const deleted =
         row.type === "file" && tree.gitStatusByPath.get(row.key) === "deleted";
       const remote = isRemoteProjectPath(row.path);
+      const findComposer = () =>
+        [...document.querySelectorAll<HTMLElement>("[data-workspace-file-drop]")]
+          .find((composer) => composer.getClientRects().length);
       openMenu(
         `row:${row.key}`,
         row.name,
@@ -662,6 +666,27 @@ export function FileTree({
             id: "copy-relative-path",
             label: "复制相对路径",
             onSelect: () => void copyPath(getRelativePath(root, row.path)),
+          },
+          { type: "separator" },
+          {
+            id: "add-to-conversation",
+            label: "添加到对话框",
+            disabled: deleted || !findComposer(),
+            onSelect: () => {
+              const composer = findComposer();
+              if (!composer) return;
+              const dataTransfer = new DataTransfer();
+              dataTransfer.setData(WORKSPACE_FILE_MIME, JSON.stringify({
+                type: row.type,
+                path: row.path,
+                name: row.name,
+              }));
+              composer.dispatchEvent(new DragEvent("drop", {
+                bubbles: true,
+                cancelable: true,
+                dataTransfer,
+              }));
+            },
           },
         ],
         { x, y, side: "bottom" },
@@ -710,6 +735,7 @@ export function FileTree({
 
   const handlers = useMemo<FileTreeRowHandlers>(
     () => ({
+      usesPointerDrag: documents.usesPointerFileDrag,
       onSelect: (row) => {
         if (row.type === "directory" || !documents.editor.unsaved().length)
           setSelectedKey(row.key);
