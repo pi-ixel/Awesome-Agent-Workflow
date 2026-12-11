@@ -9581,3 +9581,24 @@ fn import_warning_preserves_opaque_object_and_allows_unrelated_text_edit() -> Re
     assert!(reopened.deck.slides[0].shapes.iter().any(|shape| shape.text == "After"));
     Ok(())
 }
+
+#[test]
+fn empty_textbox_stroke_uses_white_without_rewriting_source() -> Result<()> {
+    let dir = fixture_with(
+        r#"<sp><nvSpPr><cNvPr id="7"/><cNvSpPr txBox="1"/></nvSpPr><spPr>
+        <a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln><a:solidFill/></a:ln>
+        </spPr><txBody><a:bodyPr/><a:p><a:r><a:t>文字</a:t></a:r></a:p></txBody></sp>"#,
+    )?;
+    let mut draft = Draft::open(&dir.path().join("demo.pptx"))?;
+    let geometry = draft.shape("ppt/slides/x.xml#7")?.geometry.as_ref().context("缺少形状几何")?;
+    assert_eq!(geometry.line.as_deref(), Some("#FFFFFF"));
+    draft.set("用户", &[edit("ppt/slides/x.xml#7", 0, "已修改")])?;
+    draft.save()?;
+    let bytes = fs::read(dir.path().join("demo.pptx"))?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+    let mut xml = String::new();
+    archive.by_name("ppt/slides/x.xml")?.read_to_string(&mut xml)?;
+    assert!(xml.contains("<a:ln><a:solidFill/></a:ln>"));
+    Ok(())
+}
