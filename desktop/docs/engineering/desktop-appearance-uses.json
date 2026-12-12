@@ -39,6 +39,11 @@
     "FileDocumentTools · 内嵌图形",
     "FileDocumentTools · 内嵌图形"
   ],
+  "plugins/documents/ui/WindowPreview.tsx": [
+    "WindowPreview · <input>",
+    "WindowPreview · <textarea>",
+    "专用渲染依赖 · highlight.js/lib/common"
+  ],
   "plugins/documents/ui/FilePreview.tsx": [
     "FilePreview/headerInner · 内嵌图形",
     "专用渲染依赖 · highlight.js/lib/common"

@@ -56,3 +56,15 @@ it("退出和浏览器环境不启动文件管理器", async () => {
   ).rejects.toThrow("桌面客户端");
   expect(invoke).not.toHaveBeenCalled();
 });
+
+it("旧后端缺少分段命令时仅首次探测回退普通预览，读写错误仍然上报", async () => {
+  const missing = "Command panel_window not found";
+  const invoke = vi.fn<NativeInvoke>().mockRejectedValue(missing);
+  const host = createDocumentFileHost(() => false, undefined, invoke as NativeInvoke);
+  const path = "D:/project/test.md";
+  await expect(host.textWindow!(path, { op: "read", offset: 0 })).resolves.toBeNull();
+  await expect(host.textWindow!(path, { op: "read", offset: 8192 })).rejects.toBe(missing);
+  await expect(host.textWindow!(path, { op: "save" })).rejects.toBe(missing);
+  invoke.mockRejectedValueOnce("拒绝访问");
+  await expect(host.textWindow!(path, { op: "read", offset: 0 })).rejects.toBe("拒绝访问");
+});

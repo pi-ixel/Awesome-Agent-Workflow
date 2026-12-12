@@ -1,0 +1,78 @@
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { WindowPreview } from "../../../src/plugins/documents/ui/WindowPreview.tsx";
+import type { DocumentsService } from "../../../src/plugins/documents/service.ts";
+import type { WindowAction } from "../../../src/plugins/host/types.ts";
+
+function mount(binary = false) {
+  let dirty = false;
+  const textWindow = vi.fn(async (_: string, action: WindowAction) => {
+    await Promise.resolve();
+    if (action.op === "edit") dirty = true;
+    if (action.op === "save") throw Error("外部冲突");
+    if (action.op !== "read") return null;
+    return {
+      version: "v",
+      bytes: 320000,
+      offset: 0,
+      content: btoa("hello\r\n"),
+      edits: [],
+      dirty,
+    };
+  });
+  const documents = {
+    textWindow,
+    openInFileManager: vi.fn(),
+  } as unknown as DocumentsService;
+  const path = binary ? "C:/demo.exe" : "C:/demo.log";
+  const view = render(
+    <WindowPreview
+      path={path}
+      documents={documents}
+      info={{
+        version: "v",
+        bytes: 320000,
+        encoding: "utf-8",
+        dirty: false,
+        binary,
+      }}
+      reload={vi.fn()}
+    />,
+  );
+  return { view, textWindow, documents };
+}
+it("二进制文件显示路径和大小，不执行程序", () => {
+  const { textWindow, documents } = mount(true);
+  expect(screen.getByText("C:/demo.exe")).toBeTruthy();
+  expect(textWindow).not.toHaveBeenCalled();
+  expect(documents.openInFileManager).not.toHaveBeenCalled();
+});
+it("切换标签时暂存输入，不写原件", async () => {
+  const { view, textWindow } = mount();
+  await screen.findByText("hello");
+  fireEvent.click(screen.getByText("编辑本段"));
+  fireEvent.change(await screen.findByRole("textbox"), {
+    target: { value: "new\n" },
+  });
+  view.unmount();
+  expect(textWindow).toHaveBeenLastCalledWith("C:/demo.log", {
+    op: "edit",
+    start: 0,
+    end: 7,
+    text: "new\r\n",
+  });
+});
+it("保存冲突时保留另存和放弃入口", async () => {
+  mount();
+  await screen.findByText("hello");
+  fireEvent.click(screen.getByText("编辑本段"));
+  fireEvent.change(await screen.findByRole("textbox"), {
+    target: { value: "new\n" },
+  });
+  fireEvent.click(screen.getByText("保存"));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("外部冲突"),
+  );
+  expect(screen.getByText("另存为")).toBeTruthy();
+  expect(screen.getByText("放弃并重载")).toBeTruthy();
+});
