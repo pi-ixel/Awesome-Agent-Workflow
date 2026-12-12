@@ -318,7 +318,7 @@ async function run() {
     const errors = [];
     const runtimeErrors = [];
     main.on("pageerror", (error) => {
-      runtimeErrors.push(error.message);
+      runtimeErrors.push(error.stack ?? error.message);
       errors.push(error.message);
     });
     main.on("console", (message) => {
@@ -394,6 +394,151 @@ async function run() {
       await expect(editor.locator("#canvas .sheet")).toBeVisible();
       assert.equal(digest(), initial);
       console.log("内置浏览器子 WebView 和 PPTX 编辑器可以同时打开");
+      return;
+    }
+    if (mode === "--animation-edit-regression") {
+      const canvas = editor.locator("#canvas");
+      await expect(canvas.locator(".sheet").first()).toBeVisible();
+      const labels = await canvas.evaluate(async () => {
+        const labels = {};
+        for (const kind of ["crawlIn","peekIn","crawlOut","peekOut"]) {
+          page = state.deck.slides.findIndex(s => s.show_animations[0]?.effects[0]?.kind === kind);
+          openAnimations();
+          labels[kind] = $("animationEffectDirection").options[0].text;
+          closeAnimationPanel();
+        }
+        page = 0;
+        let slide = state.deck.slides[0];
+        const target = slide.show_animations[0].effects[0].target;
+        async function edit(op, effect) {
+          slide = (await cmd({op, slide: slide.id, version: slide.animation_version,
+            timingId: slide.show_animations.at(-1).effects[0].timingId, targets:[target], effect})).deck.slides[0];
+        }
+        await edit("addAnimations","zoomIn");
+        await edit("removeAnimation");
+        for (const kind of ["colorRevealIn","spinnerIn"]) {
+          await edit("addAnimations",kind);
+          await edit("addAnimations","fadeIn");
+          await edit("replaceAnimationEffect",kind);
+        }
+        return labels;
+      });
+      await canvas.evaluate(() => location.reload());
+      await expect(canvas.locator(".sheet").first()).toBeVisible();
+      assert.equal(digest(), initial);
+      await editor.locator("#save").click();
+      await expect(editor.locator("#info")).toHaveText("已保存");
+      for (const [kind, label] of Object.entries(labels)) {
+        assert.ok(label.endsWith(kind.endsWith("In") ? "进入" : "退出"), kind + label);
+      }
+      assert.deepEqual(runtimeErrors, []);
+      console.log(JSON.stringify({sample,labels}));
+      return;
+    }
+    if (mode === "--animation-catalog") {
+      const canvas = editor.locator("#canvas");
+      await expect(canvas.locator(".sheet").first()).toBeVisible();
+      const result = await canvas.evaluate(async canvas => {
+        const documentSlides = state.deck.slides;
+        const imported = documentSlides.slice(0, -1).map(slide => ({
+          slide, effects: slide.show_animations.flatMap(step => step.effects),
+        }));
+        if (imported.length !== 134 || imported.some(item => item.effects.length !== 1))
+          throw new Error("原生样本没有逐页识别出 134 个效果");
+        if (motionPresets.length !== 64) throw new Error("原生画布动作路径目录不完整");
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const observe = async (slide, effect) => {
+          const preview = sheet(slide, false, true, "animationPreview");
+          preview.dataset.animationPreviewSheet = "";
+          canvas.append(preview);
+          const target = preview.querySelector('[data-show-object="' + effect.target + '"]');
+          if (!target) throw new Error("动画目标不存在 " + effect.kind);
+          let finished = false;
+          const sequence = prepareShowObjectSequence(preview, [{
+            onClick: false, effects: [{...effect, offsetMs: 0}],
+          }], () => { finished = true; });
+          try {
+            sequence.start(0);
+            await frame();
+            await frame();
+            const animations = target.getAnimations({subtree: true});
+            if (!finished && !animations.length && !target.querySelector("[data-show-emphasis-letter]"))
+              throw new Error("原生画布没有播放 " + effect.kind);
+            if (effect.motionPath && !animations.some(animation =>
+                animation.effect.getKeyframes().some(frame => frame.translate &&
+                  frame.translate.split(" ").some(part => Math.abs(parseFloat(part)) > .01))))
+              throw new Error("动作路径没有产生位移 " + effect.motionPath.presetId);
+          } finally {
+            sequence.stop();
+            preview.remove();
+          }
+        };
+        for (const {slide, effects} of imported) await observe(slide, effects[0]);
+
+        const first = imported[0];
+        const entries = motionPresets.map(({id, officeId}) => ({id, officeId}));
+        const pathSlide = documentSlides.at(-1);
+        const target = Number(pathSlide.shapes[0].id.split("#").at(-1));
+        const request = (op, slide, values) => cmd({op, slide: slide.id, version: slide.animation_version, ...values});
+        let current = pathSlide;
+        for (const {id} of entries) {
+          const preview = (await request("previewAddedAnimations", pathSlide, {
+            targets: [target], effect: "motionPath", motionPreset: id,
+          })).effects[0];
+          if (preview.motionPath?.presetId !== id) throw new Error("动作路径预设不符 " + id);
+          await observe(pathSlide, preview);
+          current = (await request("addAnimations", current, {
+            targets: [target], effect: "motionPath", motionPreset: id,
+          })).deck.slides.at(-1);
+        }
+        if (current.show_animations.length !== entries.length) throw new Error("动作路径添加数量不符");
+        let edited = first.slide;
+        for (const effect of ["spiralIn", "spiralOut", "verticalGrow"]) {
+          const response = await request("addAnimations", edited, {targets: [first.effects[0].target], effect});
+          edited = response.deck.slides[0];
+          const last = edited.show_animations.at(-1).effects[0];
+          if (last.kind !== effect) throw new Error("原生编辑器添加预设不符 " + effect);
+          const retimed = await request("setAnimationTiming", edited, {timingId: last.timingId, durationMs: 750});
+          edited = retimed.deck.slides[0];
+          const updated = edited.show_animations.at(-1).effects[0];
+          if (updated.durationMs !== 750) throw new Error("原生编辑器时长修改不符 " + effect);
+          await observe(edited, updated);
+        }
+        return { imported: imported.length, paths: entries, added: edited.show_animations.length - 1 };
+      });
+      assert.equal(result.added, 3);
+      assert.equal(digest(), initial);
+      await canvas.evaluate(() => location.reload());
+      await expect(canvas.locator(".sheet").first()).toBeVisible();
+      await editor.locator("#footerSlideshow").click();
+      await expect(editor.locator("#slideshowStage")).toBeVisible();
+      const object = editor.locator("#slideshowFrame [data-show-object]").first();
+      await main.keyboard.press("ArrowRight");
+      await expect(object).toBeVisible();
+      for (const property of ["translate", "translate", "scale"]) {
+        await main.keyboard.press("ArrowRight");
+        await expect.poll(() => object.evaluate((node, property) =>
+          node.getAnimations({subtree: true}).some(animation =>
+            animation.effect.getKeyframes().some(frame => frame[property] != null)), property)).toBe(true);
+      }
+      await main.keyboard.press("Escape");
+      await expect(editor.locator("#slideshowStage")).toBeHidden();
+      assert.equal(digest(), initial);
+      const [saved] = await Promise.all([
+        main.waitForResponse(response => response.request().postDataJSON()?.op === "save"),
+        editor.locator("#save").click(),
+      ]);
+      assert.ok(saved.ok(), await saved.text());
+      await expect(editor.locator("#info")).toHaveText("已保存");
+      await reopenFromTree();
+      await expect(canvas.locator(".sheet").first()).toBeVisible();
+      const reopened = await canvas.evaluate(() => [
+        state.deck.slides[0].show_animations.at(-1).effects[0].kind,
+        state.deck.slides.at(-1).show_animations.map(step => step.effects[0].motionPath.presetId),
+      ]);
+      assert.deepEqual(reopened, ["verticalGrow", result.paths.map(path => path.id)]);
+      assert.deepEqual(runtimeErrors, []);
+      console.log(JSON.stringify({ sample, ...result }));
       return;
     }
     if (mode === "--draft-conflict") {

@@ -2,7 +2,7 @@ use super::P;
 use crate::document::{
     AnimationReference, AnimationTiming, MotionPathCommand, MotionPathOrigin, ShowAnimation,
     ShowAnimationKind, ShowAnimationStep, ShowHideAfter, ShowMotionPath, ShowScaleEmphasis,
-    ShowSpin, ShowWipeDirection, ShowZoom, ShowZoomAnchor,
+    ShowColorEmphasis, ShowColorReveal, ShowCompositeColor, ShowCompositeColorTrack, ShowTextEmphasis, ShowTextEmphasisTrack, ShowSpin, ShowTrajectoryTrack, ShowWipeDirection, ShowZoom, ShowZoomAnchor,
 };
 use anyhow::{Context, Result, ensure};
 use roxmltree::Node;
@@ -13,9 +13,10 @@ use std::{
 
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 mod structure;
+mod trajectory_formula;
 pub(crate) use structure::{
     AnimationStart, StepDirection, StructureChange, apply_structure, edit_structure,
-    import_fixed_layout_paths, restore_structure, structure_key,
+    import_fixed_layout_paths, restore_structure, restore_native_timings, structure_key, MOTION_PRESETS_JSON,
 };
 
 pub(crate) fn key(slide: &str) -> String {
@@ -47,10 +48,54 @@ pub(super) fn patch_timing(
             continue;
         };
         let animations = child(effect, "childTnLst").context("缺少动画行为")?;
+        if is_compound_preset(effect.attribute("presetClass"), effect.attribute("presetID")) {
+            let (old, tracks) = composite_entrance_tracks(animations).context("缺少组合动画时序")?;
+            if effect.attribute("presetClass") == Some("exit") {
+                let hidden = animations.children().find(|action| visibility_set(*action, "hidden"))
+                    .and_then(|action| child(action, "cBhvr"))
+                    .and_then(|behavior| child(behavior, "cTn"))
+                    .filter(|timing| simple_delay(*timing) == Some(old - 1))
+                    .context("找不到退出动画的隐藏时刻")?;
+                patch_delay(hidden, xml, duration.saturating_sub(1), spans)?;
+            }
+            let scaled = |value: u32| (u64::from(value) * u64::from(duration)).div_ceil(u64::from(old)) as u32;
+            for (track, offset, length) in tracks {
+                let start = scaled(offset).min(duration.saturating_sub(1));
+                let finish = scaled(offset + length);
+                let next_length = finish.saturating_sub(start);
+                let next_length = if auto_reverses_track(track) { next_length / 2 } else { next_length }.max(1);
+                super::patch_attributes(track, xml, [("dur", Some(next_length.to_string()))], spans)?;
+                if offset != start {
+                    patch_delay(track, xml, start, spans)?;
+                }
+            }
+            continue;
+        }
         let behaviors = match (
             effect.attribute("presetClass"),
             effect.attribute("presetID"),
         ) {
+            (Some("entr" | "exit"), Some("27")) => color_reveal_tracks(animations)
+                .context("缺少颜色显现行为")?.into_iter()
+                .map(|track| child(track, "cBhvr").context("缺少颜色显现时序"))
+                .collect::<Result<Vec<_>>>()?,
+            (Some("entr" | "exit"), Some("24")) => vec![
+                random_behavior(animations).context("缺少随机动画时序")?,
+            ],
+            (Some(class @ ("entr" | "exit")), Some("11")) => vec![
+                flash_behavior(animations, class == "entr").context("缺少闪现动画时序")?,
+            ],
+            (Some("emph"), Some(id)) if text_emphasis_kind(id).is_some() || composite_color_kind(id).is_some() => animations
+                .children().filter(Node::is_element)
+                .map(|track| child(track, "cBhvr").context("缺少文字强调时序"))
+                .collect::<Result<Vec<_>>>()?,
+            (Some("emph"), Some(id @ ("1" | "3" | "7"))) => {
+                let (_, property) = color_emphasis_preset(id).unwrap();
+                let color = color_emphasis_animation(animations, property).context("缺少颜色行为")?;
+                animations.children().filter(|node| *node == color || node.has_tag_name((P, "set")))
+                    .map(|node| child(node, "cBhvr").context("缺少颜色动画时序"))
+                    .collect::<Result<Vec<_>>>()?
+            }
             (Some("emph"), Some("6")) => vec![
                 child(animations, "animScale")
                     .and_then(|node| child(node, "cBhvr"))
@@ -66,7 +111,12 @@ pub(super) fn patch_timing(
                     .and_then(|node| child(node, "cBhvr"))
                     .context("缺少动作路径行为")?,
             ],
-            (_, Some("2" | "23")) => animations
+            (Some("entr" | "exit"), Some("12" | "42" | "45" | "47")) => animations
+                .children()
+                .filter(|node| node.has_tag_name((P, "animEffect")) || node.has_tag_name((P, "anim")))
+                .map(|node| child(node, "cBhvr").context("缺少动画行为"))
+                .collect::<Result<Vec<_>>>()?,
+            (Some("entr" | "exit"), Some("2" | "7" | "17" | "19" | "23")) => animations
                 .children()
                 .filter(|node| node.has_tag_name((P, "anim")))
                 .map(|node| child(node, "cBhvr").context("缺少动画行为"))
@@ -219,6 +269,566 @@ fn relative_delay(node: Node<'_, '_>) -> Option<(AnimationReference, u32)> {
     ))
 }
 
+fn trajectory_preset(id: &str, entering: bool) -> Option<ShowAnimationKind> {
+    use ShowAnimationKind::*;
+    let (start, end) = match id {
+        "15" => (SpiralIn, SpiralOut),
+        "26" if !entering => return Some(BounceOut),
+        "25" => (BoomerangIn, BoomerangOut),
+        "34" => (LightSpeedIn, LightSpeedOut),
+        "38" => (SwingIn, SwingOut),
+        "56" => (FlipIn, FlipOut),
+        "30" if !entering => return Some(FloatOut),
+        "28" => (CreditsIn, CreditsOut),
+        "29" => (EaseIn, EaseOut),
+        "37" => (RiseIn, RiseOut),
+        "40" => (CenterRevolveIn, CenterRevolveOut),
+        "43" => (ArcIn, ArcOut),
+        "55" => (ExpandIn, ExpandOut),
+        "31" => (GrowAndTurnIn, GrowAndTurnOut),
+        "35" => (PinwheelIn, PinwheelOut),
+        "49" => (SpinnerIn, SpinnerOut),
+        "50" => (StretchyIn, StretchyOut),
+        "53" => (FadedZoomIn, FadedZoomOut),
+        "54" => (GlideIn, GlideOut),
+        "58" => (FoldIn, FoldOut),
+        "39" => (ThinLineIn, ThinLineOut),
+        "41" => (WhipIn, WhipOut),
+        "48" => (SlingIn, SlingOut),
+        "51" => (ZipIn, ZipOut),
+        "52" => (ArcUpIn, ArcUpOut),
+        _ => return None,
+    };
+    Some(if entering { start } else { end })
+}
+
+fn trajectory_duration(timing: Node<'_, '_>) -> Option<u32> {
+    let duration = timing.attribute("dur")?.parse::<u32>().ok()?;
+    duration.checked_mul(if auto_reverses_track(timing) { 2 } else { 1 })
+}
+
+fn auto_reverses_track(timing: Node<'_, '_>) -> bool {
+    matches!(timing.attribute("autoRev"), Some("1" | "true"))
+}
+
+fn visibility_set(node: Node<'_, '_>, value: &str) -> bool {
+    node.has_tag_name((P, "set"))
+        && child(node, "cBhvr").and_then(|behavior| child(behavior, "attrNameLst"))
+            .and_then(|names| child(names, "attrName")).and_then(|name| name.text()) == Some("style.visibility")
+        && child(node, "to").and_then(|to| child(to, "strVal"))
+            .and_then(|value| value.attribute("val")) == Some(value)
+}
+
+fn composite_color_kind(id: &str) -> Option<ShowAnimationKind> {
+    use ShowAnimationKind::*;
+    Some(match id {
+        "14" => Blast,
+        "28" => GrowWithColor,
+        "33" => VerticalGrow,
+        "16" => BrushOnColor,
+        "19" => ColorBlend,
+        "20" => ColorWave,
+        "21" => ComplementaryColor,
+        "22" => ComplementaryColor2,
+        "23" => ContrastingColor,
+        "24" => Darken,
+        "25" => Desaturate,
+        "27" => Flicker,
+        "30" => Lighten,
+        _ => return None,
+    })
+}
+
+fn is_mixed_emphasis(effect: Node<'_, '_>) -> bool {
+    effect.attribute("presetClass") == Some("emph")
+        && matches!(effect.attribute("presetID"), Some("14" | "28" | "33"))
+}
+
+fn time_filter(timing: Node<'_, '_>) -> Option<Vec<[f64; 2]>> {
+    let Some(filter) = timing.attribute("tmFilter") else { return Some(Vec::new()); };
+    let points = filter.split(';').map(|pair| {
+        let (time, value) = pair.split_once(',')?;
+        Some([time.trim().parse::<f64>().ok()?, value.trim().parse::<f64>().ok()?])
+    }).collect::<Option<Vec<_>>>()?;
+    if points.first() != Some(&[0.0, 0.0]) || points.last()?.first() != Some(&1.0)
+        || points.iter().flatten().any(|coordinate| !(0.0..=1.0).contains(coordinate))
+        || points.windows(2).any(|pair| pair[0][0] >= pair[1][0])
+    {
+        return None;
+    }
+    Some(points)
+}
+
+fn read_composite_color(
+    effect: Node<'_, '_>,
+    animations: Node<'_, '_>,
+    theme: &super::table_theme::SlideTheme,
+) -> Option<ShowCompositeColor> {
+    let mut tracks = Vec::new();
+    let mut target_xml = None;
+    let first = child(animations.first_element_child()?, "cBhvr")?;
+    let first_timing = child(first, "cTn")?;
+    let duration = first_timing.attribute("dur")?.parse::<u32>().ok()?;
+    let reverse = auto_reverse(effect, first_timing);
+    let delay = simple_delay(first_timing)?;
+    let filter = time_filter(first_timing)?;
+    let hold = holds_after_effect(effect, first_timing) && !reverse;
+    for track in animations.children().filter(Node::is_element) {
+        let behavior = child(track, "cBhvr")?;
+        let target = child(behavior, "tgtEl")?;
+        let xml = &target.document().input_text()[target.range()];
+        if target_xml.replace(xml).is_some_and(|previous| previous != xml) { return None; }
+        let timing = child(behavior, "cTn")?;
+        let name = child(behavior, "attrNameLst").and_then(|names| child(names, "attrName")).and_then(|name| name.text());
+        let property = match name.map(str::to_ascii_lowercase).as_deref() {
+            Some("style.color") => "text",
+            Some("fillcolor") => "fill",
+            Some("stroke.color") => "line",
+            Some("fill.type" | "fill.on") if track.has_tag_name((P, "set")) => continue,
+            _ if is_mixed_emphasis(effect) && (track.has_tag_name((P, "animScale")) || name == Some("style.fontSize")) => continue,
+            _ => return None,
+        };
+        if simple_delay(timing)? != delay || timing.attribute("dur")?.parse::<u32>().ok()? != duration
+            || auto_reverse(effect, timing) != reverse || time_filter(timing)? != filter
+        {
+            return None;
+        }
+        let discrete = track.has_tag_name((P, "set"));
+        let (target, hsl_delta) = if discrete {
+            (theme.color(child(child(track, "to")?, "clrVal")?), None)
+        } else if track.has_tag_name((P, "animClr")) && child(track, "from").is_none() {
+            match (track.attribute("clrSpc"), child(track, "to"), child(track, "by")) {
+                (None | Some("rgb"), Some(to), None) => (theme.color(to), None),
+                (Some("hsl"), None, Some(by)) => {
+                    let hsl = child(by, "hsl")?;
+                    let component = |name, divisor| Some(f64::from(hsl.attribute(name)?.parse::<i32>().ok()?) / divisor);
+                    (None, Some([component("h", 60000.0)?, component("s", 100000.0)?, component("l", 100000.0)?]))
+                }
+                _ => return None,
+            }
+        } else { return None; };
+        tracks.push(ShowCompositeColorTrack { property, target, hsl_delta, discrete });
+    }
+    let letter_delay_ms = if let Some(iterate) = child(effect, "iterate") {
+        if iterate.attribute("type") != Some("lt") { return None; }
+        let percent = child(iterate, "tmPct")?.attribute("val")?.parse::<u32>().ok()?;
+        f64::from(duration) * f64::from(percent) / 100000.0
+    } else { 0.0 };
+    (!tracks.is_empty()).then_some(ShowCompositeColor {
+        tracks, delay_ms: delay, duration_ms: duration, speed: read_speed(first_timing, first_timing),
+        time_filter: filter, letter_delay_ms, auto_reverse: reverse, hold,
+    })
+}
+
+fn text_emphasis_kind(id: &str) -> Option<ShowAnimationKind> {
+    use ShowAnimationKind::*;
+    Some(match id {
+        "2" => ChangeFont,
+        "4" => ChangeFontSize,
+        "5" => ChangeFontStyle,
+        "10" => BoldFlash,
+        "15" => BoldReveal,
+        "18" => Underline,
+        "31" => StyleEmphasis,
+        _ => return None,
+    })
+}
+
+fn read_text_emphasis(
+    effect: Node<'_, '_>,
+    animations: Node<'_, '_>,
+    theme: &super::table_theme::SlideTheme,
+) -> Option<ShowTextEmphasis> {
+    let mut tracks = Vec::new();
+    let mut target_xml = None;
+    let mut duration = None;
+    for track in animations.children().filter(Node::is_element) {
+        let behavior = child(track, "cBhvr")?;
+        if is_mixed_emphasis(effect) && child(behavior, "attrNameLst")
+            .and_then(|names| child(names, "attrName")).and_then(|name| name.text()) != Some("style.fontSize") {
+            continue;
+        }
+        let target = child(behavior, "tgtEl")?;
+        let xml = &target.document().input_text()[target.range()];
+        if target_xml.replace(xml).is_some_and(|previous| previous != xml) { return None; }
+        let timing = child(behavior, "cTn")?;
+        let length = match timing.attribute("dur")? {
+            "indefinite" => 0,
+            value => value.parse::<u32>().ok()?,
+        };
+        if simple_delay(timing)? != 0 || duration.replace(length).is_some_and(|before| before != length) {
+            return None;
+        }
+        let property = match child(child(behavior, "attrNameLst")?, "attrName")?.text()? {
+            "style.fontFamily" => "fontFamily",
+            "style.fontSize" => "fontSize",
+            "style.fontStyle" => "fontStyle",
+            "style.fontWeight" => "fontWeight",
+            "style.textDecorationUnderline" => "textDecorationLine",
+            "style.color" => "color",
+            _ => return None,
+        };
+        let value = |node| {
+            if property == "color" {
+                return Some(theme.color(child(node, "clrVal")?).unwrap_or_default());
+            }
+            let text = child(node, "strVal")?.attribute("val")?;
+            match property {
+                "textDecorationLine" => match text {
+                    "true" | "1" => Some("underline".into()),
+                    "false" | "0" => Some("none".into()),
+                    _ => None,
+                },
+                _ => Some(text.to_owned()),
+            }
+        };
+        let frames = if track.has_tag_name((P, "set")) {
+            let target = value(child(track, "to")?)?;
+            vec![(0.0, target.clone()), (1.0, target)]
+        } else if track.has_tag_name((P, "anim")) && property == "fontSize"
+            && track.attribute("calcmode") == Some("lin")
+            && track.attribute("from").is_none() && track.attribute("by").is_none()
+        {
+            let factor = track.attribute("to")?.parse::<f64>().ok()?;
+            if !(0.01..=50.0).contains(&factor) { return None; }
+            vec![(0.0, "1".into()), (1.0, factor.to_string())]
+        } else if track.has_tag_name((P, "anim")) && track.attribute("calcmode") == Some("discrete") {
+            child(track, "tavLst")?.children().filter(Node::is_element).map(|frame| {
+                let time = frame.attribute("tm")?.parse::<u32>().ok()?;
+                Some((f64::from(time) / 100000.0, value(child(frame, "val")?)?))
+            }).collect::<Option<Vec<_>>>()?
+        } else {
+            return None;
+        };
+        if frames.first()?.0 != 0.0 || frames.last()?.0 != 1.0
+            || frames.windows(2).any(|pair| pair[0].0 >= pair[1].0)
+        {
+            return None;
+        }
+        let hold = length == 0 || timing.attribute("fill") == Some("hold");
+        tracks.push(ShowTextEmphasisTrack { property, frames, hold });
+    }
+    let duration = duration?;
+    let letter_delay_ms = if let Some(iterate) = child(effect, "iterate") {
+        if iterate.attribute("type") != Some("lt") { return None; }
+        if let Some(absolute) = child(iterate, "tmAbs") {
+            f64::from(absolute.attribute("val")?.parse::<u32>().ok()?)
+        } else {
+            let percent = child(iterate, "tmPct")?.attribute("val")?.parse::<u32>().ok()?;
+            f64::from(duration) * f64::from(percent) / 100000.0
+        }
+    } else { 0.0 };
+    Some(ShowTextEmphasis { tracks, letter_delay_ms })
+}
+
+fn color_reveal_tracks<'a, 'i>(animations: Node<'a, 'i>) -> Option<[Node<'a, 'i>; 3]> {
+    let find = |kind, property| animations.children().find(|track| {
+        track.has_tag_name((P, kind))
+            && child(*track, "cBhvr").and_then(|behavior| child(behavior, "attrNameLst"))
+                .and_then(|names| child(names, "attrName")).and_then(|name| name.text()) == Some(property)
+    });
+    let text = find("anim", "style.color")?;
+    let fill = find("anim", "fillcolor")?;
+    let solid = find("set", "fill.type")?;
+    if [text, fill].iter().any(|track| track.attribute("calcmode") != Some("discrete")
+        || track.attribute("valueType") != Some("clr") || reveal_color_frames(*track).is_none())
+        || child(child(solid, "to")?, "strVal")?.attribute("val") != Some("solid")
+    {
+        return None;
+    }
+    let timing = |track| child(child(track, "cBhvr")?, "cTn");
+    let duration = timing(text)?.attribute("dur")?;
+    [text, fill, solid].iter().all(|track| timing(*track).is_some_and(|timing| {
+        timing.attribute("dur") == Some(duration) && simple_delay(timing) == Some(0)
+    })).then_some([text, fill, solid])
+}
+
+fn reveal_color_frames<'a, 'i>(track: Node<'a, 'i>) -> Option<[Node<'a, 'i>; 2]> {
+    let mut frames = child(track, "tavLst")?.children().filter(Node::is_element);
+    let mut read_frame = |time| {
+        let frame = frames.next()?;
+        if frame.attribute("tm") != Some(time) { return None; }
+        child(child(frame, "val")?, "clrVal")
+    };
+    let colors = [read_frame("0")?, read_frame("50000")?];
+    frames.next().is_none().then_some(colors)
+}
+
+fn read_color_reveal(
+    effect: Node<'_, '_>,
+    tracks: [Node<'_, '_>; 3],
+    theme: &super::table_theme::SlideTheme,
+) -> Option<ShowColorReveal> {
+    let letter_interval = match child(effect, "iterate") {
+        None => 0.0,
+        Some(iterate) if iterate.attribute("type") == Some("lt") => {
+            let value = child(iterate, "tmPct")?.attribute("val")?.parse::<u32>().ok()?;
+            f64::from(value) / 100000.0
+        }
+        _ => return None,
+    };
+    let colors = |track| {
+        let [first, second] = reveal_color_frames(track)?;
+        Some([theme.color(first)?, theme.color(second)?])
+    };
+    Some(ShowColorReveal { text: colors(tracks[0]), fill: colors(tracks[1]), letter_interval })
+}
+
+fn random_behavior<'a, 'i>(animations: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    let animation = child(animations, "anim")?;
+    let behavior = child(animation, "cBhvr")?;
+    let name = child(child(behavior, "attrNameLst")?, "attrName")?;
+    (animation.attribute("to") == Some("")
+        && animation.attribute("calcmode") == Some("lin")
+        && animation.attribute("valueType") == Some("num")
+        && name.text().is_none()).then_some(behavior)
+}
+
+fn flash_behavior<'a, 'i>(animations: Node<'a, 'i>, entering: bool) -> Option<Node<'a, 'i>> {
+    if entering {
+        let set = child(animations, "set")?;
+        let behavior = child(set, "cBhvr")?;
+        let timing = child(behavior, "cTn")?;
+        return (visibility_set(set, "visible") && timing.attribute("fill") != Some("hold")).then_some(behavior);
+    }
+    let discrete = child(animations, "anim")?;
+    let behavior = child(discrete, "cBhvr")?;
+    if discrete.attribute("calcmode") != Some("discrete")
+        || child(child(behavior, "attrNameLst")?, "attrName")?.text() != Some("style.visibility")
+    {
+        return None;
+    }
+    let mut frames = child(discrete, "tavLst")?.children().filter(Node::is_element);
+    for (time, visibility) in [("0", "hidden"), ("50000", "visible")] {
+        let frame = frames.next()?;
+        if frame.attribute("tm") != Some(time)
+            || child(child(frame, "val")?, "strVal")?.attribute("val") != Some(visibility)
+        {
+            return None;
+        }
+    }
+    (frames.next().is_none() && exit_visibility(animations, behavior).is_some()).then_some(behavior)
+}
+
+fn geometry_emphasis_kind(id: &str) -> Option<ShowAnimationKind> {
+    use ShowAnimationKind::*;
+    Some(match id {
+        "26" => FlashBulb,
+        "32" => Teeter,
+        "34" => Wave,
+        "36" => Shimmer,
+        _ => return None,
+    })
+}
+
+fn letter_interval(effect: Node<'_, '_>, duration: u32) -> Option<f64> {
+    let Some(iterate) = child(effect, "iterate") else { return Some(0.0); };
+    if iterate.attribute("type") != Some("lt") { return None; }
+    let percent = child(iterate, "tmPct")?.attribute("val")?.parse::<u32>().ok()?;
+    Some(f64::from(duration) * f64::from(percent) / 100000.0)
+}
+
+fn is_compound_preset(class: Option<&str>, id: Option<&str>) -> bool {
+    let Some(id) = id else { return false };
+    matches!((class, id), (Some("entr"), "26" | "30")) ||
+        class == Some("emph") && (geometry_emphasis_kind(id).is_some() || matches!(id, "14" | "33")) ||
+        matches!(class, Some("entr" | "exit")) && trajectory_preset(id, class == Some("entr")).is_some()
+}
+
+fn spiral_samples(axis: &str, frames: Node<'_, '_>) -> Option<Vec<[f64; 6]>> {
+    let mut frames = frames.children().filter(Node::is_element);
+    let first = frames.next()?;
+    let last = frames.next()?;
+    let formula = match axis {
+        "ppt_x" => "#ppt_x+(cos(-2*pi*(1-$))*-#ppt_x-sin(-2*pi*(1-$))*(1-#ppt_y))*(1-$)",
+        "ppt_y" => "#ppt_y+(sin(-2*pi*(1-$))*-#ppt_x+cos(-2*pi*(1-$))*(1-#ppt_y))*(1-$)",
+        _ => return None,
+    };
+    if first.attribute("tm") != Some("0") || first.attribute("fmla") != Some(formula)
+        || last.attribute("tm") != Some("100000") || last.attribute("fmla").is_some()
+        || frames.next().is_some()
+    {
+        return None;
+    }
+    Some((0..=100).map(|index| {
+        let progress = f64::from(index) / 100.0;
+        let radius = 1.0 - progress;
+        let (sin, cos) = (-std::f64::consts::TAU * radius).sin_cos();
+        if axis == "ppt_x" {
+            [progress, 1.0 - radius * cos, -radius * sin, 0.0, 0.0, radius * sin]
+        } else {
+            [progress, 1.0 - radius * cos, radius * cos, 0.0, 0.0, -radius * sin]
+        }
+    }).collect())
+}
+
+fn sample_trajectory<const N: usize>(samples: &[[f64; N]], progress: f64) -> [f64; N] {
+    let right = samples.partition_point(|point| point[0] < progress);
+    if right == 0 { return samples[0]; }
+    if right == samples.len() { return samples[right - 1]; }
+    let from = samples[right - 1];
+    let to = samples[right];
+    let amount = (progress - from[0]) / (to[0] - from[0]);
+    std::array::from_fn(|index| from[index] + (to[index] - from[index]) * amount)
+}
+
+fn read_trajectory<'a, 'i>(animations: Node<'a, 'i>, entering: bool)
+    -> Option<(u32, Node<'a, 'i>, Vec<ShowTrajectoryTrack>)>
+{
+    let (duration, _) = composite_entrance_tracks(animations)?;
+    let mut target = None;
+    let mut tracks = Vec::new();
+    for track in animations.children().filter(Node::is_element) {
+        let behavior = child(track, "cBhvr")?;
+        if animations.parent().is_some_and(is_mixed_emphasis) && (
+            track.has_tag_name((P, "animClr")) || track.has_tag_name((P, "set"))
+        ) {
+            continue;
+        }
+        let node = child(child(behavior, "tgtEl")?, "spTgt")?;
+        let source = &node.document().input_text()[node.range()];
+        if target.replace(source).is_some_and(|previous| source != previous) { return None; }
+        let name = || child(child(behavior, "attrNameLst")?, "attrName")?.text();
+        let is_set = track.has_tag_name((P, "set"));
+        if is_set && name()? == "style.visibility" { continue; }
+        let timing = child(behavior, "cTn")?;
+        let start = simple_delay(timing)?;
+        let length = trajectory_duration(timing)?;
+        if length == 0 || start.checked_add(length)? > duration { return None; }
+        let time_filter = time_filter(timing)?;
+        let phase_start = f64::from(start) / f64::from(duration);
+        let preceding = |tracks: &[ShowTrajectoryTrack], property| {
+            let track = tracks.iter().rev().find(|track| track.property == property && track.offset < phase_start)?;
+            let phase = ((phase_start - track.offset) / track.span).min(1.0);
+            let progress = if track.auto_reverse { 1.0 - (2.0 * phase - 1.0).abs() } else { phase };
+            let progress = if track.time_filter.is_empty() { progress } else { sample_trajectory(&track.time_filter, progress)[1] };
+            Some(sample_trajectory(&track.samples, progress))
+        };
+        let timing_fields = |property, samples, commands| ShowTrajectoryTrack {
+            property, offset: f64::from(start) / f64::from(duration),
+            span: f64::from(length) / f64::from(duration),
+            speed: read_speed(timing, timing), auto_reverse: auto_reverses_track(timing),
+            samples, time_filter: time_filter.clone(), commands,
+        };
+        if track.has_tag_name((P, "animMotion")) {
+            if track.attribute("origin") != Some("layout")
+                || track.attribute("pathEditMode") != Some("relative")
+                || track.attribute("rAng").is_some()
+            {
+                return None;
+            }
+            let commands = motion_commands(track.attribute("path")?)?;
+            tracks.push(timing_fields("motion", Vec::new(), commands));
+            continue;
+        }
+        if track.has_tag_name((P, "animRot")) {
+            let degrees = f64::from(track.attribute("by")?.parse::<i32>().ok()?) / 60000.0;
+            let before = preceding(&tracks, "rotation").map_or(0.0, |frame| frame[2]);
+            let samples = vec![[0.0, 0.0, before, 0.0, 0.0, 0.0], [1.0, 0.0, before + degrees, 0.0, 0.0, 0.0]];
+            tracks.push(timing_fields("rotation", samples, Vec::new()));
+            continue;
+        }
+        if track.has_tag_name((P, "animScale")) {
+            let from = child(track, "from");
+            let to = child(track, "to");
+            let by = child(track, "by");
+            for (property, axis) in [("width", "x"), ("height", "y")] {
+                let factor = |node: Node| Some(f64::from(node.attribute(axis)?.parse::<i32>().ok()?) / 100000.0);
+                let initial = if let Some(from) = from { factor(from)? }
+                    else { preceding(&tracks, property).map_or(1.0, |frame| frame[1]) };
+                let final_factor = if let Some(to) = to { factor(to)? } else { initial * factor(by?)? };
+                let samples = vec![[0.0, initial, 0.0, 0.0, 0.0, 0.0], [1.0, final_factor, 0.0, 0.0, 0.0, 0.0]];
+                tracks.push(timing_fields(property, samples, Vec::new()));
+            }
+            continue;
+        }
+        let (property, samples) = if track.has_tag_name((P, "animEffect")) {
+            if track.attribute("transition") != Some(if entering { "in" } else { "out" }) { return None; }
+            let property = match (track.attribute("filter")?, track.attribute("prLst")) {
+                ("fade", None) => "opacity",
+                ("wipe(down)", None) if !entering => "wipeDown",
+                ("wipe(right)", Some("gradientSize: 0.1")) if entering => "softWipe",
+                _ => return None,
+            };
+            (property, vec![[0.0; 6], [1.0, 0.0, 1.0, 0.0, 0.0, 0.0]])
+        } else if is_set || track.has_tag_name((P, "anim")) && track.attribute("calcmode") == Some("lin") {
+            let axis = name()?;
+            let property = match axis {
+                "ppt_x" => "x", "ppt_y" => "y", "ppt_w" => "width", "ppt_h" => "height",
+                "style.rotation" => "rotation",
+                "xshear" => "shearX",
+                _ => return None,
+            };
+            let preceding = preceding(&tracks, property);
+            let sample = |time, value: &str| {
+                let [mut factor, mut offset, mut height, mut width, mut opposite] = trajectory_formula::coefficients(axis, value)?;
+                // Unqualified references start from the value at the phase boundary.
+                if !value.contains('#') && let Some([_, base_factor, base_offset, base_height, base_width, base_opposite]) = preceding {
+                    offset += factor * base_offset;
+                    height += factor * base_height;
+                    width += factor * base_width;
+                    opposite += factor * base_opposite;
+                    factor *= base_factor;
+                }
+                Some([time, factor, offset, height, width, opposite])
+            };
+            let mut samples = if let Some(frames) = child(track, "tavLst") {
+                if frames.children().any(|frame| frame.attribute("fmla").is_some()) {
+                    spiral_samples(axis, frames)?
+                } else {
+                    frames.children().filter(Node::is_element).map(|frame| {
+                        let time = frame.attribute("tm")?.parse::<u32>().ok()?;
+                        let value = child(frame, "val")?.first_element_child()?.attribute("val")?;
+                        sample(f64::from(time) / 100000.0, value)
+                    }).collect::<Option<Vec<_>>>()?
+                }
+            } else if is_set {
+                let value = child(track, "to")?.first_element_child()?.attribute("val")?;
+                vec![sample(0.0, value)?, sample(1.0, value)?]
+            } else if let Some(by) = track.attribute("by") {
+                let mut end = sample(1.0, by)?;
+                end[1] += 1.0;
+                vec![[0.0, 1.0, 0.0, 0.0, 0.0, 0.0], end]
+            } else {
+                vec![sample(0.0, track.attribute("from")?)?, sample(1.0, track.attribute("to")?)?]
+            };
+            samples.dedup();
+            (property, samples)
+        } else { return None; };
+        if samples.first()?.first() != Some(&0.0) || samples.last()?.first() != Some(&1.0)
+            || samples.windows(2).any(|pair| pair[0][0] >= pair[1][0])
+            || samples.iter().flatten().any(|n| !n.is_finite())
+        {
+            return None;
+        }
+        tracks.push(timing_fields(property, samples, Vec::new()));
+    }
+    tracks.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    let behavior = animations.children()
+        .filter(|node| !node.has_tag_name((P, "set")))
+        .filter_map(|node| child(node, "cBhvr"))
+        .find(|node| child(*node, "cTn").and_then(simple_delay) == Some(0))?;
+    (!tracks.is_empty()).then_some((duration, behavior, tracks))
+}
+
+fn composite_entrance_tracks<'a, 'i>(animations: Node<'a, 'i>) -> Option<(u32, Vec<(Node<'a, 'i>, u32, u32)>)> {
+    let tracks = animations.children()
+        .filter(|node| match node.tag_name().name() {
+            "anim" | "animEffect" | "animScale" | "animMotion" | "animRot" | "animClr" => true,
+            "set" => child(*node, "cBhvr").and_then(|behavior| child(behavior, "attrNameLst"))
+                .and_then(|names| child(names, "attrName")).and_then(|name| name.text()) != Some("style.visibility"),
+            _ => false,
+        })
+        .map(|node| {
+            let timing = child(child(node, "cBhvr")?, "cTn")?;
+            Some((timing, simple_delay(timing)?, trajectory_duration(timing)?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let duration = tracks.iter().map(|(_, start, length)| start.checked_add(*length))
+        .collect::<Option<Vec<_>>>()?.into_iter().max()?;
+    (duration > 0).then_some((duration, tracks))
+}
+
 fn fly_motion<'a, 'i>(animations: Node<'a, 'i>, entering: bool) -> Option<(Node<'a, 'i>, [i8; 2])> {
     let mut edges = [None; 2];
     let mut reference = None;
@@ -303,6 +913,51 @@ fn fly_motion<'a, 'i>(animations: Node<'a, 'i>, entering: bool) -> Option<(Node<
     }
     let edges = edges.map(|value| value.unwrap_or(0));
     (edges != [0, 0]).then_some((reference?, edges))
+}
+
+fn peek_pose(subtype: &str, entering: bool) -> Option<([i8; 2], &'static str, String, String, &'static str)> {
+    let (edge, axis, size, sign, forward, reverse) = match subtype {
+        "1" => ([0, -1], "ppt_y", "ppt_h", "-", "wipe(down)", "wipe(up)"),
+        "2" => ([1, 0], "ppt_x", "ppt_w", "+", "wipe(left)", "wipe(right)"),
+        "4" => ([0, 1], "ppt_y", "ppt_h", "+", "wipe(up)", "wipe(down)"),
+        "8" => ([-1, 0], "ppt_x", "ppt_w", "-", "wipe(right)", "wipe(left)"),
+        _ => return None,
+    };
+    let rest = format!("#{axis}");
+    let outside = format!("{rest}{sign}#{size}*1.125000");
+    Some(if entering { (edge, axis, outside, rest, forward) } else { (edge, axis, rest, outside, reverse) })
+}
+
+fn read_peek<'a, 'i>(animations: Node<'a, 'i>, subtype: &str, entering: bool) -> Option<(Node<'a, 'i>, [i8; 2])> {
+    let (edge, axis, from, to, filter) = peek_pose(subtype, entering)?;
+    let reveal = visual_effect(animations, entering)?;
+    if reveal.attribute("filter") != Some(filter) {
+        return None;
+    }
+    let track = child(animations, "anim")?;
+    let behavior = child(track, "cBhvr")?;
+    let mask = child(reveal, "cBhvr")?;
+    let time = child(behavior, "cTn")?;
+    let mask_time = child(mask, "cTn")?;
+    if track.attribute("calcmode") != Some("lin")
+        || child(child(behavior, "attrNameLst")?, "attrName")?.text()? != axis
+        || time.attribute("dur") != mask_time.attribute("dur")
+        || simple_delay(time)? != simple_delay(mask_time)?
+        || child(child(behavior, "tgtEl")?, "spTgt")?.attribute("spid")
+            != child(child(mask, "tgtEl")?, "spTgt")?.attribute("spid")
+    {
+        return None;
+    }
+    let mut frames = child(track, "tavLst")?.children().filter(Node::is_element);
+    for (time, value) in [("0", from), ("100000", to)] {
+        let frame = frames.next()?;
+        if frame.attribute("tm") != Some(time) || frame.attribute("fmla").is_some()
+            || child(child(frame, "val")?, "strVal")?.attribute("val")? != value
+        {
+            return None;
+        }
+    }
+    frames.next().is_none().then_some((behavior, edge))
 }
 
 fn motion_commands(path: &str) -> Option<Vec<MotionPathCommand>> {
@@ -399,12 +1054,113 @@ fn zoom_tracks(
     Some((tracks, ShowZoom { scale, anchor }))
 }
 
+fn stretch_tracks(subtype: &str, entering: bool) -> Option<(BTreeMap<&'static str, String>, [i8; 2])> {
+    let edge = match subtype {
+        "1" => [0, -1],
+        "2" => [1, 0],
+        "4" => [0, 1],
+        "8" => [-1, 0],
+        "10" => [0, 0],
+        _ => return None,
+    };
+    let prefix = if entering { "#" } else { "" };
+    let [x, y] = edge;
+    let mut tracks = BTreeMap::from([
+        ("ppt_w", if y == 0 { "0".into() } else { format!("{prefix}ppt_w") }),
+        ("ppt_h", if y == 0 { format!("{prefix}ppt_h") } else { "0".into() }),
+    ]);
+    if edge != [0, 0] {
+        let side = |axis, dimension, amount| {
+            let rest = format!("{prefix}ppt_{axis}");
+            if amount == 0 { rest }
+            else { format!("{rest}{}{prefix}ppt_{dimension}/2", if amount < 0 { "-" } else { "+" }) }
+        };
+        tracks.insert("ppt_x", side("x", "w", x));
+        tracks.insert("ppt_y", side("y", "h", y));
+    }
+    Some((tracks, edge))
+}
+
+const SWIVEL_EXIT: [f64; 21] = [
+    1., 0.92, 0.71, 0.38, 0., -0.38, -0.71, -0.92, -1., -0.92, -0.71,
+    -0.38, 0., 0.38, 0.71, 0.92, 1., 0.92, 0.71, 0.38, 0.,
+];
+
+fn read_swivel<'a, 'i>(animations: Node<'a, 'i>, entering: bool, faded: bool) -> Option<Node<'a, 'i>> {
+    let mut axes = BTreeMap::new();
+    for axis in animations.children().filter(|node| node.has_tag_name((P, "anim"))) {
+        if axis.attribute("calcmode") != Some("lin") { return None; }
+        let behavior = child(axis, "cBhvr")?;
+        let property = child(child(behavior, "attrNameLst")?, "attrName")?.text()?;
+        if axes.insert(property, (axis, behavior)).is_some() { return None; }
+    }
+    if axes.len() != 2 { return None; }
+    let (width, behavior) = axes.remove("ppt_w")?;
+    let (height, height_behavior) = axes.remove("ppt_h")?;
+    let compatible = |other| {
+        let own = child(behavior, "cTn")?;
+        let timing = child(other, "cTn")?;
+        let target = |node| child(child(node, "tgtEl")?, "spTgt");
+        let raw = |node: Node<'a, 'i>| &node.document().input_text()[node.range()];
+        (own.attribute("dur") == timing.attribute("dur")
+            && simple_delay(own)? == simple_delay(timing)?
+            && raw(target(behavior)?) == raw(target(other)?)).then_some(())
+    };
+    compatible(height_behavior)?;
+    if faded {
+        let visual = visual_effect(animations, entering)?;
+        if visual.attribute("filter") != Some("fade") { return None; }
+        compatible(child(visual, "cBhvr")?)?;
+    }
+    let mut height_frames = child(height, "tavLst")?.children().filter(Node::is_element);
+    for time in ["0", "100000"] {
+        let frame = height_frames.next()?;
+        let expected = if entering { "#ppt_h" } else { "ppt_h" };
+        if frame.attribute("tm") != Some(time) || frame.attribute("fmla").is_some()
+            || child(child(frame, "val")?, "strVal")?.attribute("val")? != expected
+        { return None; }
+    }
+    if height_frames.next().is_some() { return None; }
+    let width_frames: Vec<_> = child(width, "tavLst")?.children().filter(Node::is_element).collect();
+    if entering {
+        let [start, end] = width_frames.as_slice() else { return None; };
+        if start.attribute("tm") != Some("0") || start.attribute("fmla") != Some("#ppt_w*sin(2.5*pi*$)")
+            || end.attribute("tm") != Some("100000") || end.attribute("fmla").is_some()
+            || child(child(*end, "val")?, "fltVal")?.attribute("val")? != "1"
+        { return None; }
+    } else {
+        if width_frames.len() != SWIVEL_EXIT.len() { return None; }
+        for (index, (frame, factor)) in width_frames.into_iter().zip(SWIVEL_EXIT).enumerate() {
+            let value = child(frame, "val")?.first_element_child()?;
+            let value = value.attribute("val")?;
+            let expected = match factor {
+                1. => "ppt_w".into(),
+                -1. => "-ppt_w".into(),
+                0. => "0".into(),
+                _ => format!("{factor}*ppt_w"),
+            };
+            if frame.attribute("tm")?.parse::<usize>().ok()? != index * 5000
+                || frame.attribute("fmla").is_some() || value != expected
+            { return None; }
+        }
+    }
+    Some(behavior)
+}
+
 fn read_zoom<'a, 'i>(
     animations: Node<'a, 'i>,
     subtype: &str,
     entering: bool,
 ) -> Option<(Node<'a, 'i>, ShowZoom)> {
-    let (mut tracks, pose) = zoom_tracks(subtype, entering)?;
+    let (tracks, pose) = zoom_tracks(subtype, entering)?;
+    Some((read_linear_axes(animations, tracks, entering)?, pose))
+}
+
+fn read_linear_axes<'a, 'i>(
+    animations: Node<'a, 'i>,
+    mut tracks: BTreeMap<&str, String>,
+    entering: bool,
+) -> Option<Node<'a, 'i>> {
     let hash = if entering { "#" } else { "" };
     let mut reference = None;
     for animation in animations
@@ -460,7 +1216,7 @@ fn read_zoom<'a, 'i>(
         }
         reference = Some(behavior);
     }
-    tracks.is_empty().then_some((reference?, pose))
+    tracks.is_empty().then_some(reference?)
 }
 
 fn after_effect_timing<'a, 'i>(
@@ -577,6 +1333,25 @@ fn reads_native_visibility_after_effects() -> Result<()> {
     Ok(())
 }
 
+fn color_emphasis_preset(id: &str) -> Option<(ShowAnimationKind, &'static str)> {
+    Some(match id {
+        "1" => (ShowAnimationKind::FillColor, "fillcolor"),
+        "3" => (ShowAnimationKind::FontColor, "style.color"),
+        "7" => (ShowAnimationKind::LineColor, "stroke.color"),
+        _ => return None,
+    })
+}
+
+fn color_emphasis_animation<'a, 'i>(
+    animations: Node<'a, 'i>,
+    property: &str,
+) -> Option<Node<'a, 'i>> {
+    let animation = child(animations, "animClr")?;
+    let behavior = child(animation, "cBhvr")?;
+    child(child(behavior, "attrNameLst")?, "attrName")?.text()?
+        .eq_ignore_ascii_case(property).then_some(animation)
+}
+
 fn read_effect(effect: Node<'_, '_>, group: Node<'_, '_>) -> Option<ShowAnimation> {
     if !effect.has_tag_name((P, "cTn"))
         || !matches!(
@@ -589,15 +1364,90 @@ fn read_effect(effect: Node<'_, '_>, group: Node<'_, '_>) -> Option<ShowAnimatio
     let class = effect.attribute("presetClass")?;
     let animations = child(effect, "childTnLst")?;
     let mut fly_edge = None;
+    let mut stretch_edge = None;
     let mut zoom = None;
     let mut scale_emphasis = None;
     let mut spin = None;
+    let mut opacity = None;
+    let mut color_emphasis = None;
+    let mut color_reveal = None;
+    let mut text_emphasis = None;
+    let mut composite_color = None;
     let mut reveal_inward = None;
     let mut reveal_vertical = None;
     let mut strip_edge = None;
     let mut wheel_spokes = None;
     let mut motion_path = None;
+    let mut composite_duration = None;
+    let mut trajectory = Vec::new();
+    let mut trajectory_letter_delay_ms = 0.0;
     let (kind, behavior, wipe_direction) = match (class, effect.attribute("presetID")) {
+        ("emph", Some(id)) if geometry_emphasis_kind(id).is_some() => {
+            let kind = geometry_emphasis_kind(id)?;
+            let (duration, behavior, tracks) = read_trajectory(animations, false)?;
+            trajectory_letter_delay_ms = letter_interval(effect, duration)?;
+            composite_duration = Some(duration);
+            trajectory = tracks;
+            (kind, behavior, None)
+        }
+        ("emph", Some(id)) if composite_color_kind(id).is_some() => {
+            let kind = composite_color_kind(id)?;
+            let theme = super::table_theme::SlideTheme::default();
+            composite_color = Some(read_composite_color(effect, animations, &theme)?);
+            let behavior = if matches!(kind, ShowAnimationKind::Blast | ShowAnimationKind::VerticalGrow) {
+                let (duration, behavior, tracks) = read_trajectory(animations, false)?;
+                composite_duration = Some(duration);
+                trajectory = tracks;
+                behavior
+            } else {
+                if kind == ShowAnimationKind::GrowWithColor {
+                    text_emphasis = Some(read_text_emphasis(effect, animations, &theme)?);
+                }
+                child(animations.first_element_child()?, "cBhvr")?
+            };
+            (kind, behavior, None)
+        }
+        ("emph", Some(id)) if text_emphasis_kind(id).is_some() => {
+            let kind = text_emphasis_kind(id)?;
+            let behavior = child(animations.first_element_child()?, "cBhvr")?;
+            if child(behavior, "cTn")?.attribute("dur") == Some("indefinite") {
+                composite_duration = Some(0);
+            }
+            text_emphasis = Some(read_text_emphasis(effect, animations, &super::table_theme::SlideTheme::default())?);
+            (kind, behavior, None)
+        }
+        ("emph", Some(id @ ("1" | "3" | "7"))) => {
+            let (kind, property) = color_emphasis_preset(id)?;
+            let animation = color_emphasis_animation(animations, property)?;
+            if !matches!(animation.attribute("clrSpc"), None | Some("rgb"))
+                || child(animation, "from").is_some()
+                || child(animation, "by").is_some()
+            {
+                return None;
+            }
+            let to = child(animation, "to")?;
+            let behavior = child(animation, "cBhvr")?;
+            let timing = child(behavior, "cTn")?;
+            color_emphasis = Some(ShowColorEmphasis {
+                color: super::table_theme::SlideTheme::default().color(to),
+                hold: holds_after_effect(effect, timing),
+                auto_reverse: auto_reverse(effect, timing),
+            });
+            (kind, behavior, None)
+        }
+        ("emph", Some("9")) => {
+            let assignment = child(animations, "set")?;
+            let behavior = child(assignment, "cBhvr")?;
+            if child(child(behavior, "attrNameLst")?, "attrName")?.text()? != "style.opacity" {
+                return None;
+            }
+            let amount = child(child(assignment, "to")?, "strVal")?.attribute("val")?.parse().ok()?;
+            if !(0.0..=1.0).contains(&amount) {
+                return None;
+            }
+            opacity = Some(amount);
+            (ShowAnimationKind::Transparency, behavior, None)
+        }
         ("emph", Some("8")) => {
             let rotation = child(animations, "animRot")?;
             let degrees = f64::from(rotation.attribute("by")?.parse::<i32>().ok()?) / 60000.;
@@ -678,6 +1528,7 @@ fn read_effect(effect: Node<'_, '_>, group: Node<'_, '_>) -> Option<ShowAnimatio
             let timing = child(behavior, "cTn")?;
             let speed = read_speed(effect, timing);
             motion_path = Some(ShowMotionPath {
+                preset_id: effect.attribute("presetID").and_then(|id| id.parse().ok()),
                 commands: motion_commands(motion.attribute("path")?)?,
                 origin,
                 rotation,
@@ -688,14 +1539,101 @@ fn read_effect(effect: Node<'_, '_>, group: Node<'_, '_>) -> Option<ShowAnimatio
             });
             (ShowAnimationKind::MotionPath, behavior, None)
         }
-        ("entr" | "exit", Some("2")) => {
+        ("entr" | "exit", Some("27")) => {
+            let kind = if class == "entr" { ShowAnimationKind::ColorRevealIn } else { ShowAnimationKind::ColorRevealOut };
+            let tracks = color_reveal_tracks(animations)?;
+            let behavior = child(tracks[0], "cBhvr")?;
+            let target = child(behavior, "tgtEl")?;
+            if !tracks[1..].iter().all(|track| child(*track, "cBhvr").and_then(|b| child(b, "tgtEl"))
+                .is_some_and(|node| node.document().input_text()[node.range()] == target.document().input_text()[target.range()]))
+                || class == "exit" && exit_visibility(animations, behavior).is_none()
+            {
+                return None;
+            }
+            color_reveal = Some(read_color_reveal(effect, tracks, &super::table_theme::SlideTheme::default())?);
+            (kind, behavior, None)
+        }
+        ("entr" | "exit", Some("24")) => {
+            let kind = if class == "entr" { ShowAnimationKind::RandomEffectIn } else { ShowAnimationKind::RandomEffectOut };
+            (kind, random_behavior(animations)?, None)
+        }
+        ("entr" | "exit", Some("11")) => {
             let entering = class == "entr";
-            let (behavior, edge) = fly_motion(animations, entering)?;
-            fly_edge = Some(edge);
-            let kind = if entering {
-                ShowAnimationKind::FlyIn
+            let kind = if entering { ShowAnimationKind::FlashOnceIn } else { ShowAnimationKind::FlashOnceOut };
+            (kind, flash_behavior(animations, entering)?, None)
+        }
+        ("entr", Some(id @ ("26" | "30"))) => {
+            let visual = visual_effect(animations, true)?;
+            let (kind, filter) = if id == "26" {
+                (ShowAnimationKind::BounceIn, "wipe(down)")
             } else {
-                ShowAnimationKind::FlyOut
+                (ShowAnimationKind::FloatIn, "fade")
+            };
+            if visual.attribute("filter") != Some(filter) {
+                return None;
+            }
+            composite_duration = Some(composite_entrance_tracks(animations)?.0);
+            (kind, child(visual, "cBhvr")?, None)
+        }
+        ("entr" | "exit", Some(id)) if trajectory_preset(id, class == "entr").is_some() => {
+            let entering = class == "entr";
+            let kind = trajectory_preset(id, entering)?;
+            let (duration, behavior, tracks) = read_trajectory(animations, entering)?;
+            composite_duration = Some(duration);
+            trajectory = tracks;
+            (kind, behavior, None)
+        }
+        ("entr" | "exit", Some(id @ ("42" | "47"))) => {
+            let entering = class == "entr";
+            let visual = visual_effect(animations, entering)?;
+            if visual.attribute("filter") != Some("fade") {
+                return None;
+            }
+            let behavior = child(visual, "cBhvr")?;
+            let kind = match (id, entering) {
+                ("42", true) => ShowAnimationKind::AscendIn,
+                ("42", false) => ShowAnimationKind::AscendOut,
+                (_, true) => ShowAnimationKind::DescendIn,
+                (_, false) => ShowAnimationKind::DescendOut,
+            };
+            (kind, behavior, None)
+        }
+        ("entr" | "exit", Some(id @ ("2" | "7" | "12"))) => {
+            use ShowAnimationKind::*;
+            let entering = class == "entr";
+            let (behavior, edge) = if id == "12" {
+                read_peek(animations, effect.attribute("presetSubtype")?, entering)?
+            } else {
+                fly_motion(animations, entering)?
+            };
+            fly_edge = Some(edge);
+            let kind = match (id, entering) {
+                ("2", true) => FlyIn,
+                ("2", false) => FlyOut,
+                ("7", true) => CrawlIn,
+                ("7", false) => CrawlOut,
+                (_, true) => PeekIn,
+                (_, false) => PeekOut,
+            };
+            (kind, behavior, None)
+        }
+        ("entr" | "exit", Some("17")) => {
+            let entering = class == "entr";
+            let (tracks, edge) = stretch_tracks(effect.attribute("presetSubtype")?, entering)?;
+            let behavior = read_linear_axes(animations, tracks, entering)?;
+            stretch_edge = Some(edge);
+            (if entering { ShowAnimationKind::StretchIn } else { ShowAnimationKind::StretchOut }, behavior, None)
+        }
+        ("entr" | "exit", Some(id @ ("19" | "45"))) => {
+            use ShowAnimationKind::*;
+            let entering = class == "entr";
+            let faded = id == "45";
+            let behavior = read_swivel(animations, entering, faded)?;
+            let kind = match (faded, entering) {
+                (false, true) => SwivelIn,
+                (false, false) => SwivelOut,
+                (true, true) => FadedSwivelIn,
+                (true, false) => FadedSwivelOut,
             };
             (kind, behavior, None)
         }
@@ -853,8 +1791,11 @@ fn read_effect(effect: Node<'_, '_>, group: Node<'_, '_>) -> Option<ShowAnimatio
     };
     let timing = child(behavior, "cTn")?;
     let duration_ms = match kind {
-        ShowAnimationKind::Appear | ShowAnimationKind::Disappear => 0,
-        _ => timing.attribute("dur")?.parse().ok()?,
+        ShowAnimationKind::Appear | ShowAnimationKind::Disappear | ShowAnimationKind::Transparency => 0,
+        _ => match composite_duration {
+            Some(duration) => duration,
+            None => timing.attribute("dur")?.parse().ok()?,
+        },
     };
     let mut relative = None;
     let mut local_offset_ms = simple_delay(timing)?;
@@ -885,9 +1826,17 @@ fn read_effect(effect: Node<'_, '_>, group: Node<'_, '_>) -> Option<ShowAnimatio
         dim_on_next_click: read_dim_on_next_click(effect, target),
         wipe_direction,
         fly_edge,
+        stretch_edge,
+        trajectory,
+        trajectory_letter_delay_ms,
         zoom,
         scale_emphasis,
         spin,
+        opacity,
+        color_emphasis,
+        color_reveal,
+        text_emphasis,
+        composite_color,
         reveal_inward,
         reveal_vertical,
         strip_edge,
@@ -897,7 +1846,7 @@ fn read_effect(effect: Node<'_, '_>, group: Node<'_, '_>) -> Option<ShowAnimatio
         delay_ms: simple_delay(effect)?,
         duration_ms,
         repeat: read_repeat(effect, timing),
-        speed: read_speed(effect, timing),
+        speed: read_speed(effect, if composite_duration.is_some() { effect } else { timing }),
         local_offset_ms,
         relative,
         native_order: 0,
@@ -1026,6 +1975,84 @@ pub(super) fn read(root: Node<'_, '_>) -> Vec<ShowAnimationStep> {
     }
     steps.retain(|step| !step.effects.is_empty());
     steps
+}
+
+pub(super) fn resolve_animation_colors(
+    root: Node<'_, '_>,
+    steps: &mut [ShowAnimationStep],
+    theme: &super::table_theme::SlideTheme,
+) {
+    if !steps.iter().flat_map(|step| &step.effects).any(|effect| effect.color_emphasis.is_some() || effect.color_reveal.is_some() || effect.text_emphasis.is_some() || effect.composite_color.is_some()) {
+        return;
+    }
+    let Some(timing) = child(root, "timing") else { return };
+    let mut colors = BTreeMap::new();
+    let mut reveals = BTreeMap::new();
+    let mut text = BTreeMap::new();
+    let mut composite = BTreeMap::new();
+    for effect in timing.descendants().filter(|node| node.has_tag_name((P, "cTn"))) {
+        if matches!(effect.attribute("presetClass"), Some("entr" | "exit")) && effect.attribute("presetID") == Some("27") {
+            if let Some((id, colors)) = effect.attribute("id").and_then(|id| id.parse::<u32>().ok())
+                .zip(child(effect, "childTnLst").and_then(color_reveal_tracks)
+                    .and_then(|tracks| read_color_reveal(effect, tracks, theme)))
+            {
+                reveals.insert(id, colors);
+            }
+            continue;
+        }
+        if effect.attribute("presetClass") != Some("emph") {
+            continue;
+        }
+        if effect.attribute("presetID").and_then(composite_color_kind).is_some() {
+            if let Some((id, tracks)) = effect.attribute("id").and_then(|id| id.parse::<u32>().ok())
+                .zip(child(effect, "childTnLst").and_then(|animations| read_composite_color(effect, animations, theme)))
+            {
+                composite.insert(id, tracks);
+            }
+            continue;
+        }
+        if effect.attribute("presetID").and_then(text_emphasis_kind).is_some() {
+            if let Some((id, tracks)) = effect.attribute("id").and_then(|id| id.parse::<u32>().ok())
+                .zip(child(effect, "childTnLst").and_then(|animations| read_text_emphasis(effect, animations, theme)))
+            {
+                text.insert(id, tracks);
+            }
+            continue;
+        }
+        let Some((_, property)) = effect.attribute("presetID").and_then(color_emphasis_preset) else {
+            continue;
+        };
+        if let Some((id, color)) = effect.attribute("id").and_then(|id| id.parse::<u32>().ok())
+            .zip(child(effect, "childTnLst")
+                .and_then(|animations| color_emphasis_animation(animations, property))
+                .and_then(|animation| child(animation, "to"))
+                .and_then(|to| theme.color(to)))
+        {
+            colors.insert(id, color);
+        }
+    }
+    for effect in steps.iter_mut().flat_map(|step| &mut step.effects) {
+        if let Some((target, tracks)) = effect.composite_color.as_mut()
+            .zip(effect.timing_id.and_then(|id| composite.remove(&id)))
+        {
+            *target = tracks;
+        }
+        if let Some((target, tracks)) = effect.text_emphasis.as_mut()
+            .zip(effect.timing_id.and_then(|id| text.remove(&id)))
+        {
+            *target = tracks;
+        }
+        if let Some((reveal, colors)) = effect.color_reveal.as_mut()
+            .zip(effect.timing_id.and_then(|id| reveals.remove(&id)))
+        {
+            *reveal = colors;
+        }
+        if let Some((font, color)) = effect.color_emphasis.as_mut()
+            .zip(effect.timing_id.and_then(|id| colors.get(&id)))
+        {
+            font.color = Some(color.clone());
+        }
+    }
 }
 
 fn sort_effects(effects: &mut [ShowAnimation]) {

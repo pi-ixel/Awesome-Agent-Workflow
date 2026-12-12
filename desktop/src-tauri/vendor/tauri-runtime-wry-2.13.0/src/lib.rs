@@ -5446,8 +5446,17 @@ You may have it installed on another user account, but it is not available for t
   ));
 
   for script in webview_attributes.initialization_scripts {
+    // The Tauri path plugin assumes the internal bridge is already installed.
+    // On WebView2 the bridge is absent in cross-origin editor frames.
+    let source = if cfg!(windows)
+      && script.script.contains("Object.defineProperty(window.__TAURI_INTERNALS__.plugins, 'path'")
+    {
+      format!("if (window.__TAURI_INTERNALS__?.plugins) {{ {} }}", script.script)
+    } else {
+      script.script
+    };
     webview_builder = webview_builder
-      .with_initialization_script_for_main_only(script.script, script.for_main_frame_only);
+      .with_initialization_script_for_main_only(source, script.for_main_frame_only);
   }
 
   for (scheme, protocol) in uri_scheme_protocols {

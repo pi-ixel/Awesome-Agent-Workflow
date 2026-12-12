@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$Trigger, [switch]$Paragraphs, [switch]$Relative, [switch]$Fly, [switch]$Authoring, [switch]$Exit, [switch]$ZoomFixture, [switch]$ZoomDirectionsFixture, [switch]$GrowShrinkFixture, [switch]$SpinFixture, [switch]$CheckerFixture, [switch]$BandFixture, [switch]$RewindFixture, [switch]$AfterHideFixture, [switch]$AfterDimFixture)
+param([Parameter(Mandatory)][string]$OutputDirectory, [switch]$Trigger, [switch]$Paragraphs, [switch]$Relative, [switch]$Fly, [switch]$Authoring, [switch]$Exit, [switch]$ZoomFixture, [switch]$ZoomDirectionsFixture, [switch]$GrowShrinkFixture, [switch]$SpinFixture, [switch]$CheckerFixture, [switch]$BandFixture, [switch]$RewindFixture, [switch]$AfterHideFixture, [switch]$AfterDimFixture, [switch]$ObjectColors, [switch]$DirectionPairs, [switch]$TrajectoryPairs, [switch]$TextEmphasis, [switch]$CompositeColor, [switch]$GeometryEmphasis, [switch]$MixedEmphasis)
 $ErrorActionPreference = 'Stop'
 $dir = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $source = Join-Path $dir '对象动画验收.pptx'
@@ -269,6 +269,225 @@ if ($Exit) {
     $result
     return
 }
+if ($ObjectColors) {
+    $asset = Join-Path $dir '动画图片.png'
+    [IO.File]::WriteAllBytes($asset, [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAJklEQVR4nGNUz13EAAMH9dfB2UxwFhogXYLF2Ow2nPPVZQkt7AAAQBQGBwMPLT0AAAAASUVORK5CYII='))
+    $app = New-Object -ComObject PowerPoint.Application
+    $original = $app.Presentations.Add(0)
+    try {
+        $slide = $original.Slides.Add(1, 12)
+        $straight = $slide.Shapes.AddConnector(1, 40, 55, 210, 105)
+        $elbow = $slide.Shapes.AddConnector(2, 270, 50, 480, 170)
+        $picture = $slide.Shapes.AddPicture($asset, 0, -1, 80, 220, 160, 90)
+        foreach ($shape in $straight, $elbow, $picture) {
+            $shape.Line.Visible = -1
+            $shape.Line.ForeColor.RGB = 8607272
+            $shape.Line.Weight = 5
+        }
+        $straight.Line.EndArrowheadStyle = 3
+        $imageFill = $slide.Shapes.AddShape(1, 360, 220, 160, 90)
+        $imageFill.Fill.UserPicture($asset)
+        $null = $slide.TimeLine.MainSequence.AddEffect($picture, 60, 0, 1)
+        $original.SaveAs($source, 24)
+    } finally { $original.Close() }
+    $result = node (Join-Path $PSScriptRoot 'verify-ui.cjs') $source $dir $edge show-object-colors
+    if ($LASTEXITCODE) { throw '连接线与图片颜色动画验收失败' }
+    $sample = $result | ConvertFrom-Json
+    $deck = $app.Presentations.Open($sample.sample, -1, 0, 0)
+    try {
+        $sequence = $deck.Slides.Item(1).TimeLine.MainSequence
+        if ($sequence.Count -ne 6) { throw 'PowerPoint 重开的动画数量不符' }
+        for ($index = 1; $index -le 6; $index++) {
+            $effect = $sequence.Item($index)
+            $step = $sample.steps[$index - 1]
+            if ($effect.EffectType -ne $step.type -or $effect.Shape.Id -ne $step.target -or
+                $effect.Timing.TriggerType -ne 1 -or [Math]::Abs($effect.Timing.Duration - 2) -gt 0.001) {
+                throw "PowerPoint 重开的颜色动画不符，序号 $index"
+            }
+        }
+    } finally { $deck.Close() }
+    $result
+    return
+}
+if ($TextEmphasis -or $CompositeColor -or $GeometryEmphasis -or $MixedEmphasis) {
+    $app = New-Object -ComObject PowerPoint.Application
+    $reference = $app.Presentations.Add(0)
+    $source = Join-Path $dir '文字强调画布.pptx'
+    $native = Join-Path $dir 'PowerPoint 文字强调.pptx'
+    $presets = 55, 57, 58, 63, 65, 67, 79
+    $kinds = 'changeFont', 'changeFontSize', 'changeFontStyle', 'boldFlash', 'boldReveal', 'underline', 'styleEmphasis'
+    if ($CompositeColor) {
+        $presets = 66, 68, 69, 70, 71, 72, 73, 74, 76, 78
+        $kinds = 'brushOnColor', 'colorBlend', 'colorWave', 'complementaryColor', 'complementaryColor2',
+            'contrastingColor', 'darken', 'desaturate', 'flicker', 'lighten'
+    } elseif ($GeometryEmphasis) {
+        $presets = 75, 80, 82, 52
+        $kinds = 'flashBulb', 'teeter', 'wave', 'shimmer'
+    } elseif ($MixedEmphasis) {
+        $presets = 64, 77, 81
+        $kinds = 'blast', 'growWithColor', 'verticalGrow'
+    }
+    try {
+        $slide = $reference.Slides.Add(1, 12)
+        $shape = $slide.Shapes.AddShape(1, 80, 80, 200, 100)
+        $shape.TextFrame.TextRange.Text = "ABCD"
+        if ($CompositeColor -or $MixedEmphasis) {
+            $shape.TextFrame.TextRange.Font.Color.RGB = 0x3333aa
+            $shape.Fill.ForeColor.RGB = 0x33aa33
+            $shape.Line.ForeColor.RGB = 0xaa3333
+        }
+        $reference.SaveAs($source, 24)
+        foreach ($preset in $presets) {
+            $null = $slide.TimeLine.MainSequence.AddEffect($shape, $preset, 0, 1)
+        }
+        $reference.SaveAs($native, 24)
+    } finally { $reference.Close() }
+    $binary = if ($env:AAW_SLIDES_EXE) { $env:AAW_SLIDES_EXE } else { Join-Path $PSScriptRoot 'target/release/aaw-slides.exe' }
+    $inspection = (& $binary inspect $native) | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw '读取 PowerPoint 文字强调失败' }
+    $effects = @($inspection.deck.slides[0].show_animations | ForEach-Object { $_.effects })
+    if (($effects.kind -join ',') -ne ($kinds -join ',')) { throw 'PowerPoint 强调类型不符' }
+    if ($CompositeColor) {
+        if ($effects[0].compositeColor.letterDelayMs -ne 20 -or -not $effects[2].compositeColor.autoReverse -or
+            $effects[3].compositeColor.tracks[0].hslDelta[0] -ne 120 -or
+            $effects[4].compositeColor.tracks[0].hslDelta[0] -ne -120 -or
+            -not $effects[8].compositeColor.autoReverse -or $effects[8].compositeColor.hold) {
+            throw 'PowerPoint 颜色强调的逐字间隔、相对色相或复位时序不符'
+        }
+    } elseif ($GeometryEmphasis) {
+        if ($effects[2].trajectoryLetterDelayMs -ne 50 -or $effects[3].trajectoryLetterDelayMs -ne 50 -or
+            $effects[0].trajectory.Count -ne 3 -or $effects[1].trajectory.Count -ne 5) {
+            throw 'PowerPoint 几何强调的轨道或逐字间隔不符'
+        }
+    } elseif ($MixedEmphasis) {
+        if ($effects[0].compositeColor.delayMs -ne 100 -or $effects[0].trajectory.Count -ne 6 -or
+            $effects[1].textEmphasis.letterDelayMs -ne 50 -or
+            -not $effects[2].compositeColor.autoReverse -or $effects[2].compositeColor.timeFilter.Count -ne 3) {
+            throw 'PowerPoint 组合强调的轨道、偏移或复位时序不符'
+        }
+    } elseif ($effects[4].textEmphasis.letterDelayMs -ne 25 -or
+        $effects[5].textEmphasis.letterDelayMs -ne 20 -or
+        -not $effects[6].textEmphasis.tracks[0].frames[0][1]) {
+        throw 'PowerPoint 文字强调逐字间隔或主题颜色不符'
+    }
+    $mode = if ($CompositeColor) { 'show-composite-color' } elseif ($GeometryEmphasis) { 'show-geometry-emphasis' } elseif ($MixedEmphasis) { 'show-mixed-emphasis' } else { 'show-text-emphasis' }
+    $result = node (Join-Path $PSScriptRoot 'verify-ui.cjs') $source $dir $edge $mode
+    if ($LASTEXITCODE) { throw '文字强调浏览器回归失败' }
+    $sample = $result | ConvertFrom-Json
+    $deck = $app.Presentations.Open($sample.sample, -1, 0, 0)
+    try {
+        $sequence = $deck.Slides.Item(1).TimeLine.MainSequence
+        if ($sequence.Count -ne $presets.Count) { throw 'PowerPoint 重开的文字强调数量不符' }
+        for ($i = 0; $i -lt $presets.Count; $i++) {
+            $effect = $sequence.Item($i + 1)
+            if ($effect.EffectType -ne $presets[$i] -or $effect.Timing.TriggerType -ne 1) {
+                throw "PowerPoint 重开的文字强调不符，预设 $($presets[$i])"
+            }
+            $expectedDuration = if ($CompositeColor -and $presets[$i] -in 69, 76) { 2.5 } else { 1.25 }
+            if (($CompositeColor -or $GeometryEmphasis -or $MixedEmphasis -or $i -in 1, 3, 5, 6) -and [Math]::Abs($effect.Timing.Duration - $expectedDuration) -gt 0.001) {
+                throw "PowerPoint 重开的强调时长不符，预设 $($presets[$i])，实际 $($effect.Timing.Duration)"
+            }
+        }
+    } finally { $deck.Close() }
+    $result
+    return
+}
+if ($DirectionPairs -or $TrajectoryPairs) {
+    $app = New-Object -ComObject PowerPoint.Application
+    $directionSource = Join-Path $dir 'PowerPoint 原生进退场方向.pptx'
+    $authoringSource = $source
+    $variants = [ordered]@{
+        '7' = @(1, 2, 3, 4, 6, 7, 8, 9)
+        '12' = @(1, 2, 3, 4)
+        '17' = @(1, 2, 3, 4, 16)
+        '19' = @(0)
+        '41' = @(0)
+    }
+    if ($TrajectoryPairs) {
+        $variants = [ordered]@{}
+        foreach ($preset in 28, 29, 34, 37, 40, 50, 31, 33, 44, 45, 48, 49, 53, 36, 38, 43, 46, 47, 25, 35, 51, 32, 11, 15, 24, 27, 30, 26) { $variants["$preset"] = @(0) }
+    }
+    $reference = $app.Presentations.Add(0)
+    try {
+        $slide = $reference.Slides.Add(1, 12)
+        $shape = $slide.Shapes.AddShape(1, 50, 50, 160, 90)
+        if ($TrajectoryPairs) {
+            $shape.TextFrame.TextRange.Text = "ABCD"
+            $authoringSource = Join-Path $dir '进退场动画画布.pptx'
+            $reference.SaveAs($authoringSource, 24)
+        }
+        foreach ($entry in $variants.GetEnumerator()) {
+            $preset = [int]$entry.Key
+            $directions = $entry.Value
+            foreach ($exitFlag in $(if ($TrajectoryPairs -and ($preset -eq 30 -or $preset -eq 26)) { -1 } else { 0, -1 })) {
+                foreach ($direction in $directions) {
+                    $native = $slide.TimeLine.MainSequence.AddEffect($shape, $preset, 0, 1)
+                    $native.Exit = $exitFlag
+                    if ($direction -ne 0) { $native.EffectParameters.Direction = $direction }
+                }
+            }
+        }
+        $reference.SaveAs($directionSource, 24)
+    } finally { $reference.Close() }
+    $binary = if ($env:AAW_SLIDES_EXE) { $env:AAW_SLIDES_EXE } else { Join-Path $PSScriptRoot 'target/release/aaw-slides.exe' }
+    $import = (& $binary inspect $directionSource) | ConvertFrom-Json
+    $nativeEffects = @($import.deck.slides[0].show_animations | ForEach-Object { $_.effects })
+    $counts = $nativeEffects | Group-Object kind -AsHashTable -AsString
+    foreach ($phase in 'In', 'Out') {
+        if ($TrajectoryPairs) {
+            foreach ($kind in 'credits', 'ease', 'rise', 'centerRevolve', 'arc', 'expand',
+                'growAndTurn', 'pinwheel', 'spinner', 'stretchy', 'fadedZoom', 'glide', 'fold', 'thinLine', 'whip', 'sling', 'zip', 'arcUp', 'boomerang', 'swing', 'flip', 'lightSpeed', 'flashOnce', 'spiral', 'randomEffect', 'colorReveal') {
+                if ($counts["$kind$phase"].Count -ne 1) { throw "PowerPoint 原生动画 $kind$phase 导入不符" }
+            }
+            continue
+        }
+        if ($nativeEffects.Count -ne 38 -or $counts["crawl$phase"].Count -ne 8 -or
+            $counts["peek$phase"].Count -ne 4 -or $counts["stretch$phase"].Count -ne 5 -or
+            $counts["swivel$phase"].Count -ne 1 -or $counts["fadedSwivel$phase"].Count -ne 1) {
+            throw "PowerPoint 原生进退场方向导入不符，类型 $phase"
+        }
+    }
+    if ($TrajectoryPairs -and ($counts['floatOut'].Count -ne 1 -or $counts['bounceOut'].Count -ne 1)) {
+        throw 'PowerPoint 原生浮出或弹跳退出动画导入不符'
+    }
+    if ($TrajectoryPairs) {
+        foreach ($kind in 'colorRevealIn', 'colorRevealOut') {
+            $colors = $counts[$kind][0].colorReveal
+            if ($colors.letterInterval -ne 0.5 -or $colors.text.Count -ne 2 -or
+                $colors.fill.Count -ne 2 -or $colors.text[0] -eq $colors.text[1]) {
+                throw "PowerPoint 颜色显现主题色或逐字时序不符，$kind"
+            }
+        }
+    }
+    $mode = if ($TrajectoryPairs) { 'show-trajectory-pairs' } else { 'show-direction-pairs' }
+    $result = node (Join-Path $PSScriptRoot 'verify-ui.cjs') $authoringSource $dir $edge $mode
+    if ($LASTEXITCODE) { throw "进退场画布验收失败，模式 $mode" }
+    $sample = $result | ConvertFrom-Json
+    $deck = $app.Presentations.Open($sample.sample, -1, 0, 0)
+    try {
+        $first = $deck.Slides.Item(1).TimeLine.MainSequence
+        $expectedCount = if ($TrajectoryPairs) { 54 } else { 38 }
+        if ($first.Count -ne $expectedCount) { throw 'PowerPoint 重开的进退场动画数量不符' }
+        $index = 1
+        foreach ($entry in $variants.GetEnumerator()) {
+            $preset = [int]$entry.Key
+            $directions = $entry.Value
+            foreach ($exitFlag in $(if ($TrajectoryPairs -and ($preset -eq 30 -or $preset -eq 26)) { -1 } else { 0, -1 })) {
+                foreach ($direction in $directions) {
+                    $effect = $first.Item($index++)
+                    if ($effect.EffectType -ne $preset -or $effect.Exit -ne $exitFlag -or
+                        ($direction -ne 0 -and $effect.EffectParameters.Direction -ne $direction) -or
+                        $effect.Timing.TriggerType -ne 1 -or
+                        [Math]::Abs($effect.Timing.Duration - 1.25) -gt 0.001) {
+                        throw "PowerPoint 重开的进退场动画不符，序号 $($index - 1)，预设 $preset，方向 $direction，实际 $($effect.EffectType) / $($effect.EffectParameters.Direction)"
+                    }
+                }
+            }
+        }
+    } finally { $deck.Close() }
+    $result
+    return
+}
 if ($Authoring) {
     $app = New-Object -ComObject PowerPoint.Application
     $struct = node (Join-Path $PSScriptRoot 'verify-ui.cjs') (Join-Path $dir '增删动画.pptx') $dir $edge show-animation-structure
@@ -281,8 +500,48 @@ if ($Authoring) {
     try {
         $first = $deck.Slides.Item(1).TimeLine.MainSequence
         $second = $deck.Slides.Item(2).TimeLine.MainSequence
-        if ($first.Count -ne 1 -or $second.Count -ne 2 -or $second.Item(1).EffectType -ne 1) {
+        if ($first.Count -ne 75 -or $second.Count -ne 2 -or $second.Item(1).EffectType -ne 1) {
             throw 'PowerPoint 重开后的动画增删或复制不符'
+        }
+        $presets = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'src/pptx/show_animation/motion_presets.json') -Raw | ConvertFrom-Json
+        foreach ($preset in $presets) {
+            $motion = $first.Item($preset.id + 1)
+            if ($motion.EffectType -ne $preset.officeId -or $motion.Timing.TriggerType -ne 1 -or
+                [Math]::Abs($motion.Timing.Duration - 2) -gt 0.001) {
+                throw "PowerPoint 重开后的路径 $($preset.id)、触发或时长不符"
+            }
+        }
+        for ($index = 0; $index -lt 4; $index++) {
+            $effect = $first.Item(66 + $index)
+            $type = @(39, 39, 42, 42)[$index]
+            $expectedExit = if ($index % 2) { -1 } else { 0 }
+            if ($effect.EffectType -ne $type -or $effect.Exit -ne $expectedExit -or
+                $effect.Timing.TriggerType -ne 1 -or [Math]::Abs($effect.Timing.Duration - 1) -gt 0.001) {
+                throw "PowerPoint 重开后的垂直淡入淡出动画不符，序号 $index"
+            }
+        }
+        foreach ($entry in @(@(70, 26, 2), @(71, 30, 1))) {
+            $native = $first.Item($entry[0])
+            if ($native.EffectType -ne $entry[1] -or $native.Timing.TriggerType -ne 1 -or
+                [Math]::Abs($native.Timing.Duration - $entry[2]) -gt 0.001) {
+                throw "PowerPoint 重开后的复合入场动画不符，序号 $($entry[0])"
+            }
+        }
+        $transparency = $first.Item(72)
+        if ($transparency.EffectType -ne 62 -or $transparency.Timing.TriggerType -ne 1) {
+            throw 'PowerPoint 重开后的透明度强调动画不符'
+        }
+        $fontColor = $first.Item(73)
+        if ($fontColor.EffectType -ne 56 -or $fontColor.Timing.TriggerType -ne 1 -or
+            [Math]::Abs($fontColor.Timing.Duration - 2) -gt 0.001) {
+            throw 'PowerPoint 重开后的字体颜色强调动画不符'
+        }
+        foreach ($entry in @(@(74, 54), @(75, 60))) {
+            $paint = $first.Item($entry[0])
+            if ($paint.EffectType -ne $entry[1] -or $paint.Timing.TriggerType -ne 1 -or
+                [Math]::Abs($paint.Timing.Duration - 2) -gt 0.001) {
+                throw "PowerPoint 重开后的形状颜色强调动画不符，序号 $($entry[0])"
+            }
         }
         foreach ($effect in $first.Item(1), $second.Item(2)) {
             if ($effect.EffectType -ne 2 -or $effect.Exit -ne -1 -or

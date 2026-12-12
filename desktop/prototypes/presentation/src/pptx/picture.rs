@@ -108,8 +108,14 @@ pub(super) fn read(
         .transpose()?;
     let crop = relative_rect(named(fill, "srcRect"))?;
     let transform = transform.context("缺少图片变换")?;
+    let outline = named(sp, "spPr")
+        .and_then(|properties| properties.children().find(|node| node.has_tag_name((A, "ln"))))
+        .and_then(|node| super::geometry::read_stroke(
+            [Some(node), None], theme, None, GeometryKind::Rect, false,
+        ).ok());
     Ok(Picture {
         mask,
+        outline,
         fallback_part: raster
             .filter(|fallback| *fallback != part)
             .map(str::to_owned),

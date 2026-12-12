@@ -18,6 +18,11 @@ pub(crate) enum StructureChange {
         target: u32,
         effect: ShowAnimationKind,
     },
+    AddMany {
+        targets: Vec<u32>,
+        effect: ShowAnimationKind,
+        motion_preset: Option<u32>,
+    },
     Remove(u32),
     ReplaceEffect {
         animation: u32,
@@ -258,13 +263,43 @@ fn slide_xml(bytes: &[u8], slide: &str, native: Option<&str>) -> Result<String> 
     Ok(xml)
 }
 
+fn read_structure(
+    bytes: &[u8],
+    slide: &str,
+    root: Node<'_, '_>,
+) -> Result<Vec<ShowAnimationStep>> {
+    let mut steps = read(root);
+    if steps.iter().flat_map(|step| &step.effects)
+        .any(|effect| effect.color_reveal.is_some() || effect.text_emphasis.is_some() || effect.composite_color.is_some() || effect.color_emphasis.as_ref().is_some_and(|font| font.color.is_none()))
+    {
+        let mut zip = ZipArchive::new(Cursor::new(bytes))?;
+        let theme = super::super::table_theme::SlideTheme::load(&mut zip, slide, root, false)?;
+        super::resolve_animation_colors(root, &mut steps, &theme);
+    }
+    Ok(steps)
+}
+
 pub(crate) fn restore_structure(
     bytes: &[u8],
     slide: &str,
     native: Option<&str>,
 ) -> Result<Vec<ShowAnimationStep>> {
     let xml = slide_xml(bytes, slide, native)?;
-    Ok(read(Document::parse(&xml)?.root_element()))
+    read_structure(bytes, slide, Document::parse(&xml)?.root_element())
+}
+
+pub(crate) fn restore_native_timings(
+    bytes: &[u8],
+    slide: &str,
+    native: Option<&str>,
+    timings: &BTreeMap<u32, AnimationTiming>,
+) -> Result<Vec<ShowAnimationStep>> {
+    let mut xml = slide_xml(bytes, slide, native)?;
+    let doc = Document::parse(&xml)?;
+    let mut edits = Vec::new();
+    super::patch_timing(doc.root_element(), &xml, &serde_json::to_string(timings)?, &mut edits)?;
+    apply_effect_patches(&mut xml, edits);
+    read_structure(bytes, slide, Document::parse(&xml)?.root_element())
 }
 
 pub(crate) fn edit_structure(
@@ -276,6 +311,15 @@ pub(crate) fn edit_structure(
     let mut xml = slide_xml(bytes, slide, native)?;
     match change {
         StructureChange::Add { target, effect } => add_animation(&mut xml, target, effect)?,
+        StructureChange::AddMany { targets, effect, motion_preset } => {
+            let path = motion_preset.map(|id| {
+                ensure!(effect == ShowAnimationKind::MotionPath, "只有动作路径支持路径预设");
+                motion_presets().iter().find(|preset| preset.id == id).context("未知动作路径预设")
+            }).transpose()?;
+            for target in targets {
+                add_animation_with_preset(&mut xml, target, effect, path)?;
+            }
+        }
         StructureChange::Remove(id) => remove_animation(&mut xml, id)?,
         StructureChange::ReplaceEffect { animation, effect } => {
             replace_effect(&mut xml, animation, effect)?
@@ -320,7 +364,7 @@ pub(crate) fn edit_structure(
     let root = document.root_element();
     let native =
         child(root, "timing").map_or_else(String::new, |timing| xml[timing.range()].to_owned());
-    Ok((native, read(root)))
+    Ok((native, read_structure(bytes, slide, root)?))
 }
 
 pub(crate) fn apply_structure(bytes: &[u8], edits: &mut Edits) -> Result<Option<Vec<u8>>> {
@@ -359,17 +403,115 @@ fn max_id(timing: Option<Node<'_, '_>>) -> u32 {
         .unwrap_or(0)
 }
 
+pub(crate) const MOTION_PRESETS_JSON: &str = include_str!("motion_presets.json");
+
+#[derive(serde::Deserialize)]
+struct MotionPreset {
+    id: u32,
+    path: String,
+}
+
+#[derive(serde::Deserialize)]
+struct TrajectoryPreset {
+    preset: u32,
+    entering: bool,
+    xml: String,
+    accel: Option<u32>,
+    decel: Option<u32>,
+}
+
+#[derive(serde::Deserialize)]
+struct EmphasisPreset {
+    preset: u32,
+    xml: String,
+    iterate: String,
+}
+
+fn emphasis_template(preset: u32) -> Option<&'static EmphasisPreset> {
+    static PRESETS: std::sync::OnceLock<Vec<EmphasisPreset>> = std::sync::OnceLock::new();
+    PRESETS.get_or_init(|| serde_json::from_str(include_str!("emphasis_presets.json"))
+        .expect("invalid built-in emphasis presets"))
+        .iter().find(|entry| entry.preset == preset)
+}
+
+fn trajectory_template(preset: u32, entering: bool) -> Option<&'static TrajectoryPreset> {
+    static PRESETS: std::sync::OnceLock<Vec<TrajectoryPreset>> = std::sync::OnceLock::new();
+    PRESETS.get_or_init(|| serde_json::from_str(include_str!("trajectory_presets.json"))
+        .expect("invalid built-in trajectory presets"))
+        .iter().find(|entry| entry.preset == preset && entry.entering == entering)
+}
+
+fn motion_presets() -> &'static [MotionPreset] {
+    static PRESETS: std::sync::OnceLock<Vec<MotionPreset>> = std::sync::OnceLock::new();
+    PRESETS.get_or_init(|| serde_json::from_str(MOTION_PRESETS_JSON).expect("invalid built-in motion presets"))
+}
+
 fn add_animation(xml: &mut String, target: u32, effect: ShowAnimationKind) -> Result<()> {
+    add_animation_with_preset(xml, target, effect, None)
+}
+
+fn add_animation_with_preset(
+    xml: &mut String,
+    target: u32,
+    effect: ShowAnimationKind,
+    path: Option<&MotionPreset>,
+) -> Result<()> {
     let document = Document::parse(xml)?;
-    let max = max_id(child(document.root_element(), "timing"));
-    ensure!(max <= u32::MAX - 8, "已用尽动画编号");
+    let timing = child(document.root_element(), "timing");
+    let max = max_id(timing);
+    let target_text = target.to_string();
+    let has_target_build = timing.and_then(|timing| child(timing, "bldLst")).is_some_and(|builds| {
+        builds.children().any(|build| build.attribute("spid") == Some(target_text.as_str()))
+    });
+    ensure!(max <= u32::MAX - 20, "已用尽动画编号");
+    let last_effect_id = max + match effect {
+        ShowAnimationKind::BounceIn => 16,
+        ShowAnimationKind::Blast => 8,
+        ShowAnimationKind::VerticalGrow => 6,
+        ShowAnimationKind::GrowWithColor => 5,
+        ShowAnimationKind::Teeter | ShowAnimationKind::Wave => 6,
+        ShowAnimationKind::Shimmer => 5,
+        ShowAnimationKind::StyleEmphasis | ShowAnimationKind::ColorBlend |
+        ShowAnimationKind::ComplementaryColor | ShowAnimationKind::ComplementaryColor2 |
+        ShowAnimationKind::ContrastingColor | ShowAnimationKind::Darken |
+        ShowAnimationKind::Desaturate | ShowAnimationKind::Flicker |
+        ShowAnimationKind::Lighten => 5,
+        ShowAnimationKind::BounceOut => 18,
+        ShowAnimationKind::SpiralIn | ShowAnimationKind::SpiralOut => 6,
+        ShowAnimationKind::ColorRevealIn | ShowAnimationKind::ColorRevealOut => 5,
+        ShowAnimationKind::BoomerangIn | ShowAnimationKind::BoomerangOut => 10,
+        ShowAnimationKind::FloatOut => 8,
+        ShowAnimationKind::LightSpeedIn | ShowAnimationKind::LightSpeedOut => 6,
+        ShowAnimationKind::SwingIn | ShowAnimationKind::SwingOut |
+        ShowAnimationKind::FlipIn | ShowAnimationKind::FlipOut => 7,
+        ShowAnimationKind::ZipIn | ShowAnimationKind::ZipOut => 9,
+        ShowAnimationKind::ArcUpIn | ShowAnimationKind::ArcUpOut => 5,
+        ShowAnimationKind::FloatIn => 8,
+        ShowAnimationKind::FadedSwivelIn | ShowAnimationKind::FadedSwivelOut => 5,
+        ShowAnimationKind::RiseIn | ShowAnimationKind::RiseOut => 6,
+        ShowAnimationKind::ArcIn | ShowAnimationKind::ArcOut |
+        ShowAnimationKind::GlideIn | ShowAnimationKind::GlideOut |
+        ShowAnimationKind::FoldIn | ShowAnimationKind::FoldOut => 7,
+        ShowAnimationKind::GrowAndTurnIn | ShowAnimationKind::GrowAndTurnOut |
+        ShowAnimationKind::PinwheelIn | ShowAnimationKind::PinwheelOut |
+        ShowAnimationKind::SpinnerIn | ShowAnimationKind::SpinnerOut => 6,
+        ShowAnimationKind::WhipIn | ShowAnimationKind::WhipOut => 7,
+        ShowAnimationKind::ThinLineIn | ShowAnimationKind::ThinLineOut |
+        ShowAnimationKind::SlingIn | ShowAnimationKind::SlingOut => 6,
+        ShowAnimationKind::StretchyIn | ShowAnimationKind::StretchyOut |
+        ShowAnimationKind::FadedZoomIn | ShowAnimationKind::FadedZoomOut => 5,
+        ShowAnimationKind::EaseIn | ShowAnimationKind::EaseOut |
+        ShowAnimationKind::CenterRevolveIn | ShowAnimationKind::CenterRevolveOut |
+        ShowAnimationKind::ExpandIn | ShowAnimationKind::ExpandOut => 5,
+        _ => 4,
+    };
     insert_scheduled(
         xml,
-        max + 4,
+        last_effect_id,
         AnimationStart::SlideClick,
-        animation_effect(max + 1, target, effect),
+        animation_effect_with_preset(max + 1, target, effect, path),
     )?;
-    if requires_shape_build(effect) {
+    if requires_shape_build(effect) || has_target_build {
         register_shape_build(xml, max + 1, target, false)?;
     }
     Ok(())
@@ -603,16 +745,90 @@ fn timed_group(group: u32, condition: &str, effect: &str) -> String {
 }
 
 fn animation_effect(id: u32, target: u32, effect: ShowAnimationKind) -> String {
+    animation_effect_with_preset(id, target, effect, None)
+}
+
+fn animation_effect_with_preset(id: u32, target: u32, effect: ShowAnimationKind, motion_preset: Option<&MotionPreset>) -> String {
     use ShowAnimationKind::*;
     let (preset, class, filter, subtype) = match effect {
         Appear => (1, "entr", "", 0),
         Disappear => (1, "exit", "", 0),
         FadeIn => (10, "entr", "fade", 0),
         FadeOut => (10, "exit", "fade", 0),
+        BounceIn => (26, "entr", "", 0),
+        FloatIn => (30, "entr", "", 0),
+        AscendIn => (42, "entr", "fade", 0),
+        AscendOut => (42, "exit", "fade", 0),
+        DescendIn => (47, "entr", "fade", 0),
+        DescendOut => (47, "exit", "fade", 0),
         WipeIn => (22, "entr", "wipe(right)", 8),
         WipeOut => (22, "exit", "wipe(right)", 2),
         FlyIn => (2, "entr", "", 8),
         FlyOut => (2, "exit", "", 2),
+        CrawlIn => (7, "entr", "", 4),
+        CrawlOut => (7, "exit", "", 4),
+        PeekIn => (12, "entr", "", 4),
+        PeekOut => (12, "exit", "", 4),
+        StretchIn => (17, "entr", "", 10),
+        StretchOut => (17, "exit", "", 10),
+        SwivelIn => (19, "entr", "", 10),
+        SwivelOut => (19, "exit", "", 10),
+        FadedSwivelIn => (45, "entr", "fade", 0),
+        FadedSwivelOut => (45, "exit", "fade", 0),
+        CreditsIn => (28, "entr", "", 0),
+        CreditsOut => (28, "exit", "", 0),
+        EaseIn => (29, "entr", "", 0),
+        EaseOut => (29, "exit", "", 0),
+        RiseIn => (37, "entr", "", 0),
+        RiseOut => (37, "exit", "", 0),
+        CenterRevolveIn => (40, "entr", "", 0),
+        CenterRevolveOut => (40, "exit", "", 0),
+        ArcIn => (43, "entr", "", 0),
+        ArcOut => (43, "exit", "", 0),
+        ExpandIn => (55, "entr", "", 0),
+        ExpandOut => (55, "exit", "", 0),
+        GrowAndTurnIn => (31, "entr", "", 0),
+        GrowAndTurnOut => (31, "exit", "", 0),
+        PinwheelIn => (35, "entr", "", 0),
+        PinwheelOut => (35, "exit", "", 0),
+        SpinnerIn => (49, "entr", "", 0),
+        SpinnerOut => (49, "exit", "", 0),
+        StretchyIn => (50, "entr", "", 0),
+        StretchyOut => (50, "exit", "", 0),
+        FadedZoomIn => (53, "entr", "", 16),
+        FadedZoomOut => (53, "exit", "", 32),
+        GlideIn => (54, "entr", "", 0),
+        GlideOut => (54, "exit", "", 0),
+        FoldIn => (58, "entr", "", 0),
+        FoldOut => (58, "exit", "", 0),
+        ThinLineIn => (39, "entr", "", 0),
+        ThinLineOut => (39, "exit", "", 0),
+        WhipIn => (41, "entr", "", 0),
+        WhipOut => (41, "exit", "", 0),
+        SlingIn => (48, "entr", "", 0),
+        SlingOut => (48, "exit", "", 0),
+        ZipIn => (51, "entr", "", 0),
+        ZipOut => (51, "exit", "", 0),
+        ArcUpIn => (52, "entr", "", 0),
+        ArcUpOut => (52, "exit", "", 0),
+        BoomerangIn => (25, "entr", "", 0),
+        BoomerangOut => (25, "exit", "", 0),
+        FloatOut => (30, "exit", "", 0),
+        SwingIn => (38, "entr", "", 0),
+        SwingOut => (38, "exit", "", 0),
+        FlipIn => (56, "entr", "", 0),
+        FlipOut => (56, "exit", "", 0),
+        FlashOnceIn => (11, "entr", "", 0),
+        FlashOnceOut => (11, "exit", "", 0),
+        LightSpeedIn => (34, "entr", "", 0),
+        LightSpeedOut => (34, "exit", "", 0),
+        ColorRevealIn => (27, "entr", "", 0),
+        ColorRevealOut => (27, "exit", "", 0),
+        RandomEffectIn => (24, "entr", "", 0),
+        RandomEffectOut => (24, "exit", "", 0),
+        SpiralIn => (15, "entr", "", 0),
+        SpiralOut => (15, "exit", "", 0),
+        BounceOut => (26, "exit", "", 0),
         BoxIn => (4, "entr", "box(out)", 32),
         BoxOut => (4, "exit", "box(out)", 32),
         CircleIn => (6, "entr", "circle(out)", 32),
@@ -641,7 +857,35 @@ fn animation_effect(id: u32, target: u32, effect: ShowAnimationKind) -> String {
         ZoomOut => (23, "exit", "", 16),
         GrowShrink => (6, "emph", "", 0),
         Spin => (8, "emph", "", 0),
-        MotionPath => (42, "path", "", 0),
+        Transparency => (9, "emph", "", 0),
+        FillColor => (1, "emph", "", 2),
+        FlashBulb => (26, "emph", "", 0),
+        Teeter => (32, "emph", "", 0),
+        Wave => (34, "emph", "", 0),
+        Shimmer => (36, "emph", "", 0),
+        Blast => (14, "emph", "", 0),
+        GrowWithColor => (28, "emph", "", 0),
+        VerticalGrow => (33, "emph", "", 0),
+        BrushOnColor => (16, "emph", "", 0),
+        ColorBlend => (19, "emph", "", 0),
+        ColorWave => (20, "emph", "", 0),
+        ComplementaryColor => (21, "emph", "", 0),
+        ComplementaryColor2 => (22, "emph", "", 0),
+        ContrastingColor => (23, "emph", "", 0),
+        Darken => (24, "emph", "", 0),
+        Desaturate => (25, "emph", "", 0),
+        Flicker => (27, "emph", "", 0),
+        Lighten => (30, "emph", "", 0),
+        ChangeFont => (2, "emph", "", 0),
+        ChangeFontSize => (4, "emph", "", 2),
+        ChangeFontStyle => (5, "emph", "", 1),
+        BoldFlash => (10, "emph", "", 0),
+        BoldReveal => (15, "emph", "", 0),
+        Underline => (18, "emph", "", 0),
+        StyleEmphasis => (31, "emph", "", 0),
+        FontColor => (3, "emph", "", 2),
+        LineColor => (7, "emph", "", 2),
+        MotionPath => (motion_preset.map_or(42, |preset| preset.id), "path", "", 0),
     };
     let behavior_id = id + 1;
     let target_xml = format!(r#"<p:tgtEl><p:spTgt spid="{target}"/></p:tgtEl>"#);
@@ -652,7 +896,41 @@ fn animation_effect(id: u32, target: u32, effect: ShowAnimationKind) -> String {
     };
     let entering = class == "entr";
     let duration = 500;
-    let content = if effect == GrowShrink {
+    let template = trajectory_template(preset, entering).filter(|_| class != "emph" && class != "path");
+    let speed = template.into_iter().flat_map(|template| [("accel", template.accel), ("decel", template.decel)])
+        .filter_map(|(name, value)| value.map(|value| format!(r#" {name}="{value}""#))).collect::<String>();
+    let text = (class == "emph").then(|| emphasis_template(preset)).flatten();
+    let iterate = if let Some(template) = text {
+        &template.iterate
+    } else if matches!(effect, ColorRevealIn | ColorRevealOut) {
+        r#"<p:iterate type="lt"><p:tmPct val="50000"/></p:iterate>"#
+    } else {
+        ""
+    };
+    let content = if let Some(template) = text {
+        let mut xml = template.xml.replace("@TARGET@", &target.to_string());
+        for offset in 1..=7 {
+            xml = xml.replace(&format!("@ID{offset}@"), &(id + offset).to_string());
+        }
+        xml
+    } else if let Some(template) = template {
+        let mut content = template.xml.replace("@TARGET@", &target.to_string());
+        for offset in 1..=17 {
+            content = content.replace(&format!("@ID{offset}@"), &(id + offset).to_string());
+        }
+        content
+    } else if matches!(effect, BounceIn | FloatIn) {
+        let template = if effect == BounceIn {
+            include_str!("bounce_entrance.xml")
+        } else {
+            include_str!("float_entrance.xml")
+        };
+        let mut content = template.replace("@TARGET@", &target.to_string());
+        for offset in 1..=15 {
+            content = content.replace(&format!("@ID{offset}@"), &(id + offset).to_string());
+        }
+        content
+    } else if effect == GrowShrink {
         format!(
             r#"<p:animScale><p:cBhvr><p:cTn id="{behavior_id}" dur="{duration}" fill="hold"/>{target_xml}</p:cBhvr><p:by x="150000" y="150000"/></p:animScale>"#
         )
@@ -660,33 +938,140 @@ fn animation_effect(id: u32, target: u32, effect: ShowAnimationKind) -> String {
         format!(
             r#"<p:animRot by="21600000"><p:cBhvr><p:cTn id="{behavior_id}" dur="{duration}" fill="hold"/>{target_xml}<p:attrNameLst><p:attrName>r</p:attrName></p:attrNameLst></p:cBhvr></p:animRot>"#
         )
-    } else if effect == MotionPath {
-        format!(
-            r#"<p:animMotion origin="layout" path="M 0 0 L 0 0.25 E" pathEditMode="relative" ptsTypes=""><p:cBhvr><p:cTn id="{behavior_id}" dur="{duration}" fill="hold"/>{target_xml}<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion>"#
-        )
-    } else if matches!(effect, FlyIn | FlyOut) {
-        let (from, to, y, fill) = if entering {
-            ("0-#ppt_w/2", "#ppt_x", "#ppt_y", r#" fill="hold""#)
-        } else {
-            ("ppt_x", "1+ppt_w/2", "ppt_y", "")
+    } else if matches!(effect, FillColor | FontColor | LineColor) {
+        let (_, property) = super::color_emphasis_preset(&preset.to_string()).unwrap();
+        let override_style = if effect == FontColor { r#" override="childStyle""# } else { "" };
+        let mut color = format!(
+            r#"<p:animClr clrSpc="rgb" dir="cw"><p:cBhvr{override_style}><p:cTn id="{behavior_id}" dur="2000" fill="hold"/>{target_xml}<p:attrNameLst><p:attrName>{property}</p:attrName></p:attrNameLst></p:cBhvr><p:to><a:schemeClr xmlns:a="{}" val="accent2"/></p:to></p:animClr>"#,
+            super::A,
+        );
+        let settings: &[(&str, &str)] = match effect {
+            FillColor => &[("fill.type", "solid"), ("fill.on", "true")],
+            LineColor => &[("stroke.on", "true")],
+            _ => &[],
         };
-        let axis = |axis_id, axis, from, to| {
+        for (index, (property, value)) in settings.iter().enumerate() {
+            let setting = behavior_id + 1 + index as u32;
+            color.push_str(&format!(
+                r#"<p:set><p:cBhvr><p:cTn id="{setting}" dur="2000" fill="hold"/>{target_xml}<p:attrNameLst><p:attrName>{property}</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="{value}"/></p:to></p:set>"#,
+            ));
+        }
+        color
+    } else if effect == Transparency {
+        format!(
+            r#"<p:set><p:cBhvr><p:cTn id="{behavior_id}" dur="indefinite"/>{target_xml}<p:attrNameLst><p:attrName>style.opacity</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="0.5"/></p:to></p:set><p:animEffect filter="image" prLst="opacity: 0.5"><p:cBhvr rctx="IE"><p:cTn id="{image_id}" dur="indefinite"/>{target_xml}</p:cBhvr></p:animEffect>"#,
+            image_id = behavior_id + 1,
+        )
+    } else if effect == MotionPath {
+        let (path, duration) = motion_preset.map_or(("M 0 0 L 0 0.25 E", duration), |preset| (preset.path.as_str(), 2000));
+        format!(
+            r#"<p:animMotion origin="layout" path="{path}" pathEditMode="relative" ptsTypes=""><p:cBhvr><p:cTn id="{behavior_id}" dur="{duration}" fill="hold"/>{target_xml}<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion>"#
+        )
+    } else if matches!(effect, AscendIn | AscendOut | DescendIn | DescendOut) {
+        let duration = 1000;
+        let transition = if entering { "in" } else { "out" };
+        let offset = if matches!(effect, AscendIn | AscendOut) { "+.1" } else { "-.1" };
+        let prefix = if entering { "#" } else { "" };
+        let axis = |axis_id, axis, from: &str, to: &str| {
+            let hold = if entering { r#" fill="hold""# } else { "" };
+            format!(
+                r#"<p:anim calcmode="lin" valueType="num"><p:cBhvr><p:cTn id="{axis_id}" dur="{duration}"{hold}/>{target_xml}<p:attrNameLst><p:attrName>{axis}</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst><p:tav tm="0"><p:val><p:strVal val="{from}"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="{to}"/></p:val></p:tav></p:tavLst></p:anim>"#
+            )
+        };
+        let x = format!("{prefix}ppt_x");
+        let y = format!("{prefix}ppt_y");
+        let outside = format!("{y}{offset}");
+        let (from, to) = if entering { (&outside, &y) } else { (&y, &outside) };
+        let motion = format!(
+            r#"<p:animEffect transition="{transition}" filter="fade"><p:cBhvr><p:cTn id="{behavior_id}" dur="{duration}"/>{target_xml}</p:cBhvr></p:animEffect>{}{}"#,
+            axis(behavior_id + 1, "ppt_x", &x, &x),
+            axis(behavior_id + 2, "ppt_y", from, to),
+        );
+        if entering {
+            visibility(behavior_id + 3, "visible", 0) + &motion
+        } else {
+            motion + &visibility(behavior_id + 3, "hidden", duration - 1)
+        }
+    } else if matches!(effect, FlyIn | FlyOut | CrawlIn | CrawlOut | PeekIn | PeekOut) {
+        let crawl = matches!(effect, CrawlIn | CrawlOut);
+        let peek = matches!(effect, PeekIn | PeekOut);
+        let duration = if crawl { 5000 } else { duration };
+        let prefix = if entering { "#" } else { "" };
+        let fill = if entering && !peek { r#" fill="hold""# } else { "" };
+        let axis = |axis_id, axis, from: &str, to: &str| {
             format!(
                 r#"<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="{axis_id}" dur="{duration}"{fill}/>{target_xml}<p:attrNameLst><p:attrName>{axis}</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst><p:tav tm="0"><p:val><p:strVal val="{from}"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="{to}"/></p:val></p:tav></p:tavLst></p:anim>"#
             )
         };
-        let motion = format!(
-            "{}{}",
-            axis(behavior_id, "ppt_x", from, to),
-            axis(behavior_id + 1, "ppt_y", y, y)
-        );
+        let motion = if peek {
+            let (_, name, from, to, filter) = super::peek_pose("4", entering).unwrap();
+            let mask_id = behavior_id + 1;
+            let transition = if entering { "in" } else { "out" };
+            axis(behavior_id, name, &from, &to) + &format!(
+                r#"<p:animEffect transition="{transition}" filter="{filter}"><p:cBhvr><p:cTn id="{mask_id}" dur="{duration}"/>{target_xml}</p:cBhvr></p:animEffect>"#,
+            )
+        } else {
+            let x = format!("{prefix}ppt_x");
+            let y = format!("{prefix}ppt_y");
+            let (x_from, x_to, y_from, y_to) = match (crawl, entering) {
+                (true, true) => (x.as_str(), x.as_str(), "1+#ppt_h/2", y.as_str()),
+                (true, false) => (x.as_str(), x.as_str(), y.as_str(), "1+ppt_h/2"),
+                (false, true) => ("0-#ppt_w/2", x.as_str(), y.as_str(), y.as_str()),
+                (false, false) => (x.as_str(), "1+ppt_w/2", y.as_str(), y.as_str()),
+            };
+            axis(behavior_id, "ppt_x", x_from, x_to) +
+                &axis(behavior_id + 1, "ppt_y", y_from, y_to)
+        };
         if entering {
             visibility(behavior_id + 2, "visible", 0) + &motion
         } else {
             motion + &visibility(behavior_id + 2, "hidden", duration - 1)
         }
-    } else if matches!(effect, ZoomIn | ZoomOut) {
-        let (tracks, _) = super::zoom_tracks("16", entering).unwrap();
+    } else if matches!(effect, SwivelIn | SwivelOut | FadedSwivelIn | FadedSwivelOut) {
+        let faded = !filter.is_empty();
+        let duration = if faded { 2000 } else { 5000 };
+        let hold = if entering { r#" fill="hold""# } else { "" };
+        let size = if entering { "#ppt_h" } else { "ppt_h" };
+        let frame = |time, attributes: &str, value: String| format!(
+            r#"<p:tav tm="{time}"{attributes}><p:val>{value}</p:val></p:tav>"#,
+        );
+        let plain = |value| format!(r#"<p:strVal val="{value}"/>"#);
+        let numeric = |value| format!(r#"<p:fltVal val="{value}"/>"#);
+        let width = if entering {
+            frame(0, r##" fmla="#ppt_w*sin(2.5*pi*$)""##, numeric(0)) +
+                &frame(100000, "", numeric(1))
+        } else {
+            super::SWIVEL_EXIT.iter().enumerate().map(|(index, factor)| {
+                let value = match *factor {
+                    0. => numeric(0),
+                    1. => plain("ppt_w"),
+                    -1. => plain("-ppt_w"),
+                    _ => format!(r#"<p:strVal val="{factor}*ppt_w"/>"#),
+                };
+                frame(index * 5000, "", value)
+            }).collect()
+        };
+        let axis = |axis_id, name, frames| format!(
+            r#"<p:anim calcmode="lin" valueType="num"><p:cBhvr><p:cTn id="{axis_id}" dur="{duration}"{hold}/>{target_xml}<p:attrNameLst><p:attrName>{name}</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst>{frames}</p:tavLst></p:anim>"#,
+        );
+        let mut motion = axis(behavior_id, "ppt_w", width) +
+            &axis(behavior_id + 1, "ppt_h", frame(0, "", plain(size)) + &frame(100000, "", plain(size)));
+        if faded {
+            let transition = if entering { "in" } else { "out" };
+            let mask_id = behavior_id + 2;
+            motion.push_str(&format!(
+                r#"<p:animEffect transition="{transition}" filter="fade"><p:cBhvr><p:cTn id="{mask_id}" dur="{duration}"/>{target_xml}</p:cBhvr></p:animEffect>"#,
+            ));
+        }
+        let visibility_id = behavior_id + if faded { 3 } else { 2 };
+        if entering { visibility(visibility_id, "visible", 0) + &motion }
+        else { motion + &visibility(visibility_id, "hidden", duration - 1) }
+    } else if matches!(effect, ZoomIn | ZoomOut | StretchIn | StretchOut) {
+        let tracks = if matches!(effect, StretchIn | StretchOut) {
+            super::stretch_tracks("10", entering).unwrap().0
+        } else {
+            super::zoom_tracks("16", entering).unwrap().0
+        };
         let axis = |axis_id, axis| {
             let fill = if entering { r#" fill="hold""# } else { "" };
             let frames = zoom_keyframes(axis, &tracks[axis], entering);
@@ -713,8 +1098,13 @@ fn animation_effect(id: u32, target: u32, effect: ShowAnimationKind) -> String {
             motion + &visibility(behavior_id + 1, "hidden", duration - 1)
         }
     };
+    let hold = match effect {
+        Transparency => "",
+        Flicker | VerticalGrow => r#" fill="remove""#,
+        _ => r#" fill="hold""#,
+    };
     format!(
-        r#"<p:par><p:cTn id="{id}" presetID="{preset}" presetClass="{class}" presetSubtype="{subtype}" fill="hold" grpId="0" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>{content}</p:childTnLst></p:cTn></p:par>"#
+        r#"<p:par><p:cTn id="{id}" presetID="{preset}" presetClass="{class}" presetSubtype="{subtype}"{speed}{hold} grpId="0" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst>{iterate}<p:childTnLst>{content}</p:childTnLst></p:cTn></p:par>"#
     )
 }
 
@@ -723,7 +1113,29 @@ fn remove_animation(xml: &mut String, id: u32) -> Result<()> {
     let slide = doc.root_element();
     let (timing, effect) = animation_node(slide, id)?;
     let range = removal_range(timing, effect)?;
-    xml.replace_range(range, "");
+    let mut edits = Vec::new();
+    if let (Some(group), Some(list)) = (effect.attribute("grpId"), child(timing, "bldLst")) {
+        let mut unused: BTreeSet<_> = effect.descendants()
+            .filter(|n| n.has_tag_name((P, "spTgt")))
+            .filter_map(|n| n.attribute("spid")).collect();
+        for other in timing.descendants().filter(|n| n.has_tag_name((P, "cTn"))
+            && n.attribute("grpId") == Some(group) && *n != effect) {
+            for id in other.descendants().filter_map(|n| n.attribute("spid")) {
+                unused.remove(id);
+            }
+        }
+        for build in list.children().filter(Node::is_element) {
+            if build.has_tag_name((P, "bldP")) && build.attribute("grpId") == Some(group)
+                && build.attribute("spid").is_some_and(|id| unused.contains(id)) {
+                edits.push((build.range(), String::new()));
+            }
+        }
+        if !edits.is_empty() && edits.len() == list.children().filter(Node::is_element).count() {
+            edits = vec![(list.range(), String::new())];
+        }
+    }
+    edits.push((range, String::new()));
+    apply_effect_patches(xml, edits);
     Ok(())
 }
 
@@ -766,7 +1178,7 @@ fn replace_effect(xml: &mut String, id: u32, kind: ShowAnimationKind) -> Result<
             .filter(Node::is_element)
             .all(|node| matches!(
                 node.tag_name().name(),
-                "anim" | "animEffect" | "animMotion" | "animScale" | "animRot" | "set"
+                "anim" | "animClr" | "animEffect" | "animMotion" | "animScale" | "animRot" | "set"
             ) && node.tag_name().namespace() == Some(P)
                 && child(node, "cBhvr")
                     .and_then(|behavior| child(behavior, "cTn"))
@@ -791,11 +1203,11 @@ fn replace_effect(xml: &mut String, id: u32, kind: ShowAnimationKind) -> Result<
         "动画的内部行为被原生计时引用，无法更换特效"
     );
     let max = max_id(Some(timing));
-    ensure!(max <= u32::MAX - 8, "已用尽动画编号");
+    ensure!(max <= u32::MAX - 20, "已用尽动画编号");
     let target = target.parse()?;
     let fresh = animation_effect(max + 1, target, kind).replacen(
         "<p:par>",
-        &format!(r#"<p:par xmlns:p="{P}">"#),
+        &format!(r#"<p:par xmlns:p="{P}" xmlns:a="{}">"#, super::A),
         1,
     );
     let replacement = Document::parse(&fresh)?;
@@ -803,22 +1215,29 @@ fn replace_effect(xml: &mut String, id: u32, kind: ShowAnimationKind) -> Result<
     let new_behaviors = child(replacement, "childTnLst").unwrap();
     let new_behaviors = fresh[new_behaviors.range()].replacen(
         "<p:childTnLst>",
-        &format!(r#"<p:childTnLst xmlns:p="{P}">"#),
+        &format!(r#"<p:childTnLst xmlns:p="{P}" xmlns:a="{}">"#, super::A),
         1,
     );
-    let mut edits = vec![(behaviors.range(), new_behaviors)];
+    let iteration = child(replacement, "iterate").map(|node| {
+        fresh[node.range()].replacen("<p:iterate", &format!(r#"<p:iterate xmlns:p="{P}""#), 1)
+    }).unwrap_or_default();
+    let mut edits = vec![(behaviors.range(), iteration + &new_behaviors)];
+    if let Some(old) = child(native, "iterate") {
+        edits.push((old.range(), String::new()));
+    }
     super::super::patch_attributes(
         native,
         xml,
-        ["presetID", "presetClass", "presetSubtype"]
+        ["presetID", "presetClass", "presetSubtype", "accel", "decel", "fill"]
             .map(|key| (key, replacement.attribute(key).map(str::to_owned))),
         &mut edits,
     )?;
     if native.attribute("presetClass") == Some("emph")
-        && matches!(native.attribute("presetID"), Some("6" | "8"))
+        && matches!(native.attribute("presetID"), Some("1" | "3" | "6" | "7" | "8"))
         && !matches!(
             kind,
-            ShowAnimationKind::GrowShrink | ShowAnimationKind::Spin
+            ShowAnimationKind::GrowShrink | ShowAnimationKind::Spin | ShowAnimationKind::FontColor
+                | ShowAnimationKind::FillColor | ShowAnimationKind::LineColor
         )
     {
         super::super::patch_attributes(native, xml, [("autoRev", None)], &mut edits)?;
@@ -902,7 +1321,21 @@ fn set_effect_direction(xml: &mut String, id: u32, direction: AnimationDirection
                 (ZoomBottom, false) => 20,
                 _ => anyhow::bail!("方向与当前缩放动画不匹配"),
             };
-            patch_zoom_tracks(xml, timing, native, children, entering, subtype, &mut edits)?;
+            let variant = native.attribute("presetSubtype").context("缺少缩放方向")?;
+            let current = super::zoom_tracks(variant, entering).context("当前缩放方向暂不可编辑")?.0;
+            let next = super::zoom_tracks(&subtype.to_string(), entering).unwrap().0;
+            patch_linear_axes(xml, timing, children, entering, current, next, &mut edits)?;
+            subtype
+        }
+        Some("17") => {
+            let subtype = match direction {
+                Top => 1, Right => 2, Bottom => 4, Left => 8, Horizontal => 10,
+                _ => anyhow::bail!("伸展只支持四边与水平居中"),
+            };
+            let variant = native.attribute("presetSubtype").context("缺少伸展方向")?;
+            let current = super::stretch_tracks(variant, entering).context("当前伸展方向暂不可编辑")?.0;
+            let next = super::stretch_tracks(&subtype.to_string(), entering).unwrap().0;
+            patch_linear_axes(xml, timing, children, entering, current, next, &mut edits)?;
             subtype
         }
         Some(preset @ ("3" | "4" | "5" | "6" | "8" | "13" | "14" | "16" | "18" | "21")) => {
@@ -970,7 +1403,35 @@ fn set_effect_direction(xml: &mut String, id: u32, direction: AnimationDirection
             )?;
             subtype
         }
-        Some("2") => {
+        Some("12") => {
+            let subtype = match direction {
+                Top => 1,
+                Right => 2,
+                Bottom => 4,
+                Left => 8,
+                _ => anyhow::bail!("探入与探出仅支持四边方向"),
+            };
+            let (_, name, from, to, filter) = super::peek_pose(&subtype.to_string(), entering).unwrap();
+            let axis = child(children, "anim").context("缺少探入或探出轨迹")?;
+            let axis_name = animation_axis_name(axis)
+                .and_then(|node| node.children().find(Node::is_text))
+                .context("缺少动画轴名称")?;
+            edits.push((axis_name.range(), name.into()));
+            let track = child(axis, "tavLst").context("缺少轨迹关键帧")?;
+            let frames: Vec<_> = track.children().filter(Node::is_element).collect();
+            let [first, last] = frames.as_slice() else {
+                anyhow::bail!("探入与探出仅支持两个关键帧");
+            };
+            for (frame, value) in [(first, from), (last, to)] {
+                let value_node = child(child(*frame, "val").context("缺少关键帧值")?, "strVal")
+                    .context("缺少位置公式")?;
+                super::super::patch_attributes(value_node, xml, [("val", Some(value))], &mut edits)?;
+            }
+            let mask = super::visual_effect(children, entering).context("缺少探入或探出遮罩")?;
+            super::super::patch_attributes(mask, xml, [("filter", Some(filter.into()))], &mut edits)?;
+            subtype
+        }
+        Some("2" | "7") => {
             let [x, y] = direction.edge().context("飞入飞出只支持边缘方向")?;
             let mut axes = [None, None];
             for axis in children
@@ -1078,19 +1539,17 @@ fn zoom_keyframes(axis: &str, extent: &str, entering: bool) -> String {
     )
 }
 
-fn patch_zoom_tracks(
+fn patch_linear_axes(
     xml: &str,
     timing: Node<'_, '_>,
-    native: Node<'_, '_>,
     children: Node<'_, '_>,
     entering: bool,
-    subtype: u16,
+    current: BTreeMap<&str, String>,
+    mut tracks: BTreeMap<&str, String>,
     edits: &mut Vec<(Range<usize>, String)>,
 ) -> Result<()> {
-    let current = native.attribute("presetSubtype").context("缺少缩放方向")?;
-    super::read_zoom(children, current, entering)
-        .context("当前缩放轨迹包含无法直接替换的原生行为")?;
-    let (mut tracks, _) = super::zoom_tracks(&subtype.to_string(), entering).unwrap();
+    super::read_linear_axes(children, current, entering)
+        .context("当前动画轨迹包含无法直接替换的原生行为")?;
     let axes: Vec<_> = children
         .children()
         .filter(|node| node.has_tag_name((P, "anim")))
@@ -1315,9 +1774,10 @@ fn set_rewind(xml: &mut String, id: u32, enabled: bool) -> Result<()> {
         effect.attribute("presetID"),
     ) {
         (Some("emph"), Some("6")) => "animScale",
+        (Some("emph"), Some("1" | "3" | "7")) => "animClr",
         (Some("emph"), Some("8")) => "animRot",
         (Some("path"), _) => "animMotion",
-        _ => anyhow::bail!("只有放大缩小、旋转和动作路径支持结束后复位"),
+        _ => anyhow::bail!("此动画不支持结束后复位"),
     };
     let timing = child(effect, "childTnLst")
         .and_then(|list| child(list, behavior))
@@ -1405,11 +1865,13 @@ fn set_speed(xml: &mut String, id: u32, changes: [Option<u32>; 2]) -> Result<()>
         let mut behavior_nodes = effect.descendants().filter(|node| {
             *node != effect && node.has_tag_name((P, "cTn")) && node.attribute(key).is_some()
         });
-        let owner = behavior_nodes.next().unwrap_or(effect);
-        ensure!(
-            behavior_nodes.next().is_none(),
-            "此动画含多个独立的速度设置"
-        );
+        let owner = if super::is_compound_preset(effect.attribute("presetClass"), effect.attribute("presetID")) {
+            effect
+        } else {
+            let owner = behavior_nodes.next().unwrap_or(effect);
+            ensure!(behavior_nodes.next().is_none(), "此动画含多个独立的速度设置");
+            owner
+        };
         let (_, attributes) = nodes
             .entry(owner.range().start)
             .or_insert_with(|| (owner, Vec::new()));
@@ -1616,6 +2078,414 @@ fn adds_to_existing_timeline_and_preserves_referenced_effects() -> Result<()> {
 }
 
 #[cfg(test)]
+#[test]
+fn color_emphasis_resolves_theme_preserves_markup_and_rewinds() -> Result<()> {
+    let source = crate::pptx::blank_deck()?;
+    let slide = "ppt/slides/slide1.xml";
+    let (native, steps) = edit_structure(&source, slide, None, StructureChange::Add {
+        target: 2,
+        effect: ShowAnimationKind::FontColor,
+    })?;
+    let effect = &steps[0].effects[0];
+    assert_eq!(effect.kind, ShowAnimationKind::FontColor);
+    assert_eq!(effect.duration_ms, 2000);
+    let original = effect.color_emphasis.as_ref().unwrap();
+    assert!(original.hold);
+    assert!(original.color.as_deref().is_some_and(|value| value.starts_with('#')));
+    assert!(native.contains("val=\"accent2\""));
+    let (edited, steps) = edit_structure(&source, slide, Some(&native), StructureChange::Rewind {
+        animation: effect.timing_id.unwrap(),
+        enabled: true,
+    })?;
+    assert!(!steps[0].effects[0].color_emphasis.as_ref().unwrap().hold);
+    assert!(edited.contains("val=\"accent2\""));
+    let explicit = edited.replace("schemeClr", "srgbClr").replace("accent2", "6B31D2");
+    let reopened = restore_structure(&source, slide, Some(&explicit))?;
+    assert_eq!(reopened[0].effects[0].color_emphasis.as_ref().unwrap().color.as_deref(), Some("#6B31D2"));
+    Ok(())
+}
+
+#[test]
+fn shape_colors_retime_each_native_track_and_keep_theme_references() -> Result<()> {
+    use ShowAnimationKind::{FillColor, LineColor};
+    let source = crate::pptx::blank_deck()?;
+    let slide = "ppt/slides/slide1.xml";
+    for (kind, tracks, property) in [(FillColor, 3, "fillcolor"), (LineColor, 2, "stroke.color")] {
+        let (native, steps) = edit_structure(&source, slide, None, StructureChange::Add { target: 2, effect: kind })?;
+        let effect = &steps[0].effects[0];
+        assert_eq!(effect.kind, kind);
+        assert_eq!(effect.color_emphasis.as_ref().unwrap().color.as_deref(), Some("#008576"));
+        assert!(native.contains(&format!("<p:attrName>{property}</p:attrName>")));
+        let mut xml = slide_xml(&source, slide, Some(&native))?;
+        let settings = serde_json::json!({effect.timing_id.unwrap().to_string(): {"durationMs":800}});
+        let doc = Document::parse(&xml)?;
+        let mut spans = Vec::new();
+        super::patch_timing(doc.root_element(), &xml, &settings.to_string(), &mut spans)?;
+        assert_eq!(spans.len(), tracks);
+        apply_effect_patches(&mut xml, spans);
+        assert_eq!(xml.matches("dur=\"800\"").count(), tracks);
+        assert!(xml.contains("val=\"accent2\""));
+    }
+    Ok(())
+}
+
+#[test]
+fn transparency_round_trips_native_opacity() -> Result<()> {
+    use ShowAnimationKind::Transparency;
+    let mut xml = format!(r#"<p:sld xmlns:p="{P}"/>"#);
+    add_animation(&mut xml, 2, Transparency)?;
+    for (markup, opacity) in [(xml.clone(), 0.5), (xml.replace("0.5", "0.25"), 0.25)] {
+        let doc = Document::parse(&markup)?;
+        let steps = super::read(doc.root_element());
+        let animation = &steps[0].effects[0];
+        assert_eq!(animation.kind, Transparency);
+        assert_eq!(animation.target, 2);
+        assert_eq!(animation.duration_ms, 0);
+        assert_eq!(animation.opacity, Some(opacity));
+    }
+    Ok(())
+}
+
+#[test]
+fn compound_entrances_round_trip_and_rescale_delayed_tracks() -> Result<()> {
+    use ShowAnimationKind::*;
+    let source = crate::pptx::blank_deck()?;
+    let slide = "ppt/slides/slide1.xml";
+    for (effect, duration, delayed) in [(BounceIn, 2000, 1834), (FloatIn, 1000, 800)] {
+        let (native, steps) = edit_structure(&source, slide, None,
+            StructureChange::Add { target: 2, effect })?;
+        let tree = Document::parse(&native)?;
+        let mut ids = BTreeSet::new();
+        assert!(tree.descendants().filter(|node| node.has_tag_name((P, "cTn")))
+            .all(|node| ids.insert(node.attribute("id").unwrap())));
+        let entry = &steps[0].effects[0];
+        assert_eq!(entry.kind, effect);
+        assert_eq!(entry.duration_ms, duration);
+        let mut xml = slide_xml(&source, slide, Some(&native))?;
+        let settings = serde_json::json!({entry.timing_id.unwrap().to_string(): {"durationMs":duration / 2}});
+        let doc = Document::parse(&xml)?;
+        let mut spans = Vec::new();
+        super::patch_timing(doc.root_element(), &xml, &settings.to_string(), &mut spans)?;
+        spans.sort_unstable_by_key(|(range, _)| std::cmp::Reverse(range.start));
+        for (range, replacement) in spans { xml.replace_range(range, &replacement); }
+        assert!(xml.contains(&format!(r#"delay="{}""#, delayed / 2)));
+        let reopened = Document::parse(&xml)?;
+        let result = read(reopened.root_element());
+        assert_eq!(result[0].effects[0].kind, effect);
+        assert_eq!(result[0].effects[0].duration_ms, duration / 2);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn paired_vertical_fades_round_trip_and_resize_every_timing_track() -> Result<()> {
+    use ShowAnimationKind::*;
+    let source = crate::pptx::blank_deck()?;
+    let slide = "ppt/slides/slide1.xml";
+    for (effect, preset, class) in [
+        (AscendIn, "42", "entr"),
+        (AscendOut, "42", "exit"),
+        (DescendIn, "47", "entr"),
+        (DescendOut, "47", "exit"),
+    ] {
+        let (native, steps) = edit_structure(
+            &source,
+            slide,
+            None,
+            StructureChange::Add { target: 2, effect },
+        )?;
+        assert_eq!(steps[0].effects[0].kind, effect);
+        let doc = Document::parse(&native)?;
+        let node = doc.descendants().find(|node| node.attribute("presetID") == Some(preset)).unwrap();
+        assert_eq!(node.attribute("presetClass"), Some(class));
+        assert_eq!(native.matches(r#"dur="1000""#).count(), 3);
+        let mut xml = slide_xml(&source, slide, Some(&native))?;
+        let settings = BTreeMap::from([(
+            steps[0].effects[0].timing_id.unwrap(),
+            crate::document::AnimationTiming { duration_ms: Some(1250), delay_ms: None },
+        )]);
+        let mut spans = Vec::new();
+        let root = Document::parse(&xml)?;
+        super::patch_timing(root.root_element(), &xml, &serde_json::to_string(&settings)?, &mut spans)?;
+        spans.sort_unstable_by_key(|(range, _)| std::cmp::Reverse(range.start));
+        for (range, replacement) in spans {
+            xml.replace_range(range, &replacement);
+        }
+        assert_eq!(xml.matches(r#"dur="1250""#).count(), 3);
+        let doc = Document::parse(&xml)?;
+        let reopened = read(doc.root_element());
+        assert_eq!(reopened[0].effects[0].duration_ms, 1250);
+        assert_eq!(reopened[0].effects[0].kind, effect);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn all_powerpoint_motion_presets_reopen_with_native_id_path_and_timing() -> Result<()> {
+    let source = crate::pptx::blank_deck()?;
+    let slide = "ppt/slides/slide1.xml";
+    let presets = motion_presets();
+    assert_eq!(presets.len(), 64);
+    for (index, preset) in presets.iter().enumerate() {
+        assert_eq!(usize::try_from(preset.id)?, index + 1);
+        let (native, steps) = edit_structure(
+            &source, slide, None,
+            StructureChange::AddMany { targets: vec![2], effect: ShowAnimationKind::MotionPath, motion_preset: Some(preset.id) },
+        )?;
+        let effect = &steps[0].effects[0];
+        let reopened = restore_structure(&source, slide, Some(&native))?;
+        let path = reopened[0].effects[0].motion_path.as_ref().unwrap();
+        assert_eq!(path.preset_id, Some(preset.id));
+        assert_eq!(Some(&path.commands), super::motion_commands(&preset.path).as_ref());
+        assert_eq!(effect.duration_ms, 2000);
+        assert!(reopened[0].on_click);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn adding_multiple_targets_keeps_prior_steps_and_appends_in_selection_order() -> Result<()> {
+    let source = crate::pptx::blank_deck()?;
+    let (native, first) = edit_structure(
+        &source,
+        "ppt/slides/slide1.xml",
+        Some(""),
+        StructureChange::Add {
+            target: 2,
+            effect: ShowAnimationKind::Appear,
+        },
+    )?;
+    let (_, steps) = edit_structure(
+        &source,
+        "ppt/slides/slide1.xml",
+        Some(&native),
+        StructureChange::AddMany {
+            targets: vec![9, 3, 2],
+            effect: ShowAnimationKind::FadeIn,
+            motion_preset: None,
+        },
+    )?;
+    let effects = steps.iter().flat_map(|step| &step.effects).collect::<Vec<_>>();
+    assert_eq!(effects[0].timing_id, first[0].effects[0].timing_id);
+    assert_eq!(
+        effects.iter().map(|effect| effect.target).collect::<Vec<_>>(),
+        vec![2, 9, 3, 2],
+    );
+    assert!(steps.iter().all(|step| step.on_click));
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn appending_to_a_native_shape_build_allocates_each_effect_group() -> Result<()> {
+    let source = crate::pptx::blank_deck()?;
+    let slide = "ppt/slides/slide1.xml";
+    let (native, _) = edit_structure(&source, slide, None, StructureChange::Add {
+        target: 2, effect: ShowAnimationKind::Appear,
+    })?;
+    let native = native.replace("</p:timing>",
+        r#"<p:bldLst><p:bldP spid="2" grpId="0" animBg="1"/></p:bldLst></p:timing>"#);
+    let (native, _) = edit_structure(&source, slide, Some(&native), StructureChange::AddMany {
+        targets: vec![2], effect: ShowAnimationKind::SpiralIn, motion_preset: None,
+    })?;
+    let (native, steps) = edit_structure(&source, slide, Some(&native), StructureChange::Add {
+        target: 2, effect: ShowAnimationKind::VerticalGrow,
+    })?;
+    let xml = slide_xml(&source, slide, Some(&native))?;
+    let doc = Document::parse(&xml)?;
+    let timing = child(doc.root_element(), "timing").unwrap();
+    let builds: Vec<_> = child(timing, "bldLst").unwrap().children().filter(Node::is_element)
+        .map(|build| build.attribute("grpId").unwrap()).collect();
+    let groups: Vec<_> = timing.descendants().filter(|node| node.attribute("presetID").is_some())
+        .map(|effect| effect.attribute("grpId").unwrap()).collect();
+    assert_eq!(steps.len(), 3);
+    assert_eq!(builds, vec!["0", "1", "2"]);
+    assert_eq!(groups, builds);
+    Ok(())
+}
+
+#[test]
+fn replacement_resets_iteration_and_preset_speed() -> Result<()> {
+    use ShowAnimationKind::*;
+    let mut xml = slide_xml(&crate::pptx::blank_deck()?, "ppt/slides/slide1.xml", None)?;
+    add_animation(&mut xml, 2, FadeIn)?;
+    let id = Document::parse(&xml)?.descendants().find(|n| n.has_attribute("presetID"))
+        .unwrap().attribute("id").unwrap().parse()?;
+    for kind in [ColorRevealIn, SpinnerIn, GlideIn, FadeIn] {
+        replace_effect(&mut xml, id, kind)?;
+        let doc = Document::parse(&xml)?;
+        let (_, node) = animation_node(doc.root_element(), id)?;
+        assert_eq!(child(node, "iterate").is_some(), kind == ColorRevealIn);
+        assert_eq!(node.attribute("decel"), (kind == SpinnerIn).then_some("100000"));
+        assert_eq!(node.attribute("accel"), (kind == GlideIn).then_some("100000"));
+    }
+    Ok(())
+}
+
+#[test]
+fn removing_an_effect_preserves_shared_build_until_last_reference() -> Result<()> {
+    let mut xml = slide_xml(&crate::pptx::blank_deck()?, "ppt/slides/slide1.xml", None)?;
+    for _ in 0..2 {
+        add_animation(&mut xml, 2, ShowAnimationKind::Appear)?;
+    }
+    xml = xml.replace("</p:timing>",
+        r#"<p:bldLst><p:bldP spid="2" grpId="0" animBg="1"/></p:bldLst></p:timing>"#);
+    let ids: Vec<u32> = Document::parse(&xml)?.descendants().filter(|n| n.has_attribute("presetID"))
+        .map(|n| n.attribute("id").unwrap().parse().unwrap()).collect();
+    remove_animation(&mut xml, ids[0])?;
+    assert!(xml.contains("<p:bldP "));
+    remove_animation(&mut xml, ids[1])?;
+    assert!(!xml.contains("bldLst"));
+    Ok(())
+}
+
+#[test]
+fn trajectory_presets_keep_phase_tracks_and_unique_ids_when_retimed() -> Result<()> {
+    use ShowAnimationKind::*;
+    let source = crate::pptx::blank_deck()?;
+    let slide = "ppt/slides/slide1.xml";
+    let kinds = [
+        CreditsIn, CreditsOut, EaseIn, EaseOut, RiseIn, RiseOut,
+        CenterRevolveIn, CenterRevolveOut, ArcIn, ArcOut, ExpandIn, ExpandOut,
+        GrowAndTurnIn, GrowAndTurnOut, PinwheelIn, PinwheelOut, SpinnerIn, SpinnerOut,
+        StretchyIn, StretchyOut, FadedZoomIn, FadedZoomOut, GlideIn, GlideOut, FoldIn, FoldOut,
+        ThinLineIn, ThinLineOut, WhipIn, WhipOut, SlingIn, SlingOut,
+        ZipIn, ZipOut, ArcUpIn, ArcUpOut, BoomerangIn, BoomerangOut, SwingIn, SwingOut, FlipIn, FlipOut, LightSpeedIn, LightSpeedOut,
+        FlashOnceIn, FlashOnceOut, SpiralIn, SpiralOut, RandomEffectIn, RandomEffectOut, ColorRevealIn, ColorRevealOut, FloatOut, BounceOut,
+    ];
+    let mut native = None;
+    let mut settings = serde_json::Map::new();
+    for kind in kinds {
+        let (next, steps) = edit_structure(&source, slide, native.as_deref(), StructureChange::Add { target: 2, effect: kind })?;
+        let animation = &steps.last().unwrap().effects[0];
+        assert_eq!(animation.kind, kind);
+        let default_duration = match kind {
+            CreditsIn | CreditsOut => 15_000,
+            RandomEffectIn | RandomEffectOut => 1,
+            ColorRevealIn | ColorRevealOut => 80,
+            PinwheelIn | PinwheelOut | ZipIn | ZipOut | BounceOut => 2000,
+            SpinnerIn | SpinnerOut | FadedZoomIn | FadedZoomOut |
+            GlideIn | GlideOut | FoldIn | FoldOut | ThinLineIn | ThinLineOut | WhipIn | WhipOut => 500,
+            _ => 1000,
+        };
+        assert_eq!(animation.duration_ms, default_duration);
+        if matches!(kind, RandomEffectIn | RandomEffectOut) {
+            assert_eq!(animation.playback_duration_ms(), 500);
+        }
+        if kind == SpinnerIn || kind == GlideOut { assert_eq!(animation.speed.decelerate, 100_000); }
+        if kind == SpinnerOut || kind == GlideIn { assert_eq!(animation.speed.accelerate, 100_000); }
+        if !matches!(kind, FlashOnceIn | FlashOnceOut | RandomEffectIn | RandomEffectOut | ColorRevealIn | ColorRevealOut) {
+            assert!(!animation.trajectory.is_empty());
+        }
+        settings.insert(animation.timing_id.unwrap().to_string(), serde_json::json!({"durationMs":1250}));
+        native = Some(next);
+    }
+    let mut xml = slide_xml(&source, slide, native.as_deref())?;
+    let doc = Document::parse(&xml)?;
+    let mut ids = BTreeSet::new();
+    assert!(doc.descendants().filter(|node| node.has_tag_name((P, "cTn")))
+        .all(|node| ids.insert(node.attribute("id").unwrap())));
+    let mut edits = Vec::new();
+    super::patch_timing(doc.root_element(), &xml, &serde_json::to_string(&settings)?, &mut edits)?;
+    apply_effect_patches(&mut xml, edits);
+    let doc = Document::parse(&xml)?;
+    let reopened = read(doc.root_element());
+    assert_eq!(reopened.len(), kinds.len());
+    for (step, kind) in reopened.iter().zip(kinds) {
+        let effect = &step.effects[0];
+        assert_eq!((effect.kind, effect.duration_ms), (kind, 1250));
+        if matches!(kind, RiseIn | RiseOut | ArcIn | ArcOut) {
+            assert!(effect.trajectory.iter().any(|track| track.offset > 0.0 && track.span < 1.0));
+        }
+    }
+    assert_eq!(xml.matches("delay=\"1249\"").count(), kinds.len() / 2 + 1);
+    Ok(())
+}
+
+#[test]
+fn stretch_and_swivel_retime_every_native_track() -> Result<()> {
+    use AnimationDirection::*;
+    use ShowAnimationKind::*;
+    let source = crate::pptx::blank_deck()?;
+    let slide = "ppt/slides/slide1.xml";
+    for (kind, duration) in [
+        (StretchIn, 500), (StretchOut, 500), (SwivelIn, 5000), (SwivelOut, 5000),
+        (FadedSwivelIn, 2000), (FadedSwivelOut, 2000),
+    ] {
+        let (native, steps) = edit_structure(&source, slide, None, StructureChange::Add { target: 2, effect: kind })?;
+        let first = &steps[0].effects[0];
+        assert_eq!((first.kind, first.duration_ms), (kind, duration));
+        let id = first.timing_id.unwrap();
+        let mut xml = slide_xml(&source, slide, Some(&native))?;
+        let mut count = if matches!(kind, FadedSwivelIn | FadedSwivelOut) { 3 } else { 2 };
+        if matches!(kind, StretchIn | StretchOut) {
+            assert_eq!(first.stretch_edge, Some([0, 0]));
+            for direction in [Top, Right, Bottom, Left, Horizontal, Bottom] {
+                set_effect_direction(&mut xml, id, direction)?;
+                let doc = Document::parse(&xml)?;
+                let model = &read(doc.root_element())[0].effects[0];
+                assert_eq!(model.timing_id, Some(id));
+                assert_eq!(model.stretch_edge, direction.edge().or(Some([0, 0])));
+            }
+            count = 4;
+        }
+        let settings = serde_json::json!({id.to_string(): {"durationMs":1250}});
+        let doc = Document::parse(&xml)?;
+        let mut edits = Vec::new();
+        super::patch_timing(doc.root_element(), &xml, &settings.to_string(), &mut edits)?;
+        apply_effect_patches(&mut xml, edits);
+        assert_eq!(xml.matches("dur=\"1250\"").count(), count);
+        if matches!(kind, StretchOut | SwivelOut | FadedSwivelOut) {
+            assert!(xml.contains("delay=\"1249\""));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn crawl_and_peek_keep_direction_timing_and_visibility_on_all_sides() -> Result<()> {
+    use AnimationDirection::*;
+    use ShowAnimationKind::*;
+    let source = crate::pptx::blank_deck()?;
+    let slide = "ppt/slides/slide1.xml";
+    for kind in [CrawlIn, CrawlOut, PeekIn, PeekOut] {
+        let (native, steps) = edit_structure(&source, slide, None, StructureChange::Add { target: 2, effect: kind })?;
+        let first = &steps[0].effects[0];
+        let duration = if matches!(kind, CrawlIn | CrawlOut) { 5000 } else { 500 };
+        assert_eq!(first.duration_ms, duration);
+        assert_eq!(first.fly_edge, Some([0, 1]));
+        let id = first.timing_id.unwrap();
+        for direction in [Top, Right, Bottom, Left, TopLeft, TopRight, BottomRight, BottomLeft] {
+            let changed = edit_structure(&source, slide, Some(&native), StructureChange::Direction {
+                animation: id,
+                direction,
+            });
+            if matches!(kind, PeekIn | PeekOut) && matches!(direction, TopLeft | TopRight | BottomRight | BottomLeft) {
+                assert!(changed.is_err());
+                continue;
+            }
+            let (changed, steps) = changed?;
+            let motion = &steps[0].effects[0];
+            assert_eq!((motion.kind, motion.timing_id, motion.fly_edge), (kind, Some(id), direction.edge()));
+            let mut xml = slide_xml(&source, slide, Some(&changed))?;
+            let settings = serde_json::json!({id.to_string(): {"durationMs":1234}});
+            let doc = Document::parse(&xml)?;
+            let mut edits = Vec::new();
+            super::patch_timing(doc.root_element(), &xml, &settings.to_string(), &mut edits)?;
+            apply_effect_patches(&mut xml, edits);
+            assert_eq!(xml.matches("dur=\"1234\"").count(), 2);
+            assert_eq!(read(Document::parse(&xml)?.root_element())[0].effects[0].duration_ms, 1234);
+            if matches!(kind, CrawlOut | PeekOut) {
+                assert!(xml.contains("delay=\"1233\""));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn moving_click_steps_preserves_internal_timing_and_rejects_cross_step_references() -> Result<()> {
     let mut xml = format!(r#"<p:sld xmlns:p="{P}"/>"#);
