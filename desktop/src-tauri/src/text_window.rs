@@ -277,7 +277,8 @@ impl Draft {
                 return Err(CONFLICT.into());
             }
             drop(current);
-            tmp.persist(path).map_err(|e| format!("替换失败: {}", e.error))?;
+            tmp.persist(path)
+                .map_err(|e| format!("替换失败: {}", e.error))?;
         }
         Ok(())
     }
