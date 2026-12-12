@@ -50,8 +50,8 @@ import { SkillReferenceTokens } from "./SkillReferenceTokens.tsx";
  * 内部 max-w-4xl 居中，surface 植面 + 圆角 16 + 投影。
  *
  * - 上行：多行文本（透明背景无边框），Enter 发送 / Shift+Enter 换行，
- *   中文输入法组词中的 Enter 不发送；固定初始高度、随内容自动增长
- *   （上限后内部滚动），不暴露原生 resize 手柄；
+ *   中文输入法组词中的 Enter 不发送；主会话输入区固定高度，长内容内部滚动，
+ *   不暴露原生 resize 手柄；
  * - ↑/↓ 输入历史：空输入或浏览态下按 ↑ 回溯已发送的 prompt（再按 ↓
  *   前进 / 回到编辑中的草稿）——终端同款手感；
  * - / 命令面板：行首 `/`（顿号 `、` 归一）弹命令面板——内置命令
@@ -866,7 +866,7 @@ export function ChatInput({
     if (element === null) {
       return;
     }
-    if (isSingleLine) {
+    if (!compact || isSingleLine) {
       element.style.removeProperty("height");
       return;
     }
@@ -876,7 +876,7 @@ export function ChatInput({
       skillRailRef.current.style.visibility =
         element.scrollTop > 0 ? "hidden" : "";
     }
-  }, [isSingleLine]);
+  }, [compact, isSingleLine]);
 
   useEffect(() => {
     resizeTextarea();
@@ -884,14 +884,14 @@ export function ChatInput({
 
   useEffect(() => {
     const element = textareaRef.current;
-    if (element === null || isSingleLine) return;
+    if (element === null || !compact || isSingleLine) return;
     return observeAppearance(
       element.ownerDocument.documentElement,
       ({ fontChanged }) => {
         if (fontChanged) resizeTextarea();
       },
     );
-  }, [isSingleLine, resizeTextarea]);
+  }, [compact, isSingleLine, resizeTextarea]);
 
   const mentionOptions = useMemo(() => {
     if (mention === null) {
@@ -1867,7 +1867,7 @@ export function ChatInput({
             className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5 disabled:cursor-not-allowed disabled:opacity-60 ${
               compact
                 ? "max-h-24 min-h-7 w-full py-1"
-                : `max-h-40 min-h-[2.5rem] ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`
+                : `h-10 ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`
             }`}
           />
         </div>
