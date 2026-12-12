@@ -20,6 +20,8 @@ const editorThemeTokens = {
   ink: "--color-ink",
   muted: "--color-ink-mute",
   line: "--color-line",
+  "field-line": "--color-line-strong",
+  "arrow-color": "--color-ink-faint",
   "control-line": "--color-control-line",
   hover: "--color-surface-hover",
   selected: "--color-selected",

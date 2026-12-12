@@ -23,8 +23,11 @@ pub(crate) enum StructureChange {
         effect: ShowAnimationKind,
         motion_preset: Option<u32>,
     },
+    Reorder(Vec<u32>),
+    Copy { source: u32, targets: Vec<u32> },
     Remove(u32),
     ReplaceEffect {
+        motion_preset: Option<u32>,
         animation: u32,
         effect: ShowAnimationKind,
     },
@@ -312,17 +315,20 @@ pub(crate) fn edit_structure(
     match change {
         StructureChange::Add { target, effect } => add_animation(&mut xml, target, effect)?,
         StructureChange::AddMany { targets, effect, motion_preset } => {
-            let path = motion_preset.map(|id| {
-                ensure!(effect == ShowAnimationKind::MotionPath, "只有动作路径支持路径预设");
-                motion_presets().iter().find(|preset| preset.id == id).context("未知动作路径预设")
-            }).transpose()?;
+            let path = resolve_motion_preset(effect, motion_preset)?;
             for target in targets {
                 add_animation_with_preset(&mut xml, target, effect, path)?;
             }
         }
+        StructureChange::Copy { source, targets } => {
+            for target in targets {
+                copy_effect(&mut xml, source, target)?;
+            }
+        }
+        StructureChange::Reorder(order) => reorder_effects(&mut xml, &order)?,
         StructureChange::Remove(id) => remove_animation(&mut xml, id)?,
-        StructureChange::ReplaceEffect { animation, effect } => {
-            replace_effect(&mut xml, animation, effect)?
+        StructureChange::ReplaceEffect { animation, effect, motion_preset } => {
+            replace_effect(&mut xml, animation, effect, resolve_motion_preset(effect, motion_preset)?)?
         }
         StructureChange::Direction {
             animation,
@@ -744,6 +750,7 @@ fn timed_group(group: u32, condition: &str, effect: &str) -> String {
     )
 }
 
+#[cfg(test)]
 fn animation_effect(id: u32, target: u32, effect: ShowAnimationKind) -> String {
     animation_effect_with_preset(id, target, effect, None)
 }
@@ -1139,7 +1146,14 @@ fn remove_animation(xml: &mut String, id: u32) -> Result<()> {
     Ok(())
 }
 
-fn replace_effect(xml: &mut String, id: u32, kind: ShowAnimationKind) -> Result<()> {
+fn resolve_motion_preset(effect: ShowAnimationKind, motion_preset: Option<u32>) -> Result<Option<&'static MotionPreset>> {
+    motion_preset.map(|id| {
+        ensure!(effect == ShowAnimationKind::MotionPath, "只有动作路径支持路径预设");
+        motion_presets().iter().find(|preset| preset.id == id).context("未知动作路径预设")
+    }).transpose()
+}
+
+fn replace_effect(xml: &mut String, id: u32, kind: ShowAnimationKind, preset: Option<&MotionPreset>) -> Result<()> {
     let document = Document::parse(xml)?;
     let slide = document.root_element();
     let (timing, native) = animation_node(slide, id)?;
@@ -1205,7 +1219,7 @@ fn replace_effect(xml: &mut String, id: u32, kind: ShowAnimationKind) -> Result<
     let max = max_id(Some(timing));
     ensure!(max <= u32::MAX - 20, "已用尽动画编号");
     let target = target.parse()?;
-    let fresh = animation_effect(max + 1, target, kind).replacen(
+    let fresh = animation_effect_with_preset(max + 1, target, kind, preset).replacen(
         "<p:par>",
         &format!(r#"<p:par xmlns:p="{P}" xmlns:a="{}">"#, super::A),
         1,
@@ -1885,6 +1899,151 @@ fn set_speed(xml: &mut String, id: u32, changes: [Option<u32>; 2]) -> Result<()>
     Ok(())
 }
 
+fn wrap_effect(effect: Node<'_, '_>, native: String) -> String {
+    let mut prefix = "timing".to_string();
+    while effect.lookup_namespace_uri(Some(&prefix)).is_some() {
+        prefix.push('_');
+    }
+    let declarations = effect
+        .namespaces()
+        .filter(|ns| ns.name() != Some("xml"))
+        .map(|ns| {
+            let name = ns
+                .name()
+                .map_or_else(|| "xmlns".to_owned(), |prefix| format!("xmlns:{prefix}"));
+            format!(r#" {name}="{}""#, super::super::insert::escape(ns.uri()))
+        })
+        .collect::<String>();
+    format!(r#"<{prefix}:par xmlns:{prefix}="{P}"{declarations}>{native}</{prefix}:par>"#)
+}
+
+fn copy_effect(xml: &mut String, id: u32, target: u32) -> Result<()> {
+    let doc = Document::parse(xml)?;
+    let (timing, source) = animation_node(doc.root_element(), id)?;
+    let mut next = max_id(Some(timing));
+    let origin = source.range();
+    let mut markup = xml[origin.clone()].to_owned();
+    let mut patches = Vec::new();
+    let mut replace = |range: Range<usize>, value: String| {
+        patches.push((range.start-origin.start..range.end-origin.start, value));
+    };
+    let first = next.checked_add(1).context("已用尽动画编号")?;
+    replace(source.attribute_node("nodeType").context("缺少触发类型")?.range_value(), "clickEffect".into());
+    let mut targets = BTreeSet::new();
+    for node in source.descendants() {
+        ensure!(!node.has_tag_name((P,"tn")), "含内部引用的动画无法单独复制");
+        if node.has_tag_name((P,"cTn")) {
+            next = next.checked_add(1).context("已用尽动画编号")?;
+            replace(node.attribute_node("id").context("缺少计时编号")?.range_value(), next.to_string());
+        }
+        if node.has_tag_name((P,"spTgt")) {
+            ensure!(!node.children().any(|c| c.is_element()), "仅支持复制整对象动画");
+            let attr = node.attribute_node("spid").context("缺少动画对象")?;
+            targets.insert(attr.value());
+            replace(attr.range_value(), target.to_string());
+        }
+    }
+    ensure!(targets.len() == 1, "无法复制多对象动画");
+    apply_effect_patches(&mut markup, patches);
+    let wrapper = wrap_effect(source, markup);
+    insert_scheduled(xml, next, AnimationStart::SlideClick, wrapper)?;
+    register_shape_build(xml, first, target, false)
+}
+
+#[test]
+fn copied_animation_has_independent_timing_and_target() -> Result<()> {
+    let mut xml = slide_xml(&crate::pptx::blank_deck()?, "ppt/slides/slide1.xml", None)?;
+    add_animation(&mut xml, 2, ShowAnimationKind::ColorRevealIn)?;
+    let id = read(Document::parse(&xml)?.root_element())[0].effects[0].timing_id.unwrap();
+    copy_effect(&mut xml, id, 3)?;
+    let steps = read(Document::parse(&xml)?.root_element());
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].effects[0].target, 3);
+    assert_ne!(steps[1].effects[0].timing_id, Some(id));
+    assert_eq!(steps[1].effects[0].kind, steps[0].effects[0].kind);
+    Ok(())
+}
+
+fn reorder_effects(xml: &mut String, order: &[u32]) -> Result<()> {
+    let doc = Document::parse(xml)?;
+    let root = doc.root_element();
+    let timing = child(root, "timing").context("缺少动画时间线")?;
+    let steps = read(root);
+    let ids: BTreeSet<_> = order.iter().copied().collect();
+    ensure!(!ids.is_empty() && ids.len() == order.len(), "动画顺序重复或为空");
+    let mut slots = Vec::new();
+    let mut trigger = None;
+    for step in &steps {
+        for effect in &step.effects {
+            if let Some(id) = effect.timing_id.filter(|id| ids.contains(id)) {
+                ensure!(*trigger.get_or_insert(step.trigger) == step.trigger, "请在同一触发器内排序");
+                slots.push(id);
+            }
+        }
+    }
+    ensure!(slots.len() == order.len(), "动画列表已变化");
+    let mapping: BTreeMap<_, _> = slots.iter().copied().zip(order.iter().copied()).collect();
+    let nodes: BTreeMap<_, _> = timing.descendants()
+        .filter(|n| n.has_tag_name((P, "cTn")) && n.has_attribute("presetID"))
+        .filter_map(|n| Some((n.attribute("id")?.parse::<u32>().ok()?, n)))
+        .collect();
+    ensure!(ids.iter().all(|id| nodes.contains_key(id)), "动画标识无效");
+    let mut edits = Vec::new();
+    for (&old, &new) in &mapping {
+        if old == new { continue; }
+        let (slot, effect) = (nodes[&old], nodes[&new]);
+        let parent = slot.parent().context("动画缺少父节点")?;
+        let mut declarations = String::new();
+        for ns in effect.namespaces() {
+            if parent.lookup_namespace_uri(ns.name()) == Some(ns.uri()) { continue; }
+            let name = ns.name().map_or("xmlns".to_owned(), |p| format!("xmlns:{p}"));
+            let tag = &xml[effect.range().start..effect.range().start + xml[effect.range()].find('>').unwrap()];
+            if !tag.contains(&format!(" {name}=")) {
+                declarations.push_str(&format!(r#" {name}="{}""#, super::super::insert::escape(ns.uri())));
+            }
+        }
+        let origin = effect.range();
+        let mut markup = xml[origin.clone()].to_owned();
+        let kind = effect.attribute_node("nodeType").context("缺少动画类型")?.range_value();
+        markup.replace_range(kind.start - origin.start..kind.end - origin.start,
+            slot.attribute("nodeType").context("缺少动画类型")?);
+        markup.insert_str(markup.find('>').context("无效的动画节点")?, &declarations);
+        edits.push((slot.range(), markup));
+    }
+    for link in timing.descendants().filter(|n| n.has_tag_name((P, "tn"))) {
+        let Some(attr) = link.attribute_node("val") else { continue };
+        let Some(new) = attr.value().parse::<u32>().ok().and_then(|id| mapping.get(&id)) else { continue };
+        ensure!(!edits.iter().any(|(range, _)| range.contains(&link.range().start)),
+            "动画内部存在计时引用，无法安全排序");
+        edits.push((attr.range_value(), new.to_string()));
+    }
+    apply_effect_patches(xml, edits);
+    let updated = Document::parse(xml)?;
+    let actual: Vec<_> = read(updated.root_element()).into_iter()
+        .flat_map(|step| step.effects).filter_map(|effect| effect.timing_id)
+        .filter(|id| ids.contains(id)).collect();
+    ensure!(actual == order, "无法保留此页原生计时关系");
+    Ok(())
+}
+
+#[test]
+fn reorder_keeps_relative_slots_and_trigger_boundaries() -> Result<()> {
+    let mut xml = slide_xml(&crate::pptx::blank_deck()?, "ppt/slides/slide1.xml", None)?;
+    for target in 2..=4 { add_animation(&mut xml, target, ShowAnimationKind::FadeIn)?; }
+    let ids: Vec<_> = read(Document::parse(&xml)?.root_element()).into_iter()
+        .flat_map(|step| step.effects).filter_map(|effect| effect.timing_id).collect();
+    change_trigger(&mut xml, ids[1], AnimationStart::Relative(AnimationReference {
+        timing_id: ids[0], after_end: true,
+    }))?;
+    reorder_effects(&mut xml, &[ids[2], ids[0], ids[1]])?;
+    let steps = read(Document::parse(&xml)?.root_element());
+    assert_eq!(steps[0].effects[1].relative.unwrap().timing_id, ids[2]);
+    assert_eq!(steps[0].effects[0].target, 4);
+    change_trigger(&mut xml, ids[1], AnimationStart::ObjectClick(4))?;
+    assert!(reorder_effects(&mut xml, &[ids[1], ids[2]]).is_err());
+    Ok(())
+}
+
 fn move_click_step(xml: &mut String, id: u32, direction: StepDirection) -> Result<()> {
     let doc = Document::parse(xml)?;
     let (_, effect) = animation_node(doc.root_element(), id)?;
@@ -1964,22 +2123,7 @@ fn change_trigger(xml: &mut String, id: u32, start: AnimationStart) -> Result<()
             _ => "clickEffect",
         },
     );
-    let mut prefix = "timing".to_string();
-    while effect.lookup_namespace_uri(Some(&prefix)).is_some() {
-        prefix.push('_');
-    }
-    let declarations = effect
-        .namespaces()
-        .filter(|ns| ns.name() != Some("xml"))
-        .map(|ns| {
-            let name = ns
-                .name()
-                .map_or_else(|| "xmlns".to_owned(), |prefix| format!("xmlns:{prefix}"));
-            format!(r#" {name}="{}""#, super::super::insert::escape(ns.uri()))
-        })
-        .collect::<String>();
-    let effect =
-        format!(r#"<{prefix}:par xmlns:{prefix}="{P}"{declarations}>{native}</{prefix}:par>"#);
+    let effect = wrap_effect(effect, native);
     xml.replace_range(removal, "");
     insert_scheduled(xml, max, start, effect)
 }
@@ -2241,6 +2385,22 @@ fn all_powerpoint_motion_presets_reopen_with_native_id_path_and_timing() -> Resu
         assert_eq!(Some(&path.commands), super::motion_commands(&preset.path).as_ref());
         assert_eq!(effect.duration_ms, 2000);
         assert!(reopened[0].on_click);
+        let next = &presets[(index + 1) % presets.len()];
+        let (changed, _) = edit_structure(
+            &source, slide, Some(&native),
+            StructureChange::ReplaceEffect {
+                animation: effect.timing_id.unwrap(),
+                effect: ShowAnimationKind::MotionPath,
+                motion_preset: Some(next.id),
+            },
+        )?;
+        let replaced = restore_structure(&source, slide, Some(&changed))?;
+        assert_eq!(replaced.len(), 1);
+        let updated = &replaced[0].effects[0];
+        assert_eq!(updated.timing_id, effect.timing_id);
+        let path = updated.motion_path.as_ref().unwrap();
+        assert_eq!(path.preset_id, Some(next.id));
+        assert_eq!(Some(&path.commands), super::motion_commands(&next.path).as_ref());
     }
     Ok(())
 }
@@ -2315,7 +2475,7 @@ fn replacement_resets_iteration_and_preset_speed() -> Result<()> {
     let id = Document::parse(&xml)?.descendants().find(|n| n.has_attribute("presetID"))
         .unwrap().attribute("id").unwrap().parse()?;
     for kind in [ColorRevealIn, SpinnerIn, GlideIn, FadeIn] {
-        replace_effect(&mut xml, id, kind)?;
+        replace_effect(&mut xml, id, kind, None)?;
         let doc = Document::parse(&xml)?;
         let (_, node) = animation_node(doc.root_element(), id)?;
         assert_eq!(child(node, "iterate").is_some(), kind == ColorRevealIn);
@@ -2923,7 +3083,7 @@ fn replacing_effect_preserves_trigger_and_rejects_referenced_inner_nodes() -> Re
             after_end: true,
         }),
     )?;
-    replace_effect(&mut xml, anchor, ShowAnimationKind::FlyIn)?;
+    replace_effect(&mut xml, anchor, ShowAnimationKind::FlyIn, None)?;
     let document = Document::parse(&xml)?;
     let steps = read(document.root_element());
     assert_eq!(steps.len(), 1);
@@ -2948,7 +3108,7 @@ fn replacing_effect_preserves_trigger_and_rejects_referenced_inner_nodes() -> Re
     xml.insert_str(at, &condition);
     let before = xml.clone();
     assert!(
-        replace_effect(&mut xml, anchor, ShowAnimationKind::Appear)
+        replace_effect(&mut xml, anchor, ShowAnimationKind::Appear, None)
             .unwrap_err()
             .to_string()
             .contains("内部行为")

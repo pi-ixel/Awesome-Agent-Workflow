@@ -362,7 +362,7 @@ fn editor_disclosure_markers_share_one_global_size_rule() {
         selectors,
         [(
             "details > summary::marker".into(),
-            "font-size: calc(9 * var(--editor-icon-unit));".into()
+            r#"content: "";"#.into()
         )]
     );
 }
