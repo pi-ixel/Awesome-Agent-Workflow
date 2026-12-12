@@ -554,6 +554,9 @@ html.theme-warm {
   --color-file-database: #c96442;
   --color-file-docker: #de5241;
   --color-file-document: #8a8f98;
+  --color-file-executable: #7988e5;
+  --color-file-archive: #bc8a39;
+  --color-file-text: #6996ad;
   --color-file-eslint: #8372d6;
   --color-file-gemfile: #d55953;
   --color-file-git: #f05133;
@@ -563,7 +566,7 @@ html.theme-warm {
   --color-file-java: #b1731b;
   --color-file-javascript: #d4a017;
   --color-file-jest: #b16f79;
-  --color-file-json: #bf9c00;
+  --color-file-json: #9975cf;
   --color-file-makefile: #6a9e58;
   --color-file-markdown: #4099ff;
   --color-file-nodejs-alt: #528f4d;
@@ -579,7 +582,7 @@ html.theme-warm {
   --color-file-rust: #c76540;
   --color-file-snapcraft: #5a9e6f;
   --color-file-storybook: #db4d7b;
-  --color-file-svg: #a071c9;
+  --color-file-svg: #2aab91;
   --color-file-table: #4d8f6c;
   --color-file-typescript: #4484cb;
   --color-file-video: #e06c75;
@@ -846,6 +849,9 @@ html.theme-warm {
   --color-file-database: #bf5f3f;
   --color-file-docker: #d94a38;
   --color-file-document: #777b83;
+  --color-file-executable: #515fca;
+  --color-file-archive: #a27122;
+  --color-file-text: #507991;
   --color-file-eslint: #4b32c3;
   --color-file-gemfile: #cc342d;
   --color-file-git: #d8492e;
@@ -855,7 +861,7 @@ html.theme-warm {
   --color-file-java: #a96d18;
   --color-file-javascript: #9b7511;
   --color-file-jest: #99424f;
-  --color-file-json: #937800;
+  --color-file-json: #8060bd;
   --color-file-makefile: #5a864b;
   --color-file-markdown: #347ccf;
   --color-file-nodejs-alt: #43853d;
@@ -870,7 +876,7 @@ html.theme-warm {
   --color-file-rust: #c1542b;
   --color-file-snapcraft: #4c865e;
   --color-file-storybook: #d74373;
-  --color-file-svg: #9368b9;
+  --color-file-svg: #138875;
   --color-file-table: #1e7145;
   --color-file-typescript: #3178c6;
   --color-file-video: #be5c63;

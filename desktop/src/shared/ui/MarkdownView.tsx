@@ -1,3 +1,5 @@
+import { FileDisplayIcon } from "./file-icons/fileDisplay.tsx";
+import { resolveIconName } from "./file-icons/fileDisplayHelpers.ts";
 import { useHintImage, type ReadHintImage } from "./controls/hintImage.ts";
 import { TextLink } from "./TextLink.tsx";
 /**
@@ -65,7 +67,6 @@ import {
 import { basenameOf } from "../workspaceText.ts";
 import {
   CircleHelpIcon,
-  FileIcon,
   FolderGlyph,
   TriangleAlertIcon,
 } from "./icons.tsx";
@@ -604,7 +605,7 @@ function VerifiedReplyFile({
               {target?.kind === "directory" ? (
                 <FolderGlyph isExpanded={false} className="ui-icon-16 shrink-0 self-center" />
               ) : (
-                <FileIcon className="ui-icon-16 shrink-0 self-center" />
+                <FileDisplayIcon name={resolveIconName(reference.path)} className="ui-icon-16 shrink-0 self-center" />
               )}
               <span className="min-w-0 self-baseline">{linkLabel}</span>
             </>
@@ -1019,7 +1020,7 @@ function buildMarkdownComponents(options: {
               data-hint={reference.path}
               onClick={(event) => onOpenFile(reference.path, reference.line, event.currentTarget)}
             >
-              <FileIcon className="ui-icon-16 shrink-0 self-center" />
+              <FileDisplayIcon name={resolveIconName(reference.path)} className="ui-icon-16 shrink-0 self-center" />
               <span className="min-w-0 self-baseline">{label}</span>
             </TextLink>
           );

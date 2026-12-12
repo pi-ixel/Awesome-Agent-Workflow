@@ -1,115 +1,37 @@
-/**
- * 文件图标渲染组件：内联彩色 SVG（16 viewBox 文档线稿 + 类型 motif），
- * 按扩展名解析形状与品牌色（fileDisplayHelpers.ts）。不再请求
- * material-icons/*.svg 素材——此前 document.svg 兜底 404 的问题随 <img>
- * 链路一并移除；颜色直用品牌 hex，深浅主题都可读。
- */
 import { UiIcon } from "../UiIcon.tsx";
 import type { FileIconGlyph } from "./fileDisplayHelpers.ts";
 import { fileIconVariantFor } from "./fileDisplayHelpers.ts";
 
-/** 文档外框（16 viewBox）：通用文档轮廓。 */
-const DOC_OUTLINE_PATH =
-  "M4.5 1.5h4.586L12.5 4.914V13a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 3.5 13V3A1.5 1.5 0 0 1 5 1.5Z";
-const DOC_FOLD_PATH = "M9.25 1.75V5h3.25";
+// 标记只占折角下方，避免在小字号下依赖系统字体。
+const MARKS: Record<FileIconGlyph, string> = {
+  application: "M5.5 9.5h13v10h-13zM6 13h12",
+  code: "M9 11l-4 3.5L9 18m6-7 4 3.5-4 3.5m-2-8-2 9",
+  config: "M10 10Q8 10 8 12t-2 2q2 0 2 2t2 2m4-8q2 0 2 2t2 2q-2 0-2 2t-2 2",
+  markdown: "M6 18v-8l4 5 4-5v8M18 11v6m-1.6-1.5L18 17l1.6-1.5",
+  text: "M7 11h10M7 14.5h10M7 18h6",
+  image: "M6 18l4-6 3 4 2-3 3 5ZM16 10h.5",
+  audio:
+    "M10 17V10l7-1v7M10 17a2 1.5 0 1 1-4 0 2 1.5 0 1 1 4 0M17 16a2 1.5 0 1 1-4 0 2 1.5 0 1 1 4 0",
+  video: "M9 10v9l8-4.5Z",
+  archive: "M10 8h2m0 2h2m-4 2h2m0 2h2m-4 2h4v3h-4z",
+  lock: "M7 13h10v6H7zM9 13v-2a3 3 0 0 1 6 0v2",
+  docker: "M6 15h12q-4 7-12 0M8 12h.3m3 0h.3m3 0h.3M11.3 9h.3",
+  git: "M8 10v6a3 3 0 0 0 6 0v-2l3-3M7 10h2m7 0h2",
+  database: "M6 11a6 2 0 1 0 12 0 6 2 0 1 0-12 0v6a6 2 0 0 0 12 0v-6",
+};
 
-/** 类型 motif：画在文档内框（x≈5-11.5，y≈7-12.5）。 */
-function GlyphMotif({ glyph }: { readonly glyph: FileIconGlyph }) {
-  switch (glyph) {
-    case "code":
-      return (
-        <>
-          <path d="M7.6 8.4 6.1 9.9l1.5 1.5" />
-          <path d="m8.9 8.4 1.5 1.5-1.5 1.5" />
-        </>
-      );
-    case "config":
-      return (
-        <>
-          <path d="M7.3 8c-.7.2-1 .6-1 1.2 0 .8-.2 1.2-.8 1.4.6.2.8.6.8 1.4 0 .6.3 1 .8 1.2" />
-          <path d="M9.2 8c.7.2 1 .6 1 1.2 0 .8.2 1.2.8 1.4-.6.2-.8.6-.8 1.4 0 .6-.3 1-.8 1.2" />
-        </>
-      );
-    case "markdown":
-      return (
-        <>
-          <path d="M6 12V8.4l1.75 2.1 1.75-2.1V12" />
-          <path d="M11.4 8.4v3.4" />
-          <path d="m10.5 10.9.9.9.9-.9" />
-        </>
-      );
-    case "text":
-      return (
-        <>
-          <path d="M6 8.5h4.5" />
-          <path d="M6 10.25h4.5" />
-          <path d="M6 12h3" />
-        </>
-      );
-    case "image":
-      return (
-        <>
-          <circle cx="6.75" cy="8.4" r="0.9" />
-          <path d="m5.6 12.1 1.65-2.2 1.5 1.75 1-.9 1.65 1.85" />
-        </>
-      );
-    case "audio":
-      return (
-        <>
-          <path d="M8.25 8.4v3.2" />
-          <circle cx="7.1" cy="11.7" r="1.15" />
-          <path d="M8.25 8.4c.9.2 1.5.7 1.6 1.5" />
-        </>
-      );
-    case "video":
-      return (
-        <>
-          <rect x="5.9" y="8.2" width="4.7" height="3.9" rx="0.9" />
-          <path d="m8.9 9.4 1.1 1.25-1.1 1.25" />
-        </>
-      );
-    case "archive":
-      return (
-        <>
-          <path d="M6 8h4.5" />
-          <path d="M6 9.75h4.5" />
-          <path d="M8.25 9.75v1.1" />
-          <path d="M8.25 11.85h.01" />
-        </>
-      );
-    case "lock":
-      return (
-        <>
-          <rect x="6.15" y="9.9" width="4.2" height="2.7" rx="0.6" />
-          <path d="M7.1 9.9V9a1.15 1.15 0 0 1 2.3 0v.9" />
-        </>
-      );
-    case "docker":
-      return (
-        <>
-          <path d="M6 9.5h4.5v2.6H6Z" />
-          <path d="M6.9 9.5V8.5h2.7v1" />
-        </>
-      );
-    case "git":
-      return (
-        <>
-          <circle cx="6.9" cy="8.3" r="0.85" />
-          <circle cx="6.9" cy="11.9" r="0.85" />
-          <circle cx="10" cy="8.3" r="0.85" />
-          <path d="M6.9 9.15v1.9" />
-          <path d="M10 9.15c0 1.7-3.1 1.1-3.1 2.75" />
-        </>
-      );
-    case "database":
-      return (
-        <>
-          <ellipse cx="8.25" cy="8.5" rx="2.5" ry="0.9" />
-          <path d="M5.75 8.5v3.4c0 .5 1.12.9 2.5.9s2.5-.4 2.5-.9V8.5" />
-        </>
-      );
-  }
-}
+const LANGUAGE_MARKS: Record<string, string> = {
+  typescript: "M5 10h6m-3 0v8m10-8h-3a2 2 0 0 0 0 4h1a2 2 0 0 1 0 4h-3",
+  javascript:
+    "M10 10v6a2.5 2.5 0 0 1-5 0m13-6h-3a2 2 0 0 0 0 4h1a2 2 0 0 1 0 4h-3",
+  python: "M6 18v-8h3a2.5 2.5 0 0 1 0 5H6m7-3 2.5 5 2.5-5m-2.5 5-1.5 2",
+  rust: "M9 18v-8h4a2.2 2.2 0 0 1 0 4.4H9m3 0 4 4",
+  go: "M11 11a3.6 4 0 1 0 0 6v-3H9m5 1a2.4 3 0 1 0 4.8 0 2.4 3 0 1 0-4.8 0",
+  java: "M14 10v5a3 3 0 0 1-6 0M10 10h6",
+  css: "M10 10l-2 9m8-9-2 9M6 13h12M6 16h12",
+  console: "M6 11l4 3-4 3m6 1h6",
+  table: "M6 10h12v9H6zM6 14h12M11 10v9",
+};
 
 const FILLED_FILE_MARKS: Readonly<Partial<Record<string, string>>> = {
   excel:
@@ -129,32 +51,31 @@ export function FileDisplayIcon({
   readonly className?: string;
 }) {
   const variant = fileIconVariantFor(name);
-  const filledMark = FILLED_FILE_MARKS[name];
+  const filledMark =
+    Object.hasOwn(FILLED_FILE_MARKS, name) && FILLED_FILE_MARKS[name];
+  const language =
+    name === "react_ts" ? "typescript" : name === "react" ? "javascript" : name;
+  const mark = Object.hasOwn(LANGUAGE_MARKS, language)
+    ? LANGUAGE_MARKS[language]
+    : MARKS[variant.glyph];
   return (
-    <UiIcon
-      viewBox={filledMark ? "0 0 24 24" : "0 0 16 16"}
-      fill={filledMark ? variant.color : "none"}
-      stroke={filledMark ? undefined : variant.color}
-      strokeWidth={1.2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-    >
-      {filledMark ? (
-        <>
-          <path d="M5 2h9l7 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z" />
-          <g fill="var(--color-file-filled-mark)">
-            <path d="M14 2v5.5A1.5 1.5 0 0 0 15.5 9H21Z" opacity={0.55} />
-            <path d={filledMark} fillRule="evenodd" />
-          </g>
-        </>
-      ) : (
-        <>
-          <path d={DOC_OUTLINE_PATH} />
-          <path d={DOC_FOLD_PATH} />
-          <GlyphMotif glyph={variant.glyph} />
-        </>
-      )}
+    <UiIcon viewBox="0 0 24 24" fill={variant.color} className={className}>
+      <path d="M5 2h9l7 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z" />
+      <g fill="var(--color-file-filled-mark)">
+        <path d="M14 2v5.5A1.5 1.5 0 0 0 15.5 9H21Z" opacity={0.55} />
+        {filledMark ? (
+          <path d={filledMark} fillRule="evenodd" />
+        ) : (
+          <path
+            d={mark}
+            fill="none"
+            stroke="var(--color-file-filled-mark)"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+      </g>
     </UiIcon>
   );
 }
