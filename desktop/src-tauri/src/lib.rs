@@ -23,6 +23,7 @@ pub mod installer_ui;
 pub mod notification_links;
 mod panel_file_search;
 mod panel_files;
+mod text_window;
 mod panel_git;
 mod panel_git_runtime;
 mod resource_monitor;
@@ -97,6 +98,7 @@ pub fn run() {
         context
     };
     let builder = tauri::Builder::default()
+        .manage(text_window::Windows::default())
         .manage(panel_files::PanelWatchers::default())
         .manage(browser::host::BrowserHost::default())
         .manage(mcp_management::ProxyHost::default())
@@ -386,6 +388,7 @@ pub fn run() {
             marketplace::marketplace_install,
             marketplace::marketplace_discard,
             panel_files::panel_preview,
+            text_window::panel_window,
             panel_files::panel_save_markdown,
             panel_files::panel_watch,
             panel_files::panel_unwatch,

@@ -1,7 +1,9 @@
+import { dialogHost } from "../window/dialogs.ts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type {
   DocumentFileHost,
+  TextChunk,
   FileSearchPage,
   RemoteDocumentFileProvider,
 } from "../types.ts";
@@ -24,7 +26,31 @@ export function createDocumentFileHost(
     }
     return provider;
   };
+  const textWindow: DocumentFileHost["textWindow"] = isTauriEnv()
+    ? (path, action) => guardPanelRequest(isExiting, async () => {
+        const remote = isRemoteProjectPath(path) && (action.op === "read" || action.op === "begin")
+          ? await requireRemote().resolveBinarySource?.(path) : null;
+        if (isRemoteProjectPath(path) && remote === undefined)
+          throw new Error("远程文件服务不可用");
+        try {
+          return await invoke<TextChunk | null>("panel_window", { path, remote, action });
+        } catch (error) {
+          // 开发模式前端热更新时，旧进程可能还没有分段命令。仅初次探测可退回普通预览。
+          const message = error instanceof Error ? error.message : String(error);
+          if (action.op === "read" && action.offset === 0 && message === "Command panel_window not found")
+            return null;
+          throw error;
+        }
+      })
+    : undefined;
   return {
+    textWindow,
+    saveWindowCopy: textWindow && (async (path) => {
+      const destination = await dialogHost.saveFile({ filters: [], defaultPath: path.split(/[\\/]/).at(-1) ?? "copy.txt" });
+      if (!destination) return false;
+      await textWindow(path, {op:"save",destination});
+      return true;
+    }),
     fileClipboard: isTauriEnv()
       ? {
           read: () => invoke("read_file_clipboard"),

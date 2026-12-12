@@ -26,11 +26,14 @@ it("文件管理器经已注册的专用命令处理，不依赖未授权的通�
   };
   inspect(ast);
   expect(commands).toContain("panel_open_file_manager");
+  expect(commands).toContain("panel_window");
   const registration = readFileSync("src-tauri/src/lib.rs", "utf8");
   for (const command of commands.filter((name) => name.startsWith("panel_"))) {
     const module = command.startsWith("panel_file_search_")
       ? "panel_file_search"
-      : "panel_files";
+      : command === "panel_window"
+        ? "text_window"
+        : "panel_files";
     expect(registration).toContain(`${module}::${command}`);
   }
   expect(source).not.toMatch(/\bopenPath\s*\(/);

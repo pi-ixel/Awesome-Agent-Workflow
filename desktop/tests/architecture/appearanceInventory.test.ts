@@ -107,6 +107,7 @@ it("专用渲染库和 Canvas 由已接入公共外观设置的实现持有", ()
     "plugins/documents/ui/FilePreview.tsx",
     "plugins/documents/ui/FileTree.tsx",
     "plugins/documents/ui/MarkdownSourceEditor.tsx",
+    "plugins/documents/ui/WindowPreview.tsx",
     "plugins/documents/ui/markdownFind.ts",
     "plugins/project/usage/UsageSettings.tsx",
     "plugins/terminal/rendering/terminalLinks.ts",

@@ -270,6 +270,10 @@
     },
     "targets": []
   },
+  "plugins/documents/ui/WindowPreview.tsx": {
+    "definitions": { "内容与专用绘制": ["Block", "WindowPreview", "button"] },
+    "targets": []
+  },
   "plugins/documents/ui/file-tree/FileTreeList.tsx": {
     "definitions": {
       "导航与列表": [

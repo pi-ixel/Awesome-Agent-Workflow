@@ -1,3 +1,5 @@
+import { WindowPreview } from "./WindowPreview.tsx";
+import { inspect, imagePath, type WindowInfo } from "../files/textWindow.ts";
 import { MarkdownImageFallback } from "../../../shared/ui/markdown/MarkdownImage.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { UiIcon } from "../../../shared/ui/UiIcon.tsx";
@@ -431,12 +433,14 @@ export function FilePreview({
   const scope = useId();
   const notify = useFeedback();
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
+  const [revision, refreshWindow] = useState(0);
   const [result, setResult] = useState<{
     path: string;
     data?: Preview;
+    windowInfo?: WindowInfo;
     error?: string;
   }>({ path });
-  const currentResult: { data?: Preview; error?: string } =
+  const currentResult: { data?: Preview; windowInfo?: WindowInfo; error?: string } =
     result.path === path ? result : {};
   const initialAnnotation =
     documents.annotationNavigation.getState()?.annotation;
@@ -482,9 +486,34 @@ export function FilePreview({
         navigation.annotation.project === project
           ? navigation.nonce
           : null;
-      void documents
-        .preview(path)
+      const fetchPreview = async () => {
+        if (documents.textWindow && !imagePath.test(path)) {
+          const chunk = await documents.textWindow(path, { op: "read", offset: 0 });
+          if (!current || request !== generation) return;
+          if (chunk) {
+            const info = inspect(path, chunk);
+            if (!info) {
+              try {
+                return await documents.preview(path);
+              } catch (e) {
+                if (!/UTF-8|二进制|编码/.test(describeUnknownError(e))) throw e;
+                if (current && request === generation)
+                  setResult({path,windowInfo:{bytes:chunk.bytes,version:chunk.version,encoding:"gb18030",dirty:false,binary:/二进制/.test(describeUnknownError(e))}});
+                return;
+              }
+            }
+            if (info) {
+              setResult(previous => previous.path === path && previous.windowInfo
+                ? previous : {path,windowInfo:info});
+              return;
+            }
+          }
+        }
+        return documents.preview(path);
+      };
+      void fetchPreview()
         .then((data) => {
+          if (!data) return;
           if (current && request === generation) {
             if (/\.(md|markdown)$/i.test(path) && data.kind === "text")
               documents.editor.receive(path, data.content);
@@ -545,7 +574,7 @@ export function FilePreview({
       window.removeEventListener("focus", reload);
       unsubscribe();
     };
-  }, [documents, path, project, ownerProject]);
+  }, [documents, path, project, ownerProject, revision]);
 
   const safeError = currentResult.error
     ? getSafeErrorMessage(currentResult.error, path)
@@ -774,7 +803,10 @@ export function FilePreview({
     >
       {headerPortalTo ? createPortal(headerInner, headerPortalTo) : header}
       {markdown && document ? <MarkdownConflictActions documents={documents} path={path} /> : null}
-      {safeError && !document ? (
+      {currentResult.windowInfo && !dirty ? (
+        <WindowPreview key={path} documents={documents} path={path} info={currentResult.windowInfo}
+          reload={() => {setResult({path});refreshWindow(n=>n+1)}} />
+      ) : safeError && !document ? (
         <p
           role="alert"
           className={`break-words p-3 text-sm ${fileMissing ? "text-ink-subtlest" : "text-danger-ink"}`}

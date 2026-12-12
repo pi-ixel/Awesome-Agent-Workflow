@@ -91,6 +91,8 @@ export function createDocuments(
         else if (!disposed) runningDirectories -= 1;
       }
     },
+    textWindow: files.textWindow?.bind(files),
+    saveWindowCopy: files.saveWindowCopy?.bind(files),
     preview: (path) => read(() => files.preview(path)),
     async listWorkspaceFiles(project) {
       const root = project.trim();

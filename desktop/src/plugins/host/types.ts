@@ -22,6 +22,8 @@ export type {
   FileSearchSession,
   DirectoryResult,
   FilePreview,
+  TextChunk,
+  WindowAction,
   WatchPath,
   DocumentFileHost,
   RemoteDocumentFileProvider,

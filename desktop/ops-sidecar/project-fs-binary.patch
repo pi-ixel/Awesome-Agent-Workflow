@@ -10,7 +10,7 @@ index 6c5b03f..1193d56 100644
  	defaultProjectListLimit    = 2000
  	defaultProjectPreviewBytes = 512 * 1024
  	defaultProjectImageBytes   = 4 * 1024 * 1024
-@@ -260,6 +261,57 @@ func imageMimeForPath(p string) string {
+@@ -260,6 +261,77 @@ func imageMimeForPath(p string) string {
  	}
  }
  
@@ -18,6 +18,7 @@ index 6c5b03f..1193d56 100644
 +	var params struct {
 +		ConnectionID string `json:"connectionId"`
 +		Path         string `json:"path"`
++		Offset   *int64  `json:"offset,omitempty"`
 +		MaxBytes     int64  `json:"maxBytes,omitempty"`
 +	}
 +	if err := json.Unmarshal(req.Params, &params); err != nil ||
@@ -34,12 +35,13 @@ index 6c5b03f..1193d56 100644
 +	target := cleanRemotePath(params.Path)
 +	var content []byte
 +	unsupported := errors.New("目标不是普通文件或超过二进制预览上限")
++	var total, modified int64
 +	err := s.withProjectSFTP(params.ConnectionID, func(client *sftp.Client) error {
 +		info, err := client.Stat(target)
 +		if err != nil {
 +			return err
 +		}
-+		if !info.Mode().IsRegular() || info.Size() > limit {
++		if !info.Mode().IsRegular() || (params.Offset == nil && info.Size() > limit) {
 +			return unsupported
 +		}
 +		file, err := client.Open(target)
@@ -47,6 +49,21 @@ index 6c5b03f..1193d56 100644
 +			return err
 +		}
 +		defer file.Close()
++		if params.Offset != nil {
++			if *params.Offset < 0 || *params.Offset > info.Size() || limit > 64*1024 {
++				return unsupported
++			}
++			total, modified = info.Size(), info.ModTime().Unix()
++			content = make([]byte, min(limit, total-*params.Offset))
++			n, readErr := file.ReadAt(content, *params.Offset)
++			if n != len(content) {
++				return io.ErrUnexpectedEOF
++			}
++			if readErr != nil && !errors.Is(readErr, io.EOF) {
++				return readErr
++			}
++			return nil
++		}
 +		content, err = io.ReadAll(io.LimitReader(file, limit+1))
 +		if err != nil {
 +			return err
@@ -62,6 +79,9 @@ index 6c5b03f..1193d56 100644
 +	if err != nil {
 +		return classifyProjectFSError(req.ID, err), false
 +	}
++	if params.Offset != nil {
++		return okResponse(req.ID, map[string]any{"base64": base64.StdEncoding.EncodeToString(content), "total": total, "modified": modified}), false
++	}
 +	return okResponse(req.ID, map[string]any{"base64": base64.StdEncoding.EncodeToString(content), "bytes": len(content)}), false
 +}
 +
@@ -72,7 +92,7 @@ diff --git a/pkg/opssidecar/project_test.go b/pkg/opssidecar/project_test.go
 index 7e016aa..5b52546 100644
 --- a/pkg/opssidecar/project_test.go
 +++ b/pkg/opssidecar/project_test.go
-@@ -315,6 +315,30 @@ func TestProjectConnections_TOFU_Mismatch_And_MultiAccountIsolation(t *testing.T
+@@ -315,6 +315,36 @@ func TestProjectConnections_TOFU_Mismatch_And_MultiAccountIsolation(t *testing.T
  		t.Fatalf("expected unsupported error for binary file, got %+v", binResp)
  	}
  
@@ -82,6 +102,12 @@ index 7e016aa..5b52546 100644
 +	}))
 +	if binary["base64"] != "AAEC" || binary["bytes"] != float64(3) {
 +		t.Fatalf("expected all binary bytes, got %+v", binary)
++	}
++	part := mustDataMap(t, callRPC(t, svc, MethodProjectFSBinary, map[string]any{
++		"connectionId": aliceID, "path": binaryPath, "maxBytes": 1, "offset": 1,
++	}))
++	if part["base64"] != "AQ==" || part["total"] != float64(3) {
++		t.Fatalf("expected one byte at offset 1, got %+v", part)
 +	}
 +	for _, test := range []struct {
 +		connection, path string

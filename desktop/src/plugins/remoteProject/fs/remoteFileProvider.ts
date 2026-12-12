@@ -83,6 +83,7 @@ export function createRemoteDocumentFileProvider(
     async preview(path: string): Promise<FilePreview> {
       const target = resolveTarget(backend, path);
       const result = await backend.preview(target.connectionId, target.remotePath);
+      if (result.truncated) throw new Error("远程预览不完整，请使用分段查看");
       return {
         kind: result.kind,
         content: result.content,

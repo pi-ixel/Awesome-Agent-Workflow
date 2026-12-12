@@ -64,7 +64,25 @@ export interface RemoteGitProvider {
   diff(project: string, change: GitChange): Promise<GitDiff>;
 }
 
+export interface TextChunk {
+  offset: number;
+  bytes: number;
+  version: string;
+  content: string;
+  dirty: boolean;
+  edits: [number, number, string][];
+}
+
+export type WindowAction =
+  | { op: "read"; offset: number }
+  | { op: "begin"; version: string }
+  | { op: "edit"; start: number; end: number; text: string }
+  | { op: "undo" | "discard" }
+  | { op: "save"; destination?: string | null };
+
 export interface DocumentFileHost {
+  textWindow?(path: string, action: WindowAction): Promise<TextChunk | null>;
+  saveWindowCopy?(path: string): Promise<boolean>;
   readonly fileClipboard?: {
     read(): Promise<{
       readonly reference: string | null;
