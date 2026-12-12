@@ -1,4 +1,4 @@
-/* global change */
+/* global change, clearSelection, showPage, select, $, closeAnimationPanel, cmd, motionPresets, sheet, prepareShowObjectSequence */
 const assert = require("node:assert/strict");
 const { execFileSync, spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
@@ -620,12 +620,12 @@ async function run() {
       const labels = await canvas.evaluate(async () => {
         const labels = {};
         for (const kind of ["crawlIn","peekIn","crawlOut","peekOut"]) {
-          page = state.deck.slides.findIndex(s => s.show_animations[0]?.effects[0]?.kind === kind);
+          showPage(state.deck.slides.findIndex(s => s.show_animations[0]?.effects[0]?.kind === kind));
           openAnimations(state.deck.slides[page].show_animations[0].effects[0].timingId);
           labels[kind] = $("animationEffectDirection").options[0].text;
           closeAnimationPanel();
         }
-        page = 0;
+        showPage(0);
         let slide = state.deck.slides[0];
         const target = slide.show_animations[0].effects[0].target;
         async function edit(op, effect) {
