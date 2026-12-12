@@ -276,3 +276,34 @@ test("紧凑浮窗收起和展开时都不挂载宠物，回到普通会话后�
   await expect(host).toHaveAttribute("data-side-pane-full-view-host", "normal");
   await expect(pet).toBeVisible();
 });
+
+test("主会话输入框高度固定，长草稿在框内滚动", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?composer-pet");
+  const composer = page.locator(".composer-card");
+  const input = page.getByRole("textbox", { name: "消息输入框" });
+  await expect(input).toBeVisible();
+  const originalWidth = (await input.boundingBox())!.width;
+  for (const width of [1100, 440]) {
+    await page.setViewportSize({ width, height: 720 });
+    if (width === 440) {
+      await expect.poll(async () => (await input.boundingBox())!.width)
+        .toBeLessThan(originalWidth);
+    }
+    await expect(input).toHaveValue("");
+    const cardHeight = (await composer.boundingBox())!.height;
+    expect(cardHeight).toBeLessThan(130);
+    for (const draft of ["第一行\n第二行", "长草稿内容\n".repeat(50), ""]) {
+      await input.fill(draft);
+      await expect(input).toHaveCSS("height", "40px");
+      await expect.poll(async () => (await composer.boundingBox())!.height)
+        .toBeCloseTo(cardHeight, 0);
+      if (draft.length > 100) {
+        expect(await input.evaluate((node) => {
+          node.scrollTop = node.scrollHeight;
+          return node.scrollTop;
+        })).toBeGreaterThan(0);
+      }
+    }
+  }
+});
