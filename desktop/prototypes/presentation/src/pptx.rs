@@ -214,7 +214,9 @@ fn fixed_percentage(amount: &str) -> Result<u32> {
 }
 
 fn attr(n: Node<'_, '_>, key: &str) -> Result<f64> {
-    Ok(n.attribute(key).context("坐标缺失")?.parse()?)
+    let value: f64 = n.attribute(key).context("坐标缺失")?.parse()?;
+    ensure!(value.is_finite(), "坐标不是有限数值");
+    Ok(value)
 }
 fn part(z: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<String> {
     let mut out = String::new();
@@ -294,6 +296,16 @@ struct ParsedScene {
     graphic_slot_sources: std::collections::BTreeMap<u32, u32>,
     theme: std::sync::Arc<table_theme::SlideTheme>,
     transition_sound: Option<TransitionSound>,
+}
+
+fn unavailable_object(sp: Node<'_, '_>, reason: String) -> Option<UnavailableObject> {
+    let transform = named(sp, "xfrm").unwrap_or(sp);
+    let off = named(transform, "off")?;
+    let ext = named(transform, "ext")?;
+    let bounds = [attr(off, "x").ok()?, attr(off, "y").ok()?, attr(ext, "cx").ok()?, attr(ext, "cy").ok()?]
+        .map(|v| v / EMU_PER_PIXEL);
+    let rotation = transform.attribute("rot").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+    Some(UnavailableObject { bounds, reason, rotation: f64::from(rotation) / UNITS_PER_DEGREE })
 }
 
 fn read_scene(
@@ -403,318 +415,325 @@ fn read_scene(
     } else {
         Default::default()
     };
+    let mut unavailable = Vec::new();
     for (layer, sp) in objects.into_iter().enumerate() {
         if is_empty_graphic_slot(sp) {
             continue;
         }
         let mut warn = |reason: String| issues.push((id(path, sp).ok(), reason));
-        match sp.tag_name().name() {
-            "graphicFrame" if named(sp, "tbl").is_some() => {
-                tables.push(table::read(
-                    path,
-                    sp,
-                    layer,
-                    &theme,
-                    text_flows,
-                    &bullet_pictures,
-                    &picture_links,
-                )?);
-                continue;
-            }
-            "graphicFrame" if chart::reference(sp).is_some() => {
-                match chart::read_frame(z, path, sp, layer, &theme) {
-                    Ok(chart) => shapes.push(chart),
-                    Err(error) => warn(error.to_string()),
+        // 单个对象的导入错误不得中断整个页面，保留原始对象用于保存校验。
+        let imported = (|| -> Result<()> {
+            match sp.tag_name().name() {
+                "graphicFrame" if named(sp, "tbl").is_some() => {
+                    tables.push(table::read(
+                        path,
+                        sp,
+                        layer,
+                        &theme,
+                        text_flows,
+                        &bullet_pictures,
+                        &picture_links,
+                    ).context("表格无法显示")?);
+                    return Ok(());
                 }
-                continue;
+                "graphicFrame" if chart::reference(sp).is_some() => {
+                    shapes.push(chart::read_frame(z, path, sp, layer, &theme)?);
+                    return Ok(());
+                }
+                "sp" | "pic" | "cxnSp" => {}
+                other => anyhow::bail!("包含暂未呈现的对象 {other}"),
             }
-            "sp" | "pic" | "cxnSp" => {}
-            other => {
-                warn(format!("包含暂未呈现的对象 {other}"));
-                continue;
-            }
-        }
-        let media = media::kind(sp).map(|kind| {
-            let node = named(sp, "cNvPr")
-                .and_then(|prop| prop.attribute("id"))
-                .and_then(|id| timing.get(id).copied());
-            media::read(z, sp, kind, &media_links, node)
-        });
-        let inheritance = placeholder::Inheritance::resolve(
-            sp,
-            placeholder_layout.as_ref().map(Document::root_element),
-            placeholder_master.as_ref().map(Document::root_element),
-        );
-        let local_transform = named(sp, "xfrm");
-        let frames = || {
-            local_transform
-                .or_else(|| inheritance.is_none().then_some(sp))
-                .into_iter()
-                .chain(
-                    inheritance
-                        .iter()
-                        .flat_map(placeholder::Inheritance::frames),
-                )
-        };
-        let picture = if sp.tag_name().name() == "pic" {
-            let transform = local_transform
-                .or_else(|| inheritance.as_ref().and_then(|item| item.frames().next()));
-            match picture::read(sp, transform, &picture_links, &theme) {
-                Ok(p) => {
-                    if z.index_for_name(&p.part).is_none()
-                        && p.fallback_part
-                            .as_ref()
-                            .is_none_or(|part| z.index_for_name(part).is_none())
-                    {
-                        if media.is_some() {
-                            None
+            let media = media::kind(sp).map(|kind| {
+                let node = named(sp, "cNvPr")
+                    .and_then(|prop| prop.attribute("id"))
+                    .and_then(|id| timing.get(id).copied());
+                media::read(z, sp, kind, &media_links, node)
+            });
+            let inheritance = placeholder::Inheritance::resolve(
+                sp,
+                placeholder_layout.as_ref().map(Document::root_element),
+                placeholder_master.as_ref().map(Document::root_element),
+            );
+            let local_transform = named(sp, "xfrm");
+            let frames = || {
+                local_transform
+                    .or_else(|| inheritance.is_none().then_some(sp))
+                    .into_iter()
+                    .chain(
+                        inheritance
+                            .iter()
+                            .flat_map(placeholder::Inheritance::frames),
+                    )
+            };
+            let picture = if sp.tag_name().name() == "pic" {
+                let transform = local_transform
+                    .or_else(|| inheritance.as_ref().and_then(|item| item.frames().next()));
+                match picture::read(sp, transform, &picture_links, &theme) {
+                    Ok(p) => {
+                        if z.index_for_name(&p.part).is_none()
+                            && p.fallback_part
+                                .as_ref()
+                                .is_none_or(|part| z.index_for_name(part).is_none())
+                        {
+                            if media.is_some() {
+                                None
+                            } else {
+                                anyhow::bail!("图片资源不存在");
+                            }
                         } else {
-                            warn("图片资源不存在".into());
-                            continue;
+                            Some(p)
                         }
-                    } else {
-                        Some(p)
                     }
-                }
-                Err(_) if media.is_some() => None,
-                Err(e) => {
-                    warn(format!("图片暂不可编辑：{e}"));
-                    continue;
-                }
-            }
-        } else {
-            None
-        };
-        let offset = frames().find_map(|frame| named(frame, "off"));
-        let extent = frames().find_map(|frame| named(frame, "ext"));
-        let (Some(off), Some(ext)) = (offset, extent) else {
-            // 放映中空占位符不显示，原件中的占位符仍由版式管理。
-            if sp.has_tag_name((insert::P, "sp"))
-                && named(sp, "ph").is_some()
-                && !sp.descendants().any(|node| {
-                    node.has_tag_name("t") && node.text().is_some_and(|text| !text.is_empty())
-                })
-            {
-                continue;
-            }
-            warn("使用继承布局".into());
-            continue;
-        };
-        let transform = frames().next().unwrap_or(sp);
-        let ph = inheritance
-            .as_ref()
-            .map(|inherited| -> Result<Placeholder> {
-                Ok(Placeholder {
-                    paint: inherited.fill(sp, &theme),
-                    ..inherited.model(sp)?
-                })
-            })
-            .transpose()?;
-        let runs: Vec<_> = sp
-            .descendants()
-            .filter(|n| n.is_element() && n.tag_name().name() == "t")
-            .collect();
-        let style = named(sp, "rPr").or_else(|| named(sp, "defRPr"));
-        let textbox = named(sp, "cNvSpPr")
-            .and_then(|n| n.attribute("txBox"))
-            .is_some_and(|v| matches!(v, "1" | "true"));
-        let mut geometry_supported = true;
-        let geometry =
-            if (!textbox || named(sp, "spPr").is_some_and(geometry::empty_solid_stroke))
-                && picture.is_none()
-                && media.is_none()
-                && named(sp, "ph").is_none()
-            {
-                match geometry::read(
-                    sp,
-                    transform,
-                    !runs.is_empty(),
-                    &theme,
-                    matrix,
-                    false,
-                    &picture_links,
-                ) {
-                    Ok(model) => model,
-                    Err(error) => {
-                        warn(error.to_string());
-                        geometry_supported = false;
-                        None
+                    Err(_) if media.is_some() => None,
+                    Err(e) => {
+                        anyhow::bail!("图片暂不可编辑：{e}");
                     }
                 }
             } else {
                 None
             };
-        let is_line = geometry.as_ref().is_some_and(|g| g.kind.is_connector());
-        let text = runs
-            .iter()
-            .map(|n| n.text().unwrap_or(""))
-            .collect::<Vec<_>>()
-            .join("");
-        let shape_id = id(path, sp)?;
-        let seed_text =
-            geometry.as_ref().is_some_and(Geometry::has_text_region) || placeholder::seed_text(sp);
-        let style = style.or_else(|| {
-            if seed_text {
-                named(sp, "endParaRPr")
-            } else {
-                None
-            }
-        });
-        let mut paragraphs = rich_text::read(
-            sp,
-            defaults,
-            &theme,
-            seed_text,
-            inheritance.as_ref(),
-            &bullet_pictures,
-        );
-        if geometry.as_ref().is_some_and(|g| !g.has_text) {
-            paragraphs.clear();
-        }
-        let plain = paragraphs.len() == 1
-            && paragraphs[0].runs.len() == 1
-            && paragraphs[0].runs[0].editable;
-        let plain_flow =
-            (plain && !text_flows.contains(shape_id.as_str())).then(|| paragraphs.pop().unwrap());
-        let editable = geometry_supported && (picture.is_some()
-            || media.is_some()
-            || geometry.is_some()
-            || (ph.is_some() && seed_text && plain_flow.is_some())
-            || if paragraphs.is_empty() {
-                runs.len() == 1
-            } else {
-                paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.editable)
-            });
-        use show_action::Trigger;
-        let show_action = show_action::read(sp, &action_targets, Trigger::Click);
-        let show_hover_action = show_action::read(sp, &action_targets, Trigger::Hover);
-        let can_edit_actions = !template && media.is_none() && !is_line;
-        let can_edit_show_action = can_edit_actions
-            && (show_action.is_some() || !show_action::has_link(sp, Trigger::Click));
-        let can_edit_show_hover_action = can_edit_actions
-            && (show_hover_action.is_some() || !show_action::has_link(sp, Trigger::Hover));
-        let mut shape = Shape {
-            covered_content: false,
-            id: shape_id,
-            show_action,
-            can_edit_show_action,
-            show_action_version: 0,
-            show_hover_action,
-            can_edit_show_hover_action,
-            show_hover_action_version: 0,
-            textbox,
-            textbox_body: textbox.then(|| geometry::read_text_body(sp)),
-            text_anchor_version: 0,
-            text_orientation_version: 0,
-            text_rotation_version: 0,
-            text_upright_version: 0,
-            text_anchor_center_version: 0,
-            text_edge_paragraph_spacing_version: 0,
-            text_overflow_version: 0,
-            text_columns_version: 0,
-            text_body_layout: (textbox
-                || ph.is_some()
-                || geometry
-                    .as_ref()
-                    .is_some_and(|geometry| geometry.text_body.is_some()))
-            .then(|| geometry::text_body_node(sp).and_then(geometry::text_layout))
-            .flatten(),
-            text_body_layout_version: 0,
-            has_geometry_text_anchor: geometry.as_ref().is_some_and(|g| g.text_body.is_some())
-                && geometry::text_body_node(sp).is_some(),
-            placeholder: ph,
-            name: named(sp, "cNvPr")
-                .and_then(|n| n.attribute("name"))
-                .unwrap_or_default()
-                .into(),
-            name_version: 0,
-            layer,
-            cell: None,
-            picture,
-            media,
-            chart: None,
-            geometry,
-            endpoints: None,
-            endpoints_version: 0,
-            straight_frame: None,
-            connections: [None; 2],
-            connections_version: 0,
-            ports: Vec::new(),
-            route_version: 0,
-            fill_version: 0,
-            stroke_version: 0,
-            arrow_versions: [0; 2],
-            text,
-            paragraphs,
-            has_text_flow: false,
-            plain_flow,
-            x: attr(off, "x")? / 9525.,
-            y: attr(off, "y")? / 9525.,
-            w: attr(ext, "cx")? / 9525.,
-            h: attr(ext, "cy")? / 9525.,
-            size: style
-                .and_then(|s| s.attribute("sz"))
-                .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(1800.)
-                / 75.,
-            font: style
-                .and_then(|s| named(s, "latin"))
-                .and_then(|n| n.attribute("typeface"))
-                .and_then(|face| theme.latin_font(face))
-                .unwrap_or("Microsoft YaHei")
-                .into(),
-            color: style
-                .and_then(text_color)
-                .map(|s| color(s, "#000000"))
-                .unwrap_or_else(|| "#000000".into()),
-            editable,
-            version: 0,
-            color_version: 0,
-            geometry_versions: [0; 4],
-            rotation: (transform.attribute("rot").unwrap_or("0").parse::<i32>()? as f64 / 60000.)
-                .rem_euclid(360.),
-            rotation_version: 0,
-            text_flips: ["flipH", "flipV"]
-                .map(|key| matches!(transform.attribute(key), Some("1" | "true"))),
-            can_color: false,
-        };
-        if shape.paragraphs.is_empty() {
-            shape.can_color =
-                (!seed_text || !runs.is_empty()) && style.and_then(text_color).is_some();
-        } else {
-            shape.refresh_text();
-        }
-        if is_line {
-            shape.connections = geometry::connections(sp)?;
-            let g = shape.geometry.as_mut().unwrap();
-            let points = line_points(
-                [shape.x, shape.y, shape.w, shape.h],
-                g.flip_h,
-                g.flip_v,
-                shape.rotation,
-            );
-            g.flip_h = false;
-            g.flip_v = false;
-            if g.route.is_none() {
-                if shape.rotation != 0. {
-                    shape.straight_frame = Some(StraightFrame {
-                        bounds: [shape.x, shape.y, shape.w, shape.h]
-                            .map(|value| (value * EMU_PER_PIXEL).round() as i64),
-                        rotation: (shape.rotation * UNITS_PER_DEGREE).round() as i32,
-                        flips: shape.text_flips,
-                    });
+            let offset = frames().find_map(|frame| named(frame, "off"));
+            let extent = frames().find_map(|frame| named(frame, "ext"));
+            let (Some(off), Some(ext)) = (offset, extent) else {
+                // 放映中空占位符不显示，原件中的占位符仍由版式管理。
+                if sp.has_tag_name((insert::P, "sp"))
+                    && named(sp, "ph").is_some()
+                    && !sp.descendants().any(|node| {
+                        node.has_tag_name("t") && node.text().is_some_and(|text| !text.is_empty())
+                    })
+                {
+                    return Ok(());
                 }
-                shape.rotation = 0.;
+                warn("使用继承布局".into());
+                return Ok(());
+            };
+            let transform = frames().next().unwrap_or(sp);
+            let ph = inheritance
+                .as_ref()
+                .map(|inherited| -> Result<Placeholder> {
+                    Ok(Placeholder {
+                        paint: inherited.fill(sp, &theme),
+                        ..inherited.model(sp)?
+                    })
+                })
+                .transpose()?;
+            let runs: Vec<_> = sp
+                .descendants()
+                .filter(|n| n.is_element() && n.tag_name().name() == "t")
+                .collect();
+            let style = named(sp, "rPr").or_else(|| named(sp, "defRPr"));
+            let textbox = named(sp, "cNvSpPr")
+                .and_then(|n| n.attribute("txBox"))
+                .is_some_and(|v| matches!(v, "1" | "true"));
+            let mut geometry_supported = true;
+            let geometry =
+                if (!textbox || named(sp, "spPr").is_some_and(geometry::empty_solid_stroke))
+                    && picture.is_none()
+                    && media.is_none()
+                    && named(sp, "ph").is_none()
+                {
+                    match geometry::read(
+                        sp,
+                        transform,
+                        !runs.is_empty(),
+                        &theme,
+                        matrix,
+                        false,
+                        &picture_links,
+                    ) {
+                        Ok(model) => model,
+                        Err(error) => {
+                            if runs.is_empty() {
+                                return Err(error);
+                            }
+                            warn(error.to_string());
+                            geometry_supported = false;
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+            let is_line = geometry.as_ref().is_some_and(|g| g.kind.is_connector());
+            let text = runs
+                .iter()
+                .map(|n| n.text().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join("");
+            let shape_id = id(path, sp)?;
+            let seed_text =
+                geometry.as_ref().is_some_and(Geometry::has_text_region) || placeholder::seed_text(sp);
+            let style = style.or_else(|| {
+                if seed_text {
+                    named(sp, "endParaRPr")
+                } else {
+                    None
+                }
+            });
+            let mut paragraphs = rich_text::read(
+                sp,
+                defaults,
+                &theme,
+                seed_text,
+                inheritance.as_ref(),
+                &bullet_pictures,
+            );
+            if geometry.as_ref().is_some_and(|g| !g.has_text) {
+                paragraphs.clear();
             }
-            shape.set_endpoints(points, 0);
-            if !template
-                && named(sp, "prstGeom").and_then(|node| node.attribute("prst")) == Some("line")
-            {
-                shape.ports = vec![[-0.5, -0.5], [0.5, 0.5]];
+            let plain = paragraphs.len() == 1
+                && paragraphs[0].runs.len() == 1
+                && paragraphs[0].runs[0].editable;
+            let plain_flow =
+                (plain && !text_flows.contains(shape_id.as_str())).then(|| paragraphs.pop().unwrap());
+            let editable = geometry_supported && (picture.is_some()
+                || media.is_some()
+                || geometry.is_some()
+                || (ph.is_some() && seed_text && plain_flow.is_some())
+                || if paragraphs.is_empty() {
+                    runs.len() == 1
+                } else {
+                    paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.editable)
+                });
+            use show_action::Trigger;
+            let show_action = show_action::read(sp, &action_targets, Trigger::Click);
+            let show_hover_action = show_action::read(sp, &action_targets, Trigger::Hover);
+            let can_edit_actions = !template && media.is_none() && !is_line;
+            let can_edit_show_action = can_edit_actions
+                && (show_action.is_some() || !show_action::has_link(sp, Trigger::Click));
+            let can_edit_show_hover_action = can_edit_actions
+                && (show_hover_action.is_some() || !show_action::has_link(sp, Trigger::Hover));
+            let mut shape = Shape {
+                covered_content: false,
+                id: shape_id,
+                show_action,
+                can_edit_show_action,
+                show_action_version: 0,
+                show_hover_action,
+                can_edit_show_hover_action,
+                show_hover_action_version: 0,
+                textbox,
+                textbox_body: textbox.then(|| geometry::read_text_body(sp)),
+                text_anchor_version: 0,
+                text_orientation_version: 0,
+                text_rotation_version: 0,
+                text_upright_version: 0,
+                text_anchor_center_version: 0,
+                text_edge_paragraph_spacing_version: 0,
+                text_overflow_version: 0,
+                text_columns_version: 0,
+                text_body_layout: (textbox
+                    || ph.is_some()
+                    || geometry
+                        .as_ref()
+                        .is_some_and(|geometry| geometry.text_body.is_some()))
+                .then(|| geometry::text_body_node(sp).and_then(geometry::text_layout))
+                .flatten(),
+                text_body_layout_version: 0,
+                has_geometry_text_anchor: geometry.as_ref().is_some_and(|g| g.text_body.is_some())
+                    && geometry::text_body_node(sp).is_some(),
+                placeholder: ph,
+                name: named(sp, "cNvPr")
+                    .and_then(|n| n.attribute("name"))
+                    .unwrap_or_default()
+                    .into(),
+                name_version: 0,
+                layer,
+                cell: None,
+                picture,
+                media,
+                chart: None,
+                geometry,
+                endpoints: None,
+                endpoints_version: 0,
+                straight_frame: None,
+                connections: [None; 2],
+                connections_version: 0,
+                ports: Vec::new(),
+                route_version: 0,
+                fill_version: 0,
+                stroke_version: 0,
+                arrow_versions: [0; 2],
+                text,
+                paragraphs,
+                has_text_flow: false,
+                plain_flow,
+                x: attr(off, "x")? / 9525.,
+                y: attr(off, "y")? / 9525.,
+                w: attr(ext, "cx")? / 9525.,
+                h: attr(ext, "cy")? / 9525.,
+                size: style
+                    .and_then(|s| s.attribute("sz"))
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .unwrap_or(1800.)
+                    / 75.,
+                font: style
+                    .and_then(|s| named(s, "latin"))
+                    .and_then(|n| n.attribute("typeface"))
+                    .and_then(|face| theme.latin_font(face))
+                    .unwrap_or("Microsoft YaHei")
+                    .into(),
+                color: style
+                    .and_then(text_color)
+                    .map(|s| color(s, "#000000"))
+                    .unwrap_or_else(|| "#000000".into()),
+                editable,
+                version: 0,
+                color_version: 0,
+                geometry_versions: [0; 4],
+                rotation: (transform.attribute("rot").unwrap_or("0").parse::<i32>()? as f64 / 60000.)
+                    .rem_euclid(360.),
+                rotation_version: 0,
+                text_flips: ["flipH", "flipV"]
+                    .map(|key| matches!(transform.attribute(key), Some("1" | "true"))),
+                can_color: false,
+            };
+            if shape.paragraphs.is_empty() {
+                shape.can_color =
+                    (!seed_text || !runs.is_empty()) && style.and_then(text_color).is_some();
+            } else {
+                shape.refresh_text();
+            }
+            if is_line {
+                shape.connections = geometry::connections(sp)?;
+                let g = shape.geometry.as_mut().unwrap();
+                let points = line_points(
+                    [shape.x, shape.y, shape.w, shape.h],
+                    g.flip_h,
+                    g.flip_v,
+                    shape.rotation,
+                );
+                g.flip_h = false;
+                g.flip_v = false;
+                if g.route.is_none() {
+                    if shape.rotation != 0. {
+                        shape.straight_frame = Some(StraightFrame {
+                            bounds: [shape.x, shape.y, shape.w, shape.h]
+                                .map(|value| (value * EMU_PER_PIXEL).round() as i64),
+                            rotation: (shape.rotation * UNITS_PER_DEGREE).round() as i32,
+                            flips: shape.text_flips,
+                        });
+                    }
+                    shape.rotation = 0.;
+                }
+                shape.set_endpoints(points, 0);
+                if !template
+                    && named(sp, "prstGeom").and_then(|node| node.attribute("prst")) == Some("line")
+                {
+                    shape.ports = vec![[-0.5, -0.5], [0.5, 0.5]];
+                }
+            }
+            shape.update_ports();
+            shapes.push(shape);
+            Ok(())
+        })();
+        if let Err(error) = imported {
+            let reason = format!("{error:#}");
+            warn(reason.clone());
+            if let Some(object) = unavailable_object(sp, reason) {
+                unavailable.push(object);
             }
         }
-        shape.update_ports();
-        shapes.push(shape);
     }
     other_placeholder_indices.retain(|index| {
         !shapes
@@ -729,6 +748,7 @@ fn read_scene(
     });
     Ok(ParsedScene {
         scene: TemplateScene {
+            unavailable,
             shapes,
             tables,
             grouping,
@@ -1654,7 +1674,7 @@ fn template_scene(
     )
     .ok()?
     .scene;
-    if scene.shapes.is_empty() && scene.tables.is_empty() {
+    if scene.shapes.is_empty() && scene.tables.is_empty() && scene.unavailable.is_empty() {
         return None;
     }
     Some(scene)
@@ -1727,6 +1747,7 @@ pub fn read(bytes: &[u8], text_flows: &std::collections::BTreeSet<&str>) -> Resu
         let ParsedScene {
             scene:
                 TemplateScene {
+                    unavailable,
                     shapes,
                     tables,
                     grouping,
@@ -1771,6 +1792,7 @@ pub fn read(bytes: &[u8], text_flows: &std::collections::BTreeSet<&str>) -> Resu
             None => (None, None, None, None),
         };
         let mut slide = Slide {
+            unavailable,
             appearance: layout::page_appearance(&mut z, &path, d.root_element(), Some(&theme)),
             id: path,
             theme: theme_part,

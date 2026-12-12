@@ -151,7 +151,7 @@
         const editingText = inline || (field && Number.isInteger(field.selectionStart));
         const onCanvas = canvas.contains(event.target);
         if (!thumbnail && !onCanvas && !editingText) return;
-        const editorLocked = readOnly || agentEditing || !!state.deck.warnings.length;
+        const editorLocked = readOnly || agentEditing;
         const registered = new Map();
         const id = crypto.randomUUID();
         const separator = { type: "separator" };
@@ -554,7 +554,7 @@
 
     function homeTextTarget() {
       const shape = state && objects(state.deck.slides[page]).find((item) => item.id === selected);
-      if (!shape?.editable || !(shape.paragraphs || shape.plainFlow) || state.deck.warnings.length) return null;
+      if (!shape?.editable || !(shape.paragraphs || shape.plainFlow)) return null;
       const paragraphs = shape.paragraphs ?? [shape.plainFlow];
       const range = homeTextRange?.id === shape.id && homeTextRange.version === shape.version ? homeTextRange : null;
       const text = paragraphs.map(({ runs }) => runs.map((run) => run.text).join("")).join("\n");
@@ -1736,7 +1736,7 @@
         input.step = "any";
         if (index === 2 || index === 3) input.min = "0.001";
         input.value = String(Number((index < 4 ? initial[index] * 2.54 / 96 : initial[index]).toFixed(3)));
-        input.disabled = !shape.editable || agentEditing || !!state.deck.warnings.length;
+        input.disabled = !shape.editable || agentEditing;
         label.append(name + (index < 4 ? "（cm）" : "（°）"), input);
         form.append(label);
         return input;

@@ -20,6 +20,7 @@ try {
         $cell.Shape.Fill.ForeColor.RGB=0xECE8DD
         $cell.Shape.TextFrame.TextRange.Font.Color.RGB=0x302010
     }
+    $page.Shapes.AddTextbox(1,72,16,300,48).TextFrame.TextRange.Text = '同页标题'
     $deck.SaveAs($modern,24)
 } finally { $deck.Close() }
 $original=$modern
@@ -44,3 +45,36 @@ try {
     if ($table.Rows.Count -ne 3 -or $table.Columns.Count -ne 3 -or $table.Rows.Item(1).Height -ne 60 -or $table.Columns.Item(2).Width -ne 160) {throw '行列尺寸变化'}
     "$saved 已独立确认目标格、空白格、邻格、合并区和行列尺寸。"
 } finally { $deck.Close() }
+
+# 只改副本的表格 XML，模拟零行高和无列定义，检查原件、界面和真实保存结果。
+foreach ($mode in 'table-auto','table-unavailable') {
+    $copy = Join-Path $dir "$mode.pptx"
+    Copy-Item -LiteralPath $original -Destination $copy
+    $zip = [IO.Compression.ZipFile]::Open($copy,'Update')
+    try {
+        $part = $zip.GetEntry('ppt/slides/slide1.xml')
+        $xml = [xml]::new()
+        $stream = $part.Open()
+        try { $xml.Load($stream) } finally { $stream.Dispose() }
+        $ns = [Xml.XmlNamespaceManager]::new($xml.NameTable)
+        $ns.AddNamespace('a','http://schemas.openxmlformats.org/drawingml/2006/main')
+        if ($mode -eq 'table-auto') {
+            $xml.SelectSingleNode('//a:tbl/a:tr[2]', $ns).SetAttribute('h','0')
+        } else {
+            $xml.SelectSingleNode('//a:tbl/a:tblGrid', $ns).RemoveAll()
+        }
+        $stream = $part.Open()
+        try { $stream.SetLength(0); $xml.Save($stream) } finally { $stream.Dispose() }
+    } finally { $zip.Dispose() }
+    $run = node (Join-Path $PSScriptRoot 'verify-desktop-editor.cjs') $copy $edge "--$mode"
+    if ($LASTEXITCODE) { throw "表格兼容性验证失败 $mode" }
+    $saved = ($run | ConvertFrom-Json).sample
+    $deck = $app.Presentations.Open($saved,-1,0,0)
+    try {
+        $page = $deck.Slides.Item(1)
+        if ($mode -eq 'table-auto') {
+            if ($page.Shapes.Item('交付表格').Table.Rows.Item(2).Height -ne 60) { throw '手动行高未写回' }
+        } elseif ($page.Shapes.Item(2).TextFrame.TextRange.Text -ne '同页更新') { throw '异常表格阻止了同页文字保存' }
+        "$mode 已通过 PowerPoint 重开验证"
+    } finally { $deck.Close() }
+}

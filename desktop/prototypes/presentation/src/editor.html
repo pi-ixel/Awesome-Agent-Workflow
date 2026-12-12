@@ -2585,6 +2585,16 @@
       position: absolute;
       pointer-events: none;
     }
+    .unavailable-object {
+      position: absolute;
+      display: grid;
+      place-content: center;
+      color: var(--editor-muted);
+      border: 1px dashed currentColor;
+      font-size: 1.5cqw;
+      overflow: hidden;
+      pointer-events: none;
+    }
     .shape [data-inline-text] {
       outline: none;
       box-shadow: none;
@@ -4795,6 +4805,10 @@
     let notesPreviewKey = "";
     const pictures = new Map();
     function loadPicture(image) {
+      image.addEventListener("error", () => {
+        image.alt = "无法显示该图片";
+        image.classList.add("unavailable-object");
+      }, { once: true });
       const asset = image.dataset.asset;
       if (!pictures.has(asset)) {
         pictures.set(
@@ -18928,6 +18942,13 @@
       textFitTargets,
     ) {
       const d = state.deck;
+      for (const object of slide.unavailable ?? []) {
+        const placeholder = document.createElement("div");
+        placeholder.className = "unavailable-object";
+        placeholder.textContent = object.reason;
+        Object.assign(placeholder.style, shapeBox(object.bounds, object.rotation, d));
+        el.append(placeholder);
+      }
       const slideshow = viewMode === "slideshow";
       const templateSlideshow = viewMode === "templateSlideshow";
       const showActions = slideshow || templateSlideshow;
@@ -19352,8 +19373,7 @@
           (s.textboxBody ||
             s.geometry?.textBody ||
             textPlaceholder?.text_body ||
-            (s.cell?.orientation && s.cell.orientation !== "horz")) &&
-          document.createElement("div");
+            (s.cell?.orientation && s.cell.orientation !== "horz")) ? document.createElement("div") : null;
         if (
           interactive &&
           textPlaceholder &&
@@ -21434,6 +21454,21 @@
         editor.append(group);
         return;
       }
+      const heightLabel = document.createElement("label");
+      heightLabel.textContent = "行高（pt）";
+      const height = document.createElement("input");
+      height.type = "number";
+      height.min = "0.01";
+      height.step = "any";
+      height.required = true;
+      const bottom = table.rows[row + 1]?.[0].y ?? table.bounds[1] + table.bounds[3];
+      height.value = String(Number(((bottom - cell.y) * 0.75).toFixed(2)));
+      height.onchange = action(async () => {
+        if (height.reportValidity())
+          await apply({ kind: "resizeRow", row: row + 1, height: Math.round(height.valueAsNumber * 12700) }, [0, 0]);
+      });
+      heightLabel.append(height);
+      group.append(heightLabel);
       for (const [label, kind, at, offset, enabled] of [
         ["上方插入行", "insertRow", row + 1, [1, 0], true],
         ["下方插入行", "insertRow", row + 2, [0, 0], true],

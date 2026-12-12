@@ -38381,10 +38381,7 @@ async function run() {
       await cells.filter({ hasText: "已验收 & 复核" }).waitFor();
       await page.locator("#undo").click();
       await target.waitFor();
-      await page
-        .locator("#history")
-        .getByRole("button", { name: "重做" })
-        .click();
+      await page.locator("#redo").click();
       await cells.filter({ hasText: "已验收 & 复核" }).waitFor();
       const cli = (...args) =>
         JSON.parse(

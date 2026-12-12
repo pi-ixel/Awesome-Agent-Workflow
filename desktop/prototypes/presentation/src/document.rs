@@ -9405,6 +9405,8 @@ pub struct Slide {
     #[serde(serialize_with = "serialize_visible_shapes")]
     pub shapes: Vec<Shape>,
     pub tables: Vec<Table>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<UnavailableObject>,
     #[serde(flatten)]
     pub grouping: Grouping,
     pub grouping_version: u64,
@@ -9777,9 +9779,18 @@ pub struct SlideLayout {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct UnavailableObject {
+    pub bounds: [f64; 4],
+    pub reason: String,
+    pub rotation: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct TemplateScene {
     pub shapes: Vec<Shape>,
     pub tables: Vec<Table>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<UnavailableObject>,
     #[serde(flatten)]
     pub grouping: Grouping,
 }
