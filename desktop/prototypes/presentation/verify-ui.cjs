@@ -37922,7 +37922,10 @@ async function run() {
       const rich = page.locator("#canvas .shape").first();
       const inline = page.locator("#canvas [data-inline-text]");
       const format = async (key, start, end) => {
-        await inline.evaluate((field, [start, end]) => field.setSelectionRange(start, end), [start, end]);
+        await inline.evaluate((field, [start, end]) => {
+          const node = document.createTreeWalker(field, NodeFilter.SHOW_TEXT).nextNode();
+          getSelection().setBaseAndExtent(node, start, node, end);
+        }, [start, end]);
         const [response] = await Promise.all([
           page.waitForResponse((res) => res.request().postDataJSON()?.op === "formatRange"),
           inline.press(key),
@@ -37930,18 +37933,18 @@ async function run() {
         assert.equal(response.ok(), true, await response.text());
         await page.waitForFunction(() =>
           document.activeElement?.matches("#canvas [data-inline-text]") &&
-          document.activeElement.selectionStart === document.activeElement.selectionEnd);
+          getSelection().isCollapsed && document.activeElement.contains(getSelection().focusNode));
         await inline.evaluate((field) => field.blur());
       };
       await rich.getByText("初稿方案", { exact: true }).dblclick();
-      assert.equal(await inline.inputValue({ timeout: 6000 }), "初稿方案");
+      assert.equal(await inline.textContent({ timeout: 6000 }), "初稿方案");
       await format("Control+b", 0, 2);
       const box = (name) => rich.locator("[data-editable-run]").filter({ hasText: name });
       await box("初稿").waitFor();
       assert.equal(await box("初稿").evaluate((element) => getComputedStyle(element).fontWeight), "700");
       assert.equal(await box("方案").evaluate((element) => getComputedStyle(element).fontWeight), "400");
       await box("Review").dblclick();
-      assert.equal((await inline.inputValue({ timeout: 6000 })).trim(), "Review");
+      assert.equal((await inline.textContent({ timeout: 6000 })).trim(), "Review");
       await inline.fill("新版Review");
       await format("Control+i", 0, 2);
       await box("新版").waitFor();
@@ -38016,7 +38019,7 @@ async function run() {
       await page.locator("#compare").click();
       const inline = page.locator("#canvas").getByRole("textbox", { name: "在幻灯片上编辑文字" });
       await start.dblclick();
-      assert.equal(await inline.inputValue(), "初稿方案");
+      assert.equal(await inline.textContent(), "初稿方案");
       assert.equal(await inline.evaluate((node) => getComputedStyle(node).fontWeight), "700");
       await inline.fill("取消这次输入");
       await inline.dispatchEvent("keydown", { key: "Enter", isComposing: true });

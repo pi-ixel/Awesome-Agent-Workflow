@@ -1605,7 +1605,7 @@ async function run() {
         assert.equal(cli("get", run(2)).sizePt, 28);
         await lines.nth(1).dblclick();
         const field = lines.nth(1).locator("[data-inline-text]");
-        await expect(field).toHaveValue("");
+        await expect(field).toHaveText("");
         await expect(field).toHaveCSS("font-family", /Georgia/);
         await expect(field).toHaveCSS("font-weight", "700");
         await expect(field).toHaveCSS("font-style", "italic");

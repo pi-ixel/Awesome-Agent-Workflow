@@ -131,6 +131,79 @@ async function main() {
       assert.ok(response.ok(), await response.text());
       return response.json();
     };
+    if (mode === "--inline-stability") {
+      const canvas = frame.locator("#canvas");
+      await canvas.locator(".sheet").waitFor();
+      const field = canvas.locator("[data-inline-text]");
+      const cdp = await page.context().newCDPSession(page);
+      for (const word of ["回归文字", "自动换行", "字号"]) {
+        const shape = canvas.locator(".shape").filter({ hasText: word });
+        const point = await shape.evaluate(async (node, word) => {
+          await document.fonts.ready;
+          const measure = () => {
+            const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+            const range = document.createRange(), boxes = [];
+            for (let t; (t = walker.nextNode());) {
+              for (let i = 0; i < t.length; i++) {
+                range.setStart(t, i);
+                range.setEnd(t, i + 1);
+                const { x, y, width, height } = range.getBoundingClientRect();
+                boxes.push([x, y, width, height]);
+              }
+            }
+            return boxes;
+          };
+          const frames = window.textFrames = [];
+          function sample() {
+            frames.push(measure());
+            if (window.textFrames === frames) requestAnimationFrame(sample);
+          }
+          sample();
+          const [x, y, w, h] = frames[0][node.textContent.indexOf(word)];
+          const box = node.getBoundingClientRect();
+          return { x: x + w * 0.75 - box.x, y: y + h / 2 - box.y };
+        }, word);
+        await shape.click({ position: point });
+        await field.waitFor({ timeout: 3000 });
+        const controls = canvas.locator(".shape.selected + .transform-controls");
+        const bounds = await controls.boundingBox();
+        assert.ok(bounds);
+        for (let i = 0; i < 4; i++) {
+          await field.evaluate(() => new Promise(requestAnimationFrame));
+          assert.deepEqual(await controls.boundingBox(), bounds);
+        }
+        assert.equal(await field.evaluate(el => el.contains(getSelection().focusNode) &&
+          getSelection().isCollapsed && getSelection().focusOffset === 1), true, word);
+        await field.press("Escape");
+        const frames = await shape.evaluate(async () => {
+          for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+          const result = window.textFrames;
+          delete window.textFrames;
+          return result;
+        });
+        if (word === "自动换行") assert.ok(new Set(frames[0].map(b => b[1])).size > 1);
+        if (word === "字号") assert.ok(new Set(frames[0].map(b => b[3])).size > 1);
+        frames.forEach((boxes, index) => assert.deepEqual(boxes, frames[0], word + " 第 " + index + " 帧"));
+        await shape.click({ position: point });
+        const before = await field.textContent();
+        await cdp.send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 });
+        await cdp.send("Input.insertText", { text: "中" });
+        assert.equal(await field.textContent(), before.slice(0, 1) + "中" + before.slice(1));
+        assert.deepEqual(await controls.boundingBox(), bounds);
+        await field.press("Control+a");
+        await field.evaluate(el => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData("text/plain", "测试\n粘贴");
+          el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+        });
+        assert.equal(await field.textContent(), "测试粘贴");
+        await field.press("Escape");
+        assert.ok((await shape.textContent()).includes(before));
+        console.log(word, frames.length, "帧位置一致，中文输入和取消通过");
+      }
+      assert.equal(digest(), initial);
+      return;
+    }
     if (mode === "--interaction-regression") {
       const canvas = frame.locator("#canvas");
       await canvas.locator(".sheet").waitFor();
@@ -1106,7 +1179,7 @@ async function main() {
       await zoomMenu.click();
       await frame.getByRole("button", { name: "适合窗口", exact: true }).click();
       await title.dblclick();
-      assert.equal(await frame.locator("#canvas input").count(), 0);
+      assert.equal(await frame.locator("#canvas input, #canvas [data-inline-text]").count(), 0);
       assert.equal(fs.existsSync(session), false);
       assert.equal(
         fs.existsSync(path.join(work, "AAW-Presentation-Lab")),

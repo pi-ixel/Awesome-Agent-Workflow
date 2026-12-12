@@ -37,6 +37,29 @@ try {
 $hash=(Get-FileHash -LiteralPath $sample).Hash
 $edge=Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
 $mode=if($CanvasRange){'rich-canvas-range'}elseif($InlineStyle){'rich-inline-style'}elseif($Flow){'rich-flow'}elseif($Range){'rich-range'}elseif($Anchor){'rich-anchor'}elseif($Style){'rich-style'}elseif($Typography){'rich-typography'}elseif($Outline){'rich-outline'}elseif($Highlight){'rich-highlight'}else{'rich'}
+if ($InlineStyle) {
+    $stability = Join-Path $dir '原位编辑.pptx'
+    $fixture = $app.Presentations.Add(0)
+    try {
+        $page = $fixture.Slides.Add(1, 12)
+        $top = 15
+        foreach ($value in @('回归文字', '自动换行的中文内容保持每一行的位置', '混合字号中文')) {
+            $width = if ($value.StartsWith('自动')) { 220 } else { 420 }
+            $frame = $page.Shapes.AddTextbox(1, 60, $top, $width, 150).TextFrame
+            $frame.AutoSize = 0
+            $frame.WordWrap = -1
+            $frame.VerticalAnchor = 3
+            $frame.TextRange.Text = $value
+            $frame.TextRange.Font.Size = 22
+            $frame.TextRange.ParagraphFormat.Alignment = 2
+            if ($value.StartsWith('混合')) { $frame.TextRange.Characters(3, 2).Font.Size = 32 }
+            $top += 165
+        }
+        $fixture.SaveAs($stability, 24)
+    } finally { $fixture.Close() }
+    node (Join-Path $PSScriptRoot 'verify-desktop-editor.cjs') $stability $edge --inline-stability
+    if ($LASTEXITCODE) { throw '单击原位编辑逐帧验收失败' }
+}
 $result=node (Join-Path $PSScriptRoot 'verify-ui.cjs') $sample $dir $edge $mode
 if($LASTEXITCODE){throw '浏览器与 CLI 富文本验收失败'}
 if((Get-FileHash -LiteralPath $sample).Hash -ne $hash){throw '验收原件被写入'}
