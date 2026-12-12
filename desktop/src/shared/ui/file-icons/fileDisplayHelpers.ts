@@ -1,12 +1,4 @@
-/**
- * 纯工具：文件名/扩展名 → 图标变体（glyph 形状 + 品牌色）。
- * 名称/扩展名映射沿用原 material 图标名表（对齐 ZCode
- * lib/fileDisplayHelpers.ts:42-172 的覆盖面）；展示改为内联 SVG
- * （fileDisplay.tsx），不再请求 material-icons/*.svg——此前 document.svg
- * 兜底 404 的链路整体移除。从 fileDisplay.tsx 拆出以满足 react-refresh
- * 组件文件纯度。
- */
-
+/** 文件树、标签页和会话引用共用文件类型及主题色。 */
 export const DEFAULT_FILE_ICON_NAME = "document";
 
 const FILE_NAME_ICON_ALIASES: Record<string, string> = {
@@ -40,6 +32,16 @@ const FILE_NAME_ICON_ALIASES: Record<string, string> = {
 };
 
 const EXTENSION_ICON_ALIASES: Record<string, string> = {
+  gif: "image",
+  webp: "image",
+  avif: "image",
+  bmp: "image",
+  ico: "image",
+  jsx: "react",
+  csv: "table",
+  tsv: "table",
+  xls: "excel",
+  ppt: "powerpoint",
   backup: "document",
   bash: "console",
   bz2: "archive",
@@ -87,7 +89,7 @@ const EXTENSION_ICON_ALIASES: Record<string, string> = {
   toml: "toml",
   ts: "typescript",
   tsx: "react_ts",
-  txt: "document",
+  txt: "text",
   wav: "audio",
   weba: "audio",
   webm: "video",
@@ -99,8 +101,9 @@ const EXTENSION_ICON_ALIASES: Record<string, string> = {
   "7z": "archive",
 };
 
-/** 图标形状（fileDisplay.tsx 的 16 viewBox 内联 SVG motif）。 */
+/** 图标形状（fileDisplay.tsx 的 24 viewBox 内联 SVG motif）。 */
 export type FileIconGlyph =
+  | "application"
   | "code"
   | "config"
   | "markdown"
@@ -116,12 +119,15 @@ export type FileIconGlyph =
 
 export interface FileIconVariant {
   glyph: FileIconGlyph;
-  /** 主题描边色：观感对齐 ZCode 文件图标（docker 红、yaml 橙、md 蓝、图绿）。 */
+  /** 文件底色随主题切换。 */
   color: string;
 }
 
-/** 图标名 → 形状 + 颜色。中性 document 兜底 = 灰线稿。 */
+/** 图标名 → 形状 + 颜色。中性 document 兜底 = 灰色折角纸张。 */
 export const ICON_VARIANTS: Record<string, FileIconVariant> = {
+  executable: { glyph: "application", color: "var(--color-file-executable)" },
+  archive: { glyph: "archive", color: "var(--color-file-archive)" },
+  text: { glyph: "text", color: "var(--color-file-text)" },
   audio: { glyph: "audio", color: "var(--color-file-audio)" },
   babel: { glyph: "code", color: "var(--color-file-javascript)" },
   console: { glyph: "code", color: "var(--color-file-console)" },
@@ -184,6 +190,7 @@ export function resolveIconName(fileName: string): string {
   const withoutExtension =
     lastDot === -1 ? normalizedLeaf : normalizedLeaf.slice(0, lastDot);
 
+  if (lastDot >= 0 && normalizedLeaf.endsWith(".exe")) return "executable";
   const candidates = new Set<string>([normalizedLeaf, withoutExtension]);
   let stem = withoutExtension;
   while (stem.includes(".")) {
