@@ -123,7 +123,7 @@ async function verifyHomeCommands({ main, editor, project, work }) {
   await editContext.getByRole("menuitem", { name: /^全选/ }).click();
   await expect(inlineContext).toBeFocused();
   assert.ok(await inlineContext.evaluate((input) =>
-    input.selectionStart === 0 && input.selectionEnd === input.value.length));
+    getSelection().toString() === input.textContent));
   await main.evaluate(() => Object.defineProperty(navigator.clipboard, "writeText", {
     configurable: true,
     value: async (text) => { document.body.dataset.testClipboard = text; },
@@ -132,7 +132,7 @@ async function verifyHomeCommands({ main, editor, project, work }) {
     await inlineContext.click({ button: "right" });
     await editContext.getByRole("menuitem", { name: /^剪切/ }).click();
     await expect(main.locator("body")).toHaveAttribute("data-test-clipboard", "研发工作方式升级");
-    await expect(inlineContext).toHaveValue("");
+    await expect(inlineContext).toHaveText("");
   } finally {
     await main.evaluate(() => Reflect.deleteProperty(navigator.clipboard, "writeText"));
   }

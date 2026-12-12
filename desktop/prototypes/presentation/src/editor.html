@@ -2585,32 +2585,21 @@
       position: absolute;
       pointer-events: none;
     }
-    .shape input {
-      font: inherit;
-      color: inherit;
-      background: transparent;
-      border: 0;
-      outline: 0;
-      padding: 0;
-      width: 100%;
-    }
-    .shape input[data-inline-text] {
+    .shape [data-inline-text] {
       outline: none;
       box-shadow: none;
-      field-sizing: content;
-      width: auto;
-      min-width: 1ch;
-      max-width: 100%;
-      line-height: normal;
+      cursor: text;
+      user-select: text;
+    }
+    .shape [data-inline-text]:empty {
+      display: inline-block;
+      min-width: 1px;
+      min-height: 1em;
     }
     .shape.movable {
       cursor: move;
       touch-action: none;
       user-select: none;
-    }
-    .shape.movable input {
-      cursor: text;
-      user-select: text;
     }
     .shape [data-canvas-text-range] {
       cursor: text;
@@ -12804,7 +12793,7 @@
           event.metaKey ||
           (cropTarget && !cropping) ||
           canvasTextTarget === model.id ||
-          event.target.closest("input")
+          event.target.closest("input,[data-inline-text]")
         )
           return;
         event.stopPropagation();
@@ -19189,6 +19178,7 @@
           x.append(paint);
         }
         const label = document.createElement("span");
+        let plainText = label;
         if (s.chart) {
           x.classList.add("chart-object");
           x.style.padding = "0";
@@ -19340,6 +19330,7 @@
               if (layout) text.style.lineHeight = "1px";
               label.replaceChildren(text);
             }
+            plainText = text;
             renderRunText(text, text.textContent, run);
             paintRunTypography(text, run, s.size, d.width);
           }
@@ -19504,7 +19495,7 @@
               : s.text || (s.placeholder ? s.name : "空文本框"),
           );
           x.onclick = (e) => {
-            if (canvasTextTarget === s.id || x.querySelector("input")) return;
+            if (canvasTextTarget === s.id || x.querySelector("input,[data-inline-text]")) return;
             if (regionMode) return;
             if (e.shiftKey && selectTableRange(s)) return;
             if (e.ctrlKey || e.metaKey) {
@@ -19566,7 +19557,7 @@
             if (
               !s.editable ||
               regionMode ||
-              x.querySelector("input") ||
+              x.querySelector("input,[data-inline-text]") ||
               canvasTextTarget === s.id
             )
               return;
@@ -19589,7 +19580,11 @@
               $("edit").focus();
               return;
             }
-            const field = document.createElement("input");
+            // 复用原文字节点，保留段落行高、换行和中西文字体分段。
+            const field = span || plainText;
+            field.contentEditable = "plaintext-only";
+            field.spellcheck = false;
+            field.setAttribute("role", "textbox");
             field.dataset.inlineText = "";
             field.setAttribute("aria-label", "在幻灯片上编辑文字");
             const paragraph = span ? Number(span.dataset.paragraph) : 0;
@@ -19599,26 +19594,37 @@
             const previous = source ? runInputs.get(key) : inputs.get(s.id);
             const initial = source ? previous?.text ?? source.text : $("edit").value;
             const version = previous?.version ?? source?.version;
-            const container = span || label;
-            const originalNodes = [...container.childNodes];
+
             const caret = !selectAll && Number.isFinite(event.clientX) &&
               document.caretPositionFromPoint?.(event.clientX, event.clientY);
             let offset = restoredOffset ?? initial.length;
-            if (caret && container.contains(caret.offsetNode)) {
+            if (caret && field.contains(caret.offsetNode)) {
               const before = document.createRange();
-              before.selectNodeContents(container);
+              before.selectNodeContents(field);
               before.setEnd(caret.offsetNode, caret.offset);
               offset = Math.min(initial.length, before.toString().length);
             }
-            field.value = initial;
+            let edited = false;
+            const hint = !initial && textPlaceholder && label.style.opacity === "0.55" ? field.textContent : "";
+            if (hint) {
+              field.textContent = "";
+              label.style.opacity = "";
+            }
+            field.onpaste = (event) => {
+              event.preventDefault();
+              const { start, end } = inlineRange(field);
+              const text = event.clipboardData.getData("text/plain");
+              if (text) replaceInlineText(field, start, end, text);
+            };
             field.oninput = () => {
+              edited = true;
               if (source) {
-                stageRunText(s.id, paragraph, run, source.text, version, field.value);
+                stageRunText(s.id, paragraph, run, source.text, version, field.textContent);
                 const sidebar = [...$("runEditor").querySelectorAll("[data-run-key]")]
                   .find((node) => node.dataset.runKey === key);
-                if (sidebar) sidebar.value = field.value;
+                if (sidebar) sidebar.value = field.textContent;
               } else {
-                $("edit").value = field.value;
+                $("edit").value = field.textContent;
                 $("edit").oninput();
               }
             };
@@ -19628,10 +19634,9 @@
               const shortcut = textStyleShortcut(event);
               if (shortcut) {
                 event.preventDefault();
-                if (event.repeat || field.selectionStart === field.selectionEnd) return;
-                const start = field.selectionStart;
-                const end = field.selectionEnd;
-                const text = field.value;
+                const { start, end } = inlineRange(field);
+                if (event.repeat || start === end) return;
+                const text = field.textContent;
                 field.blur();
                 action(async () => {
                   const offset = await formatInlineRange(s, source ? paragraph : undefined, run, start, end, text, shortcut);
@@ -19641,8 +19646,11 @@
                 return;
               }
               if (event.key === "Escape") {
-                field.value = initial;
-                field.oninput();
+                event.preventDefault();
+                if (field.textContent !== initial) {
+                  field.textContent = initial;
+                  field.oninput();
+                }
                 field.blur();
               }
               if (event.key === "Enter") {
@@ -19653,13 +19661,18 @@
               }
             };
             field.onblur = () => {
-              if (field.value === initial) container.replaceChildren(...originalNodes);
-              else if (source) {
-                renderRunText(container, field.value, source);
-                paintRunTypography(container, source, s.size, d.width);
-              } else {
-                container.textContent = field.value;
-              }
+              field.oninput = field.onkeydown = field.onblur = field.onpaste = null;
+              for (const attr of ["contenteditable", "spellcheck", "role", "aria-label", "data-inline-text"])
+                field.removeAttribute(attr);
+              if (!edited && !hint) return;
+              const runStyle = source ?? s.plainFlow?.runs[0];
+              if (hint && !field.textContent) {
+                field.textContent = hint;
+                label.style.opacity = "0.55";
+              } else if (runStyle) {
+                renderRunText(field, field.textContent, runStyle);
+                paintRunTypography(field, runStyle, s.size, d.width);
+              } else if (!field.textContent) field.replaceChildren();
               if (fit && textFrame)
                 queueTextAutoFit(textFrame, textFrame.firstElementChild, fit.font_scale / 100000);
               if (textFrame?.dataset.textAnchorCenter)
@@ -19668,10 +19681,8 @@
                 (textFrame.dataset.textOverflowVertical !== "overflow" || textFrame.firstElementChild !== label))
                 queueTextOverflow(textFrame, label);
             };
-            container.replaceChildren(field);
             field.focus({ preventScroll: true });
-            if (selectAll) field.select();
-            else field.setSelectionRange(offset, offset);
+            selectInlineText(field, selectAll ? 0 : offset, selectAll ? initial.length : offset);
           };
           x.addEventListener("aaw:edit-slide-text", (event) => editHere(event, false, event.detail));
           if (!groups.length) x.ondblclick = editHere;
@@ -26715,6 +26726,31 @@
         ? { underline_style: styles.length && styles.every((style) => style.underline_style !== "none") ? "none" : "sng" }
         : { [property]: !(styles.length && styles.every((style) => style[property])) };
     }
+    function inlineRange(field) {
+      const selection = window.getSelection();
+      if (!selection.rangeCount || !field.contains(selection.anchorNode) || !field.contains(selection.focusNode))
+        return { start: field.textContent.length, end: field.textContent.length };
+      const range = selection.getRangeAt(0);
+      return {
+        start: canvasTextOffset(field, range.startContainer, range.startOffset),
+        end: canvasTextOffset(field, range.endContainer, range.endOffset),
+      };
+    }
+    function selectInlineText(field, start, end) {
+      const at = (offset) => {
+        const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+        for (let node; (node = walker.nextNode());) {
+          if (offset <= node.length) return [node, offset];
+          offset -= node.length;
+        }
+        return [field, field.childNodes.length];
+      };
+      window.getSelection().setBaseAndExtent(...at(start), ...at(end));
+    }
+    function replaceInlineText(field, start, end, text) {
+      selectInlineText(field, start, end);
+      document.execCommand("insertText", false, text.replace(/[\r\n]/g, ""));
+    }
     function canvasTextOffset(label, node, offset) {
       const prefix = document.createRange();
       prefix.selectNodeContents(label);
@@ -33312,7 +33348,10 @@
           return;
         }
         const text = clipboard.text.replace(/\r\n?/g, "\n");
-        if (field.isConnected && !field.readOnly && !field.disabled && field.selectionStart != null) {
+        if (field.matches("[data-inline-text]")) {
+          const { start, end } = inlineRange(field);
+          replaceInlineText(field, start, end, text);
+        } else if (field.isConnected && !field.readOnly && !field.disabled && field.selectionStart != null) {
           const inputText = field instanceof HTMLTextAreaElement ? text : text.replace(/\n/g, "");
           field.setRangeText(inputText, field.selectionStart, field.selectionEnd, "end");
           field.dispatchEvent(new Event("input", { bubbles: true }));

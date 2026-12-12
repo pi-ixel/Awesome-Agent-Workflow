@@ -1,4 +1,4 @@
-    /* global showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
+    /* global inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
       getComputedStyle, inputs, NodeFilter, objects, page, pendingEdits, pendingNotes, requestAnimationFrame,
       MutationObserver, rect, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
       textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd, shapeFrameEdits, groupScene,
@@ -146,8 +146,9 @@
         const canvas = $("canvas");
         const thumbnail = event.target.closest("#pages .thumb");
         const target = event.target.closest("[data-object-id]");
-        const field = event.target.closest("input:not([type=password]), textarea");
-        const editingText = field && Number.isInteger(field.selectionStart);
+        const field = event.target.closest("input:not([type=password]), textarea, [data-inline-text]");
+        const inline = field?.hasAttribute("data-inline-text");
+        const editingText = inline || (field && Number.isInteger(field.selectionStart));
         const onCanvas = canvas.contains(event.target);
         if (!thumbnail && !onCanvas && !editingText) return;
         const editorLocked = readOnly || agentEditing || !!state.deck.warnings.length;
@@ -163,19 +164,21 @@
         let label, entries, restore;
         if (editingText) {
           label = "文字编辑菜单";
-          const { value, selectionStart: start, selectionEnd: end } = field;
+          const value = inline ? field.textContent : field.value;
+          const { start, end } = inline ? inlineRange(field) : { start: field.selectionStart, end: field.selectionEnd };
           const text = value.slice(start, end);
           const disabled = editorLocked || field.readOnly || field.disabled;
           const currentField = () => {
-            if (field.isConnected) return field;
+            if (field.isConnected && (!inline || field.isContentEditable)) return field;
             const object = target && canvas.querySelector(`[data-object-id="${CSS.escape(target.dataset.objectId)}"]`);
             object?.dispatchEvent(new KeyboardEvent("keydown", { key: "F2" }));
             return object?.querySelector("[data-inline-text]");
           };
           const replace = (next) => {
             const input = currentField();
-            if (!input || input.value !== value || input.readOnly || input.disabled || agentEditing) return;
+            if (!input || (inline ? input.textContent : input.value) !== value || input.readOnly || input.disabled || agentEditing) return;
             input.focus({ preventScroll: true });
+            if (inline) return replaceInlineText(input, start, end, next);
             input.setRangeText(next, start, end, "end");
             input.dispatchEvent(new Event("input", { bubbles: true }));
           };
@@ -191,7 +194,8 @@
             item("selectAllText", "全选", () => {
               const input = currentField();
               input?.focus({ preventScroll: true });
-              input?.select();
+              if (inline && input) selectInlineText(input, 0, input.textContent.length);
+              else input?.select();
             }, { shortcut: "Ctrl+A" }),
           ];
         } else if (thumbnail) {
