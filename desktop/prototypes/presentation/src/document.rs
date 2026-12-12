@@ -6129,6 +6129,8 @@ pub struct Picture {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mask: Option<PresetOutline>,
     pub mask_version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Stroke>,
     pub asset: String,
     pub crop: [i32; 4],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -6150,6 +6152,7 @@ impl Picture {
             fallback_part: None,
             mask: None,
             mask_version: version,
+            outline: None,
             asset,
             crop: [0; 4],
             tile: None,
@@ -8897,10 +8900,104 @@ pub enum ShowAnimationKind {
     Disappear,
     FadeIn,
     FadeOut,
+    BounceIn,
+    FloatIn,
+    AscendIn,
+    AscendOut,
+    DescendIn,
+    DescendOut,
     WipeIn,
     WipeOut,
     FlyIn,
     FlyOut,
+    CrawlIn,
+    CrawlOut,
+    PeekIn,
+    PeekOut,
+    StretchIn,
+    StretchOut,
+    SwivelIn,
+    SwivelOut,
+    FadedSwivelIn,
+    FadedSwivelOut,
+    CreditsIn,
+    CreditsOut,
+    EaseIn,
+    EaseOut,
+    RiseIn,
+    RiseOut,
+    CenterRevolveIn,
+    CenterRevolveOut,
+    ArcIn,
+    ArcOut,
+    ExpandIn,
+    ExpandOut,
+    GrowAndTurnIn,
+    GrowAndTurnOut,
+    PinwheelIn,
+    PinwheelOut,
+    SpinnerIn,
+    SpinnerOut,
+    StretchyIn,
+    StretchyOut,
+    FadedZoomIn,
+    FadedZoomOut,
+    GlideIn,
+    GlideOut,
+    FoldIn,
+    FoldOut,
+    ThinLineIn,
+    ThinLineOut,
+    WhipIn,
+    WhipOut,
+    SlingIn,
+    SlingOut,
+    ZipIn,
+    ZipOut,
+    ArcUpIn,
+    ArcUpOut,
+    FlashBulb,
+    Teeter,
+    Wave,
+    Shimmer,
+    Blast,
+    GrowWithColor,
+    VerticalGrow,
+    BrushOnColor,
+    ColorBlend,
+    ColorWave,
+    ComplementaryColor,
+    ComplementaryColor2,
+    ContrastingColor,
+    Darken,
+    Desaturate,
+    Flicker,
+    Lighten,
+    ChangeFont,
+    ChangeFontSize,
+    ChangeFontStyle,
+    BoldFlash,
+    BoldReveal,
+    Underline,
+    StyleEmphasis,
+    ColorRevealIn,
+    ColorRevealOut,
+    RandomEffectIn,
+    RandomEffectOut,
+    SpiralIn,
+    SpiralOut,
+    BounceOut,
+    FlashOnceIn,
+    FlashOnceOut,
+    LightSpeedIn,
+    LightSpeedOut,
+    SwingIn,
+    SwingOut,
+    FlipIn,
+    FlipOut,
+    BoomerangIn,
+    BoomerangOut,
+    FloatOut,
     BoxIn,
     BoxOut,
     CircleIn,
@@ -8929,6 +9026,10 @@ pub enum ShowAnimationKind {
     ZoomOut,
     GrowShrink,
     Spin,
+    Transparency,
+    FontColor,
+    FillColor,
+    LineColor,
     MotionPath,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -8955,6 +9056,8 @@ impl MotionPathOrigin {
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ShowMotionPath {
+    #[serde(rename = "presetId", skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<u32>,
     pub commands: Vec<MotionPathCommand>,
     pub origin: MotionPathOrigin,
     pub rotation: f64,
@@ -9005,11 +9108,27 @@ pub struct ShowAnimation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fly_edge: Option<[i8; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub stretch_edge: Option<[i8; 2]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trajectory: Vec<ShowTrajectoryTrack>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub trajectory_letter_delay_ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub zoom: Option<ShowZoom>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale_emphasis: Option<ShowScaleEmphasis>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spin: Option<ShowSpin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_emphasis: Option<ShowColorEmphasis>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_reveal: Option<ShowColorReveal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_emphasis: Option<ShowTextEmphasis>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub composite_color: Option<ShowCompositeColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reveal_inward: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -9047,6 +9166,60 @@ pub struct ShowScaleEmphasis {
     pub hold: bool,
     pub auto_reverse: bool,
 }
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowColorEmphasis {
+    pub color: Option<String>,
+    pub hold: bool,
+    pub auto_reverse: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowColorReveal {
+    pub text: Option<[String; 2]>,
+    pub fill: Option<[String; 2]>,
+    pub letter_interval: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowCompositeColor {
+    pub tracks: Vec<ShowCompositeColorTrack>,
+    pub delay_ms: u32,
+    pub duration_ms: u32,
+    pub speed: ShowAnimationSpeed,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub time_filter: Vec<[f64; 2]>,
+    pub letter_delay_ms: f64,
+    pub auto_reverse: bool,
+    pub hold: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowCompositeColorTrack {
+    pub property: &'static str,
+    pub target: Option<String>,
+    pub hsl_delta: Option<[f64; 3]>,
+    pub discrete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowTextEmphasis {
+    pub tracks: Vec<ShowTextEmphasisTrack>,
+    pub letter_delay_ms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowTextEmphasisTrack {
+    pub property: &'static str,
+    pub frames: Vec<(f64, String)>,
+    pub hold: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShowSpin {
@@ -9075,14 +9248,38 @@ pub struct ShowAnimationSpeed {
     pub decelerate: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShowTrajectoryTrack {
+    pub property: &'static str,
+    pub offset: f64,
+    pub span: f64,
+    pub speed: ShowAnimationSpeed,
+    pub auto_reverse: bool,
+    pub samples: Vec<[f64; 6]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub time_filter: Vec<[f64; 2]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<MotionPathCommand>,
+}
+
 impl ShowAnimation {
     pub(crate) fn playback_duration_ms(&self) -> u32 {
-        let cycle = if self.scale_emphasis.is_some_and(|scale| scale.auto_reverse)
-            || self.spin.is_some_and(|spin| spin.auto_reverse)
+        let duration = if matches!(self.kind, ShowAnimationKind::RandomEffectIn | ShowAnimationKind::RandomEffectOut)
+            && self.duration_ms == 1
         {
-            self.duration_ms.saturating_mul(2)
+            500
         } else {
             self.duration_ms
+        };
+        let cycle = if self.scale_emphasis.is_some_and(|scale| scale.auto_reverse)
+            || self.spin.is_some_and(|spin| spin.auto_reverse)
+            || self.color_emphasis.as_ref().is_some_and(|font| font.auto_reverse)
+            || self.trajectory.is_empty() && self.composite_color.as_ref().is_some_and(|color| color.auto_reverse)
+        {
+            duration.saturating_mul(2)
+        } else {
+            duration
         };
         if cycle == 0 || self.repeat == ShowAnimationRepeat::default() {
             return cycle;
@@ -9097,7 +9294,8 @@ impl ShowAnimation {
     pub(crate) fn duration_id(&self) -> Option<u32> {
         (!matches!(
             self.kind,
-            ShowAnimationKind::Appear | ShowAnimationKind::Disappear
+            ShowAnimationKind::Appear | ShowAnimationKind::Disappear | ShowAnimationKind::Transparency
+                | ShowAnimationKind::ChangeFont | ShowAnimationKind::ChangeFontStyle | ShowAnimationKind::BoldReveal
         ))
         .then_some(self.timing_id)
         .flatten()

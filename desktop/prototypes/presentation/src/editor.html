@@ -511,6 +511,29 @@
       overflow: auto;
       scrollbar-gutter: stable;
     }
+    #inspector #animationsTitle { display: none; }
+    #animationForm[data-empty] {
+      > :not(#animationsTitle, #animationGallery, #addAnimation, #animationError, footer) { display: none; }
+      > footer > :not(#closeAnimations) { display: none; }
+    }
+    #inspector #animationForm[data-empty] > footer { display: none; }
+    #addAnimation { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; }
+    #addAnimation > span:first-child { color: var(--info-ink, #2563eb); font-weight: 700; }
+    #animationGallery {
+      position: fixed; inset: auto; margin: 0; padding: 8px;
+      width: min(376px, calc(100vw - 16px)); max-height: min(430px, calc(100vh - 16px));
+      overflow: auto; overscroll-behavior: contain;
+      border-radius: var(--radius-popover, 12px);
+      background: Canvas; color: CanvasText; border: 1px solid color-mix(in srgb, CanvasText 16%, Canvas);
+      box-shadow: 0 2px 8px #0002;
+    }
+    #animationGallery h4 { margin: 6px 0 4px; }
+    .animation-gallery-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+    .animation-gallery-grid button { display: grid; justify-items: center; gap: 2px; padding: 5px 2px; min-width: 0; }
+    .animation-gallery-grid button:hover, .animation-gallery-grid button:focus-visible { background: color-mix(in srgb, CanvasText 9%, Canvas); }
+    .animation-gallery-grid svg { width: 1.35em; height: 1.35em; }
+    #canvas:has(> [data-animation-preview-sheet]) { position: relative; }
+    #canvas > [data-animation-preview-sheet] { position: absolute; z-index: 1; inset: 0; pointer-events: none; }
     #inspector #animationForm :is(input, select) { min-width: 0; max-width: 100%; }
     #inspectorBody {
       overflow: auto;
@@ -2970,6 +2993,10 @@
               <dialog id="animationsDialog" aria-labelledby="animationsTitle">
                 <form id="animationForm">
                   <h3 id="animationsTitle">本页对象动画</h3>
+                  <button id="addAnimation" type="button" popovertarget="animationGallery" disabled>
+                    <span aria-hidden="true">⊕</span> <span id="animationAddLabel">请选择需添加动画的对象</span>
+                  </button>
+                  <div id="animationGallery" popover aria-label="添加动画"></div>
                   <label for="animationPick">动画</label>
                   <select id="animationPick"></select>
                   <label for="animationReplacement">当前特效</label>
@@ -3038,14 +3065,6 @@
                       <label><input id="closeMotionPath" type="checkbox" /> 闭合路径</label>
                     </div>
                     <button id="setAnimationMotionPath" type="button">应用路径</button>
-                  </details>
-                  <details id="animationAddOptions">
-                    <summary>添加动画</summary>
-                    <label for="animationObject">对象</label>
-                    <select id="animationObject"></select>
-                    <label for="animationKind">特效</label>
-                    <select id="animationKind"></select>
-                    <button id="addAnimation" type="button">添加点击动画</button>
                   </details>
                   <p id="animationError" role="alert" hidden></p>
                   <footer>
@@ -5195,10 +5214,11 @@
           event.preventDefault();
       }
     }, true);
-    async function cmd(data) {
+    async function cmd(data, signal) {
       const r = await fetch("/cmd", {
         method: "POST",
         headers,
+        signal,
         body: JSON.stringify(data),
       });
       const v = await r.json();
@@ -17768,6 +17788,8 @@
       }
       return canvas;
     }
+    const animatedShapePaint = new WeakMap();
+
     function sheet(
       slide,
       interactive,
@@ -18843,10 +18865,43 @@
             };
           }
           paintConnector(view.endpoints, s.geometry.route, view.rotation);
+          if (animationTargets) {
+            const paint = { geometry: { ...s.geometry }, active: {}, connector: true };
+            let ink = [...x.children];
+            let usedGradient = !!paint.geometry.lineGradient;
+            paint.draw = () => {
+              const geometry = paint.geometry;
+              if (!usedGradient && !geometry.lineGradient && ink.length && s.geometry.line && s.geometry.lineWidth) {
+                for (const path of x.querySelectorAll("line[stroke], path[stroke]")) {
+                  path.setAttribute("stroke", geometry.line || "none");
+                  path.setAttribute("stroke-opacity", geometry.lineOpacity);
+                }
+                for (const arrow of x.querySelectorAll(".connector-arrow")) {
+                  arrow.style.backgroundColor = geometry.line || "";
+                  arrow.style.opacity = geometry.lineOpacity;
+                }
+                return;
+              }
+              for (const child of ink) child.remove();
+              const before = new Set(x.children);
+              const model = { ...s, geometry };
+              if (geometry.route || geometry.lineGradient) {
+                drawRoutedConnector(x, model, d, false, fullResolution)(
+                  view.endpoints, geometry.route, view.rotation);
+              } else {
+                drawConnector(x, model, d);
+                positionConnector(x, view.endpoints, d);
+              }
+              ink = [...x.children].filter(child => !before.has(child));
+              usedGradient = !!geometry.lineGradient;
+            };
+            animatedShapePaint.set(x, paint);
+          }
           if (interactive) paints.set(s.id, paintConnector);
         } else if (s.geometry || placeholderFill?.color || placeholderFill?.gradient || placeholderFill?.preset) {
           x.classList.add("with-geometry");
-          figure = drawShape(shapeWithPlaceholderFill(view, placeholderFill), d.width, fullResolution);
+          const shape = shapeWithPlaceholderFill(view, placeholderFill);
+          figure = drawShape(shape, d.width, fullResolution);
           if (placeholderFill) figure.dataset.placeholderFill = "";
           if (view.geometry?.pictureFill) {
             pictureFill = drawShapePictureFill(view, d.width, fullResolution);
@@ -18858,7 +18913,15 @@
             picturePaint.append(pictureFill.layer, figure);
           }
           const paint = picturePaint ?? figure;
-          if (animationTargets) paint.dataset.showShapeBackground = "";
+          if (animationTargets) {
+            paint.dataset.showShapeBackground = "";
+            const animated = { geometry: { ...shape.geometry }, active: {} };
+            animated.draw = () => {
+              drawShape({ ...shape, geometry: animated.geometry }, d.width, fullResolution, figure);
+              if (picturePaint) figure.style.filter = "";
+            };
+            animatedShapePaint.set(x, animated);
+          }
           x.append(paint);
         }
         const label = document.createElement("span");
@@ -18886,6 +18949,46 @@
             fullResolution,
           );
           clipPicture(label, view.picture.mask, view.w, view.h);
+          if (view.picture.outline || animationTargets) {
+            const picture = view.picture;
+            const line = picture.outline;
+            const geometry = {
+              kind: "rect", ...picture.mask,
+              flipH: picture.flip_h, flipV: picture.flip_v,
+              line: line?.color, lineGradient: line?.gradient, lineWidth: line?.width,
+              lineOpacity: line?.opacity ?? 1, lineDash: line?.dash ?? "solid",
+              lineDashPattern: line?.dashPattern, lineCap: line?.cap ?? "flat",
+              lineCompound: line?.compound ?? "single", lineJoin: line?.join ?? "miter",
+              lineAlignment: line?.alignment ?? "center", lineMiterLimit: line?.miterLimit,
+            };
+            const outline = document.createElement("canvas");
+            outline.dataset.pictureOutline = "";
+            const animated = { geometry, active: {} };
+            let fill;
+            animated.draw = () => {
+              drawShape({ ...view, geometry: { ...geometry, fill: null } }, d.width, fullResolution, outline);
+              outline.style.zIndex = "1";
+              if (geometry.fill || fill) {
+                if (!fill) {
+                  fill = document.createElement("canvas");
+                  x.prepend(fill);
+                }
+                drawShape({ ...view, geometry: { ...geometry, line: null, lineGradient: null } },
+                  d.width, fullResolution, fill);
+              }
+            };
+            if (line) {
+              animated.draw();
+              x.append(outline);
+            } else {
+              const draw = animated.draw;
+              animated.draw = () => {
+                if ((geometry.line || geometry.lineGradient) && !outline.parentNode) x.append(outline);
+                draw();
+              };
+            }
+            if (animationTargets) animatedShapePaint.set(x, animated);
+          }
         } else if (s.paragraphs) {
           label.className = "rich-label";
           const listCounters = [];
@@ -18921,6 +19024,7 @@
                 span.style.fontSize = scaledTextLength((100 * run.size) / d.width + "cqw");
               span.style.fontFamily = run.font ?? s.font;
               span.style.color = run.color ?? (s.cell ? s.color : "#000");
+              if (animationTargets) span.dataset.showTextRun = "";
               span.style.fontWeight = run.bold ? "bold" : "normal";
               span.style.fontStyle = run.italic ? "italic" : "normal";
               // A short positive line height keeps the run's font metrics from
@@ -19036,6 +19140,8 @@
           }
           positionShapeText(textFrame, label, view, d.width);
         }
+        if (animationTargets && !s.paragraphs && !s.picture && !s.media && !s.chart)
+          label.dataset.showTextRun = "";
         x.append(textFrame || label);
         if (interactive && figure && selected === s.id && selectedCustomPoint?.id === s.id && selectedCustomPoint.active)
           drawCustomPointHandle(x, figure, s, view, d.width);
@@ -24725,11 +24831,7 @@
       const leavingTextMode = canvasTextTarget !== null && canvasTextTarget !== s.id;
       if (leavingTextMode) canvasTextTarget = null;
       selected = s.id;
-      if ($("inspector").hasAttribute("data-animation-pane")) {
-        const options = $("animationObject");
-        const target = String(objectNumber(s.id));
-        if ([...options.options].some((option) => option.value === target)) options.value = target;
-      }
+      updateAnimationAddSelection();
       showTextConflicts(s);
       updateInspector();
       for (const controls of $("canvas").querySelectorAll(
@@ -27184,6 +27286,7 @@
         stopMedia();
       const el = sheet(slide, !readOnly);
       $("canvas").replaceChildren(el);
+      updateAnimationAddSelection();
       if (liveSheetWidth) updateLivePaneScale($("canvas").getBoundingClientRect().width);
       updateCanvasZoom();
       paintFreeform(el, slide);
@@ -27783,6 +27886,7 @@
       canvasTextTarget = null;
       setCropTarget(null);
       multi.clear();
+      updateAnimationAddSelection();
       range = null;
       rect = null;
       $("edit").value = "";
@@ -29076,6 +29180,89 @@
     }
 
     let showDimFilterId = 0;
+    function shiftAnimationHsl(color, [hue, saturation, lightness], amount) {
+      const hex = /^#([a-f\d]{6})$/i.exec(color);
+      const rgb = hex ? [0, 2, 4].map(index => parseInt(hex[1].slice(index, index + 2), 16))
+        : /^rgba?\(([^)]+)\)$/.exec(color)?.[1].split(/[, ]+/).slice(0, 3).map(Number);
+      if (!rgb || rgb.length !== 3 || rgb.some(value => !Number.isFinite(value))) return color;
+      const [red, green, blue] = rgb.map(value => value / 255);
+      const max = Math.max(red, green, blue);
+      const min = Math.min(red, green, blue);
+      const span = max - min;
+      const l = (min + max) / 2;
+      const s = span ? span / (1 - Math.abs(2 * l - 1)) : 0;
+      let h = !span ? 0 : max === red ? (green - blue) / span
+        : max === green ? 2 + (blue - red) / span : 4 + (red - green) / span;
+      h = ((h * 60 + hue * amount) % 360 + 360) % 360;
+      const limit = value => Math.max(0, Math.min(1, value));
+      const newLightness = limit(l + lightness * amount);
+      const a = limit(s + saturation * amount) * Math.min(newLightness, 1 - newLightness);
+      return "#" + [0, 8, 4].map(index => {
+        const k = (index + h / 30) % 12;
+        const value = newLightness - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+        return Math.round(limit(value) * 255).toString(16).padStart(2, "0");
+      }).join("");
+    }
+    function animateGeometryColor(effect, paint) {
+      const isFill = effect.kind === "fillColor";
+      const role = isFill ? "fill" : "line";
+      const gradient = role + "Gradient";
+      const opacity = role + "Opacity";
+      const { color: target, hslDelta, discrete } = effect.colorEmphasis;
+      const original = { ...paint.geometry };
+      const track = {
+        amount: 0,
+        update(amount) {
+          if (paint.active[role] !== track) return false;
+          amount = Math.round(amount * 256) / 256;
+          if (track.amount === amount) return false;
+          track.amount = amount;
+          const geometry = paint.geometry;
+          const mix = (source = target) => {
+            if (!amount) return source;
+            if (hslDelta) return source ? shiftAnimationHsl(source, hslDelta, amount) : source;
+            if (discrete) return target;
+            return "#" + [1, 3, 5].map(offset => {
+              const from = parseInt(source.slice(offset, offset + 2), 16);
+              const to = parseInt(target.slice(offset, offset + 2), 16);
+              return Math.round(from + (to - from) * amount).toString(16).padStart(2, "0");
+            }).join("");
+          };
+          geometry[role] = amount ? mix(original[role] || target) : original[role];
+          geometry[gradient] = (amount === 1 && !hslDelta) || !original[gradient] ? null : {
+            ...original[gradient],
+            stops: original[gradient].stops.map(stop => ({ ...stop, color: mix(stop.color) })),
+          };
+          const originalOpacity = original[opacity] ?? 1;
+          const hasPaint = original[role] || original[gradient] || (isFill && original.fillPattern);
+          geometry[opacity] = hasPaint || !amount ? originalOpacity : amount;
+          if (isFill && original.fillPattern) {
+            const { foreground, background } = original.fillPattern;
+            geometry.fillPattern = amount === 1 && !hslDelta ? null : {
+              ...original.fillPattern,
+              foreground: { ...foreground, color: mix(foreground.color || target) },
+              background: { ...background, color: mix(background.color || target) },
+            };
+          }
+          if (!isFill) {
+            geometry.lineWidth = amount ? original.lineWidth || 4 / 3 : original.lineWidth;
+            geometry.lineCompound = original.lineCompound ?? "single";
+            geometry.lineAlignment = original.lineAlignment ?? "center";
+          }
+          return true;
+        },
+        finish(amount) {
+          if (paint.active[role] !== track) return false;
+          const changed = track.update(amount);
+          delete paint.active[role];
+          return changed;
+        },
+        paint,
+      };
+      paint.active[role] = track;
+      return track;
+    }
+
     function prepareShowObjectSequence(sheet, sourceSteps, onComplete, playClickSteps = false) {
       const objects = new Map(
         [...sheet.querySelectorAll("[data-show-object]")].map((node) => [
@@ -29084,17 +29271,31 @@
         ]),
       );
       const enters = (kind) =>
-        ["appear", "fadeIn", "wipeIn", "flyIn", "boxIn", "circleIn", "diamondIn", "blindsIn", "checkerIn",
+        ["appear", "fadeIn", "bounceIn", "floatIn", "ascendIn", "descendIn", "wipeIn", "flyIn", "crawlIn", "peekIn", "stretchIn", "swivelIn", "fadedSwivelIn", "creditsIn", "easeIn", "riseIn", "centerRevolveIn", "arcIn", "expandIn", "growAndTurnIn", "pinwheelIn", "spinnerIn", "stretchyIn", "fadedZoomIn", "glideIn", "foldIn", "thinLineIn", "whipIn", "slingIn", "zipIn", "arcUpIn", "boomerangIn", "swingIn", "flipIn", "flashOnceIn", "lightSpeedIn", "spiralIn", "randomEffectIn", "colorRevealIn", "boxIn", "circleIn", "diamondIn", "blindsIn", "checkerIn",
           "dissolveIn", "randomBarsIn", "stripsIn", "plusIn", "wedgeIn", "wheelIn", "splitIn", "zoomIn"].includes(kind);
+      const letterSegmenter = new Intl.Segmenter(undefined, {granularity: "grapheme"});
+      const colorRevealSegments = text => [...letterSegmenter.segment(text)].map(item => item.segment);
       const motionCenters = new WeakMap();
       const scalePose = (node, factor = [1, 1]) => {
         const [x = 1, y = x] = node.style.scale.split(" ").filter(Boolean).map(Number);
         return `${x * factor[0]} ${y * factor[1]}`;
       };
       const spinPose = (node, degrees = 0) => `${(parseFloat(node.style.rotate) || 0) + degrees}deg`;
-      const cycleDuration = (effect) => effect.durationMs * ((effect.scaleEmphasis ?? effect.spin)?.autoReverse ? 2 : 1);
+      const reverses = effect => !!(effect.scaleEmphasis ?? effect.spin ?? effect.colorEmphasis ?? (!effect.trajectory && effect.compositeColor))?.autoReverse;
+      const isRandomEffect = kind => kind === "randomEffectIn" || kind === "randomEffectOut";
+      const cycleDuration = effect => (isRandomEffect(effect.kind) && effect.durationMs === 1
+        ? 500 : effect.durationMs) * (reverses(effect) ? 2 : 1);
       const duration = (effect) => {
         const cycle = cycleDuration(effect);
+        const letterDelay = (effect.textEmphasis ?? effect.compositeColor)?.letterDelayMs ?? effect.trajectoryLetterDelayMs;
+        if (letterDelay && !showMotion.matches) {
+          const letters = colorRevealSegments(effect.node.textContent).filter(letter => letter.trim()).length;
+          return cycle + letterDelay * Math.max(0, letters - 1);
+        }
+        if (effect.colorReveal?.letterInterval && !showMotion.matches) {
+          const letters = Math.max(1, colorRevealSegments(effect.node.textContent).filter(letter => letter.trim()).length);
+          return cycle + cycle * effect.colorReveal.letterInterval * (letters - 1);
+        }
         if (!cycle || !effect.repeat || showMotion.matches) return cycle;
         const {countThousandths, durationMs, indefinite} = effect.repeat;
         if (countThousandths == null && durationMs == null) return indefinite ? Infinity : cycle;
@@ -29118,8 +29319,7 @@
       }
       function timedProgress(effect, progress) {
         if (!effect.speed || effect.motionPath) return progress;
-        const reversed = (effect.scaleEmphasis ?? effect.spin)?.autoReverse;
-        if (!reversed) return speedProgress(progress, effect.speed);
+        if (!reverses(effect)) return speedProgress(progress, effect.speed);
         return progress <= 0.5 ? speedProgress(2 * progress, effect.speed) / 2
           : 1 - speedProgress(2 * (1 - progress), effect.speed) / 2;
       }
@@ -29156,7 +29356,173 @@
           return { translate: `${local.x}px ${local.y}px` };
         });
       }
+      function trajectoryFrames(effect, show) {
+        const tracks = effect.trajectory;
+        const paths = new Map();
+        const matrix = animationParentTransform(effect.node);
+        const parent = matrix.inverse();
+        const style = getComputedStyle(effect.node);
+        const [originX = 0, originY = 0] = style.translate === "none"
+          ? [] : style.translate.split(" ").map(parseFloat);
+        const width = sheet.clientWidth;
+        const height = sheet.clientHeight;
+        const [cx, cy] = slideObjectCenter(sheet, effect.node, width, height);
+        const objectWidth = Math.max(1, effect.node.offsetWidth * Math.hypot(matrix.a, matrix.b));
+        const objectHeight = Math.max(1, effect.node.offsetHeight * Math.hypot(matrix.c, matrix.d));
+        const valueAt = (property, [, factor, fraction, heightFactor, widthFactor, opposite]) => {
+          switch (property) {
+            case "x": return (factor - 1) * cx + (fraction + (heightFactor * objectHeight + opposite * cy) / height) * width + widthFactor * objectWidth;
+            case "y": return (factor - 1) * cy + (fraction + (widthFactor * objectWidth + opposite * cx) / width) * height + heightFactor * objectHeight;
+            case "width": return factor + fraction * width / objectWidth;
+            case "height": return factor + fraction * height / objectHeight;
+            default: return fraction;
+          }
+        };
+        const times = new Set(Array.from({ length: 101 }, (_, i) => i / 100));
+        for (const track of tracks) {
+          if (track.commands) {
+            const path = svgElement("path");
+            const [x, y] = track.commands[0].points;
+            path.setAttribute("d", motionPathData(track.commands, (x, y) =>
+              new DOMPoint(x * width, y * height), [x * width, y * height]));
+            paths.set(track, [path, path.getTotalLength()]);
+          }
+          times.add(track.offset);
+          if (track.autoReverse) times.add(track.offset + track.span / 2);
+          times.add(Math.min(1, track.offset + track.span));
+        }
+        const trackProgress = (track, progress) => {
+          if (progress <= track.offset) return 0;
+          if (progress >= Math.min(1, track.offset + track.span))
+            return track.autoReverse ? 0 : (track.timeFilter?.at(-1)?.[1] ?? 1);
+          const phase = (progress - track.offset) / track.span;
+          let eased = speedProgress(track.autoReverse ? 1 - Math.abs(2 * phase - 1) : phase, track.speed);
+          if (track.timeFilter) {
+            const end = track.timeFilter.findIndex(([time]) => time >= eased);
+            if (end > 0) {
+              const [from, start] = track.timeFilter[end - 1];
+              const [to, finish] = track.timeFilter[end];
+              eased = start + (finish - start) * (eased - from) / (to - from);
+            }
+          }
+          return eased;
+        };
+        const sample = (track, progress) => {
+          const value = frame => valueAt(track.property, frame);
+          const eased = trackProgress(track, progress);
+          const index = track.samples.findIndex(([time]) => time >= eased);
+          if (index <= 0) return value(track.samples[index === 0 ? 0 : track.samples.length - 1]);
+          const first = track.samples[index - 1], last = track.samples[index];
+          return value(first) + (value(last) - value(first)) * (eased - first[0]) / (last[0] - first[0]);
+        };
+        const initial = { x: 0, y: 0, width: 1, height: 1 };
+        if (tracks.some(track => track.property === "opacity")) initial.opacity = 0;
+        if (tracks.some(track => track.property === "shearX")) initial.shearX = 0;
+        if (tracks.some(track => track.property === "softWipe")) initial.softWipe = 0;
+        return [...times].sort((a, b) => a - b).map(progress => {
+          const values = { ...initial };
+          for (const track of tracks) {
+            if (progress < track.offset) continue;
+            const path = paths.get(track);
+            if (path) {
+              const point = path[0].getPointAtLength(trackProgress(track, progress) * path[1]);
+              values.x = point.x;
+              values.y = point.y;
+            } else values[track.property] = sample(track, progress);
+          }
+          const delta = new DOMPoint(values.x, values.y, 0, 0).matrixTransform(parent);
+          return {
+            offset: progress,
+            translate: (originX + delta.x) + "px " + (originY + delta.y) + "px",
+            scale: scalePose(effect.node, [values.width, values.height]),
+            ...(values.rotation != null && { rotate: spinPose(effect.node, values.rotation) }),
+            ...(values.shearX != null && {
+              transform: (effect.node.style.transform + " skewX(" + Math.atan(values.shearX) + "rad)").trim(),
+            }),
+            ...(values.opacity != null && { opacity: show ? values.opacity : 1 - values.opacity }),
+            ...(values.wipeDown != null && { clipPath: "inset(" + 100 * values.wipeDown + "% 0 0 0)" }),
+            ...(values.softWipe != null && {
+              maskImage: "linear-gradient(to right, #000 47.73%, transparent 52.27%)",
+              maskSize: "220% 100%",
+              maskRepeat: "no-repeat",
+              maskPosition: (100 * (1 - values.softWipe)) + "% 0%",
+            }),
+          };
+        });
+      }
       function effectFrames(effect, show) {
+        if (isRandomEffect(effect.kind)) {
+          const choices = ["fade", "wipe", "box", "circle", "diamond"];
+          const choice = choices[Math.floor(Math.random() * choices.length)];
+          return effectFrames({
+            ...effect, kind: choice + (show ? "In" : "Out"),
+            wipeDirection: choice === "wipe" ? "right" : undefined,
+            revealInward: ["box", "circle", "diamond"].includes(choice) ? false : undefined,
+          }, show);
+        }
+        if (effect.trajectory) return trajectoryFrames(effect, show);
+        if (effect.kind === "flashOnceIn") return [{ opacity: 1 }, { opacity: 1 }];
+        if (effect.kind === "flashOnceOut") return [
+          { offset: 0, opacity: 0, easing: "steps(1, end)" },
+          { offset: .5, opacity: 1 },
+          { offset: 1, opacity: 1 },
+        ];
+        if (effect.kind === "bounceIn" || effect.kind === "floatIn") {
+          const width = sheet.clientWidth;
+          const height = sheet.clientHeight;
+          const lerp = (a, b, t) => a + (b - a) * t;
+          const interpolate = (points, t) => {
+            const right = points.findIndex(([offset]) => offset >= t);
+            if (right <= 0) return points[right === 0 ? 0 : points.length - 1][1];
+            const [a, x] = points[right - 1], [b, y] = points[right];
+            return lerp(x, y, (t - a) / (b - a));
+          };
+          const impacts = [[650, .6], [1312, .8], [1642, .9], [1808, .95]];
+          const times = Array.from({ length: 101 }, (_, index) => index * 20);
+          if (effect.kind === "bounceIn") {
+            for (const [start] of impacts) times.push(start, start + 26, start + 192);
+          }
+          return [...new Set(times)].sort((a, b) => a - b).map(time => {
+            const offset = time / 2000;
+            if (effect.kind === "floatIn") {
+              const drift = Math.min(offset / .8, 1);
+              const settle = Math.max((offset - .8) / .2, 0) ** 2;
+              const eased = 1 - (1 - drift) ** 2;
+              const x = lerp(.4, -.05, eased) * (1 - settle);
+              const y = lerp(-.4, .1, eased) * (1 - settle);
+              return { offset, opacity: eased, translate: `${x * width}px ${y * height}px`, rotate: spinPose(effect.node, -90 * (1 - eased)) };
+            }
+            const progressX = interpolate([[0, 0], [.14, .36], [.43, .73], [.71, .91], [1, 1]], Math.min(time / 1822, 1));
+            const segments = [[0, 664, 3], [664, 664, 9], [1324, 332, 27], [1656, 164, 81]];
+            const segment = segments.findLast(([start, length]) => start <= time && time <= start + length);
+            let y = 0;
+            if (segment) {
+              const [start, length, scale] = segment;
+              const elapsed = (time - start) / length;
+              const phase = start === 0
+                ? lerp(.5, 1, interpolate([[0, 0], [.25, .07], [.5, .2], [.75, .467], [1, 1]], elapsed))
+                : interpolate([[0, 0], [.125, .2665], [.25, .4], [.375, .465], [.5, .5], [.625, .535], [.75, .6], [.875, .7335], [1, 1]], elapsed);
+              y = -Math.sin(Math.PI * phase) * height / scale;
+            }
+            const reveal = Math.min(time / 580, 1);
+            const impact = impacts.findLast(([start]) => time >= start && time <= start + 192);
+            let squash = 1;
+            if (impact) {
+              const elapsed = time - impact[0];
+              squash = elapsed <= 26 ? lerp(1, impact[1], elapsed / 26)
+                : lerp(impact[1], 1, 1 - (1 - (elapsed - 26) / 166) ** 1.5);
+            }
+            return { offset, translate: `${(-.25 + .25 * progressX) * width}px ${y}px`,
+              scale: scalePose(effect.node, [1, squash]),
+              clipPath: `inset(0 0 ${(1 - reveal) * 100}% 0)` };
+          });
+        }
+        if (/^(?:ascend|descend)(?:In|Out)$/.test(effect.kind)) {
+          const offset = sheet.clientHeight * (effect.kind.startsWith("ascend") ? 0.1 : -0.1);
+          const outside = { opacity: 0, translate: `0px ${offset}px` };
+          const inside = { opacity: 1, translate: "0px 0px" };
+          return show ? [outside, inside] : [inside, outside];
+        }
         if (effect.spin) {
           const { node, spin } = effect;
           const start = { rotate: spinPose(node) };
@@ -29168,6 +29534,25 @@
           const start = { scale: scalePose(node) };
           const end = { scale: scalePose(node, emphasis.factor) };
           return emphasis.autoReverse ? [start, end, start] : [start, end];
+        }
+        if (effect.stretchEdge) {
+          const [x, y] = effect.stretchEdge;
+          const node = effect.node;
+          const inside = { scale: scalePose(node), translate: "0px 0px" };
+          const outside = {
+            scale: scalePose(node, y ? [1, 0] : [0, 1]),
+            translate: x * node.offsetWidth / 2 + "px " + y * node.offsetHeight / 2 + "px",
+          };
+          return show ? [outside, inside] : [inside, outside];
+        }
+        if (/^(fadedSwivel|swivel)/.test(effect.kind)) {
+          const faded = effect.kind.startsWith("faded");
+          const width = show ? Array.from({length: 61}, (_, i) => Math.sin(2.5 * Math.PI * i / 60))
+            : [1, .92, .71, .38, 0, -.38, -.71, -.92, -1, -.92, -.71, -.38, 0, .38, .71, .92, 1, .92, .71, .38, 0];
+          return width.map((factor, index) => {
+            const progress = index / (width.length - 1);
+            return { scale: scalePose(effect.node, [factor, 1]), ...(faded && { opacity: show ? progress : 1 - progress }) };
+          });
         }
         if (effect.zoom) {
           const { node, zoom } = effect;
@@ -29273,6 +29658,16 @@
         }
         if (effect.flyEdge) {
           const [x, y] = effect.flyEdge;
+          if (effect.kind === "peekIn" || effect.kind === "peekOut") {
+            const inset = ["0%", "0%", "0%", "0%"];
+            inset[y > 0 ? 0 : x < 0 ? 1 : y < 0 ? 2 : 3] = "100%";
+            const outside = {
+              translate: x * effect.node.offsetWidth * 1.125 + "px " + y * effect.node.offsetHeight * 1.125 + "px",
+              clipPath: "inset(" + inset.join(" ") + ")",
+            };
+            const inside = { translate: "0px 0px", clipPath: "inset(0% 0% 0% 0%)" };
+            return show ? [outside, inside] : [inside, outside];
+          }
           const frame = sheet.getBoundingClientRect();
           const object = effect.node.getBoundingClientRect();
           const dx = x < 0 ? frame.left - object.right : x > 0 ? frame.right - object.left : 0;
@@ -29389,11 +29784,315 @@
         const visible = (node, show) =>
           (node.style.visibility = show ? "" : "hidden");
         const settled = new Set();
+        const colorTracks = new Map();
+        const geometryTracks = new Map();
+        const revealText = new Map();
+        const emphasisText = new Map();
+        const compositeFontSizes = new Map();
+        let paintFrame = 0;
+        const paintColors = () => {
+          paintFrame = 0;
+          const changed = new Set();
+          let playing = false;
+          for (const track of geometryTracks.values()) {
+            const clock = track.clock;
+            if (clock?.playState !== "running") continue;
+            playing = true;
+            const progress = clock.effect.getComputedTiming().progress;
+            if (progress != null && track.update(track.autoReverse ? Math.min(progress, 1 - progress) * 2 : progress))
+              changed.add(track.paint);
+          }
+          for (const paint of changed) paint.draw();
+          if (playing) paintFrame = requestAnimationFrame(paintColors);
+        };
+        const paintColor = effect => {
+          const paint = animatedShapePaint.get(effect.node);
+          if (!paint || !effect.colorEmphasis.color || (paint.connector && effect.kind !== "lineColor"))
+            return null;
+          return animateGeometryColor(effect, paint);
+        };
+        const textRuns = node => [
+          ...(node.matches("[data-show-text-run]") ? [node] : []),
+          ...node.querySelectorAll("[data-show-text-run]"),
+        ];
+        function splitAnimationLetters(run) {
+          const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
+          const originals = [];
+          for (let text = walker.nextNode(); text; text = walker.nextNode()) originals.push(text);
+          const letters = [];
+          const restore = [];
+          for (const text of originals) {
+            const fragment = document.createDocumentFragment();
+            const parts = [];
+            for (const letter of colorRevealSegments(text.data)) {
+              const part = letter.trim() ? document.createElement("span") : document.createTextNode(letter);
+              if (part.nodeType === Node.ELEMENT_NODE) {
+                part.textContent = letter;
+                part.dataset.showRevealLetter = "";
+                letters.push(part);
+              }
+              parts.push(part);
+              fragment.append(part);
+            }
+            if (!parts.length) continue;
+            text.replaceWith(fragment);
+            restore.push(() => {
+              parts[0].replaceWith(text);
+              for (const part of parts.slice(1)) part.remove();
+            });
+          }
+          return {letters, restore};
+        }
+        function emphasisStyles(effect) {
+          if (emphasisText.has(effect)) return emphasisText.get(effect);
+          const { tracks, letterDelayMs } = effect.textEmphasis;
+          const targets = textRuns(effect.node).flatMap(run => {
+            const existing = [...run.querySelectorAll("[data-show-emphasis-letter]")];
+            if (existing.length) return existing;
+            if (!letterDelayMs) return [run];
+            const { letters } = splitAnimationLetters(run);
+            for (const letter of letters) {
+              delete letter.dataset.showRevealLetter;
+              letter.dataset.showEmphasisLetter = "";
+            }
+            return letters;
+          });
+          const items = targets.map((target, index) => {
+            const frames = tracks.map(track => {
+              const size = Number.parseFloat(getComputedStyle(target).fontSize);
+              const values = track.frames.map(([offset, value]) => {
+                if (track.property === "fontSize") return {offset, fontSize: Number(value) * size + "px"};
+                if (track.property === "fontFamily") value = JSON.stringify(value);
+                return { offset, [track.property]: value, easing: "steps(1, end)" };
+              });
+              return { property: track.property, values, hold: track.hold };
+            });
+            return {target, frames, delay: index * letterDelayMs};
+          });
+          emphasisText.set(effect, items);
+          return items;
+        }
+        const holdEmphasis = item => {
+          for (const track of item.frames) {
+            if (track.hold) item.target.style[track.property] = track.values.at(-1)[track.property];
+          }
+        };
+        function playTextEmphasis(effect, options) {
+          return emphasisStyles(effect).flatMap(item => {
+            if (!options.duration) {
+              schedule(() => holdEmphasis(item), item.delay);
+              return [];
+            }
+            return item.frames.filter(track => track.values[0][track.property])
+              .map(track => item.target.animate(track.values, {...options, delay: item.delay, fill: "none"}));
+          });
+        }
+        const restoreRevealText = effect => {
+          for (const restore of revealText.get(effect) ?? []) restore();
+          revealText.delete(effect);
+        };
+        function playColorReveal(effect, options) {
+          const { node, colorReveal } = effect;
+          const running = [];
+          if (colorReveal.text) {
+            const restore = [];
+            revealText.set(effect, restore);
+            let ordinal = 0;
+            for (const run of textRuns(node)) {
+              if (!colorReveal.letterInterval) {
+                running.push(run.animate(revealColorFrames(colorReveal.text), {...options, delay: 0}));
+                continue;
+              }
+              const letters = splitAnimationLetters(run);
+              restore.push(...letters.restore);
+              for (const part of letters.letters) {
+                const delay = ordinal++ * effect.durationMs * colorReveal.letterInterval;
+                running.push(part.animate(revealColorFrames(colorReveal.text), {...options, delay, fill: "none"}));
+              }
+            }
+          }
+          const paint = animatedShapePaint.get(node);
+          if (colorReveal.fill && paint && !paint.connector) {
+            const original = {
+              fill: paint.geometry.fill, fillGradient: paint.geometry.fillGradient,
+              fillPattern: paint.geometry.fillPattern, fillOpacity: paint.geometry.fillOpacity,
+            };
+            const track = {
+              paint,
+              color: null,
+              clock: node.animate([{}, {}], options),
+              update(progress) {
+                if (paint.active.fill !== track) return false;
+                const phase = colorReveal.fill[progress < .5 ? 0 : 1];
+                if (track.color === phase) return false;
+                track.color = phase;
+                Object.assign(paint.geometry, {fill: phase, fillGradient: null, fillPattern: null, fillOpacity: 1});
+                return true;
+              },
+              finish() {
+                if (paint.active.fill !== track) return false;
+                delete paint.active.fill;
+                Object.assign(paint.geometry, original);
+                return track.color != null;
+              },
+            };
+            paint.active.fill = track;
+            running.push(track.clock);
+            geometryTracks.set(effect, track);
+            if (track.update(0)) paint.draw();
+            if (!paintFrame) paintFrame = requestAnimationFrame(paintColors);
+            schedule(() => {
+              if (track.finish()) paint.draw();
+              geometryTracks.delete(effect);
+            }, options.duration);
+          }
+          return running;
+        }
+        function revealColorFrames(colors) {
+          return [
+            { offset: 0, color: colors[0], easing: "steps(1, end)" },
+            { offset: .5, color: colors[1] },
+            { offset: 1, color: colors[1] },
+          ];
+        }
+        function compositeTextColor(track, source, amount) {
+          if (!amount) return source;
+          if (track.hslDelta) return shiftAnimationHsl(source, track.hslDelta, amount);
+          return amount === 1 || track.discrete ? track.target
+            : "color-mix(in srgb, " + track.target + " " + 100 * amount + "%, " + source + ")";
+        }
+        function compositeColorPaint(effect) {
+          const paint = animatedShapePaint.get(effect.node);
+          if (!paint) return null;
+          const tracks = effect.compositeColor.tracks.filter(track => track.property !== "text"
+            && (track.property === "line" || !paint.connector) && (track.target || track.hslDelta))
+            .map(track => animateGeometryColor({
+              kind: track.property === "fill" ? "fillColor" : "lineColor",
+              colorEmphasis: { color: track.target, hslDelta: track.hslDelta, discrete: track.discrete },
+            }, paint));
+          if (!tracks.length) return null;
+          return {
+            paint,
+            autoReverse: effect.compositeColor.autoReverse,
+            update(amount) { return tracks.map(track => track.update(amount)).some(Boolean); },
+            finish(amount) { return tracks.map(track => track.finish(amount)).some(Boolean); },
+          };
+        }
+        function playCompositeColor(effect, options) {
+          const { tracks, letterDelayMs, autoReverse, hold } = effect.compositeColor;
+          const text = tracks.find(track => track.property === "text" && (track.target || track.hslDelta));
+          const { delayMs, durationMs, speed, timeFilter } = effect.compositeColor;
+          const colorEasing = Array.from({length: 61}, (_, index) => {
+            const position = index / 60;
+            const returning = autoReverse && position > .5;
+            const phase = autoReverse ? 2 * (returning ? 1 - position : position) : position;
+            let value = speedProgress(phase, speed);
+            if (timeFilter) {
+              const end = timeFilter.findIndex(([time]) => time >= value);
+              if (end > 0) {
+                const [from, start] = timeFilter[end - 1];
+                const [to, finish] = timeFilter[end];
+                value = start + (finish - start) * (value - from) / (to - from);
+              }
+            }
+            return (autoReverse ? (returning ? 1 - value / 2 : value / 2) : value).toFixed(6);
+          }).join(", ");
+          const colorOptions = {
+            ...options, duration: durationMs * (autoReverse ? 2 : 1), delay: delayMs,
+            easing: "linear(" + colorEasing + ")", fill: "none",
+          };
+          const font = effect.textEmphasis?.tracks.find(track => track.property === "fontSize");
+          const running = [];
+          if (text) {
+            const runs = textRuns(effect.node);
+            colorTracks.set(effect, runs.map(run => [run, getComputedStyle(run).color]));
+            if (font) compositeFontSizes.set(effect, runs.map(run => [run, parseFloat(getComputedStyle(run).fontSize)]));
+            let ordinal = 0;
+            const restore = [];
+            revealText.set(effect, restore);
+            for (const run of runs) {
+              const source = getComputedStyle(run).color;
+              const targets = letterDelayMs ? splitAnimationLetters(run) : {letters: [run], restore: []};
+              restore.push(...targets.restore);
+              const count = text.hslDelta ? 30 : autoReverse ? 2 : 1;
+              const frames = Array.from({length: count + 1}, (_, index) => {
+                const offset = index / count;
+                const amount = autoReverse ? 1 - Math.abs(2 * offset - 1) : offset;
+                const color = text.discrete && (offset === 0 || (autoReverse && offset === 1))
+                  ? (offset === 1 ? source : (text.target || source))
+                  : compositeTextColor(text, source, amount);
+                return {offset, color, ...(text.discrete && {easing: "steps(1, end)"})};
+              });
+              for (const target of targets.letters) {
+                const delay = delayMs + ordinal++ * letterDelayMs;
+                running.push(target.animate(frames, {...colorOptions, delay, fill: hold ? "forwards" : "none"}));
+                if (font) {
+                  const size = parseFloat(getComputedStyle(run).fontSize);
+                  running.push(target.animate(font.frames.map(([offset, factor]) => ({
+                    offset, fontSize: Number(factor) * size + "px",
+                  })), {...options, duration: effect.durationMs, delay, fill: "forwards"}));
+                }
+              }
+            }
+          }
+          const track = compositeColorPaint(effect);
+          if (track) {
+            track.clock = effect.node.animate([{}, {}], colorOptions);
+            running.push(track.clock);
+            geometryTracks.set(effect, track);
+            if (!delayMs && track.update(text?.discrete ? 1 : 0)) track.paint.draw();
+            if (!paintFrame) paintFrame = requestAnimationFrame(paintColors);
+          }
+          return running;
+        }
+        function playLetterTrajectory(effect, options) {
+          const restore = [];
+          revealText.set(effect, restore);
+          const targets = textRuns(effect.node).flatMap(run => {
+            const {letters, restore: restoreRun} = splitAnimationLetters(run);
+            restore.push(...restoreRun);
+            return letters;
+          });
+          if (!targets.length) return [effect.node.animate(trajectoryFrames(effect, false), options)];
+          for (const target of targets) target.style.display = "inline-block";
+          return targets.map((node, index) => node.animate(trajectoryFrames({...effect, node}, false), {
+            ...options, delay: index * effect.trajectoryLetterDelayMs, fill: "none",
+          }));
+        }
         const settle = (effect) => {
           if (settled.has(effect)) return;
           settled.add(effect);
           const progress = timedProgress(effect, repeatProgress(effect));
-          if (effect.spin) {
+          if (effect.compositeColor) {
+            const {hold, tracks} = effect.compositeColor;
+            restoreRevealText(effect);
+            if (effect.kind === "blast") {
+              effect.node.style.scale = trajectoryFrames(effect, false).at(-1).scale;
+            }
+            const font = effect.textEmphasis?.tracks.find(track => track.property === "fontSize" && track.hold);
+            if (font) {
+              const bases = compositeFontSizes.get(effect) ?? textRuns(effect.node).map(run => [run, parseFloat(getComputedStyle(run).fontSize)]);
+              for (const [run, size] of bases) run.style.fontSize = Number(font.frames.at(-1)[1]) * size + "px";
+            }
+            const paint = geometryTracks.get(effect) ?? (hold ? compositeColorPaint(effect) : null);
+            if (paint?.finish(hold ? 1 : 0)) paint.paint.draw();
+            geometryTracks.delete(effect);
+            const text = tracks.find(track => track.property === "text" && (track.target || track.hslDelta));
+            if (hold && text) {
+              for (const [run, source] of colorTracks.get(effect) ?? textRuns(effect.node).map(run => [run, getComputedStyle(run).color])) {
+                run.style.color = compositeTextColor(text, source, 1);
+              }
+            }
+          } else if (effect.textEmphasis) {
+            for (const item of emphasisStyles(effect)) holdEmphasis(item);
+            emphasisText.delete(effect);
+          } else if (effect.colorReveal) {
+            restoreRevealText(effect);
+            const track = geometryTracks.get(effect);
+            if (track?.finish()) track.paint.draw();
+            geometryTracks.delete(effect);
+            visible(effect.node, enters(effect.kind));
+          } else if (effect.spin) {
             const { hold, autoReverse, degrees } = effect.spin;
             const amount = autoReverse ? Math.min(progress, 1 - progress) * 2 : progress;
             if (hold && amount) effect.node.style.rotate = spinPose(effect.node, degrees * amount);
@@ -29401,13 +30100,31 @@
             const { hold, autoReverse, factor } = effect.scaleEmphasis;
             const amount = autoReverse ? Math.min(progress, 1 - progress) * 2 : progress;
             if (hold && amount) effect.node.style.scale = scalePose(effect.node, factor.map(value => 1 + (value - 1) * amount));
+          } else if (effect.colorEmphasis) {
+            const { color, hold, autoReverse } = effect.colorEmphasis;
+            const amount = autoReverse ? Math.min(progress, 1 - progress) * 2 : progress;
+            if (effect.kind !== "fontColor") {
+              const track = geometryTracks.get(effect) ?? (hold && amount > 0 ? paintColor(effect) : null);
+              if (track?.finish(hold ? amount : 0)) track.paint.draw();
+              geometryTracks.delete(effect);
+            } else if (color && hold && amount > 0) {
+              for (const [run, source] of colorTracks.get(effect) ??
+                textRuns(effect.node).map(run => [run, getComputedStyle(run).color])) {
+                run.style.color = amount === 1 ? color : 'color-mix(in srgb, ' + color +
+                  ' ' + 100 * amount + '%, ' + source + ')';
+              }
+            }
+          } else if (["flashBulb", "teeter", "wave", "shimmer"].includes(effect.kind)) {
+            restoreRevealText(effect);
+          } else if (effect.opacity != null) {
+            effect.node.style.opacity = effect.opacity;
           } else if (effect.motionPath) {
             if (effect.motionPath.hold) {
               effect.frames ??= motionFrames(effect);
               effect.node.style.translate = effect.frames[Math.round(progress * (effect.frames.length - 1))].translate;
             }
           } else {
-            visible(effect.node, enters(effect.kind));
+            visible(effect.node, enters(effect.kind) && !["creditsIn", "flashOnceIn"].includes(effect.kind));
           }
           if (effect.hideAfter === "animationEnd") visible(effect.node, false);
           else if (effect.hideAfter === "nextClick") afterClick.push(() => visible(effect.node, false));
@@ -29418,11 +30135,21 @@
           timers.clear();
           for (const animation of animations) animation.cancel();
           pausedAnimations = [];
-          if (seek)
-            for (const effect of ending)
-              settle(effect);
+          cancelAnimationFrame(paintFrame);
+          paintFrame = 0;
+          if (seek) {
+            for (const effect of ending) settle(effect);
+          } else {
+            for (const track of geometryTracks.values()) {
+              if (track.finish(0)) track.paint.draw();
+            }
+            geometryTracks.clear();
+            for (const effect of revealText.keys()) restoreRevealText(effect);
+          }
         };
         finish.pause = () => {
+          cancelAnimationFrame(paintFrame);
+          paintFrame = 0;
           for (const timer of timers) timer.pause();
           pausedAnimations = animations.filter(animation => animation.playState === "running");
           for (const animation of pausedAnimations) animation.pause();
@@ -29431,6 +30158,7 @@
           for (const animation of pausedAnimations) animation.play();
           pausedAnimations = [];
           for (const timer of timers) timer.resume();
+          if (geometryTracks.size && !paintFrame) paintFrame = requestAnimationFrame(paintColors);
         };
         for (const effect of effects) {
           if (effect.offsetMs === 4294967295) continue;
@@ -29438,7 +30166,7 @@
           const show = enters(effect.kind);
           const start = delay + effect.offsetMs;
           schedule(() => {
-            if (!effect.durationMs || showMotion.matches) {
+            if (!duration(effect) || showMotion.matches) {
               settle(effect);
               return;
             }
@@ -29448,15 +30176,46 @@
               ? `linear(${Array.from({length: 61}, (_, index) => timedProgress(effect, index / 60).toFixed(6)).join(", ")})`
               : "linear";
             if (show) visible(node, true);
-            const animation = node.animate(
-              effect.motionPath ? (effect.frames ??= motionFrames(effect)) : effectFrames(effect, show),
-              { duration: cycle, iterations: activeTime / cycle, fill: "both", easing },
-            );
-            animations.push(animation);
+            const options = { duration: cycle, iterations: activeTime / cycle, fill: "both", easing };
+            const running = [];
+            if (effect.compositeColor) {
+              if (effect.trajectory) running.push(node.animate(trajectoryFrames(effect, false), options));
+              running.push(...playCompositeColor(effect, {...options, iterations: 1}));
+            } else if (effect.textEmphasis) {
+              running.push(...playTextEmphasis(effect, {...options, iterations: 1}));
+            } else if (effect.colorReveal) {
+              running.push(...playColorReveal(effect, {...options, iterations: 1}));
+            } else if (effect.colorEmphasis && effect.kind === "fontColor") {
+              const { color, autoReverse } = effect.colorEmphasis;
+              const tracks = color ? textRuns(node).map(run => [run, getComputedStyle(run).color]) : [];
+              colorTracks.set(effect, tracks);
+              for (const [run, source] of tracks) {
+                const frames = [{ color: source }, { color }];
+                if (autoReverse) frames.push(frames[0]);
+                running.push(run.animate(frames, options));
+              }
+            } else if (effect.colorEmphasis) {
+              const track = paintColor(effect);
+              if (track) {
+                track.autoReverse = effect.colorEmphasis.autoReverse;
+                track.clock = node.animate([{}, {}], options);
+                running.push(track.clock);
+                geometryTracks.set(effect, track);
+                if (!paintFrame) paintFrame = requestAnimationFrame(paintColors);
+              }
+            } else if (effect.trajectoryLetterDelayMs) {
+              running.push(...playLetterTrajectory(effect, {...options, iterations: 1}));
+            } else {
+              running.push(node.animate(
+                effect.motionPath ? (effect.frames ??= motionFrames(effect)) : effectFrames(effect, show),
+                options,
+              ));
+            }
+            animations.push(...running);
             if (Number.isFinite(activeTime)) {
               schedule(() => {
                 settle(effect);
-                animation.cancel();
+                for (const animation of running) animation.cancel();
               }, activeTime);
             }
           }, start);
@@ -30126,7 +30885,233 @@
       return { draw, center };
     }
 
+    const animationGallery = $("animationGallery");
+    const animationAdd = $("addAnimation");
+    let gallerySelection = "";
+    let galleryTimer;
+    let galleryPreview;
+    let gallerySequence;
+    let galleryRequest;
+    function galleryTargets() {
+      const selection = multi.size ? multi : new Set(selected ? [selected] : []);
+      return [...selection].flatMap(id => {
+        const target = objectNumber(id);
+        return target != null && state.deck.slides[page].shapes.some(shape => shape.id === id && !shape.cell)
+          ? [target] : [];
+      });
+    }
+    function stopGalleryPreview() {
+      clearTimeout(galleryTimer);
+      galleryRequest?.abort();
+      galleryRequest = null;
+      gallerySequence?.stop();
+      gallerySequence = null;
+      galleryPreview?.remove();
+      galleryPreview = null;
+    }
+    function closeAnimationGallery() {
+      stopGalleryPreview();
+      animationGallery.hidePopover();
+    }
+    function updateAnimationAddSelection() {
+      if (!$("animationsDialog").open) return;
+      const targets = galleryTargets();
+      const key = targets.join(",");
+      if (key !== gallerySelection) closeAnimationGallery();
+      gallerySelection = key;
+      animationAdd.disabled = targets.length === 0;
+      $("animationAddLabel").textContent = targets.length ? "添加动画" : "请选择需添加动画的对象";
+    }
+    function positionAnimationGallery() {
+      const anchor = animationAdd.getBoundingClientRect();
+      const bounds = animationGallery.getBoundingClientRect();
+      animationGallery.style.left = `${Math.max(8, Math.min(anchor.right - bounds.width, innerWidth - bounds.width - 8))}px`;
+      animationGallery.style.top = `${Math.max(8, Math.min(anchor.bottom + 4, innerHeight - bounds.height - 8))}px`;
+    }
+    animationGallery.addEventListener("toggle", event => {
+      if (event.newState === "open") positionAnimationGallery();
+      else stopGalleryPreview();
+    });
+    const motionPresets = /* AAW_MOTION_PRESETS */ [];
+    const motionPresetByKey = new Map(motionPresets.map(preset => [`motionPath:${preset.id}`, preset]));
+    const motionPresetById = new Map(motionPresets.map(preset => [preset.id, preset]));
+    function galleryEffectRequest(effect) {
+      const path = motionPresetByKey.get(effect);
+      return path ? { effect: "motionPath", motionPreset: path.id } : { effect };
+    }
+    function previewGalleryEffect(effect) {
+      stopGalleryPreview();
+      if (showMotion.matches) return;
+      const targets = galleryTargets();
+      if (!targets.length) return;
+      const slide = state.deck.slides[page];
+      galleryTimer = setTimeout(async () => {
+        const request = new AbortController();
+        galleryRequest = request;
+        try {
+          const { effects } = await cmd({ op: "previewAddedAnimations", slide: slide.id, targets, ...galleryEffectRequest(effect) }, request.signal);
+          if (galleryRequest !== request || !animationGallery.matches(":popover-open") ||
+              state.deck.slides[page] !== slide) return;
+          const preview = sheet(slide, false, true, "animationPreview");
+          preview.dataset.animationPreviewSheet = "";
+          preview.setAttribute("aria-hidden", "true");
+          $("canvas").append(preview);
+          galleryPreview = preview;
+          gallerySequence = prepareShowObjectSequence(preview, [{ onClick: false, effects }], () => {
+            if (["transparency", "changeFont", "changeFontStyle", "boldReveal"].includes(effect))
+              galleryTimer = setTimeout(stopGalleryPreview, 500);
+            else stopGalleryPreview();
+          });
+          gallerySequence.start(0);
+          requestSlideRasterLayout();
+        } catch {
+          // A superseded preview or an unsupported target leaves the canvas unchanged.
+        }
+      }, 130);
+    }
+    const animationIconPaths = {
+      appear: "M12 2l2.7 6.5 7 .6-5.3 4.6 1.6 7-6-3.7-6 3.7 1.6-7-5.3-4.6 7-.6z",
+      fade: "M12 3a9 9 0 1 1 0 18z M9 4v16 M6 6v12 M3 10v4",
+      wipe: "M4 5h16v14H4z M8 12h8 M13 9l3 3-3 3",
+      bounce: "M3 18Q7 2 12 18Q15 8 18 18Q20 14 22 18",
+      float: "M4 7c3 0 4 5 7 5s4-3 8-3 M15 6l4 3-3 4 M6 17h8",
+      ascend: "M12 20V5 M7 10l5-5 5 5 M4 20h16",
+      descend: "M12 4v15 M7 14l5 5 5-5 M4 4h16",
+      fly: "M3 17L20 5 M14 5h6v6 M3 10h5 M4 20h7",
+      crawl: "M3 19V8 M6 13h14 M16 9l4 4-4 4",
+      peek: "M3 19h18 M8 15l4-9 4 9 M10 11h4",
+      stretch: "M5 5H2v14h3 M19 5h3v14h-3 M9 8h6v8H9z",
+      credits: "M5 7h7 M5 12h7 M5 17h7 M17 19V5 M14 8l3-3 3 3",
+      ease: "M3 14h17 M16 10l4 4-4 4 M3 9h6 M5 5h4",
+      rise: "M3 19h18 M11 17V4 M7 8l4-4 4 4",
+      centerRevolve: "M4 12a8 8 0 1 1 8 8 M4 7v5h5 M12 12h.01",
+      arc: "M4 19C4 6 20 6 20 14 M17 12l3 3 2-4",
+      expand: "M3 7v10 M21 7v10 M12 7v10 M10 12H4l3-3 M14 12h6l-3-3",
+      thinLine: "M3 12h18 M12 5v14 M9 8l3-3 3 3 M9 16l3 3 3-3",
+      whip: "M3 17q4 0 7-8t8 0q2 5-4 7 M13 12l1 4 4 1",
+      sling: "M3 19q4-12 11-12h7 M17 3l4 4-4 4 M6 17l3 3 3-3",
+      flashBulb: "M12 2v5 M12 17v5 M2 12h5 M17 12h5 M7 7l10 10 M17 7 7 17",
+      teeter: "M4 9l13-4 3 10-13 4z M2 4l3-2 M21 20l2-3",
+      wave: "M2 15q3-8 6 0t6 0t8-1",
+      shimmer: "M4 12l5-7 5 7-5 7z M17 3v5 M14 5h6 M19 15v6 M16 18h6",
+      blast: "M12 2l2 6 6-3-3 6 5 2-6 2 3 6-6-3-2 5-2-6-6 2 3-5-5-2 6-2-2-5 5 3z",
+      growWithColor: "M3 19l5-12h2l5 12 M5 15h8 M17 7V2m-2 2 2-2 2 2 M18 20h4",
+      verticalGrow: "M8 7l4-4 4 4 M12 3v18 M8 17l4 4 4-4 M3 10h4v4H3z M17 10h4v4h-4z",
+      brushOnColor: "M3 16l8-8 4 4-8 8H3z M14 6l3-3 4 4-3 3",
+      colorBlend: "M3 6h18v12H3z M8 6v12 M12 6v12 M16 6v12",
+      colorWave: "M4 16l8-8 4 4-8 8H4z M15 5l3 3 M17 3l3 3",
+      complementaryColor: "M12 3a9 9 0 1 1 0 18z M4 8l16 8",
+      complementaryColor2: "M12 3a9 9 0 1 1 0 18z M4 16l16-8",
+      contrastingColor: "M3 3h18v18H3z M3 21 21 3",
+      darken: "M12 3a9 9 0 1 0 9 9q-8 2-9-9z",
+      desaturate: "M4 12a8 8 0 1 1 16 0 8 8 0 0 1-16 0z M5 19 19 5",
+      flicker: "M12 7a5 5 0 0 1 5 5l-2 4v2H9v-2l-2-4a5 5 0 0 1 5-5z M12 1v3 M3 5l2 2 M21 5l-2 2",
+      lighten: "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8z M12 1v4 M12 19v4 M1 12h4 M19 12h4",
+      changeFont: "M3 6h18 M12 6v13 M8 19h8",
+      changeFontSize: "M3 18l4-10 4 10 M4 15h6 M14 18l4-14 4 14 M15 14h6",
+      changeFontStyle: "M4 20l7-15h2l7 15 M7 14h10",
+      boldFlash: "M7 5h7a4 4 0 0 1 0 8H7z M7 13h8a4 4 0 0 1 0 8H7z M20 2l-2 5h4",
+      boldReveal: "M5 4h8a4 4 0 0 1 0 8H5z M5 12h9a4 4 0 0 1 0 8H5z M20 9v11",
+      underline: "M6 4v9a6 6 0 0 0 12 0V4 M4 22h16",
+      styleEmphasis: "M3 18l6-13h2l6 13 M6 13h8 M3 22h15 M20 4v7 M17 7h6",
+      colorReveal: "M5 17l5-12h2l5 12 M7 13h8 M3 21h14 M19 12l3 2-3 2",
+      randomEffect: "M3 7h3c5 0 6 10 11 10h4m-4-4 4 4-4 4M3 17h3c2 0 3-1 4-3m4-4c1-2 2-3 4-3h3m-4-4 4 4-4 4",
+      spiral: "M12 12a3 3 0 1 1 3 3 5 5 0 1 1 0-10 7 7 0 1 1 0 14",
+      flashOnce: "M12 2l2 7 7 2-7 2-2 7-2-7-7-2 7-2z M19 3l2 2",
+      lightSpeed: "M2 8h6M2 12h5M2 16h6 M11 6h9l-3 12H8z",
+      swing: "M3 8l5-4 4 5-5 4z M11 18q6 2 8-5 M16 13h3v3",
+      flip: "M3 12a9 9 0 1 0 3-7 M3 4v5h5 M10 9h5v6h-5z",
+      boomerang: "M3 8q12 4 15-4l3 2q-3 10-17 8z M10 18l-5 2-2-4",
+      zip: "M4 8h8M3 12h14M4 16h8M15 5l6 7-6 7",
+      arcUp: "M3 19q3-13 16-13M15 3l5 3-3 5",
+      growAndTurn: "M4 16H2v6h6v-2 M12 4l8 4-4 8-8-4z",
+      pinwheel: "M12 12 7 3l9 2-4 7 9-5-2 9-7-4 5 9-9-2 4-7-9 5 2-9z",
+      spinner: "M20 8a9 9 0 1 0 0 9 M16 8h4V4 M10 10h4v4h-4z",
+      stretchy: "M10 6H4v12h6m4-12h6v12h-6 M4 12h16",
+      fadedZoom: "M3 3h18v18H3z M8 8h8v8H8z M5 5l3 3 M19 19l-3-3",
+      glide: "M11 5h9v14h-9z M2 7h6 M4 12h4 M2 17h6",
+      fold: "M4 8l8 5 8-5v9l-8 4-8-4z M4 8l8-4 8 4 M12 13v8",
+      swivel: "M4 12a8 7 0 1 0 16 0 8 7 0 1 0-16 0 M12 3v18",
+      fadedSwivel: "M4 12a8 7 0 1 0 16 0 8 7 0 1 0-16 0 M9 6v12 M12 5v14 M15 7v10",
+      box: "M2 2h20v20H2z M7 7h10v10H7z",
+      circle: "M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0z M15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0z",
+      diamond: "M12 2l10 10-10 10L2 12z M12 7l5 5-5 5-5-5z",
+      blinds: "M3 5h18 M3 10h18 M3 15h18 M3 20h18",
+      split: "M11 5l-7 7 7 7z M13 5l7 7-7 7z",
+      checker: "M3 3h6v6H3z M15 3h6v6h-6z M9 9h6v6H9z M3 15h6v6H3z M15 15h6v6h-6z",
+      dissolve: "M3 6h2 M9 4h2 M17 7h2 M6 11h2 M13 10h2 M20 13h2 M3 18h2 M10 16h2 M16 20h2",
+      randomBars: "M3 4h9 M8 8h12 M2 12h11 M12 16h10 M5 20h13",
+      strips: "M4 12l8-8 M4 18L18 4 M9 20L20 9 M15 20l5-5",
+      plus: "M9 3h6v6h6v6h-6v6H9v-6H3V9h6z",
+      wedge: "M12 4L3 20h18z M12 4v16",
+      wheel: "M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0z M12 3v9l7 5",
+      zoom: "M15 9a6 6 0 1 0-12 0 6 6 0 0 0 12 0z M13 13l8 8 M6 9h6 M9 6v6",
+      growShrink: "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6 M9 9h6v6H9z",
+      spin: "M20 10a8 8 0 1 0-3 8 M20 4v6h-6",
+      transparency: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M12 2v20 M8 7l-4 4 M8 13l-4 4 M10 17l-3 3",
+      fontColor: "M5 16l5-12h2l5 12 M7 12h8 M5 20h14",
+      fillColor: "M3 11l7-7 7 7-7 7z M5 11h10 M19 16l2 4h-4z",
+      lineColor: "M4 15l4-1L19 3l2 2L10 16l-6 1z M4 21h16",
+      motionPath: "M3 19c4 0 3-12 9-12h7 M16 3l4 4-4 4",
+    };
+    function renderAnimationGallery(names) {
+      const groups = [
+        ["进入", "#238249", id => id === "appear" || id.endsWith("In")],
+        ["强调", "#a86809", id => ["growShrink", "spin", "transparency", "fontColor", "fillColor", "lineColor", "changeFont", "changeFontSize", "changeFontStyle", "boldFlash", "boldReveal", "underline", "styleEmphasis", "brushOnColor", "colorBlend", "colorWave", "complementaryColor", "complementaryColor2", "contrastingColor", "darken", "desaturate", "flicker", "lighten", "flashBulb", "teeter", "wave", "shimmer", "blast", "growWithColor", "verticalGrow"].includes(id)],
+        ["退出", "#c3394c", id => id === "disappear" || id.endsWith("Out")],
+        ["动作路径", "#12816d", id => motionPresetByKey.has(id)],
+      ];
+      const entries = [...Object.entries(names), ...motionPresets.map(preset => [`motionPath:${preset.id}`, preset.name])];
+      animationGallery.replaceChildren(...groups.map(([label, color, matches]) => {
+        const section = document.createElement("section");
+        const heading = document.createElement("h4");
+        heading.textContent = label;
+        const grid = document.createElement("div");
+        grid.className = "animation-gallery-grid";
+        for (const [effect, name] of entries.filter(([id]) => matches(id))) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.animationEffect = effect;
+          button.title = name;
+          const svg = svgElement("svg");
+          svg.setAttribute("viewBox", "0 0 24 24");
+          svg.setAttribute("aria-hidden", "true");
+          svg.style.color = color;
+          const path = svgElement("path");
+          const icon = effect === "disappear" ? "appear" : effect.replace(/(?:In|Out)$/, "");
+          const motion = motionPresetByKey.get(effect);
+          if (motion) {
+            svg.setAttribute("viewBox", "-0.28 -0.28 0.56 0.56");
+            path.setAttribute("d", motion.path.replace(/\s+E$/i, ""));
+            path.setAttribute("vector-effect", "non-scaling-stroke");
+          } else path.setAttribute("d", animationIconPaths[icon]);
+          path.setAttribute("fill", "none");
+          path.setAttribute("stroke", "currentColor");
+          path.setAttribute("stroke-width", "1.6");
+          path.setAttribute("stroke-linecap", "round");
+          path.setAttribute("stroke-linejoin", "round");
+          svg.append(path);
+          button.append(svg, name);
+          button.onpointerenter = event => { if (event.pointerType !== "touch") previewGalleryEffect(effect); };
+          button.onpointerleave = stopGalleryPreview;
+          button.onfocus = () => previewGalleryEffect(effect);
+          button.onblur = stopGalleryPreview;
+          button.onclick = async () => {
+            const targets = galleryTargets();
+            if (!targets.length || animationAdd.disabled) return;
+            closeAnimationGallery();
+            await commitAnimation(animationAdd, { op: "addAnimations", targets, ...galleryEffectRequest(effect) });
+            updateAnimationAddSelection();
+          };
+          grid.append(button);
+        }
+        section.append(heading, grid);
+        return section;
+      }));
+    }
+
     function closeAnimationPanel() {
+      closeAnimationGallery();
       $("animationsDialog").close();
       if (!desktopEditing) return;
       $("inspector").removeAttribute("data-animation-pane");
@@ -30136,7 +31121,55 @@
       const slide = state.deck.slides[page];
       const names = {
         appear: "出现", disappear: "消失", fadeIn: "淡入", fadeOut: "淡出",
+        bounceIn: "弹跳", floatIn: "浮动",
+        ascendIn: "上升进入", ascendOut: "下沉退出", descendIn: "下降进入", descendOut: "上浮退出",
         wipeIn: "擦除进入", wipeOut: "擦除退出", flyIn: "飞入", flyOut: "飞出",
+        crawlIn: "缓慢移入", crawlOut: "缓慢移出", peekIn: "探入", peekOut: "探出",
+        stretchIn: "伸展进入", stretchOut: "伸展退出", swivelIn: "回旋进入", swivelOut: "回旋退出",
+        fadedSwivelIn: "淡化回旋进入", fadedSwivelOut: "淡化回旋退出",
+        creditsIn: "字幕式进入", creditsOut: "字幕式退出", easeIn: "缓和进入", easeOut: "缓和退出",
+        riseIn: "升起进入", riseOut: "升起退出", centerRevolveIn: "中心旋转进入", centerRevolveOut: "中心旋转退出",
+        arcIn: "弧形进入", arcOut: "弧形退出", expandIn: "展开进入", expandOut: "展开退出",
+        thinLineIn: "细线进入", thinLineOut: "细线退出",
+        whipIn: "挥鞭进入", whipOut: "挥鞭退出",
+        slingIn: "投掷进入", slingOut: "投掷退出",
+        zipIn: "快速收放进入", zipOut: "快速收放退出",
+        flashBulb: "闪烁",
+        teeter: "摇摆",
+        wave: "波浪",
+        shimmer: "微光",
+        blast: "爆炸", growWithColor: "放大并变色", verticalGrow: "垂直放大",
+        brushOnColor: "着色",
+        colorBlend: "颜色混合",
+        colorWave: "颜色波形",
+        complementaryColor: "互补色",
+        complementaryColor2: "互补色 2",
+        contrastingColor: "对比色",
+        darken: "变暗",
+        desaturate: "降低饱和度",
+        flicker: "闪光灯",
+        lighten: "变亮",
+        changeFont: "更改字体",
+        changeFontSize: "更改字号",
+        changeFontStyle: "更改字体样式",
+        boldFlash: "加粗闪烁",
+        boldReveal: "逐字加粗",
+        underline: "逐字加下划线",
+        styleEmphasis: "样式强调",
+        colorRevealIn: "颜色显现进入", colorRevealOut: "颜色显现退出",
+        randomEffectIn: "随机进入", randomEffectOut: "随机退出",
+        spiralIn: "螺旋进入", spiralOut: "螺旋退出", bounceOut: "弹跳退出",
+        flashOnceIn: "闪现进入", flashOnceOut: "闪现退出",
+        lightSpeedIn: "光速进入", lightSpeedOut: "光速退出",
+        swingIn: "摆动进入", swingOut: "摆动退出",
+        flipIn: "翻转进入", flipOut: "翻转退出",
+        boomerangIn: "回旋镖进入", boomerangOut: "回旋镖退出", floatOut: "浮出",
+        arcUpIn: "弧形上升进入", arcUpOut: "弧形上升退出",
+        growAndTurnIn: "增长并旋转进入", growAndTurnOut: "增长并旋转退出",
+        pinwheelIn: "玩具风车进入", pinwheelOut: "玩具风车退出",
+        spinnerIn: "旋转进入", spinnerOut: "旋转退出", stretchyIn: "拉伸进入", stretchyOut: "拉伸退出",
+        fadedZoomIn: "淡化缩放进入", fadedZoomOut: "淡化缩放退出",
+        glideIn: "滑行进入", glideOut: "滑行退出", foldIn: "折叠进入", foldOut: "折叠退出",
         boxIn: "盒状进入", boxOut: "盒状退出",
         circleIn: "圆形进入", circleOut: "圆形退出", diamondIn: "菱形进入", diamondOut: "菱形退出",
         blindsIn: "百叶窗进入", blindsOut: "百叶窗退出", splitIn: "劈裂进入", splitOut: "劈裂退出",
@@ -30146,7 +31179,8 @@
         stripsIn: "斜条纹进入", stripsOut: "斜条纹退出",
         plusIn: "十字形进入", plusOut: "十字形退出", wedgeIn: "楔形进入", wedgeOut: "楔形退出",
         wheelIn: "轮辐进入", wheelOut: "轮辐退出",
-        zoomIn: "缩放进入", zoomOut: "缩放退出", growShrink: "放大／缩小", spin: "旋转",
+        zoomIn: "缩放进入", zoomOut: "缩放退出", growShrink: "放大／缩小", spin: "旋转", transparency: "透明度", fontColor: "字体颜色",
+        fillColor: "填充颜色", lineColor: "线条颜色",
         motionPath: "动作路径",
       };
       const effects = (slide.show_animations ?? []).flatMap(step =>
@@ -30160,24 +31194,19 @@
       const reference = $("animationReference");
       const apply = $("applyAnimation");
       const remove = $("removeAnimation");
-      const add = $("addAnimation");
-      const objects = $("animationObject");
-      const kinds = $("animationKind");
       const replacement = $("animationReplacement");
       const replace = $("replaceAnimationEffect");
       const direction = $("animationEffectDirection");
       const changeDirection = $("setAnimationDirection");
       const previewStep = $("previewAnimationStep");
-      objects.replaceChildren(...[...targets].filter(([id]) => id != null)
-        .map(([id, name]) => new Option(name || `对象 ${id}`, String(id))));
-      if (selected && targets.has(objectNumber(selected))) objects.value = String(objectNumber(selected));
-      kinds.replaceChildren(...Object.entries(names).map(([id, name]) => new Option(name, id)));
+      closeAnimationGallery();
+      renderAnimationGallery(names);
+      $("animationForm").toggleAttribute("data-empty", effects.length === 0);
       replacement.replaceChildren(...Object.entries(names).map(([id, name]) => new Option(name, id)));
-      add.disabled = !objects.options.length;
       animationTarget = { slide: slide.id, version: slide.animation_version };
       pick.replaceChildren(...effects.map((effect, index) => {
         const name = targets.get(effect.target) || `对象 ${effect.target}`;
-        return new Option(`${index + 1}. ${name} · ${names[effect.kind]}`, String(index));
+        return new Option(`${index + 1}. ${name} · ${motionPresetById.get(effect.motionPath?.presetId)?.name ?? names[effect.kind] ?? effect.kind}`, String(index));
       }));
       if (!effects.length) pick.add(new Option("本页没有可播放的对象动画", ""));
       if (timingId != null) {
@@ -30238,7 +31267,11 @@
         const corners = { topLeft: "左上", topRight: "右上", bottomLeft: "左下", bottomRight: "右下" };
         let currentDirection;
         let revealDirections;
-        if (effect?.zoom) {
+        if (effect?.stretchEdge) {
+          const [x, y] = effect.stretchEdge;
+          currentDirection = y < 0 ? "top" : y > 0 ? "bottom" : x < 0 ? "left" : x > 0 ? "right" : "horizontal";
+          revealDirections = { ...sides, horizontal: "水平居中" };
+        } else if (effect?.zoom) {
           const entering = effect.kind === "zoomIn";
           const { scale, anchor } = effect.zoom;
           const grows = entering ? scale < 1 : scale > 1;
@@ -30292,8 +31325,8 @@
           currentDirection = edges[effect.wipeDirection];
         }
         direction.hidden = direction.previousElementSibling.hidden = changeDirection.hidden = !currentDirection;
-        const directions = effect?.flyEdge ? { ...sides, ...corners } : sides;
-        const entering = ["flyIn", "wipeIn"].includes(effect?.kind);
+        const directions = effect?.flyEdge && !effect.kind.startsWith("peek") ? { ...sides, ...corners } : sides;
+        const entering = ["flyIn", "wipeIn", "crawlIn", "peekIn"].includes(effect?.kind);
         direction.replaceChildren(...(revealDirections
           ? Object.entries(revealDirections).map(([id, label]) => new Option(label, id))
           : Object.entries(directions).map(([id, label]) =>
@@ -30304,7 +31337,7 @@
           changeDirection.disabled = direction.disabled || direction.value === currentDirection;
         };
         direction.onchange();
-        const hasDuration = editable && !["appear", "disappear"].includes(effect.kind);
+        const hasDuration = editable && effect.durationMs > 0;
         delay.disabled = apply.disabled = remove.disabled = !editable;
         start.disabled = !editable;
         start.options[2].disabled = !targets.size;
@@ -30354,7 +31387,7 @@
         $("animationAccelerate").value = (effect?.speed?.accelerate ?? 0) / 1000;
         $("animationDecelerate").value = (effect?.speed?.decelerate ?? 0) / 1000;
         $("setAnimationSpeed").disabled = !hasDuration;
-        const terminalPose = effect?.scaleEmphasis ?? effect?.spin ?? effect?.motionPath;
+        const terminalPose = effect?.scaleEmphasis ?? effect?.spin ?? effect?.colorEmphasis ?? effect?.motionPath;
         $("animationRewindLabel").hidden = $("setAnimationRewind").hidden = !terminalPose;
         $("animationRewindAtEnd").checked = terminalPose ? !terminalPose.hold : false;
         $("animationRewindAtEnd").disabled = $("setAnimationRewind").disabled = !editable || !terminalPose;
@@ -30370,6 +31403,7 @@
         setInspectorOpen(true);
         if (!panel.open) panel.show();
       } else if (!panel.open) panel.showModal();
+      updateAnimationAddSelection();
     }
     $("editAnimations").onclick = () => openAnimations();
     $("closeAnimations").onclick = () => {
@@ -30399,6 +31433,13 @@
       if (refresh) openAnimations(request.timingId);
     }
     $("animationsDialog").onkeydown = (event) => {
+      if (event.key === "Escape" && $("animationGallery").matches(":popover-open")) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeAnimationGallery();
+        $("addAnimation").focus();
+        return;
+      }
       if (!desktopEditing || event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
@@ -30419,11 +31460,6 @@
         }),
       });
     };
-    $("addAnimation").onclick = () => commitAnimation($("addAnimation"), {
-      op: "addAnimation",
-      target: Number($("animationObject").value),
-      effect: $("animationKind").value,
-    });
     $("removeAnimation").onclick = () => commitAnimation($("removeAnimation"), { op: "removeAnimation" });
     $("replaceAnimationEffect").onclick = () => commitAnimation($("replaceAnimationEffect"), {
       op: "replaceAnimationEffect",

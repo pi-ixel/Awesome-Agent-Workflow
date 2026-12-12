@@ -461,7 +461,7 @@ async function run() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "aaw-presentation-ui-"));
   const sample = path.join(work, path.basename(fixture));
   const pictureEffects = ["background-picture-grayscale", "background-picture-duotone", "background-picture-bilevel"];
-  const createFixture = ["create", "shape-pattern-insert", "template-object-flips", "chart-label-box", "chart-title-rich-wrap", "chart-date-long-span", "chart-color-rule-strokes", "chart-scatter-reference-axes", "chart-grouping-create", "chart-radar-create", ...pictureEffects, "background-picture-combination", "chart-stock", "chart-overlap", "chart-bar-series-fill", "chart-combo-fills", "framed-shapes", "change-shape-preset", "arc-shapes", "math-shapes", "defined-shapes", "native-shape-parity", "graphic-template-slots", "show-actions", "show-wipe", "show-box", "show-circle", "show-diamond", "show-blinds", "show-split", "show-fly", "show-animation-structure", "show-animation-start", "move-show-animation-step", "replace-show-animation-effect", "show-animation-relative", "show-panel-transitions", "show-properties", "show-authoring", "custom-show-authoring"].includes(mode);
+  const createFixture = ["create", "shape-pattern-insert", "template-object-flips", "chart-label-box", "chart-title-rich-wrap", "chart-date-long-span", "chart-color-rule-strokes", "chart-scatter-reference-axes", "chart-grouping-create", "chart-radar-create", ...pictureEffects, "background-picture-combination", "chart-stock", "chart-overlap", "chart-bar-series-fill", "chart-combo-fills", "framed-shapes", "change-shape-preset", "arc-shapes", "math-shapes", "defined-shapes", "native-shape-parity", "graphic-template-slots", "show-actions", "show-wipe", "show-box", "show-circle", "show-diamond", "show-blinds", "show-split", "show-fly", "show-direction-pairs", "show-animation-structure", "show-animation-start", "move-show-animation-step", "replace-show-animation-effect", "show-animation-relative", "show-panel-transitions", "show-properties", "show-authoring", "custom-show-authoring"].includes(mode);
   const newDocument = createFixture || [
     "picture-grayscale", "show-shape-transitions", "show-wheel-transition", "show-box-transition",
     "show-band-transitions", "show-basic-transitions", "show-sliding-transitions",
@@ -6298,6 +6298,608 @@ async function run() {
       }
       return;
     }
+    if (mode === "show-object-colors") {
+      const original = digest();
+      const slide = cli("get").deck.slides[0];
+      const shapes = slide.shapes;
+      const targets = shapes.map(shape => Number(shape.id.split("#").at(-1)));
+      const effects = () => cli("get", "/slide[1]/animations").steps.flatMap(step => step.effects);
+      assert.equal(effects()[0].kind, "lineColor");
+      assert.equal(effects()[0].target, targets[2]);
+      assert.equal(shapes[2].picture.outline.color, "#285683");
+      const added = [[0, "lineColor"], [1, "lineColor"], [2, "lineColor"], [2, "fillColor"], [3, "fillColor"]];
+      for (const [position, [index, kind]] of added.entries()) {
+        const target = targets[index];
+        await page.locator("#canvas .shape").nth(index).dispatchEvent("click", { detail: 1 });
+        const design = page.getByRole("button", {name: "设计", exact: true});
+        if (await design.isVisible()) await design.click();
+        await page.locator("#editAnimations").click();
+        await page.locator("#addAnimation").click();
+        const item = page.locator('#animationGallery [data-animation-effect="' + kind + '"]');
+        await item.hover();
+        await page.waitForFunction(({ target, index, kind }) => {
+          const object = document.querySelector('#canvas [data-animation-preview-sheet] [data-show-object="' + target + '"]');
+          const progress = object?.getAnimations()[0]?.effect.getComputedTiming().progress;
+          if (!(progress > .25)) return false;
+          if (kind === "fillColor") {
+            const picture = object.querySelector("img");
+            const fill = index === 2
+              ? object.querySelector("canvas.shape-geometry:not([data-picture-outline])")
+              : object.querySelector("[data-show-shape-background] > canvas");
+            if (!picture?.complete || !picture.naturalWidth || !fill) return false;
+            const pixel = fill.getContext("2d").getImageData(
+              Math.floor(fill.width / 2), Math.floor(fill.height / 2), 1, 1).data;
+            return pixel[3] > 0;
+          }
+          if (index !== 2) {
+            const ink = object.querySelector("line[stroke], path[stroke]");
+            const arrow = object.querySelector(".connector-arrow");
+            const changed = ink?.getAttribute("stroke")?.toUpperCase() !== "#285683";
+            return ink && changed && (index === 1 || (arrow && arrow.style.backgroundColor !== "rgb(40, 86, 131)"));
+          }
+          const image = object.querySelector("img");
+          const outline = object.querySelector("canvas[data-picture-outline]");
+          if (!image?.complete || !image.naturalWidth || !outline) return false;
+          const data = outline.getContext("2d").getImageData(0, Math.floor(outline.height / 2), outline.width, 1).data;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] > 250 && (data[i] !== 40 || data[i + 1] !== 86 || data[i + 2] !== 131))
+              return data[Math.floor(outline.width / 2) * 4 + 3] === 0;
+          }
+          return false;
+        }, { target, index, kind });
+        assert.equal(effects().length, position + 1);
+        await item.click();
+        await page.locator("#animationsDialog").waitFor({state: "hidden"});
+        assert.equal(effects().at(-1).target, target);
+        assert.equal(effects().at(-1).kind, kind);
+      }
+      const steps = [{ target: targets[2], type: 60 },
+        ...added.map(([index, kind]) => ({ target: targets[index], type: kind === "lineColor" ? 60 : 54 }))];
+      assert.equal(digest(), original);
+      await page.locator("#startSlideshow").click();
+      await page.locator("#slideshowStage").waitFor();
+      for (const { target } of steps) {
+        await page.keyboard.press("ArrowRight");
+        await page.waitForFunction(target => {
+          const object = document.querySelector('#slideshowFrame [data-show-object="' + target + '"]');
+          return object?.getAnimations().some(animation =>
+            animation.effect.getComputedTiming().progress > .25);
+        }, target);
+      }
+      await page.keyboard.press("Escape");
+      await page.locator("#slideshowStage").waitFor({state: "hidden"});
+      assert.equal(digest(), original);
+      const sourcePackage = fs.readFileSync(sample);
+      await page.locator("#save").click();
+      await page.locator("#info").filter({hasText: "已保存"}).waitFor();
+      await page.reload();
+      assert.equal(effects().length, steps.length);
+      const { unzipSync } = require("fflate");
+      const before = unzipSync(sourcePackage);
+      const after = unzipSync(fs.readFileSync(sample));
+      const media = Object.keys(before).filter(name => name.startsWith("ppt/media/"));
+      assert.ok(media.length > 0);
+      for (const name of media) assert.deepEqual(after[name], before[name]);
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({ sample, steps }));
+      return;
+    }
+    if (mode === "show-mixed-emphasis") {
+      const kinds = ["blast", "growWithColor", "verticalGrow"];
+      const original = digest();
+      await page.locator("#canvas .shape").first().dispatchEvent("click", {detail: 1});
+      const design = page.getByRole("button", {name: "设计", exact: true});
+      if (await design.isVisible()) await design.click();
+      await page.locator("#editAnimations").click();
+      await page.locator("#addAnimation").click();
+      for (const kind of kinds) {
+        await page.locator('#animationGallery [data-animation-effect="' + kind + '"]').hover();
+        await page.waitForFunction(kind => {
+          const node = document.querySelector("#canvas [data-animation-preview-sheet] [data-show-object]");
+          if (!node) return false;
+          const animations = node.getAnimations({subtree: true});
+          const color = animations.find(animation => animation.effect.getKeyframes()[0]?.color);
+          if (!color) return false;
+          const frames = color.effect.getKeyframes();
+          if (kind === "growWithColor") {
+            const letters = [...node.querySelectorAll("[data-show-reveal-letter]")];
+            const next = letters[1]?.getAnimations();
+            const font = next?.find(animation => animation.effect.getKeyframes()[0]?.fontSize);
+            const sizes = font?.effect.getKeyframes();
+            return letters.length === 4 && next?.some(animation => animation.effect.getKeyframes()[0]?.color) &&
+              font?.effect.getTiming().delay === 50 &&
+              parseFloat(sizes[1].fontSize) / parseFloat(sizes[0].fontSize) > 1.49;
+          }
+          const geometry = animations.find(animation => animation.effect.getKeyframes()[0]?.scale)?.effect.getKeyframes();
+          if (!geometry) return false;
+          const scales = geometry.map(frame => Number(frame.scale.split(" ").at(-1)));
+          if (kind === "blast") return color.effect.getTiming().delay === 100 &&
+            color.effect.getTiming().duration === 1900 && Math.min(...scales) === .05 && scales.at(-1) === 1.5;
+          return color.effect.getTiming().duration === 3000 && frames[0].color === frames.at(-1).color &&
+            frames[0].color !== frames[1].color && Math.max(...scales) === 1.4 && scales.at(-1) === 1;
+        }, kind, {timeout: 4500}).catch(cause => {
+          throw new Error("组合强调预览失败 " + kind, {cause});
+        });
+      }
+      await page.reload();
+      await page.evaluate(async (kinds) => {
+        let slide = (await window.cmd({op: "get"})).deck.slides[0];
+        const target = Number(slide.shapes[0].id.split("#").at(-1));
+        for (const effect of kinds) {
+          slide = (await window.cmd({op: "addAnimations", slide: slide.id, version: slide.animation_version, targets: [target], effect})).deck.slides[0];
+          const timingId = slide.show_animations.at(-1).effects[0].timingId;
+          slide = (await window.cmd({op: "setAnimationTiming", slide: slide.id, version: slide.animation_version,
+            timingId, durationMs: 1250})).deck.slides[0];
+        }
+      }, kinds);
+      await page.reload();
+      await page.locator("#startSlideshow").click();
+      await page.locator("#slideshowStage").waitFor();
+      for (const kind of kinds) {
+        await page.keyboard.press("ArrowRight");
+        await page.waitForFunction(() => document.querySelector("#slideshowFrame [data-show-object]")
+          ?.getAnimations({subtree: true}).some(animation => animation.effect.getKeyframes()[0]?.color));
+        await page.waitForFunction(kind => {
+          const node = document.querySelector("#slideshowFrame [data-show-object]");
+          return node && !node.getAnimations({subtree: true}).length && !node.querySelector("[data-show-reveal-letter]") &&
+            node.style.visibility !== "hidden" && (kind !== "blast" || node.style.scale.endsWith("1.5"));
+        }, kind, {timeout: 5000});
+      }
+      await page.keyboard.press("Escape");
+      assert.equal(digest(), original);
+      const saved = page.waitForResponse(response => response.request().postDataJSON()?.op === "save");
+      await page.locator("#save").click();
+      const response = await saved;
+      assert.ok(response.ok(), await response.text());
+      await page.locator("#info").filter({hasText: "已保存"}).waitFor();
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({sample}));
+      return;
+    }
+    if (mode === "show-geometry-emphasis") {
+      const kinds = ["flashBulb", "teeter", "wave", "shimmer"];
+      const original = digest();
+      await page.locator("#canvas .shape").first().dispatchEvent("click", {detail: 1});
+      const design = page.getByRole("button", {name: "设计", exact: true});
+      if (await design.isVisible()) await design.click();
+      await page.locator("#editAnimations").click();
+      await page.locator("#addAnimation").click();
+      for (const kind of kinds) {
+        await page.locator('#animationGallery [data-animation-effect="' + kind + '"]').hover();
+        await page.waitForFunction(kind => {
+          const target = document.querySelector("#canvas [data-animation-preview-sheet] [data-show-object]");
+          if (!target) return false;
+          const letters = [...target.querySelectorAll("[data-show-reveal-letter]")];
+          const animated = letters[0] ?? target;
+          const frames = animated.getAnimations()[0]?.effect.getKeyframes();
+          if (!frames) return false;
+          const first = frames[0], last = frames.at(-1);
+          const angles = frames.map(frame => parseFloat(frame.rotate));
+          const widths = frames.map(frame => parseFloat(frame.scale));
+          const positions = frames.map(frame => frame.translate.split(" ").map(parseFloat));
+          if (kind === "flashBulb") return +first.opacity === 1 && +last.opacity === 1 &&
+            frames.some(frame => +frame.opacity === .5) && Math.max(...widths) === 1.05 && widths.at(-1) === 1;
+          const near = (actual, expected) => Math.abs(actual - expected) < .001;
+          if (kind === "teeter") return near(angles[0], 0) && near(angles.at(-1), 0) &&
+            near(Math.max(...angles), 2) && near(Math.min(...angles), -2);
+          const delay = letters[1]?.getAnimations()[0]?.effect.getTiming().delay;
+          if (letters.length !== 4 || delay !== 50 || !near(angles[0], 0) || !near(angles.at(-1), 0)) return false;
+          if (kind === "wave") return near(Math.max(...angles), 25) && near(Math.min(...angles), -25) &&
+            positions.some(([, y]) => y < -1) && parseFloat(last.translate) === 0;
+          return Math.min(...angles) === -8 && Math.min(...widths) === .8 &&
+            positions.some(([x]) => x > 0) && widths.at(-1) === 1;
+        }, kind, {timeout: 4500}).catch(cause => {
+          throw new Error("几何强调预览失败 " + kind, {cause});
+        });
+      }
+      await page.reload();
+      await page.evaluate(async (kinds) => {
+        let slide = (await window.cmd({op: "get"})).deck.slides[0];
+        const target = Number(slide.shapes[0].id.split("#").at(-1));
+        for (const effect of kinds) {
+          slide = (await window.cmd({op: "addAnimations", slide: slide.id, version: slide.animation_version, targets: [target], effect})).deck.slides[0];
+          const timingId = slide.show_animations.at(-1).effects[0].timingId;
+          slide = (await window.cmd({op: "setAnimationTiming", slide: slide.id, version: slide.animation_version, timingId, durationMs: 1250})).deck.slides[0];
+        }
+      }, kinds);
+      await page.reload();
+      await page.locator("#startSlideshow").click();
+      await page.locator("#slideshowStage").waitFor();
+      for (const kind of kinds) {
+        await page.keyboard.press("ArrowRight");
+        await page.waitForFunction(() => document.querySelector("#slideshowFrame [data-show-object]")
+          ?.getAnimations({subtree: true}).length > 0);
+        await page.waitForFunction(() => {
+          const target = document.querySelector("#slideshowFrame [data-show-object]");
+          return target && target.style.visibility !== "hidden" && target.textContent === "ABCD" &&
+            !target.getAnimations({subtree: true}).length && !target.querySelector("[data-show-reveal-letter]");
+        }, null, {timeout: 5000}).catch(cause => { throw new Error("几何强调复位失败 " + kind, {cause}); });
+      }
+      await page.keyboard.press("Escape");
+      assert.equal(digest(), original);
+      const saved = page.waitForResponse(response => response.request().postDataJSON()?.op === "save");
+      await page.locator("#save").click();
+      const response = await saved;
+      assert.ok(response.ok(), await response.text());
+      await page.locator("#info").filter({hasText: "已保存"}).waitFor();
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({sample}));
+      return;
+    }
+    if (mode === "show-composite-color") {
+      const kinds = ["brushOnColor", "colorBlend", "colorWave", "complementaryColor", "complementaryColor2",
+        "contrastingColor", "darken", "desaturate", "flicker", "lighten"];
+      const original = digest();
+      await page.locator("#canvas .shape").first().dispatchEvent("click", {detail: 1});
+      const design = page.getByRole("button", {name: "设计", exact: true});
+      if (await design.isVisible()) await design.click();
+      await page.locator("#editAnimations").click();
+      await page.locator("#addAnimation").click();
+      for (const kind of kinds) {
+        await page.locator('#animationGallery [data-animation-effect="' + kind + '"]').hover();
+        await page.waitForFunction(kind => {
+          const target = document.querySelector("#canvas [data-animation-preview-sheet] [data-show-object]");
+          const paint = target && animatedShapePaint.get(target);
+          const anim = target?.getAnimations({subtree: true}).find(item => item.effect.getKeyframes()[0]?.color);
+          const frames = anim?.effect.getKeyframes();
+          if (!frames || !paint?.active.fill || paint.geometry.fill === "#33aa33") return false;
+          const colors = frames.map(frame => frame.color);
+          if (kind === "brushOnColor" || kind === "colorWave") {
+            const letters = [...target.querySelectorAll("[data-show-reveal-letter]")];
+            const delay = letters[1]?.getAnimations()[0]?.effect.getTiming().delay;
+            return letters.length === 4 && delay === (kind === "brushOnColor" ? 20 : 50) &&
+              (kind === "colorWave" ? colors[0] !== colors.at(-1) : colors[0] === colors.at(-1));
+          }
+          if (kind === "flicker") return colors[0] === colors.at(-1) && colors[0] !== colors[1];
+          if (kind === "colorBlend") return colors.length === 2 && colors[0] !== colors[1];
+          if (!paint.active.line || paint.geometry.line === "#3333aa") return false;
+          const channels = color => color.startsWith("#")
+            ? [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16))
+            : color.match(/\d+/g)?.slice(0, 3).map(Number);
+          const from = channels(colors[0]), to = channels(colors.at(-1));
+          if (!from || !to || colors.length !== 31) return false;
+          const spread = rgb => Math.max(...rgb) - Math.min(...rgb);
+          if (kind === "complementaryColor") return to[1] > to[0] && to[1] > to[2];
+          if (kind === "complementaryColor2") return to[2] > to[0] && to[2] > to[1];
+          if (kind === "contrastingColor") return to[0] < to[1] && to[0] < to[2];
+          if (kind === "desaturate") return spread(to) < spread(from);
+          return kind === "darken" ? Math.max(...to) < Math.max(...from) : Math.max(...to) > Math.max(...from);
+        }, kind, {timeout: 4500}).catch(cause => {
+          throw new Error("颜色强调预览失败 " + kind, {cause});
+        });
+      }
+      await page.reload();
+      await page.evaluate(async (kinds) => {
+        let slide = (await window.cmd({op: "get"})).deck.slides[0];
+        const target = Number(slide.shapes[0].id.split("#").at(-1));
+        for (const effect of kinds) {
+          slide = (await window.cmd({op: "addAnimations", slide: slide.id, version: slide.animation_version, targets: [target], effect})).deck.slides[0];
+          const timingId = slide.show_animations.at(-1).effects[0].timingId;
+          slide = (await window.cmd({op: "setAnimationTiming", slide: slide.id, version: slide.animation_version, timingId, durationMs: 1250})).deck.slides[0];
+        }
+      }, kinds);
+      await page.reload();
+      await page.locator("#startSlideshow").click();
+      await page.locator("#slideshowStage").waitFor();
+      const displayedColors = () => page.evaluate(() => {
+        const node = document.querySelector("#slideshowFrame [data-show-object]");
+        const paint = animatedShapePaint.get(node);
+        return [getComputedStyle(node.querySelector("[data-show-text-run]")).color, paint.geometry.fill, paint.geometry.line];
+      });
+      for (const kind of kinds) {
+        const reverses = kind === "colorWave" || kind === "flicker";
+        if (reverses) {
+          await page.waitForFunction(() => !document.querySelector("#slideshowFrame [data-show-object]")
+            ?.getAnimations({subtree: true}).length);
+        }
+        const before = reverses ? await displayedColors() : null;
+        await page.keyboard.press("ArrowRight");
+        await page.waitForFunction(() => document.querySelector("#slideshowFrame [data-show-object]")
+          ?.getAnimations({subtree: true}).some(animation => animation.effect.getKeyframes()[0]?.color));
+        if (!reverses) continue;
+        await page.waitForFunction(() => {
+          const node = document.querySelector("#slideshowFrame [data-show-object]");
+          return node && !node.getAnimations({subtree: true}).length && !animatedShapePaint.get(node)?.active.fill;
+        });
+        assert.deepEqual(await displayedColors(), before, kind);
+      }
+      await page.keyboard.press("Escape");
+      assert.equal(digest(), original);
+      const saved = page.waitForResponse(response => response.request().postDataJSON()?.op === "save");
+      await page.locator("#save").click();
+      const response = await saved;
+      assert.ok(response.ok(), await response.text());
+      await page.locator("#info").filter({hasText: "已保存"}).waitFor();
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({sample}));
+      return;
+    }
+    if (mode === "show-text-emphasis") {
+      const original = digest();
+      const cases = [
+        ["changeFont", "fontFamily"], ["changeFontSize", "fontSize"], ["changeFontStyle", "fontWeight"],
+        ["boldFlash", "fontWeight"], ["boldReveal", "fontWeight"], ["underline", "textDecorationLine"],
+        ["styleEmphasis", "color"],
+      ];
+      await page.locator("#canvas .shape").first().dispatchEvent("click", {detail: 1});
+      const design = page.getByRole("button", {name: "设计", exact: true});
+      if (await design.isVisible()) await design.click();
+      await page.locator("#editAnimations").click();
+      await page.locator("#addAnimation").click();
+      for (const [kind, property] of cases) {
+        await page.locator('#animationGallery [data-animation-effect="' + kind + '"]').hover();
+        await page.waitForFunction(({ kind, property }) => {
+          const target = document.querySelector("#canvas [data-animation-preview-sheet] [data-show-object]");
+          if (!target) return false;
+          const run = target.querySelector("[data-show-text-run]");
+          const letters = [...target.querySelectorAll("[data-show-emphasis-letter]")];
+          const animations = target.getAnimations({subtree: true});
+          if (kind === "changeFont") {
+            const editorRun = document.querySelector("#canvas .shape [data-editable-run]");
+            return Boolean(run?.style.fontFamily && run.style.fontFamily !== editorRun?.style.fontFamily);
+          }
+          if (kind === "changeFontStyle") return run?.style.fontWeight === "bold";
+          if (kind === "boldReveal") return letters.length === 4 && letters.at(-1).style.fontWeight === "bold";
+          if (kind === "underline") return letters.length === 4 &&
+            letters[1].getAnimations().some(animation => animation.effect.getTiming().delay === 20);
+          const frames = animations.find(animation => animation.effect.getKeyframes()[0]?.[property])?.effect.getKeyframes();
+          if (kind === "boldFlash") return frames?.some(frame => frame.offset === .5 && frame.fontWeight === "bold");
+          if (kind === "changeFontSize") return frames?.length === 2 &&
+            parseFloat(frames.at(-1).fontSize) > parseFloat(frames[0].fontSize);
+          return frames?.length === 2 && frames[0].color === frames[1].color;
+        }, {kind, property}, {timeout: 4500}).catch(cause => {
+          throw new Error("文字强调预览失败 " + kind, {cause});
+        });
+      }
+      await page.reload();
+      await page.evaluate(async (cases) => {
+        let slide = (await window.cmd({op: "get"})).deck.slides[0];
+        const target = Number(slide.shapes[0].id.split("#").at(-1));
+        for (const [effect] of cases) {
+          slide = (await window.cmd({op: "addAnimations", slide: slide.id, version: slide.animation_version, targets: [target], effect})).deck.slides[0];
+          const animation = slide.show_animations.at(-1).effects[0];
+          if (animation.durationMs) {
+            slide = (await window.cmd({op: "setAnimationTiming", slide: slide.id, version: slide.animation_version,
+              timingId: animation.timingId, durationMs: 1250})).deck.slides[0];
+          }
+        }
+      }, cases);
+      await page.reload();
+      await page.locator("#startSlideshow").click();
+      await page.locator("#slideshowStage").waitFor();
+      const object = page.locator("#slideshowFrame [data-show-object]").first();
+      for (const [kind] of cases) {
+        await page.keyboard.press("ArrowRight");
+        if (kind === "boldReveal" || kind === "underline") {
+          await object.locator("[data-show-emphasis-letter]").first().waitFor();
+        } else if (kind !== "changeFont" && kind !== "changeFontStyle") {
+          await page.waitForFunction(() => document.querySelector("#slideshowFrame [data-show-object]")
+            ?.getAnimations({subtree: true}).length > 0);
+        }
+      }
+      await page.keyboard.press("Escape");
+      assert.equal(digest(), original);
+      const saved = page.waitForResponse(response => response.request().postDataJSON()?.op === "save");
+      await page.locator("#save").click();
+      const response = await saved;
+      assert.ok(response.ok(), await response.text());
+      await page.locator("#info").filter({hasText: "已保存"}).waitFor();
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({sample}));
+      return;
+    }
+    if (mode === "show-direction-pairs" || mode === "show-trajectory-pairs") {
+      const isTrajectory = mode === "show-trajectory-pairs";
+      const shape = isTrajectory ? cli("get", "/slide[1]/shape[1]").id :
+        cli("add", "/slide[1]", "--type", "shape", "--expect-version", String(cli("get").orderVersion),
+          "--prop", "preset=rect").insertedObject;
+      const secondId = Number(shape.split("#").at(-1));
+      const effects = () => cli("get", "/slide[1]/animations").steps.flatMap(step => step.effects);
+      const open = async () => {
+        const design = page.getByRole("button", {name: "设计", exact: true});
+        if (await design.isVisible()) await design.click();
+        await page.locator("#editAnimations").click();
+      };
+      await page.reload();
+      await page.locator("#canvas .shape").first().waitFor();
+      if (!isTrajectory) {
+        await page.locator("#save").click();
+        await page.locator("#info").filter({hasText: "已保存"}).waitFor();
+      }
+      const original = digest();
+      await page.locator("#canvas .shape").first().dispatchEvent("click", { detail: 1 });
+      await open();
+      await page.locator("#addAnimation").click();
+      const slides = isTrajectory
+        ? ["credits", "ease", "rise", "centerRevolve", "arc", "expand",
+          "growAndTurn", "pinwheel", "spinner", "stretchy", "fadedZoom", "glide", "fold", "thinLine", "whip", "sling", "zip", "arcUp", "boomerang", "swing", "flip", "lightSpeed", "flashOnce", "spiral", "randomEffect", "colorReveal"]
+          .flatMap(kind => [kind + "In", kind + "Out"]).concat("floatOut", "bounceOut")
+        : ["crawlIn", "crawlOut", "peekIn", "peekOut", "stretchIn", "stretchOut",
+          "swivelIn", "swivelOut", "fadedSwivelIn", "fadedSwivelOut"];
+      const count = isTrajectory ? slides.length : 38;
+      for (const kind of slides) {
+        if (kind === "randomEffectIn") await page.evaluate(() => { window.savedRandom = Math.random; Math.random = () => 0; });
+        if (kind === "randomEffectOut") await page.evaluate(() => { Math.random = () => .25; });
+        await page.locator('#animationGallery [data-animation-effect="' + kind + '"]').hover();
+        await page.waitForFunction(({ kind, secondId, isTrajectory }) => {
+          const target = document.querySelector(
+            '#canvas [data-animation-preview-sheet] [data-show-object="' + secondId + '"]');
+          if (kind.startsWith("colorReveal")) {
+            const letters = [...(target?.querySelectorAll("[data-show-reveal-letter]") ?? [])];
+            const animations = letters.map(letter => letter.getAnimations()[0]);
+            const frames = animations[0]?.effect.getKeyframes();
+            return letters.map(letter => letter.textContent).join("") === "ABCD" &&
+              frames?.length === 3 && frames[0].color !== frames[1].color &&
+              animations[1]?.effect.getTiming().delay === 40 &&
+              target.getAnimations().some(animation => animation.effect.getTiming().duration === 80);
+          }
+          const frames = target?.getAnimations()[0]?.effect.getKeyframes();
+          if (!frames?.length) return false;
+          const entering = kind.endsWith("In");
+          if (isTrajectory) {
+            const first = frames[0];
+            const last = frames.at(-1);
+            if (kind === "randomEffectIn") return Number(first.opacity) === 0 && Number(last.opacity) === 1;
+            if (kind === "randomEffectOut") return first.clipPath?.startsWith("inset(0%") && !first.clipPath.includes("100%") && last.clipPath?.includes("100%");
+            if (kind.startsWith("flashOnce")) return entering
+              ? frames.length === 2 && frames.every(frame => Number(frame.opacity) === 1)
+              : frames.length === 3 && Number(first.opacity) === 0 &&
+                frames[1].offset === .5 && Number(frames[1].opacity) === 1 && first.easing.includes("steps");
+            const positions = frames.map(frame => {
+              const [x = 0, y = 0] = frame.translate.split(" ").map(parseFloat);
+              return [x, y];
+            });
+            const [x0, y0] = positions[0];
+            const [x1, y1] = positions.at(-1);
+            if (kind.startsWith("credits")) return entering ? y0 > 0 && y1 < 0 : y0 < 0 && y1 > 0;
+            if (kind.startsWith("ease")) return entering
+              ? x0 < 0 && x1 === 0 && first.maskPosition !== last.maskPosition
+              : x0 === 0 && x1 < 0 && Number(last.opacity) === 0;
+            if (kind.startsWith("rise")) return positions.some(([, y]) => y < -.1) &&
+              (entering ? y0 > 0 && y1 === 0 : y0 === 0 && y1 > 0);
+            if (kind.startsWith("centerRevolve")) return entering ? x0 < 0 && x1 === 0 : x0 === 0 && x1 < 0;
+            if (kind.startsWith("arc")) return positions.some(([x]) => x > .1) &&
+              (entering ? Number(first.opacity) === 0 : Number(last.opacity) === 0);
+            const outside = entering ? first : last;
+            const [sx, sy = sx] = outside.scale.split(" ").map(Number);
+            if (kind.startsWith("thinLine")) return sx > 1 && sy === .05 &&
+              (entering ? x0 < 0 && x1 === 0 : x0 === 0 && x1 < 0);
+            if (kind.startsWith("swing")) return entering
+              ? y0 < 0 && y1 === 0 && parseFloat(first.rotate) === -45 && parseFloat(last.rotate) === 0
+                && frames.some(frame => parseFloat(frame.rotate) > 40)
+              : y0 === 0 && y1 > 0 && parseFloat(last.rotate) === 45;
+            if (kind.startsWith("flip")) return (entering ? y0 < 0 && y1 === 0 : y0 === 0 && y1 > 0) &&
+              parseFloat(first.scale) === 1 && parseFloat(last.scale) === 1 &&
+              frames.some(frame => parseFloat(frame.scale) < -.9) && parseFloat(last.rotate) === 360 &&
+              positions.some(([x]) => x > 1);
+            if (kind.startsWith("lightSpeed")) {
+              const skew = frame => new DOMMatrix(frame.transform).c;
+              if (entering) return x0 < 0 && x1 === 0 && Math.abs(skew(last)) < .001 &&
+                positions.some(([x]) => x > 1) && frames.some(frame => skew(frame) < -.9 && parseFloat(frame.scale) < .85);
+              return x0 === 0 && x1 > 0 && Math.abs(skew(first)) < .001 && skew(last) < -.9;
+            }
+            if (kind.startsWith("spiral")) {
+              const [outsideX, outsideY] = entering ? [x0, y0] : [x1, y1];
+              return sx === 0 && sy === 0 && outsideX < 0 && outsideY > 0 &&
+                positions.some(([x]) => x > 1) && positions.some(([, y]) => y < -1) &&
+                (entering ? x1 === 0 && y1 === 0 : x0 === 0 && y0 === 0);
+            }
+            if (kind === "bounceOut") {
+              const heights = frames.map(frame => Number(frame.scale.split(" ")[1]));
+              return x0 === 0 && y0 === 0 && x1 > 0 && y1 > 0 &&
+                heights.some(height => height < .65) && sy === 1 &&
+                Number.parseFloat(last.clipPath.slice(6)) === 100 &&
+                positions[30][1] > positions[50][1];
+            }
+            if (Number(outside.opacity) !== 0) return false;
+            if (kind.startsWith("whip")) return sx === .1 && sy === .1 &&
+              positions.some(([x]) => x > 1) && frames.some(frame => parseFloat(frame.scale) > 1) &&
+              Number(frames.find(frame => frame.offset === .5).opacity) === 1;
+            if (kind.startsWith("sling")) return parseFloat(outside.rotate) === 90 &&
+              positions.some(([x]) => x > 1) && (entering ? x0 < 0 : x1 < 0);
+            if (kind.startsWith("zip")) return sx === .1 && sy === .1 &&
+              frames.some(frame => Number(frame.scale.split(" ")[1]) > 4) &&
+              (entering ? y0 > 0 && y1 === 0 : y0 === 0 && y1 > 0);
+            if (kind.startsWith("arcUp")) return sx === 2.5 && sy === 2.5 &&
+              positions.some(([x]) => x > 1) && (entering ? x0 < 0 && y0 > 0 && x1 === 0 && y1 === 0
+                : x0 === 0 && y0 === 0 && x1 < 0 && y1 > 0);
+            if (kind.startsWith("boomerang")) {
+              const middle = frames.find(frame => frame.offset === .5);
+              return Math.abs(parseFloat(middle.scale) - .05) < 1e-6 &&
+                positions.some(([, y]) => y > 1) && parseFloat(outside.rotate) === -90 &&
+                (entering ? x0 > 0 && x1 === 0 : x0 === 0 && x1 > 0 && Math.abs(y1) < .001 && sx === 1);
+            }
+            if (kind === "floatOut") {
+              const middle = positions[20];
+              return middle[0] < 0 && middle[1] > 0 && x1 > 0 && y1 < 0 &&
+                parseFloat(outside.rotate) === -90 && Number(frames[20].opacity) === 1;
+            }
+            if (kind.startsWith("growAndTurn")) return parseFloat(outside.rotate) === 90 && sx === 0 && sy === 0;
+            if (kind.startsWith("pinwheel")) return parseFloat(outside.rotate) === 720 && sx === 0 && sy === 0;
+            if (kind.startsWith("spinner")) return parseFloat(outside.rotate) === 360 && sx === 0 && sy === 0;
+            if (kind.startsWith("stretchy")) return sx > 1 && sy === 1;
+            if (kind.startsWith("fadedZoom")) return sx === 0 && sy === 0;
+            if (kind.startsWith("glide")) return sx === .05 && sy === 1 && (entering ? x0 < 0 : x1 < 0);
+            if (kind.startsWith("fold")) return sx === 2.5 && sy === .01 && (entering ? y0 > 0 : y1 > 0);
+            return sx === .7;
+          }
+          if (kind.toLowerCase().includes("swivel")) {
+            const widths = frames.map(frame => parseFloat(frame.scale));
+            const fades = kind.startsWith("faded");
+            return widths.some(value => value < -.8) && widths.some(value => value === 0) &&
+              (!fades || (Number(frames[0].opacity) === (entering ? 0 : 1)
+                && Number(frames.at(-1).opacity) === (entering ? 1 : 0)));
+          }
+          if (frames.length !== 2) return false;
+          if (kind.startsWith("stretch")) {
+            const scales = frames.map(frame => frame.scale.split(" ").map(Number));
+            return scales[entering ? 0 : 1].join(" ") === "0 1" &&
+              scales[entering ? 1 : 0].every(value => value === 1);
+          }
+          const outside = frames[entering ? 0 : 1];
+          const inside = frames[kind.endsWith("In") ? 1 : 0];
+          if (inside.translate.split(" ").some(value => parseFloat(value) !== 0) || !(parseFloat(outside.translate.split(" ")[1]) > 0))
+            return false;
+          return kind.startsWith("peek") ? outside.clipPath.includes("100%") : !outside.clipPath;
+        }, { kind, secondId, isTrajectory }, { timeout: 4000 }).catch(error => {
+          throw new Error("Animation preview failed: " + kind, { cause: error });
+        });
+        if (kind === "randomEffectOut") await page.evaluate(() => { Math.random = window.savedRandom; delete window.savedRandom; });
+        assert.equal(effects().length, 0);
+      }
+      await page.reload();
+      await page.evaluate(async ({ slides, secondId, isTrajectory }) => {
+        let slide = (await window.cmd({ op: "get" })).deck.slides[0];
+        const apply = async (op, request) => {
+          slide = (await window.cmd({ op, slide: slide.id, version: slide.animation_version, ...request })).deck.slides[0];
+        };
+        for (const kind of slides) {
+          const directions = ["top", "right", "bottom", "left"];
+          if (kind.startsWith("crawl")) directions.push("topLeft", "topRight", "bottomRight", "bottomLeft");
+          if (kind.startsWith("stretch")) directions.push("horizontal");
+          if (isTrajectory || kind.toLowerCase().includes("swivel")) directions.splice(0, directions.length, null);
+          for (const direction of directions) {
+            await apply("addAnimations", { targets: [secondId], effect: kind });
+            const timingId = slide.show_animations.at(-1).effects.at(-1).timingId;
+            if (direction) await apply("setAnimationDirection", { timingId, direction });
+            await apply("setAnimationTiming", { timingId, durationMs: 1250 });
+          }
+        }
+      }, { slides, secondId, isTrajectory });
+      assert.equal(effects().length, count);
+      await page.reload();
+      await page.waitForFunction(count => state?.deck?.slides[0]?.show_animations?.length === count, count);
+      if (isTrajectory) {
+        await page.locator("#startSlideshow").click();
+        await page.locator("#slideshowStage").waitFor();
+        const object = page.locator('#slideshowFrame [data-show-object="' + secondId + '"]');
+        for (const kind of slides) {
+          await page.keyboard.press("ArrowRight");
+          await page.waitForFunction(target => {
+            const node = document.querySelector('#slideshowFrame [data-show-object="' + target + '"]');
+            return node?.getAnimations().some(animation => animation.effect.getComputedTiming().progress > .15);
+          }, secondId);
+          if (["creditsIn", "flashOnceIn", "flashOnceOut", "colorRevealOut"].includes(kind)) {
+            await page.waitForFunction(target => {
+              const node = document.querySelector('#slideshowFrame [data-show-object="' + target + '"]');
+              return node?.style.visibility === "hidden";
+            }, secondId);
+            assert.equal(await object.isVisible(), false);
+          }
+        }
+        await page.keyboard.press("Escape");
+        await page.locator("#slideshowStage").waitFor({state: "hidden"});
+      }
+      assert.equal(digest(), original);
+      const saved = page.waitForResponse(response => response.request().postDataJSON()?.op === "save");
+      await page.locator("#save").click();
+      const response = await saved;
+      assert.ok(response.ok(), await response.text());
+      await page.locator("#info").filter({hasText: "已保存"}).waitFor();
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({ sample }));
+      return;
+    }
     if (mode === "show-animation-structure") {
       const { unzipSync, strFromU8 } = require("fflate");
       const path = number => `/slide[${number}]/animations`;
@@ -6316,16 +6918,25 @@ async function run() {
         if (await design.isVisible()) await design.click();
         await page.locator("#editAnimations").click();
       };
-      cli("add", "/slide[1]", "--type", "shape", "--expect-version",
-        String(cli("get").orderVersion), "--prop", "preset=rect");
+      cli("add", "/slide[1]", "--type", "textbox", "--expect-version",
+        String(cli("get").orderVersion), "--prop", "text=动画测试");
       await page.reload();
       await save();
       const original = digest();
       const objectId = cli("get", "/slide[1]/shape[1]").id.split("#").at(-1);
       await open();
-      await page.locator("#animationAddOptions summary").click();
-      await page.locator("#animationKind").selectOption("appear");
+      assert.equal(await page.locator("#addAnimation").isDisabled(), true);
+      await page.locator("#animationsDialog #closeAnimations").click();
+      await page.locator("#canvas .shape").first().click();
+      await open();
       await page.locator("#addAnimation").click();
+      const gallery = page.locator("#animationGallery");
+      await gallery.locator('[data-animation-effect="fadeIn"]').hover();
+      await page.locator("#canvas [data-animation-preview-sheet]").waitFor();
+      assert.deepEqual(effects(), []);
+      const appearButton = gallery.locator('[data-animation-effect="appear"]');
+      await appearButton.focus();
+      await appearButton.press("Enter");
       await page.locator("#animationsDialog").waitFor({state:"hidden"});
       const appear = effects()[0].timingId;
       assert.equal(effects()[0].kind, "appear");
@@ -6389,6 +7000,126 @@ async function run() {
         cli("undo", String(lastRemoval));
         assert.equal(effects().length, 2);
         assert.equal(cli("get").dirty, true);
+
+        // Exercise the gallery with a saved slide that already has animations.
+        cli("add", "/slide[1]", "--type", "shape", "--expect-version",
+          String(cli("get").orderVersion), "--prop", "preset=ellipse");
+        const second = cli("get", "/slide[1]/shape[2]");
+        cli("set", "/slide[1]/shape[2]", "--object", second.id,
+          "--expect-version", String(second.geometry_versions[0]), "--prop", "x=550px");
+        await page.reload();
+        await open();
+        assert.equal(await page.locator("#addAnimation").isDisabled(), true);
+        assert.equal(await page.locator("#animationPick option").count(), 2);
+        await page.locator("#closeAnimations").click();
+        const shapes = page.locator("#canvas .shape");
+        await shapes.nth(0).dispatchEvent("click", { detail: 1 });
+        await shapes.nth(1).dispatchEvent("click", { detail: 1, ctrlKey: true });
+        await open();
+        await page.locator("#addAnimation").click();
+        await page.locator('#animationGallery [data-animation-effect="fadeIn"]').click();
+        await page.locator("#animationsDialog").waitFor({ state: "hidden" });
+        assert.deepEqual(effects().slice(2).map(effect => [effect.target, effect.kind]),
+          [[Number(objectId), "fadeIn"], [Number(second.id.split("#").at(-1)), "fadeIn"]]);
+        cli("undo", String(cli("get").rev));
+        assert.deepEqual(effects().map(effect => effect.kind), ["appear", "flyOut"]);
+        apply("remove", ["timingId=" + appear]);
+        await page.reload();
+        await page.locator("#canvas .shape").first().dispatchEvent("click", { detail: 1 });
+        await open();
+        await page.locator("#addAnimation").click();
+        const paths = page.locator('#animationGallery [data-animation-effect^="motionPath:"]');
+        assert.equal(await paths.count(), 64);
+        for (const compound of ["bounceIn", "floatIn"]) {
+          const item = page.locator(`#animationGallery [data-animation-effect="${compound}"]`);
+          await item.hover();
+          const hasTracks = await page.waitForFunction(kind => {
+            const target = document.querySelector("#canvas [data-animation-preview-sheet] [data-show-object]");
+            const frames = target?.getAnimations()[0]?.effect.getKeyframes();
+            return kind === "bounceIn"
+              ? frames?.some(frame => frame.scale === "1 0.6") && frames?.some(frame => frame.clipPath?.includes("%"))
+              : frames?.some(frame => frame.rotate === "-90deg" && frame.opacity === "0");
+          }, compound);
+          assert.ok(hasTracks);
+          assert.equal(effects().length, 1);
+        }
+        await page.locator('#animationGallery [data-animation-effect="fontColor"]').hover();
+        await page.waitForFunction(() => {
+          const run = document.querySelector("#canvas [data-animation-preview-sheet] [data-show-text-run]");
+          const frames = run?.getAnimations()[0]?.effect.getKeyframes();
+          return frames?.length === 2 && frames.every(frame => frame.color) && frames[0].color !== frames[1].color;
+        });
+        assert.equal(effects().length, 1);
+        await page.locator('#animationGallery [data-animation-effect="transparency"]').hover();
+        await page.waitForFunction(() => document.querySelector(
+          "#canvas [data-animation-preview-sheet] [data-show-object]"
+        )?.style.opacity === "0.5");
+        assert.equal(effects().length, 1);
+        const circle = page.locator('#animationGallery [data-animation-effect="motionPath:1"]');
+        await circle.hover();
+        const preview = page.locator("#canvas [data-animation-preview-sheet] [data-show-object]").first();
+        await preview.waitFor();
+        await page.waitForFunction(() => document.querySelector(
+          "#canvas [data-animation-preview-sheet] [data-show-object]"
+        )?.getAnimations().length > 0);
+        assert.equal(effects().length, 1);
+        await circle.click();
+        await page.locator("#animationsDialog").waitFor({ state: "hidden" });
+        assert.equal(effects()[1].motionPath.presetId, 1);
+        assert.equal(effects()[1].durationMs, 2000);
+        const presets = require("./src/pptx/show_animation/motion_presets.json");
+        await page.evaluate(async ({ presets, targets }) => {
+          let draft = await window.cmd({ op: "get" });
+          for (const request of presets) {
+            const slide = draft.deck.slides[0];
+            draft = await window.cmd({
+              op: "addAnimations", slide: slide.id, version: slide.animation_version,
+              targets, ...request,
+            });
+          }
+        }, { presets: [
+          ...presets.slice(1).map(({ id }) => ({ effect: "motionPath", motionPreset: id })),
+          ...["ascendIn", "ascendOut", "descendIn", "descendOut", "bounceIn", "floatIn", "transparency", "fontColor"].map(effect => ({ effect })),
+        ], targets: [Number(objectId)] });
+        assert.deepEqual(effects().slice(1, 65).map(effect => effect.motionPath.presetId), presets.map(({ id }) => id));
+        assert.deepEqual(effects().slice(-8).map(effect => effect.kind), ["ascendIn", "ascendOut", "descendIn", "descendOut", "bounceIn", "floatIn", "transparency", "fontColor"]);
+        assert.equal(effects().at(-2).opacity, .5);
+        assert.match(effects().at(-1).colorEmphasis.color, /^#[0-9A-F]{6}$/i);
+        await page.reload();
+        const secondId = Number(second.id.split("#").at(-1));
+        await page.locator("#canvas .shape").nth(1).dispatchEvent("click", { detail: 1 });
+        await open();
+        await page.locator("#addAnimation").click();
+        for (const effect of ["fillColor", "lineColor"]) {
+          await page.locator('#animationGallery [data-animation-effect="' + effect + '"]').hover();
+          await page.waitForFunction(({ effect, secondId }) => {
+            const target = document.querySelector(
+              '#canvas [data-animation-preview-sheet] [data-show-object="' + secondId + '"]'
+            );
+            const canvas = target?.querySelector("[data-show-shape-background]");
+            const progress = target?.getAnimations()[0]?.effect.getComputedTiming().progress;
+            if (!canvas || !(progress > .25)) return false;
+            const ctx = canvas.getContext("2d");
+            const pixels = ctx.getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data;
+            let fill = 0, line = 0;
+            for (let index = 0; index < pixels.length; index += 4) {
+              if (pixels[index + 3] < 250) continue;
+              if (pixels[index] === 60 && pixels[index + 1] === 120 && pixels[index + 2] === 189) fill++;
+              if (pixels[index] === 40 && pixels[index + 1] === 86 && pixels[index + 2] === 131) line++;
+            }
+            return effect === "fillColor" ? fill === 0 && line > 0 : fill > 10 && line === 0;
+          }, { effect, secondId });
+          assert.equal(effects().length, effect === "fillColor" ? 73 : 74);
+          await page.locator('#animationGallery [data-animation-effect="' + effect + '"]').click();
+          await page.locator("#animationsDialog").waitFor({ state: "hidden" });
+          if (effect === "fillColor") {
+            await open();
+            await page.locator("#addAnimation").click();
+          }
+        }
+        assert.deepEqual(effects().slice(-2).map(effect => [effect.kind, effect.target]),
+          [["fillColor", secondId], ["lineColor", secondId]]);
+        await save();
         assert.deepEqual(errors, []);
         console.log(JSON.stringify({ sample, animations: effects().length, duplicateAnimations: effects(2).length }));
       } finally {

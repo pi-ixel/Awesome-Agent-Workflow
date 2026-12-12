@@ -54,6 +54,23 @@ pub(super) fn structure_value(slide: &Slide) -> (String, String) {
     )
 }
 
+fn validate_animation_targets(page: &Slide, targets: &[u32]) -> Result<()> {
+    ensure!(!targets.is_empty(), "请选择要添加动画的对象");
+    let available: BTreeSet<_> = page
+        .objects()
+        .filter(|shape| shape.cell.is_none())
+        .filter_map(|shape| document::object_number(&shape.id))
+        .collect();
+    let mut seen = BTreeSet::new();
+    ensure!(
+        targets
+            .iter()
+            .all(|target| available.contains(target) && seen.insert(*target)),
+        "动画目标不存在或重复"
+    );
+    Ok(())
+}
+
 impl Draft {
     pub(super) fn saved_animation_values(&self) -> Edits {
         let mut values: Edits = self
@@ -80,6 +97,37 @@ impl Draft {
             );
         }
         values
+    }
+
+    pub(crate) fn preview_added_animations(
+        &self,
+        slide: &str,
+        targets: Vec<u32>,
+        effect: document::ShowAnimationKind,
+        motion_preset: Option<u32>,
+    ) -> Result<Vec<document::ShowAnimation>> {
+        let page = self
+            .deck
+            .slides
+            .iter()
+            .find(|item| item.id == slide)
+            .context("找不到动画所在页")?;
+        validate_animation_targets(page, &targets)?;
+        let count = targets.len();
+        let (_, steps) = show_animation::edit_structure(
+            &self.source,
+            self.source_slide(slide),
+            self.animation_source(slide, page.animation_native.as_deref()),
+            StructureChange::AddMany { targets, effect, motion_preset },
+        )?;
+        let mut added: Vec<_> = steps
+            .into_iter()
+            .rev()
+            .take(count)
+            .flat_map(|step| step.effects)
+            .collect();
+        added.reverse();
+        Ok(added)
     }
 
     pub(crate) fn change_animation_structure(
@@ -110,6 +158,9 @@ impl Draft {
             if current.kind == effect {
                 return Ok(());
             }
+        }
+        if let StructureChange::AddMany { ref targets, .. } = change {
+            validate_animation_targets(page, targets)?;
         }
         let target = match change {
             StructureChange::Add { target, .. } => Some(target),
@@ -159,7 +210,7 @@ impl Draft {
             native: page.animation_native.clone(),
             timing: timings(page),
         };
-        let (native, mut steps) = show_animation::edit_structure(
+        let (native, steps) = show_animation::edit_structure(
             &self.source,
             self.source_slide(slide),
             self.animation_source(slide, page.animation_native.as_deref()),
@@ -197,8 +248,10 @@ impl Draft {
                 .duration_id()
                 .map(|_| current.duration_ms.unwrap_or(effect.duration_ms));
         }
-        apply_timings(
-            &mut steps,
+        let steps = self.apply_timings(
+            slide,
+            after.native.as_deref(),
+            steps,
             after.timing.iter().map(|(id, timing)| (*id, *timing)),
         )?;
         let revision = self.rev + 1;
@@ -367,36 +420,51 @@ impl Draft {
         timings: impl IntoIterator<Item = (u32, AnimationTiming)>,
         version: u64,
     ) -> Result<()> {
+        let page = self.deck.slides.iter().find(|page| page.id == slide)
+            .context("放映设置所在的页面不存在")?;
+        let steps = self.apply_timings(slide, page.animation_native.as_deref(), page.show_animations.clone(), timings)?;
         let page = self.timing_slide_mut(slide)?;
-        let mut steps = page.show_animations.clone();
-        apply_timings(&mut steps, timings)?;
         page.show_animations = steps;
         page.animation_version = version;
         Ok(())
     }
-}
 
-fn apply_timings(
-    steps: &mut [document::ShowAnimationStep],
-    timings: impl IntoIterator<Item = (u32, AnimationTiming)>,
-) -> Result<()> {
-    for (animation, timing) in timings {
-        let effect = timed_effect(steps, animation)?;
-        let delay = timing.delay_ms.unwrap_or(effect.delay_ms);
-        let offset = (effect.local_offset_ms - effect.delay_ms)
-            .checked_add(delay)
-            .context("动画开始时间超出范围")?;
-        if let Some(duration) = timing.duration_ms {
-            ensure!(effect.duration_id().is_some(), "此动画不支持设置时长");
-            effect.duration_ms = duration;
+    fn apply_timings(
+        &self,
+        slide: &str,
+        native: Option<&str>,
+        mut steps: Vec<document::ShowAnimationStep>,
+        timings: impl IntoIterator<Item = (u32, AnimationTiming)>,
+    ) -> Result<Vec<document::ShowAnimationStep>> {
+        let mut retime_trajectory = false;
+        for (animation, timing) in timings {
+            let effect = timed_effect(&mut steps, animation)?;
+            let delay = timing.delay_ms.unwrap_or(effect.delay_ms);
+            let offset = (effect.local_offset_ms - effect.delay_ms)
+                .checked_add(delay)
+                .context("动画开始时间超出范围")?;
+            if let Some(duration) = timing.duration_ms {
+                ensure!(effect.duration_id().is_some(), "此动画不支持设置时长");
+                retime_trajectory |= !effect.trajectory.is_empty() || effect.text_emphasis.is_some() || effect.composite_color.is_some();
+                effect.duration_ms = duration;
+            }
+            effect.delay_ms = delay;
+            effect.local_offset_ms = offset;
         }
-        effect.delay_ms = delay;
-        effect.local_offset_ms = offset;
+        if retime_trajectory {
+            // Preview the same integer millisecond offsets that the saved PPTX will contain.
+            let timings = steps.iter().flat_map(|step| &step.effects)
+                .filter_map(|effect| Some((effect.timing_id?, settings(effect))))
+                .collect();
+            return show_animation::restore_native_timings(
+                &self.source, self.source_slide(slide), self.animation_source(slide, native), &timings,
+            );
+        }
+        for step in &mut steps {
+            reschedule(&mut step.effects)?;
+        }
+        Ok(steps)
     }
-    for step in steps {
-        reschedule(&mut step.effects)?;
-    }
-    Ok(())
 }
 
 fn timed_effect(

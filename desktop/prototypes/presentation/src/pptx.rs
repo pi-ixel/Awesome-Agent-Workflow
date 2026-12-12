@@ -1817,6 +1817,7 @@ pub fn read(bytes: &[u8], text_flows: &std::collections::BTreeSet<&str>) -> Resu
             shapes,
         };
         show_animation::import_fixed_layout_paths(d.root_element(), &mut slide, [width, height])?;
+        show_animation::resolve_animation_colors(d.root_element(), &mut slide.show_animations, &theme);
         slides.push(slide);
     }
     let mut deck = Deck {

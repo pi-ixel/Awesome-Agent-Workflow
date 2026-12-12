@@ -1472,8 +1472,19 @@ fn animation_slide(d: &Draft, v: &Value) -> Result<String> {
 
 fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
     match v["op"].as_str() {
+        Some("previewAddedAnimations") => {
+            ensure!(human, "仅编辑器可以预览动画");
+            let slide = animation_slide(d, &v)?;
+            return Ok(json!({ "effects": d.preview_added_animations(
+                &slide,
+                serde_json::from_value(v["targets"].clone())?,
+                serde_json::from_value(v["effect"].clone())?,
+                serde_json::from_value(v["motionPreset"].clone())?,
+            )? }));
+        }
         Some(
             "addAnimation"
+            | "addAnimations"
             | "removeAnimation"
             | "moveAnimationStep"
             | "replaceAnimationEffect"
@@ -1491,6 +1502,12 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
                 StructureChange::Add {
                     target: serde_json::from_value(v["target"].clone())?,
                     effect: serde_json::from_value(v["effect"].clone())?,
+                }
+            } else if v["op"] == "addAnimations" {
+                StructureChange::AddMany {
+                    targets: serde_json::from_value(v["targets"].clone())?,
+                    effect: serde_json::from_value(v["effect"].clone())?,
+                    motion_preset: serde_json::from_value(v["motionPreset"].clone())?,
                 }
             } else if v["op"] == "moveAnimationStep" {
                 StructureChange::MoveClickStep {
@@ -4462,6 +4479,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                         1,
                     )
                     .replacen("/* AAW_DESKTOP_ORIGIN */ null", &desktop_origin_js, 1)
+                    .replacen("/* AAW_MOTION_PRESETS */ []", pptx::show_animation::MOTION_PRESETS_JSON, 1)
                     .replacen(
                         "/* AAW_EMBED_HOME_RIBBON */",
                         include_str!("home-ribbon.js"),
@@ -4991,7 +5009,16 @@ fn serve(args: &[String], new: bool) -> Result<()> {
 fn command_reads_draft(command: &Value) -> bool {
     matches!(
         command["op"].as_str(),
-        Some("get" | "query" | "dateFormats" | "dateSettings" | "autoFitTargets" | "draftConflictDetails" | "fontFamilies")
+        Some(
+            "get"
+                | "query"
+                | "dateFormats"
+                | "dateSettings"
+                | "autoFitTargets"
+                | "draftConflictDetails"
+                | "fontFamilies"
+                | "previewAddedAnimations"
+        )
     )
 }
 
