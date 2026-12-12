@@ -131,6 +131,37 @@ async function main() {
       assert.ok(response.ok(), await response.text());
       return response.json();
     };
+    if (mode === "--table-auto" || mode === "--table-unavailable") {
+      page.setDefaultTimeout(5000);
+      const canvas = frame.locator("#canvas");
+      await canvas.locator(".sheet").waitFor();
+      const placeholder = canvas.locator(".unavailable-object");
+      if (mode === "--table-unavailable") {
+        assert.match(await placeholder.innerText(), /表格无法显示/);
+        assert.ok((await placeholder.boundingBox()).width > 0);
+        await canvas.getByText("同页标题", { exact: true }).click();
+        const input = canvas.locator("[data-inline-text]");
+        await input.fill("同页更新");
+        await input.press("Enter");
+        await canvas.getByText("同页更新", { exact: true }).waitFor();
+      } else {
+        const cell = canvas.getByText("调研", { exact: true });
+        await cell.click();
+        if (await frame.locator("#inspector").isHidden()) await frame.locator("#footerInspector").click();
+        const height = frame.getByLabel("行高（pt）", { exact: true });
+        assert.ok(Number(await height.inputValue()) > 0 && Number(await height.inputValue()) < 60);
+        await height.fill("60");
+        await height.press("Tab");
+        await page.waitForFunction(() => window.dirtyStatuses.at(-1) === true);
+        assert.equal(await height.inputValue(), "60");
+      }
+      assert.equal(digest(), initial);
+      await frame.locator("#save").click();
+      await page.waitForFunction(() => window.dirtyStatuses.at(-1) === false);
+      assert.notEqual(digest(), initial);
+      console.log(JSON.stringify({ sample }));
+      return;
+    }
     if (mode === "--inline-stability") {
       const canvas = frame.locator("#canvas");
       await canvas.locator(".sheet").waitFor();

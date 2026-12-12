@@ -333,6 +333,7 @@ fn compatibility_diagnostics_do_not_gate_all_desktop_or_cli_edits() {
     assert!(service.contains("dispatch(draft, v, human)"));
     assert!(!storage.contains("warnings.is_empty()"));
     assert!(!include_str!("draft/text_flow.rs").contains("warnings.is_empty()"));
+    assert!(!include_str!("home-ribbon.js").contains("warnings.length"));
     for line in editor.lines().filter(|line| line.contains(".warnings.length")) {
         assert!(!line.contains("disabled") && !line.contains("return;"), "{line}");
     }
@@ -365,4 +366,19 @@ fn editor_disclosure_markers_share_one_global_size_rule() {
             r#"content: "";"#.into()
         )]
     );
+}
+
+#[test]
+fn slide_object_failures_stay_inside_the_import_boundary() {
+    let reader = include_str!("pptx.rs").split_once("for (layer, sp) in objects.into_iter().enumerate()").unwrap().1;
+    let (inside, after) = reader.split_once("if let Err(error) = imported").unwrap();
+    let (before, body) = inside.split_once("let imported = (|| -> Result<()>").unwrap();
+    assert!(!before.contains('?'));
+    for entry in ["table::read(", "picture::read(", "chart::read_frame(", "geometry::read("] {
+        assert!(body.contains(entry), "{entry}");
+    }
+    let handler = after.split_once("other_placeholder_indices.retain").unwrap().0;
+    assert!(handler.contains("warn(") && handler.contains("unavailable_object("));
+    assert!(!handler.contains('?'));
+    assert!(include_str!("editor.html").contains("slide.unavailable"));
 }

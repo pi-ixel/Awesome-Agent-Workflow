@@ -7605,6 +7605,7 @@ fn moving_slides_checks_positions_and_only_conflicts_with_other_moves() -> Resul
     let first = d.deck.slides[0].id.clone();
     for id in ["second", "third"] {
         d.deck.slides.push(document::Slide {
+            unavailable: vec![],
             appearance: Default::default(),
             notes: document::SpeakerNotes::default(),
             transition: Default::default(),
@@ -9608,5 +9609,97 @@ fn empty_textbox_stroke_uses_white_without_rewriting_source() -> Result<()> {
     let mut xml = String::new();
     archive.by_name("ppt/slides/x.xml")?.read_to_string(&mut xml)?;
     assert!(xml.contains("<a:ln><a:solidFill/></a:ln>"));
+    Ok(())
+}
+
+#[test]
+fn automatic_table_rows_survive_text_edits_and_explicit_resize() -> Result<()> {
+    for raw in ["0", "-254000"] {
+        let temp = fixture_with(&format!(r#"<graphicFrame><cNvPr id="8"/><xfrm><off x="0" y="0"/><ext cx="952500" cy="952500"/></xfrm><tbl><tblGrid><gridCol w="0"/></tblGrid><tr h="{raw}"><tc><txBody><p><r><t>原文</t></r></p></txBody></tc></tr></tbl></graphicFrame>"#))?;
+        let file = temp.path().join("demo.pptx");
+        let mut draft = Draft::open(&file)?;
+        let id = "ppt/slides/x.xml#8";
+        let cell = &draft.table(id)?.rows[0][0];
+        assert!((cell.w * 0.75 - 16.4).abs() < 0.01 && cell.h > 0.);
+        draft.set("用户", &[edit(&cell.id, 0, "改字")])?;
+        draft.save()?;
+        let mut draft = Draft::open(&file)?;
+        let table = draft.table(id)?;
+        assert_eq!(table.rows[0][0].text, "改字");
+        let xml = &table.native.as_ref().unwrap().xml;
+        assert!(xml.contains(r#"h="0""#) && xml.contains(r#"w="208280""#));
+        draft.change_table(id, table.structure_version, pptx::TableOp::ResizeRow { row: 1, height: 762000 }, "用户")?;
+        draft.save()?;
+        let reopened = Draft::open(&file)?;
+        assert_eq!(reopened.table(id)?.rows[0][0].h, 80.);
+    }
+    Ok(())
+}
+
+#[test]
+fn broken_objects_keep_their_xml_while_a_neighbor_is_edited() -> Result<()> {
+    for object in [
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="8"/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></p:xfrm><a:tbl><a:tblGrid/></a:tbl></p:graphicFrame>"#,
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="8"/></p:nvPicPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm></p:spPr></p:pic>"#,
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="8"/></p:nvSpPr><p:spPr><a:xfrm rot="bad"><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm></p:spPr></p:sp>"#,
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="8"/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></p:xfrm><a:graphicData><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rMissing"/></a:graphicData></p:graphicFrame>"#,
+    ] {
+        let xml = object.replacen(">", r#" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#, 1);
+        let temp = fixture_with(&xml)?;
+        let path = temp.path().join("demo.pptx");
+        let mut d = Draft::open(&path)?;
+        assert_eq!(d.deck.slides[0].unavailable.len(), 1, "{xml}");
+        d.set("用户", &[edit("ppt/slides/x.xml#1", 0, "正常编辑")])?;
+        d.save()?;
+        let d = Draft::open(&path)?;
+        assert_eq!(d.shape("ppt/slides/x.xml#1")?.text, "正常编辑");
+        assert_eq!(d.deck.slides[0].unavailable.len(), 1);
+        let mut zip = zip::ZipArchive::new(fs::File::open(&path)?)?;
+        let mut slide = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/x.xml")?, &mut slide)?;
+        assert!(slide.contains(&xml));
+    }
+    Ok(())
+}
+
+#[test]
+fn zero_rows_wrap_chinese_and_keep_neighbors_after_grid_edits() -> Result<()> {
+    let temp = fixture_with(r#"<graphicFrame><cNvPr id="8"/><xfrm><off x="0" y="0"/><ext cx="2032000" cy="600000"/></xfrm><tbl xmlns="http://schemas.openxmlformats.org/drawingml/2006/main"><tblGrid><gridCol w="1016000"/><gridCol w="1016000"/></tblGrid><tr h="0"><tc><txBody><bodyPr/><lstStyle/><p><r><t>多行测试</t></r></p><p><r><t>第二行</t></r></p><p><r><t>第三行</t></r></p></txBody></tc><tc><txBody><bodyPr/><lstStyle/><p/></txBody></tc></tr><tr h="0"><tc><txBody><bodyPr/><lstStyle/><p/></txBody></tc><tc><txBody><bodyPr/><lstStyle/><p/></txBody></tc></tr></tbl></graphicFrame>"#)?;
+    let file = temp.path().join("demo.pptx");
+    let mut draft = Draft::open(&file)?;
+    let id = "ppt/slides/x.xml#8";
+    let table = draft.table(id)?;
+    assert!((table.rows[0][0].h * 0.75 - 93.6).abs() < 0.01, "{:?}", table.rows[0][0]);
+    draft.change_table(id, 0, pptx::TableOp::InsertRow { at: 2, size: None, values: Vec::new() }, "用户")?;
+    draft.save()?;
+    let reopened = Draft::open(&file)?;
+    assert_eq!(reopened.table(id)?.rows.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn incomplete_table_keeps_existing_cells_without_dropping_columns() -> Result<()> {
+    let temp = fixture_with(r#"<graphicFrame><cNvPr id="8"/><xfrm><off x="0" y="0"/><ext cx="952500" cy="952500"/></xfrm><tbl><tblGrid><gridCol w="952500"/><gridCol w="952500"/></tblGrid><tr h="0"><tc><txBody><p><r><t>保留</t></r></p></txBody></tc></tr></tbl></graphicFrame>"#)?;
+    let file = temp.path().join("demo.pptx");
+    let mut d = Draft::open(&file)?;
+    let id = "ppt/slides/x.xml#8";
+    let table = d.table(id)?;
+    assert_eq!(table.rows[0].len(), 2);
+    assert!(!table.rows[0][1].editable);
+    d.set("用户", &[edit("ppt/slides/x.xml#1", 0, "旁边")])?;
+    d.save()?;
+    let reopened = Draft::open(&file)?;
+    assert_eq!(reopened.table(id)?.rows[0][0].text, "保留");
+    Ok(())
+}
+
+#[test]
+fn empty_table_with_grid_has_one_visible_row() -> Result<()> {
+    let temp = fixture_with(r#"<graphicFrame><cNvPr id="8"/><xfrm><off x="0" y="0"/><ext cx="952500" cy="952500"/></xfrm><tbl><tblGrid><gridCol w="952500"/></tblGrid></tbl></graphicFrame>"#)?;
+    let d = Draft::open(&temp.path().join("demo.pptx"))?;
+    let table = d.table("ppt/slides/x.xml#8")?;
+    assert_eq!(table.rows.len(), 1);
+    assert!(table.rows[0][0].h > 0.);
+    assert!(!table.rows[0][0].editable);
     Ok(())
 }

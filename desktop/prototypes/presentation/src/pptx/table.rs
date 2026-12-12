@@ -62,6 +62,7 @@ pub(crate) enum TableOp {
     Rename {
         name: String,
     },
+    ResizeRow { row: usize, height: u32 },
     InsertRow {
         at: usize,
         size: Option<u32>,
@@ -349,7 +350,8 @@ pub(super) fn patch_template_frame(
         let mut total = 0_i128;
         for item in elements {
             let attr = item.attribute_node(size_attr).context("缺少行列尺寸")?;
-            let size = attr.value().parse::<i64>()?;
+            let size = axis_size(size_attr, attr.value().parse()?);
+            let size = if size == 0 { AUTO_ROW_EMU } else { size };
             ensure!(size > 0, "无效表格行列尺寸");
             total += i128::from(size);
             widths.push((attr.range_value(), total));
@@ -1338,6 +1340,12 @@ fn change_grid(
         Ok((row, col, cell))
     };
     let (axis, at, adding, size, text) = match operation {
+        TableOp::ResizeRow { row, height } => {
+            let row = row.checked_sub(1).and_then(|r| rows.get(r)).context("找不到表格行")?;
+            ensure!(height > 0 && height <= i32::MAX as u32, "行高越界");
+            let attr = row.attribute_node("h").context("缺少行高")?;
+            return Ok(vec![(attr.range_value(), height.to_string())]);
+        }
         TableOp::Rename { name } => {
             let props = named(frame, "cNvPr").context("缺少表格的非可视属性")?;
             let mut spans = vec![];
@@ -1448,12 +1456,14 @@ fn change_grid(
     let dimensions = |items: &[Node<'_, '_>], key| -> Result<Vec<i64>> {
         items
             .iter()
-            .map(|node| Ok(node.attribute(key).context("缺少行列尺寸")?.parse()?))
+            .map(|node| Ok(axis_size(key, node.attribute(key).context("缺少行列尺寸")?.parse()?)))
             .collect()
     };
     let mut row_sizes = dimensions(&rows, "h")?;
     let mut col_sizes = dimensions(&columns, "w")?;
-    let old_size = [row_sizes.iter().sum::<i64>(), col_sizes.iter().sum::<i64>()];
+    // 结构调整按可见高度计算比例，原有自动行仍写回零。
+    let row_extent = |sizes: &[i64]| sizes.iter().map(|&h| if h == 0 { AUTO_ROW_EMU } else { h }).sum::<i64>();
+    let old_size = [row_extent(&row_sizes), col_sizes.iter().sum::<i64>()];
     let mut spans = Vec::new();
     let [mut row_xml, mut col_xml] = [
         rows.iter().map(|row| Some(*row)).collect::<Vec<_>>(),
@@ -1540,7 +1550,7 @@ fn change_grid(
         }
     }
     ensure!(
-        row_sizes.iter().chain(&col_sizes).all(|size| *size > 0),
+        row_sizes.iter().all(|size| *size >= 0) && col_sizes.iter().all(|size| *size > 0) && size != Some(0),
         "行列尺寸须大于零"
     );
     let new_cols = col_xml
@@ -1588,7 +1598,7 @@ fn change_grid(
         .and_then(|xf| children(xf, "ext").next())
         .context("缺少表格大小")?;
     for (axis, (key, size)) in [
-        ("cy", row_sizes.iter().sum::<i64>()),
+        ("cy", row_extent(&row_sizes)),
         ("cx", col_sizes.iter().sum::<i64>()),
     ]
     .into_iter()
@@ -1839,6 +1849,14 @@ fn read_border_style(
     }
 }
 
+// PowerPoint 默认单元格水平边距各 7.2 pt，内容区最小 2 pt。
+const MIN_COL_EMU: i64 = 208_280;
+const AUTO_ROW_EMU: i64 = 365_760;
+
+fn axis_size(key: &str, value: i64) -> i64 {
+    if key == "w" && value == 0 { MIN_COL_EMU } else if key == "h" { value.max(0) } else { value }
+}
+
 pub(super) fn read(
     path: &str,
     frame: Node<'_, '_>,
@@ -1867,23 +1885,56 @@ pub(super) fn read(
         });
     let default_grid = style_id.is_none() && table_style.is_none();
     let grid = children(tbl, "tblGrid").next().context("缺少列宽")?;
-    let cols = children(grid, "gridCol")
-        .map(|n| attr(n, "w"))
-        .collect::<Result<Vec<_>>>()?;
+    let dimension = |node: Node<'_, '_>, key| -> Result<f64> {
+        let raw = node.attribute(key).context("缺少表格行列尺寸")?.parse::<i64>()?;
+        Ok(axis_size(key, raw) as f64)
+    };
+    let cols = children(grid, "gridCol").map(|n| dimension(n, "w")).collect::<Result<Vec<_>>>()?;
     let trs: Vec<_> = children(tbl, "tr").collect();
-    let heights = trs
-        .iter()
-        .map(|r| attr(*r, "h"))
-        .collect::<Result<Vec<_>>>()?;
-    ensure!(
-        !cols.is_empty()
-            && !trs.is_empty()
-            && cols
-                .iter()
-                .chain(&heights)
-                .all(|v| v.is_finite() && *v > 0.),
-        "无效表格尺寸"
-    );
+    let heights = trs.iter().map(|r| dimension(*r, "h")).collect::<Result<Vec<_>>>()?;
+    ensure!(!cols.is_empty() && cols.iter().all(|v| *v > 0.), "无效表格尺寸");
+    // 只补缺少的尾格。合并关系不明确时交给对象级保护，避免错位。
+    let mut gaps = Vec::new();
+    for (r, tr) in trs.iter().enumerate() {
+        let cells = children(*tr, "tc").count();
+        if cells < cols.len() {
+            ensure!(cells > 0 && cols.len() - cells == 1, "无法安全推断缺失单元格");
+            gaps.push(r);
+        }
+    }
+    if trs.is_empty() || !gaps.is_empty() {
+        ensure!(!tbl.descendants().any(|n| MERGE_ATTRIBUTES.iter().any(|&key| n.has_attribute(key))), "无法安全推断合并表格的缺失单元格");
+        let mut xml = scoped_frame(frame);
+        let doc = Document::parse(&xml)?;
+        let scoped = scoped_node(&doc)?;
+        let table = named(scoped, "tbl").context("缺少表格")?;
+        let mut insertions = Vec::new();
+        let blank = format!(r#"<tc xmlns="{DRAWING_NS}"><txBody><bodyPr/><lstStyle/><p/></txBody><tcPr/></tc>"#);
+        if trs.is_empty() {
+            ensure!(cols.len() <= 256 && named(tbl, "tc").is_none(), "无法安全还原空表格");
+            let at = children(table, "tblGrid").next().context("缺少列定义")?.range().end;
+            insertions.push((at..at, format!(r#"<tr xmlns="{DRAWING_NS}" h="0">{}</tr>"#, blank.repeat(cols.len()))));
+        }
+        for (r, row) in children(table, "tr").enumerate() {
+            if gaps.binary_search(&r).is_ok() {
+                let at = children(row, "tc").last().unwrap().range().end;
+                insertions.push((at..at, blank.clone()));
+            }
+        }
+        apply_spans(&mut xml, insertions);
+        let repaired = Document::parse(&xml)?;
+        let links = pictures.iter().find(|(root, _)| *root == frame.document().root())
+            .map(|(_, links)| links.clone()).unwrap_or_default();
+        let mut model = read(path, scoped_node(&repaired)?, layer, theme, text_flows,
+            &[(repaired.root(), links)], picture_links)?;
+        if trs.is_empty() {
+            for cell in &mut model.rows[0] { cell.editable = false; }
+        }
+        for r in gaps {
+            model.rows[r].last_mut().unwrap().editable = false;
+        }
+        return Ok(model);
+    }
     let transform = children(frame, "xfrm").next().context("缺少表格变换")?;
     let off = children(transform, "off").next().context("缺少表格位置")?;
     let ext = children(transform, "ext").next().context("缺少表格大小")?;
@@ -2311,6 +2362,10 @@ pub(crate) fn reflow_table(table: &mut Table) {
                     style.bold = run.bold;
                 }
             }
+            let automatic = grid.heights[row] == 0.;
+            if automatic && style.row_span == 1 {
+                heights[row] = heights[row].max(style.padding[0] + style.padding[2] + cell.size * 1.2);
+            }
             if style.orientation != TextBodyOrientation::Horizontal {
                 continue;
             }
@@ -2320,11 +2375,31 @@ pub(crate) fn reflow_table(table: &mut Table) {
                     .iter()
                     .filter_map(|p| {
                         let layout = p.layout?;
-                        let breaks = p
-                            .runs
-                            .iter()
-                            .filter(|run| !run.editable && run.text == "\n")
-                            .count();
+                        let wrap = automatic && cell.text_body_layout.and_then(|l| l.wrap) != Some(false);
+                        let width = cell.w - style.padding[1] - style.padding[3];
+                        let mut breaks = 0;
+                        let mut used = 0.;
+                        for run in &p.runs {
+                            if !wrap {
+                                breaks += usize::from(!run.editable && run.text == "\n");
+                                continue;
+                            }
+                            let size = run.size.unwrap_or(layout.font_size);
+                            for ch in run.text.chars() {
+                                if ch == '\n' {
+                                    used = 0.;
+                                    breaks += 1;
+                                } else {
+                                    // 中文全角按一个字号，拉丁字符按半角估算。
+                                    let advance = if ch.is_ascii() { size / 2. } else { size };
+                                    if used > 0. && used + advance > width {
+                                        used = 0.;
+                                        breaks += 1;
+                                    }
+                                    used += advance;
+                                }
+                            }
+                        }
                         Some(
                             layout.line_height * (1 + breaks) as f64
                                 + layout.space_before
@@ -2338,6 +2413,10 @@ pub(crate) fn reflow_table(table: &mut Table) {
                 minimums.push((row, row + style.row_span - 1, minimum));
             }
         }
+    }
+    // 整行只有合并覆盖格时，没有独立文字可供测量。
+    for height in &mut heights {
+        if *height == 0. { *height = AUTO_ROW_EMU as f64 / EMU_PER_PIXEL; }
     }
     minimums.sort_by_key(|&(start, end, _)| (end, start));
     fit_rows(&mut table.rows, &mut heights, &minimums);
@@ -2564,6 +2643,18 @@ pub(super) fn patch(
                 } else {
                     spans.push(text_span(p, xml, run)?);
                 }
+            }
+        }
+    }
+    if applied > 0 {
+        // 只规范正在编辑的表格，避免改写同页受保护的原始对象。
+        for (node, key) in children(tbl, "tr").map(|n| (n, "h")).chain(
+            children(tbl, "tblGrid").flat_map(|grid| children(grid, "gridCol")).map(|n| (n, "w"))
+        ) {
+            if let Some(attr) = node.attribute_node(key) {
+                let raw = attr.value().parse::<i64>()?;
+                let normalized = axis_size(key, raw);
+                if raw != normalized { spans.push((attr.range_value(), normalized.to_string())); }
             }
         }
     }
