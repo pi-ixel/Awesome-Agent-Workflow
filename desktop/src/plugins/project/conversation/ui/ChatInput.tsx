@@ -1867,7 +1867,7 @@ export function ChatInput({
             className={`${composerFieldClass} resize-none overflow-y-auto rounded-control leading-[var(--composer-line-height)] placeholder:relative placeholder:start-[3px] placeholder:top-0.5 disabled:cursor-not-allowed disabled:opacity-60 ${
               compact
                 ? "max-h-24 min-h-7 w-full py-1"
-                : `h-10 ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`
+                : `min-h-10 ${usesSkillReferences || hasSkillReferences ? "min-w-0 flex-1" : "w-full"}`
             }`}
           />
         </div>

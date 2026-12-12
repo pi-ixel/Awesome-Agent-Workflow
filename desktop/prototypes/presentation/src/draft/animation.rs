@@ -148,18 +148,18 @@ impl Draft {
             page.animation_version == version,
             "放映动画已更新，请重新读取"
         );
-        if let StructureChange::ReplaceEffect { animation, effect } = change {
+        if let StructureChange::ReplaceEffect { animation, effect, motion_preset } = change {
             let current = page
                 .show_animations
                 .iter()
                 .flat_map(|step| &step.effects)
                 .find(|candidate| candidate.timing_id == Some(animation))
                 .context("找不到动画")?;
-            if current.kind == effect {
+            if current.kind == effect && motion_preset.is_none() {
                 return Ok(());
             }
         }
-        if let StructureChange::AddMany { ref targets, .. } = change {
+        if let StructureChange::AddMany { ref targets, .. } | StructureChange::Copy { ref targets, .. } = change {
             validate_animation_targets(page, targets)?;
         }
         let target = match change {
@@ -220,6 +220,12 @@ impl Draft {
             native: Some(native),
             timing: before.timing.clone(),
         };
+        if let StructureChange::Copy { source, .. } = change {
+            let timing = *before.timing.get(&source).context("复制的动画已经删除")?;
+            for id in steps.iter().flat_map(|step| &step.effects).filter_map(|effect| effect.timing_id) {
+                after.timing.entry(id).or_insert(timing);
+            }
+        }
         after.timing.retain(|id, _| {
             steps
                 .iter()

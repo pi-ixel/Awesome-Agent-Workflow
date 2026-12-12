@@ -1486,6 +1486,8 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
             "addAnimation"
             | "addAnimations"
             | "removeAnimation"
+            | "copyAnimation"
+            | "reorderAnimations"
             | "moveAnimationStep"
             | "replaceAnimationEffect"
             | "setAnimationMotionPath"
@@ -1509,6 +1511,13 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
                     effect: serde_json::from_value(v["effect"].clone())?,
                     motion_preset: serde_json::from_value(v["motionPreset"].clone())?,
                 }
+            } else if v["op"] == "copyAnimation" {
+                StructureChange::Copy {
+                    source: serde_json::from_value(v["source"].clone())?,
+                    targets: serde_json::from_value(v["targets"].clone())?,
+                }
+            } else if v["op"] == "reorderAnimations" {
+                StructureChange::Reorder(serde_json::from_value(v["order"].clone())?)
             } else if v["op"] == "moveAnimationStep" {
                 StructureChange::MoveClickStep {
                     animation: serde_json::from_value(v["timingId"].clone())?,
@@ -1516,6 +1525,7 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
                 }
             } else if v["op"] == "replaceAnimationEffect" {
                 StructureChange::ReplaceEffect {
+                    motion_preset: serde_json::from_value(v["motionPreset"].clone())?,
                     animation: serde_json::from_value(v["timingId"].clone())?,
                     effect: serde_json::from_value(v["effect"].clone())?,
                 }
@@ -4527,6 +4537,8 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     )
                     .into_bytes(),
             )
+        } else if req.method() == &Method::Get && path == "/chevron-down.svg" {
+            (200, "image/svg+xml", include_bytes!("chevron-down.svg").to_vec())
         } else if req.method() == &Method::Get && path == "/licenses/sheetjs-ssf" {
             (
                 200,

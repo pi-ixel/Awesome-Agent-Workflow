@@ -1,4 +1,4 @@
-/* global change */
+/* global change, clearSelection, showPage, select, $, closeAnimationPanel, cmd, motionPresets, sheet, prepareShowObjectSequence */
 const assert = require("node:assert/strict");
 const { execFileSync, spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
@@ -361,6 +361,26 @@ async function run() {
       await main.getByRole("treeitem", { name: filename, exact: true }).click();
       await main.getByRole("menuitem", { name: "在演示文稿编辑器打开" }).click();
     };
+    const pickEffect = async (index = 0) => {
+      const row = editor.locator(".animation-row").nth(index);
+      await expect(row).toBeVisible();
+      if (await row.getAttribute("aria-expanded") !== "true") await row.locator("button").first().click();
+      await expect(row).toHaveAttribute("aria-expanded","true");
+    };
+    const openEffect = async () => {
+      await editor.locator("#editAnimations").click();
+      await pickEffect();
+    };
+    const applySeconds = async value => {
+      const field = editor.locator("#animationDuration");
+      await field.fill(String(value));
+      const [response] = await Promise.all([
+        main.waitForResponse(r => r.request().postDataJSON()?.op === "setAnimationTiming"),
+        field.press("Tab"),
+      ]);
+      assert.ok(response.ok(), await response.text());
+      await expect(editor.locator("#animationForm")).not.toHaveAttribute("inert","");
+    };
     const reopenFromTree = async (beforeOpen) => {
       const editorUrl = await iframe.getAttribute("src");
       const tabs = main.getByRole("tablist", { name: "内容标签" });
@@ -396,18 +416,216 @@ async function run() {
       console.log("内置浏览器子 WebView 和 PPTX 编辑器可以同时打开");
       return;
     }
+    if (mode === "--animation-pane") {
+      const canvas = editor.locator("#canvas");
+      await expect(canvas.locator(".sheet").first()).toBeVisible();
+      await canvas.evaluate(() => {
+        clearSelection();
+        openAnimations();
+      });
+      const fields = editor.locator("#animationFields");
+      const rows = editor.locator(".animation-row");
+      await expect(rows).toHaveCount(1);
+      await expect(fields).toBeHidden();
+      await expect(editor.locator("#addAnimation")).toBeDisabled();
+      await editor.locator("#canvas .animation-marker").first().click();
+      await expect(fields).toBeVisible();
+      await expect(editor.locator("#addAnimation")).toBeEnabled();
+      await canvas.evaluate(() => showPage(state.deck.slides.length - 1));
+      await expect(rows).toHaveCount(0);
+      await expect(fields).toBeHidden();
+      await canvas.evaluate(() => select(state.deck.slides[page].shapes[0]));
+      for (const kind of ["fadeIn", "spin", "fadeOut"]) {
+        await editor.locator("#addAnimation").click();
+        await editor.locator('[data-animation-effect="' + kind + '"]').click();
+      }
+      await expect(rows).toHaveCount(3);
+      await rows.first().locator("button").first().click();
+      await expect(fields).toBeVisible();
+      const duration = editor.locator("#animationDuration");
+      const current = fields.locator("#animationReplacement");
+      await fields.screenshot({ path: path.join(work, "fields.png") });
+      await fields.evaluate(async (panel) => {
+        const arrow = new Image();
+        arrow.src = "/chevron-down.svg";
+        await arrow.decode();
+        for (const [id, pseudo] of [["animationReplacement","::after"], ["animationStart","::picker-icon"]]) {
+          const css = getComputedStyle(panel.querySelector("#" + id), pseudo);
+          if (!css.maskImage.includes("chevron-down.svg") || parseFloat(css.width) < 10)
+            throw Error("缺失下拉箭头 " + id);
+        }
+      });
+      for (const kind of ["motionPath:1", "flyIn", "fadeIn"]) {
+        await current.click();
+        const gallery = editor.locator("#animationGallery");
+        await expect(gallery).toHaveAttribute("aria-label", "更换特效");
+        await expect(gallery.locator(".animation-gallery-grid")).toHaveCount(4);
+        await gallery.locator('[data-animation-effect="' + kind + '"]').click();
+        await expect.poll(() => canvas.evaluate(() => state.deck.slides[page].show_animations[0].effects[0].kind)).toBe(kind.split(":")[0]);
+        await expect(rows).toHaveCount(3);
+        await rows.first().locator("button").first().click();
+        if (!(await current.isVisible())) await rows.first().locator("button").first().click();
+        if (kind === "motionPath:1") {
+          const pane = editor.locator("#animationsDialog");
+          await pane.evaluate(n => n.parentElement.style.maxWidth = "280px");
+          await fields.evaluate(panel => {
+            for (const item of panel.querySelectorAll("details:not([hidden])")) item.open = true;
+          });
+          await fields.locator("#addMotionCurve").click();
+          await fields.evaluate(panel => {
+            const labels = panel.querySelectorAll("#animationMotionPoints label");
+            assertLayout(labels.length >= 10, "缺少曲线控制点");
+            const edge = panel.querySelector("#animationAccelerate").getBoundingClientRect().right;
+            for (const label of labels) {
+              const text = label.querySelector("span").getBoundingClientRect();
+              const box = label.control.getBoundingClientRect();
+              assertLayout(text.right < box.left && Math.abs(box.right - edge) < 1 &&
+                Math.abs(text.top + text.height / 2 - box.top - box.height / 2) <= 1, label.textContent);
+            }
+            function assertLayout(valid, name) {
+              if (!valid) throw Error("路径坐标排列错误 " + name);
+            }
+          });
+          await pane.evaluate(n => n.scrollTop = 0);
+          await pane.hover({ position: {x: 30, y: 80} });
+          await main.mouse.wheel(0, 8000);
+          await expect.poll(() => pane.evaluate(n => n.scrollTop > 0 && n.scrollTop + n.clientHeight >= n.scrollHeight - 1)).toBe(true);
+          await expect(fields.locator("#removeAnimation")).toBeInViewport();
+          assert.ok(await pane.evaluate(n =>
+            n.scrollWidth <= n.clientWidth + 1 &&
+            n.parentElement.scrollHeight <= n.parentElement.clientHeight + 1 &&
+            n.querySelector("#animationMotionPreview").getBoundingClientRect().right <= n.getBoundingClientRect().right
+          ));
+          await main.mouse.wheel(0, -8000);
+          await expect.poll(() => pane.evaluate(n => n.scrollTop)).toBe(0);
+          await pane.evaluate(n => n.parentElement.style.removeProperty("max-width"));
+          await fields.evaluate(panel => {
+            for (const item of panel.querySelectorAll("details")) item.open = false;
+          });
+        }
+      }
+      await fields.evaluate((panel) => {
+        const root = document.documentElement;
+        const old = root.dataset.editorScheme;
+        const originalStyle = panel.getAttribute("style");
+        const repeat = panel.querySelector("#animationRepeat");
+        const speed = panel.querySelector("#animationSpeed");
+        repeat.open = speed.open = true;
+        for (const [scheme, width, size] of [["light", 240, 14], ["dark", 218, 16]]) {
+          root.dataset.editorScheme = scheme;
+          panel.style.cssText = `width:${width}px;font-size:${size}px`;
+          for (const input of panel.querySelectorAll('input[type="number"]')) {
+            if (!input.getClientRects().length) continue;
+            const label = input.labels[0]?.getBoundingClientRect();
+            const box = input.getBoundingClientRect();
+            const css = getComputedStyle(input);
+            if (!label || box.height < 32 || css.borderRadius !== "8px" ||
+                css.textAlign !== "center" || label.right > box.left ||
+                Math.abs(label.top + label.height / 2 - box.top - box.height / 2) > 1)
+              throw Error("动画数值框布局异常 " + input.id + JSON.stringify({label,box}));
+          }
+          if (panel.scrollWidth > panel.clientWidth + 1) throw Error("动画面板横向溢出");
+          const add = document.querySelector("#addAnimation");
+          const centers = [...add.children].map((el) => {
+            const rect = el.getBoundingClientRect();
+            return rect.top + rect.height / 2;
+          });
+          if (centers.length !== 2 || Math.abs(centers[0] - centers[1]) > 1)
+            throw Error("添加动画图文未居中");
+        }
+        repeat.open = speed.open = false;
+        if (old == null) delete root.dataset.editorScheme;
+        else root.dataset.editorScheme = old;
+        if (originalStyle == null) panel.removeAttribute("style");
+        else panel.setAttribute("style", originalStyle);
+      });
+      await editor.locator("#previewAnimationStep").click();
+      const previewDialog = editor.locator("#animationPreviewDialog");
+      await expect(previewDialog).toBeVisible();
+      await previewDialog.evaluate((dialog) => {
+        const close = dialog.querySelector("#closeAnimationPreview").getBoundingClientRect();
+        const title = dialog.querySelector("h3").getBoundingClientRect();
+        const replay = dialog.querySelector("#replayAnimationStep").getBoundingClientRect();
+        const bounds = dialog.getBoundingClientRect();
+        if (bounds.right - close.right > 22 || replay.right > close.left ||
+            close.top - bounds.top > 24 || title.right > replay.left || replay.top !== close.top)
+          throw Error("动画预览按钮没有靠右上角");
+      });
+      await previewDialog.locator(".preview-heading #replayAnimationStep").click();
+      await previewDialog.locator(".preview-heading #closeAnimationPreview").click();
+      await expect(previewDialog).toBeHidden();
+      await duration.fill("1.25");
+      await duration.press("Tab");
+      await expect
+        .poll(() =>
+          canvas.evaluate(() => state.deck.slides[page].show_animations[0].effects[0].durationMs),
+        )
+        .toBe(1250);
+      await editor.getByText("展开时间轴", { exact: true }).click();
+      await expect(editor.locator("#animationList.wide")).toBeVisible();
+      assert.ok(
+        await editor.locator("#animationsDialog").evaluate((n) => n.scrollWidth <= n.clientWidth + 1),
+      );
+      await editor.locator('[data-hint="下移"]').filter({ visible: true }).last().click();
+      await expect
+        .poll(() => canvas.evaluate(() => state.deck.slides[page].show_animations[1].effects[0].kind))
+        .toBe("fadeIn");
+      const readKinds = () =>
+        canvas.evaluate(() =>
+          state.deck.slides[page].show_animations.flatMap((step) => step.effects.map((r) => r.kind)),
+        );
+      const firstButton = (i) => rows.nth(i).locator("button").first();
+      await firstButton(0).click();
+      await firstButton(1).click({ modifiers: ["Control"] });
+      await expect(editor.locator(".animation-row.current")).toHaveCount(2);
+      await firstButton(0).dragTo(rows.nth(2), { targetPosition: { x: 12, y: 34 } });
+      await expect.poll(readKinds).toEqual(["fadeOut", "spin", "fadeIn"]);
+      await canvas.evaluate(() => $("undo").click());
+      await expect.poll(readKinds).toEqual(["spin", "fadeIn", "fadeOut"]);
+      await firstButton(1).click({ button: "right" });
+      await editor.locator("#animationMenu").getByText("复制动画").click();
+      await editor.getByText("粘贴动画", { exact: true }).click();
+      await expect(rows).toHaveCount(4);
+      await expect
+        .poll(() =>
+          canvas.evaluate(() => state.deck.slides[page].show_animations.at(-1).effects[0].durationMs),
+        )
+        .toBe(1250);
+      const handle = rows.last().locator(".effect-track i");
+      await handle.hover();
+      const box = await handle.boundingBox();
+      await main.mouse.down();
+      await main.mouse.move(box.x - 12, box.y + 4, { steps: 6 });
+      await main.mouse.up();
+      await expect
+        .poll(() =>
+          canvas.evaluate(() => state.deck.slides[page].show_animations.at(-1).effects[0].durationMs),
+        )
+        .toBeLessThan(1250);
+      await editor.locator("#closeInspector").click();
+      await expect(editor.locator(".animation-marker")).toHaveCount(0);
+      assert.equal(digest(), initial);
+      await editor.locator("#save").click();
+      await expect(editor.locator("#info")).toHaveText("已保存");
+      assert.deepEqual(runtimeErrors, []);
+      const durationMs = await canvas.evaluate(
+        () => state.deck.slides[page].show_animations.at(-1).effects[0].durationMs,
+      );
+      console.log(JSON.stringify({ sample, durationMs }));
+      return;
+    }
     if (mode === "--animation-edit-regression") {
       const canvas = editor.locator("#canvas");
       await expect(canvas.locator(".sheet").first()).toBeVisible();
       const labels = await canvas.evaluate(async () => {
         const labels = {};
         for (const kind of ["crawlIn","peekIn","crawlOut","peekOut"]) {
-          page = state.deck.slides.findIndex(s => s.show_animations[0]?.effects[0]?.kind === kind);
-          openAnimations();
+          showPage(state.deck.slides.findIndex(s => s.show_animations[0]?.effects[0]?.kind === kind));
+          openAnimations(state.deck.slides[page].show_animations[0].effects[0].timingId);
           labels[kind] = $("animationEffectDirection").options[0].text;
           closeAnimationPanel();
         }
-        page = 0;
+        showPage(0);
         let slide = state.deck.slides[0];
         const target = slide.show_animations[0].effects[0].target;
         async function edit(op, effect) {
@@ -4712,7 +4930,7 @@ async function run() {
       const design = editor.getByRole("button", { name: "设计", exact: true });
       const dialog = editor.getByRole("dialog", { name: "本页对象动画" });
       const open = async () => {
-        await editor.locator("#editAnimations").click();
+        await openEffect();
         const endpoint = dialog.locator('[data-motion-handle="1-0"]');
         if (!await endpoint.isVisible()) await dialog.getByText("路径节点", { exact: true }).click();
         await expect(endpoint).toBeVisible();
@@ -4739,7 +4957,7 @@ async function run() {
       const expected = await point(endpoint);
       await dialog.getByRole("button", { name: "应用路径" }).click();
       await expect(dialog.getByRole("button", { name: "应用路径" })).toBeDisabled();
-      await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+      await editor.locator("#closeInspector").click();
       const animated = editor.getByRole("dialog", { name: "幻灯片放映" }).locator('[data-show-object="2"]');
       const showPosition = () => animated.evaluate(node => {
         const slide = node.closest(".sheet").getBoundingClientRect();
@@ -4777,7 +4995,7 @@ async function run() {
       assert.ok(difference(previewEnd, original) < 0.001);
       await dialog.getByRole("button", { name: "应用路径" }).click();
       await expect(dialog.getByRole("button", { name: "应用路径" })).toBeDisabled();
-      await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+      await editor.locator("#closeInspector").click();
       await playTo();
       assert.equal(digest(), initial);
       const [saved] = await Promise.all([
@@ -4803,14 +5021,14 @@ async function run() {
       const fixtureHash = createHash("sha256").update(fs.readFileSync(fixture)).digest("hex");
       const design = editor.getByRole("button", { name: "设计", exact: true });
       const dialog = editor.getByRole("dialog", { name: "本页对象动画" });
-      const open = () => editor.locator("#editAnimations").click();
+      const open = openEffect;
       const origin = dialog.getByLabel("坐标原点", { exact: true });
       const endpoint = dialog.locator('[data-motion-handle="1-0"]');
       const point = () => endpoint.evaluate(node => {
         const { width, height } = node.ownerSVGElement.viewBox.baseVal;
         return [node.cx.baseVal.value / width, node.cy.baseVal.value / height];
       });
-      const close = () => dialog.getByRole("button", { name: "关闭", exact: true }).click();
+      const close = () => editor.locator("#closeInspector").click();
       await design.click();
       await open();
       await dialog.getByText("路径节点", { exact: true }).click();
@@ -4901,13 +5119,13 @@ async function run() {
       const editNodes = mode === "--show-powerpoint-motion-nodes";
       await editor.getByRole("button", { name: "设计", exact: true }).click();
       const dialog = editor.getByRole("dialog", { name: "本页对象动画" });
-      const open = () => editor.locator("#editAnimations").click();
-      const duration = dialog.getByLabel("时长（毫秒）", { exact: true });
+      const open = openEffect;
+      const duration = dialog.getByLabel("时长（秒）", { exact: true });
       await open();
       await expect(dialog.getByLabel("当前特效", { exact: true })).toHaveValue("motionPath");
-      await expect(duration).toHaveValue("2000");
-      await duration.fill("1200");
-      await dialog.getByRole("button", { name: "应用", exact: true }).click();
+      await expect(duration).toHaveValue("2");
+      await applySeconds(1.2);
+      await editor.locator("#closeInspector").click();
       await expect(dialog).toBeHidden();
       const targetY = editNodes ? 0.4 : 0.25;
       const endPoint = dialog.getByLabel("线段 1 终点 Y（%）", { exact: true });
@@ -4934,7 +5152,7 @@ async function run() {
         await dialog.getByRole("button", { name: "应用路径" }).click();
         await expect(dialog.getByRole("button", { name: "应用路径" })).toBeDisabled();
         await expect(endPoint).toHaveValue("40");
-        await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+        await editor.locator("#closeInspector").click();
       }
       await editor.locator("#startSlideshow").click();
       const show = editor.getByRole("dialog", { name: "幻灯片放映" });
@@ -4981,11 +5199,11 @@ async function run() {
       await reopenFromTree();
       await editor.getByRole("button", { name: "设计", exact: true }).click();
       await open();
-      await expect(duration).toHaveValue("1200");
+      await expect(duration).toHaveValue("1.2");
       if (editNodes) {
         await dialog.getByText("路径节点", { exact: true }).click();
         await expect(endPoint).toHaveValue("40");
-        await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+        await editor.locator("#closeInspector").click();
         const handle = await main.evaluate(path => window.__TAURI__.core.invoke("presentation_open", { path }), sample);
         try {
           const cli = (...args) => JSON.parse(execFileSync(handle.executable,
@@ -5005,7 +5223,7 @@ async function run() {
           await expect(control).toHaveValue("30");
           await dragNode("1-1", -0.05, 0);
           await expect(control).toHaveValue("25");
-          await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+          await editor.locator("#closeInspector").click();
           cli("undo", String(change.rev));
           await expect.poll(command).toBe("L");
           await open();
@@ -5031,12 +5249,12 @@ async function run() {
         await dialog.getByRole("button", { name: "应用路径" }).click();
         await expect(dialog.getByRole("button", { name: "应用路径" })).toBeDisabled();
         await expect(closed).toBeChecked();
-        await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+        await editor.locator("#closeInspector").click();
         await editor.locator("#undo").click();
         await open();
         await expect(closed).not.toBeChecked();
         await expect(endPoint).toHaveValue("40");
-        await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+        await editor.locator("#closeInspector").click();
         await editor.locator("#redo").click();
         await editor.locator("#startSlideshow").click();
         await editor.locator("#slideshow").press("ArrowRight");
@@ -5070,18 +5288,18 @@ async function run() {
     if (mode === "--show-powerpoint-split-exit") {
       await editor.getByRole("button", { name: "设计", exact: true }).click();
       const animations = editor.getByRole("dialog", { name: "本页对象动画" });
-      const openAnimations = () => editor.locator("#editAnimations").click();
-      const duration = animations.getByLabel("时长（毫秒）", { exact: true });
+      const openAnimations = openEffect;
+      const duration = animations.getByLabel("时长（秒）", { exact: true });
       const verifyControls = async expected => {
         await expect(animations.getByLabel("当前特效", { exact: true })).toHaveValue("splitOut");
         await expect(animations.getByLabel("特效方向", { exact: true })).toHaveValue("inwardVertical");
         await expect(animations.getByLabel("触发方式", { exact: true })).toHaveValue("slideClick");
-        await expect(duration).toHaveValue(expected);
+        await expect(duration).toHaveValue(String(Number(expected)/1000));
       };
       await openAnimations();
       await verifyControls("500");
-      await duration.fill("900");
-      await animations.getByRole("button", { name: "应用", exact: true }).click();
+      await applySeconds(0.9);
+      await editor.locator("#closeInspector").click();
       await expect(animations).toBeHidden();
       await editor.locator("#startSlideshow").click();
       const show = editor.getByRole("dialog", { name: "幻灯片放映" });
@@ -5141,23 +5359,21 @@ async function run() {
       const animations = editor.getByRole("dialog", { name: "本页对象动画" });
       const openAnimations = () => editor.locator("#editAnimations").click();
       await openAnimations();
-      await animations.getByText("添加动画", { exact: true }).click();
-      const object = animations.getByLabel("对象", { exact: true });
-      const target = await object.locator("option").first().getAttribute("value");
-      assert.ok(target);
-      await object.selectOption(target);
-      await animations.getByLabel("特效", { exact: true }).selectOption(reveal.kind + "In");
-      await animations.getByRole("button", { name: "添加点击动画" }).click();
-      await expect(animations).toBeHidden();
-      await openAnimations();
+      const target = await editor.locator("#canvas").evaluate(() => {
+        const shape = state.deck.slides[page].shapes.find(s=>!s.cell);
+        select(shape);
+        return objectNumber(shape.id);
+      });
+      await animations.locator("#addAnimation").click();
+      await animations.locator('[data-animation-effect="'+reveal.kind+'In"]').click();
+      await pickEffect();
       const direction = animations.getByLabel("特效方向", { exact: true });
       const chosenDirection = reveal.direction ?? "inward";
       await expect(direction).toHaveValue(reveal.initial ?? "outward");
       await direction.selectOption(chosenDirection);
-      await animations.getByRole("button", { name: "更改方向", exact: true }).click();
-      await expect(animations.getByRole("button", { name: "更改方向", exact: true })).toBeDisabled();
+      await expect(animations.locator("#setAnimationDirection")).toBeDisabled();
       await expect(direction).toHaveValue(chosenDirection);
-      await animations.getByRole("button", { name: "关闭", exact: true }).click();
+      await editor.locator("#closeInspector").click();
       await editor.locator("#startSlideshow").click();
       const show = editor.getByRole("dialog", { name: "幻灯片放映" });
       const animated = show.locator(`[data-show-object="${target}"]`);
@@ -5186,7 +5402,7 @@ async function run() {
       assert.ok(Buffer.from(parts[slide]).includes(`presetID="${reveal.preset}" presetClass="entr" presetSubtype="${reveal.subtype ?? 16}"`));
       await reopenFromTree();
       await editor.getByRole("button", { name: "设计", exact: true }).click();
-      await openAnimations();
+      await openEffect();
       await expect(direction).toHaveValue(chosenDirection);
       assert.equal(createHash("sha256").update(fs.readFileSync(fixture)).digest("hex"), initial);
       assert.deepEqual(runtimeErrors, []);
@@ -6694,17 +6910,17 @@ async function run() {
         await editor.getByRole("button", { name: "设计", exact: true }).click();
         await editor.getByRole("button", { name: "动画", exact: true }).click();
         const dialog = editor.getByRole("dialog", { name: "本页对象动画" });
+        await pickEffect();
         const direction = dialog.locator("#animationEffectDirection");
         await expect(direction).toHaveValue("zoomCenter");
-        await direction.selectOption("zoomBottom");
         const [changed] = await Promise.all([
           main.waitForResponse(response => response.request().postDataJSON()?.op === "setAnimationDirection"),
-          dialog.locator("#setAnimationDirection").click(),
+          direction.selectOption("zoomBottom"),
         ]);
         assert.ok(changed.ok(), await changed.text());
         await expect(direction).toHaveValue("zoomBottom");
         await expect(dialog.locator("#setAnimationDirection")).toBeDisabled();
-        await dialog.locator("#closeAnimations").click();
+        await editor.locator("#closeInspector").click();
         for (const [number, duration] of [[4, 1100], [10, 900]]) {
           assert.equal(set(number, "durationMs=" + duration).durationMs, duration);
         }
@@ -6767,12 +6983,12 @@ async function run() {
         await editor.getByRole("button", { name: "设计", exact: true }).click();
         await editor.getByRole("button", { name: "动画", exact: true }).click();
         const dialog = editor.getByRole("dialog", { name: "本页对象动画" });
+        await pickEffect();
         const picker = dialog.locator("#animationEffectDirection");
         await expect(picker).toHaveValue("horizontal");
         await picker.selectOption("vertical");
-        await dialog.locator("#setAnimationDirection").click();
         await expect.poll(() => effects(2)[0].revealVertical).toBe(true);
-        await dialog.locator("#closeAnimations").click();
+        await editor.locator("#closeInspector").click();
         cli("add", "/slide[2]/animations", "--expect-version", String(cli("get", "/slide[2]").animation_version),
           "--order-version", String(cli("get").orderVersion), "--prop", "target=" + effects(2)[0].target,
           "--prop", "effect=stripsOut");
@@ -6858,16 +7074,15 @@ async function run() {
         await editor.getByRole("button", { name: "设计", exact: true }).click();
         await editor.getByRole("button", { name: "动画", exact: true }).click();
         const dialog = editor.getByRole("dialog", { name: "本页对象动画" });
+        await pickEffect();
         const direction = dialog.locator("#animationEffectDirection");
         await expect(direction).toHaveValue("horizontal");
         await direction.selectOption("vertical");
-        await dialog.locator("#setAnimationDirection").click();
         const effects = () => cli("get", "/slide[1]").show_animations.flatMap(step => step.effects);
         await expect.poll(() => effects()[0].revealVertical).toBe(true);
-        await dialog.locator("#animationDuration").fill("900");
-        await dialog.locator("#applyAnimation").click();
+        await applySeconds(0.9);
         await expect.poll(() => effects()[0].durationMs).toBe(900);
-        if (await dialog.isVisible()) await dialog.locator("#closeAnimations").click();
+        if (await dialog.isVisible()) await editor.locator("#closeInspector").click();
         cli("add", "/slide[1]/animations", "--expect-version", String(cli("get", "/slide[1]").animation_version),
           "--order-version", String(cli("get").orderVersion), "--prop", "target=" + effects()[0].target,
           "--prop", "effect=checkerOut");
@@ -6887,8 +7102,9 @@ async function run() {
       await editor.getByRole("button", { name: "动画", exact: true }).click();
       const dialog = editor.getByRole("dialog", { name: "本页对象动画" });
       await expect(dialog.locator("#animationPick option")).toHaveCount(2);
+      await pickEffect();
       await expect(dialog.locator("#animationEffectDirection")).toHaveValue("vertical");
-      await expect(dialog.locator("#animationDuration")).toHaveValue("900");
+      await expect(dialog.locator("#animationDuration")).toHaveValue("0.9");
       assert.deepEqual(runtimeErrors, []);
       const native = JSON.parse(execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", `
         $ErrorActionPreference = 'Stop'
@@ -6956,13 +7172,13 @@ async function run() {
         await editor.getByRole("button", { name: "设计", exact: true }).click();
         await editor.getByRole("button", { name: "动画", exact: true }).click();
         const animations = editor.getByRole("dialog", { name: "本页对象动画" });
+        await pickEffect();
         await expect(animations.locator("#animationSpinDegrees")).toHaveValue("-90");
         await animations.locator("#animationSpinDegrees").fill("45.25");
-        await animations.locator("#setAnimationSpin").click();
+        await animations.locator("#animationSpinDegrees").press("Tab");
         await expect.poll(() => effects()[0].spin.degrees).toBe(45.25);
-        await animations.locator("#animationPick").selectOption("1");
-        await animations.locator("#animationDuration").fill("750");
-        await animations.locator("#applyAnimation").click();
+        await pickEffect(1);
+        await applySeconds(0.75);
         await expect.poll(() => effects()[1].durationMs).toBe(750);
         const edit = (operation, ...props) => cli(operation, "/slide[1]/animations",
           "--expect-version", String(slide().animation_version), "--order-version", String(cli("get").orderVersion),
@@ -6981,7 +7197,8 @@ async function run() {
       await editor.getByRole("button", { name: "设计", exact: true }).click();
       await editor.getByRole("button", { name: "动画", exact: true }).click();
       await expect(editor.locator("#animationPick option")).toHaveCount(3);
-      await expect(editor.locator("#animationSpinDegrees")).toHaveValue("45.25");
+      await pickEffect();
+        await expect(editor.locator("#animationSpinDegrees")).toHaveValue("45.25");
       assert.deepEqual(runtimeErrors, []);
       console.log(JSON.stringify({ spin: true, counterclockwiseHalfAngle: -45, autoReversePeak: 90, reopened: true }));
       return;
@@ -7027,15 +7244,16 @@ async function run() {
         await editor.getByRole("button", { name: "动画", exact: true }).click();
         const animations = editor.getByRole("dialog", { name: "本页对象动画" });
         await expect(animations.locator("#animationPick")).toContainText("放大／缩小");
+        await pickEffect();
         await expect(animations.locator("#animationScaleWidth")).toHaveValue("150");
         await animations.locator("#animationScaleWidth").fill("125");
         await animations.locator("#animationScaleHeight").fill("75.5");
         await animations.locator("#animationScaleReverse").check();
-        await animations.locator("#setAnimationScaleEmphasis").click();
+        await expect(animations.locator("#setAnimationScaleEmphasis")).toBeHidden();
         const edited = { factor: [1.25, 0.755], hold: true, autoReverse: true };
         await expect.poll(() => effects()[0].scaleEmphasis).toEqual(edited);
         await expect(animations.locator("#animationScaleHeight")).toHaveValue("75.5");
-        await animations.locator("#closeAnimations").click();
+        await editor.locator("#closeInspector").click();
         await editor.locator("#undo").click();
         await expect.poll(() => effects()[0].scaleEmphasis.factor).toEqual([1.5, 1.5]);
         await editor.locator("#redo").click();
@@ -7064,9 +7282,8 @@ async function run() {
           JSON.stringify({ before, peak }));
         await main.keyboard.press("Escape");
         await editor.getByRole("button", { name: "动画", exact: true }).click();
-        await animations.locator("#animationPick").selectOption("1");
-        await animations.locator("#animationDuration").fill("750");
-        await animations.locator("#applyAnimation").click();
+        await pickEffect(1);
+        await applySeconds(0.75);
         await expect.poll(() => effects()[1].durationMs).toBe(750);
         cli("add", "/slide[1]/animations", "--expect-version", String(slide().animation_version),
           "--order-version", String(cli("get").orderVersion), "--prop", "target=" + effects()[0].target,
@@ -7088,7 +7305,8 @@ async function run() {
       await editor.getByRole("button", { name: "设计", exact: true }).click();
       await editor.getByRole("button", { name: "动画", exact: true }).click();
       await expect(editor.locator("#animationPick option")).toHaveCount(3);
-      await expect(editor.locator("#animationScaleWidth")).toHaveValue("125");
+      await pickEffect();
+        await expect(editor.locator("#animationScaleWidth")).toHaveValue("125");
       await expect(editor.locator("#animationScaleHeight")).toHaveValue("75.5");
       await expect(editor.locator("#animationScaleReverse")).toBeChecked();
       assert.deepEqual(runtimeErrors, []);
@@ -7109,7 +7327,7 @@ async function run() {
         await editor.getByRole("button", { name: "动画", exact: true }).click();
         const animations = editor.getByRole("dialog", { name: "本页对象动画" });
         await expect(animations.locator("#animationPick")).toContainText("缩放退出");
-        await animations.locator("#closeAnimations").click();
+        await editor.locator("#closeInspector").click();
         const show = editor.getByRole("dialog", { name: "幻灯片放映" });
         const object = show.locator("[data-show-object]").first();
         await editor.locator("#startSlideshow").click();
@@ -7141,10 +7359,10 @@ async function run() {
         const order = () => String(cli("get").orderVersion);
         const exit = effects()[1];
         await editor.getByRole("button", { name: "动画", exact: true }).click();
-        await animations.locator("#animationPick").selectOption("1");
-        await animations.locator("#animationDuration").fill("850");
-        await animations.locator("#applyAnimation").click();
+        await pickEffect(1);
+        await applySeconds(0.85);
         await expect.poll(() => effects()[1].durationMs).toBe(850);
+        await editor.locator("#closeInspector").click();
         await expect(animations).toBeHidden();
         cli("add", target, "--expect-version", version(), "--order-version", order(),
           "--prop", "target=" + exit.target, "--prop", "effect=zoomIn");
@@ -8157,50 +8375,38 @@ async function run() {
 
     await editor.getByRole("button", { name: "设计", exact: true }).click();
     const animations = editor.getByRole("dialog", { name: "本页对象动画" });
-    const animationPicker = animations.getByLabel("动画", { exact: true });
+    const animationPicker = animations.locator("#animationPick");
     const openAnimations = () => editor.locator("#editAnimations").click();
     await openAnimations();
     await expect(animationPicker).toBeDisabled();
-    await animations.getByText("添加动画", { exact: true }).click();
-    const targets = await animations.getByLabel("对象", { exact: true }).locator("option")
-      .evaluateAll((options) => options.slice(0, 3).map((option) => option.value));
+    const targets = await editor.locator("#canvas").evaluate(() =>
+      state.deck.slides[page].shapes.filter(s => !s.cell).slice(0,3).map(s => objectNumber(s.id)));
     assert.equal(targets.length, 3);
-    for (let index = 0; index < targets.length; index++) {
-      if (index > 0) {
-        await openAnimations();
-      }
-      const target = animations.getByLabel("对象", { exact: true });
-      if (!(await target.isVisible())) {
-        await animations.getByText("添加动画", { exact: true }).click();
-      }
-      await target.selectOption(targets[index]);
-      await animations.getByLabel("特效", { exact: true }).selectOption("appear");
-      await animations.getByRole("button", { name: "添加点击动画", exact: true }).click();
-      await expect(animations).toBeHidden();
+    for (const [index,id] of targets.entries()) {
+      await editor.locator("#canvas").evaluate((_,id) =>
+        select(state.deck.slides[page].shapes.find(s=>objectNumber(s.id)===id)),id);
+      await animations.locator("#addAnimation").click();
+      await animations.locator('[data-animation-effect="appear"]').click();
+      await expect(animations.locator(".animation-row")).toHaveCount(index+1);
     }
-    await openAnimations();
-    await animationPicker.selectOption("1");
+    await pickEffect(1);
     const start = animations.getByLabel("触发方式");
     await start.selectOption("withPrevious");
-    await animations.getByRole("button", { name: "应用", exact: true }).click();
-    await expect(animations).toBeHidden();
-    await openAnimations();
-    await animationPicker.selectOption("1");
+    await expect(animations.locator("#animationReference")).toBeVisible();
     const replacement = animations.getByLabel("当前特效", { exact: true });
-    const changeEffect = animations.getByRole("button", { name: "更换特效" });
-    await replacement.selectOption("fadeIn");
-    await changeEffect.click();
-    await expect(changeEffect).toBeDisabled();
-    await expect(replacement).toHaveValue("fadeIn");
+    const replaceEffect = async (kind) => {
+      await replacement.click();
+      await animations.locator('[data-animation-effect="' + kind + '"]').click();
+      await expect(replacement).toHaveJSProperty("value", kind);
+    };
+    await replaceEffect("fadeIn");
     await expect(start).toHaveValue("withPrevious");
     const direction = animations.getByLabel("特效方向", { exact: true });
     await expect(direction).toBeHidden();
-    await replacement.selectOption("flyIn");
-    await changeEffect.click();
+    await replaceEffect("flyIn");
     await expect(direction).toHaveValue("left");
-    const changeDirection = animations.getByRole("button", { name: "更改方向" });
+    const changeDirection = animations.locator("#setAnimationDirection");
     await direction.selectOption("topRight");
-    await changeDirection.click();
     await expect(changeDirection).toBeDisabled();
     await expect(direction).toHaveValue("topRight");
     const previewStep = animations.getByRole("button", { name: "预览本组" });
@@ -8213,12 +8419,15 @@ async function run() {
     await preview.getByRole("button", { name: "关闭" }).click();
     await expect(previewStep).toBeFocused();
     await expect(animationPicker).toHaveValue("1");
+    const groupMenu = () => animations.locator(".animation-row[aria-expanded=true] button").first().click({button:"right"});
+    await groupMenu();
     const laterStep = animations.getByRole("button", { name: "整步延后" });
     await laterStep.click();
     await expect(animationPicker).toHaveValue("2");
     await expect(start).toHaveValue("withPrevious");
+    await groupMenu();
     await expect(laterStep).toBeDisabled();
-    await animations.getByRole("button", { name: "关闭", exact: true }).click();
+    await editor.locator("#closeInspector").click();
     await editor.locator("#startSlideshow").click();
     await editor.locator("#slideshow").press("ArrowRight");
     await expect(editor.locator(`#slideshow [data-show-object="${targets[2]}"]`))
@@ -8282,12 +8491,13 @@ async function run() {
     await expect(editor.locator("#pageTitle")).toHaveText("项目复盘 & 核对");
     await editor.getByRole("button", { name: "设计", exact: true }).click();
     await openAnimations();
-    await animationPicker.selectOption("2");
+    await pickEffect(2);
     await expect(start).toHaveValue("withPrevious");
     await expect(replacement).toHaveValue("flyIn");
     await expect(direction).toHaveValue("topRight");
+    await groupMenu();
     await expect(laterStep).toBeDisabled();
-    await animations.getByRole("button", { name: "关闭", exact: true }).click();
+    await editor.locator("#closeInspector").click();
     await secondSlide.click();
     await expect(labelBox).toHaveAttribute("fill", "#DEEAF8");
     await expect(labelBox).toHaveAttribute("stroke", "#31506A");

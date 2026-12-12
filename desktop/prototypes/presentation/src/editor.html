@@ -497,6 +497,10 @@
     }
     #inspector[data-animation-pane] > #inspectorSections { display: none; }
     #inspector > #animationsDialog[open] {
+      grid-row: 2;
+      height: 100%;
+      min-width: 0;
+      overscroll-behavior: contain;
       position: static;
       inset: auto;
       width: auto;
@@ -511,6 +515,187 @@
       overflow: auto;
       scrollbar-gutter: stable;
     }
+    #inspector #animationForm {
+      display: block;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    #animationList {
+      margin-top: 8px;
+      min-width: 0;
+    }
+    .animation-tools,
+    .animation-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      padding: 4px 0;
+      flex-wrap: wrap;
+    }
+    #animationList button {
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+      padding: 4px;
+      min-width: 0;
+      white-space: nowrap;
+      font: inherit;
+    }
+    #animationList button:hover,
+    .animation-row:hover {
+      background: color-mix(in srgb, CanvasText 5%, Canvas);
+    }
+    .animation-row {
+      border-radius: var(--radius-control, 8px);
+      padding: 5px 3px;
+      flex-wrap: nowrap;
+    }
+    .animation-row.current,
+    .animation-marker.current {
+      background: color-mix(in srgb, #3479ef 16%, Canvas);
+    }
+    .animation-row svg {
+      width: 15px;
+      height: 15px;
+      flex: none;
+    }
+    .animation-row small {
+      width: 16px;
+      text-align: center;
+    }
+    #animationList .animation-row button:first-of-type {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: left;
+    }
+    .effect-track {
+      position: relative;
+      width: 25%;
+      height: 10px;
+      background: color-mix(in srgb, CanvasText 8%, Canvas);
+      border-radius: 3px;
+    }
+    .wide .animation-row {
+      flex-wrap: wrap;
+    }
+    .wide .effect-track {
+      order: 5;
+      width: 100%;
+      height: 14px;
+      background: repeating-linear-gradient(
+        90deg,
+        transparent 0 calc(25% - 1px),
+        #9098a444 calc(25% - 1px) 25%
+      );
+    }
+    .effect-track span {
+      position: absolute;
+      height: 100%;
+      min-width: 3px;
+      border-radius: 3px;
+      touch-action: none;
+    }
+    .wide .effect-track span {
+      cursor: grab;
+    }
+    .effect-track i {
+      position: absolute;
+      right: 0;
+      width: 7px;
+      height: 100%;
+      cursor: ew-resize;
+      border-right: 2px solid #0004;
+    }
+    .effect-track[data-value]::after {
+      content: attr(data-value);
+      position: absolute;
+      bottom: 100%;
+      right: 0;
+      background: Canvas;
+    }
+    #animationFields:not([hidden]),
+    #animationFields details[open]::details-content {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+      align-items: center;
+      gap: 7px;
+    }
+    #animationFields {
+      background: color-mix(in srgb, CanvasText 3%, Canvas);
+      padding: 9px;
+      border-radius: var(--radius-control, 8px);
+    }
+    #animationFields
+      :is(
+        details,
+        summary,
+        footer,
+        label:has(input),
+        .animation-motion-actions,
+        #animationMotionPoints,
+        #animationMotionPreview,
+        #setAnimationMotionPath
+      ) {
+      grid-column: 1/-1;
+      min-width: 0;
+    }
+    #animationFields :is(select, input[type="number"]) {
+      width: 100%;
+      box-sizing: border-box;
+    }
+    #animationFields button:not(#animationReplacement, #removeAnimation, #previewAnimationStep, #animationMotionPath button),
+    #animationFields label[for="animationDuration"]:has(+ input:disabled),
+    #animationFields #animationDuration:disabled {
+      display: none;
+    }
+    #animationFields footer {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    #animationFields footer button {
+      white-space: nowrap;
+    }
+    #animationMenu {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      padding: 5px;
+      border: 1px solid #8884;
+      background: Canvas;
+      color: CanvasText;
+      max-height: 85vh;
+      border-radius: var(--radius-popover, 12px);
+      box-shadow: 0 2px 8px #0002;
+    }
+    #animationMenu button {
+      display: block;
+      text-align: left;
+      width: 100%;
+      border: 0;
+      background: transparent;
+    }
+    #animationMenu button:hover {
+      background: #8882;
+    }
+    #canvas .animation-marker {
+      position: absolute;
+      z-index: 10;
+      font: 12px sans-serif;
+      padding: 1px 3px;
+      min-width: 18px;
+      min-height: 17px;
+      background: Canvas;
+      color: CanvasText;
+      border: 1px solid #8888;
+      pointer-events: auto;
+    }
+    #canvas .animation-marker.current {
+      background: #2464d7;
+      color: white;
+    }
     #inspector #animationsTitle { display: none; }
     #animationForm[data-empty] {
       > :not(#animationsTitle, #animationGallery, #addAnimation, #animationError, footer) { display: none; }
@@ -518,7 +703,8 @@
     }
     #inspector #animationForm[data-empty] > footer { display: none; }
     #addAnimation { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; }
-    #addAnimation > span:first-child { color: var(--info-ink, #2563eb); font-weight: 700; }
+    #addAnimation > svg { width: 1.15em; height: 1.15em; flex: none; color: var(--info-ink, #2563eb); }
+    #animationAddLabel { line-height: 1.4; }
     #animationGallery {
       position: fixed; inset: auto; margin: 0; padding: 8px;
       width: min(376px, calc(100vw - 16px)); max-height: min(430px, calc(100vh - 16px));
@@ -547,7 +733,7 @@
     #paintEditor { --paint-control-width: min(118px, 50%); }
     .inspector-paint-section + .inspector-paint-section { margin-top: 18px; }
     .inspector-paint-section > summary { padding: 3px 0 6px; cursor: pointer; }
-    details > summary::marker { font-size: calc(9 * var(--editor-icon-unit)); }
+    details > summary::marker { content: ""; }
     #inspectorSections .inspector-paint-controls {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
@@ -636,7 +822,6 @@
     }
     .inspector-percent span { padding-inline-end: 6px; color: var(--editor-muted); pointer-events: none; }
     #inspectorSections .inspector-percent input {
-      appearance: textfield;
       flex: 1;
       width: 0;
       min-height: 26px;
@@ -644,7 +829,7 @@
       border: 0;
       background: transparent;
     }
-    .inspector-percent input::-webkit-inner-spin-button { appearance: none; }
+
     .inspector-gradient-types {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1041,7 +1226,83 @@
       box-shadow: var(--editor-shadow-floating);
       padding: 16px;
     }
+    :root {
+      --editor-field-line: #d3d3d3;
+      --editor-arrow-color: #606060;
+      --down-icon: url("/chevron-down.svg");
+    }
+    :root[data-editor-scheme="dark"] { --editor-field-line: #484848; --editor-arrow-color: #ababab; }
+    main :where(input:not([type]), input:is([type=text],[type=number],[type=url],[type=search]), textarea) {
+      font: inherit;
+      color: inherit;
+      background: var(--editor-base);
+      border: 1px solid var(--editor-field-line);
+      border-radius: var(--editor-radius-control);
+      min-height: 32px;
+      padding-inline: 10px;
+      min-width: 0;
+    }
+    main input[type=number] { text-align: center; font-variant-numeric: tabular-nums; }
+    main input[type=number]:not(:hover,:focus)::-webkit-inner-spin-button { opacity: 0; }
+    #animationFields input[type=number] { width: min(100%, 80px); justify-self: end; padding-inline: 4px; }
+    #animationFields label { overflow-wrap: anywhere; }
+    #animationFields details[open] summary { margin-bottom: 7px; }
+    #animationFields #animationReplacement {
+      display: flex; align-items: center; justify-content: space-between;
+      min-width: 0; min-height: 28px; padding: 3px 6px;
+      border: 1px solid var(--editor-control-line); border-radius: var(--editor-radius-control);
+      background: var(--editor-panel); color: inherit;
+    }
+    #animationReplacement span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #animationGallery [aria-current="true"] { background: var(--editor-selected); border-color: var(--editor-focus); }
+    #animationReplacement::after,
+    details > summary::before,
+    .home-value-field button::after,
+    .home-tile[popovertarget]:not([popovertarget="homeMoreMenu"])::after,
+    .home-font-line > button[popovertarget]::after,
+    .home-paragraph-controls button[popovertarget]::after {
+      content: "";
+      display: inline-block;
+      vertical-align: middle;
+      flex: none;
+      width: calc(12 * var(--editor-icon-unit));
+      aspect-ratio: 1;
+      mask: var(--down-icon) center / contain no-repeat;
+      background: var(--editor-arrow-color);
+    }
+    details > summary::before { margin-right: 4px; }
+    details:not([open]) > summary::before { transform: rotate(-90deg); }
+    main select::picker-icon {
+      content: "";
+      flex: none;
+      width: calc(12 * var(--editor-icon-unit));
+      height: calc(12 * var(--editor-icon-unit));
+      align-self: center;
+      mask: var(--down-icon) center / contain no-repeat;
+      background: var(--editor-arrow-color);
+    }
+    @supports not (appearance: base-select) {
+      main select:not([multiple],[size]) {
+        appearance: none;
+        background: var(--editor-panel) var(--down-icon) right 4px center / 12px 12px no-repeat;
+        padding-right: 20px;
+      }
+    }
+    .preview-heading { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+    #animationPreviewDialog .preview-heading h3 { margin: 0; flex: 1; }
+    #animationPreviewDialog .preview-heading button {
+      display: grid; place-items: center; width: 30px; height: 30px;
+      background: transparent; padding: 0; border: 0; color: inherit;
+      border-radius: var(--editor-radius-control);
+    }
+    #animationPreviewDialog .preview-heading button:hover { background: var(--editor-hover); }
+    .preview-heading svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    @media (prefers-reduced-motion: no-preference) {
+      .preview-heading svg, details > summary::before { transition: transform 140ms ease; }
+      .preview-heading button:hover svg { transform: translateY(-2px); }
+    }
     main select {
+      min-height: 28px;
       border: 1px solid var(--editor-control-line);
       border-radius: var(--editor-radius-control);
       background: var(--editor-panel);
@@ -1308,9 +1569,8 @@
     .home-tile[popovertarget]:not([popovertarget="homeMoreMenu"])::after {
       content: "";
       position: absolute;
-      inset: 14px 5px auto auto;
-      border-inline: 3px solid transparent;
-      border-top: 3px solid currentColor;
+      inset: 10px 1px auto auto;
+
     }
     .home-tile { position: relative; }
     .home-ribbon svg { width: calc(18 * var(--editor-icon-unit)); height: calc(18 * var(--editor-icon-unit)); pointer-events: none; }
@@ -1366,6 +1626,7 @@
     .home-font-line:first-child > * { grid-row: 1; }
     .home-font-line:last-child > * { grid-row: 2; }
     .home-font-line input:not([type="color"]) {
+      min-height: 0;
       min-width: 0;
       height: 100%;
       border: 1px solid var(--editor-line);
@@ -1387,7 +1648,6 @@
       min-width: 18px;
       padding: 0;
     }
-    .home-font-line .home-value-field button::after { content: none; }
     .home-value-field input[type=number] { appearance: textfield; }
     .home-value-field input::-webkit-inner-spin-button { appearance: none; }
     .home-choice-list button { padding-inline-start: 24px; position: relative; }
@@ -1439,8 +1699,7 @@
       content: "";
       margin: 0;
       border: 0;
-      border-inline: 3px solid transparent;
-      border-top: 3px solid currentColor;
+
     }
     .home-font-line .home-paint::before {
       content: "";
@@ -1532,8 +1791,7 @@
       content: "";
       margin: 0;
       border: 0;
-      border-inline: 3px solid transparent;
-      border-top: 3px solid currentColor;
+
     }
     .home-paragraph-controls button[aria-pressed="true"] { background: var(--editor-selected); }
     .paragraph-marker-menu { --menu-width: min(298px, var(--editor-viewport-width) - 16px); }
@@ -1978,13 +2236,15 @@
     }
     #animationMotionPoints {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: minmax(0, 1fr);
       gap: 8px;
       margin: 8px 0;
     }
     #animationMotionPoints label {
       display: grid;
-      gap: 4px;
+      grid-template-columns: minmax(0, 1fr) min(45%, 80px);
+      align-items: center;
+      gap: 7px;
     }
     #animationMotionPoints input {
       width: 100%;
@@ -2002,7 +2262,7 @@
       gap: 8px;
     }
     #animationMotionPreview {
-      width: min(360px, calc(var(--editor-viewport-width) * .68));
+      width: min(100%, 360px, calc(var(--editor-viewport-width) * .68));
       margin: 8px auto;
     }
     #animationMotionPreview > .sheet {
@@ -2713,11 +2973,11 @@
           <div class="home-font-line">
             <div class="home-value-field">
               <input id="homeFont" type="text" autocomplete="off" aria-label="字体" placeholder="字体" data-home-style="font" />
-              <button type="button" popovertarget="homeFontChoices" aria-label="选择字体" data-hint="选择字体">▾</button>
+              <button type="button" popovertarget="homeFontChoices" aria-label="选择字体" data-hint="选择字体"></button>
             </div>
             <div class="home-value-field">
               <input id="homeFontSize" type="number" step="0.01" min="1" max="4000" aria-label="字号" placeholder="字号" data-home-style="size" />
-              <button type="button" popovertarget="homeSizeChoices" aria-label="选择字号" data-hint="选择字号">▾</button>
+              <button type="button" popovertarget="homeSizeChoices" aria-label="选择字号" data-hint="选择字号"></button>
             </div>
             <button type="button" data-home-icon="fontGrow" data-home-size="1" aria-label="增大字号" data-hint="增大字号"></button>
             <button type="button" data-home-icon="fontShrink" data-home-size="-1" aria-label="减小字号" data-hint="减小字号"></button>
@@ -2994,14 +3254,13 @@
                 <form id="animationForm">
                   <h3 id="animationsTitle">本页对象动画</h3>
                   <button id="addAnimation" type="button" popovertarget="animationGallery" disabled>
-                    <span aria-hidden="true">⊕</span> <span id="animationAddLabel">请选择需添加动画的对象</span>
+                    <svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="currentColor"/><path d="M4 8h8M8 4v8" stroke="white" stroke-width="1.5" stroke-linecap="round"/></svg> <span id="animationAddLabel">请选择需添加动画的对象</span>
                   </button>
                   <div id="animationGallery" popover aria-label="添加动画"></div>
                   <label for="animationPick">动画</label>
                   <select id="animationPick"></select>
                   <label for="animationReplacement">当前特效</label>
-                  <select id="animationReplacement"></select>
-                  <button id="replaceAnimationEffect" type="button">更换特效</button>
+                  <button id="animationReplacement" type="button" popovertarget="animationGallery"><span></span></button>
                   <label for="animationEffectDirection" hidden>特效方向</label>
                   <select id="animationEffectDirection" hidden></select>
                   <button id="setAnimationDirection" type="button" hidden>更改方向</button>
@@ -3078,12 +3337,16 @@
                 </form>
               </dialog>
               <dialog id="animationPreviewDialog" aria-labelledby="animationPreviewTitle">
-                <h3 id="animationPreviewTitle">动画预览</h3>
+                <div class="preview-heading">
+                  <h3 id="animationPreviewTitle">动画预览</h3>
+                  <button id="replayAnimationStep" type="button" aria-label="重播" data-hint="重播">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>
+                  </button>
+                  <button id="closeAnimationPreview" type="button" aria-label="关闭" data-hint="关闭" autofocus>
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg>
+                  </button>
+                </div>
                 <div id="animationPreviewStage" aria-hidden="true"></div>
-                <footer>
-                  <button id="replayAnimationStep" type="button">重播</button>
-                  <button id="closeAnimationPreview" type="button" autofocus>关闭</button>
-                </footer>
               </dialog>
               <dialog id="customShowsDialog" aria-labelledby="customShowsTitle">
                 <h3 id="customShowsTitle">自定义演示</h3>
@@ -4509,7 +4772,7 @@
         root.dataset.editorScheme = data.scheme;
         for (const key of [
           "base", "panel", "sidebar", "ink", "muted", "line",
-          "control-line", "hover", "selected", "focus", "danger",
+          "control-line", "field-line", "arrow-color", "hover", "selected", "focus", "danger",
         ]) {
           const color = data.colors?.[key];
           if (typeof color === "string" && CSS.supports("color", color))
@@ -18744,6 +19007,7 @@
         const view = projectShape(s, placement(owner));
         const x = document.createElement("div");
         x.className = "shape";
+        if (!s.cell && !animationTargets && desktopEditing) x.dataset.animShape = objectNumber(s.id);
         if (animationTargets && !s.cell) x.dataset.showObject = objectNumber(s.id);
         if (templateSlideshow && (s.showAction || s.showHoverAction))
           x.style.pointerEvents = "auto";
@@ -30679,7 +30943,7 @@
       const preview = sheet(slide, false, true, "animationPreview");
       animationPreviewStage.replaceChildren(preview);
       animationPreviewSequence = prepareShowObjectSequence(
-        preview, [{ onClick: false, effects: step.effects }], () => {},
+        preview, Array.isArray(step) ? step : [{ onClick: false, effects: step.effects }], () => {}, Array.isArray(step),
       );
       animationPreviewSequence.start(0);
       requestSlideRasterLayout();
@@ -30752,14 +31016,15 @@
             : [`曲线 ${index} 控制点 1`, `曲线 ${index} 控制点 2`, `曲线 ${index} 终点`];
           const fields = coordinates.map((value, offset) => {
             const label = document.createElement("label");
-            label.textContent = `${names[Math.floor(offset / 2)]} ${offset % 2 ? "Y" : "X"}（%）`;
+            const caption = document.createElement("span");
+            caption.textContent = `${names[Math.floor(offset / 2)]} ${offset % 2 ? "Y" : "X"}（%）`;
             const input = document.createElement("input");
             input.type = "number";
             input.step = "any";
             input.required = true;
             input.disabled = !editable;
             input.value = value;
-            label.append(input);
+            label.append(caption, input);
             points.append(label);
             return input;
           });
@@ -30887,6 +31152,17 @@
 
     const animationGallery = $("animationGallery");
     const animationAdd = $("addAnimation");
+    const replacement = $("animationReplacement");
+    let galleryAnchor = animationAdd;
+    animationGallery.addEventListener("beforetoggle", event => {
+      if (event.newState !== "open") return;
+      galleryAnchor = event.source === replacement ? replacement : animationAdd;
+      animationGallery.setAttribute("aria-label", galleryAnchor === replacement ? "更换特效" : "添加动画");
+      for (const item of animationGallery.querySelectorAll("[data-animation-effect]")) {
+        item.setAttribute("aria-current", String(galleryAnchor === replacement && item.dataset.animationEffect === replacement.value));
+      }
+      animationGallery.scrollTop = 0;
+    });
     let gallerySelection = "";
     let galleryTimer;
     let galleryPreview;
@@ -30917,13 +31193,15 @@
       if (!$("animationsDialog").open) return;
       const targets = galleryTargets();
       const key = targets.join(",");
-      if (key !== gallerySelection) closeAnimationGallery();
+      const changed = key !== gallerySelection;
+      if (changed) closeAnimationGallery();
       gallerySelection = key;
       animationAdd.disabled = targets.length === 0;
+      animationPane?.sync(changed);
       $("animationAddLabel").textContent = targets.length ? "添加动画" : "请选择需添加动画的对象";
     }
     function positionAnimationGallery() {
-      const anchor = animationAdd.getBoundingClientRect();
+      const anchor = galleryAnchor.getBoundingClientRect();
       const bounds = animationGallery.getBoundingClientRect();
       animationGallery.style.left = `${Math.max(8, Math.min(anchor.right - bounds.width, innerWidth - bounds.width - 8))}px`;
       animationGallery.style.top = `${Math.max(8, Math.min(anchor.bottom + 4, innerHeight - bounds.height - 8))}px`;
@@ -30942,7 +31220,7 @@
     function previewGalleryEffect(effect) {
       stopGalleryPreview();
       if (showMotion.matches) return;
-      const targets = galleryTargets();
+      const targets = galleryAnchor === replacement ? [Number(replacement.dataset.target)] : galleryTargets();
       if (!targets.length) return;
       const slide = state.deck.slides[page];
       galleryTimer = setTimeout(async () => {
@@ -31072,7 +31350,7 @@
           const button = document.createElement("button");
           button.type = "button";
           button.dataset.animationEffect = effect;
-          button.title = name;
+          button.dataset.hint = name;
           const svg = svgElement("svg");
           svg.setAttribute("viewBox", "0 0 24 24");
           svg.setAttribute("aria-hidden", "true");
@@ -31097,6 +31375,12 @@
           button.onfocus = () => previewGalleryEffect(effect);
           button.onblur = stopGalleryPreview;
           button.onclick = async () => {
+            if (galleryAnchor === replacement) {
+              closeAnimationGallery();
+              if (replacement.value !== effect)
+                await commitAnimation(replacement, { op: "replaceAnimationEffect", ...galleryEffectRequest(effect) });
+              return;
+            }
             const targets = galleryTargets();
             if (!targets.length || animationAdd.disabled) return;
             closeAnimationGallery();
@@ -31110,9 +31394,426 @@
       }));
     }
 
+    const animationPane = desktopEditing ? createAnimationPane() : null;
+    function createAnimationPane() {
+      const form = $("animationForm"),
+        pick = $("animationPick");
+      const list = document.createElement("div"),
+        fields = document.createElement("div");
+      list.id = "animationList";
+      fields.id = "animationFields";
+      pick.previousElementSibling.hidden = pick.hidden = true;
+      while (pick.nextElementSibling !== $("animationError")) fields.append(pick.nextElementSibling);
+      fields.append(form.querySelector("footer"));
+      pick.after(list, fields);
+      const menu = document.createElement("div");
+      menu.popover = "auto";
+      menu.id = "animationMenu";
+      form.append(menu);
+      let rows = [],
+        slide,
+        chosen = [],
+        expanded = null,
+        wide = false,
+        clipboard,
+        moving = false;
+      const key = (row) => row.timingId ?? "readonly-" + rows.indexOf(row);
+      const group = (row) => row.step.trigger ?? null;
+      const action = (parent, text, fn, disabled = false) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = text;
+        button.disabled = disabled;
+        button.onclick = (event) => {
+          event.stopPropagation();
+          fn(event);
+        };
+        parent.append(button);
+        return button;
+      };
+      function change(index) {
+        pick.selectedIndex = index;
+        pick.onchange();
+      }
+      function choose(row, event = {}) {
+        const first = rows.find((item) => key(item) === chosen[0]);
+        const id = key(row);
+        if (first && group(first) === group(row) && event.shiftKey) {
+          const a = rows.indexOf(first),
+            b = rows.indexOf(row);
+          chosen = rows
+            .slice(Math.min(a, b), Math.max(a, b) + 1)
+            .filter((r) => group(r) === group(row))
+            .map(key);
+        } else if (first && group(first) === group(row) && (event.ctrlKey || event.metaKey)) {
+          chosen = chosen.includes(id) ? chosen.filter((i) => i !== id) : [...chosen, id];
+        } else chosen = [id];
+        expanded = chosen.length === 1 && chosen[0] === id && expanded !== id ? id : null;
+        const shape = slide.shapes.find((s) => !s.cell && objectNumber(s.id) === row.target);
+        moving = true;
+        try {
+          if (shape && selected !== shape.id) select(shape);
+        } finally {
+          moving = false;
+        }
+        draw();
+      }
+      function move(offset, anchor, after) {
+        const block = rows.filter((r) => chosen.includes(key(r)));
+        if (!block.length) return;
+        const sequence = rows.filter((r) => group(r) === group(block[0]));
+        const rest = sequence.filter((r) => !block.includes(r));
+        if (anchor && !rest.includes(anchor)) return;
+        const at = anchor
+          ? rest.indexOf(anchor) + Number(after)
+          : offset < 0
+            ? sequence.indexOf(block[0]) - 1
+            : sequence.indexOf(block.at(-1)) - block.length + 2;
+        if (at < 0 || at > rest.length) return;
+        if (sequence.some((r) => r.timingId == null)) {
+          $("animationError").textContent = "此序列包含只读动画，无法安全调整顺序";
+          $("animationError").hidden = false;
+          return;
+        }
+        rest.splice(at, 0, ...block);
+        commitAnimation(list, { op: "reorderAnimations", order: rest.map(key) });
+      }
+      function preview(sequence) {
+        if (!sequence.length) return;
+        const play = () => playAnimationPreview(slide, sequence);
+        animationPreview.showModal();
+        play();
+        $("replayAnimationStep").onclick = play;
+      }
+      function context(row, element) {
+        chosen = [key(row)];
+        expanded = key(row);
+        change(rows.indexOf(row));
+        const bounds = element.getBoundingClientRect();
+        draw();
+        menu.replaceChildren();
+        const add = (label, fn, disabled) =>
+          action(
+            menu,
+            label,
+            () => {
+              menu.hidePopover();
+              fn();
+            },
+            disabled,
+          );
+        add("预览", () => preview([{ effects: [row] }]));
+        add("从此处播放", () =>
+          preview(
+            slide.show_animations
+              .slice(slide.show_animations.indexOf(row.step))
+              .filter((step) => (step.trigger ?? null) === group(row))
+              .map((step) => ({ effects: step.effects })),
+          ),
+        );
+        const start = $("animationStart");
+        for (const value of ["slideClick", "withPrevious", "afterPrevious"]) {
+          const option = [...start.options].find((o) => o.value === value);
+          add(
+            option.text,
+            () => {
+              start.value = value;
+              start.dispatchEvent(new Event("change", { bubbles: true }));
+            },
+            start.disabled || option.disabled,
+          );
+        }
+        add("效果选项", () => $("animationReplacement").focus());
+        add("计时", () => $("animationDelay").focus());
+        add("上移", () => move(-1));
+        add("下移", () => move(1));
+        add("整步提前", () => $("earlierAnimationStep").click(), $("earlierAnimationStep").disabled);
+        add("整步延后", () => $("laterAnimationStep").click(), $("laterAnimationStep").disabled);
+        add(
+          "复制动画",
+          () => {
+            clipboard = row;
+            draw();
+          },
+          row.timingId == null,
+        );
+        add("删除动画", () => $("removeAnimation").click(), $("removeAnimation").disabled);
+        menu.showPopover();
+        menu.style.left =
+          Math.max(0, Math.min(bounds.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 6)) +
+          "px";
+        menu.style.top = Math.max(0, Math.min(bounds.top, innerHeight - menu.offsetHeight - 6)) + "px";
+      }
+      function markers() {
+        $("canvas")
+          .querySelectorAll(".animation-marker")
+          .forEach((el) => el.remove());
+        if (!$("animationsDialog").open || slide?.id !== state.deck.slides[page].id) return;
+        const count = new Map();
+        for (const row of rows) {
+          const shape = $("canvas").querySelector('[data-anim-shape="' + row.target + '"]');
+          if (!shape) continue;
+          const i = count.get(shape) || 0;
+          count.set(shape, i + 1);
+          const badge = action(shape.parentElement, row.number, (e) => {
+            choose(row, e);
+            list.querySelector("[aria-expanded=true]")?.scrollIntoView({ block: "nearest" });
+          });
+          badge.className = "animation-marker";
+          badge.onpointerdown = (e) => e.stopPropagation();
+          badge.style.left = "max(0px, calc(" + shape.style.left + " - 20px))";
+          badge.style.top = "calc(" + shape.style.top + " + " + i * 20 + "px)";
+          badge.classList.toggle("current", chosen.includes(key(row)));
+        }
+      }
+      function timeline(line, row, max, color) {
+        const track = document.createElement("div"),
+          bar = document.createElement("span");
+        track.className = "effect-track";
+        bar.style.background = color;
+        const width = row.durationMs || 0;
+        bar.style.left = (row.begin / max) * 100 + "%";
+        bar.style.width = (width / max) * 100 + "%";
+        bar.dataset.hint = "延迟 " + row.delayMs / 1000 + " 秒 · 时长 " + width / 1000 + " 秒";
+        track.append(bar);
+        line.append(track);
+        if (!wide || row.timingId == null) return;
+        if (width) bar.append(document.createElement("i"));
+        bar.onpointerdown = (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          line.draggable = false;
+          const resize = e.target !== bar,
+            initial = resize ? width : row.delayMs;
+          const scale = max / track.clientWidth;
+          let next = initial;
+          bar.setPointerCapture(e.pointerId);
+          bar.onpointermove = (m) => {
+            next = Math.min(
+              max - (resize ? row.begin : row.begin - initial + width),
+              Math.max(
+                resize ? 1 : 0,
+                Math.round((initial + (m.clientX - e.clientX) * scale) / 10) * 10,
+              ),
+            );
+            bar.style[resize ? "width" : "left"] =
+              ((resize ? next : row.begin + next - initial) / max) * 100 + "%";
+            track.dataset.value = next / 1000 + "s";
+          };
+          bar.onpointercancel = draw;
+          bar.onpointerup = () => {
+            bar.onpointermove = null;
+            if (next === initial) return draw();
+            commitAnimation(list, {
+              op: "setAnimationTiming",
+              timingId: row.timingId,
+              [resize ? "durationMs" : "delayMs"]: next,
+            }).finally(draw);
+          };
+        };
+        bar.onclick = (e) => e.stopPropagation();
+      }
+      function draw() {
+        form.insertBefore(fields, $("animationError"));
+        list.replaceChildren();
+        list.classList.toggle("wide", wide);
+        fields.hidden = true;
+        const index = rows.findIndex((r) => key(r) === expanded);
+        change(index);
+        if (clipboard && galleryTargets().length && rows.some((r) => r.timingId === clipboard.timingId))
+          action(list, "粘贴动画", () =>
+            commitAnimation(list, {
+              op: "copyAnimation",
+              targets: galleryTargets(),
+              source: clipboard.timingId,
+            }),
+          );
+        if (!rows.length) return;
+        const tools = document.createElement("div");
+        tools.className = "animation-tools";
+        list.append(tools);
+        const main = slide.show_animations.filter((s) => s.trigger == null);
+        action(tools, "▷ 播放全部", () => preview(main), !main.length);
+        action(tools, wide ? "收起时间轴" : "展开时间轴", () => {
+          wide = !wide;
+          draw();
+        });
+        const active = rows.filter((r) => chosen.includes(key(r)));
+        const siblings = active.length ? rows.filter((r) => group(r) === group(active[0])) : [];
+        action(tools, "↑", () => move(-1), !active.length || siblings[0] === active[0]).dataset.hint = "上移";
+        action(tools, "↓", () => move(1), !active.length || siblings.at(-1) === active.at(-1)).dataset.hint =
+          "下移";
+        for (const g of new Set([null, ...rows.map(group)])) {
+          const sequence = rows.filter((r) => group(r) === g);
+          if (!sequence.length) continue;
+          if (g != null) {
+            const trigger = slide.shapes.find((s) => objectNumber(s.id) === g);
+            const title = document.createElement("strong");
+            title.textContent = "触发器 · " + (trigger?.name || g);
+            list.append(title);
+          }
+          let number = 0,
+            end = 0,
+            base = 0,
+            previous;
+          for (const row of sequence) {
+            if (row.step !== previous) {
+              previous = row.step;
+              if (row.step.onClick || g != null) number++;
+              base = end;
+            }
+            row.number = g == null ? number : "⚡";
+            row.begin = base + (row.offsetMs ?? row.delayMs ?? 0);
+            end = Math.max(end, row.begin + (row.durationMs || 0));
+          }
+          const max = Math.max(1000, Math.ceil(end / 500) * 500 + 500);
+          if (wide) {
+            const scale = document.createElement("small");
+            scale.style.cssText = "display:flex;justify-content:space-between";
+            for (const value of [0, max / 2000, max / 1000]) {
+              const tick = document.createElement("span");
+              tick.textContent = value + " s";
+              scale.append(tick);
+            }
+            list.append(scale);
+          }
+          for (const row of sequence) {
+            const line = document.createElement("div");
+            line.className = "animation-row";
+            line.dataset.timingId = key(row);
+            line.classList.toggle(
+              "current",
+              chosen.includes(key(row)) || (!chosen.length && galleryTargets().includes(row.target)),
+            );
+            line.setAttribute("aria-expanded", String(expanded === key(row)));
+            const title = pick.options[rows.indexOf(row)].text.replace(/^\d+\. /, "");
+            const button = action(line, title, (e) => choose(row, e));
+            button.dataset.hint = title;
+            const badge = document.createElement("small");
+            badge.textContent = row.relative ? (row.relative.afterEnd ? "◷" : "↳") : row.number;
+            const preset = row.motionPath?.presetId
+              ? "motionPath:" + row.motionPath.presetId
+              : row.kind;
+            const icon = animationGallery
+              .querySelector('[data-animation-effect="' + preset + '"] svg')
+              ?.cloneNode(true);
+            line.prepend(badge, icon || document.createTextNode("☆"));
+            timeline(line, row, max, icon?.style.color || "#3479ee");
+            action(line, "⋯", () => context(row, line)).dataset.hint = "更多操作";
+            line.oncontextmenu = (e) => {
+              e.preventDefault();
+              context(row, line);
+            };
+            line.draggable = row.timingId != null;
+            line.ondragstart = (e) => {
+              if (!chosen.includes(key(row))) chosen = [key(row)];
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("application/x-aaw-animation", String(row.timingId));
+            };
+            line.ondragover = (e) => {
+              if (
+                !e.dataTransfer.types.includes("application/x-aaw-animation") ||
+                !sequence.some((r) => chosen.includes(key(r)))
+              )
+                return;
+              e.preventDefault();
+              const rect = line.getBoundingClientRect();
+              line.style.boxShadow =
+                "inset 0 " + (e.clientY < rect.top + rect.height / 2 ? "2" : "-2") + "px #3479ee";
+            };
+            line.ondragleave = () => (line.style.boxShadow = "");
+            line.ondrop = (e) => {
+              e.preventDefault();
+              line.ondragleave();
+              if (
+                !e.dataTransfer.types.includes("application/x-aaw-animation") ||
+                !sequence.some((r) => chosen.includes(key(r)))
+              )
+                return;
+              const rect = line.getBoundingClientRect();
+              move(0, row, e.clientY > rect.top + rect.height / 2);
+            };
+            list.append(line);
+            if (expanded === key(row)) {
+              list.append(fields);
+              fields.hidden = false;
+            }
+          }
+        }
+        markers();
+      }
+      const commands = {
+        animationEffectDirection: "setAnimationDirection",
+        animationScaleWidth: "setAnimationScaleEmphasis",
+        animationScaleHeight: "setAnimationScaleEmphasis",
+        animationScaleReverse: "setAnimationScaleEmphasis",
+        animationSpinDegrees: "setAnimationSpin",
+        animationSpinReverse: "setAnimationSpin",
+        animationRewindAtEnd: "setAnimationRewind",
+      };
+      for (const id of ["animationDuration", "animationDelay", "animationRepeatDuration"]) {
+        const input = $(id);
+        input.previousElementSibling.textContent = input.previousElementSibling.textContent.replace(
+          "毫秒",
+          "秒",
+        );
+        input.min = Number(input.min) / 1000;
+        input.max = Number(input.max) / 1000;
+        input.step = "0.001";
+      }
+      fields.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && e.target.type === "number") {
+          e.preventDefault();
+          e.target.blur();
+        }
+      });
+      fields.addEventListener("change", (e) => {
+        const id = e.target.id;
+        if (!e.target.reportValidity()) return;
+        const command =
+          commands[id] ||
+          (e.target.closest("#animationRepeat")
+            ? "setAnimationRepeat"
+            : e.target.closest("#animationSpeed")
+              ? "setAnimationSpeed"
+              : null);
+        if (command) $(command).click();
+        else if (["animationStart", "animationTrigger", "animationReference"].includes(id))
+          form.requestSubmit();
+        else if (["animationDuration", "animationDelay"].includes(id))
+          commitAnimation(list, {
+            op: "setAnimationTiming",
+            [id === "animationDelay" ? "delayMs" : "durationMs"]: Math.round(
+              e.target.valueAsNumber * 1000,
+            ),
+          });
+      });
+      return {
+        load(current, effects, id) {
+          if (current.id !== slide?.id) clipboard = null;
+          if (id != null && !effects.some((r) => r.timingId === id)) id = null;
+          slide = current;
+          rows = effects;
+          expanded = id ?? null;
+          chosen = expanded == null ? [] : [expanded];
+          draw();
+        },
+        sync(changed) {
+          if (moving) return;
+          if (changed) {
+            chosen = [];
+            expanded = null;
+            draw();
+          }
+          markers();
+        },
+        markers,
+      };
+    }
     function closeAnimationPanel() {
       closeAnimationGallery();
       $("animationsDialog").close();
+      animationPane?.markers();
       if (!desktopEditing) return;
       $("inspector").removeAttribute("data-animation-pane");
       $("inspectorHeader").querySelector("h2").textContent = "设置形状格式";
@@ -31194,15 +31895,12 @@
       const reference = $("animationReference");
       const apply = $("applyAnimation");
       const remove = $("removeAnimation");
-      const replacement = $("animationReplacement");
-      const replace = $("replaceAnimationEffect");
       const direction = $("animationEffectDirection");
       const changeDirection = $("setAnimationDirection");
       const previewStep = $("previewAnimationStep");
       closeAnimationGallery();
       renderAnimationGallery(names);
       $("animationForm").toggleAttribute("data-empty", effects.length === 0);
-      replacement.replaceChildren(...Object.entries(names).map(([id, name]) => new Option(name, id)));
       animationTarget = { slide: slide.id, version: slide.animation_version };
       pick.replaceChildren(...effects.map((effect, index) => {
         const name = targets.get(effect.target) || `对象 ${effect.target}`;
@@ -31258,11 +31956,10 @@
         width.oninput = height.oninput = reverse.onchange = updateScale;
         updateScale();
         replacement.disabled = !editable || effect.background || !!effect.paragraphRange;
-        replacement.value = effect?.kind ?? "";
-        replacement.onchange = () => {
-          replace.disabled = replacement.disabled || replacement.value === effect?.kind;
-        };
-        replacement.onchange();
+        replacement.dataset.target = effect?.target;
+        const preset = motionPresetById.get(effect?.motionPath?.presetId);
+        replacement.value = preset ? "motionPath:" + preset.id : effect?.kind ?? "";
+        replacement.firstElementChild.textContent = preset?.name ?? names[effect?.kind] ?? replacement.value;
         const sides = { top: "上", bottom: "下", left: "左", right: "右" };
         const corners = { topLeft: "左上", topRight: "右上", bottomLeft: "左下", bottomRight: "右下" };
         let currentDirection;
@@ -31366,16 +32063,16 @@
         start.options[3].disabled = start.options[4].disabled = !reference.options.length;
         if (reference.options.length) reference.value = String(effect?.relative?.timingId ?? reference.options[reference.options.length - 1].value);
         start.onchange();
-        delay.value = editable ? effect.delayMs : "";
+        delay.value = editable ? effect.delayMs / (desktopEditing ? 1000 : 1) : "";
         input.disabled = !hasDuration;
-        input.value = hasDuration ? effect.durationMs : "";
+        input.value = hasDuration ? effect.durationMs / (desktopEditing ? 1000 : 1) : "";
         const repeat = hasDuration ? effect.repeat : null;
         $("animationRepeat").hidden = !hasDuration;
         const repeatCount = $("animationRepeatCount");
         const repeatDuration = $("animationRepeatDuration");
         const repeatIndefinite = $("animationRepeatIndefinite");
         repeatCount.value = repeat?.countThousandths != null ? repeat.countThousandths / 1000 : "";
-        repeatDuration.value = repeat?.durationMs ?? "";
+        repeatDuration.value = repeat?.durationMs == null ? "" : repeat.durationMs / (desktopEditing ? 1000 : 1);
         repeatIndefinite.checked = !!repeat?.indefinite && repeat?.countThousandths == null && repeat?.durationMs == null;
         repeatIndefinite.onchange = () => {
           repeatCount.disabled = repeatDuration.disabled = !hasDuration || repeatIndefinite.checked;
@@ -31393,7 +32090,8 @@
         $("animationRewindAtEnd").disabled = $("setAnimationRewind").disabled = !editable || !terminalPose;
         animationTarget.timingId = effect?.timingId;
       };
-      pick.onchange();
+      if (animationPane) animationPane.load(slide,effects,timingId);
+      else pick.onchange();
       const panel = $("animationsDialog");
       if (desktopEditing) {
         const inspector = $("inspector");
@@ -31412,8 +32110,9 @@
     };
     async function commitAnimation(button, changes) {
       const error = $("animationError");
-      if (button.disabled) return;
+      if (button.disabled || $("animationForm").inert) return;
       button.disabled = true;
+      if (desktopEditing) $("animationForm").inert = true;
       error.hidden = true;
       const request = { ...animationTarget, ...changes };
       let refresh = false;
@@ -31428,6 +32127,7 @@
         error.textContent = failure.message;
         error.hidden = false;
       } finally {
+        $("animationForm").inert = false;
         button.disabled = false;
       }
       if (refresh) openAnimations(request.timingId);
@@ -31437,7 +32137,7 @@
         event.preventDefault();
         event.stopPropagation();
         closeAnimationGallery();
-        $("addAnimation").focus();
+        galleryAnchor.focus();
         return;
       }
       if (!desktopEditing || event.key !== "Escape" || event.defaultPrevented) return;
@@ -31451,8 +32151,8 @@
       const start = $("animationStart").value;
       return commitAnimation($("applyAnimation"), {
         op: "setAnimationTiming",
-        durationMs: duration.disabled ? null : duration.valueAsNumber,
-        delayMs: $("animationDelay").valueAsNumber,
+        durationMs: duration.disabled ? null : Math.round(duration.valueAsNumber*(desktopEditing?1000:1)),
+        delayMs: Math.round($("animationDelay").valueAsNumber*(desktopEditing?1000:1)),
         start,
         ...(start === "objectClick" && { triggerObject: Number($("animationTrigger").value) }),
         ...(["withPrevious", "afterPrevious"].includes(start) && {
@@ -31461,10 +32161,6 @@
       });
     };
     $("removeAnimation").onclick = () => commitAnimation($("removeAnimation"), { op: "removeAnimation" });
-    $("replaceAnimationEffect").onclick = () => commitAnimation($("replaceAnimationEffect"), {
-      op: "replaceAnimationEffect",
-      effect: $("animationReplacement").value,
-    });
     $("setAnimationDirection").onclick = () => commitAnimation($("setAnimationDirection"), {
       op: "setAnimationDirection",
       direction: $("animationEffectDirection").value,
@@ -31484,7 +32180,7 @@
         op: "setAnimationRepeat",
         repeat: {
           countThousandths: !indefinite && count.value ? Math.round(count.valueAsNumber * 1000) : null,
-          durationMs: !indefinite && time.value ? time.valueAsNumber : null,
+          durationMs: !indefinite && time.value ? Math.round(time.valueAsNumber*(desktopEditing?1000:1)) : null,
           indefinite,
         },
       });

@@ -40,8 +40,12 @@ it("发布校验覆盖全部前端和 Rust 矩阵作业", () => {
   const rust = workflow.match(/^\s+suite: \[(.+)\]$/m)?.[1]?.split(",").length;
   expect(frontend).toBeGreaterThan(0);
   expect(rust).toBeGreaterThan(0);
-  expect(workflow).toContain(`length == ${frontend + (rust ?? 0)} and all(.[];`);
-  expect(workflow).toContain(`Expected ${frontend} frontend and ${rust} Rust checks to pass`);
+  expect(workflow).toContain(
+    `length == ${frontend + (rust ?? 0)} and all(.[];`,
+  );
+  expect(workflow).toContain(
+    `Expected ${frontend} frontend and ${rust} Rust checks to pass`,
+  );
 });
 
 it("随 Rust 编辑器打包的内联脚本可以解析", () => {
@@ -119,8 +123,12 @@ it("独立 PPTX 编辑器使用 Desktop 控件 token，功能区命令与选区�
     /\.editor-footer \.footer-button:not\(\[hidden\]\)\s*\{[^}]*var\(--editor-radius-control\)/,
   );
   expect(editor).toContain('$("footerSlideshow").onclick = startPresentation(');
-  expect(editor).toContain('$("footerFitCanvas").onclick = () => setCanvasZoom(null)');
-  expect(editor).toMatch(/#inspectorBody\s*\{[^}]*overflow: auto;[^}]*scrollbar-gutter: stable;/);
+  expect(editor).toContain(
+    '$("footerFitCanvas").onclick = () => setCanvasZoom(null)',
+  );
+  expect(editor).toMatch(
+    /#inspectorBody\s*\{[^}]*overflow: auto;[^}]*scrollbar-gutter: stable;/,
+  );
   expect(ribbon).toContain("sections.append(body)");
 });
 
@@ -154,7 +162,9 @@ it("PPTX 属性开关、原位文本和插入入口复用同一编辑路径", ()
     'addEventListener("aaw:edit-slide-text", (event) => editHere(event, false, event.detail))',
   );
   expect(editor).toContain('dispatchEvent(new Event("aaw:edit-slide-text"))');
-  expect(editor).toContain('new CustomEvent("aaw:edit-slide-text", { bubbles: true, detail: offset })');
+  expect(editor).toContain(
+    'new CustomEvent("aaw:edit-slide-text", { bubbles: true, detail: offset })',
+  );
   expect(editor).toContain("return editHere(e, false)");
   expect(ribbon).toContain("return placeTable(rows, cols)");
   expect(editor).toContain('placeTable($("newTableRows").valueAsNumber');
@@ -228,15 +238,27 @@ it("PPTX 形状和字体工具复用文稿渲染与格式化能力", () => {
 });
 
 it("PPTX 格式控件共用图形预览，色标只在拖动结束时提交", () => {
-  const editor = readFileSync("prototypes/presentation/src/editor.html", "utf8");
-  const ribbon = readFileSync("prototypes/presentation/src/home-ribbon.js", "utf8");
+  const editor = readFileSync(
+    "prototypes/presentation/src/editor.html",
+    "utf8",
+  );
+  const ribbon = readFileSync(
+    "prototypes/presentation/src/home-ribbon.js",
+    "utf8",
+  );
   expect(editor).toContain("formatPicker(select, shapeGalleryIcon)");
   expect(editor).toContain("formatPicker(mask, shapeGalleryIcon)");
   expect(ribbon).toContain("button.replaceChildren(shapeGalleryIcon(option))");
-  expect(editor).toContain("dashSample(option.value, geometry.lineDashPattern)");
+  expect(editor).toContain(
+    "dashSample(option.value, geometry.lineDashPattern)",
+  );
   expect(editor).toContain("marker.setPointerCapture(pointer)");
-  expect(editor).toMatch(/if \(commit && marker\.isConnected && next !== stop\.position\)\s+void action\(\(\) => moveStop\(index, next\)\)\(\)/);
-  expect(editor).not.toContain("#cropEditor[hidden] + #pictureAppearanceEditor");
+  expect(editor).toMatch(
+    /if \(commit && marker\.isConnected && next !== stop\.position\)\s+void action\(\(\) => moveStop\(index, next\)\)\(\)/,
+  );
+  expect(editor).not.toContain(
+    "#cropEditor[hidden] + #pictureAppearanceEditor",
+  );
   expect(editor).toContain('$("pictureAppearanceEditor").hidden = !canCrop');
 });
 
@@ -252,8 +274,9 @@ it("PPTX 缩略图和属性栏共用抽屉动画，选中指示器只动画 tran
   expect(editor).toContain('createPptxDrawer($("slideList"), "left"');
   expect(editor).toContain('createPptxDrawer($("inspector"), "right"');
   const drawer =
-    editor.match(/function createPptxDrawer[\s\S]*?(?=if \(desktopOrigin !== null\))/)?.[0] ??
-    "";
+    editor.match(
+      /function createPptxDrawer[\s\S]*?(?=if \(desktopOrigin !== null\))/,
+    )?.[0] ?? "";
   expect(drawer).toContain('matchMedia("(prefers-reduced-motion: reduce)")');
   expect(drawer).toContain("panel.animate([{ translate:");
   expect(drawer.match(/setDocked\(open\)/g)).toHaveLength(1);
@@ -264,4 +287,78 @@ it("PPTX 缩略图和属性栏共用抽屉动画，选中指示器只动画 tran
   expect(ribbon).toContain("moveSelectionMarker(group, true)");
   expect(editor).toContain("moveSelectionMarker(toolbarTabs, true)");
   expect(ribbon).toContain("marker.animate([{ transform:");
+});
+
+it("PPTX 静态及动态表单共享 Desktop 箭头、输入框和主题", () => {
+  const editor = readFileSync(
+    "prototypes/presentation/src/editor.html",
+    "utf8",
+  );
+  const ribbon = readFileSync(
+    "prototypes/presentation/src/home-ribbon.js",
+    "utf8",
+  );
+  const host = readFileSync(
+    "src/plugins/office/ui/PresentationEditor.tsx",
+    "utf8",
+  );
+  const icons = readFileSync("src/shared/ui/icons.tsx", "utf8");
+  const css = editor.split("<style>")[1]!.split("</style>")[0]!;
+  expect(editor + ribbon).not.toMatch(
+    /[▼▾⏷]|border-top: 3px solid currentColor/,
+  );
+  const path = "m6 9 6 6 6-6";
+  expect(icons).toContain(path);
+  const icon = readFileSync(
+    "prototypes/presentation/src/chevron-down.svg",
+    "utf8",
+  );
+  const server = readFileSync("prototypes/presentation/src/main.rs", "utf8");
+  expect(icon).toContain(path);
+  expect(server).toContain('path == "/chevron-down.svg"');
+  expect(css).toContain('--down-icon: url("/chevron-down.svg")');
+  expect(editor).not.toContain('<select id="animationReplacement"');
+  for (const id of ["addAnimation", "animationReplacement"]) {
+    expect(editor).toContain(
+      `id="${id}" type="button" popovertarget="animationGallery"`,
+    );
+  }
+  expect(css).toMatch(
+    /#animationPreviewDialog \.preview-heading h3\s*\{[^}]*flex: 1/,
+  );
+  for (const selector of [
+    "#animationReplacement::after",
+    "main select::picker-icon",
+    "details > summary::before",
+    ".home-value-field button::after",
+    ".home-paragraph-controls button[popovertarget]::after",
+  ]) {
+    const rule = css.split(selector)[1]!.split("}")[0];
+    expect(rule).toContain("mask: var(--down-icon)");
+    expect(rule).toContain("var(--editor-icon-unit)");
+  }
+  expect(host).toContain('"field-line": "--color-line-strong"');
+  expect(host).toContain('"arrow-color": "--color-ink-faint"');
+  const inputs = css.split("main :where(input:not([type])")[1]!.split("}")[0];
+  expect(inputs).toContain("[type=number]");
+  expect(inputs).toContain("var(--editor-field-line)");
+  expect(inputs).toContain("var(--editor-radius-control)");
+  expect(inputs).toContain("min-height: 32px");
+});
+
+it("动画面板在标题下独立滚动，动作路径预览不撑宽窄栏", () => {
+  const editor = readFileSync(
+    "prototypes/presentation/src/editor.html",
+    "utf8",
+  );
+  const pane = editor
+    .split("#inspector > #animationsDialog[open] {")[1]!
+    .split("}")[0];
+  const row = editor.split("#animationMotionPoints label {")[1]!.split("}")[0];
+  expect(row).toContain("grid-template-columns: minmax(0, 1fr) min(45%, 80px)");
+  expect(row).toContain("align-items: center");
+  expect(pane).toContain("height: 100%");
+  expect(pane).toContain("min-height: 0");
+  expect(pane).toContain("overflow: auto");
+  expect(editor).toMatch(/#animationMotionPreview\s*\{\s*width: min\(100%,/);
 });

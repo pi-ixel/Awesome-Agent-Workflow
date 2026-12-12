@@ -29,6 +29,26 @@ try {
     $deck.SaveAs($fixture, 24)
 } finally { $deck.Close() }
 
+$paneRun = node (Join-Path $PSScriptRoot 'verify-native-presentation.cjs') $DesktopExecutable $fixture $Identifier $Origin --animation-pane
+if ($LASTEXITCODE) { throw 'Desktop 动画窗格验收失败' }
+$pane = @($paneRun)[-1] | ConvertFrom-Json
+$deck = $app.Presentations.Open($pane.sample, -1, 0, 0)
+try {
+    $effects = $deck.Slides.Item($deck.Slides.Count).TimeLine.MainSequence
+    if ($effects.Count -ne 4) { throw '动画窗格保存效果数量不符' }
+    $expectedTypes = @(61, 10, 10, 10)
+    for ($i = 1; $i -le 4; $i++) {
+        $effect = $effects.Item($i)
+        if ($effect.EffectType -ne $expectedTypes[$i-1] -or ($effect.Exit -eq -1) -ne ($i -eq 3)) {
+            throw "动画窗格重排顺序不符 $i"
+        }
+    }
+    if ([Math]::Abs($effects.Item(2).Timing.Duration - 1.25) -gt 0.001 -or
+        [Math]::Abs($effects.Item(4).Timing.Duration - $pane.durationMs / 1000) -gt 0.001) {
+        throw '动画窗格时间轴写回不符'
+    }
+} finally { $deck.Close() }
+
 $editRun = node (Join-Path $PSScriptRoot 'verify-native-presentation.cjs') $DesktopExecutable $fixture $Identifier $Origin --animation-edit-regression
 if ($LASTEXITCODE) { throw 'Desktop 动画替换回归失败' }
 $edited = (@($editRun)[-1] | ConvertFrom-Json).sample
