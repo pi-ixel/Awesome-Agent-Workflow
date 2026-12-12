@@ -110,3 +110,57 @@ test("只检查进入视口的路径，重复引用共享验证结果", async ({
   );
   await expect(page.locator("html")).toHaveAttribute("data-opened-line", "5");
 });
+
+test("文件图标与文件名共用底色，缩放和窄栏下仍对齐正文，扩展名可见", async ({ page }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?links&file-chips");
+  const region = page.getByLabel("正文文件引用");
+  await region.scrollIntoViewIfNeeded();
+  const files = region.getByRole("button");
+  await expect(files).toHaveCount(5);
+  const short = region.getByRole("button", { name: "演示文稿-1750a198.pptx", exact: true });
+  const long = region.getByRole("button", { name: /超级单兵.*补充\.pptx$/ });
+  await expect(short).toBeVisible();
+  await expect(region.locator(".markdown-inline-code")).toHaveText("/pptx");
+  await page.evaluate(() => document.fonts.ready);
+  for (const theme of ["暖白", "暗夜"]) {
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    for (const width of [630, 320]) {
+      for (const size of [13, 16, 18]) {
+        await region.evaluate((el, dims) => {
+          el.style.width = dims.width + "px";
+          document.documentElement.style.setProperty("--ui-font-size", dims.size + "px");
+        }, { width, size });
+        const metrics = await short.evaluate((button) => {
+          const center = (el: Element) => {
+            const rect = el.getBoundingClientRect();
+            return rect.y + rect.height / 2;
+          };
+          const code = button.querySelector("code")!;
+          const range = document.createRange();
+          range.setStart(button.parentElement!.nextSibling!, 1);
+          range.setEnd(button.parentElement!.nextSibling!, 2);
+          const body = range.getBoundingClientRect();
+          return {
+            icon: center(button.querySelector("svg")!) - center(code),
+            text: center(code) - (body.y + body.height / 2),
+            fill: getComputedStyle(button).backgroundColor,
+            inner: getComputedStyle(code).backgroundColor,
+          };
+        });
+        expect(Math.abs(metrics.icon)).toBeLessThanOrEqual(1);
+        expect(Math.abs(metrics.text)).toBeLessThanOrEqual(1);
+        expect(metrics.fill).not.toBe("rgba(0, 0, 0, 0)");
+        expect(metrics.inner).toBe("rgba(0, 0, 0, 0)");
+        await expect(long.getByText(".pptx", { exact: true })).toBeVisible();
+        expect(await long.evaluate((el) => {
+          const name = el.querySelector(".truncate .truncate")!;
+          const ext = name.nextElementSibling!;
+          return name.scrollWidth > name.clientWidth && ext.getBoundingClientRect().right <= el.getBoundingClientRect().right;
+        })).toBe(true);
+        expect(await region.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+    }
+  }
+  await short.press("Enter");
+  await expect(page.locator("html")).toHaveAttribute("data-opened-file", "/project/演示文稿-1750a198.pptx");
+});

@@ -136,7 +136,18 @@ function MarkdownSample() {
   }, []);
   return MarkdownView && (
     <MarkdownAppearance value={secondary ? mirrored : preferences}>
-      {replyPathSample ? (
+      {terminalParams.has("file-chips") ? (
+        <section aria-label="正文文件引用" className="bg-base p-3">
+          <MarkdownView replyFiles={{
+            ...replyPathFiles,
+            verify: (root, path) => path === "/pptx" ? Promise.resolve(null) : verifyReplyPath(root, path),
+          }} fileRoot="/project" text={[
+            "请在 Desktop 中**重新打开** `演示文稿-1750a198.pptx` 的编辑草稿，并保持打开状态。然后重新发起一次 `/pptx` 即可。",
+            "长文件名示例 `超级单兵_研发工作方式升级_董事长汇报_03版式保留与推导补充.pptx`",
+            "相关文件 [项目周报.docx](./项目周报.docx) `交付进度.xlsx` `验收清单.pdf`",
+          ].join("\n\n")} />
+        </section>
+      ) : replyPathSample ? (
         <div aria-label="可滚动的路径示例" className="h-40 overflow-y-auto">
           <MarkdownView
             replyFiles={replyPathFiles}

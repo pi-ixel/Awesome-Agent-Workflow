@@ -70,6 +70,34 @@
   border: 1px solid var(--color-line);
 }
 
+/* 文件标记整体随字号缩放，和正文共用行高空间。 */
+.markdown-reading .markdown-reply-file {
+  display: inline-flex;
+  max-inline-size: min(21em, 100%);
+  vertical-align: -0.13em;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+
+.markdown-reading .markdown-reply-file:hover {
+  background: color-mix(in srgb, var(--color-info-bg) 86%, var(--color-info-ink));
+}
+
+.markdown-reading .markdown-reply-file > span,
+.markdown-reading .markdown-reply-file code {
+  display: flex;
+  min-width: 0;
+}
+
+.markdown-reading .markdown-reply-file code {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
 .markdown-reading hr {
   margin-block: 1.5em;
   border: 0;

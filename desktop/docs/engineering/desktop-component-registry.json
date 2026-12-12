@@ -1999,6 +1999,7 @@
         "buildMarkdownComponents/th",
         "buildMarkdownComponents/tr",
         "buildMarkdownComponents/ul",
+        "fileLabel",
         "renderTextBlockReferences",
         "trimTrailingNewlinesInCodeTree"
       ]

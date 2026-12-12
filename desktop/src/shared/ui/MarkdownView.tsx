@@ -554,15 +554,30 @@ const ReplyMarkdownBlock = memo(function ReplyMarkdownBlock(props: BlockProps) {
   );
 });
 
+const replyFileClass = "markdown-reply-file items-center gap-1 rounded-control bg-info-bg pl-1 pr-1.5 text-ui-base";
+
+function fileLabel(text: string) {
+  const suffix = /\.[a-z0-9]{1,12}(?:(?::\d+){1,2}|#L\d+(?:-L?\d+)?)?$/i.exec(text);
+  if (!suffix || !suffix.index) return text;
+  return (
+    <>
+      <span className="truncate">{text.slice(0, suffix.index)}</span>
+      <span className="shrink-0">{suffix[0]}</span>
+    </>
+  );
+}
+
 function VerifiedReplyFile({
   reference,
   children,
-  linkLabel = children,
+  fileName,
+  isCode = false,
   inTextBlock = false,
 }: {
   readonly reference: FileReference;
   readonly children: ReactNode;
-  readonly linkLabel?: ReactNode;
+  readonly fileName?: string;
+  readonly isCode?: boolean;
   readonly inTextBlock?: boolean;
 }) {
   const checks = useContext(ReplyFilesContext);
@@ -591,7 +606,8 @@ function VerifiedReplyFile({
       {available?.lookup !== lookup ? children : (
         <TextLink
           type="button"
-          className={inTextBlock ? "[white-space:inherit]" : "inline-flex max-w-full items-baseline gap-1 wrap-anywhere align-baseline"}
+          className={inTextBlock ? "[white-space:inherit]" : replyFileClass}
+          aria-label={fileName}
           ref={hintImageRef}
           data-hint={path}
           onClick={(event) => {
@@ -600,14 +616,16 @@ function VerifiedReplyFile({
             });
           }}
         >
-          {inTextBlock ? linkLabel : (
+          {inTextBlock ? children : (
             <>
               {target?.kind === "directory" ? (
                 <FolderGlyph isExpanded={false} className="ui-icon-16 shrink-0 self-center" />
               ) : (
                 <FileDisplayIcon name={resolveIconName(reference.path)} className="ui-icon-16 shrink-0 self-center" />
               )}
-              <span className="min-w-0 self-baseline">{linkLabel}</span>
+              <span className="min-w-0 truncate">
+                {fileName === undefined ? children : isCode ? <code>{fileLabel(fileName)}</code> : fileLabel(fileName)}
+              </span>
             </>
           )}
         </TextLink>
@@ -734,7 +752,8 @@ function MarkdownCode({
     <VerifiedReplyFile
       key={reference.path}
       reference={reference}
-      linkLabel={absolute ? <code className={codeClassName}>{basenameOf(reference.path)}</code> : code}
+      fileName={absolute ? basenameOf(reference.path) : text}
+      isCode
     >
       {code}
     </VerifiedReplyFile>
@@ -1005,7 +1024,12 @@ function buildMarkdownComponents(options: {
         const target = decodeReplyTarget(href.slice(prefix.length));
         const reference = checks && target ? resolveReplyFile(target, checks.root) : null;
         return reference ? (
-          <VerifiedReplyFile key={reference.path} reference={reference} inTextBlock={isBarePath}>
+          <VerifiedReplyFile
+            key={reference.path}
+            reference={reference}
+            inTextBlock={isBarePath}
+            fileName={!isBarePath && typeof children === "string" ? children : undefined}
+          >
             {label}
           </VerifiedReplyFile>
         ) : label;
