@@ -4,6 +4,54 @@ use super::*;
 // adds a horizontal bypass between two vertical segments. Never flatten to ink.
 pub(super) fn plan(
     slide: &Slide,
+    points: &mut [f64; 4],
+    links: Connections,
+    kind: GeometryKind,
+    allow_extra_bends: bool,
+    changed: &BTreeMap<&String, [f64; 5]>,
+) -> Option<Vec<f64>> {
+    let mut frame = *points;
+    // A native adjustment is a fraction of the frame. Give a flat bypass
+    // a small representable extent, rounded to whole OOXML units.
+    for axis in 0..2 {
+        if frame[axis] == frame[axis + 2] {
+            frame[axis + 2] += 595. / 9525.;
+        }
+    }
+    let route = find_path(slide, frame, links, kind, allow_extra_bends, changed)?;
+    let count = route.len();
+    let route = normalized_guides(route, count).ok()?;
+    if route.iter().any(|v| !(0.0..=1.0).contains(v)) {
+        *points = frame;
+    }
+    Some(route)
+}
+
+// Older files used 1/16 px before rounding the frame to 595 OOXML units.
+// Compare against that exact route too, without treating nearby manual edits as automatic.
+pub(super) fn automatic(slide: &Slide, line: &Shape, geometry: &document::Geometry) -> bool {
+    if geometry.route == geometry.kind.default_guides() {
+        return true;
+    }
+    let Some(route) = &geometry.route else { return false };
+    let Some(mut prior) = line.endpoints else { return false };
+    let matches = |frame: &mut [f64; 4]| {
+        plan(slide, frame, line.connections, geometry.kind, false, &BTreeMap::new()).as_ref() == Some(route)
+    };
+    if matches(&mut prior) {
+        return true;
+    }
+    for axis in 0..2 {
+        if ((prior[axis + 2] - prior[axis]) * 9525. - 595.).abs() < 0.001 {
+            prior[axis + 2] = prior[axis] + 0.0625;
+            return matches(&mut prior);
+        }
+    }
+    false
+}
+
+fn find_path(
+    slide: &Slide,
     points: [f64; 4],
     links: Connections,
     kind: GeometryKind,

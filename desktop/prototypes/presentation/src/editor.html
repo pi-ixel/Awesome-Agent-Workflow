@@ -27426,7 +27426,9 @@
             end[0] = start[0] + Math.cos(angle) * length;
             end[1] = start[1] + Math.sin(angle) * length;
           } else {
-            const size = Math.max(Math.abs(dx), Math.abs(dy));
+            const size = Math.min(Math.max(Math.abs(dx), Math.abs(dy)),
+              dx < 0 ? start[0] : state.deck.width - start[0],
+              dy < 0 ? start[1] : state.deck.height - start[1]);
             end[0] = start[0] + (Math.sign(dx) || 1) * size;
             end[1] = start[1] + (Math.sign(dy) || 1) * size;
           }
