@@ -49,11 +49,6 @@
       palette: "M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.4-3.4 1.5 1.5 0 0 1 1.1-2.6H18a3 3 0 0 0 3-3 9 9 0 0 0-9-9ZM7.4 12h.2M9 7.6h.2m4.8-1h.2m3 3.4h.2",
       superscript: "M4 9l8 10m0-10L4 19m11-14c0-3 5-3 5 0 0 2-5 4-5 6h5",
       subscript: "M4 6l8 10m0-10L4 16m11 0c0-3 5-3 5 0 0 2-5 4-5 6h5",
-      bullets: "M3 5h.5M3 12h.5M3 19h.5M8 5h12M8 12h12M8 19h12",
-      numbers: "M2 5l2-1v5m-2 3c0-2 4-2 4 0 0 2-4 3-4 5h4M9 5h12M9 11h12M9 17h12",
-      outdent: "M3 4h18M9 9h12M9 14h12M3 19h18m1-10-3 2.5L4 14m-3-2.5h5",
-      indent: "M3 4h18M9 9h12M9 14h12M3 19h18m-17-10 3 2.5L4 14m-3-2.5h6",
-      lineSpace: "M8 5h13M8 12h13M8 19h13M4 3v18M2 5l2-2 2 2M2 19l2 2 2-2",
       columns: "M3 5h7m4 0h7M3 10h7m4 0h7M3 15h7m4 0h7M3 20h7m4 0h7",
       alignLeft: "M3 5h18M3 10h11M3 15h18M3 20h11",
       alignCenter: "M3 5h18M6.5 10h11M3 15h18M6.5 20h11",
@@ -466,12 +461,31 @@
       new ResizeObserver(scheduleSelectionTools).observe($("canvasWorkspace"));
     }
 
+    const paragraphMarks = {
+      bullets: "M4 4h.01M4 12h.01M4 20h.01",
+      numbers: "M3 3l2-1v4M3 10a2 1.5 0 1 1 4 0l-4 4h4M3 18h2a1.3 1 0 0 1 0 2H4h1a1.3 1 0 0 1 0 2H3",
+      outdent: "M9 12H1.5L5 8.5M1.5 12L5 15.5",
+      indent: "M1.5 12H9L5.5 8.5M9 12L5.5 15.5",
+      lineSpace: "M5 2v20M1.5 5.5L5 2l3.5 3.5M1.5 18.5L5 22l3.5-3.5",
+    };
+
     function ribbonIcon(name) {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       for (const [key, value] of Object.entries({ viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
         "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(key, value);
       const path = document.createElementNS(svg.namespaceURI, "path");
-      path.setAttribute("d", homeIcons[name]);
+      if (paragraphMarks[name]) {
+        svg.classList.add("paragraph-icon");
+        const mark = path.cloneNode();
+        mark.setAttribute("d", paragraphMarks[name]);
+        mark.setAttribute("stroke-width", name === "bullets" ? "4" : name === "numbers" ? "1.5" : "2");
+        mark.setAttribute("class", "paragraph-mark");
+        svg.append(mark);
+        path.setAttribute("d", "M12 4H22M12 12H22M12 20H22");
+        path.setAttribute("stroke-width", "1.8");
+      } else {
+        path.setAttribute("d", homeIcons[name]);
+      }
       svg.append(path);
       return svg;
     }

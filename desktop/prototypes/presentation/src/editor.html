@@ -1765,15 +1765,15 @@
     }
     #insertTableGrid button[data-highlight] { background: var(--editor-selected); border-color: var(--editor-focus); }
     .home-font-menu { --menu-width: min(340px, var(--editor-viewport-width) - 16px); }
-    #homeParagraphMenu { --menu-width: min(250px, var(--editor-viewport-width) - 16px); }
+    #homeParagraphMenu { --menu-width: min(264px, var(--editor-viewport-width) - 16px); }
     .home-paragraph-controls {
       width: 100%;
       display: grid;
-      grid-template-columns: 32px 32px 25px 25px 32px 32px;
+      grid-template-columns: 36px 36px 28px 28px 36px 32px;
       grid-auto-rows: 24px;
       align-content: center;
       justify-content: center;
-      gap: 3px 3px;
+      gap: 3px 6px;
     }
     .home-paragraph-controls button {
       position: relative;
@@ -1786,7 +1786,15 @@
       border-color: transparent;
       background: transparent;
     }
-    .home-paragraph-controls button svg { width: 16px; height: 16px; flex: none; }
+    .home-paragraph-controls button svg, svg.paragraph-icon {
+      width: calc(18 * var(--editor-icon-unit));
+      height: calc(18 * var(--editor-icon-unit));
+      flex: none;
+      vertical-align: middle;
+    }
+    label > .paragraph-icon { margin-inline-end: 4px; }
+    .paragraph-icon .paragraph-mark { stroke: var(--editor-focus); }
+    :disabled .paragraph-mark { stroke: currentColor; }
     .home-paragraph-controls button[popovertarget]::after {
       content: "";
       margin: 0;
@@ -2994,7 +3002,7 @@
           </div>
         </div>
       </div>
-      <div class="home-group" data-home-section="paragraph" style="--home-wide:230;--home-compact:56">
+      <div class="home-group" data-home-section="paragraph" style="--home-wide:252;--home-compact:56">
         <button type="button" class="home-tile" data-home-icon="paragraph" data-home-compact popovertarget="homeParagraphMenu">段落</button>
         <div id="homeParagraphControls" class="home-paragraph-controls" role="group" aria-label="段落工具"></div>
       </div>
@@ -25664,6 +25672,7 @@
             choice: choice.value,
           }),
         );
+        choiceLabel.prepend(ribbonIcon(marker?.kind === "numbered" ? "numbers" : "bullets"));
         choiceLabel.append(choice);
         $("runEditor").append(choiceLabel);
         const alignLabel = document.createElement("label");
@@ -25769,6 +25778,7 @@
           ].map(([title, pixels], field) => {
             const label = document.createElement("label");
             label.textContent = title;
+            if (field === 0) label.prepend(ribbonIcon("lineSpace"));
             const input = document.createElement("input");
             input.type = "text";
             input.setAttribute(
