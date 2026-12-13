@@ -5,6 +5,7 @@ use crate::document::{
 };
 mod animation;
 mod arrange;
+mod routing;
 pub(crate) use arrange::Arrangement;
 mod find_text;
 pub(crate) use find_text::{FindEdit, FindScope};
@@ -2549,6 +2550,15 @@ impl Draft {
                     document::PresetOutline::new(kind)
                 })
                 .to_string()
+            } else if c.property == Field::Route && c.text == "auto" {
+                let slide = self.deck.slides.iter().find(|s| c.object.split_once('#').is_some_and(|(id,_)| id == s.id)).context("找不到幻灯片")?;
+                let kind = shape.geometry.as_ref().context("请选择肘形连接符")?.kind;
+                ensure!(matches!(kind, GeometryKind::Elbow3 | GeometryKind::Elbow5) && shape.rotation == 0.
+                    && slide.grouping.placement(document::object_number(&shape.id).context("无效对象")?)?.is_none(),
+                    "仅支持未旋转、未组合的三段或五段肘形连接符");
+                let route = routing::plan(slide, shape.endpoints.context("需要连线")?, shape.connections, kind, false, &BTreeMap::new())
+                    .context("当前折线无法绕开障碍，请调整拐点")?;
+                normalized_route(&serde_json::to_string(&route)?, kind.route_points().unwrap())?
             } else if c.property == Field::Route {
                 normalized_route(
                     &c.text,
@@ -3031,6 +3041,16 @@ impl Draft {
                 if point_edit.is_some() || points != original {
                     let before = Field::Endpoints.value(line).0;
                     let next = normalized_endpoints(points, line.rotation)?;
+                    if before != next && line.rotation == 0. && slide.grouping.placement(number)?.is_none()
+                        && let Some(geometry) = &line.geometry
+                        && matches!(geometry.kind, GeometryKind::Elbow3 | GeometryKind::Elbow5)
+                        && geometry.route == geometry.kind.default_guides()
+                        && !values.iter().any(|(id, field, _, _)| id == &line.id && *field == Field::Route)
+                        && let Some(route) = routing::plan(slide, points, links, geometry.kind, false, bounds)
+                    {
+                        let after = normalized_route(&serde_json::to_string(&route)?, geometry.kind.route_points().unwrap())?;
+                        derived.push((line.id.clone(), Field::Route, Field::Route.value(line).0, after));
+                    }
                     if before != next && line.is_line_connection_target() {
                         moved_lines.insert(number, serde_json::from_str::<[f64; 4]>(&next)?);
                     } else if point_edit.is_some() {
@@ -3913,7 +3933,10 @@ impl Draft {
                 document::object_number(&blank.id)?,
             ))
         });
-        self.require_disconnected(id)?;
+        let slide = self.deck.slides.iter().find(|slide| slide.id == page).context("对象所在页已经删除")?;
+        let values = document::object_number(id)
+            .map(|number| slot_connection_edits(slide, number, None))
+            .unwrap_or_default();
         if !self.insertions.iter().any(|entry| entry.id() == id) {
             let (page, local_id) = id.split_once('#').context("无效的对象标识")?;
             let spec = self.additions.iter().find(|entry| entry.id == page);
@@ -3922,13 +3945,16 @@ impl Draft {
         }
         self.hide_object(id)?;
         self.rev += 1;
+        for (line, field, _, after) in &values {
+            self.write(line, *field, after.clone());
+        }
         self.apply_insertion_order(grouping.as_ref());
         self.history.push(Batch {
             id: self.rev,
             actor: actor.into(),
             undone: false,
             undone_at: None,
-            values: vec![],
+            values,
             movement: None,
             deletion: None,
             insertion: None,
@@ -5496,7 +5522,30 @@ impl Draft {
             *points = serde_json::from_str(&normalized_endpoints(*points, 0.)?)?;
             bounds = document::line_bounds(*points);
         }
+        let mut geometry = geometry;
+        let mut connector_route = None;
+        if geometry == Some(GeometryKind::Elbow3) && connections.iter().any(Option::is_some)
+            && let Some(points) = &mut endpoints
+        {
+            // A zero-height OOXML frame cannot encode a vertical adjustment.
+            // Use a sub-pixel extent only when a horizontal line needs a bypass.
+            let mut frame = *points;
+            if frame[1] == frame[3] { frame[3] += 0.0625; }
+            if frame[0] == frame[2] { frame[2] += 0.0625; }
+            if let Some(route) = routing::plan(slide, frame, connections, GeometryKind::Elbow3, true, &BTreeMap::new()) {
+                if route.len() == 3 {
+                    geometry = Some(GeometryKind::Elbow5);
+                }
+                if route.len() == 3 || route[0].abs() > 1. {
+                    *points = serde_json::from_str(&normalized_endpoints(frame, 0.)?)?;
+                    bounds = document::line_bounds(*points);
+                }
+                let count = route.len();
+                connector_route = Some(normalized_guides(route, count)?);
+            }
+        }
         let spec = InsertedObject {
+            connector_route,
             slide: slide.id.clone(),
             number: number.checked_add(1).context("已用尽对象 ID")?,
             layer: layer + 1,
@@ -5936,8 +5985,17 @@ impl Draft {
                         || n.values.iter().any(|(object, _, _, _)| *object == id))),
                 "后续编辑修改了同一对象"
             );
+            let detached = b.values.clone();
+            for (line, field, before, after) in &detached {
+                ensure!(field.value(self.shape(line)?).0 == *(if redo { before } else { after }),
+                    "连线已更改，请先撤销后续编辑");
+            }
             if redo {
-                self.require_disconnected(&id)?;
+                let (page, _) = id.split_once('#').context("无效对象")?;
+                if let Some(number) = document::object_number(&id) {
+                    let slide = self.deck.slides.iter().find(|s| s.id == page).context("找不到页面")?;
+                    ensure!(slot_connection_edits(slide, number, None).len() == detached.len(), "存在新增连接，请先解除绑定");
+                }
                 self.hide_object(&id)?;
             } else {
                 let page = id.split_once('#').context("无效的对象标识")?.0;
@@ -5972,6 +6030,9 @@ impl Draft {
                 slide.update_content_slots();
             }
             self.rev += 1;
+            for (line, field, before, after) in detached {
+                self.write(&line, field, if redo { after } else { before });
+            }
             self.restore_grouping_undo(idx, redo);
             self.history[idx].undone = !redo;
             return Ok(());

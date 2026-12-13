@@ -286,7 +286,7 @@ pub(crate) fn append_objects(
                 let frame = format!(
                     r#"<a:xfrm flipH="{flip_h}" flipV="{flip_v}"><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>"#
                 );
-                additions += &connector_markup(id, &name, kind, &frame, &connections, &ends);
+                additions += &connector_markup(id, &name, kind, &frame, &connections, &ends, spec.connector_route.as_deref());
             } else {
                 additions += &ordinary_shape(
                     id,
@@ -327,13 +327,14 @@ pub(super) fn connector_markup(
     frame: &str,
     connections: &str,
     ends: &str,
+    route: Option<&[f64]>,
 ) -> String {
     let style = Geometry::new(kind);
     let line = &style.line.as_deref().unwrap()[1..];
     let width = (style.line_width * 9525.) as u32;
     let preset = kind.native_connector_preset();
     let guides =
-        super::geometry::encode_route(kind, style.route.as_deref().unwrap_or_default(), None);
+        super::geometry::encode_route(kind, route.or(style.route.as_deref()).unwrap_or_default(), None);
     format!(
         r#"<p:cxnSp xmlns:p="{P}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
         <p:nvCxnSpPr><p:cNvPr id="{id}" name="{name}"/><p:cNvCxnSpPr>{connections}</p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr>

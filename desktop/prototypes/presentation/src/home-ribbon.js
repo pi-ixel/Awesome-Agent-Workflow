@@ -1,4 +1,4 @@
-    /* global inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
+    /* global beginFreeform, inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
       getComputedStyle, inputs, NodeFilter, objects, page, pendingEdits, pendingNotes, requestAnimationFrame,
       MutationObserver, rect, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
       textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd, shapeFrameEdits, groupScene,
@@ -1428,8 +1428,21 @@
     const curvedGalleryArrow = "M3 17Q4 9 14 8V4L21 10L14 16V12Q7 12 3 17Z";
     const curvedGalleryAngles = { curvedRightArrow: 0, curvedDownArrow: 90, curvedLeftArrow: 180, curvedUpArrow: 270 };
 
-    function shapeGalleryIcon(option) {
-      const entry = shapeGalleryPresets[option.value];
+    let recentShapes = [];
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 编辑器成功插入后更新。
+    function rememberShape(value, arrow) {
+      recentShapes = [{ value, arrow }, ...recentShapes.filter(item =>
+        item.value !== value || item.arrow !== arrow)].slice(0, 9);
+    }
+
+    const drawingTools = {
+      bezier: ["曲线", "M2 19C6 2 17 22 22 5"],
+      freehand: ["任意多边形", "M2 18L6 4L14 10L22 6L19 20Z"],
+      scribble: ["自由曲线", "M2 19C4 8 19 1 14 9S4 23 11 18S23 8 21 15"],
+    };
+    function shapeGalleryIcon(option, arrow) {
+      const tool = drawingTools[option.value];
+      const entry = tool ? [option.value] : shapeGalleryPresets[option.value];
       if (!entry) return null;
       const [kind, route, connector, presetScale] = entry;
       const namespace = "http://www.w3.org/2000/svg";
@@ -1447,11 +1460,20 @@
         paths.append(path);
       }
       const outline = (points, close = true) => routePath(points, false) + (close ? " Z" : "");
-      if (connector || kind === "lineInv") {
+      if (tool) {
+        add(tool[1]);
+      } else if (connector || kind === "lineInv") {
         const points = kind === "lineInv" ? [3, 21, 21, 3] : [3, 3, 21, 21];
         const previewRoute = route?.length > 1 ? [0.28, 0.58, 0.76].slice(0, route.length) : route ?? [];
         const { corners } = connectorCorners(kind === "lineInv" ? "line" : kind, points, previewRoute, 0);
         add(routePath(corners, kind.startsWith("curve")));
+        function head([x, y], [a, b]) {
+          const angle = Math.atan2(y - b, x - a) * 180 / Math.PI;
+          add("M-6 -3L0 0L-6 3");
+          paths.lastChild.setAttribute("transform", "translate(" + x + " " + y + ") rotate(" + angle + ")");
+        }
+        if (arrow === "end" || arrow === "both") head(corners.at(-1), corners.at(-2));
+        if (arrow === "both") head(corners[0], corners[1]);
       } else if (Object.hasOwn(curvedGalleryAngles, kind)) {
         add(curvedGalleryArrow);
         paths.setAttribute("transform", `rotate(${curvedGalleryAngles[kind]} 12 12)`);
@@ -1607,31 +1629,80 @@
         if (event.newState === "open" && !choices.hasAttribute("data-fitted")) fitShapeGallery(choices);
       });
       $("homeShapeMenu").addEventListener("beforetoggle", (event) => {
-        if (event.newState !== "open" || $("homeShapeChoices").childElementCount) return;
+        if (event.newState !== "open") return;
+        const choices = $("homeShapeChoices");
         const field = $("insertShape");
+        const draw = (value, arrow, locked) => {
+          if (drawingTools[value]) return beginFreeform(value, locked)();
+          if (arrow) field.dataset.arrow = arrow;
+          if (locked) field.dataset.locked = "true";
+          setRibbonChoice(field, value);
+        };
+        function shapeButton(option, arrow, label = option.textContent) {
+          const button = ribbonChoice(label, () => draw(option.value, arrow, false));
+          button.dataset.optionValue = option.value + (arrow ? "-" + arrow : "");
+          button.setAttribute("aria-label", label);
+          button.dataset.hint = label;
+          button.replaceChildren(shapeGalleryIcon(option, arrow));
+          button.oncontextmenu = event => {
+            event.preventDefault();
+            const menu = $("shapeLockMenu");
+            menu.replaceChildren(ribbonChoice("锁定绘图模式", () => draw(option.value, arrow, true)));
+            menu.style.left = event.clientX + "px";
+            menu.style.top = event.clientY + "px";
+            menu.showPopover();
+            menu.firstElementChild.focus({ preventScroll: true });
+            const box = menu.getBoundingClientRect();
+            menu.style.left = Math.max(0, Math.min(event.clientX, window.innerWidth - box.width - 4)) + "px";
+            menu.style.top = Math.max(0, Math.min(event.clientY, window.innerHeight - box.height - 4)) + "px";
+          };
+          return button;
+        }
+        choices.querySelector("[data-recent]")?.remove();
+        if (recentShapes.length) {
+          const section = document.createElement("section");
+          section.className = "shape-gallery-group";
+          section.dataset.recent = "";
+          const title = document.createElement("h4");
+          title.textContent = "最近使用的形状";
+          section.append(title);
+          for (const { value, arrow } of recentShapes) {
+            const option = drawingTools[value] ? new Option(drawingTools[value][0], value)
+              : Array.from(field.options).find(o => o.value === value);
+            if (option) section.append(shapeButton(option, arrow, "最近使用：" + option.textContent +
+              (arrow === "both" ? " 双箭头" : arrow ? " 箭头" : "")));
+          }
+          choices.prepend(section);
+          delete choices.dataset.fitted;
+        }
+        if (choices.querySelector("section:not([data-recent])")) return;
         const groups = new Map();
         for (const option of available(field)) {
           const kind = option.value;
           const manualCategory = option.parentElement.label;
-          const category = kind === "lineInv" ? "连线" :
+          const category = kind === "lineInv" || /^(elbow|curve)[245]$/.test(kind) ? "其他线条" :
+            manualCategory === "星形" || /(?:Ribbon|Wave|^star|^seal|irregularSeal|Scroll)/i.test(kind) ? "星与旗帜" :
+            /^(?:plaque|bevel|gear)/.test(kind) ? "基本形状" :
             manualCategory && manualCategory !== "其他形状" ? manualCategory :
             /(?:^rect$|Rect$)/.test(kind) ? "矩形" :
             /^math/.test(kind) ? "公式形状" :
             /^actionButton/.test(kind) ? "动作按钮" :
+            /ArrowCallout/.test(kind) ? "块箭头" :
             /callout/i.test(kind) ? "标注" :
-            /(?:Ribbon|Wave|^star|^seal)/i.test(kind) ? "星与旗帜" :
             /Arrow/.test(kind) ? "块箭头" :
-            /^(?:chart|gear|irregularSeal|plaque|bevel|cornerTabs|squareTabs|.*Scroll)/i.test(kind)
+            /^(?:chart|cornerTabs|squareTabs)/i.test(kind)
               ? "装饰与符号" : "基本形状";
           if (!groups.has(category)) groups.set(category, []);
-          const button = optionButton(field, option);
-          button.setAttribute("aria-label", option.textContent);
-          button.dataset.hint = option.textContent;
-          button.replaceChildren(shapeGalleryIcon(option));
-          groups.get(category).push(button);
+          const family = { line: "直线", elbow3: "肘形连接符", curve3: "曲线连接符" }[kind];
+          groups.get(category).push(shapeButton(option, undefined, family ?? option.textContent));
+          if (family) {
+            groups.get(category).push(shapeButton(option, "end", family + "箭头"),
+              shapeButton(option, "both", family + "双箭头"));
+          }
         }
-        const choices = $("homeShapeChoices");
-        const order = ["连线", "矩形", "基本形状", "块箭头", "公式形状", "流程图", "标注", "星形", "星与旗帜", "装饰与符号", "动作按钮"];
+        const order = ["连线", "矩形", "基本形状", "块箭头", "公式形状", "流程图", "星与旗帜", "标注", "动作按钮", "装饰与符号", "其他线条"];
+        for (const [kind, [title]] of Object.entries(drawingTools))
+          groups.get("连线").push(shapeButton(new Option(title, kind)));
         const basic = ["ellipse", "triangle", "rtTriangle", "parallelogram", "trapezoid", "diamond",
           "pentagon", "hexagon", "heptagon", "octagon", "decagon", "dodecagon"];
         const basicOrder = (button) => {
@@ -1640,14 +1711,22 @@
         };
         for (const [name, buttons] of [...groups].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))) {
           if (name === "基本形状") buttons.sort((a, b) => basicOrder(a) - basicOrder(b));
+          if (name === "矩形") {
+            const rects = ["rect", "roundRect", "snip1Rect", "snip2SameRect", "snip2DiagRect", "snipRoundRect", "round1Rect", "round2SameRect", "round2DiagRect"];
+            buttons.sort((a, b) => rects.indexOf(a.dataset.optionValue) - rects.indexOf(b.dataset.optionValue));
+          }
           if (name === "连线") {
-            const straight = buttons.findIndex((button) => button.dataset.optionValue === "line");
-            if (straight > 0) buttons.unshift(...buttons.splice(straight, 1));
+            const families = ["line", "elbow3", "curve3", "bezier", "freehand", "scribble"];
+            const rank = button => {
+              const i = families.indexOf(button.dataset.optionValue.split("-")[0]);
+              return i < 0 ? families.length : i;
+            };
+            buttons.sort((a, b) => rank(a) - rank(b));
           }
           const section = document.createElement("section");
           section.className = "shape-gallery-group";
           const title = document.createElement("h4");
-          title.textContent = name;
+          title.textContent = name === "连线" ? "线条" : name;
           section.append(title, ...buttons);
           choices.append(section);
         }

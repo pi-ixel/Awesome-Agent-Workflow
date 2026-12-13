@@ -615,6 +615,7 @@ fn object_markup(part: &str, object: &TemplateAddedObject, relationship: &str) -
             &frame,
             "",
             &super::geometry::encode_arrows(object.arrows)?,
+            None,
         ));
     }
     if let Some(image) = &object.image {

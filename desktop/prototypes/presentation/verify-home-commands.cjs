@@ -498,7 +498,7 @@ async function verifyHomeCommands({ main, editor, project, work }) {
   await button("形状").click();
   const gallery = menu("homeShapeChoices");
   await expect(gallery).toHaveAttribute("data-fitted", "");
-  const groups = await gallery.evaluate((element) => [...element.querySelectorAll("section")].map((group) => ({
+  const groups = await gallery.evaluate((element) => [...element.querySelectorAll("section:not([data-recent])")].map((group) => ({
     name: group.querySelector("h4").textContent,
     icons: [...group.querySelectorAll("button")].map((button) => {
       const icon = button.querySelector("svg");
@@ -520,7 +520,7 @@ async function verifyHomeCommands({ main, editor, project, work }) {
   const previews = groups.flatMap((group) => group.icons);
   assert.equal(previews.length, await gallery.evaluate(() =>
     [...document.querySelectorAll("#insertShape option")].filter((option) =>
-      option.value && !option.disabled && !option.hidden).length));
+      option.value && !option.disabled && !option.hidden).length + 9));
   assert.ok(previews.length > 120);
   assert.deepEqual(previews.filter(({ width, extent, centered, artwork, stroke }) =>
     Math.abs(width - 24) > 0.1 || extent < 0.72 || extent > 0.74 || !centered ||
@@ -542,10 +542,12 @@ async function verifyHomeCommands({ main, editor, project, work }) {
   const beforeShape = await revision();
   await rectangle.click();
   await expect(placement).toBeVisible();
-  await placement.click({ position: { x: 30, y: 30 } });
   assert.equal(await revision(), beforeShape);
   await canvas.press("Escape");
   await expect(placement).toBeHidden();
+  await button("形状").click();
+  await rectangle.click();
+  await changes("单击插入矩形", () => placement.click({ position: { x: 30, y: 30 } }));
   await button("形状").click();
   await rectangle.click();
   await dragToPlace("拖放矩形", [0.55, 0.47, 0.31, 0.25]);

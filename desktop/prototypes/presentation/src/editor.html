@@ -1735,6 +1735,10 @@
       scroll-padding-block: 8px;
     }
     #homeShapeChoices:not([data-fitted]) { visibility: hidden; }
+    #homeShapeChoices .shape-gallery-group button:hover {
+      background: var(--editor-selected);
+      color: var(--editor-focus);
+    }
     .shape-gallery-group {
       display: grid;
       grid-template-columns: repeat(auto-fit, 30px);
@@ -2429,6 +2433,13 @@
       cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 3v18M3 12h18' stroke='white' stroke-width='4'/%3E%3Cpath d='M12 3v18M3 12h18' stroke='black' stroke-width='2'/%3E%3C/svg%3E") 12 12, crosshair;
     }
     .object-placement > svg { width: 100%; height: 100%; pointer-events: none; }
+    .connection-port {
+      position: absolute; pointer-events: none; z-index: 1000;
+      width: 9px; height: 9px; transform: translate(-50%, -50%);
+      background: var(--editor-panel); border: 2px solid var(--editor-focus);
+      border-radius: 50%;
+    }
+    .connection-port[data-active] { background: var(--editor-focus); box-shadow: 0 0 0 2px var(--editor-panel); }
     .object-placement-frame {
       position: absolute;
       isolation: isolate;
@@ -3049,7 +3060,7 @@
         <button type="button" data-print-footer="notes">设置备注页页脚</button>
         <button type="button" data-print-footer="handout">设置讲义页页脚</button>
       </div>
-      <div id="homeShapeMenu" class="toolbar-menu" popover><div id="homeShapeChoices"></div></div>
+      <div id="homeShapeMenu" class="toolbar-menu" popover><div id="homeShapeChoices"></div><div id="shapeLockMenu" class="toolbar-menu" popover></div></div>
       <div id="homeChartMenu" class="toolbar-menu" popover></div>
       <div id="insertChartVariantMenu" class="toolbar-menu" popover></div>
       <div id="insertPlaceholderMenu" class="toolbar-menu" popover></div>
@@ -13595,6 +13606,57 @@
       const { world } = connectorSpace([cx, cy, cx, cy], rotation);
       return [...world([lx, ly]), ...world([-lx, -ly])];
     }
+    // Both new connectors and endpoint edits work in projected slide coordinates.
+    function connectorSnap(sheet, deck, targets) {
+      const candidates = targets.map(shape => ({
+        shape,
+        ports: (shape.ports ?? []).map((_, site) => ({
+          points: portPosition(shape, site, [shape.x, shape.y, shape.w, shape.h, shape.rotation]),
+          site, id: shape.id, target: objectNumber(shape.id),
+        })),
+      })).reverse();
+      let visible, dots = [];
+      function show(candidate, match) {
+        if (visible !== candidate) {
+          dots.forEach(dot => dot.remove());
+          visible = candidate;
+          dots = (candidate?.ports ?? []).map(({ points: [x, y] }) => {
+            const dot = document.createElement("span");
+            dot.className = "connection-port";
+            dot.style.left = x / deck.width * 100 + "%";
+            dot.style.top = y / deck.height * 100 + "%";
+            sheet.append(dot);
+            return dot;
+          });
+        }
+        dots.forEach((dot, i) => dot.toggleAttribute("data-active", i === match?.site));
+      }
+      function snap(points, index = 0) {
+        const { width, height } = sheet.getBoundingClientRect();
+        const x = points[index], y = points[index + 1];
+        let distance = 12, match, hovered;
+        for (const candidate of candidates) {
+          const { shape, ports } = candidate;
+          const angle = shape.rotation * Math.PI / 180;
+          const dx = x - shape.x - shape.w / 2, dy = y - shape.y - shape.h / 2;
+          if (!hovered && Math.abs(dx * Math.cos(angle) + dy * Math.sin(angle)) <= shape.w / 2 + 10 * deck.width / width &&
+              Math.abs(dy * Math.cos(angle) - dx * Math.sin(angle)) <= shape.h / 2 + 10 * deck.height / height)
+            hovered = candidate;
+          for (const port of ports) {
+            const delta = Math.hypot((x - port.points[0]) * width / deck.width, (y - port.points[1]) * height / deck.height);
+            if (delta < distance) {
+              hovered = candidate;
+              match = port;
+              distance = delta;
+            }
+          }
+        }
+        show(hovered, match);
+        if (match) points.splice(index, 2, ...match.points);
+        return match;
+      }
+      return { snap, clear: () => show(null) };
+    }
     function attachConnector(
       shape,
       sheet,
@@ -13698,39 +13760,9 @@
         const { width, height } = sheet.getBoundingClientRect();
         const originX = event.clientX;
         const originY = event.clientY;
-        const portCandidates =
-          control === 0 || control === 1
-            ? targets.filter(target => target.id !== model.id).flatMap((target) =>
-                (target.ports ?? []).map((_, site) => ({
-                  points: portPosition(target, site, [
-                    target.x,
-                    target.y,
-                    target.w,
-                    target.h,
-                    target.rotation,
-                  ]),
-                  site,
-                  target: objectNumber(target.id),
-                })),
-              )
-            : [];
-        const snapped = (points) => {
-          const index = control * 2;
-          let distance = 12;
-          let match;
-          for (const port of portCandidates) {
-            const delta = Math.hypot(
-              ((points[index] - port.points[0]) * width) / deck.width,
-              ((points[index + 1] - port.points[1]) * height) / deck.height,
-            );
-            if (delta < distance) {
-              match = port;
-              distance = delta;
-            }
-          }
-          if (match) points.splice(index, 2, ...match.points);
-          return match;
-        };
+        const ports = control === 0 || control === 1
+          ? connectorSnap(sheet, deck, targets.filter(target => target.id !== model.id)) : null;
+        const snapped = points => ports.snap(points, control * 2);
         const next = (e) => {
           const dx = ((e.clientX - originX) * deck.width) / width;
           const dy = ((e.clientY - originY) * deck.height) / height;
@@ -13742,6 +13774,7 @@
           );
         };
         const finish = () => {
+          ports?.clear();
           target.onpointermove =
             target.onpointerup =
             target.onpointercancel =
@@ -13773,6 +13806,7 @@
           let bindings;
           if (control === 0 || control === 1) {
             const match = snapped(value);
+            ports.clear();
             const current = initialConnections[control];
             if (
               match &&
@@ -20519,8 +20553,19 @@
         label.append("更改形状", select);
         editor.append(label);
       }
-      if (geometry.textBody && geometry.route?.length) {
-        editor.append(shapeGuideControls(shape, !shape.editable || !shape.editable, guides =>
+      if ((geometry.textBody || shape.endpoints) && geometry.route?.length) {
+        if (shape.endpoints && ["elbow3", "elbow5"].includes(geometry.kind) && !shape.rotation &&
+            !groupScene(state.deck.slides[page]).parent(shape)) {
+          const reroute = document.createElement("button");
+          reroute.type = "button";
+          reroute.disabled = !shape.editable;
+          reroute.textContent = "重新布线";
+          reroute.onclick = action(() => change({
+            op: "set", changes: [{ object: shape.id, property: "route", version: shape.route_version, text: "auto" }],
+          }));
+          editor.append(reroute);
+        }
+        editor.append(shapeGuideControls(shape, !shape.editable, guides =>
           action(() => change({
             op: "set",
             changes: [{
@@ -27310,13 +27355,13 @@
     let freeform = null;
     let objectPlacement = null;
 
-    function beginObjectPlacement(label, place, preset) {
+    function beginObjectPlacement(label, place, preset, locked = false, arrow) {
       if (readOnly || agentEditing || handingOff) return;
       freeform = null;
       setFreeformMode(null);
       setRegionMode(false);
       clearSelection();
-      objectPlacement = { label, place, preset };
+      objectPlacement = { label, place, preset, locked, arrow };
       paintCanvas();
       $("canvas").focus({ preventScroll: true });
     }
@@ -27333,6 +27378,23 @@
       svg.setAttribute("viewBox", `0 0 ${state.deck.width} ${state.deck.height}`);
       svg.setAttribute("preserveAspectRatio", "none");
       const preview = document.createElementNS(svg.namespaceURI, connector ? "path" : "rect");
+      if (connector && placement.arrow) {
+        const marker = document.createElementNS(svg.namespaceURI, "marker");
+        marker.id = "drawingArrow";
+        marker.setAttribute("orient", "auto-start-reverse");
+        marker.setAttribute("viewBox", "0 0 8 8");
+        marker.setAttribute("refX", "8");
+        marker.setAttribute("refY", "4");
+        marker.setAttribute("markerWidth", "5");
+        marker.setAttribute("markerHeight", "5");
+        const tip = document.createElementNS(svg.namespaceURI, "polygon");
+        tip.setAttribute("points", "0,0 8,4 0,8");
+        tip.style.fill = "var(--editor-focus)";
+        marker.append(tip);
+        svg.append(marker);
+        preview.setAttribute("marker-end", "url(#drawingArrow)");
+        if (placement.arrow === "both") preview.setAttribute("marker-start", "url(#drawingArrow)");
+      }
       const framePreview = document.createElement("div");
       framePreview.className = "object-placement-frame";
       const graphic = document.createElement("canvas");
@@ -27346,6 +27408,31 @@
       sheet.append(overlay);
       const previewLayer = kind && !connector ? framePreview : svg;
       previewLayer.style.visibility = "hidden";
+      let startPort, ports;
+      if (connector) {
+        const slide = state.deck.slides[page];
+        const scene = groupScene(slide), placement = scene.projector();
+        ports = connectorSnap(sheet, state.deck, connectionTargets(slide).map(shape =>
+          projectShape(shape, placement(scene.parent(shape)))));
+      }
+      overlay.onpointerleave = () => ports?.clear();
+      function endpoint(event) {
+        const end = point(event);
+        if (event.shiftKey && kind) {
+          const dx = end[0] - start[0], dy = end[1] - start[1];
+          if (connector) {
+            const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4;
+            const length = Math.hypot(dx, dy);
+            end[0] = start[0] + Math.cos(angle) * length;
+            end[1] = start[1] + Math.sin(angle) * length;
+          } else {
+            const size = Math.max(Math.abs(dx), Math.abs(dy));
+            end[0] = start[0] + (Math.sign(dx) || 1) * size;
+            end[1] = start[1] + (Math.sign(dy) || 1) * size;
+          }
+        }
+        return { end, port: ports?.snap(end) };
+      }
       let start, pointer;
       const point = (event) => {
         const bounds = overlay.getBoundingClientRect();
@@ -27386,31 +27473,44 @@
         event.preventDefault();
         pointer = event.pointerId;
         start = point(event);
+        startPort = ports?.snap(start);
         overlay.setPointerCapture(pointer);
         previewLayer.style.visibility = "";
         update(start);
       };
       overlay.onpointermove = (event) => {
-        if (event.pointerId === pointer) update(point(event));
+        if (event.pointerId === pointer) update(endpoint(event).end);
+        else if (pointer === undefined) ports?.snap(point(event));
       };
       overlay.onpointerup = (event) => {
         if (event.pointerId !== pointer) return;
-        const end = point(event);
+        const { end, port } = endpoint(event);
+        ports?.clear();
         const frame = placementFrame(end);
         const bounds = overlay.getBoundingClientRect();
         const distance = [frame[2] * bounds.width / state.deck.width, frame[3] * bounds.height / state.deck.height];
         pointer = undefined;
         if (connector ? Math.hypot(...distance) < 4 : Math.min(...distance) < 3) {
-          previewLayer.style.visibility = "hidden";
-          return;
+          if (!kind || connector) {
+            previewLayer.style.visibility = "hidden";
+            return;
+          }
+          const size = Math.min(state.deck.width, state.deck.height) / 6;
+          end[0] = start[0] + size;
+          end[1] = start[1] + size;
         }
-        objectPlacement = null;
+        if (!placement.locked) objectPlacement = null;
         overlay.remove();
-        void action(() => placement.place(frame, [...start, ...end]))();
+        const bind = connector ? [startPort, port].map(p => p ? { target: p.id, index: p.site } : {}) : undefined;
+        void action(async () => {
+          try { await placement.place(frame, [...start, ...end], bind); }
+          catch (error) { objectPlacement = null; throw error; }
+        })();
       };
       overlay.onlostpointercapture = overlay.onpointercancel = (event) => {
         if (event.pointerId !== pointer) return;
         pointer = undefined;
+        ports?.clear();
         previewLayer.style.visibility = "hidden";
       };
     }
@@ -27465,7 +27565,7 @@
       svg.append(preview, tangent, ...handles, start);
       sheet.append(svg);
       const { anchors, mode } = freeform;
-      const drawingHint = mode === "bezier" ? "单击放置角点，按住并拖出曲线手柄。" : "单击加点或按住绘制。";
+      const drawingHint = mode === "scribble" ? "按住绘制，松手完成。" : mode === "bezier" ? "单击放置角点，按住并拖出曲线手柄。" : "单击加点或按住绘制。";
       $("info").textContent = drawingHint + "单击起点闭合，双击或按 Enter 完成，Esc 取消。";
       const draw = (candidate) => {
         const path = candidate ? [...anchors, candidate] : anchors;
@@ -27547,6 +27647,7 @@
         stroke = null;
         if (close) return finishFreeform(true);
         add(anchor, 1);
+        if (mode === "scribble" && anchors.length > 1) return finishFreeform(false);
         draw();
       };
       svg.onpointercancel = svg.onlostpointercapture = () => {
@@ -27568,7 +27669,7 @@
 
     function finishFreeform(closed) {
       if (!freeform || freeform.anchors.length < (closed ? 3 : 2)) return;
-      const { anchors, path, version } = freeform;
+      const { anchors, path, version, mode, locked } = freeform;
       const segments = anchors.slice(1).map((anchor, index) => pathSegment(anchors[index], anchor));
       if (closed && (anchors.at(-1).outgoing || anchors[0].incoming))
         segments.push(pathSegment(anchors.at(-1), anchors[0]));
@@ -27583,11 +27684,13 @@
         receive(result);
         render();
         const shape = state.deck.slides[page].shapes.find(item => item.id === result.insertedObject);
-        if (shape) select(shape);
+        rememberShape(mode);
+        if (locked) await beginFreeform(mode, true)();
+        else if (shape) select(shape);
       })();
     }
 
-    const beginFreeform = (mode) => action(async () => {
+    const beginFreeform = (mode, locked = false) => action(async () => {
       if (freeform?.mode === mode) return cancelFreeform();
       await commit(pendingEdits());
       objectPlacement = null;
@@ -27596,7 +27699,7 @@
       $("region").setAttribute("aria-pressed", "false");
       freeform = {
         slide: state.deck.slides[page].id, path: "/slide[" + (page + 1) + "]",
-        version: state.orderVersion, mode, anchors: [],
+        version: state.orderVersion, mode, locked, anchors: [],
       };
       setFreeformMode(mode);
       paintCanvas();
@@ -35109,23 +35212,28 @@
         const value = input.value;
         input.value = "";
         const slideId = state.deck.slides[page].id;
-        async function insert(drag) {
+        const { arrow, locked } = input.dataset;
+        delete input.dataset.arrow;
+        delete input.dataset.locked;
+        async function insert(drag, bind) {
           await commit(pendingEdits());
           if (state.deck.slides[page].id !== slideId) return;
           const result = await cmd({
             op: operation,
             path: "/slide[" + (page + 1) + "]",
             version: state.orderVersion,
-            drag,
+            drag, bind,
+            arrows: arrow ? [arrow === "both" ? "triangle" : "none", "triangle"].map(kind => ({ kind, width: "med", length: "med" })) : undefined,
             ...payload(value),
           });
           receive(result);
           render();
           const shape = state.deck.slides[page].shapes.find((item) => item.id === result.insertedObject);
-          if (shape) select(shape);
+          if (operation === "insertShape") rememberShape(value, arrow);
+          if (shape && !locked) select(shape);
         }
         if (desktopEditing && operation === "insertShape") {
-          beginObjectPlacement("放置形状", (_, drag) => insert(drag), shapeGalleryPresets[value]);
+          beginObjectPlacement("放置形状", (_, drag, bind) => insert(drag, bind), shapeGalleryPresets[value], !!locked, arrow);
         } else {
           await insert();
         }

@@ -410,6 +410,14 @@ async function run() {
     }
     await openFromTree();
     const editor = iframe.contentFrame();
+    if (mode === "--draw-connectors") {
+      await main.setViewportSize({ width: 1800, height: 950 });
+      await main.evaluate(project => globalThis.optimizationFixture.workbench.panels.getState()
+        .resize(project, 0.72), project);
+      await require("./verify-draw-connectors.cjs")(main, editor, digest, initial, sample, work);
+      assert.deepEqual(runtimeErrors, []);
+      return;
+    }
     if (mode === "--browser-coexistence") {
       await expect(editor.locator("#canvas .sheet")).toBeVisible();
       assert.equal(digest(), initial);
