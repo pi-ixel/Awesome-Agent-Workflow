@@ -110,6 +110,11 @@ it("独立 PPTX 编辑器使用 Desktop 控件 token，功能区命令与选区�
   expect(editor).toContain('op: "redo", id: state.redoTarget');
   expect(ribbon).toContain('op: "setParagraphBatch"');
   expect(ribbon).toContain("paragraphHost.append(paragraphControls)");
+  expect(ribbon).toContain("button.append(ribbonIcon(icon))");
+  expect(ribbon).toContain('mark.setAttribute("d", paragraphMarks[name])');
+  expect(editor).toContain('label.prepend(ribbonIcon("lineSpace"))');
+  expect(editor).toContain("choiceLabel.prepend(ribbonIcon(");
+  expect(editor).toContain("stroke: var(--editor-focus)");
   expect(editor).toMatch(
     /\.inspector-paint-row\s*:is\([\s\S]*?border-radius: var\(--editor-radius-control\)/,
   );

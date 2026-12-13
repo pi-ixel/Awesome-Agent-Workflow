@@ -718,6 +718,51 @@ async function main() {
       );
       return;
     }
+    if (mode === "--paragraph-icons" || mode === "--home-ribbon") {
+      const tools = frame.locator("#homeParagraphControls");
+      await frame.locator("#canvas .sheet").waitFor();
+      const checkIcons = async () => {
+        await tools.waitFor();
+        const icons = await tools.locator(".paragraph-icon").evaluateAll(nodes => nodes.map(svg => {
+          const [mark, lines] = svg.children;
+          const button = svg.closest("button");
+          const box = mark.getBBox();
+          return {
+            label: button.getAttribute("aria-label"), hint: button.dataset.hint,
+            separate: box.x + box.width < lines.getBBox().x,
+            correctColor: (getComputedStyle(mark).stroke === getComputedStyle(lines).stroke) === button.disabled,
+            width: svg.getBoundingClientRect().width,
+            direction: mark.getPointAtLength(6).x - mark.getPointAtLength(0).x,
+            fits: button.scrollWidth <= button.clientWidth,
+          };
+        }));
+        assert.deepEqual(icons.map(i => i.label), ["项目符号", "编号", "减少缩进", "增加缩进", "行距"]);
+        assert.ok(icons.every(i => i.label === i.hint && i.separate && i.correctColor && i.width >= 18 && i.fits), JSON.stringify(icons));
+        assert.ok(icons[2].direction < 0 && icons[3].direction > 0);
+      };
+      await checkIcons();
+      if (mode === "--paragraph-icons") {
+        await frame.locator("#canvas .shape").filter({ hasText: /\S/ }).first().click();
+        await tools.locator(".paragraph-icon").first().waitFor();
+        await tools.locator("button:enabled .paragraph-mark").first().waitFor({ timeout: 4000 });
+        await checkIcons();
+        await tools.screenshot({ path: path.join(work, "paragraph.png") });
+        console.log(work);
+      }
+      await page.locator("iframe").evaluate(node => { node.width = 530; });
+      await frame.getByRole("button", { name: "段落", exact: true }).click();
+      await frame.locator("#homeParagraphMenu #homeParagraphControls").waitFor();
+      await checkIcons();
+      await page.keyboard.press("Escape");
+      await page.locator("iframe").evaluate(node => { node.width = 1280; });
+      await frame.locator('[data-home-section="paragraph"] #homeParagraphControls').waitFor();
+      await checkIcons();
+      if (mode === "--paragraph-icons") {
+        assert.equal(digest(), initial);
+        console.log("paragraph icons OK");
+        return;
+      }
+    }
     if (mode === "--home-ribbon") {
       const toolbar = frame.getByRole("navigation", { name: "幻灯片工具" });
       const canvas = frame.locator("#canvas");
