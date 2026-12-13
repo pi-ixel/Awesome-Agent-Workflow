@@ -175,7 +175,7 @@ it("PPTX 属性开关、原位文本和插入入口复用同一编辑路径", ()
   expect(editor).toContain('placeTable($("newTableRows").valueAsNumber');
   expect(editor).toContain('beginObjectPlacement("放置表格"');
   expect(editor).toContain('beginObjectPlacement("放置形状"');
-  expect(editor).toContain("placement.place(frame, [...start, ...end])");
+  expect(editor).toContain("placement.place(frame, [...start, ...end], bind)");
 });
 
 it("发布前核对安装包与便携包都携带唯一的 PPTX 编辑器", () => {
@@ -253,7 +253,12 @@ it("PPTX 格式控件共用图形预览，色标只在拖动结束时提交", ()
   );
   expect(editor).toContain("formatPicker(select, shapeGalleryIcon)");
   expect(editor).toContain("formatPicker(mask, shapeGalleryIcon)");
-  expect(ribbon).toContain("button.replaceChildren(shapeGalleryIcon(option))");
+  expect(ribbon).toContain(
+    "button.replaceChildren(shapeGalleryIcon(option, arrow))",
+  );
+  expect(editor.match(/connectorSnap\(sheet,/g)).toHaveLength(3);
+  expect(editor).toContain("target: p.id, index: p.site");
+  expect(editor).toContain("drag, bind,");
   expect(editor).toContain(
     "dashSample(option.value, geometry.lineDashPattern)",
   );

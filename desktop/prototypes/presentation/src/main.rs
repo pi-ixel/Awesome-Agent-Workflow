@@ -1203,7 +1203,9 @@ fn resolve_connections(
             );
             return Ok(None);
         };
-        let target = if let Ok(n) = key.parse::<usize>() {
+        let target = if let Some(target) = slide.connection_targets().find(|target| target.id() == key) {
+            target
+        } else if let Ok(n) = key.parse::<usize>() {
             n.checked_sub(1)
                 .and_then(|i| slide.visible_shapes().nth(i))
                 .map(document::ConnectionTarget::Shape)
@@ -4031,6 +4033,12 @@ fn template_paint_props(args: &[String]) -> Result<Option<Value>> {
     })))
 }
 
+fn parse_drag(value: &str) -> Result<[f64; 4]> {
+    value.split(',').map(|part| length_px(part.trim()))
+        .collect::<Result<Vec<_>>>()?.try_into()
+        .map_err(|_| anyhow::anyhow!("需要起点和终点共四个坐标"))
+}
+
 fn parse_shape_adjustments(values: &str) -> Result<Vec<f64>> {
     let values = values
         .split(',')
@@ -5614,10 +5622,12 @@ fn main() -> Result<()> {
         Some("add") if opt(&args, "--type") == Some("shape") => {
             let placement = insertion_order(&args)?;
             let mut geometry = None;
+            let mut drag = None;
             let mut fill = None;
             for prop in object_properties(&args) {
                 let (key, value) = prop.split_once('=').context("需要 属性=值")?;
                 match key {
+                    "drag" => ensure!(drag.replace(parse_drag(value)?).is_none(), "坐标重复"),
                     "geometry" | "preset" => {
                         ensure!(geometry.replace(value).is_none(), "图形类型重复")
                     }
@@ -5638,7 +5648,7 @@ fn main() -> Result<()> {
             }
             client(
                 &args,
-                json!({"op":"insertShape","path":args.get(1).context("需要幻灯片路径")?,"version":opt(&args,"--expect-version").context("缺少版本")?.parse::<u64>()?,"geometry":geometry.unwrap_or("rect"),"fill":fill,"placement":placement}),
+                json!({"op":"insertShape","path":args.get(1).context("需要幻灯片路径")?,"version":opt(&args,"--expect-version").context("缺少版本")?.parse::<u64>()?,"geometry":geometry.unwrap_or("rect"),"drag":drag,"fill":fill,"placement":placement}),
             )
         }
         Some("add")
@@ -5650,10 +5660,15 @@ fn main() -> Result<()> {
             let placement = insertion_order(&args)?;
             let mut ends = [None, None];
             let mut preset = None;
+            let mut drag = None;
             let mut bindings: [ConnectionRequest; 2] = Default::default();
             for prop in object_properties(&args) {
                 let (key, value) = prop.split_once('=').context("需要 属性=值")?;
                 let i = match key {
+                    "endpoints" | "drag" => {
+                        ensure!(drag.replace(parse_drag(value)?).is_none(), "坐标重复");
+                        continue;
+                    }
                     "from" | "startShape" | "to" | "endShape" => {
                         let end = usize::from(matches!(key, "to" | "endShape"));
                         ensure!(
@@ -5705,7 +5720,7 @@ fn main() -> Result<()> {
                 .then_some(bindings);
             client(
                 &args,
-                json!({"op":"insertShape","path":args.get(1).context("需要幻灯片或模板路径")?,"version":opt(&args,"--expect-version").context("缺少版本")?.parse::<u64>()?,"geometry":preset.unwrap_or(document::GeometryKind::Line),"arrows":arrows,"bind":bind,"placement":placement}),
+                json!({"op":"insertShape","path":args.get(1).context("需要幻灯片或模板路径")?,"version":opt(&args,"--expect-version").context("缺少版本")?.parse::<u64>()?,"geometry":preset.unwrap_or(document::GeometryKind::Line),"arrows":arrows,"bind":bind,"drag":drag,"placement":placement}),
             )
         }
         Some("add") if matches!(opt(&args, "--type"), Some("picture" | "pic")) => {
@@ -7937,18 +7952,12 @@ fn main() -> Result<()> {
                         })
                         .to_string()
                     }
-                    "endpoints" => {
-                        let values = v
-                            .split(',')
-                            .map(|part| length_px(part.trim()))
-                            .collect::<Result<Vec<_>>>()?;
-                        ensure!(values.len() == 4, "需要起点和终点共四个坐标");
-                        json!(values).to_string()
-                    }
+                    "endpoints" => json!(parse_drag(v)?).to_string(),
                     "connections" => {
                         serde_json::json!(serde_json::from_str::<document::Connections>(v)?)
                             .to_string()
                     }
+                    "route" if v == "auto" => "auto".into(),
                     "route" => json!(parse_shape_adjustments(v)?).to_string(),
                     "customPoints" => {
                         serde_json::to_string(&serde_json::from_str::<Vec<[String; 2]>>(v)?)?
@@ -8125,7 +8134,7 @@ fn main() -> Result<()> {
                 "填充专用图表或表格槽位时，对 add --type chart 或 add --type table 附加 --prop placeholder=原生编号 --layout-version 版式版本"
             );
             println!(
-                "aaw-slides add /slide[N] --type connector [--prop preset=straight|elbow|curve] [--prop from=1] [--prop to=2] [--prop tailEnd=arrow,med,lg] --expect-version 页序版本 --session 描述文件"
+                "aaw-slides add /slide[N] --type connector [--prop preset=straight|elbow|curve] [--prop endpoints=10px,10px,200px,80px] [--prop from=1] [--prop fromIdx=3] [--prop to=2] [--prop tailEnd=arrow,med,lg] --expect-version 页序版本 --session 描述文件"
             );
             println!(
                 "aaw-slides set /slide[N]/shape[M] --prop zorder=front --expect-version 草稿版本 --session 描述文件"
@@ -8143,7 +8152,7 @@ fn main() -> Result<()> {
                 "aaw-slides set /slide[N]/shape[M] --prop endpoints=起点x,起点y,终点x,终点y --expect-version endpoints_version --session 描述文件"
             );
             println!(
-                "aaw-slides set /slide[N]/shape[M] --prop route=0.4,0.6 --expect-version route_version --session 描述文件（调整点个数由连线预设决定）"
+                "aaw-slides set /slide[N]/shape[M] --prop route=0.4,0.6 --expect-version route_version --session 描述文件（调整点个数由连线预设决定，route=auto 重新布线）"
             );
             println!(
                 "aaw-slides set /slide[N]/shape[M] --prop fill=50A963 --prop fillOpacity=70% --expect-version fill_version --session 描述文件\naaw-slides set /slide[N]/shape[M] --prop 'gradient=linear;1B62A6;F5E8A8;45' --expect-version fill_version --session 描述文件\naaw-slides set /slide[N]/shape[M] --prop lineColor=30409F --prop lineWidth=3pt --prop lineDash=dash --prop lineCap=round --expect-version stroke_version --session 描述文件\naaw-slides set /slide[N]/shape[M] --prop lineDashPattern=1.75,0.65,3.1,1.2 --expect-version stroke_version --session 描述文件"

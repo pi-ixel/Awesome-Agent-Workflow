@@ -11021,6 +11021,8 @@ impl InsertedImage {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct InsertedObject {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connector_route: Option<Vec<f64>>,
     pub slide: String,
     pub number: u32,
     pub layer: usize,
@@ -11227,6 +11229,9 @@ impl InsertedObject {
                     if !path.closed {
                         geometry.set_fill(Paint::default());
                     }
+                }
+                if let Some(route) = &self.connector_route {
+                    geometry.route = Some(route.clone());
                 }
                 geometry.arrows = self.arrows.or(geometry.arrows);
                 if let Some(fill) = self

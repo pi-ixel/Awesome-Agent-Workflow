@@ -88,6 +88,77 @@ fn dragged_geometry_keeps_bounds_and_connector_direction_after_saving() -> Resul
     Ok(())
 }
 
+#[test]
+fn connector_detach_on_delete_roundtrip() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("ports.pptx");
+    let mut draft = Draft::create(&path)?;
+    let mut add = |kind: &str, drag: [i32; 4], bind: Value| -> Result<String> {
+        let result = dispatch(&mut draft, json!({
+            "op": "insertShape", "path": "/slide[1]", "version": 0,
+            "geometry": kind, "drag": drag, "bind": bind
+        }), true)?;
+        Ok(result["insertedObject"].as_str().unwrap().into())
+    };
+    let a = add("rect", [10, 50, 100, 150], Value::Null)?;
+    let b = add("ellipse", [350, 200, 450, 300], Value::Null)?;
+    let line = add("elbow3", [100, 100, 350, 250], json!([
+        {"target": a, "index": 3}, {"target": b, "index": 2}
+    ]))?;
+    let ends = draft.shape(&line)?.connections;
+    assert!(ends.iter().all(Option::is_some));
+    draft.save()?;
+    let mut draft = Draft::open(&path)?;
+    let points = draft.shape(&line)?.endpoints;
+    draft.remove_object(&a, draft.rev, "用户")?;
+    let deleted = draft.rev;
+    assert_eq!(draft.shape(&line)?.connections, [None, ends[1]]);
+    assert_eq!(draft.shape(&line)?.endpoints, points);
+    draft.undo(deleted, false)?;
+    assert_eq!(draft.shape(&line)?.connections, ends);
+    draft.undo(deleted, true)?;
+    draft.save()?;
+    let reopened = Draft::open(&path)?;
+    assert_eq!(reopened.shape(&line)?.connections, [None, ends[1]]);
+    assert_eq!(reopened.shape(&line)?.endpoints, points);
+    Ok(())
+}
+
+#[test]
+fn connector_obstacle_detour_keeps_native_bends() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("obstacles.pptx");
+    let mut draft = Draft::create(&path)?;
+    let mut add = |drag: [i32; 4]| -> Result<Value> {
+        Ok(dispatch(&mut draft, json!({
+            "op": "insertShape", "path": "/slide[1]", "version": 0,
+            "geometry": "rect", "drag": drag
+        }), true)?["insertedObject"].clone())
+    };
+    let a = add([10, 50, 100, 150])?;
+    let b = add([350, 50, 450, 150])?;
+    add([160, 50, 260, 150])?;
+    let result = dispatch(&mut draft, json!({
+        "op": "insertShape", "path": "/slide[1]", "version": 0,
+        "geometry": "elbow3", "bind": [{"target":a,"index":3},{"target":b,"index":1}]
+    }), true)?;
+    let id = result["insertedObject"].as_str().unwrap();
+    let geometry = draft.shape(id)?.geometry.as_ref().unwrap();
+    assert_eq!(geometry.kind, document::GeometryKind::Elbow5);
+    let route = geometry.route.clone().unwrap();
+    assert!((route[1] * 0.0625).abs() > 50.);
+    draft.save()?;
+    let mut reopened = Draft::open(&path)?;
+    let line = reopened.shape(id)?;
+    assert_eq!(line.geometry.as_ref().unwrap().route.as_ref(), Some(&route));
+    let version = line.route_version;
+    dispatch(&mut reopened, json!({"op":"set","changes":[{"object":id,"property":"route","text":"[0.3,0.4,0.7]","version":version}]}), true)?;
+    let version = reopened.shape(id)?.route_version;
+    dispatch(&mut reopened, json!({"op":"set","changes":[{"object":id,"property":"route","text":"auto","version":version}]}), true)?;
+    assert!(reopened.shape(id)?.geometry.as_ref().unwrap().route.as_ref().unwrap()[1].abs() > 700.);
+    Ok(())
+}
+
 fn wave_fixture() -> Vec<u8> {
     let mut wav =
         b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80>\0\0\0}\0\0\x02\0\x10\0data\x02\0\0\0\0\0"
@@ -4693,7 +4764,7 @@ fn exercise_attachments() -> Result<()> {
     let bind = binding(&draft, [link, None])?;
     draft.set("Agent", &[bind.clone()])?;
     assert!(draft.undo(insertion, false).is_err());
-    assert!(draft.remove_object(&original, draft.rev, "用户").is_err());
+
     assert!(draft.set("Agent", &[bind]).is_err());
     let anchor = draft.shape(&line)?.endpoints.unwrap();
     assert!((anchor[0] - (x + draft.shape(&original)?.w)).abs() < 0.18);

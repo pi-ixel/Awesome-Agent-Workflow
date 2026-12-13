@@ -718,6 +718,21 @@ async function main() {
       );
       return;
     }
+    if (mode === "--draw-connectors") {
+      await require("./verify-draw-connectors.cjs")(page, frame, digest, initial, sample, work);
+      const turn = openTurn();
+      try {
+        const add = (...props) => runCli(turn, "add", "/slide[1]", "--expect-version", "0", ...props);
+        await add("--type", "shape", "--prop", "preset=rect", "--prop", "drag=400px,100px,500px,150px");
+        await add("--type", "connector", "--prop", "preset=elbow", "--prop", "from=1",
+          "--prop", "fromIdx=3", "--prop", "endpoints=10px,10px,700px,140px");
+        const created = (await runCli(turn, "get")).deck.slides[0].shapes.at(-1);
+        assert.ok(created.connections[0] && !created.connections[1]);
+        assert.ok(Math.abs(created.endpoints[2] - 700) < 0.1);
+        console.log("CLI connector", created.geometry.kind, created.geometry.route);
+      } finally { turn.release(); }
+      return;
+    }
     if (mode === "--paragraph-icons" || mode === "--home-ribbon") {
       const tools = frame.locator("#homeParagraphControls");
       await frame.locator("#canvas .sheet").waitFor();
