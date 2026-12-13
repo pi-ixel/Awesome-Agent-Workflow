@@ -1,4 +1,5 @@
 param(
+    [switch]$Dense,
     [string]$Desktop,
     [string]$Identifier,
     [string]$Origin = "http://localhost:1420",
@@ -13,6 +14,11 @@ try {
     $slide = $doc.Slides.Add(1, 12)
     $slide.Shapes.AddShape(1, 60, 90, 120, 80) | Out-Null
     $slide.Shapes.AddShape(9, 510, 260, 140, 100) | Out-Null
+    if ($Dense) {
+        for ($i = 2; $i -lt 500; $i++) {
+            $slide.Shapes.AddShape(1, ($i % 25)*37, [math]::Floor($i/25)*26, 26, 18) | Out-Null
+        }
+    }
     $doc.SaveAs($fixture, 24)
 } finally { $doc.Close() }
 if ($Desktop) {
@@ -22,6 +28,7 @@ if ($Desktop) {
     $result = node "$PSScriptRoot/verify-desktop-editor.cjs" $fixture $Edge --draw-connectors
 }
 if ($LASTEXITCODE) { throw "绘制失败 $result" }
+if ($Dense) { $result; return }
 $sample = ($result | Where-Object { $_ -like "connector roundtrip *" }) -replace "^connector roundtrip ", ""
 $doc = $app.Presentations.Open($sample, -1, 0, 0)
 try {

@@ -2322,6 +2322,7 @@ impl Draft {
         let mut multi_line = Vec::<(&Shape, &str)>::new();
         let mut colors = BTreeMap::<&str, String>::new();
         let mut bounds = std::collections::BTreeMap::new();
+        let mut route_frames = Vec::new();
         let mut line_bounds = BTreeMap::<&str, [f64; 4]>::new();
         let mut placeholder_frames =
             BTreeMap::<&str, [Option<document::PlaceholderFrame>; 2]>::new();
@@ -2556,9 +2557,13 @@ impl Draft {
                 ensure!(matches!(kind, GeometryKind::Elbow3 | GeometryKind::Elbow5) && shape.rotation == 0.
                     && slide.grouping.placement(document::object_number(&shape.id).context("无效对象")?)?.is_none(),
                     "仅支持未旋转、未组合的三段或五段肘形连接符");
-                let route = routing::plan(slide, shape.endpoints.context("需要连线")?, shape.connections, kind, false, &BTreeMap::new())
+                let mut frame = shape.endpoints.context("需要连线")?;
+                let route = routing::plan(slide, &mut frame, shape.connections, kind, false, &BTreeMap::new())
                     .context("当前折线无法绕开障碍，请调整拐点")?;
-                normalized_route(&serde_json::to_string(&route)?, kind.route_points().unwrap())?
+                if Some(frame) != shape.endpoints {
+                    route_frames.push((shape.id.clone(), Field::Endpoints, Field::Endpoints.value(shape).0, normalized_endpoints(frame, 0.)?));
+                }
+                serde_json::to_string(&route)?
             } else if c.property == Field::Route {
                 normalized_route(
                     &c.text,
@@ -2847,6 +2852,10 @@ impl Draft {
         }
         bounds.extend(self.table_reflow_bounds(&values)?);
         self.plan_connections(&bounds, &mut values)?;
+        for edit in route_frames {
+            ensure!(!values.iter().any(|v| v.0 == edit.0 && v.1 == Field::Endpoints), "请在移动端点后重新布线");
+            values.push(edit);
+        }
         if !values.is_empty() {
             self.apply_object_batch(actor, values, None, vec![], vec![])?;
         }
@@ -3040,15 +3049,17 @@ impl Draft {
                 )?;
                 if point_edit.is_some() || points != original {
                     let before = Field::Endpoints.value(line).0;
-                    let next = normalized_endpoints(points, line.rotation)?;
+                    let mut next = normalized_endpoints(points, line.rotation)?;
+                    let mut frame = serde_json::from_str(&next)?;
                     if before != next && line.rotation == 0. && slide.grouping.placement(number)?.is_none()
                         && let Some(geometry) = &line.geometry
                         && matches!(geometry.kind, GeometryKind::Elbow3 | GeometryKind::Elbow5)
-                        && geometry.route == geometry.kind.default_guides()
+                        && routing::automatic(slide, line, geometry)
                         && !values.iter().any(|(id, field, _, _)| id == &line.id && *field == Field::Route)
-                        && let Some(route) = routing::plan(slide, points, links, geometry.kind, false, bounds)
+                        && let Some(route) = routing::plan(slide, &mut frame, links, geometry.kind, false, bounds)
                     {
-                        let after = normalized_route(&serde_json::to_string(&route)?, geometry.kind.route_points().unwrap())?;
+                        next = normalized_endpoints(frame, line.rotation)?;
+                        let after = serde_json::to_string(&route)?;
                         derived.push((line.id.clone(), Field::Route, Field::Route.value(line).0, after));
                     }
                     if before != next && line.is_line_connection_target() {
@@ -5527,21 +5538,12 @@ impl Draft {
         if geometry == Some(GeometryKind::Elbow3) && connections.iter().any(Option::is_some)
             && let Some(points) = &mut endpoints
         {
-            // A zero-height OOXML frame cannot encode a vertical adjustment.
-            // Use a sub-pixel extent only when a horizontal line needs a bypass.
-            let mut frame = *points;
-            if frame[1] == frame[3] { frame[3] += 0.0625; }
-            if frame[0] == frame[2] { frame[2] += 0.0625; }
-            if let Some(route) = routing::plan(slide, frame, connections, GeometryKind::Elbow3, true, &BTreeMap::new()) {
+            if let Some(route) = routing::plan(slide, points, connections, GeometryKind::Elbow3, true, &BTreeMap::new()) {
                 if route.len() == 3 {
                     geometry = Some(GeometryKind::Elbow5);
                 }
-                if route.len() == 3 || route[0].abs() > 1. {
-                    *points = serde_json::from_str(&normalized_endpoints(frame, 0.)?)?;
-                    bounds = document::line_bounds(*points);
-                }
-                let count = route.len();
-                connector_route = Some(normalized_guides(route, count)?);
+                bounds = document::line_bounds(*points);
+                connector_route = Some(route);
             }
         }
         let spec = InsertedObject {

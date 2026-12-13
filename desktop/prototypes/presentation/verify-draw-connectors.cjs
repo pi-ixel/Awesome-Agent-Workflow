@@ -68,6 +68,37 @@ module.exports = async function verifyDrawConnectors(
     await page.mouse.move(...b, { steps: 6 });
     await page.mouse.up();
   };
+  if ((await shapes.count()) === 500) {
+    await chooseShape("line");
+    const layer = frame.locator(".object-placement");
+    const box = await layer.boundingBox();
+    await page.mouse.move(box.x + 5, box.y + 5);
+    await page.mouse.down();
+    const stats = await layer.evaluate(async (node) => {
+      const times = [], costs = [];
+      const rect = node.getBoundingClientRect();
+      const pointerId = 1;
+      if (!node.hasPointerCapture(pointerId)) throw new Error("未捕获鼠标");
+      for (let i = 0; i <= 180; i++) {
+        times.push(await new Promise(resolve => requestAnimationFrame(resolve)));
+        const start = performance.now();
+        node.dispatchEvent(new PointerEvent("pointermove", {
+          pointerId, buttons: 1, clientX: rect.left + rect.width * (i % 60) / 60,
+          clientY: rect.top + rect.height * (i % 49) / 49,
+        }));
+        costs.push(performance.now() - start);
+      }
+      const intervals = times.slice(1).map((t,i) => t-times[i]);
+      const p95 = xs => xs.sort((a,b) => a-b)[Math.floor(xs.length*0.95)];
+      return { frameP95: p95(intervals), handlerP95: p95(costs), max: Math.max(...intervals) };
+    });
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    console.log("500 shapes", stats);
+    assert.deepEqual(errors, []);
+    assert.equal(digest(), initial);
+    return;
+  }
   await page.mouse.move(...at(left, 1));
   assert.equal(await dots.count(), 0);
   await chooseShape("elbow3-end");
@@ -133,7 +164,9 @@ module.exports = async function verifyDrawConnectors(
   await shapes.nth(4).waitFor();
   await frame.locator(".object-placement").waitFor();
   await page.keyboard.down("Shift");
-  await drag([right.x, right.y - 100], [right.x + 50, right.y - 80]);
+  const box = await frame.locator(".object-placement").boundingBox();
+  await drag([box.x + box.width - 20, box.y + 40],
+    [box.x + box.width - 10, box.y + 150]);
   await page.keyboard.up("Shift");
   await shapes.nth(5).waitFor();
   await page.keyboard.press("Escape");
@@ -141,6 +174,8 @@ module.exports = async function verifyDrawConnectors(
   const square = await shapes
     .first()
     .evaluate(() => state.deck.slides[page].shapes.at(-1));
+  const width = await shapes.first().evaluate(() => state.deck.width);
+  assert.ok(square.w > 0 && square.x + square.w <= width + 0.001);
   assert.ok(Math.abs(square.w - square.h) < 0.1);
   await tool.click();
   assert.equal(await menu.locator("[data-recent] button").count(), 3);

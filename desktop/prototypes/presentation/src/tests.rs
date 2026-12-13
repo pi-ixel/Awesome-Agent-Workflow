@@ -156,6 +156,50 @@ fn connector_obstacle_detour_keeps_native_bends() -> Result<()> {
     let version = reopened.shape(id)?.route_version;
     dispatch(&mut reopened, json!({"op":"set","changes":[{"object":id,"property":"route","text":"auto","version":version}]}), true)?;
     assert!(reopened.shape(id)?.geometry.as_ref().unwrap().route.as_ref().unwrap()[1].abs() > 700.);
+    // Previous builds computed the bend against 1/16 px before OOXML rounding.
+    let mut legacy = route.clone();
+    legacy[1] = legacy[1].signum() * 57. / 0.0625;
+    let version = reopened.shape(id)?.route_version;
+    dispatch(&mut reopened, json!({"op":"set","changes":[{"object":id,"property":"route","text":serde_json::to_string(&legacy)?,"version":version}]}), true)?;
+    let target = b.as_str().unwrap();
+    for y in [70, 85, 50] {
+        let version = reopened.shape(target)?.geometry_versions[1];
+        dispatch(&mut reopened, json!({"op":"set","changes":[{"object":target,"property":"y","text":y.to_string(),"version":version}]}), true)?;
+        let line = reopened.shape(id)?;
+        let bend = line.geometry.as_ref().unwrap().route.as_ref().unwrap()[1];
+        let [_, start, _, end] = line.endpoints.unwrap();
+        assert!(((end - start) * bend).abs() > 50. && ((end - start) * bend).abs() < 60.);
+    }
+    let version = reopened.shape(id)?.route_version;
+    dispatch(&mut reopened, json!({"op":"set","changes":[{"object":id,"property":"route","text":"[0.3,0.4,0.7]","version":version}]}), true)?;
+    let version = reopened.shape(target)?.geometry_versions[1];
+    dispatch(&mut reopened, json!({"op":"set","changes":[{"object":target,"property":"y","text":"70","version":version}]}), true)?;
+    assert_eq!(reopened.shape(id)?.geometry.as_ref().unwrap().route, Some(vec![0.3,0.4,0.7]));
+    Ok(())
+}
+
+#[test]
+fn flat_connector_reroute_roundtrip() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("flat.pptx");
+    let mut draft = Draft::create(&path)?;
+    for (geometry, drag) in [("rect",[160,50,260,150]),("elbow5",[100,100,350,100]),("elbow3",[200,10,200,190])] {
+        let result = dispatch(&mut draft, json!({"op":"insertShape","path":"/slide[1]","version":0,"geometry":geometry,"drag":drag}), true)?;
+        if geometry == "rect" { continue; }
+        let id = result["insertedObject"].as_str().unwrap();
+        let version = draft.shape(id)?.route_version;
+        dispatch(&mut draft, json!({"op":"set","changes":[{"object":id,"property":"route","text":"auto","version":version}]}), true)?;
+        let line = draft.shape(id)?;
+        let axis = usize::from(geometry == "elbow5");
+        let points = line.endpoints.unwrap();
+        let bend = line.geometry.as_ref().unwrap().route.as_ref().unwrap()[axis];
+        assert!(((points[axis+2]-points[axis])*bend).abs() > 40.);
+    }
+    draft.save()?;
+    let reopened = Draft::open(&path)?;
+    for line in reopened.deck.slides[0].shapes.iter().filter(|s| s.endpoints.is_some()) {
+        assert!(line.w > 0. && line.h > 0.);
+    }
     Ok(())
 }
 
