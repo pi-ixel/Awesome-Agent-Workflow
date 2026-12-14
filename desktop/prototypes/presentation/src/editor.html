@@ -19773,6 +19773,7 @@
             field.onkeydown = (event) => {
               event.stopPropagation();
               if (event.isComposing) return;
+              if (s.cell && !edited && historyShortcut(event, field)) return;
               if (s.cell && navigateCell(event,s)) return;
               const shortcut = textStyleShortcut(event);
               if (shortcut) {
@@ -21579,16 +21580,17 @@
       const legend = document.createElement("legend");
       legend.textContent = "表格";
       group.append(legend);
-      const commitTableEdits = () => commit(
+      const commitTableEdits = (deferRender = false) => commit(
           pendingEdits().filter((entry) =>
             table.rows.some((row) =>
               row.some((cell) => cell.id === entry.object),
             ),
           ),
+          deferRender,
       );
-      const apply = async (edit, offset) => {
+      const apply = (edit, offset) => queueHistory(async () => {
         if (agentEditing || handingOff || readOnly) throw new Error("当前表格只读");
-        await commitTableEdits();
+        await commitTableEdits(edit.kind === "move");
         receive(await cmd({
           op: "tableLayout",
           object: table.id,
@@ -21609,7 +21611,7 @@
         if (target.cell.covered) clearSelection();
         else select(target, false);
         render();
-      };
+      });
       const formatCells = async changes => {
         if (agentEditing || handingOff || readOnly) throw new Error("当前表格只读");
         await commitTableEdits();
@@ -28376,6 +28378,39 @@
       }));
       return true;
     }
+    // 快捷键可能早于表格命令响应。轮到撤销时才读取最新批次，失败时不误撤上一条。
+    let pendingHistory = null;
+    function queueHistory(run) {
+      const task = (pendingHistory ?? Promise.resolve()).then(run);
+      pendingHistory = task;
+      const release = () => { if (pendingHistory === task) pendingHistory = null; };
+      task.then(release, release);
+      return task;
+    }
+    function moveHistory(command) {
+      return queueHistory(async () => {
+        if (agentEditing || handingOff || readOnly) return;
+        const id = command === "undo"
+          ? state.history.findLast((b) => !b.undone)?.id
+          : state.redoTarget;
+        if (id != null) await change({ op: command, id });
+      });
+    }
+    function historyShortcut(event, field) {
+      if (event.defaultPrevented || event.isComposing || event.altKey ||
+          !(event.ctrlKey || event.metaKey) || editorRoot.hasAttribute("data-read-only") ||
+          document.querySelector("dialog[open]")) return false;
+      const key = event.key.toLowerCase();
+      const command = key === "z" ? (event.shiftKey ? "redo" : "undo")
+        : key === "y" && !event.shiftKey ? "redo" : null;
+      if (!command) return false;
+      event.preventDefault();
+      if (!event.repeat && (pendingHistory || !$(command).disabled)) {
+        field?.blur();
+        action(() => moveHistory(command))();
+      }
+      return true;
+    }
     document.addEventListener("keydown", (event) => {
       if (zoomPicker.matches(":popover-open")) return;
       if (objectPlacement && event.key === "Escape") {
@@ -28384,19 +28419,8 @@
         paintCanvas();
         return;
       }
-      if (!event.defaultPrevented && !event.isComposing && !event.altKey &&
-          (event.ctrlKey || event.metaKey) && !editorRoot.hasAttribute("data-read-only") &&
-          !event.target.closest?.("input, textarea, select, [contenteditable]") &&
-          !document.querySelector("dialog[open]")) {
-        const key = event.key.toLowerCase();
-        const command = key === "z" ? (event.shiftKey ? "redo" : "undo")
-          : key === "y" && !event.shiftKey ? "redo" : null;
-        if (command) {
-          event.preventDefault();
-          if (!event.repeat) $(command).click();
-          return;
-        }
-      }
+      if (!event.target.closest?.("input, textarea, select, [contenteditable]") &&
+          historyShortcut(event)) return;
       if (event.key==="Escape" && borderTool) {
         borderTool=null;
         tableTabs(tableFocus);
@@ -35470,7 +35494,7 @@
       receive(await cmd(op));
       render();
       const s = objects(state.deck.slides[page]).find((x) => x.id === selected);
-      if (s) select(s);
+      if (s) select(s, !s.cell);
     }
     $("compare").hidden = !(/* AAW_HAS_REFERENCE */ false);
     $("compare").onclick = action(async () => {
@@ -35630,7 +35654,7 @@
         ),
       ),
     );
-    async function commit(entries) {
+    async function commit(entries, deferRender = false) {
       if (!entries.length) return;
       receive(await cmd({ op: "set", changes: entries }));
       entries.forEach((e) => {
@@ -35641,6 +35665,7 @@
           inputs.delete(e.object);
         }
       });
+      if (deferRender) return;
       render();
       const s = objects(state.deck.slides[page]).find((o) => o.id === selected);
       if (s) select(s);
@@ -35776,13 +35801,8 @@
         }
       });
     }
-    $("undo").onclick = action(() =>
-      change({
-        op: "undo",
-        id: state.history.filter((b) => !b.undone).at(-1).id,
-      }),
-    );
-    $("redo").onclick = action(() => change({ op: "redo", id: state.redoTarget }));
+    $("undo").onclick = action(() => moveHistory("undo"));
+    $("redo").onclick = action(() => moveHistory("redo"));
     $("commit").onclick = action(() =>
       commit(pendingEdits().filter((e) => e.object === selected)),
     );

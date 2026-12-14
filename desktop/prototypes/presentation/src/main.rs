@@ -37,7 +37,13 @@ fn state(d: &Draft) -> Value {
             }
             deck
         });
-    json!({"file":d.path.file_name().unwrap_or_default().to_string_lossy(),"deck":deck,"rev":d.rev,"orderVersion":d.order_version,"referenceOrder":d.reference_order,"dirty":d.dirty(),"redoTarget":d.redo_target(),"history":d.human_undo_history().map(draft::Batch::response).collect::<Vec<_>>()})
+    let mut value = state_metadata(d);
+    value["deck"] = deck;
+    value
+}
+
+fn state_metadata(d: &Draft) -> Value {
+    json!({"file":d.path.file_name().unwrap_or_default().to_string_lossy(),"rev":d.rev,"orderVersion":d.order_version,"referenceOrder":d.reference_order,"dirty":d.dirty(),"redoTarget":d.redo_target(),"history":d.human_undo_history().map(draft::Batch::response).collect::<Vec<_>>()})
 }
 fn indexed(part: &str, kind: &str) -> Result<usize> {
     part.strip_prefix(kind)
@@ -1474,6 +1480,10 @@ fn animation_slide(d: &Draft, v: &Value) -> Result<String> {
 }
 
 fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
+    dispatch_with_state(d, v, human, state)
+}
+
+fn dispatch_with_state(d: &mut Draft, v: Value, human: bool, finish: fn(&Draft) -> Value) -> Result<Value> {
     match v["op"].as_str() {
         Some("previewAddedAnimations") => {
             ensure!(human, "仅编辑器可以预览动画");
@@ -3013,7 +3023,7 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
         }
         _ => bail!("未知操作"),
     }
-    Ok(state(d))
+    Ok(finish(d))
 }
 
 fn with_media_duration(draft: &Draft, mut value: Value) -> Value {
@@ -4867,6 +4877,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/cmd" {
             let auth = auth.to_owned();
+            let mut stream_deck = false;
             let result = (|| -> Result<Value> {
                 let mut b = vec![];
                 req.as_reader().take(1024 * 1024 + 1).read_to_end(&mut b)?;
@@ -4995,7 +5006,12 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                         draft.verify_current_source()?;
                     }
                     apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
-                        dispatch(draft, v, human)
+                        stream_deck = human && matches!(op.as_str(), "tableLayout" | "undo" | "redo");
+                        if stream_deck {
+                            dispatch_with_state(draft, v, human, state_metadata)
+                        } else {
+                            dispatch(draft, v, human)
+                        }
                     })?
                 };
                 if human {
@@ -5026,7 +5042,25 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                 }
                 Ok(result)
             })();
-            reply(result)?
+            // 直接序列化文稿，避免为每个单元格构造额外的 JSON 树。
+            match result {
+                Ok(mut meta) if stream_deck => {
+                    #[derive(serde::Serialize)]
+                    struct EditorState<'a> {
+                        #[serde(flatten)]
+                        meta: &'a Value,
+                        deck: &'a document::Deck,
+                    }
+                    match draft.with_display_deck(|deck| serde_json::to_vec(&EditorState { meta: &meta, deck })) {
+                        Ok(bytes) => (200, "application/json", bytes?),
+                        Err(_) => {
+                            meta["deck"] = state(&draft)["deck"].take();
+                            reply(Ok(meta))?
+                        }
+                    }
+                }
+                other => reply(other)?,
+            }
         } else {
             (403, "text/plain", vec![])
         };
