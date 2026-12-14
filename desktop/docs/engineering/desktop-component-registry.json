@@ -1249,7 +1249,12 @@
   },
   "plugins/supervisor/ui/SessionPicker.tsx": {
     "definitions": {
-      "选择控件": ["SessionPicker", "SessionChoices", "Choice"]
+      "选择控件": [
+        "SessionPicker",
+        "SessionChoices",
+        "WorkflowChoices",
+        "Choice"
+      ]
     },
     "targets": []
   },

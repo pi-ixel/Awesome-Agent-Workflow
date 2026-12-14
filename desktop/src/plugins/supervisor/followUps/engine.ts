@@ -6,6 +6,7 @@
  * - 安排了旧会话时打开它接着做，或从它分出新会话，先告诉它这期间的变化；
  *   打不开、分不出来就回到等人确认，不自动新建；
  * - 会话开始、停下、等人处理都由程序记到跟进项上，不唤醒 Supervisor；
+ * - 安排了工作流时启动一次运行，之后跟着这次运行走，暂停和继续对应它的停止和继续；
  * - 项目空出来后，按排队先后自动开始下一条。
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -18,13 +19,17 @@ import type {
   ProjectService,
   SessionTurnEvent,
 } from "../../project/service.ts";
+import type { DelegatedRun } from "../../workflow/types.ts";
+import type { WorkflowSource } from "../workflows/source.ts";
 import {
-  arrangementText,
+  isStarted,
+  planText,
   resultText,
-  sameArrangement,
+  samePlan,
   sameProject,
   sameSession,
   type ArrangedSession,
+  type ArrangedWorkflow,
   type FollowUp,
   type FollowUpSession,
   type FollowUpStore,
@@ -42,14 +47,18 @@ export interface FollowUpDraft {
   readonly origin?: string;
   readonly taskId?: string | null;
   readonly arrangement?: ArrangedSession | null;
+  /** 用工作流做；与 arrangement 只能有一个。 */
+  readonly workflow?: ArrangedWorkflow | null;
   readonly references?: readonly Reference[];
 }
 
 export type FollowUpPatch = Partial<
   Pick<FollowUp, "title" | "goal" | "criteria" | "project" | "reason">
 > & {
-  /** 用哪个旧会话；null 改成新建。 */
+  /** 用哪个旧会话；null 改成新建，也不再用工作流。 */
   readonly arrangement?: ArrangedSession | null;
+  /** 改成用工作流做。 */
+  readonly workflow?: ArrangedWorkflow;
   readonly references?: readonly Reference[];
 };
 
@@ -69,6 +78,11 @@ export interface FollowUpEngineDeps {
   ) => string;
   /** 会话停下之后项目里的变化，没有变化时为空。 */
   readonly changesSince?: (session: ArrangedSession) => Promise<string>;
+  /** 可用的工作流；没有时不能安排工作流。 */
+  readonly workflows?: Pick<
+    WorkflowSource,
+    "options" | "current" | "subscribe"
+  >;
   /** 应用正在退出：会话被收掉不算人停下的，留给下次启动时标为中断。 */
   readonly isExiting: () => boolean;
   /** 会话已建立：关联到待办。 */
@@ -76,6 +90,8 @@ export interface FollowUpEngineDeps {
     item: FollowUp,
     session: FollowUpSession,
   ) => Promise<void>;
+  /** 交给工作流了，没有一个会话可以关联。 */
+  readonly onRunStarted?: (item: FollowUp) => Promise<void>;
   /** 人确认完成：处理关联的待办。 */
   readonly onCompleted?: (item: FollowUp) => Promise<void>;
   /** 要人看一眼：停下等验收，或出错。 */
@@ -120,6 +136,17 @@ const referencesGuide = (references: readonly Reference[] = []) =>
       ].join("\n")
     : "";
 
+const requirementText = (item: FollowUp) =>
+  [
+    item.title,
+    item.goal !== item.title ? item.goal : "",
+    item.criteria
+      ? `完成标准：${item.criteria.includes("\n") ? "\n" : ""}${item.criteria}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
 /** 内容里只给人看得懂的目标和标准，给 Agent 的汇报说明收起来。 */
 function dispatchMessage(
   item: FollowUp,
@@ -134,15 +161,7 @@ function dispatchMessage(
       .filter(Boolean)
       .map((name) => `${name}、`)
       .join("")}汇报说明`,
-    visible: [
-      item.title,
-      item.goal !== item.title ? item.goal : "",
-      item.criteria
-        ? `完成标准：${item.criteria.includes("\n") ? "\n" : ""}${item.criteria}`
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
+    visible: requirementText(item),
     folded: [
       item.arrangement && arrangementGuide(item.arrangement),
       changes,
@@ -207,6 +226,9 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       );
     };
 
+  const runOf = (item: FollowUp | undefined): DelegatedRun | undefined =>
+    item?.run && deps.workflows?.current()?.statusOf(item.run.runId);
+
   const live = (session: FollowUpSession): LiveSessionSnapshot | undefined =>
     project.sessions.readLiveSession?.(session);
 
@@ -236,12 +258,14 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
           (other.status === "paused" && other.isInterrupted === true)),
     );
     if (holder) return { title: holder.title, id: holder.id };
+    const own = runOf(item)?.sessionIds;
     const busy = Object.values(
       project.sessions.activity.getState().entries,
     ).find(
       (session) =>
         (session.status === "running" || session.status === "waiting") &&
         !session.isEphemeral &&
+        !own?.includes(session.sessionId) &&
         sameProject(session.project, item.project) &&
         !(
           item.session?.sessionId === session.sessionId &&
@@ -276,24 +300,27 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         status: "running",
         isAsking: undefined,
         isInterrupted: undefined,
+        isStuck: undefined,
         attention: undefined,
         queuedAt: undefined,
         result: undefined,
         startedAt: now(),
         // 停下再继续时，之前的进展还有用；出错的原因则已过时。
-        note: !item.session
-          ? item.arrangement
-            ? item.arrangement.isFork
-              ? "正在分出会话"
-              : "正在打开会话"
-            : "正在启动会话"
+        note: !isStarted(item)
+          ? item.workflow
+            ? "正在启动工作流"
+            : item.arrangement
+              ? item.arrangement.isFork
+                ? "正在分出会话"
+                : "正在打开会话"
+              : "正在启动会话"
           : item.status === "paused"
             ? item.note
             : "",
       },
       entry(
         "system",
-        `${why}，${item.session ? "在原会话继续" : arrangementText(item.arrangement)}`,
+        `${why}，${item.run ? "工作流接着跑" : item.session ? "在原会话继续" : planText(item)}`,
       ),
     ];
   }
@@ -401,12 +428,62 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     }
   }
 
+  const stops = new Map<string, Promise<void>>();
+  /** 启动一次运行，或让停下的运行接着跑；之后的情况由 syncRuns 跟着。 */
+  async function launchRun(
+    item: FollowUp,
+    isWanted: () => boolean,
+  ): Promise<void> {
+    const workflows = deps.workflows?.current();
+    if (!workflows) throw new Error("工作流现在不能用");
+    const { run, workflow, project: path } = item;
+    if (run) {
+      // 刚点过暂停时，等它停下再看。
+      await stops.get(item.id);
+      const { kind, isStuck } = runOf(item) ?? {};
+      // 还在跑、停在等你确认的地方或已经跑完的，跟着它现在的情况就行。
+      if (
+        kind !== "running" &&
+        kind !== "waiting" &&
+        kind !== "completed" &&
+        !isStuck
+      )
+        await workflows.resume(run.project, run.runId);
+      return;
+    }
+    const { runId, warnings } = await workflows.start({
+      project: path!,
+      workflowId: workflow!.id,
+      entry: workflow!.entry,
+      title: item.title,
+      text: [requirementText(item), referencesGuide(item.references)]
+        .filter(Boolean)
+        .join("\n\n"),
+    });
+    await followUps.record(
+      onItem(item.id, (current) => [
+        {
+          run: { project: path!, runId },
+          isSent: true,
+          ...(current.status === "running" ? { note: "" } : {}),
+        },
+        ...(warnings.length
+          ? [entry("system", `启动时的提醒：${warnings.join("；")}`)]
+          : []),
+      ]),
+    );
+    // 启动途中被暂停或放弃：运行已经建立，让它停下。
+    if (!isWanted()) await workflows.stop(runId).catch(() => {});
+    else await deps.onRunStarted?.(get(item.id) ?? item).catch(() => {});
+  }
+
   async function runLaunch(id: string, token: object): Promise<void> {
     const current = () =>
       !disposed && launches.get(id) === token && get(id)?.status === "running";
     try {
       const item = get(id);
       if (!item?.project || !current()) return;
+      if (item.workflow) return await launchRun(item, current);
       preparing.add(id);
       let previous = item.session;
       const planned = previous ? undefined : item.arrangement;
@@ -496,24 +573,23 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       await followUps.record(
         onItem(id, (item) =>
           item.status === "running"
-            ? !item.session && item.arrangement
+            ? !isStarted(item) && (item.arrangement || item.workflow)
               ? [
                   // 换一个还是新建，由人决定：旧会话里的背景不能悄悄丢掉。
                   {
                     status: "proposed",
                     approved: undefined,
                     startedAt: undefined,
-                    note: `没能${arrangementText(item.arrangement)}：${reason}`,
+                    note: `没能${planText(item)}：${reason}`,
                   },
-                  entry(
-                    "system",
-                    `没能${arrangementText(item.arrangement)}：${reason}`,
-                  ),
+                  entry("system", `没能${planText(item)}：${reason}`),
                 ]
-              : [
-                  { status: "attention", attention: "unsent", note: reason },
-                  entry("system", `内容没有发出：${reason}`),
-                ]
+              : item.run
+                ? runFailed(item, reason, "没能继续")
+                : [
+                    { status: "attention", attention: "unsent", note: reason },
+                    entry("system", `内容没有发出：${reason}`),
+                  ]
             : null,
         ),
       );
@@ -522,6 +598,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     } finally {
       preparing.delete(id);
       if (launches.get(id) === token) launches.delete(id);
+      syncRun(id);
     }
   }
 
@@ -571,6 +648,17 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     if (blocked) throw new Error(blockedText(arrangement, blocked));
   }
 
+  function checkWorkflow(workflow: ArrangedWorkflow | null | undefined) {
+    const isUsable = deps.workflows?.options
+      .getState()
+      .some(
+        (option) =>
+          option.workflowId === workflow?.id && option.entry === workflow.entry,
+      );
+    if (workflow && !isUsable)
+      throw new Error(`工作流「${workflow.name}」现在不能用`);
+  }
+
   async function dispatchIfRunning(
     id: string,
     apply: Parameters<typeof onItem>[1],
@@ -595,7 +683,10 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     const title = draft.title.trim();
     if (!title) throw new Error("请填写名称");
     const id = `follow-${now().toString(36)}-${(++sequence).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const { arrangement } = draft;
+    const { arrangement, workflow } = draft;
+    if (arrangement && workflow)
+      throw new Error("用旧会话还是用工作流，只能选一个");
+    checkWorkflow(workflow);
     const project = draft.project ?? arrangement?.workspacePath ?? null;
     checkArrangement(arrangement, project, id);
     const item: FollowUp = {
@@ -605,6 +696,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       criteria: draft.criteria?.trim() ?? "",
       project,
       ...(arrangement ? { arrangement } : {}),
+      ...(workflow ? { workflow } : {}),
       ...(draft.references?.length ? { references: draft.references } : {}),
       reason: draft.reason?.trim() ?? "",
       origin: draft.origin?.trim() || "手动新建",
@@ -646,25 +738,35 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             throw new Error("跟进项已经确认，只有用户能修改");
           return null;
         }
-        const { arrangement, references, ...fields } = patch;
+        const { arrangement, workflow, references, ...fields } = patch;
+        const started = isStarted(item);
         const next = { ...fields };
         if (next.title !== undefined && !next.title.trim()) delete next.title;
-        // 已有会话的跟进项不能换项目：会话就在原来的项目里。
-        if (item.session) delete next.project;
+        // 已有会话或运行的跟进项不能换项目：它们就在原来的项目里。
+        if (started) delete next.project;
         const changed = (
           Object.keys(next) as (keyof typeof fieldNames)[]
         ).filter((key) => next[key] !== undefined && next[key] !== item[key]);
         const path = next.project === undefined ? item.project : next.project;
         // 换了项目，原来安排的旧会话就用不上了。
-        const arranged = item.session
+        const arranged = started
           ? item.arrangement
-          : arrangement !== undefined
-            ? (arrangement ?? undefined)
-            : item.arrangement &&
-                sameProject(item.arrangement.workspacePath, path)
-              ? item.arrangement
-              : undefined;
-        const isRearranged = !sameArrangement(arranged, item.arrangement);
+          : workflow
+            ? undefined
+            : arrangement !== undefined
+              ? (arrangement ?? undefined)
+              : item.arrangement &&
+                  sameProject(item.arrangement.workspacePath, path)
+                ? item.arrangement
+                : undefined;
+        const plan = {
+          arrangement: arranged,
+          workflow:
+            started || arrangement === undefined
+              ? (!started && workflow) || item.workflow
+              : undefined,
+        };
+        const isRearranged = !samePlan(plan, item);
         const before = new Set(item.references?.map((entry) => entry.id));
         const after = new Set(references?.map((entry) => entry.id));
         const referenceText =
@@ -677,12 +779,14 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             .filter(Boolean)
             .join("，");
         if (!changed.length && !isRearranged && !referenceText) return null;
-        if (isRearranged)
+        if (isRearranged) {
           checkArrangement(
             arranged,
             path ?? arranged?.workspacePath ?? null,
             id,
           );
+          checkWorkflow(plan.workflow);
+        }
         const merged = {
           ...item,
           ...next,
@@ -694,7 +798,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
           {
             ...next,
             project: merged.project,
-            arrangement: arranged,
+            ...plan,
             ...(references
               ? { references: references.length ? references : undefined }
               : {}),
@@ -716,8 +820,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             [
               changed.length &&
                 `修改${changed.map((key) => fieldNames[key]).join("、")}`,
-              isRearranged &&
-                `安排由${arrangementText(item.arrangement)}改为${arrangementText(arranged)}`,
+              isRearranged && `安排由${planText(item)}改为${planText(plan)}`,
               referenceText,
             ]
               .filter(Boolean)
@@ -732,7 +835,9 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   /** 会话正忙时照常排队；被别的事占着或用不了时要换一个。 */
   function checkStartable(item: FollowUp) {
     const { arrangement } = item;
-    if (!arrangement || item.session) return;
+    if (isStarted(item)) return;
+    checkWorkflow(item.workflow);
+    if (!arrangement) return;
     const blocked = deps.blockedReason?.(arrangement, item.id, true);
     if (blocked)
       throw new Error(
@@ -787,6 +892,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
 
   function stopSession(item: FollowUp | undefined) {
     launches.delete(item?.id ?? "");
+    if (item?.run) {
+      // 停在等你确认的地方时本来就没有在跑，停止会报错，不用管。
+      const stopped = deps.workflows?.current()?.stop(item.run.runId);
+      stops.set(item.id, stopped?.catch(() => {}) ?? Promise.resolve());
+    }
     if (!item?.session) return;
     try {
       project.conversation.cancel(item.session);
@@ -815,7 +925,13 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             isAsking: undefined,
             note: progressOf(item),
           },
-          entry("user", wasWorking ? "暂停，停止会话" : "暂停", true),
+          entry(
+            "user",
+            wasWorking
+              ? `暂停，停止${item.workflow ? "工作流" : "会话"}`
+              : "暂停",
+            true,
+          ),
         ];
       }),
     );
@@ -861,7 +977,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
           },
           entry(
             "user",
-            item.session ? "放弃，会话和已有改动保留" : "放弃",
+            item.run
+              ? "放弃，已有改动保留"
+              : item.session
+                ? "放弃，会话和已有改动保留"
+                : "放弃",
             Boolean(item.approved),
           ),
         ];
@@ -1147,6 +1267,177 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         void followUps.record(onItem(item.id, change));
   }
 
+  // ---- 工作流带来的变化 ----
+
+  /** 上一次看到的情况：停着的运行重新跑起来，说明人在工作流里继续了。 */
+  const seenRuns = new Map<string, DelegatedRun["kind"]>();
+
+  const runWaitingText = ({ step, label }: DelegatedRun) =>
+    step ? `「${step}」${label}` : label;
+
+  /** 记录已经删掉的运行不能再继续，重试时重新启动一次。 */
+  function runFailed(
+    item: FollowUp,
+    reason: string,
+    what: string,
+  ): readonly [Partial<FollowUp>, TraceEntry] {
+    const text = clip(plain(reason), noteLimit) || "没有说明原因";
+    return [
+      {
+        status: "attention",
+        attention: "failed",
+        isInterrupted: undefined,
+        isStuck: runOf(item)?.isStuck,
+        note: text,
+        ...(runOf(item)?.kind === "gone"
+          ? { run: undefined, isSent: undefined }
+          : {}),
+      },
+      entry("session", `${what}：${text}`),
+    ];
+  }
+
+  /** 这条还跟着运行走：人暂停的、已经有结果的不再跟。 */
+  const isFollowingRun = (item: FollowUp) =>
+    isWorking(item) ||
+    (item.status === "paused" && item.isInterrupted === true);
+
+  async function settleRun(id: string): Promise<void> {
+    const before = get(id);
+    const run = runOf(before);
+    if (!before?.run || !run || launches.has(id)) return;
+    const hasOutcome = run.kind === "completed" || run.kind === "failed";
+    const outcome = hasOutcome
+      ? await deps.workflows?.current()?.outcome(before.run.runId)
+      : undefined;
+    if (disposed || deps.isExiting() || runOf(get(id))?.kind !== run.kind)
+      return;
+    await followUps.record(
+      onItem(id, (item) => {
+        if (!isFollowingRun(item)) return null;
+        switch (run.kind) {
+          case "waiting": {
+            const note = runWaitingText(run);
+            return item.status === "attention" && item.note === note
+              ? null
+              : [
+                  {
+                    status: "attention",
+                    attention: "waiting",
+                    isInterrupted: undefined,
+                    note,
+                  },
+                  entry("session", note),
+                ];
+          }
+          case "completed": {
+            const result = {
+              text: clip(plain(outcome?.text ?? ""), noteLimit) || "已跑完",
+              evidence: clip(plain(outcome?.evidence ?? ""), noteLimit),
+            };
+            return [
+              {
+                status: "review",
+                attention: undefined,
+                isInterrupted: undefined,
+                note: "",
+                result: {
+                  text: result.text,
+                  isReported: true,
+                  ...(result.evidence ? { evidence: result.evidence } : {}),
+                },
+              },
+              entry("session", resultText(result)),
+              entry("session", "工作流跑完，等待验收"),
+            ];
+          }
+          case "failed":
+            // 重开后直接说明要处理什么；能接着跑的仍等人点继续。
+            return item.status === "paused" && !run.isStuck
+              ? null
+              : runFailed(item, outcome?.reason ?? "", "执行出错");
+          case "gone":
+            return runFailed(item, "这次运行的记录已经删除", "没能继续");
+          case "stopped":
+            return item.status === "paused"
+              ? null
+              : [
+                  { status: "paused", attention: undefined },
+                  entry(
+                    run.label === "停止" ? "user" : "system",
+                    run.label === "停止" ? "在工作流里停止" : "工作流中断",
+                    run.label === "停止",
+                  ),
+                ];
+          default:
+            return null;
+        }
+      }),
+    );
+  }
+
+  function syncRun(id: string) {
+    if (disposed || deps.isExiting()) return;
+    const item = get(id);
+    const run = runOf(item);
+    if (!item || !run || item.status === "done") return;
+    const previous = seenRuns.get(id);
+    seenRuns.set(id, run.kind);
+    if (launches.has(id)) return;
+    if (run.kind !== "running") {
+      // 步骤之间会短暂停一下，过一会儿还是这样才算数。
+      if (isFollowingRun(item) && !settling.has(id))
+        settling.set(
+          id,
+          setTimeout(() => {
+            settling.delete(id);
+            void settleRun(id);
+          }, settleMs),
+        );
+      return;
+    }
+    clearSettling(id);
+    const isRestarted =
+      item.isInterrupted === true ||
+      (previous !== undefined &&
+        previous !== "running" &&
+        previous !== "stopping");
+    const change = (current: FollowUp) => {
+      if (current.status === "running")
+        return run.step && run.step !== current.note
+          ? ([
+              { note: run.step },
+              entry("session", `做到「${run.step}」`),
+            ] as const)
+          : null;
+      if (!isRestarted || current.status === "done") return null;
+      return [
+        {
+          status: "running",
+          attention: undefined,
+          isInterrupted: undefined,
+          isStuck: undefined,
+          queuedAt: undefined,
+          result: undefined,
+          note: run.step,
+          ...(current.status === "attention" ? {} : { startedAt: now() }),
+        },
+        entry(
+          "user",
+          current.attention === "waiting"
+            ? "已在工作流里处理"
+            : "在工作流里继续",
+          current.attention !== "waiting",
+        ),
+      ] as const;
+    };
+    if (change(item)) void followUps.record(onItem(id, change));
+  }
+
+  function syncRuns() {
+    for (const item of store.getState().items) if (item.run) syncRun(item.id);
+  }
+
   const watching = new Map<string, () => void>();
   function syncWatching() {
     const wanted = new Map<string, readonly [string, FollowUpSession]>();
@@ -1177,6 +1468,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     if (next.items === previous.items) return;
     syncWatching();
     syncWaiting();
+    syncRuns();
+    void pump();
+  });
+  const stopRuns = deps.workflows?.subscribe(() => {
+    syncRuns();
     void pump();
   });
   const stopActivity = project.sessions.activity.subscribe(() => {
@@ -1223,6 +1519,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       disposed = true;
       stopItems();
       stopActivity();
+      stopRuns?.();
       for (const stop of watching.values()) stop();
       watching.clear();
       for (const id of [...settling.keys()]) clearSettling(id);

@@ -559,6 +559,12 @@ fn follow_up_tools() -> Vec<Value> {
             "annotations": {"readOnlyHint": true},
         }),
         json!({
+            "name": "workflow_list",
+            "description": "列出可用的工作流和各自适合做什么。要经过设计、开发、检查几步把关的事才考虑用；一个会话能做完的不用查。",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
             "name": "follow_up_list",
             "description": "列出跟进项：名称、状态、项目、最新进展或结果。回答「手上有什么、做到哪了」之前先调用。",
             "inputSchema": {
@@ -595,6 +601,7 @@ fn follow_up_tools() -> Vec<Value> {
                     "request": {"type": "string", "description": "用户的原话"},
                     "sessionId": {"type": "string", "description": "用哪个旧会话，来自 session_find；留空则新建会话"},
                     "fork": {"type": "boolean", "description": "默认 false，在原会话里接着做；true 则从它分出一个带着背景的新会话来做，原会话保持原样"},
+                    "workflow": {"type": "string", "description": "用哪个工作流，来自 workflow_list；不用工作流时留空。与 sessionId 只能传一个"},
                     "references": {"type": "array", "items": {"type": "string"}, "description": "带给执行会话的参考：session_ask 的提问 ID（可选）"},
                     "taskId": {"type": "string", "description": "对应的看板任务 ID（可选）"},
                 },
@@ -615,6 +622,7 @@ fn follow_up_tools() -> Vec<Value> {
                     "reason": {"type": "string", "description": "安排理由"},
                     "sessionId": {"type": "string", "description": "改用哪个旧会话，来自 session_find；传 none 改成新建会话"},
                     "fork": {"type": "boolean", "description": "true 从旧会话分出新会话来做，false 在原会话里接着做"},
+                    "workflow": {"type": "string", "description": "改用哪个工作流，来自 workflow_list；传 none 不用工作流，改成新建会话"},
                     "references": {"type": "array", "items": {"type": "string"}, "description": "再加几条参考：session_ask 的提问 ID"},
                 },
                 "required": ["id"],
@@ -730,6 +738,7 @@ mod tests {
                 "session_find",
                 "session_ask",
                 "session_ask_result",
+                "workflow_list",
                 "follow_up_list",
                 "follow_up_get",
                 "follow_up_propose",

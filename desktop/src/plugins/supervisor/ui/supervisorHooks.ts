@@ -16,6 +16,7 @@ import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { FollowUpEngine } from "../followUps/engine.ts";
 import type { Consultant } from "../sessions/consult.ts";
 import type { SessionFinder } from "../sessions/finder.ts";
+import type { WorkflowSource } from "../workflows/source.ts";
 import type {
   ArrangedSession,
   FollowUp,
@@ -28,6 +29,7 @@ export interface SupervisorUi {
   readonly engine: FollowUpEngine;
   readonly finder: SessionFinder;
   readonly consultant: Consultant;
+  readonly workflows: WorkflowSource;
   readonly project: ProjectService;
   readonly taskBoard: Pick<TaskBoardService, "store" | "SupervisorChat">;
   readonly openSession: (session: FollowUpSession) => Promise<void>;
@@ -146,7 +148,10 @@ export function useSummary(item: FollowUp): {
       return item.isAsking
         ? { label: "问题", text: item.note }
         : item.attention === "waiting"
-          ? { label: "等待", text: "会话在等你授权或回答" }
+          ? {
+              label: "等待",
+              text: item.run ? item.note : "会话在等你授权或回答",
+            }
           : { label: "原因", text: item.note };
     case "review":
       return {

@@ -19,15 +19,17 @@ import {
   type SessionFinder,
 } from "../sessions/finder.ts";
 import {
-  arrangementText,
   groupOf,
+  planText,
   sameProject,
   type ArrangedSession,
+  type ArrangedWorkflow,
   statusText,
   type FollowUp,
   type FollowUpStore,
   type Reference,
 } from "../followUps/state.ts";
+import type { WorkflowSource } from "../workflows/source.ts";
 
 export interface KnownProject {
   readonly path: string;
@@ -67,6 +69,7 @@ export function createFollowUpTools(deps: {
   readonly engine: FollowUpEngine;
   readonly finder: Pick<SessionFinder, "find" | "get">;
   readonly consultant: Pick<Consultant, "ask" | "get" | "wait" | "assign">;
+  readonly workflows: Pick<WorkflowSource, "options">;
   readonly projects: () => readonly KnownProject[];
   readonly taskTitle: (taskId: string) => string | undefined;
   /** 建好后在界面上标出来。 */
@@ -134,7 +137,7 @@ export function createFollowUpTools(deps: {
       `目标：${item.goal || "（未写）"}`,
       `完成标准：${item.criteria || "（未写）"}`,
       `项目：${projectName(item.project)}`,
-      `安排：${arrangementText(item.arrangement)}`,
+      `安排：${planText(item)}`,
       `安排理由：${item.reason || "（无）"}`,
       ...(item.references ?? []).map(
         ({ session, question, answer }) =>
@@ -276,6 +279,36 @@ export function createFollowUpTools(deps: {
     });
   }
 
+  /** 起点用「工作流 ID/起点 ID」表示。 */
+  const workflowKey = (option: {
+    readonly workflowId: string;
+    readonly entry: string;
+  }) => `${option.workflowId}/${option.entry}`;
+
+  function listWorkflows(): string {
+    const options = deps.workflows.options.getState();
+    return options.length
+      ? `可以用的工作流：\n${options
+          .map((option) =>
+            [`- [${workflowKey(option)}] ${option.name}`, option.description]
+              .filter(Boolean)
+              .join("\n  "),
+          )
+          .join("\n")}`
+      : "现在没有可用的工作流，用会话来做。";
+  }
+
+  function chooseWorkflow(value: unknown): ArrangedWorkflow | undefined {
+    const key = text(value);
+    if (!key || key.toLowerCase() === "none") return undefined;
+    const found = deps.workflows.options
+      .getState()
+      .find((option) => workflowKey(option) === key);
+    if (!found)
+      throw new Error(`没有工作流 ${key}，请用 workflow_list 查看可用的`);
+    return { id: found.workflowId, entry: found.entry, name: found.name };
+  }
+
   const runChatTool: ToolRunner = async (name, args) => {
     switch (name) {
       case "session_find":
@@ -284,6 +317,8 @@ export function createFollowUpTools(deps: {
         return askSession(args);
       case "session_ask_result":
         return askResult(args);
+      case "workflow_list":
+        return listWorkflows();
       case "follow_up_list":
         return list(args);
       case "follow_up_get":
@@ -293,6 +328,9 @@ export function createFollowUpTools(deps: {
         if (taskId && deps.taskTitle(taskId) === undefined)
           throw new Error(`没有找到看板待办：${taskId}`);
         const sessionId = text(args.sessionId);
+        const workflow = chooseWorkflow(args.workflow);
+        if (sessionId && workflow)
+          throw new Error("sessionId 和 workflow 只能传一个");
         const arrangement = sessionId
           ? await arrange(sessionId, args.fork === true)
           : null;
@@ -313,6 +351,7 @@ export function createFollowUpTools(deps: {
             criteria: text(args.criteria),
             project,
             arrangement,
+            workflow,
             references,
             reason: text(args.reason),
             origin: request ? `你说：${request}` : "Supervisor 建议",
@@ -334,10 +373,18 @@ export function createFollowUpTools(deps: {
           if (args[key] !== undefined) patch[key] = text(args[key]);
         if (args.project !== undefined)
           patch.project = resolveProject(text(args.project), deps.projects());
+        const workflow = chooseWorkflow(args.workflow);
+        if (workflow && text(args.sessionId))
+          throw new Error("sessionId 和 workflow 只能传一个");
+        if (workflow) patch.workflow = workflow;
+        // 原来安排了工作流时，传 none 改回新建会话。
+        else if (text(args.workflow) && item.workflow) patch.arrangement = null;
         const sessionId =
           text(args.sessionId) ||
           // 只改用法，会话不变。
-          (args.fork === undefined ? "" : (item.arrangement?.sessionId ?? ""));
+          (args.fork === undefined || workflow
+            ? ""
+            : (item.arrangement?.sessionId ?? ""));
         if (sessionId)
           patch.arrangement =
             sessionId.toLowerCase() === "none"

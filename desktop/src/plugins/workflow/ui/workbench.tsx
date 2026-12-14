@@ -10,7 +10,8 @@
  *   发起页）；
  * - `projectExtension` 服务（ADR 037）：项目界面的通用扩展位——会话输入框的
  *   工作流斜杠命令、空会话的工作流入口、会话状态卡里的运行、节点会话顶部的
- *   回指条、项目树上的工作流按钮；`workflowUi` 只供插件内部用（通知打开运行）；
+ *   回指条、项目树上的工作流按钮；`workflowUi` 给通知打开运行，也让 Supervisor
+ *   把事情交给工作流做（ui/delegation.ts）；
  * - 工作区作用域：订阅 workbench 导航的 contextPath，把当前项目路径经
  *   `service.bindWorkspace` 绑定为引擎请求作用域（list/snapshot 的 cwd）；
  * - 侧栏会话分组：一次运行的节点会话收进一组（ADR 027）；
@@ -46,6 +47,7 @@ import { WorkflowPanel } from "./WorkflowPanel.tsx";
 import { SplitStorageContext } from "./SplitPane.tsx";
 import { WorkflowSidebar } from "./WorkflowSidebar.tsx";
 import { WorkflowWorkspace } from "./WorkflowWorkspace.tsx";
+import { createWorkflowDelegation } from "./delegation.ts";
 import { createTemplateNavigation } from "./templateNavigation.ts";
 import { WorkflowSessionBanner } from "./WorkflowSessionBanner.tsx";
 import { AWAITING_CONFIRM_CHIP, BLOCKED_CHIP, STOPPING_CHIP, linkActivity, runSessionGroups } from "./sessionGroups.ts";
@@ -428,6 +430,12 @@ export function createWorkflowWorkbench(
     };
   }
 
+  const delegation = createWorkflowDelegation({
+    workflow,
+    sessionLookup,
+    openRun: (path, runId) => openRunFromNotification(workbench, openRun, path, runId),
+    openSession: (path, sessionId, runId) => openNodeSession(sessionId, path, runId),
+  });
   let entriesSeq = 0;
   const loadEntries = () => {
     const seq = ++entriesSeq;
@@ -435,6 +443,7 @@ export function createWorkflowWorkbench(
       .then((list) => {
         if (disposed || seq !== entriesSeq) return;
         entries.setState(entryCommands(list, startFromSession), true);
+        delegation.setLibrary(list);
       })
       .catch(() => {});
   };
@@ -442,6 +451,7 @@ export function createWorkflowWorkbench(
     status,
     entries,
     openRun,
+    delegate: delegation.delegate,
     SessionBanner: function SessionBanner({ project: projectPath, sessionId }) {
       return <WorkflowSessionBanner
         service={workflow}
@@ -554,6 +564,12 @@ export function workflowSwitchGuard(workflow: Pick<WorkflowService, "runsAcrossP
   };
 }
 
+/** 中间显示的是会话，而不是 Supervisor、看板这类占满中间的页面：人在别的页面时不把人拉走。 */
+export function isSessionInView(workbench: Pick<WorkbenchService, "navigation" | "getSnapshot">): boolean {
+  const { sidebarId } = workbench.navigation.getState();
+  return !workbench.getSnapshot().sidebar.some((entry) => entry.id === sidebarId && entry.WorkArea);
+}
+
 export const name = "workflow-workbench";
 export const inject = ["workflow", "workbench", "project", "host"];
 
@@ -644,7 +660,7 @@ export function apply(ctx: Context): void {
         // 用户当前正在看同一次工作流运行里的前序步骤会话时，自动跟随切到新推进的活跃步骤。
         const nextSessionId = typeof event.sessionId === "string" ? event.sessionId : "";
         const runId = typeof event.runId === "string" ? event.runId : "";
-        if (!nextSessionId || !runId) return;
+        if (!nextSessionId || !runId || !isSessionInView(workbench)) return;
         const activeSessionId = project.conversation.foreground.session.getState().activeSessionId;
         if (!activeSessionId || activeSessionId === nextSessionId) return;
         const { workspace, runs } = workflow.sessionLinks();

@@ -53,7 +53,7 @@ export interface BoardCapabilitiesDeps {
   readonly project: ProjectService;
   /** 生成等人确认的跟进项；派发只能由人点「开始」。 */
   readonly handOver: (taskId: string, workspacePath?: string) => Promise<void>;
-  /** 跟进项工具（follow_up_*）。 */
+  /** 跟进项工具（follow_up_*，以及查会话、问会话和查工作流）。 */
   readonly runFollowUpTool?: ToolRunner;
   /** 看板和目录缓存里没有的会话，按 ID 再找一次。 */
   readonly findSession?: TaskSupervisor["findSession"];
@@ -655,6 +655,7 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
         if (
           (name.startsWith("follow_up_") ||
             name === "session_find" ||
+            name === "workflow_list" ||
             name.startsWith("session_ask")) &&
           deps.runFollowUpTool
         )

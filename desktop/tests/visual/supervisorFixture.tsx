@@ -10,6 +10,7 @@ import { AssistantPane } from "../../src/plugins/taskBoard/assistant/AssistantPa
 import { createAssistantController } from "../../src/plugins/taskBoard/assistant/session.ts";
 import { createFollowUpEngine } from "../../src/plugins/supervisor/followUps/engine.ts";
 import { createConsultant } from "../../src/plugins/supervisor/sessions/consult.ts";
+import { createWorkflowSource } from "../../src/plugins/supervisor/workflows/source.ts";
 import { createSessionFinder } from "../../src/plugins/supervisor/sessions/finder.ts";
 import { pathKey } from "../../src/shared/panelPaths.ts";
 import type { SessionSearchHit } from "../../src/plugins/host/types.ts";
@@ -91,6 +92,26 @@ const items: FollowUp[] = params.has("empty")
         attention: "waiting",
         note: "会话在等你授权或回答",
         session: session("s-wait", docs),
+      }),
+      item("flow", "订单列表支持导出表格", {
+        project: "D:/dev/orders",
+        status: "attention",
+        attention: "waiting",
+        note: "「写设计」等你确认",
+        workflow: { id: "aaw-dev", entry: "dev", name: "AAW 轻量开发" },
+        run: { project: "D:/dev/orders", runId: "run-export" },
+        reason: "要先定导出格式，再开发和检查",
+        trace: [
+          { at, kind: "supervisor", text: "Supervisor 整理成跟进项" },
+          { at: at + 1000, kind: "user", text: "确认开始" },
+          {
+            at: at + 1000,
+            kind: "system",
+            text: "开始，用工作流「AAW 轻量开发」",
+          },
+          { at: at + 9000, kind: "session", text: "做到「写设计」" },
+          { at: at + 90_000, kind: "session", text: "「写设计」等你确认" },
+        ],
       }),
       item("ask", "加铂金会员折扣", {
         project: "D:/dev/price",
@@ -338,7 +359,33 @@ const finder = createSessionFinder({
       } as never),
   },
 });
+const workflows = createWorkflowSource();
+if (!params.has("noworkflows"))
+  workflows.attach({
+    options: createStore(() => [
+      {
+        workflowId: "aaw-dev",
+        entry: "dev",
+        name: "AAW 轻量开发",
+        description: "写设计、开发、评审和验证，适合一次独立的功能改动",
+      },
+      {
+        workflowId: "aaw-enterprise",
+        entry: "sr",
+        name: "AAW 企业开发：从需求开始",
+        description: "按企业流程拆分需求、设计、开发和归档",
+      },
+    ]),
+    start: () => Promise.resolve({ runId: "run-new", warnings: [] }),
+    resume: () => Promise.resolve(),
+    stop: () => Promise.resolve(),
+    open: (_project, runId) => void opened.push(runId),
+    statusOf: () => undefined,
+    subscribe: () => () => {},
+    outcome: () => Promise.resolve({ text: "", evidence: "", reason: "" }),
+  });
 const engine = createFollowUpEngine({
+  workflows,
   followUps,
   project,
   agentId: () => "chrys",
@@ -375,6 +422,7 @@ createRoot(document.getElementById("root")!).render(
       engine,
       finder,
       consultant,
+      workflows,
       openArranged: ({ sessionId }) => {
         opened.push(sessionId);
         return Promise.resolve();

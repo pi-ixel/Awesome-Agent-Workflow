@@ -53,6 +53,19 @@ export interface ArrangedSession {
   readonly isFork?: true;
 }
 
+/** 安排来做这件事的工作流：从哪个起点开始。 */
+export interface ArrangedWorkflow {
+  readonly id: string;
+  readonly entry: string;
+  readonly name: string;
+}
+
+/** 开始后由工作流跑的那一次。 */
+export interface FollowUpRun {
+  readonly project: string;
+  readonly runId: string;
+}
+
 /** 从旧会话得到、带给执行会话的一个结论。 */
 export interface Reference {
   readonly id: string;
@@ -86,8 +99,10 @@ export interface FollowUp {
   readonly project: string | null;
   /** 为什么这么安排。 */
   readonly reason: string;
-  /** 用哪个旧会话；没有时新建。 */
+  /** 用哪个旧会话；没有旧会话也没有工作流时新建会话。 */
   readonly arrangement?: ArrangedSession;
+  /** 用哪个工作流；与 arrangement 只有一个。 */
+  readonly workflow?: ArrangedWorkflow;
   /** 从旧会话问来的结论，开始时一起交给执行的会话。 */
   readonly references?: readonly Reference[];
   /** 由什么引起，如人当时说的话。 */
@@ -99,8 +114,10 @@ export interface FollowUp {
   readonly isAsking?: true;
   /** 应用退出时中断：继续或放弃之前仍占着项目。 */
   readonly isInterrupted?: true;
+  /** 工作流停在说不清做没做完的一步：要到运行里处理，重试没有用。 */
+  readonly isStuck?: true;
   readonly outcome?: "completed" | "dropped";
-  /** 会话汇报的进展，或出错、没发出、没能接着用旧会话的原因。 */
+  /** 会话汇报的进展、工作流做到哪一步，或出错、没发出、没能照安排开始的原因。 */
   readonly note: string;
   readonly result?: FollowUpResult;
   /** 授权依据：人点「开始」时确认的内容。 */
@@ -110,7 +127,9 @@ export interface FollowUp {
     readonly criteria: string;
   };
   readonly session?: FollowUpSession;
-  /** 目标已经发到会话里；没发过时重试发的是完整内容。 */
+  /** 工作流的这次运行；有它就没有 session。 */
+  readonly run?: FollowUpRun;
+  /** 目标已经发到会话里，或交给了工作流；没发过时重试发的是完整内容。 */
   readonly isSent?: true;
   /** 这次开始运行的时间。 */
   readonly startedAt?: number;
@@ -197,12 +216,24 @@ export const sameArrangement = (
   b: ArrangedSession | null | undefined,
 ) => a?.sessionId === b?.sessionId && a?.isFork === b?.isFork;
 
-export const arrangementText = (
-  arrangement: ArrangedSession | null | undefined,
-) =>
-  arrangement
-    ? `${arrangement.isFork ? "从" : "接着用"}「${arrangement.title}」${arrangement.isFork ? "分出新会话" : ""}`
-    : "新建会话";
+export type Plan = Pick<FollowUp, "arrangement" | "workflow">;
+
+export const samePlan = (a: Plan, b: Plan) =>
+  sameArrangement(a.arrangement, b.arrangement) &&
+  a.workflow?.id === b.workflow?.id &&
+  a.workflow?.entry === b.workflow?.entry;
+
+/** 打算怎么做：用工作流、用旧会话，还是新建会话。 */
+export const planText = ({ arrangement, workflow }: Plan) =>
+  workflow
+    ? `用工作流「${workflow.name}」`
+    : arrangement
+      ? `${arrangement.isFork ? "从" : "接着用"}「${arrangement.title}」${arrangement.isFork ? "分出新会话" : ""}`
+      : "新建会话";
+
+/** 已经有会话或运行在做了：项目和安排不能再换。 */
+export const isStarted = (item: Pick<FollowUp, "session" | "run">) =>
+  Boolean(item.session ?? item.run);
 
 /** 待办关联的跟进项：先取没结束的，再取最近的。 */
 export function followUpOfTask(
@@ -263,6 +294,22 @@ function parseArrangement(value: unknown): ArrangedSession | undefined {
   };
 }
 
+function parseWorkflow(value: unknown): ArrangedWorkflow | undefined {
+  if (!isRecord(value)) return undefined;
+  const workflow = {
+    id: text(value.id),
+    entry: text(value.entry),
+    name: text(value.name),
+  };
+  return Object.values(workflow).every(Boolean) ? workflow : undefined;
+}
+
+function parseRun(value: unknown): FollowUpRun | undefined {
+  if (!isRecord(value)) return undefined;
+  const run = { project: text(value.project), runId: text(value.runId) };
+  return Object.values(run).every(Boolean) ? run : undefined;
+}
+
 function parseReference(value: unknown): Reference[] {
   if (!isRecord(value)) return [];
   const session = parseArrangement(value.session);
@@ -295,6 +342,8 @@ function parseItem(value: unknown, index: number): FollowUp {
   const { result, approved } = value;
   const session = parseSession(value.session);
   const arrangement = parseArrangement(value.arrangement);
+  const workflow = parseWorkflow(value.workflow);
+  const run = parseRun(value.run);
   const references = Array.isArray(value.references)
     ? value.references.flatMap(parseReference)
     : [];
@@ -318,6 +367,9 @@ function parseItem(value: unknown, index: number): FollowUp {
         }
       : {}),
     ...(value.isAsking === true ? { isAsking: true } : {}),
+    ...(status === "attention" && value.isStuck === true
+      ? { isStuck: true }
+      : {}),
     ...(status === "paused" && value.isInterrupted === true
       ? { isInterrupted: true }
       : {}),
@@ -349,8 +401,10 @@ function parseItem(value: unknown, index: number): FollowUp {
         }
       : {}),
     ...(arrangement ? { arrangement } : {}),
+    ...(workflow ? { workflow } : {}),
     ...(references.length ? { references } : {}),
     ...(session ? { session } : {}),
+    ...(run ? { run } : {}),
     ...(value.isSent === true ? { isSent: true } : {}),
     ...(status === "running" ? { startedAt: time(value.startedAt) } : {}),
     ...(status === "queued" ? { queuedAt: time(value.queuedAt) } : {}),
@@ -400,7 +454,14 @@ function interrupt(item: FollowUp, at: number): FollowUp {
     isInterrupted: true,
     // 内容还没发出时，记着的只是启动过程。
     note: item.isSent ? item.note : "",
-    trace: [...item.trace, { at, kind: "system", text: "应用退出，会话中断" }],
+    trace: [
+      ...item.trace,
+      {
+        at,
+        kind: "system",
+        text: `应用退出，${item.run ? "工作流" : "会话"}中断`,
+      },
+    ],
   };
 }
 

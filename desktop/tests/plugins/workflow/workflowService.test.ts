@@ -102,6 +102,17 @@ describe("createWorkflowService", () => {
     expect(h.requests.find((item) => item.method === "resume")?.params).toMatchObject({ runId: "run-original", command: ["icode", "acp"] });
     h.dispose();
   });
+  it("resumes a run of another project without switching to it", async () => {
+    const h = harness({ legacyProject: () => null });
+    const run = { ...snapshotAt(1).run, project: "D:/other", desktopOwner: { project: "D:/other", agentId: "codeagent" } };
+    h.respondWith((method) => (method === "list-all" ? [run] : []));
+    h.service.bindWorkspace("D:/project");
+    await h.service.runsAcrossProjects();
+    await expect(h.service.resume("run-1")).rejects.toThrow("所属项目");
+    await h.service.resume("run-1", "D:/other");
+    expect(h.requests.find((item) => item.method === "resume")?.params).toMatchObject({ runId: "run-1", cwd: "D:/other" });
+    h.dispose();
+  });
   it("scopes list and snapshot requests to the bound workspace and resets on rebinding", async () => {
     const h = harness();
     h.respondWith((method) => (method === "list" ? [] : null));

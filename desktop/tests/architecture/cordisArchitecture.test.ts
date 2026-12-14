@@ -420,6 +420,13 @@ it("keeps plugin names and dependency relations aligned with their production ow
       'ctx.inject(["agentSwitchGuard"]',
     ],
     [
+      "supervisor",
+      "可选：用工作流做",
+      "workflow",
+      "src/plugins/supervisor/index.ts",
+      'ctx.inject(["workflowUi"]',
+    ],
+    [
       "documents",
       "可选：文件状态",
       "git",

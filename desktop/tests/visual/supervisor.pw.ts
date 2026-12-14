@@ -27,7 +27,7 @@ for (const theme of ["warm", "dark"])
         size,
       );
       const need = page.getByRole("region", { name: "需要我" });
-      await expect(need.locator("[data-follow-up]")).toHaveCount(7);
+      await expect(need.locator("[data-follow-up]")).toHaveCount(8);
       const hasOverflow = await page
         .locator("[data-follow-up]")
         .evaluateAll((cards) =>
@@ -50,12 +50,16 @@ test("要人处理的排在前面，去处理直达会话", async ({ page }) => 
     "attention",
     "attention",
     "attention",
+    "attention",
     "review",
     "review",
     "proposed",
     "proposed",
   ]);
-  await page.getByRole("button", { name: "去处理" }).click();
+  await page
+    .locator("[data-follow-up=wait]")
+    .getByRole("button", { name: "去处理" })
+    .click();
   expect(await page.evaluate(() => window.supervisorFixture.opened)).toEqual([
     "s-wait",
   ]);
@@ -97,7 +101,7 @@ for (const theme of ["warm", "dark"])
     await page.goto(url(`theme=${theme}`));
     const card = page.locator("[data-follow-up=propose]");
     await card.getByRole("button", { name: /^接着用会话：修登录页/ }).click();
-    const picker = page.getByRole("group", { name: "选择会话" });
+    const picker = page.getByRole("group", { name: "选择安排" });
     await expect(picker.getByRole("listitem")).toHaveCount(5);
     await shoot(page, `picker-${theme}`);
     // 运行中的写明原因，点了不会选中。
@@ -156,7 +160,7 @@ for (const theme of ["warm", "dark"])
     await page.goto(url(`theme=${theme}&detail=propose`));
     const detail = page.getByRole("dialog", { name: "跟进项详情" });
     await detail.getByRole("button", { name: /^接着用会话/ }).click();
-    const picker = page.getByRole("group", { name: "选择会话" });
+    const picker = page.getByRole("group", { name: "选择安排" });
     await picker
       .getByRole("button", { name: "问一句：登录接口改造 · 设计" })
       .click();
@@ -196,6 +200,56 @@ for (const theme of ["warm", "dark"])
       "h-design",
     ]);
   });
+
+for (const theme of ["warm", "dark"])
+  test(`${theme}：可以改成用工作流，运行中的直达工作流`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(url(`theme=${theme}`));
+    const card = page.locator("[data-follow-up=propose]");
+    const picker = page.getByRole("group", { name: "选择安排" });
+    await card.getByRole("button", { name: /^接着用会话/ }).click();
+    await picker.getByRole("button", { name: "用工作流" }).click();
+    const choices = picker.getByRole("list", { name: "工作流" });
+    await expect(choices.getByRole("listitem")).toHaveCount(2);
+    await shoot(page, `workflow-picker-${theme}`);
+    await choices.getByRole("button", { name: /^AAW 轻量开发/ }).click();
+    const chosen = card.getByRole("button", {
+      name: "用工作流：AAW 轻量开发",
+    });
+    await expect(chosen).toBeFocused();
+    await shoot(page, `workflow-card-${theme}`);
+    // 再打开时已经展开，能看到选中的；也能改回新建会话。
+    await chosen.click();
+    await expect(
+      choices.getByRole("button", { name: /^AAW 轻量开发/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await picker.getByRole("button", { name: "新建会话", exact: true }).click();
+    await expect(card.getByRole("button", { name: "新建会话" })).toBeVisible();
+
+    const flow = page.locator("[data-follow-up=flow]");
+    await expect(flow).toContainText("「写设计」等你确认");
+    await flow.getByRole("button", { name: "去处理" }).click();
+    await flow.getByRole("button", { name: "打开工作流" }).click();
+    expect(await page.evaluate(() => window.supervisorFixture.opened)).toEqual([
+      "run-export",
+      "run-export",
+    ]);
+    await page.goto(url(`theme=${theme}&detail=flow`));
+    const detail = page.getByRole("dialog", { name: "跟进项详情" });
+    await expect(
+      detail.getByRole("button", { name: /^AAW 轻量开发/ }),
+    ).toBeVisible();
+    await shoot(page, `workflow-detail-${theme}`);
+  });
+
+test("A14 没有可用的工作流时没有这个选项，其余安排照常", async ({ page }) => {
+  await page.goto(url("noworkflows"));
+  const card = page.locator("[data-follow-up=propose]");
+  await card.getByRole("button", { name: /^接着用会话/ }).click();
+  const picker = page.getByRole("group", { name: "选择安排" });
+  await expect(picker.getByRole("listitem")).toHaveCount(5);
+  await expect(picker.getByRole("button", { name: "用工作流" })).toHaveCount(0);
+});
 
 test("保存失败时撤回并说明原因", async ({ page }) => {
   await page.goto(url("unsaved"));

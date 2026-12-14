@@ -16,8 +16,10 @@ import {
   FolderGlyph,
   KanbanIcon,
   MessageCircleIcon,
+  WorkflowIcon,
 } from "../../../shared/ui/icons.tsx";
-import { statusText, type FollowUp } from "../followUps/state.ts";
+import { isStarted, statusText, type FollowUp } from "../followUps/state.ts";
+import type { WorkflowSource } from "../workflows/source.ts";
 import { SessionPicker } from "./SessionPicker.tsx";
 import {
   useIsReadonly,
@@ -109,7 +111,7 @@ export function Criteria({
 
 /** 主操作：每种状态下人最可能要做的那一件事。 */
 export function PrimaryActions({ item }: { readonly item: FollowUp }) {
-  const { engine, openSession } = useSupervisor();
+  const { engine, openSession, workflows } = useSupervisor();
   const run = useRun();
   const isReadonly = useIsReadonly();
   const button = (
@@ -146,14 +148,17 @@ export function PrimaryActions({ item }: { readonly item: FollowUp }) {
     case "running":
       return pause();
     case "attention": {
-      const { session } = item;
+      const { session, run: workflowRun } = item;
       return (
         <>
           {pause()}
-          {item.attention === "waiting" && session
-            ? button(item.isAsking ? "去回答" : "去处理", () =>
-                openSession(session),
-              )
+          {(item.attention === "waiting" || item.isStuck) &&
+          (session ?? workflowRun)
+            ? button(item.isAsking ? "去回答" : "去处理", () => {
+                if (session) return openSession(session);
+                openRun(workflows, workflowRun);
+                return Promise.resolve();
+              })
             : button(item.attention === "unsent" ? "重新发送" : "重试", () =>
                 engine.retry(item.id),
               )}
@@ -184,10 +189,32 @@ export function PrimaryActions({ item }: { readonly item: FollowUp }) {
   }
 }
 
+/** 打开工作流的这次运行；有会话在等人时直接到那个会话。 */
+export function openRun(workflows: WorkflowSource, run: FollowUp["run"]) {
+  if (run) workflows.current()?.open(run.project, run.runId);
+}
+
+/** 打开正在做这件事的会话或工作流运行。 */
 export function SessionButton({ item }: { readonly item: FollowUp }) {
-  const { openSession } = useSupervisor();
+  const { openSession, workflows } = useSupervisor();
   const run = useRun();
   const { session } = item;
+  if (item.run)
+    return (
+      <IconButton
+        iconSize="compact"
+        type="button"
+        aria-label="打开工作流"
+        {...hintTooltipProps("打开工作流")}
+        onClick={(event) => {
+          event.stopPropagation();
+          openRun(workflows, item.run);
+        }}
+        className={iconActionClass}
+      >
+        <WorkflowIcon className="ui-icon-14" />
+      </IconButton>
+    );
   if (!session) return null;
   return (
     <IconButton
@@ -261,7 +288,7 @@ export function ProjectPicker({ item }: { readonly item: FollowUp }) {
   );
 }
 
-/** 开始前写明用哪个会话，随时能换。 */
+/** 开始前写明用哪个会话或工作流，随时能换。 */
 export function ArrangementPicker({
   item,
   isField,
@@ -269,19 +296,20 @@ export function ArrangementPicker({
   readonly item: FollowUp;
   readonly isField?: boolean;
 }) {
-  const { engine, finder } = useSupervisor();
+  const { engine, finder, workflows } = useSupervisor();
   const run = useRun();
   const isReadonly = useIsReadonly();
+  const hasWorkflows = useStore(workflows.options, ({ length }) => length > 0);
   if (
-    !finder.isAvailable ||
-    item.session ||
+    (!finder.isAvailable && !hasWorkflows && !item.workflow) ||
+    isStarted(item) ||
     (item.status !== "proposed" && item.status !== "queued")
   )
     return null;
   return (
     <SessionPicker
       project={item.project}
-      value={item.arrangement ?? null}
+      value={item}
       exceptId={item.id}
       isField={isField}
       disabled={isReadonly}
@@ -290,8 +318,14 @@ export function ArrangementPicker({
         onChange: (references) =>
           void run(engine.edit(item.id, { references }, "user")),
       }}
-      onChange={(arrangement) =>
-        void run(engine.edit(item.id, { arrangement }, "user"))
+      onChange={({ arrangement, workflow }) =>
+        void run(
+          engine.edit(
+            item.id,
+            workflow ? { workflow } : { arrangement: arrangement ?? null },
+            "user",
+          ),
+        )
       }
     />
   );

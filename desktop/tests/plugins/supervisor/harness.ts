@@ -21,6 +21,13 @@ import type {
 } from "../../../src/plugins/host/types.ts";
 import type { SessionGroupsState } from "../../../src/plugins/project/service.ts";
 import { createFollowUpTools } from "../../../src/plugins/supervisor/agent/tools.ts";
+import type {
+  DelegatedOutcome,
+  DelegatedRun,
+  WorkflowDelegation,
+  WorkflowOption,
+} from "../../../src/plugins/workflow/types.ts";
+import { createWorkflowSource } from "../../../src/plugins/supervisor/workflows/source.ts";
 import { createFollowUpEngine } from "../../../src/plugins/supervisor/followUps/engine.ts";
 import {
   createFollowUpStore,
@@ -72,6 +79,75 @@ export const oldSession = (
   ...extra,
 });
 
+/** 工作流插件的替身：记下启动、继续和停止，运行的情况由用例给。 */
+export function fakeWorkflows() {
+  const options = createStore<readonly WorkflowOption[]>(() => [
+    {
+      workflowId: "dev",
+      entry: "full",
+      name: "轻量开发",
+      description: "设计、开发、检查",
+    },
+  ]);
+  const listeners = new Set<() => void>();
+  const runs = new Map<string, DelegatedRun>();
+  const started: Parameters<WorkflowDelegation["start"]>[0][] = [];
+  const resumed: string[] = [];
+  const stopped: string[] = [];
+  const openedRuns: string[] = [];
+  const control = {
+    startError: "",
+    warnings: [] as string[],
+    outcome: { text: "", evidence: "", reason: "" } as DelegatedOutcome,
+    /** 启动要等它。 */
+    gate: Promise.resolve(),
+  };
+  const delegate: WorkflowDelegation = {
+    options,
+    async start(request) {
+      started.push(request);
+      await control.gate;
+      if (control.startError) throw new Error(control.startError);
+      return { runId: `run-${started.length}`, warnings: control.warnings };
+    },
+    resume: (_project, runId) => {
+      if (runs.get(runId)?.kind === "gone")
+        return Promise.reject(new Error("这次运行的记录已经删除"));
+      resumed.push(runId);
+      return Promise.resolve();
+    },
+    stop: (runId) => {
+      stopped.push(runId);
+      return Promise.resolve();
+    },
+    open: (_project, runId) => void openedRuns.push(runId),
+    statusOf: (runId) => runs.get(runId),
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    outcome: () => Promise.resolve(control.outcome),
+  };
+  return {
+    delegate,
+    options,
+    control,
+    started,
+    resumed,
+    stopped,
+    openedRuns,
+    setRun(
+      runId: string,
+      kind: DelegatedRun["kind"],
+      step = "",
+      extra: Partial<DelegatedRun> = {},
+    ) {
+      runs.set(runId, { kind, step, label: "", sessionIds: [], ...extra });
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
 export function createHarness(
   options: {
     readonly saved?: string | null;
@@ -86,6 +162,7 @@ export function createHarness(
     /** 本机记录里的对话。 */
     readonly turns?: readonly SessionSnapshotTurnDigest[];
     readonly askTimeoutMs?: number;
+    readonly hasWorkflows?: boolean;
   } = {},
 ) {
   let saved = options.saved ?? null;
@@ -249,9 +326,13 @@ export function createHarness(
       commitsSince: () => Promise.resolve(options.commits ?? []),
     },
   });
+  const workflows = createWorkflowSource();
+  const workflow = fakeWorkflows();
+  if (options.hasWorkflows) workflows.attach(workflow.delegate);
   const engine = createFollowUpEngine({
     followUps,
     project,
+    workflows,
     blockedReason: finder.blockedReason,
     changesSince: finder.changesSince,
     agentId: () => "agent",
@@ -272,6 +353,7 @@ export function createHarness(
     engine,
     finder,
     consultant,
+    workflows,
     projects: () => [
       { path: web, name: "web" },
       { path: api, name: "api" },
@@ -282,6 +364,8 @@ export function createHarness(
   const item = (id: string): FollowUp => followUps.get(id)!;
   return {
     engine,
+    workflow,
+    workflows,
     finder,
     consultant,
     asked,

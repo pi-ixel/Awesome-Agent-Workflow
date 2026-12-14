@@ -3,6 +3,7 @@
  *
  * - 跟进项应用级保存，与看板待办分开，互相只存关联；
  * - 派发只由人点「开始」触发，Agent 没有派发的工具；
+ * - 工作流插件可有可无：有可用的工作流时，跟进项可以交给它做；
  * - 对话由看板插件提供，这里接上跟进项工具；看板抽屉和本页面是同一段对话。
  */
 import type { Context } from "cordis";
@@ -31,6 +32,7 @@ import {
   type FollowUp,
 } from "./followUps/state.ts";
 import type { SupervisorService } from "./service.ts";
+import { createWorkflowSource } from "./workflows/source.ts";
 import { SupervisorSidebar } from "./ui/SupervisorSidebar.tsx";
 import { SupervisorWorkspace } from "./ui/SupervisorWorkspace.tsx";
 import {
@@ -182,9 +184,18 @@ export function apply(ctx: Context) {
     git: host.git,
   });
 
+  const workflows = createWorkflowSource();
+  ctx.inject(["workflowUi"], (scoped) => {
+    scoped.effect(
+      () => workflows.attach(scoped.workflowUi.delegate),
+      "supervisor:workflows",
+    );
+  });
+
   const engine = createFollowUpEngine({
     followUps,
     project,
+    workflows,
     blockedReason: finder.blockedReason,
     changesSince: finder.changesSince,
     agentId: () =>
@@ -203,6 +214,10 @@ export function apply(ctx: Context) {
         },
         true,
       );
+    },
+    onRunStarted: async (item) => {
+      const task = taskOf(item.taskId);
+      if (task?.column === "todo") await taskBoard.move(task.id, "doing");
     },
     // 待办上还有别的没结束的跟进项时不动它。
     onCompleted: async (item) => {
@@ -287,6 +302,7 @@ export function apply(ctx: Context) {
     engine,
     finder,
     consultant,
+    workflows,
     projects: knownProjects,
     taskTitle: (id) => taskOf(id)?.title,
     onProposed: highlight,
@@ -422,6 +438,7 @@ export function apply(ctx: Context) {
     engine,
     finder,
     consultant,
+    workflows,
     project,
     taskBoard,
     openTask,

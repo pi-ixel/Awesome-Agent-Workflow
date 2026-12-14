@@ -7,7 +7,11 @@ import { beforeEach, expect, it, vi, type Mock } from "vitest";
 import type { SessionTurnEvent } from "../../../src/plugins/project/service.ts";
 import type {} from "../../../src/plugins/supervisor/service.ts";
 import type {} from "../../../src/plugins/taskBoard/service.ts";
+import type {} from "../../../src/plugins/workflow/service.ts";
 import { createTestDesktopRuntime } from "../../helpers/desktopRuntime.ts";
+import { installWorkbench as installWorkflowWorkbench } from "../../../src/plugins/workflow/index.ts";
+import { isSessionInView } from "../../../src/plugins/workflow/ui/workbench.tsx";
+import { workflowSummary } from "../workflow/helpers.ts";
 import { ended, settle, web } from "./harness.ts";
 
 beforeEach(() => {
@@ -26,6 +30,7 @@ async function withRuntime(
     readonly emit: (event: SessionTurnEvent) => void;
     readonly open: Mock;
   }) => Promise<void>,
+  prepare?: (ctx: Context) => void,
 ) {
   let ctx!: Context;
   let open!: Mock;
@@ -37,6 +42,7 @@ async function withRuntime(
     undefined,
     (context) => {
       ctx = context;
+      prepare?.(context);
       const { sessions, conversation } = context.project;
       open = vi.spyOn(sessions, "openPluginSession").mockResolvedValue({
         workspacePath: web,
@@ -151,6 +157,71 @@ it("F5 F6 待办删掉后跟进项照常；还有别的没结束时待办不动"
     await ctx.supervisor.complete(second);
     expect(items(ctx).every((item) => item.status === "done")).toBe(true);
   });
+});
+
+it("A13 用工作流做：在跟进项的项目里启动，待办进入进行中，不另开会话", async () => {
+  const start = vi.fn(() => Promise.resolve({ runId: "run-1" }));
+  await withRuntime(
+    async ({ ctx, open }) => {
+      // 工作流的界面部分比 Supervisor 后装。
+      await installWorkflowWorkbench(ctx);
+      await vi.waitFor(() =>
+        expect(ctx.workflowUi.delegate.options.getState()).toHaveLength(1),
+      );
+      const taskId = await ctx.taskBoard.create({
+        title: "加导出",
+        project: web,
+      });
+      const id = await ctx.supervisor.create(
+        {
+          title: "加导出",
+          project: web,
+          taskId,
+          workflow: { id: "aaw-dev", entry: "dev", name: "AAW 轻量开发" },
+        },
+        "user",
+      );
+      await ctx.supervisor.start(id);
+      await settle();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workflowId: "aaw-dev",
+          entry: "dev",
+          workspacePath: web,
+          inputs: { requirement: "加导出" },
+        }),
+        expect.anything(),
+      );
+      expect(items(ctx)[0]).toMatchObject({
+        status: "running",
+        run: { project: web, runId: "run-1" },
+      });
+      expect(taskIn(ctx, taskId)?.column).toBe("doing");
+      expect(open).not.toHaveBeenCalled();
+
+      // 人在 Supervisor 页时，工作流推进到下一步不切走界面。
+      ctx.workbench.navigation.getState().openSidebar(null);
+      expect(isSessionInView(ctx.workbench)).toBe(true);
+      ctx.supervisor.openFollowUp(id);
+      expect(isSessionInView(ctx.workbench)).toBe(false);
+    },
+    ({ workflow }) => {
+      vi.spyOn(workflow, "workflows").mockResolvedValue([workflowSummary()]);
+      vi.spyOn(workflow, "preflight").mockResolvedValue({
+        items: [
+          {
+            id: "a",
+            label: "Agent",
+            status: "pass",
+            message: "已就绪",
+            hint: "",
+          },
+        ],
+      });
+      vi.spyOn(workflow, "start").mockImplementation(start);
+    },
+  );
 });
 
 it("在页面上新建、修改、开始；角标是需要我的数量", async () => {

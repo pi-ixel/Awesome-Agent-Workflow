@@ -19,13 +19,16 @@ import {
 import {
   ChevronRightIcon,
   MessageCircleIcon,
+  WorkflowIcon,
   XIcon,
 } from "../../../shared/ui/icons.tsx";
 import {
+  isStarted,
   resultText,
   sameProject,
   type ArrangedSession,
   type FollowUp,
+  type Plan,
   type Reference,
 } from "../followUps/state.ts";
 import { SessionPicker, sessionFacts } from "./SessionPicker.tsx";
@@ -44,6 +47,7 @@ import {
   ProjectPicker,
   ProjectTag,
   StatusMark,
+  openRun,
 } from "./followUpParts.tsx";
 
 const fieldLabelClass = "text-ui-sm font-medium text-ink-soft";
@@ -73,7 +77,8 @@ export function FollowUpDetail({
 }: {
   readonly item: FollowUp | undefined;
 }) {
-  const { store, engine, finder } = useSupervisor();
+  const { store, engine, finder, workflows } = useSupervisor();
+  const hasWorkflows = useStore(workflows.options, ({ length }) => length > 0);
   const run = useRun();
   const projects = useProjects();
   const isReadonly = useIsReadonly();
@@ -83,9 +88,11 @@ export function FollowUpDetail({
   const [project, setProject] = useState(
     () => store.getState().handed?.project ?? null,
   );
-  const [arrangement, setArrangement] = useState(
-    () => store.getState().handed?.session ?? null,
-  );
+  const [plan, setPlan] = useState<Plan>(() => {
+    const session = store.getState().handed?.session;
+    return session ? { arrangement: session } : {};
+  });
+  const { arrangement } = plan;
   const [references, setReferences] = useState<readonly Reference[]>([]);
   const [isCreating, setCreating] = useState(false);
   const canEdit =
@@ -109,7 +116,7 @@ export function FollowUpDetail({
     let id = "";
     const isSaved = await run(
       engine
-        .create({ ...draft, title, project, arrangement, references }, "user")
+        .create({ ...draft, ...plan, title, project, references }, "user")
         .then((created) => {
           id = created;
         }),
@@ -201,33 +208,35 @@ export function FollowUpDetail({
                       setProject(path);
                       // 旧会话只能在它自己的项目里接着用。
                       if (
-                        !sameProject(arrangement?.workspacePath ?? null, path)
+                        arrangement &&
+                        !sameProject(arrangement.workspacePath, path)
                       )
-                        setArrangement(null);
+                        setPlan({});
                     }}
                   />
-                ) : item.session && item.project ? (
+                ) : isStarted(item) && item.project ? (
                   <ProjectTag path={item.project} />
                 ) : (
                   <ProjectPicker item={item} />
                 )}
               </div>
-              {!item && finder.isAvailable && (
+              {!item && (finder.isAvailable || hasWorkflows) && (
                 <ArrangementField>
                   <SessionPicker
                     isField
                     project={project}
-                    value={arrangement}
+                    value={plan}
                     references={{ value: references, onChange: setReferences }}
-                    onChange={(session) => {
-                      setArrangement(session);
-                      if (session) setProject(session.workspacePath);
+                    onChange={(next) => {
+                      setPlan(next);
+                      if (next.arrangement)
+                        setProject(next.arrangement.workspacePath);
                     }}
                   />
                   {arrangement && <ArrangedFacts session={arrangement} />}
                 </ArrangementField>
               )}
-              {item && !item.session && <Arrangement item={item} />}
+              {item && !isStarted(item) && <Arrangement item={item} />}
               <References
                 value={item ? (item.references ?? []) : references}
                 onChange={
@@ -323,7 +332,7 @@ function Situation({ item }: { readonly item: FollowUp }) {
   );
 }
 
-/** 开始前：用哪个会话、为什么，以及它现在的情况。 */
+/** 开始前：用哪个会话或工作流、为什么，以及它现在的情况。 */
 function Arrangement({ item }: { readonly item: FollowUp }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -431,9 +440,9 @@ function References({
   );
 }
 
-/** 来由、会话和过程。 */
+/** 来由、会话或工作流，以及过程。 */
 function History({ item }: { readonly item: FollowUp }) {
-  const { openSession } = useSupervisor();
+  const { openSession, workflows } = useSupervisor();
   const run = useRun();
   const projects = useProjects();
   const { session } = item;
@@ -442,7 +451,7 @@ function History({ item }: { readonly item: FollowUp }) {
       <Field label="来由">
         <ReadText>
           {item.origin}
-          {item.session && item.reason && `\n${item.reason}`}
+          {isStarted(item) && item.reason && `\n${item.reason}`}
         </ReadText>
       </Field>
       {session && (
@@ -459,6 +468,23 @@ function History({ item }: { readonly item: FollowUp }) {
             </span>
             <span className="text-ui-caption text-ink-mute">
               {projects.name(session.workspacePath)}
+            </span>
+            <ChevronRightIcon className="ui-icon-14 text-ink-mute" />
+          </NavigationRow>
+        </Field>
+      )}
+      {item.run && (
+        <Field label="工作流">
+          <NavigationRow
+            onClick={() => openRun(workflows, item.run)}
+            className="rounded-panel border border-line"
+          >
+            <WorkflowIcon className="ui-icon-16 shrink-0 text-ink-mute" />
+            <span className="min-w-0 flex-1 truncate text-ui-base">
+              {item.workflow?.name ?? item.title}
+            </span>
+            <span className="text-ui-caption text-ink-mute">
+              {projects.name(item.run.project)}
             </span>
             <ChevronRightIcon className="ui-icon-14 text-ink-mute" />
           </NavigationRow>

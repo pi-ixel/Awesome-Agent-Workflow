@@ -1,5 +1,6 @@
-/** 安排：新建会话、接着用一个旧会话，或从它分出一个。平时只占一行，点开后搜索和选择。 */
+/** 安排：新建会话、接着用一个旧会话、从它分出一个，或用工作流。平时只占一行，点开后选择。 */
 import { useEffect, useId, useRef, useState } from "react";
+import { useStore } from "zustand";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { formatAgo } from "../../../shared/relativeTime.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -21,7 +22,12 @@ import {
   MessageCirclePlusIcon,
   WorkflowIcon,
 } from "../../../shared/ui/icons.tsx";
-import { sameArrangement, type ArrangedSession } from "../followUps/state.ts";
+import {
+  samePlan,
+  type ArrangedSession,
+  type ArrangedWorkflow,
+  type Plan,
+} from "../followUps/state.ts";
 import { toArranged, type SessionCandidate } from "../sessions/finder.ts";
 import { SessionAsk, type ReferenceSelection } from "./SessionAsk.tsx";
 import { useProjects, useRun, useSupervisor } from "./supervisorHooks.ts";
@@ -39,7 +45,7 @@ export const sessionFacts = (session: SessionCandidate): readonly string[] => [
 
 export function SessionPicker({
   project,
-  value,
+  value: { arrangement: value, workflow },
   exceptId,
   disabled = false,
   isField = false,
@@ -48,15 +54,17 @@ export function SessionPicker({
 }: {
   /** 只列这个项目的会话；还没选项目时列出全部。 */
   readonly project: string | null;
-  readonly value: ArrangedSession | null;
+  /** 都没有时是新建会话。 */
+  readonly value: Plan;
   readonly exceptId?: string;
   readonly disabled?: boolean;
   /** 在表单里时画成输入项；默认是卡片上的一行小字。 */
   readonly isField?: boolean;
   /** 问会话得到的回答加到哪里。 */
   readonly references: ReferenceSelection;
-  readonly onChange: (session: ArrangedSession | null) => void;
+  readonly onChange: (plan: Plan) => void;
 }) {
+  const { finder } = useSupervisor();
   const [isOpen, setOpen] = useState(false);
   const panelId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -80,15 +88,17 @@ export function SessionPicker({
     setOpen(false);
     triggerRef.current?.focus();
   };
-  const choose = (session: ArrangedSession | null) => {
+  const choose = (plan: Plan) => {
     close();
-    if (!sameArrangement(session, value)) onChange(session);
+    if (!samePlan(plan, { arrangement: value, workflow })) onChange(plan);
   };
-  const Icon = !value
-    ? MessageCirclePlusIcon
-    : value.isFork
-      ? ForkArrowIcon
-      : MessageCircleIcon;
+  const Icon = workflow
+    ? WorkflowIcon
+    : !value
+      ? MessageCirclePlusIcon
+      : value.isFork
+        ? ForkArrowIcon
+        : MessageCircleIcon;
   return (
     <div
       ref={containerRef}
@@ -105,25 +115,31 @@ export function SessionPicker({
         layout="compound"
         ref={triggerRef}
         aria-label={
-          value
-            ? `${value.isFork ? "从会话分出" : "接着用会话"}：${value.title}`
-            : "新建会话"
+          workflow
+            ? `用工作流：${workflow.name}`
+            : value
+              ? `${value.isFork ? "从会话分出" : "接着用会话"}：${value.title}`
+              : "新建会话"
         }
         aria-expanded={isOpen}
         aria-controls={isOpen ? panelId : undefined}
         disabled={disabled}
         {...hintTooltipProps(
-          value
-            ? value.isFork
-              ? "从这个会话分出新会话"
-              : "接着用这个会话"
-            : "换成旧会话",
+          workflow
+            ? "用这个工作流"
+            : value
+              ? value.isFork
+                ? "从这个会话分出新会话"
+                : "接着用这个会话"
+              : "换一种安排",
         )}
         onClick={() => setOpen(!isOpen)}
         className={`items-center gap-1 ${isField ? "min-h-7 border border-line-strong bg-surface px-2.5 py-1 text-ui-sm text-ink enabled:hover:border-ink-faint" : "min-h-6 px-1.5 text-ui-caption text-ink-soft enabled:hover:bg-surface-hover enabled:hover:text-ink"}`}
       >
         <Icon className="ui-icon-12 shrink-0 text-ink-mute" />
-        <span className="min-w-0 truncate">{value?.title ?? "新建会话"}</span>
+        <span className="min-w-0 truncate">
+          {workflow?.name ?? value?.title ?? "新建会话"}
+        </span>
         {value?.updatedAt && (
           <span className="shrink-0 text-ink-mute">
             · {formatAgo(value.updatedAt)}
@@ -141,19 +157,88 @@ export function SessionPicker({
               : undefined
           }
           role="group"
-          aria-label="选择会话"
+          aria-label="选择安排"
           className="absolute z-40 flex w-[26rem] flex-col overflow-hidden rounded-popover border border-line-strong bg-surface p-1.5 text-ink shadow-floating selection-popup"
         >
-          <SessionChoices
-            project={project}
-            value={value}
-            exceptId={exceptId}
-            references={references}
-            onChoose={choose}
+          <NavigationRow
+            aria-pressed={!value && !workflow}
+            className="shrink-0"
+            onClick={() => choose({})}
+          >
+            <MessageCirclePlusIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+            新建会话
+          </NavigationRow>
+          <WorkflowChoices
+            value={workflow}
+            onChoose={(next) => choose({ workflow: next })}
           />
+          {finder.isAvailable && (
+            <SessionChoices
+              project={project}
+              value={value}
+              exceptId={exceptId}
+              references={references}
+              onChoose={(arrangement) => choose({ arrangement })}
+            />
+          )}
         </div>
       )}
     </div>
+  );
+}
+
+/** 可用的工作流，平时收成一行；一个都没有时不出现。 */
+function WorkflowChoices({
+  value,
+  onChoose,
+}: {
+  readonly value: ArrangedWorkflow | undefined;
+  readonly onChoose: (workflow: ArrangedWorkflow) => void;
+}) {
+  const { workflows } = useSupervisor();
+  const options = useStore(workflows.options);
+  const [isOpen, setOpen] = useState(Boolean(value));
+  if (!options.length) return null;
+  return (
+    <>
+      <NavigationRow
+        aria-expanded={isOpen}
+        className="shrink-0"
+        onClick={() => setOpen(!isOpen)}
+      >
+        <WorkflowIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+        <span className="min-w-0 flex-1">用工作流</span>
+        <ChevronDownIcon
+          className={`ui-icon-12 shrink-0 text-ink-faint transition-transform ${isOpen ? "rotate-180" : ""}`}
+        />
+      </NavigationRow>
+      {isOpen && (
+        <ul
+          aria-label="工作流"
+          className="flex max-h-44 shrink-0 flex-col overflow-y-auto pl-5"
+        >
+          {options.map(({ workflowId, entry, name, description }) => (
+            <li key={`${workflowId}/${entry}`}>
+              <NavigationRow
+                layout="choice"
+                aria-pressed={value?.id === workflowId && value.entry === entry}
+                onClick={() => onChoose({ id: workflowId, entry, name })}
+                className="flex-col !gap-0.5"
+              >
+                <span className="w-full truncate text-ui-sm text-ink">
+                  {name}
+                </span>
+                {description && (
+                  <span className="line-clamp-2 text-ui-caption text-ink-mute">
+                    {description}
+                  </span>
+                )}
+              </NavigationRow>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -165,10 +250,10 @@ function SessionChoices({
   onChoose,
 }: {
   readonly project: string | null;
-  readonly value: ArrangedSession | null;
+  readonly value: ArrangedSession | undefined;
   readonly exceptId: string | undefined;
   readonly references: ReferenceSelection;
-  readonly onChoose: (session: ArrangedSession | null) => void;
+  readonly onChoose: (session: ArrangedSession) => void;
 }) {
   const { finder } = useSupervisor();
   const [query, setQuery] = useState("");
@@ -200,14 +285,6 @@ function SessionChoices({
   }, [finder, query, project, exceptId]);
   return (
     <>
-      <NavigationRow
-        aria-pressed={value === null}
-        className="shrink-0"
-        onClick={() => onChoose(null)}
-      >
-        <MessageCirclePlusIcon className="ui-icon-14 shrink-0 text-ink-mute" />
-        新建会话
-      </NavigationRow>
       <PageFilterSearch
         compact
         label="搜索会话"
@@ -243,7 +320,7 @@ function SessionChoices({
               <Choice
                 session={session}
                 isSelected={
-                  session.sessionId === value?.sessionId && !value.isFork
+                  session.sessionId === value?.sessionId && !value?.isFork
                 }
                 isForkSelected={
                   session.sessionId === value?.sessionId &&
