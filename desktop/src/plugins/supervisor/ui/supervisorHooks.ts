@@ -14,6 +14,7 @@ import { basenameOf } from "../../../shared/workspaceText.ts";
 import type { ProjectService } from "../../project/service.ts";
 import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { FollowUpEngine } from "../followUps/engine.ts";
+import type { Consultant } from "../sessions/consult.ts";
 import type { SessionFinder } from "../sessions/finder.ts";
 import type {
   ArrangedSession,
@@ -26,6 +27,7 @@ export interface SupervisorUi {
   readonly store: StoreApi<FollowUpState>;
   readonly engine: FollowUpEngine;
   readonly finder: SessionFinder;
+  readonly consultant: Consultant;
   readonly project: ProjectService;
   readonly taskBoard: Pick<TaskBoardService, "store" | "SupervisorChat">;
   readonly openSession: (session: FollowUpSession) => Promise<void>;

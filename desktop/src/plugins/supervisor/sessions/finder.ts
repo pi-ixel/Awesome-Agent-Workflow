@@ -52,6 +52,8 @@ export interface SessionFinderDeps {
   readonly project: Pick<ProjectService, "sessions">;
   readonly projects: () => readonly { readonly path: string }[];
   readonly items: () => readonly FollowUp[];
+  /** 提问用的临时副本，不算会话。 */
+  readonly isCopy?: (sessionId: string) => boolean;
   readonly agent: (
     agentId: string,
   ) => { readonly key: string; readonly name: string } | null;
@@ -197,7 +199,9 @@ export function createSessionFinder(deps: SessionFinderDeps) {
     );
     const known = hits.flatMap((hit) => {
       const workspacePath = paths.get(hit.project);
-      return workspacePath ? [{ hit, workspacePath }] : [];
+      return workspacePath && !deps.isCopy?.(hit.sessionId)
+        ? [{ hit, workspacePath }]
+        : [];
     });
     const dirty = await uncommittedByRoot(
       new Set(

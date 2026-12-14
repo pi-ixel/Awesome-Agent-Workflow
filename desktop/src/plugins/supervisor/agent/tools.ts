@@ -12,6 +12,7 @@ import type {
 import type { SessionToolProvider } from "../../project/service.ts";
 import type { BoundTools, ToolRunner } from "../../taskBoard/types.ts";
 import type { FollowUpEngine, FollowUpPatch } from "../followUps/engine.ts";
+import { toReference, type Consultant } from "../sessions/consult.ts";
 import {
   toArranged,
   type SessionCandidate,
@@ -25,6 +26,7 @@ import {
   statusText,
   type FollowUp,
   type FollowUpStore,
+  type Reference,
 } from "../followUps/state.ts";
 
 export interface KnownProject {
@@ -57,16 +59,20 @@ function resolveProject(
 const clock = (at: number) =>
   new Date(at).toLocaleString("zh-CN", { hour12: false });
 
+/** 工具调用本身最多等 30 秒，留出余量。 */
+const askWaitMs = 20_000;
+
 export function createFollowUpTools(deps: {
   readonly followUps: FollowUpStore;
   readonly engine: FollowUpEngine;
   readonly finder: Pick<SessionFinder, "find" | "get">;
+  readonly consultant: Pick<Consultant, "ask" | "get" | "wait" | "assign">;
   readonly projects: () => readonly KnownProject[];
   readonly taskTitle: (taskId: string) => string | undefined;
   /** 建好后在界面上标出来。 */
   readonly onProposed?: (id: string) => void;
 }) {
-  const { followUps, engine, finder } = deps;
+  const { followUps, engine, finder, consultant } = deps;
   const items = () => followUps.store.getState().items;
   const projectName = (path: string | null) =>
     path === null
@@ -130,6 +136,10 @@ export function createFollowUpTools(deps: {
       `项目：${projectName(item.project)}`,
       `安排：${arrangementText(item.arrangement)}`,
       `安排理由：${item.reason || "（无）"}`,
+      ...(item.references ?? []).map(
+        ({ session, question, answer }) =>
+          `参考（来自「${session.title}」）：问：${question}；答：${answer}`,
+      ),
       `来由：${item.origin}`,
       ...(progress(item) ? [progress(item)] : []),
       ...(item.result?.evidence ? [`证据：${item.result.evidence}`] : []),
@@ -219,10 +229,61 @@ export function createFollowUpTools(deps: {
     return toArranged(found, isFork);
   }
 
+  async function askSession(
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<string> {
+    const sessionId = text(args.sessionId);
+    const found = await finder.get(sessionId);
+    if (!found)
+      throw new Error(`没有找到会话 ${sessionId}，请用 session_find 重新查找`);
+    const followUpId = text(args.followUpId) || null;
+    if (followUpId) find(followUpId);
+    const id = consultant.ask({
+      session: toArranged(found),
+      question: text(args.question),
+      by: "supervisor",
+      followUpId,
+    });
+    return `已向「${found.title}」的副本提问，用 session_ask_result 取回答。\n提问 ID：${id}`;
+  }
+
+  async function askResult(
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<string> {
+    const asked = await consultant.wait(text(args.id), askWaitMs);
+    if (!asked) throw new Error(`没有找到这次提问：${text(args.id)}`);
+    if (asked.status === "asking")
+      return "还在回答，过一会儿再用 session_ask_result 取。";
+    if (asked.status === "failed")
+      return `没有得到回答：${asked.note}。会话记录里也没有找到相关内容。`;
+    return [
+      asked.source === "record"
+        ? `没能直接问到（${asked.note}），以下来自会话记录：`
+        : `「${asked.session.title}」的回答：`,
+      asked.answer,
+      "",
+      `这是它当时知道的情况，不一定还对。要带给执行的会话时，把提问 ID ${asked.id} 写进 references，不用抄进 goal。`,
+    ].join("\n");
+  }
+
+  function referencesOf(value: unknown): readonly Reference[] {
+    if (!Array.isArray(value)) return [];
+    return [...new Set(value.map(text))].filter(Boolean).map((id) => {
+      const asked = consultant.get(id);
+      if (asked?.status !== "answered")
+        throw new Error(`这次提问没有可用的回答：${id}`);
+      return toReference(asked);
+    });
+  }
+
   const runChatTool: ToolRunner = async (name, args) => {
     switch (name) {
       case "session_find":
         return findSessions(args);
+      case "session_ask":
+        return askSession(args);
+      case "session_ask_result":
+        return askResult(args);
       case "follow_up_list":
         return list(args);
       case "follow_up_get":
@@ -243,6 +304,7 @@ export function createFollowUpTools(deps: {
           throw new Error(
             `「${arrangement.title}」属于项目「${projectName(arrangement.workspacePath)}」，不能用来做别的项目的事`,
           );
+        const references = referencesOf(args.references);
         const request = text(args.request);
         const id = await engine.create(
           {
@@ -251,12 +313,15 @@ export function createFollowUpTools(deps: {
             criteria: text(args.criteria),
             project,
             arrangement,
+            references,
             reason: text(args.reason),
             origin: request ? `你说：${request}` : "Supervisor 建议",
             taskId,
           },
           "supervisor",
         );
+        for (const asked of consultant.assign(id))
+          await engine.noteAsked(id, asked);
         deps.onProposed?.(id);
         return `「${text(args.title)}」等用户确认。${project ? "" : "还没有项目，请问用户放在哪个项目，或让用户在跟进项上选择。"}\n跟进项 ID：${id}`;
       }
@@ -278,6 +343,14 @@ export function createFollowUpTools(deps: {
             sessionId.toLowerCase() === "none"
               ? null
               : await arrange(sessionId, args.fork === true, item.id);
+        if (args.references !== undefined) {
+          const added = referencesOf(args.references);
+          const ids = new Set(added.map((entry) => entry.id));
+          patch.references = [
+            ...(item.references ?? []).filter((entry) => !ids.has(entry.id)),
+            ...added,
+          ];
+        }
         await engine.edit(item.id, patch, "supervisor");
         return `已修改跟进项「${find(item.id).title}」，等用户确认。`;
       }

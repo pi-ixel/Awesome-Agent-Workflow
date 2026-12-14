@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Callout } from "../../../shared/ui/Callout.tsx";
+import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
@@ -25,6 +26,7 @@ import {
   sameProject,
   type ArrangedSession,
   type FollowUp,
+  type Reference,
 } from "../followUps/state.ts";
 import { SessionPicker, sessionFacts } from "./SessionPicker.tsx";
 import {
@@ -84,6 +86,7 @@ export function FollowUpDetail({
   const [arrangement, setArrangement] = useState(
     () => store.getState().handed?.session ?? null,
   );
+  const [references, setReferences] = useState<readonly Reference[]>([]);
   const [isCreating, setCreating] = useState(false);
   const canEdit =
     !isReadonly &&
@@ -106,7 +109,7 @@ export function FollowUpDetail({
     let id = "";
     const isSaved = await run(
       engine
-        .create({ ...draft, title, project, arrangement }, "user")
+        .create({ ...draft, title, project, arrangement, references }, "user")
         .then((created) => {
           id = created;
         }),
@@ -215,6 +218,7 @@ export function FollowUpDetail({
                     isField
                     project={project}
                     value={arrangement}
+                    references={{ value: references, onChange: setReferences }}
                     onChange={(session) => {
                       setArrangement(session);
                       if (session) setProject(session.workspacePath);
@@ -224,6 +228,17 @@ export function FollowUpDetail({
                 </ArrangementField>
               )}
               {item && !item.session && <Arrangement item={item} />}
+              <References
+                value={item ? (item.references ?? []) : references}
+                onChange={
+                  item
+                    ? (next) =>
+                        void run(
+                          engine.edit(item.id, { references: next }, "user"),
+                        )
+                    : setReferences
+                }
+              />
             </>
           ) : (
             item && (
@@ -244,6 +259,7 @@ export function FollowUpDetail({
                     </ReadText>
                   </Field>
                 )}
+                <References value={item.references ?? []} />
               </>
             )
           )}
@@ -349,6 +365,72 @@ function ArrangedFacts({ session }: { readonly session: ArrangedSession }) {
   ) : null;
 }
 
+/** 带给执行会话的结论，以及它出自哪里；开始前可以去掉。 */
+function References({
+  value,
+  onChange,
+}: {
+  readonly value: readonly Reference[];
+  readonly onChange?: (references: readonly Reference[]) => void;
+}) {
+  const { openArranged } = useSupervisor();
+  const run = useRun();
+  if (!value.length) return null;
+  return (
+    <Field label="参考">
+      <ul
+        aria-label="参考"
+        className="flex flex-col divide-y divide-line rounded-panel border border-line"
+      >
+        {value.map((reference) => (
+          <li
+            key={reference.id}
+            className="flex flex-col gap-1 px-3 py-2 text-ui-sm"
+          >
+            <div className="flex items-start gap-2">
+              <p className="min-w-0 flex-1 font-medium text-ink-soft [overflow-wrap:anywhere]">
+                {reference.question}
+              </p>
+              {onChange && (
+                <IconButton
+                  iconSize="compact"
+                  type="button"
+                  aria-label={`移除参考：${reference.question}`}
+                  {...hintTooltipProps("移除")}
+                  onClick={() =>
+                    onChange(value.filter(({ id }) => id !== reference.id))
+                  }
+                  className={`flex shrink-0 items-center justify-center rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`}
+                >
+                  <XIcon className="ui-icon-14" />
+                </IconButton>
+              )}
+            </div>
+            <p className="max-h-48 overflow-y-auto whitespace-pre-line text-ink [overflow-wrap:anywhere]">
+              {reference.answer}
+            </p>
+            <NavigationRow
+              layout="compound"
+              aria-label={`打开会话：${reference.session.title}`}
+              onClick={() => void run(openArranged(reference.session))}
+              className="-ml-1.5 w-fit max-w-full items-center gap-1 px-1.5 text-ui-caption text-ink-mute enabled:hover:bg-surface-hover enabled:hover:text-ink"
+            >
+              <MessageCircleIcon className="ui-icon-12 shrink-0" />
+              <span className="min-w-0 truncate">
+                {reference.session.title}
+              </span>
+              <span className="shrink-0">
+                {reference.source === "record" && "的记录 "}·{" "}
+                {time(reference.at)}
+              </span>
+            </NavigationRow>
+          </li>
+        ))}
+      </ul>
+    </Field>
+  );
+}
+
 /** 来由、会话和过程。 */
 function History({ item }: { readonly item: FollowUp }) {
   const { openSession } = useSupervisor();
@@ -389,7 +471,7 @@ function History({ item }: { readonly item: FollowUp }) {
               <span className="shrink-0 text-ui-caption text-ink-mute tabular-nums">
                 {time(entry.at)}
               </span>
-              <span className="min-w-0 [overflow-wrap:anywhere] text-ink-soft">
+              <span className="min-w-0 [overflow-wrap:anywhere] whitespace-pre-line text-ink-soft">
                 {/* 结果和证据已经写在上面，不重复。 */}
                 {item.result?.isReported &&
                 entry.text === resultText(item.result)

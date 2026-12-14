@@ -67,6 +67,7 @@ export const {
   refreshModels,
   forkSession,
   forkPluginSession,
+  askSessionCopy,
   closeProjectRuntime,
   findSessionRuntime,
   closeSessionRuntime,

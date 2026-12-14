@@ -653,7 +653,9 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
 
       default:
         if (
-          (name.startsWith("follow_up_") || name === "session_find") &&
+          (name.startsWith("follow_up_") ||
+            name === "session_find" ||
+            name.startsWith("session_ask")) &&
           deps.runFollowUpTool
         )
           return deps.runFollowUpTool(name, args);

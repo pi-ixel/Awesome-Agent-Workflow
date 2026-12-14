@@ -11,7 +11,12 @@ import { createTestDesktopRuntime } from "../../helpers/desktopRuntime.ts";
 import { ended, settle, web } from "./harness.ts";
 
 beforeEach(() => {
-  for (const key of ["task-board.v1", "supervisor.v1", "supervisor-view.v1"])
+  for (const key of [
+    "task-board.v1",
+    "supervisor.v1",
+    "supervisor-view.v1",
+    "supervisor-copies.v1",
+  ])
     localStorage.removeItem(`aaw-desktop/${key}`);
 });
 
@@ -212,4 +217,29 @@ it("F3 看板抽屉和 Supervisor 页面是同一段对话", async () => {
     ).toBeInTheDocument();
     page.unmount();
   });
+});
+
+it("D6 上次没来得及删的提问副本，启动后仍不出现在会话列表", async () => {
+  const copy = { workspacePath: web, agentKey: "agent", sessionId: "copy" };
+  localStorage.setItem(
+    "aaw-desktop/supervisor-copies.v1",
+    JSON.stringify([copy, { sessionId: 1 }]),
+  );
+  let exclude!: Mock;
+  const runtime = createTestDesktopRuntime(
+    { attachPreloading: () => () => {}, close: async () => {} },
+    undefined,
+    (context) => {
+      exclude = vi.spyOn(
+        context.project.sessions,
+        "excludeSessionsFromCatalog",
+      );
+    },
+  );
+  try {
+    await runtime.ready;
+    expect(exclude).toHaveBeenCalledWith([copy]);
+  } finally {
+    await runtime.shutdown();
+  }
 });

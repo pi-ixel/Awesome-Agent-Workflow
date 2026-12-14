@@ -19,6 +19,18 @@ import type { PermissionOption, PermissionOptionKind } from "../../acpRuntime/ty
 import type { RequestPermissionOutcome } from "../../../contracts/acp/protocol.ts";
 import type { ApprovalMode } from "../types.ts";
 
+/** 不经人直接拒绝（只读副本用）；Agent 没给拒绝选项时按取消处理。 */
+export function rejectPermission(
+  options: readonly PermissionOption[],
+): RequestPermissionOutcome {
+  const option = options.find(
+    ({ kind }) => kind === "reject_once" || kind === "reject_always",
+  );
+  return option
+    ? { outcome: "selected", optionId: option.optionId }
+    : { outcome: "cancelled" };
+}
+
 /** 各模式自动应答时依次尝试的选项 kind 白名单。 */
 const AUTO_KINDS: Readonly<
   Record<Exclude<ApprovalMode, "ask">, readonly PermissionOptionKind[]>

@@ -534,6 +534,31 @@ fn follow_up_tools() -> Vec<Value> {
             "annotations": {"readOnlyHint": true},
         }),
         json!({
+            "name": "session_ask",
+            "description": "向一个旧会话问一件它知道的事，例如当时为什么这么设计。问的是它的临时副本，原会话不受影响；问不成时改为查阅它的记录。同一件事最多问 3 次。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sessionId": {"type": "string", "description": "问哪个会话，来自 session_find，不限项目"},
+                    "question": {"type": "string", "description": "一个具体的问题，单看也明白说的是什么"},
+                    "followUpId": {"type": "string", "description": "为已有的哪条跟进项问；还没整理成跟进项时留空"},
+                },
+                "required": ["sessionId", "question"],
+            },
+        }),
+        json!({
+            "name": "session_ask_result",
+            "description": "取 session_ask 的回答。会等一小会儿；还没答完时会说明，过一会儿再取。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "提问 ID"},
+                },
+                "required": ["id"],
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
             "name": "follow_up_list",
             "description": "列出跟进项：名称、状态、项目、最新进展或结果。回答「手上有什么、做到哪了」之前先调用。",
             "inputSchema": {
@@ -570,6 +595,7 @@ fn follow_up_tools() -> Vec<Value> {
                     "request": {"type": "string", "description": "用户的原话"},
                     "sessionId": {"type": "string", "description": "用哪个旧会话，来自 session_find；留空则新建会话"},
                     "fork": {"type": "boolean", "description": "默认 false，在原会话里接着做；true 则从它分出一个带着背景的新会话来做，原会话保持原样"},
+                    "references": {"type": "array", "items": {"type": "string"}, "description": "带给执行会话的参考：session_ask 的提问 ID（可选）"},
                     "taskId": {"type": "string", "description": "对应的看板任务 ID（可选）"},
                 },
                 "required": ["title", "goal", "criteria", "request"],
@@ -589,6 +615,7 @@ fn follow_up_tools() -> Vec<Value> {
                     "reason": {"type": "string", "description": "安排理由"},
                     "sessionId": {"type": "string", "description": "改用哪个旧会话，来自 session_find；传 none 改成新建会话"},
                     "fork": {"type": "boolean", "description": "true 从旧会话分出新会话来做，false 在原会话里接着做"},
+                    "references": {"type": "array", "items": {"type": "string"}, "description": "再加几条参考：session_ask 的提问 ID"},
                 },
                 "required": ["id"],
             },
@@ -701,6 +728,8 @@ mod tests {
                 "board_move_task",
                 "board_dispatch_task",
                 "session_find",
+                "session_ask",
+                "session_ask_result",
                 "follow_up_list",
                 "follow_up_get",
                 "follow_up_propose",

@@ -9,6 +9,7 @@ import { createBoard } from "../../src/plugins/taskBoard/board/state.ts";
 import { AssistantPane } from "../../src/plugins/taskBoard/assistant/AssistantPane.tsx";
 import { createAssistantController } from "../../src/plugins/taskBoard/assistant/session.ts";
 import { createFollowUpEngine } from "../../src/plugins/supervisor/followUps/engine.ts";
+import { createConsultant } from "../../src/plugins/supervisor/sessions/consult.ts";
 import { createSessionFinder } from "../../src/plugins/supervisor/sessions/finder.ts";
 import { pathKey } from "../../src/shared/panelPaths.ts";
 import type { SessionSearchHit } from "../../src/plugins/host/types.ts";
@@ -208,6 +209,18 @@ const project = {
       }),
     forkPluginSession: () =>
       Promise.reject(new Error("当前 Agent 不支持会话分支")),
+    askSessionCopy: ({ sessionId }: { readonly sessionId: string }) =>
+      sessionId === "h-busy"
+        ? Promise.reject(new Error("原会话正在运行"))
+        : new Promise((resolve) =>
+            setTimeout(
+              () =>
+                resolve(
+                  "提交接口在网关超时后会自动重试，所以按订单号去重，第二次直接返回第一次的结果。\n当时没有覆盖换设备重复提交的情况。",
+                ),
+              300,
+            ),
+          ),
     pluginSessionReady: () => Promise.resolve(),
     closePluginSession: () => Promise.resolve(),
     watchTurns: () => () => {},
@@ -331,6 +344,20 @@ const engine = createFollowUpEngine({
   agentId: () => "chrys",
   isExiting: () => false,
 });
+const consultant = createConsultant({
+  project,
+  readTurns: () =>
+    Promise.resolve([
+      {
+        turn: 4,
+        user: "登录接口为什么要重试",
+        assistant: "令牌过期时第一次请求会失败，所以先刷新令牌再重试一次。",
+        toolCount: 0,
+        failedTools: 0,
+        editedFiles: [],
+      },
+    ]),
+});
 if (params.has("detail"))
   followUps.store.setState({ detail: params.get("detail") });
 
@@ -347,6 +374,7 @@ createRoot(document.getElementById("root")!).render(
       store: followUps.store,
       engine,
       finder,
+      consultant,
       openArranged: ({ sessionId }) => {
         opened.push(sessionId);
         return Promise.resolve();

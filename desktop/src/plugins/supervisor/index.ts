@@ -16,7 +16,9 @@ import { createSnapshotView } from "../../shared/state/readonlySnapshot.ts";
 import { basenameOf } from "../../shared/workspaceText.ts";
 import { BotIcon } from "../../shared/ui/icons.tsx";
 import { readSessionContext } from "./sessions/context.ts";
+import { createConsultant } from "./sessions/consult.ts";
 import { createSessionFinder, toArranged } from "./sessions/finder.ts";
+import type { SessionSnapshotTurnDigest } from "../host/types.ts";
 import type { TaskFollowUp, TaskSupervisor } from "../taskBoard/types.ts";
 import { createFollowUpTools, type KnownProject } from "./agent/tools.ts";
 import { createFollowUpEngine } from "./followUps/engine.ts";
@@ -40,9 +42,36 @@ export const name = "supervisor";
 export const inject = ["host", "project", "agents", "workbench", "taskBoard"];
 
 const storageKey = "aaw-desktop/supervisor.v1";
+/** 提问用的临时副本：有的 Agent 删不掉，记下来一直不显示。 */
+const copiesKey = "aaw-desktop/supervisor-copies.v1";
 const viewKey = "aaw-desktop/supervisor-view.v1";
 const section = "supervisor";
 const highlightMs = 2400;
+
+const recordPages = 5;
+
+interface SessionCopy {
+  readonly workspacePath: string;
+  readonly agentKey: string;
+  readonly sessionId: string;
+}
+
+function parseCopies(raw: string | null): readonly SessionCopy[] {
+  try {
+    const value: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(value)) return [];
+    return value.filter(
+      (item: unknown): item is SessionCopy =>
+        typeof item === "object" &&
+        item !== null &&
+        ["workspacePath", "agentKey", "sessionId"].every(
+          (key) => typeof (item as Record<string, unknown>)[key] === "string",
+        ),
+    );
+  } catch {
+    return [];
+  }
+}
 
 export function apply(ctx: Context) {
   const { host, project, agents, workbench, taskBoard } = ctx;
@@ -124,7 +153,18 @@ export function apply(ctx: Context) {
       project.projects.workspace.getState().toolPaths,
       agentId,
     );
+  const copies = new Map<string, SessionCopy>(
+    parseCopies(host.storage.getItem(copiesKey)).map((copy) => [
+      copy.sessionId,
+      copy,
+    ]),
+  );
+  if (copies.size)
+    project.sessions.excludeSessionsFromCatalog([...copies.values()]);
+  const saveCopies = () =>
+    host.storage.setItem(copiesKey, JSON.stringify([...copies.values()]));
   const finder = createSessionFinder({
+    isCopy: (sessionId) => copies.has(sessionId),
     search: host.taskBoardTools?.searchSessions,
     project,
     projects: () => knownProjects(),
@@ -178,6 +218,44 @@ export function apply(ctx: Context) {
     onNeedsUser: notify,
   });
 
+  const inspect = host.taskBoardTools?.inspectSessionSnapshot;
+  const consultant = createConsultant({
+    project,
+    readTurns: async ({ workspacePath, agentId, sessionId }) => {
+      if (!inspect) return [];
+      const scope = JSON.stringify([
+        agentKeyOf(agentId),
+        `${pathKey(workspacePath)}#${sessionId}`,
+      ]);
+      const turns: SessionSnapshotTurnDigest[] = [];
+      // 一次读不完长会话，从最近的往前分几次读。
+      let to = Number.MAX_SAFE_INTEGER;
+      for (let page = 0; page < recordPages && to > 0; page++) {
+        const read = await inspect({
+          mode: "read",
+          scope,
+          maxChars: 1000,
+          ...(page ? { fromTurn: Math.max(1, to - 9), toTurn: to } : {}),
+        });
+        if (read.mode !== "read" || !read.turns.length) break;
+        turns.unshift(...read.turns);
+        to = read.turns[0]!.turn - 1;
+      }
+      return turns;
+    },
+    onCopied: (copy) => {
+      copies.set(copy.sessionId, copy);
+      saveCopies();
+    },
+    onDeleted: (copy) => {
+      copies.delete(copy.sessionId);
+      saveCopies();
+    },
+    onSettled: (asked) => {
+      if (asked.followUpId) void engine.noteAsked(asked.followUpId, asked);
+    },
+  });
+
   const knownProjects = (): readonly KnownProject[] => {
     const workspace = project.projects.workspace.getState();
     const paths = [
@@ -208,6 +286,7 @@ export function apply(ctx: Context) {
     followUps,
     engine,
     finder,
+    consultant,
     projects: knownProjects,
     taskTitle: (id) => taskOf(id)?.title,
     onProposed: highlight,
@@ -342,6 +421,7 @@ export function apply(ctx: Context) {
     store,
     engine,
     finder,
+    consultant,
     project,
     taskBoard,
     openTask,
@@ -401,6 +481,7 @@ export function apply(ctx: Context) {
     return () => {
       disposed = true;
       clearTimeout(highlightTimer);
+      consultant.dispose();
       engine.dispose();
       linkedFollowUps.dispose();
       void registration?.then((unlisten) => unlisten()).catch(() => {});

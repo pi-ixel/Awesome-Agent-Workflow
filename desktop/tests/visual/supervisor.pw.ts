@@ -150,6 +150,53 @@ for (const theme of ["warm", "dark"])
     await expect(detail).toBeVisible();
   });
 
+for (const theme of ["warm", "dark"])
+  test(`${theme}：在选择会话时问一句，把回答加为参考`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(url(`theme=${theme}&detail=propose`));
+    const detail = page.getByRole("dialog", { name: "跟进项详情" });
+    await detail.getByRole("button", { name: /^接着用会话/ }).click();
+    const picker = page.getByRole("group", { name: "选择会话" });
+    await picker
+      .getByRole("button", { name: "问一句：登录接口改造 · 设计" })
+      .click();
+    const input = picker.getByRole("textbox", { name: /^问「登录接口改造/ });
+    await expect(input).toBeFocused();
+    await input.fill("登录接口为什么要去重？");
+    await input.press("Enter");
+    await expect(picker.getByText(/按订单号去重/)).toBeVisible();
+    await shoot(page, `ask-${theme}`);
+    const add = picker.getByRole("button", { name: "加为参考" });
+    await add.click();
+    await expect(add).toHaveAttribute("aria-pressed", "true");
+    // 问不成的改为查阅记录，写明来源。
+    await picker
+      .getByRole("button", { name: "问一句：给登录页补测试" })
+      .click();
+    await picker
+      .getByRole("textbox", { name: /^问「给登录页/ })
+      .fill("登录接口为什么要重试？");
+    await picker.getByRole("button", { name: "提问" }).click();
+    await expect(
+      picker.getByText("来自会话记录 · 原会话正在运行"),
+    ).toBeVisible();
+    await shoot(page, `ask-record-${theme}`);
+    await add.click();
+    await page.keyboard.press("Escape");
+    const references = detail.getByRole("list", { name: "参考" });
+    await expect(references.getByRole("listitem")).toHaveCount(2);
+    await references.scrollIntoViewIfNeeded();
+    await shoot(page, `references-${theme}`);
+    await references
+      .getByRole("button", { name: "移除参考：登录接口为什么要重试？" })
+      .click();
+    await expect(references.getByRole("listitem")).toHaveCount(1);
+    await references.getByRole("button", { name: /^打开会话/ }).click();
+    expect(await page.evaluate(() => window.supervisorFixture.opened)).toEqual([
+      "h-design",
+    ]);
+  });
+
 test("保存失败时撤回并说明原因", async ({ page }) => {
   await page.goto(url("unsaved"));
   const card = page.locator("[data-follow-up=review]");

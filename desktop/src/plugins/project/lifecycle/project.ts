@@ -100,6 +100,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     ) => Promise<void>;
     closePluginSession?: ProjectSessions["closePluginSession"];
     forkPluginSession?: ProjectSessions["forkPluginSession"];
+    askSessionCopy?: ProjectSessions["askSessionCopy"];
   } & Partial<Pick<ProjectSessions, "runBackgroundPrompt" | "backgroundPromptOptions">> & {
     attachPreloading(): () => void;
     beginDraft(path: string): SessionDraft;
@@ -309,6 +310,13 @@ export class DesktopProject {
           return fork
             ? this.startSessionWork(() => fork(options))
             : Promise.reject(new Error("当前会话无法分支"));
+        },
+        askSessionCopy: (question) => {
+          this.assertOpen();
+          return (
+            this.operations.askSessionCopy?.(question) ??
+            Promise.reject(new Error("当前会话无法分支"))
+          );
         },
         closePluginSession: (target) =>
           this.operations.closePluginSession?.(target) ?? Promise.resolve(),

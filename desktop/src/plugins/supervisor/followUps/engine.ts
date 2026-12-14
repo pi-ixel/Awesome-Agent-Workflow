@@ -28,6 +28,7 @@ import {
   type FollowUp,
   type FollowUpSession,
   type FollowUpStore,
+  type Reference,
   type TraceEntry,
   type TraceKind,
 } from "./state.ts";
@@ -41,6 +42,7 @@ export interface FollowUpDraft {
   readonly origin?: string;
   readonly taskId?: string | null;
   readonly arrangement?: ArrangedSession | null;
+  readonly references?: readonly Reference[];
 }
 
 export type FollowUpPatch = Partial<
@@ -48,6 +50,7 @@ export type FollowUpPatch = Partial<
 > & {
   /** 用哪个旧会话；null 改成新建。 */
   readonly arrangement?: ArrangedSession | null;
+  readonly references?: readonly Reference[];
 };
 
 export interface FollowUpEngineDeps {
@@ -106,6 +109,17 @@ const arrangementGuide = ({ isFork, title }: ArrangedSession) =>
     ? `你是从会话「${title}」分出来的，带着它到那时为止的内容；原会话保持原样，它没做完的事不归你。这是交给你的一件新的事，以这次的目标和完成标准为准。`
     : "这是交给你的一件新的事，沿用你在这个会话里已经了解的背景。之前的目标不再继续，以这次的目标和完成标准为准。";
 
+const referencesGuide = (references: readonly Reference[] = []) =>
+  references.length
+    ? [
+        "下面是从别的会话问来的参考，说的是当时的情况，动手前先核对：",
+        ...references.map(
+          ({ session, source, at, question, answer }) =>
+            `- 来自会话「${session.title}」${source === "record" ? "的记录" : ""}（${new Date(at).toLocaleString("zh-CN", { hour12: false })} 问的）\n  问：${question}\n  答：${answer.replace(/\n/g, "\n  ")}`,
+        ),
+      ].join("\n")
+    : "";
+
 /** 内容里只给人看得懂的目标和标准，给 Agent 的汇报说明收起来。 */
 function dispatchMessage(
   item: FollowUp,
@@ -116,7 +130,10 @@ function dispatchMessage(
 } {
   return pluginMessage({
     source: "supervisor",
-    foldLabel: changes ? "这期间的变化和汇报说明" : "汇报说明",
+    foldLabel: `${[changes && "这期间的变化", item.references?.length && "参考"]
+      .filter(Boolean)
+      .map((name) => `${name}、`)
+      .join("")}汇报说明`,
     visible: [
       item.title,
       item.goal !== item.title ? item.goal : "",
@@ -129,6 +146,7 @@ function dispatchMessage(
     folded: [
       item.arrangement && arrangementGuide(item.arrangement),
       changes,
+      referencesGuide(item.references),
       reportGuide,
     ]
       .filter(Boolean)
@@ -587,6 +605,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       criteria: draft.criteria?.trim() ?? "",
       project,
       ...(arrangement ? { arrangement } : {}),
+      ...(draft.references?.length ? { references: draft.references } : {}),
       reason: draft.reason?.trim() ?? "",
       origin: draft.origin?.trim() || "手动新建",
       taskId: draft.taskId ?? null,
@@ -627,7 +646,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             throw new Error("跟进项已经确认，只有用户能修改");
           return null;
         }
-        const { arrangement, ...fields } = patch;
+        const { arrangement, references, ...fields } = patch;
         const next = { ...fields };
         if (next.title !== undefined && !next.title.trim()) delete next.title;
         // 已有会话的跟进项不能换项目：会话就在原来的项目里。
@@ -646,7 +665,18 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
               ? item.arrangement
               : undefined;
         const isRearranged = !sameArrangement(arranged, item.arrangement);
-        if (!changed.length && !isRearranged) return null;
+        const before = new Set(item.references?.map((entry) => entry.id));
+        const after = new Set(references?.map((entry) => entry.id));
+        const referenceText =
+          references &&
+          [
+            references.some((entry) => !before.has(entry.id)) && "添加参考",
+            item.references?.some((entry) => !after.has(entry.id)) &&
+              "删除参考",
+          ]
+            .filter(Boolean)
+            .join("，");
+        if (!changed.length && !isRearranged && !referenceText) return null;
         if (isRearranged)
           checkArrangement(
             arranged,
@@ -665,6 +695,9 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             ...next,
             project: merged.project,
             arrangement: arranged,
+            ...(references
+              ? { references: references.length ? references : undefined }
+              : {}),
             // 上次没能接着用的原因，改过之后就过时了。
             ...(item.status === "proposed" ? { note: "" } : {}),
             ...(item.approved
@@ -685,6 +718,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
                 `修改${changed.map((key) => fieldNames[key]).join("、")}`,
               isRearranged &&
                 `安排由${arrangementText(item.arrangement)}改为${arrangementText(arranged)}`,
+              referenceText,
             ]
               .filter(Boolean)
               .join("，"),
@@ -836,6 +870,30 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     const dropped = get(id);
     if (wasWorking) stopSession(dropped);
     if (dropped) markRead(dropped);
+  }
+
+  /** 为这件事问过哪个会话、得到什么，记在过程里。 */
+  async function noteAsked(
+    id: string,
+    asked: Pick<Reference, "session" | "question" | "answer" | "source"> & {
+      readonly by: "user" | "supervisor";
+      readonly note: string;
+    },
+  ): Promise<void> {
+    const { session, question, answer, source, note } = asked;
+    await followUps.record(
+      onItem(id, () => [
+        {},
+        entry(
+          asked.by,
+          `向「${session.title}」提问：${question}\n${
+            answer
+              ? `${source === "record" ? `${note}，从会话记录里找到` : "回答"}：${clip(answer, 200)}`
+              : `没有得到回答：${note}`
+          }`,
+        ),
+      ]),
+    );
   }
 
   // ---- 会话带来的变化 ----
@@ -1135,6 +1193,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     retry,
     complete,
     drop,
+    noteAsked,
     report,
     reporterOf,
     blockerOf,

@@ -14,6 +14,7 @@ import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { useAnchoredPopover } from "../../../shared/ui/controls/useAnchoredPopover.ts";
 import {
   ChevronDownIcon,
+  CircleHelpIcon,
   CornerDownRightIcon,
   ForkArrowIcon,
   MessageCircleIcon,
@@ -22,6 +23,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { sameArrangement, type ArrangedSession } from "../followUps/state.ts";
 import { toArranged, type SessionCandidate } from "../sessions/finder.ts";
+import { SessionAsk, type ReferenceSelection } from "./SessionAsk.tsx";
 import { useProjects, useRun, useSupervisor } from "./supervisorHooks.ts";
 
 /** 除了多久没动之外，判断还能不能接着用的几个事实。 */
@@ -41,6 +43,7 @@ export function SessionPicker({
   exceptId,
   disabled = false,
   isField = false,
+  references,
   onChange,
 }: {
   /** 只列这个项目的会话；还没选项目时列出全部。 */
@@ -50,6 +53,8 @@ export function SessionPicker({
   readonly disabled?: boolean;
   /** 在表单里时画成输入项；默认是卡片上的一行小字。 */
   readonly isField?: boolean;
+  /** 问会话得到的回答加到哪里。 */
+  readonly references: ReferenceSelection;
   readonly onChange: (session: ArrangedSession | null) => void;
 }) {
   const [isOpen, setOpen] = useState(false);
@@ -143,6 +148,7 @@ export function SessionPicker({
             project={project}
             value={value}
             exceptId={exceptId}
+            references={references}
             onChoose={choose}
           />
         </div>
@@ -155,17 +161,20 @@ function SessionChoices({
   project,
   value,
   exceptId,
+  references,
   onChoose,
 }: {
   readonly project: string | null;
   readonly value: ArrangedSession | null;
   readonly exceptId: string | undefined;
+  readonly references: ReferenceSelection;
   readonly onChoose: (session: ArrangedSession | null) => void;
 }) {
   const { finder } = useSupervisor();
   const [query, setQuery] = useState("");
   const [sessions, setSessions] = useState<readonly SessionCandidate[]>();
   const [error, setError] = useState("");
+  const [asking, setAsking] = useState("");
   const searchRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => searchRef.current?.focus(), []);
   useEffect(() => {
@@ -241,8 +250,21 @@ function SessionChoices({
                   value.isFork === true
                 }
                 hasProject={project === null}
+                isAsking={asking === session.sessionId}
+                onAsk={() =>
+                  setAsking(
+                    asking === session.sessionId ? "" : session.sessionId,
+                  )
+                }
                 onChoose={(isFork) => onChoose(toArranged(session, isFork))}
               />
+              {asking === session.sessionId && (
+                <SessionAsk
+                  session={toArranged(session)}
+                  followUpId={exceptId ?? null}
+                  references={references}
+                />
+              )}
             </li>
           ))}
         </ul>
@@ -272,12 +294,16 @@ function Choice({
   isSelected,
   isForkSelected,
   hasProject,
+  isAsking,
+  onAsk,
   onChoose,
 }: {
   readonly session: SessionCandidate;
   readonly isSelected: boolean;
   readonly isForkSelected: boolean;
   readonly hasProject: boolean;
+  readonly isAsking: boolean;
+  readonly onAsk: () => void;
   readonly onChoose: (isFork: boolean) => void;
 }) {
   const { openArranged } = useSupervisor();
@@ -321,6 +347,16 @@ function Choice({
           {facts.join(" · ")}
         </span>
       </NavigationRow>
+      <IconButton
+        iconSize="compact"
+        aria-label={`问一句：${session.title}`}
+        aria-expanded={isAsking}
+        {...hintTooltipProps("问一句")}
+        onClick={onAsk}
+        className={`${rowActionClass} hover:bg-surface-hover hover:text-ink ${isAsking ? `${rowSelectedClass} text-ink` : ""}`}
+      >
+        <CircleHelpIcon className="ui-icon-14" />
+      </IconButton>
       <IconButton
         iconSize="compact"
         aria-label={`分出新会话：${session.title}`}

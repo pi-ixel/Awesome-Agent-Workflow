@@ -70,6 +70,22 @@ export interface PluginForkOptions {
   readonly isWanted?: () => boolean;
 }
 
+/**
+ * 向会话的临时副本问一个问题。副本只读：拒绝一切授权，一旦要改文件、运行命令或
+ * 调用别的工具就立即停下；不进会话列表，答完关闭，Agent 支持删除时一并删掉。
+ */
+export interface SessionCopyQuestion {
+  readonly workspacePath: string;
+  readonly agentId: string;
+  readonly sessionId: string;
+  readonly text: string;
+  /** 不再等时停下并关闭副本。 */
+  readonly signal: AbortSignal;
+  /** 副本已建立：记下来，重启后继续不显示它。 */
+  readonly onCopied?: (copy: SessionTarget & { sessionId: string }) => void;
+  readonly onDeleted?: (copy: SessionTarget & { sessionId: string }) => void;
+}
+
 /** 会话的轮次事件（不管这一轮是谁发起的）。 */
 export type SessionTurnEvent =
   | { readonly type: "started" }

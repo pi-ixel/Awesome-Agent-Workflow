@@ -3,18 +3,21 @@ import { createStore } from "zustand/vanilla";
 import type {
   LiveSessionSnapshot,
   ProjectService,
+  SessionCopyQuestion,
   SessionToolContext,
   SessionTurnEvent,
 } from "../../../src/plugins/project/service.ts";
 import type { SessionActivity } from "../../../src/plugins/project/types.ts";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
 import type { ToolRunner } from "../../../src/plugins/taskBoard/types.ts";
+import { createConsultant } from "../../../src/plugins/supervisor/sessions/consult.ts";
 import { createSessionFinder } from "../../../src/plugins/supervisor/sessions/finder.ts";
 import type {
   GitCommit,
   GitSnapshot,
   SessionSearchHit,
   SessionSearchRequest,
+  SessionSnapshotTurnDigest,
 } from "../../../src/plugins/host/types.ts";
 import type { SessionGroupsState } from "../../../src/plugins/project/service.ts";
 import { createFollowUpTools } from "../../../src/plugins/supervisor/agent/tools.ts";
@@ -78,6 +81,11 @@ export function createHarness(
     readonly commits?: readonly GitCommit[];
     /** 工作区里还没提交的文件。 */
     readonly dirty?: readonly string[];
+    /** 副本怎么回答；默认答“因为网关会重试”。 */
+    readonly answer?: (question: SessionCopyQuestion) => Promise<string>;
+    /** 本机记录里的对话。 */
+    readonly turns?: readonly SessionSnapshotTurnDigest[];
+    readonly askTimeoutMs?: number;
   } = {},
 ) {
   let saved = options.saved ?? null;
@@ -90,6 +98,7 @@ export function createHarness(
   const readSessions: string[] = [];
   const listeners = new Map<string, Set<(event: SessionTurnEvent) => void>>();
   const replies = new Map<string, readonly unknown[]>();
+  const asked: SessionCopyQuestion[] = [];
   const flags = {
     isExiting: false,
     canSend: true,
@@ -164,6 +173,10 @@ export function createHarness(
           agentKey: request.agentId,
           sessionId: `f-${++sequence}`,
         };
+      },
+      askSessionCopy: (question: SessionCopyQuestion) => {
+        asked.push(question);
+        return options.answer?.(question) ?? Promise.resolve("因为网关会重试");
       },
       pluginSessionReady: () => Promise.resolve(),
       recoverSession: () => Promise.resolve(),
@@ -246,10 +259,19 @@ export function createHarness(
     onNeedsUser: (item) => needsUser.push(item.id),
     settleMs: 5,
   });
+  const consultant = createConsultant({
+    project,
+    readTurns: () => Promise.resolve(options.turns ?? []),
+    onSettled: (done) => {
+      if (done.followUpId) void engine.noteAsked(done.followUpId, done);
+    },
+    timeoutMs: options.askTimeoutMs,
+  });
   const tools = createFollowUpTools({
     followUps,
     engine,
     finder,
+    consultant,
     projects: () => [
       { path: web, name: "web" },
       { path: api, name: "api" },
@@ -261,6 +283,8 @@ export function createHarness(
   return {
     engine,
     finder,
+    consultant,
+    asked,
     history,
     searches,
     unarchived,

@@ -98,6 +98,8 @@ const WORKFLOW_MCP_TOOLS: readonly {
   { pattern: /board_session_outline/i, label: "查看会话目录", runningLabel: "正在查看会话目录" },
   { pattern: /board_session_read/i, label: "阅读会话", runningLabel: "正在阅读会话" },
   { pattern: /session_find/i, label: "查找会话", runningLabel: "正在查找会话" },
+  { pattern: /session_ask_result/i, label: "取回答", runningLabel: "正在等回答" },
+  { pattern: /session_ask/i, label: "询问旧会话", runningLabel: "正在询问旧会话" },
   { pattern: /follow_up_list/i, label: "查看跟进项", runningLabel: "正在查看跟进项" },
   { pattern: /follow_up_get/i, label: "查看跟进项详情", runningLabel: "正在查看跟进项详情" },
   { pattern: /follow_up_propose/i, label: "整理成跟进项", runningLabel: "正在整理成跟进项" },

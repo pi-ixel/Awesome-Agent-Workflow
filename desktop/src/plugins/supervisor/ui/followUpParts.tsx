@@ -285,6 +285,11 @@ export function ArrangementPicker({
       exceptId={item.id}
       isField={isField}
       disabled={isReadonly}
+      references={{
+        value: item.references ?? [],
+        onChange: (references) =>
+          void run(engine.edit(item.id, { references }, "user")),
+      }}
       onChange={(arrangement) =>
         void run(engine.edit(item.id, { arrangement }, "user"))
       }

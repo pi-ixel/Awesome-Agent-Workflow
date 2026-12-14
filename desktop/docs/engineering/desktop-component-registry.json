@@ -1232,11 +1232,18 @@
       ],
       "内容与专用绘制": [
         "Situation",
+        "References",
         "History",
         "ReadText",
         "Arrangement",
         "ArrangedFacts"
       ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SessionAsk.tsx": {
+    "definitions": {
+      "布局与操纵": ["SessionAsk"]
     },
     "targets": []
   },

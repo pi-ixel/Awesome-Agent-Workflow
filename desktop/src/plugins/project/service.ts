@@ -6,6 +6,7 @@ import type { AcpSessionEvent } from "../acpRuntime/events.ts";
 import type {
   PluginForkOptions,
   PluginSessionOptions,
+  SessionCopyQuestion,
   SessionForkProgress,
   SessionTurnEvent,
 } from "./sessions/types.ts";
@@ -56,6 +57,7 @@ export type {
 export type {
   PluginForkOptions,
   PluginSessionOptions,
+  SessionCopyQuestion,
   SessionTarget,
   SessionTurnEvent,
 } from "./sessions/types.ts";
@@ -226,6 +228,8 @@ export interface ProjectSessions extends Pick<
    * 已经分出来、只是没能载入时同样返回地址，再用 openPluginSession 打开。
    */
   forkPluginSession?(options: PluginForkOptions): Promise<SessionTarget>;
+  /** 向会话的临时只读副本提问，返回它的回答；原会话不变。 */
+  askSessionCopy?(question: SessionCopyQuestion): Promise<string>;
   /** 释放由插件打开的临时会话（取消进行中的轮次并归还连接池租约）。 */
   closePluginSession?(target: SessionTarget): Promise<void>;
   /**

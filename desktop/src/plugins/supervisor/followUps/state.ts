@@ -53,6 +53,17 @@ export interface ArrangedSession {
   readonly isFork?: true;
 }
 
+/** 从旧会话得到、带给执行会话的一个结论。 */
+export interface Reference {
+  readonly id: string;
+  readonly session: ArrangedSession;
+  readonly question: string;
+  readonly answer: string;
+  /** 问会话的副本得到的，还是从会话记录里找到的。 */
+  readonly source: "copy" | "record";
+  readonly at: number;
+}
+
 export interface FollowUpResult {
   readonly text: string;
   readonly evidence?: string;
@@ -77,6 +88,8 @@ export interface FollowUp {
   readonly reason: string;
   /** 用哪个旧会话；没有时新建。 */
   readonly arrangement?: ArrangedSession;
+  /** 从旧会话问来的结论，开始时一起交给执行的会话。 */
+  readonly references?: readonly Reference[];
   /** 由什么引起，如人当时说的话。 */
   readonly origin: string;
   readonly taskId: string | null;
@@ -250,6 +263,26 @@ function parseArrangement(value: unknown): ArrangedSession | undefined {
   };
 }
 
+function parseReference(value: unknown): Reference[] {
+  if (!isRecord(value)) return [];
+  const session = parseArrangement(value.session);
+  const reference = {
+    id: text(value.id),
+    question: text(value.question),
+    answer: text(value.answer),
+  };
+  return session && Object.values(reference).every(Boolean)
+    ? [
+        {
+          ...reference,
+          session,
+          source: value.source === "record" ? "record" : "copy",
+          at: time(value.at),
+        },
+      ]
+    : [];
+}
+
 function parseItem(value: unknown, index: number): FollowUp {
   const broken = (reason: string): never => {
     throw new Error(`第 ${index + 1} 条记录${reason}`);
@@ -262,6 +295,9 @@ function parseItem(value: unknown, index: number): FollowUp {
   const { result, approved } = value;
   const session = parseSession(value.session);
   const arrangement = parseArrangement(value.arrangement);
+  const references = Array.isArray(value.references)
+    ? value.references.flatMap(parseReference)
+    : [];
   return {
     id,
     title,
@@ -313,6 +349,7 @@ function parseItem(value: unknown, index: number): FollowUp {
         }
       : {}),
     ...(arrangement ? { arrangement } : {}),
+    ...(references.length ? { references } : {}),
     ...(session ? { session } : {}),
     ...(value.isSent === true ? { isSent: true } : {}),
     ...(status === "running" ? { startedAt: time(value.startedAt) } : {}),
