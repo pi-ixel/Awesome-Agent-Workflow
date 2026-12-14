@@ -34,6 +34,11 @@ export function createRuntime(): AgentRuntimeService {
     const provider = selected[0] ?? providers.get("acp");
     return provider?.supports?.(agentId) === false ? undefined : provider;
   }
+  // 存储来源用于识别原记录，实际连接由当前运行插件的接管策略决定。
+  function historyRuntime(agentId: string, source: string) {
+    const selected = preferred(agentId);
+    return selected?.handlesAllHistory ? selected.id : source;
+  }
   function current() {
     assertOpen();
     if (!active) throw new Error("尚未准备运行环境");
@@ -57,15 +62,25 @@ export function createRuntime(): AgentRuntimeService {
     get selection() {
       return active?.selection;
     },
+    historyRuntime,
+    async retireInactiveAgent(agentId) {
+      const selected = preferred(agentId);
+      if (!selected?.handlesAllHistory) return;
+      for (const provider of providers.values()) {
+        if (provider !== selected) await provider.retireAgent?.(agentId);
+      }
+    },
     acceptsSessionTools: (agentId, source) =>
-      resolve(agentId, source).service.protocol.acceptsSessionTools?.(
+      resolve(
         agentId,
-      ) ?? true,
+        source && historyRuntime(agentId, source),
+      ).service.protocol.acceptsSessionTools?.(agentId) ?? true,
     selectedRuntime: (agentId) => preferred(agentId)?.id,
     preloadsSessions: (agentId) =>
       resolve(agentId).service.protocol.preloadsSessions?.(agentId) ?? true,
     async openHistory(source, adapter, key, paths, options) {
-      const target = resolve(adapter.id, source).service.protocol;
+      const target = resolve(adapter.id, historyRuntime(adapter.id, source))
+        .service.protocol;
       if (target === active && target.selection?.agentKey === key)
         return protocol.open(key, options);
       if (!target.openBackground) throw new Error("原会话运行方式无法恢复");

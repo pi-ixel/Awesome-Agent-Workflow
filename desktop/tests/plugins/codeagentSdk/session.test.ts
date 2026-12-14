@@ -806,3 +806,314 @@ describe("CodeAgent SDK 会话", () => {
     await f.session.closeSession();
   });
 });
+
+it("迟到的旧片段与推理不能激活下一轮，只有本轮消息能与 idle 配对", async () => {
+  const f = await ready();
+  const result = f.session.prompt("新轮次");
+  await f.sent();
+  f.emit("message.part.updated", {
+    part: { type: "text", id: "p", messageID: "old", text: "旧" },
+  });
+  f.emit("message.part.delta", {
+    messageID: "old",
+    partID: "p",
+    field: "text",
+    delta: "消息",
+  });
+  f.emit("session.next.reasoning.delta", {
+    assistantMessageID: "old",
+    reasoningID: "r",
+    delta: "旧",
+  });
+  f.idle();
+  expect(f.ended()).toHaveLength(0);
+  f.emit("message.updated", {
+    info: {
+      role: "assistant",
+      id: "new",
+      parentID: f.calls("session.promptAsync")[0]!.messageID,
+    },
+  });
+  f.idle();
+  await expect(result).resolves.toMatchObject({ stopReason: "end_turn" });
+  await f.session.closeSession();
+});
+
+it.each(["permission", "question"])(
+  "%s 答复明确未发出后重新核对允许再次确认，未知结果不自动重发",
+  async (kind) => {
+    const ask = vi.fn(() =>
+      Promise.resolve({
+        outcome: "selected" as const,
+        optionId: "once",
+      }),
+    );
+    const answer = vi.fn(() =>
+      Promise.resolve({ answers: [{ values: ["甲"] }] }),
+    );
+    const reply = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("SDK_NOT_SENT 服务离线"))
+      .mockRejectedValueOnce(new Error("SDK_UNKNOWN 丢失回执"));
+    const item = {
+      sessionID: "s",
+      id: "r",
+      permission: "read",
+      questions: [{ question: "选择", options: [] }],
+    };
+    const f = await ready(
+      { onPermissionRequest: ask, onQuestion: answer },
+      { [kind + ".reply"]: reply, [kind + ".list"]: () => [item] },
+    );
+    f.emit(kind + ".asked", item);
+    const warnings = () => f.events.filter((e) => e.type === "agent_warning");
+    await vi.waitFor(() => expect(warnings()).toHaveLength(1));
+    await f.session.recover();
+    await vi.waitFor(() => expect(warnings()).toHaveLength(2));
+    await f.session.recover();
+    expect(reply).toHaveBeenCalledTimes(2);
+    expect(kind === "permission" ? ask : answer).toHaveBeenCalledTimes(2);
+    await f.session.closeSession();
+  },
+);
+
+it("回放时只接受最新快照，完整历史中消失的消息同步删除", async () => {
+  let reads = 0;
+  const f = await ready(
+    {},
+    {
+      "session.messages": () => {
+        if (++reads === 1)
+          f.emit("message.part.updated", {
+            part: { type: "text", id: "p", messageID: "m", text: "AB" },
+          });
+        return [
+          {
+            info: { sessionID: "s", id: "m", role: "assistant" },
+            parts: [{ id: "p", type: "text", text: "ABC" }],
+          },
+        ];
+      },
+    },
+  );
+  f.emit("message.part.updated", {
+    part: { type: "text", id: "gone", messageID: "old", text: "旧消息" },
+  });
+  await f.session.recover();
+  expect(reads).toBe(2);
+  expect(
+    f.events.filter((e) => e.type === "agent_message_chunk"),
+  ).toMatchObject([
+    { text: "旧消息" },
+    { messageId: "old", removed: true },
+    { text: "ABC" },
+  ]);
+  await f.session.closeSession();
+});
+
+it("最后一次快照仍有增量时重新绑定，不能静默漏掉结尾", async () => {
+  let reads = 0;
+  const f = await ready(
+    {},
+    {
+      "session.messages": () => {
+        reads++;
+        if (reads <= 4)
+          f.emit("message.part.delta", {
+            messageID: "m",
+            partID: "p",
+            field: "text",
+            delta: "尾",
+          });
+        return [
+          {
+            info: { sessionID: "s", id: "m", role: "assistant" },
+            parts: [
+              { id: "p", type: "text", text: reads <= 4 ? "开头" : "开头尾" },
+            ],
+          },
+        ];
+      },
+    },
+  );
+  await f.session.recover();
+  expect(
+    f.events.filter((e) => e.type === "agent_message_chunk"),
+  ).toMatchObject([{ text: "开头尾" }]);
+  expect(f.unsubscribe).toHaveBeenCalledTimes(2);
+  await f.session.closeSession();
+});
+
+it("模型网关连接被拒绝时不暴露内部地址，也不重启本机服务", async () => {
+  const f = await ready();
+  const result = f.session.prompt("你好");
+  await f.sent();
+  f.emit("session.error", {
+    error: {
+      name: "APIError",
+      data: { message: "connect ECONNREFUSED internal.example" },
+    },
+  });
+  await expect(result).rejects.toThrow("模型网关");
+  expect(JSON.stringify(f.events)).not.toContain("internal.example");
+  expect(f.subscribe).toHaveBeenCalledOnce();
+  await f.session.closeSession();
+});
+
+it.each(["load", "recover"])(
+  "持续输出期间 %s 只合并一次文字并保持实时订阅",
+  async (mode) => {
+    let reads = 0;
+    const f = await setup(
+      {},
+      {
+        "session.status": () => ({ s: { type: "busy" } }),
+        "session.messages": () => {
+          const text = "A".repeat(++reads);
+          f.emit("message.part.delta", {
+            messageID: "m",
+            partID: "p",
+            field: "text",
+            delta: "A",
+          });
+          return [
+            {
+              info: { id: "m", sessionID: "s", role: "assistant" },
+              parts: [{ id: "p", type: "text", text }],
+            },
+          ];
+        },
+      },
+    );
+    if (mode === "load") await f.session.loadSession("s", "/p");
+    else {
+      await f.session.newSession("/p");
+      await f.session.recover();
+    }
+    f.emit("message.part.delta", {
+      messageID: "m",
+      partID: "p",
+      field: "text",
+      delta: "B",
+    });
+    expect(
+      f.events
+        .flatMap((e) => (e.type === "agent_message_chunk" ? [e.text] : []))
+        .join(""),
+    ).toBe("A".repeat(reads) + "B");
+    expect(reads).toBeLessThanOrEqual(3);
+    await f.session.closeSession();
+  },
+);
+
+it("恢复时本轮失败优先于缓冲的 idle", async () => {
+  let sent = false;
+  const f = await ready(
+    {},
+    {
+      "session.messages": () => {
+        const info = {
+          sessionID: "s",
+          role: "assistant",
+          id: "a",
+          parentID: f.calls("session.promptAsync")[0]!.messageID,
+          error: { name: "APIError", message: "model rejected" },
+        };
+        if (!sent) {
+          sent = true;
+          f.emit("message.updated", { info });
+          f.idle();
+        }
+        return [{ info, parts: [] }];
+      },
+    },
+  );
+  const result = f.session.prompt("你好").catch((e: unknown) => e);
+  await f.sent();
+  f.busy();
+  await f.session.recover();
+  expect(await result).toMatchObject({ message: "model rejected" });
+  expect(f.events.filter((e) => e.type === "agent_error")).toHaveLength(1);
+  expect(f.ended()).not.toContainEqual(
+    expect.objectContaining({ stopReason: "end_turn" }),
+  );
+  await f.session.closeSession();
+});
+
+it("长会话持续推送消息信息和片段时，只需补读末页", async () => {
+  let reads = 0;
+  const entry = (i: number) => ({
+    info: { id: "m" + i, sessionID: "s", role: "assistant" },
+    parts: [
+      {
+        id: "p" + i,
+        type: "text",
+        text: i === 100 ? "A".repeat(reads) : "旧内容",
+      },
+    ],
+  });
+  const f = await ready(
+    {},
+    {
+      "session.status": () => ({ s: { type: "busy" } }),
+      "session.messages": ({ before }) => {
+        if (before) return [entry(0)];
+        reads++;
+        const current = entry(100);
+        f.emit("message.updated", { info: current.info });
+        f.emit("message.part.updated", {
+          part: { ...current.parts[0], messageID: "m100" },
+        });
+        return Array.from({ length: 100 }, (_, i) => entry(i + 1));
+      },
+    },
+  );
+  await f.session.recover();
+  expect(f.calls("session.messages").map((p) => p.before)).toEqual([
+    undefined,
+    "m1",
+    undefined,
+  ]);
+  await f.session.closeSession();
+});
+
+it("草稿首条斜杠命令只等命令目录，模型目录未返回也能正确派发", async () => {
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let providers!: (value: unknown) => void;
+  const f = await setup(
+    {},
+    {
+      "command.list": async () => {
+        await delayed;
+        return [{ name: "summary", hints: [] }];
+      },
+      "provider.list": () =>
+        new Promise((resolve) => {
+          providers = resolve;
+        }),
+      "session.command": () => ({
+        info: { id: "a", sessionID: "s", role: "assistant" },
+        parts: [],
+      }),
+    },
+  );
+  const onModels = vi.fn();
+  f.session.prepareDraft("/p", onModels);
+  await f.session.newSession("/p");
+  const result = f.session.prompt("/summary project");
+  await Promise.resolve();
+  expect(f.calls("session.command")).toHaveLength(0);
+  release();
+  await expect(result).resolves.toMatchObject({ stopReason: "end_turn" });
+  expect(f.calls("session.command")).toMatchObject([
+    { command: "summary", arguments: "project" },
+  ]);
+  expect(f.calls("session.promptAsync")).toHaveLength(0);
+  await f.session.closeSession();
+  providers({ all: [{ id: "p", models: { m: { name: "旧模型" } } }] });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(onModels).not.toHaveBeenCalled();
+});

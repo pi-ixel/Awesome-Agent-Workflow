@@ -404,7 +404,7 @@ pub async fn session_metadata_list(app: tauri::AppHandle) -> Result<SessionRecor
         .path()
         .home_dir()
         .ok()
-        .map(|home| home.join(".cac/projects"));
+        .and_then(|home| crate::codeagent_config::root(&home).ok()).map(|dir| dir.join("projects"));
     tauri::async_runtime::spawn_blocking(move || read_session_records(&data, history.as_deref()))
         .await
         .map_err(|error| error.to_string())?

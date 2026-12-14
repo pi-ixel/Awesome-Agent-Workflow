@@ -7,9 +7,13 @@ import type { createSessionStore } from "../conversation/sessionStore.ts";
 
 interface SessionIdentity {
   readonly workspacePath: string;
+  readonly cwd?: string;
   readonly disposed: boolean;
   readonly recovering?: boolean;
-  readonly session: Pick<SessionPort, "sessionId" | "models" | "modes">;
+  readonly session: Pick<
+    SessionPort,
+    "sessionId" | "models" | "modes" | "prepareDraft"
+  >;
   readonly store: ReturnType<typeof createSessionStore>;
 }
 
@@ -70,6 +74,15 @@ export function prepareDraftPromotion(
   publish: (sessionId: string) => void,
 ): void {
   const session = runtime.session;
+  session.prepareDraft?.(runtime.cwd ?? runtime.workspacePath, (models) => {
+    if (!runtime.disposed && !runtime.recovering && runtime.session === session)
+      runtime.store
+        .getState()
+        .setSessionModels(
+          models.availableModels,
+          models.currentModelId ?? null,
+        );
+  });
   const assertBound = () => {
     if (runtime.disposed || runtime.recovering || runtime.session !== session)
       throw new SessionClosedError("旧连接已失效，保留新会话草稿");

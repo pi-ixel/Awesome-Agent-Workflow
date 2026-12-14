@@ -25,7 +25,9 @@ export async function openTransport(
 ): Promise<SdkTransport & { version: string; close(): Promise<void> }> {
   if (!host.codeagentSdk)
     throw new Error("SDK_UNSUPPORTED 当前宿主不支持 CodeAgent SDK");
-  const connection = await host.codeagentSdk.open(binaryPath, null);
+  const sdk = host.codeagentSdk;
+  let connection = await sdk.open(binaryPath, null);
+  let reopening: Promise<void> | undefined;
   const streams = new Map<string, Stream>();
   const retiring = new Set<Promise<void>>();
   let closing: Promise<void> | undefined;
@@ -48,6 +50,39 @@ export async function openTransport(
     streams.delete(key);
     stream.listeners.clear();
     release(stream.stop);
+  }
+
+  function stale(error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return reason.startsWith("SDK_NOT_SENT SDK_DISCONNECTED ");
+  }
+
+  // 只有原生端明确未发送且句柄失效时才重新发现。多个目录共用一次重建。
+  function renew(previous: typeof connection) {
+    assertOpen();
+    if (previous !== connection) return Promise.resolve();
+    return (reopening ??= sdk
+      .open(binaryPath, null)
+      .then(async (next) => {
+        if (closing) {
+          await next.close();
+          return;
+        }
+        connection = next;
+        for (const [key, stream] of [...streams]) {
+          if (!stream.stop) continue;
+          const listeners = [...stream.listeners];
+          retire(key, stream);
+          for (const listener of listeners)
+            listener({ type: "transport.disconnected" });
+        }
+        await previous
+          .close()
+          .catch(() => logger.warn("CodeAgent 失效句柄释放失败"));
+      })
+      .finally(() => {
+        reopening = undefined;
+      }));
   }
 
   function start(directory: string, key: string): Stream {
@@ -82,7 +117,21 @@ export async function openTransport(
     stream.ready = Promise.resolve()
       .then(async () => {
         assertOpen();
-        const stop = await connection.subscribe(directory, null, receive);
+        const previous = connection;
+        let stop: Stop;
+        try {
+          stop = await previous.subscribe(directory, null, receive);
+          if (previous !== connection) {
+            release(stop);
+            throw new Error("SDK_NOT_SENT SDK_DISCONNECTED SDK 连接已释放");
+          }
+        } catch (error) {
+          if (!stale(error)) throw error;
+          await renew(previous);
+          assertOpen();
+          if (streams.get(key) !== stream) throw error;
+          stop = await connection.subscribe(directory, null, receive);
+        }
         if (streams.get(key) !== stream) {
           release(stop);
           throw new Error("SDK_NOT_SENT CodeAgent 事件流已失效");
@@ -97,10 +146,36 @@ export async function openTransport(
   }
 
   return {
-    version: connection.version,
+    get version() {
+      return connection.version;
+    },
     async request(method, params) {
       assertOpen();
-      return connection.request(method, params);
+      const previous = connection;
+      try {
+        return await previous.request(method, params);
+      } catch (error) {
+        if (!stale(error) || closing) throw error;
+        const read = [
+          "session.list",
+          "session.get",
+          "session.messages",
+          "session.status",
+          "provider.list",
+          "permission.list",
+          "question.list",
+          "command.list",
+        ].includes(method);
+        try {
+          await renew(previous);
+        } catch (reopenError) {
+          if (!read) throw error;
+          throw reopenError;
+        }
+        assertOpen();
+        if (!read) throw error;
+        return connection.request(method, params);
+      }
     },
     async subscribe(directory, listener) {
       assertOpen();
@@ -123,7 +198,9 @@ export async function openTransport(
       if (!closing) {
         for (const [key, stream] of streams) retire(key, stream);
         // 已建立的订阅先退订。仍在握手的订阅由关闭原生句柄取消。
-        closing = Promise.allSettled(retiring).then(() => connection.close());
+        closing = Promise.allSettled([...retiring, reopening]).then(() =>
+          connection.close(),
+        );
       }
       return closing;
     },

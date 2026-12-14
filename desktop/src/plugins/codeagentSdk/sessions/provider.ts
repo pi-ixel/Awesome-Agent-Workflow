@@ -212,11 +212,8 @@ export function createSdkProvider(
       /* 共享会话不占用前台连接额度。 */
     },
     release,
-    async recover(session) {
-      if (!sessions.has(session) || !(session instanceof SdkSession))
-        throw new Error("会话已关闭");
-      await session.recover();
-    },
+    // 上层恢复会创建替代会话。旧监听器必须先退出，否则会代替新会话答复审批。
+    recover: release,
     async restore(session, options) {
       if (!sessions.has(session) || !options.isCurrent())
         throw new Error("恢复已停止");
@@ -242,6 +239,7 @@ export function createSdkProvider(
   };
   return {
     id: "sdk",
+    handlesAllHistory: true,
     supports: (id) => id === "codeagent",
     selected: (id) =>
       id === "codeagent" &&

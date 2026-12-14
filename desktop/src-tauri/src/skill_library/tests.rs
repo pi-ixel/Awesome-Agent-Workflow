@@ -5,6 +5,7 @@ use serde_json::json;
 fn setup(provider: Provider) -> (tempfile::TempDir, Locations, Query) {
     let tmp = tempfile::tempdir().unwrap();
     let loc = Locations {
+        codeagent: Ok(tmp.path().join("home/.cac")),
         home: tmp.path().join("home"),
         chrys: tmp.path().join("config/chrys"),
         trash: tmp.path().join("app/trash/skills"),
@@ -655,4 +656,76 @@ fn changed_skill_and_manufactured_paths_are_rejected() {
     };
     assert!(delete(&loc, &q, &forged).contains("已变化"));
     assert!(path.is_dir());
+}
+
+#[test]
+fn config_cleanup_fixture_does_not_follow_inherited_directory() {
+    // 子进程只运行这一条测试，环境变量只能指向父进程创建的临时样本。
+    if std::env::var_os("AAW_TEST_CONFIG_ISOLATED").is_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = tmp.path().join("other");
+        skill(&other.join("skills/mr-review"), "untouched");
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "skill_library::tests::config_cleanup_fixture_does_not_follow_inherited_directory",
+            ])
+            .env("CODEAGENT_CONFIG_DIR", &other)
+            .env("AAW_TEST_CONFIG_ISOLATED", "1")
+            .status()
+            .unwrap();
+        assert!(result.success());
+        assert!(other.join("skills/mr-review/SKILL.md").exists());
+        return;
+    }
+    let (_tmp, loc, _) = setup(Provider::CodeAgent);
+    skill(&loc.home.join(".cac/skills/mr-review"), "fixture");
+    assert_eq!(
+        crate::codeagent_config::root(&loc.home).unwrap(),
+        loc.home.join(".cac")
+    );
+    cleanup::run(&loc, "fixture", Some("1")).unwrap();
+    assert!(!loc.home.join(".cac/skills/mr-review").exists());
+}
+
+#[test]
+fn config_cleanup_protects_shared_skills() {
+    for shared in [".agents", ".claude"] {
+        let (_tmp, mut loc, _) = setup(Provider::CodeAgent);
+        let config = loc.home.join(shared);
+        skill(&config.join("skills/mr-review"), "untouched");
+        loc.codeagent = Ok(config.clone());
+        let result = cleanup::run(&loc, "shared", Some("1")).unwrap();
+        assert!(result.iter().any(|r| !r.ok));
+        assert!(config.join("skills/mr-review/SKILL.md").exists());
+    }
+}
+
+#[test]
+#[cfg(any(windows, unix))]
+fn config_cleanup_protects_shared_skills_through_parent_alias() {
+    let (_tmp, mut loc, _) = setup(Provider::CodeAgent);
+    let shared = loc.home.join(".agents/skills");
+    skill(&shared.join("profile/skills/mr-review"), "untouched");
+    let alias = loc.home.join("alias");
+    link_directory(&alias, &shared);
+    loc.codeagent = Ok(alias.join("profile"));
+    let result = cleanup::run(&loc, "alias", Some("1")).unwrap();
+    assert!(result.iter().any(|r| !r.ok));
+    assert!(shared.join("profile/skills/mr-review/SKILL.md").exists());
+}
+
+#[test]
+fn config_cleanup_marker_is_specific_to_directory() {
+    let (_tmp, mut loc, _) = setup(Provider::CodeAgent);
+    for name in ["config-a", "config-b"] {
+        let config = loc.home.join(name);
+        skill(&config.join("skills/mr-review"), "fixture");
+        loc.codeagent = Ok(config.clone());
+        cleanup::run(&loc, "marker", Some("1")).unwrap();
+        assert!(!config.join("skills/mr-review").exists(), "{name}");
+        skill(&config.join("skills/mr-review"), "kept after cleanup");
+        assert!(cleanup::run(&loc, "marker", Some("1")).unwrap().is_empty());
+        assert!(config.join("skills/mr-review").is_dir());
+    }
 }

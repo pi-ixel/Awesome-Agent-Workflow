@@ -26,9 +26,17 @@ export function dispatchError(error: unknown): RuntimeDispatchError {
     if (reason.startsWith(prefix))
       return new RuntimeDispatchError(
         outcome,
-        redactText(reason.slice(prefix.length)),
+        redactText(
+          reason.slice(prefix.length).replace(/^SDK_DISCONNECTED /, ""),
+        ),
       );
   }
+  if (/^SDK_UNKNOWN CodeAgent HTTP 5\d\d$/.test(reason))
+    return new RuntimeDispatchError(
+      "unknown",
+      reason.slice(12) +
+        "，本机服务已响应，请检查模型网关、代理和证书。未自动重发。",
+    );
   return new RuntimeDispatchError("unknown", recoveryError);
 }
 
@@ -95,7 +103,7 @@ type Scope = {
 export function sessionExtensions(
   transport: SdkTransport,
   scope: Scope,
-  hasCommands: boolean,
+  hasCommands: () => boolean,
 ): SessionExtensions {
   const { directory, sessionID } = scope;
   const read = async (method: string, params: Record<string, unknown>) => {
@@ -109,7 +117,9 @@ export function sessionExtensions(
       context: true,
       diff: true,
       children: true,
-      command: hasCommands,
+      get command() {
+        return hasCommands();
+      },
       summarize: true,
       revert: true,
     },

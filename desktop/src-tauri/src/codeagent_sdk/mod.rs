@@ -37,6 +37,9 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 fn invalid(reason: &str) -> String {
     format!("SDK_NOT_SENT {reason}")
 }
+fn disconnected(reason: &str) -> String {
+    invalid(&format!("SDK_DISCONNECTED {reason}"))
+}
 fn unsupported(reason: &str) -> String {
     format!("SDK_UNSUPPORTED {reason}")
 }
@@ -94,7 +97,7 @@ impl Service {
         };
         let response = builder.send().await.map_err(|e| {
             if e.is_connect() || e.is_builder() {
-                invalid("无法连接本机 CodeAgent 服务")
+                disconnected("无法连接本机 CodeAgent 服务")
             } else {
                 unknown()
             }
@@ -168,19 +171,17 @@ impl Service {
                 "本机 CodeAgent 健康检查失败或服务版本与发现记录不符",
             ));
         }
-        if serve {
-            // serve 的健康检查无需凭据。另用配置目录做一次只读认证，不加载用户项目、不创建会话。
-            let params = Map::from_iter([
-                ("directory".into(), json!(self.discovery.config_directory())),
-                ("scope".into(), json!("project")),
-                ("limit".into(), json!(1)),
-            ]);
-            let list = tokio::time::timeout(CONNECT, self.request("session.list", params))
-                .await
-                .map_err(|_| invalid("CodeAgent SDK 认证检查超时"))??;
-            if !list.is_array() {
-                return Err(invalid("CodeAgent SDK 会话列表响应格式不兼容"));
-            }
+        // 所有入口都要验证凭据。只读查询配置目录，不加载用户项目、不创建会话。
+        let params = Map::from_iter([
+            ("directory".into(), json!(self.discovery.config_directory())),
+            ("scope".into(), json!("project")),
+            ("limit".into(), json!(1)),
+        ]);
+        let list = tokio::time::timeout(CONNECT, self.request("session.list", params))
+            .await
+            .map_err(|_| invalid("CodeAgent SDK 认证检查超时"))??;
+        if !list.is_array() {
+            return Err(invalid("CodeAgent SDK 会话列表响应格式不兼容"));
         }
         Ok(())
     }
@@ -350,6 +351,7 @@ impl CodeAgentHost {
             return Err(invalid("SDK 所属页面已关闭"));
         }
         let mut started = None;
+        let serve = matches!(&source, Source::Launch(spec) if spec.native);
         let service = match source {
             Source::External(discovery) => {
                 let existing = lock(&self.registry)
@@ -360,29 +362,24 @@ impl CodeAgentHost {
                 if let Some(service) = existing {
                     service
                 } else {
-                    let service = Service::new(discovery)?;
-                    service.verify(false).await?;
-                    service
+                    Service::new(discovery)?
                 }
             }
             Source::Launch(spec) => {
                 let existing = lock(&self.registry).reuse(&spec)?;
                 if let Some(service) = existing {
-                    if spec.native {
-                        service.verify(true).await?;
-                    }
                     service
                 } else {
                     let (running, discovery) = tokio::task::spawn_blocking(move || spec.start())
                         .await
                         .map_err(|_| invalid("受管 CodeAgent 启动失败"))??;
                     let service = Service::new(discovery)?;
-                    service.verify(running.spec.native).await?;
                     started = Some(running);
                     service
                 }
             }
         };
+        service.verify(serve).await?;
         let mut registry = lock(&self.registry);
         if registry.generation != generation {
             return Err(invalid("SDK 所属页面已关闭"));
@@ -424,7 +421,7 @@ impl CodeAgentHost {
             let lease = registry
                 .handles
                 .get(handle)
-                .ok_or_else(|| invalid("SDK 连接已释放"))?;
+                .ok_or_else(|| disconnected("SDK 连接已释放"))?;
             (lease.service.clone(), lease.cancel.clone())
         };
         tokio::select! {
@@ -455,7 +452,7 @@ impl CodeAgentHost {
             let lease = registry
                 .handles
                 .get_mut(&handle)
-                .ok_or_else(|| invalid("SDK 连接已释放"))?;
+                .ok_or_else(|| disconnected("SDK 连接已释放"))?;
             if subscription.is_empty()
                 || subscription.len() > 256
                 || lease.streams.contains_key(&subscription)

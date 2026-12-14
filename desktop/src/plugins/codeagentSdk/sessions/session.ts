@@ -22,6 +22,7 @@ import type { SdkTransport } from "./transport.ts";
 import { sdkParts, sdkCommands, sdkModels } from "./sessionCatalog.ts";
 import {
   SessionMessages,
+  coversStream,
   readHistory,
   rows,
   updatedAt,
@@ -42,6 +43,8 @@ type Turn = {
   modelId?: string;
 };
 
+type ModelsReady = (models: NonNullable<SessionPort["models"]>) => void;
+
 export class SdkSession implements SessionPort {
   readonly runtimeId = "sdk";
   readonly acceptsSessionTools = false;
@@ -55,6 +58,8 @@ export class SdkSession implements SessionPort {
   private directory = "";
   private workspaceId: string | null = null;
   private commands: ReturnType<typeof sdkCommands> = [];
+  private draftCatalog?: ReturnType<SdkSession["readCatalog"]>;
+  private commandsReady?: Promise<void>;
   private messages?: SessionMessages;
   private interactions?: SessionInteractions;
   private readonly listeners = new Set<(event: SessionEvent) => void>();
@@ -185,6 +190,32 @@ export class SdkSession implements SessionPort {
     return { sessions };
   }
 
+  private readCatalog(directory: string, onModels?: ModelsReady) {
+    return {
+      directory,
+      onModels,
+      providers: this.transport
+        .request("provider.list", { directory })
+        .catch(() => null),
+      commands: this.transport
+        .request("command.list", { directory })
+        .then(sdkCommands)
+        .catch(() => []),
+    };
+  }
+
+  prepareDraft(cwd: string, onModels: ModelsReady) {
+    if (
+      this.isClosed ||
+      this.options.mcpServers?.length ||
+      isRemoteProjectPath(cwd) ||
+      isRemoteProjectPath(this.options.project?.path ?? "")
+    )
+      return;
+    const directory = projectFolderPath(cwd);
+    if (directory) this.draftCatalog = this.readCatalog(directory, onModels);
+  }
+
   newSession(cwd: string, options?: SessionSetupOptions) {
     return this.open(cwd, options ?? {}, "session.create");
   }
@@ -258,6 +289,7 @@ export class SdkSession implements SessionPort {
         this.transport,
         this.options,
         this.warn,
+        this.workspaceId,
       );
       this.seen.clear();
       this.isBusy = false;
@@ -272,24 +304,34 @@ export class SdkSession implements SessionPort {
         : null;
       try {
         await this.bind(method === "session.get");
-        await Promise.all([
-          this.refreshModels(directory).catch(() => null),
-          this.transport
-            .request("command.list", { directory })
-            .then((raw) => {
-              this.commands = sdkCommands(raw);
-            })
-            .catch(() => {
-              this.commands = [];
-            }),
-        ]);
+        const draft =
+          method === "session.create" &&
+          this.draftCatalog?.directory === directory
+            ? this.draftCatalog
+            : undefined;
+        this.draftCatalog = undefined;
+        const catalog = draft ?? this.readCatalog(directory);
+        this.commands = [];
+        const messages = this.messages;
+        const modelsReady = catalog.providers
+          .then((raw) => {
+            if (this.messages !== messages) return;
+            const models = sdkModels(raw, this.models?.currentModelId ?? null);
+            if (models) {
+              this.models = models;
+              draft?.onModels?.(models);
+            }
+          })
+          .catch(() => {});
+        this.commandsReady = catalog.commands.then((commands) => {
+          if (this.messages !== messages) return;
+          this.commands = commands;
+          if (commands.length)
+            this.emit({ type: "available_commands", sessionId: id, commands });
+        });
+        // 显式打开、恢复和定时任务仍需完整目录来校验绑定模型。
+        if (!draft) await Promise.all([modelsReady, this.commandsReady]);
         this.checkOpen();
-        if (this.commands.length)
-          this.emit({
-            type: "available_commands",
-            sessionId: id,
-            commands: this.commands,
-          });
         const extensions = sessionExtensions(
           this.transport,
           {
@@ -305,7 +347,7 @@ export class SdkSession implements SessionPort {
             runCommand: (input) => this.send("/" + input.name, {}, input),
             write: (action) => this.editSession(action),
           },
-          this.commands.length > 0,
+          () => this.commands.length > 0,
         );
         this.boundExtensions = extensions;
         await this.options.onSessionReady?.(id);
@@ -348,6 +390,7 @@ export class SdkSession implements SessionPort {
   }
 
   private detach() {
+    this.commandsReady = undefined;
     this.boundExtensions = undefined;
     this.revision++;
     this.unsubscribe?.();
@@ -362,6 +405,7 @@ export class SdkSession implements SessionPort {
     if (this.isClosed) return;
     if (this.turn) this.finish(null, new Error("CodeAgent 会话已关闭"));
     this.isClosed = true;
+    this.draftCatalog = undefined;
     this.detach();
     this.listeners.clear();
     await this.options.onSessionDisposed?.();
@@ -448,6 +492,7 @@ export class SdkSession implements SessionPort {
             failure instanceof RuntimeDispatchError &&
             failure.outcome === "unknown"
           ) {
+            if (failure.message !== recoveryError) this.warn(failure.message);
             // HTTP 回执和事件流可能同时丢失。用本轮消息 ID 对账，只重试读取。
             return this.reconnect();
           }
@@ -468,6 +513,13 @@ export class SdkSession implements SessionPort {
     const context = this.options.onPromptContext
       ? await this.options.onPromptContext(sessionId)
       : [];
+    if (
+      !explicitCommand &&
+      typeof input === "string" &&
+      input.startsWith("/") &&
+      !context.length
+    )
+      await this.commandsReady;
     if (this.turn !== turn) return;
     if (this.recovery || !this.unsubscribe || this.isBusy)
       throw new Error("CodeAgent 会话状态已变化，请重新发送");
@@ -604,13 +656,16 @@ export class SdkSession implements SessionPort {
     const info = asRecord(raw);
     const code = asString(info?.name);
     if (code === "MessageAbortedError") return this.finish("cancelled");
-    const message = redactText(
+    const detail = redactText(
       asString(asRecord(info?.data)?.message) ??
         asString(info?.message) ??
         asString(raw) ??
         code ??
         "CodeAgent 会话失败",
     );
+    const message = /ECONNREFUSED/.test(detail)
+      ? "CodeAgent 服务访问上游被拒绝，请检查模型网关、代理和证书。"
+      : detail;
     this.emit({
       type: "agent_error",
       sessionId: this.sessionId,
@@ -695,11 +750,7 @@ export class SdkSession implements SessionPort {
       return;
     if (
       turn?.hasDispatched &&
-      (info?.id === turn.messageID ||
-        info?.parentID === turn.messageID ||
-        type === "message.part.delta" ||
-        type === "message.part.updated" ||
-        type === "session.next.reasoning.delta")
+      (info?.id === turn.messageID || info?.parentID === turn.messageID)
     )
       turn.isActive = true;
     this.messages?.handle(type, props);
@@ -752,6 +803,12 @@ export class SdkSession implements SessionPort {
     throw new Error(recoveryError);
   }
 
+  private remember(id: string) {
+    this.seen.add(id);
+    if (this.seen.size > 8192)
+      this.seen.delete(this.seen.values().next().value!);
+  }
+
   private async bind(replay: boolean) {
     const sessionID = this.sessionId;
     if (!sessionID) throw new Error("CodeAgent 会话尚未建立");
@@ -761,9 +818,11 @@ export class SdkSession implements SessionPort {
     this.unsubscribe = undefined;
     const current = () => revision === this.revision && !this.isClosed;
     const queue: { type: string; props: Data }[] = [];
+    const bufferedIds = new Set<string>();
     let isBuffering = replay;
     let isDisconnected = false;
-    let needsSnapshot = false;
+    const changes: typeof queue = [];
+    let bufferedError: unknown;
     const stop = await this.transport.subscribe(directory, (event) => {
       if (!current() || isDisconnected) return;
       const type = asString(event.type);
@@ -792,17 +851,34 @@ export class SdkSession implements SessionPort {
       if (!props || props.sessionID !== sessionID) return;
       const id = asString(event.id);
       if (id) {
-        if (this.seen.has(id)) return;
-        this.seen.add(id);
-        if (this.seen.size > 8192)
-          this.seen.delete(this.seen.values().next().value!);
+        if (this.seen.has(id) || bufferedIds.has(id)) return;
+        if (isBuffering) {
+          if (bufferedIds.size >= 8192) {
+            isDisconnected = true;
+            return;
+          }
+          bufferedIds.add(id);
+        } else this.remember(id);
       }
       if (!isBuffering) return this.event(type, props);
       if (
-        type === "message.part.delta" ||
-        type === "session.next.reasoning.delta"
+        type.startsWith("message.") ||
+        type.startsWith("session.next.reasoning.")
       ) {
-        needsSnapshot = true;
+        const info = asRecord(props.info);
+        if (
+          info?.role === "assistant" &&
+          info.error &&
+          this.turn &&
+          info.parentID === this.turn.messageID
+        )
+          bufferedError = info.error;
+        if (changes.length >= 4096) isDisconnected = true;
+        else changes.push({ type, props });
+        return;
+      }
+      if (type === "session.error" && this.turn && props.error) {
+        bufferedError = props.error;
         return;
       }
       if (queue.length >= 4096) isDisconnected = true;
@@ -825,18 +901,42 @@ export class SdkSession implements SessionPort {
       ]);
       if (!current() || isDisconnected) throw new Error(recoveryError);
       let messages = initial;
-      // 快照可能已包括重连期间的增量。只重新读取完整消息，绝不拼接未确认的增量。
-      for (let pass = 0; needsSnapshot && pass < 3; pass++) {
-        needsSnapshot = false;
-        messages = await history();
+      for (let pass = 0; changes.length && pass < 3; pass++) {
+        // 删除或改写旧消息时不能复用前缀。持续生成时只核对最新一页。
+        const tailOnly = changes.every(({ type, props }) => {
+          const id =
+            asRecord(props.part)?.messageID ??
+            props.messageID ??
+            props.assistantMessageID ??
+            asRecord(props.info)?.id;
+          return (
+            !type.endsWith(".removed") &&
+            id &&
+            id === asRecord(messages.entries.at(-1)?.info)?.id
+          );
+        });
+        changes.length = 0;
+        const before = messages;
+        messages = await readHistory(
+          this.transport,
+          directory,
+          sessionID,
+          current,
+          tailOnly ? before : undefined,
+        );
         if (!current() || isDisconnected) throw new Error(recoveryError);
+        if (coversStream(before.entries, messages.entries, changes))
+          changes.length = 0;
       }
-      this.messages?.history(messages);
+      if (changes.length) throw new Error(recoveryError);
+      this.messages?.history(messages.entries, messages.complete);
+      for (const id of bufferedIds) this.remember(id);
+      bufferedIds.clear();
       this.interactions?.reconcile("permission", rows(permissions));
       this.interactions?.reconcile("question", rows(questions));
       const state = asRecord(asRecord(status)?.[sessionID])?.type;
       const turn = this.turn;
-      const last = messages
+      const last = messages.entries
         .map((entry) => asRecord(entry.info))
         .reverse()
         .find(
@@ -848,6 +948,9 @@ export class SdkSession implements SessionPort {
         else this.isBusy = true;
       } else if (!turn) this.isBusy = false;
       isBuffering = false;
+      // 缓冲的 idle 会结束轮次。先核实本轮模型错误，避免失败被上报为成功。
+      if (turn && (last?.error || bufferedError))
+        this.sessionError(last?.error ?? bufferedError);
       for (const { type, props } of queue) this.event(type, props);
       if (
         turn &&
@@ -860,8 +963,7 @@ export class SdkSession implements SessionPort {
             ["busy", "retry"].includes(String(asRecord(e.props.status)?.type)),
         )
       ) {
-        if (last?.error) this.sessionError(last.error);
-        else if (turn.isCancelling && turn.isActive) this.finish("cancelled");
+        if (turn.isCancelling && turn.isActive) this.finish("cancelled");
         else if (
           state === "idle" &&
           last &&

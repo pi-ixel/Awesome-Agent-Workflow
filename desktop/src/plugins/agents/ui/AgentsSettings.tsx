@@ -286,7 +286,7 @@ function AgentListCard({
         const version = await service.probeRuntime(adapter, toolPaths, mode);
         result = {
           ok: true,
-          message: version ? `SDK 可用 · ${redactText(version)}` : "SDK 可用",
+          message: `SDK 本机服务与认证通过${version ? " · " + redactText(version) : ""}，未验证模型调用`,
           stderr: "",
         };
       } else {
@@ -341,7 +341,8 @@ function AgentListCard({
       <div className="border-b border-line px-0 py-3">
         <p className="text-ui-base font-medium text-ink">会话 Agent</p>
         <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">
-          切换 Agent 将停止当前任务并暂停消息队列。已有会话沿用原接入方式。
+          切换 Agent 将停止当前任务并暂停消息队列。切到 SDK 后，所有 CodeAgent
+          会话都通过 SDK 打开。
         </p>
         {workspacePath === null ? (
           <p role="alert" className="mt-1 text-xs text-warn-ink">

@@ -131,6 +131,11 @@ export interface SessionPort {
   readonly runtimeId?: string;
   readonly extensions?: SessionExtensions;
   readonly acceptsSessionTools?: boolean;
+  /** 草稿的只读目录查询可以提前开始，不得创建会话或阻塞首条普通消息。 */
+  prepareDraft?(
+    cwd: string,
+    onModels: (models: NonNullable<NewSessionResult["models"]>) => void,
+  ): void;
   refreshModels?(cwd: string): Promise<NewSessionResult["models"]>;
   readonly diagnosticScope?: string;
   requestAgentExtension?(
@@ -219,6 +224,8 @@ export type RuntimePreparationEvent =
 /** 会话与连接资源。项目层通过此端口协调 Agent 切换及会话投影。 */
 export interface RuntimeResources {
   acceptsSessionTools?(agentId: string, runtimeId?: string): boolean;
+  historyRuntime?(agentId: string, source: string): string;
+  retireInactiveAgent?(agentId: string): Promise<void>;
   selectedRuntime?(agentId: string): string | undefined;
   preloadsSessions?(agentId: string): boolean;
   openHistory?(

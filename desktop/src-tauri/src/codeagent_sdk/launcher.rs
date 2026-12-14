@@ -30,6 +30,11 @@ pub(super) enum Source {
 }
 
 pub(super) fn configured(binary: String, config: Option<String>) -> Result<Source> {
+    let config = config.or_else(|| {
+        std::env::var("CODEAGENT_CONFIG_DIR")
+            .ok()
+            .filter(|v| !v.is_empty())
+    });
     if let Some(path) = std::env::var_os("AAW_CODEAGENT_DISCOVERY") {
         return discovery::load(Path::new(&path), &binary, config.as_deref()).map(Source::External);
     }
@@ -40,6 +45,38 @@ pub(super) fn configured(binary: String, config: Option<String>) -> Result<Sourc
         return Launch::parse(plan, &binary, config.as_deref()).map(Source::Launch);
     }
     Launch::automatic(&binary, config.as_deref()).map(Source::Launch)
+}
+
+// 与 codeagent.bat 一致，只调整受管 SDK 子进程，不能改变 Desktop 或 ACP 的环境。
+pub(super) fn configure_child(command: &mut Command, executable: &Path, config: &str) {
+    for name in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
+        command.env_remove(name);
+    }
+    command.env("CODEAGENT_CONFIG_DIR", config);
+    let Some(mut root) = executable.parent() else {
+        return;
+    };
+    if root
+        .file_name()
+        .is_some_and(|s| s.eq_ignore_ascii_case("bin"))
+    {
+        let Some(parent) = root.parent() else { return };
+        root = parent;
+        if let Some(versions) = parent.parent()
+            && versions
+                .file_name()
+                .is_some_and(|s| s.eq_ignore_ascii_case("versions"))
+            && let Some(install) = versions.parent()
+        {
+            root = install;
+        }
+    }
+    let cert = root.join("custom/cert.pem");
+    if cert.is_file() {
+        command
+            .env("NODE_EXTRA_CA_CERTS", &cert)
+            .env("SSL_CERT_FILE", &cert);
+    }
 }
 
 impl Launch {
@@ -130,6 +167,7 @@ impl Launch {
     }
 
     fn spawn(self, mut command: Command, private: Option<tempfile::TempDir>) -> Result<Running> {
+        configure_child(&mut command, Path::new(&self.binary_path), &self.config_dir);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -148,7 +186,7 @@ impl Launch {
     }
 
     fn start_serve(self) -> Result<(Running, Discovery)> {
-        // 继承宿主已有的证书配置，端口和凭据由服务生成，不把密钥放进参数或文件。
+        // 端口和凭据由服务生成，不把密钥放进参数或文件。
         let mut cmd = Command::new(&self.binary_path);
         cmd.current_dir(&self.config_dir)
             .args([
@@ -162,7 +200,6 @@ impl Launch {
             ])
             .env_remove("AAW_CODEAGENT_DISCOVERY")
             .env_remove("AAW_CODEAGENT_LAUNCH")
-            .env("CODEAGENT_CONFIG_DIR", &self.config_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -237,6 +274,11 @@ impl Running {
             .try_wait()
             .map(|status| status.is_none())
             .map_err(|_| invalid("无法检查受管 CodeAgent 进程"))
+    }
+    #[cfg(test)]
+    pub fn simulate_exit(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
     }
     #[cfg(test)]
     pub fn manifest(&self) -> std::path::PathBuf {
