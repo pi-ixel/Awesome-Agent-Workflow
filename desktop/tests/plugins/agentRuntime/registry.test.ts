@@ -1,88 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 import "../../helpers/workbenchOwner.ts";
-import { createDesktopRuntime } from "../../../src/bootstrap/bootstrap.ts";
 import { createRuntime } from "../../../src/plugins/agentRuntime/core/registry.ts";
-import { desktopSettingsKey } from "../../../src/plugins/configuration/config.ts";
-import type { CodeAgentSdkConnection } from "../../../src/plugins/host/service.ts";
 import { standardAcpPeer } from "../../helpers/standardAcpPeer.ts";
+import { startSdkRuntime as start } from "../../helpers/sdkRuntime.ts";
 
 afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
 });
-
-function start(mode: "sdk" | "acp") {
-  localStorage.setItem(
-    desktopSettingsKey,
-    JSON.stringify({
-      activeAgentId: "codeagent",
-      codeagentRuntime: mode,
-    }),
-  );
-  let serial = 0;
-  let emit: ((event: Record<string, unknown>) => void) | undefined;
-  const stop = vi.fn(async () => {});
-  const request = vi.fn<CodeAgentSdkConnection["request"]>((method, params) => {
-    if (method === "session.create")
-      return Promise.resolve({
-        id: "sdk-" + ++serial,
-        directory: params.directory,
-      });
-    if (method === "session.get")
-      return Promise.resolve({
-        id: params.sessionID,
-        directory: params.directory,
-      });
-    if (method === "session.status")
-      return Promise.resolve({ "sdk-1": { type: "idle" } });
-    if (method === "session.promptAsync") {
-      for (const type of ["busy", "idle"]) {
-        emit?.({
-          type: "session.status",
-          properties: { sessionID: params.sessionID, status: { type } },
-        });
-      }
-      return Promise.resolve(undefined);
-    }
-    if (method === "provider.list")
-      return Promise.resolve({ all: [], connected: [], default: {} });
-    if (
-      [
-        "command.list",
-        "session.list",
-        "session.messages",
-        "question.list",
-        "permission.list",
-      ].includes(method)
-    )
-      return Promise.resolve([]);
-    throw new Error("未预期的请求 " + method);
-  });
-  const close = vi.fn(async () => {});
-  const subscribe = vi.fn<CodeAgentSdkConnection["subscribe"]>(
-    (_directory, _workspace, receive) => {
-      emit = receive;
-      return Promise.resolve(stop);
-    },
-  );
-  const open = vi.fn((): Promise<CodeAgentSdkConnection> =>
-    Promise.resolve({
-      request,
-      close,
-      subscribe,
-      version: "1.0",
-    }),
-  );
-  const runtime = createDesktopRuntime(
-    undefined,
-    undefined,
-    undefined,
-    (ctx) => {
-      Object.assign(ctx.host, { codeagentSdk: { open } });
-    },
-  );
-  return { runtime, request, close, open, stop, subscribe };
-}
 
 it("按启动偏好路由，同一目录两条会话共用 SDK 服务与事件流，切换 Agent 后仍归原服务释放", async () => {
   const { runtime, request, close, open, subscribe, stop } = start("sdk");
@@ -181,7 +106,7 @@ it.each([
   },
 );
 
-it("同一 Agent 在两个项目间即时往返切换，恢复历史仍走各自的原运行方式", async () => {
+it("同一 Agent 在两个项目间切换，SDK 接管旧 ACP 会话并保留切回能力", async () => {
   const { runtime, request, open } = start("acp");
   try {
     const { agents, project, agentRuntime, acpRuntime } = await runtime.ready;
@@ -245,10 +170,20 @@ it("同一 Agent 在两个项目间即时往返切换，恢复历史仍走各自
       peers
         .flatMap((peer) => peer.received)
         .filter((message) => message.method === "session/load"),
-    ).toMatchObject([{ params: { sessionId: "acp-1" } }]);
-    expect(request.mock.calls.map(([method]) => method)).not.toContain(
-      "session.get",
+    ).toEqual([]);
+    expect(request).toHaveBeenCalledWith("session.get", {
+      directory: first,
+      sessionID: "acp-1",
+    });
+    expect(
+      agentRuntime.protocol.acceptsSessionTools?.("codeagent", "acp"),
+    ).toBe(false);
+    expect(agentRuntime.protocol.historyRuntime?.("codeagent", "acp")).toBe(
+      "sdk",
     );
+    expect(
+      agentRuntime.protocol.historyRuntime?.("native-opencode", "acp"),
+    ).toBe("acp");
     // 新列表失败时历史入口仍应保留，但不能用旧来源的列表预热。
     const list = vi
       .spyOn(acpRuntime.protocol, "readProjectHistory")
@@ -259,9 +194,17 @@ it("同一 Agent 在两个项目间即时往返切换，恢复历史仍走各自
     await Promise.all(paths.map((path) => sessions.preloadSessionList(path)));
     expect(list).toHaveBeenCalledTimes(2);
     expect(await create(first)).toMatchObject({ sessionId: "acp-3" });
-    expect(request.mock.calls.map(([method]) => method)).not.toContain(
-      "session.get",
-    );
+    expect(
+      request.mock.calls.filter(([method]) => method === "session.get"),
+    ).toHaveLength(1);
+    expect(
+      await sessions.openSession(first, { sessionId: "acp-1" }),
+    ).toMatchObject({ sessionId: "acp-1" });
+    expect(
+      peers
+        .flatMap((peer) => peer.received)
+        .filter((message) => message.method === "session/load"),
+    ).toMatchObject([{ params: { sessionId: "acp-1" } }]);
     expect(
       Object.values(sessions.catalog.getState().sessionsByPath).flat(),
     ).toContainEqual(expect.objectContaining({ id: "listed-sdk" }));
@@ -536,6 +479,163 @@ it("SDK 故障不会重试 ACP，也不影响用户显式切换到可用的 Agen
     expect(protocol.selection?.agentId).toBe(other.id);
     expect(open).toHaveBeenCalledOnce();
   } finally {
+    await runtime.shutdown();
+  }
+});
+
+it("替换 SDK 会话前移除旧监听和审批，重复恢复不会留下额外租约", async () => {
+  const { runtime, request, stop, subscribe, close } = start("sdk");
+  try {
+    const { agents, agentRuntime } = await runtime.ready;
+    const protocol = agentRuntime.protocol;
+    const adapter = agents.resolve("codeagent")!;
+    await protocol.prepare(adapter, "key", {});
+    const old = await protocol.open("key", {
+      onPermissionRequest: () =>
+        Promise.resolve({ outcome: "cancelled" as const }),
+    });
+    await old.newSession("D:/test");
+    const callback = subscribe.mock.calls[0]![2];
+    await protocol.recover(old);
+    await protocol.recover(old);
+    expect(protocol.has(old)).toBe(false);
+    expect(stop).toHaveBeenCalledOnce();
+    const ask = vi.fn(() =>
+      Promise.resolve({
+        outcome: "selected" as const,
+        optionId: "once",
+      }),
+    );
+    const next = await protocol.openHistory!(
+      "acp",
+      adapter,
+      "key",
+      {},
+      { onPermissionRequest: ask },
+    );
+    await next.loadSession("sdk-1", "D:/test");
+    const event = {
+      type: "permission.asked",
+      properties: { sessionID: "sdk-1", id: "a", permission: "read" },
+    };
+    request.mockResolvedValueOnce(true);
+    callback(event);
+    subscribe.mock.calls[1]![2](event);
+    await vi.waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        "permission.reply",
+        expect.objectContaining({ reply: "once" }),
+      ),
+    );
+    expect(
+      request.mock.calls.filter(([method]) => method === "permission.reply"),
+    ).toHaveLength(1);
+    await protocol.release(next);
+    expect(stop).toHaveBeenCalledTimes(2);
+  } finally {
+    await runtime.shutdown();
+  }
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("恢复替换会话不重发结果未知的自动审批，其他会话同名请求仍能回答", async () => {
+  const { runtime, request } = start("sdk");
+  const replies: string[] = [];
+  const answer = vi.fn(() =>
+    Promise.resolve({ outcome: "selected" as const, optionId: "once" }),
+  );
+  const original = request.getMockImplementation()!;
+  let sessionID = "sdk-1";
+  request.mockImplementation((method, params) => {
+    if (method === "permission.list")
+      return Promise.resolve([{ id: "r", sessionID, permission: "read" }]);
+    if (method === "permission.reply") {
+      replies.push(sessionID);
+      return Promise.reject(new Error("SDK_UNKNOWN lost"));
+    }
+    return original(method, params);
+  });
+  try {
+    const { agents, agentRuntime } = await runtime.ready;
+    const protocol = agentRuntime.protocol;
+    const adapter = agents.resolve("codeagent")!;
+    await protocol.prepare(adapter, "key", {});
+    for (const id of ["sdk-1", "sdk-1", "sdk-2"]) {
+      sessionID = id;
+      const port = await protocol.open("key", { onPermissionRequest: answer });
+      await port.loadSession(id, "D:/test");
+      await protocol.recover(port);
+    }
+    expect(replies).toEqual(["sdk-1", "sdk-2"]);
+    expect(answer).toHaveBeenCalledTimes(2);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+it("定时任务预备 ACP 期间切换 SDK，释放旧通道后只通过 SDK 派发一次", async () => {
+  const { runtime, request } = start("acp");
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  try {
+    const { agents, project, agentRuntime } = await runtime.ready;
+    const path = "D:/scheduled-switch";
+    project.projects.registerProject(path);
+    const peer = standardAcpPeer();
+    peer.handlers.set("session/new", () => ({ sessionId: "wrong-acp" }));
+    vi.spyOn(agents, "openTransport").mockResolvedValue(peer.client);
+    const acp = vi.fn();
+    const original = agentRuntime.protocol.openBackground!.bind(
+      agentRuntime.protocol,
+    );
+    vi.spyOn(agentRuntime.protocol, "openBackground").mockImplementationOnce(
+      async (...args) => {
+        const port = await original(...args);
+        acp();
+        await gate;
+        return port;
+      },
+    );
+    const run = project.sessions
+      .runBackgroundPrompt(
+        {
+          workspacePath: path,
+          agentId: "codeagent",
+          title: "日报",
+          text: "今日进度",
+        },
+        () => Promise.resolve(),
+      )
+      .catch((e: unknown) => e);
+    await vi.waitFor(() => expect(acp).toHaveBeenCalledOnce());
+    const switched = project.sessions
+      .switchAgent("codeagent", undefined, {
+        runtimeId: "sdk",
+        commit: () =>
+          agents
+            .executableConfiguration("codeagent", "sdk")!
+            .runtime!.save("sdk"),
+      })
+      .catch((e: unknown) => e);
+    await vi.waitFor(() =>
+      expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe("sdk"),
+    );
+    resume();
+    expect(await switched).toBeUndefined();
+    expect(await run).toBeUndefined();
+    expect(
+      peer.received.filter(
+        (r) => r.method === "session/prompt" || r.method === "session/new",
+      ),
+    ).toHaveLength(0);
+    expect(peer.client.isClosed).toBe(true);
+    expect(
+      request.mock.calls.filter(([method]) => method === "session.promptAsync"),
+    ).toHaveLength(1);
+  } finally {
+    resume();
     await runtime.shutdown();
   }
 });

@@ -1,6 +1,8 @@
 //! SDK 只启动真实的 CodeAgent 程序。包装器用于定位安装目录，绝不交给 shell。
 use super::{Result, discovery::canonical_dir, invalid};
+use crate::codeagent_config::{choose, is_local};
 use serde::Deserialize;
+
 use std::{
     env,
     ffi::OsStr,
@@ -44,31 +46,22 @@ fn resolve_config(
     vendor: Option<&OsStr>,
     home: Option<PathBuf>,
 ) -> Result<PathBuf> {
-    let chosen = config
-        .map(OsStr::new)
-        .or_else(|| vendor.filter(|s| !s.is_empty()));
-    let path = if let Some(path) = chosen {
-        PathBuf::from(path)
-    } else {
-        // 仅允许在宿主用户目录下初始化默认配置，不根据前端传入的路径创建目录。
-        let home = home
-            .filter(|p| is_local(p))
-            .ok_or_else(|| invalid("无法定位 CodeAgent 用户目录"))?;
-        let default = home.join(".cac");
+    let path = choose(config, vendor, home.as_deref()).map_err(invalid)?;
+    if config.is_none() && vendor.is_none_or(OsStr::is_empty) {
+        let default = &path;
         #[cfg(unix)]
         let created = {
             use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new().mode(0o700).create(&default)
+            fs::DirBuilder::new().mode(0o700).create(default)
         };
         #[cfg(not(unix))]
-        let created = fs::create_dir(&default);
+        let created = fs::create_dir(default);
         if let Err(e) = created
             && e.kind() != ErrorKind::AlreadyExists
         {
             return Err(invalid("无法创建 CodeAgent 默认配置目录"));
         }
-        default
-    };
+    }
     if is_local(&path) {
         let actual = canonical_dir(&path)?;
         if is_local(&actual) {
@@ -76,21 +69,6 @@ fn resolve_config(
         }
     }
     Err(invalid("CodeAgent 配置目录必须是本机绝对路径"))
-}
-
-fn is_local(path: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        let mut parts = path.components();
-        // 排除 UNC、设备路径和备用数据流。
-        path.is_absolute()
-            && matches!(parts.next(), Some(Component::Prefix(prefix))
-                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
-            && parts.all(|part| !part.as_os_str().to_string_lossy().contains(':'))
-    }
-    #[cfg(not(windows))]
-    path.is_absolute()
 }
 
 fn resolve_binary(binary: &str, path: &OsStr) -> Result<PathBuf> {

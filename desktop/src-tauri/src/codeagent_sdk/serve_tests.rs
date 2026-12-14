@@ -181,3 +181,34 @@ async fn authenticated_probe_and_hot_switch_preserve_previous_handles() {
     host.retire();
     assert!(lock(&host.registry).managed.is_empty());
 }
+
+#[tokio::test]
+async fn dead_serve_is_replaced_and_the_old_handle_never_retargets() {
+    let fixture = Fixture::new();
+    let host = CodeAgentHost::default();
+    let open = || {
+        let launch = fixture.setup("restart", false);
+        host.prepare(move || Ok(Source::Launch(launch)))
+    };
+    let first = open().await.unwrap();
+    lock(&host.registry).managed[0].1.simulate_exit();
+    let error = host
+        .request(&first.handle, "global.health", Map::new())
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("SDK_NOT_SENT SDK_DISCONNECTED "));
+    let next = open().await.unwrap();
+    assert!(
+        host.request(&first.handle, "global.health", Map::new())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        host.request(&next.handle, "global.health", Map::new())
+            .await
+            .unwrap()["healthy"],
+        true
+    );
+    assert_eq!(lock(&host.registry).managed.len(), 1);
+    host.retire();
+}

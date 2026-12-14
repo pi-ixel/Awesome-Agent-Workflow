@@ -254,7 +254,7 @@ async function retainedAcpSession(sessionId: string) {
 }
 
 it.each(["未声明恢复能力", "明确不支持恢复", "Method not found"])(
-  "SDK 默认时，旧 ACP 会话遇到「%s」仍保留入口、标题和草稿，原 ID 可重试",
+  "按来源恢复时，旧 ACP 会话遇到「%s」仍保留入口、标题和草稿，原 ID 可重试",
   async (failure) => {
     const id = "retained-" + failure;
     const { owner, updates, entry } = await retainedAcpSession(id);
@@ -355,7 +355,7 @@ it("连续重连失败后仍可在侧栏用同一 ID 重新加载", async () => 
   expect(updates).toEqual([{ owner, action: "restored" }]);
 });
 
-it("SDK 默认时，原 ACP 服务明确确认会话不存在才清理恢复条目", async () => {
+it("按来源恢复时，原 ACP 服务明确确认会话不存在才清理恢复条目", async () => {
   const id = "retained-absent";
   const { owner, updates, entry } = await retainedAcpSession(id);
   const peer = standardAcpPeer();
@@ -545,6 +545,90 @@ it("默认 ACP 离线时仍可由 SDK 插件恢复已登记的历史，不重复
   try {
     const result = await openRealWorkspace(workspacePath, { sessionId });
     expect(result).toMatchObject({ sessionId });
+    expect(request).toHaveBeenCalledWith("session.get", {
+      sessionID: sessionId,
+      directory: workspacePath,
+    });
+    expect(request.mock.calls.map(([method]) => method)).not.toContain(
+      "session.create",
+    );
+    expect(readArchive).not.toHaveBeenCalled();
+    expect(readHistoryEvidence).not.toHaveBeenCalled();
+    await closeRealRuntime();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.shutdown();
+    await host.dispose();
+  }
+});
+
+it("SDK 独占恢复旧 ACP 会话，404 保留标题与草稿，再次打开沿用原 ID", async () => {
+  const sessionId = "legacy-retry";
+  const { updates, entry } = await retainedAcpSession(sessionId);
+  const draft = draftScopeKey(workspacePath, sessionId, agentKey);
+  await projectIndexes.catalog.renameCatalogEntry(
+    agentKey,
+    sessionId,
+    "手工标题",
+    () => {},
+    workspacePath,
+  );
+  writeDraft(draft, "草稿");
+  let missing = true;
+  const host = new DesktopHost();
+  const request = vi.fn<CodeAgentSdkConnection["request"]>((method) => {
+    if (method === "session.get" && missing)
+      return Promise.reject(new Error("SDK_REJECTED CodeAgent HTTP 404"));
+    if (method === "session.get")
+      return Promise.resolve({ id: sessionId, directory: workspacePath });
+    if (method === "session.status")
+      return Promise.resolve({ [sessionId]: { type: "idle" } });
+    return Promise.resolve([]);
+  });
+  const stop = vi.fn(() => Promise.resolve());
+  const close = vi.fn(() => Promise.resolve());
+  const connection: CodeAgentSdkConnection = {
+    request,
+    subscribe: () => Promise.resolve(stop),
+    close,
+    version: "1.0",
+  };
+  Object.assign(host, {
+    codeagentSdk: { open: () => Promise.resolve(connection) },
+  });
+  const agents = {
+    selectedId: "codeagent",
+    configuration: { getState: () => ({ codeagentRuntime: "sdk" }) },
+    executableConfiguration: () => ({ value: "codeagent" }),
+    selectionKey: () => agentKey,
+    resolve: () => ({
+      id: "codeagent",
+      displayName: "CodeAgent",
+      readHistoryEvidence,
+    }),
+    buildLaunch: () => ({ command: ["codeagent", "acp"] }),
+    readArchive,
+    readHistoryEvidence,
+  } as unknown as AgentsService;
+  const runtime = createRuntime();
+  runtime.register(createSdkProvider(host, agents));
+  bindRuntimeServices(runtime.protocol, agents);
+  try {
+    expect(await switchRealSession(sessionId, workspacePath)).toBe(false);
+    expect(updates).toEqual([]);
+    expect(entry()?.title).toBe("手工标题");
+    expect(readDraft(draft)).toBe("草稿");
+    missing = false;
+    const result = await openRealWorkspace(workspacePath, { sessionId });
+    expect(result).toMatchObject({ sessionId });
+    expect(
+      request.mock.calls.filter(([method]) => method === "session.get"),
+    ).toHaveLength(2);
+    expect(projectIndexes.runtimeOf(workspacePath, agentKey, sessionId)).toBe(
+      "acp",
+    );
+    expect(readDraft(draft)).toBe("草稿");
     expect(request).toHaveBeenCalledWith("session.get", {
       sessionID: sessionId,
       directory: workspacePath,

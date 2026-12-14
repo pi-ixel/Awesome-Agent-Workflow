@@ -281,12 +281,11 @@ pub async fn agent_history_evidence(
     if agent_id != "codeagent" {
         return Ok(None);
     }
-    let root = app
+    let home = app
         .path()
         .home_dir()
-        .map_err(|_| "home-unavailable")?
-        .join(".cac")
-        .join("projects");
+        .map_err(|_| "home-unavailable")?;
+    let root = crate::codeagent_config::root(&home)?.join("projects");
     tauri::async_runtime::spawn_blocking(move || {
         read(&root, &session_id, &cwd).map_err(str::to_owned)
     })

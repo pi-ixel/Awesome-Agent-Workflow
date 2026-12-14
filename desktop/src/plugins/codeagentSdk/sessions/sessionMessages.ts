@@ -31,19 +31,21 @@ export async function readHistory(
   directory: string,
   sessionID: string,
   isCurrent: () => boolean,
+  previous?: { entries: Data[]; complete: boolean },
 ) {
   const messages = new Map<string, Data>();
   const cursors = new Set<string>();
+  let complete = false;
+  let validPages = true;
   let before: string | undefined;
   for (let page = 0; page < 100 && isCurrent(); page++) {
-    const entries = rows(
-      await transport.request("session.messages", {
-        directory,
-        sessionID,
-        limit: pageSize,
-        ...(before && { before }),
-      }),
-    );
+    const pageData = await transport.request("session.messages", {
+      directory,
+      sessionID,
+      limit: pageSize,
+      ...(before && { before }),
+    });
+    const entries = rows(pageData);
     const valid = entries.filter(({ info }) => {
       const item = asRecord(info);
       return item && item.sessionID === sessionID && !!asString(item.id);
@@ -53,11 +55,103 @@ export async function readHistory(
       const id = String(asRecord(entry.info)?.id);
       if (!messages.has(id)) messages.set(id, entry);
     }
-    if (entries.length < pageSize || !earliest || cursors.has(earliest)) break;
+    validPages &&= Array.isArray(pageData) && valid.length === pageData.length;
+    if (entries.length < pageSize) {
+      complete = validPages;
+      break;
+    }
+    // 新消息通常只改变末页。锚点还在时复用已加载的前缀，避免每个增量触发全量翻页。
+    if (previous && page === 0 && validPages && earliest) {
+      const index = previous.entries.findIndex(
+        (entry) => asRecord(entry.info)?.id === earliest,
+      );
+      if (index >= 0)
+        return {
+          entries: [
+            ...previous.entries.slice(0, index),
+            ...Array.from(messages.values()).reverse(),
+          ],
+          complete: previous.complete,
+        };
+    }
+    if (!earliest || cursors.has(earliest)) break;
     before = earliest;
     cursors.add(before);
   }
-  return [...messages.values()].reverse();
+  return { entries: [...messages.values()].reverse(), complete };
+}
+
+/** 核对读取期间到达的文字。完整片段可以覆盖旧值，增量必须在本次新增文本中出现。 */
+export function coversStream(
+  before: Data[],
+  after: Data[],
+  changes: { type: string; props: Data }[],
+) {
+  const changed = new Map<
+    string,
+    { message: string; part: string; full?: string; delta: string }
+  >();
+  const findEntry = (entries: Data[], id: string) => {
+    const last = entries.at(-1);
+    return asRecord(last?.info)?.id === id
+      ? last
+      : entries.find((e) => asRecord(e.info)?.id === id);
+  };
+  for (const { type, props } of changes) {
+    if (type === "message.updated" || type === "message.created") {
+      const info = asRecord(props.info);
+      if (!info || typeof info.id !== "string") return false;
+      const saved = asRecord(findEntry(after, info.id)?.info);
+      if (
+        !saved ||
+        (info.sessionID && info.sessionID !== saved.sessionID) ||
+        (info.role && info.role !== saved.role) ||
+        (info.error && !saved.error) ||
+        (info.finish && !saved.finish) ||
+        (asRecord(info.time)?.completed && !asRecord(saved.time)?.completed)
+      )
+        return false;
+      continue;
+    }
+    const part = asRecord(props.part);
+    const message = asString(
+      part?.messageID ?? props.messageID ?? props.assistantMessageID,
+    );
+    const id = asString(part?.id ?? props.partID ?? props.reasoningID);
+    if (!message || !id) return false;
+    const key = JSON.stringify([message, id]);
+    const value = asString(part?.text ?? props.delta ?? props.text);
+    if (value === null) return false;
+    if (type.endsWith(".delta")) {
+      const item = changed.get(key) ?? { message, part: id, delta: "" };
+      item.delta += value;
+      changed.set(key, item);
+    } else if (
+      type === "message.part.updated" ||
+      type === "session.next.reasoning.ended"
+    ) {
+      changed.set(key, { message, part: id, full: value, delta: "" });
+    } else return false;
+  }
+  const text = (entries: Data[], message: string, id: string) => {
+    const entry = findEntry(entries, message);
+    return entry && asString(rows(entry.parts).find((p) => p.id === id)?.text);
+  };
+  for (const { message, part, full, delta } of changed.values()) {
+    const current = text(after, message, part);
+    if (current == null) return false;
+    if (full !== undefined) {
+      if (!current.startsWith(full + delta)) return false;
+    } else {
+      const prior = text(before, message, part) ?? "";
+      if (
+        !current.startsWith(prior) ||
+        !current.slice(prior.length).endsWith(delta)
+      )
+        return false;
+    }
+  }
+  return true;
 }
 
 /** 消息与片段在同一会话内有稳定 ID。增量和完整快照共用一份投影状态。 */
@@ -78,7 +172,13 @@ export class SessionMessages {
     this.users.add(messageId);
   }
 
-  history(entries: Data[]) {
+  history(entries: Data[], complete = false) {
+    if (complete) {
+      const present = new Set(entries.map((item) => asRecord(item.info)?.id));
+      for (const messageID of this.parts.keys())
+        if (!present.has(messageID))
+          this.handle("message.removed", { messageID });
+    }
     for (const entry of entries) {
       const info = asRecord(entry.info);
       if (!info || info.sessionID !== this.sessionId) continue;

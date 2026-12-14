@@ -4,6 +4,8 @@ import type {
   RuntimeSessionOptions,
 } from "../../agentRuntime/types.ts";
 import type { SdkTransport } from "./transport.ts";
+import { pathKey } from "../../../shared/panelPaths.ts";
+import { dispatchError } from "./extensions.ts";
 import { rows } from "./sessionMessages.ts";
 
 type Kind = "permission" | "question";
@@ -26,11 +28,16 @@ function questions(raw: unknown) {
   }));
 }
 
+// 连接拥有在途和结果未知的答复。替换会话不丢失记录，关闭整个连接后可一并回收。
+const unconfirmed = new WeakMap<SdkTransport, Set<string>>();
+
 /** 同一请求在列表与事件中只展示一次。已发出的答复在结果未知时也不再提交。 */
 export class SessionInteractions {
   private readonly pending = new Map<string, Data>();
   private readonly settled = new Set<string>();
   private isDisposed = false;
+  private readonly replies: Set<string>;
+  private readonly scope: string;
 
   constructor(
     private readonly sessionId: string,
@@ -38,7 +45,12 @@ export class SessionInteractions {
     private readonly transport: SdkTransport,
     private readonly hooks: RuntimeSessionOptions,
     private readonly warn: (message: string) => void,
-  ) {}
+    workspaceId: string | null,
+  ) {
+    this.scope = JSON.stringify([pathKey(directory), workspaceId, sessionId]);
+    this.replies = unconfirmed.get(transport) ?? new Set();
+    unconfirmed.set(transport, this.replies);
+  }
 
   dispose() {
     this.isDisposed = true;
@@ -67,12 +79,20 @@ export class SessionInteractions {
       remaining.add(kind + ":" + item.id);
       this.ask(kind, item);
     }
+    for (const reply of this.replies) {
+      if (
+        reply.startsWith(this.scope + kind + ":") &&
+        !remaining.has(reply.slice(this.scope.length))
+      )
+        this.replies.delete(reply);
+    }
     for (const key of this.pending.keys()) {
       if (key.startsWith(kind + ":") && !remaining.has(key)) this.finish(key);
     }
   }
 
   private finish(key: string) {
+    this.replies.delete(this.scope + key);
     this.pending.delete(key);
     this.settled.add(key);
   }
@@ -82,10 +102,16 @@ export class SessionInteractions {
     if (!id || this.isDisposed) return;
     const key = kind + ":" + id;
     if (this.pending.has(key) || this.settled.has(key)) return;
+    const reply = this.scope + key;
+    if (this.replies.has(reply)) {
+      this.warn("上次审批或答复结果未知，未自动重发。请核对会话状态。");
+      return;
+    }
     this.pending.set(key, props);
     void this.respond(kind, id, props)
       .then(async ([method, params]) => {
-        if (!this.pending.has(key)) return;
+        if (!this.pending.has(key) || this.replies.has(reply)) return;
+        this.replies.add(reply);
         const ok = await this.transport.request(method, {
           directory: this.directory,
           requestID: id,
@@ -94,8 +120,16 @@ export class SessionInteractions {
         if (ok !== true) throw new Error("答复未确认");
         this.finish(key);
       })
-      .catch(() => {
-        if (!this.pending.has(key)) return;
+      .catch((error: unknown) => {
+        const { outcome } = dispatchError(error);
+        if (outcome === "not_sent" || outcome === "rejected") {
+          this.replies.delete(reply);
+          if (!this.pending.delete(key)) return;
+          this.warn("审批或答复未送达，请重新连接并再次确认。");
+          return;
+        }
+        if (!this.pending.delete(key)) return;
+        this.settled.add(key);
         this.warn("无法确认审批或答复是否送达，请检查会话状态。未自动重发。");
       });
   }

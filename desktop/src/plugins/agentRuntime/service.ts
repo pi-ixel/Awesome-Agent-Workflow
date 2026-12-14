@@ -38,6 +38,8 @@ export interface RuntimeService {
   shutdown(options?: { force?: boolean }): Promise<void>;
 }
 export interface RuntimeProvider {
+  readonly handlesAllHistory?: boolean;
+  retireAgent?(agentId: string): Promise<void>;
   id: string;
   service: RuntimeService;
   supports?(agentId: string): boolean;

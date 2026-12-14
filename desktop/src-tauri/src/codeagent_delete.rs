@@ -325,7 +325,7 @@ fn process_running(pid: u32, registry_time: Option<std::time::SystemTime>) -> Re
 }
 
 fn check_external(home: &Path, sid: &str) -> Result<(), String> {
-    let registry = home.join(".cac/sessions");
+    let registry = crate::codeagent_config::root(home)?.join("sessions");
     let Some(_) = metadata(&registry)? else {
         return Ok(());
     };
@@ -394,7 +394,7 @@ fn delete(home: &Path, journal: &Path, sid: &str, cwd: &str) -> Result<(), Strin
     {
         return Err("删除目标标识无效".into());
     }
-    let cac = home.join(".cac");
+    let cac = crate::codeagent_config::root(home)?;
     let root = cac.join("projects");
     // 删除期间始终防止祖先目录被替换。
     let _home = directory_guard(home)?;

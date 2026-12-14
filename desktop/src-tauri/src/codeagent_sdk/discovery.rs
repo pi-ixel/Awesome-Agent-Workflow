@@ -192,7 +192,9 @@ impl Discovery {
     // 每次发送凭据之前检查监听者，防止服务退出后把凭据交给复用端口的进程。
     pub fn check_listener(&self) -> Result<()> {
         if !owns_listener(self.pid, self.address) {
-            return Err(invalid("本机 CodeAgent 服务已退出或监听端口与发现记录不符"));
+            return Err(super::disconnected(
+                "本机 CodeAgent 服务已退出或监听端口与发现记录不符",
+            ));
         }
         Ok(())
     }

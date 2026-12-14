@@ -12,6 +12,7 @@ mod command_cancellation;
 mod marketplace;
 mod mcp_management;
 mod config_edit;
+mod codeagent_config;
 mod codeagent_sdk;
 mod codeagent_history;
 mod codeagent_trace;

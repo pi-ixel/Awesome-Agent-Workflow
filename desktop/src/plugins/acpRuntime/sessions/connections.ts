@@ -27,6 +27,7 @@ import { bindAcpSession } from "./channelSession.ts";
 export class RuntimeConnections implements AcpProtocolResources {
   private pool?: AcpSessionPool;
   private shared?: AcpSharedConnectionPoolPort;
+  private readonly configAgents = new Map<string,string>();
   private readonly configurations = new Map<string, AcpSessionPool>();
   private readonly preparationObservers = new Map<
     string,
@@ -185,6 +186,7 @@ export class RuntimeConnections implements AcpProtocolResources {
     if (!pool) {
       pool = new AcpSessionPool(this.shared.scope(key, factory), this.logger);
       this.configurations.set(key, pool);
+      this.configAgents.set(key,adapter.id);
     }
     return { key, pool };
   }
@@ -248,6 +250,18 @@ export class RuntimeConnections implements AcpProtocolResources {
     }
   }
 
+  private async discardOrdinary(only?: AcpSessionPool) {
+    await Promise.all(
+      [...this.ordinary].map(async (session) => {
+        const pool = this.sessions.get(session);
+        if (only && pool !== only) return;
+        this.sessions.delete(session);
+        this.ordinary.delete(session);
+        await pool?.discard(session);
+      }),
+    );
+  }
+
   async commitSwitch(revision: number): Promise<void> {
     this.assertOpen();
     const candidate = this.candidate;
@@ -256,14 +270,7 @@ export class RuntimeConnections implements AcpProtocolResources {
     this.selectionNeedsUpdate = true;
     try {
       // 项目层已请求停止普通会话；这里只归还其租约，保留任务通道。
-      await Promise.all(
-        [...this.ordinary].map(async (session) => {
-          const pool = this.sessions.get(session);
-          this.sessions.delete(session);
-          this.ordinary.delete(session);
-          await pool?.discard(session);
-        }),
-      );
+      await this.discardOrdinary();
       await this.shared!.commitSwitch(revision);
       this.pool = candidate.pool;
       this.adapter = candidate.adapter;
@@ -469,6 +476,23 @@ export class RuntimeConnections implements AcpProtocolResources {
     }
   }
 
+  async retireAgent(agentId: string) {
+    if (!this.shared?.retireConfiguration) return;
+    for (const [key, id] of this.configAgents) {
+      if (id !== agentId) continue;
+      const pool = this.configurations.get(key);
+      if (pool) await this.discardOrdinary(pool);
+      await this.shared.retireConfiguration(key);
+      if (this.pool === this.configurations.get(key)) {
+        this.pool = undefined;
+        this.adapter = undefined;
+        this.selected = undefined;
+      }
+      this.configurations.delete(key);
+      this.configAgents.delete(key);
+    }
+  }
+
   close(options?: { force?: boolean }): Promise<void> {
     if (this.closing) return this.closing;
     if (!this.shared) return Promise.resolve();
@@ -476,6 +500,7 @@ export class RuntimeConnections implements AcpProtocolResources {
       this.pool = undefined;
       this.shared = undefined;
       this.configurations.clear();
+      this.configAgents.clear();
       this.preparationObservers.clear();
       this.adapter = undefined;
       this.candidate = undefined;

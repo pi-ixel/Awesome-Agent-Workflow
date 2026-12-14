@@ -218,3 +218,55 @@ it("关闭前等待已经发起的退订，一条退订失败仍能关闭连接"
   await closing;
   expect(close).toHaveBeenCalledOnce();
 });
+
+it("服务退出后并发读与重新订阅只重建一次，旧目录收到断流，旧回调无效", async () => {
+  const f = await setup();
+  const listener = vi.fn();
+  await f.transport.subscribe("/a", listener);
+  const dead = new Error(
+    "SDK_NOT_SENT SDK_DISCONNECTED 本机 CodeAgent 服务已退出或监听端口与发现记录不符",
+  );
+  f.request.mockRejectedValue(dead);
+  f.subscribe.mockRejectedValueOnce(dead);
+  const request = vi.fn().mockResolvedValue([]);
+  const close = vi.fn().mockResolvedValue(undefined);
+  const subscribe = vi.fn().mockResolvedValue(async () => {});
+  f.open.mockResolvedValueOnce({ version: "2.1", request, close, subscribe });
+  const [list] = await Promise.all([
+    f.transport.request("session.list", {}),
+    f.transport.request("session.get", {}),
+    f.transport.subscribe("/b", vi.fn()),
+  ]);
+  expect(list).toEqual([]);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(f.open).toHaveBeenCalledTimes(2);
+  expect(subscribe).toHaveBeenCalledOnce();
+  expect(f.close).toHaveBeenCalledOnce();
+  f.receive[0]!({ type: "permission.asked" });
+  expect(listener).toHaveBeenCalledExactlyOnceWith({
+    type: "transport.disconnected",
+  });
+  await f.transport.close();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "session.promptAsync",
+  "session.command",
+  "session.create",
+  "session.fork",
+  "permission.reply",
+  "question.reply",
+  "question.reject",
+])("明确未发送的 %s 可以重建连接，但不得自动重发", async (method) => {
+  const f = await setup();
+  f.request.mockRejectedValueOnce(
+    "SDK_NOT_SENT SDK_DISCONNECTED 无法连接本机 CodeAgent 服务",
+  );
+  await expect(f.transport.request(method, {})).rejects.toContain(
+    "SDK_NOT_SENT",
+  );
+  expect(f.request).toHaveBeenCalledOnce();
+  expect(f.open).toHaveBeenCalledTimes(2);
+  await f.transport.close();
+});

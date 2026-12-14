@@ -292,9 +292,7 @@ pub(super) fn record(
     boundary: &Boundary,
     request: &Request,
 ) -> Result<Vec<Record>, String> {
-    let logs = std::env::home_dir()
-        .ok_or("missing-home")?
-        .join(".cac/projects");
+    let logs = crate::codeagent_config::root(&std::env::home_dir().ok_or("missing-home")?)?.join("projects");
     record_from(&logs, root, directory, boundary, request)
 }
 

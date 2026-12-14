@@ -183,7 +183,8 @@ fn plugins(
     workspace: Option<&Path>,
     entries: &mut Vec<Configured>,
 ) {
-    let plugin_root = home.join(".cac").join("plugins");
+    let Ok(config) = crate::codeagent_config::root(home) else { return };
+    let plugin_root = config.join("plugins");
     let Ok(index) = read_json(&plugin_root.join("installed_plugins.json")) else {
         return;
     };

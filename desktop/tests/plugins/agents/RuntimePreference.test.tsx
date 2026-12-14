@@ -72,7 +72,9 @@ describe("Agent 接入方式", () => {
       expect.any(Object),
       "sdk",
     );
-    expect(await sdk.findByText(/SDK 可用 · 1.2.3/)).toBeVisible();
+    expect(
+      await sdk.findByText(/SDK 本机服务与认证通过 · 1.2.3，未验证模型调用/),
+    ).toBeVisible();
     expect(screen.queryByRole("button", { name: "确认切换" })).toBeNull();
     expect(switchAgentFixture).not.toHaveBeenCalled();
     expect(agentService.selectedId).toBe("chrys");
@@ -188,7 +190,7 @@ describe("Agent 接入方式", () => {
     expect(input).toHaveValue("x");
     await finish();
     expect(screen.queryByRole("button", { name: "确认切换" })).toBeNull();
-    expect(sdk.queryByText(/SDK 可用/)).toBeNull();
+    expect(sdk.queryByText(/SDK 本机服务与认证通过/)).toBeNull();
     expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
   });
 

@@ -222,12 +222,64 @@ async fn respond(listener: &TcpListener, method: &str, status: &str, body: &str)
 
 async fn health(listener: &TcpListener) {
     respond(listener, "GET /api/v1/global/health ", "200 OK", HEALTH).await;
+    respond(listener, "GET /api/v1/session?", "200 OK", "[]").await;
+}
+
+// 模拟宿主的输入框测试在 IPC 入口止步。这里用真实回环 HTTP 检查运行时不会把写入排在慢查询之后。
+#[tokio::test]
+async fn prompt_dispatch_does_not_queue_behind_provider_list() {
+    let (listener, file) = fixture().await;
+    let host = CodeAgentHost::default();
+    let path = file.path().to_owned();
+    let (opened, ()) = tokio::join!(host.open(move || identify(path)), health(&listener));
+    let handle = opened.unwrap().handle;
+    let providers = host.request(
+        &handle,
+        "provider.list",
+        map(json!({"directory":directory()})),
+    );
+    let send = async {
+        let mut blocked = receive(&listener, "GET /api/v1/provider?").await;
+        let mut elapsed = Vec::new();
+        for _ in 0..31 {
+            let params = map(
+                json!({"sessionID":"s","directory":directory(),"parts":[{"type":"text","text":"你好"}]}),
+            );
+            let start = std::time::Instant::now();
+            let (result, arrival) = tokio::join!(
+                host.request(&handle, "session.promptAsync", params),
+                async {
+                    let mut socket =
+                        receive(&listener, "POST /api/v1/session/s/prompt_async?").await;
+                    let arrival = start.elapsed();
+                    socket
+                        .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                        .await
+                        .unwrap();
+                    arrival
+                }
+            );
+            assert_eq!(result.unwrap(), Value::Null);
+            elapsed.push(arrival);
+        }
+        let first = elapsed.remove(0);
+        elapsed.sort_unstable();
+        eprintln!("SDK loopback first={first:?} next_p95={:?}", elapsed[28]);
+        blocked
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            .await
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(providers, send);
+    assert_eq!(result.unwrap(), json!({}));
+    host.close(&handle);
 }
 
 #[tokio::test]
 async fn shared_discovery_and_independent_handles_real_http() {
     let (listener, file) = fixture().await;
     let server = tokio::spawn(async move {
+        health(&listener).await;
         health(&listener).await;
         respond(
             &listener,
@@ -512,4 +564,67 @@ fn documented_routes_use_the_expected_verb_path_and_scope() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn managed_environment_matches_wrapper_without_mutating_parent() {
+    let root = tempfile::tempdir().unwrap();
+    let cert = root.path().join("custom/cert.pem");
+    let proxy = std::env::var_os("HTTP_PROXY");
+    for layout in ["", "bin", "versions/1.2616.01/bin"] {
+        let exe = root.path().join(layout).join("codeagentcli.exe");
+        let mut command = std::process::Command::new(&exe);
+        command.env("SSL_CERT_FILE", "existing");
+        launcher::configure_child(&mut command, &exe, "test-config");
+        assert!(
+            command
+                .get_envs()
+                .any(|(key, value)| key == "SSL_CERT_FILE" && value == Some("existing".as_ref()))
+        );
+        std::fs::create_dir_all(cert.parent().unwrap()).unwrap();
+        std::fs::write(&cert, "fixture").unwrap();
+        for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            command.env(name, "proxy");
+        }
+        launcher::configure_child(&mut command, &exe, "test-config");
+        for (name, value) in command.get_envs() {
+            if name.to_string_lossy().to_lowercase().ends_with("_proxy") {
+                assert!(value.is_none());
+            }
+        }
+        for name in ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"] {
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == name && value == Some(cert.as_os_str()))
+            );
+        }
+        std::fs::remove_file(&cert).unwrap();
+    }
+    assert_eq!(proxy, std::env::var_os("HTTP_PROXY"));
+}
+
+#[tokio::test]
+async fn reused_external_service_must_still_authorize() {
+    let (listener, file) = fixture().await;
+    let server = tokio::spawn(async move {
+        health(&listener).await;
+        respond(&listener, "GET /api/v1/global/health ", "200 OK", HEALTH).await;
+        respond(
+            &listener,
+            "GET /api/v1/session?",
+            "401 Unauthorized",
+            SECRET,
+        )
+        .await;
+    });
+    let host = CodeAgentHost::default();
+    let path = file.path().to_owned();
+    let first = host.open(move || identify(path)).await.unwrap();
+    let path = file.path().to_owned();
+    let err = host.open(move || identify(path)).await.err().unwrap();
+    assert!(err.contains("401") && !err.contains(SECRET));
+    assert_eq!(lock(&host.registry).handles.len(), 1);
+    host.close(&first.handle);
+    server.await.unwrap();
 }

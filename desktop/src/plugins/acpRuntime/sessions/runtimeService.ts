@@ -47,6 +47,8 @@ export class DesktopAcpRuntime {
     };
   }
 
+  retireAgent = (id: string) => this.connections.retireAgent(id);
+
   createProbeLease: AgentProbeSessionFactory = (transport, capacity, options, diagnosticPrivacy) => {
     if (this.stopping) throw new Error("ACP runtime is stopping");
     const connection = this.base.createConnection(transport, capacity, diagnosticPrivacy);
