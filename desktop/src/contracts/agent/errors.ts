@@ -5,7 +5,7 @@ export type DispatchOutcome =
 export interface SessionErrorDetails {
   readonly kind:
     DispatchOutcome | "timeout" | "closed" | "write" | "response" | "other";
-  /** 只有服务明确确认原会话不可用时，才能据此结束迁移恢复。 */
+  /** 仅表示服务明确确认原会话不存在，缺少恢复能力不能据此清理。 */
   readonly sessionUnavailable?: boolean;
   readonly data?: unknown;
 }
@@ -20,7 +20,8 @@ export class SessionError extends Error {
     super(message, cause === undefined ? undefined : { cause });
     this.name = "SessionError";
     this.kind = details.kind;
-    this.sessionUnavailable = details.sessionUnavailable === true;
+    this.sessionUnavailable =
+      details.kind !== "unsupported" && details.sessionUnavailable === true;
     this.data = details.data;
   }
 }

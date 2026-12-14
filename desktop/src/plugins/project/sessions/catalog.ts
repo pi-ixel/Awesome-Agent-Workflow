@@ -179,7 +179,12 @@ export function createSessionCatalog(
     const ids = new Set(entries.map((entry) => entry.id));
     const missing = retainedSessions(agent)
       .filter((owner) => pathKey(owner.project) === pathKey(path) && !ids.has(owner.sessionId))
-      .map(({ sessionId }) => ({ id: sessionId, title: "会话", updatedAt: null }));
+      .map(({ sessionId }) => ({
+        id: sessionId,
+        title: displayTitleOf(sessionId, "会话", agent, path),
+        nativeTitle: "会话",
+        updatedAt: null,
+      }));
     return [...entries, ...missing].filter(
       (entry) =>
         !isExternal({ agentKey: agent, workspacePath: path, sessionId: entry.id }) &&

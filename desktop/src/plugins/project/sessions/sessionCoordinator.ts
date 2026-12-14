@@ -1170,6 +1170,17 @@ export function createSessionCoordinator({
     };
   }
 
+  function retainedOwner(workspacePath: string, agentKey: string, sessionId: string | null) {
+    if (!sessionId) return;
+    return indexes.retainedSessions(agentKey).find(
+      (owner) => owner.sessionId === sessionId && pathKey(owner.project) === pathKey(workspacePath),
+    );
+  }
+
+  function failedFirstLoad(runtime: SessionRuntime): boolean {
+    return runtime.session.sessionId === null && runtime.store.getState().recovery.state === "failed";
+  }
+
   function recoverSessionRuntime(target: SessionTarget): Promise<void> {
     const runtime = findSessionRuntime(
       target.workspacePath,
@@ -1177,6 +1188,18 @@ export function createSessionCoordinator({
       target.sessionId,
     );
     if (!runtime) return Promise.reject(new Error("指定会话未打开"));
+    // 首次恢复未绑定成功时需要完整回放历史、持久化快照，不能走仅重连通道的流程。
+    if (
+      target.sessionId &&
+      target.agentKey === selectedAgentKey() &&
+      failedFirstLoad(runtime) &&
+      retainedOwner(target.workspacePath, target.agentKey, target.sessionId)
+    ) {
+      return openRealWorkspace(target.workspacePath, {
+        sessionId: target.sessionId,
+        shouldFocus: () => activeRuntime === runtime,
+      }).then(() => {});
+    }
     return recoverRuntime(runtime, true);
   }
   function stopSessionRecoveryRuntime(target: SessionTarget): Promise<void> {
@@ -1643,6 +1666,8 @@ export function createSessionCoordinator({
     candidate.listOnly = false;
     initializeRelatedScope(candidate, preferredSessionId);
     candidate.store.setState({ activeSessionId: null });
+    const recoveryOwner = forceNew ? undefined : retainedOwner(workspacePath, agentKey, preferredSessionId);
+    const previousLoad = recoveryOwner && findSessionRuntime(workspacePath, agentKey, recoveryOwner.sessionId);
     projectFactory.addSession(candidate);
     const {
       store: viewStore,
@@ -1667,10 +1692,10 @@ export function createSessionCoordinator({
     }
     viewStore.getState().setConnecting(true);
     if (!createFromDraft && mayFocus()) focusRuntime(candidate);
-    const recoveryOwner=indexes.retainedSessions(agentKey).find(owner=>
-      owner.sessionId===preferredSessionId && pathKey(owner.project)===pathKey(workspacePath));
-    let confirmedAbsent=false;
+    let confirmedAbsent = false;
     try {
+      // 新连接就绪后移除上次未绑定的视图，避免同一 ID 仍然命中失败的连接。
+      if (previousLoad && failedFirstLoad(previousLoad)) await disposeRuntime(previousLoad);
       let restoredId: string | null = null;
       let restoredHistoric = false;
 
@@ -1699,10 +1724,8 @@ export function createSessionCoordinator({
             })
           )
             throw new Error("此会话正在删除或已删除");
-          if(recoveryOwner && candidate.session.agentInfo && !candidate.session.agentInfo.agentCapabilities.loadSession){
-            confirmedAbsent=true;
-            throw new Error("Agent 已确认不支持恢复会话");
-          }
+          if (recoveryOwner && candidate.session.agentInfo?.agentCapabilities.loadSession !== true)
+            throw new Error("当前 Agent 未声明支持恢复会话，请换用支持恢复的版本后重试");
           await sessionFactory.load(candidate, targetId);
           restoredId = targetId;
           restoredHistoric = true;
@@ -1833,7 +1856,7 @@ export function createSessionCoordinator({
         else unfocusRealRuntime();
         return null;
       }
-      if (candidate && preferredSessionId && !previousRuntime) {
+      if (candidate && preferredSessionId && (!previousRuntime || previousRuntime.disposed)) {
         candidate.recovering = true;
         candidate.detachViews();
         await releaseSessionResources(candidate.session);

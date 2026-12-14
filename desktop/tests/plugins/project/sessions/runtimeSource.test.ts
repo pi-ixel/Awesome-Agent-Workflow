@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { prepareSessionRecovery } from "../../../../src/plugins/host/service.ts";
 import { createProjectForeground } from "../../../../src/plugins/project/conversation/foreground.ts";
 import { bindForeground } from "../../../helpers/foreground.ts";
 import type { RuntimeResources } from "../../../../src/plugins/agentRuntime/types.ts";
@@ -13,7 +15,17 @@ import {
   webviewStorage,
 } from "../../../../src/plugins/host/storage/storage.ts";
 import { createProjectSessionIndexes } from "../../../../src/plugins/project/sessions/sessionIndexes.ts";
-import { bindNativeSessionTitles } from "../../../../src/plugins/project/sessions/sessionTitles.ts";
+import {
+  bindNativeSessionTitles,
+  manualTitleOf,
+} from "../../../../src/plugins/project/sessions/sessionTitles.ts";
+import {
+  draftScopeKey,
+  readDraft,
+  writeDraft,
+} from "../../../../src/plugins/project/composer/draftStore.ts";
+import { createOwnedSession } from "../../../helpers/ownedSession.ts";
+import { standardAcpPeer } from "../../../helpers/standardAcpPeer.ts";
 import {
   FakeAcpSession,
   fakeSessionControl,
@@ -24,12 +36,15 @@ import {
   browser,
   closeRealRuntime,
   deleteArchivedSession,
+  findSessionRuntime,
   forkSession,
   openPluginSessionRuntime,
   openRealWorkspace,
   preloadSessionList,
   projectFactory,
   projectIndexes,
+  recoverSessionRuntime,
+  switchRealSession,
 } from "../../../helpers/projectCoordinatorFixture.ts";
 
 const workspacePath = "d:/runtime-source";
@@ -37,7 +52,11 @@ const agentKey = JSON.stringify(["codeagent", "stable"]);
 const nativeDelete = vi.fn();
 const readArchive = vi.fn(() => Promise.resolve([]));
 const readHistoryEvidence = vi.fn(() => Promise.resolve(null));
-const openHistory = vi.fn((source: string) => Promise.resolve(port(source)));
+type HistorySession =
+  ReturnType<typeof port> | ReturnType<typeof createOwnedSession>;
+const openHistory = vi.fn((source: string): Promise<HistorySession> =>
+  Promise.resolve(port(source)),
+);
 const foreground = createProjectForeground();
 bindForeground(foreground);
 afterAll(() => foreground.dispose());
@@ -57,6 +76,7 @@ beforeEach(() => {
   bindRuntimeServices(
     {
       prepare: async () => {},
+      selectedRuntime: () => "sdk",
       open: () => Promise.resolve(port("sdk")),
       openHistory,
       acceptsSessionTools: (_agent: string, source = "sdk") => source === "acp",
@@ -68,6 +88,7 @@ beforeEach(() => {
     } as unknown as RuntimeResources,
     {
       canDeleteSession: () => true,
+      selectedId: "codeagent",
       deleteSession: nativeDelete,
       selectionKey: () => agentKey,
       resolve: () => ({
@@ -84,6 +105,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await closeRealRuntime();
+  clearMocks();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -198,6 +221,151 @@ it("同 ID 只保留已登记来源，不把冲突的工作目录或标题写入
   ).toMatchObject({ sessionId: id });
   expect(openHistory.mock.calls[0]?.[0]).toBe("acp");
   expect(fakeSessionControl.loadCalls).toEqual([id]);
+});
+
+async function retainedAcpSession(sessionId: string) {
+  const owner = { agentId: "codeagent", project: workspacePath, sessionId };
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.stubGlobal("__TAURI_EVENT_PLUGIN_INTERNALS__", {});
+  const updates: unknown[] = [];
+  mockIPC((command, args) => {
+    if (command === "session_recovery_update") updates.push(args);
+  });
+  await prepareSessionRecovery(
+    {
+      completed: [],
+      moved: 0,
+      recovery: [{ owner, phase: "retained", uniqueSessionId: true }],
+    },
+    async () => {},
+  );
+  const catalog = projectIndexes.catalog;
+  catalog.selectCatalog(agentKey, () => {});
+  catalog.updateCatalog(agentKey, { agentKey, workspacePath }, []);
+  const entry = () =>
+    catalog.store
+      .getState()
+      .sessionsByPath[workspacePath]?.find((item) => item.id === sessionId);
+  expect(entry()?.id).toBe(sessionId);
+  expect(projectIndexes.runtimeOf(workspacePath, agentKey, sessionId)).toBe(
+    "acp",
+  );
+  return { owner, updates, entry };
+}
+
+it.each(["未声明恢复能力", "明确不支持恢复", "Method not found"])(
+  "SDK 默认时，旧 ACP 会话遇到「%s」仍保留入口、标题和草稿，原 ID 可重试",
+  async (failure) => {
+    const id = "retained-" + failure;
+    const { owner, updates, entry } = await retainedAcpSession(id);
+    const draft = draftScopeKey(workspacePath, id, agentKey);
+    await projectIndexes.catalog.renameCatalogEntry(
+      agentKey,
+      id,
+      "保留的标题",
+      () => {},
+      workspacePath,
+    );
+    expect(writeDraft(draft, "尚未发送的草稿")).toBe(true);
+    const first = standardAcpPeer();
+    if (failure === "Method not found") {
+      first.handlers.delete("session/load");
+    } else {
+      first.handlers.set("initialize", () => ({
+        protocolVersion: 1,
+        agentInfo: { name: "standard-local-peer" },
+        agentCapabilities:
+          failure === "未声明恢复能力" ? {} : { loadSession: false },
+      }));
+    }
+    const retry = standardAcpPeer();
+    const original = createOwnedSession(first.client);
+    openHistory
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce(createOwnedSession(retry.client));
+
+    expect(await switchRealSession(id, workspacePath)).toBe(false);
+    expect(original.isInitialized).toBe(true);
+    expect(updates).toEqual([]);
+    expect(projectIndexes.retainedSessions(agentKey)).toContainEqual(owner);
+    projectIndexes.catalog.updateCatalog(
+      agentKey,
+      { agentKey, workspacePath },
+      [],
+    );
+    expect(entry()).toMatchObject({ id, title: "保留的标题" });
+    expect(manualTitleOf(id, agentKey, workspacePath)).toBe("保留的标题");
+    expect(readDraft(draft)).toBe("尚未发送的草稿");
+    expect(
+      first.received
+        .filter((msg) => msg.method === "session/load")
+        .map((msg) => msg.params?.sessionId),
+    ).toEqual(failure === "Method not found" ? [id] : []);
+
+    if (failure === "Method not found") {
+      await recoverSessionRuntime({ agentKey, workspacePath, sessionId: id });
+    } else {
+      expect(await switchRealSession(id, workspacePath)).toBe(true);
+    }
+    expect(
+      findSessionRuntime(workspacePath, agentKey, id)?.session.sessionId,
+    ).toBe(id);
+    expect(openHistory.mock.calls.map(([source]) => source)).toEqual([
+      "acp",
+      "acp",
+    ]);
+    expect(
+      retry.received
+        .filter((msg) => msg.method === "session/load")
+        .map((msg) => msg.params?.sessionId),
+    ).toEqual([id]);
+    expect(
+      [...first.received, ...retry.received].some(
+        (msg) => msg.method === "session/new",
+      ),
+    ).toBe(false);
+    expect(updates).toEqual([{ owner, action: "restored" }]);
+    expect(projectIndexes.retainedSessions(agentKey)).not.toContainEqual(owner);
+    expect(entry()?.title).toBe("保留的标题");
+    expect(manualTitleOf(id, agentKey, workspacePath)).toBe("保留的标题");
+    expect(readDraft(draft)).toBe("尚未发送的草稿");
+  },
+);
+
+it("连续重连失败后仍可在侧栏用同一 ID 重新加载", async () => {
+  const id = "retained-after-retry";
+  const { owner, updates, entry } = await retainedAcpSession(id);
+  for (const supported of [false, false, true]) {
+    const peer = standardAcpPeer();
+    if (!supported) peer.handlers.delete("session/load");
+    openHistory.mockResolvedValueOnce(createOwnedSession(peer.client));
+  }
+  expect(await switchRealSession(id, workspacePath)).toBe(false);
+  await recoverSessionRuntime({ agentKey, workspacePath, sessionId: id });
+  expect(entry()?.id).toBe(id);
+  expect(updates).toEqual([]);
+  expect(
+    findSessionRuntime(workspacePath, agentKey, id)?.store.getState().recovery
+      .state,
+  ).toBe("failed");
+  expect(await switchRealSession(id, workspacePath)).toBe(true);
+  expect(
+    findSessionRuntime(workspacePath, agentKey, id)?.session.sessionId,
+  ).toBe(id);
+  expect(updates).toEqual([{ owner, action: "restored" }]);
+});
+
+it("SDK 默认时，原 ACP 服务明确确认会话不存在才清理恢复条目", async () => {
+  const id = "retained-absent";
+  const { owner, updates, entry } = await retainedAcpSession(id);
+  const peer = standardAcpPeer();
+  peer.handlers.set("session/load", () =>
+    Promise.reject(new Error("Session not found")),
+  );
+  openHistory.mockResolvedValueOnce(createOwnedSession(peer.client));
+  expect(await switchRealSession(id, workspacePath)).toBe(false);
+  expect(updates).toEqual([{ owner, action: "absent" }]);
+  expect(entry()).toBeUndefined();
 });
 
 it("SDK 新建与恢复保留来源，不读取 ACP 专属文件或建立浏览器端点", async () => {

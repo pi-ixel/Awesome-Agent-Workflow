@@ -75,15 +75,18 @@ it.each([
   );
 });
 
-it("只有明确的不可用证据才允许结束旧会话恢复", () => {
-  const missing = new AcpResponseError(
+it("不支持恢复不能成为清理旧会话的依据，即使同时收到缺失标记", () => {
+  const unsupported = new AcpResponseError(
     "session/load",
     -32601,
-    "不可用",
+    "Method not found",
     undefined,
     true,
   );
-  expect(missing.sessionUnavailable).toBe(true);
+  expect(unsupported).toMatchObject({
+    kind: "unsupported",
+    sessionUnavailable: false,
+  });
   for (const outcome of [
     "unsupported",
     "not_sent",
