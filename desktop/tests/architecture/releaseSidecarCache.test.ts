@@ -3,12 +3,13 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { expect, it } from "vitest";
 
 it("预热按命中情况构建 sidecar，校验缓存文件且不运行前端", () => {
@@ -139,6 +140,45 @@ it("前端依赖缓存忽略应用版本，依赖摘要发生变化必须失效"
     expect(key("0.1.99", "same")).not.toBe(key("0.1.99", "changed"));
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("原生缓存覆盖所有嵌入文件，普通前端改动无需重编 Rust", () => {
+  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  const inputs = [
+    ...workflow.matchAll(/^ +git ls-tree HEAD -- (.+)$/gm),
+  ].flatMap((line) => line[1]!.trim().split(/\s+/));
+  expect(inputs).toContain("src-tauri");
+  for (const directory of ["src", "tests", "public"]) {
+    expect(inputs).not.toContain(directory);
+  }
+  const files = readdirSync("src-tauri/src", {
+    recursive: true,
+    encoding: "utf8",
+  })
+    .filter((file) => file.endsWith(".rs"))
+    .map((file) => join("src-tauri/src", file));
+  files.push("src-tauri/build.rs");
+  const external = new Set<string>();
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    for (const match of source.matchAll(
+      /\binclude(?:_str|_bytes)?!\s*\(\s*([^)]*)\)/g,
+    )) {
+      const literal = /^"([^"]+)"\s*,?\s*$/.exec(match[1]!);
+      expect(literal, `请确认 ${file} 动态引入的编译依赖`).not.toBeNull();
+      const path = relative(".", resolve(dirname(file), literal![1]!))
+        .split(sep)
+        .join("/");
+      if (!path.startsWith("src-tauri/")) external.add(path);
+    }
+  }
+  expect(external).toContain("tests/plugins/trace/native-contract.json");
+  for (const path of external) {
+    expect(
+      inputs.some((input) => path === input || path.startsWith(input + "/")),
+      path,
+    ).toBe(true);
   }
 });
 

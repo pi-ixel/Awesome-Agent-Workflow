@@ -337,7 +337,9 @@ jobs:
           set -euo pipefail
           key=$({
             rustc -vV
-            git ls-tree HEAD -- .gitattributes .cargo src-tauri src public tests update-public-key.txt package.json package-lock.json scripts/test-native-ci.mjs
+            git ls-tree HEAD -- .gitattributes .cargo src-tauri update-public-key.txt scripts/test-native-ci.mjs
+            # 仅跟踪 Rust 编译时嵌入的前端资源；架构测试校验 include_*! 的覆盖范围。
+            git ls-tree HEAD -- public/guide/guide.md src/plugins/tools/runtime/skillAssets src/plugins/visual/guide.md src/shared/assets/aaw-logo-mark.png src/shared/styles/radii.css tests/plugins/trace/native-contract.json
             git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
             printf '%s\0' "$PWD" "$AAW_DESKTOP_UPDATE_PUBLIC_KEY" "$AAW_DESKTOP_UPDATE_SERVER"
           } | sha256sum | cut -d' ' -f1)
