@@ -47,7 +47,7 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  transition: background-color 160ms, color 160ms, filter 160ms;
+  transition: filter 160ms;
 }
 .update-transfer {
   background-color: var(--color-ok-bg);
