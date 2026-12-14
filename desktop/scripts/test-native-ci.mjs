@@ -1,11 +1,12 @@
-import { copyFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { copyFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 
 const cwd = new URL("../src-tauri/", import.meta.url);
 
 const cached = fileURLToPath(
-  new URL("target/x86_64-pc-windows-msvc/debug/deps/desktop-ci-tests.exe", cwd),
+  new URL("target/ci-tests/desktop-ci-tests.exe", cwd),
 );
 function buildTests() {
   const build = spawnSync(
@@ -42,9 +43,11 @@ function buildTests() {
   if (!executable)
     throw new Error("Cargo did not report the native test executable");
 
-  // 保留 Cargo 产物的所在目录，子进程与夹具仍在相同目录运行。
-  if (process.env.GITHUB_ACTIONS === "true") copyFileSync(executable, cached);
-  return executable;
+  // Cargo 的产物目录由工具链决定。首次和后续运行都从同一个独立目录执行。
+  if (process.env.GITHUB_ACTIONS !== "true") return executable;
+  mkdirSync(dirname(cached), { recursive: true });
+  copyFileSync(executable, cached);
+  return cached;
 }
 const executable =
   process.env.AAW_NATIVE_TEST_CACHE_HIT === "true" ? cached : buildTests();

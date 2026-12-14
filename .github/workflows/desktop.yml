@@ -14,6 +14,10 @@ on:
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
     inputs:
+      checks_only:
+        description: 只测量完整 PR 检查，不生成安装包
+        type: boolean
+        default: false
       release_head:
         description: 可选，基于 main 预构建的纯发版提交完整 SHA
         type: string
@@ -33,7 +37,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release_profile }}-${{ inputs.release_cache }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release_profile }}-${{ inputs.release_cache }}-${{ inputs.checks_only }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
@@ -63,7 +67,7 @@ jobs:
       release_artifact: ${{ steps.candidate.outputs.artifact_id }}
     steps:
       - name: Check out source
-        if: github.event_name != 'workflow_dispatch' || inputs.release_head != '' || github.ref == 'refs/heads/main'
+        if: github.event_name != 'workflow_dispatch' || inputs.release_head != '' || github.ref == 'refs/heads/main' || github.ref_type == 'tag'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '0' }}
@@ -284,7 +288,7 @@ jobs:
 
       - name: Test Desktop CI controls
         if: matrix.task == 'packaging'
-        run: node --test scripts/test-merge-desktop-pr.mjs
+        run: node --test scripts/test-merge-desktop-pr.mjs scripts/test-native-groups.mjs
 
       - name: Test signed release notes
         if: matrix.task == 'packaging'
@@ -345,7 +349,7 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           key: desktop-native-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_inputs.outputs.key }}
-          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/deps/desktop-ci-tests.exe
+          path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
 
       - name: Cache Rust dependencies and build output
         if: matrix.suite == 'native' && steps.native_test.outputs.cache-hit != 'true'
@@ -412,13 +416,13 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           key: ${{ steps.native_test.outputs.cache-primary-key }}
-          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/deps/desktop-ci-tests.exe
+          path: desktop/src-tauri/target/ci-tests/desktop-ci-tests.exe
 
   # main 预热正式打包缓存。合入版本变更时额外生成完整候选包。
   package:
     name: Package Windows x64
     needs: release_bump
-    if: github.event_name != 'pull_request' && needs.release_bump.outputs.release_artifact == ''
+    if: github.event_name != 'pull_request' && !inputs.checks_only && needs.release_bump.outputs.release_artifact == ''
     runs-on: windows-2022
     timeout-minutes: 45
     env:
