@@ -1759,9 +1759,13 @@ fn materialize_props(
                 ),
             );
         }
-        if let Some(font) = &edits.font {
-            let font = escape(font);
-            for (group, tag) in [(6, "latin"), (7, "ea"), (8, "cs")] {
+        for (group, tag, face) in [
+            (6, "latin", &edits.font),
+            (7, "ea", &edits.script_fonts[0]),
+            (8, "cs", &edits.script_fonts[1]),
+        ] {
+            if let Some(font) = face {
+                let font = escape(font);
                 children.insert((group, ""), format!("<a:{tag} typeface=\"{font}\"/>"));
             }
         }

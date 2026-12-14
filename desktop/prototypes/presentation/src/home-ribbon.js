@@ -3,7 +3,7 @@
       MutationObserver, rect, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
       textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd, shapeFrameEdits, groupScene,
       desktopOrigin, readOnly, multi, selectedGroup, clearSelection, paintCanvas, showPage, requestDesktop, parent, innerWidth, CSS, KeyboardEvent,
-      formatListNumber, paragraphMarkerOptions, shapeTextBody, editableTextAnchor, Option */
+      eastAsianScript, complexScript, renderRunText, formatListNumber, paragraphMarkerOptions, shapeTextBody, editableTextAnchor, Option */
     const homeIcons = {
       undo: "M9 10H4l4-4M4 10h10a5 5 0 0 1 0 10h-3",
       redo: "M15 10h5l-4-4m4 4H10a5 5 0 0 0 0 10h3",
@@ -606,6 +606,47 @@
       return marker.scheme;
     }
 
+    const fontAliases = new Map();
+    let recentFonts = [];
+    async function recordFont(name) {
+      const family = familyOf(name);
+      if (!family) return;
+      recentFonts = [family.name, ...recentFonts.filter((n) => n !== family.name)].slice(0, 10);
+      await cmd({ op: "rememberFont", name: family.name });
+    }
+    const familyOf = (name) => fontAliases.get(name?.trim().toLowerCase());
+    const fontLabel = (name) => familyOf(name)?.display ?? name ?? "";
+    function runFontLabel(shape, run, text = run.text) {
+      const latin = run.font ?? shape.font;
+      const [ea, cs] = run.script_fonts ?? [];
+      const names = new Set();
+      if (eastAsianScript.test(text)) names.add(fontLabel(ea || latin));
+      if (complexScript.test(text)) names.add(fontLabel(cs || latin));
+      if (!names.size || [...text].some((c) => /[\p{L}\p{N}]/u.test(c) &&
+          !eastAsianScript.test(c) && !complexScript.test(c))) names.add(fontLabel(latin));
+      return names.size === 1 ? [...names][0] : "";
+    }
+    function fontSegments(target) {
+      let offset = 0;
+      const result = [];
+      target.paragraphs.forEach((paragraph, pi) => {
+        paragraph.runs.forEach((run, ri) => {
+          const start = Math.max(0, target.start - offset);
+          const end = Math.min(run.text.length, target.end - offset);
+          if (run.editable && start < end) result.push({ run, pi, ri, start, end });
+          offset += run.text.length;
+        });
+        offset++;
+      });
+      return result;
+    }
+    function selectionFont(target) {
+      if (!target) return "";
+      const values = fontSegments(target).map(({ run, start, end }) =>
+        runFontLabel(target.shape, run, run.text.slice(start, end)));
+      return values.length ? (values.every((v) => v === values[0]) ? values[0] : "") :
+        fontLabel(target.paragraphs[0]?.runs[0]?.font ?? target.shape.font);
+    }
     function refreshHomeRibbon() {
       if (!desktopEditing) return;
       const target = agentEditing ? null : homeTextTarget();
@@ -613,7 +654,7 @@
       const style = sample ? runStyleValues(target.shape, sample) : null;
       for (const input of editorRoot.querySelectorAll("[data-home-style]")) {
         input.disabled = !style;
-        const value = style?.[input.dataset.homeStyle];
+        const value = input.dataset.homeStyle === "font" ? selectionFont(target) : style?.[input.dataset.homeStyle];
         if (value !== undefined && input !== document.activeElement) input.value = value;
         else if (!style && input.type !== "color") input.value = "";
       }
@@ -1019,8 +1060,9 @@
         input.addEventListener("keydown", (event) => {
           if (event.key !== "Enter" || event.isComposing) return;
           event.preventDefault();
-          input.blur();
+          if (input.dataset.homeStyle !== "font") input.blur();
         });
+        if (input.dataset.homeStyle === "font") continue;
         input.onchange = action(async () => {
           if (!input.reportValidity() || !input.value) return;
           const key = input.dataset.homeStyle;
@@ -1178,58 +1220,147 @@
       };
       const fontMenu = $("homeFontChoices");
       const font = $("homeFont");
-      let documentFonts;
-      function displayFonts(query = "") {
-        const names = new Map();
-        const remember = (name) => {
-          const key = name?.trim().toLocaleLowerCase();
-          if (key && !key.startsWith("+") && !names.has(key)) names.set(key, name.trim());
-        };
-        for (const name of documentFonts ?? []) remember(name);
-        for (const theme of Object.values(state.deck.themes)) {
-          for (const name of Object.values(theme.fonts ?? {})) remember(name);
-        }
-        for (const slide of state.deck.slides) {
-          for (const shape of objects(slide)) {
-            remember(shape.font);
-            for (const paragraph of shape.paragraphs ?? (shape.plainFlow ? [shape.plainFlow] : [])) {
-              for (const run of paragraph.runs) {
-                remember(run.font);
-                for (const name of run.script_fonts ?? []) remember(name);
-              }
-            }
-          }
-        }
-        for (const common of ["Microsoft YaHei", "宋体", "Arial", "Calibri", "Aptos"]) remember(common);
-        const current = style()?.font?.toLocaleLowerCase();
-        const matches = [...names].filter(([key]) => key.includes(query.toLocaleLowerCase()))
-          .sort(([, left], [, right]) => left.localeCompare(right, "zh-CN"));
-        const buttons = matches.map(([key, name]) => {
-          const button = mark(ribbonChoice(name, () => apply({ font: name })), key === current);
-          button.style.fontFamily = JSON.stringify(name);
-          return button;
-        });
-        if (!buttons.length) {
-          const empty = document.createElement("p");
-          empty.textContent = "未找到匹配字体";
-          buttons.push(empty);
-        }
-        fontMenu.replaceChildren(...buttons);
+      let catalog = [], referenced = [], query = "";
+      const collator = new Intl.Collator("zh-CN-u-co-pinyin");
+      const boundaries = [..."阿八嚓哒妸发旮哈击喀垃妈拿噢啪期然撒塌挖昔压匝"];
+      const initials = (name) => [...name].map((char) => {
+        if (!/\p{Script=Han}/u.test(char)) return char.toLowerCase();
+        return "abcdefghjklmnopqrstwxyz"[boundaries.findLastIndex((v) => collator.compare(char, v) >= 0)] ?? "";
+      }).join("");
+      let restore = [];
+      function clearPreview() {
+        for (const reset of restore) reset();
+        restore = [];
       }
+      function preview(family) {
+        clearPreview();
+        const target = homeTextTarget();
+        if (!target || agentEditing) return;
+        const object = $("canvas").querySelector(`[data-object-id="${CSS.escape(target.shape.id)}"]`);
+        if (!object) return;
+        for (const { run, pi, ri, start, end } of fontSegments(target)) {
+          const node = object.querySelector(target.shape.paragraphs
+            ? `[data-editable-run][data-paragraph="${pi}"][data-run="${ri}"]` : "[data-font-preview-run]");
+          if (!node || node.textContent !== run.text || node.isContentEditable) continue;
+          const original = [...node.childNodes];
+          const [ea, cs] = run.script_fonts ?? [];
+          const parts = [run.text.slice(0, start), run.text.slice(start, end), run.text.slice(end)];
+          node.replaceChildren(...parts.map((part, i) => {
+            const span = document.createElement("span");
+            if (i === 1) span.style.fontFamily = JSON.stringify(family.name);
+            renderRunText(span, part, i !== 1 ? run : { script_fonts: [
+              family.east ? family.name : ea,
+              family.complex || (family.arabic && /[\u0600-\u06ff]/u.test(part)) ||
+                (family.hebrew && /[\u0590-\u05ff]/u.test(part)) ? family.name : cs,
+            ] });
+            return span;
+          }));
+          restore.push(() => node.replaceChildren(...original));
+        }
+      }
+      function chooseFont(name) {
+        clearPreview();
+        const family = familyOf(name);
+        query = "";
+        font.blur();
+        void action(async () => {
+          const target = homeTextTarget();
+          if (!target) return;
+          await format(target, { font: family?.name ?? name });
+          if (family) await recordFont(family.name);
+          refreshHomeRibbon();
+        })();
+      }
+      function displayFonts() {
+        clearPreview();
+        const current = selectionFont(homeTextTarget());
+        const list = document.createDocumentFragment();
+        const filter = query.trim().toLowerCase();
+        const group = (title, entries) => {
+          let heading;
+          for (const [name, note] of entries) {
+            if (!name || name.startsWith("+")) continue;
+            const family = familyOf(name);
+            const label = fontLabel(name);
+            if (filter && !(family?.search ?? name.toLowerCase()).includes(filter)) continue;
+            if (!heading) {
+              heading = document.createElement("div");
+              heading.className = "font-group";
+              heading.textContent = title;
+              list.append(heading);
+            }
+            const button = mark(ribbonChoice(label, () => chooseFont(name)), label === current);
+            button.dataset.family = family?.name ?? name;
+            button.style.fontFamily = JSON.stringify(family?.name ?? name);
+            if (note) {
+              const hint = document.createElement("small");
+              hint.textContent = note;
+              button.append(hint);
+            }
+            if (family) {
+              button.onpointerenter = () => preview(family);
+              button.onpointerleave = clearPreview;
+              button.onfocus = () => preview(family);
+              button.onblur = clearPreview;
+            }
+            list.append(button);
+          }
+        };
+        const themes = state.deck.themes;
+        const theme = (themes[state.deck.slides[page].theme] ?? Object.values(themes)[0])?.fonts ?? {};
+        if (!filter) {
+          group("主题字体", [[theme.headingFont, "标题"], [theme["headingFont.ea"], "中文标题"],
+            [theme.bodyFont, "正文"], [theme["bodyFont.ea"], "中文正文"]]);
+          group("最近使用的字体", recentFonts.filter(familyOf).map((n) => [n]));
+        }
+        group("所有字体", catalog.map((f) => [f.name]));
+        group("文稿引用的字体", referenced.filter((n) => !familyOf(n)).map((n) => [n, catalog.length ? "未安装" : ""]));
+        if (!list.childElementCount) {
+          const empty = document.createElement("p");
+          empty.textContent = filter ? "未找到匹配字体" : "正在读取字体…";
+          list.append(empty);
+        }
+        fontMenu.replaceChildren(list);
+        fontMenu.scrollTop = 0;
+      }
+      void cmd({ op: "fontFamilies" }).then(({ fonts, installed, recent }) => {
+        referenced = fonts;
+        recentFonts = recent;
+        for (const family of installed) {
+          family.search = [family.name, family.display, initials(family.display)].join(" ").toLowerCase();
+          for (const alias of [family.display, family.name]) fontAliases.set(alias.toLowerCase(), family);
+        }
+        catalog = [...new Map(installed.map((f) => [f.display, f])).values()]
+          .sort((a, b) => collator.compare(a.display, b.display));
+        if (state) refreshHomeRibbon();
+        if (fontMenu.matches(":popover-open")) displayFonts();
+      }).catch(() => { $("notice").textContent = "无法读取字体列表"; });
       fontMenu.addEventListener("beforetoggle", (event) => {
-        if (event.newState !== "open") return;
-        displayFonts();
-        if (!documentFonts) {
-          void cmd({ op: "fontFamilies" }).then(({ fonts }) => {
-            documentFonts = fonts;
-            if (fontMenu.matches(":popover-open")) displayFonts();
-          }).catch(() => {
-            if (fontMenu.matches(":popover-open")) $("notice").textContent = "暂时无法读取全部文稿字体";
-          });
+        if (event.newState === "open") displayFonts();
+        else { clearPreview(); query = ""; }
+      });
+      font.addEventListener("input", (event) => {
+        if (event.isComposing) return;
+        query = font.value;
+        if (fontMenu.matches(":popover-open")) displayFonts();
+        else fontMenu.showPopover({ source: font.parentElement.querySelector("button") });
+      });
+      font.addEventListener("keydown", (event) => {
+        if (event.isComposing) return;
+        if (event.key === "Enter" && font.value.trim()) {
+          const match = familyOf(font.value.trim());
+          const first = fontMenu.querySelector("button");
+          if (!match && query && first) first.click();
+          else { closeRibbonMenus(); chooseFont(font.value.trim()); }
+        } else if (event.key === "Escape") {
+          closeRibbonMenus();
+          font.value = selectionFont(homeTextTarget());
         }
       });
-      font.addEventListener("input", () => {
-        if (fontMenu.matches(":popover-open")) displayFonts(font.value);
+      font.addEventListener("blur", () => {
+        if (!query) return;
+        font.value = selectionFont(homeTextTarget());
+        query = "";
       });
       for (const [field, id] of [[font, "homeFontChoices"], [$("homeFontSize"), "homeSizeChoices"]]) {
         field.addEventListener("keydown", (event) => {

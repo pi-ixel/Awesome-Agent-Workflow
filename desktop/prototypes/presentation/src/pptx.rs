@@ -70,6 +70,7 @@ pub(crate) fn font_families(bytes: &[u8]) -> Result<Vec<String>> {
         part.read_to_string(&mut xml)?;
         let Ok(document) = Document::parse(&xml) else { continue };
         names.extend(document.descendants().filter(|node| node.is_element())
+            .filter(|node| !node.has_tag_name((geometry::A, "font")) || !node.has_attribute("script"))
             .filter_map(|node| node.attribute("typeface"))
             .map(str::trim)
             .filter(|value| !value.is_empty() && !value.starts_with('+'))

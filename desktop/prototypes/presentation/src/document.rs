@@ -7027,7 +7027,7 @@ impl TextParagraph {
     ) -> impl Iterator<
         Item = (
             char,
-            Option<&str>,
+            (Option<&str>, &[Option<String>; 2]),
             Option<f64>,
             (Option<&str>, Option<&Paint>),
             bool,
@@ -7044,7 +7044,7 @@ impl TextParagraph {
             run.text.chars().map(move |ch| {
                 (
                     ch,
-                    run.font.as_deref(),
+                    (run.font.as_deref(), &run.script_fonts),
                     run.size,
                     (run.color.as_deref(), run.highlight.as_ref()),
                     run.bold,
@@ -7180,6 +7180,8 @@ impl RunOutline {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RunStyle {
+    #[serde(skip_serializing_if = "script_fonts_empty")]
+    pub script_fonts: [Option<String>; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
