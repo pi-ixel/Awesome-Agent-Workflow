@@ -155,20 +155,17 @@ function tableCommon(items, read) {
     : undefined;
 }
 function tableFill(context, fill) {
-  return tableBatch(
-    context,
-    context.items
-      .filter((c) => fill !== null || c.cell.direct_fill)
-      .map((c) => ({
-        kind: "setCellFill",
-        ...cellAddress(context.table, c),
-        fill: typeof fill === "function" ? fill(c) : fill,
-      })),
-  );
+  return context.apply(({table, items}) => {
+    const edits = items.filter(c => fill !== null || c.cell.direct_fill).map(c => ({
+      kind: "setCellFill", ...cellAddress(table, c),
+      fill: typeof fill === "function" ? fill(c) : fill,
+    }));
+    return edits.length > 1 ? {kind:"batch", edits} : edits[0];
+  });
 }
 function tableBody(context, property, text) {
   const anchor = property === "textAnchor";
-  const changes = context.items
+  return context.formatCells(items => items
     .filter(
       (c) => (anchor ? editableTextAnchor(c) : c.cell.orientation) !== text,
     )
@@ -178,8 +175,7 @@ function tableBody(context, property, text) {
       text,
       version:
         (anchor ? c.text_anchor_version : c.text_orientation_version) ?? 0,
-    }));
-  if (changes.length) return context.formatCells(changes);
+    })));
 }
 function tableButton(context, label, run, icon) {
   const b = document.createElement("button");
@@ -250,6 +246,8 @@ function borderRequest(tool, { row, col, rows, cols }, range) {
 function applyTableBorders(context, tool, range) {
   if (context !== tableFocus || tableLocked(context.table)) return;
   tablePaint.range = range;
+  borderTool = null;
+  syncBorderPen(context);
   closeRibbonMenus();
   return context.apply(borderRequest(tool, context.area, range));
 }
@@ -262,7 +260,9 @@ function tablePaintControls(context, parent, tool, floating) {
   const apply = tableButton(context, floating ? "" : "边框线",
     () => applyTableBorders(context, tool, tablePaint.range), "table");
   apply.ariaLabel = "边框线";
-  apply.dataset.hint = "应用" + tableBorderKinds[tablePaint.range];
+  if (floating) apply.dataset.compact = "true";
+  context.borderButtons.push(apply);
+  syncBorderPen(context);
   borders.trigger.className = "table-caret";
   borders.trigger.ariaLabel = borders.trigger.dataset.hint = "边框范围";
   border.append(apply, borders.trigger);
@@ -348,8 +348,8 @@ function tableCentimeters(context, label, pixels, applySize, min = 0.0001) {
   const field = document.createElement("label");
   field.className = "table-measure";
   const input = document.createElement("input");
-  const cm = pixels === undefined ? null : Number(((pixels * 2.54) / 96).toFixed(4));
-  const display = cm === null ? "" : cm.toFixed(2);
+  let cm = pixels === undefined ? null : Number(((pixels * 2.54) / 96).toFixed(4));
+  let display = cm === null ? "" : cm.toFixed(2);
   Object.assign(input, {
     type: "number", min: String(min), step: "any", required: true,
     value: display, placeholder: "混合", disabled: tableLocked(context.table),
@@ -364,7 +364,10 @@ function tableCentimeters(context, label, pixels, applySize, min = 0.0001) {
     }
     if (!input.reportValidity()) return;
     dirty = false;
-    await applySize((input.valueAsNumber * 96) / 2.54);
+    // 快速连按增减时，下一次从刚提交的值继续。
+    cm = input.valueAsNumber;
+    display = cm.toFixed(2);
+    await applySize((cm * 96) / 2.54);
   });
   input.onfocus = () => {
     if (!dirty && cm !== null && input.value === display) {
@@ -492,50 +495,88 @@ function tableLayout(context, layout) {
   ]);
 }
 const tableBorderKinds = {
-  all:"所有框线", inside:"内部框线", horizontal:"内部横框", vertical:"内部竖框", outside:"外侧框线",
-  left:"左边框",top:"上边框",right:"右边框",bottom:"下边框",none:"无边框",
+  none:"无框线", all:"所有框线", outside:"外侧框线", inside:"内部框线",
+  top:"上框线", bottom:"下框线", left:"左框线", right:"右框线",
+  horizontal:"内部横框线", vertical:"内部竖框线", diagonalDown:"斜下框线", diagonalUp:"斜上框线",
 };
 const tableSides = ["top", "right", "bottom", "left"];
+function tableBorderIcon(kind) {
+  const icon = ribbonIcon("table");
+  icon.firstElementChild.setAttribute("d", "M2 2H22V22H2ZM12 2V22M2 12H22");
+  icon.firstElementChild.setAttribute("opacity", ".24");
+  icon.firstElementChild.setAttribute("stroke-width", "1.5");
+  const stroke = icon.firstElementChild.cloneNode();
+  stroke.setAttribute(
+    "d",
+    {
+      top: "M2 2H22",
+      bottom: "M2 22H22",
+      left: "M2 2V22",
+      right: "M22 2V22",
+      horizontal: "M2 12H22",
+      vertical: "M12 2V22",
+      inside: "M2 12H22M12 2V22",
+      outside: "M2 2H22V22H2Z",
+      all: "M2 2H22V22H2ZM2 12H22M12 2V22",
+      diagonalDown: "M2 2L22 22",
+      diagonalUp: "M2 22L22 2",
+      none: "M4 12H6M11 12H13M18 12H20",
+    }[kind],
+  );
+  if (kind === "none") icon.firstElementChild.setAttribute("stroke-dasharray","2 3");
+  stroke.removeAttribute("opacity");
+  stroke.setAttribute("stroke-width", "2");
+  icon.append(stroke);
+  return icon;
+}
+function syncBorderPen(context) {
+  const {range} = tablePaint;
+  const name = tableBorderKinds[range];
+  for (const button of context.borderButtons) {
+    if (button.dataset.borderKind) {
+      button.setAttribute("aria-pressed", String(button.dataset.borderKind === range));
+    } else {
+      button.replaceChildren(tableBorderIcon(range), button.dataset.compact ? "" : name);
+      button.dataset.hint = "应用" + name;
+    }
+  }
+  for (const tool of context.pens) {
+    for (const status of tool.previews ?? []) {
+      const sample = dashSample(tool.dash.value);
+      sample.style.color = tool.color.value;
+      sample.firstElementChild.setAttribute("stroke-width", String(Number(tool.width.value) / 0.75));
+      status.replaceChildren(sample, name + " · " + tool.width.value + " 磅");
+    }
+  }
+  for (const [i, b] of (context.modeButtons ?? []).entries())
+    b.setAttribute("aria-pressed", String(borderTool?.erase === Boolean(i)));
+  updatePenCursor();
+}
 function tableBordersControl(context, parent, tool) {
   const grid = document.createElement("div");
   grid.className = "table-border-choices";
-  const hasRow = context.items.some(c => cellAddress(context.table, c).row > context.area.row);
-  const hasColumn = context.items.some(c => cellAddress(context.table, c).col > context.area.col);
+  const menu = parent.classList.contains("toolbar-menu");
+  const {row, col} = context.area;
+  const hasRow = context.items.some(c => cellAddress(context.table, c).row > row);
+  const hasColumn = context.items.some(c => cellAddress(context.table, c).col > col);
+  const unavailable = {horizontal:!hasRow,vertical:!hasColumn,inside:!hasRow && !hasColumn};
+  if (unavailable[tablePaint.range]) tablePaint.range = "all";
+  context.borderButtons ??= [];
+  const status = document.createElement("div");
+  status.className = "table-pen-preview";
+  parent.append(status);
+  (tool.previews ??= []).push(status);
   for (const [kind, label] of Object.entries(tableBorderKinds)) {
-    const b = tableButton(context, "", () => applyTableBorders(context, tool, kind));
+    const b = tableButton(context, menu ? label : "", () => applyTableBorders(context, tool, kind));
     b.dataset.borderKind = kind;
     b.ariaLabel = b.dataset.hint = label;
-    b.setAttribute("aria-pressed",String(kind === tablePaint.range));
-    if (kind === "horizontal") b.disabled ||= !hasRow;
-    if (kind === "vertical") b.disabled ||= !hasColumn;
-    if (kind === "inside") b.disabled ||= !hasRow && !hasColumn;
-    const icon = ribbonIcon("table");
-    icon.firstElementChild.setAttribute("d", "M2 2H22V22H2ZM12 2V22M2 12H22");
-    icon.firstElementChild.setAttribute("opacity", ".24");
-    icon.firstElementChild.setAttribute("stroke-width", "1.5");
-    const stroke = icon.firstElementChild.cloneNode();
-    stroke.setAttribute(
-      "d",
-      {
-        top: "M2 2H22",
-        bottom: "M2 22H22",
-        left: "M2 2V22",
-        right: "M22 2V22",
-        horizontal: "M2 12H22",
-        vertical: "M12 2V22",
-        inside: "M2 12H22M12 2V22",
-        outside: "M2 2H22V22H2Z",
-        all: "M2 2H22V22H2ZM2 12H22M12 2V22",
-        none: "M4 4L20 20",
-      }[kind],
-    );
-    stroke.removeAttribute("opacity");
-    stroke.setAttribute("stroke-width", "2");
-    icon.append(stroke);
-    b.prepend(icon);
+    b.disabled ||= !!unavailable[kind];
+    context.borderButtons.push(b);
+    b.prepend(tableBorderIcon(kind));
     grid.append(b);
   }
   parent.append(grid);
+  syncBorderPen(context);
   return grid;
 }
 function tableMargins(context, parent) {
@@ -644,6 +685,8 @@ function tableDesign(context, design) {
 }
 function tableTabs(context) {
   if (borderTool?.id !== context?.table.id) borderTool = null;
+  updatePenCursor();
+  if (context) context.borderButtons = context.borderButtons?.filter(b => b.closest("#tableEditor"));
   if (context && !tableFocus)
     previousTab = toolCategories.find(
       (t) =>
@@ -874,7 +917,7 @@ function tablePointer(node, cell) {
     return "text";
   };
   node.addEventListener("pointermove", (e) => {
-    if (!e.buttons) node.style.cursor = borderTool ? "crosshair" : hit(e);
+    if (!e.buttons) node.style.cursor = borderTool ? "" : hit(e);
   });
   node.addEventListener("pointerdown", (e) => {
     const table = cellTable(cell);
@@ -884,7 +927,7 @@ function tablePointer(node, cell) {
       e.button ||
       e.ctrlKey ||
       e.metaKey ||
-      e.shiftKey ||
+      (e.shiftKey && borderTool?.id !== table.id) ||
       regionMode ||
       agentEditing ||
       handingOff ||
@@ -894,7 +937,7 @@ function tablePointer(node, cell) {
     if (
       borderTool &&
       borderTool.id === table.id &&
-      !borderTool.erase &&
+      !borderTool.erase && !e.shiftKey &&
       cell.cell.row_span === 1 &&
       cell.cell.col_span === 1
     ) {
@@ -1241,11 +1284,22 @@ function tableKeys(event) {
   return navigateCell(event, cell);
 }
 let borderTool = null;
+function updatePenCursor(shift = false) {
+  const canvas = $("canvas");
+  canvas.toggleAttribute("data-border-pen", !!borderTool);
+  canvas.toggleAttribute("data-erase", !!borderTool && (borderTool.erase || shift));
+}
+for (const type of ["keydown", "keyup"]) {
+  window.addEventListener(type, event => {
+    if (borderTool && event.key === "Shift") updatePenCursor(event.shiftKey);
+  });
+}
+window.addEventListener("blur", () => { if (borderTool) updatePenCursor(); });
 function borderPointer(event, table) {
   if (!borderTool || borderTool.id !== table.id) return false;
   event.preventDefault();
   const edits = new Map();
-  const tool = borderTool;
+  const tool = event.shiftKey ? { ...borderTool, erase: true } : borderTool;
   let merge;
   const move = (e) => {
     const current = document
@@ -1266,7 +1320,7 @@ function borderPointer(event, table) {
       e.clientX - rect.left,
     ];
     const edge = distances.indexOf(Math.min(...distances));
-    const sides = ["top", "right", "bottom", "left"];
+    const sides = tableSides;
     const paint = { color: tool.erase ? null : tool.color.value, opacity: 1 };
     const yy = y + [-1, 0, 1, 0][edge],
       xx = x + [0, 1, 0, -1][edge];
@@ -1374,13 +1428,16 @@ function tablePenControls(context) {
     input.value = tablePen[key] ?? state.deck.themes[state.deck.slides[page].theme]?.colors?.dk1 ?? "#000000";
     input.disabled = tableLocked(context.table);
     input.oninput = () => {
-      if (!input.validity.valid) return;
+      if (!input.validity.valid || tableFocus !== context || tableLocked(context.table)) return;
       tablePen[key] = input.value;
+      if (tablePaint.range === "none") tablePaint.range = "all";
+      borderTool = {id: context.table.id, erase:false, color, width, dash};
       for (const other of context.pens)
         if (other !== tool) {
           other[key].value = input.value;
           if (key === "color") other[key].dispatchEvent(new Event("table-color-sync"));
         }
+      syncBorderPen(context);
     };
   }
   return tool;
@@ -1423,14 +1480,13 @@ function tableFrameControls(context) {
     tableCentimeters(context, "宽度", width, (v) => resize(true, v)),
     ratio,
   );
-  const move = (dx, dy) => context.apply({
-    kind: "move",
-    dx: Math.round(dx * emuPerPixel),
-    dy: Math.round(dy * emuPerPixel),
+  const move = (axis, value) => context.apply(({table}) => {
+    const delta = Math.round((value - table.bounds[axis]) * emuPerPixel);
+    return {kind:"move", dx:axis === 0 ? delta : 0, dy:axis === 1 ? delta : 0};
   });
   section("位置").append(
-    tableCentimeters(context, "水平位置", x, (v) => move(v - x, 0), -5965.23),
-    tableCentimeters(context, "垂直位置", y, (v) => move(0, v - y), -5965.23),
+    tableCentimeters(context, "水平位置", x, (v) => move(0, v), -5965.23),
+    tableCentimeters(context, "垂直位置", y, (v) => move(1, v), -5965.23),
   );
   frame.prepend(fields);
 }
@@ -1662,7 +1718,8 @@ function tablePresets(design, button, context) {
     reset.className = "table-gallery-reset";
     reset.dataset.hint = "清除整表的手动填充和边框，保留文字和单元格边距";
   });
-  const { color, width, dash } = tablePenControls(context);
+  const tool = tablePenControls(context);
+  const { color, width, dash } = tool;
   if (borderTool) Object.assign(borderTool, { color, width, dash });
   const [draw, eraseButton] = [false, true].map((erase) => {
     const b = button(design, erase ? "橡皮擦" : "绘制边框", () => {
@@ -1675,10 +1732,11 @@ function tablePresets(design, button, context) {
     b.setAttribute("aria-pressed", String(borderTool?.erase === erase));
     return b;
   });
+  context.modeButtons = [draw, eraseButton];
   return {
     trigger,
     gallery: inline,
-    tool: { color, width, dash },
+    tool,
     draw,
     erase: eraseButton,
   };

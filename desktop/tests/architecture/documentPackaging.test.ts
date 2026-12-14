@@ -125,6 +125,33 @@ it("PPTX 表格工具共用版本化布局事务、画布文字编辑与 Desktop
   expect(main).toMatch(/Some\("tableLayout"\)[^]*?d\.change_table\(/);
 });
 
+it("表格格式重选继承同一选区令牌，按排队后的版本写入，结构变化中断继承", () => {
+  const editor = readFileSync("prototypes/presentation/src/editor.html", "utf8");
+  const edits = editor.slice(editor.indexOf("function editTable("), editor.indexOf("const fillDetails", editor.indexOf("function editTable(")));
+  expect(edits).toContain("queueHistory(async () =>");
+  expect(edits).toContain("current?.selectionToken !== context.selectionToken");
+  expect(edits).toContain("if (keep && tableFocus) tableFocus.selectionToken = focused.selectionToken");
+  expect(edits).toContain("version: current.table.structure_version");
+  expect(edits).toContain("build(current.items)");
+  expect(edits).toContain("insert|delete|divide|merge|split");
+  const tools = readFileSync("prototypes/presentation/src/table-tools.js", "utf8");
+  expect(tools.match(/const tableBorderKinds =/g)).toHaveLength(1);
+  expect(tools).toContain('diagonalDown:"斜下框线", diagonalUp:"斜上框线"');
+  expect(tools).toContain("syncBorderPen(context)");
+  expect(tools).toContain("event.shiftKey ? { ...borderTool, erase: true }");
+});
+
+it("表格和开始页共用字体列表，首帧不为全部字体排版，关闭时回收预览任务", () => {
+  const ribbon = readFileSync("prototypes/presentation/src/home-ribbon.js", "utf8");
+  const render = ribbon.slice(ribbon.indexOf("function displayFonts()"), ribbon.indexOf('void cmd({ op: "fontFamilies"'));
+  expect(render).toContain("fontObserver.observe(button)");
+  expect(render).not.toMatch(/style\.fontFamily|style\.setProperty\(["']font-family/);
+  expect(ribbon).toContain("new window.IntersectionObserver");
+  expect(ribbon).toContain("requestAnimationFrame(paintVisibleFonts)");
+  expect(ribbon).toContain("fontObserver.disconnect()");
+  expect(ribbon).toContain("window.cancelAnimationFrame(previewFrame)");
+});
+
 it("表格边框与全字替换由 CLI 和编辑器共用 Rust 写入规则", () => {
   const source = (name: string) => readFileSync('prototypes/presentation/src/' + name, "utf8");
   const tools = source("table-tools.js");

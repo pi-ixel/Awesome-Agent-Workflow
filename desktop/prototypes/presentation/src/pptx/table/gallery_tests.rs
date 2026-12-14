@@ -220,3 +220,63 @@ fn range_borders_only_touch_selected_segments_after_reopen() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn diagonal_borders_follow_merged_cells_and_clear_without_touching_neighbors() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("斜线.pptx");
+    let mut draft = Draft::create(&path)?;
+    let id = draft.insert_table(
+        0,
+        0,
+        None,
+        TableSpec {
+            rows: Some(2),
+            cols: Some(2),
+            ..Default::default()
+        },
+        "用户",
+    )?;
+    let mut edit = |op| draft.change_table(&id, draft.table(&id)?.structure_version, op, "用户");
+    edit(TableOp::Merge {
+        row: 1,
+        col: 1,
+        rows: 1,
+        cols: 2,
+    })?;
+    let borders = |range: &str, rows: usize, color: &str| {
+        serde_json::from_value(serde_json::json!({
+            "kind":"setBorders","area":[1,1,rows,2],"range":range,"color":color,"widthPt":3
+        }))
+        .unwrap()
+    };
+    edit(borders("diagonalDown", 2, "#115599"))?;
+    edit(borders("diagonalUp", 1, "#118866"))?;
+    edit(borders("diagonalDown", 1, "#CC2244"))?;
+    let count = |table: &Table, color: &str| {
+        table
+            .borders
+            .iter()
+            .filter(|b| b.style.color.as_deref() == Some(color) && b.style.width == 4.)
+            .count()
+    };
+    let check = |table: &Table| {
+        assert_eq!(count(table, "#115599"), 2);
+        assert_eq!(count(table, "#118866"), 1);
+        assert_eq!(count(table, "#CC2244"), 1);
+    };
+    check(draft.table(&id)?);
+    draft.change_table(
+        &id,
+        draft.table(&id)?.structure_version,
+        borders("none", 1, "#000000"),
+        "用户",
+    )?;
+    assert_eq!(count(draft.table(&id)?, "#CC2244"), 0);
+    assert_eq!(count(draft.table(&id)?, "#118866"), 0);
+    assert_eq!(count(draft.table(&id)?, "#115599"), 2);
+    draft.undo(draft.rev, false)?;
+    draft.save()?;
+    check(Draft::open(&path)?.table(&id)?);
+    Ok(())
+}

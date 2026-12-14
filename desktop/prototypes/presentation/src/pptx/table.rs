@@ -485,6 +485,8 @@ pub(crate) enum BorderRange {
     Right,
     Bottom,
     Left,
+    DiagonalDown,
+    DiagonalUp,
     None,
 }
 
@@ -524,6 +526,16 @@ fn range_borders(
                 "请选择完整的合并单元格"
             );
             if [r, c] != [y, x] {
+                continue;
+            }
+            // 斜线属于合并后的单元格本身，不与邻格共享。
+            if matches!(range, BorderRange::DiagonalDown | BorderRange::None) {
+                edges.insert((4, y, x));
+            }
+            if matches!(range, BorderRange::DiagonalUp | BorderRange::None) {
+                edges.insert((5, y, x));
+            }
+            if matches!(range, BorderRange::DiagonalDown | BorderRange::DiagonalUp) {
                 continue;
             }
             for (i, outer) in [y == r0, d == c1, b == r1, x == c0].into_iter().enumerate() {
