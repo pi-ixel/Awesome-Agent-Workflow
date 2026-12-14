@@ -1,4 +1,5 @@
 mod background_effect;
+pub(crate) mod object_effects;
 pub(crate) mod chart;
 mod create;
 pub(crate) mod drawing_color;
@@ -606,6 +607,8 @@ fn read_scene(
                 && (show_hover_action.is_some() || !show_action::has_link(sp, Trigger::Hover));
             let mut shape = Shape {
                 covered_content: false,
+                effects: object_effects::Effects::load(sp,&theme),
+                effects_version: 0,
                 id: shape_id,
                 show_action,
                 can_edit_show_action,
@@ -2391,10 +2394,12 @@ pub fn save(
         for (range, text) in spans.into_iter().rev() {
             xml.replace_range(range, &text)
         }
-        if let Some(layout) = edits.get(&format!("{path}#group-layout")) {
-            group::write(&mut xml, serde_json::from_str(layout)?)?;
+        let layout = edits.get(&format!("{path}#group-layout")).map(|s| serde_json::from_str::<Grouping>(s)).transpose()?;
+        if let Some(layout) = &layout {
+            group::write(&mut xml, layout.clone())?;
             applied += 1;
         }
+        applied += object_effects::write(&mut xml, &path, edits, layout.as_ref())?;
         if let Some(number) = slide_number {
             rich_text::update_slide_numbers(&mut xml, number)?;
         }

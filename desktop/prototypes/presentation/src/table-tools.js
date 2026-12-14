@@ -1,8 +1,8 @@
-/* global $, action, agentEditing, cellPosition, cellTable, CSS, KeyboardEvent, desktopEditing, document,
+/* global lineDashNames, formatPicker, dashSample, arrangeSelection, readOnly, closeRibbonMenus, hostTableTypography, installTableColors, $, action, agentEditing, cellPosition, cellTable, CSS, KeyboardEvent, desktopEditing, document,
    editableTextAnchor, emuPerPixel, handingOff, insertTable, installSecondaryRibbon, ribbonIcon, tableBorders, installRibbonPopover, Option, page, paintCanvas,
-   regionMode, restoreInlineCaret, select, selected, selectTableRange, showFormatInspector,
+   regionMode, restoreInlineCaret, select, selected, selectTableRange, drawBackgroundGradient, paintSheetObjects,
    scheduleSelectionTools, splitContext:writable, state, textOrientationOptions, toolCategories, window */
-// Canvas, ribbon and clipboard share one selection and one versioned tableLayout transaction.
+// 画布、工具栏和剪贴板共用选区与带版本校验的表格操作。
 let tableFocus = null;
 let previousTab;
 let ribbonCleanup = [];
@@ -12,6 +12,7 @@ function selectWholeTable(context) {
   select(table.rows[0][0], false);
   selectTableRange(table.rows.at(-1).at(-1));
   tableFocus.whole = true;
+  tableTabs(tableFocus);
   $("canvas").focus({ preventScroll: true });
   $("selection").textContent = "已选择整张表格";
   tableMoveFrame();
@@ -44,35 +45,602 @@ function tableStack(...controls) {
   box.append(...controls);
   return box;
 }
-function tableMetrics(table, apply) {
-  const fields = ["表宽", "表高"].map((label, i) => {
-    const field = document.createElement("label");
+// 每个入口持有同一组选区命令。属性栏关闭、工具组折叠都不会改变命令的作用范围。
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器的表格属性栏调用。
+function tableCommands(context) {
+  const { table, cell, area, apply, selection } = context;
+  const { row, col, rows, cols } = area;
+  const commands = new Map();
+  const add = (key, label, execute, enabled = true) => {
+    const disabled = !enabled || tableLocked(table);
+    commands.set(key, {
+      key,
+      label,
+      disabled,
+      run: action(() => {
+        if (disabled || tableLocked(table) || tableFocus !== context) return;
+        closeRibbonMenus();
+        return execute();
+      }),
+    });
+  };
+  const whole = { kind: "deleteTable" };
+  const [y, x] = cellPosition(table, cell);
+  const offset = [row - y - 1, col - x - 1];
+  const repeated = (kind, at, count) =>
+    count === 1
+      ? { kind, at }
+      : {
+          kind: "batch",
+          edits: Array.from({ length: count }, () => ({ kind, at })),
+        };
+  add("deleteTable", "删除表格", () => apply(whole));
+  for (const [axis, label, at, count, max, before, after] of [
+    ["Row", "行", row, rows, table.rows.length, "上方", "下方"],
+    ["Column", "列", col, cols, table.rows[0].length, "左侧", "右侧"],
+  ]) {
+    if (count < max)
+      add("delete" + axis, "删除" + label, () =>
+        apply(repeated("delete" + axis, at, count), offset),
+      );
+    const extent = selection ? count : 1;
+    add("before" + axis, before + "插入" + label, () =>
+      apply(
+        repeated("insert" + axis, at, extent),
+        axis === "Row" ? [extent, 0] : [0, extent],
+      ),
+    );
+    add("after" + axis, after + "插入" + label, () =>
+      apply(repeated("insert" + axis, at + count, extent)),
+    );
+  }
+  add(
+    "merge",
+    "合并所选单元格",
+    () => apply({ kind: "merge", ...area }, offset),
+    context.items.length > 1,
+  );
+  const merged = context.items.filter(
+    (c) => c.cell.row_span > 1 || c.cell.col_span > 1,
+  );
+  add(
+    "split",
+    "拆分单元格",
+    () => {
+      if (merged.length)
+        return tableBatch(
+          context,
+          merged.map((item) => ({
+            kind: "split",
+            ...cellAddress(table, item),
+          })),
+        );
+      if (splitContext) return;
+      splitContext = context;
+      $("tableDialogTitle").textContent = "拆分单元格";
+      $("confirmTable").textContent = "拆分";
+      $("newTableRows").value = "1";
+      $("newTableCols").value = "2";
+      $("tableDialog").showModal();
+    },
+    merged.length > 0 || context.items.length === 1,
+  );
+  return commands;
+}
+function tableLocked(table) {
+  return readOnly || agentEditing || handingOff || !table.can_edit_structure;
+}
+function cellAddress(table, item) {
+  const [y, x] = tableGrid(table).positions.get(item.id);
+  return { row: y + 1, col: x + 1 };
+}
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器的表格属性栏调用。
+function tableItems({ table, area: { row, col, rows, cols } }) {
+  return table.rows
+    .slice(row - 1, row - 1 + rows)
+    .flatMap((line) => line.slice(col - 1, col - 1 + cols))
+    .filter((c) => !c.cell.covered);
+}
+function tableBatch(context, edits) {
+  if (edits.length)
+    return context.apply(
+      edits.length === 1 ? edits[0] : { kind: "batch", edits },
+    );
+}
+function tableCommon(items, read) {
+  const value = read(items[0]);
+  const key = JSON.stringify(value);
+  return items.every((item) => JSON.stringify(read(item)) === key)
+    ? value
+    : undefined;
+}
+function tableFill(context, fill) {
+  return tableBatch(
+    context,
+    context.items
+      .filter((c) => fill !== null || c.cell.direct_fill)
+      .map((c) => ({
+        kind: "setCellFill",
+        ...cellAddress(context.table, c),
+        fill: typeof fill === "function" ? fill(c) : fill,
+      })),
+  );
+}
+function tableBody(context, property, text) {
+  const anchor = property === "textAnchor";
+  const changes = context.items
+    .filter(
+      (c) => (anchor ? editableTextAnchor(c) : c.cell.orientation) !== text,
+    )
+    .map((c) => ({
+      object: c.id,
+      property,
+      text,
+      version:
+        (anchor ? c.text_anchor_version : c.text_orientation_version) ?? 0,
+    }));
+  if (changes.length) return context.formatCells(changes);
+}
+function tableButton(context, label, run, icon) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.disabled = tableLocked(context.table);
+  if (run) b.onclick = action(run);
+  if (icon) b.append(ribbonIcon(icon));
+  b.append(label);
+  return b;
+}
+function tableMenu(context, label, id, parent) {
+  const trigger = tableButton(context, label);
+  const menu = document.createElement("div");
+  menu.className = "toolbar-menu";
+  menu.popover = "auto";
+  menu.id = id;
+  trigger.setAttribute("popovertarget", id);
+  parent.append(menu);
+  installRibbonPopover(menu, trigger);
+  return { trigger, menu };
+}
+function tableCommandButton(context, key, icon) {
+  const { label, run, disabled } = context.commands.get(key);
+  const b = tableButton(context, label);
+  b.dataset.tableCommand = key;
+  b.disabled = disabled;
+  b.onclick = run;
+  if (icon) {
+    b.replaceChildren(ribbonIcon(icon));
+    b.ariaLabel = b.dataset.hint = label;
+    b.dataset.tableShortcut = key;
+  }
+  if (key.startsWith("before")) b.dataset.reverse = "";
+  return b;
+}
+// 顶栏与浮条共用当前画笔和边框范围。颜色命令只改颜色，范围命令才应用线宽、线型。
+const tablePaint = { fill: "#4472C4", range: "all" };
+function tableColorControl(context, label, input, purpose) {
+  const box = document.createElement("span");
+  box.className = "table-palette";
+  const menu = document.createElement("div");
+  menu.className = "toolbar-menu home-tone-menu";
+  menu.popover = "auto";
+  const b = tableButton(context, "", null, "palette");
+  b.ariaLabel = b.dataset.hint = label;
+  b.disabled ||= input.disabled;
+  b.popoverTargetElement = menu;
+  const paint = () => b.style.setProperty("--table-color", input.value);
+  input.addEventListener("input", paint);
+  input.addEventListener("table-color-sync", paint);
+  paint();
+  input.hidden = true;
+  box.append(input, b, menu);
+  installRibbonPopover(menu,b);
+  installTableColors(menu, () => input.value, value => {
+    if (tableFocus !== context || tableLocked(context.table)) return;
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new Event("change"));
+    if (purpose === "fill") tablePaint.fill = value;
+  }, null);
+  return box;
+}
+function borderRequest(tool, { row, col, rows, cols }, range) {
+  return { kind: "setBorders", area: [row, col, rows, cols], range, erase: !!tool.erase,
+    color: tool.color.value, widthPt: Number(tool.width.value), dash: tool.dash.value };
+}
+function applyTableBorders(context, tool, range) {
+  if (context !== tableFocus || tableLocked(context.table)) return;
+  tablePaint.range = range;
+  closeRibbonMenus();
+  return context.apply(borderRequest(tool, context.area, range));
+}
+function tablePaintControls(context, parent, tool, floating) {
+  const prefix = floating ? "float" : "table";
+  const borders = tableMenu(context, "", prefix+"BordersMenu", parent);
+  tableBordersControl(context, borders.menu, tool);
+  const border = document.createElement("span");
+  border.className = "table-split table-edge-split";
+  const apply = tableButton(context, floating ? "" : "边框线",
+    () => applyTableBorders(context, tool, tablePaint.range), "table");
+  apply.ariaLabel = "边框线";
+  apply.dataset.hint = "应用" + tableBorderKinds[tablePaint.range];
+  borders.trigger.className = "table-caret";
+  borders.trigger.ariaLabel = borders.trigger.dataset.hint = "边框范围";
+  border.append(apply, borders.trigger);
+  const split = (isFill) => {
+    const label = isFill ? "填充颜色" : "边框颜色";
+    const {trigger,menu} = tableMenu(context,"",prefix+(isFill?"ColorMenu":"LineMenu"),parent);
+    menu.classList.add("home-tone-menu");
+    const applyColor = (color) => {
+      if (tableFocus !== context || tableLocked(context.table)) return;
+      closeRibbonMenus();
+      if (isFill) {
+        tablePaint.fill = color;
+        return tableFill(context,{color:color==="none"?null:color,opacity:1});
+      }
+      tool.color.value = color;
+      tool.color.dispatchEvent(new Event("input"));
+      return;
+    };
+    const paint = tableButton(context,"",isFill ? () => applyColor(tablePaint.fill) : null,isFill?"cellFill":"penLine");
+    if (!isFill) paint.popoverTargetElement = menu;
+    paint.ariaLabel = label;
+    paint.dataset.hint = isFill ? label : "设置画笔颜色";
+    const showColor = () => {
+      const color = isFill ? tablePaint.fill : tool.color.value;
+      paint.style.setProperty("--table-color", color === "none" ? "linear-gradient(155deg,transparent 45%,red 45% 55%,transparent 55%)" : color);
+    };
+    showColor();
+    if (!isFill) {
+      tool.color.addEventListener("input",showColor);
+      tool.color.addEventListener("table-color-sync",showColor);
+    }
+    if (!floating && !isFill) paint.append("边框色");
+    trigger.ariaLabel = trigger.dataset.hint = "选择"+label;
+    trigger.className = "table-caret";
+    const box = document.createElement("span");
+    box.className = "table-split";
+    box.append(paint,trigger);
+    installTableColors(menu, () => isFill ? tableCommon(context.items,c=>c.cell.fill_style?.color) : tool.color.value,
+      applyColor,isFill?"无填充":null);
+    return box;
+  };
+  return {fill:split(true), line:split(false), border};
+}
+function tableShortcuts(context, tool) {
+  const tools = $("selectionTools");
+  const host = document.createElement("div");
+  host.className = "table-float";
+  host.dataset.tableShortcut = "toolbar";
+  const menus = document.createElement("div");
+  tools.after(menus);
+  ribbonCleanup.push(()=>menus.remove());
+  const {fill,line,border} = tablePaintControls(context,menus,tool,true);
+  const key = context.items.some(c=>c.cell.row_span>1 || c.cell.col_span>1) && context.items.length===1 ? "split" : "merge";
+  const merge = tableCommandButton(context,key,key==="merge"?"mergeCells":"splitCells");
+  const {trigger,menu} = tableMenu(context,"","tableVerticalMenu",menus);
+  trigger.className = "table-caret";
+  trigger.ariaLabel = trigger.dataset.hint = "垂直对齐";
+  trigger.append(ribbonIcon("verticalAnchor"));
+  for(const [label,value] of [["顶端对齐","t"],["垂直居中","ctr"],["底端对齐","b"]]) {
+    const b = tableButton(context,label,()=>{
+      closeRibbonMenus();
+      return tableBody(context,"textAnchor",value);
+    });
+    b.setAttribute("aria-pressed",String(tableCommon(context.items,editableTextAnchor)===value));
+    menu.append(b);
+  }
+  host.append(fill,line,border,merge,trigger);
+  tools.append(host);
+  scheduleSelectionTools();
+}
+function placeTableHistory() {
+  const target = document.querySelector("[data-current-tool-group] .table-history") ??
+    $("startTools").querySelector(".home-history");
+  if ($("undo").parentElement !== target) target.prepend($("undo"), $("redo"));
+}
+function tableHistory() {
+  const box = tableStack();
+  box.classList.add("table-history");
+  return box;
+}
+
+function tableCentimeters(context, label, pixels, applySize, min = 0.0001) {
+  const field = document.createElement("label");
+  field.className = "table-measure";
+  const input = document.createElement("input");
+  const cm = pixels === undefined ? null : Number(((pixels * 2.54) / 96).toFixed(4));
+  const display = cm === null ? "" : cm.toFixed(2);
+  Object.assign(input, {
+    type: "number", min: String(min), step: "any", required: true,
+    value: display, placeholder: "混合", disabled: tableLocked(context.table),
+    ariaLabel: label + "（厘米）",
+  });
+  let dirty = false;
+  const submit = action(async () => {
+    if (!dirty || Number(input.value) === cm && input.value !== "") {
+      input.value = display;
+      dirty = false;
+      return;
+    }
+    if (!input.reportValidity()) return;
+    dirty = false;
+    await applySize((input.valueAsNumber * 96) / 2.54);
+  });
+  input.onfocus = () => {
+    if (!dirty && cm !== null && input.value === display) {
+      input.value = String(cm);
+      input.select();
+    }
+  };
+  input.oninput = () => { dirty = true; };
+  input.onblur = submit;
+  const step = (delta) => {
+    const value = !dirty && cm !== null ? cm : input.valueAsNumber || 0;
+    input.value = String(Number(Math.max(min, value + delta).toFixed(4)));
+    dirty = true;
+  };
+  input.onkeydown = (event) => {
+    if (event.key === "Escape" || event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") dirty = false;
+      input.blur();
+    } else if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+      event.preventDefault();
+      step(event.key === "ArrowUp" ? 0.1 : -0.1);
+    }
+  };
+  const box = document.createElement("span");
+  box.className = "table-measure-box";
+  const unit = document.createElement("span");
+  unit.textContent = "厘米";
+  box.append(input, unit);
+  for (const sign of [1,-1]) {
+    const b = tableButton(context, "", () => {
+      step(sign * 0.1);
+      return submit();
+    });
+    b.ariaLabel = b.dataset.hint = (sign > 0 ? "增加" : "减少") + label;
+    b.onmousedown = e => e.preventDefault();
+    box.append(b);
+  }
+  field.append(label, box);
+  return field;
+}
+function tableLayout(context, layout) {
+  const { table, area: { row, col, rows, cols } } = context;
+  const { trigger: remove, menu } = tableMenu(context, "删除", "tableDeleteMenu", layout);
+  for (const key of ["deleteColumn", "deleteRow", "deleteTable"])
+    if (context.commands.has(key)) menu.append(tableCommandButton(context, key));
+  const inserts = ["beforeRow", "afterRow", "beforeColumn", "afterColumn"].map(
+    (key, i) => {
+      const b = tableCommandButton(context, key);
+      b.replaceChildren(ribbonIcon(i < 2 ? "insertRow" : "insertColumn"),
+        ["在上方插入行","在下方插入行","在左侧插入列","在右侧插入列"][i]);
+      return b;
+    },
+  );
+  const sizes = [], distribute = [];
+  for (const horizontal of [false, true]) {
+    const tracks = tableSizes(table, horizontal);
+    const start = (horizontal ? col : row) - 1;
+    const count = horizontal ? cols : rows;
+    const current = tracks.slice(start, start + count);
+    const resize = (px) => tableBatch(context,
+      current.map((_, i) => dimensionEdit(horizontal, start + i, px)));
+    sizes.push(tableCentimeters(context, horizontal ? "列宽" : "行高",
+      tableCommon(current, (n) => Math.round(n * emuPerPixel) / emuPerPixel), resize));
+    const average = tableButton(context, horizontal ? "均分列宽" : "均分行高",
+      () => resize(current.reduce((s, n) => s + n, 0) / count), horizontal ? "evenCols" : "evenRows");
+    average.disabled ||= count < 2;
+    distribute.push(average);
+  }
+  const margins = tableMenu(context,"单元格边距","tableMarginsMenu",layout);
+  tableMargins(context,margins.menu);
+  const direction = tableMenu(context,"文字方向","tableDirectionMenu",layout);
+  for (const [key,label] of textOrientationOptions) {
+    const b = tableButton(context,label,() => {
+      closeRibbonMenus();
+      return tableBody(context,"textOrientation",key);
+    });
+    b.dataset.orientation = key;
+    b.setAttribute("aria-pressed", String(tableCommon(context.items,c=>c.cell.orientation) === key));
+    direction.menu.append(b);
+  }
+  const align = tableMenu(context, "对齐","tableAlignMenu",layout);
+  align.menu.addEventListener("beforetoggle", e => {
+    if(e.newState!=="open") return;
+    align.menu.replaceChildren();
+    for (const group of $("arrangeObjects").querySelectorAll("optgroup:not([id])")) {
+      const header = document.createElement("div");
+      header.className = "home-color-label";
+      header.textContent = group.label;
+      align.menu.append(header);
+      for(const option of group.children) {
+        const b = tableButton(context,option.textContent,() => {
+          closeRibbonMenus();
+          return arrangeSelection(option);
+        });
+        b.disabled ||= option.disabled;
+        b.dataset.align = option.value;
+        align.menu.append(b);
+      }
+    }
+  });
+  const order = Array.from($("stackCommands").children, (option,i) =>
+    tableButton(context, option.textContent, () => {
+      closeRibbonMenus();
+      return context.reorder(option.value);
+    },i < 2 ? "layerUp" : "layerDown"));
+  const extra = tableMenu(context,"更多表格操作","tableExtraMenu",layout);
+  extra.trigger.replaceChildren(ribbonIcon("more"));
+  extra.trigger.ariaLabel = extra.trigger.dataset.hint = "更多表格操作";
+  extra.menu.append(
+    tableButton(context,"选择表格",()=>{ closeRibbonMenus(); selectWholeTable(context); },"table"),
+    tableFitButton(context),order[0],order[3]);
+  const merge = tableCommandButton(context,"merge");
+  merge.replaceChildren(ribbonIcon("mergeCells"), "合并单元格");
+  const split = tableCommandButton(context,"split");
+  split.prepend(ribbonIcon("splitCells"));
+  tableRibbon(layout, [
+    ["历史",[[tableHistory()]]],
+    ["行和列", [[remove, "deleteTable"], [tableStack(...inserts)]]],
+    ["合并", [[tableStack(merge,split)]]],
+    ["单元格大小", [[tableStack(...sizes)], [tableStack(...distribute)]]],
+    ["单元格", [[margins.trigger,"cellMargins"], [direction.trigger,"cellDirection"]]],
+    ["排列", [[align.trigger,"objectAlign"],[tableStack(order[1],order[2])],[extra.trigger]]],
+  ]);
+}
+const tableBorderKinds = {
+  all:"所有框线", inside:"内部框线", horizontal:"内部横框", vertical:"内部竖框", outside:"外侧框线",
+  left:"左边框",top:"上边框",right:"右边框",bottom:"下边框",none:"无边框",
+};
+const tableSides = ["top", "right", "bottom", "left"];
+function tableBordersControl(context, parent, tool) {
+  const grid = document.createElement("div");
+  grid.className = "table-border-choices";
+  const hasRow = context.items.some(c => cellAddress(context.table, c).row > context.area.row);
+  const hasColumn = context.items.some(c => cellAddress(context.table, c).col > context.area.col);
+  for (const [kind, label] of Object.entries(tableBorderKinds)) {
+    const b = tableButton(context, "", () => applyTableBorders(context, tool, kind));
+    b.dataset.borderKind = kind;
+    b.ariaLabel = b.dataset.hint = label;
+    b.setAttribute("aria-pressed",String(kind === tablePaint.range));
+    if (kind === "horizontal") b.disabled ||= !hasRow;
+    if (kind === "vertical") b.disabled ||= !hasColumn;
+    if (kind === "inside") b.disabled ||= !hasRow && !hasColumn;
+    const icon = ribbonIcon("table");
+    icon.firstElementChild.setAttribute("d", "M2 2H22V22H2ZM12 2V22M2 12H22");
+    icon.firstElementChild.setAttribute("opacity", ".24");
+    icon.firstElementChild.setAttribute("stroke-width", "1.5");
+    const stroke = icon.firstElementChild.cloneNode();
+    stroke.setAttribute(
+      "d",
+      {
+        top: "M2 2H22",
+        bottom: "M2 22H22",
+        left: "M2 2V22",
+        right: "M22 2V22",
+        horizontal: "M2 12H22",
+        vertical: "M12 2V22",
+        inside: "M2 12H22M12 2V22",
+        outside: "M2 2H22V22H2Z",
+        all: "M2 2H22V22H2ZM2 12H22M12 2V22",
+        none: "M4 4L20 20",
+      }[kind],
+    );
+    stroke.removeAttribute("opacity");
+    stroke.setAttribute("stroke-width", "2");
+    icon.append(stroke);
+    b.prepend(icon);
+    grid.append(b);
+  }
+  parent.append(grid);
+  return grid;
+}
+function tableMargins(context, parent) {
+  const labels = ["上", "右", "下", "左"];
+  const group = document.createElement("div");
+  group.className = "table-margins";
+  const fields = labels.map((name, i) => {
+    const label = document.createElement("label");
     const input = document.createElement("input");
+    const n = tableCommon(context.items, (c) => c.cell.padding[i]);
+    const initial = n === undefined ? "" : String(+(n * 0.75).toFixed(4));
     Object.assign(input, {
       type: "number",
-      min: "0.01",
+      min: "0",
+      max: "4032",
       step: "any",
-      value: +((table.bounds[2 + i] * 2.54) / 96).toFixed(2),
-      disabled: agentEditing || handingOff || !table.can_edit_structure,
+      value: initial,
+      placeholder: "混合",
+      ariaLabel: name + "边距 (pt)",
+      disabled: tableLocked(context.table),
     });
-    input.ariaLabel = label + "（厘米）";
-    input.onchange = action(() => {
-      if (!input.reportValidity()) return;
-      const scale = (input.valueAsNumber * 96) / 2.54 / table.bounds[2 + i];
-      return apply(
-        {
-          kind: "batch",
-          edits: tableSizes(table, !i).map((n, j) =>
-            dimensionEdit(!i, j, n * scale),
-          ),
-        },
-        [0, 0],
-      );
-    });
-    field.append(label, input, "厘米");
-    return field;
+    label.append(name + "边距", input, "pt");
+    group.append(label);
+    return { input, initial };
   });
-  return tableStack(...fields);
+  const apply = tableButton(context, "应用边距", () => {
+    if (!fields.every(({ input }) => input.reportValidity())) return;
+    const edits = fields.map(({ input, initial }) =>
+      input.value && input.value !== initial
+        ? Math.round(input.valueAsNumber * 12700)
+        : null,
+    );
+    if (edits.every((n) => n === null)) return;
+    return context.apply({ kind: "margins", ...context.area, padding: edits });
+  });
+  parent.append(group, apply);
+}
+function tableDesign(context, design) {
+  const { table, apply } = context;
+  const flags = [
+    "firstRow",
+    "lastRow",
+    "firstCol",
+    "lastCol",
+    "bandRow",
+    "bandCol",
+  ];
+  const toggles = tableStack(
+    ...["标题行", "汇总行", "第一列", "最后一列", "镶边行", "镶边列"].map(
+      (name, i) => {
+        const b = tableButton(context, name, () =>
+          apply({
+            kind: "styleFlags",
+            ...Object.fromEntries(
+              flags.map((key, j) => [
+                key,
+                i === j ? !table.style_flags[j] : table.style_flags[j],
+              ]),
+            ),
+          }),
+        );
+        b.ariaLabel = name;
+        b.dataset.tableFlag = flags[i];
+        b.setAttribute("aria-pressed", String(table.style_flags[i]));
+        return b;
+      },
+    ),
+  );
+  toggles.classList.add("table-flags");
+  const brush = document.createElement("div");
+  const font = document.createElement("div");
+  const paragraph = document.createElement("div");
+  brush.className = "table-brush-slot";
+  font.className = "table-font-slot";
+  paragraph.className = "table-paragraph-slot";
+  const button = (parent, label, run) => {
+    const b = tableButton(context, label, run);
+    parent.append(b);
+    return b;
+  };
+  const { trigger, gallery, tool, draw, erase } = tablePresets(
+    design,
+    button,
+    context,
+  );
+  const {fill,line,border} = tablePaintControls(context,design,tool,false);
+  tableShortcuts(context,tool);
+  const mode = tableMenu(context,"","tablePenMenu",design);
+  mode.trigger.ariaLabel = mode.trigger.dataset.hint = "绘制边框";
+  mode.trigger.className = "table-caret";
+  mode.trigger.append(ribbonIcon("draw"));
+  mode.menu.append(draw,erase);
+  const pen = tableStack(tool.dash, tool.width);
+  pen.classList.add("table-strokes");
+  tableRibbon(design, [
+    ["历史和格式刷",[[tableHistory()],[brush]]],
+    ["表格样式选项", [[toggles]]],
+    ["表格样式", [[gallery], [trigger]]],
+    ["单元格", [[tableStack(fill,mode.trigger)]]],
+    ["边框", [[tableStack(border,line)],[pen]]],
+    ["字体", [[font]]],
+    ["段落", [[paragraph]]],
+  ]);
+  hostTableTypography({ brush, font, paragraph });
+  ribbonCleanup.push(() => hostTableTypography(null));
 }
 function tableTabs(context) {
   if (borderTool?.id !== context?.table.id) borderTool = null;
@@ -82,11 +650,21 @@ function tableTabs(context) {
         t.getAttribute("aria-pressed") === "true" &&
         !t.hasAttribute("data-table-tab"),
     );
+  if (desktopEditing && $("undo").closest(".table-history"))
+    $("startTools").querySelector(".home-history").prepend($("undo"), $("redo"));
   for (const dispose of ribbonCleanup) dispose();
   ribbonCleanup = [];
   tableFocus = context;
+  if (desktopEditing) $("selectionProperties").hidden = !!context;
   tableMoveFrame();
   if (!desktopEditing) return;
+  $("tableRangeTextTools")?.remove();
+  if (context?.selection) {
+    const fields = document.createElement("div");
+    fields.id = "tableRangeTextTools";
+    tableTextChoices(context, fields);
+    $("inspectorText").prepend(fields);
+  }
   for (const tab of toolCategories.filter((t) =>
     t.hasAttribute("data-table-tab"),
   )) {
@@ -98,211 +676,13 @@ function tableTabs(context) {
     .querySelectorAll("[data-table-shortcut]")
     .forEach((n) => n.remove());
   if (!context) return;
-  const { table, cell, area, apply } = context;
   const layout = $("tableLayoutTools"),
     design = $("tableDesignTools");
   layout.replaceChildren();
   design.replaceChildren();
-  const button = (parent, label, run) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = label;
-    b.onclick = action(run);
-    b.disabled = agentEditing || handingOff || !table.can_edit_structure;
-    parent.append(b);
-    return b;
-  };
-  const commands = new Map(
-    Array.from(
-      $("tableEditor").querySelectorAll("[data-table-command]"),
-      (b) => [b.dataset.tableCommand, b],
-    ),
-  );
-  context.remove = () => commands.get("删除表格").click();
-  const tile = (name, label = name) => {
-    const control = commands.get(name);
-    if (!control) return;
-    const b = button(layout, label, () => control.click());
-    b.disabled ||= control.disabled;
-    return b;
-  };
-  const selectButton = button(layout, "选择表格", () =>
-    selectWholeTable(context),
-  );
-  const remove = button(layout, "删除", () => {});
-  const menu = document.createElement("div");
-  menu.popover = "auto";
-  menu.className = "toolbar-menu";
-  remove.popoverTargetElement = menu;
-  layout.append(menu);
-  installRibbonPopover(menu, remove);
-  for (const label of ["删除列", "删除行", "删除表格"]) {
-    const command =
-      commands.get(label) ?? commands.get(label.replace("删除", "删除所选"));
-    button(menu, label, () => {
-      menu.hidePopover();
-      command.click();
-    });
-  }
-  const inserts = ["上方插入行", "下方插入行", "左侧插入列", "右侧插入列"].map(
-    (name, i) => {
-      const b = tile(name);
-      if (b && i % 2 === 0) b.dataset.reverse = "";
-      return [b, i < 2 ? "insertRow" : "insertColumn"];
-    },
-  );
-  const merge = tile("合并所选单元格");
-  const split = tile("拆分单元格");
-  for (const name of context.selection
-    ? ["合并所选单元格"]
-    : ["下方插入行", "右侧插入列", "拆分单元格"]) {
-    const control = $("tableEditor").querySelector(
-      '[data-table-command="' + name + '"]',
-    );
-    if (!control) continue;
-    const b = button($("selectionTools"), name, () => control.click());
-    b.dataset.tableShortcut = name;
-    b.disabled ||= control.disabled;
-  }
-  const { row, col, rows, cols } = area;
-  for (const axis of ["row", "col"]) {
-    const horizontal = axis === "col";
-    const sizes = tableSizes(table, horizontal);
-    const start = (horizontal ? col : row) - 1;
-    const count = horizontal ? cols : rows;
-    const extent = sizes.slice(start, start + count).reduce((a, b) => a + b, 0);
-    const label = document.createElement("label");
-    label.textContent = horizontal ? "列宽" : "行高";
-    const input = document.createElement("input");
-    Object.assign(input, {
-      type: "number",
-      min: "0.01",
-      step: "any",
-      value: String(+(sizes[start] * 0.75).toFixed(2)),
-      disabled: agentEditing || handingOff,
-    });
-    input.style.width = "5em";
-    const resize = (pt) =>
-      apply(
-        {
-          kind: "batch",
-          edits: Array.from({ length: count }, (_, i) =>
-            dimensionEdit(horizontal, start + i, pt / 0.75),
-          ),
-        },
-        [0, 0],
-      );
-    input.onchange = action(
-      () => input.reportValidity() && resize(input.valueAsNumber),
-    );
-    label.append(input);
-    layout.append(label);
-    button(layout, horizontal ? "平均分布列" : "平均分布行", () =>
-      resize((extent / count) * 0.75),
-    ).disabled ||= count < 2;
-  }
-  if (
-    !context.selection &&
-    cell.cell.row_span === 1 &&
-    cell.cell.col_span === 1
-  )
-    button(layout, "拆分单元格", () => {
-      if (splitContext) return;
-      splitContext = context;
-      $("tableDialogTitle").textContent = "拆分单元格";
-      $("confirmTable").textContent = "拆分";
-      $("newTableRows").value = "1";
-      $("newTableCols").value = "2";
-      $("tableDialog").showModal();
-    });
-  const splitButton =
-    split ??
-    Array.from(layout.children).find((n) => n.textContent === "拆分单元格");
-  const dimensions = [...layout.querySelectorAll(":scope > label")];
-  const distribute = [...layout.children].filter((n) =>
-    n.textContent.startsWith("平均分布"),
-  );
-  tableLayoutMenu(layout, button, context);
-  const command = (label) =>
-    Array.from(layout.children).find((n) => n.textContent === label);
-  tableRibbon(layout, [
-    ["表格", [[selectButton, "table"]]],
-    ["行和列", [[remove, "deleteTable"], ...inserts]],
-    [
-      "合并",
-      [
-        [merge, "mergeCells"],
-        [splitButton, "splitCells"],
-      ],
-    ],
-    [
-      "单元格大小",
-      [
-        [tableStack(...dimensions)],
-        [tableStack(...distribute)],
-        [command("适应内容"), "tableSize"],
-      ],
-    ],
-    ["对齐方式", [[command("单元格设置"), "paragraph"]]],
-    ["表格尺寸", [[tableMetrics(table, apply)]]],
-  ]);
-  tablePresets(design, button, context);
-  const flags = [
-    "firstRow",
-    "lastRow",
-    "firstCol",
-    "lastCol",
-    "bandRow",
-    "bandCol",
-  ];
-  ["标题行", "汇总行", "第一列", "最后一列", "镶边行", "镶边列"].forEach(
-    (name, i) => {
-      const b = button(design, name, () =>
-        apply(
-          {
-            kind: "styleFlags",
-            ...Object.fromEntries(
-              flags.map((key, j) => [
-                key,
-                i === j ? !table.style_flags[j] : table.style_flags[j],
-              ]),
-            ),
-          },
-          [0, 0],
-        ),
-      );
-      b.setAttribute("aria-pressed", String(table.style_flags[i]));
-    },
-  );
-  button(design, "填充与边框", () => {
-    showFormatInspector();
-    $("tableEditor").scrollIntoView({ block: "nearest" });
-  });
-  const buttons = [...design.querySelectorAll(":scope > button")];
-  const toggles = tableStack(...buttons.slice(3, 9));
-  toggles.classList.add("table-flags");
-  tableRibbon(design, [
-    ["表格样式选项", [[toggles]]],
-    [
-      "表格样式",
-      [
-        [buttons[0], "table"],
-        [buttons.at(-1), "shape"],
-      ],
-    ],
-    [
-      "绘制边框",
-      [
-        [
-          tableStack(
-            ...design.querySelectorAll(":scope > input,:scope > select"),
-          ),
-        ],
-        [buttons[1], "draw"],
-        [buttons[2], "clear"],
-      ],
-    ],
-  ]);
+  tableLayout(context, layout);
+  tableDesign(context, design);
+  placeTableHistory();
 }
 // 文稿响应会替换表格对象；同一版只建立一次坐标和合并格索引。
 const tableGrids = new WeakMap();
@@ -319,7 +699,11 @@ function tableGrid(table) {
           merged.push([y, x, y + row_span, x + col_span]);
       }),
     );
-    grid = { positions, merged };
+    const owners = table.rows.map((row) => row.slice());
+    for (const [top, left, bottom, right] of merged)
+      for (let i = top; i < bottom; i++)
+        owners[i].fill(table.rows[top][left], left, right);
+    grid = { positions, merged, owners };
     tableGrids.set(table, grid);
   }
   return grid;
@@ -365,13 +749,15 @@ function selectionBounds(table, { minRow, minCol, maxRow, maxCol }) {
     (table.rows[maxRow]?.[0].y ?? y + h) - top,
   ];
 }
-function selectionLayer(sheet) {
+function selectionLayer(sheet, table) {
   let layer = sheet.querySelector("[data-table-selection]");
   if (!layer) {
     layer = document.createElement("div");
     layer.dataset.tableSelection = "";
     layer.setAttribute("aria-hidden", "true");
-    sheet.append(layer);
+    const lines = sheet.querySelector('[data-table-lines="' + CSS.escape(table.id) + '"]');
+    if (lines) lines.before(layer);
+    else sheet.append(layer);
   }
   return layer;
 }
@@ -565,20 +951,9 @@ function tablePointer(node, cell) {
             dimensionEdit(vertical, index, size * ratio),
             dimensionEdit(vertical, index + 1, size * (1 - ratio)),
           ];
-          for (const next of [false, true]) {
-            const edge = {
-              row: r + 1 + Number(next && !vertical),
-              col: c + 1 + Number(next && vertical),
-              side: vertical
-                ? next
-                  ? "left"
-                  : "right"
-                : next
-                  ? "top"
-                  : "bottom",
-            };
-            edits.push(...borderEdits(tool, edge));
-          }
+          edits.push(borderRequest(tool, {
+            row: r + 1, col: c + 1, rows: vertical ? 1 : 2, cols: vertical ? 2 : 1,
+          }, vertical ? "vertical" : "horizontal"));
           action(() => tableFocus.apply({ kind: "batch", edits }, [0, 0]))();
         };
         window.addEventListener("pointermove", move);
@@ -652,7 +1027,7 @@ function tablePointer(node, cell) {
       if (!next || next === end) return;
       end = next;
       if (!overlay) {
-        overlay = selectionLayer($("canvas").firstElementChild);
+        overlay = selectionLayer($("canvas").firstElementChild, table);
         overlay.dataset.dragging = "";
       }
       positionSelection(
@@ -866,24 +1241,6 @@ function tableKeys(event) {
   return navigateCell(event, cell);
 }
 let borderTool = null;
-function borderEdits(tool, edge) {
-  const edits = [];
-  if (!tool.erase)
-    edits.push({
-      kind: "setBorderStroke",
-      ...edge,
-      stroke: {
-        width: (tool.width.valueAsNumber || 1) / 0.75,
-        dash: tool.dash.value,
-      },
-    });
-  edits.push({
-    kind: "setBorderPaint",
-    ...edge,
-    paint: { color: tool.erase ? null : tool.color.value, opacity: 1 },
-  });
-  return edits;
-}
 function borderPointer(event, table) {
   if (!borderTool || borderTool.id !== table.id) return false;
   event.preventDefault();
@@ -911,12 +1268,6 @@ function borderPointer(event, table) {
     const edge = distances.indexOf(Math.min(...distances));
     const sides = ["top", "right", "bottom", "left"];
     const paint = { color: tool.erase ? null : tool.color.value, opacity: 1 };
-    const add = (i, j, k) => {
-      if (!table.rows[i]?.[j] || table.rows[i][j].cell.covered) return;
-      const side = sides[k];
-      for (const edit of borderEdits(tool, { row: i + 1, col: j + 1, side }))
-        edits.set(edit.kind + [i, j, k].join(), edit);
-    };
     const yy = y + [-1, 0, 1, 0][edge],
       xx = x + [0, 1, 0, -1][edge];
     const neighbor = table.rows[yy]?.[xx]?.cell;
@@ -937,15 +1288,16 @@ function borderPointer(event, table) {
         cols: 1 + Math.abs(xx - x),
       };
     }
-    add(y, x, edge);
-    add(
-      y + [-1, 0, target.cell.row_span, 0][edge],
-      x + [0, target.cell.col_span, 0, -1][edge],
-      (edge + 2) % 4,
-    );
+    const area = {
+      row: y + 1,
+      col: x + 1,
+      rows: target.cell.row_span,
+      cols: target.cell.col_span,
+    };
+    edits.set([y, x, edge].join(), borderRequest(tool, area, sides[edge]));
     current.style.setProperty(
       "border-" + sides[edge],
-      (tool.width.valueAsNumber || 1) +
+      Number(tool.width.value) +
         "pt " +
         (tool.dash.value === "solid"
           ? "solid"
@@ -971,7 +1323,7 @@ function borderPointer(event, table) {
     )
       action(() =>
         tableFocus.apply(
-          merge && edits.size === 2
+          merge && edits.size === 1
             ? merge
             : { kind: "batch", edits: [...edits.values()] },
           [0, 0],
@@ -984,143 +1336,335 @@ function borderPointer(event, table) {
   window.addEventListener("pointercancel", finish);
   return true;
 }
-function tablePresets(design, button, context) {
-  const { table, apply } = context;
-  const colors = state.deck.themes[state.deck.slides[page].theme]?.colors;
-  const gallery = /* AAW_TABLE_STYLES */ [];
-  const trigger = button(design, "表格样式", () => {});
-  const menu = document.createElement("div");
-  menu.className = "toolbar-menu table-style-gallery";
-  menu.popover = "auto";
-  trigger.popoverTargetElement = menu;
-  design.append(menu);
-  installRibbonPopover(menu, trigger);
-  const clearPreview = () => {
-    for (const n of $("canvas").querySelectorAll("[data-table-preview]")) {
-      n.removeAttribute("data-table-preview");
-      n.style.removeProperty("--table-preview");
+const tablePen = { color: null, width: "0.75", dash: "solid" };
+function tablePenControls(context) {
+  const color = document.createElement("input");
+  Object.assign(color, { type: "color", ariaLabel: "画笔颜色" });
+  const width = document.createElement("select");
+  width.className = "table-stroke-weight";
+  width.ariaLabel = "画笔粗细（磅）";
+  for (const pt of [0.75, 1, 1.5, 2.25, 3, 4.5, 6])
+    width.add(new Option(pt + "磅", String(pt)));
+  const dash = document.createElement("select");
+  dash.className = "table-dash-picker";
+  dash.ariaLabel = "画笔线型";
+  for (const key of ["solid", "sysDot", "dot", "sysDash", "dash", "lgDash", "lgDashDot", "lgDashDotDot"])
+    dash.add(new Option(lineDashNames[key], key));
+  if (desktopEditing) {
+    formatPicker(dash, option => {
+      const sample = dashSample(option.value);
+      const line = sample.firstElementChild;
+      if (option.value === "sysDot") {
+        line.setAttribute("stroke-linecap", "round");
+        line.setAttribute("stroke-dasharray", "0.1 4");
+      }
+      return sample;
+    });
+    formatPicker(width, option => {
+      const sample = dashSample("solid");
+      sample.firstElementChild.setAttribute("stroke-width", String(Number(option.value) / 0.75));
+      return sample;
+    });
+  }
+  const tool = { color, width, dash };
+  context.pens ??= [];
+  context.pens = context.pens.filter((p) => p.width.isConnected);
+  context.pens.push(tool);
+  for (const [key, input] of Object.entries(tool)) {
+    input.value = tablePen[key] ?? state.deck.themes[state.deck.slides[page].theme]?.colors?.dk1 ?? "#000000";
+    input.disabled = tableLocked(context.table);
+    input.oninput = () => {
+      if (!input.validity.valid) return;
+      tablePen[key] = input.value;
+      for (const other of context.pens)
+        if (other !== tool) {
+          other[key].value = input.value;
+          if (key === "color") other[key].dispatchEvent(new Event("table-color-sync"));
+        }
+    };
+  }
+  return tool;
+}
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器的表格属性栏调用。
+function tableFrameControls(context) {
+  const { table } = context;
+  const [x, y, width, height] = table.bounds;
+  const fields = document.createElement("div");
+  fields.id = "tableFrameControls";
+  const section = (title) => {
+    const group = document.createElement("details");
+    group.open = true;
+    const heading = document.createElement("summary");
+    heading.textContent = title;
+    group.append(heading);
+    fields.append(group);
+    return group;
+  };
+  const size = section("大小");
+  const lock = document.createElement("input");
+  lock.type = "checkbox";
+  lock.disabled = tableLocked(table);
+  const frame = $("inspectorFrame");
+  lock.checked = frame.dataset.lockedTable === table.id;
+  lock.onchange = () => {
+    frame.dataset.lockedTable = lock.checked ? table.id : "";
+  };
+  const resize = (horizontal, value) => {
+    const factor = value / (horizontal ? width : height);
+    const axes = lock.checked ? [true, false] : [horizontal];
+    return tableBatch(context, axes.flatMap((axis) =>
+      tableSizes(table, axis).map((track, i) => dimensionEdit(axis, i, track * factor)),
+    ));
+  };
+  const ratio = document.createElement("label");
+  ratio.append(lock, "锁定纵横比");
+  size.append(
+    tableCentimeters(context, "高度", height, (v) => resize(false, v)),
+    tableCentimeters(context, "宽度", width, (v) => resize(true, v)),
+    ratio,
+  );
+  const move = (dx, dy) => context.apply({
+    kind: "move",
+    dx: Math.round(dx * emuPerPixel),
+    dy: Math.round(dy * emuPerPixel),
+  });
+  section("位置").append(
+    tableCentimeters(context, "水平位置", x, (v) => move(v - x, 0), -5965.23),
+    tableCentimeters(context, "垂直位置", y, (v) => move(0, v - y), -5965.23),
+  );
+  frame.prepend(fields);
+}
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器的表格属性栏调用。
+function tableBorderPen(context, quick) {
+  const tool = tablePenControls(context);
+  tableBordersControl(context, quick, tool);
+  const color = document.createElement("div");
+  color.className = "inspector-paint-row";
+  color.append("颜色", desktopEditing ? tableColorControl(context, "边框颜色", tool.color, "border") : tool.color);
+  const row = document.createElement("div");
+  row.className = "table-pen";
+  row.append("粗细", tool.width, tool.dash);
+  quick.append(color, row);
+  const values = context.items.flatMap((c) =>
+    tableSides.map((side) => [
+      c.cell.border_colors?.[side],
+      c.cell.border_gradients?.[side],
+      c.cell.border_strokes?.[side],
+    ]),
+  );
+  if (tableCommon(values, (v) => v) === undefined) {
+    const note = document.createElement("p");
+    note.textContent = "所选边框样式混合";
+    quick.append(note);
+  }
+}
+// 同一页内切换选区时复用主题样表。缩略图不带用户手绘格式，画布预览则完整保留。
+let tableStyleSamples;
+function drawTableSample(canvas, sample, background) {
+  const ctx = canvas.getContext("2d");
+  const [left, top, width, height] = sample.bounds;
+  ctx.scale(2, 2);
+  ctx.fillStyle = background || "#fff";
+  ctx.fillRect(0, 0, 66, 36);
+  const paint = (fill, x, y, w, h) => {
+    if (!fill) return;
+    if (fill.gradient) {
+      ctx.drawImage(
+        drawBackgroundGradient(fill.gradient, { width: w, height: h }, true),
+        x,
+        y,
+        w,
+        h,
+      );
+    } else if (fill.color) {
+      ctx.fillStyle = fill.color;
+      ctx.globalAlpha = fill.opacity;
+      ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 1;
     }
   };
+  paint(sample.background, 1, 1, 64, 34);
+  sample.cells.forEach(([fill, ink, bold], i) => {
+    const x = 1 + (i % 4) * 16,
+      y = 1 + Math.floor(i / 4) * 8.5;
+    paint(fill, x, y, 16, 8.5);
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = bold ? 0.95 : 0.7;
+    ctx.fillRect(x + 3, y + 3.5, 7 + ((i * 7) % 5), bold ? 2 : 1);
+    ctx.globalAlpha = 1;
+  });
+  for (const {
+    points: [x1, y1, x2, y2],
+    color,
+    opacity,
+    width: weight,
+  } of sample.borders) {
+    if (!color || !opacity || !weight) continue;
+    ctx.lineWidth = Math.min(2, Math.max(0.5, weight * 0.5));
+    ctx.globalAlpha = opacity;
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(1 + ((x1 - left) * 64) / width, 1 + ((y1 - top) * 34) / height);
+    ctx.lineTo(1 + ((x2 - left) * 64) / width, 1 + ((y2 - top) * 34) / height);
+    ctx.stroke();
+  }
+}
+
+function tablePresets(design, button, context) {
+  const { table, apply } = context;
+  const slide = state.deck.slides[page];
+  const gallery = /* AAW_TABLE_STYLES */ [];
+  const { trigger, menu } = tableMenu(
+    context,
+    "表格样式",
+    "tableStylesMenu",
+    design,
+  );
+  trigger.classList.add("table-gallery-more");
+  trigger.ariaLabel = trigger.dataset.hint = "表格样式";
+  trigger.replaceChildren();
+  menu.classList.add("table-style-gallery");
+  const inline = document.createElement("div");
+  inline.className = "table-gallery-strip";
+  const key = JSON.stringify([
+    slide.id,
+    state.deck.themes[slide.theme],
+    table.style_flags,
+    !!table.style_id,
+  ]);
+  if (tableStyleSamples?.key !== key) {
+    const samples = context.styleSamples();
+    tableStyleSamples = { key, samples };
+  }
+  const { samples } = tableStyleSamples;
+  let request, restore;
+  function clearPreview() {
+    request?.controller.abort();
+    request = null;
+    restore?.();
+    restore = null;
+  }
+  ribbonCleanup.push(clearPreview);
+  const preview = async (id) => {
+    if (tableFocus !== context || request?.style === id) return;
+    clearPreview();
+    const controller = new AbortController();
+    request = { controller, style: id };
+    const canvas = $("canvas");
+    const cells = [...canvas.querySelectorAll(".table-cell")].filter((n) =>
+      n.dataset.objectId?.startsWith(table.id + "/cell["),
+    );
+    if (!cells.length) return;
+    try {
+      const sample = await context.previewStyle(id, controller.signal);
+      if (
+        controller.signal.aborted ||
+        tableFocus !== context ||
+        !cells[0].isConnected
+      )
+        return;
+      // 单独绘制此表，移出后原位复用原节点，保留选区和其他对象的交互状态。
+      const group = cells[0].closest(".grouped-table");
+      const parts = group
+        ? [group]
+        : [
+            ...cells,
+            ...Array.from(
+              canvas.querySelectorAll(
+                "[data-table-lines],[data-table-background]",
+              ),
+            ).filter(
+              (n) =>
+                n.dataset.tableLines === table.id ||
+                n.dataset.tableBackground === table.id,
+            ),
+          ];
+      const layer = document.createElement("div");
+      layer.style.display = "contents";
+      paintSheetObjects(
+        layer,
+        {
+          ...slide,
+          tables: [sample],
+          shapes: [],
+          unavailable: [],
+          groups: [],
+          roots: [],
+        },
+        false,
+        true,
+      );
+      for (const cell of layer.querySelectorAll(".table-cell"))
+        cell.dataset.tablePreview = id;
+      const markers = parts.map((n) => {
+        const marker = document.createComment("");
+        n.replaceWith(marker);
+        return marker;
+      });
+      markers[0].before(layer);
+      restore = () => {
+        layer.remove();
+        parts.forEach((n, i) => markers[i].replaceWith(n));
+      };
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        clearPreview();
+        $("notice").textContent = error.message;
+      }
+    }
+  };
+  function populate(parent, choices) {
+    for (const [i, [id, name, group]] of choices.entries()) {
+      if (parent === menu && i % 7 === 0) {
+        const label = document.createElement("div");
+        label.textContent = i < 14 ? gallery[i + 1][2] : group;
+        menu.append(label);
+      }
+      const b = button(parent, "", () => {
+        clearPreview();
+        closeRibbonMenus();
+        return apply({ kind: "style", id }, [0, 0]);
+      });
+      b.dataset.hint = b.ariaLabel = name;
+      b.dataset.styleId = id;
+      b.setAttribute("aria-pressed", String(id === table.style_id));
+      const canvas = document.createElement("canvas");
+      canvas.width = 132;
+      canvas.height = 72;
+      canvas.setAttribute("aria-hidden", "true");
+      b.append(canvas);
+      samples
+        .then((result) => drawTableSample(canvas, result[id], slide.background))
+        .catch((error) => {
+          if (tableFocus === context) $("notice").textContent = error.message;
+        });
+      b.onpointerenter = () => preview(id);
+      b.onpointerleave = clearPreview;
+      b.onfocus = b.onpointerenter;
+      b.onblur = clearPreview;
+    }
+  }
+  const current = gallery.findIndex(([id]) => id === table.style_id);
+  const first = Math.max(0, current - 1);
+  populate(
+    inline,
+    [...gallery.slice(first), ...gallery.slice(0, first)].slice(0, 5),
+  );
   menu.addEventListener("beforetoggle", (e) => {
     clearPreview();
     if (e.newState !== "open" || menu.childElementCount) return;
-    for (const [i, [id, name, fills]] of gallery.entries()) {
-      if (i % 7 === 0) {
-        const label = document.createElement("div");
-        label.textContent =
-          i === 0 ? "主题样式 1" : i === 7 ? "主题样式 2" : name;
-        menu.append(label);
-      }
-      const b = button(menu, "", () => {
-        menu.hidePopover();
-        const style = { kind: "style", id };
-        return apply(
-          !table.style_id && !table.style_flags.some(Boolean)
-            ? {
-                kind: "batch",
-                edits: [
-                  style,
-                  {
-                    kind: "styleFlags",
-                    firstRow: true,
-                    lastRow: false,
-                    firstCol: false,
-                    lastCol: false,
-                    bandRow: true,
-                    bandCol: false,
-                  },
-                ],
-              }
-            : style,
-          [0, 0],
-        );
-      });
-      b.dataset.hint = b.ariaLabel = name;
-      b.setAttribute("aria-pressed", String(id === table.style_id));
-      const palette = Object.fromEntries(
-        Object.entries(fills).map(([region, [key, tone, value]]) => {
-          const base = colors?.[key] ?? (key === "lt1" ? "#ffffff" : "#333333");
-          const mix = { tint: "white", shade: "black", alpha: "transparent" }[
-            tone
-          ];
-          return [
-            region,
-            mix
-              ? "color-mix(in srgb, " +
-                base +
-                " " +
-                Number(value) / 1000 +
-                "%, " +
-                mix +
-                ")"
-              : base,
-          ];
-        }),
-      );
-      const flags =
-        !table.style_id && !table.style_flags.some(Boolean)
-          ? [true, false, false, false, true, false]
-          : table.style_flags;
-      const [header, total, first, last, rows, cols] = flags;
-      const fill = (r, c, height, width) =>
-        (total && r === height && palette.lastRow) ||
-        (header && r === 1 && palette.firstRow) ||
-        (last && c === width && palette.lastCol) ||
-        (first && c === 1 && palette.firstCol) ||
-        (cols && palette[(c - Number(first)) % 2 ? "band1V" : "band2V"]) ||
-        (rows && palette[(r - Number(header)) % 2 ? "band1H" : "band2H"]) ||
-        palette.wholeTbl ||
-        "transparent";
-      for (let r = 1; r <= 4; r++)
-        for (let c = 1; c <= 4; c++) {
-          const swatch = document.createElement("span");
-          swatch.style.backgroundColor = fill(r, c, 4, 4);
-          b.append(swatch);
-        }
-      b.onpointerenter = () => {
-        for (const n of $("canvas").querySelectorAll(".table-cell")) {
-          if (!n.dataset.objectId.startsWith(table.id + "/cell[")) continue;
-          const [r, c] = n.dataset.objectId
-            .split("/cell[")[1]
-            .split(",")
-            .map((v) => parseInt(v, 10));
-          n.style.setProperty(
-            "--table-preview",
-            fill(r, c, table.rows.length, table.rows[0].length),
-          );
-          n.setAttribute("data-table-preview", "");
-        }
-      };
-      b.onpointerleave = clearPreview;
-    }
+    populate(menu, gallery);
+    const reset = button(menu, "清除自定义格式", () => {
+      clearPreview();
+      closeRibbonMenus();
+      return apply({ kind: "clearStyleOverrides" });
+    });
+    reset.className = "table-gallery-reset";
+    reset.dataset.hint = "清除整表的手动填充和边框，保留文字和单元格边距";
   });
-  const color = document.createElement("input");
-  color.type = "color";
-  color.ariaLabel = "画笔颜色";
-  color.value = borderTool?.color.value ?? "#4472c4";
-  design.append(color);
-  const width = document.createElement("input");
-  Object.assign(width, {
-    type: "number",
-    min: "0.1",
-    max: "100",
-    step: "0.1",
-    value: borderTool?.width.value ?? "1",
-    ariaLabel: "画笔粗细（pt）",
-  });
-  width.style.width = "4em";
-  const dash = document.createElement("select");
-  dash.ariaLabel = "画笔线型";
-  for (const [key, label] of Object.entries({
-    solid: "实线",
-    dot: "点线",
-    dash: "虚线",
-    dashDot: "点划线",
-  }))
-    dash.add(new Option(label, key, false, key === borderTool?.dash.value));
-  design.append(width, dash);
+  const { color, width, dash } = tablePenControls(context);
   if (borderTool) Object.assign(borderTool, { color, width, dash });
-  for (const erase of [false, true]) {
+  const [draw, eraseButton] = [false, true].map((erase) => {
     const b = button(design, erase ? "橡皮擦" : "绘制边框", () => {
       borderTool =
         borderTool?.erase === erase
@@ -1129,7 +1673,15 @@ function tablePresets(design, button, context) {
       tableTabs(context);
     });
     b.setAttribute("aria-pressed", String(borderTool?.erase === erase));
-  }
+    return b;
+  });
+  return {
+    trigger,
+    gallery: inline,
+    tool: { color, width, dash },
+    draw,
+    erase: eraseButton,
+  };
 }
 
 function tablePreview(table) {
@@ -1140,6 +1692,7 @@ function tablePreview(table) {
     byId.has(n.dataset.objectId),
   );
   const frame = sheet.querySelector("[data-table-frame]");
+  const background = sheet.querySelector('[data-table-background="' + CSS.escape(table.id) + '"]');
   const overlay = sheet.querySelector("[data-table-selection]");
   const bounds =
     overlay && tableFocus?.table === table
@@ -1163,6 +1716,7 @@ function tablePreview(table) {
       position(n, [c.x, c.y, c.w, c.h], X, Y);
     }
     if (frame) position(frame, table.bounds, X, Y);
+    if (background) position(background, table.bounds, X, Y);
     if (bounds) position(overlay, bounds, X, Y);
     if (!lines.length) return;
     const borders = table.borders.map((b) => ({
@@ -1192,7 +1746,7 @@ function tableMoveFrame() {
   if (!tableFocus.whole) {
     const { row, col, rows, cols } = tableFocus.area;
     positionSelection(
-      selectionLayer(sheet),
+      selectionLayer(sheet, table),
       selectionBounds(table, {
         minRow: row - 1,
         minCol: col - 1,
@@ -1232,10 +1786,11 @@ function tableMoveFrame() {
       edge.setPointerCapture(e.pointerId);
       const rect = sheet.getBoundingClientRect();
       const parts = [
-        ...sheet.querySelectorAll(".table-cell,[data-table-lines]"),
+        ...sheet.querySelectorAll(".table-cell,[data-table-lines],[data-table-background]"),
       ].filter(
         (n) =>
           n.dataset.tableLines === table.id ||
+          n.dataset.tableBackground === table.id ||
           n.dataset.objectId?.startsWith(table.id + "/cell["),
       );
       const overlay = sheet.querySelector("[data-table-selection]");
@@ -1533,50 +2088,37 @@ function copyTableHTML({ table, area: { row, col, rows, cols } }) {
   return grid.outerHTML;
 }
 
-function tableLayoutMenu(layout, button, context) {
-  const { table, area, apply, cell } = context;
-  const { row, col, rows, cols } = area;
-  const trigger = button(layout, "单元格设置", () => {});
-  const menu = document.createElement("div");
-  menu.className = "toolbar-menu";
-  menu.popover = "auto";
-  trigger.popoverTargetElement = menu;
-  layout.append(menu);
-  installRibbonPopover(menu, trigger);
-  const items = table.rows
-    .slice(row - 1, row - 1 + rows)
-    .flatMap((line) => line.slice(col - 1, col - 1 + cols))
-    .filter((c) => !c.cell.covered);
-  const field = (title, input) => {
-    const label = document.createElement("label");
-    label.textContent = title;
-    label.append(input);
-    Object.assign(label.style, {
-      display: "flex",
-      justifyContent: "space-between",
-      alignItems: "center",
-      gap: "12px",
-      padding: "4px 8px",
-    });
-    menu.append(label);
-    return input;
-  };
-  function choice(title, options, value, property, version) {
-    const select = field(title, document.createElement("select"));
+function tableTextChoices(context, menu) {
+  const { items } = context;
+  const choice = (title, options, read, property, run) => {
+    const field = document.createElement("label");
+    const select = document.createElement("select");
+    const value = tableCommon(items, read);
+    select.disabled = tableLocked(context.table);
+    if (value === undefined) select.add(new Option("混合", "", true, true));
     for (const [key, name] of options)
       select.add(new Option(name, key, false, value === key));
-    select.onchange = action(async () => {
-      const text = select.value;
-      await context.formatCells(
-        items.map((s) => ({
-          object: s.id,
-          property,
-          version: s[version] ?? 0,
-          text,
-        })),
-      );
-    });
-  }
+    select.onchange = action(
+      () =>
+        select.value &&
+        (run ? run(select.value) : tableBody(context, property, select.value)),
+    );
+    field.append(title, select);
+    menu.append(field);
+  };
+  choice(
+    "横向对齐",
+    [
+      ["l", "靠左"],
+      ["ctr", "居中"],
+      ["r", "靠右"],
+      ["just", "两端对齐"],
+      ["dist", "分散对齐"],
+    ],
+    (c) => c.cell.align,
+    "align",
+    (value) => context.formatText({ field: "align", value }),
+  );
   choice(
     "纵向对齐",
     [
@@ -1584,44 +2126,21 @@ function tableLayoutMenu(layout, button, context) {
       ["ctr", "居中"],
       ["b", "底端"],
     ],
-    editableTextAnchor(cell),
+    editableTextAnchor,
     "textAnchor",
-    "text_anchor_version",
   );
   choice(
     "文字方向",
     textOrientationOptions,
-    cell.cell.orientation,
+    (c) => c.cell.orientation,
     "textOrientation",
-    "text_orientation_version",
   );
-  const fields = ["上", "右", "下", "左"].map((name, i) => {
-    const input = field(name + "边距 (pt)", document.createElement("input"));
-    Object.assign(input, {
-      type: "number",
-      min: "0",
-      step: "any",
-      required: true,
-      value: String(+(cell.cell.padding[i] * 0.75).toFixed(2)),
-    });
-    input.style.width = "6em";
-    return input;
-  });
-  button(menu, "应用边距", () => {
-    if (fields.every((i) => i.reportValidity()))
-      return apply(
-        {
-          kind: "margins",
-          row,
-          col,
-          rows,
-          cols,
-          padding: fields.map((i) => Math.round(i.valueAsNumber * 12700)),
-        },
-        [0, 0],
-      );
-  });
-  button(layout, "适应内容", () => {
+}
+
+function tableFitButton(context) {
+  const { table, area: { col, cols }, apply } = context;
+  const fit = tableButton(context, "适应内容", () => {
+    closeRibbonMenus();
     const ctx = document.createElement("canvas").getContext("2d");
     const edits = [];
     for (let x = col - 1; x < col - 1 + cols; x++) {
@@ -1650,4 +2169,5 @@ function tableLayoutMenu(layout, button, context) {
     }
     if (edits.length) return apply({ kind: "batch", edits }, [0, 0]);
   });
+  return fit;
 }

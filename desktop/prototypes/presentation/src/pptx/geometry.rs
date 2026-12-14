@@ -854,22 +854,9 @@ pub(super) fn read(
     let parsed_direct_shadow = effects
         .filter(|_| !connector)
         .and_then(|list| single_outer_shadow(list, theme, effect_ref));
-    // A zero-size, unblurred shadow paints no pixels. Keep its source XML
-    // intact when saving unrelated edits.
-    let empty_shadow = parsed_direct_shadow.as_ref().is_some_and(|style| {
-        style.scale == [0., 0.] && style.skew == [0., 0.] && style.shadow.blur_radius == 0.
-    });
+    // Complex effects live in Shape.effects. Keep the legacy offset shadow
+    // for surfaces that have no object-effect inspector.
     let direct_shadow = parsed_direct_shadow.filter(is_offset_shadow);
-    ensure!(
-        props.children().all(|n| match n.tag_name().name() {
-            "effectDag" | "scene3d" | "sp3d" => false,
-            "effectLst" =>
-                n.first_element_child().is_none()
-                    || (Some(n) == effects && (direct_shadow.is_some() || empty_shadow)),
-            _ => true,
-        }),
-        "暂未支持图形特效"
-    );
     let outer_shadow = if effects.is_some() || connector {
         direct_shadow
     } else {
@@ -1092,12 +1079,12 @@ fn reads_direct_offset_shadow_on_shape() -> Result<()> {
     assert_eq!(shadow.shadow.angle, 45.);
     assert_eq!(shadow.shadow.distance, 10.);
     assert_eq!(shadow.shadow.blur_radius, 4.);
-    assert!(read_model(&xml.replace("dist=", "sx=\"50000\" dist=")).is_err());
+    assert!(read_model(&xml.replace("dist=", "sx=\"50000\" dist="))?.outer_shadow.is_none());
     let empty = xml
         .replace("blurRad=\"38100\"", "blurRad=\"0\"")
         .replace("dist=", "sx=\"0\" sy=\"0\" dist=");
     assert!(read_model(&empty)?.outer_shadow.is_none());
-    assert!(read_model(&empty.replace("blurRad=\"0\"", "blurRad=\"38100\"")).is_err());
+    assert!(read_model(&empty.replace("blurRad=\"0\"", "blurRad=\"38100\""))?.outer_shadow.is_none());
     Ok(())
 }
 

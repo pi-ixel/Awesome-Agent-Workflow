@@ -629,6 +629,7 @@ impl Draft {
         }
         let transform = initial_transform(slide, &slide.grouping, &children)?;
         next.groups.push(ObjectGroup {
+            effects: Default::default(),
             id,
             name,
             parent,

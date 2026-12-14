@@ -11,7 +11,7 @@ const { chromium } = require("playwright");
 
 async function main() {
   const [fixture, executablePath, mode] = process.argv.slice(2);
-  const readOnly = mode === "--read-only";
+  const readOnly = mode === "--read-only" || mode === "--find-read-only";
   assert(fixture, "需要真实 PPTX 样本");
   const exe =
     process.env.AAW_SLIDES_EXE ||
@@ -131,6 +131,31 @@ async function main() {
       assert.ok(response.ok(), await response.text());
       return response.json();
     };
+    if (mode === "--find" || mode === "--find-read-only") {
+      await require("./verify-find-editor.cjs")({frame, page, work, digest, initial, readOnly, human, openTurn, runCli});
+      console.log(JSON.stringify({work, sample, readOnly}));
+      return;
+    }
+    if (mode === "--object-effects") {
+      const timing = await require("./verify-effects.cjs")({frame, page, work, initial, digest, cli});
+      console.log(JSON.stringify({work,sample,timing}));
+      return;
+    }
+    if (mode === "--table-inspector") {
+      await require("./verify-table-inspector.cjs")({frame,page,work,digest,initial});
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
+    if (mode === "--table-gallery") {
+      await require("./verify-table-gallery.cjs")({frame,page,work,digest,initial,fixture});
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
+    if (mode === "--table-panels") {
+      await require("./verify-table-panels.cjs")({frame,page,work,sample,digest,initial,cli});
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
     if (mode === "--table-interaction") {
       page.setDefaultTimeout(7000);
       const cells = frame.locator("#canvas .table-cell");
@@ -194,7 +219,7 @@ async function main() {
       await first.locator("[data-inline-text]").press("Escape");
       await page.keyboard.press("Shift+ArrowRight");
       await frame.locator('[data-tools="tableLayoutTools"]').click();
-      await frame.locator("#tableLayoutTools").getByText("合并所选单元格").click();
+      await frame.locator("#tableLayoutTools").getByText("合并单元格").click();
       await cells.nth(count - 1).waitFor({state:"detached"});
       assert.equal(await cells.count(), count - 1);
       // 拆分尚未返回就按撤销，必须等待拆分完成后再撤销它。
@@ -267,12 +292,14 @@ async function main() {
       assert.ok(await originalCell.evaluate(n=>n.isConnected), "扩大选区不得重建画布");
       await originalCell.dispose();
       await frame.locator('[data-tools="tableDesignTools"]').click();
-      await frame.locator("#tableDesignTools").getByText("表格样式", {exact:true}).click();
-      const gallery = frame.locator(".table-style-gallery button");
+      await frame.locator("#tableDesignTools").getByRole("button", {name:"表格样式",exact:true}).click();
+      const gallery = frame.locator(".table-style-gallery button[data-style-id]");
       assert.equal(await gallery.count(), 74);
       await gallery.nth(45).hover();
+      await frame.locator("[data-table-preview]").first().waitFor();
       assert.equal(await frame.locator("[data-table-preview]").count(), count);
       await page.keyboard.press("Escape");
+      await frame.locator("[data-table-preview]").first().waitFor({state:"detached"});
       assert.equal(await frame.locator("[data-table-preview]").count(), 0);
       assert.equal(digest(), initial);
       const a = await first.boundingBox(), b = await last.boundingBox();
@@ -300,7 +327,7 @@ async function main() {
       await page.mouse.up();
       assert.equal(await frame.locator("#canvas .table-cell.selected").count(),4);
       await frame.locator('[data-tools="tableLayoutTools"]').click();
-      await frame.locator("#tableLayoutTools").getByText("合并所选单元格").waitFor();
+      await frame.locator("#tableLayoutTools").getByText("合并单元格").waitFor();
       const pair = a.width + (await next.boundingBox()).width;
       const resizingCell = await first.elementHandle();
       await page.mouse.move(a.x+a.width-2,a.y+12);
@@ -366,13 +393,16 @@ async function main() {
       } else {
         const cell = canvas.getByText("调研", { exact: true });
         await cell.click();
-        if (await frame.locator("#inspector").isHidden()) await frame.locator("#footerInspector").click();
-        const height = frame.getByLabel("行高（pt）", { exact: true });
-        assert.ok(Number(await height.inputValue()) > 0 && Number(await height.inputValue()) < 60);
-        await height.fill("60");
+        await page.setViewportSize({ width: 1800, height: 920 });
+        await page.locator("iframe").evaluate(i => (i.width = "1700"));
+        await frame.locator('[data-tools="tableLayoutTools"]').click();
+        const height = frame.getByLabel("行高（厘米）", { exact: true });
+        assert.ok(Number(await height.inputValue()) > 0 && Number(await height.inputValue()) < 2.54);
+        await height.fill("2.54");
+        assert.equal(await height.inputValue(), "2.54");
         await height.press("Tab");
         await page.waitForFunction(() => window.dirtyStatuses.at(-1) === true);
-        assert.equal(await height.inputValue(), "60");
+        assert.equal(await height.inputValue(), "2.54");
       }
       assert.equal(digest(), initial);
       await frame.locator("#save").click();
@@ -937,6 +967,10 @@ async function main() {
       );
       return;
     }
+    if (mode === "--shape-handles") {
+      await require("./verify-shape-handles.cjs")(page, frame, digest, initial, sample);
+      return;
+    }
     if (mode === "--draw-connectors") {
       await require("./verify-draw-connectors.cjs")(page, frame, digest, initial, sample, work);
       const turn = openTurn();
@@ -1049,11 +1083,11 @@ async function main() {
       assert.equal(await print.locator("#homePrintScope").inputValue(), "all");
       await print.getByRole("button", { name: "打印", exact: true }).click();
       await frame.locator('body[data-print-count="3"]').waitFor();
-      await choose("查找").click();
+      await frame.locator("#homeFind").click();
       const find = frame.getByRole("dialog", { name: "查找演示文稿" });
       await find.getByRole("searchbox").fill("本周交付");
-      await find.getByRole("button", { name: /第 2 页.*本周交付/ }).click();
-      await canvas.locator(".shape.selected").getByText("本周交付", { exact: true }).waitFor();
+      await canvas.getByText("本周交付", { exact: true }).first().waitFor();
+      await find.getByRole("searchbox").press("Escape");
       await size("1060");
       await toolbar.locator("#homeFontFields").waitFor();
       await selectFirst();

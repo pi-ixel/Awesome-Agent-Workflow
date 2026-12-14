@@ -5,6 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Shape {
+    #[serde(skip_serializing_if = "crate::pptx::object_effects::Effects::empty")]
+    pub(crate) effects: crate::pptx::object_effects::Effects,
+    #[serde(skip_serializing_if = "is_default")]
+    pub effects_version: u64,
     pub id: String,
     pub name: String,
     #[serde(skip_serializing_if = "is_default")]
@@ -7767,6 +7771,7 @@ impl Shape {
     pub(crate) fn touch(&mut self, version: u64) {
         self.version = version;
         self.name_version = version;
+        self.effects_version = version;
         self.color_version = version;
         self.rotation_version = version;
         self.text_anchor_version = version;
@@ -7840,6 +7845,7 @@ impl Shape {
             )
             .chain(self.has_text_flow.then_some(Field::TextFlow))
             .chain(self.cell.is_none().then_some(Field::ObjectName))
+            .chain((self.cell.is_none() && self.media.is_none() && self.chart.is_none()).then_some(Field::Effects))
             .chain(self.can_edit_show_action.then_some(Field::ShowAction))
             .chain(
                 self.can_edit_show_hover_action
@@ -8057,6 +8063,7 @@ pub enum Field {
     ShowAction,
     ShowHoverAction,
     ObjectName,
+    Effects,
     HeadEnd,
     TailEnd,
     TextFlow,
@@ -8134,6 +8141,7 @@ impl Field {
             Self::CustomCommands => format!("{id}:custom-commands"),
             Self::ShowAction => format!("{id}:show-action"),
             Self::ShowHoverAction => format!("{id}:show-hover-action"),
+            Self::Effects => format!("{id}:effects"),
             Self::ObjectName => format!("{id}:object-name"),
             Self::HeadEnd => format!("{id}:headEnd"),
             Self::TailEnd => format!("{id}:tailEnd"),
@@ -8156,6 +8164,7 @@ impl Field {
     pub fn value(self, s: &Shape) -> (String, u64) {
         match self {
             Self::Text => (s.text.clone(), s.version),
+            Self::Effects => (s.effects.encoded(), s.effects_version),
             Self::ObjectName => (s.name.clone(), s.name_version),
             Self::Color => (s.color.clone(), s.color_version),
             Self::Rotation => (s.rotation.to_string(), s.rotation_version),
@@ -8412,6 +8421,8 @@ pub struct CellStyle {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TableBorderStyle {
+    #[serde(skip)]
+    pub(crate) priority: u8,
     pub width: f64,
     pub color: Option<String>,
     pub opacity: f64,
@@ -8457,6 +8468,8 @@ pub struct Table {
     pub structure_version: u64,
     pub style_id: Option<String>,
     pub style_flags: [bool; 6],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style_background: Option<Paint>,
     pub can_edit_structure: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_resize_grid: bool,
@@ -8553,6 +8566,8 @@ impl Table {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ObjectGroup {
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub(crate) effects: serde_json::Value,
     pub id: u32,
     pub name: String,
     pub parent: Option<u32>,
@@ -11140,6 +11155,8 @@ impl InsertedObject {
             placeholder: None,
             name: self.name(),
             name_version: version,
+            effects: Default::default(),
+            effects_version: version,
             text: chart
                 .as_ref()
                 .map_or_else(|| self.text.clone(), |chart| chart.style.title.clone()),

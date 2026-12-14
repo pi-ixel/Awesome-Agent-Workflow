@@ -138,5 +138,63 @@ output = Path(__file__).with_name("shape-presets.json")
 output.write_text(
     "{\n" + ",\n".join("  " + json.dumps(name) + ":" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
                       for name, data in catalog.items()) + "\n}\n",
-    encoding="utf-8",
+    encoding="utf-8", newline="\n",
+)
+
+
+def handle_data(shape):
+    # 坐标、约束和图形路径共用 DrawingML 公式，手绘轮廓仅需保留手柄依赖的公式。
+    adjustments = [[a.get("name"), int(a.get("fmla").split()[1])] for a in collect(shape, "avLst")]
+    names = [a[0] for a in adjustments]
+    handles = []
+    needed = set()
+    for handle in collect(shape, "ahLst"):
+        x, y = handle[0].get("x"), handle[0].get("y")
+        needed.update((x, y))
+        axes = []
+        for axis in ("X", "Y", "Ang", "R"):
+            ref = handle.get("gdRef" + axis)
+            if ref:
+                low, high = handle.get("min" + axis), handle.get("max" + axis)
+                if shape.tag in ("star24", "star32"):
+                    high = "50000"  # 两种星形的 pin 公式用比例，原上限 ssd2 是长度。
+                axes.append([axis, names.index(ref), low, high])
+                needed.update((low, high))
+        handles.append([x, y, axes])
+    if shape.tag == "wedgeRoundRectCallout":
+        # 现有编辑器也允许编辑 adj3 圆角，补齐原定义漏掉的圆角手柄。
+        handles.append(["u1", "t", [["X", 2, "0", "50000"]]])
+        needed.add("u1")
+    if shape.tag in LABELS or shape.tag in ("circularArrow", "leftCircularArrow", "leftRightCircularArrow"):
+        return {"handles": handles}
+    guides = []
+    for guide in reversed(collect(shape, "gdLst")):
+        name = guide.get("name")
+        if name in needed:
+            formula = guide.get("fmla").split()
+            guides.append([name, formula])
+            needed.remove(name)
+            needed.update(formula[1:])
+    return {"handles": handles, "adjustments": adjustments, "guides": guides[::-1]}
+
+
+handle_catalog = {
+    shape.tag: handle_data(shape)
+    for shape in definitions
+    if collect(shape, "ahLst") is not None and len(collect(shape, "ahLst")) and "Connector" not in shape.tag
+}
+# 该版压缩包重复了 upDownArrow，缺少 upArrow。上箭头的两个约束与下箭头镜像。
+if "upArrow" not in handle_catalog:
+    up = handle_catalog["upArrow"] = handle_data(definitions.find("downArrow"))
+    up["handles"][0][1] = "b"
+    up["handles"][1][1] = "head"
+    up["guides"].append(["head", ["+-", "b", "0", "y1"]])
+output.with_name("src").joinpath("shape-handles.js").write_text(
+    "// 由 build-shape-presets.py 从 ECMA-376 几何定义生成。\n"
+    "// prettier-ignore\n"
+    "// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由 editor.html 中的手柄逻辑读取。\n"
+    "const shapeHandlePresets = {\n"
+    + ",\n".join("  " + json.dumps(name) + ":" + json.dumps(data, separators=(",", ":"))
+                 for name, data in handle_catalog.items()) + "\n};\n",
+    encoding="utf-8", newline="\n",
 )

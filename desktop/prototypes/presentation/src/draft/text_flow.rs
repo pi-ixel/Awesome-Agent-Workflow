@@ -370,6 +370,54 @@ impl Draft {
         self.edit_paragraphs(id, &[(index, version)], ParagraphEdit::Indent(indent), actor, true)
     }
 
+    // 表格选区内的文字与段落使用同一批次，保留各格未修改的格式和自动字段。
+    pub(crate) fn format_table_text(
+        &mut self,
+        id: &str,
+        version: u64,
+        [row, col, rows, cols]: [usize; 4],
+        style: Option<RunStyle>,
+        edit: Option<ParagraphEdit>,
+    ) -> Result<()> {
+        ensure!(self.rev == version, "文稿已改变，请重新选择单元格");
+        ensure!(style.is_some() || edit.is_some(), "缺少文字格式");
+        let table = self.table(id)?;
+        ensure!(table.can_edit_structure, "当前表格只读");
+        let top = row.checked_sub(1).context("行号从 1 开始")?;
+        let left = col.checked_sub(1).context("列号从 1 开始")?;
+        ensure!(rows > 0 && cols > 0 && rows <= table.rows.len().saturating_sub(top)
+            && cols <= table.rows[0].len().saturating_sub(left), "表格选区越界");
+        let paints = style.as_ref().map(|s| self.run_paints(id, s)).transpose()?;
+        let mut values = Vec::new();
+        for line in &table.rows[top..top + rows] {
+            for cell in &line[left..left + cols] {
+                if cell.cell.as_ref().is_some_and(|tc| tc.covered) { continue; }
+                ensure!(cell.editable, "选区包含只读单元格");
+                let mut paragraphs = cell.flow_paragraphs().into_owned();
+                let mut changed = false;
+                for p in &mut paragraphs {
+                    if let Some(edit) = &edit {
+                        changed |= edit.apply(p)?;
+                    }
+                    if let (Some(style), Some(paints)) = (&style, &paints) {
+                        for run in p.runs.iter_mut().filter(|run| run.editable) {
+                            apply_run_style(run, style.clone(), paints)?;
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    let before = cell.text_flow().encode();
+                    let after = TextFlow { active: true, plain_text: None, paragraphs }.encode();
+                    if before != after {
+                        values.push((cell.id.clone(), Field::TextFlow, before, after));
+                    }
+                }
+            }
+        }
+        self.apply_values("用户", values)
+    }
+
     pub(crate) fn edit_paragraphs(
         &mut self,
         id: &str,
@@ -489,6 +537,7 @@ impl Draft {
         {
             paragraphs[0].runs[0].color = Some(shape.color.clone());
         }
+        let color_edit = style.color.as_ref().and_then(|_| shape.effects.release_color(id, &mut paragraphs));
         let paints = self.run_paints(id, &style)?;
         style_selection(
             &mut paragraphs,
@@ -503,10 +552,11 @@ impl Draft {
             paragraphs,
         }
         .encode();
+        let mut values = color_edit.into_iter().collect::<Vec<_>>();
         if before != after {
-            self.apply_values(actor, vec![(id.into(), Field::TextFlow, before, after)])?;
+            values.push((id.into(), Field::TextFlow, before, after));
         }
-        Ok(())
+        self.apply_values(actor, values)
     }
 
     pub(crate) fn format_note_range(
@@ -549,6 +599,7 @@ impl Draft {
         let shape = self.shape(id)?;
         ensure!(shape.editable, "此对象的文字样式只读");
         let mut paragraphs = shape.flow_paragraphs().into_owned();
+        let color_edit = style.color.as_ref().and_then(|_| shape.effects.release_color(id, &mut paragraphs));
         let item = paragraphs
             .get_mut(paragraph)
             .and_then(|p| p.runs.get_mut(run))
@@ -586,10 +637,11 @@ impl Draft {
             paragraphs,
         }
         .encode();
+        let mut values = color_edit.into_iter().collect::<Vec<_>>();
         if before != after {
-            self.apply_values(actor, vec![(id.into(), Field::TextFlow, before, after)])?;
+            values.push((id.into(), Field::TextFlow, before, after));
         }
-        Ok(())
+        self.apply_values(actor, values)
     }
 
     pub(super) fn restore_run_typography(&self, id: &str, value: &mut String) -> Result<()> {

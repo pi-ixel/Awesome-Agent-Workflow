@@ -732,7 +732,7 @@
     #inspectorBody > :not(section) { margin-inline: 12px; }
     #inspectorSections :is(fieldset, input, select) { min-width: 0; max-width: 100%; }
     #inspectorSections fieldset { margin: 6px 0; }
-    #paintEditor { --paint-control-width: min(118px, 50%); }
+    #paintEditor, .object-effects, #tableEditor { --paint-control-width: min(118px, 50%); }
     .inspector-paint-section + .inspector-paint-section { margin-top: 18px; }
     .inspector-paint-section > summary { padding: 3px 0 6px; cursor: pointer; }
     details > summary::marker { content: ""; }
@@ -744,6 +744,35 @@
       border: 0;
       padding: 0;
     }
+    .object-effects { grid-template-columns: minmax(0,1fr); width: 100%; display: grid; gap: 6px; min-width: 0; }
+    .object-effects details { min-width: 0; padding-block: 4px; }
+    .object-effects summary { display: flex; align-items: center; line-height: 28px; cursor: pointer; }
+    #inspectorSections .object-effects button { margin: 0; }
+    .object-effects .effect-dial {
+      width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--editor-control-line);
+      display: grid; place-items: center; touch-action: none; justify-self: end; cursor: crosshair;
+    }
+    .effect-dial::before {
+      content: ""; width: 6px; height: 6px; background: var(--editor-ink);
+      border-radius: 50%; transform: rotate(var(--dial-angle)) translateX(9px);
+    }
+    #inspectorSections .object-effects summary .effect-reset { margin-inline-start: auto; min-height: 24px; color: var(--editor-muted); }
+    .object-effects .effect-reset { background: transparent; border-color: transparent; }
+    .object-effects .effect-reset:hover { background: var(--editor-hover); }
+    .object-effects .effect-gallery { display: flex; gap: 4px; padding-block: 5px; }
+    .object-effects .effect-gallery button {
+      display: grid; place-items: center; flex: 1; min-width: 0; height: 34px; padding: 0;
+      border: 1px solid var(--editor-line); overflow: hidden; container-type: inline-size;
+    }
+    .effect-gallery .effect-sample { width: 46%; height: 14px; background: var(--editor-focus); }
+    .object-effects .inspector-swatch[data-empty]::after {
+      content: attr(data-empty); position: absolute; inset: 1px 28px 1px 1px; pointer-events: none;
+      background: var(--editor-panel); text-align: center; line-height: 26px;
+    }
+    #inspectorSections .object-effects .inspector-transparency {
+      grid-template-columns: auto minmax(18px, 1fr) minmax(78px, 31%);
+    }
+    #inspectorSections .object-effects input[type=checkbox] { width: 16px; justify-self: end; accent-color: var(--editor-focus); }
     .inspector-paint-type { display: grid; gap: 2px; margin-bottom: 2px; }
     #inspectorSections .inspector-paint-type label {
       display: flex;
@@ -1208,6 +1237,18 @@
       padding-inline: 8px;
       border-top: 1px solid var(--editor-line);
     }
+    .toolbar-save :is(#homeFind,#foldRibbon) { display:grid; place-items:center; padding:4px; width:30px; height:30px; background:transparent; border:none; }
+    .toolbar-save :is(#homeFind,#foldRibbon):hover { background:var(--editor-hover); }
+    .toolbar-save svg { width:calc(16 * var(--editor-icon-unit)); height:calc(16 * var(--editor-icon-unit)); }
+    .toolbar-save #save { margin-inline-start:5px; }
+    main[data-desktop-editor]:not([data-read-only]) > nav[data-collapsed] > .toolbar-row { display:none; }
+    main[data-desktop-editor]:not([data-read-only]) nav[data-collapsed] .toolbar-tabs {
+      max-width:100%; overflow-x:auto; scrollbar-width:none; translate:none;
+    }
+    nav[data-collapsed] .toolbar-tabs button { flex-shrink:0; }
+    nav[data-collapsed] #foldRibbon svg { transform:rotate(180deg); }
+    nav[data-collapsed] .toolbar-save { grid-area:1/2; border:none; }
+    main[data-desktop-editor]:not([data-read-only]) > nav[data-collapsed] .toolbar-categories { grid-column:1; }
     .toolbar-save #info {
       margin-inline-end: 6px;
       white-space: nowrap;
@@ -1613,7 +1654,7 @@
     }
     .home-history button { min-width: 28px; min-height: 25px; }
     .home-history button svg { width: 16px; height: 16px; vertical-align: middle; }
-    .home-utilities { --home-wide: 90; margin-inline-start: auto; border-inline-end: 0; }
+    .home-utilities { --home-wide: 54; margin-inline-start: auto; border-inline-end: 0; }
     .home-font-fields {
       flex: 1;
       min-width: 0;
@@ -1848,8 +1889,35 @@
       margin-block: 5px;
     }
     .toolbar-menu label input { max-width: 90px; }
-    #homeFindResults { display: grid; max-height: 48vh; overflow: auto; }
-    #homeFindResults button { text-align: start; white-space: normal; }
+    #homeFindDialog {
+      position: fixed;
+      inset: var(--find-top, 48px) 10px auto auto;
+      margin: 0;
+      width: min(350px, 100vw - 20px);
+      max-height: calc(100vh - var(--find-top, 48px) - 10px);
+      box-sizing: border-box;
+      padding: 10px;
+      font-size: 12px;
+    }
+    #homeFindDialog:popover-open { display: grid; gap: 8px; }
+    #homeFindDialog .find-row { display: flex; align-items: center; gap: 4px; }
+    #homeFindDialog .find-options { flex-wrap: wrap; gap: 6px 12px; }
+    #homeFindDialog label { display: inline-flex; align-items: center; gap: 4px; }
+    #homeFindDialog input[type=checkbox] { margin: 0; accent-color: var(--editor-focus); }
+    #homeFindDialog input:not([type=checkbox]) {
+      flex: 1; min-width: 0; height: 28px; box-sizing: border-box;
+      padding: 4px 7px; font: inherit; color: inherit;
+      background: var(--editor-base); border: 1px solid var(--editor-field-line);
+      border-radius: var(--editor-radius-control);
+    }
+    #homeFindDialog button { padding: 4px 7px; min-height: 28px; white-space: nowrap; }
+    #homeFindDialog button[aria-label] {
+      display: grid; place-items: center; padding: 4px; width: 26px; border-color: transparent;
+    }
+    #homeFindDialog svg, main[data-read-only] #homeFind svg { width: 16px; height: 16px; display: block; }
+    #homeFindCount { color: var(--editor-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #homeFindStatus:empty { display: none; }
+    ::highlight(pptx-find) { background-color: #ffdb62; color: #161616; }
     .home-print-pages { position: fixed; left: -10000px; top: 0; width: 960px; }
     @page { size: landscape; margin: 10mm; }
     @media print {
@@ -2595,31 +2663,170 @@
       background: #c5eddf;
     }
     .toolbar-menu.table-style-gallery:popover-open {
-      --menu-width: min(390px, var(--editor-viewport-width) - 16px);
+      --menu-width: min(554px, var(--editor-viewport-width) - 16px);
       display:grid; grid-template-columns: repeat(7,minmax(0,1fr));
-      gap:5px; padding:10px; max-height:min(450px,65vh); overflow:auto;
+      gap:4px; padding:10px; max-height:min(610px,70vh); overflow:auto;
     }
-    .table-style-gallery > div {grid-column:1/-1; padding:4px 0;}
-    .toolbar-menu.table-style-gallery button {display:grid; grid-template: repeat(4,1fr)/repeat(4,1fr); gap:1px; align-items:stretch; width:100%; min-width:0; height:30px; padding:0; box-shadow: inset 0 0 0 1px var(--editor-border);}
-    .table-style-gallery button:is(:hover,[aria-pressed="true"]) {outline:2px solid var(--editor-focus);}
+    .table-style-gallery > div {grid-column:1/-1; padding:4px 2px; font-weight:500;}
+    .table-style-gallery .table-gallery-reset {
+      grid-column:1/-1; position:sticky; bottom:-10px;
+      border-top:1px solid var(--editor-line); background:var(--editor-panel); padding:7px;
+    }
     .table-stack { display:grid; grid-template-rows:repeat(2, minmax(0, 1fr)); grid-auto-flow:column; align-items:center; gap:2px 5px; font-size:12px; }
     .table-stack label { display:flex; align-items:center; gap:4px; white-space:nowrap; }
     .table-stack :is(button,input,select) { min-height:0; height:24px; padding:1px 5px; font:inherit; white-space:nowrap; }
     .table-stack input[type=number] { width:5em; }
-    .table-flags button { border-color:transparent; background:transparent; text-align:start; }
-    .table-flags button::before {content:"□"; margin-inline-end:5px;}
-    .table-flags button[aria-pressed=true]::before {content:"☑"; color:var(--editor-focus);}
-    .table-section button[data-reverse] svg {transform:rotate(180deg)}
+    .table-section { gap:5px; padding-inline:8px; }
+    .table-section .table-stack button, .table-float, .table-split, .table-caret {
+      display:inline-flex; align-items:center; justify-content:center; gap:4px;
+    }
+    .table-section .table-stack button, .table-section button[aria-label="更多表格操作"] {
+      min-height:0; background:transparent; border-color:transparent; padding-inline:3px; font-size:12px;
+    }
+    .table-section .table-stack button:hover:enabled, .table-section .table-stack button:has(+ :popover-open) { background:var(--editor-hover); }
+    .table-section .table-stack svg, .table-brush-slot svg { width:16px; height:16px; flex:none; }
+    .table-section .table-flags { gap:2px; }
+    .table-section .table-flags button { justify-content:start; gap:5px; }
+    .table-section .table-flags button[aria-pressed=true]:not(:hover) { background:transparent; }
+    .table-flags button::before {
+      content:""; display:inline-grid; place-items:center; width:14px; height:14px; box-sizing:border-box;
+      border:1px solid var(--editor-control-line); background:var(--editor-panel);
+    }
+    .table-flags button[aria-pressed=true]::before {
+      content:"✓"; font: bold 11px/1 "Segoe UI Symbol", sans-serif; border-color:var(--editor-table-outline);
+      background:var(--editor-table-outline); color:white;
+    }
+    .table-section .table-history { width:26px; }
+    .table-section .table-strokes select {
+      width:88px; height:24px; padding-inline:5px; font-size:12px;
+      border:1px solid var(--editor-line); border-radius:var(--editor-radius-control);
+    }
+    main .table-stroke-weight.format-picker :is(option, selectedcontent) .format-option-label {
+      position:static; clip-path:none; width:auto; height:auto; flex:none;
+      white-space:nowrap; margin-right:5px;
+    }
+    main .table-strokes select.format-picker > button,
+    main #tableEditor .table-pen select.format-picker > button {
+      display:flex; min-width:0; flex:1; padding:0; width:100%;
+    }
+    main :is(.table-stroke-weight,.table-dash-picker).format-picker selectedcontent .line {
+      flex:1; min-width:12px; width:100%; height:14px;
+    }
+    main .table-stroke-weight.format-picker option .format-option-label { width:40px; }
+    main :is(.table-stroke-weight,.table-dash-picker).format-picker option::checkmark { display:none; }
+    main :is(.table-stroke-weight,.table-dash-picker).format-picker option .line {
+      flex:1; min-width:100px; height:16px;
+    }
+    main .table-dash-picker.format-picker option .line { min-width:130px; }
+    main :is(.table-stroke-weight,.table-dash-picker).format-picker::picker(select) {
+      min-width:175px; padding:6px;
+    }
+    .table-palette { display:block; min-width:0; }
+    #inspector .table-palette > button {
+      display:flex; width:100%; height:28px; padding:0; align-items:center; justify-content:end;
+      border:1px solid var(--editor-control-line); overflow:hidden;
+      background:linear-gradient(to right,var(--table-color) calc(100% - 28px),var(--editor-panel) 0);
+    }
+    .table-palette > button svg { width:16px; height:16px; margin-inline:6px; }
+    #inspector .table-palette > input[hidden] { display:none; }
+    .table-split { gap:0; }
+    .table-split button:first-child { position:relative; }
+    .table-split:not(.table-edge-split) button:first-child::after {
+      content:""; position:absolute; width:16px; height:3px; bottom:1px; left:3px;
+      background:var(--table-color); box-shadow:inset 0 0 0 1px rgb(0 0 0 / 10%);
+    }
+    .table-split:not(.table-edge-split) button:first-child svg { margin-block-end:3px; }
+    .table-caret::after { content:""; border:3px solid transparent; border-top-color:currentColor; border-bottom:0; }
+    .table-float { gap:2px; border-inline-start:1px solid var(--editor-line); padding-inline-start:5px; }
+    #selectionTools .table-float button { min-width:22px; min-height:24px; padding:2px 3px; gap:3px; }
+    #selectionTools .table-split .table-caret, .table-section .table-split .table-caret { min-width:14px; width:14px; padding:0; }
+    .table-measure-box {
+      display:grid; grid-template-columns:minmax(0,1fr) auto 16px; grid-template-rows:1fr 1fr;
+      align-items:center; width:98px; height:24px; overflow:hidden; box-sizing:border-box;
+      border:1px solid var(--editor-line); border-radius:var(--editor-radius-control); background:var(--editor-panel);
+    }
+    .table-measure-box:focus-within { outline:1px solid var(--editor-focus); }
+    .table-measure-box > :is(input,span) { grid-row:1/3; font-size:12px; }
+    .table-measure-box > span { grid-column:2; margin-inline-end:4px; }
+    :is(#inspector,.table-section) .table-measure-box input[type=number] {
+      grid-column:1; width:100%; min-width:0; height:100%; min-height:0; padding:0 2px; margin:0;
+      border:none; outline:none; box-shadow:none; background:transparent; text-align:end;
+    }
+    .table-measure-box input::-webkit-inner-spin-button { appearance:none; }
+    :is(#inspector,.table-section) .table-measure-box > button {
+      display:grid; place-items:center; grid-column:3; height:100%; width:100%; min-height:0; min-width:0; margin:0;
+      border:0; border-inline-start:1px solid var(--editor-line); border-radius:0; padding:0; color:var(--editor-muted);
+    }
+    .table-measure-box > button::after { content:""; border:3px solid transparent; border-bottom-color:currentColor; border-top:none; }
+    .table-measure-box > button:last-child::after { transform:rotate(180deg); }
+    #inspector .table-measure-box { width:100%; height:28px; }
+    .table-section button[data-reverse] svg, #selectionTools button[data-reverse] svg {transform:rotate(180deg)}
+    .table-font-slot { width:310px; display:flex; }
+    .table-paragraph-slot { width:238px; }
+    .table-brush-slot button { display:grid; place-items:center; gap:6px; min-height:52px; }
+    .table-brush-slot button::after { content:"格式刷"; white-space:nowrap; }
+    .table-stack input[type=color], .table-pen input[type=color] { padding:1px; width:44px; }
+    .table-gallery-strip { display:flex; width:370px; overflow:hidden; padding:3px 0; }
+    .table-gallery-strip button[data-style-id] { flex:0 0 70px; margin:0 2px; }
+    :is(.table-gallery-strip,.table-style-gallery) button[data-style-id] {
+      min-width:0; height:40px; padding:1px; border:1px solid var(--editor-line);
+      border-radius:3px; background:var(--editor-panel); justify-content:center;
+    }
+    :is(.table-gallery-strip,.table-style-gallery) button[data-style-id] canvas {
+      display:block; width:100%; max-width:66px; height:auto; pointer-events:none;
+    }
+    :is(.table-gallery-strip,.table-style-gallery) button[data-style-id]:is(:hover,:focus-visible,[aria-pressed=true]) {
+      outline:2px solid var(--editor-focus); outline-offset:-1px;
+    }
+    .table-section button.table-gallery-more {
+      min-width:20px; width:20px; height:40px; padding:0; justify-content:center;
+    }
+    .table-section button.table-gallery-more::after {
+      content:""; display:block; width:6px; height:6px; margin:-2px auto 0;
+      border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
+    }
+    .secondary-overflow .table-gallery-strip { display:none; }
+    .table-margins { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; margin:8px 0; }
+    .table-border-choices { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px; }
+    :is(.toolbar-menu, #tableEditor) .table-border-choices button {
+      display:flex; align-items:center; justify-content:center; padding:6px 0;
+      min-width:0; margin:0; border-color:transparent; background:transparent;
+    }
+    :is(.toolbar-menu, #tableEditor) .table-border-choices button:is([aria-pressed=true],:enabled:hover) {
+      background:var(--editor-selected);
+    }
+    .table-border-choices svg { width:18px; height:18px; flex:none; }
+    .table-pen, .table-margins label, #tableLayoutMenu > label { display:flex; align-items:center; gap:4px; font-size:12px; white-space:nowrap; }
+    .table-pen { margin:6px 0; }
+    .table-margins input { width:5em; padding-inline:3px; min-width:0; }
+    :is(#tableEditor,#tableFrameControls) > details { padding:6px 0 10px; border-block-end:1px solid var(--editor-line); }
+    :is(#tableEditor,#tableFrameControls) summary { cursor:pointer; font-weight:500; line-height:28px; }
+    #tableFrameControls label { display:grid; grid-template-columns:minmax(0,1fr) minmax(110px,52%); align-items:center; gap:6px; margin-block:8px; }
+    #tableFrameControls label:has(input[type=checkbox]) { display:flex; }
+    #tableFrameControls input[type=checkbox] { width:15px; height:15px; margin:0; accent-color:var(--editor-focus); }
+    #tableEditor .table-border-choices { margin:4px 0 10px; }
+    #tableEditor .table-border-choices button { justify-content:center; padding:5px 0; margin:0; }
+    #tableEditor .table-border-choices svg { width:19px; height:19px; }
+    #tableEditor .table-paint-option { margin:6px 6px 0 0; padding:2px 6px; font-size:12px; color:var(--editor-muted); }
+    #tableEditor .table-paint-option[aria-pressed=true] { color:var(--editor-ink); background:var(--editor-selected); }
+    #tableEditor .table-pen { gap:6px; margin:8px 0; }
+    #tableEditor .table-pen select { flex:1; min-width:0; width:0; }
+    #tableEditor p { margin:5px 0; font-size:12px; }
+    #tableMarginsMenu { --menu-width:min(290px,var(--editor-viewport-width) - 16px); padding:10px; }
+    :is(#tableBordersMenu,#floatBordersMenu) { --menu-width:min(230px,var(--editor-viewport-width) - 16px); }
+    #tableLayoutMenu > label, #tableRangeTextTools label { display:flex; align-items:center; justify-content:space-between; margin:6px 0; }
+    #inspectorText:has(#tableRangeTextTools) > :not(#tableRangeTextTools, #selection, #textConflicts) { display:none; }
+    #selectionTools:has([data-table-shortcut]) { max-width:calc(100vw - 16px); flex-wrap:wrap; }
+    #selectionTools [data-table-shortcut] { min-width:24px; padding-inline:4px; }
     .table-section .home-tile {white-space:nowrap;min-width:max-content;}
     [data-table-frame] { color: var(--editor-table-outline); }
-    [data-table-frame][data-whole] { outline: 2px solid currentColor; }
+    [data-table-frame][data-whole] { outline: 2px solid currentColor; outline-offset: 2px; }
     [data-table-frame] [data-grip] {position:absolute;translate:-50% -50%;width:9px;height:9px;border:1px solid currentColor;border-radius:50%;background:var(--editor-panel);pointer-events:auto;}
     [data-table-frame] .table-insert-handle {position:absolute;pointer-events:auto;translate:-50% -50%;opacity:0;min-width:0;min-height:0;width:17px;height:17px;padding:0;line-height:14px;background:var(--editor-panel);border:1px solid currentColor;border-radius:50%;color:var(--editor-focus);}
     [data-table-frame] .table-insert-handle:is(:hover,:focus-visible){opacity:1;}
     .table-insert-handle:hover::after {content:"";position:absolute;background:currentColor;pointer-events:none;}
     .table-insert-handle[aria-label="插入列"]:hover::after {top:24px;left:50%;height:var(--table-insert-span);width:1px;}
     .table-insert-handle[aria-label="插入行"]:hover::after {left:24px;top:50%;width:var(--table-insert-span);height:1px;}
-    .table-cell[data-table-preview] { background:var(--table-preview) !important; }
     main[data-desktop-editor]:not([data-read-only]) #canvas .table-cell {
       user-select: none;
       touch-action: none;
@@ -2631,7 +2838,7 @@
     [data-table-selection] {
       position: absolute;
       pointer-events: none;
-      z-index: 999;
+      /* 与单元格同层，插在边线之前，保留所有线型和颜色。 */
       background: var(--editor-table-selection);
     }
     .table-cell:has([data-inline-text]) ~ [data-table-selection]:not([data-dragging]) {
@@ -2686,7 +2893,7 @@
       position: absolute;
       z-index: 1;
       pointer-events: none;
-      border: 1px solid #8ba4ff;
+      outline: 1px solid #598ad3;
     }
     .shape.selected:not(:has(.custom-point-handle)) + .transform-controls {
       display: block;
@@ -2699,7 +2906,9 @@
       pointer-events: none;
     }
     .transform-controls .grip {
-      display: none;
+      display: grid;
+      place-items: center;
+      pointer-events: auto;
       position: absolute;
       width: 14px;
       height: 14px;
@@ -2709,37 +2918,47 @@
       transform: translate(-50%, -50%);
       touch-action: none;
     }
-    .transform-controls .grip {
-      display: grid;
-      place-items: center;
-      pointer-events: auto;
-    }
     .transform-controls .grip::after {
       content: "";
-      width: 5px;
-      height: 5px;
+      width: 8px;
+      height: 8px;
       box-sizing: border-box;
-      border: 1px solid #8ba4ff;
-      border-radius: 1px;
+      border: 1px solid #598ad3;
       background: white;
+    }
+    .transform-controls .shape-adjustment {
+      cursor: crosshair;
+    }
+    .transform-controls .shape-adjustment::after {
+      width: 9px;
+      height: 9px;
+      border-color: #a16f14;
+      background: #ffd462;
+      transform: rotate(45deg);
     }
     .transform-controls .rotate {
       cursor: grab;
+      width: 20px;
+      height: 20px;
+      top: -26px;
     }
     .transform-controls .rotate::before {
       content: "";
       position: absolute;
-      height: 6px;
+      height: 17px;
       width: 1px;
-      background: #8ba4ff;
-      bottom: calc(50% + 2px);
+      background: #598ad3;
+      top: calc(50% + 6px);
+      pointer-events: none;
     }
     .transform-controls .rotate::after {
+      width: 18px;
+      height: 18px;
       border-radius: 50%;
-      background: #c3cfff;
+      background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%2327589a' stroke-width='1.5' d='M13 8a5 5 0 1 1-1-3M12 1v4H8'/%3E%3C/svg%3E") center / 14px no-repeat;
     }
     .transform-controls.cropping {
-      border-color: #292929;
+      outline-color: #292929;
     }
     .transform-controls.cropping .grip::after {
       border-color: white;
@@ -3018,8 +3237,8 @@
       <button type="button" data-tools="startTools" aria-pressed="true" aria-controls="startTools">开始</button>
       <button type="button" data-tools="insertTools" aria-pressed="false" tabindex="-1" aria-controls="insertTools">插入</button>
       <button type="button" data-tools="viewTools" aria-pressed="false" tabindex="-1" aria-controls="viewTools">视图</button>
-      <button type="button" data-table-tab hidden data-tools="tableDesignTools" aria-pressed="false" tabindex="-1" aria-controls="tableDesignTools">表设计</button>
-      <button type="button" data-table-tab hidden data-tools="tableLayoutTools" aria-pressed="false" tabindex="-1" aria-controls="tableLayoutTools">表布局</button>
+      <button type="button" data-table-tab hidden data-tools="tableDesignTools" aria-pressed="false" tabindex="-1" aria-controls="tableDesignTools">表格样式</button>
+      <button type="button" data-table-tab hidden data-tools="tableLayoutTools" aria-pressed="false" tabindex="-1" aria-controls="tableLayoutTools">表格布局</button>
     </div>
     <div class="tool-group" id="tableDesignTools" role="group" aria-label="表格设计"></div>
     <div class="tool-group" id="tableLayoutTools" role="group" aria-label="表格布局"></div>
@@ -3079,7 +3298,6 @@
       </div>
       <div class="home-group home-utilities">
         <button type="button" class="home-tile" data-home-icon="more" popovertarget="homeMoreMenu">更多</button>
-        <button type="button" class="home-tile home-find" id="homeFind" data-home-icon="search" aria-label="查找" data-hint="查找"></button>
       </div>
     </div>
     <div class="home-surfaces">
@@ -3173,13 +3391,6 @@
         <button type="button" popovertarget="designToolsMenu">设计</button>
         <button type="button" popovertarget="objectToolsMenu">对象</button>
       </div>
-      <dialog id="homeFindDialog" aria-labelledby="homeFindTitle">
-        <h3 id="homeFindTitle">查找演示文稿</h3>
-        <input type="search" id="homeQuery" aria-label="查找文字" placeholder="搜索幻灯片文字…" autofocus />
-        <p id="homeFindCount" aria-live="polite"></p>
-        <div id="homeFindResults"></div>
-        <button type="button" data-home-close>关闭</button>
-      </dialog>
       <dialog id="homePrintDialog" aria-labelledby="homePrintTitle">
         <h3 id="homePrintTitle">打印幻灯片</h3>
         <form id="homePrintForm">
@@ -3201,7 +3412,10 @@
       </dialog>
     </div>
     <div class="tool-group" id="viewTools" role="group" aria-label="视图命令"></div>
-    <div class="toolbar-save"></div>
+    <div class="toolbar-save">
+      <button type="button" id="homeFind" data-home-icon="search" aria-label="查找和替换" data-hint="查找和替换 (Ctrl+F)"></button>
+      <button type="button" id="foldRibbon" data-home-icon="tableFold" aria-expanded="true" aria-label="收起功能区" data-hint="收起功能区"></button>
+    </div>
   </template>
   <main>
     <header>
@@ -3214,6 +3428,26 @@
       ><button id="redo" aria-label="重做" data-hint="重做" disabled>↷</button
       ><button id="save" class="primary">保存</button>
     </header>
+    <div id="homeFindDialog" popover="manual" role="dialog" aria-label="查找演示文稿">
+      <div class="find-row">
+        <input type="search" id="homeQuery" aria-label="查找文字" placeholder="查找" autocomplete="off" />
+        <span id="homeFindCount" aria-live="polite"></span>
+        <button type="button" id="homeFindPrevious" aria-label="上一处" data-hint="上一处 (Shift+Enter)"></button>
+        <button type="button" id="homeFindNext" aria-label="下一处" data-hint="下一处 (Enter)"></button>
+        <button type="button" id="homeFindClose" aria-label="关闭查找" data-hint="关闭查找 (Esc)"></button>
+      </div>
+      <div class="find-row" id="homeReplaceRow" hidden>
+        <input type="text" id="homeReplacement" aria-label="替换为" placeholder="替换为" autocomplete="off" />
+        <button type="button" id="homeReplace">替换</button>
+        <button type="button" id="homeReplaceAll">全部替换</button>
+      </div>
+      <div class="find-row find-options">
+        <label><input type="checkbox" id="homeFindCase" />区分大小写</label>
+        <label><input type="checkbox" id="homeFindWord" />全词匹配</label>
+        <label><input type="checkbox" id="homeFindNotes" />包含备注</label>
+      </div>
+      <span id="homeFindStatus" role="status"></span>
+    </div>
     <dialog id="slideNameDialog" aria-labelledby="slideNameTitle">
       <form id="slideNameForm">
         <h3 id="slideNameTitle">重命名幻灯片</h3>
@@ -4804,6 +5038,7 @@
     /* AAW_EMBED_SSF */
     /* AAW_EMBED_PATTERNS */
     /* AAW_EMBED_SHAPE_PRESETS */
+    /* AAW_EMBED_SHAPE_HANDLES */
     const manualShapeOptions = new Set(Array.from(document.getElementById("insertShape").options, (option) => option.value));
     document.getElementById("nativeShapeOptions").append(
       ...Object.entries(shapePresets).filter(([kind]) => !manualShapeOptions.has(kind))
@@ -5539,6 +5774,7 @@
         $(id).inert = agentEditing;
       $("info").hidden = desktopEditing && !agentEditing;
       $("info").textContent = saveStatus();
+      syncDocumentFind();
       refreshHomeRibbon();
     }
     document.addEventListener("beforeinput", (event) => {
@@ -12821,6 +13057,66 @@
       }
       return best;
     }
+    function resolveHandleGuides(geometry, route, w, h) {
+      const { kind, presetScale } = geometry;
+      if (circularArrowKinds.has(kind)) return circularArrowLayout({ kind, route }, w, h, true);
+      const definition = shapePresets[kind] ?? shapeHandlePresets[kind];
+      // 星形等预设的 hf、vf 属于尺寸系数，不写入调整点。
+      return resolveNativeGuides(definition, route, w, h, presetScale);
+    }
+    function dragShapeHandle(model, [x, y, axes]) {
+      const { geometry, w, h } = model;
+      const resolve = route => resolveHandleGuides(geometry, route, w, h);
+      const initial = resolve(geometry.route);
+      const origin = [initial(x), initial(y)];
+      const angle = ([x, y]) => Math.atan2(y - h / 2, x - w / 2);
+      return (dx, dy) => {
+        const target = [origin[0] + (geometry.flipH ? -dx : dx), origin[1] + (geometry.flipV ? -dy : dy)];
+        const route = geometry.route.slice();
+        for (const [axis, index, min, max] of axes) {
+          const value = axes.length === 1 ? initial : resolve(route);
+          let lo = Math.ceil(value(min)), hi = Math.floor(value(max));
+          if (!Number.isFinite(lo + hi)) continue;
+          if (hi < lo) lo = hi;
+          if (axis === "Ang" && geometry.kind !== "mathNotEqual") {
+            if (Math.hypot(target[0] - w / 2, target[1] - h / 2) < 1e-6) continue;
+            const delta = (angle(target) - angle(origin)) * 10800000 / Math.PI;
+            const offset = circularArrowKinds.has(geometry.kind) && index === 1;
+            const start = Math.max(lo, Math.min(hi, geometry.route[index] * 100000));
+            const next = offset
+              ? start + (delta + 32400000) % 21600000 - 10800000
+              : (Math.round(start + delta) + 43200000) % 21600000;
+            route[index] = Math.max(lo, Math.min(hi, Math.round(next))) / 100000;
+            continue;
+          }
+          // 直角坐标和径向手柄的映射单调。先按端点插值，曲线则在原生整数范围内二分。
+          const project = (x, y) => axis === "R" ? Math.hypot(x - w / 2, y - h / 2) : axis === "Y" ? y : x;
+          const measure = units => {
+            route[index] = units / 100000;
+            const at = resolve(route);
+            return project(at(x), at(y));
+          };
+          const from = measure(lo), to = measure(hi), goal = project(...target);
+          if (!Number.isFinite(from + to) || from === to) {
+            route[index] = lo === hi ? lo / 100000 : geometry.route[index];
+            continue;
+          }
+          const ratio = (goal - from) / (to - from);
+          let guess = Math.round(lo + (hi - lo) * Math.max(0, Math.min(1, ratio)));
+          const tolerance = Math.abs(to - from) / (hi - lo) / 2 + 1e-6;
+          if (ratio > 0 && ratio < 1 && Math.abs(measure(guess) - goal) > tolerance) {
+            while (hi - lo > 1) {
+              const mid = Math.floor((hi + lo) / 2);
+              if ((measure(mid) < goal) === (from < to)) lo = mid;
+              else hi = mid;
+            }
+            guess = Math.abs(measure(lo) - goal) < Math.abs(measure(hi) - goal) ? lo : hi;
+          }
+          route[index] = guess / 100000;
+        }
+        return route;
+      };
+    }
     function attachTransform(shape, sheet, model, preview, groupEdit, spacingTargets) {
       const cropping = !groupEdit && cropTarget === model.id;
       const tiledCrop = cropping ? model.picture.tile : null;
@@ -12866,12 +13162,35 @@
         shape.before(context);
       }
       const deck = state.deck;
-      function start(event, kind, horizontal = 0, vertical = 0) {
+      const adjustments = !cropping && !groupEdit && model.geometry?.route?.length
+        ? shapeHandlePresets[model.geometry.kind]?.handles : null;
+      const handles = [];
+      function positionHandles(w, h, route) {
+        if (!adjustments) return;
+        const at = resolveHandleGuides(model.geometry, route, w, h);
+        const positions = adjustments.map(([x, y], index) => {
+          const grip = handles[index];
+          const left = model.geometry.flipH ? 1 - at(x) / w : at(x) / w;
+          const top = model.geometry.flipV ? 1 - at(y) / h : at(y) / h;
+          grip.style.left = 100 * left + "%";
+          grip.style.top = 100 * top + "%";
+          return [left, top];
+        });
+        // 弧线端点、三角形顶点等恰好落在缩放点上时，将白方点沿边挪开。
+        edges.forEach(([, , horizontal, vertical], index) => {
+          const overlap = positions.some(([left, top]) =>
+            Math.hypot((left - (horizontal + 1) / 2) * w, (top - (vertical + 1) / 2) * h) < 8);
+          controls.children[index].style.translate = overlap
+            ? vertical ? (horizontal === 1 ? "-14px" : "14px") : "0 14px"
+            : "";
+        });
+      }
+      function start(event, kind, horizontal = 0, vertical = 0, adjustment) {
         if (
           !event.isPrimary ||
           event.button !== 0 ||
           regionMode ||
-          event.ctrlKey ||
+          (event.ctrlKey && (cropping || kind === "move")) ||
           event.metaKey ||
           (cropTarget && !cropping) ||
           canvasTextTarget === model.id ||
@@ -12904,6 +13223,7 @@
           cos = Math.cos(rad),
           sin = Math.sin(rad);
         const initial = [model.x, model.y, model.w, model.h, model.rotation];
+        const adjust = adjustment && dragShapeHandle(model, adjustment);
         const peers = kind === "move" && !cropping && !groupEdit && model.rotation === 0
           ? spacingTargets?.filter((peer) => peer.id !== model.id)
           : null;
@@ -12939,6 +13259,12 @@
           )
             return { values, crop };
           dragged = true;
+          if (adjust) {
+            const route = adjust(dx * cos + dy * sin, -dx * sin + dy * cos);
+            positionHandles(model.w, model.h, route);
+            preview(values, route);
+            return { values, route };
+          }
           if (crop) {
             const inset = model.picture.stretch_inset;
             const [left, right] = cropAxis(
@@ -12986,20 +13312,30 @@
               if (showGuides) drawSpacing(matches);
             }
           } else if (kind === "rotate") {
-            values[4] =
-              model.rotation + ((direction(x, y) - startAngle) * 180) / Math.PI;
+            const degrees = model.rotation + ((direction(x, y) - startAngle) * 180) / Math.PI;
+            values[4] = wrapAngle(e.shiftKey ? Math.round(degrees / 15) * 15 : degrees);
           } else {
-            const dw = horizontal
-              ? Math.max(Math.min(1, model.w) - model.w, horizontal * (dx * cos + dy * sin))
-              : 0;
-            const dh = vertical
-              ? Math.max(Math.min(1, model.h) - model.h, vertical * (-dx * sin + dy * cos))
-              : 0;
+            const isCentered = e.ctrlKey && !cropping;
+            const factor = isCentered ? 2 : 1;
+            const minW = Math.min(1, model.w) - model.w, minH = Math.min(1, model.h) - model.h;
+            let dw = horizontal * (dx * cos + dy * sin) * factor;
+            let dh = vertical * (-dx * sin + dy * cos) * factor;
+            if (e.shiftKey && !cropping) {
+              // 投影到原始对角线，边中点则只按拖动轴计算比例。
+              const scale = Math.max(minW / model.w, minH / model.h,
+                (dw * model.w + dh * model.h) / ((horizontal * model.w) ** 2 + (vertical * model.h) ** 2));
+              dw = model.w * scale;
+              dh = model.h * scale;
+            } else {
+              dw = Math.max(minW, dw);
+              dh = Math.max(minH, dh);
+            }
             values[2] += dw;
             values[3] += dh;
-            // Keep the opposite handle fixed in slide coordinates even when rotated.
-            values[0] += (horizontal * dw * cos - vertical * dh * sin - dw) / 2;
-            values[1] += (horizontal * dw * sin + vertical * dh * cos - dh) / 2;
+            // 旋转后仍固定对侧手柄，按 Ctrl 则固定中心。
+            values[0] += ((isCentered ? 0 : horizontal * dw * cos - vertical * dh * sin) - dw) / 2;
+            values[1] += ((isCentered ? 0 : horizontal * dw * sin + vertical * dh * cos) - dh) / 2;
+            positionHandles(values[2], values[3], model.geometry?.route);
             if (tiledCrop) {
               const anchors = tileAnchor(tiledCrop.alignment);
               const directions = [horizontal, vertical];
@@ -13022,6 +13358,7 @@
         }
         const finish = () => {
           guide?.remove();
+          window.removeEventListener("keydown", cancelDrag, true);
           capture.onpointermove =
             capture.onpointerup =
             capture.onpointercancel =
@@ -13035,11 +13372,18 @@
           finish();
           paintCanvas();
         };
+        function cancelDrag(e) {
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          e.stopPropagation();
+          capture.onpointercancel();
+        }
+        window.addEventListener("keydown", cancelDrag, true);
         capture.onpointerup = (e) => {
           if (e.pointerId !== event.pointerId) return;
           finish();
           if (cropping && cropTarget !== model.id) return;
-          const { values, crop, tileOffset } = update(e, false);
+          const { values, crop, tileOffset, route } = update(e, false);
           const properties = ["x", "y", "width", "height", "rotation"];
           if (groupEdit) {
             const geometry = Object.fromEntries(
@@ -13064,6 +13408,13 @@
           if (tiledCrop && (!tileOffset || values.every((value, i) => value === initial[i])))
             return;
           const changes = shapeFrameEdits(model, values, initial, !!crop);
+          if (route && route.some((value, i) => value !== model.geometry.route[i]))
+            changes.push({
+              object: model.id,
+              property: "route",
+              version: model.route_version,
+              text: JSON.stringify(route),
+            });
           if (crop)
             changes.push({
               object: model.id,
@@ -13098,9 +13449,8 @@
         grip.dataset.hint =
           key === "rotate" ? "旋转" : label + (cropping ? "裁切" : "缩放");
         grip.style.left = (h + 1) * 50 + "%";
-        grip.style.top =
-          key === "rotate" ? "calc(100% + 11px)" : (v + 1) * 50 + "%";
         if (key !== "rotate") {
+          grip.style.top = (v + 1) * 50 + "%";
           const direction = Math.round(
             (Math.atan2(v, h) * 4) / Math.PI + model.rotation / 45,
           );
@@ -13115,6 +13465,16 @@
         grip.onclick = grip.ondblclick = (e) => e.stopPropagation();
         controls.append(grip);
       }
+      adjustments?.forEach((adjustment, index) => {
+        const grip = document.createElement("span");
+        grip.className = "grip shape-adjustment";
+        grip.dataset.hint = "调整形状 " + (index + 1);
+        grip.onpointerdown = e => start(e, "adjust", 0, 0, adjustment);
+        grip.onclick = grip.ondblclick = e => e.stopPropagation();
+        controls.append(grip);
+        handles.push(grip);
+      });
+      positionHandles(model.w, model.h, model.geometry?.route);
       return move;
     }
     function positionConnector(target, [x1, y1, x2, y2], deck) {
@@ -13552,7 +13912,7 @@
         }),
       ];
     }
-    function previewLinkedConnectors(model, next, bindings, paints) {
+    function previewLinkedConnectors(model, next, bindings, paints, updated = model) {
       const links = bindings.get(model.id);
       if (!links?.length) return;
       const before = [model.x, model.y, model.w, model.h, model.rotation];
@@ -13561,7 +13921,7 @@
         const previousPort = portPosition(model, link.site, before);
         const nextPort = model.endpoints
           ? next.slice(link.site * 2, link.site * 2 + 2)
-          : portPosition(model, link.site, next);
+          : portPosition(updated, link.site, next);
         return { ...link, delta: nextPort.map((value, axis) => value - previousPort[axis]) };
       });
       const visited = new Set();
@@ -15414,7 +15774,7 @@
         ],
       };
     }
-    function circularArrowLayout({ kind, route }, w, h) {
+    function circularArrowLayout({ kind, route }, w, h, handlesOnly = false) {
       const short = Math.min(w, h);
       const head = short * Math.min(0.25, Math.max(0, route[4]));
       const halfShaft = Math.min(head, (short * Math.max(0, route[0])) / 2);
@@ -15463,6 +15823,18 @@
         );
       };
       const outerWing = intersection(outer, 1);
+      if (handlesOnly) {
+        const [bx, by] = shift(base, axis, -head);
+        const [ex, ey] = radial(outer, start);
+        const values = {
+          xA: w / 2 + tip[0], yA: h / 2 + tip[1],
+          xB: w / 2 + bx, yB: h / 2 + by,
+          xE: w / 2 + ex, yE: h / 2 + ey,
+          xF: w / 2 + outerWing[0], yF: h / 2 + outerWing[1],
+          maxAdj1: 200000 * head / short, maxAng: limit * 21600000 / turn, minAng: -limit * 21600000 / turn,
+        };
+        return name => values[name] ?? Number(name);
+      }
       const innerWing = intersection(inner, -1);
       const wide =
         Math.hypot(outerWing[0] - innerWing[0], outerWing[1] - innerWing[1]) >
@@ -16679,7 +17051,7 @@
       const outset = Math.max(0, ...points.map(([x]) => Math.max(-x, x - w)));
       return { points, textCorners, ports, outset };
     }
-    function resolveNativeGuides(definition, route, w, h) {
+    function resolveNativeGuides(definition, route, w, h, presetScale) {
       const values = new Map(Object.entries({
         l: 0, t: 0, r: w, b: h, w, h, hc: w / 2, vc: h / 2, wd2: w / 2,
         hd2: h / 2, hd3: h / 3, hd4: h / 4, wd8: w / 8, wd32: w / 32, ss: Math.min(w,h), ls: Math.max(w,h),
@@ -16695,6 +17067,10 @@
       };
       definition.adjustments?.forEach(([name, initial], index) =>
         values.set(name, route?.[index] === undefined ? initial : route[index] * 100000));
+      if (presetScale) {
+        values.set("hf", presetScale[0] * 100000);
+        values.set("vf", presetScale[1] * 100000);
+      }
       const operators = {
         val: a => a,
         "*/": (a,b,c) => a*b/c,
@@ -17799,7 +18175,7 @@
       const { w, h } = shape;
       graphic.className = "shape-geometry";
       graphic.style.filter = "";
-      if (outerShadow) {
+      if (outerShadow && !shape.effects?.shape?.shadow && !shape.effects_version) {
         const fixed = outerShadow.rotateWithShape === false;
         const angle = ((outerShadow.angle - (fixed ? shape.rotation : 0)) * Math.PI) / 180;
         const x = Math.cos(angle) * outerShadow.distance * (!fixed && flipH ? -1 : 1);
@@ -19100,6 +19476,7 @@
           node.className = "object-group";
           node.dataset.group = group.id;
           container(scene.groups.get(group.parent)).append(node);
+          objectEffects.mount(node, null, group, { w:d.width, h:d.height }, d.width);
           containers.set(group.id, node);
         }
         return containers.get(group.id);
@@ -19332,6 +19709,7 @@
           x.append(paint);
         }
         const label = document.createElement("span");
+        if (interactive || readOnly) label.dataset.findObject = s.id;
         let plainText = label;
         if (s.chart) {
           x.classList.add("chart-object");
@@ -19582,8 +19960,23 @@
               );
           }
           host = groupedTables.get(tableId) ?? host;
+          if (s === table.rows[0][0] && table.style_background) {
+            const [left, top, width, height] = table.bounds;
+            const fill = table.style_background;
+            const background = fill.gradient
+              ? drawBackgroundGradient(fill.gradient, { width, height }, fullResolution)
+              : document.createElement("div");
+            background.dataset.tableBackground = table.id;
+            Object.assign(background.style, shapeBox([left, top, width, height], 0, d), {
+              position: "absolute", pointerEvents: "none", opacity: fill.opacity,
+              backgroundColor: fill.color || "transparent",
+            });
+            host.append(background);
+          }
         }
         host.append(x);
+        if (!s.cell && !s.chart && !s.media)
+          objectEffects.mount(x, s.picture ? null : label, s, view, d.width);
         const table = tableEnds.get(s.id);
         if (table) {
           const frame = projectTable(table, placement(owner));
@@ -19870,14 +20263,15 @@
               );
             else if (scene.frame(s) === null) {
               let frame = [s.w, s.h, s.rotation];
-              attachTransform(x, el, s, (next) => {
+              attachTransform(x, el, s, (next, route) => {
                 const [, , w, h, rotation] = next;
-                const resizedFrame = w !== frame[0] || h !== frame[1];
+                const resizedFrame = !!route || w !== frame[0] || h !== frame[1];
                 const rotationChanged = rotation !== frame[2];
+                const updated = route ? { ...s, geometry: { ...s.geometry, route } } : s;
                 const repaint = resizedFrame || (figure && rotationChanged && hasFixedShapePaint(shapeWithPlaceholderFill(s, placeholderFill)));
                 const reflow = resizedFrame || (shapeTextBody(s)?.upright && rotationChanged);
                 if (repaint || reflow || (rotationChanged && pictureFill)) {
-                  const resized = { ...s, w, h, rotation };
+                  const resized = { ...updated, w, h, rotation };
                   if (figure && repaint) {
                     drawShape(shapeWithPlaceholderFill(resized, placeholderFill), d.width, true, figure);
                     if (picturePaint) {
@@ -19890,7 +20284,7 @@
                     positionShapeText(textFrame, label, resized, d.width);
                   frame = [w, h, rotation];
                 }
-                previewLinkedConnectors(s, next, bindings, paints);
+                previewLinkedConnectors(s, next, bindings, paints, updated);
               }, undefined, spacingTargets);
             }
           }
@@ -20715,12 +21109,14 @@
       apply,
       target = "shape",
       preview,
+      tableContext,
     ) {
       const backgroundGradient = target === "background";
       const textOutline = target === "textOutline";
       const tableBorder = target === "tableBorder";
       const tableFill = target === "tableFill";
-      const inspectorPaint = desktopEditing && editor.id === "paintEditor";
+      const tableInspector = desktopEditing && tableFill;
+      const inspectorPaint = desktopEditing && (editor.id === "paintEditor" || tableFill);
       const geometry = shape.geometry;
       for (const [property, title, color, opacity] of [
         ...(shape.endpoints || geometry.pictureFill
@@ -20759,12 +21155,15 @@
         const edit = (key, value, more = {}) =>
           apply(property, { [key]: value, ...more });
         const append = (label, control, handler) => {
-          const field = document.createElement("label");
+          const isTableColor = tableInspector && control.type === "color";
+          const field = document.createElement(isTableColor ? "div" : "label");
           field.textContent = inspectorPaint && label === "线条粗细 (pt)" ? "线条粗细" : label;
           control.setAttribute("aria-label", sectionTitle + label);
           control.onchange = action(handler);
           if (inspectorPaint) field.className = "inspector-paint-row";
-          if (inspectorPaint && control.type === "color") {
+          if (isTableColor) {
+            field.append(tableColorControl(tableContext, label === "颜色" ? "填充颜色" : label, control, label === "颜色" ? "fill" : "stop"));
+          } else if (inspectorPaint && control.type === "color") {
             const swatch = document.createElement("span");
             swatch.className = "inspector-swatch";
             swatch.append(control, ribbonIcon("palette"));
@@ -20773,25 +21172,45 @@
           group.append(field);
           return field;
         };
+        let patternButton;
         const select = (label, choices, current, apply, visual) => {
-          if (target === "shape" && desktopEditing && label === "类型") {
+          if ((target === "shape" || tableFill) && desktopEditing && label === "类型") {
             const options = document.createElement("div");
             options.className = "inspector-paint-type";
             const gradient = !["solid", "none", "picture", "pattern"].includes(current);
             const primary = { none: "无" + sectionTitle, solid: "纯色" + sectionTitle, gradient: "渐变" + sectionTitle };
-            if (Object.hasOwn(choices, "picture")) primary.picture = "图片填充";
-            if (Object.hasOwn(choices, "pattern")) primary.pattern = "图案填充";
+            if (tableInspector) Object.assign(primary, {
+              none: "无填充", solid: "纯色填充", gradient: "渐变填充", picture: "图片填充",
+            });
+            else if (Object.hasOwn(choices, "picture")) primary.picture = "图片填充";
+            if (Object.hasOwn(choices, "pattern") && !tableInspector)
+              primary.pattern = "图案填充";
             for (const [value, caption] of Object.entries(primary)) {
               const label = document.createElement("label");
               const radio = document.createElement("input");
               radio.type = "radio";
-              radio.name = property + "-paint";
-              radio.checked = gradient ? value === "gradient" : value === current;
-              radio.onchange = action(() => apply(value));
+              radio.name = tableInspector ? "table-fill-paint" : property + "-paint";
+              radio.checked = !geometry.mixed && (gradient ? value === "gradient" : value === current);
+              if (tableInspector && value === "picture") {
+                radio.onclick = (event) => {
+                  event.preventDefault();
+                  editor.querySelector('input[type="file"]').click();
+                };
+              } else radio.onchange = action(() => apply(value));
               label.append(radio, caption);
               options.append(label);
             }
             group.append(options);
+            if (tableInspector) {
+              const pattern = document.createElement("button");
+              pattern.type = "button";
+              pattern.className = "table-paint-option";
+              pattern.textContent = "图案填充";
+              pattern.disabled = group.disabled;
+              pattern.setAttribute("aria-pressed", String(current === "pattern"));
+              pattern.onclick = action(() => { if (current !== "pattern") return apply("pattern"); });
+              patternButton = pattern;
+            }
             if (!gradient) return;
             const row = document.createElement("div");
             row.className = "inspector-paint-row";
@@ -21344,7 +21763,7 @@
               (value) => edit("alignment", value),
             );
         }
-        if (inspectorPaint) {
+        if (inspectorPaint && !tableInspector) {
           const section = document.createElement("details");
           section.className = "inspector-paint-section";
           section.open = editor.dataset[property] !== "closed";
@@ -21354,6 +21773,7 @@
           section.append(heading, group);
           editor.append(section);
         } else editor.append(group);
+        if (patternButton) editor.append(patternButton);
       }
     }
     function editConnections(shape) {
@@ -21548,6 +21968,7 @@
         cols: maxCol - minCol,
       });
       if (tableFocus) tableFocus.end=cell;
+      if (desktopEditing) refreshHomeRibbon();
       // 调整选区无需重建整页，保留单元格节点和焦点。
       for (const node of $("canvas").querySelectorAll(".table-cell"))
         node.classList.toggle("selected", multi.has(node.dataset.objectId));
@@ -21557,141 +21978,103 @@
     function editTable(cell, selection) {
       const editor = $("tableEditor");
       editor.replaceChildren();
+      $("tableFrameControls")?.remove();
       const table = cellTable(cell);
       editor.hidden = !table?.can_resize_grid;
       if (editor.hidden) tableTabs(null);
       if (editor.hidden) return;
       const [row, col] = cellPosition(table, cell);
-      const group = document.createElement("fieldset");
-      group.className = "arrow-controls";
-      const legend = document.createElement("legend");
-      legend.textContent = "表格";
-      group.append(legend);
       const commitTableEdits = (deferRender = false) => commit(
-          pendingEdits().filter((entry) =>
-            table.rows.some((row) =>
-              row.some((cell) => cell.id === entry.object),
-            ),
-          ),
-          deferRender,
+        pendingEdits().filter(entry => tableGrid(table).positions.has(entry.object)), deferRender,
       );
-      const apply = (edit, offset) => queueHistory(async () => {
-        if (agentEditing || handingOff || readOnly) throw new Error("当前表格只读");
-        await commitTableEdits(edit.kind === "move");
-        receive(await cmd({
-          op: "tableLayout",
-          object: table.id,
-          version: table.structure_version,
-          edit,
-        }));
-        if (edit.kind==="deleteTable") {
+      const transaction = (request, offset = [0,0], keep = true, send = cmd) => queueHistory(async () => {
+        if (tableLocked(table)) throw new Error("当前表格只读");
+        if (tableFocus !== context) throw new Error("选区已改变，请重新选择单元格");
+        await commitTableEdits(true);
+        receive(await send(request()));
+        const updated = state.deck.slides[page].tables.find(item => item.id === table.id);
+        if (!updated) {
           clearSelection();
           render();
           return;
         }
-        const updated = state.deck.slides[page].tables.find(
-          (item) => item.id === table.id,
-        );
-        const cells =
-          updated.rows[Math.min(row + offset[0], updated.rows.length - 1)];
-        const target = cells[Math.min(col + offset[1], cells.length - 1)];
-        if (target.cell.covered) clearSelection();
-        else select(target, false);
+        const y = Math.min(row + offset[0],updated.rows.length-1);
+        const x = Math.min(col + offset[1],updated.rows[0].length-1);
+        select(tableGrid(updated).owners[y][x],false);
+        if (keep && selection && context.end) {
+          const [r,c] = cellPosition(table,context.end);
+          if (updated.rows[r]?.[c]) selectTableRange(updated.rows[r][c]);
+          if (context.whole) {
+            tableFocus.whole = true;
+            tableTabs(tableFocus);
+          }
+        }
         render();
       });
-      const formatCells = async changes => {
-        if (agentEditing || handingOff || readOnly) throw new Error("当前表格只读");
-        await commitTableEdits();
-        await change({op:"set", changes});
-      };
+      const apply = (edit,offset) => transaction(() => ({
+        op: "tableLayout", object: table.id, version: table.structure_version, edit,
+      }),offset,!(edit.edits ?? [edit]).some(e=>/^(insert|delete|divide|merge|split)/.test(e.kind)));
+      const area = selection ?? { row:row+1,col:col+1,rows:cell.cell.row_span,cols:cell.cell.col_span };
       const context = {
-        table, cell, apply, formatCells, selection,
-        area: selection ?? { row: row+1, col: col+1, rows: cell.cell.row_span, cols: cell.cell.col_span },
+        table,cell,apply,selection,area,
+        styleSamples: () => cmd({op:"tableStyleGallery",object:table.id}),
+        previewStyle: (style, signal) => cmd({
+          op:"previewTableStyle",object:table.id,version:table.structure_version,style,
+        }, signal),
+        formatCells: changes => transaction(()=>({op:"set",changes})),
+        formatText: options => transaction(()=>({
+          op:"formatTableText",object:table.id,version:state.rev,
+          area:[area.row,area.col,area.rows,area.cols],...options,
+        })),
+        reorder: zorder => transaction(()=>({
+          op:"reorderObjects",objects:[objectNumber(table.id)],version:state.rev,path:`/slide[${page+1}]`,zorder,
+        })),
       };
-      const addButton = (label, edit, offset, enabled = true) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = label;
-        button.dataset.tableCommand = label;
-        button.disabled = !enabled;
-        button.onclick = action(() => apply(edit, offset));
-        group.append(button);
-      };
-      const deleteTable = {kind:"deleteTable"};
-      addButton("删除表格",deleteTable,[0,0]);
-      if (selection) {
-        addButton("合并所选单元格", { kind: "merge", ...selection }, [
-          selection.row - 1 - row,
-          selection.col - 1 - col,
-        ]);
-        const { row:top, col:left, rows:height, cols:width } = selection;
-        for (const [label,kind,at,count,max] of [
-          ["删除所选行","deleteRow",top,height,table.rows.length],
-          ["删除所选列","deleteColumn",left,width,table.rows[0].length],
-        ]) addButton(label,count===max?deleteTable:{kind:"batch",edits:Array.from({length:count},()=>({kind,at}))},[0,0]);
-        for(const [label,kind,at,count] of [
-          ["上方插入行","insertRow",top,height], ["下方插入行","insertRow",top+height,height],
-          ["左侧插入列","insertColumn",left,width], ["右侧插入列","insertColumn",left+width,width]
-        ]) addButton(label,{kind:"batch",edits:Array.from({length:count},()=>({kind,at}))},[0,0]);
-        editor.append(group);
-        tableTabs(context);
-        return;
-      }
-      const heightLabel = document.createElement("label");
-      heightLabel.textContent = "行高（pt）";
-      const height = document.createElement("input");
-      height.type = "number";
-      height.min = "0.01";
-      height.step = "any";
-      height.required = true;
-      const bottom = table.rows[row + 1]?.[0].y ?? table.bounds[1] + table.bounds[3];
-      height.value = String(Number(((bottom - cell.y) * 0.75).toFixed(2)));
-      height.onchange = action(async () => {
-        if (height.reportValidity())
-          await apply({ kind: "resizeRow", row: row + 1, height: Math.round(height.valueAsNumber * 12700) }, [0, 0]);
-      });
-      heightLabel.append(height);
-      group.append(heightLabel);
-      for (const [label, kind, at, offset, enabled] of [
-        ["上方插入行", "insertRow", row + 1, [1, 0], true],
-        ["下方插入行", "insertRow", row + 2, [0, 0], true],
-        ["删除行", "deleteRow", row + 1, [0, 0], table.rows.length > 1],
-        ["左侧插入列", "insertColumn", col + 1, [0, 1], true],
-        ["右侧插入列", "insertColumn", col + 2, [0, 0], true],
-        ["删除列", "deleteColumn", col + 1, [0, 0], table.rows[0].length > 1],
-      ]) {
-        addButton(label, enabled ? { kind, at } : deleteTable, offset);
-      }
-      if (
-        table.can_edit_structure &&
-        (cell.cell.row_span > 1 || cell.cell.col_span > 1)
-      )
-        addButton(
-          "拆分单元格",
-          { kind: "split", row: row + 1, col: col + 1 },
-          [0, 0],
-        );
-      editor.append(group);
+      context.items = tableItems(context);
+      context.commands = tableCommands(context);
+      context.remove = context.commands.get("deleteTable").run;
       tableTabs(context);
+      if (desktopEditing) tableFrameControls(context);
+      if (!desktopEditing) {
+        const group = document.createElement("fieldset");
+        group.className = "arrow-controls";
+        for (const {key,disabled} of context.commands.values())
+          if (!disabled) group.append(tableCommandButton(context,key));
+        editor.append(group);
+      }
       if (!table.can_edit_structure || cell.cell.covered) return;
-      const fill = cell.cell.fill_style;
+      const items = context.items;
+      const selectedCells = new Set(items);
+      const fill = tableCommon(items,c=>c.cell.fill_style ?? null);
+      const mixed = fill === undefined || tableCommon(items,c=>c.cell.fill_picture ?? null) === undefined;
+      const selectionInfo = document.createElement("strong");
+      selectionInfo.textContent = tableSelectionName(context) + " · " + area.rows + " 行 × " + area.cols + " 列";
+      if (!desktopEditing) editor.append(selectionInfo);
       const fillDetails = document.createElement("details");
-      fillDetails.open = editor.dataset.fillCell === cell.id;
+      fillDetails.open = desktopEditing ? editor.dataset.fill !== "false" : editor.dataset.fillCell === cell.id;
       fillDetails.addEventListener("toggle", () => {
-        if (fillDetails.open) editor.dataset.fillCell = cell.id;
-        else if (editor.dataset.fillCell === cell.id) delete editor.dataset.fillCell;
+        if (!fillDetails.isConnected) return;
+        if (desktopEditing) editor.dataset.fill = String(fillDetails.open);
+        else if (fillDetails.open) editor.dataset.fillCell = cell.id;
+        else delete editor.dataset.fillCell;
       });
       const fillSummary = document.createElement("summary");
-      fillSummary.textContent = "单元格填充";
+      fillSummary.textContent = desktopEditing ? "填充" : "单元格填充";
       fillDetails.append(fillSummary);
-      const setFill = fill => apply({kind: "setCellFill", row: row + 1, col: col + 1, fill}, [0, 0]);
-      paintStyleControls(fillDetails, {editable: true, geometry: {
+      const setFill = value => tableFill(context,value);
+      if (mixed) {
+        const note = document.createElement("p");
+        note.textContent = "所选单元格填充混合";
+        fillDetails.append(note);
+      }
+      paintStyleControls(fillDetails, {editable: !tableLocked(table), geometry: {
+        mixed,
         fill: fill?.color, fillOpacity: fill?.opacity ?? 1, fillGradient: fill?.gradient,
-        fillPattern: fill?.preset ? fill : null, fillPicture: !!cell.cell.fill_picture,
+        fillPattern: fill?.preset ? fill : null, fillPicture: !mixed && !!cell.cell.fill_picture,
       }}, (_, patch) => {
         if (patch.pattern) return setFill(patch.pattern);
         if (patch.gradient) return setFill({gradient: patch.gradient, opacity: 1});
-        return setFill({color: Object.hasOwn(patch, "color") ? patch.color : fill.color,
+        return setFill({color: Object.hasOwn(patch, "color") ? patch.color : fill?.color,
           opacity: patch.opacity ?? fill?.opacity ?? 1,
           ...(!Object.hasOwn(patch, "color") && fill?.binding ? {binding: fill.binding} : {})});
       }, "tableFill", (_, gradient) => {
@@ -21701,18 +22084,28 @@
           ...slide,
           tables: slide.tables.map((item) => item.id === table.id ? {
             ...item,
-            rows: item.rows.map((cells) => cells.map((entry) => entry.id === cell.id ? {
+            rows: item.rows.map((cells) => cells.map((entry) => selectedCells.has(entry) ? {
               ...entry,
-              cell: { ...entry.cell, fill_style: { gradient, opacity: 1 } },
+              cell: { ...entry.cell, fill_picture: null, fill_style: { gradient, opacity: 1 } },
             } : entry)),
           } : item),
         });
-      });
-      if (cell.cell.direct_fill) {
+      }, context);
+      if (mixed && !desktopEditing) {
+        const type = fillDetails.querySelector("select");
+        if (type) {
+          const option = new Option("混合", "", true, true);
+          option.disabled = true;
+          type.prepend(option);
+          type.value = "";
+        }
+      }
+      if (items.some(c => c.cell.direct_fill)) {
         const restore = document.createElement("button");
         restore.type = "button";
         restore.textContent = "恢复继承的填充";
-        restore.disabled = false;
+        restore.disabled = tableLocked(table);
+        if (desktopEditing) restore.className = "table-paint-option";
         restore.onclick = action(() => setFill(null));
         fillDetails.append(restore);
       }
@@ -21724,23 +22117,22 @@
       const choose = document.createElement("button");
       choose.type = "button";
       choose.textContent = cell.cell.fill_picture ? "替换填充图片" : "选择填充图片";
-      choose.disabled = false;
+      choose.hidden = desktopEditing && (mixed || !cell.cell.fill_picture);
+      choose.disabled = tableLocked(table);
       choose.onclick = () => pictureFile.click();
       pictureFile.onchange = action(async () => {
         const file = pictureFile.files[0];
         pictureFile.value = "";
         if (!file) return;
-        await commitTableEdits();
-        receive(await uploadPictureWithSettings("/cell/picture", file, {
-          object: table.id, version: table.structure_version, row: row + 1, col: col + 1,
-        }, "单元格图片填充失败"));
-        render();
-        const active = objects(state.deck.slides[page]).find(shape => shape.id === selected);
-        if (active) select(active);
+        await transaction(
+          () => ({ object: table.id, version: table.structure_version, ...area }),
+          [0, 0], true,
+          settings => uploadPictureWithSettings("/cell/picture", file, settings, "单元格图片填充失败"),
+        );
       });
       fillDetails.append(choose, pictureFile);
       const picture = cell.cell.fill_picture;
-      if (picture) {
+      if (picture && items.length === 1) {
         const layout = document.createElement("fieldset");
         layout.className = "arrow-controls paint-controls";
         layout.disabled = false;
@@ -21806,6 +22198,29 @@
         fillDetails.append(appearance);
       }
       editor.append(fillDetails);
+      if (!desktopEditing) {
+        const marginDetails = document.createElement("details");
+        const marginTitle = document.createElement("summary");
+        marginTitle.textContent = "单元格边距";
+        marginDetails.open = editor.dataset.margins === "true";
+        marginDetails.ontoggle = () => {
+          if (marginDetails.isConnected) editor.dataset.margins = String(marginDetails.open);
+        };
+        marginDetails.append(marginTitle);
+        tableMargins(context,marginDetails);
+        editor.append(marginDetails);
+      }
+      const quick = document.createElement("details");
+      const quickTitle = document.createElement("summary");
+      quickTitle.textContent = desktopEditing ? "边框" : "单元格边框";
+      quick.open = editor.dataset.borders !== "false";
+      quick.ontoggle = () => {
+        if (quick.isConnected) editor.dataset.borders = String(quick.open);
+      };
+      quick.append(quickTitle);
+      tableBorderPen(context,quick);
+      editor.append(quick);
+      if (items.length !== 1) return;
       const gradients = cell.cell.border_gradients ?? {};
       const colors = cell.cell.border_colors ?? {};
       const details = document.createElement("details");
@@ -21827,12 +22242,15 @@
       sides.value = (details.open && editor.dataset.gradientSide) ||
         Object.keys(gradients)[0] || Object.keys(colors)[0] || "top";
       const fields = document.createElement("div");
-      const setGradient = gradient => apply({
-        kind: "setBorderGradient", row: row + 1, col: col + 1, side: sides.value, gradient,
-      }, [0, 0]);
-      const setPaint = paint => apply({
-        kind: "setBorderPaint", row: row + 1, col: col + 1, side: sides.value, paint,
-      }, [0, 0]);
+      const boundaries = () => desktopEditing && tableSides.includes(sides.value)
+        ? tableEdges(context,sides.value)
+        : [{row:row+1,col:col+1,side:sides.value}];
+      const setGradient = gradient => tableBatch(context,boundaries().map(edge => ({
+        kind:"setBorderGradient",...edge,gradient,
+      })));
+      const setPaint = paint => tableBatch(context,boundaries().filter(edge =>
+        paint !== null || table.rows[edge.row-1][edge.col-1].cell.direct_borders?.includes(edge.side)
+      ).map(edge => ({kind:"setBorderPaint",...edge,paint})));
       const refreshBorder = () => {
         editor.dataset.gradientSide = sides.value;
         fields.replaceChildren();
@@ -21910,9 +22328,9 @@
             if (cap.value !== stroke.cap) next.cap = cap.value;
             if (compound.value !== stroke.compound) next.compound = compound.value;
             if (!Object.keys(next).length) return;
-            return apply({
-              kind: "setBorderStroke", row: row + 1, col: col + 1, side: sides.value, stroke: next,
-            }, [0, 0]);
+            return tableBatch(context,boundaries().filter(edge =>
+              table.rows[edge.row-1][edge.col-1].cell.border_strokes?.[edge.side]
+            ).map(edge=>({kind:"setBorderStroke",...edge,stroke:next})));
           });
         }
         fields.append(solid);
@@ -21933,7 +22351,7 @@
       };
       sides.onchange = refreshBorder;
       details.append(summary, sides, fields);
-      editor.append(details);
+      quick.append(details);
       refreshBorder();
     }
     function editChart(shape, editor = $("chartEditor"), submitChange = change, canEditStructure = true) {
@@ -27869,6 +28287,7 @@
         stopMedia();
       const el = sheet(slide, !readOnly);
       $("canvas").replaceChildren(el);
+      syncDocumentFind();
       tableMoveFrame();
       updateAnimationAddSelection();
       if (liveSheetWidth) updateLivePaneScale($("canvas").getBoundingClientRect().width);
@@ -27956,6 +28375,7 @@
       syncInspectorVisibility();
     }
     function syncInspectorVisibility() {
+      objectEffects.refresh();
       const open = !readOnly && inspectorOpen;
       if (!desktopEditing) $("inspector").hidden = !open;
       $("toggleInspector").setAttribute("aria-expanded", String(open));
@@ -28250,11 +28670,15 @@
     });
     $("arrangeObjects").onchange = action(async () => {
       const input = $("arrangeObjects");
-      const commands = input.selectedOptions[0].parentElement.id;
-      const isStacking = commands === "stackCommands";
-      const mode = input.value;
+      const option = input.selectedOptions[0];
       input.value = "";
-      if (!mode || input.disabled) return;
+      if (!input.disabled) await arrangeSelection(option);
+    });
+    async function arrangeSelection(option) {
+      if (!option.value || option.disabled) return;
+      const commands = option.parentElement.id;
+      const isStacking = commands === "stackCommands";
+      const mode = option.value;
       const id = state.deck.slides[page].id;
       const groupId = selectedGroup;
       const selectedIds = isStacking
@@ -28296,7 +28720,7 @@
         objects: selectedIds,
         [isStacking ? "zorder" : operation]: mode,
       });
-    });
+    }
     $("removeObject").onclick = action(async () => {
       const object = selected;
       if (!object) return;
@@ -32932,6 +33356,7 @@
       showPage(next);
       $("pages").children[next].focus();
     };
+    /* AAW_EMBED_OBJECT_EFFECTS */
     /* AAW_EMBED_TABLE_TOOLS */
     /* AAW_EMBED_HOME_RIBBON */
     installPresentationOverlays();
@@ -33058,8 +33483,25 @@
       editorRoot.querySelector(":scope > header").hidden = true;
       layout.before(slideToolbar);
       installHomeRibbon();
+      const fold = $("foldRibbon");
+      fold.onclick = () => {
+        closeRibbonMenus();
+        const collapsed = slideToolbar.toggleAttribute("data-collapsed");
+        fold.setAttribute("aria-expanded", String(!collapsed));
+        fold.ariaLabel = fold.dataset.hint = collapsed ? "展开功能区" : "收起功能区";
+      };
       installSelectionTools();
       installInspector();
+    }
+    if (desktopOrigin !== null) {
+      if (readOnly) {
+        const button = $("desktopToolbar").content.querySelector("#homeFind").cloneNode(false);
+        button.setAttribute("aria-label", "查找");
+        button.dataset.hint = "查找 (Ctrl+F)";
+        button.append(ribbonIcon("search"));
+        $("startSlideshow").before(button);
+      }
+      installDocumentFind();
     }
     const toolCategories = [...slideToolbar.querySelectorAll("[data-tools]")];
     const toolbarTabs = slideToolbar.querySelector(".toolbar-tabs");
@@ -33078,7 +33520,10 @@
           category.tabIndex = active ? 0 : -1;
           $(category.dataset.tools).toggleAttribute("data-current-tool-group", active);
         }
-        if (desktopEditing) moveSelectionMarker(toolbarTabs, true);
+        if (desktopEditing) {
+          placeTableHistory();
+          moveSelectionMarker(toolbarTabs, true);
+        }
         selectedToolRow().scrollLeft = 0;
         updateToolScroll();
       };
@@ -35349,6 +35794,7 @@
           path: target?.path ?? "/slide[" + (page + 1) + "]",
           version: target?.version ?? state.orderVersion,
           table: {
+            styleId: desktopEditing ? "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}" : undefined,
             ...clipboard,
             rows,
             cols,
@@ -35486,10 +35932,12 @@
     );
     $("mediaFile").onchange = action(() => uploadObject($("mediaFile"), true));
     async function change(op) {
-      receive(await cmd(op));
+      const result = await cmd(op);
+      receive(result);
       render();
       const s = objects(state.deck.slides[page]).find((x) => x.id === selected);
       if (s) select(s, !s.cell);
+      return result;
     }
     $("compare").hidden = !(/* AAW_HAS_REFERENCE */ false);
     $("compare").onclick = action(async () => {

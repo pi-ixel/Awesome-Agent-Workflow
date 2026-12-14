@@ -1,0 +1,459 @@
+/* global state */
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+// 使用 3×3 表格、含合并格与上层文本框的「表格交互体验」，或 20×10 拖选样本。
+module.exports = async ({ frame, page, work, digest, initial, cli }) => {
+  page.setDefaultTimeout(7000);
+  const failures = [];
+  page.on("pageerror", (e) => {
+    failures.push(e.message);
+    console.error(e.message);
+  });
+  const cells = frame.locator("#canvas .table-cell");
+  const body = frame.locator("body");
+  const panel = frame.locator("#tableEditor");
+  const shortcuts = frame.locator("#selectionTools");
+  const bar = frame.locator("#tableDesignTools");
+  const layout = frame.locator("#tableLayoutTools");
+  const rev = () => body.evaluate(() => state.rev);
+  const selected = () => frame.locator("#canvas .table-cell.selected").count();
+  const at = (row, col) =>
+    cells.locator(
+      "xpath=self::*[contains(@data-object-id,'/cell[" +
+        row +
+        "," +
+        col +
+        "]')]",
+    );
+  const table = () => body.evaluate(() => state.deck.slides[0].tables[0]);
+  const press = async (cell) => {
+    await cell.click();
+    if (await cell.locator("[data-inline-text]").count())
+      await page.keyboard.press("Escape");
+  };
+  const commit = async (execute) => {
+    const start = await rev();
+    await execute();
+    await body.evaluate(async (_, start) => {
+      for (
+        let i = 0;
+        i < 200 &&
+        state.rev === start &&
+        !document.getElementById("notice").textContent;
+        i++
+      )
+        await new Promise(requestAnimationFrame);
+    }, start);
+    assert.equal(
+      await rev(),
+      start + 1,
+      await frame.locator("#notice").textContent(),
+    );
+  };
+  const undo = () => commit(() => page.keyboard.press("Control+z"));
+  const tab = (name) => frame.locator('[data-tools="' + name + '"]').click();
+  const click = (root, label) =>
+    root.getByRole("button", { name: label, exact: true }).click();
+  await cells.first().waitFor();
+  const count = await cells.count();
+  console.log({ work, count });
+  await press(cells.first());
+  if (count === 8) {
+    await page.setViewportSize({ width: 1800, height: 920 });
+    await page.locator("iframe").evaluate((i) => (i.width = "1700"));
+    assert.equal(await panel.isVisible(), false);
+    const roots = () => body.evaluate(() => state.deck.slides[0].roots);
+    const old = await roots();
+    await tab("tableLayoutTools");
+    await commit(() => click(layout, "上移一层"));
+    assert.deepEqual(await roots(), old.slice().reverse());
+    await commit(() => click(layout, "下移一层"));
+    assert.deepEqual(await roots(), old);
+    await press(at(2, 1));
+    await at(2, 3).click({ modifiers: ["Shift"] });
+    assert.equal(await selected(), 3);
+    await page.evaluate(() => {
+      window.addEventListener("message", (event) => {
+        const iframe = document.querySelector("iframe");
+        const message = event.data;
+        if (
+          iframe.contentWindow !== event.source ||
+          message?.kind !== "aaw:presentation:context-menu"
+        )
+          return;
+        const next = message.entries.find(
+          (entry) => entry.id === "afterRow" && !entry.disabled,
+        );
+        if (next)
+          event.source.postMessage(
+            {
+              kind: "aaw:presentation:context-action",
+              id: message.id,
+              command: next.id,
+            },
+            event.origin,
+          );
+      });
+    });
+    await commit(() => at(2, 2).click({ button: "right" }));
+    assert.equal((await table()).rows.length, 4);
+    await undo();
+    assert.equal((await table()).rows.length, 3);
+    await press(at(1, 3));
+    await at(3, 3).click({ modifiers: ["Shift"] });
+    assert.equal(await selected(), 3);
+    assert.equal(await shortcuts.locator("[data-table-command^=delete]").count(),0);
+    assert.ok(await shortcuts.locator('[data-table-shortcut="merge"]').isEnabled());
+    assert.equal(digest(), initial);
+    assert.deepEqual(failures, []);
+    return;
+  }
+  if (count === 200) {
+    // 样本的自动行高会把末行挤出幻灯片。先用真实字体命令将整表放回页面。
+    await page.setViewportSize({ width: 1800, height: 920 });
+    await page.locator("iframe").evaluate((i) => (i.width = "1700"));
+    await tab("tableLayoutTools");
+    await click(layout, "更多表格操作");
+    await click(layout, "选择表格");
+    assert.equal(await selected(), 200);
+    await tab("tableDesignTools");
+    const size = bar.locator("#homeFontSize");
+    await size.fill("9");
+    await commit(() => size.press("Enter"));
+    await tab("tableLayoutTools");
+    await frame.locator("#footerInspector").click();
+    await frame.locator('[data-inspector-panel="frame"]').click();
+    const height = frame.locator("#tableFrameControls").getByLabel("高度（厘米）");
+    await height.fill("15");
+    await commit(() => height.press("Enter"));
+    await frame.locator("#closeInspector").click();
+    await press(cells.first());
+    const a = await cells.first().boundingBox(),
+      b = await cells.last().boundingBox();
+    const canvas = await frame.locator("#canvas").boundingBox();
+    assert.ok(
+      b.y + b.height / 2 < canvas.y + canvas.height,
+      JSON.stringify({ a, b, canvas, bounds: (await table()).bounds }),
+    );
+    const before = await rev();
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    const trace = await body.evaluateHandle(() => {
+      const canvas = document.getElementById("canvas");
+      const x = { frames: [], rebuilds: 0 };
+      const observer = new MutationObserver((records) => {
+        x.rebuilds += records.length;
+      });
+      observer.observe(canvas, { childList: true });
+      let last;
+      const track = (t) => {
+        if (last) x.frames.push(t - last);
+        last = t;
+        x.id = requestAnimationFrame(track);
+      };
+      x.id = requestAnimationFrame(track);
+      return () => {
+        cancelAnimationFrame(x.id);
+        observer.disconnect();
+        return x;
+      };
+    });
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 65 });
+    await page.mouse.up();
+    const { frames, rebuilds } = await trace.evaluate((stop) => stop());
+    await trace.dispose();
+    assert.equal(rebuilds, 0);
+    assert.equal(await selected(), 200);
+    assert.equal(await rev(), before);
+    assert.ok(frames.length > 1);
+    console.log({
+      frames: frames.length,
+      p95: frames.sort((x, y) => x - y)[Math.floor(frames.length * 0.95)],
+      max: Math.max(...frames),
+      rebuilds,
+    });
+    await tab("tableDesignTools");
+    await commit(() => bar.locator('[data-table-flag="firstRow"]').click());
+    await undo();
+    assert.equal(await rev(), before + 2);
+    assert.equal(digest(), initial);
+    assert.deepEqual(failures, []);
+    return;
+  }
+  assert.equal(count, 9);
+  await at(3,3).click({ modifiers: ["Shift"] });
+  await tab("tableLayoutTools");
+  await click(layout, "删除");
+  const deletes = layout.locator("#tableDeleteMenu [data-table-command]");
+  assert.deepEqual(await deletes.allTextContents(), ["删除表格"]);
+  await page.keyboard.press("Escape");
+  await press(at(1,1));
+  if (!(await panel.isVisible()))
+    await frame.locator("#footerInspector").click();
+  await panel.waitFor();
+  assert.equal(
+    await frame.locator('[data-inspector-kind="shape"]').innerText(),
+    "形状",
+  );
+  assert.equal(await panel.locator("[data-table-command]").count(), 0);
+  const edgeMap = panel.locator(".table-border-choices");
+  assert.equal(await edgeMap.locator("button").count(), 10);
+  assert.equal(await edgeMap.locator("button:disabled").count(), 3);
+  await page.screenshot({ path: path.join(work, "table-properties.png") });
+  await tab("tableLayoutTools");
+  const margins = frame.locator("#tableMarginsMenu");
+  await click(layout, "单元格边距");
+  const top = margins.getByLabel("上边距 (pt)", { exact: true });
+  await top.fill("7.2");
+  await commit(() => click(margins, "应用边距"));
+  await at(2, 2).click({ modifiers: ["Shift"] });
+  assert.equal(await selected(), 4);
+  await click(layout, "单元格边距");
+  assert.equal(await top.inputValue(), "");
+  await margins.getByLabel("左边距 (pt)", { exact: true }).fill("8.1");
+  await commit(() => click(margins, "应用边距"));
+  const rows = (await table()).rows;
+  assert.equal(rows[0][0].cell.padding[0], 9.6);
+  assert.equal(rows[1][1].cell.padding[0], 4.8);
+  assert.equal(rows[1][1].cell.padding[3], 10.8);
+  assert.equal(await selected(), 4);
+  assert.equal(await edgeMap.locator("button:disabled").count(), 0);
+  const ink = await body.evaluate(() => state.deck.themes[state.deck.slides[0].theme]?.colors?.dk1 ?? "#000000");
+  await commit(() => click(edgeMap, "上边框"));
+  assert.equal((await table()).rows[0][0].cell.border_colors.top[0].toUpperCase(), ink.toUpperCase());
+  await undo();
+  assert.equal((await table()).rows[0][0].cell.border_colors.top[0].toUpperCase(), "#FFFFFF");
+  await press(at(1, 1));
+  await at(2, 2).click({ modifiers: ["Shift"] });
+  await commit(() => panel.locator('[data-border-kind="all"]').click());
+  const painted = (await table()).rows;
+  for (const [row, col, side] of [
+    [0, 0, "top"],
+    [1, 1, "left"],
+    [1, 2, "left"],
+    [2, 0, "top"],
+  ])
+    assert.equal(
+      painted[row][col].cell.border_colors[side][0].toUpperCase(),
+      ink.toUpperCase(),
+    );
+  await commit(() => panel.locator('[data-border-kind="none"]').click());
+  assert.equal((await table()).rows[1][2].cell.border_colors?.left, undefined);
+  await undo();
+  assert.ok((await table()).rows[1][2].cell.border_colors?.left);
+  await frame.locator("#closeInspector").click();
+  await press(at(1, 1));
+  await at(2, 2).click({ modifiers: ["Shift"] });
+  await tab("tableDesignTools");
+  assert.equal(await bar.locator("[data-table-flag]").count(), 6);
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await page.locator("iframe").evaluate((i) => (i.width = "1700"));
+  await bar.locator("#homeFontFields").waitFor();
+  const start = await rev();
+  await page.screenshot({ path: path.join(work, "table-style.png") });
+  await bar.locator(".table-gallery-strip button").first().hover();
+  await frame.locator("[data-table-preview]").first().waitFor();
+  assert.equal(await frame.locator("[data-table-preview]").count(), 9);
+  await bar.locator("[data-table-flag]").first().hover();
+  await frame.locator("[data-table-preview]").first().waitFor({state:"detached"});
+  assert.equal(await frame.locator("[data-table-preview]").count(), 0);
+  assert.equal(await rev(), start);
+  await click(bar, "表格样式");
+  assert.equal(await frame.locator(".table-style-gallery button[data-style-id]").count(), 74);
+  await page.keyboard.press("Escape");
+  await click(bar, "选择填充颜色");
+  await commit(() =>
+    frame.locator('#tableColorMenu [aria-label="#FFC000"]').first().click(),
+  );
+  assert.equal(
+    (await table()).rows[1][1].cell.fill_style.color.toUpperCase(),
+    "#FFC000",
+  );
+  assert.equal(await selected(), 4);
+  await commit(() => click(bar, "粗体"));
+  const bold = (await table()).rows;
+  assert.equal(bold[0][0].cell.bold, bold[1][1].cell.bold);
+  await commit(() => click(bar, "右对齐"));
+  assert.equal((await table()).rows[1][1].cell.align, "r");
+  assert.equal(await selected(), 4);
+  await tab("tableLayoutTools");
+  const fold = frame.locator("#foldRibbon");
+  await fold.click();
+  assert.equal(await layout.isVisible(),false);
+  assert.ok(await frame.locator("#homeFind").isVisible());
+  await fold.click();
+  assert.ok(await layout.isVisible());
+  const width = layout.getByLabel("列宽（厘米）");
+  await width.focus();
+  await width.fill("4.1234");
+  assert.equal(await width.inputValue(), "4.1234");
+  await commit(() => width.press("Enter"));
+  assert.equal(await width.inputValue(), "4.12");
+  await width.focus();
+  assert.equal(await width.inputValue(), "4.1234");
+  await width.press("ArrowUp");
+  await commit(() => width.press("Enter"));
+  assert.equal(await width.inputValue(), "4.22");
+  await width.focus();
+  assert.equal(await width.inputValue(), "4.2234");
+  await width.blur();
+  await page.screenshot({ path: path.join(work, "table-layout.png") });
+  await click(shortcuts, "垂直对齐");
+  await commit(() => click(frame.locator("#tableVerticalMenu"), "垂直居中"));
+  assert.equal((await table()).rows[1][1].cell.anchor, "ctr");
+  await click(layout, "文字方向");
+  await commit(() => frame.locator('#tableDirectionMenu [data-orientation="vert270"]').click());
+  assert.equal((await table()).rows[1][1].cell.orientation, "vert270");
+  await undo();
+  await press(at(1, 1));
+  await at(2, 2).click({ modifiers: ["Shift"] });
+  await commit(() => click(layout, "合并单元格"));
+  assert.equal(await cells.count(), 6);
+  await tab("tableDesignTools");
+  const penRev = await rev();
+  const dash = bar.getByLabel("画笔线型", {exact:true});
+  const weight = bar.getByLabel("画笔粗细（磅）", {exact:true});
+  assert.equal(await dash.locator("option svg").count(), 8);
+  assert.equal(await weight.locator("option svg").count(), 7);
+  assert.equal(await weight.inputValue(), "0.75");
+  for (const [picker,min] of [[dash,40],[weight,12]]) {
+    const preview = await picker.locator("selectedcontent svg").boundingBox();
+    assert.ok(preview?.width >= min, "收起的边框画笔应显示线段");
+  }
+  await dash.selectOption("lgDash");
+  await weight.selectOption("2.25");
+  await click(shortcuts, "选择边框颜色");
+  await frame.locator('#floatLineMenu [aria-label="#FFC000"]').first().click();
+  assert.equal(await rev(), penRev);
+  await click(bar, "边框范围");
+  const buttons = bar.locator("#tableBordersMenu [data-border-kind]");
+  assert.equal(await buttons.count(), 10);
+  const boxes = await buttons.evaluateAll(nodes => nodes.map(n => Math.round(n.getBoundingClientRect().top)));
+  assert.equal(new Set(boxes).size, 2);
+  await commit(() => bar.locator('[data-border-kind="right"]').click());
+  const right = (await table()).rows[0][0].cell.border_strokes.right;
+  assert.equal(right.dash, "lgDash");
+  assert.equal(right.width, 3);
+  await undo();
+  await press(at(1,1));
+  await tab("tableDesignTools");
+  await commit(() => click(bar, "边框线"));
+  const mergedRows = (await table()).rows;
+  for (const row of [0, 1])
+    assert.equal(
+      mergedRows[row][2].cell.border_colors.left[0].toUpperCase(),
+      "#FFC000",
+    );
+  await tab("tableLayoutTools");
+  assert.equal(
+    await shortcuts.locator('[data-table-shortcut="split"]').count(),
+    1,
+  );
+  await commit(() =>
+    shortcuts.locator('[data-table-shortcut="split"]').click(),
+  );
+  assert.equal(await cells.count(), 9);
+  await commit(() =>
+    layout.locator('[data-table-command="afterColumn"]').click(),
+  );
+  assert.equal((await table()).rows[0].length, 4);
+  await undo();
+  assert.equal((await table()).rows[0].length, 3);
+  for (const [key, axis] of [
+    ["beforeRow", "Row"],
+    ["afterRow", "Row"],
+    ["beforeColumn", "Column"],
+    ["afterColumn", "Column"],
+  ]) {
+    await press(at(2, 2));
+    await commit(() =>
+      layout.locator('[data-table-command="' + key + '"]').click(),
+    );
+    assert.equal(await cells.count(), 12);
+    await click(layout, "删除");
+    await commit(() =>
+      layout.locator('[data-table-command="delete' + axis + '"]').click(),
+    );
+    assert.equal(await cells.count(), 9);
+    await undo();
+    await undo();
+  }
+  assert.equal(digest(), initial);
+  assert.deepEqual(failures, []);
+  await page.screenshot({ path: path.join(work, "table-panels.png") });
+  await tab("tableDesignTools");
+  const full = await bar.boundingBox();
+  const strip = bar.locator(".table-gallery-strip");
+  const fullWidth = (await strip.boundingBox()).width;
+  await page.locator("iframe").evaluate((i) => (i.width = "1250"));
+  await page.waitForFunction(
+    () => document.querySelector("iframe").clientWidth === 1250,
+  );
+  await bar.evaluate(
+    () =>
+      new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r())),
+      ),
+  );
+  assert.ok(
+    (await strip.boundingBox())?.width < fullWidth || (await strip.isHidden()),
+  );
+  await page.locator("iframe").evaluate((i) => (i.width = "680"));
+  await bar.getByText("更多", { exact: true }).waitFor();
+  assert.equal((await bar.boundingBox()).height, full.height);
+  await click(bar, "更多");
+  await frame.locator("#tableDesignToolsMore #homeFontFields").waitFor();
+  await page.keyboard.press("Escape");
+  await tab("startTools");
+  assert.equal(
+    await frame.locator("#tableDesignToolsMore #homeFontFields").count(),
+    0,
+  );
+  assert.equal(digest(), initial);
+  assert.deepEqual(failures, []);
+  const previous = (await table()).rows;
+  await frame.locator("#save").click();
+  await frame
+    .locator("#info")
+    .filter({ hasText: "已保存" })
+    .waitFor({ state: "attached" });
+  assert.notEqual(digest(), initial);
+  await page.reload();
+  await cells.first().waitFor();
+  const reopened = (await table()).rows;
+  for (const [index, row] of previous.entries())
+    for (const [column, expected] of row.entries()) {
+      const actual = reopened[index][column];
+      assert.equal(actual.text, expected.text);
+      for (const key of [
+        "padding",
+        "align",
+        "anchor",
+        "bold",
+        "border_colors",
+        "border_strokes",
+        "fill_style",
+      ])
+        assert.deepEqual(
+          actual.cell[key],
+          expected.cell[key],
+          key + " " + index + "," + column,
+        );
+    }
+  // 同一文稿中经 CLI 写入底边，核对范围、磅值、版本和失败回滚。
+  const target = "/slide[1]/table[1]";
+  const before = await cli("get", target);
+  const change = () => cli("table-edit", target, "--expect-version", String(before.structure_version),
+    "--edit", JSON.stringify({kind:"setBorders",area:[3,1,1,2],range:"bottom",color:"#215A96",widthPt:3,dash:"dashDot"}));
+  await change();
+  const after = await cli("get", target);
+  assert.equal(after.rows[2][0].cell.border_colors.bottom[0], "#215A96");
+  assert.equal(after.rows[2][1].cell.border_strokes.bottom.width, 4);
+  assert.equal(after.rows[2][1].cell.border_strokes.bottom.dash, "dashDot");
+  assert.deepEqual(after.rows[2][2].cell.border_colors, before.rows[2][2].cell.border_colors);
+  const saved = digest();
+  await assert.rejects(change());
+  assert.equal(digest(), saved);
+  assert.deepEqual(failures, []);
+};
