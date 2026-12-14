@@ -1,0 +1,33 @@
+name: Desktop Node dependencies
+description: 根据依赖清单和工具链复用安装结果
+inputs:
+  save:
+    description: 只由每个平台的一个检查作业保存依赖
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: "24"
+        package-manager-cache: false
+    - id: inputs
+      shell: bash
+      working-directory: desktop
+      run: echo "key=$(node scripts/ci-node/key.mjs)-$(npm --version)" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: desktop/node_modules
+        key: desktop-npm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.key }}-${{ hashFiles('.npmrc', 'desktop/.npmrc', 'desktop/scripts/ci-node/**') }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: desktop
+      run: npm ci --prefer-offline --no-fund
+    - if: >-
+        inputs.save == 'true' && steps.cache.outputs.cache-hit != 'true' &&
+        (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'))
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: desktop/node_modules
+        key: ${{ steps.cache.outputs.cache-primary-key }}

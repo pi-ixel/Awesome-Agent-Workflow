@@ -35,12 +35,21 @@ const executable = build.stdout
 if (!executable)
   throw new Error("Cargo did not report the native test executable");
 
-// These tests use their own process table or temporary directories. Run them
-// alongside the remaining suite while preserving serial execution in both groups.
-const isolatedTests = [
-  "acp_process::tests::page_reload_reclaims_only_its_old_processes",
-  "codeagent_delete::tests::refuses_reparse_directories_and_a_live_external_session",
-  "session_snapshots::deletion_tests::migration_streams_a_100_mib_history_and_preserves_other_sessions",
+// 慢用例只操作自己的子进程、临时目录或回环端口。各组独立进程并行，组内串行。
+const isolatedGroups = [
+  [
+    "acp_process::tests::page_reload_reclaims_only_its_old_processes",
+    "codeagent_delete::tests::refuses_reparse_directories_and_a_live_external_session",
+  ],
+  [
+    "session_snapshots::deletion_tests::migration_streams_a_100_mib_history_and_preserves_other_sessions",
+    "resource_monitor::tests::",
+  ],
+  [
+    "notification_links::windows_relay::tests::",
+    "panel_git::tests::",
+    "mcp_management::stdio_probe::tests::",
+  ],
 ];
 
 function runTests(args) {
@@ -58,8 +67,13 @@ function runTests(args) {
   });
 }
 
-const results = await Promise.all([
-  runTests(["--exact", ...isolatedTests]),
-  runTests(isolatedTests.flatMap((test) => ["--skip", test])),
-]);
+// libtest 按子串匹配。每组排除已分配的过滤条件，最后一组接收所有剩余用例。
+const runs = [];
+const exclusions = [];
+for (const group of isolatedGroups) {
+  runs.push(runTests([...group, ...exclusions]));
+  for (const filter of group) exclusions.push("--skip", filter);
+}
+runs.push(runTests(exclusions));
+const results = await Promise.all(runs);
 if (results.includes(false)) process.exitCode = 1;
