@@ -67,7 +67,19 @@ fn continuing_a_stopped_run_adopts_the_result_submitted_before_the_stop() {
     let snapshot = next(&rx, |v| v["id"] == 3);
     assert_eq!(snapshot["result"]["retries"], json!([{"siteId":"work","ordinal":1,"resume":true}]), "{snapshot}");
 
-    writeln!(input, "{}", json!({"id":4,"method":"resume","params":{"cwd":cwd,"runId":run,"command":command,"mcpServers":[]}})).unwrap();
+    // 目录只是写法不同时照样找得到这次运行（Windows 忽略大小写与斜杠）。
+    let reopened = if cfg!(windows) { cwd.replace('\\', "/").to_lowercase() } else { cwd.to_owned() };
+    for (id, method) in [(40, "list"), (41, "session-links")] {
+        writeln!(input, "{}", json!({"id":id,"method":method,"params":{"cwd":reopened}})).unwrap();
+        let listed = next(&rx, |v| v["id"] == id);
+        assert_eq!(listed["result"].as_array().map(Vec::len), Some(1), "{listed}");
+    }
+    // 启动命令变了（同一个 Agent 换了安装位置）也能继续；不知道是哪个 Agent 时先由人确认。
+    let relocated = json!(["python", "-X", "utf8", fake.to_str().unwrap()]);
+    writeln!(input, "{}", json!({"id":42,"method":"resume","params":{"cwd":reopened,"runId":run,"command":relocated,"mcpServers":[],"agentUnconfirmed":true}})).unwrap();
+    let unconfirmed = next(&rx, |v| v["id"] == 42);
+    assert!(unconfirmed["error"].to_string().contains("RUN_AGENT_UNCONFIRMED"), "{unconfirmed}");
+    writeln!(input, "{}", json!({"id":4,"method":"resume","params":{"cwd":reopened,"runId":run,"command":relocated,"mcpServers":[]}})).unwrap();
     let resumed = next(&rx, |v| v["id"] == 4);
     assert!(resumed.get("error").is_none(), "{resumed}");
     let settled = next(&rx, |v| v["event"]["type"] == "run-settled" || v["event"]["type"] == "run-error");

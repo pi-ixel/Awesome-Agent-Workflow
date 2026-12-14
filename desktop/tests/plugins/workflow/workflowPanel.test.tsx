@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkflowPanel } from "../../../src/plugins/workflow/ui/WorkflowPanel.tsx";
 import type { CanvasSnapshot, RunSummary, WorkflowCatalog } from "../../../src/plugins/workflow/types.ts";
@@ -238,4 +238,19 @@ it("shows one service-exit banner with the tail of the diagnostics log", async (
   // 引擎已自动重启并连上：提示收起，不再让人点「重试」。
   act(() => fake.emit({ type: "service-reconnected", runId: "" }));
   expect(screen.queryByText("工作流服务意外退出（退出码 1）。")).toBeNull();
+});
+
+it("asks before continuing an old run whose agent was never recorded", async () => {
+  const fake = fakeWorkflowService();
+  const stopped: RunSummary = { ...run, status: "stopped" };
+  fake.setRuns([stopped]);
+  fake.setSnapshot("run-1", { ...linkedSnapshot([]), run: stopped, active: false, hasLease: false });
+  const resume = vi.spyOn(fake.service, "resume").mockRejectedValueOnce(new Error("RUN_AGENT_UNCONFIRMED")).mockResolvedValue();
+  render(<WorkflowPanel service={fake.service} />);
+  fireEvent.click(await screen.findByRole("button", { name: "继续运行" }));
+  const confirm = within(await screen.findByRole("group", { name: "确认 Agent" }));
+  expect(resume).toHaveBeenLastCalledWith("run-1", undefined);
+  fireEvent.click(confirm.getByRole("button", { name: "继续运行" }));
+  await vi.waitFor(() => expect(resume).toHaveBeenLastCalledWith("run-1", { useCurrentAgent: true }));
+  expect(screen.queryByRole("group", { name: "确认 Agent" })).toBeNull();
 });

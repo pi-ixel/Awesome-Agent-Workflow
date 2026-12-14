@@ -67,10 +67,12 @@ fn controlled_run_uses_supervised_agents_and_real_scanner_process() {
     // one phase. Resume before scheduling, without assuming a phase count.
     assert_eq!(runtime.state().unwrap().stage, Stage::Running);
     drop(runtime);
-    let mut changed = config.clone();
-    changed.python = "other-python".into();
-    assert!(
-        matches!(Runtime::resume(Journal::open(&db_path).unwrap(),"r".into(),project_str.clone(),"resume-check".into(),changed,Arc::new(ControlledHost),Arc::new(support::InProcessHost::new())), Err(ref e) if e=="RUNTIME_CONFIGURATION_CHANGED")
+    // 续跑不比对启动配置：同一个 Agent 换了启动命令也能继续。
+    let mut relocated = config.clone();
+    relocated.command.insert(0, "relocated-agent".into());
+    drop(
+        Runtime::resume(Journal::open(&db_path).unwrap(), "r".into(), project_str.clone(), "resume-check".into(), relocated, Arc::new(ControlledHost), Arc::new(support::InProcessHost::new()))
+            .unwrap(),
     );
     let mut runtime = Runtime::resume(
         Journal::open(&db_path).unwrap(),

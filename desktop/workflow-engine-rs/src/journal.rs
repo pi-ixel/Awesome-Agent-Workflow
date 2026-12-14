@@ -10,6 +10,7 @@ use crate::{
         AffectedNode, CheckpointInfo, CleanupFile, CleanupProblem, InterventionPlan,
         InterventionRequest, IrreversibleNode,
     },
+    project_path::same_project,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -342,9 +343,16 @@ impl Journal {
 
     pub fn load_snapshot(&self, id: &str, project: &str) -> Result<RunSnapshot> {
         let text: Option<String> = self.db.query_row("SELECT s.snapshot FROM run_snapshots s JOIN runs r ON r.id=s.run_id WHERE r.id=?1 AND r.project=?2", params![id,project], |row| row.get(0)).optional().map_err(err)?;
-        let snapshot: RunSnapshot =
+        let mut snapshot: RunSnapshot =
             serde_json::from_str(&text.ok_or("RUN_SNAPSHOT_NOT_FOUND")?).map_err(err)?;
         snapshot.validate()?;
+        // 早先的记录把所属项目存成了只用于比较的小写写法；它会被当作真实路径打开，
+        // 读出时还原成运行记录里的原始目录。
+        if let Some(owner) = snapshot.desktop_owner.as_mut()
+            && same_project(&owner.project, project)
+        {
+            owner.project = project.to_owned();
+        }
         Ok(snapshot)
     }
 
@@ -364,7 +372,7 @@ impl Journal {
         ).map_err(err)?;
         let mut snapshot: RunSnapshot = serde_json::from_str(&raw).map_err(err)?;
         if let Some(existing) = snapshot.desktop_owner.as_ref() {
-            return if existing == &owner { Ok(()) } else { Err("RUN_PROJECT_MISMATCH".into()) };
+            return if existing.agent_id == owner.agent_id && same_project(&existing.project, &owner.project) { Ok(()) } else { Err("RUN_PROJECT_MISMATCH".into()) };
         }
         snapshot.desktop_owner = Some(owner);
         snapshot.validate()?;
@@ -811,6 +819,23 @@ impl Journal {
             )
             .map_err(err)
             .and_then(|info| Ok(RunInfo { spans: self.run_spans(id)?, ..info }))
+    }
+
+    /// 记录里属于这个目录的全部写法（Windows 上大小写、斜杠可能不同）。
+    pub fn project_spellings(&self, project: &str) -> Result<Vec<String>> {
+        Ok(self.projects()?.into_iter().filter(|stored| same_project(stored, project)).collect())
+    }
+
+    /// 这个目录的全部运行，带上各自记录里的目录写法；后续读取要用它。
+    pub fn list_runs_in_folder(&self, project: &str) -> Result<Vec<(String, String, Workflow)>> {
+        let mut runs = Vec::new();
+        for stored in self.project_spellings(project)? {
+            for (id, workflow) in self.list_runs(&stored)? {
+                runs.push((self.run_info(&id)?.updated_at, id, stored.clone(), workflow));
+            }
+        }
+        runs.sort_by_key(|run| std::cmp::Reverse(run.0));
+        Ok(runs.into_iter().map(|(_, id, stored, workflow)| (id, stored, workflow)).collect())
     }
 
     pub fn list_runs(&self, project: &str) -> Result<Vec<(String, Workflow)>> {
