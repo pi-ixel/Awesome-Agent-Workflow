@@ -17,7 +17,7 @@ uuid = { version = "1", features = ["v4"] }
 tiny_http = "0.12"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Graphics_GdiPlus", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Globalization", "Win32_Graphics_GdiPlus", "Win32_System_Com", "Win32_System_SystemInformation", "Win32_UI_Shell"] }
 
 [profile.release]
 opt-level = "z"

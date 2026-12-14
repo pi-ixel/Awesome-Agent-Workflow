@@ -1658,6 +1658,9 @@
       color: var(--editor-focus);
     }
     #homeFontChoices { --menu-width: min(258px, var(--editor-viewport-width) - 16px); }
+    #homeFontChoices .font-group { padding: 6px 8px; font-weight: 600; }
+    #homeFontChoices .ribbon-menu-item { display: flex; justify-content: space-between; gap: 6px; }
+    #homeFontChoices small { font-family: system-ui; opacity: .75; }
     #homeSizeChoices { --menu-width: min(96px, var(--editor-viewport-width) - 16px); }
     #homeSpacingMenu { --menu-width: min(152px, var(--editor-viewport-width) - 16px); }
     #homeSpacingDialog label, #homeCustomColorDialog label { display: block; margin-block: 8px; }
@@ -19393,6 +19396,7 @@
               if (layout) text.style.lineHeight = "1px";
               label.replaceChildren(text);
             }
+            if (interactive) text.dataset.fontPreviewRun = "";
             plainText = text;
             renderRunText(text, text.textContent, run);
             paintRunTypography(text, run, s.size, d.width);
@@ -26545,7 +26549,7 @@
       summary.textContent = title;
       const fields = document.createElement("div");
       fields.className = "run-style-fields";
-      const presets = runs.map((run) => runStyleValues(shape, run));
+      const presets = runs.map((run) => ({ ...runStyleValues(shape, run), font: runFontLabel(shape, run) }));
       const controls = new Map();
       for (const [key, title, type, limits, choices] of [
         ["font", "字体", "text"],
@@ -26786,7 +26790,9 @@
           style.highlight = color;
         }
         if (!Object.keys(style).length) return;
+        if (style.font) style.font = familyOf(style.font)?.name ?? style.font;
         await commit(style);
+        if (style.font) await recordFont(style.font);
       });
       details.append(summary, fields, gradientFields, patternFields, apply);
       return details;

@@ -48,6 +48,7 @@ fn font_catalogue_reads_slide_theme_and_embedded_family_names() -> Result<()> {
     for (name, xml) in [
         ("ppt/slides/slide1.xml", r#"<slide><latin typeface="Arial"/><ea typeface="微软雅黑"/><latin typeface="+mn-lt"/></slide>"#),
         ("ppt/theme/theme1.xml", r#"<theme><font typeface="맑은 고딕"/><font typeface="Arial"/><font typeface=""/></theme>"#),
+        ("ppt/theme/theme2.xml", r#"<a:majorFont xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:font script="Thai" typeface="Unused theme fallback"/></a:majorFont>"#),
         ("ppt/presentation.xml", r#"<presentation><font typeface="Embedded Family"/></presentation>"#),
         ("docProps/core.xml", r#"<properties typeface="not a document font"/>"#),
     ] {
@@ -5475,6 +5476,31 @@ fn find_edit_combines_replacement_and_style_without_restyling_unmatched_text() -
             ("尾", false, true, None),
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn font_mixed_script_edits_survive_save_and_reopen() -> Result<()> {
+    let temp = fixture_with(
+        r#"<sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><cNvPr id="7"/><off x="0" y="0"/><ext cx="100" cy="100"/><p:txBody>
+        <a:p><a:r><a:rPr><a:latin typeface="Calibri"/><a:ea typeface="Old EA"/><a:cs typeface="Missing CS"/></a:rPr><a:t>你好AB</a:t></a:r></a:p>
+        </p:txBody></sp>"#,
+    )?;
+    let path = temp.path().join("demo.pptx");
+    let id = "ppt/slides/x.xml#7";
+    let mut draft = Draft::open(&path)?;
+    for face in ["微软雅黑", "Arial"] {
+        let version = draft.shape(id)?.version;
+        draft.format_range(id, None, 0..4, version, document::RunStyle {
+            font: Some(face.into()), ..Default::default()
+        }, "用户")?;
+    }
+    draft.save()?;
+    let native = Draft::open(&path)?;
+    let flow = native.shape(id)?.flow_paragraphs();
+    let run = &flow[0].runs[0];
+    assert_eq!(run.font.as_deref(), Some("Arial"));
+    assert_eq!(run.script_fonts, [Some("微软雅黑".into()), Some("Missing CS".into())]);
     Ok(())
 }
 

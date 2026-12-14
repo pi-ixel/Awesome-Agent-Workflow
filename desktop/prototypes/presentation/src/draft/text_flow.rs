@@ -940,8 +940,21 @@ pub(super) fn apply_run_style(
             "字体名称无效"
         );
         item.font = Some(font.clone());
-        item.script_fonts = [None, None];
+        let [_, east, complex] = crate::fonts::slots(&font, &item.text);
+        for (index, enabled) in [east, complex].into_iter().enumerate() {
+            if enabled {
+                item.script_fonts[index] = Some(font.clone());
+                overrides.script_fonts[index] = Some(font.clone());
+            }
+        }
         overrides.font = Some(font);
+    }
+    for (index, face) in style.script_fonts.into_iter().enumerate() {
+        if let Some(face) = face {
+            ensure!(!face.is_empty() && crate::pptx::theme::font(&face).is_some(), "字体名称无效");
+            item.script_fonts[index] = Some(face.clone());
+            overrides.script_fonts[index] = Some(face);
+        }
     }
     if let Some(size) = style.size {
         ensure!((1. ..=4000.).contains(&size), "字号须在 1 到 4000 pt 之间");

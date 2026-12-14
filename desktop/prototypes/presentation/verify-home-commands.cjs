@@ -266,14 +266,21 @@ async function verifyHomeCommands({ main, editor, project, work }) {
   await expect(menu("homeFontSize")).toHaveValue("28");
   await button("选择字体").click();
   const fonts = menu("homeFontChoices");
-  await expect(fonts.getByRole("button", { name: "Iskoola Pota", exact: true })).toBeVisible();
+  await expect(fonts.getByText("所有字体", { exact: true })).toBeVisible();
   const unlistedFonts = await fonts.evaluate(async (element) => {
-    const { fonts } = await cmd({ op: "fontFamilies" });
-    const labels = new Set([...element.querySelectorAll("button")].map((node) => node.textContent.toLocaleLowerCase()));
-    return fonts.filter((name) => !labels.has(name.toLocaleLowerCase()));
+    const { fonts, installed } = await cmd({ op: "fontFamilies" });
+    const names = new Set([...element.querySelectorAll("button")].map((node) => node.dataset.family.toLowerCase()));
+    const aliases = new Map(installed.map((f) => [f.display.toLowerCase(), f.name]));
+    return [...fonts, ...installed.map((f) => f.name)].filter((name) =>
+      !names.has((aliases.get(name.toLowerCase()) ?? name).toLowerCase()));
   });
   assert.deepEqual(unlistedFonts, []);
-  await changes("PPTX 字体清单", () => menu("homeFontChoices").getByRole("button", { name: "Calibri", exact: true }).click());
+  const calibri = fonts.locator('button[data-family="Calibri"]').last();
+  const beforePreview = await canvas.evaluate(() => state.rev);
+  await calibri.hover();
+  await fonts.getByText("所有字体", { exact: true }).hover();
+  assert.equal(await canvas.evaluate(() => state.rev), beforePreview);
+  await changes("PPTX 字体清单", () => calibri.click());
   await expect(menu("homeFont")).toHaveValue("Calibri");
   await button("字体颜色").click();
   const color = menu("homeColorMenu");

@@ -3,6 +3,7 @@ mod architecture_tests;
 mod date_field;
 mod document;
 mod draft;
+mod fonts;
 mod playback;
 mod pptx;
 mod preset_shapes;
@@ -4270,6 +4271,27 @@ fn desktop_editor_origin(origin: &str) -> bool {
         })
 }
 
+fn recent_fonts(root: &Path) -> Vec<String> {
+    std::fs::read(root.join("recent-fonts.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn remember_font(root: &Path, name: &str) -> anyhow::Result<()> {
+    let Some(family) = fonts::find(name) else {
+        return Ok(());
+    };
+    let mut list = recent_fonts(root);
+    list.retain(|n| n != &family.name);
+    list.insert(0, family.name.clone());
+    list.truncate(10);
+    let file = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(file.as_file(), &list)?;
+    file.persist(root.join("recent-fonts.json"))?;
+    Ok(())
+}
+
 fn draft_directory(profile: PathBuf, read_only: bool) -> Result<PathBuf> {
     let directory = profile.join("AAW-Presentation-Lab").join("drafts");
     if read_only {
@@ -4931,7 +4953,12 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     json!({"unchanged":true})
                 } else if op == "fontFamilies" {
                     ensure!(human, "仅编辑器可以读取当前文稿字体");
-                    return Ok(json!({ "fonts": draft.font_families()? }));
+                    return Ok(json!({ "fonts": draft.font_families()?, "installed": fonts::installed(),
+                        "recent": recent_fonts(draft_root.parent().unwrap()) }));
+                } else if op == "rememberFont" {
+                    ensure!(human && !read_only, "仅编辑器可以记录字体");
+                    remember_font(draft_root.parent().unwrap(), v["name"].as_str().context("缺少字体")?)?;
+                    return Ok(json!({}));
                 } else if matches!(op.as_str(), "draftConflictDetails" | "restoreDraftConflict") {
                     ensure!(human, "仅用户可以查看和恢复旧草稿");
                     let id = Uuid::parse_str(v["id"].as_str().context("缺少旧草稿标识")?)?;

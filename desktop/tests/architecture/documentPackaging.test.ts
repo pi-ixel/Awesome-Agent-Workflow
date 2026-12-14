@@ -60,6 +60,24 @@ it("随 Rust 编辑器打包的内联脚本可以解析", () => {
   );
 });
 
+it("PPTX 字体选择共用系统字体目录和选区解析，预览不写入草稿", () => {
+  const source = (file: string) =>
+    readFileSync(`prototypes/presentation/src/${file}`, "utf8");
+  const ribbon = source("home-ribbon.js");
+  const editor = source("editor.html");
+  expect(source("main.rs")).toContain("fonts::installed()");
+  expect(source("draft/text_flow.rs")).toContain("crate::fonts::slots(");
+  expect(source("pptx/rich_text.rs")).toContain("edits.script_fonts");
+  expect(editor).toContain("runFontLabel(shape, run)");
+  expect(ribbon).toContain("runFontLabel(target.shape, run");
+  expect(ribbon).not.toContain("for (const common of [");
+  const preview = ribbon
+    .split("function preview(family)")[1]
+    ?.split("function chooseFont")[0];
+  expect(preview).toContain("renderRunText(");
+  expect(preview).not.toMatch(/\b(?:cmd|change|commit|format|recordFont)\(/);
+});
+
 it("独立 PPTX 编辑器使用 Desktop 控件 token，功能区命令与选区批注共用浮层样式", () => {
   const editor = readFileSync(
     "prototypes/presentation/src/editor.html",
