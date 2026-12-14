@@ -16,7 +16,7 @@ export function createRuntime(): AgentRuntimeService {
   }
   function resolve(agentId: string, source?: string) {
     assertOpen();
-    if (source) {
+    if (source !== undefined) {
       const provider = providers.get(source);
       if (!provider || provider.supports?.(agentId) === false)
         throw new Error("原会话运行方式不可用");
@@ -77,18 +77,30 @@ export function createRuntime(): AgentRuntimeService {
       if (active !== target) throw new Error("Agent 已切换");
       await target.prepare(adapter, key, paths);
     },
-    async prepareSwitch(adapter, paths, notify) {
-      const target = resolve(adapter.id).service.protocol;
-      const revision = await target.prepareSwitch(adapter, paths, notify);
+    async prepareSwitch(adapter, paths, notify, runtimeId) {
+      const provider = resolve(adapter.id, runtimeId);
+      const target = provider.service.protocol;
+      const revision = await target.prepareSwitch(
+        adapter,
+        paths,
+        notify,
+        runtimeId,
+      );
+      if (stopping || providers.get(provider.id) !== provider) {
+        await target.abortSwitch(revision);
+        throw new Error("切换已失效");
+      }
       switches.set(++nextRevision, { target, revision });
       return nextRevision;
     },
-    async commitSwitch(id) {
+    async commitSwitch(id, commitPreference) {
       const candidate = switches.get(id);
       if (!candidate) throw new Error("切换已失效");
       await candidate.target.commitSwitch(candidate.revision);
       assertOpen();
       if (!switches.has(id)) throw new Error("切换已失效");
+      // 先确认目标可用，再同步保存选择并发布前台入口。写入失败时不替换原入口。
+      commitPreference?.();
       active = candidate.target;
       switches.delete(id);
     },

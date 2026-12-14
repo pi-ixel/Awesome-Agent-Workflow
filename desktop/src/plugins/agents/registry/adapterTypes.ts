@@ -4,8 +4,11 @@ import type { AcpDiagnosticPrivacy } from "../../../contracts/acp/diagnosticPriv
 import type { SkillProvider } from "../../host/types.ts";
 import type { AcpDialect, AgentDialectHooks } from "../../acpRuntime/types.ts";
 import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
-import type { AgentSettingsData } from "../configuration/types.ts";
-import type { AgentExecutableConfiguration } from "../configuration/types.ts";
+import type {
+  AgentExecutableConfiguration,
+  AgentRuntimeMode,
+  AgentSettingsData,
+} from "../configuration/types.ts";
 import type { SkillInstallation, SkillPackageManager } from "../../skills/types.ts";
 import type { AcpProxyPolicy, HostAgentCommands, HostCommands } from "../../host/types.ts";
 import type { HostArchiveFiles } from "../../host/types.ts";
@@ -88,6 +91,7 @@ export interface AgentAdapter {
   readonly executableConfiguration?: (
     settings: object,
     context: AgentConfigurationContext,
+    mode?: AgentRuntimeMode,
   ) => AgentExecutableConfiguration;
   readonly configuredExecutable?: (
     settings: object,

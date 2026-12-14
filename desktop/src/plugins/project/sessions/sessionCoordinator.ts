@@ -66,6 +66,7 @@ import { sessionActivityKey } from "./sessionActivityStore.ts";
 import { setManualTitle } from "./sessionTitles.ts";
 import type { ProjectSessions } from "../service.ts";
 import type {
+  AgentRuntimeSwitch,
   AgentSwitchProgressEvent,
   AgentSwitchProgressListener,
 } from "../types.ts";
@@ -817,6 +818,7 @@ export function createSessionCoordinator({
   function switchRuntimeAgent(
     agentId: string,
     onProgress?: AgentSwitchProgressListener,
+    targetRuntime?: AgentRuntimeSwitch,
   ): Promise<void> {
     if (closing) return Promise.reject(new Error("应用正在退出"));
     const request = ++agentSwitchRevision;
@@ -841,7 +843,7 @@ export function createSessionCoordinator({
     // Confirmation supersedes preparation. A commit already in progress finishes atomically;
     // the newest request follows it without reopening business operations in between.
     const task = agentSwitchQueue
-      .then(() => performAgentSwitch(agentId, request, report))
+      .then(() => performAgentSwitch(agentId, request, report, targetRuntime))
       .finally(() => {
         if (request !== agentSwitchRevision) return;
         switchingAgent = false;
@@ -870,15 +872,22 @@ export function createSessionCoordinator({
     agentId: string,
     request: number,
     report: AgentSwitchProgressListener,
+    targetRuntime?: AgentRuntimeSwitch,
   ): Promise<void> {
     const protocol = getProtocol();
-    if (closing) throw new Error("应用正在退出");
-    if (request !== agentSwitchRevision)
-      throw new Error("切换已被后续确认替代");
+    const assertCurrent = () => {
+      if (closing) throw new Error("应用正在退出");
+      if (request !== agentSwitchRevision)
+        throw new Error("切换已被后续确认替代");
+      if (targetRuntime?.isCurrent?.() === false)
+        throw new Error("程序路径已变更，请重新检测并确认切换");
+    };
+    assertCurrent();
     const agents = getAgents();
-    const target = agents.resolve(agentId);
+    const target = agents.resolve(agentId, targetRuntime?.runtimeId);
     if (!target) throw new Error("未找到目标 Agent");
     if (
+      !targetRuntime &&
       agentId === agents.selectedId &&
       protocol.selection?.agentKey === selectedAgentKey()
     )
@@ -896,7 +905,8 @@ export function createSessionCoordinator({
       });
     let revision: number | undefined;
     try {
-      if (!protocol.selection) {
+      // 明确指定运行方式时只准备目标，原方式尚未启动或已离线也能切换。
+      if (!targetRuntime && !protocol.selection) {
         report({ type: "stage", stage: "current" });
         const current = currentAdapter();
         if (!current) throw new Error("未找到当前 Agent");
@@ -907,12 +917,13 @@ export function createSessionCoordinator({
         target,
         workspaceStore.getState().toolPaths,
         (event) => report({ type: "connection", event }),
+        targetRuntime?.runtimeId,
       );
       if (closing) throw new Error("应用正在退出");
       report({ type: "stage", stage: "openQueue" });
       await openQueue.catch(() => {});
-      if (request !== agentSwitchRevision)
-        throw new Error("切换已被后续确认替代");
+      // 预检之后可能等待连接或其他会话，停旧任务之前再核对一次确认过的配置。
+      assertCurrent();
       for (const runtime of projectFactory.sessions())
         if (!runtime.scheduled && !old.includes(runtime)) old.push(runtime);
       for (const runtime of old) {
@@ -923,15 +934,28 @@ export function createSessionCoordinator({
       report({ type: "stopRequested", count: old.length });
       projectFactory.invalidatePreparations(() => false);
       report({ type: "stage", stage: "commit" });
-      await protocol.commitSwitch(revision);
+      await protocol.commitSwitch(revision, targetRuntime?.commit);
+      revision = undefined;
       report({ type: "stage", stage: "dispose" });
-      await Promise.all(old.map(disposeRuntime));
+      // 目标已提交，即使旧租约释放失败也必须完成新入口和项目目录的绑定。
+      const disposed = await Promise.allSettled(old.map(disposeRuntime));
       report({ type: "stage", stage: "select" });
       agents.select(agentId);
       protocol.setSelection(selectedAgentKey(), agentId);
       projectFactory.invalidateWarmups(() => false);
       unfocusRealRuntime();
-      activateCatalog();
+      const agentKey = activateCatalog();
+      if (targetRuntime) {
+        // 保留共用的本地目录。只清空运行时查询结果，防止新列表失败后按旧列表预热。
+        for (const project of projectFactory.list())
+          project.setHistory(agentKey, []);
+        catalogStore.setState({ statusByPath: {}, supportsFork: undefined });
+      }
+      const errors = disposed.flatMap((result) =>
+        result.status === "rejected" ? [result.reason as unknown] : [],
+      );
+      if (errors.length)
+        throw new AggregateError(errors, "Agent 已切换，部分旧会话清理失败");
     } catch (error) {
       report({
         type: "failure",
@@ -2012,10 +2036,13 @@ export function createSessionCoordinator({
       ? boundBackgroundAgent(workspacePath, options.agentId, options.ephemeral === true)
       : undefined;
     const agentKey = bound?.agentKey ?? selectedAgentKey();
+    // 插件会话的准备不在前台打开队列内，同一身份切换方式后也要拒绝迟到的连接。
+    const switchRevision = agentSwitchRevision;
     const current = () =>
       !retired &&
       !closing &&
       !switchingAgent &&
+      switchRevision === agentSwitchRevision &&
       !projectClosures.has(pathKey(workspacePath)) &&
       (bound !== undefined || agentKey === selectedAgentKey());
     if (!current()) throw new Error("会话管理当前不可用");
@@ -3536,10 +3563,12 @@ export function createSessionCoordinator({
   ): Promise<string> {
     onStage?.("check");
     const { workspacePath, agentKey, sessionId } = target;
+    const switchRevision = agentSwitchRevision;
     const current = () =>
       !retired &&
       !closing &&
       !switchingAgent &&
+      switchRevision === agentSwitchRevision &&
       !projectClosures.has(pathKey(workspacePath)) &&
       agentKey === selectedAgentKey();
     if (
@@ -3826,7 +3855,11 @@ export function createSessionCoordinator({
     agentId: string,
   ) {
     const { agentKey } = boundBackgroundAgent(workspacePath, agentId);
-    const key = JSON.stringify([pathKey(workspacePath), agentKey]);
+    const key = JSON.stringify([
+      pathKey(workspacePath),
+      agentKey,
+      agentSwitchRevision,
+    ]);
     const existing = pendingBackgroundOptions.get(key);
     if (existing) return existing;
     const pending = readBackgroundPromptOptions(workspacePath, agentId).finally(

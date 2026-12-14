@@ -54,12 +54,6 @@
     },
     "targets": []
   },
-  "plugins/agents/ui/RuntimePreference.tsx": {
-    "definitions": {
-      "选择控件": ["RuntimePreference"]
-    },
-    "targets": []
-  },
   "plugins/agents/ui/workbench.tsx": {
     "definitions": {
       "布局与操纵": [

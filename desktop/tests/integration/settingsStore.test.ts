@@ -1,4 +1,5 @@
 import { icodeSettings as bindICodeSettings } from "../../src/plugins/agents/enhancements/icode/settings.ts";
+import { executableConfiguration } from "../../src/plugins/agents/enhancements/codeagent/settings.ts";
 import { defaultICodePath as defaultChrysPath } from "../../src/plugins/agents/enhancements/icode/legacyConfiguration.ts";
 /**
  * Agent 配置及各设置作用域测试：默认值、持久化读写、损坏数据回落、
@@ -8,6 +9,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createDemoHost } from "../../src/plugins/host/adapters/host.ts";
 import { LogSink } from "../../src/plugins/diagnostics/capture/logSink.ts";
 import { createTestAgentConfiguration } from "../helpers/agentConfiguration.ts";
+import { createAgentConfiguration } from "../../src/plugins/agents/configuration/settings.ts";
 
 import { createConfigurationScope } from "../../src/plugins/configuration/storage/records.ts";
 import { webviewStorage } from "../../src/plugins/host/storage/storage.ts";
@@ -94,7 +96,7 @@ describe("Agent configuration", () => {
       codeagentRuntime: "acp",
       agentSettings: {
         chrys: { executablePath: "X:/tools/chrys.exe" },
-        codeagent: { executablePath: "" },
+        codeagent: { executablePath: "", sdkExecutablePath: "" },
       },
       approvalMode: "auto-allow",
       language: "en-US",
@@ -113,21 +115,115 @@ describe("Agent configuration", () => {
       agents: [],
       activeAgentId: "chrys",
     });
-    expect(createTestProjectPreferences(webviewStorage).getState().messageStreamMode)
-      .toBe("conclusion");
+    expect(
+      createTestProjectPreferences(webviewStorage).getState().messageStreamMode,
+    ).toBe("conclusion");
   });
 
-  it("接入偏好单独保存，当前实例保留启动值，重启后读取新值", () => {
+  it("接入偏好单独保存并立即生效，重启后保持选择", () => {
     const prior = readPersisted();
     if (!prior || typeof prior !== "object") throw new Error("未写入初始设置");
     agentConfiguration.getState().setCodeagentRuntime("sdk");
     expect(readPersisted()).toEqual({ ...prior, codeagentRuntime: "sdk" });
-    expect(agentConfiguration.getState().startupCodeagentRuntime).toBe("acp");
+    expect(agentConfiguration.getState().codeagentRuntime).toBe("sdk");
     const next = createTestAgentConfiguration(webviewStorage, demoHost);
-    expect(next.getState().startupCodeagentRuntime).toBe("sdk");
     expect(next.getState().codeagentRuntime).toBe("sdk");
     next.getState().resetToDefaults();
     expect(readPersisted()).toEqual(prior);
+  });
+
+  it("旧 CodeAgent 路径只继承一次，草稿跨重启保留，应用和清空互不影响", () => {
+    const original = "D:/旧目录/codeagent.exe";
+    const acp = "D:/新目录/codeagent.cmd";
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        agentSettings: { codeagent: { executablePath: original, custom: 1 } },
+      }),
+    );
+    const context = {
+      commands: demoHost,
+      signal: new AbortController().signal,
+    };
+    let store = createTestAgentConfiguration(webviewStorage, demoHost);
+    const row = (mode: "acp" | "sdk") =>
+      executableConfiguration(store.getState(), context, mode);
+    expect(row("sdk")).toMatchObject({
+      value: original,
+      appliedValue: original,
+    });
+    row("acp").setValue(acp);
+    row("sdk").setValue("");
+    store = createTestAgentConfiguration(webviewStorage, demoHost);
+    expect(row("acp")).toMatchObject({ value: acp, appliedValue: original });
+    expect(row("sdk")).toMatchObject({ value: "", appliedValue: original });
+    row("acp").runtime!.save("acp");
+    expect(row("sdk").appliedValue).toBe(original);
+    row("sdk").runtime!.save("sdk");
+    expect(readPersisted()).toMatchObject({
+      codeagentRuntime: "sdk",
+      agentSettings: {
+        codeagent: { executablePath: acp, sdkExecutablePath: "", custom: 1 },
+      },
+    });
+    store = createTestAgentConfiguration(webviewStorage, demoHost);
+    expect(row("sdk")).toMatchObject({ value: "", appliedValue: "" });
+    expect(row("acp")).toMatchObject({
+      value: acp,
+      appliedValue: acp,
+      runtime: { value: "sdk" },
+    });
+    store.getState().resetToDefaults();
+    expect(row("acp")).toMatchObject({
+      value: "",
+      appliedValue: "",
+      runtime: { value: "acp" },
+    });
+  });
+
+  it("连接切换后写盘失败仍使用新路径，诊断重试同时保存路径与运行方式", () => {
+    let canSave = true;
+    const scope = createConfigurationScope(
+      {
+        getItem: (key) => localStorage.getItem(key),
+        setItem: (key, value) => {
+          if (!canSave) throw new Error("存储空间不足");
+          localStorage.setItem(key, value);
+        },
+      },
+      storageKey,
+    );
+    const signal = new AbortController().signal;
+    const { store } = createAgentConfiguration(
+      scope,
+      () => scope.read(),
+      demoHost,
+      signal,
+      logs.createLogger,
+    );
+    const sdk = () =>
+      executableConfiguration(
+        store.getState(),
+        { commands: demoHost, signal },
+        "sdk",
+      );
+    sdk().setValue("sdk-new");
+    canSave = false;
+    sdk().runtime!.save("sdk");
+    expect(sdk()).toMatchObject({
+      appliedValue: "sdk-new",
+      runtime: { value: "sdk" },
+    });
+    expect(readPersisted()).toMatchObject({ codeagentRuntime: "acp" });
+    expect(scope.saveFailure?.message()).toContain("存储空间不足");
+    canSave = true;
+    scope.saveFailure?.retry();
+    expect(scope.saveFailure?.message()).toBeUndefined();
+    expect(readPersisted()).toMatchObject({
+      codeagentRuntime: "sdk",
+      agentSettings: { codeagent: { sdkExecutablePath: "sdk-new" } },
+    });
+    scope.dispose();
   });
 
   it("新格式的空路径优先于旧配置，保存后仍保留旧数据供回退", () => {

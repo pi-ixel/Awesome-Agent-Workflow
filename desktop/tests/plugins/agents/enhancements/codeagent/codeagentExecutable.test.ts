@@ -79,6 +79,29 @@ it.each([".exe", ".cmd", ".bat"])(
   },
 );
 
+it("ACP 与 SDK 路径并行探测互不覆盖，SDK 跳过 Windows 脚本入口", async () => {
+  const host = createDemoHost();
+  host.addDir("G:/tools");
+  await host.writeTextFile("G:/tools/codeagent.cmd", "cmd");
+  await host.writeTextFile("G:/tools/codeagent.exe", "exe");
+  host.scriptCommand("where", ["codeagent"], {
+    code: 0,
+    stdout: "G:/tools/codeagent.cmd\nG:/tools/codeagent.exe\n",
+    stderr: "",
+  });
+  const access = settings("G:/tools/codeagent.cmd");
+  const context = { commands: host, signal: new AbortController().signal };
+  const row = (mode: "acp" | "sdk") =>
+    codeAgentAdapter.executableConfiguration!(access, context, mode);
+  await Promise.all([row("acp").probe(), row("sdk").probe()]);
+  expect(row("acp").detectedPath).toBe("G:/tools/codeagent.cmd");
+  expect(row("sdk").detectedPath).toBe("G:/tools/codeagent.exe");
+  row("sdk").setValue("G:/tools/codeagent.cmd");
+  await row("sdk").probe();
+  expect(row("sdk").error).toContain(".exe");
+  expect(row("acp").detectedPath).toBe("G:/tools/codeagent.cmd");
+});
+
 it("Windows 只有无扩展名脚本时不将其作为检测结果或交给启动层", async () => {
   const host = createDemoHost();
   host.addDir("G:/tools");

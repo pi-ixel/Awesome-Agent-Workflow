@@ -1,9 +1,13 @@
 import { createStore } from "zustand/vanilla";
 import type { AgentsService, AgentSwitchGuard } from "../service.ts";
-import type { AgentSwitchProgressEvent } from "../../project/types.ts";
+import type {
+  AgentRuntimeSwitch,
+  AgentSwitchProgressEvent,
+} from "../../project/types.ts";
 import type { ProjectSessions } from "../../project/service.ts";
 
-type Stage = Extract<AgentSwitchProgressEvent, { type: "stage" }>["stage"] | "guard";
+type Stage =
+  Extract<AgentSwitchProgressEvent, { type: "stage" }>["stage"] | "guard";
 export const stageNames: Record<Stage, string> = {
   guard: "检查并停止进行中的工作",
   queued: "等待切换队列",
@@ -55,6 +59,7 @@ export function createAgentSwitchProgress(
   }));
   let revision = 0;
   let retrySuccess: (() => void) | undefined;
+  let retryRuntime: AgentRuntimeSwitch | undefined;
   const label = (id: string) => agents.resolve(id)?.displayName ?? id;
 
   function update(
@@ -119,18 +124,24 @@ export function createAgentSwitchProgress(
   async function start(
     targetId: string,
     onRetrySuccess?: () => void,
+    runtime?: AgentRuntimeSwitch,
     isRetry = false,
   ): Promise<void> {
     const id = ++revision;
     const previous = store.getState().current;
     const guard = getGuard?.();
-    if (!isRetry) retrySuccess = onRetrySuccess;
+    if (!isRetry) {
+      retrySuccess = onRetrySuccess;
+      retryRuntime = runtime;
+    }
     const now = Date.now();
     store.setState({
       current: {
         id,
         targetId,
-        targetName: label(targetId),
+        targetName: runtime
+          ? `${label(targetId)} · ${runtime.runtimeId.toUpperCase()}`
+          : label(targetId),
         startedAt: now,
         status: "running",
         replacedPrevious: previous?.status === "running",
@@ -142,13 +153,17 @@ export function createAgentSwitchProgress(
       },
     });
     try {
+      if (runtime?.isCurrent?.() === false)
+        throw new Error("程序路径已变更，请重新检测并确认切换");
       if (guard) {
         const work = await guard.activeWork().catch(() => []);
         if (id !== revision) throw new Error("切换已被后续确认替代");
         if (work.length > 0) await guard.stopAll(work);
         if (id !== revision) throw new Error("切换已被后续确认替代");
       }
-      await sessions.switchAgent(targetId, (next) => event(id, next));
+      const report = (next: AgentSwitchProgressEvent) => event(id, next);
+      if (runtime) await sessions.switchAgent(targetId, report, runtime);
+      else await sessions.switchAgent(targetId, report);
       if (id !== revision) throw new Error("切换已被后续确认替代");
       if (isRetry) retrySuccess?.();
       const endedAt = Date.now();
@@ -194,7 +209,7 @@ export function createAgentSwitchProgress(
     retry() {
       const current = store.getState().current;
       if (current?.status === "failed")
-        return start(current.targetId, retrySuccess, true);
+        return start(current.targetId, retrySuccess, retryRuntime, true);
       return Promise.resolve();
     },
     dismiss(id: number) {

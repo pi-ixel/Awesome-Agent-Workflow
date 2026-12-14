@@ -186,6 +186,26 @@ describe("Agent 切换进度", () => {
     expect(afterRetry).toHaveBeenCalledOnce();
   });
 
+  it("已确认的路径发生变化时，重试不能应用未经检测的新路径", async () => {
+    const { controller, calls } = fixture();
+    const isCurrent = vi.fn(() => true);
+    const commit = vi.fn();
+    const switching = controller.start("new", undefined, {
+      runtimeId: "sdk",
+      isCurrent,
+      commit,
+    });
+    expect(controller.store.getState().current?.targetName).toBe(
+      "Agent new · SDK",
+    );
+    calls[0]!.pending.reject(new Error("服务未就绪"));
+    await expect(switching).rejects.toThrow("服务未就绪");
+    isCurrent.mockReturnValue(false);
+    await expect(controller.retry()).rejects.toThrow("程序路径已变更");
+    expect(calls).toHaveLength(1);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   it("连续选择时忽略旧请求的事件和失败", async () => {
     const { controller, calls } = fixture();
     render(<AgentSwitchPanel controller={controller} />);
