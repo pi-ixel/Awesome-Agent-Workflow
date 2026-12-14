@@ -67,7 +67,27 @@ export interface ToolPanelHost {
   onTabRequested(open: (request: { toolId: string; viewKey: string }) => void): Promise<() => void>;
 }
 
+/** 令牌和网络地址只在 Rust 侧使用。每次打开获得独立的会话资源句柄。 */
+export interface CodeAgentSdkConnection {
+  readonly version: string;
+  request(method: string, params: Record<string, unknown>): Promise<unknown>;
+  subscribe(
+    directory: string,
+    workspace: string | null,
+    receive: (event: Record<string, unknown>) => void,
+  ): Promise<() => Promise<void>>;
+  close(): Promise<void>;
+}
+
+export interface CodeAgentSdkHost {
+  open(
+    binaryPath: string,
+    configDir: string | null,
+  ): Promise<CodeAgentSdkConnection>;
+}
+
 export interface HostService {
+  readonly codeagentSdk?: CodeAgentSdkHost;
   readonly marketplace?: MarketplaceHost;
   readonly presentation?: PresentationHost;
   readonly optimization?: OptimizationHost;

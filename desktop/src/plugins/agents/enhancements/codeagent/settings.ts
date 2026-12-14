@@ -1,6 +1,7 @@
 import type {
   AgentSettingsAccess,
   AgentExecutableConfiguration,
+  AgentConfigurationState,
 } from "../../configuration/types.ts";
 import type { HostCommands } from "../../../host/types.ts";
 import type { AgentConfigurationContext } from "../../registry/adapterTypes.ts";
@@ -93,9 +94,14 @@ export function executableConfiguration(
   settings: object,
   context: AgentConfigurationContext,
 ): AgentExecutableConfiguration {
-  const access = settings as AgentSettingsAccess;
+  const access = settings as AgentConfigurationState;
   const state = access.getAgentSettingsState("codeagent");
   return {
+    runtime: {
+      value: access.codeagentRuntime ?? "acp",
+      initial: access.startupCodeagentRuntime ?? "acp",
+      save: access.setCodeagentRuntime,
+    },
     label: "CodeAgent 路径",
     placeholder: "留空时使用 PATH 中的 codeagent",
     value: configuredExecutable(settings) ?? "",

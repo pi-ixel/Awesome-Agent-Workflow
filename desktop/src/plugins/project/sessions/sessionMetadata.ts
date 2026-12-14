@@ -19,6 +19,7 @@ interface SessionRecord {
   readonly sessionId: string;
   readonly title: string | null;
   readonly metadata: {
+    readonly runtimeId?: string;
     readonly archive: StoredArchive | null;
     readonly unread: boolean;
     readonly cwd: string | null;
@@ -57,10 +58,10 @@ export function createSessionMetadata(
   const pending = new Map<string, Promise<void>>();
   const get = (project: string, agent: string, sessionId: string) =>
     records.get(key(owner(project, agent, sessionId)));
-  const getOrCreate = (identity: ReturnType<typeof owner>) => records.get(key(identity)) ?? {
+  const getOrCreate = (identity: ReturnType<typeof owner>, runtimeId: string) => records.get(key(identity)) ?? {
     ...identity,
     title: null,
-    metadata: { archive: null, unread: false, cwd: null },
+    metadata: { runtimeId, archive: null, unread: false, cwd: null },
   };
 
   function write(
@@ -68,6 +69,7 @@ export function createSessionMetadata(
     agent: string,
     sessionId: string,
     change?: SessionChange,
+    source?: string,
   ): Promise<void> {
     const identity = owner(project, agent, sessionId);
     const recordKey = key(identity);
@@ -75,12 +77,16 @@ export function createSessionMetadata(
     const task = (previous?.catch(() => {}) ?? Promise.resolve())
       .then(async () => {
         const current = records.get(recordKey);
+        const runtimeId = source ?? current?.metadata.runtimeId ?? "acp";
+        if (current && (current.metadata.runtimeId ?? "acp") !== runtimeId)
+          throw new Error("会话来源与当前运行方式不一致，已保留原会话");
         if (!change && current) return;
         await storage.managed!.request<void>("session_metadata_update", {
           owner: identity,
           change,
+          ...(runtimeId !== "acp" && { runtimeId }),
         });
-        const record = getOrCreate(identity);
+        const record = getOrCreate(identity, runtimeId);
         records.set(
           recordKey,
           change?.kind === "title"
@@ -103,10 +109,11 @@ export function createSessionMetadata(
   return {
     get,
     list: () => records.values(),
-    async saveListings(project: string, agent: string, sessions: readonly StoredListing[], registerUnseen = false) {
+    async saveListings(project: string, agent: string, sessions: readonly StoredListing[], registerUnseen = false, runtimeId = "acp") {
       const { agentId, project: projectPath } = owner(project, agent, "");
       const changed = sessions.filter(({ sessionId, title, updatedAt }) => {
         const record = get(projectPath, agentId, sessionId);
+        if (record && (record.metadata.runtimeId ?? "acp") !== runtimeId) return false;
         if (registerUnseen && !record) return true;
         const listing = record?.metadata.listing;
         return (title != null && title !== listing?.title) ||
@@ -116,10 +123,11 @@ export function createSessionMetadata(
       const saved = await storage.managed!.request<StoredListing[]>("session_metadata_save_listings", {
         project: { agentId, project: projectPath },
         sessions: changed,
+        ...(runtimeId !== "acp" && { runtimeId }),
       });
       for (const { sessionId, ...listing } of saved) {
         const identity = owner(projectPath, agentId, sessionId);
-        const record = getOrCreate(identity);
+        const record = getOrCreate(identity, runtimeId);
         records.set(key(identity), { ...record, metadata: { ...record.metadata, listing } });
       }
       return saved;

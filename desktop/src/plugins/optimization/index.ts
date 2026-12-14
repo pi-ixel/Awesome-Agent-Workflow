@@ -4,16 +4,16 @@ import { OptimizationRuntime } from "./engine/runtime.ts";
 import type { OptimizationService, OptimizationState } from "./service.ts";
 
 export const name = "optimization";
-export const inject = ["host", "agents", "acpRuntime", "workbench"];
+export const inject = ["host", "agents", "agentRuntime", "workbench"];
 export function apply(ctx: Context): void {
-  const { host, agents, acpRuntime, workbench } = ctx;
+  const { host, agents, agentRuntime, workbench } = ctx;
   const unavailable = () =>
     Promise.reject(new Error("请在 Desktop 中使用能力优化"));
   const runtime = host.optimization
     ? new OptimizationRuntime({
         host: host.optimization,
         agents,
-        acp: acpRuntime,
+        acp: agentRuntime,
         process: host.process,
         notify: (message, isError) =>
           workbench.showToast({ message, variant: isError ? "danger" : "ok" }),

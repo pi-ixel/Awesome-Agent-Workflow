@@ -26,7 +26,7 @@ import { initializeUsage, usageStorageCategory } from "./usage/service.ts";
 
 export const name = "project";
 export const inject = [
-  "acpRuntime",
+  "agentRuntime",
   "agents",
   "configuration",
   "diagnostics",
@@ -76,7 +76,7 @@ export async function apply(
   ctx.effect(() => registerStorage(settingsStorageCategory(
     "project.settings", "会话设置", () => scope.read(), () => preferences.resetStorage(), scope.saveFailure,
   )), "project:settings-storage");
-  const protocol = ctx.acpRuntime.protocol;
+  const protocol = ctx.agentRuntime.protocol;
   const agents = ctx.agents;
   const forms = createElicitationQueue(loggerFactory("acp"));
   const indexes = createProjectSessionIndexes(

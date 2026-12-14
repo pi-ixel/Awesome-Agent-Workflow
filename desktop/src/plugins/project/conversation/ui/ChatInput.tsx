@@ -36,7 +36,7 @@ import type { ProjectSlashEntry } from "../../ui/extension.ts";
 import { ImageAttachments } from "./ImageAttachments.tsx";
 import { imageLimitError } from "./imageFiles.ts";
 import type { ImageDrafts, ImageDraftStorage } from "../../composer/types.ts";
-import type { ContentBlock } from "../../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import { isSteerOutboxEntry } from "../queuedPrompt.ts";
 import {
   decodeAnnotationMessage,

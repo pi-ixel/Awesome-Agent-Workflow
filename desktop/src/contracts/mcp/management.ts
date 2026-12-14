@@ -1,4 +1,4 @@
-import type { McpServerHttp } from "../acp/protocol.ts";
+import type { McpServerHttp } from "../agent/session.ts";
 
 export type BuiltinMcpProbeTarget =
   | McpServerHttp

@@ -3,8 +3,8 @@ import type {
   UsageSnapshot,
   RuntimeStatusValues,
 } from "./runtimeStatusTypes.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
-import type { AgentUsageReport } from "../../acpRuntime/types.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
+import type { AgentUsageReport } from "../../agentRuntime/types.ts";
 import { emptyRuntime } from "./viewState.ts";
 /**
  * 会话运行时状态：输入区状态行与消息流状态的数据源。
@@ -18,7 +18,7 @@ import { emptyRuntime } from "./viewState.ts";
  *   中(n) / 生成中」由事件流自身推导——运行中的工具计数优先于文字信号，
  *   thought chunk → 思考中，agent message chunk → 生成中。
  *
- * store 之间不互相 import（约定 §2.4）：本 store 只消费 AcpSessionEvent，
+ * store 之间不互相 import（约定 §2.4）：本 store 只消费 SessionEvent，
  * 与 sessionStore 的联动全部发生在组装层。
  */
 import { create } from "zustand";
@@ -29,7 +29,7 @@ import type { ContextUsage } from "./contextUsageStorage.ts";
 export type {
   RuntimeSnapshot,
   McpServerEntry,
-} from "../../acpRuntime/types.ts";
+} from "../../agentRuntime/types.ts";
 
 const sessionCounterKeys = [
   "totalSessionTokens",
@@ -44,7 +44,7 @@ export interface RuntimeStatusState extends RuntimeStatusValues {
   setCachedContext: (usage: ContextUsage | null) => void;
   restoreSessionCounters: (counters: SessionCounters) => void;
   setTurnUsage: (usage: TurnUsage | null, sessionUsageAsOf?: number | null) => void;
-  handleSessionEvent: (event: AcpSessionEvent) => void;
+  handleSessionEvent: (event: SessionEvent) => void;
   /** 轮次开始（桥接层驱动：sessionStore.isAgentRunning 翻 true）。 */
   beginTurn: () => void;
   /** 轮次结束：清运行中工具计数与文字信号（桥接层驱动）。 */
@@ -268,6 +268,10 @@ export const createRuntimeStatusStore = (logger?: Logger) => {
         }
         case "tool_call":
         case "tool_call_update": {
+          if (event.removed) {
+            if (runningToolIds.delete(event.toolCallId)) set({ runningToolCount: runningToolIds.size });
+            return;
+          }
           // Presentation-only updates do not restart a completed parent tool.
           if (event.type === "tool_call_update" && event.status === undefined)
             return;
@@ -282,6 +286,7 @@ export const createRuntimeStatusStore = (logger?: Logger) => {
         }
         case "agent_thought_chunk":
         case "agent_message_chunk": {
+          if (event.removed) return;
           const channel =
             event.type === "agent_thought_chunk" ? "thought" : "message";
           set({ lastSessionId: event.sessionId, lastSignal: channel });

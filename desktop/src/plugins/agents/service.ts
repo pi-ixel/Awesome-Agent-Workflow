@@ -52,6 +52,7 @@ export interface AgentSwitchGuard {
 }
 
 export interface AgentsService {
+  probeRuntime?(adapter: AgentAdapter, toolPaths: object, mode: string): Promise<string>;
   registerInitialized?(listener: AgentInitialized): () => void;
   afterInitialize?: AgentInitialized;
   readonly configuration: ReadonlySnapshot<AgentConfigurationSnapshot>;

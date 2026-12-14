@@ -29,6 +29,16 @@ function redact(text: string): string {
     .replace(/(bearer\s+)[a-z0-9._~+\x2f-]+/gi, "$1[已隐藏]");
 }
 
+function connectionStatus(progress: SwitchProgress) {
+  if (progress.shared)
+    return progress.readyConnections
+      ? "共享服务已就绪"
+      : progress.failedConnections
+        ? "共享服务连接失败"
+        : "正在连接共享服务";
+  return `发起启动 ${progress.startedConnections} · 开始握手 ${progress.handshakes} · 握手完成 ${progress.readyConnections} · 会话连接额度 ${ACP_CONNECTION_POOL_SIZE}`;
+}
+
 function diagnosticText(progress: SwitchProgress): string {
   const end = progress.endedAt ?? Date.now();
   return redact(
@@ -39,7 +49,7 @@ function diagnosticText(progress: SwitchProgress): string {
         (step) =>
           `${step.failed ? "失败" : step.endedAt ? "完成" : "进行中"}：${stageNames[step.stage]}，${elapsed(step.startedAt, step.endedAt ?? end)}`,
       ),
-      `连接：发起启动 ${progress.startedConnections}，开始握手 ${progress.handshakes}，就绪 ${progress.readyConnections}，失败 ${progress.failedConnections}；会话连接额度 ${ACP_CONNECTION_POOL_SIZE}`,
+      `连接：${connectionStatus(progress)}，失败 ${progress.failedConnections}`,
       ...(progress.failedStage
         ? [`失败步骤：${stageNames[progress.failedStage]}`]
         : []),
@@ -159,9 +169,7 @@ export function AgentSwitchPanel({
           </ol>
           {progress.startedConnections > 0 && (
             <div className="rounded-control bg-raised/50 px-3 py-2 text-ink-soft">
-              发起启动 {progress.startedConnections} · 开始握手{" "}
-              {progress.handshakes} · 握手完成 {progress.readyConnections} ·
-              会话连接额度 {ACP_CONNECTION_POOL_SIZE}
+              {connectionStatus(progress)}
               {progress.failedConnections > 0 && (
                 <p className="mt-1 text-danger-ink">
                   连接失败 {progress.failedConnections}

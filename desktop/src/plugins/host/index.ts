@@ -12,6 +12,7 @@ export function apply(ctx: Context, options?: HostOptions): void {
     isNative: host.isNative.bind(host),
     trace: host.trace,
     acpProcess: host.acpProcess,
+    codeagentSdk: host.codeagentSdk,
     browser: host.browser,
     openDevelopmentAcpTransport: host.openDevelopmentAcpTransport,
     storage: host.storage,

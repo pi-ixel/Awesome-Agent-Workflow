@@ -475,8 +475,7 @@ export class JsonRpcConnection implements AcpSessionConnection {
           safeData,
           (entry.method === "session/load" ||
             entry.method === "session/close") &&
-            ((entry.method === "session/load" && rpcError.code === -32601) ||
-              (isParamsRecord(rpcError.data) &&
+            ((isParamsRecord(rpcError.data) &&
                 rpcError.data.code === "SESSION_NOT_FOUND") ||
               /^(session not found|unknown session)[.!]?$/i.test(
                 rpcError.message.trim(),

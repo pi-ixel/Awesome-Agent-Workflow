@@ -21,13 +21,8 @@ import type {
 import type {
   ContentBlock,
   PromptResult,
-} from "../../../contracts/acp/protocol.ts";
-import {
-  AcpClosedError,
-  AcpTimeoutError,
-  AcpWriteError,
-  AcpResponseError,
-} from "../../acpRuntime/service.ts";
+} from "../../../contracts/agent/session.ts";
+import { SessionClosedError, SessionError } from "../../agentRuntime/service.ts";
 import {
   identifyQueuedPrompt,
   isSteerOutboxEntry,
@@ -554,7 +549,7 @@ export function createSessionActions(
         const markDispatch = binding.supportsSteer ? () => {
           beforeDispatch?.();
           if (delivery) {
-            if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
+            if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
             delivery.attempted = true;
           }
           if (isCurrent()) activePrompt = {
@@ -562,7 +557,7 @@ export function createSessionActions(
           };
         } : beforeDispatch;
         const sendWire = (wireText: string | undefined) => {
-          if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
+          if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
           if (attachments.length) {
             const blocks: readonly ContentBlock[] = [
               ...(wireText ? [{ type: "text", text: wireText } as const] : []),
@@ -699,8 +694,9 @@ export function createSessionActions(
         }
         if (delivery || steering.active) context.cancelledByUser = true;
         steering.settleDelivery(delivery, null);
+        const failure = error instanceof SessionError ? error : undefined;
         const disconnected = (!first || first.attempted) &&
-          (error instanceof AcpWriteError || error instanceof AcpClosedError);
+          (failure?.kind === "write" || failure?.kind === "closed" || failure?.kind === "unknown");
         if (disconnected) steering.suspend();
         else steering.originalFinished(null);
         const message = error instanceof Error ? error.message : String(error);
@@ -713,15 +709,15 @@ export function createSessionActions(
           });
           return;
         }
-        if ((!first || first.attempted) && error instanceof AcpTimeoutError) {
+        if ((!first || first.attempted) && failure?.kind === "timeout") {
           // 等待失败不能证明远端已停止，保持锁定，避免重复执行。
           set({ turnState: "unknown", lastError: message });
           return;
         }
         context.interruptedPrompt = null;
         if (!buffered && !delivery) settleAnnotation(trimmed, true);
-        const data = error instanceof AcpResponseError && error.data && typeof error.data === "object"
-          ? error.data as Record<string, unknown> : undefined;
+        const data = failure?.data && typeof failure.data === "object"
+          ? failure.data as Record<string, unknown> : undefined;
         const usage = readUsage(data?.usage);
         if (statistics && usageScope) recordUsage(usageScope, statistics, {
           status: context.cancelledByUser ? "cancelled" : "failed",
@@ -737,7 +733,7 @@ export function createSessionActions(
         const started = (): Promise<PromptResult> =>
           binding.ensureSession !== undefined
             ? binding.ensureSession().then(async () => {
-                if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
+                if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
                 if (!first) return send();
                 if (first.stopped) throw new Error("已停止发送");
                 first.sessionId = get().activeSessionId ?? undefined;

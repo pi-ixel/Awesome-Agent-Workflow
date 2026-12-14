@@ -1,5 +1,5 @@
 import type { HistoryEvidence } from "../../host/types.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { SessionItem } from "./types.ts";
 import type { PerformanceTotals } from "./sessionPerformance.ts";
 
@@ -50,7 +50,7 @@ export function createReplayEvidence(sessionId: string) {
   let total = 0;
   let valid = true;
   return {
-    receive(event: AcpSessionEvent) {
+    receive(event: SessionEvent) {
       if (!("sessionId" in event) || event.sessionId !== sessionId) return;
       if (event.type === "turn_started") valid = false;
       if (event.type !== "user_message_chunk") {

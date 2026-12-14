@@ -1,5 +1,6 @@
 import type { MessageDisplay } from "../../../shared/messageDisplay.ts";
 import type { TurnChangesSession } from "./changes/service.ts";
+import type { SessionFileDiff } from "../../agentRuntime/service.ts";
 import type { PromptSkillReference } from "../composer/skillReferences.ts";
 import type {
   TurnPerformance,
@@ -14,11 +15,11 @@ import type {
   StopReason,
   ToolCallStatus,
   ToolKind,
-} from "../../../contracts/acp/protocol.ts";
-import type { EditPayload } from "../../acpRuntime/types.ts";
+} from "../../../contracts/agent/session.ts";
+import type { EditPayload } from "../../agentRuntime/types.ts";
 import type { SessionSummary } from "../sessions/indexTypes.ts";
-import type { SubagentToolPresentation } from "../../acpRuntime/types.ts";
-import type { ToolLocation } from "../../../contracts/acp/toolLocations.ts";
+import type { SubagentToolPresentation } from "../../agentRuntime/types.ts";
+import type { ToolLocation } from "../../../contracts/agent/toolLocations.ts";
 import type { RelatedProjectsView } from "../sessions/relatedProjects.ts";
 
 export type QueuedPrompt =
@@ -183,6 +184,11 @@ export type TurnState =
 export interface ConversationValues {
   readonly relatedProjects?: RelatedProjectsView;
   readonly turnChanges?: TurnChangesSession;
+  /** 会话级只读摘要，不含补丁或可恢复快照。 */
+  readonly sessionChanges?: {
+    readonly sessionId: string;
+    readonly files: readonly Omit<SessionFileDiff, "patch">[];
+  };
   readonly supportsSteer?: boolean;
   readonly directSteering?: boolean;
   readonly activeSteerIds?: readonly string[];

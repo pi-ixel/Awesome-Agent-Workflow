@@ -7,7 +7,7 @@
  * 代次与动作摘要校验保持不变。
  */
 import type { BrowserApproval } from "../../../contracts/browser/types.ts";
-import type { PermissionOption } from "../../acpRuntime/types.ts";
+import type { PermissionOption } from "../../agentRuntime/types.ts";
 import type { ApprovalMode } from "../types.ts";
 import type { ApprovalStoreState } from "./approvalStore.ts";
 import { resolveAutoPermission } from "./permissionPolicy.ts";

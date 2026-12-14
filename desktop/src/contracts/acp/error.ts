@@ -1,3 +1,5 @@
+import { SessionError, type SessionErrorDetails } from "../agent/errors.ts";
+
 /**
  * ACP 协议层错误类型。
  *
@@ -8,14 +10,14 @@
  */
 
 /** ACP 层错误基类：machineCode 供程序分支，message 供日志与人读。 */
-export class AcpError extends Error {
+export class AcpError extends SessionError {
   constructor(
     readonly machineCode: string,
     message: string,
     cause?: unknown,
+    details: SessionErrorDetails = { kind: "other" },
   ) {
-    // ES2022 Error 构造器原生支持 cause（不再声明同名字段覆盖）
-    super(message, cause === undefined ? undefined : { cause });
+    super(message, details, cause);
     this.name = "AcpError";
   }
 }

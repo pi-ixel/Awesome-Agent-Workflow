@@ -1,5 +1,5 @@
-import { parseToolKind } from "../../../contracts/acp/tools.ts";
-import { parseToolLocations } from "../../../contracts/acp/toolLocations.ts";
+import { parseToolKind } from "../../../contracts/agent/tools.ts";
+import { parseToolLocations } from "../../../contracts/agent/toolLocations.ts";
 import { nonnegativeInteger } from "../../../shared/valueGuards.ts";
 import type {
   SubagentCompaction,
@@ -8,7 +8,7 @@ import type {
   SubagentToolEvidence,
   SubagentToolPresentation,
   SubagentToolRecord,
-} from "../../acpRuntime/types.ts";
+} from "../../agentRuntime/types.ts";
 
 /** Presentation is supplied by the owning adapter, never inferred by the UI. */
 export function subagentTool(

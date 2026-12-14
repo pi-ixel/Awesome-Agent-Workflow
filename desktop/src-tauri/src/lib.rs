@@ -12,6 +12,7 @@ mod command_cancellation;
 mod marketplace;
 mod mcp_management;
 mod config_edit;
+mod codeagent_sdk;
 mod codeagent_history;
 mod codeagent_trace;
 mod chrys_trace;
@@ -103,6 +104,7 @@ pub fn run() {
         .manage(browser::host::BrowserHost::default())
         .manage(mcp_management::ProxyHost::default())
         .manage(codeagent_credit::CreditQuota::default())
+        .manage(codeagent_sdk::CodeAgentHost::default())
         .manage(tools::ToolsHost::default())
         .manage(tools::launcher::LauncherState::default())
         .manage(workflow_service::WorkflowHost::default())
@@ -168,6 +170,7 @@ pub fn run() {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 if webview.label() == "main" {
                     resource_monitor::retire_main_page();
+                    webview.state::<codeagent_sdk::CodeAgentHost>().retire();
                     webview.state::<panel_files::PanelWatchers>().clear();
                     browser::host::retire_page(webview.app_handle(), "main");
                     webview.state::<mcp_management::ProxyHost>().retire(None);
@@ -310,6 +313,11 @@ pub fn run() {
             tools::guide::tools_guide_runtime_modules,
             // 工具目录解析（工具库位置固定跟着数据目录，不再单独设置）
             tools::location::tools_root_dir,
+            codeagent_sdk::codeagent_sdk_open,
+            codeagent_sdk::codeagent_sdk_request,
+            codeagent_sdk::codeagent_sdk_subscribe,
+            codeagent_sdk::codeagent_sdk_unsubscribe,
+            codeagent_sdk::codeagent_sdk_close,
             codeagent_history::agent_history_evidence,
             codeagent_trace::codeagent_trace,
             chrys_trace::chrys_trace,
@@ -491,6 +499,7 @@ pub fn run() {
             // 是它死透时的兜底，不是许可）。
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 if window.label() == "main" {
+                    window.state::<codeagent_sdk::CodeAgentHost>().retire();
                     if let Some(diagnostics) = window.app_handle().get_webview_window("diagnostics")
                     {
                         let _ = diagnostics.destroy();
@@ -539,6 +548,7 @@ pub fn run() {
     // `App::run` 不返回（事件循环结束即进程退出），没有可 expect 的返回值。
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            app_handle.state::<codeagent_sdk::CodeAgentHost>().retire();
             tools::shutdown_all_processes(app_handle);
         }
     });

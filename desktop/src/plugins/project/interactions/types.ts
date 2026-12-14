@@ -1,4 +1,4 @@
-import type { AgentQuestion, EditPayload, PermissionOption } from "../../acpRuntime/types.ts";
+import type { AgentQuestion, EditPayload, PermissionOption } from "../../agentRuntime/types.ts";
 
 // ---------------------------------------------------------------------------
 // 领域形状（挂起项；wire 数据在 offer* 入口即定型）

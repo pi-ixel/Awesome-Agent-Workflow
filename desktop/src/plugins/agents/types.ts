@@ -13,6 +13,7 @@ export type {
 } from "./probe/types.ts";
 
 export interface AgentConfigurationSnapshot {
+  readonly codeagentRuntime?: "acp" | "sdk";
   readonly activeAgentId: string;
   readonly agents: readonly CustomAgentEntry[];
   readonly discoveredAgents: readonly DiscoveredAgent[];

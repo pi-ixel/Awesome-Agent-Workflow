@@ -10,6 +10,7 @@ import type {
 import type { HostService } from "../service.ts";
 import { createTauriAcpProcessHost } from "../process/acpProcess.ts";
 import { createAccountHost } from "../adapters/account.ts";
+import { createCodeAgentSdkHost } from "../adapters/codeagentSdk.ts";
 import { createMcpHost } from "../adapters/mcp.ts";
 import { createTraceHost } from "../adapters/trace.ts";
 import { createOptimizationHost } from "../adapters/optimization.ts";
@@ -297,6 +298,7 @@ export class DesktopHost implements HostService {
     createWorkflowEngineHost();
   readonly opsSidecar: HostService["opsSidecar"] = createOpsSidecarHost();
   readonly acpProcess: HostService["acpProcess"];
+  readonly codeagentSdk: HostService["codeagentSdk"];
   readonly browser: HostService["browser"];
 
   isNative(): boolean {
@@ -325,6 +327,9 @@ export class DesktopHost implements HostService {
       ? createMarketplaceHost((command, args) => this.invoke(command, args))
       : undefined;
     this.invoke = createInvoke((options.createLogger ?? createLogger)("host"));
+    this.codeagentSdk = isTauriEnv()
+      ? createCodeAgentSdkHost(this.invoke, this.resources)
+      : undefined;
     this.optimization = isTauriEnv() ? createOptimizationHost((command, args) => this.resources.run(() => this.invoke(command, args))) : undefined;
     this.trace = isTauriEnv()
       ? createTraceHost((command,args) => this.resources.run(() => this.invoke(command,args)))

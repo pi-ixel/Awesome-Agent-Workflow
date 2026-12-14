@@ -4,9 +4,11 @@ flowchart TB
     configuration["configuration<br/>配置"]
     diagnostics["diagnostics<br/>诊断"]
     workbench["workbench<br/>工作台"]
+    agentRuntime["agentRuntime<br/>会话端口与运行时注册"]
     agents["agents<br/>Agent 管理及 ICode / CodeAgent 增强"]
     acpConnection["acpConnection<br/>ACP 连接"]
     acpRuntime["acpRuntime<br/>ACP 运行时"]
+    codeagentSdk["codeagentSdk<br/>CodeAgent SDK 运行时"]
     project["project<br/>项目 / 会话 / 对话 / 审批 / 表单"]
     documents["documents<br/>文件与文档"]
     office["office<br/>演示文稿"]
@@ -54,12 +56,17 @@ flowchart TB
   agents --> configuration
   agents --> diagnostics
   agents --> acpConnection
+  agents --> agentRuntime
   acpConnection --> host
   acpConnection --> diagnostics
   acpRuntime --> acpConnection
   acpRuntime --> agents
   acpRuntime --> diagnostics
-  project --> acpRuntime
+  acpRuntime --> agentRuntime
+  codeagentSdk --> agentRuntime
+  codeagentSdk --> agents
+  codeagentSdk --> host
+  project --> agentRuntime
   project --> agents
   project --> configuration
   project --> diagnostics
@@ -86,7 +93,7 @@ flowchart TB
   skills --> diagnostics
   optimization --> host
   optimization --> agents
-  optimization --> acpRuntime
+  optimization --> agentRuntime
   optimization --> workbench
   mcp --> host
   mcp --> agents
@@ -177,6 +184,6 @@ flowchart TB
   classDef product fill:#fff1d6,stroke:#a97116,color:#51380e
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
-  class agents,acpConnection,acpRuntime runtime
+  class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
   class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,visual product
   class rust external

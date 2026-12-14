@@ -1,4 +1,4 @@
-import type { PromptUsage } from "../../../contracts/acp/protocol.ts";
+import type { PromptUsage } from "../../../contracts/agent/session.ts";
 
 export interface TurnUsage extends PromptUsage {
   readonly basis: "prompt-total";

@@ -1,5 +1,4 @@
-import type { AcpConnectionDiagnostic } from "../../acpConnection/types.ts";
-import type { DiagnosticsSnapshot } from "../types.ts";
+import type { AcpConnectionDiagnostic, DiagnosticsSnapshot } from "../types.ts";
 
 export type RuntimeRow = DiagnosticsSnapshot["data"]["runtime"][number];
 type Session = AcpConnectionDiagnostic["sessions"][number];

@@ -1,13 +1,13 @@
-import type { McpServer } from "../../../contracts/acp/protocol.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
+import type { McpServer } from "../../../contracts/agent/session.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
 import { rememberUsageModels, type UsageScope } from "../usage/service.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
-import { supportsImagePrompt } from "../../../contracts/acp/content.ts";
-import type { SessionInfo } from "../../../contracts/acp/protocol.ts";
+import { supportsImagePrompt } from "../../../contracts/agent/content.ts";
+import type { SessionInfo } from "../../../contracts/agent/session.ts";
 import type { AgentAdapter, AgentLaunch } from "../../agents/types.ts";
-import type { AcpProtocolResources } from "../../acpRuntime/types.ts";
+import type { RuntimeResources } from "../../agentRuntime/types.ts";
 import type { createSessionStore } from "./sessionStore.ts";
 import type { createApprovalStore } from "../interactions/approvalStore.ts";
 import type { createRuntimeStatusStore } from "./runtimeStatusStore.ts";
@@ -17,7 +17,7 @@ export interface SessionRuntimeResources {
   /** Agent 的工作目录（插件打开时可与项目目录不同）；缺省为项目目录。 */
   readonly cwd?: string;
   /** 插件这次打开时额外装的 MCP 工具。 */
-  readonly openTools?: (agent: AcpSessionPort["agentInfo"]) => readonly McpServer[];
+  readonly openTools?: (agent: SessionPort["agentInfo"]) => readonly McpServer[];
   readonly agentKey: string;
   listed: readonly SessionInfo[];
   disposed: boolean;
@@ -26,12 +26,12 @@ export interface SessionRuntimeResources {
   recoveryControl?: {
     stopped: boolean;
     wake?: () => void;
-    replacement?: AcpSessionPort;
+    replacement?: SessionPort;
     task?: Promise<void>;
   };
   readonly adapter: AgentAdapter;
   readonly launch: AgentLaunch;
-  session: AcpSessionPort;
+  session: SessionPort;
   detachViews: () => void;
   readonly store: ReturnType<typeof createSessionStore>;
   readonly approval: ReturnType<typeof createApprovalStore>;
@@ -59,16 +59,16 @@ const REPLAYED_CONTENT = new Set([
 ]);
 
 interface SessionReloadOptions {
-  restore: AcpProtocolResources["restore"];
+  restore: RuntimeResources["restore"];
   attach: (runtime: SessionRuntime) => () => void;
 }
 
 interface SessionRecoveryOptions {
   immediate: boolean;
   isClosing: () => boolean;
-  release: (session: AcpSessionPort, force?: boolean) => Promise<void>;
-  recoverConnection: (session: AcpSessionPort) => Promise<void>;
-  restore: AcpProtocolResources["restore"];
+  release: (session: SessionPort, force?: boolean) => Promise<void>;
+  recoverConnection: (session: SessionPort) => Promise<void>;
+  restore: RuntimeResources["restore"];
   prepare: (
     runtime: SessionRuntime,
     isCurrent: () => boolean,
@@ -138,7 +138,7 @@ export class SessionRuntime {
   }
 
   close(options: {
-    release: (session: AcpSessionPort, force?: boolean) => Promise<void>;
+    release: (session: SessionPort, force?: boolean) => Promise<void>;
     onClosing?: () => void;
     onClosed?: () => Promise<void>;
     force?: boolean;
@@ -203,7 +203,7 @@ export class SessionRuntime {
     const desiredModel = state.getState().currentModelId;
     const desiredMode = this.session.modes?.currentModeId;
     const desiredConfig = this.session.configOptions ?? [];
-    const replayState: AcpSessionEvent[] = [];
+    const replayState: SessionEvent[] = [];
     this.detachViews();
     try {
       await options.restore(this.session, {
@@ -245,7 +245,7 @@ export class SessionRuntime {
   }
 
   async stopRecovery(
-    release: (session: AcpSessionPort, force?: boolean) => Promise<void>,
+    release: (session: SessionPort, force?: boolean) => Promise<void>,
   ): Promise<void> {
     const control = this.recoveryControl;
     if (!control) return;
@@ -380,7 +380,7 @@ export class SessionRuntime {
               attempt,
             });
             // 保留本地历史和草稿，只投影回放中的运行状态。
-            const replayState: AcpSessionEvent[] = [];
+            const replayState: SessionEvent[] = [];
             await options.restore(replacement.session, {
               sessionId,
               workspacePath: this.cwd ?? this.workspacePath,

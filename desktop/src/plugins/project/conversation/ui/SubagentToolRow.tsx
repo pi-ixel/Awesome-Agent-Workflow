@@ -2,7 +2,7 @@ import type { ToolCallItem } from "../types.ts";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { SubagentDetails } from "./SubagentDetails.tsx";
 import { subagentColor } from "../subagentPresentation.ts";
-import type { SubagentToolPresentation } from "../../../acpRuntime/types.ts";
+import type { SubagentToolPresentation } from "../../../agentRuntime/types.ts";
 import { BotIcon, ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import { SubagentProgressView } from "./SubagentProgressView.tsx";
 

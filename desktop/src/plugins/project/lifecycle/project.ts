@@ -22,8 +22,8 @@ import type { createAnnotationDraftStore } from "../composer/annotationDraftStor
 import { createAnnotationEditing } from "../composer/annotationEditing.ts";
 import type { ExitReason, WorkbenchLayout } from "../../workbench/types.ts";
 import type { HostDialogs } from "../../host/types.ts";
-import type { FormResponse } from "../../../contracts/acp/elicitation.ts";
-import type { ContentBlock } from "../../../contracts/acp/protocol.ts";
+import type { FormResponse } from "../../../contracts/agent/elicitation.ts";
+import type { ContentBlock } from "../../../contracts/agent/session.ts";
 import type { ForegroundSessionListener } from "../events.ts";
 import type { ForegroundSessionTarget } from "../conversation/viewState.ts";
 import type { QuestionDraft } from "../interactions/types.ts";

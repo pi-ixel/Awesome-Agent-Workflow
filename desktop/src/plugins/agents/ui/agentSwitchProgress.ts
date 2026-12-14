@@ -10,7 +10,7 @@ export const stageNames: Record<Stage, string> = {
   current: "准备当前 Agent 连接",
   target: "启动目标 Agent 并建立连接",
   openQueue: "等待已有会话操作结束",
-  commit: "停止旧连接并切换连接池",
+  commit: "切换到目标 Agent",
   dispose: "清理旧会话",
   select: "更新当前 Agent",
   rollback: "清理未完成的切换",
@@ -32,6 +32,7 @@ export interface SwitchProgress {
   readonly status: "running" | "success" | "failed";
   readonly replacedPrevious: boolean;
   readonly steps: readonly SwitchStep[];
+  readonly shared?: boolean;
   readonly startedConnections: number;
   readonly handshakes: number;
   readonly readyConnections: number;
@@ -98,6 +99,7 @@ export function createAgentSwitchProgress(
         case "starting":
           return {
             ...current,
+            shared: value.event.shared,
             startedConnections: current.startedConnections + 1,
           };
         case "handshake":

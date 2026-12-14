@@ -1,4 +1,4 @@
-import type { AcpConnectionPreparationEvent } from "../acpRuntime/types.ts";
+import type { RuntimePreparationEvent } from "../agentRuntime/types.ts";
 
 /** Observable switch boundaries; listeners never control the switch. */
 export type AgentSwitchProgressEvent =
@@ -8,7 +8,7 @@ export type AgentSwitchProgressEvent =
         | "queued" | "current" | "target" | "openQueue"
         | "commit" | "dispose" | "select" | "rollback";
     }
-  | { readonly type: "connection"; readonly event: AcpConnectionPreparationEvent }
+  | { readonly type: "connection"; readonly event: RuntimePreparationEvent }
   | { readonly type: "stopRequested"; readonly count: number }
   | { readonly type: "failure"; readonly error: string };
 

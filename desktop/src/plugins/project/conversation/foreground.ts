@@ -35,6 +35,7 @@ export function createProjectForeground(
   const sessionSnapshot = createSnapshotView(view.session, (state) => ({
     relatedProjects: state.relatedProjects,
     turnChanges: state.turnChanges,
+    sessionChanges: state.sessionChanges,
     performanceTotals: state.performanceTotals,
     agentKey: state.agentKey,
     workingDirectory: state.workingDirectory,

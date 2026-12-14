@@ -5,7 +5,7 @@ import { agentPreferenceFields } from "./config.ts";
 import { installBuiltinWorkbench, installBuiltinLifecycle } from "./registry/builtins.ts";
 
 export const name = "agents";
-export const inject = ["host", "configuration", "diagnostics", "acpConnection"];
+export const inject = ["host", "configuration", "diagnostics", "acpConnection", "agentRuntime"];
 
 export async function installWorkbench(ctx: Context): Promise<void> {
   const workbench = await import("./ui/workbench.tsx");
@@ -29,6 +29,7 @@ export function apply(ctx: Context): void {
     () => configuration.read(desktopSettingsKey),
     ctx.diagnostics.createLogger,
   );
+  agents.service.probeRuntime = (adapter, paths, mode) => ctx.agentRuntime.probe(adapter, paths, mode);
   ctx.provide(name, agents.service);
   installBuiltinLifecycle(ctx);
   ctx.effect(() => ctx.diagnostics.registerStorage({

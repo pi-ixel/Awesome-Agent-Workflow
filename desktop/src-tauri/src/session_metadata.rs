@@ -13,6 +13,9 @@ use std::{
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SessionMetadata {
+    // 老记录没有来源，沿用 ACP。新来源在发布会话身份前落盘。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_id: Option<String>,
     pub archive: Option<Archive>,
     #[serde(default)]
     pub unread: bool,
@@ -164,7 +167,24 @@ pub(crate) fn source_lock(data: &Path, owner: &SessionIdentity) -> Result<(File,
 }
 
 pub(crate) fn mark_source_deleted(data: &Path, owner: &SessionIdentity) -> Result<(), String> {
+    runtime_metadata(data, owner, "acp", true)?;
     write_record(&source_marker(data, owner)?, owner)
+}
+
+// 文件删除器只认识 ACP 的目录布局。另一个窗口可能已经登记了 SDK 同名会话。
+pub(crate) fn acp_deletion_lock(
+    data: &Path,
+    session_id: &str,
+    cwd: &str,
+) -> Result<(File, File), String> {
+    let target = SessionIdentity::new("codeagent", cwd, Some(session_id)).ok_or("会话身份无效")?;
+    let lock = source_lock(data, &target)?;
+    for owner in memberships(data, Some("codeagent"))? {
+        if owner.session_id == target.session_id && registration_root(&owner) == registration_root(&target) {
+            runtime_metadata(data, &owner, "acp", true)?;
+        }
+    }
+    Ok(lock)
 }
 
 fn deleted(data: &Path, owner: &SessionIdentity) -> Result<bool, String> {
@@ -256,7 +276,9 @@ fn codeagent_display_records(
         if start.elapsed() > Duration::from_secs(3) {
             break;
         }
-        if scheduled.contains(&id)
+        if candidates.iter().any(|&index| {
+            records[index].metadata.runtime_id.as_deref().unwrap_or("acp") != "acp"
+        }) || scheduled.contains(&id)
             || id.len() > 128
             || !id
                 .bytes()
@@ -352,9 +374,14 @@ fn read_session_records(data: &Path, history: Option<&Path>) -> Result<SessionRe
         }
         records.push(record(data, owner.clone()).unwrap_or_else(|error| {
             eprintln!("无法读取会话元数据 {key:?}: {error}");
+            let metadata = read_record(&owner.directory(data).join("metadata.json"))
+                .unwrap_or_else(|_| SessionMetadata {
+                    runtime_id: Some("unknown".into()),
+                    ..Default::default()
+                });
             SessionRecord {
                 owner,
-                metadata: SessionMetadata::default(),
+                metadata,
                 title: None,
             }
         }));
@@ -403,10 +430,36 @@ impl SessionChange {
     }
 }
 
+// 调用者持有来源锁。不能把已发布但缺少元数据的旧身份重新认领为 SDK。
+fn runtime_metadata(
+    data: &Path,
+    owner: &SessionIdentity,
+    runtime_id: &str,
+    registered: bool,
+) -> Result<SessionMetadata, String> {
+    let dir = owner.directory(data);
+    let target = dir.join("metadata.json");
+    let mut metadata: SessionMetadata = read_record(&target)?;
+    if metadata.runtime_id.as_deref().unwrap_or("acp") == runtime_id {
+        return Ok(metadata);
+    }
+    if registered
+        || runtime_id != "sdk"
+        || target.try_exists().map_err(|error| error.to_string())?
+        || dir.join("identity.json").try_exists().map_err(|error| error.to_string())?
+    {
+        return Err("会话来源与当前运行方式不一致，已保留原会话".into());
+    }
+    metadata.runtime_id = Some(runtime_id.into());
+    write_record(&target, &metadata)?;
+    Ok(metadata)
+}
+
 fn update(
     data: &Path,
     owner: SessionIdentity,
     change: Option<SessionChange>,
+    runtime_id: &str,
 ) -> Result<(), String> {
     if owner.session_id.as_deref().is_none_or(str::is_empty) {
         return Err("缺少会话 ID".into());
@@ -432,6 +485,7 @@ fn update(
     {
         return Err("该会话属于其他项目或归属待核对".into());
     }
+    runtime_metadata(data, &owner, runtime_id, registered.contains(&owner))?;
     let dir = owner.ensure(data).map_err(|error| error.to_string())?;
     if let Some(change) = change {
         write_change(&dir, change)?;
@@ -469,11 +523,14 @@ pub async fn session_metadata_update(
     app: tauri::AppHandle,
     owner: SessionIdentity,
     change: Option<SessionChange>,
+    runtime_id: Option<String>,
 ) -> Result<(), String> {
     let data = crate::storage_location::data_dir(&app)?;
     let owner = SessionIdentity::new(&owner.agent_id, &owner.project, owner.session_id.as_deref())
         .ok_or("会话身份无效")?;
-    tauri::async_runtime::spawn_blocking(move || update(&data, owner, change))
+    tauri::async_runtime::spawn_blocking(move || {
+        update(&data, owner, change, runtime_id.as_deref().unwrap_or("acp"))
+    })
         .await
         .map_err(|error| error.to_string())?
 }
@@ -482,6 +539,7 @@ fn save_listings(
     data: &Path,
     project: SessionIdentity,
     sessions: Vec<ListedSession>,
+    runtime_id: &str,
 ) -> Result<Vec<ListedSession>, String> {
     let _lock = source_lock(data, &project)?;
     let root = registration_root(&project);
@@ -519,7 +577,7 @@ fn save_listings(
         }
         let result = (|| {
             let target = owner.directory(data).join("metadata.json");
-            let mut metadata: SessionMetadata = read_record(&target)?;
+            let mut metadata = runtime_metadata(data, &owner, runtime_id, existing.contains(&session.session_id))?;
             let mut listing = metadata.listing.clone().unwrap_or_default();
             let timestamp = |value: &Option<String>| {
                 value
@@ -559,11 +617,14 @@ pub async fn session_metadata_save_listings(
     app: tauri::AppHandle,
     project: SessionIdentity,
     sessions: Vec<ListedSession>,
+    runtime_id: Option<String>,
 ) -> Result<Vec<ListedSession>, String> {
     let data = crate::storage_location::data_dir(&app)?;
     let project = SessionIdentity::new(&project.agent_id, &project.project, None)
         .ok_or("项目身份无效")?;
-    tauri::async_runtime::spawn_blocking(move || save_listings(&data, project, sessions))
+    tauri::async_runtime::spawn_blocking(move || {
+        save_listings(&data, project, sessions, runtime_id.as_deref().unwrap_or("acp"))
+    })
         .await
         .map_err(|error| error.to_string())?
 }
@@ -960,6 +1021,41 @@ mod tests {
     }
 
     #[test]
+    fn runtime_source_survives_restart_and_blocks_cross_mode_writes_and_deletes() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let project = SessionIdentity::new("codeagent", "D:/project", None).unwrap();
+        let session = |id| SessionIdentity::new("codeagent", "D:/project", Some(id)).unwrap();
+        let row = |id: &str| ListedSession {
+            session_id: id.into(),
+            listing: Listing { title: Some("列表标题".into()), updated_at: None },
+        };
+        let legacy = session("legacy");
+        legacy.ensure(data).unwrap();
+        assert!(update(data, legacy.clone(), None, "sdk").is_err());
+        let listed = save_listings(data, project.clone(), vec![row("legacy"), row("sdk")], "sdk").unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].session_id, "sdk");
+        assert_eq!(record(data, legacy).unwrap().metadata, SessionMetadata::default());
+        let created = session("created");
+        update(data, created.clone(), Some(SessionChange::Cwd(Some("D:/work".into()))), "sdk").unwrap();
+        update(data, created.clone(), Some(SessionChange::Title(Some("手动".into()))), "sdk").unwrap();
+        assert!(update(data, created.clone(), Some(SessionChange::Title(None)), "acp").is_err());
+        assert!(save_listings(data, project, vec![row("created"), row("sdk")], "acp").unwrap().is_empty());
+        let reopened = read_session_records(data, None).unwrap();
+        assert_eq!(reopened.records.len(), 3);
+        let saved = reopened.records.iter().find(|entry| entry.owner == created).unwrap();
+        assert_eq!(saved.metadata.runtime_id.as_deref(), Some("sdk"));
+        assert_eq!(saved.metadata.cwd.as_deref(), Some("D:/work"));
+        assert_eq!(saved.title.as_deref(), Some("手动"));
+        assert!(saved.metadata.listing.is_none());
+        assert!(acp_deletion_lock(data, "created", "D:/work").is_err());
+        assert!(acp_deletion_lock(data, "legacy", "D:/project").is_ok());
+        assert!(mark_source_deleted(data, &created).is_err());
+        assert!(!deleted(data, &created).unwrap());
+    }
+
+    #[test]
     fn list_metadata_survives_reopen_without_overwriting_manual_or_newer_fields() {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path();
@@ -967,7 +1063,7 @@ mod tests {
         let target = owner("D:/AAW", "session");
         let dir = target.ensure(data).unwrap();
         write_record(&dir.join("metadata.json"), &json!({ "unread": true })).unwrap();
-        update(data, target.clone(), Some(SessionChange::Title(Some("手动".into())))).unwrap();
+        update(data, target.clone(), Some(SessionChange::Title(Some("手动".into()))), "acp").unwrap();
         let newer = "2026-11-28T11:00:00.000Z";
         let listing = |title: Option<&str>, updated_at: Option<&str>| ListedSession {
             session_id: "session".into(),
@@ -976,9 +1072,9 @@ mod tests {
                 updated_at: updated_at.map(str::to_owned),
             },
         };
-        save_listings(data, project.clone(), vec![listing(Some("自动"), Some(newer))]).unwrap();
-        save_listings(data, project.clone(), vec![listing(Some("旧标题"), Some("2026-11-28T10:00:00Z"))]).unwrap();
-        save_listings(data, project, vec![listing(None, Some("2026-11-28T12:00:00.000Z"))]).unwrap();
+        save_listings(data, project.clone(), vec![listing(Some("自动"), Some(newer))], "acp").unwrap();
+        save_listings(data, project.clone(), vec![listing(Some("旧标题"), Some("2026-11-28T10:00:00Z"))], "acp").unwrap();
+        save_listings(data, project, vec![listing(None, Some("2026-11-28T12:00:00.000Z"))], "acp").unwrap();
         let reopened = record(data, target).unwrap();
         assert_eq!(reopened.title.as_deref(), Some("手动"));
         assert!(reopened.metadata.unread);
@@ -1002,7 +1098,7 @@ mod tests {
             session_id: id.into(),
             listing: Listing { title: Some("自动".into()), updated_at: None },
         }).collect();
-        let saved = save_listings(data, project, sessions).unwrap();
+        let saved = save_listings(data, project, sessions, "acp").unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].session_id, "new");
         assert!(!owner("D:/AAW", "deleted").directory(data).exists());
@@ -1019,7 +1115,31 @@ mod tests {
             .unwrap();
         assert_eq!(migrate_legacy(data, None).unwrap(), 0);
         assert_eq!(memberships(data, None).unwrap(), vec![recovering.clone()]);
+        assert!(update(data, recovering.clone(), None, "sdk").is_err());
         assert!(!recovering.directory(data).exists());
+    }
+
+    #[test]
+    fn concurrent_cross_runtime_claims_publish_one_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let owner = SessionIdentity::new("codeagent", "D:/project", Some("same")).unwrap();
+        let project = SessionIdentity::new("codeagent", "D:/project", None).unwrap();
+        std::thread::scope(|scope| {
+            let acp = scope.spawn(|| update(data, owner.clone(), None, "acp").is_ok());
+            let sdk = scope.spawn(|| {
+                let row = ListedSession {
+                    session_id: "same".into(),
+                    listing: Listing::default(),
+                };
+                !save_listings(data, project, vec![row], "sdk").unwrap().is_empty()
+            });
+            let acp_won = acp.join().unwrap();
+            assert_ne!(acp_won, sdk.join().unwrap());
+            let saved = record(data, owner.clone()).unwrap();
+            assert_eq!(saved.metadata.runtime_id.is_none(), acp_won);
+            assert_eq!(saved.metadata.listing.is_none(), acp_won);
+        });
     }
 
     #[test]
@@ -1032,8 +1152,8 @@ mod tests {
             "session",
         );
         std::thread::scope(|scope| {
-            let first = scope.spawn(|| update(data, single.clone(), None));
-            let second = scope.spawn(|| update(data, group.clone(), None));
+            let first = scope.spawn(|| update(data, single.clone(), None, "acp"));
+            let second = scope.spawn(|| update(data, group.clone(), None, "acp"));
             assert_ne!(
                 first.join().unwrap().is_ok(),
                 second.join().unwrap().is_ok()
@@ -1043,9 +1163,9 @@ mod tests {
         assert_eq!(records.len(), 1);
         mark_source_deleted(data, &records[0]).unwrap();
         crate::session_recovery::clear_owned_directory(data, &records[0]).unwrap();
-        assert!(update(data, single, None).is_err());
-        assert!(update(data, group, None).is_err());
-        assert!(update(data, owner("D:/other", "session"), None).is_ok());
+        assert!(update(data, single, None, "acp").is_err());
+        assert!(update(data, group, None, "acp").is_err());
+        assert!(update(data, owner("D:/other", "session"), None, "acp").is_ok());
     }
 
     #[test]
@@ -1110,20 +1230,20 @@ mod tests {
         let opened = SessionIdentity::new("codeagent", "D:/opened", Some("session")).unwrap();
         let listed = SessionIdentity::new("codeagent", "D:/listed", None).unwrap();
         let (opened, listed) = std::thread::scope(|scope| {
-            let claim = scope.spawn(|| update(data, opened, None).is_ok());
+            let claim = scope.spawn(|| update(data, opened, None, "acp").is_ok());
             let save = scope.spawn(|| {
                 let row = ListedSession {
                     session_id: "session".into(),
                     listing: Listing::default(),
                 };
-                !save_listings(data, listed, vec![row]).unwrap().is_empty()
+                !save_listings(data, listed, vec![row], "acp").unwrap().is_empty()
             });
             (claim.join().unwrap(), save.join().unwrap())
         });
         assert_ne!(opened, listed);
         assert_eq!(memberships(data, Some("codeagent")).unwrap().len(), 1);
         for root in ["D:/opened", "D:/listed"] {
-            update(data, owner(root, "session"), None).unwrap();
+            update(data, owner(root, "session"), None, "acp").unwrap();
         }
     }
 
@@ -1181,10 +1301,11 @@ mod tests {
             data,
             correct.clone(),
             Some(SessionChange::Title(Some("手动标题".into()))),
+            "acp",
         )
         .unwrap();
         assert_eq!(view()[0].title.as_deref(), Some("手动标题"));
-        update(data, correct.clone(), Some(SessionChange::Title(None))).unwrap();
+        update(data, correct.clone(), Some(SessionChange::Title(None)), "acp").unwrap();
         assert_eq!(view()[0].title, None);
         let preferences = Titles::from([(
             "aaw-desktop/scheduled-tasks.v1".into(),

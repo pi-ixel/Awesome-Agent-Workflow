@@ -1,0 +1,886 @@
+import {
+  isRemoteProjectPath,
+  pathKey,
+  projectFolderPath,
+} from "../../../shared/panelPaths.ts";
+import { asNumber, asRecord, asString } from "../../../shared/valueGuards.ts";
+import { redactText } from "../../../shared/logging/logPrivacy.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
+import type { SessionExtensions } from "../../agentRuntime/service.ts";
+import { RuntimeDispatchError } from "../../agentRuntime/service.ts";
+import {
+  dispatchError,
+  recoveryError,
+  sessionExtensions,
+} from "./extensions.ts";
+import type {
+  SessionPort,
+  RuntimeSessionOptions,
+  SessionSetupOptions,
+} from "../../agentRuntime/types.ts";
+import type { SdkTransport } from "./transport.ts";
+import { sdkParts, sdkCommands, sdkModels } from "./sessionCatalog.ts";
+import {
+  SessionMessages,
+  readHistory,
+  rows,
+  updatedAt,
+} from "./sessionMessages.ts";
+import { SessionInteractions } from "./sessionInteractions.ts";
+
+type Data = Readonly<Record<string, unknown>>;
+type Result = Awaited<ReturnType<SessionPort["prompt"]>>;
+type Turn = {
+  messageID: string;
+  isActive: boolean;
+  isCancelling: boolean;
+  hasDispatched: boolean;
+  resolve: (result: Result) => void;
+  reject: (error: Error) => void;
+  timer?: ReturnType<typeof setTimeout>;
+  usage?: Result["usage"];
+  modelId?: string;
+};
+
+export class SdkSession implements SessionPort {
+  readonly runtimeId = "sdk";
+  readonly acceptsSessionTools = false;
+  readonly configOptions = [];
+  readonly modes = null;
+  readonly supportsFork = true;
+  readonly supportsForkCursor = true;
+  sessionId: string | null = null;
+  models: SessionPort["models"] = null;
+  agentInfo: SessionPort["agentInfo"] = null;
+  private directory = "";
+  private workspaceId: string | null = null;
+  private commands: ReturnType<typeof sdkCommands> = [];
+  private messages?: SessionMessages;
+  private interactions?: SessionInteractions;
+  private readonly listeners = new Set<(event: SessionEvent) => void>();
+  private readonly seen = new Set<string>();
+  private turn?: Turn;
+  private isBusy = false;
+  private isOpening = false;
+  private isEditing = false;
+  private boundExtensions?: SessionExtensions;
+  private isClosed = false;
+  private hasStatusIdle = false;
+  private unsubscribe?: () => void;
+  private revision = 0;
+  private contextRevision = 0;
+  private recovery?: Promise<void>;
+
+  constructor(
+    private readonly transport: SdkTransport,
+    private readonly options: RuntimeSessionOptions = {},
+  ) {}
+
+  get diagnosticScope() {
+    return this.options.diagnosticScope;
+  }
+  get extensions() {
+    return this.boundExtensions;
+  }
+  get isInitialized() {
+    return this.agentInfo !== null;
+  }
+
+  private checkOpen() {
+    if (this.isClosed) throw new Error("CodeAgent 会话已关闭");
+  }
+
+  async initialize() {
+    this.checkOpen();
+    if (!this.agentInfo) {
+      const agentCapabilities = {
+        loadSession: true,
+        sessionCapabilities: { list: {}, fork: {} },
+        promptCapabilities: { image: true },
+      };
+      await this.options.onCapabilitiesReady?.(agentCapabilities);
+      this.checkOpen();
+      this.agentInfo = {
+        protocolVersion: 1,
+        agentInfo: { name: "CodeAgent SDK" },
+        agentCapabilities,
+      };
+    }
+    return this.agentInfo;
+  }
+
+  onEvent(listener: (event: SessionEvent) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit = (event: SessionEvent) => {
+    if (!this.isClosed) for (const listener of this.listeners) listener(event);
+  };
+
+  private warn = (message: string) => {
+    this.emit({
+      type: "agent_warning",
+      sessionId: this.sessionId,
+      code: null,
+      message,
+    });
+  };
+
+  private localDirectory(cwd: string) {
+    if (
+      isRemoteProjectPath(cwd) ||
+      isRemoteProjectPath(this.options.project?.path ?? "")
+    )
+      throw new Error(
+        "CodeAgent SDK 尚未验证远程项目的会话级 MCP 隔离，请选择 ACP",
+      );
+    const directory = projectFolderPath(cwd);
+    if (!directory) throw new Error("CodeAgent SDK 需要项目目录");
+    return directory;
+  }
+
+  // 只转换宿主请求错误。派发前的本地校验、响应后的身份核对和订阅错误保留原意。
+  private async requestSession(
+    method: string,
+    params: Record<string, unknown>,
+  ) {
+    try {
+      return await this.transport.request(method, params);
+    } catch (error) {
+      throw dispatchError(error);
+    }
+  }
+
+  async listSessions(cwd = this.options.project?.path ?? this.directory) {
+    this.checkOpen();
+    const directory = this.localDirectory(cwd);
+    const raw = await this.requestSession("session.list", {
+      directory,
+      roots: true,
+      scope: "project",
+      limit: 1000,
+    });
+    const sessions = rows(raw).flatMap((entry) => {
+      const sessionId = asString(entry.id);
+      const path = asString(entry.directory);
+      if (
+        !sessionId ||
+        !path ||
+        pathKey(path) !== pathKey(directory) ||
+        entry.parentID
+      )
+        return [];
+      return [
+        {
+          sessionId,
+          cwd: path,
+          title: asString(entry.title),
+          updatedAt: updatedAt(entry),
+        },
+      ];
+    });
+    return { sessions };
+  }
+
+  newSession(cwd: string, options?: SessionSetupOptions) {
+    return this.open(cwd, options ?? {}, "session.create");
+  }
+
+  loadSession(sessionId: string, cwd: string, options?: SessionSetupOptions) {
+    return this.open(cwd, options ?? {}, "session.get", sessionId);
+  }
+
+  forkSession(
+    sourceId: string,
+    cwd: string,
+    options: SessionSetupOptions & {
+      cursorId?: string;
+      beforeDispatch?: () => void;
+    } = {},
+  ) {
+    return this.open(cwd, options, "session.fork", sourceId);
+  }
+
+  private async open(
+    cwd: string,
+    options: SessionSetupOptions & {
+      cursorId?: string;
+      beforeDispatch?: () => void;
+    },
+    method: string,
+    source?: string,
+  ) {
+    this.checkOpen();
+    if (this.turn || this.isOpening || this.recovery || this.isEditing)
+      throw new Error("CodeAgent 会话正在使用");
+    const directory = this.localDirectory(cwd);
+    if (
+      this.options.mcpServers?.length ||
+      options.mcpServers?.length ||
+      options.additionalDirectories?.length
+    )
+      throw new Error("CodeAgent SDK 不支持会话级 MCP 或关联目录，请选择 ACP");
+    this.isOpening = true;
+    try {
+      await this.initialize();
+      this.checkOpen();
+      options.beforeDispatch?.();
+      const info = asRecord(
+        await this.requestSession(method, {
+          directory,
+          ...(source && { sessionID: source }),
+          ...(options.cursorId && { messageID: options.cursorId }),
+        }),
+      );
+      this.checkOpen();
+      const id = asString(info?.id);
+      const path = asString(info?.directory);
+      if (
+        !id ||
+        !path ||
+        pathKey(path) !== pathKey(directory) ||
+        (method === "session.get" && id !== source) ||
+        (method === "session.fork" &&
+          (id === source || (info?.parentID && info.parentID !== source)))
+      )
+        throw new Error("CodeAgent 返回的会话身份或目录不匹配");
+      this.detach();
+      this.directory = directory;
+      this.sessionId = id;
+      this.workspaceId = asString(info?.workspaceID);
+      this.messages = new SessionMessages(id, this.emit);
+      this.interactions = new SessionInteractions(
+        id,
+        directory,
+        this.transport,
+        this.options,
+        this.warn,
+      );
+      this.seen.clear();
+      this.isBusy = false;
+      this.hasStatusIdle = false;
+      const model = asRecord(info?.model);
+      const currentModelId =
+        typeof model?.providerID === "string" && typeof model.id === "string"
+          ? model.providerID + "/" + model.id
+          : null;
+      this.models = currentModelId
+        ? { currentModelId, availableModels: [] }
+        : null;
+      try {
+        await this.bind(method === "session.get");
+        await Promise.all([
+          this.refreshModels(directory).catch(() => null),
+          this.transport
+            .request("command.list", { directory })
+            .then((raw) => {
+              this.commands = sdkCommands(raw);
+            })
+            .catch(() => {
+              this.commands = [];
+            }),
+        ]);
+        this.checkOpen();
+        if (this.commands.length)
+          this.emit({
+            type: "available_commands",
+            sessionId: id,
+            commands: this.commands,
+          });
+        const extensions = sessionExtensions(
+          this.transport,
+          {
+            directory,
+            sessionID: id,
+            workspaceId: this.workspaceId,
+            assertCurrent: () => {
+              if (this.boundExtensions !== extensions || this.isClosed)
+                throw new RuntimeDispatchError("not_sent", "该会话已失效");
+            },
+            allowsCommand: (name) =>
+              this.commands.some((entry) => entry.name === name),
+            runCommand: (input) => this.send("/" + input.name, {}, input),
+            write: (action) => this.editSession(action),
+          },
+          this.commands.length > 0,
+        );
+        this.boundExtensions = extensions;
+        await this.options.onSessionReady?.(id);
+        this.checkOpen();
+        return { sessionId: id, models: this.models };
+      } catch (error) {
+        this.detach();
+        throw error;
+      }
+    } finally {
+      this.isOpening = false;
+    }
+  }
+
+  async refreshModels(cwd: string) {
+    this.checkOpen();
+    const directory = this.localDirectory(cwd);
+    const models = sdkModels(
+      await this.transport.request("provider.list", { directory }),
+      this.models?.currentModelId ?? null,
+    );
+    if (models && !this.isClosed) this.models = models;
+    return models;
+  }
+
+  setModel(modelId: string) {
+    if (!this.models?.availableModels.some((m) => m.modelId === modelId))
+      return Promise.reject(new Error("当前项目未提供该模型"));
+    this.models = { ...this.models, currentModelId: modelId };
+    return Promise.resolve();
+  }
+
+  setMode(): Promise<void> {
+    return Promise.reject(new Error("CodeAgent SDK 暂不支持切换会话模式"));
+  }
+  setConfigOption(configId: string, value: string) {
+    return configId === "model"
+      ? this.setModel(value)
+      : Promise.reject(new Error("CodeAgent SDK 不支持该会话配置"));
+  }
+
+  private detach() {
+    this.boundExtensions = undefined;
+    this.revision++;
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    this.interactions?.dispose();
+    this.interactions = undefined;
+    this.messages = undefined;
+    this.sessionId = null;
+  }
+
+  async closeSession() {
+    if (this.isClosed) return;
+    if (this.turn) this.finish(null, new Error("CodeAgent 会话已关闭"));
+    this.isClosed = true;
+    this.detach();
+    this.listeners.clear();
+    await this.options.onSessionDisposed?.();
+  }
+  private async editSession(action: () => Promise<void>) {
+    if (
+      this.turn ||
+      this.isBusy ||
+      this.isOpening ||
+      this.isEditing ||
+      this.recovery ||
+      !this.unsubscribe
+    )
+      throw new RuntimeDispatchError("not_sent", "当前会话正在使用");
+    this.isEditing = true;
+    try {
+      await action();
+      if (this.isClosed) return;
+      await this.recover().catch(() => {
+        if (!this.isClosed)
+          this.options.onConnectionFailure?.(
+            "操作已确认，刷新历史失败，请重新连接",
+          );
+      });
+      if (!this.isClosed && this.sessionId) this.updateContext(this.sessionId);
+    } catch (error) {
+      const failure = dispatchError(error);
+      if (failure.outcome === "unknown" && !this.isClosed) {
+        this.isBusy = true;
+        this.options.onConnectionFailure?.(failure.message);
+      }
+      throw failure;
+    } finally {
+      this.isEditing = false;
+    }
+  }
+
+  prompt(
+    input: Parameters<SessionPort["prompt"]>[0],
+    options: { timeoutMs?: number; beforeDispatch?: () => void } = {},
+  ) {
+    return this.send(input, options);
+  }
+
+  private send(
+    input: Parameters<SessionPort["prompt"]>[0],
+    options: { timeoutMs?: number; beforeDispatch?: () => void } = {},
+    command?: Parameters<SessionExtensions["command"]>[0],
+  ): Promise<Result> {
+    const sessionId = this.sessionId;
+    if (this.turn || this.isBusy || this.isEditing)
+      return Promise.reject(
+        new RuntimeDispatchError("not_sent", "上一轮尚未结束"),
+      );
+    if (
+      !sessionId ||
+      this.isClosed ||
+      !this.unsubscribe ||
+      this.isOpening ||
+      this.recovery
+    )
+      return Promise.reject(
+        new RuntimeDispatchError("not_sent", "CodeAgent 会话尚未就绪"),
+      );
+    return new Promise<Result>((resolve, reject) => {
+      const turn: Turn = {
+        messageID: "msg_" + crypto.randomUUID().replaceAll("-", ""),
+        isActive: false,
+        isCancelling: false,
+        hasDispatched: false,
+        resolve,
+        reject,
+      };
+      this.turn = turn;
+      void this.dispatch(sessionId, turn, input, options, command).catch(
+        (error: unknown) => {
+          if (this.turn !== turn) return;
+          const failure = turn.hasDispatched
+            ? dispatchError(error)
+            : error instanceof Error
+              ? error
+              : new RuntimeDispatchError("not_sent", redactText(String(error)));
+          if (
+            failure instanceof RuntimeDispatchError &&
+            failure.outcome === "unknown"
+          ) {
+            // HTTP 回执和事件流可能同时丢失。用本轮消息 ID 对账，只重试读取。
+            return this.reconnect();
+          }
+          this.finish(null, failure);
+        },
+      );
+    });
+  }
+
+  private async dispatch(
+    sessionId: string,
+    turn: Turn,
+    input: Parameters<SessionPort["prompt"]>[0],
+    options: { timeoutMs?: number; beforeDispatch?: () => void },
+    explicitCommand?: Parameters<SessionExtensions["command"]>[0],
+  ) {
+    if (this.options.onPromptStart) await this.options.onPromptStart(sessionId);
+    const context = this.options.onPromptContext
+      ? await this.options.onPromptContext(sessionId)
+      : [];
+    if (this.turn !== turn) return;
+    if (this.recovery || !this.unsubscribe || this.isBusy)
+      throw new Error("CodeAgent 会话状态已变化，请重新发送");
+    const blocks =
+      typeof input === "string" ? [{ type: "text", text: input }] : input;
+    const parts = sdkParts([...blocks, ...context]);
+    const model = this.models?.currentModelId;
+    const match =
+      typeof input === "string" && !context.length
+        ? /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(input)
+        : null;
+    const command =
+      explicitCommand ??
+      (match && this.commands.some((c) => c.name === match[1])
+        ? { name: match[1]!, arguments: match[2] }
+        : null);
+    const scope = {
+      directory: this.directory,
+      sessionID: sessionId,
+      messageID: turn.messageID,
+    };
+    options.beforeDispatch?.();
+    if (this.turn !== turn) return;
+    this.messages?.rememberUser(turn.messageID);
+    turn.hasDispatched = true;
+    this.emit({ type: "turn_started", sessionId });
+    if (options.timeoutMs)
+      turn.timer = setTimeout(() => {
+        if (this.turn === turn) this.reconnect();
+      }, options.timeoutMs);
+    // 事件可能先于 HTTP 返回。受理回执不触发 turn_ended。
+    if (command) {
+      const value = await this.transport.request("session.command", {
+        ...scope,
+        command: command.name,
+        arguments: command.arguments ?? "",
+        ...(model && { model }),
+      });
+      if (this.turn !== turn) return;
+      const response = asRecord(value);
+      const info = asRecord(response?.info);
+      if (!response || info?.sessionID !== sessionId)
+        throw new Error("命令响应的会话身份不匹配");
+      this.messages?.history([response]);
+      if (info.error) this.sessionError(info.error);
+      else this.finish("end_turn");
+    } else {
+      await this.transport.request("session.promptAsync", {
+        ...scope,
+        parts,
+        ...(model && {
+          model: {
+            providerID: model.slice(0, model.indexOf("/")),
+            modelID: model.slice(model.indexOf("/") + 1),
+          },
+        }),
+      });
+    }
+  }
+
+  cancel() {
+    const turn = this.turn;
+    const sessionID = this.sessionId;
+    if (!turn || !sessionID || turn.isCancelling) return;
+    turn.isCancelling = true;
+    void Promise.resolve(this.options.onCancel?.(sessionID)).catch(() =>
+      this.warn("取消附加工具失败"),
+    );
+    if (!turn.hasDispatched) return this.finish("cancelled");
+    clearTimeout(turn.timer);
+    turn.timer = setTimeout(() => {
+      if (this.turn === turn) this.reconnect();
+    }, 5000);
+    void this.transport
+      .request("session.abort", { sessionID, directory: this.directory })
+      .then((ok) => {
+        if (this.turn !== turn) return;
+        if (ok === true) turn.isActive = true;
+        else this.warn("服务未确认取消，请等待会话状态更新");
+      })
+      .catch(() => {
+        if (this.turn === turn) this.reconnect();
+      });
+  }
+
+  private finish(stopReason: Result["stopReason"] | null, error?: Error) {
+    const turn = this.turn;
+    const sessionId = this.sessionId;
+    if (!turn || !sessionId) return;
+    this.turn = undefined;
+    clearTimeout(turn.timer);
+    if (turn.hasDispatched)
+      this.emit({ type: "turn_ended", sessionId, stopReason });
+    void Promise.resolve(this.options.onPromptSettled?.(sessionId)).catch(() =>
+      this.warn("轮次清理失败"),
+    );
+    if (error || !stopReason) turn.reject(error ?? new Error(recoveryError));
+    else
+      turn.resolve({
+        stopReason,
+        userMessageId: turn.messageID,
+        usage: turn.usage,
+        modelId: turn.modelId,
+      });
+    if (stopReason && turn.hasDispatched) this.updateContext(sessionId);
+  }
+
+  private updateContext(sessionId: string) {
+    const extensions = this.boundExtensions;
+    if (!extensions?.capabilities.context) return;
+    const revision = this.revision;
+    const request = ++this.contextRevision;
+    void extensions
+      .context()
+      .then(({ used, capacity }) => {
+        if (
+          request !== this.contextRevision ||
+          revision !== this.revision ||
+          this.turn ||
+          (used === null && capacity === null)
+        )
+          return;
+        this.emit({
+          type: "usage_update",
+          sessionId,
+          contextUsed: used,
+          contextSize: capacity,
+        });
+      })
+      .catch(() => {});
+  }
+
+  private sessionError(raw: unknown) {
+    const info = asRecord(raw);
+    const code = asString(info?.name);
+    if (code === "MessageAbortedError") return this.finish("cancelled");
+    const message = redactText(
+      asString(asRecord(info?.data)?.message) ??
+        asString(info?.message) ??
+        asString(raw) ??
+        code ??
+        "CodeAgent 会话失败",
+    );
+    this.emit({
+      type: "agent_error",
+      sessionId: this.sessionId,
+      code,
+      message,
+      recoverable: null,
+    });
+    this.finish(null, new Error(message));
+  }
+
+  private event(type: string, props: Data) {
+    const sessionId = this.sessionId;
+    if (!sessionId || props.sessionID !== sessionId) return;
+    const turn = this.turn;
+    const info = asRecord(props.info);
+    if (info?.sessionID && info.sessionID !== sessionId) return;
+    const part = asRecord(props.part);
+    if (part?.sessionID && part.sessionID !== sessionId) return;
+    if (type === "session.updated" && info) {
+      if (info.id !== sessionId) return;
+      this.emit({
+        type: "session_info_update",
+        sessionId,
+        title: asString(info.title),
+        updatedAt: updatedAt(info),
+      });
+      return;
+    }
+    if (type === "session.error") return this.sessionError(props.error);
+    if (type === "session.deleted") {
+      this.options.onConnectionFailure?.("CodeAgent 会话已删除");
+      this.isBusy = true;
+      return this.finish(null, new Error("CodeAgent 会话已删除"));
+    }
+    const status =
+      type === "session.status"
+        ? asRecord(props.status)?.type
+        : type === "session.idle"
+          ? "idle"
+          : type === "session.state_changed"
+            ? props.state
+            : null;
+    if (status === "idle") {
+      // 兼容事件可以在下一次派发后抵达。观察到正式终态后只采信 session.status。
+      if (
+        type === "session.state_changed" ||
+        (type === "session.idle" && this.hasStatusIdle)
+      )
+        return;
+      if (type === "session.status") this.hasStatusIdle = true;
+      this.isBusy = false;
+      if (turn?.isActive)
+        this.finish(turn.isCancelling ? "cancelled" : "end_turn");
+      return;
+    }
+    if (
+      status === "busy" ||
+      status === "running" ||
+      status === "retry" ||
+      status === "requires_action"
+    ) {
+      if (turn?.hasDispatched) turn.isActive = true;
+      else this.isBusy = true;
+      if (status === "retry")
+        this.warn(
+          redactText(
+            asString(asRecord(props.status)?.message) ?? "CodeAgent 正在重试",
+          ),
+        );
+      return;
+    }
+    if (type.startsWith("permission.") || type.startsWith("question.")) {
+      this.interactions?.handle(type, props);
+      return;
+    }
+    if (
+      info?.role === "assistant" &&
+      turn &&
+      info.parentID &&
+      info.parentID !== turn.messageID
+    )
+      return;
+    if (
+      turn?.hasDispatched &&
+      (info?.id === turn.messageID ||
+        info?.parentID === turn.messageID ||
+        type === "message.part.delta" ||
+        type === "message.part.updated" ||
+        type === "session.next.reasoning.delta")
+    )
+      turn.isActive = true;
+    this.messages?.handle(type, props);
+    if (info?.role === "assistant" && turn) {
+      if (info.error) return this.sessionError(info.error);
+      const tokens = asRecord(info.tokens);
+      const inputTokens = asNumber(tokens?.input);
+      const outputTokens = asNumber(tokens?.output);
+      if (inputTokens !== null && outputTokens !== null) {
+        turn.usage = {
+          inputTokens,
+          outputTokens,
+          totalTokens: asNumber(tokens?.total) ?? inputTokens + outputTokens,
+          cachedReadTokens:
+            asNumber(asRecord(tokens?.cache)?.read) ?? undefined,
+        };
+      }
+      turn.modelId = asString(info.modelID) ?? undefined;
+    }
+  }
+  private reconnect() {
+    if (this.recovery) return;
+    void this.recover().catch(() => {
+      if (this.isClosed) return;
+      this.isBusy = true;
+      this.options.onConnectionFailure?.(recoveryError);
+      this.finish(null, new RuntimeDispatchError("unknown", recoveryError));
+    });
+  }
+
+  recover(): Promise<void> {
+    if (!this.recovery)
+      this.recovery = this.retryBind().finally(() => {
+        this.recovery = undefined;
+      });
+    return this.recovery;
+  }
+
+  private async retryBind() {
+    for (const delay of [0, 250, 1000]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      this.checkOpen();
+      try {
+        await this.bind(true);
+        return;
+      } catch {
+        if (this.isClosed || !this.sessionId) break;
+      }
+    }
+    throw new Error(recoveryError);
+  }
+
+  private async bind(replay: boolean) {
+    const sessionID = this.sessionId;
+    if (!sessionID) throw new Error("CodeAgent 会话尚未建立");
+    const revision = ++this.revision;
+    const directory = this.directory;
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    const current = () => revision === this.revision && !this.isClosed;
+    const queue: { type: string; props: Data }[] = [];
+    let isBuffering = replay;
+    let isDisconnected = false;
+    let needsSnapshot = false;
+    const stop = await this.transport.subscribe(directory, (event) => {
+      if (!current() || isDisconnected) return;
+      const type = asString(event.type);
+      if (!type) return;
+      if (
+        typeof event.directory === "string" &&
+        pathKey(event.directory) !== pathKey(directory)
+      )
+        return;
+      if (
+        event.workspace &&
+        this.workspaceId &&
+        event.workspace !== this.workspaceId
+      )
+        return;
+      if (
+        type === "transport.disconnected" ||
+        type === "server.disconnected" ||
+        type === "server.instance.disposed"
+      ) {
+        isDisconnected = true;
+        if (!isBuffering) this.reconnect();
+        return;
+      }
+      const props = asRecord(event.properties);
+      if (!props || props.sessionID !== sessionID) return;
+      const id = asString(event.id);
+      if (id) {
+        if (this.seen.has(id)) return;
+        this.seen.add(id);
+        if (this.seen.size > 8192)
+          this.seen.delete(this.seen.values().next().value!);
+      }
+      if (!isBuffering) return this.event(type, props);
+      if (
+        type === "message.part.delta" ||
+        type === "session.next.reasoning.delta"
+      ) {
+        needsSnapshot = true;
+        return;
+      }
+      if (queue.length >= 4096) isDisconnected = true;
+      else queue.push({ type, props });
+    });
+    if (!current() || isDisconnected) {
+      stop();
+      throw new Error(recoveryError);
+    }
+    this.unsubscribe = stop;
+    if (!replay) return;
+    try {
+      const history = () =>
+        readHistory(this.transport, directory, sessionID, current);
+      const [status, permissions, questions, initial] = await Promise.all([
+        this.transport.request("session.status", { directory }),
+        this.transport.request("permission.list", { directory }),
+        this.transport.request("question.list", { directory }),
+        history(),
+      ]);
+      if (!current() || isDisconnected) throw new Error(recoveryError);
+      let messages = initial;
+      // 快照可能已包括重连期间的增量。只重新读取完整消息，绝不拼接未确认的增量。
+      for (let pass = 0; needsSnapshot && pass < 3; pass++) {
+        needsSnapshot = false;
+        messages = await history();
+        if (!current() || isDisconnected) throw new Error(recoveryError);
+      }
+      this.messages?.history(messages);
+      this.interactions?.reconcile("permission", rows(permissions));
+      this.interactions?.reconcile("question", rows(questions));
+      const state = asRecord(asRecord(status)?.[sessionID])?.type;
+      const turn = this.turn;
+      const last = messages
+        .map((entry) => asRecord(entry.info))
+        .reverse()
+        .find(
+          (info) =>
+            info?.role === "assistant" && info.parentID === turn?.messageID,
+        );
+      if (state === "busy" || state === "retry") {
+        if (turn) turn.isActive = true;
+        else this.isBusy = true;
+      } else if (!turn) this.isBusy = false;
+      isBuffering = false;
+      for (const { type, props } of queue) this.event(type, props);
+      if (
+        turn &&
+        this.turn === turn &&
+        state !== "busy" &&
+        state !== "retry" &&
+        !queue.some(
+          (e) =>
+            e.type === "session.status" &&
+            ["busy", "retry"].includes(String(asRecord(e.props.status)?.type)),
+        )
+      ) {
+        if (last?.error) this.sessionError(last.error);
+        else if (turn.isCancelling && turn.isActive) this.finish("cancelled");
+        else if (
+          state === "idle" &&
+          last &&
+          (last.finish || asNumber(asRecord(last.time)?.completed) !== null)
+        )
+          this.finish("end_turn");
+        else {
+          this.isBusy = true;
+          this.options.onConnectionFailure?.(recoveryError);
+          this.finish(null, new RuntimeDispatchError("unknown", recoveryError));
+        }
+      }
+    } catch (error) {
+      if (current()) {
+        this.revision++;
+        this.unsubscribe?.();
+        this.unsubscribe = undefined;
+      }
+      throw error;
+    }
+  }
+}

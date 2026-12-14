@@ -2,7 +2,7 @@ import type { StoreApi } from "zustand";
 import type {
   ContentBlock,
   StopReason,
-} from "../../../contracts/acp/protocol.ts";
+} from "../../../contracts/agent/session.ts";
 import type {
   SendOptions,
   SessionBinding,

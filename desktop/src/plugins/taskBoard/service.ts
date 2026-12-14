@@ -1,4 +1,4 @@
-import type { McpServer } from "../../contracts/acp/protocol.ts";
+import type { McpServer } from "../../contracts/agent/session.ts";
 import type { Board, TaskSessionLink } from "./board/state.ts";
 
 import type {} from "cordis";
