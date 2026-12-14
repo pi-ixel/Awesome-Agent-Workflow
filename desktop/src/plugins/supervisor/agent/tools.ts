@@ -18,6 +18,7 @@ import {
   type SessionFinder,
 } from "../sessions/finder.ts";
 import {
+  arrangementText,
   groupOf,
   sameProject,
   type ArrangedSession,
@@ -127,7 +128,7 @@ export function createFollowUpTools(deps: {
       `目标：${item.goal || "（未写）"}`,
       `完成标准：${item.criteria || "（未写）"}`,
       `项目：${projectName(item.project)}`,
-      `安排：${item.arrangement ? `接着用「${item.arrangement.title}」` : "新建会话"}`,
+      `安排：${arrangementText(item.arrangement)}`,
       `安排理由：${item.reason || "（无）"}`,
       `来由：${item.origin}`,
       ...(progress(item) ? [progress(item)] : []),
@@ -161,6 +162,9 @@ export function createFollowUpTools(deps: {
       session.blocked
         ? `不能接着用：${session.blocked}`
         : "可以接着用（只能做它所在项目的事）",
+      session.forkBlocked
+        ? `不能分出：${session.forkBlocked}`
+        : "可以分出新会话（只能做它所在项目的事）",
       ...(session.run
         ? [`属于工作流「${session.run.title}」，负责「${session.run.step}」`]
         : []),
@@ -198,17 +202,21 @@ export function createFollowUpTools(deps: {
       : "没有找到相关的会话。";
   }
 
-  /** 按会话 ID 选中要接着用的旧会话，用不了时说明原因。 */
+  /** 按会话 ID 选中要用的旧会话，用不了时说明原因。 */
   async function arrange(
     sessionId: string,
+    isFork: boolean,
     exceptId?: string,
   ): Promise<ArrangedSession> {
     const found = await finder.get(sessionId, { exceptId });
     if (!found)
       throw new Error(`没有找到会话 ${sessionId}，请用 session_find 重新查找`);
-    if (found.blocked)
-      throw new Error(`「${found.title}」现在不能接着用：${found.blocked}`);
-    return toArranged(found);
+    const blocked = isFork ? found.forkBlocked : found.blocked;
+    if (blocked)
+      throw new Error(
+        `「${found.title}」现在不能${isFork ? "分出新会话" : "接着用"}：${blocked}`,
+      );
+    return toArranged(found, isFork);
   }
 
   const runChatTool: ToolRunner = async (name, args) => {
@@ -224,7 +232,9 @@ export function createFollowUpTools(deps: {
         if (taskId && deps.taskTitle(taskId) === undefined)
           throw new Error(`没有找到看板待办：${taskId}`);
         const sessionId = text(args.sessionId);
-        const arrangement = sessionId ? await arrange(sessionId) : null;
+        const arrangement = sessionId
+          ? await arrange(sessionId, args.fork === true)
+          : null;
         const project =
           resolveProject(text(args.project), deps.projects()) ??
           arrangement?.workspacePath ??
@@ -259,12 +269,15 @@ export function createFollowUpTools(deps: {
           if (args[key] !== undefined) patch[key] = text(args[key]);
         if (args.project !== undefined)
           patch.project = resolveProject(text(args.project), deps.projects());
-        const sessionId = text(args.sessionId);
+        const sessionId =
+          text(args.sessionId) ||
+          // 只改用法，会话不变。
+          (args.fork === undefined ? "" : (item.arrangement?.sessionId ?? ""));
         if (sessionId)
           patch.arrangement =
             sessionId.toLowerCase() === "none"
               ? null
-              : await arrange(sessionId, item.id);
+              : await arrange(sessionId, args.fork === true, item.id);
         await engine.edit(item.id, patch, "supervisor");
         return `已修改跟进项「${find(item.id).title}」，等用户确认。`;
       }

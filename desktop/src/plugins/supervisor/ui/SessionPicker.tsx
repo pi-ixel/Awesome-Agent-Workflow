@@ -1,21 +1,26 @@
-/** 安排：新建会话，或接着用一个旧会话。平时只占一行，点开后搜索和选择。 */
+/** 安排：新建会话、接着用一个旧会话，或从它分出一个。平时只占一行，点开后搜索和选择。 */
 import { useEffect, useId, useRef, useState } from "react";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { formatAgo } from "../../../shared/relativeTime.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
-import { keyboardFocusClass, Spinner } from "../../../shared/ui/controls.tsx";
+import {
+  keyboardFocusClass,
+  rowSelectedClass,
+  Spinner,
+} from "../../../shared/ui/controls.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { useAnchoredPopover } from "../../../shared/ui/controls/useAnchoredPopover.ts";
 import {
   ChevronDownIcon,
   CornerDownRightIcon,
+  ForkArrowIcon,
   MessageCircleIcon,
   MessageCirclePlusIcon,
   WorkflowIcon,
 } from "../../../shared/ui/icons.tsx";
-import type { ArrangedSession } from "../followUps/state.ts";
+import { sameArrangement, type ArrangedSession } from "../followUps/state.ts";
 import { toArranged, type SessionCandidate } from "../sessions/finder.ts";
 import { useProjects, useRun, useSupervisor } from "./supervisorHooks.ts";
 
@@ -72,9 +77,13 @@ export function SessionPicker({
   };
   const choose = (session: ArrangedSession | null) => {
     close();
-    if (session?.sessionId !== value?.sessionId) onChange(session);
+    if (!sameArrangement(session, value)) onChange(session);
   };
-  const Icon = value ? MessageCircleIcon : MessageCirclePlusIcon;
+  const Icon = !value
+    ? MessageCirclePlusIcon
+    : value.isFork
+      ? ForkArrowIcon
+      : MessageCircleIcon;
   return (
     <div
       ref={containerRef}
@@ -90,11 +99,21 @@ export function SessionPicker({
       <NavigationRow
         layout="compound"
         ref={triggerRef}
-        aria-label={value ? `接着用会话：${value.title}` : "新建会话"}
+        aria-label={
+          value
+            ? `${value.isFork ? "从会话分出" : "接着用会话"}：${value.title}`
+            : "新建会话"
+        }
         aria-expanded={isOpen}
         aria-controls={isOpen ? panelId : undefined}
         disabled={disabled}
-        {...hintTooltipProps(value ? "接着用这个会话" : "换成旧会话")}
+        {...hintTooltipProps(
+          value
+            ? value.isFork
+              ? "从这个会话分出新会话"
+              : "接着用这个会话"
+            : "换成旧会话",
+        )}
         onClick={() => setOpen(!isOpen)}
         className={`items-center gap-1 ${isField ? "min-h-7 border border-line-strong bg-surface px-2.5 py-1 text-ui-sm text-ink enabled:hover:border-ink-faint" : "min-h-6 px-1.5 text-ui-caption text-ink-soft enabled:hover:bg-surface-hover enabled:hover:text-ink"}`}
       >
@@ -214,9 +233,15 @@ function SessionChoices({
                 )}
               <Choice
                 session={session}
-                isSelected={session.sessionId === value?.sessionId}
+                isSelected={
+                  session.sessionId === value?.sessionId && !value.isFork
+                }
+                isForkSelected={
+                  session.sessionId === value?.sessionId &&
+                  value.isFork === true
+                }
                 hasProject={project === null}
-                onChoose={() => onChoose(toArranged(session))}
+                onChoose={(isFork) => onChoose(toArranged(session, isFork))}
               />
             </li>
           ))}
@@ -240,21 +265,25 @@ function byRun(
   return [...groups.values()].flat();
 }
 
+const rowActionClass = `mt-0.5 flex shrink-0 items-center justify-center rounded-control text-ink-mute ${keyboardFocusClass}`;
+
 function Choice({
   session,
   isSelected,
+  isForkSelected,
   hasProject,
   onChoose,
 }: {
   readonly session: SessionCandidate;
   readonly isSelected: boolean;
+  readonly isForkSelected: boolean;
   readonly hasProject: boolean;
-  readonly onChoose: () => void;
+  readonly onChoose: (isFork: boolean) => void;
 }) {
   const { openArranged } = useSupervisor();
   const run = useRun();
   const projects = useProjects();
-  const { blocked } = session;
+  const { blocked, forkBlocked } = session;
   const facts = [
     ...(hasProject ? [projects.name(session.workspacePath)] : []),
     ...(session.updatedAt ? [formatAgo(session.updatedAt)] : []),
@@ -267,7 +296,7 @@ function Choice({
         aria-pressed={isSelected}
         aria-disabled={Boolean(blocked) || undefined}
         onClick={() => {
-          if (!blocked) onChoose();
+          if (!blocked) onChoose(false);
         }}
         className={`flex-col !gap-0.5 ${blocked ? "cursor-not-allowed" : ""}`}
       >
@@ -294,10 +323,23 @@ function Choice({
       </NavigationRow>
       <IconButton
         iconSize="compact"
+        aria-label={`分出新会话：${session.title}`}
+        aria-pressed={isForkSelected}
+        aria-disabled={Boolean(forkBlocked) || undefined}
+        {...hintTooltipProps(forkBlocked || "分出新会话，原会话不变")}
+        onClick={() => {
+          if (!forkBlocked) onChoose(true);
+        }}
+        className={`${rowActionClass} ${forkBlocked ? "cursor-not-allowed opacity-50" : "hover:bg-surface-hover hover:text-ink"} ${isForkSelected ? `${rowSelectedClass} text-ink` : ""}`}
+      >
+        <ForkArrowIcon className="ui-icon-14" />
+      </IconButton>
+      <IconButton
+        iconSize="compact"
         aria-label={`打开会话：${session.title}`}
         {...hintTooltipProps("打开会话")}
         onClick={() => void run(openArranged(session))}
-        className={`mt-0.5 flex shrink-0 items-center justify-center rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`}
+        className={`${rowActionClass} hover:bg-surface-hover hover:text-ink`}
       >
         <CornerDownRightIcon className="ui-icon-14" />
       </IconButton>

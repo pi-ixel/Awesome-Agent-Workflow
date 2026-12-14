@@ -99,6 +99,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
       hasNativeDirectory?: boolean,
     ) => Promise<void>;
     closePluginSession?: ProjectSessions["closePluginSession"];
+    forkPluginSession?: ProjectSessions["forkPluginSession"];
   } & Partial<Pick<ProjectSessions, "runBackgroundPrompt" | "backgroundPromptOptions">> & {
     attachPreloading(): () => void;
     beginDraft(path: string): SessionDraft;
@@ -301,6 +302,13 @@ export class DesktopProject {
         openPluginSession: (options) => {
           this.assertOpen();
           return this.startSessionWork(() => this.operations.openPluginSession(options));
+        },
+        forkPluginSession: (options) => {
+          this.assertOpen();
+          const fork = this.operations.forkPluginSession;
+          return fork
+            ? this.startSessionWork(() => fork(options))
+            : Promise.reject(new Error("当前会话无法分支"));
         },
         closePluginSession: (target) =>
           this.operations.closePluginSession?.(target) ?? Promise.resolve(),

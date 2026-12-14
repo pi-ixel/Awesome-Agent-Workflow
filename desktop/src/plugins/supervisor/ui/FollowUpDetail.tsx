@@ -371,7 +371,9 @@ function History({ item }: { readonly item: FollowUp }) {
           >
             <MessageCircleIcon className="ui-icon-16 shrink-0 text-ink-mute" />
             <span className="min-w-0 flex-1 truncate text-ui-base">
-              {item.arrangement?.title ?? item.title}
+              {item.arrangement && !item.arrangement.isFork
+                ? item.arrangement.title
+                : item.title}
             </span>
             <span className="text-ui-caption text-ink-mute">
               {projects.name(session.workspacePath)}

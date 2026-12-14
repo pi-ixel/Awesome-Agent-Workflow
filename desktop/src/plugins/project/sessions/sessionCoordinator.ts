@@ -23,6 +23,7 @@ import {
 } from "../../../shared/panelPaths.ts";
 import type {
   OpenSessionOptions,
+  PluginForkOptions,
   PluginSessionOptions,
   SessionForkStage,
   SessionTurnEvent,
@@ -2183,6 +2184,10 @@ export function createSessionCoordinator({
   function recordForkSupport(agentKey: string, session: AcpSessionPort): void {
     const catalog = catalogStore.getState();
     const supportsFork = session.supportsFork === true;
+    if (catalog.forkSupport?.[agentKey] !== supportsFork)
+      catalogStore.setState({
+        forkSupport: { ...catalog.forkSupport, [agentKey]: supportsFork },
+      });
     if (
       agentKey === catalog.agentKey &&
       agentKey === selectedAgentKey() &&
@@ -2749,8 +2754,7 @@ export function createSessionCoordinator({
       if (retained?.recoveryControl)
         retained.recoveryControl.replacement = session;
       await session.initialize({ timeoutMs: 30_000 });
-      if (!backgroundAdapter && isCurrent())
-        recordForkSupport(agentKey, session);
+      if (isCurrent()) recordForkSupport(agentKey, session);
       if (retained) return candidate;
 
       // 事件桥先挂再 load：loadSession 的历史回放（session/update 通知）
@@ -3451,6 +3455,8 @@ export function createSessionCoordinator({
     title: string,
     replyId?: string,
     onStage?: (stage: SessionForkStage) => void,
+    /** 插件发起：按原会话的 Agent 在后台分，标题照用。 */
+    background?: { readonly adapter: AgentAdapter },
   ): Promise<string> {
     onStage?.("check");
     const { workspacePath, agentKey, sessionId } = target;
@@ -3459,7 +3465,7 @@ export function createSessionCoordinator({
       !closing &&
       !switchingAgent &&
       !projectClosures.has(pathKey(workspacePath)) &&
-      agentKey === selectedAgentKey();
+      (background !== undefined || agentKey === selectedAgentKey());
     if (
       !sessionId ||
       !current() ||
@@ -3520,7 +3526,9 @@ export function createSessionCoordinator({
       let hasDispatched = false;
       let createdId: string | undefined;
       let registeredFork: SessionSummary | undefined;
-      const forkTitle = `${title.trim() || "新聊天"}（分支）`;
+      const forkTitle = background
+        ? title.trim()
+        : `${title.trim() || "新聊天"}（分支）`;
       try {
         onStage?.("prepare");
         runtime = await prepareRuntime(
@@ -3528,11 +3536,20 @@ export function createSessionCoordinator({
           agentKey,
           current,
           undefined,
-          undefined,
+          background && agentKey !== selectedAgentKey()
+            ? background.adapter
+            : undefined,
           {
             cwd: sessionWorkingDirectory(workspacePath, agentKey, sourceId),
           },
         );
+        if (!runtime && background) {
+          const status =
+            catalogStore.getState().statusByPath[pathKey(workspacePath)];
+          throw new Error(
+            status?.state === "error" ? status.message : "无法建立 Agent 连接",
+          );
+        }
         if (!runtime?.session.forkSession || !runtime.session.supportsFork)
           throw new Error("当前 Agent 不支持会话分支");
         const child = runtime;
@@ -3566,6 +3583,7 @@ export function createSessionCoordinator({
         createdId = forkId;
         onStage?.("load");
         child.listOnly = false;
+        if (background) child.pluginOpened = true;
         registeredFork = {
           id: forkId,
           title: forkTitle,
@@ -3630,6 +3648,14 @@ export function createSessionCoordinator({
               ...existing.filter((entry) => entry.id !== createdId),
             ]);
           }
+          if (background) {
+            sessionLogger.warn("分支已创建，但没能载入", {
+              workspacePath,
+              sessionId: createdId,
+              reason: describeUnknownError(error),
+            });
+            return createdId;
+          }
           throw new SessionForkCreatedError(
             `分支已创建，请从原项目的会话列表重新打开。 ${describeUnknownError(error)}`,
           );
@@ -3649,6 +3675,27 @@ export function createSessionCoordinator({
         pendingForks.delete(key);
       }
     }
+  }
+
+  /** 插件分出会话：等原会话这一轮结束，在后台用它自己的 Agent 分，不切换前台。 */
+  async function forkPluginSession({
+    workspacePath,
+    agentId,
+    sessionId,
+    title,
+    isWanted = () => true,
+  }: PluginForkOptions): Promise<SessionTarget> {
+    const { adapter, agentKey } = boundBackgroundAgent(workspacePath, agentId);
+    const source = findSessionRuntime(workspacePath, agentKey, sessionId);
+    if (source) await whenIdle(source);
+    if (!isWanted()) throw new Error("已取消");
+    const target = { workspacePath, agentKey, sessionId };
+    return {
+      ...target,
+      sessionId: await forkSession(target, title, undefined, undefined, {
+        adapter,
+      }),
+    };
   }
 
   async function refreshModels(target: SessionTarget): Promise<void> {
@@ -3929,6 +3976,7 @@ export function createSessionCoordinator({
     backgroundPromptOptions,
     refreshModels,
     forkSession,
+    forkPluginSession,
     closeProjectRuntime,
     findSessionRuntime,
     promptSkills,

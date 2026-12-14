@@ -3,7 +3,8 @@
  *
  * - 只有 start / resume / retry 会派发，都由人点；Supervisor 的工具只能建立和修改建议；
  * - 先保存、建立会话并关联，再发送内容；发送失败保留会话，重试不新建；
- * - 安排了旧会话时打开它接着做，先告诉它这期间的变化；打不开就回到等人确认，不自动新建；
+ * - 安排了旧会话时打开它接着做，或从它分出新会话，先告诉它这期间的变化；
+ *   打不开、分不出来就回到等人确认，不自动新建；
  * - 会话开始、停下、等人处理都由程序记到跟进项上，不唤醒 Supervisor；
  * - 项目空出来后，按排队先后自动开始下一条。
  */
@@ -18,7 +19,9 @@ import type {
   SessionTurnEvent,
 } from "../../project/service.ts";
 import {
+  arrangementText,
   resultText,
+  sameArrangement,
   sameProject,
   sameSession,
   type ArrangedSession,
@@ -43,7 +46,7 @@ export interface FollowUpDraft {
 export type FollowUpPatch = Partial<
   Pick<FollowUp, "title" | "goal" | "criteria" | "project" | "reason">
 > & {
-  /** 接着用哪个旧会话；null 改成新建。 */
+  /** 用哪个旧会话；null 改成新建。 */
   readonly arrangement?: ArrangedSession | null;
 };
 
@@ -91,7 +94,6 @@ function clip(value: string, limit: number): string {
 const errorText = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause);
 
-/** 内容里只给人看得懂的目标和标准，给 Agent 的汇报说明收起来。 */
 /** 跟进项上按纯文字显示，去掉代码和加粗的标记。 */
 const plain = (text: string) =>
   text.replace(/`/g, "").replace(/\*\*(.+?)\*\*/g, "$1");
@@ -99,6 +101,12 @@ const plain = (text: string) =>
 const reportGuide =
   "这件事由 Supervisor 跟进。用户不看会话，靠你的汇报了解情况：弄清现状后，先用 follow_up_report 汇报一句打算怎么做（kind 为 progress），之后每完成一个阶段再汇报一句；做完或做不下去时，用它汇报结果和证据（kind 为 result），例如跑了哪些测试、结果如何；结果用一句话说做成了什么，证据用一两句话写依据，两边不重复，也不逐个列出改了哪些代码；和要求不一样或需要用户留意的，写在结果里。需要用户决定或补充才能继续时，把问题和选项汇报清楚（kind 为 question），然后停下等回复。目标里提到的东西在项目里找不到时，不要去项目外面翻找，直接汇报缺什么。没有这个工具时，在最后一条回复开头说明结果。";
 
+const arrangementGuide = ({ isFork, title }: ArrangedSession) =>
+  isFork
+    ? `你是从会话「${title}」分出来的，带着它到那时为止的内容；原会话保持原样，它没做完的事不归你。这是交给你的一件新的事，以这次的目标和完成标准为准。`
+    : "这是交给你的一件新的事，沿用你在这个会话里已经了解的背景。之前的目标不再继续，以这次的目标和完成标准为准。";
+
+/** 内容里只给人看得懂的目标和标准，给 Agent 的汇报说明收起来。 */
 function dispatchMessage(
   item: FollowUp,
   changes = "",
@@ -119,8 +127,7 @@ function dispatchMessage(
       .filter(Boolean)
       .join("\n\n"),
     folded: [
-      item.arrangement &&
-        "这是交给你的一件新的事，沿用你在这个会话里已经了解的背景。之前的目标不再继续，以这次的目标和完成标准为准。",
+      item.arrangement && arrangementGuide(item.arrangement),
       changes,
       reportGuide,
     ]
@@ -258,7 +265,9 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         // 停下再继续时，之前的进展还有用；出错的原因则已过时。
         note: !item.session
           ? item.arrangement
-            ? "正在打开会话"
+            ? item.arrangement.isFork
+              ? "正在分出会话"
+              : "正在打开会话"
             : "正在启动会话"
           : item.status === "paused"
             ? item.note
@@ -266,7 +275,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       },
       entry(
         "system",
-        `${why}，${item.session ? "在原会话继续" : item.arrangement ? `接着用「${item.arrangement.title}」` : "新建会话"}`,
+        `${why}，${item.session ? "在原会话继续" : arrangementText(item.arrangement)}`,
       ),
     ];
   }
@@ -339,6 +348,41 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     return run;
   }
 
+  /** 中途被暂停或放弃时也要关联：会话已经在侧栏里了，得找得到来处。 */
+  async function link(item: FollowUp, session: FollowUpSession) {
+    const isSaved = await followUps.record(
+      onItem(item.id, () => [{ session }]),
+    );
+    if (!isSaved) throw new Error("会话关联没有保存");
+    await deps.onLinked?.(get(item.id) ?? item, session).catch(() => {});
+  }
+
+  /** 从安排的会话分出新会话并关联。 */
+  async function fork(
+    item: FollowUp,
+    { workspacePath, agentId, sessionId }: ArrangedSession,
+    isWanted: () => boolean,
+  ): Promise<FollowUpSession> {
+    if (!project.sessions.forkPluginSession)
+      throw new Error("当前会话无法分支");
+    const stopOpening = markOpening(workspacePath);
+    try {
+      const target = await project.sessions.forkPluginSession({
+        workspacePath,
+        agentId,
+        sessionId,
+        title: item.title,
+        isWanted,
+      });
+      if (!target.sessionId) throw new Error("会话没有建立");
+      const session = { ...target, agentId, sessionId: target.sessionId };
+      await link(item, session);
+      return session;
+    } finally {
+      stopOpening();
+    }
+  }
+
   async function runLaunch(id: string, token: object): Promise<void> {
     const current = () =>
       !disposed && launches.get(id) === token && get(id)?.status === "running";
@@ -346,9 +390,9 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       const item = get(id);
       if (!item?.project || !current()) return;
       preparing.add(id);
-      const previous = item.session;
-      const arranged = previous ? undefined : item.arrangement;
-      const blocked = arranged && deps.blockedReason?.(arranged, id, true);
+      let previous = item.session;
+      const planned = previous ? undefined : item.arrangement;
+      const blocked = planned && deps.blockedReason?.(planned, id, true);
       if (blocked) throw new Error(blocked);
       // 要在打开之前看：打开之后会话的最后活动时间就变了。
       const unsent = item.isSent ? undefined : item.arrangement;
@@ -357,6 +401,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
           (await deps.changesSince?.(unsent).catch(() => undefined))) ??
         "";
       if (!current()) return;
+      if (planned?.isFork) {
+        previous = await fork(item, planned, current);
+        if (!current()) return;
+      }
+      const arranged = previous ? undefined : planned;
       if (previous) {
         const opened = live(previous);
         if (opened?.connectionFailure || opened?.agentCrashed)
@@ -393,14 +442,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         agentId,
         sessionId: target.sessionId,
       };
-      if (!previous || !sameSession(previous, session)) {
-        // 中途被暂停或放弃时也要关联：会话已经在侧栏里了，得找得到来处。
-        const isSaved = await followUps
-          .record(onItem(id, () => [{ session }]))
-          .finally(() => stopOpening?.());
-        if (!isSaved) throw new Error("会话关联没有保存");
-        await deps.onLinked?.(get(id) ?? item, session).catch(() => {});
-      }
+      if (!previous || !sameSession(previous, session))
+        await link(item, session).finally(() => stopOpening?.());
       if (arranged)
         await project.sessions.unarchiveSession(
           session.workspacePath,
@@ -442,11 +485,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
                     status: "proposed",
                     approved: undefined,
                     startedAt: undefined,
-                    note: `没能接着用「${item.arrangement.title}」：${reason}`,
+                    note: `没能${arrangementText(item.arrangement)}：${reason}`,
                   },
                   entry(
                     "system",
-                    `没能接着用「${item.arrangement.title}」：${reason}`,
+                    `没能${arrangementText(item.arrangement)}：${reason}`,
                   ),
                 ]
               : [
@@ -492,7 +535,12 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     };
   }
 
-  /** 旧会话只能在它自己的项目里接着用。 */
+  const blockedText = ({ title, isFork }: ArrangedSession, reason: string) =>
+    isFork
+      ? `现在不能从「${title}」分出会话：${reason}`
+      : `「${title}」现在不能接着用：${reason}`;
+
+  /** 旧会话只能在它自己的项目里用。 */
   function checkArrangement(
     arrangement: ArrangedSession | null | undefined,
     project: string | null,
@@ -500,10 +548,9 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   ) {
     if (!arrangement) return;
     if (!sameProject(arrangement.workspacePath, project))
-      throw new Error("这个会话属于别的项目，不能接着用");
+      throw new Error("这个会话属于别的项目，不能用来做这件事");
     const blocked = deps.blockedReason?.(arrangement, id);
-    if (blocked)
-      throw new Error(`「${arrangement.title}」现在不能接着用：${blocked}`);
+    if (blocked) throw new Error(blockedText(arrangement, blocked));
   }
 
   async function dispatchIfRunning(
@@ -556,9 +603,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     return id;
   }
 
-  const arrangementText = (arrangement: ArrangedSession | undefined) =>
-    arrangement ? `接着用「${arrangement.title}」` : "新建会话";
-
   const fieldNames = {
     title: "名称",
     goal: "目标",
@@ -601,8 +645,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
                 sameProject(item.arrangement.workspacePath, path)
               ? item.arrangement
               : undefined;
-        const isRearranged =
-          arranged?.sessionId !== item.arrangement?.sessionId;
+        const isRearranged = !sameArrangement(arranged, item.arrangement);
         if (!changed.length && !isRearranged) return null;
         if (isRearranged)
           checkArrangement(
@@ -659,7 +702,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     const blocked = deps.blockedReason?.(arrangement, item.id, true);
     if (blocked)
       throw new Error(
-        `「${arrangement.title}」现在不能接着用：${blocked}。请换一个会话，或改成新建`,
+        `${blockedText(arrangement, blocked)}。请换一个会话，或改成新建`,
       );
   }
 

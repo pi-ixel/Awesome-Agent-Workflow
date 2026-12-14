@@ -26,6 +26,7 @@ import {
   switchRuntimeAgent,
   preloadSessionList,
   openPluginSessionRuntime,
+  forkPluginSession,
 } from "../helpers/projectCoordinatorFixture.ts";
 import { SessionFactory } from "../../src/plugins/project/conversation/SessionFactory.ts";
 import type { AgentsService } from "../../src/plugins/agents/service.ts";
@@ -867,6 +868,81 @@ it("插件打开一个已经作为普通会话开着的会话：沿用这条连�
   expect([...projectFactory.sessions()]).toEqual(ordinary);
   const loads = peers.flatMap((peer) => peer.received).filter((wire) => wire.method === "session/load");
   expect(loads).toHaveLength(1);
+});
+
+describe("插件从会话分出新会话", () => {
+  const forkRequest = {
+    workspacePath: "/project",
+    agentId: "chrys",
+    sessionId: "source",
+    title: "换个写法试试",
+  };
+  const forks = () =>
+    peers
+      .flatMap((peer) => peer.received)
+      .filter((wire) => wire.method === "session/fork");
+  function supportFork(load?: () => unknown) {
+    useWorkspaceStore.setState({
+      recentWorkspaces: [
+        { path: "/project", lastOpenedAt: "2026-11-09T00:00:00Z" },
+      ],
+    });
+    vi.mocked(createAgentTransport).mockImplementation(() => {
+      const peer = standardAcpPeer();
+      peer.handlers.set("initialize", () => ({
+        protocolVersion: 1,
+        agentInfo: { name: "fork-peer" },
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { fork: {}, close: {} },
+        },
+      }));
+      peer.handlers.set("session/fork", () => ({ sessionId: "child" }));
+      if (load)
+        peer.handlers.set("session/load", ({ params }) =>
+          params?.sessionId === "child" ? load() : {},
+        );
+      peers.push(peer);
+      return Promise.resolve(peer.client);
+    });
+  }
+
+  it("等原会话这一轮结束再分，不切换前台，原会话照常可用", async () => {
+    supportFork();
+    await openRealWorkspace("/project", { sessionId: "source" });
+    const source = [...projectFactory.sessions()][0]!;
+    source.store.setState({ isAgentRunning: true });
+    const pending = forkPluginSession(forkRequest);
+    await Promise.resolve();
+    expect(forks()).toHaveLength(0);
+    source.store.setState({ isAgentRunning: false });
+    expect(await pending).toMatchObject({ sessionId: "child" });
+    expect(forks()[0]?.params).toMatchObject({ sessionId: "source" });
+    expect(source.disposed).toBe(false);
+    expect(source.session.sessionId).toBe("source");
+    const child = [...projectFactory.sessions()].find(
+      (item) => item.session.sessionId === "child",
+    );
+    expect(child?.pluginOpened).toBe(true);
+  });
+
+  it("等待期间不再需要时不分", async () => {
+    supportFork();
+    await expect(
+      forkPluginSession({ ...forkRequest, isWanted: () => false }),
+    ).rejects.toThrow("已取消");
+    expect(forks()).toHaveLength(0);
+  });
+
+  it("已经分出、没能载入时仍返回新会话，不会再分一次", async () => {
+    supportFork(() => {
+      throw new Error("载入失败");
+    });
+    expect(await forkPluginSession(forkRequest)).toMatchObject({
+      sessionId: "child",
+    });
+    expect(forks()).toHaveLength(1);
+  });
 });
 
 it("切换 Agent 时插件打开的会话随主池一并收口（确认闸负责先停运行）", async () => {

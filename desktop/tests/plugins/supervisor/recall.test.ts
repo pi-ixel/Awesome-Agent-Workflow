@@ -1,4 +1,4 @@
-/** 找旧会话、安排接着用和召回（迭代 2 验收用例 A、B 组）。 */
+/** 找旧会话、安排接着用和召回和分出新会话（迭代 2 验收用例 A、B、C 组）。 */
 import { describe, expect, it } from "vitest";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
 import {
@@ -343,5 +343,127 @@ describe("召回", () => {
       resumeSessionId: "a",
     });
     expect(harness.unarchived).toEqual(["a"]);
+  });
+});
+
+describe("分出一个", () => {
+  const forkOf = (sessionId: string, agentId = "agent") =>
+    ({ ...arranged(sessionId, agentId), isFork: true }) as const;
+  async function fork(
+    harness: ReturnType<typeof createHarness>,
+    sessionId: string,
+    title = "换个写法试试",
+  ) {
+    const id = await harness.engine.create(
+      { title, project: web, arrangement: forkOf(sessionId) },
+      "user",
+    );
+    await harness.engine.start(id);
+    await settle();
+    return id;
+  }
+
+  it("带着背景和变化在新会话里做，原会话不收消息、不取消归档", async () => {
+    const harness = createHarness({
+      sessions: [oldSession("a", { isArchived: true })],
+      commits: [{ hash: "abc1234", subject: "改登录校验", files: [] }],
+    });
+    const id = await fork(harness, "a");
+    expect(harness.forked).toMatchObject([
+      { sessionId: "a", agentId: "agent", title: "换个写法试试" },
+    ]);
+    expect(harness.item(id)).toMatchObject({
+      status: "running",
+      session: { sessionId: "f-1" },
+    });
+    expect(harness.sent).toHaveLength(1);
+    expect(harness.sent[0]?.sessionId).toBe("f-1");
+    expect(harness.sent[0]?.text).toContain("从会话「旧会话 a」分出来的");
+    expect(harness.sent[0]?.text).toContain("abc1234");
+    expect(harness.unarchived).toEqual([]);
+    expect(harness.item(id).trace.map(({ text }) => text)).toContain(
+      "开始，从「旧会话 a」分出新会话",
+    );
+    const report = await harness.reportTool("f-1");
+    await report("follow_up_report", { kind: "progress", text: "已定位" });
+    expect(harness.item(id).note).toBe("已定位");
+  });
+
+  it("同一个会话能分给几件事，也不妨碍别人接着用它", async () => {
+    const harness = createHarness({ sessions: [oldSession("a")] });
+    const reused = await recall(harness, "a", "接着做");
+    expect(await harness.finder.get("a")).toMatchObject({
+      blocked: "正用于「接着做」",
+      forkBlocked: "",
+    });
+    harness.emit("a", ended("completed"));
+    await settle();
+    await harness.engine.complete(reused);
+    await harness.engine.create(
+      { title: "先分一个", project: web, arrangement: forkOf("a") },
+      "user",
+    );
+    expect((await harness.finder.get("a"))?.blocked).toBe("");
+  });
+
+  it("已知 Agent 不支持时不能选；没连接过时开始后说明原因", async () => {
+    const harness = createHarness({ sessions: [oldSession("a")] });
+    harness.flags.forkError = "当前 Agent 不支持会话分支";
+    const id = await fork(harness, "a");
+    expect(harness.item(id)).toMatchObject({
+      status: "proposed",
+      note: "没能从「旧会话 a」分出新会话：当前 Agent 不支持会话分支",
+    });
+    expect(harness.opened).toEqual([]);
+    harness.forkSupport.agent = false;
+    expect(await harness.finder.get("a")).toMatchObject({
+      blocked: "",
+      forkBlocked: "Agent 不支持分出会话",
+    });
+    await expect(harness.engine.start(id)).rejects.toThrow("不支持分出会话");
+  });
+
+  it("分出来但没发出去时，重新发送用同一个会话，不再分", async () => {
+    const harness = createHarness({ sessions: [oldSession("a")] });
+    harness.flags.openError = "载入失败";
+    const id = await fork(harness, "a");
+    expect(harness.item(id)).toMatchObject({
+      attention: "unsent",
+      session: { sessionId: "f-1" },
+    });
+    harness.flags.openError = "";
+    await harness.engine.retry(id);
+    await settle();
+    expect(harness.forked).toHaveLength(1);
+    expect(harness.sent).toMatchObject([{ sessionId: "f-1" }]);
+  });
+
+  it("项目里有会话在跑时排队，轮到再分", async () => {
+    const harness = createHarness({ sessions: [oldSession("a")] });
+    harness.setActivity("a", "running");
+    const id = await fork(harness, "a");
+    expect(harness.item(id).status).toBe("queued");
+    expect(harness.forked).toEqual([]);
+    harness.setActivity("a", "completed");
+    await settle();
+    expect(harness.forked).toHaveLength(1);
+  });
+
+  it("Supervisor 能安排分出，也能改回接着用；重启后还在", async () => {
+    const harness = createHarness({ sessions: [oldSession("a")] });
+    await harness.tools.runChatTool("follow_up_propose", {
+      title: "换个写法试试",
+      sessionId: "a",
+      fork: true,
+    });
+    const { id } = harness.store.getState().items[0]!;
+    const restarted = createHarness({ saved: harness.saved() });
+    expect(restarted.item(id).arrangement?.isFork).toBe(true);
+    await harness.tools.runChatTool("follow_up_update", { id, fork: false });
+    expect(harness.item(id).arrangement).toMatchObject({ sessionId: "a" });
+    expect(harness.item(id).arrangement?.isFork).toBeUndefined();
+    expect(harness.item(id).trace.at(-1)?.text).toBe(
+      "安排由从「旧会话 a」分出新会话改为接着用「旧会话 a」",
+    );
   });
 });

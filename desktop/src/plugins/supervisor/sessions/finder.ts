@@ -1,5 +1,5 @@
 /**
- * 找能接着用的旧会话，并给出该不该用它的依据。
+ * 找能用上的旧会话，并给出该不该用它的依据。
  *
  * - 内容搜索只读本机记录，不启动 Agent；
  * - 依据都是事实：多久没动、上下文用了多少、是否空闲、有没有没提交的改动、做过什么；
@@ -41,6 +41,8 @@ export interface SessionCandidate extends Omit<ArrangedSession, "updatedAt"> {
   readonly history: readonly string[];
   /** 现在不能接着用的原因；能用时为空。 */
   readonly blocked: string;
+  /** 现在不能从它分出新会话的原因；能分时为空。 */
+  readonly forkBlocked: string;
 }
 
 export interface SessionFinderDeps {
@@ -72,18 +74,16 @@ export interface SessionFinderDeps {
 }
 
 /** 选中一个会话时记到跟进项上的内容。 */
-export const toArranged = ({
-  workspacePath,
-  agentId,
-  sessionId,
-  title,
-  updatedAt,
-}: SessionCandidate): ArrangedSession => ({
+export const toArranged = (
+  { workspacePath, agentId, sessionId, title, updatedAt }: SessionCandidate,
+  isFork = false,
+): ArrangedSession => ({
   workspacePath,
   agentId,
   sessionId,
   title,
   ...(updatedAt ? { updatedAt } : {}),
+  ...(isFork ? { isFork: true } : {}),
 });
 
 const commitLimit = 20;
@@ -123,7 +123,8 @@ export function createSessionFinder(deps: SessionFinderDeps) {
   }
 
   /**
-   * 现在能不能接着用它；不能时说明原因。exceptId 是正在选它的那条跟进项。
+   * 现在能不能按安排用它；不能时说明原因。exceptId 是正在选它的那条跟进项。
+   * 分出新会话不动原会话，所以它正忙或正被别的跟进项用着都可以，忙时轮到再分。
    * canWait：已经确认过的，会话正忙只是要等，不算不能用。
    */
   function blockedReason(
@@ -131,7 +132,15 @@ export function createSessionFinder(deps: SessionFinderDeps) {
     exceptId?: string | null,
     canWait = false,
   ): string {
-    if (!deps.agent(session.agentId)) return "它用的 Agent 现在不可用";
+    const agent = deps.agent(session.agentId);
+    if (!agent) return "它用的 Agent 现在不可用";
+    if (session.isFork)
+      return runOf(session)?.isOpen
+        ? "所在的工作流还没结束"
+        : deps.project.sessions.catalog.getState().forkSupport?.[agent.key] ===
+            false
+          ? `${agent.name} 不支持分出会话`
+          : "";
     const holder = deps
       .items()
       .find(
@@ -248,6 +257,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
             )
             .map((item) => item.title),
           blocked: blockedReason(session, exceptId),
+          forkBlocked: blockedReason({ ...session, isFork: true }, exceptId),
         };
       }),
     );

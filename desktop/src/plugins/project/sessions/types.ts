@@ -59,6 +59,17 @@ export interface PluginSessionOptions {
   readonly ephemeral?: boolean;
 }
 
+/** 插件从一个会话分出新会话的选项：不切换前台，Agent 沿用原会话的。 */
+export interface PluginForkOptions {
+  readonly workspacePath: string;
+  readonly agentId: string;
+  /** 原会话；正在回复时等它这一轮结束再分。 */
+  readonly sessionId: string;
+  readonly title: string;
+  /** 等待期间不再需要时返回 false，就不会分出来。 */
+  readonly isWanted?: () => boolean;
+}
+
 /** 会话的轮次事件（不管这一轮是谁发起的）。 */
 export type SessionTurnEvent =
   | { readonly type: "started" }

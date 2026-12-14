@@ -4,6 +4,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { SessionHandoff, SessionItem } from "./conversation/types.ts";
 import type { AcpSessionEvent } from "../acpRuntime/events.ts";
 import type {
+  PluginForkOptions,
   PluginSessionOptions,
   SessionForkProgress,
   SessionTurnEvent,
@@ -53,6 +54,7 @@ export type {
   SessionGroupStatus,
 } from "./sessions/sessionGroups.ts";
 export type {
+  PluginForkOptions,
   PluginSessionOptions,
   SessionTarget,
   SessionTurnEvent,
@@ -219,6 +221,11 @@ export interface ProjectSessions extends Pick<
    * 发消息用 conversation.send（带 display 选项），轮次进展用 watchTurns。
    */
   openPluginSession(options: PluginSessionOptions): Promise<SessionTarget>;
+  /**
+   * 从一个会话分出新会话，带着它到此刻为止的内容；原会话不变，也不切换前台。
+   * 已经分出来、只是没能载入时同样返回地址，再用 openPluginSession 打开。
+   */
+  forkPluginSession?(options: PluginForkOptions): Promise<SessionTarget>;
   /** 释放由插件打开的临时会话（取消进行中的轮次并归还连接池租约）。 */
   closePluginSession?(target: SessionTarget): Promise<void>;
   /**

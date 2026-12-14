@@ -206,6 +206,8 @@ const project = {
         agentKey: "chrys",
         sessionId: `s-new-${++sequence}`,
       }),
+    forkPluginSession: () =>
+      Promise.reject(new Error("当前 Agent 不支持会话分支")),
     pluginSessionReady: () => Promise.resolve(),
     closePluginSession: () => Promise.resolve(),
     watchTurns: () => () => {},

@@ -42,6 +42,14 @@ export interface Opened {
   readonly resumeSessionId?: string;
 }
 
+export interface Forked {
+  readonly workspacePath: string;
+  readonly agentId: string;
+  readonly sessionId: string;
+  readonly title: string;
+  readonly isWanted?: () => boolean;
+}
+
 /** 本机记录里的一个旧会话。 */
 export const oldSession = (
   sessionId: string,
@@ -75,13 +83,21 @@ export function createHarness(
   let saved = options.saved ?? null;
   let sequence = 0;
   const opened: Opened[] = [];
+  const forked: Forked[] = [];
   const sent: { readonly sessionId: string; readonly text: string }[] = [];
   const cancelled: string[] = [];
   const needsUser: string[] = [];
   const readSessions: string[] = [];
   const listeners = new Map<string, Set<(event: SessionTurnEvent) => void>>();
   const replies = new Map<string, readonly unknown[]>();
-  const flags = { isExiting: false, canSend: true, openError: "" };
+  const flags = {
+    isExiting: false,
+    canSend: true,
+    openError: "",
+    forkError: "",
+  };
+  /** 连接过的 Agent 支不支持分出会话。 */
+  const forkSupport: Record<string, boolean> = {};
   const history = [...(options.sessions ?? [])];
   const searches: SessionSearchRequest[] = [];
   const unarchived: string[] = [];
@@ -126,6 +142,7 @@ export function createHarness(
         return Promise.resolve();
       },
       catalog: createStore(() => ({
+        forkSupport,
         sessionsByPath: { [web]: [{ id: "manual", title: "手动开的会话" }] },
       })),
       openPluginSession: async (request: Opened) => {
@@ -136,6 +153,16 @@ export function createHarness(
           workspacePath: request.workspacePath,
           agentKey: request.agentId ?? "agent",
           sessionId: request.resumeSessionId ?? `s-${++sequence}`,
+        };
+      },
+      forkPluginSession: async (request: Forked) => {
+        forked.push(request);
+        await Promise.resolve();
+        if (flags.forkError) throw new Error(flags.forkError);
+        return {
+          workspacePath: request.workspacePath,
+          agentKey: request.agentId,
+          sessionId: `f-${++sequence}`,
         };
       },
       pluginSessionReady: () => Promise.resolve(),
@@ -244,6 +271,8 @@ export function createHarness(
     store: followUps.store,
     item,
     opened,
+    forked,
+    forkSupport,
     sent,
     cancelled,
     needsUser,

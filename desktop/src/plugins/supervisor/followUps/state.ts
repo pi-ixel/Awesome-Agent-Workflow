@@ -41,7 +41,7 @@ export interface FollowUpSession {
   readonly sessionId: string;
 }
 
-/** 安排来接着做这件事的旧会话。 */
+/** 安排来做这件事的旧会话：在原会话里接着做，或从它分出一个新会话。 */
 export interface ArrangedSession {
   readonly workspacePath: string;
   readonly agentId: string;
@@ -49,6 +49,8 @@ export interface ArrangedSession {
   readonly title: string;
   /** 安排时它最后活动的时间。 */
   readonly updatedAt?: number;
+  /** 分出一个新会话来做，原会话保持原样。 */
+  readonly isFork?: true;
 }
 
 export interface FollowUpResult {
@@ -73,7 +75,7 @@ export interface FollowUp {
   readonly project: string | null;
   /** 为什么这么安排。 */
   readonly reason: string;
-  /** 接着用哪个旧会话；没有时新建。 */
+  /** 用哪个旧会话；没有时新建。 */
   readonly arrangement?: ArrangedSession;
   /** 由什么引起，如人当时说的话。 */
   readonly origin: string;
@@ -160,11 +162,11 @@ export const sameSession = (
   a.agentKey === b.agentKey &&
   pathKey(a.workspacePath) === pathKey(b.workspacePath);
 
-/** 这条跟进项用的（或安排好要用的）会话。 */
+/** 这条跟进项用的（或安排好要用的）会话；还没分出来的不占用原会话。 */
 export const arrangementOf = (
   item: Pick<FollowUp, "session" | "arrangement">,
 ): Omit<ArrangedSession, "title"> | undefined =>
-  item.session ?? item.arrangement;
+  item.session ?? (item.arrangement?.isFork ? undefined : item.arrangement);
 
 export const sameArranged = (
   a: Omit<ArrangedSession, "title"> | undefined,
@@ -175,6 +177,19 @@ export const sameArranged = (
   a.sessionId === b.sessionId &&
   a.agentId === b.agentId &&
   pathKey(a.workspacePath) === pathKey(b.workspacePath);
+
+/** 安排没有变：同一个会话、同一种用法。 */
+export const sameArrangement = (
+  a: ArrangedSession | null | undefined,
+  b: ArrangedSession | null | undefined,
+) => a?.sessionId === b?.sessionId && a?.isFork === b?.isFork;
+
+export const arrangementText = (
+  arrangement: ArrangedSession | null | undefined,
+) =>
+  arrangement
+    ? `${arrangement.isFork ? "从" : "接着用"}「${arrangement.title}」${arrangement.isFork ? "分出新会话" : ""}`
+    : "新建会话";
 
 /** 待办关联的跟进项：先取没结束的，再取最近的。 */
 export function followUpOfTask(
@@ -228,7 +243,11 @@ function parseArrangement(value: unknown): ArrangedSession | undefined {
   };
   if (!Object.values(session).every(Boolean)) return undefined;
   const updatedAt = time(value.updatedAt);
-  return { ...session, ...(updatedAt ? { updatedAt } : {}) };
+  return {
+    ...session,
+    ...(updatedAt ? { updatedAt } : {}),
+    ...(value.isFork === true ? { isFork: true } : {}),
+  };
 }
 
 function parseItem(value: unknown, index: number): FollowUp {

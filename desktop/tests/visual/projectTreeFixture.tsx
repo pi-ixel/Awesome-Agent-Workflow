@@ -201,6 +201,7 @@ export function renderProjectTree(
     dismissArchiveNotice: indexes.archive.getState().dismissNotice,
     unarchiveSession: indexes.archive.getState().unarchiveSession,
     busySessionIds: () => new Set(["design"]),
+    sessionActions: () => [],
     ...(fork && {
       async forkSession(_target, _title, replyId, progress) {
         progress?.onStage("check");
@@ -246,6 +247,7 @@ export function renderProjectTree(
     | "dismissArchiveNotice"
     | "unarchiveSession"
     | "busySessionIds"
+    | "sessionActions"
     | "startNewSession"
     | "openSessionFromEntry"
     | "renameSession"

@@ -15,6 +15,8 @@ export type SessionListStatus =
 export interface SessionCatalogState {
   readonly agentKey: string | null;
   readonly supportsFork?: boolean;
+  /** 连接过的 Agent 是否支持分支；没连接过的没有记录。 */
+  readonly forkSupport?: Readonly<Record<string, boolean>>;
   readonly sessionsByPath: Readonly<Record<string, readonly SessionSummary[]>>;
   readonly statusByPath: Readonly<Record<string, SessionListStatus>>;
 }

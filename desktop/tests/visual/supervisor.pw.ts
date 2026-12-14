@@ -123,8 +123,21 @@ for (const theme of ["warm", "dark"])
     await changed.click();
     await page.keyboard.press("Escape");
     await expect(picker).toBeHidden();
+    // 正在运行的不能接着用，但能从它分出。
     await changed.click();
-    await picker.getByRole("button", { name: "新建会话" }).click();
+    await picker
+      .getByRole("button", { name: "分出新会话：给登录页补测试" })
+      .click();
+    const forked = card.getByRole("button", {
+      name: "从会话分出：给登录页补测试",
+    });
+    await expect(forked).toBeFocused();
+    await forked.click();
+    await expect(
+      picker.getByRole("button", { name: "分出新会话：给登录页补测试" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await shoot(page, `picker-fork-${theme}`);
+    await picker.getByRole("button", { name: "新建会话", exact: true }).click();
     await expect(card.getByRole("button", { name: "新建会话" })).toBeVisible();
     // 详情里同样能换，Esc 只收起选择框。
     await page.goto(url(`theme=${theme}&detail=propose`));
