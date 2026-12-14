@@ -1,4 +1,5 @@
 import type { HostCommands } from "../../../host/types.ts";
+import type { AgentRuntimeMode } from "../../configuration/types.ts";
 import type { AgentLaunch } from "../../registry/adapterTypes.ts";
 
 export async function prepareCodeAgentLaunch(
@@ -19,11 +20,14 @@ export async function resolveCodeAgentExecutable(
   value: string,
   host: HostCommands,
   signal?: AbortSignal,
+  mode: AgentRuntimeMode = "acp",
 ): Promise<string> {
   signal?.throwIfAborted();
   const path = value.trim();
   if (!/[\\/]/.test(path)) return path || "codeagent";
   const windows = /^[a-z]:[\\/]|^\\\\|^\/\//i.test(path);
+  if (windows && mode === "sdk" && !/\.exe$/i.test(path))
+    throw new Error("CodeAgent SDK 需要核验服务进程，请选择实际的 .exe 文件");
   if (windows && !/\.[^\\/]+$/.test(path)) {
     for (const extension of [".exe", ".cmd", ".bat"]) {
       signal?.throwIfAborted();

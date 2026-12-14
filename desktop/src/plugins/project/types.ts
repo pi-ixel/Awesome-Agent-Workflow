@@ -1,5 +1,12 @@
 import type { RuntimePreparationEvent } from "../agentRuntime/types.ts";
 
+/** 同一 Agent 可显式切换运行方式，目标连接提交成功时同步保存选择。 */
+export interface AgentRuntimeSwitch {
+  readonly runtimeId: string;
+  readonly isCurrent?: () => boolean;
+  readonly commit: () => void;
+}
+
 /** Observable switch boundaries; listeners never control the switch. */
 export type AgentSwitchProgressEvent =
   | {

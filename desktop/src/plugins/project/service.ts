@@ -80,6 +80,7 @@ import type {
 } from "./sessions/types.ts";
 import type {
   AnnotationDraftTarget,
+  AgentRuntimeSwitch,
   AgentSwitchProgressListener,
   ProjectCloseParticipant,
   ProjectPreferences,
@@ -263,6 +264,7 @@ export interface ProjectSessions extends Pick<
   switchAgent(
     agentId: string,
     onProgress?: AgentSwitchProgressListener,
+    runtime?: AgentRuntimeSwitch,
   ): Promise<void>;
   subscribeSessionActivity(listener: ForegroundSessionListener): () => void;
   hasRunningSessions(includePending?: boolean): boolean;

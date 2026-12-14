@@ -59,7 +59,10 @@ import { openSessionFromEntry } from "../sessions/sessionEntry.ts";
 import { deliverToSession } from "../sessions/sessionDelivery.ts";
 import { SessionNavigationQueue } from "../sessions/sessionNavigationQueue.ts";
 import type { createProjectSessionIndexes } from "../sessions/sessionIndexes.ts";
-import type { AgentSwitchProgressListener } from "../types.ts";
+import type {
+  AgentRuntimeSwitch,
+  AgentSwitchProgressListener,
+} from "../types.ts";
 import { createEmbeddedSessionView } from "../conversation/ui/EmbeddedSessionView.tsx";
 
 interface ProjectSessionView {
@@ -668,9 +671,13 @@ export class DesktopProject {
     this.assertOpen();
     return this.operations.stopRecovery(target);
   }
-  switchAgent(agentId: string, onProgress?: AgentSwitchProgressListener): Promise<void> {
+  switchAgent(
+    agentId: string,
+    onProgress?: AgentSwitchProgressListener,
+    runtime?: AgentRuntimeSwitch,
+  ): Promise<void> {
     this.assertOpen();
-    return this.operations.switchAgent(agentId, onProgress);
+    return this.operations.switchAgent(agentId, onProgress, runtime);
   }
   removeProject(path: string, isCurrent = () => true): Promise<boolean> {
     this.assertOpen();

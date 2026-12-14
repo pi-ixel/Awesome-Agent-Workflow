@@ -527,7 +527,8 @@ it("默认 ACP 离线时仍可由 SDK 插件恢复已登记的历史，不重复
     codeagentSdk: { open: () => Promise.resolve(connection) },
   });
   const agents = {
-    configuration: { getInitialState: () => ({ codeagentRuntime: "acp" }) },
+    configuration: { getState: () => ({ codeagentRuntime: "acp" }) },
+    executableConfiguration: () => ({ value: "codeagent" }),
     selectionKey: () => agentKey,
     resolve: () => ({
       id: "codeagent",

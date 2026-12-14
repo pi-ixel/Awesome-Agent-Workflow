@@ -7,6 +7,7 @@ import {
   executableConfiguration,
   configuredExecutable,
   initializeConfiguration,
+  migrateSettings,
 } from "./settings.ts";
 
 /** Standard ACP plus isolated tool/subagent, plan and configuration compatibility. */
@@ -37,7 +38,8 @@ export const codeAgentAdapter: AgentAdapter = {
   promptUsageBasis: "prompt-total",
   displayName: "CodeAgent",
   promptUsage: { accounting: "turn-delta" },
-  settingsDefaults: { executablePath: "" },
+  settingsDefaults: { executablePath: "", sdkExecutablePath: "" },
+  migrateSettings,
   configuredExecutable,
   executableConfiguration,
   initializeConfiguration,

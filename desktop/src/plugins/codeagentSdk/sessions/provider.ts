@@ -14,26 +14,28 @@ export function createSdkProvider(
   host: Context["host"],
   agents: Context["agents"],
 ): RuntimeProvider {
-  const selected =
-    agents.configuration.getInitialState().codeagentRuntime === "sdk";
   const instances = new Map<string, Promise<Connection>>();
   const sessions = new Set<SessionPort>();
   let active: Connection | undefined;
   let selection: RuntimeResources["selection"];
   let rev = 0;
-  let candidate: { rev: number; connection: Connection } | undefined;
+  let candidate:
+    | { rev: number; connection: Connection; isCurrent: () => boolean }
+    | undefined;
   let closing: Promise<void> | undefined;
   function check() {
     if (closing) throw new Error("CodeAgent SDK 已关闭");
   }
-  const binary = (adapter: AgentAdapter, paths: object) => {
-    const path = agents.buildLaunch(adapter, paths, null).command[0];
-    if (!path) throw new Error("未配置 CodeAgent 可执行文件");
-    return path;
+  const binary = (adapter: AgentAdapter, useDraft = false) => {
+    const config = agents.executableConfiguration(adapter.id, "sdk");
+    if (!config) throw new Error("未找到 CodeAgent SDK 路径设置");
+    const path = useDraft
+      ? config.value
+      : (config.appliedValue ?? config.value);
+    return path.trim() || "codeagent";
   };
-  function prepare(adapter: AgentAdapter, paths: object) {
+  function prepare(path: string) {
     check();
-    const path = binary(adapter, paths);
     let pending = instances.get(path);
     if (!pending) {
       pending = openTransport(host, path);
@@ -77,22 +79,32 @@ export function createSdkProvider(
     },
     acceptsSessionTools: () => false,
     preloadsSessions: () => false,
-    async prepare(adapter, key, paths) {
+    async prepare(adapter, key) {
+      check();
       if (selection && selection.agentKey !== key)
         throw new Error("CodeAgent 配置已变更，请重新切换");
-      selection = { agentId: adapter.id, agentKey: key };
-      const connection = await prepare(adapter, paths);
+      selection ??= { agentId: adapter.id, agentKey: key };
+      const current = selection;
+      const path = binary(adapter);
+      const connection = await prepare(path);
       check();
-      if (selection?.agentKey !== key) throw new Error("CodeAgent 配置已切换");
+      // 前后台共享会话目录，同一个目录键也可能已切换到另一份程序。
+      if (selection !== current || binary(adapter) !== path)
+        throw new Error("CodeAgent 配置已切换");
       active = connection;
     },
-    async prepareSwitch(adapter, paths, notify) {
+    async prepareSwitch(adapter, _paths, notify, runtimeId) {
       const id = ++rev;
+      candidate = undefined;
       notify?.({ kind: "starting", shared: true });
       try {
-        const connection = await prepare(adapter, paths);
-        if (id !== rev) throw new Error("切换已失效");
-        candidate = { rev: id, connection };
+        const useDraft = runtimeId === "sdk";
+        const path = binary(adapter, useDraft);
+        const connection = await prepare(path);
+        const isCurrent = () =>
+          id === rev && path === binary(adapter, useDraft);
+        if (!isCurrent()) throw new Error("切换已失效");
+        candidate = { rev: id, connection, isCurrent };
         notify?.({ kind: "ready" });
         return id;
       } catch (e) {
@@ -101,7 +113,8 @@ export function createSdkProvider(
       }
     },
     commitSwitch(id) {
-      if (!candidate || candidate.rev !== id) throw new Error("切换已失效");
+      if (!candidate || candidate.rev !== id || !candidate.isCurrent())
+        throw new Error("切换已失效");
       active = candidate.connection;
       candidate = undefined;
       selection = undefined;
@@ -120,8 +133,8 @@ export function createSdkProvider(
         throw new Error("CodeAgent 服务未就绪");
       return Promise.resolve(open(active, options));
     },
-    async openBackground(adapter, paths, options) {
-      return open(await prepare(adapter, paths), options);
+    async openBackground(adapter, _paths, options) {
+      return open(await prepare(binary(adapter)), options);
     },
     openModelProbe() {
       throw new Error("请直接刷新模型列表");
@@ -167,10 +180,13 @@ export function createSdkProvider(
   return {
     id: "sdk",
     supports: (id) => id === "codeagent",
-    selected: (id) => id === "codeagent" && selected,
+    selected: (id) =>
+      id === "codeagent" &&
+      agents.configuration.getState().codeagentRuntime === "sdk",
     service: { protocol, shutdown: close },
-    async probe(adapter, paths) {
-      const transport = await openTransport(host, binary(adapter, paths));
+    async probe(adapter) {
+      check();
+      const transport = await openTransport(host, binary(adapter, true));
       try {
         return transport.version;
       } finally {

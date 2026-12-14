@@ -1,11 +1,13 @@
-import { screen, waitFor, within, act } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import {
   agentService,
   openTab,
   renderSettingsPage,
+  settingsWorkbench,
   setupSettingsRuntime,
+  switchAgentFixture,
 } from "../../helpers/settingsPageFixture.tsx";
 import { loadAgentPreferences } from "../../../src/plugins/agents/configuration/settings.ts";
 
@@ -26,93 +28,193 @@ describe("Agent 接入方式", () => {
     30_000,
   );
 
-  async function openPreference() {
+  async function openRows() {
     await renderSettingsPage();
     await openTab("Agent");
-    await userEvent.click(
-      screen.getByRole("button", { name: "编辑 CodeAgent" }),
-    );
-    const group = within(screen.getByRole("group", { name: "接入方式" }));
+    const acp = within(screen.getByLabelText("agent-CodeAgent · ACP"));
+    const sdk = within(screen.getByLabelText("agent-CodeAgent · SDK"));
     return {
-      sdk: group.getByRole("button", { name: "SDK" }),
-      acp: group.getByRole("button", { name: "ACP" }),
-      test: screen.getByRole("button", { name: "检测 SDK" }),
+      acp,
+      sdk,
+      selectAcp: acp.getByRole("button", { name: /CodeAgent.*内置/ }),
+      selectSdk: sdk.getByRole("button", { name: /CodeAgent.*内置/ }),
     };
   }
 
-  it("检测 SDK 只显示版本，在确认可用后才保存接入方式，当前 Agent 身份不变", async () => {
+  function pendingSdkProbe() {
+    let resolve!: (version: string) => void;
+    const pending = new Promise<string>((done) => {
+      resolve = done;
+    });
+    const probe = vi.fn(() => pending);
+    agentService.probeRuntime = probe;
+    return () =>
+      act(async () => {
+        expect(probe).toHaveBeenCalledOnce();
+        resolve("1.2.3");
+        await pending;
+      });
+  }
+
+  it("两个入口直接可见，ACP 独有协议诊断，手动检测 SDK 只显示版本", async () => {
     const probe = vi.fn(() => Promise.resolve("1.2.3"));
     agentService.probeRuntime = probe;
-    const { sdk, acp, test } = await openPreference();
-    const key = agentService.selectionKey({}, "codeagent");
-    expect(acp).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(test);
+    const { acp, sdk, selectAcp, selectSdk } = await openRows();
+    expect(selectAcp).toHaveAttribute("aria-pressed", "false");
+    expect(selectSdk).toHaveAttribute("aria-pressed", "false");
+    for (const name of ["测试连接", "协议自检", "深度探查"]) {
+      expect(acp.getByRole("button", { name })).toBeVisible();
+      expect(sdk.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    await userEvent.click(sdk.getByRole("button", { name: "检测 SDK" }));
     expect(probe).toHaveBeenCalledWith(
       expect.objectContaining({ id: "codeagent" }),
       expect.any(Object),
       "sdk",
     );
-    expect(await screen.findByText(/SDK 可用 · 1.2.3/)).toBeVisible();
+    expect(await sdk.findByText(/SDK 可用 · 1.2.3/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "确认切换" })).toBeNull();
+    expect(switchAgentFixture).not.toHaveBeenCalled();
+    expect(agentService.selectedId).toBe("chrys");
     expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
-    let done!: (value: string) => void;
-    probe.mockImplementationOnce(
-      () =>
-        new Promise<string>((resolve) => {
-          done = resolve;
-        }),
-    );
-    await userEvent.click(sdk);
-    expect(sdk).toBeDisabled();
-    expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
-    await act(async () => {
-      done("1.2.3");
-      await Promise.resolve();
+  });
+
+  it("点 SDK 行等检测通过才弹窗，取消后保留当前 Agent 和接入方式", async () => {
+    const finish = pendingSdkProbe();
+    const { selectSdk } = await openRows();
+    await userEvent.click(selectSdk);
+    expect(screen.queryByRole("button", { name: "确认切换" })).toBeNull();
+    await finish();
+    const dialog = await screen.findByRole("dialog", {
+      name: "切换 Agent 确认",
     });
-    await waitFor(() => expect(sdk).toHaveAttribute("aria-pressed", "true"));
-    expect(agentService.configuration.getState().codeagentRuntime).toBe("sdk");
-    expect(agentService.configuration.getInitialState().codeagentRuntime).toBe(
-      "acp",
-    );
-    expect(screen.getByText(/重启应用后启用 SDK/)).toBeVisible();
-    expect(agentService.selectionKey({}, "codeagent")).toBe(key);
+    expect(dialog).toHaveTextContent("CodeAgent · SDK");
+    expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
+    await userEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(switchAgentFixture).not.toHaveBeenCalled();
+    expect(agentService.selectedId).toBe("chrys");
+    expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
+  });
+
+  it("确认后立即切换 SDK，返回 ACP 要先握手通过并再次确认", async () => {
+    agentService.probeRuntime = () => Promise.resolve("1.2.3");
     const check = vi
       .spyOn(agentService, "testConnection")
       .mockResolvedValueOnce({ ok: false, message: "握手失败", stderr: "" })
       .mockResolvedValueOnce({ ok: true, message: "握手完成", stderr: "" });
-    await userEvent.click(acp);
-    expect(await screen.findByText("握手失败")).toBeVisible();
+    const { acp, sdk, selectAcp, selectSdk } = await openRows();
+    const key = agentService.selectionKey({}, "codeagent");
+    await userEvent.click(selectSdk);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "确认切换" }),
+    );
+    expect(switchAgentFixture).toHaveBeenCalledWith(
+      "codeagent",
+      expect.any(Function),
+      expect.objectContaining({ runtimeId: "sdk" }),
+    );
+    expect(agentService.selectedId).toBe("codeagent");
     expect(agentService.configuration.getState().codeagentRuntime).toBe("sdk");
-    await userEvent.click(acp);
+    expect(agentService.selectionKey({}, "codeagent")).toBe(key);
+    expect(selectSdk).toHaveAttribute("aria-pressed", "true");
+    expect(selectAcp).toHaveAttribute("aria-pressed", "false");
+    expect(sdk.getByText("当前使用")).toBeVisible();
+    expect(screen.queryByText(/重启应用后启用/)).toBeNull();
+    expect(check).not.toHaveBeenCalled();
+
+    await userEvent.click(selectAcp);
+    expect(await acp.findByText(/握手失败/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "确认切换" })).toBeNull();
+    expect(agentService.configuration.getState().codeagentRuntime).toBe("sdk");
+    await userEvent.click(selectAcp);
     expect(check).toHaveBeenCalledTimes(2);
+    const dialog = await screen.findByRole("dialog", {
+      name: "切换 Agent 确认",
+    });
+    expect(dialog).toHaveTextContent("CodeAgent · ACP");
+    expect(agentService.configuration.getState().codeagentRuntime).toBe("sdk");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "确认切换" }),
+    );
+    expect(switchAgentFixture).toHaveBeenLastCalledWith(
+      "codeagent",
+      expect.any(Function),
+      expect.objectContaining({ runtimeId: "acp" }),
+    );
     expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
-    expect(screen.queryByText(/重启应用后启用 SDK/)).toBeNull();
+    expect(selectAcp).toHaveAttribute("aria-pressed", "true");
+    expect(selectSdk).toHaveAttribute("aria-pressed", "false");
+    expect(acp.getByText("当前使用")).toBeVisible();
   });
 
-  it("连接失败保留原方式，探测报错不显示敏感参数", async () => {
+  it("SDK 连接失败时遮盖敏感参数，保留当前 ACP 行", async () => {
+    agentService.select("codeagent");
     agentService.probeRuntime = () =>
       Promise.reject(new Error("连接失败 token=temporary-secret"));
-    const { sdk, acp } = await openPreference();
-    await userEvent.click(sdk);
-    const error = await screen.findByText(/连接失败 token=/);
+    const { sdk, selectSdk, selectAcp } = await openRows();
+    await userEvent.click(selectSdk);
+    const error = await sdk.findByText(/连接失败 token=/);
     expect(error).not.toHaveTextContent("temporary-secret");
-    expect(acp).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "确认切换" })).toBeNull();
+    expect(switchAgentFixture).not.toHaveBeenCalled();
+    expect(selectAcp).toHaveAttribute("aria-pressed", "true");
     expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
   });
 
-  it("检测期间编辑可执行路径会让旧结果失效", async () => {
-    let done!: (value: string) => void;
-    agentService.probeRuntime = () =>
-      new Promise<string>((resolve) => {
-        done = resolve;
-      });
-    const { sdk } = await openPreference();
-    await userEvent.click(sdk);
-    await userEvent.type(screen.getByLabelText("CodeAgent 路径"), "x");
-    await act(async () => {
-      done("1.2.3");
-      await Promise.resolve();
-    });
+  it("SDK 检测期间编辑该行路径使旧结果失效，不再弹出切换确认", async () => {
+    const finish = pendingSdkProbe();
+    const { sdk, selectSdk } = await openRows();
+    await userEvent.click(
+      sdk.getByRole("button", { name: "编辑 CodeAgent · SDK" }),
+    );
+    await userEvent.click(selectSdk);
+    const input = sdk.getByLabelText("CodeAgent SDK 路径");
+    await userEvent.type(input, "x");
+    expect(input).toHaveValue("x");
+    await finish();
+    expect(screen.queryByRole("button", { name: "确认切换" })).toBeNull();
+    expect(sdk.queryByText(/SDK 可用/)).toBeNull();
     expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
-    expect(screen.queryByText(/SDK 可用/)).toBeNull();
+  });
+
+  it("切换失败不提交 SDK 路径和模式，进度弹窗重试成功后再生效", async () => {
+    agentService.select("codeagent");
+    agentService.probeRuntime = () => Promise.resolve("1.2.3");
+    switchAgentFixture.mockRejectedValueOnce(new Error("准备失败"));
+    const { sdk, selectAcp, selectSdk } = await openRows();
+    const Progress = settingsWorkbench
+      .getSnapshot()
+      .overlays.find(({ id }) => id === "agent-switch-progress")!.View;
+    render(<Progress />);
+    const config = () =>
+      agentService.executableConfiguration("codeagent", "sdk");
+    await userEvent.click(
+      sdk.getByRole("button", { name: "编辑 CodeAgent · SDK" }),
+    );
+    await userEvent.type(
+      sdk.getByLabelText("CodeAgent SDK 路径"),
+      "Y:/SDK/codeagent.exe",
+    );
+    await userEvent.click(selectSdk);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "确认切换" }),
+    );
+    const progress = await screen.findByRole("dialog", {
+      name: "Agent 切换进度",
+    });
+    expect(await within(progress).findByText("切换失败")).toBeVisible();
+    expect(selectAcp).toHaveAttribute("aria-pressed", "true");
+    expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
+    expect(config()?.appliedValue).toBe("");
+    await userEvent.click(
+      within(progress).getByRole("button", { name: "重试" }),
+    );
+    expect(switchAgentFixture).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole("button", { name: "确认重试" }));
+    expect(await within(progress).findByText("切换成功")).toBeVisible();
+    expect(switchAgentFixture).toHaveBeenCalledTimes(2);
+    expect(selectSdk).toHaveAttribute("aria-pressed", "true");
+    expect(agentService.configuration.getState().codeagentRuntime).toBe("sdk");
+    expect(config()?.appliedValue).toBe("Y:/SDK/codeagent.exe");
   });
 });

@@ -5,7 +5,7 @@ import type {
 } from "../../configuration/types.ts";
 import type { AgentsService, AgentInitialized } from "../service.ts";
 import type { AgentExtensionClient } from "../../../contracts/mcp/management.ts";
-import type { AgentProtocolCheckOptions } from "../types.ts";
+import type { AgentProtocolCheckOptions, AgentRuntimeMode } from "../types.ts";
 import type { AgentProbeSessionFactory } from "../probe/types.ts";
 import type {
   AgentAdapter,
@@ -185,14 +185,17 @@ export class DesktopAgents implements AgentsService {
   }
   subscribeLaunchConfiguration(listener: () => void): () => void {
     let previous = this.preferences.store.getState();
+    let previousKey = this.selectionKey({});
     return this.configuration.subscribe(() => {
       const state = this.preferences.store.getState();
+      // 设置里也保存未应用的路径草稿，只有生效的启动命令变化才触发预热。
+      const key = this.selectionKey({});
       const changed =
-        state.activeAgentId !== previous.activeAgentId ||
-        state.agentSettings !== previous.agentSettings ||
+        key !== previousKey ||
         state.agents !== previous.agents ||
         state.discoveredAgents !== previous.discoveredAgents;
       previous = state;
+      previousKey = key;
       if (changed) listener();
     });
   }
@@ -215,8 +218,19 @@ export class DesktopAgents implements AgentsService {
   listBuiltins(): readonly AgentAdapter[] {
     return this.adapters;
   }
-  resolve(id = this.selectedId): AgentAdapter | null {
-    return resolveConfiguredAgent(this.configuration.getState(), id, this.adapters);
+  resolve(id = this.selectedId, runtimeId?: string): AgentAdapter | null {
+    const adapter = resolveConfiguredAgent(
+      this.configuration.getState(),
+      id,
+      this.adapters,
+    );
+    if (!adapter || (runtimeId !== "acp" && runtimeId !== "sdk")) return adapter;
+    const candidate = this.configurationFor(adapter, runtimeId);
+    if (!candidate?.runtime) return adapter;
+    return {
+      ...adapter,
+      configuredExecutable: () => candidate.value.trim() || undefined,
+    };
   }
   select(id: string): void {
     this.lifecycle.signal.throwIfAborted();
@@ -234,10 +248,18 @@ export class DesktopAgents implements AgentsService {
   resetPreferences(): void {
     this.preferences.store.getState().resetToDefaults();
   }
-  executableConfiguration(id: string) {
-    return this.resolve(id)?.executableConfiguration?.(
+  executableConfiguration(id: string, mode?: AgentRuntimeMode) {
+    return this.configurationFor(this.resolve(id), mode);
+  }
+  private configurationFor(adapter: AgentAdapter | null, mode?: AgentRuntimeMode) {
+    return adapter?.executableConfiguration?.(
       this.preferences.store.getState(),
-      { commands: this.commands, signal: this.lifecycle.signal, createLogger: this.loggerFactory },
+      {
+        commands: this.commands,
+        signal: this.lifecycle.signal,
+        createLogger: this.loggerFactory,
+      },
+      mode,
     );
   }
   buildLaunch(
@@ -310,7 +332,7 @@ export class DesktopAgents implements AgentsService {
     toolPaths: object,
     onStep?: (step: string) => void,
   ) {
-    const adapter = this.resolve(id);
+    const adapter = this.resolve(id, "acp");
     if (!adapter) return { ok: false, message: "未找到目标 Agent", stderr: "" };
     if (!this.probeSessions)
       return { ok: false, message: "ACP 探查服务尚未就绪", stderr: "" };
@@ -367,7 +389,7 @@ export class DesktopAgents implements AgentsService {
     options: AgentProtocolCheckOptions,
   ): Promise<void> {
     if (this.lifecycle.signal.aborted) return;
-    const adapter = this.resolve(id);
+    const adapter = this.resolve(id, "acp");
     const report = this.probeReports.getState();
     if (!adapter || report.isBusy || report.phase === "probing") return;
     const generation = ++this.probeGeneration;

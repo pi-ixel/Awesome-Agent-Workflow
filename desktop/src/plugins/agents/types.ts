@@ -1,11 +1,18 @@
-import type { CustomAgentEntry, DiscoveredAgent } from "./configuration/types.ts";
+import type {
+  AgentRuntimeMode,
+  CustomAgentEntry,
+  DiscoveredAgent,
+} from "./configuration/types.ts";
 
 export type {
   AgentAdapter,
   AgentLaunch,
   AgentLaunchContext,
 } from "./registry/adapterTypes.ts";
-export type { AgentExecutableConfiguration } from "./configuration/types.ts";
+export type {
+  AgentExecutableConfiguration,
+  AgentRuntimeMode,
+} from "./configuration/types.ts";
 export type {
   AgentProbeResult,
   AgentProbeSessionFactory,
@@ -13,7 +20,7 @@ export type {
 } from "./probe/types.ts";
 
 export interface AgentConfigurationSnapshot {
-  readonly codeagentRuntime?: "acp" | "sdk";
+  readonly codeagentRuntime?: AgentRuntimeMode;
   readonly activeAgentId: string;
   readonly agents: readonly CustomAgentEntry[];
   readonly discoveredAgents: readonly DiscoveredAgent[];

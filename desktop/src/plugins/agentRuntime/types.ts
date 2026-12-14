@@ -239,8 +239,9 @@ export interface RuntimeResources {
     adapter: AgentAdapter,
     toolPaths: object,
     onConnection?: (event: RuntimePreparationEvent) => void,
+    runtimeId?: string,
   ): Promise<number>;
-  commitSwitch(revision: number): Promise<void>;
+  commitSwitch(revision: number, commitPreference?: () => void): Promise<void>;
   abortSwitch(revision: number): Promise<void>;
   setSelection(agentKey: string, agentId: string): void;
   open(agentKey: string, options?: RuntimeSessionOptions): Promise<SessionPort>;

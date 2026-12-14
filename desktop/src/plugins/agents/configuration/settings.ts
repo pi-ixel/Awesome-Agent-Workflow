@@ -242,12 +242,16 @@ export function createAgentConfiguration(
     };
     return {
       ...persisted,
-      startupCodeagentRuntime: persisted.codeagentRuntime,
-      setCodeagentRuntime(mode) {
+      setCodeagentRuntime(mode, settings) {
         lifecycle.throwIfAborted();
-        if (mode === get().codeagentRuntime) return;
-        scope.update({ codeagentRuntime: mode });
-        set({ codeagentRuntime: mode });
+        if (mode === get().codeagentRuntime && !settings) return;
+        // 连接已切换，落盘失败时保持内存状态一致，交给配置作用域重试。
+        apply({
+          codeagentRuntime: mode,
+          ...(settings && {
+            agentSettings: { ...get().agentSettings, ...settings },
+          }),
+        });
       },
       ...temporary,
       ...createAgentSettingsActions(get, write, apply, context, logger),
