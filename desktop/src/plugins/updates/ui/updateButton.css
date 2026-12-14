@@ -42,3 +42,31 @@
     animation: none;
   }
 }
+
+.update-capsule {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  transition: background-color 160ms, color 160ms, filter 160ms;
+}
+.update-transfer {
+  background-color: var(--color-ok-bg);
+  color: var(--color-ok-ink);
+}
+.update-transfer[data-transfer="retry"] {
+  background-color: var(--color-warn-bg);
+  color: var(--color-warn-ink);
+}
+.update-fill {
+  z-index: -1;
+  background: color-mix(in srgb, var(--color-ok) 26%, transparent);
+}
+.update-ring {
+  mask: radial-gradient(closest-side, transparent 78%, black 82% 95%, transparent 100%);
+}
+.update-meter > span {
+  background: var(--color-ok);
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-capsule { transition: none; }
+}

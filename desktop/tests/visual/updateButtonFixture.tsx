@@ -3,7 +3,7 @@ import type { ComponentType } from "react";
 import { BrowserAgentControlSettings } from "../../src/plugins/browser/service.ts";
 import { apply as applyScheduledTasks } from "../../src/plugins/scheduledTasks/index.ts";
 import type { UpdateState } from "../../src/plugins/updates/types.ts";
-import { UpdateButton, UpdateSettings } from "../../src/plugins/updates/ui/DesktopUpdate.tsx";
+import { UpdateButton, UpdateController, UpdateSettings } from "../../src/plugins/updates/ui/DesktopUpdate.tsx";
 import { createTestBrowserHost } from "../helpers/browserHost.ts";
 
 const state = createStore<UpdateState>(() => ({
@@ -50,7 +50,21 @@ const state = createStore<UpdateState>(() => ({
   checking: false,
 }));
 
+const simulation = new URLSearchParams(location.search).get("transfer");
+const initial = state.getState().snapshot!;
+function simulate(value: number) {
+  state.setState({snapshot: value > 100 ? initial : {
+    ...initial, ready: null, available: { ...initial.ready!, size: 19 * 1048576 },
+    phase: value < 0 ? "download-error" : "downloading",
+    error: value < 0 ? "网络连接失败" : null,
+    progress: Math.max(0, value),
+    downloadedBytes: Math.round(19 * 1048576 * Math.max(0, value) / 100),
+    bytesPerSecond: 2516582,
+  }});
+}
+if (simulation !== null) simulate(Number(simulation));
 const updates = {
+  download: () => { simulate(0); return Promise.resolve(); },
   state,
   setDialog: (dialog: boolean) => {
     state.setState({ dialog });
@@ -63,6 +77,22 @@ const updates = {
 } satisfies Parameters<typeof UpdateButton>[0]["updates"];
 
 export function UpdateButtonFixture() {
+  if (simulation !== null) return (
+    <section className="fixed inset-0 z-20 bg-base p-6 text-ink">
+      <div className="@container/sidebar-header flex max-w-sm items-center gap-4 rounded-popover bg-surface p-4">
+        <strong className="flex-1">AAW</strong>
+        <UpdateButton updates={updates} />
+        <UpdateButton updates={updates} compact />
+      </div>
+      <div className="mt-40 flex gap-4">
+        {([["下载中",46],["校验中",100],["就绪",101],["失败",-1]] as const).map(([label,value]) =>
+          <button key={label} onClick={() => simulate(value)}>{label}</button>)}
+      </div>
+      <UpdateController updates={{...fixtureService,download:updates.download}} workbench={{
+        hasExitWork: () => false, getExitWork: () => [], requestExit: () => Promise.resolve(false),
+      }} />
+    </section>
+  );
   return (
     <section
       aria-label="应用更新"
@@ -73,9 +103,8 @@ export function UpdateButtonFixture() {
   );
 }
 
-export function UpdateSettingsFixture() {
-  const noop = () => Promise.resolve();
-  return <UpdateSettings updates={{
+const noop = () => Promise.resolve();
+const fixtureService: Parameters<typeof UpdateSettings>[0]["updates"] = {
     ...updates,
     watchIdle: () => () => {},
     reloadStatus: noop,
@@ -88,7 +117,9 @@ export function UpdateSettingsFixture() {
     },
     install: () => Promise.reject(new Error("The visual fixture does not install updates")),
     openFolder: noop,
-  }} />;
+};
+export function UpdateSettingsFixture() {
+  return <UpdateSettings updates={fixtureService} />;
 }
 
 export function SwitchSettingsFixture() {

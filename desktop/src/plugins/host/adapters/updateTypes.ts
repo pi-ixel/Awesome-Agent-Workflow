@@ -10,6 +10,7 @@ export interface UpdatePreferences {
 
 export interface UpdateManifest {
   version: string;
+  size?: number;
   notes: string;
   published_at?: string | null;
 }
@@ -20,6 +21,8 @@ export interface UpdateSnapshot {
   ready: UpdateManifest | null;
   available: UpdateManifest | null;
   progress: number;
+  downloadedBytes?: number;
+  bytesPerSecond?: number;
   error: string | null;
   uploadError: string | null;
   sourceMessages: string[];
