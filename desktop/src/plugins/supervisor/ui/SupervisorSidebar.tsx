@@ -17,7 +17,7 @@ import {
   type FollowUpFilter,
   type FollowUpGroup,
 } from "../followUps/state.ts";
-import { useProjects, useSupervisor } from "./supervisorHooks.ts";
+import { useProjects, useSchedules, useSupervisor } from "./supervisorHooks.ts";
 
 const sameFilter = (a: FollowUpFilter, b: FollowUpFilter) =>
   a.kind === "project"
@@ -30,6 +30,7 @@ export function SupervisorSidebar() {
   const filter = useStore(store, (state) => state.filter);
   const page = useStore(store, (state) => state.page);
   const projects = useProjects();
+  const unread = useSchedules().runs.filter((run) => run.unread).length;
   const [isProjectsOpen, setProjectsOpen] = useState(true);
   const groups = useMemo(() => {
     const counts = new Map<string, { path: string; count: number }>();
@@ -87,6 +88,22 @@ export function SupervisorSidebar() {
           {row({ kind: "done" }, "已结束", count("done"))}
         </ul>
         <ul className="mt-3">
+          <li>
+            <NavigationRow
+              aria-current={page === "schedules" || undefined}
+              onClick={() => store.setState({ page: "schedules", error: "" })}
+            >
+              <SidebarItemTitle>定时任务</SidebarItemTitle>
+              {unread > 0 && (
+                <span
+                  aria-label={`${unread} 个新结果`}
+                  className="shrink-0 text-ui-sm text-ink-mute tabular-nums"
+                >
+                  {unread}
+                </span>
+              )}
+            </NavigationRow>
+          </li>
           <li>
             <NavigationRow
               aria-current={page === "ledger" || undefined}

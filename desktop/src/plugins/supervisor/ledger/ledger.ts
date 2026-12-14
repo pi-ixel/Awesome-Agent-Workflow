@@ -11,7 +11,7 @@ import { createStore } from "zustand/vanilla";
 export type LedgerSource = "tool" | "seen" | "self" | "permission";
 
 export interface LedgerChange {
-  readonly kind: "task" | "followUp";
+  readonly kind: "task" | "followUp" | "schedule";
   readonly id: string;
   readonly title: string;
   readonly isNew?: true;
@@ -22,10 +22,12 @@ export interface LedgerChange {
   }[];
 }
 
-/** 由哪句话引起；同一句话引起的归在一起。 */
+/** 由哪句话、或哪次到点引起；同一个起因的归在一起。 */
 export interface LedgerTrigger {
   readonly id: string;
   readonly text: string;
+  /** 定时任务到点自动开始的，text 是任务名称。 */
+  readonly isScheduled?: true;
   readonly agentId?: string;
   readonly sessionId?: string;
 }
@@ -60,6 +62,8 @@ export interface Permission {
   /** 只允许一次。 */
   readonly isOnce?: true;
   readonly usedAt?: number;
+  /** 在哪段对话里申请的，决定后告诉它。 */
+  readonly sessionId?: string;
   readonly askedAt: number;
   readonly decidedAt?: number;
 }
@@ -288,6 +292,7 @@ export function createLedger(deps: LedgerDeps) {
           id: crypto.randomUUID(),
           status: "pending",
           askedAt: now(),
+          ...(trigger?.sessionId ? { sessionId: trigger.sessionId } : {}),
           ...entry,
         }),
         trigger,

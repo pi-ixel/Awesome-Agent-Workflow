@@ -9,7 +9,7 @@ import type {
 
 function setup(
   http?: boolean,
-  ownsSession?: Parameters<typeof createAgentTools>[3],
+  ownsSession?: Parameters<typeof createAgentTools>[2],
 ) {
   const board = createBoard({
     read: () => null,
@@ -28,7 +28,7 @@ function setup(
     listen: vi.fn(() => Promise.resolve(() => {})),
     reply: vi.fn(() => Promise.resolve()),
   };
-  const tools = createAgentTools(board, host, undefined, ownsSession);
+  const tools = createAgentTools(board, host, ownsSession);
   let established: ((id: string) => void) | undefined;
   let dispose: (() => Promise<void>) | undefined;
   const context = {

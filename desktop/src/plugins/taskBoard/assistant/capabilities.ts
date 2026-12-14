@@ -39,7 +39,6 @@ export interface BoardCapabilitiesDeps {
   /** 看板之外的工具：跟进项、会话和工作流，由 Supervisor 提供。 */
   readonly runSupervisorTool?: ToolRunner;
   readonly now?: () => Date;
-  readonly onMutated?: (taskIds: readonly string[]) => void;
 }
 
 const columnLabel: Readonly<Record<TaskColumn, string>> = {
@@ -137,6 +136,8 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
   async function run(
     name: string,
     args: Record<string, unknown>,
+    /** 改了哪些任务，供高亮与批次撤销使用。 */
+    onMutated?: (taskIds: readonly string[]) => void,
   ): Promise<string> {
     const tasks = deps.board.store.getState().tasks;
     const today = todayKey();
@@ -268,7 +269,7 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
           column,
           ...dates,
         });
-        deps.onMutated?.([id]);
+        onMutated?.([id]);
         return `已新建任务 [${id}]「${title}」（${columnLabel[column]}，${projectPath ? projects.nameOf(projectPath) : "不挂项目"}${dates.dueDate ? `，${datesText(dates, today)}` : ""}）`;
       }
 
@@ -325,7 +326,7 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
             throw new Error("开始日不能晚于截止日");
           await deps.board.setDates(taskId, normalizeDates(startDate, dueDate));
         }
-        deps.onMutated?.([taskId]);
+        onMutated?.([taskId]);
         return `已更新任务 [${taskId}]「${patch.title ?? task.title}」`;
       }
 
@@ -342,7 +343,7 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
             ? null
             : undefined;
         await deps.board.move(taskId, targetColumn, beforeId);
-        deps.onMutated?.([taskId]);
+        onMutated?.([taskId]);
         return `已将任务 [${taskId}]「${task.title}」移至「${columnLabel[targetColumn]}」`;
       }
 

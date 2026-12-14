@@ -17,6 +17,7 @@ import {
 import { useProjects, useSummary, useSupervisor } from "./supervisorHooks.ts";
 import { FollowUpDetail } from "./FollowUpDetail.tsx";
 import { LedgerView, PendingPermissions } from "./LedgerView.tsx";
+import { SchedulesView } from "./SchedulesView.tsx";
 import {
   ArrangementPicker,
   Criteria,
@@ -105,6 +106,8 @@ export function SupervisorWorkspace() {
     <div className="flex h-full min-h-0 w-full">
       {page === "ledger" ? (
         <LedgerView actions={openChat} />
+      ) : page === "schedules" ? (
+        <SchedulesView actions={openChat} />
       ) : (
         <section
           aria-label="跟进项"

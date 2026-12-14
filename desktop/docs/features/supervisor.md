@@ -62,6 +62,17 @@
 
 记录保存在数据目录的 `supervisor-ledger/年-月.jsonl`，一行一条，只追加（`src-tauri/src/supervisor_ledger.rs`）；许可保存在配置键 `aaw-desktop/supervisor-permissions.v1`。
 
+## 定时任务
+
+到点另开一段对话，把写好的一句要求交给 Supervisor，结果送到侧栏「定时任务」。可以在对话里说“每个工作日 18 点写日报”，也可以在这一页新建，或在活动栏「定时任务」里选由 Supervisor 来做，三处是同一份。
+
+- **分工**：计时、保存、补跑、运行记录和通知由定时任务插件负责。Supervisor 用 `scheduledTasks.registerExecutor` 登记成执行者（`src/plugins/supervisor/schedules/executor.ts`），依赖方向是 Supervisor 到定时任务。
+- **结果**：取那段对话最后的回复，随运行记录保存，每个任务留最近 30 次，更早的在对话里看。新结果计入 Supervisor 的角标，展开后算看过。
+- **接着说**：点「打开对话」在右侧显示那段对话，返回后仍是原来的对话。对话不看时关掉，再打开时按会话记录恢复；Agent 不支持恢复时只能看结果。
+- **错过**：应用没开或电脑睡眠时错过的，打开后补最近一次，标「补跑」，内容按原定时间写。上一次没跑完时等它结束。重新运行沿用那一次的原定时间。
+- **没有人在场**：可以查看、写结果和提跟进项；改看板和定时任务会被程序拒绝。要亲自动手时只认长期许可，没有就申请后结束；允许后自动打开那次对话接着做。规则里的要求不能当作用户的原话。人在那段对话里说过话后照常。
+- **中断**：切换 Agent 或退出应用时没跑完的记为没做成或中断，可以重新运行。
+
 ## 咨询与参考
 
 只需要旧会话知道的一件事、不需要它干活时，直接问它。Supervisor 用工具问，人在选择会话时点「问一句」。别的项目的会话也能问。
@@ -118,6 +129,8 @@
 | `follow_up_get`      | 查看一条的目标、结果和过程                                 |
 | `follow_up_propose`  | 整理成跟进项，等人确认；可以指定用的会话或工作流和参考     |
 | `follow_up_update`   | 修改还没确认的跟进项，可以换会话或工作流、改成新建或加参考 |
+| `schedule_list`      | 列出定时任务、下次运行和最近一次的结果                     |
+| `schedule_save`      | 新建、修改或停用定时任务；删除由人在界面上做               |
 
 找和读用的是同一份本机记录：`session_search.rs` 找，`session_inspect.rs` 读。记录每 2 秒保存一次，正在运行的会话也能读到。给 Agent 的时间都是本地时间。
 
@@ -127,4 +140,4 @@
 
 ## 与看板的关系
 
-Supervisor 依赖看板，看板不依赖 Supervisor。对话由看板插件实现（快捷指令、指定任务和撤销都是看板能力），经 `TaskBoardService.SupervisorChat` 提供给 Supervisor 页面，所以两处是同一段对话。Supervisor 经 `attachSupervisor` 把跟进项状态、交出待办和跟进项工具接到看板上。
+Supervisor 依赖看板，看板不依赖 Supervisor。对话由看板插件实现（快捷指令、指定任务和撤销都是看板能力），经 `TaskBoardService.SupervisorChat` 提供给 Supervisor 页面，所以两处是同一段对话。定时任务的运行经 `runConversation` 另开一段；各段对话共用一份工具，按哪一段正在执行这个工具来区分调用来源，因为有的 Agent 会让同一目录的会话共用连接。Supervisor 经 `attachSupervisor` 把跟进项状态、交出待办和跟进项工具接到看板上。

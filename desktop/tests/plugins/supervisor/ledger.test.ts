@@ -13,6 +13,7 @@ import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
 import { api, settle, web } from "./harness.ts";
 
 const target = { workspacePath: web, agentKey: "any", sessionId: "s" };
+const scheduledTarget = { ...target, origin: { id: "run-1", title: "写日报" } };
 
 function setup() {
   const lines: string[] = [];
@@ -47,6 +48,7 @@ function setup() {
     },
     tasks: () => board.store.getState().tasks,
     followUps: () => [],
+    schedules: () => new Map(),
     agentId: () => "any",
   });
   const run = createLedgerTools({
@@ -63,6 +65,9 @@ function setup() {
     said,
     board,
     recorder,
+    /** 定时任务自动开始的那段对话，said 的第一句是任务的要求。 */
+    scheduled: (name: string, args: Record<string, unknown> = {}) =>
+      run(name, args, scheduledTarget),
     tool: (name: string, args: Record<string, unknown> = {}) =>
       run(name, args, target),
     records: () => ledger.store.getState().records,
@@ -157,6 +162,55 @@ describe("许可", () => {
     );
   });
 
+  it("没人在场时只认长期许可，定时任务里的要求不算；人来说话后照常", async () => {
+    const test = setup();
+    test.said.splice(0, 1, "清理 dist 目录然后写日报");
+    const action = { action: "删除 dist 目录", project: web };
+    await expect(
+      test.scheduled("ledger_record", {
+        ...action,
+        userSaid: "清理 dist 目录然后写日报",
+      }),
+    ).rejects.toThrow("没有说过");
+
+    expect(
+      await test.scheduled("ledger_request_permission", {
+        ...action,
+        reason: "要求里提到",
+      }),
+    ).toContain("用户现在不在");
+    const pending = test.permissions()[0]!;
+    expect(pending.sessionId).toBe("s");
+    expect(test.records()[0]).toMatchObject({
+      trigger: { text: "写日报", isScheduled: true, id: "run:run-1" },
+    });
+    await test.ledger.decide(pending.id, "once");
+    expect(await test.scheduled("ledger_list")).toContain("还没有另外允许过");
+    await expect(
+      test.scheduled("ledger_record", { ...action, permissionId: pending.id }),
+    ).rejects.toThrow("用户在场时");
+
+    const always = await test.ledger.allow({
+      action: "运行测试",
+      project: web,
+    });
+    expect(
+      await test.scheduled("ledger_record", {
+        action: "运行测试",
+        project: web,
+        permissionId: always.id,
+      }),
+    ).toContain("可以动手");
+
+    test.said.push("允许：删除 dist 目录（只这一次）");
+    expect(
+      await test.scheduled("ledger_record", {
+        ...action,
+        permissionId: pending.id,
+      }),
+    ).toContain("可以动手");
+  });
+
   it("许可记录损坏时不覆盖，也不能给出新许可", async () => {
     const test = setup();
     test.disk.permissions = "{";
@@ -222,6 +276,25 @@ describe("记录", () => {
       ],
     });
     expect(test.lines).toHaveLength(2);
+  });
+
+  it("没人在场时不改看板和定时任务，可以查看和提跟进项", async () => {
+    const test = setup();
+    const execute = vi.fn(() => Promise.resolve("好了"));
+    const call = (name: string) =>
+      test.recorder.record({ name, args: {} }, scheduledTarget, execute);
+    for (const name of [
+      "board_create_task",
+      "board_move_task",
+      "schedule_save",
+    ])
+      await expect(call(name)).rejects.toThrow("用户现在不在");
+    expect(execute).not.toHaveBeenCalled();
+    await call("session_find");
+    await call("follow_up_propose");
+    test.said.push("那就帮我建上");
+    await call("board_create_task");
+    expect(execute).toHaveBeenCalledTimes(3);
   });
 
   it("账本写不进去时不执行改动，查看照常", async () => {

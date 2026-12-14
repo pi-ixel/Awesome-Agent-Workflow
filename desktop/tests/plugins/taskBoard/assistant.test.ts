@@ -54,6 +54,7 @@ function createMockProject(options?: {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
+      watchEvents: () => () => {},
     },
     conversation: {
       send,
@@ -96,19 +97,22 @@ it("全局看板工具：查询、新建、更新、移动与交给 Supervisor �
     handOver,
     runSupervisorTool: runFollowUpTool,
     now: () => new Date(2026, 11, 2),
-    onMutated: (ids) => mutated.push(...ids),
   });
 
   // 列出已知项目
   expect(await caps.run("board_list_projects", {})).toContain("RepoApp");
 
   // 新建任务（按项目名归类 + 排期）
-  const createdMsg = await caps.run("board_create_task", {
-    title: "修复登录超时",
-    notes: "先看刷新逻辑",
-    project: "RepoApp",
-    dueDate: "2026-12-01",
-  });
+  const createdMsg = await caps.run(
+    "board_create_task",
+    {
+      title: "修复登录超时",
+      notes: "先看刷新逻辑",
+      project: "RepoApp",
+      dueDate: "2026-12-01",
+    },
+    (ids) => mutated.push(...ids),
+  );
   expect(createdMsg).toContain("修复登录超时");
   const id = board.store.getState().tasks[0]!.id;
   expect(mutated).toContain(id);
@@ -188,22 +192,21 @@ it("Supervisor 的对话：懒启动、跳过单任务 MCP 重复挂载，并支
     reply: vi.fn(() => Promise.resolve()),
   };
 
-  const mutationSink: { current?: (ids: readonly string[]) => void } = {};
   const caps = createBoardCapabilities({
     board,
     project,
     handOver: () => Promise.resolve(),
-    onMutated: (ids) => mutationSink.current?.(ids),
   });
-  const tools = createAgentTools(board, host, caps);
+  const tools = createAgentTools(board, host);
   const assistant = createAssistantController({
     board,
     project,
-    bindBoardTools: () => tools.bindBoardTools(),
+    bindBoardTools: tools.bindBoardTools,
+    runTool: (name, args, _target, onMutated) =>
+      caps.run(name, args, onMutated),
     onSessionScope: tools.setAssistantScope,
     highlightMs: 50,
   });
-  mutationSink.current = assistant.recordMutation;
 
   await assistant.send("帮我记两条待办");
   expect(openPluginSession).toHaveBeenCalledWith(
@@ -250,10 +253,12 @@ it("Supervisor 的对话：懒启动、跳过单任务 MCP 重复挂载，并支
   expect(board.store.getState().tasks.map((t) => t.id)).toEqual([initialId]);
   expect(assistant.store.getState().undoBatch).toBeNull();
 
-  // 重置对话释放 ephemeral 会话与令牌
+  // 重置对话释放会话；工具是各段对话共用的，收起时才释放
   await assistant.reset();
   expect(closePluginSession).toHaveBeenCalledTimes(1);
-  expect(unbind).toHaveBeenCalledWith("board-1");
+  expect(unbind).not.toHaveBeenCalled();
+  assistant.dispose();
+  await vi.waitFor(() => expect(unbind).toHaveBeenCalledWith("board-1"));
 });
 
 it("自定义快捷指令持久化与指定任务范围注入", async () => {

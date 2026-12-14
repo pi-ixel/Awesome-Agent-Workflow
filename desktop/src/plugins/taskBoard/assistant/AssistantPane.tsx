@@ -89,6 +89,7 @@ export function AssistantPane({
     running,
     error,
     undoBatch,
+    origin,
     quickActions,
     selectedTaskIds,
   } = useStore(assistant.store);
@@ -278,12 +279,13 @@ export function AssistantPane({
         {/* 单一统一顶栏 */}
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            {mode !== "chat" ? (
+            {mode !== "chat" || origin ? (
               <IconButton
                 iconSize="compact"
                 aria-label="返回对话"
                 data-hint="返回对话"
                 onClick={() => {
+                  if (mode === "chat") assistant.back();
                   setEditing(null);
                   setMode("chat");
                 }}
@@ -298,7 +300,7 @@ export function AssistantPane({
                 ? "自定义快捷指令"
                 : mode === "picker"
                   ? "选择关联任务"
-                  : title}
+                  : (origin?.title ?? title)}
             </h2>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -321,7 +323,7 @@ export function AssistantPane({
                 <SlidersHorizontalIcon className="ui-icon-14" />
               </IconButton>
             )}
-            {mode === "chat" && target && (
+            {mode === "chat" && target && !origin && (
               <IconButton
                 iconSize="compact"
                 aria-label="新对话"
@@ -378,7 +380,10 @@ export function AssistantPane({
         ) : (
           <>
             {/* 任务范围与快捷指令控制条（空态与对话态共用） */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-1.5 text-ui-xs">
+            <div
+              hidden={origin !== null}
+              className={`${origin ? "hidden" : "flex"} shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-1.5 text-ui-xs`}
+            >
               <div className="flex min-w-0 items-center gap-1.5">
                 {validSelectedIds.length > 0 ? (
                   <>
@@ -454,10 +459,26 @@ export function AssistantPane({
                 target={target}
                 hideHeader
                 ariaLabel="Supervisor 对话"
-                placeholder="说一件要做的事…"
-                emptyText="说一件要做的事，或整理看板任务。"
+                placeholder={origin ? "接着说…" : "说一件要做的事…"}
+                emptyText={
+                  origin ? "没有对话记录" : "说一件要做的事，或整理看板任务。"
+                }
                 onSend={(text) => submit(text)}
               />
+            ) : origin ? (
+              <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 py-3">
+                {message ? (
+                  <Callout tone="danger" title={message} />
+                ) : (
+                  <span
+                    role="status"
+                    className="flex items-center gap-2 text-ui-xs text-ink-mute"
+                  >
+                    <Spinner className="ui-icon-14 shrink-0" />
+                    正在打开…
+                  </span>
+                )}
+              </div>
             ) : (
               <section
                 className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-base"

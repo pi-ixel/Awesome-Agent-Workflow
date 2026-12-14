@@ -298,3 +298,60 @@ test("账本没有内容、窄窗口", async ({ page }) => {
   await page.goto(url("ledger"));
   await shoot(page, "ledger-1080");
 });
+
+test("定时任务：规则和结果，能展开、打开对话、新建和停用", async ({ page }) => {
+  for (const theme of ["warm", "dark"]) {
+    await page.goto(url(`schedules&theme=${theme}`));
+    const results = page.getByRole("region", { name: "结果" });
+    await expect(results.getByRole("listitem")).toHaveCount(4);
+    await results.getByRole("button", { name: /写日报/ }).click();
+    await expect(page.getByText("今日进展与已完成")).toBeVisible();
+    await shoot(page, `schedules-${theme}`);
+  }
+  // 看过的不再算新结果。
+  await expect(page.getByLabel("1 个新结果")).toHaveCount(0);
+
+  await page
+    .locator("[data-run=run-late]")
+    .getByRole("button", { name: "打开对话" })
+    .click();
+  const chat = page.getByRole("complementary", { name: "Supervisor" });
+  await expect(chat.getByRole("heading", { name: "写日报" })).toBeVisible();
+  await shoot(page, "schedules-chat");
+  await chat.getByRole("button", { name: "返回对话" }).click();
+  await expect(chat.getByRole("heading", { name: "对话" })).toBeVisible();
+
+  const rules = page.getByRole("list", { name: "已安排" });
+  const daily = rules.getByRole("listitem").filter({ hasText: "写日报" });
+  await daily.getByRole("switch").press("Space");
+  await expect(daily.getByText("下次")).toHaveCount(0);
+  await daily.getByRole("button", { name: "删除" }).click();
+  await daily.getByRole("button", { name: "确认删除" }).click();
+  await expect(rules.getByRole("listitem")).toHaveCount(2);
+
+  await page.getByRole("button", { name: "新建", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "新建定时任务" });
+  await dialog.getByLabel("任务名称").fill("看依赖更新");
+  await dialog.getByLabel("任务描述").fill("列出有安全问题的依赖");
+  await expect(dialog.getByText("由谁来做")).toHaveCount(0);
+  await shoot(page, "schedules-new");
+  await dialog.getByRole("button", { name: "创建" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(rules.getByText("看依赖更新")).toBeVisible();
+});
+
+test("定时任务：没有内容、窄窗口不横向溢出", async ({ page }) => {
+  await page.goto(url("schedules&empty"));
+  await expect(page.getByText("没有定时任务")).toBeVisible();
+  await shoot(page, "schedules-empty");
+  await page.setViewportSize({ width: 1080, height: 900 });
+  await page.goto(url("schedules"));
+  const hasOverflow = await page
+    .getByRole("region", { name: "定时任务" })
+    .getByRole("listitem")
+    .evaluateAll((rows) =>
+      rows.some((row) => row.scrollWidth > row.clientWidth + 1),
+    );
+  expect(hasOverflow).toBe(false);
+  await shoot(page, "schedules-1080");
+});

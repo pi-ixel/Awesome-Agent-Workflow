@@ -1113,12 +1113,14 @@
   "plugins/scheduledTasks/index.ts": {
     "definitions": {
       "布局与操纵": [
+        "apply/TaskEditor",
         "apply/settings/\"scheduled-tasks\"/View",
         "apply/sidebar/section/View",
         "apply/sidebar/section/WorkArea"
       ]
     },
     "targets": [
+      "apply/TaskEditor → (inline)",
       "apply/settings/\"scheduled-tasks\"/Icon → shared/ui/icons.tsx#ClockIcon",
       "apply/settings/\"scheduled-tasks\"/View → (inline)",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#ClockIcon",
@@ -1251,6 +1253,12 @@
         "RecordRow"
       ],
       "内容与专用绘制": ["Scope", "Detail", "Change"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SchedulesView.tsx": {
+    "definitions": {
+      "布局与操纵": ["SchedulesView", "RuleRow", "RunCard"]
     },
     "targets": []
   },

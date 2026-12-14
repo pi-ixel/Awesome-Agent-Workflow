@@ -19,6 +19,7 @@ import type {
   ProjectService,
   SessionTurnEvent,
 } from "../../src/plugins/project/service.ts";
+import type { ToolRunner } from "../../src/plugins/taskBoard/types.ts";
 import type { SessionActivity } from "../../src/plugins/project/types.ts";
 import "../../src/shared/styles/index.css";
 
@@ -169,6 +170,7 @@ const workspace = createStore(() => ({
   projectFolders: {},
 }));
 const assistantSessionStore = createSessionStore();
+let callBoardTool: ToolRunner = () => Promise.resolve("");
 const assistantTurnListeners = new Set<(event: SessionTurnEvent) => void>();
 const EmbeddedView = createEmbeddedSessionView({
   findStore: () => assistantSessionStore,
@@ -206,9 +208,7 @@ const EmbeddedView = createEmbeddedSessionView({
         },
       ],
     }));
-    void board
-      .create({ title: "补齐发布检查清单", project: repo, dueDate: day(1) })
-      .then((id) => assistant.recordMutation([id]));
+    void callBoardTool("board_create_task", {});
     return true;
   },
   cancel: () => {},
@@ -230,6 +230,7 @@ const project = {
       assistantSessionStore.setState({ items: [], isAgentRunning: false });
       return Promise.resolve();
     },
+    watchEvents: () => () => {},
     watchTurns: (
       _target: unknown,
       listener: (event: SessionTurnEvent) => void,
@@ -288,18 +289,15 @@ const project = {
         ],
         isAgentRunning: false,
       }));
-      void board
-        .create({ title: "补齐发布检查清单", project: repo, dueDate: day(1) })
-        .then((id) => {
-          assistant.recordMutation([id]);
-          for (const listener of assistantTurnListeners)
-            listener({
-              type: "ended",
-              outcome: "completed",
-              stopReason: null,
-              error: null,
-            });
-        });
+      void callBoardTool("board_create_task", {}).then(() => {
+        for (const listener of assistantTurnListeners)
+          listener({
+            type: "ended",
+            outcome: "completed",
+            stopReason: null,
+            error: null,
+          });
+      });
       return true;
     },
     cancel: () => {},
@@ -309,6 +307,22 @@ const project = {
 const assistant = createAssistantController({
   board,
   project,
+  bindBoardTools: (run) => {
+    callBoardTool = run;
+    return Promise.resolve({
+      server: { type: "http", name: "board", url: "", headers: [] },
+      release: () => Promise.resolve(),
+    });
+  },
+  runTool: async (_name, _args, _target, onMutated) => {
+    const id = await board.create({
+      title: "补齐发布检查清单",
+      project: repo,
+      dueDate: day(1),
+    });
+    onMutated([id]);
+    return "";
+  },
 });
 const view = params.get("view");
 if (view === "calendar" || view === "timeline") board.store.setState({ view });

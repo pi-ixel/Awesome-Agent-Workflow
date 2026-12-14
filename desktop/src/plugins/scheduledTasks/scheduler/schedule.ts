@@ -60,6 +60,18 @@ export function nextOccurrence(schedule: TaskSchedule, after: number): Occurrenc
   return null;
 }
 
+const dayNames = ["日", "一", "二", "三", "四", "五", "六"];
+
+/** 列表里的一行说明，例如「工作日 18:00」。 */
+export function scheduleText(schedule: TaskSchedule): string {
+  if (schedule.kind === "once") return `${schedule.date} ${schedule.time}`;
+  const days = schedule.kind === "weekly" ? [...new Set(schedule.weekdays)].sort((a, b) => (a || 7) - (b || 7)) : [];
+  const repeat = schedule.kind === "daily" || days.length === 7
+    ? "每天"
+    : days.join() === "1,2,3,4,5" ? "工作日" : `每周${days.map((day) => dayNames[day]).join("、")}`;
+  return `${repeat} ${schedule.time}`;
+}
+
 export function isValidSchedule(schedule: TaskSchedule): boolean {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(schedule.time)) return false;
   try {

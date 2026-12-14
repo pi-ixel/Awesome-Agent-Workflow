@@ -423,7 +423,8 @@ it("restores the complete contribution catalog through Workbench unload and rein
     await root.plugin(workbenchPlugin, fiber.config as Parameters<typeof workbenchPlugin.apply>[1]);
     const replacement = root.workbench;
     expect(replacement).not.toBe(workbench);
-    expect(readIds(replacement)).toEqual(catalog);
+    // 依赖别的插件的要等它们装好。
+    await vi.waitFor(() => expect(readIds(replacement)).toEqual(catalog));
     expect(replacement.Window).not.toBe(workbench.Window);
     expect(Object.values(workbench.getSnapshot()).flat()).toEqual([]);
     expect(oldRegistryObserver).toHaveBeenCalledTimes(notificationsAtDispose);

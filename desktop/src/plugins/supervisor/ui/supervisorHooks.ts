@@ -12,11 +12,16 @@ import { pathKey } from "../../../shared/panelPaths.ts";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
 import type { ProjectService } from "../../project/service.ts";
+import type {
+  ScheduledTasksService,
+  TaskRun,
+} from "../../scheduledTasks/service.ts";
 import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { FollowUpEngine } from "../followUps/engine.ts";
 import type { Consultant } from "../sessions/consult.ts";
 import type { SessionFinder } from "../sessions/finder.ts";
 import type { Ledger } from "../ledger/ledger.ts";
+import { executorId } from "../schedules/executor.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
 import type {
   ArrangedSession,
@@ -34,6 +39,18 @@ export interface SupervisorUi {
     id: string,
     choice: "once" | "always" | "deny",
   ) => Promise<void>;
+  readonly scheduledTasks: Pick<
+    ScheduledTasksService,
+    | "store"
+    | "change"
+    | "runNow"
+    | "openRunDetails"
+    | "scheduleText"
+    | "nextAt"
+    | "TaskEditor"
+  >;
+  /** 在对话区打开一次自动运行的对话。 */
+  readonly openRunChat: (run: TaskRun) => Promise<void>;
   readonly finder: SessionFinder;
   readonly consultant: Consultant;
   readonly workflows: WorkflowSource;
@@ -68,6 +85,22 @@ export const timeText = (at: number) => {
         hour12: false,
       });
 };
+
+/** 交给 Supervisor 的定时任务和它们的运行，新的在前。 */
+export function useSchedules() {
+  const { scheduledTasks } = useSupervisor();
+  const { tasks, runs } = useStore(scheduledTasks.store);
+  return useMemo(() => {
+    const own = tasks.filter((task) => task.executor === executorId);
+    const ids = new Set(own.map(({ id }) => id));
+    return {
+      tasks: own,
+      runs: runs
+        .filter((run) => ids.has(run.taskId))
+        .sort((a, b) => b.at - a.at),
+    };
+  }, [tasks, runs]);
+}
 
 /** 记录读不出来时只能看，不能改。 */
 export const useIsReadonly = () =>

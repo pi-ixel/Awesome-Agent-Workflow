@@ -4,7 +4,8 @@
  * - 跟进项应用级保存，与看板待办分开，互相只存关联；
  * - 派发只由人点「开始」触发，Agent 没有派发的工具；
  * - 工作流插件可有可无：有可用的工作流时，跟进项可以交给它做；
- * - 对话由看板插件提供，这里接上跟进项工具；看板抽屉和本页面是同一段对话。
+ * - 对话由看板插件提供，这里接上跟进项工具；看板抽屉和本页面是同一段对话；
+ * - 计时由定时任务插件负责，到点另开一段对话来做。
  */
 import type { Context } from "cordis";
 import { createElement } from "react";
@@ -27,6 +28,13 @@ import {
   resolveProject,
   type KnownProject,
 } from "./agent/tools.ts";
+import type { TaskRun } from "../scheduledTasks/service.ts";
+import { createScheduleTools, isScheduleTool } from "./agent/scheduleTools.ts";
+import {
+  createExecutor,
+  executorId,
+  savedConversation,
+} from "./schedules/executor.ts";
 import { createLedgerTools, isLedgerTool } from "./agent/ledgerTools.ts";
 import { createLedger, permissionsKey } from "./ledger/ledger.ts";
 import { createRecorder } from "./ledger/recorder.ts";
@@ -48,7 +56,14 @@ import {
 } from "./ui/supervisorHooks.ts";
 
 export const name = "supervisor";
-export const inject = ["host", "project", "agents", "workbench", "taskBoard"];
+export const inject = [
+  "host",
+  "project",
+  "agents",
+  "workbench",
+  "taskBoard",
+  "scheduledTasks",
+];
 
 const storageKey = "aaw-desktop/supervisor.v1";
 /** 提问用的临时副本：有的 Agent 删不掉，记下来一直不显示。 */
@@ -84,7 +99,7 @@ function parseCopies(raw: string | null): readonly SessionCopy[] {
 }
 
 export function apply(ctx: Context) {
-  const { host, project, agents, workbench, taskBoard } = ctx;
+  const { host, project, agents, workbench, taskBoard, scheduledTasks } = ctx;
   let disposed = false;
   let sequence = 1_700_000_000;
 
@@ -135,6 +150,36 @@ export function apply(ctx: Context) {
     store.setState({ filter: { kind: "all" }, page: "followUps", detail: id });
     workbench.navigation.getState().openSidebar(section);
   };
+  // ---- 定时任务 ----
+
+  const agentId = () =>
+    agents.configuration.getState().activeAgentId || agents.selectedId;
+  const scheduleTasks = () =>
+    scheduledTasks.store
+      .getState()
+      .tasks.filter((task) => task.executor === executorId);
+  const scheduleRuns = () => {
+    const ids = new Set(scheduleTasks().map(({ id }) => id));
+    return scheduledTasks.store
+      .getState()
+      .runs.filter((run) => ids.has(run.taskId));
+  };
+  const showRun = (run: Pick<TaskRun, "id">) => {
+    taskBoard.store.setState({ detail: null });
+    store.setState({ page: "schedules", detail: null, error: "" });
+    workbench.navigation.getState().openSidebar(section);
+    void scheduledTasks.openRunDetails(run.id).catch(() => {});
+  };
+  const openRunChat = async (run: TaskRun) => {
+    const saved = savedConversation(
+      scheduleTasks().find(({ id }) => id === run.taskId),
+      run,
+    );
+    if (!saved) throw new Error("这次运行没有留下对话");
+    store.setState({ isChatOpen: true });
+    await taskBoard.openConversation(saved);
+  };
+
   const openTask = (id: string) => {
     store.setState({ detail: null });
     taskBoard.store.setState({ filter: { kind: "all" }, detail: id });
@@ -177,8 +222,24 @@ export function apply(ctx: Context) {
     sessions: project.sessions,
     tasks: () => taskBoard.store.getState().tasks,
     followUps: () => store.getState().items,
-    agentId: () =>
-      agents.configuration.getState().activeAgentId || agents.selectedId,
+    schedules: () =>
+      new Map(
+        scheduleTasks()
+          .filter((task) => !task.deleted)
+          .map((task) => [
+            task.id,
+            {
+              title: task.name,
+              fields: {
+                名称: task.name,
+                时间: scheduledTasks.scheduleText(task.schedule),
+                要求: task.prompt,
+                状态: task.enabled ? "启用" : "停用",
+              },
+            },
+          ]),
+      ),
+    agentId,
   });
 
   const agentKeyOf = (agentId: string) =>
@@ -197,7 +258,13 @@ export function apply(ctx: Context) {
   const saveCopies = () =>
     host.storage.setItem(copiesKey, JSON.stringify([...copies.values()]));
   const finder = createSessionFinder({
-    copies: () => [...copies.keys()],
+    copies: () => [
+      ...copies.keys(),
+      // 自动运行的对话是它自己的，不算人做过的事。
+      ...scheduleRuns().flatMap(({ session }) =>
+        session ? [session.sessionId] : [],
+      ),
+    ],
     taskTitles: ({ workspacePath, sessionId }) =>
       taskBoard.store
         .getState()
@@ -240,8 +307,7 @@ export function apply(ctx: Context) {
     workflows,
     blockedReason: finder.blockedReason,
     changesSince: finder.changesSince,
-    agentId: () =>
-      agents.configuration.getState().activeAgentId || agents.selectedId,
+    agentId,
     isExiting: () => host.exitGate.isExiting(),
     onLinked: async (item, session) => {
       const task = taskOf(item.taskId);
@@ -380,6 +446,10 @@ export function apply(ctx: Context) {
         extra: { supervisorLedger: permission.id },
       }),
   });
+  const runScheduleTool = createScheduleTools({
+    scheduledTasks,
+    executor: executorId,
+  });
 
   // ---- 接到看板 ----
 
@@ -421,7 +491,10 @@ export function apply(ctx: Context) {
         handOver,
         openFollowUp,
         ownsSession: engine.isDispatched,
-        runTool: tools.runChatTool,
+        runTool: (name, args) =>
+          isScheduleTool(name)
+            ? runScheduleTool(name, args)
+            : tools.runChatTool(name, args),
         ledger: {
           run: ({ name, args }, target, execute) =>
             isLedgerTool(name)
@@ -432,6 +505,25 @@ export function apply(ctx: Context) {
         },
       }),
     "supervisor:task-board",
+  );
+  ctx.effect(
+    () =>
+      scheduledTasks.registerExecutor(
+        createExecutor({
+          taskBoard,
+          activity: project.sessions.activity,
+          agentId,
+          show: showRun,
+          onWaiting: (task, run) =>
+            notify({
+              title: "Supervisor 等你处理",
+              body: task.name,
+              tag: `supervisor-run:${run.id}`,
+              extra: { supervisorRun: run.id },
+            }),
+        }),
+      ),
+    "supervisor:schedules",
   );
 
   // ---- 项目侧栏的会话菜单 ----
@@ -519,14 +611,23 @@ export function apply(ctx: Context) {
     engine,
     ledger,
     decide: async (id, choice) => {
-      const { action, isOnce } = await ledger.decide(id, choice);
-      // 让等着的对话接着往下走；对话已经清空时不用说。
-      await taskBoard.tellSupervisor(
+      const { action, isOnce, sessionId } = await ledger.decide(id, choice);
+      const text =
         choice === "deny"
           ? `拒绝：${action}`
-          : `允许：${action}${isOnce ? "（只这一次）" : ""}`,
+          : `允许：${action}${isOnce ? "（只这一次）" : ""}`;
+      const run = scheduleRuns().find(
+        ({ session }) => session?.sessionId === sessionId,
       );
+      // 让等着的对话接着往下走；对话已经清空时不用说。
+      if (!run) return void (await taskBoard.tellSupervisor(text));
+      // 自动运行已经结束，拒绝了就不用再叫醒它。
+      if (choice === "deny") return;
+      await openRunChat(run);
+      await taskBoard.tellSupervisor(text, sessionId);
     },
+    scheduledTasks,
+    openRunChat,
     finder,
     consultant,
     workflows,
@@ -565,7 +666,8 @@ export function apply(ctx: Context) {
             store.getState().items.filter(needsYou).length +
             ledger.store
               .getState()
-              .permissions.filter(({ status }) => status === "pending").length,
+              .permissions.filter(({ status }) => status === "pending").length +
+            scheduleRuns().filter(({ unread }) => unread).length,
           subscribe: (listener) => {
             const stops = [
               store.subscribe((next, previous) => {
@@ -573,6 +675,9 @@ export function apply(ctx: Context) {
               }),
               ledger.store.subscribe((next, previous) => {
                 if (next.permissions !== previous.permissions) listener();
+              }),
+              scheduledTasks.store.subscribe((next, previous) => {
+                if (next.runs !== previous.runs) listener();
               }),
             ];
             return () => stops.forEach((stop) => stop());
@@ -587,13 +692,19 @@ export function apply(ctx: Context) {
       ? host.notifications.listen(({ actionId, extra }) => {
           const id = extra?.supervisorFollowUp;
           const isLedger = typeof extra?.supervisorLedger === "string";
-          if (actionId !== "tap" || (typeof id !== "string" && !isLedger))
+          const runId = extra?.supervisorRun;
+          const isRun = typeof runId === "string";
+          if (
+            actionId !== "tap" ||
+            (typeof id !== "string" && !isLedger && !isRun)
+          )
             return;
           void host.window
             .showAndFocus()
             .then(() => {
               if (disposed) return;
               if (typeof id === "string") openFollowUp(id);
+              else if (isRun) showRun({ id: runId });
               else workbench.navigation.getState().openSidebar(section);
             })
             .catch(() => {});

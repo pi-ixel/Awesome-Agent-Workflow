@@ -19,6 +19,15 @@ import {
   type FollowUp,
 } from "../../src/plugins/supervisor/followUps/state.ts";
 import { createLedger } from "../../src/plugins/supervisor/ledger/ledger.ts";
+import {
+  createScheduler,
+  type TaskData,
+} from "../../src/plugins/scheduledTasks/scheduler/state.ts";
+import {
+  nextOccurrence,
+  scheduleText,
+} from "../../src/plugins/scheduledTasks/scheduler/schedule.ts";
+import { TaskEditor } from "../../src/plugins/scheduledTasks/ui/TaskViews.tsx";
 import { SupervisorSidebar } from "../../src/plugins/supervisor/ui/SupervisorSidebar.tsx";
 import { SupervisorWorkspace } from "../../src/plugins/supervisor/ui/SupervisorWorkspace.tsx";
 import { SupervisorUiContext } from "../../src/plugins/supervisor/ui/supervisorHooks.ts";
@@ -532,6 +541,106 @@ const ledger = createLedger({
 });
 void ledger.load();
 if (params.has("ledger")) followUps.store.setState({ page: "ledger" });
+if (params.has("schedules")) followUps.store.setState({ page: "schedules" });
+
+const rule = {
+  executor: "supervisor",
+  project: "",
+  agent: "",
+  notifications: "all" as const,
+  enabled: true,
+  deleted: false,
+  cursor: Date.now(),
+};
+const runSession = (sessionId: string) => ({
+  agentId: "chrys",
+  session: { workspacePath: web, agentKey: "chrys", sessionId },
+});
+const day = 86_400_000;
+const schedules: TaskData = params.has("empty")
+  ? { tasks: [], runs: [] }
+  : {
+      tasks: [
+        {
+          ...rule,
+          id: "daily",
+          name: "写日报",
+          prompt: "写今天的日报，按项目分组",
+          schedule: {
+            kind: "weekly",
+            weekdays: [1, 2, 3, 4, 5],
+            time: "18:00",
+            timeZone: "local",
+          },
+        },
+        {
+          ...rule,
+          id: "check",
+          name: "检查各项目没提交的改动，列出放了三天以上还没有人处理的分支和文件",
+          prompt: "检查没提交的改动",
+          schedule: { kind: "daily", time: "09:00", timeZone: "local" },
+        },
+        {
+          ...rule,
+          id: "weekly",
+          name: "汇总周报",
+          prompt: "写本周的周报",
+          enabled: false,
+          schedule: {
+            kind: "weekly",
+            weekdays: [5],
+            time: "17:30",
+            timeZone: "local",
+          },
+        },
+      ],
+      runs: [
+        {
+          id: "run-now",
+          taskId: "check",
+          at: at + 500_000,
+          status: "running",
+          ...runSession("run-now"),
+        },
+        {
+          id: "run-late",
+          taskId: "daily",
+          at: at - day,
+          status: "success",
+          unread: true,
+          isLate: true,
+          missedBefore: 2,
+          result:
+            "### 今日进展与已完成\n\n- **aaw-desktop**：修好登录页报错，连续提交两次不再出现 500；测试全部通过\n- **company-site**：整理了 12 个接口的文档，还剩 5 个\n\n### 进行中与卡点\n\n- 首页改版：执行时网络断开，等你决定是否重试\n\n### 明日计划\n\n1. 补完剩下 5 个接口的文档\n2. 验收技能管理的回归用例",
+          ...runSession("run-late"),
+        },
+        {
+          id: "run-wait",
+          taskId: "check",
+          at: at - day - 3_600_000,
+          status: "waiting",
+          ...runSession("run-wait"),
+        },
+        {
+          id: "run-failed",
+          taskId: "check",
+          at: at - 2 * day,
+          status: "failed",
+          error: "切换 Agent 时中断",
+          ...runSession("run-failed"),
+        },
+      ],
+    };
+const scheduler = createScheduler({
+  read: () => ({ tasks: schedules.tasks, runs: [] }),
+  write: () => Promise.resolve(),
+  eligible: () => true,
+  hasExecutor: () => true,
+  run: () => new Promise(() => {}),
+  notify: () => {},
+});
+// 读取时运行中的会被当作上次退出时中断；这里要看运行中的样子。
+scheduler.store.setState({ runs: schedules.runs });
 if (params.has("detail"))
   followUps.store.setState({ detail: params.get("detail") });
 
@@ -550,6 +659,36 @@ createRoot(document.getElementById("root")!).render(
       ledger,
       decide: async (id, choice) => {
         await ledger.decide(id, choice);
+      },
+      scheduledTasks: {
+        ...scheduler,
+        scheduleText,
+        nextAt: (task) =>
+          task.enabled
+            ? (nextOccurrence(task.schedule, Date.now())?.at ?? null)
+            : null,
+        TaskEditor: (props) => (
+          <TaskEditor
+            {...props}
+            scheduler={scheduler}
+            project={project}
+            agents={
+              {
+                selectedId: "chrys",
+                configuration: createStore(() => ({ activeAgentId: "chrys" })),
+              } as never
+            }
+            executors={[]}
+          />
+        ),
+      },
+      openRunChat: (run) => {
+        followUps.store.setState({ isChatOpen: true });
+        return assistant.open({
+          ...run.session!,
+          agentId: "chrys",
+          origin: { id: run.id, title: "写日报" },
+        });
       },
       finder,
       consultant,

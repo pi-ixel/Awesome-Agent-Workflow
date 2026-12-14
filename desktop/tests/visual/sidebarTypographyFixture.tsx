@@ -91,6 +91,7 @@ if (taskEditor) {
         project={project}
         agents={agents}
         openRun={() => Promise.resolve()}
+        executors={[]}
       />
     </main>,
   );

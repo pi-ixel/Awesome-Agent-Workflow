@@ -313,7 +313,7 @@ function GroupCard({ group }: { readonly group: Group }) {
           data-hint={first.trigger?.text}
         >
           {first.trigger
-            ? `你说：${first.trigger.text}`
+            ? `${first.trigger.isScheduled ? "定时任务" : "你说"}：${first.trigger.text}`
             : first.by === "user"
               ? "你的操作"
               : "Supervisor"}
@@ -414,12 +414,16 @@ function Detail({
 }
 
 function Change({ change }: { readonly change: LedgerChange }) {
-  const { store, taskBoard, openTask } = useSupervisor();
+  const { store, taskBoard, openTask, scheduledTasks } = useSupervisor();
   const items = useStore(store, (state) => state.items);
   const exists =
     change.kind === "followUp"
       ? items.some(({ id }) => id === change.id)
-      : taskBoard.store.getState().tasks.some(({ id }) => id === change.id);
+      : change.kind === "schedule"
+        ? scheduledTasks.store
+            .getState()
+            .tasks.some((task) => task.id === change.id && !task.deleted)
+        : taskBoard.store.getState().tasks.some(({ id }) => id === change.id);
   return (
     <div className="flex flex-col gap-0.5">
       {exists ? (
@@ -428,7 +432,9 @@ function Change({ change }: { readonly change: LedgerChange }) {
             onClick={() =>
               change.kind === "followUp"
                 ? store.setState({ detail: change.id })
-                : openTask(change.id)
+                : change.kind === "schedule"
+                  ? store.setState({ page: "schedules" })
+                  : openTask(change.id)
             }
           >
             {change.title}

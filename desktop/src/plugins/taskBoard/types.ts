@@ -15,6 +15,36 @@ export interface BoundTools {
   readonly release: () => Promise<void>;
 }
 
+/** 到点自动开始的一段对话：第一句是人写在定时任务里的要求，不是当场说的。 */
+export interface ConversationOrigin {
+  /** 哪一次运行。 */
+  readonly id: string;
+  readonly title: string;
+}
+
+export interface ConversationTarget extends SessionTarget {
+  readonly origin?: ConversationOrigin;
+}
+
+/** 存下来的自动运行，用来重新打开那段对话。 */
+export interface SavedConversation extends ConversationTarget {
+  readonly sessionId: string;
+  readonly agentId: string;
+  readonly origin: ConversationOrigin;
+}
+
+export interface ConversationRequest {
+  readonly origin: ConversationOrigin;
+  readonly agentId: string;
+  readonly text: string;
+  /** 附在工作说明后面、只给 Agent 看的内容。 */
+  readonly note: string;
+  /** 会话已建立、还没发出内容；存下来才继续。 */
+  readonly onOpened: (
+    session: SessionTarget & { readonly sessionId: string },
+  ) => Promise<void>;
+}
+
 /** 待办关联的跟进项现在怎么样。 */
 export interface TaskFollowUp {
   readonly id: string;
@@ -52,13 +82,13 @@ export interface ConversationLedger {
       readonly name: string;
       readonly args: Readonly<Record<string, unknown>>;
     },
-    target: SessionTarget,
+    target: ConversationTarget,
     execute: () => Promise<string>,
   ): Promise<string>;
   /** 对话里 Agent 自带工具的动作。 */
-  observe(event: AcpSessionEvent, target: SessionTarget): void;
+  observe(event: AcpSessionEvent, target: ConversationTarget): void;
   /** 人撤销了它对看板的改动。 */
-  noteUndone(count: number, target: SessionTarget): void;
+  noteUndone(count: number, target: ConversationTarget): void;
 }
 
 /** 看板界面用到的 Supervisor 操作。 */

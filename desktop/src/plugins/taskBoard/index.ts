@@ -174,35 +174,30 @@ export function apply(ctx: Context) {
       connected().handOver(taskId, path),
     openFollowUp: (id: string) => connected().openFollowUp(id),
   };
-  const mutationSink: { current?: (ids: readonly string[]) => void } = {};
   const capabilities = createBoardCapabilities({
     board,
     project,
     handOver: supervisorActions.handOver,
     runSupervisorTool: async (toolName, args) =>
       connected().runTool(toolName, args),
-    onMutated: (ids) => mutationSink.current?.(ids),
   });
   const tools = toolsHost
     ? createAgentTools(
         board,
         toolsHost,
-        {
-          run: (name, args) => {
-            const execute = () => capabilities.run(name, args);
-            const target = assistant.store.getState().target;
-            return supervisor && target
-              ? supervisor.ledger.run({ name, args }, target, execute)
-              : execute();
-          },
-        },
         (session) => supervisor?.ownsSession(session) ?? false,
       )
     : undefined;
   const assistant = createAssistantController({
     board,
     project,
-    bindBoardTools: tools ? () => tools.bindBoardTools() : undefined,
+    bindBoardTools: tools?.bindBoardTools,
+    runTool: (name, args, target, onMutated) => {
+      const execute = () => capabilities.run(name, args, onMutated);
+      return supervisor && target
+        ? supervisor.ledger.run({ name, args }, target, execute)
+        : execute();
+    },
     onSessionScope: tools?.setAssistantScope,
     onEvent: (event, target) => supervisor?.ledger.observe(event, target),
     onUndone: (count, target) => supervisor?.ledger.noteUndone(count, target),
@@ -212,14 +207,12 @@ export function apply(ctx: Context) {
       void flushNativeConfiguration();
     },
   });
-  mutationSink.current = assistant.recordMutation;
 
   const { dispose: disposeBoard, ...operations } = board;
   ctx.provide("taskBoard", {
     ...operations,
     dispatch,
     openSession,
-    bindBoardTools: tools?.bindBoardTools,
     bindFollowUpTools: tools?.bindFollowUpTools,
     SupervisorChat: ({
       title,
@@ -236,11 +229,9 @@ export function apply(ctx: Context) {
         onWidthChange,
         onClose,
       }),
-    async tellSupervisor(text) {
-      if (!assistant.store.getState().target) return false;
-      await assistant.send(text);
-      return true;
-    },
+    tellSupervisor: assistant.tell,
+    runConversation: assistant.run,
+    openConversation: assistant.open,
     attachSupervisor(next) {
       if (supervisor) throw new Error("看板已经接上 Supervisor");
       supervisor = next;
@@ -331,7 +322,7 @@ export function apply(ctx: Context) {
 
   // 切换 Agent 会收掉对话所在的会话：重新开始，下一句话在新 Agent 上接着说。
   ctx.effect(
-    () => agents.subscribeSelection(() => void assistant.reset()),
+    () => agents.subscribeSelection(() => void assistant.restart()),
     "taskBoard:agent-selection",
   );
 

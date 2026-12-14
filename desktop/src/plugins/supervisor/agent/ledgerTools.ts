@@ -1,5 +1,5 @@
 /** 账本工具：查许可和记录、申请许可、登记自己动手做的事。给出许可只能由人来。 */
-import type { SessionTarget } from "../../project/service.ts";
+import type { ConversationTarget } from "../../taskBoard/types.ts";
 import { sameProject } from "../followUps/state.ts";
 import { isUsable, type Ledger, type Permission } from "../ledger/ledger.ts";
 import type { Recorder } from "../ledger/recorder.ts";
@@ -30,7 +30,10 @@ const minQuote = 4;
 
 export function createLedgerTools(deps: {
   readonly ledger: Ledger;
-  readonly recorder: Pick<Recorder, "triggerOf" | "userMessages">;
+  readonly recorder: Pick<
+    Recorder,
+    "triggerOf" | "userMessages" | "isUnattended"
+  >;
   readonly resolveProject: (input: string) => string | null;
   readonly projectName: (path: string) => string;
   /** 有新的申请等人决定。 */
@@ -40,14 +43,22 @@ export function createLedgerTools(deps: {
   const line = (item: Permission) =>
     `- [${item.id}] ${item.action}（${item.project === null ? "不限项目" : deps.projectName(item.project)}${item.isOnce ? " · 只有一次" : ""}）`;
 
-  function list(args: Readonly<Record<string, unknown>>): string {
+  /** 允许一次的要用户在场才用；没人在场时只认长期许可。 */
+  const isUsableIn = (permission: Permission, target: ConversationTarget) =>
+    isUsable(permission) &&
+    !(permission.isOnce && recorder.isUnattended(target));
+
+  function list(
+    args: Readonly<Record<string, unknown>>,
+    target: ConversationTarget,
+  ): string {
     const { permissions, records, error } = ledger.store.getState();
     const query = text(args.query).toLowerCase();
     const limit = Math.min(
       Math.max(typeof args.limit === "number" ? args.limit : 20, 1),
       100,
     );
-    const usable = permissions.filter(isUsable);
+    const usable = permissions.filter((item) => isUsableIn(item, target));
     const pending = permissions.filter(({ status }) => status === "pending");
     const denied = permissions
       .filter(({ status }) => status === "denied")
@@ -92,9 +103,14 @@ export function createLedgerTools(deps: {
     ].join("\n\n");
   }
 
+  const waitText = (target: ConversationTarget) =>
+    recorder.isUnattended(target)
+      ? "用户现在不在：先做完不需要许可的部分，在结果里写明在等什么许可，然后结束。"
+      : "请停下等回复。";
+
   async function request(
     args: Readonly<Record<string, unknown>>,
-    target: SessionTarget,
+    target: ConversationTarget,
   ): Promise<string> {
     const action = text(args.action);
     const reason = text(args.reason);
@@ -107,25 +123,25 @@ export function createLedgerTools(deps: {
         (item) =>
           item.action === action &&
           (item.project === null || sameProject(item.project, project)) &&
-          (item.status === "pending" || isUsable(item)),
+          (item.status === "pending" || isUsableIn(item, target)),
       );
     if (same)
       return same.status === "pending"
-        ? "同样的申请还在等用户决定，请停下等回复。"
+        ? `同样的申请还在等用户决定，${waitText(target)}`
         : `用户已经允许，登记后就可以做。许可 ID：${same.id}`;
     const permission = await ledger.request(
       { action, project, reason },
       recorder.triggerOf(target),
     );
     deps.onRequested?.(permission);
-    return "已经向用户申请，请停下等回复，没有允许之前不要做。";
+    return `已经向用户申请，没有允许之前不要做，${waitText(target)}`;
   }
 
   /** 凭什么可以做；依据不成立时说明原因。 */
   function basisOf(
     args: Readonly<Record<string, unknown>>,
     project: string | null,
-    target: SessionTarget,
+    target: ConversationTarget,
   ): { readonly basis: string; readonly permission?: Permission } {
     const permissionId = text(args.permissionId);
     const quote = text(args.userSaid);
@@ -136,6 +152,10 @@ export function createLedgerTools(deps: {
           permission.status === "pending"
             ? "用户还没有决定，不能做，请停下等回复"
             : "这条许可已经不能用了，需要重新申请",
+        );
+      if (!isUsableIn(permission, target))
+        throw new Error(
+          "这条许可只允许一次，要用户在场时才能用；现在请重新申请",
         );
       if (
         permission.project !== null &&
@@ -169,7 +189,7 @@ export function createLedgerTools(deps: {
 
   async function record(
     args: Readonly<Record<string, unknown>>,
-    target: SessionTarget,
+    target: ConversationTarget,
   ): Promise<string> {
     const result = text(args.result);
     const id = text(args.id);
@@ -208,11 +228,11 @@ export function createLedgerTools(deps: {
   return (
     name: string,
     args: Readonly<Record<string, unknown>>,
-    target: SessionTarget,
+    target: ConversationTarget,
   ): Promise<string> => {
     switch (name) {
       case "ledger_list":
-        return Promise.resolve(list(args));
+        return Promise.resolve(list(args, target));
       case "ledger_request_permission":
         return request(args, target);
       case "ledger_record":

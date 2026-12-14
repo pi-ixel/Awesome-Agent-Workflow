@@ -3,8 +3,9 @@
  * 改文件或运行命令时也记一条。只依赖各 Agent 共用的协议，不区分是哪一个。
  */
 import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
-import type { ProjectService, SessionTarget } from "../../project/service.ts";
+import type { ProjectService } from "../../project/service.ts";
 import type { TaskBoardService } from "../../taskBoard/service.ts";
+import type { ConversationTarget } from "../../taskBoard/types.ts";
 import { planText, type FollowUp } from "../followUps/state.ts";
 import type {
   Ledger,
@@ -30,6 +31,8 @@ const toolTitles: Readonly<Record<string, string>> = {
   follow_up_get: "查看跟进项详情",
   follow_up_propose: "提出跟进项",
   follow_up_update: "修改跟进项",
+  schedule_list: "查看定时任务",
+  schedule_save: "设定时任务",
 };
 const changingTools: ReadonlySet<string> = new Set([
   "board_create_task",
@@ -38,6 +41,14 @@ const changingTools: ReadonlySet<string> = new Set([
   "board_dispatch_task",
   "follow_up_propose",
   "follow_up_update",
+  "schedule_save",
+]);
+/** 没人在场时不做的：改看板和定时任务，把建议写进结果就行。 */
+const attendedTools: ReadonlySet<string> = new Set([
+  "board_create_task",
+  "board_update_task",
+  "board_move_task",
+  "schedule_save",
 ]);
 /** Agent 自带工具里值得记的几类，是 ACP 统一的分类。 */
 const seenKinds: Readonly<Record<string, string>> = {
@@ -57,7 +68,7 @@ const reasonOf = (cause: unknown) =>
 const isOwnTool = (name: string | undefined) =>
   name !== undefined &&
   (/aaw[-_]task[-_]board/.test(name) ||
-    /^(board|session|follow_up|workflow|ledger)_[a-z_]+$/.test(name));
+    /^(board|session|follow_up|workflow|ledger|schedule)_[a-z_]+$/.test(name));
 
 type Snapshot = ReadonlyMap<
   string,
@@ -78,18 +89,40 @@ export function createRecorder(deps: {
     TaskBoardService["store"]["getState"]
   >["tasks"];
   readonly followUps: () => readonly FollowUp[];
+  readonly schedules: () => ReadonlyMap<
+    string,
+    {
+      readonly title: string;
+      readonly fields: Readonly<Record<string, string>>;
+    }
+  >;
   readonly agentId: () => string;
 }) {
   const { ledger } = deps;
 
-  const userMessages = (target: SessionTarget): readonly string[] =>
-    (deps.sessions.readLiveSession?.(target)?.items ?? []).flatMap((item) =>
-      item.kind === "user" ? [item.display?.visible || item.text] : [],
-    );
+  /** 人在这段对话里说过的话；到点自动发出的第一句不算。 */
+  const userMessages = (target: ConversationTarget): readonly string[] =>
+    (deps.sessions.readLiveSession?.(target)?.items ?? [])
+      .flatMap((item) =>
+        item.kind === "user" ? [item.display?.visible || item.text] : [],
+      )
+      .slice(target.origin ? 1 : 0);
 
-  function triggerOf(target: SessionTarget): LedgerTrigger | undefined {
+  /** 到点自动开始、还没有人来说过话。 */
+  const isUnattended = (target: ConversationTarget) =>
+    target.origin !== undefined && !userMessages(target).length;
+
+  function triggerOf(target: ConversationTarget): LedgerTrigger | undefined {
     const messages = userMessages(target);
     const text = messages.at(-1);
+    if (target.origin && text === undefined)
+      return {
+        id: `run:${target.origin.id}`,
+        text: target.origin.title,
+        isScheduled: true,
+        agentId: deps.agentId(),
+        ...(target.sessionId ? { sessionId: target.sessionId } : {}),
+      };
     return text === undefined
       ? undefined
       : {
@@ -172,10 +205,14 @@ export function createRecorder(deps: {
       readonly name: string;
       readonly args: Readonly<Record<string, unknown>>;
     },
-    target: SessionTarget,
+    target: ConversationTarget,
     run: () => Promise<string>,
   ): Promise<string> {
     const { name, args } = call;
+    if (attendedTools.has(name) && isUnattended(target))
+      throw new Error(
+        "用户现在不在，自动运行时不改看板和定时任务。把建议写进结果，等用户决定",
+      );
     const entry = {
       by: "supervisor" as const,
       source: "tool" as const,
@@ -202,7 +239,11 @@ export function createRecorder(deps: {
       .catch((cause: unknown) => {
         throw new Error(`没有执行，${reasonOf(cause)}`, { cause });
       });
-    const before = { tasks: tasks(), followUps: followUps() };
+    const before = {
+      tasks: tasks(),
+      followUps: followUps(),
+      schedules: deps.schedules(),
+    };
     const finish = (status: "done" | "failed", output: string) =>
       ledger.finish(started, {
         status,
@@ -211,6 +252,7 @@ export function createRecorder(deps: {
         changes: [
           ...compare("task", before.tasks, tasks(), args.taskId),
           ...compare("followUp", before.followUps, followUps(), args.id),
+          ...compare("schedule", before.schedules, deps.schedules(), args.id),
         ],
       });
     let output: string;
@@ -227,7 +269,7 @@ export function createRecorder(deps: {
   const watching = new Map<string, Seen>();
 
   /** Agent 自带工具的改动和命令：程序看到什么就记什么。 */
-  function observe(event: AcpSessionEvent, target: SessionTarget) {
+  function observe(event: AcpSessionEvent, target: ConversationTarget) {
     if (event.type !== "tool_call" && event.type !== "tool_call_update") return;
     const key = `${event.sessionId}#${event.toolCallId}`;
     const input =
@@ -280,7 +322,7 @@ export function createRecorder(deps: {
   }
 
   /** 人撤销了 Supervisor 这一轮对看板的改动。 */
-  const noteUndone = (count: number, target: SessionTarget) =>
+  const noteUndone = (count: number, target: ConversationTarget) =>
     void ledger
       .create({
         by: "user",
@@ -292,7 +334,14 @@ export function createRecorder(deps: {
       })
       .catch(() => undefined);
 
-  return { record, observe, noteUndone, triggerOf, userMessages };
+  return {
+    record,
+    observe,
+    noteUndone,
+    triggerOf,
+    userMessages,
+    isUnattended,
+  };
 }
 
 export type Recorder = ReturnType<typeof createRecorder>;
