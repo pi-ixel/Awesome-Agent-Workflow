@@ -1391,6 +1391,70 @@ fn pptx_recovers_previous_group_draft_and_history_without_native_bounds() -> Res
 }
 
 #[test]
+fn group_fill_inherits_through_nested_groups_and_survives_saving() -> Result<()> {
+    let group = |id, fill: &str, children: &str| format!(
+        r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+        <p:nvGrpSpPr><p:cNvPr id="{id}" name="Group {id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+        <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="400000" cy="200000"/>
+        <a:chOff x="0" y="0"/><a:chExt cx="400000" cy="200000"/></a:xfrm>{fill}</p:grpSpPr>
+        {children}</p:grpSp>"#,
+    );
+    let shape = |id, x, fill: &str| format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Shape {id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="{x}" y="0"/><a:ext cx="200000" cy="200000"/></a:xfrm>
+        <a:prstGeom prst="rect"/>{fill}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#,
+    );
+    let inherited = "<a:grpFill/>";
+    let solid = r#"<a:solidFill><a:srgbClr val="11AA55"/></a:solidFill>"#;
+    let gradient = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs>
+        <a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>"#;
+    let left = group(11, inherited, &shape(12, 0, inherited));
+    let right = group(13, "", &shape(14, 200000, inherited));
+    let override_fill = group(15, solid, &shape(16, 0, inherited));
+    let no_fill = group(17, "<a:noFill/>", &shape(18, 0, inherited));
+    let dir = fixture_with(&group(10, gradient, &(left + &right + &override_fill + &no_fill)))?;
+    let path = dir.path().join("demo.pptx");
+    let assert_fills = |draft: &Draft| -> Result<()> {
+        assert!(draft.deck.warnings.is_empty(), "{:?}", draft.deck.warnings);
+        let geometry = |id| draft.shape(id)?.geometry.as_ref().context("缺少图形填充");
+        for id in ["ppt/slides/x.xml#12", "ppt/slides/x.xml#14"] {
+            let member = geometry(id)?;
+            assert!(member.inherits_fill);
+            assert!(!draft.shape(id)?.fields().any(|field| field == document::Field::Fill));
+            assert_eq!(member.fill_group, Some(10));
+            let stops = &member.fill_gradient.as_ref().unwrap().stops;
+            assert_eq!([stops[0].color.as_str(), stops[1].color.as_str()], ["#FF0000", "#0000FF"]);
+        }
+        assert_eq!(geometry("ppt/slides/x.xml#16")?.fill.as_deref(), Some("#11AA55"));
+        assert!(geometry("ppt/slides/x.xml#18")?.fill.is_none());
+        assert!(geometry("ppt/slides/x.xml#18")?.fill_gradient.is_none());
+        Ok(())
+    };
+    let mut draft = Draft::open(&path)?;
+    assert_fills(&draft)?;
+    let member = "ppt/slides/x.xml#12";
+    let change = Change {
+        property: document::Field::Fill,
+        ..edit(member, 0, r##"{"color":"#000000"}"##)
+    };
+    assert!(draft.set("用户", &[change]).is_err());
+    draft.set("用户", &[Change {
+        property: document::Field::ObjectName,
+        ..edit(member, 0, "已改名的成员")
+    }])?;
+    draft.rename_group(0, draft.rev, 10, "已改名的组合", "用户")?;
+    draft.save()?;
+    let mut archive = zip::ZipArchive::new(fs::File::open(&path)?)?;
+    let mut saved = String::new();
+    archive.by_name("ppt/slides/x.xml")?.read_to_string(&mut saved)?;
+    assert_eq!(saved.matches(inherited).count(), 5);
+    assert!(saved.contains(gradient));
+    assert!(saved.contains("已改名的成员") && saved.contains("已改名的组合"));
+    assert_fills(&Draft::open(&path)?)?;
+    Ok(())
+}
+
+#[test]
 fn pptx_group_geometry_writes_native_transform_and_recovers_one_batch() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("group.pptx");

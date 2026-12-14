@@ -879,16 +879,37 @@ pub(super) fn read(
             .and_then(|style| style.children().find(|n| n.has_tag_name((A, "effectLst"))))
             .and_then(|list| offset_outer_shadow(list, theme, effect_ref))
     };
-    let fill_reference = reference("fillRef");
+    let mut fill_reference = reference("fillRef");
     let line_reference = reference("lnRef");
     let direct_fill = paint_node(props);
-    let fill_node = if kind.is_connector() {
+    let mut fill_node = if kind.is_connector() {
         None
     } else if let Some(node) = direct_fill {
         Some(node)
     } else {
         matrix_style(matrix, fill_reference, "fillStyleLst")?
     };
+    let mut fill_group = None;
+    let inherits_fill = fill_node.is_some_and(|node| node.has_tag_name((A, "grpFill")));
+    if inherits_fill {
+        fill_reference = None;
+        let inherited = sp
+            .ancestors()
+            .filter(|node| node.has_tag_name((insert::P, "grpSp")))
+            .filter_map(|group| {
+                let props = group.children().find(|node| node.has_tag_name((insert::P, "grpSpPr")))?;
+                paint_node(props).map(|node| (group, node))
+            })
+            .find(|(_, node)| !node.has_tag_name((A, "grpFill")));
+        fill_node = inherited.map(|(_, node)| node);
+        if let Some((group, node)) = inherited {
+            ensure!(!node.has_tag_name((A, "blipFill")), "暂未支持组合图片填充");
+            if matches!(node.tag_name().name(), "gradFill" | "pattFill") {
+                ensure!(super::group::transform_element(group).is_some(), "缺少组合填充坐标");
+                fill_group = Some(super::group::number(group).context("缺少组合填充 ID")?);
+            }
+        }
+    }
     let picture_fill = fill_node
         .filter(|node| node.has_tag_name((A, "blipFill")))
         .map(|node| {
@@ -962,6 +983,8 @@ pub(super) fn read(
         fill_binding: fill.binding,
         fill_gradient: fill.gradient,
         fill_pattern,
+        inherits_fill,
+        fill_group,
         picture_fill,
         line: line.paint.color,
         line_opacity: line.paint.opacity,
@@ -1697,6 +1720,10 @@ pub(super) fn patch_paint(
     let drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
     if let Some(fill) = edits.fill {
         let current = paint_node(props);
+        ensure!(
+            !current.is_some_and(|node| node.has_tag_name((A, "grpFill"))),
+            "此图形继承组合填充"
+        );
         if !patch_path_tile_insets(current, &fill, xml, spans)? {
             let paint = fill_xml(&fill, &format!(r#" xmlns:a="{drawing}""#));
             let at = outline.map_or(insertion, |node| node.range().start);

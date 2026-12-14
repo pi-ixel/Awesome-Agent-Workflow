@@ -17635,7 +17635,38 @@
         queueTextAnchorCenter(frame, label);
       }
     }
-    function paintNativeShape(ctx, layout, shape, pad) {
+    function paintGroupFill(ctx, path, shape, gradient, pattern, fullResolution) {
+      const frame = shape.fillFrame;
+      if (!frame || (!gradient && !pattern)) return false;
+      const [x, y, w, h] = frame.bounds.map(value => value / emuPerPixel);
+      if (!(w > 0 && h > 0)) return false;
+      const placement = (x, y, w, h, rotation, flipH, flipV) =>
+        new DOMMatrix().translate(x + w / 2, y + h / 2).rotate(rotation)
+          .scale(flipH ? -1 : 1, flipV ? -1 : 1).translate(-w / 2, -h / 2);
+      const member = placement(shape.x, shape.y, shape.w, shape.h, shape.rotation,
+        shape.geometry.flipH, shape.geometry.flipV);
+      const rotation = frame.rotation / unitsPerDegree;
+      const group = placement(x, y, w, h, rotation, frame.flip_h, frame.flip_v);
+      const matrix = member.inverse().multiply(group);
+      const groupShape = { w, h, rotation, geometry: { flipH: frame.flip_h, flipV: frame.flip_v } };
+      // 先沿成员轮廓裁剪，再在组合坐标系绘制同一条色带。
+      ctx.save();
+      ctx.clip(path);
+      ctx.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
+      if (gradient?.path || gradient?.tile) {
+        const bitmap = gradient.path
+          ? gradientBitmap(gradient, groupShape)
+          : linearTileBitmap(gradient, groupShape, fullResolution ? 2048 : 256);
+        ctx.drawImage(bitmap, 0, 0, w, h);
+      } else {
+        ctx.fillStyle = gradient ? canvasGradient(ctx, gradient, groupShape)
+          : ctx.createPattern(drawPatternTile(pattern), "repeat");
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.restore();
+      return true;
+    }
+    function paintNativeShape(ctx, layout, shape, pad, fullResolution) {
       const {fill, fillGradient, fillPattern, fillOpacity, line, lineGradient, lineWidth} = shape.geometry;
       const filled = new Path2D(layout.nativePath);
       const modifiers = {lighten:0.4,lightenLess:0.2,darken:-0.4,darkenLess:-0.2};
@@ -17663,6 +17694,10 @@
           ctx.globalAlpha = fillOpacity;
           if (tint || gradient?.path) ctx.clip(path);
           if (tint) ctx.globalCompositeOperation = "copy";
+          if (paintGroupFill(ctx, path, shape, gradient, pattern, fullResolution)) {
+            ctx.restore();
+            continue;
+          }
           if (gradient?.path)
             ctx.drawImage(gradientBitmap(gradient, shape), 0, 0, shape.w, shape.h);
           else {
@@ -17758,7 +17793,7 @@
       ctx.translate(pad + (flipH ? w : 0), pad + (flipV ? h : 0));
       ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
       if (layout?.layers) {
-        paintNativeShape(ctx, layout, shape, pad);
+        paintNativeShape(ctx, layout, shape, pad, fullResolution);
         return graphic;
       }
       const path = new Path2D();
@@ -17802,7 +17837,9 @@
           path.closePath();
         }
       }
-      if (fillGradient?.path || fillGradient?.tile) {
+      const painted = shape.fillFrame &&
+        paintGroupFill(ctx, path, shape, fillGradient, fillPattern, fullResolution);
+      if (!painted && (fillGradient?.path || fillGradient?.tile)) {
         ctx.save();
         ctx.clip(path);
         const bitmap = fillGradient.path
@@ -17810,7 +17847,7 @@
           : linearTileBitmap(fillGradient, shape, fullResolution ? 2048 : 256);
         ctx.drawImage(bitmap, 0, 0, w, h);
         ctx.restore();
-      } else if (fill || fillGradient || fillPattern) {
+      } else if (!painted && (fill || fillGradient || fillPattern)) {
         ctx.fillStyle = fillPattern
           ? ctx.createPattern(drawPatternTile(fillPattern), "repeat")
           : fillGradient
@@ -19000,6 +19037,11 @@
       const animationTargets = slideshow || viewMode === "animationPreview";
       const scene = groupScene(slide);
       const placement = scene.projector();
+      const projectPaint = (shape, owner, project) => {
+        const view = projectShape(shape, project(owner));
+        const fillGroup = scene.groups.get(view.geometry?.fillGroup);
+        return fillGroup ? { ...view, fillFrame: project(fillGroup)?.transform } : view;
+      };
       const focus = interactive && scene.groups.get(selectedGroup);
       let moveGroup;
       const containers = new Map();
@@ -19059,7 +19101,7 @@
       for (const s of objects(slide)) {
         if (textFitTargets && !textFitTargets.has(s.id)) continue;
         const owner = scene.parent(s);
-        const view = projectShape(s, placement(owner));
+        const view = projectPaint(s, owner, placement);
         const x = document.createElement("div");
         x.className = "shape";
         if (!s.cell && !animationTargets && desktopEditing) x.dataset.animShape = objectNumber(s.id);
@@ -19510,7 +19552,7 @@
           if (focus && !s.cell && groups.includes(focus)) {
             let last = view;
             groupPaints.push((project) => {
-              const next = projectShape(s, project(owner));
+              const next = projectPaint(s, owner, project);
               if (paintConnector) {
                 paintConnector(next.endpoints, s.geometry.route, next.rotation);
                 return;
@@ -19525,7 +19567,8 @@
                 last.geometry?.flipV !== next.geometry?.flipV;
               if (
                 figure &&
-                (sizeChanged || flipped || (rotationChanged && hasFixedShapePaint(shapeWithPlaceholderFill(next, placeholderFill))))
+                (sizeChanged || flipped || next.fillFrame !== last.fillFrame ||
+                  (rotationChanged && hasFixedShapePaint(shapeWithPlaceholderFill(next, placeholderFill))))
               ) {
                 drawShape(shapeWithPlaceholderFill(next, placeholderFill), d.width, true, figure);
                 if (picturePaint) {
@@ -20643,7 +20686,7 @@
       ]) {
         const group = document.createElement("fieldset");
         group.className = "arrow-controls paint-controls";
-        group.disabled = !shape.editable;
+        group.disabled = !shape.editable || (property === "fill" && geometry.inheritsFill);
         const sectionTitle = inspectorPaint && property === "stroke" ? "边框" : title;
         if (inspectorPaint) {
           group.classList.add("inspector-paint-controls");
@@ -20652,6 +20695,13 @@
           const legend = document.createElement("legend");
           legend.textContent = title;
           group.append(legend);
+        }
+        if (property === "fill" && geometry.inheritsFill) {
+          const label = document.createElement("span");
+          label.textContent = "继承组合填充";
+          group.append(label);
+          editor.append(group);
+          continue;
         }
         const edit = (key, value, more = {}) =>
           apply(property, { [key]: value, ...more });
