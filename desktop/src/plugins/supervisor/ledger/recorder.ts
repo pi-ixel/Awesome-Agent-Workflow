@@ -1,0 +1,298 @@
+/**
+ * 给 Supervisor 的对话记账：执行它的工具时记一条，看到它用 Agent 自带的工具
+ * 改文件或运行命令时也记一条。只依赖各 Agent 共用的协议，不区分是哪一个。
+ */
+import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import type { ProjectService, SessionTarget } from "../../project/service.ts";
+import type { TaskBoardService } from "../../taskBoard/service.ts";
+import { planText, type FollowUp } from "../followUps/state.ts";
+import type {
+  Ledger,
+  LedgerChange,
+  LedgerRecord,
+  LedgerTrigger,
+} from "./ledger.ts";
+
+const toolTitles: Readonly<Record<string, string>> = {
+  board_list_tasks: "查看任务看板",
+  board_get_task: "查看任务",
+  board_list_projects: "查看项目",
+  board_create_task: "新建任务",
+  board_update_task: "修改任务",
+  board_move_task: "移动任务",
+  board_dispatch_task: "把任务整理成跟进项",
+  session_find: "查找会话",
+  session_read: "读会话内容",
+  session_ask: "向会话的副本提问",
+  session_ask_result: "取提问的回答",
+  workflow_list: "查看工作流",
+  follow_up_list: "查看跟进项",
+  follow_up_get: "查看跟进项详情",
+  follow_up_propose: "提出跟进项",
+  follow_up_update: "修改跟进项",
+};
+const changingTools: ReadonlySet<string> = new Set([
+  "board_create_task",
+  "board_update_task",
+  "board_move_task",
+  "board_dispatch_task",
+  "follow_up_propose",
+  "follow_up_update",
+]);
+/** Agent 自带工具里值得记的几类，是 ACP 统一的分类。 */
+const seenKinds: Readonly<Record<string, string>> = {
+  edit: "改文件",
+  delete: "删除文件",
+  move: "移动文件",
+  execute: "运行命令",
+};
+const columns = { todo: "待办", doing: "进行中", done: "已完成" } as const;
+
+const clip = (text: string, limit: number) =>
+  text.length > limit ? `${text.slice(0, limit)}…` : text;
+const reasonOf = (cause: unknown) =>
+  cause instanceof Error ? cause.message : String(cause);
+
+/** 应用给 Supervisor 的工具已经在执行时记过；各 Agent 会给名称加不同的前缀。 */
+const isOwnTool = (name: string | undefined) =>
+  name !== undefined &&
+  (/aaw[-_]task[-_]board/.test(name) ||
+    /^(board|session|follow_up|workflow|ledger)_[a-z_]+$/.test(name));
+
+type Snapshot = ReadonlyMap<
+  string,
+  { readonly title: string; readonly fields: Readonly<Record<string, string>> }
+>;
+
+interface Seen {
+  readonly label: string;
+  title: string;
+  input: string;
+  record: Promise<LedgerRecord | undefined>;
+}
+
+export function createRecorder(deps: {
+  readonly ledger: Ledger;
+  readonly sessions: Pick<ProjectService["sessions"], "readLiveSession">;
+  readonly tasks: () => ReturnType<
+    TaskBoardService["store"]["getState"]
+  >["tasks"];
+  readonly followUps: () => readonly FollowUp[];
+  readonly agentId: () => string;
+}) {
+  const { ledger } = deps;
+
+  const userMessages = (target: SessionTarget): readonly string[] =>
+    (deps.sessions.readLiveSession?.(target)?.items ?? []).flatMap((item) =>
+      item.kind === "user" ? [item.display?.visible || item.text] : [],
+    );
+
+  function triggerOf(target: SessionTarget): LedgerTrigger | undefined {
+    const messages = userMessages(target);
+    const text = messages.at(-1);
+    return text === undefined
+      ? undefined
+      : {
+          id: `${target.sessionId}#${messages.length}`,
+          text: clip(text, 400),
+          agentId: deps.agentId(),
+          ...(target.sessionId ? { sessionId: target.sessionId } : {}),
+        };
+  }
+
+  const tasks = (): Snapshot =>
+    new Map(
+      deps.tasks().map((task) => [
+        task.id,
+        {
+          title: task.title,
+          fields: {
+            名称: task.title,
+            备注: task.notes,
+            项目: task.project ?? "",
+            状态: columns[task.column],
+            开始日: task.startDate ?? "",
+            截止日: task.dueDate ?? "",
+          },
+        },
+      ]),
+    );
+  const followUps = (): Snapshot =>
+    new Map(
+      deps.followUps().map((item) => [
+        item.id,
+        {
+          title: item.title,
+          fields: {
+            名称: item.title,
+            目标: item.goal,
+            完成标准: item.criteria,
+            项目: item.project ?? "",
+            安排: planText(item),
+            理由: item.reason,
+          },
+        },
+      ]),
+    );
+
+  function compare(
+    kind: LedgerChange["kind"],
+    before: Snapshot,
+    after: Snapshot,
+    /** 工具点名的那一条；这期间别人改的不算在它头上。 */
+    only: unknown,
+  ): readonly LedgerChange[] {
+    return [...after].flatMap(([id, next]) => {
+      const previous = before.get(id);
+      if (previous && id !== only) return [];
+      const fields = Object.entries(next.fields)
+        .map(([name, value]) => ({
+          name,
+          before: clip(previous?.fields[name] ?? "", 1000),
+          after: clip(value, 1000),
+        }))
+        .filter((field) => field.before !== field.after);
+      return fields.length
+        ? [
+            {
+              kind,
+              id,
+              title: next.title,
+              ...(previous ? {} : { isNew: true as const }),
+              fields,
+            },
+          ]
+        : [];
+    });
+  }
+
+  /** 执行一次工具并记账。会改动东西的先记再做，记不进去就不做。 */
+  async function record(
+    call: {
+      readonly name: string;
+      readonly args: Readonly<Record<string, unknown>>;
+    },
+    target: SessionTarget,
+    run: () => Promise<string>,
+  ): Promise<string> {
+    const { name, args } = call;
+    const entry = {
+      by: "supervisor" as const,
+      source: "tool" as const,
+      title: toolTitles[name] ?? name,
+      trigger: triggerOf(target),
+      input: clip(JSON.stringify(args), 2000),
+    };
+    if (!changingTools.has(name)) {
+      const keep = (status: "done" | "failed", output: string) =>
+        void ledger
+          .create({ ...entry, status, output: clip(output, 600) })
+          .catch(() => undefined);
+      try {
+        const output = await run();
+        keep("done", output);
+        return output;
+      } catch (cause) {
+        keep("failed", reasonOf(cause));
+        throw cause;
+      }
+    }
+    const started = await ledger
+      .create({ ...entry, status: "started", isAction: true })
+      .catch((cause: unknown) => {
+        throw new Error(`没有执行，${reasonOf(cause)}`, { cause });
+      });
+    const before = { tasks: tasks(), followUps: followUps() };
+    const finish = (status: "done" | "failed", output: string) =>
+      ledger.finish(started, {
+        status,
+        output: clip(output, 600),
+        // 中途失败时，前面的改动可能已经生效。
+        changes: [
+          ...compare("task", before.tasks, tasks(), args.taskId),
+          ...compare("followUp", before.followUps, followUps(), args.id),
+        ],
+      });
+    let output: string;
+    try {
+      output = await run();
+    } catch (cause) {
+      await finish("failed", reasonOf(cause));
+      throw cause;
+    }
+    await finish("done", output);
+    return output;
+  }
+
+  const watching = new Map<string, Seen>();
+
+  /** Agent 自带工具的改动和命令：程序看到什么就记什么。 */
+  function observe(event: AcpSessionEvent, target: SessionTarget) {
+    if (event.type !== "tool_call" && event.type !== "tool_call_update") return;
+    const key = `${event.sessionId}#${event.toolCallId}`;
+    const input =
+      event.rawInput === undefined || event.rawInput === null
+        ? ""
+        : clip(JSON.stringify(event.rawInput), 2000);
+    const status =
+      event.status === "completed"
+        ? "done"
+        : event.status === "failed"
+          ? "failed"
+          : "started";
+    let seen = watching.get(key);
+    const isNew = !seen;
+    if (!seen) {
+      const label = seenKinds[event.kind ?? ""];
+      if (!label || isOwnTool(event.toolName) || isOwnTool(event.title)) return;
+      seen = {
+        label,
+        title: "",
+        input: "",
+        record: Promise.resolve(undefined),
+      };
+      watching.set(key, seen);
+    }
+    const hasInput = input !== "" && input !== "{}" && input !== seen.input;
+    if (hasInput) seen.input = input;
+    if (event.title) seen.title = event.title;
+    // 中间的进度不写盘，只在内容变了和结束时补一次。
+    if (!isNew && status === "started" && !hasInput) return;
+    const detail = {
+      title: seen.title
+        ? `${seen.label}：${clip(seen.title, 200)}`
+        : seen.label,
+      ...(seen.input ? { input: seen.input } : {}),
+      status,
+    } as const;
+    seen.record = isNew
+      ? ledger
+          .create({
+            by: "supervisor",
+            source: "seen",
+            isAction: true,
+            trigger: triggerOf(target),
+            ...detail,
+          })
+          .catch(() => undefined)
+      : seen.record.then((saved) => saved && ledger.finish(saved, detail));
+    if (status !== "started") watching.delete(key);
+  }
+
+  /** 人撤销了 Supervisor 这一轮对看板的改动。 */
+  const noteUndone = (count: number, target: SessionTarget) =>
+    void ledger
+      .create({
+        by: "user",
+        source: "tool",
+        title: `撤销 ${count} 项任务的改动`,
+        status: "done",
+        isAction: true,
+        trigger: triggerOf(target),
+      })
+      .catch(() => undefined);
+
+  return { record, observe, noteUndone, triggerOf, userMessages };
+}
+
+export type Recorder = ReturnType<typeof createRecorder>;

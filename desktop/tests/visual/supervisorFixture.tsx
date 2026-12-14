@@ -18,6 +18,7 @@ import {
   createFollowUpStore,
   type FollowUp,
 } from "../../src/plugins/supervisor/followUps/state.ts";
+import { createLedger } from "../../src/plugins/supervisor/ledger/ledger.ts";
 import { SupervisorSidebar } from "../../src/plugins/supervisor/ui/SupervisorSidebar.tsx";
 import { SupervisorWorkspace } from "../../src/plugins/supervisor/ui/SupervisorWorkspace.tsx";
 import { SupervisorUiContext } from "../../src/plugins/supervisor/ui/supervisorHooks.ts";
@@ -405,6 +406,132 @@ const consultant = createConsultant({
       },
     ]),
 });
+const trigger = (id: string, text: string) => ({
+  trigger: { id, text, agentId: "chrys", sessionId: "s" },
+});
+const ledgerLines = [
+  {
+    id: "r1",
+    at: at - 86_400_000,
+    by: "supervisor",
+    source: "tool",
+    title: "新建任务",
+    status: "done",
+    isAction: true,
+    ...trigger("a", "记一下：周五前把发布说明写完"),
+    changes: [
+      {
+        kind: "task",
+        id: "gone",
+        title: "写发布说明",
+        isNew: true,
+        fields: [
+          { name: "名称", before: "", after: "写发布说明" },
+          { name: "状态", before: "", after: "待办" },
+          { name: "截止日", before: "", after: "2026-12-18" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "r2",
+    at: at - 60_000,
+    by: "supervisor",
+    source: "tool",
+    title: "修改任务",
+    status: "done",
+    isAction: true,
+    ...trigger("b", "登录页的报错改成今天做，顺便把没用的截图删掉"),
+    changes: [
+      {
+        kind: "task",
+        id: "task",
+        title: "修登录页报错",
+        fields: [{ name: "截止日", before: "2026-12-18", after: "2026-12-14" }],
+      },
+    ],
+  },
+  {
+    id: "r3",
+    at: at - 50_000,
+    by: "supervisor",
+    source: "seen",
+    title: "删除文件：docs/old.png",
+    status: "done",
+    isAction: true,
+    input: '{"path":"docs/old.png"}',
+    ...trigger("b", "登录页的报错改成今天做，顺便把没用的截图删掉"),
+  },
+  {
+    id: "r4",
+    at: at - 40_000,
+    by: "supervisor",
+    source: "tool",
+    title: "查找会话",
+    status: "done",
+    ...trigger("b", "登录页的报错改成今天做，顺便把没用的截图删掉"),
+  },
+  {
+    id: "r5",
+    at: at - 30_000,
+    by: "supervisor",
+    source: "self",
+    title: "运行 npm test",
+    status: "done",
+    isAction: true,
+    project: web,
+    basis: "许可：运行测试",
+    output: "142 个全部通过",
+    ...trigger("c", "测试现在过不过？"),
+  },
+].map((entry) => JSON.stringify(entry));
+const ledger = createLedger({
+  append: () =>
+    params.has("unsaved")
+      ? Promise.reject(new Error("磁盘已满"))
+      : Promise.resolve(),
+  read: () =>
+    Promise.resolve({
+      lines: params.has("empty") ? [] : ledgerLines,
+      hasMore: false,
+    }),
+  readPermissions: () =>
+    params.has("ledger") && !params.has("empty")
+      ? JSON.stringify({
+          version: 1,
+          permissions: [
+            {
+              id: "p1",
+              action: "把 supervisor/iteration-2 分支推送到公司仓库",
+              project: web,
+              reason: "周报里要附上分支链接，推送后同事才能打开",
+              status: "pending",
+              askedAt: at,
+            },
+            {
+              id: "p2",
+              action: "运行测试",
+              project: web,
+              reason: "",
+              status: "allowed",
+              askedAt: at,
+            },
+            {
+              id: "p3",
+              action: "清空回收站里的旧安装包",
+              project: null,
+              reason: "",
+              status: "allowed",
+              isOnce: true,
+              askedAt: at,
+            },
+          ],
+        })
+      : null,
+  writePermissions: () => Promise.resolve(),
+});
+void ledger.load();
+if (params.has("ledger")) followUps.store.setState({ page: "ledger" });
 if (params.has("detail"))
   followUps.store.setState({ detail: params.get("detail") });
 
@@ -420,6 +547,10 @@ createRoot(document.getElementById("root")!).render(
     value={{
       store: followUps.store,
       engine,
+      ledger,
+      decide: async (id, choice) => {
+        await ledger.decide(id, choice);
+      },
       finder,
       consultant,
       workflows,

@@ -1,0 +1,456 @@
+/** 账本：人允许过的事，和 Supervisor 做过的事。 */
+import { useState, type ReactNode } from "react";
+import { useStore } from "zustand";
+import { Callout } from "../../../shared/ui/Callout.tsx";
+import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
+import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
+import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
+import { TextLink } from "../../../shared/ui/TextLink.tsx";
+import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
+import { ActionButton, Badge, Listbox } from "../../../shared/ui/controls.tsx";
+import {
+  BanIcon,
+  ListFilterIcon,
+  PlusIcon,
+} from "../../../shared/ui/icons.tsx";
+import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
+import {
+  isUsable,
+  type LedgerChange,
+  type LedgerRecord,
+} from "../ledger/ledger.ts";
+import { ProjectTag } from "./followUpParts.tsx";
+import {
+  timeText,
+  useProjects,
+  useRun,
+  useSupervisor,
+} from "./supervisorHooks.ts";
+
+/** 等人决定的申请：跟进项和账本两页都显示在最上面。 */
+export function PendingPermissions() {
+  const { ledger, decide } = useSupervisor();
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const run = useRun();
+  const [busy, setBusy] = useState("");
+  const pending = permissions.filter(({ status }) => status === "pending");
+  if (!pending.length) return null;
+  const choose = (id: string, choice: "once" | "always" | "deny") => {
+    setBusy(id);
+    void run(decide(id, choice)).then(() => setBusy(""));
+  };
+  return (
+    <ul aria-label="等你决定的申请" className="mx-6 mb-3 flex flex-col gap-2">
+      {pending.map((item) => (
+        <li
+          key={item.id}
+          className="flex flex-col gap-2 rounded-popover border border-warn-line bg-warn-bg/30 px-3.5 py-3"
+        >
+          <div className="text-ui-base leading-snug font-semibold text-ink [overflow-wrap:anywhere]">
+            {item.action}
+          </div>
+          <div className="text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
+            {item.reason}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Scope project={item.project} />
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {(
+                [
+                  ["deny", "拒绝", "ghost"],
+                  ["always", "一直允许", "secondary"],
+                  ["once", "允许一次", "primary"],
+                ] as const
+              ).map(([choice, label, tone]) => (
+                <ActionButton
+                  key={choice}
+                  type="button"
+                  tone={tone}
+                  size="compact"
+                  disabled={busy === item.id}
+                  onClick={() => choose(item.id, choice)}
+                >
+                  {label}
+                </ActionButton>
+              ))}
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const Scope = ({ project }: { readonly project: string | null }) =>
+  project === null ? (
+    <span className="text-ui-caption text-ink-mute">不限项目</span>
+  ) : (
+    <ProjectTag path={project} />
+  );
+
+type Filter = "actions" | "all";
+
+interface Group {
+  readonly key: string;
+  readonly records: readonly LedgerRecord[];
+}
+
+/** 同一句话引起的归在一起；人自己的操作各算各的。 */
+function groupRecords(records: readonly LedgerRecord[]): readonly Group[] {
+  const groups = new Map<string, LedgerRecord[]>();
+  for (const record of records) {
+    const key = record.trigger?.id ?? record.id;
+    const found = groups.get(key);
+    if (found) found.push(record);
+    else groups.set(key, [record]);
+  }
+  return [...groups].map(([key, list]) => ({
+    key,
+    // 组内按先后读。
+    records: list.sort((a, b) => a.at - b.at),
+  }));
+}
+
+export function LedgerView({ actions }: { readonly actions: ReactNode }) {
+  const { ledger, store } = useSupervisor();
+  const { records, hasMore, error } = useStore(ledger.store);
+  const pageError = useStore(store, (state) => state.error);
+  const [filter, setFilter] = useState<Filter>("actions");
+  const [isLoading, setLoading] = useState(false);
+  const groups = groupRecords(
+    filter === "all" ? records : records.filter(({ isAction }) => isAction),
+  );
+  const shownError = error || pageError;
+  return (
+    <section
+      aria-label="账本"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <PageHeader
+        className="shrink-0 px-6 pt-5 pb-4"
+        title="账本"
+        actions={actions}
+      />
+      {shownError && (
+        <Callout
+          tone="danger"
+          title={shownError}
+          className="mx-6 mb-3"
+          onDismiss={() => {
+            ledger.clearError();
+            store.setState({ error: "" });
+          }}
+        />
+      )}
+      <PendingPermissions />
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+        <Permissions />
+        <div className="mt-6 mb-2 flex min-h-8 items-center justify-between gap-2">
+          <h3 className="text-ui-sm font-medium text-ink-soft">做过的事</h3>
+          <SegmentedControl
+            groupLabel="显示哪些记录"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: "actions", label: "改动和命令" },
+              { value: "all", label: "全部" },
+            ]}
+          />
+        </div>
+        {groups.length ? (
+          <ol className="flex flex-col gap-2">
+            {groups.map((group) => (
+              <GroupCard key={group.key} group={group} />
+            ))}
+          </ol>
+        ) : (
+          <EmptyState
+            icon={<ListFilterIcon />}
+            title="没有记录"
+            className="pt-10"
+          />
+        )}
+        {hasMore && (
+          <div className="mt-3 flex justify-center">
+            <ActionButton
+              type="button"
+              tone="secondary"
+              size="compact"
+              disabled={isLoading}
+              onClick={() => {
+                setLoading(true);
+                void ledger.loadMore().finally(() => setLoading(false));
+              }}
+            >
+              更早的记录
+            </ActionButton>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Permissions() {
+  const { ledger } = useSupervisor();
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const run = useRun();
+  const projects = useProjects();
+  const [isAdding, setAdding] = useState(false);
+  const [action, setAction] = useState("");
+  const [project, setProject] = useState("");
+  const [confirming, setConfirming] = useState("");
+  const usable = permissions.filter(isUsable);
+  const add = () => {
+    if (!action.trim()) return;
+    void run(
+      ledger.allow({ action: action.trim(), project: project || null }),
+    ).then((isSaved) => {
+      if (!isSaved) return;
+      setAction("");
+      setAdding(false);
+    });
+  };
+  return (
+    <section aria-label="已允许">
+      <div className="mb-1 flex min-h-8 items-center justify-between">
+        <h3 className="text-ui-sm font-medium text-ink-soft">
+          已允许
+          <span className="ml-1.5 font-normal text-ink-mute tabular-nums">
+            {usable.length}
+          </span>
+        </h3>
+        <IconButton
+          iconSize="compact"
+          type="button"
+          aria-label="添加许可"
+          data-hint="添加许可"
+          aria-expanded={isAdding}
+          className="rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink"
+          onClick={() => setAdding(!isAdding)}
+        >
+          <PlusIcon className="ui-icon-14" />
+        </IconButton>
+      </div>
+      {isAdding && (
+        <form
+          className="mb-2 flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            add();
+          }}
+        >
+          <input
+            autoFocus
+            aria-label="允许做什么"
+            placeholder="例如：运行测试"
+            value={action}
+            onChange={(event) => setAction(event.target.value)}
+            className={`${fieldSurfaceClass} min-h-8 min-w-48 flex-1 px-2.5 text-ui-sm`}
+          />
+          <Listbox
+            label="限于哪个项目"
+            value={project}
+            onChange={setProject}
+            options={[
+              { value: "", label: "不限项目" },
+              ...projects.options(null),
+            ]}
+          />
+          <ActionButton
+            type="submit"
+            tone="primary"
+            size="compact"
+            disabled={!action.trim()}
+          >
+            允许
+          </ActionButton>
+        </form>
+      )}
+      {usable.length ? (
+        <ul className="divide-y divide-line rounded-popover border border-line bg-surface">
+          {usable.map((item) => (
+            <li
+              key={item.id}
+              className="group flex min-h-10 items-center gap-2 px-3.5 py-1.5"
+            >
+              <span className="min-w-0 flex-1 text-ui-sm text-ink [overflow-wrap:anywhere]">
+                {item.action}
+              </span>
+              {item.isOnce && <Badge compact>只这一次</Badge>}
+              <Scope project={item.project} />
+              <ConfirmIconAction
+                label="撤回"
+                icon={<BanIcon className="ui-icon-14" />}
+                confirming={confirming === item.id}
+                setConfirming={(value) => setConfirming(value ? item.id : "")}
+                onConfirm={() => void run(ledger.revoke(item.id))}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        !isAdding && <p className="text-ui-sm text-ink-mute">无</p>
+      )}
+    </section>
+  );
+}
+
+function GroupCard({ group }: { readonly group: Group }) {
+  const { records } = group;
+  const first = records[0]!;
+  const isRegistered = records.some(({ source }) => source === "self");
+  return (
+    <li className="rounded-popover border border-line bg-surface px-3.5 py-2.5">
+      <div className="flex items-baseline gap-2 text-ui-sm">
+        <span className="shrink-0 text-ui-caption text-ink-mute tabular-nums">
+          {timeText(first.at)}
+        </span>
+        <span
+          className="line-clamp-2 min-w-0 font-medium text-ink [overflow-wrap:anywhere]"
+          data-hint={first.trigger?.text}
+        >
+          {first.trigger
+            ? `你说：${first.trigger.text}`
+            : first.by === "user"
+              ? "你的操作"
+              : "Supervisor"}
+        </span>
+      </div>
+      <ul className="mt-1 flex flex-col">
+        {records.map((record) => (
+          <li key={record.id}>
+            <RecordRow record={record} isRegistered={isRegistered} />
+          </li>
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+const changesFiles = ({ source, title }: LedgerRecord) =>
+  source === "seen" && !title.startsWith("运行命令");
+
+function RecordRow({
+  record,
+  isRegistered,
+}: {
+  readonly record: LedgerRecord;
+  readonly isRegistered: boolean;
+}) {
+  const { changes = [] } = record;
+  const target = changes.map(({ title }) => `「${title}」`).join("");
+  const isUser = record.by === "user" && record.trigger;
+  return (
+    <Disclosure
+      summary={
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-ink-soft">
+          <span className="min-w-0 text-left [overflow-wrap:anywhere]">
+            {isUser && "你"}
+            {record.title}
+            {target}
+          </span>
+          {record.status === "failed" && (
+            <Badge compact tone="danger">
+              没做成
+            </Badge>
+          )}
+          {record.status === "started" && <Badge compact>没有结果</Badge>}
+          {changesFiles(record) && !isRegistered && (
+            <Badge compact tone="warn">
+              没有登记
+            </Badge>
+          )}
+        </span>
+      }
+    >
+      <dl className="mb-2 flex flex-col gap-1.5 text-ui-sm">
+        <Detail label="时间">
+          {new Date(record.at).toLocaleString("zh-CN", { hour12: false })}
+        </Detail>
+        {record.basis && <Detail label="依据">{record.basis}</Detail>}
+        {record.project && (
+          <Detail label="项目">
+            <ProjectTag path={record.project} />
+          </Detail>
+        )}
+        {changes.map((change) => (
+          <Detail key={change.id} label={change.isNew ? "新建" : "改动"}>
+            <Change change={change} />
+          </Detail>
+        ))}
+        {record.input && record.input !== "{}" && !changes.length && (
+          <Detail label="内容">
+            <code className="text-ui-caption">{record.input}</code>
+          </Detail>
+        )}
+        {record.output && !changes.length && (
+          <Detail label={record.source === "self" ? "它说的结果" : "结果"}>
+            <span className="whitespace-pre-line">{record.output}</span>
+          </Detail>
+        )}
+      </dl>
+    </Disclosure>
+  );
+}
+
+function Detail({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex gap-2">
+      <dt className="w-[5em] shrink-0 text-ink-mute">{label}</dt>
+      <dd className="min-w-0 flex-1 text-ink-soft [overflow-wrap:anywhere]">
+        {children}
+      </dd>
+    </div>
+  );
+}
+
+function Change({ change }: { readonly change: LedgerChange }) {
+  const { store, taskBoard, openTask } = useSupervisor();
+  const items = useStore(store, (state) => state.items);
+  const exists =
+    change.kind === "followUp"
+      ? items.some(({ id }) => id === change.id)
+      : taskBoard.store.getState().tasks.some(({ id }) => id === change.id);
+  return (
+    <div className="flex flex-col gap-0.5">
+      {exists ? (
+        <div>
+          <TextLink
+            onClick={() =>
+              change.kind === "followUp"
+                ? store.setState({ detail: change.id })
+                : openTask(change.id)
+            }
+          >
+            {change.title}
+          </TextLink>
+        </div>
+      ) : (
+        <div>{change.title}</div>
+      )}
+      {change.fields
+        .filter(({ name }) => !(change.isNew && name === "名称"))
+        .map(({ name, before, after }) => (
+          <div key={name} className="whitespace-pre-line">
+            <span className="text-ink-mute">{name}：</span>
+            {!change.isNew && (
+              <>
+                <del className="text-ink-mute">{before || "空"}</del>
+                {" → "}
+              </>
+            )}
+            {after || "空"}
+          </div>
+        ))}
+    </div>
+  );
+}

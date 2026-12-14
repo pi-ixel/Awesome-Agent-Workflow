@@ -19,7 +19,7 @@ const CALL_EVENT: &str = "aaw://task-board-tool-call";
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const FALLBACK_PROTOCOL_VERSION: &str = "2025-06-18";
 const SESSION_INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，用 task_set_dates 排期，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
-const BOARD_INSTRUCTIONS: &str = "你是用户的 Supervisor。用户交代一件要做的事时，先用 session_find 找有没有能接着用的旧会话，再用 follow_up_propose 整理成跟进项，等用户点「开始」后由程序执行；你没有派发的工具，也不要自己动手做。用户问做到哪了，先用 follow_up_list 读最新情况。用户问一段时间里做了什么，或要日报、周报，用 session_find 按时间找会话，再用 session_read 读内容。整理看板用 board_* 工具：查询、新建、更新、排期、移动任务，常规整理直接执行并简明汇报；禁止删除任务。";
+const BOARD_INSTRUCTIONS: &str = "你是用户的 Supervisor。用户交代一件要做的事时，先用 session_find 找有没有能接着用的旧会话，再用 follow_up_propose 整理成跟进项，等用户点「开始」后由程序执行；你没有派发的工具，也不要自己动手做。用户问做到哪了，先用 follow_up_list 读最新情况。用户问一段时间里做了什么，或要日报、周报，用 session_find 按时间找会话，再用 session_read 读内容。整理看板用 board_* 工具：查询、新建、更新、排期、移动任务，常规整理直接执行并简明汇报；禁止删除任务。这些工具之外会改变东西的操作，动手前先用 ledger_list 看用户允许过没有：允许过的用 ledger_record 登记后再做，没有的用 ledger_request_permission 申请并停下等回复。用户问你做过什么，用 ledger_list 查。";
 const FOLLOW_UP_INSTRUCTIONS: &str = "本会话由 Supervisor 派发。有阶段性进展时用 follow_up_report 汇报一句（kind 为 progress）；需要用户决定时汇报问题（kind 为 question），然后停下；做完或做不下去时汇报结果和证据（kind 为 result）。";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,7 +291,7 @@ fn respond(request: &Value, scope: ToolScope) -> Step {
 fn tools(scope: ToolScope) -> Vec<Value> {
     match scope {
         ToolScope::Session => session_tools(),
-        ToolScope::Board => [board_tools(), follow_up_tools()].concat(),
+        ToolScope::Board => [board_tools(), follow_up_tools(), ledger_tools()].concat(),
         ToolScope::FollowUp => vec![report_tool()],
     }
 }
@@ -590,6 +590,54 @@ fn follow_up_tools() -> Vec<Value> {
     ]
 }
 
+/// 账本：许可和做过的事。给出许可只能由人在界面上点，所以没有这样的工具。
+fn ledger_tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "ledger_list",
+            "description": "查账本：用户允许过你做什么、哪些申请在等决定或被拒绝，以及你做过的事、起因和前后变化。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "只看做过的事里提到这个词的"},
+                    "includeReads": {"type": "boolean", "description": "为 true 时连查看类的操作也列出，默认只列改动和命令"},
+                    "limit": {"type": "integer", "description": "最多列几条做过的事（默认 20，上限 100）"},
+                },
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "ledger_request_permission",
+            "description": "申请做一件还没允许过的事。用户会在界面上选允许一次、一直允许或拒绝；申请后停下等回复。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "description": "要做什么，一句话写到能看出范围，例如「运行 npm test」「删除 dist 目录」"},
+                    "reason": {"type": "string", "description": "为什么要做，一句话"},
+                    "project": {"type": "string", "description": "限于哪个项目：路径或名称；和项目无关时留空"},
+                },
+                "required": ["action", "reason"],
+            },
+        }),
+        json!({
+            "name": "ledger_record",
+            "description": "登记你自己动手做的事。动手前登记，依据填许可 ID 或用户在这段对话里的原话；做完再用返回的 ID 补上结果。自带的看板、跟进项和会话工具会自动记，不用登记。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "description": "要做什么，一句话"},
+                    "project": {"type": "string", "description": "在哪个项目里做：路径或名称"},
+                    "permissionId": {"type": "string", "description": "依据的许可，来自 ledger_list"},
+                    "userSaid": {"type": "string", "description": "没有许可、但用户在对话里明确让你做时，照抄那句原话"},
+                    "id": {"type": "string", "description": "补结果时填登记 ID，其余只填 result"},
+                    "result": {"type": "string", "description": "做完的结果，一两句话"},
+                    "isFailed": {"type": "boolean", "description": "没做成时为 true"},
+                },
+            },
+        }),
+    ]
+}
+
 /// 派发出去的会话用它汇报。
 fn report_tool() -> Value {
     json!({
@@ -699,6 +747,9 @@ mod tests {
                 "follow_up_get",
                 "follow_up_propose",
                 "follow_up_update",
+                "ledger_list",
+                "ledger_request_permission",
+                "ledger_record",
             ]
         );
     }

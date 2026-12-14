@@ -1,0 +1,316 @@
+/** 账本（迭代 3 第二步）：许可只能由人给，做过的事由程序记。 */
+import { describe, expect, it, vi } from "vitest";
+import type { AcpSessionEvent } from "../../../src/plugins/acpRuntime/events.ts";
+import { createLedgerTools } from "../../../src/plugins/supervisor/agent/ledgerTools.ts";
+import { webviewStorage } from "../../../src/plugins/host/storage/storage.ts";
+import {
+  createLedger,
+  parseLines,
+  permissionsKey,
+} from "../../../src/plugins/supervisor/ledger/ledger.ts";
+import { createRecorder } from "../../../src/plugins/supervisor/ledger/recorder.ts";
+import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
+import { api, settle, web } from "./harness.ts";
+
+const target = { workspacePath: web, agentKey: "any", sessionId: "s" };
+
+function setup() {
+  const lines: string[] = [];
+  const disk = { permissions: null as string | null, failure: "" };
+  const open = () =>
+    createLedger({
+      append: (line) => {
+        if (disk.failure) return Promise.reject(new Error(disk.failure));
+        lines.push(line);
+        return Promise.resolve();
+      },
+      read: () => Promise.resolve({ lines, hasMore: false }),
+      readPermissions: () => disk.permissions,
+      writePermissions: (raw) => {
+        disk.permissions = raw;
+        return Promise.resolve();
+      },
+    });
+  const ledger = open();
+  const said: string[] = ["看看进度"];
+  const board = createBoard({
+    read: () => null,
+    write: () => Promise.resolve(),
+  });
+  const recorder = createRecorder({
+    ledger,
+    sessions: {
+      readLiveSession: () =>
+        ({
+          items: said.map((text) => ({ kind: "user", text })),
+        }) as never,
+    },
+    tasks: () => board.store.getState().tasks,
+    followUps: () => [],
+    agentId: () => "any",
+  });
+  const run = createLedgerTools({
+    ledger,
+    recorder,
+    resolveProject: (input) => input || null,
+    projectName: (path) => path,
+  });
+  return {
+    lines,
+    disk,
+    open,
+    ledger,
+    said,
+    board,
+    recorder,
+    tool: (name: string, args: Record<string, unknown> = {}) =>
+      run(name, args, target),
+    records: () => ledger.store.getState().records,
+    permissions: () => ledger.store.getState().permissions,
+  };
+}
+
+describe("许可", () => {
+  it("没有依据不能登记；人允许后才行，允许一次的只能用一次", async () => {
+    const test = setup();
+    const action = { action: "运行 npm install", project: web };
+    await expect(test.tool("ledger_record", action)).rejects.toThrow(
+      "还没有依据",
+    );
+    await test.tool("ledger_request_permission", {
+      ...action,
+      reason: "缺依赖",
+    });
+    const id = test.permissions()[0]!.id;
+    await expect(
+      test.tool("ledger_record", { ...action, permissionId: id }),
+    ).rejects.toThrow("还没有决定");
+    // 同样的申请不重复问。
+    expect(
+      await test.tool("ledger_request_permission", {
+        ...action,
+        reason: "缺依赖",
+      }),
+    ).toContain("还在等");
+    expect(test.permissions()).toHaveLength(1);
+
+    await test.ledger.decide(id, "once");
+    const saved = await test.tool("ledger_record", {
+      ...action,
+      permissionId: id,
+    });
+    const recordId = saved.split("登记 ID：")[1]!;
+    await test.tool("ledger_record", { id: recordId, result: "装好了" });
+    expect(test.records()[0]).toMatchObject({
+      title: action.action,
+      status: "done",
+      output: "装好了",
+      basis: `许可：${action.action}`,
+    });
+    await expect(
+      test.tool("ledger_record", { ...action, permissionId: id }),
+    ).rejects.toThrow("不能用了");
+  });
+
+  it("一直允许的只限那个项目，撤回后不能再用，重启后还在", async () => {
+    const test = setup();
+    const { id } = await test.ledger.allow({
+      action: "运行测试",
+      project: web,
+    });
+    const entry = { action: "运行测试", permissionId: id };
+    await test.tool("ledger_record", { ...entry, project: web });
+    await test.tool("ledger_record", { ...entry, project: web });
+    await expect(
+      test.tool("ledger_record", { ...entry, project: api }),
+    ).rejects.toThrow("只限项目");
+    expect(test.open().store.getState().permissions[0]).toMatchObject({
+      id,
+      status: "allowed",
+    });
+    await test.ledger.revoke(id);
+    await expect(
+      test.tool("ledger_record", { ...entry, project: web }),
+    ).rejects.toThrow("不能用了");
+  });
+
+  it("用户的原话以对话里真说过为准，不能去掉前面的“不要”", async () => {
+    const test = setup();
+    test.said.push(
+      "不要直接改配置文件\n测试你自己跑一下",
+      "拒绝：推送代码到远端",
+    );
+    const record = (userSaid: string) =>
+      test.tool("ledger_record", { action: "动手", userSaid });
+    for (const quote of [
+      "你可以直接提交",
+      "直接改配置文件",
+      "推送代码到远端",
+      "改",
+    ])
+      await expect(record(quote)).rejects.toThrow("没有说过");
+    expect(await record("测试你自己跑一下")).toContain("可以动手");
+    // 点按钮给的许可走许可 ID，不能当原话反复用。
+    test.said.push("允许：推送代码（只这一次）");
+    await expect(record("允许：推送代码（只这一次）")).rejects.toThrow(
+      "permissionId",
+    );
+  });
+
+  it("许可记录损坏时不覆盖，也不能给出新许可", async () => {
+    const test = setup();
+    test.disk.permissions = "{";
+    const ledger = test.open();
+    expect(ledger.store.getState().error).toContain("无法读取");
+    await expect(
+      ledger.allow({ action: "运行测试", project: null }),
+    ).rejects.toThrow("无法读取");
+    expect(test.disk.permissions).toBe("{");
+  });
+
+  it("没存下时不生效，账本写明没做成；配置键已登记", async () => {
+    const lines: string[] = [];
+    const ledger = createLedger({
+      append: (line) => {
+        lines.push(line);
+        return Promise.resolve();
+      },
+      read: () => Promise.resolve({ lines, hasMore: false }),
+      readPermissions: () => null,
+      writePermissions: () => Promise.reject(new Error("磁盘已满")),
+    });
+    await expect(
+      ledger.allow({ action: "运行测试", project: null }),
+    ).rejects.toThrow("磁盘已满");
+    expect(ledger.store.getState().permissions).toEqual([]);
+    expect(parseLines(lines)).toMatchObject([
+      { title: "允许：运行测试", status: "failed", output: "磁盘已满" },
+    ]);
+    await webviewStorage.setConfigurationItems!({ [permissionsKey]: "{}" });
+    localStorage.removeItem(permissionsKey);
+  });
+});
+
+describe("记录", () => {
+  it("改动记下前后和起因，重新读出来仍是一条", async () => {
+    const test = setup();
+    const id = await test.board.create({ title: "发布说明", project: web });
+    const other = await test.board.create({ title: "别的", project: web });
+    test.said.push("发布说明先放到进行中");
+    await test.recorder.record(
+      { name: "board_move_task", args: { taskId: id } },
+      target,
+      async () => {
+        // 这期间人改了别的任务，不算在它头上。
+        await test.board.change(other, { notes: "人写的" });
+        await test.board.move(id, "doing");
+        return "好了";
+      },
+    );
+    const reopened = test.open();
+    await reopened.load();
+    expect(reopened.store.getState().records).toHaveLength(1);
+    expect(reopened.store.getState().records[0]).toMatchObject({
+      title: "移动任务",
+      status: "done",
+      trigger: { text: "发布说明先放到进行中", agentId: "any" },
+      changes: [
+        {
+          id,
+          fields: [{ name: "状态", before: "待办", after: "进行中" }],
+        },
+      ],
+    });
+    expect(test.lines).toHaveLength(2);
+  });
+
+  it("账本写不进去时不执行改动，查看照常", async () => {
+    const test = setup();
+    test.disk.failure = "磁盘已满";
+    const execute = vi.fn(() => Promise.resolve("好了"));
+    await expect(
+      test.recorder.record(
+        { name: "board_create_task", args: { title: "a" } },
+        target,
+        execute,
+      ),
+    ).rejects.toThrow("没有执行，账本写不进去：磁盘已满");
+    expect(execute).not.toHaveBeenCalled();
+    expect(
+      await test.recorder.record(
+        { name: "board_list_tasks", args: {} },
+        target,
+        execute,
+      ),
+    ).toBe("好了");
+  });
+
+  it("Agent 自带工具的改动和命令也记，只看不改的和自己的工具不重复记", async () => {
+    const test = setup();
+    const emit = (event: Record<string, unknown>) =>
+      test.recorder.observe(
+        { sessionId: "s", ...event } as unknown as AcpSessionEvent,
+        target,
+      );
+    emit({ type: "tool_call", toolCallId: "1", kind: "read", title: "a.ts" });
+    emit({
+      type: "tool_call",
+      toolCallId: "2",
+      kind: "execute",
+      title: "mcp__aaw-task-board__board_move_task",
+    });
+    emit({
+      type: "tool_call",
+      toolCallId: "3",
+      kind: "edit",
+      title: "edit",
+      status: "pending",
+      rawInput: {},
+    });
+    emit({
+      type: "tool_call_update",
+      toolCallId: "3",
+      title: "src/a.ts",
+      status: "in_progress",
+      rawInput: { path: "src/a.ts" },
+    });
+    emit({ type: "tool_call_update", toolCallId: "3", status: "completed" });
+    emit({ type: "tool_call_update", toolCallId: "3", status: "completed" });
+    await settle();
+    expect(test.records()).toHaveLength(1);
+    expect(test.records()[0]).toMatchObject({
+      source: "seen",
+      title: "改文件：src/a.ts",
+      input: '{"path":"src/a.ts"}',
+      status: "done",
+      isAction: true,
+    });
+  });
+
+  it("问做过什么时能查到改动和起因，默认不列查看", async () => {
+    const test = setup();
+    const list = () => Promise.resolve("");
+    await test.recorder.record(
+      { name: "board_list_tasks", args: {} },
+      target,
+      list,
+    );
+    test.said.push("记一条写周报");
+    await test.recorder.record(
+      { name: "board_create_task", args: { title: "写周报" } },
+      target,
+      async () => {
+        await test.board.create({ title: "写周报" });
+        return "好了";
+      },
+    );
+    const output = await test.tool("ledger_list");
+    expect(output).toContain("新建任务");
+    expect(output).toContain("「写周报」新建");
+    expect(output).toContain("起因：记一条写周报");
+    expect(output).not.toContain("查看任务看板");
+    expect(await test.tool("ledger_list", { includeReads: true })).toContain(
+      "查看任务看板",
+    );
+  });
+});

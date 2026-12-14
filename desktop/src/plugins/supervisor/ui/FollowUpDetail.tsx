@@ -33,6 +33,7 @@ import {
 } from "../followUps/state.ts";
 import { SessionPicker, sessionFacts } from "./SessionPicker.tsx";
 import {
+  timeText as time,
   useIsReadonly,
   useProjects,
   useRun,
@@ -51,20 +52,6 @@ import {
 } from "./followUpParts.tsx";
 
 const fieldLabelClass = "text-ui-sm font-medium text-ink-soft";
-
-/** 当天只写时刻，隔天的带上日期。 */
-const time = (at: number) => {
-  const date = new Date(at);
-  return date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString("zh-CN", { hour12: false })
-    : date.toLocaleString("zh-CN", {
-        month: "numeric",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      });
-};
 
 interface Draft {
   readonly title?: string;

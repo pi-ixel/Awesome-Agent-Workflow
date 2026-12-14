@@ -187,7 +187,15 @@ export function apply(ctx: Context) {
     ? createAgentTools(
         board,
         toolsHost,
-        capabilities,
+        {
+          run: (name, args) => {
+            const execute = () => capabilities.run(name, args);
+            const target = assistant.store.getState().target;
+            return supervisor && target
+              ? supervisor.ledger.run({ name, args }, target, execute)
+              : execute();
+          },
+        },
         (session) => supervisor?.ownsSession(session) ?? false,
       )
     : undefined;
@@ -196,6 +204,8 @@ export function apply(ctx: Context) {
     project,
     bindBoardTools: tools ? () => tools.bindBoardTools() : undefined,
     onSessionScope: tools?.setAssistantScope,
+    onEvent: (event, target) => supervisor?.ledger.observe(event, target),
+    onUndone: (count, target) => supervisor?.ledger.noteUndone(count, target),
     readQuickActions: () => host.storage.getItem(assistantStorageKey),
     writeQuickActions: (raw) => {
       host.storage.setItem(assistantStorageKey, raw);
@@ -226,6 +236,11 @@ export function apply(ctx: Context) {
         onWidthChange,
         onClose,
       }),
+    async tellSupervisor(text) {
+      if (!assistant.store.getState().target) return false;
+      await assistant.send(text);
+      return true;
+    },
     attachSupervisor(next) {
       if (supervisor) throw new Error("看板已经接上 Supervisor");
       supervisor = next;

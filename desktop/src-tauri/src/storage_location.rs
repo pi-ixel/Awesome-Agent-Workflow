@@ -217,6 +217,7 @@ fn managed_paths(
         "statistics",
         "trash",
         "storage-thresholds.json",
+        "supervisor-ledger",
     ]
     .into_iter()
     .map(|name| (root.join(name), name))

@@ -1,5 +1,7 @@
 import type { McpServerHttp } from "../../contracts/acp/protocol.ts";
 import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
+import type { AcpSessionEvent } from "../acpRuntime/events.ts";
+import type { SessionTarget } from "../project/service.ts";
 import type { TaskSessionLink } from "./board/state.ts";
 
 /** 执行一次工具调用，返回给 Agent 的文字；出错时抛出，文字即原因。 */
@@ -38,6 +40,25 @@ export interface TaskSupervisor {
   ) => boolean;
   /** 对话里看板之外的工具：跟进项、会话和工作流。 */
   readonly runTool: ToolRunner;
+  /** 给对话记账。 */
+  readonly ledger: ConversationLedger;
+}
+
+/** 记下 Supervisor 的对话做过什么；target 是当时的对话。 */
+export interface ConversationLedger {
+  /** 执行一次工具并记下来；记不进去时，会改动东西的不执行。 */
+  run(
+    call: {
+      readonly name: string;
+      readonly args: Readonly<Record<string, unknown>>;
+    },
+    target: SessionTarget,
+    execute: () => Promise<string>,
+  ): Promise<string>;
+  /** 对话里 Agent 自带工具的动作。 */
+  observe(event: AcpSessionEvent, target: SessionTarget): void;
+  /** 人撤销了它对看板的改动。 */
+  noteUndone(count: number, target: SessionTarget): void;
 }
 
 /** 看板界面用到的 Supervisor 操作。 */

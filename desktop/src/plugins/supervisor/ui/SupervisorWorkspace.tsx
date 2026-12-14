@@ -16,6 +16,7 @@ import {
 } from "../followUps/state.ts";
 import { useProjects, useSummary, useSupervisor } from "./supervisorHooks.ts";
 import { FollowUpDetail } from "./FollowUpDetail.tsx";
+import { LedgerView, PendingPermissions } from "./LedgerView.tsx";
 import {
   ArrangementPicker,
   Criteria,
@@ -65,8 +66,16 @@ export function SupervisorWorkspace() {
     taskBoard: { SupervisorChat },
   } = useSupervisor();
   const projects = useProjects();
-  const { items, filter, detail, error, loadError, isChatOpen, chatWidth } =
-    useStore(store);
+  const {
+    items,
+    filter,
+    page,
+    detail,
+    error,
+    loadError,
+    isChatOpen,
+    chatWidth,
+  } = useStore(store);
   const visible = items.filter((item) => matches(item, filter));
   const groups = (["need", "active", "done"] as const)
     .map((kind) => ({
@@ -81,98 +90,106 @@ export function SupervisorWorkspace() {
         ? projects.name(filter.path)
         : groupLabel[filter.kind];
   const opened = items.find((item) => item.id === detail);
+  const openChat = !isChatOpen && (
+    <ActionButton
+      tone="secondary"
+      size="compact"
+      type="button"
+      leadingIcon={<MessageCircleIcon className="ui-icon-14" />}
+      onClick={() => store.setState({ isChatOpen: true })}
+    >
+      对话
+    </ActionButton>
+  );
   return (
     <div className="flex h-full min-h-0 w-full">
-      <section
-        aria-label="跟进项"
-        className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
-      >
-        <PageHeader
-          className="shrink-0 px-6 pt-5 pb-4"
-          title={title}
-          count={
-            visible.filter((item) => item.status !== "done").length || undefined
-          }
-          actions={
-            !isChatOpen && (
-              <ActionButton
-                tone="secondary"
-                size="compact"
-                type="button"
-                leadingIcon={<MessageCircleIcon className="ui-icon-14" />}
-                onClick={() => store.setState({ isChatOpen: true })}
-              >
-                对话
-              </ActionButton>
-            )
-          }
-        />
-        {loadError ? (
-          <Callout
-            tone="danger"
-            title="跟进项记录无法读取"
-            className="mx-6 mb-3"
-            details={loadError}
-          >
-            原记录没有改动，当前只能查看。
-          </Callout>
-        ) : (
-          // 详情开着时原因显示在详情里。
-          error &&
-          !detail && (
+      {page === "ledger" ? (
+        <LedgerView actions={openChat} />
+      ) : (
+        <section
+          aria-label="跟进项"
+          className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+        >
+          <PageHeader
+            className="shrink-0 px-6 pt-5 pb-4"
+            title={title}
+            count={
+              visible.filter((item) => item.status !== "done").length ||
+              undefined
+            }
+            actions={openChat}
+          />
+          <PendingPermissions />
+          {loadError ? (
             <Callout
               tone="danger"
-              title={error}
+              title="跟进项记录无法读取"
               className="mx-6 mb-3"
-              onDismiss={() => store.setState({ error: "" })}
-            />
-          )
-        )}
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
-          {!groups.length && !loadError && (
-            <EmptyState
-              icon={<BotIcon />}
-              title="没有跟进项"
-              description="在对话里说一件要做的事，或新建跟进项"
-              className="pt-20"
-            />
+              details={loadError}
+            >
+              原记录没有改动，当前只能查看。
+            </Callout>
+          ) : (
+            // 详情开着时原因显示在详情里。
+            error &&
+            !detail && (
+              <Callout
+                tone="danger"
+                title={error}
+                className="mx-6 mb-3"
+                onDismiss={() => store.setState({ error: "" })}
+              />
+            )
           )}
-          {groups.map(({ kind, list }) =>
-            kind === "done" && filter.kind !== "done" ? (
-              <Disclosure
-                key={kind}
-                className="mt-5"
-                summary={
-                  <GroupTitle label={groupLabel[kind]} count={list.length} />
-                }
-              >
-                <ul className="-ml-[18px] flex flex-col gap-2 pt-1">
-                  {list.map((item) => (
-                    <FollowUpCard key={item.id} item={item} />
-                  ))}
-                </ul>
-              </Disclosure>
-            ) : (
-              <section
-                key={kind}
-                aria-label={groupLabel[kind]}
-                className="mt-5 first:mt-0"
-              >
-                {filter.kind !== kind && (
-                  <div className="mb-2">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+            {!groups.length && !loadError && (
+              <EmptyState
+                icon={<BotIcon />}
+                title="没有跟进项"
+                description="在对话里说一件要做的事，或新建跟进项"
+                className="pt-20"
+              />
+            )}
+            {groups.map(({ kind, list }) =>
+              kind === "done" && filter.kind !== "done" ? (
+                <Disclosure
+                  key={kind}
+                  className="mt-5"
+                  summary={
                     <GroupTitle label={groupLabel[kind]} count={list.length} />
-                  </div>
-                )}
-                <ul className="flex flex-col gap-2">
-                  {list.map((item) => (
-                    <FollowUpCard key={item.id} item={item} />
-                  ))}
-                </ul>
-              </section>
-            ),
-          )}
-        </div>
-      </section>
+                  }
+                >
+                  <ul className="-ml-[18px] flex flex-col gap-2 pt-1">
+                    {list.map((item) => (
+                      <FollowUpCard key={item.id} item={item} />
+                    ))}
+                  </ul>
+                </Disclosure>
+              ) : (
+                <section
+                  key={kind}
+                  aria-label={groupLabel[kind]}
+                  className="mt-5 first:mt-0"
+                >
+                  {filter.kind !== kind && (
+                    <div className="mb-2">
+                      <GroupTitle
+                        label={groupLabel[kind]}
+                        count={list.length}
+                      />
+                    </div>
+                  )}
+                  <ul className="flex flex-col gap-2">
+                    {list.map((item) => (
+                      <FollowUpCard key={item.id} item={item} />
+                    ))}
+                  </ul>
+                </section>
+              ),
+            )}
+          </div>
+        </section>
+      )}
       {isChatOpen && (
         <SupervisorChat
           title="对话"

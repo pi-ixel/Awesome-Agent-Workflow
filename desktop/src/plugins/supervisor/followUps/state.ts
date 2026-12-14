@@ -472,6 +472,8 @@ export type FollowUpFilter =
 export interface FollowUpState {
   readonly items: readonly FollowUp[];
   readonly filter: FollowUpFilter;
+  /** 左边显示跟进项还是账本。 */
+  readonly page: "followUps" | "ledger";
   /** 打开的详情：跟进项 ID；"new" 是新建。 */
   readonly detail: string | null;
   /** 新建时预先选好的项目和会话（从会话菜单交过来的）。 */
@@ -531,6 +533,7 @@ export function createFollowUpStore(deps: FollowUpStoreDeps) {
   const store = createStore<FollowUpState>(() => ({
     items,
     filter: { kind: "all" },
+    page: "followUps",
     detail: null,
     handed: null,
     error: "",

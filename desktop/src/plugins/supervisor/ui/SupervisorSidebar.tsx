@@ -28,6 +28,7 @@ export function SupervisorSidebar() {
   const { store } = useSupervisor();
   const items = useStore(store, (state) => state.items);
   const filter = useStore(store, (state) => state.filter);
+  const page = useStore(store, (state) => state.page);
   const projects = useProjects();
   const [isProjectsOpen, setProjectsOpen] = useState(true);
   const groups = useMemo(() => {
@@ -53,8 +54,10 @@ export function SupervisorSidebar() {
   ) => (
     <li key={next.kind === "project" ? next.path : next.kind}>
       <NavigationRow
-        aria-current={sameFilter(next, filter) || undefined}
-        onClick={() => store.setState({ filter: next })}
+        aria-current={
+          (page === "followUps" && sameFilter(next, filter)) || undefined
+        }
+        onClick={() => store.setState({ filter: next, page: "followUps" })}
       >
         {next.kind === "project" && <FolderGlyph isExpanded={false} />}
         <SidebarItemTitle hint={hint}>{label}</SidebarItemTitle>
@@ -82,6 +85,16 @@ export function SupervisorSidebar() {
           {row({ kind: "need" }, "需要我", count("need"))}
           {row({ kind: "active" }, "进行中", count("active"))}
           {row({ kind: "done" }, "已结束", count("done"))}
+        </ul>
+        <ul className="mt-3">
+          <li>
+            <NavigationRow
+              aria-current={page === "ledger" || undefined}
+              onClick={() => store.setState({ page: "ledger", error: "" })}
+            >
+              <SidebarItemTitle>账本</SidebarItemTitle>
+            </NavigationRow>
+          </li>
         </ul>
         {groups.length > 0 && (
           <section aria-label="项目" className="mt-3">

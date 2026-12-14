@@ -50,6 +50,7 @@ export class DesktopHost implements HostService {
   readonly turnChanges: HostService["turnChanges"];
   readonly visualGuide: HostService["visualGuide"];
   readonly taskBoardTools: HostService["taskBoardTools"];
+  readonly supervisorLedger: HostService["supervisorLedger"];
   readonly toolAgent: HostService["toolAgent"] = isTauriEnv()
     ? {
         listenRequest: (receive) =>
@@ -373,6 +374,18 @@ export class DesktopHost implements HostService {
           searchSessions: (request) =>
             this.resources.run(() =>
               this.invoke("session_search", { request }),
+            ),
+        }
+      : undefined;
+    this.supervisorLedger = isTauriEnv()
+      ? {
+          append: (line) =>
+            this.resources.run(() =>
+              this.invoke("supervisor_ledger_append", { line }),
+            ),
+          read: (limit) =>
+            this.resources.run(() =>
+              this.invoke("supervisor_ledger_read", { limit }),
             ),
         }
       : undefined;

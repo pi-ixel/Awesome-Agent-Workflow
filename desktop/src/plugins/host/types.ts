@@ -653,6 +653,16 @@ export interface TaskBoardToolsHost {
   ) => Promise<SessionSearchResult>;
 }
 
+/** Supervisor 的账本文件（supervisor_ledger.rs）：只能追加和读取。 */
+export interface SupervisorLedgerHost {
+  append(line: string): Promise<void>;
+  /** 最后 limit 行，旧的在前。 */
+  read(limit: number): Promise<{
+    readonly lines: readonly string[];
+    readonly hasMore: boolean;
+  }>;
+}
+
 /** 运维/远程项目 sidecar（ops_service_* / aaw://ops-service*）的受限 IPC 面。 */
 export interface OpsSidecarHost {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;

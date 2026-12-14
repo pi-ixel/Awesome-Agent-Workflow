@@ -1241,6 +1241,19 @@
     },
     "targets": []
   },
+  "plugins/supervisor/ui/LedgerView.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "PendingPermissions",
+        "LedgerView",
+        "Permissions",
+        "GroupCard",
+        "RecordRow"
+      ],
+      "内容与专用绘制": ["Scope", "Detail", "Change"]
+    },
+    "targets": []
+  },
   "plugins/supervisor/ui/SessionAsk.tsx": {
     "definitions": {
       "布局与操纵": ["SessionAsk"]

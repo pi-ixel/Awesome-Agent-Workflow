@@ -27,6 +27,9 @@ import {
   resolveProject,
   type KnownProject,
 } from "./agent/tools.ts";
+import { createLedgerTools, isLedgerTool } from "./agent/ledgerTools.ts";
+import { createLedger, permissionsKey } from "./ledger/ledger.ts";
+import { createRecorder } from "./ledger/recorder.ts";
 import { createFollowUpEngine } from "./followUps/engine.ts";
 import {
   createFollowUpStore,
@@ -34,7 +37,6 @@ import {
   needsYou,
   parseSupervisorView,
   statusText,
-  type FollowUp,
 } from "./followUps/state.ts";
 import type { SupervisorService } from "./service.ts";
 import { createWorkflowSource } from "./workflows/source.ts";
@@ -86,21 +88,23 @@ export function apply(ctx: Context) {
   let disposed = false;
   let sequence = 1_700_000_000;
 
+  const readSaved = (key: string) => {
+    const { error } = nativeConfigurationStatus.getState();
+    if (host.isNative() && error) throw new Error(error);
+    return host.storage.getItem(key);
+  };
+  /** 存下了才算成功。 */
+  const save = async (key: string, raw: string) => {
+    if (host.storage.setConfigurationItems)
+      return host.storage.setConfigurationItems({ [key]: raw });
+    host.storage.setItem(key, raw);
+    await flushNativeConfiguration();
+    const { error } = nativeConfigurationStatus.getState();
+    if (error) throw new Error(error);
+  };
   const followUps = createFollowUpStore({
-    read: () => {
-      const { error } = nativeConfigurationStatus.getState();
-      if (host.isNative() && error) throw new Error(error);
-      return host.storage.getItem(storageKey);
-    },
-    write: async (data) => {
-      const raw = JSON.stringify(data);
-      if (host.storage.setConfigurationItems)
-        return host.storage.setConfigurationItems({ [storageKey]: raw });
-      host.storage.setItem(storageKey, raw);
-      await flushNativeConfiguration();
-      const { error } = nativeConfigurationStatus.getState();
-      if (error) throw new Error(error);
-    },
+    read: () => readSaved(storageKey),
+    write: (data) => save(storageKey, JSON.stringify(data)),
   });
   const { store } = followUps;
 
@@ -128,7 +132,7 @@ export function apply(ctx: Context) {
 
   const openFollowUp = (id: string) => {
     taskBoard.store.setState({ detail: null });
-    store.setState({ filter: { kind: "all" }, detail: id });
+    store.setState({ filter: { kind: "all" }, page: "followUps", detail: id });
     workbench.navigation.getState().openSidebar(section);
   };
   const openTask = (id: string) => {
@@ -138,7 +142,12 @@ export function apply(ctx: Context) {
   };
 
   /** 停下待验收或出错时提醒；等授权由应用统一提醒，窗口在前台时不打扰。 */
-  const notify = (item: FollowUp) => {
+  const notify = (message: {
+    readonly title: string;
+    readonly body: string;
+    readonly tag: string;
+    readonly extra: Readonly<Record<string, string>>;
+  }) => {
     if (
       !host.notifications.isAvailable() ||
       (document.hasFocus() && document.visibilityState !== "hidden")
@@ -148,13 +157,29 @@ export function apply(ctx: Context) {
       if (!(await host.notifications.ensurePermission()) || disposed) return;
       await host.notifications.send({
         id: ++sequence,
-        title: item.attention === "failed" ? "执行出错" : statusText(item),
-        body: item.title,
-        tag: `supervisor:${item.id}`,
-        extra: { supervisorFollowUp: item.id },
+        ...message,
       });
     })().catch(() => {});
   };
+
+  // 桌面端之外没有账本文件，只在这次打开期间保留。
+  const ledger = createLedger({
+    append: (line) => host.supervisorLedger?.append(line) ?? Promise.resolve(),
+    read: (limit) =>
+      host.supervisorLedger?.read(limit) ??
+      Promise.resolve({ lines: [], hasMore: false }),
+    readPermissions: () => readSaved(permissionsKey),
+    writePermissions: (raw) => save(permissionsKey, raw),
+  });
+  void ledger.load();
+  const recorder = createRecorder({
+    ledger,
+    sessions: project.sessions,
+    tasks: () => taskBoard.store.getState().tasks,
+    followUps: () => store.getState().items,
+    agentId: () =>
+      agents.configuration.getState().activeAgentId || agents.selectedId,
+  });
 
   const agentKeyOf = (agentId: string) =>
     agents.selectionKey(
@@ -247,7 +272,13 @@ export function apply(ctx: Context) {
       if (task && task.column !== "done" && !isShared)
         await taskBoard.move(task.id, "done");
     },
-    onNeedsUser: notify,
+    onNeedsUser: (item) =>
+      notify({
+        title: item.attention === "failed" ? "执行出错" : statusText(item),
+        body: item.title,
+        tag: `supervisor:${item.id}`,
+        extra: { supervisorFollowUp: item.id },
+      }),
   });
 
   const readRecords = host.taskBoardTools?.readSessionRecords;
@@ -334,6 +365,22 @@ export function apply(ctx: Context) {
     onProposed: highlight,
   });
 
+  const runLedgerTool = createLedgerTools({
+    ledger,
+    recorder,
+    resolveProject: (input) => resolveProject(input, knownProjects()),
+    projectName: (path) =>
+      knownProjects().find((item) => pathKey(item.path) === pathKey(path))
+        ?.name ?? path,
+    onRequested: (permission) =>
+      notify({
+        title: "Supervisor 申请许可",
+        body: permission.action,
+        tag: `supervisor-permission:${permission.id}`,
+        extra: { supervisorLedger: permission.id },
+      }),
+  });
+
   // ---- 接到看板 ----
 
   const linkedFollowUps = createSnapshotView(store, ({ items }) => {
@@ -375,6 +422,14 @@ export function apply(ctx: Context) {
         openFollowUp,
         ownsSession: engine.isDispatched,
         runTool: tools.runChatTool,
+        ledger: {
+          run: ({ name, args }, target, execute) =>
+            isLedgerTool(name)
+              ? runLedgerTool(name, args, target)
+              : recorder.record({ name, args }, target, execute),
+          observe: recorder.observe,
+          noteUndone: recorder.noteUndone,
+        },
       }),
     "supervisor:task-board",
   );
@@ -394,6 +449,7 @@ export function apply(ctx: Context) {
     taskBoard.store.setState({ detail: null });
     store.setState({
       filter: { kind: "all" },
+      page: "followUps",
       handed: {
         project: target.workspacePath,
         session: found && !found.blocked ? toArranged(found) : null,
@@ -461,6 +517,16 @@ export function apply(ctx: Context) {
   const ui: SupervisorUi = {
     store,
     engine,
+    ledger,
+    decide: async (id, choice) => {
+      const { action, isOnce } = await ledger.decide(id, choice);
+      // 让等着的对话接着往下走；对话已经清空时不用说。
+      await taskBoard.tellSupervisor(
+        choice === "deny"
+          ? `拒绝：${action}`
+          : `允许：${action}${isOnce ? "（只这一次）" : ""}`,
+      );
+    },
     finder,
     consultant,
     workflows,
@@ -495,11 +561,22 @@ export function apply(ctx: Context) {
             createElement(SupervisorWorkspace),
           ),
         unread: {
-          getCount: () => store.getState().items.filter(needsYou).length,
-          subscribe: (listener) =>
-            store.subscribe((next, previous) => {
-              if (next.items !== previous.items) listener();
-            }),
+          getCount: () =>
+            store.getState().items.filter(needsYou).length +
+            ledger.store
+              .getState()
+              .permissions.filter(({ status }) => status === "pending").length,
+          subscribe: (listener) => {
+            const stops = [
+              store.subscribe((next, previous) => {
+                if (next.items !== previous.items) listener();
+              }),
+              ledger.store.subscribe((next, previous) => {
+                if (next.permissions !== previous.permissions) listener();
+              }),
+            ];
+            return () => stops.forEach((stop) => stop());
+          },
         },
       }),
     "supervisor:sidebar",
@@ -509,11 +586,15 @@ export function apply(ctx: Context) {
     const registration = host.notifications.isAvailable()
       ? host.notifications.listen(({ actionId, extra }) => {
           const id = extra?.supervisorFollowUp;
-          if (actionId !== "tap" || typeof id !== "string") return;
+          const isLedger = typeof extra?.supervisorLedger === "string";
+          if (actionId !== "tap" || (typeof id !== "string" && !isLedger))
+            return;
           void host.window
             .showAndFocus()
             .then(() => {
-              if (!disposed) openFollowUp(id);
+              if (disposed) return;
+              if (typeof id === "string") openFollowUp(id);
+              else workbench.navigation.getState().openSidebar(section);
             })
             .catch(() => {});
         })

@@ -16,6 +16,7 @@ import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { FollowUpEngine } from "../followUps/engine.ts";
 import type { Consultant } from "../sessions/consult.ts";
 import type { SessionFinder } from "../sessions/finder.ts";
+import type { Ledger } from "../ledger/ledger.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
 import type {
   ArrangedSession,
@@ -27,6 +28,12 @@ import type {
 export interface SupervisorUi {
   readonly store: StoreApi<FollowUpState>;
   readonly engine: FollowUpEngine;
+  readonly ledger: Ledger;
+  /** 决定一条申请，并告诉等着的对话。 */
+  readonly decide: (
+    id: string,
+    choice: "once" | "always" | "deny",
+  ) => Promise<void>;
   readonly finder: SessionFinder;
   readonly consultant: Consultant;
   readonly workflows: WorkflowSource;
@@ -47,6 +54,20 @@ export function useSupervisor(): SupervisorUi {
   if (!ui) throw new Error("Supervisor 界面没有装配");
   return ui;
 }
+
+/** 当天只写时刻，隔天的带上日期。 */
+export const timeText = (at: number) => {
+  const date = new Date(at);
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString("zh-CN", { hour12: false })
+    : date.toLocaleString("zh-CN", {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+};
 
 /** 记录读不出来时只能看，不能改。 */
 export const useIsReadonly = () =>

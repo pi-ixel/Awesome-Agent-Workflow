@@ -38,6 +38,8 @@ export interface TaskBoardService extends Omit<Board, "dispose"> {
   bindFollowUpTools?: (run: ToolRunner) => Promise<BoundTools>;
   /** Supervisor 的对话。看板抽屉和 Supervisor 页面显示的是同一段。 */
   readonly SupervisorChat: ComponentType<SupervisorChatProps>;
+  /** 替人在 Supervisor 的对话里说一句；没有打开的对话时不发，返回 false。 */
+  tellSupervisor(text: string): Promise<boolean>;
   /** 接上 Supervisor：看板据此显示跟进项、交出待办，对话得到跟进项工具。 */
   attachSupervisor(supervisor: TaskSupervisor): () => void;
 }

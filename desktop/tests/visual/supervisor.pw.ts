@@ -258,3 +258,43 @@ test("保存失败时撤回并说明原因", async ({ page }) => {
   await expect(page.getByText(/没有保存，已撤回这次改动/)).toBeVisible();
   await expect(card).toHaveAttribute("data-status", "review");
 });
+
+test("账本：申请在两页都看得到，能决定、添加和撤回许可", async ({ page }) => {
+  for (const theme of ["warm", "dark"]) {
+    await page.goto(url(`ledger&theme=${theme}`));
+    await expect(page.getByRole("region", { name: "账本" })).toBeVisible();
+    await page.getByText("修改任务「修登录页报错」").click();
+    await page.getByText("删除文件：docs/old.png").click();
+    await expect(page.getByText("没有登记")).toHaveCount(1);
+    await shoot(page, `ledger-${theme}`);
+  }
+  const nav = page.getByRole("navigation", { name: "筛选跟进项" });
+  await nav.getByRole("button", { name: "全部" }).click();
+  const pending = page.getByRole("list", { name: "等你决定的申请" });
+  await expect(pending).toBeVisible();
+  await pending.getByRole("button", { name: "允许一次" }).click();
+  await expect(pending).toHaveCount(0);
+  await nav.getByRole("button", { name: "账本" }).click();
+  const allowed = page.getByRole("region", { name: "已允许" });
+  await expect(allowed.getByRole("listitem")).toHaveCount(3);
+  await allowed.getByRole("button", { name: "添加许可" }).click();
+  await allowed.getByRole("textbox", { name: "允许做什么" }).fill("更新依赖");
+  await shoot(page, "ledger-add");
+  await allowed.getByRole("button", { name: "允许", exact: true }).click();
+  await expect(allowed.getByRole("listitem")).toHaveCount(4);
+  const added = allowed.getByRole("listitem").filter({ hasText: "更新依赖" });
+  await added.getByRole("button", { name: "撤回" }).click();
+  await added.getByRole("button", { name: "确认撤回" }).click();
+  await expect(added).toHaveCount(0);
+  await page.getByRole("button", { name: "全部", exact: true }).last().click();
+  await expect(page.getByText("查找会话")).toBeVisible();
+});
+
+test("账本没有内容、窄窗口", async ({ page }) => {
+  await page.goto(url("ledger&empty"));
+  await expect(page.getByText("没有记录")).toBeVisible();
+  await shoot(page, "ledger-empty");
+  await page.setViewportSize({ width: 1080, height: 900 });
+  await page.goto(url("ledger"));
+  await shoot(page, "ledger-1080");
+});
