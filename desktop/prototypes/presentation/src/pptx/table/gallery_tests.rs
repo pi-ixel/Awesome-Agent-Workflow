@@ -1,0 +1,222 @@
+use super::*;
+use crate::draft::Draft;
+
+const THEME: &str = "{D113A9D2-9D6B-4929-AA2D-F23B5EE8CBE7}";
+const NONE: &str = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}";
+const GRID: &str = "{5940675A-B579-460E-94D1-54222C63F5DA}";
+
+#[test]
+fn style_gallery_preserves_direct_formats_and_resolves_no_fill() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("gallery.pptx");
+    let mut draft = Draft::create(&path)?;
+    let id = draft.insert_table(
+        0,
+        0,
+        None,
+        TableSpec {
+            style_id: Some(GRID.into()),
+            data: vec![vec!["标题".into()]],
+            rows: Some(4),
+            cols: Some(4),
+            ..Default::default()
+        },
+        "用户",
+    )?;
+    let table = draft.table(&id)?;
+    let samples = table.style_thumbnails()?;
+    assert_eq!(samples.as_object().unwrap().len(), 74);
+    assert_eq!(samples[THEME]["background"]["color"], "#3459D4");
+    assert_eq!(samples[THEME]["cells"][0][1], "#FFFFFF");
+    assert!(samples[NONE]["borders"].as_array().unwrap().is_empty());
+    assert_eq!(samples[GRID]["borders"].as_array().unwrap().len(), 10);
+    let preview = draft.preview_table_style(table, NONE.into())?;
+    assert!(preview.borders.is_empty());
+    assert!(preview.style_background.is_none());
+    assert_eq!(
+        preview.rows[0][0].cell.as_ref().unwrap().fill,
+        "transparent"
+    );
+    assert_eq!(table.style_id.as_deref(), Some(GRID));
+    let ink = Paint {
+        color: Some("#FF0066".into()),
+        ..Default::default()
+    };
+    draft.change_table(
+        &id,
+        table.structure_version,
+        TableOp::Batch {
+            edits: vec![
+                TableOp::SetCellFill {
+                    row: 2,
+                    col: 2,
+                    fill: Some(FillStyle::Paint(ink.clone())),
+                },
+                TableOp::SetBorderPaint {
+                    row: 2,
+                    col: 2,
+                    side: TableBorderSide::Left,
+                    paint: Some(ink),
+                },
+                TableOp::SetBorderPaint {
+                    row: 1,
+                    col: 2,
+                    side: TableBorderSide::Top,
+                    paint: Some(Paint::default()),
+                },
+            ],
+        },
+        "用户",
+    )?;
+    let table = draft.table(&id)?;
+    let preview = draft.preview_table_style(table, THEME.into())?;
+    let before = draft.rev;
+    draft.change_table(
+        &id,
+        table.structure_version,
+        TableOp::Style { id: THEME.into() },
+        "用户",
+    )?;
+    assert_eq!(draft.rev, before + 1);
+    let table = draft.table(&id)?;
+    assert_eq!(table.style_background, preview.style_background);
+    assert_eq!(table.rows[0][0].text, "标题");
+    assert_eq!(table.rows[0][0].color, "#FFFFFF");
+    assert_eq!(table.rows[1][1].cell.as_ref().unwrap().fill, "#FF0066");
+    assert!(
+        table
+            .borders
+            .iter()
+            .any(|b| b.style.color.as_deref() == Some("#FF0066"))
+    );
+    assert!(
+        table.rows[0][1]
+            .cell
+            .as_ref()
+            .unwrap()
+            .direct_borders
+            .contains(&TableBorderSide::Top)
+    );
+    draft.save()?;
+    let mut draft = Draft::open(&path)?;
+    let table = draft.table(&id)?;
+    assert_eq!(table.rows[1][1].cell.as_ref().unwrap().fill, "#FF0066");
+    assert!(
+        table
+            .borders
+            .iter()
+            .any(|b| b.style.color.as_deref() == Some("#FF0066"))
+    );
+    draft.change_table(
+        &id,
+        table.structure_version,
+        TableOp::ClearStyleOverrides,
+        "用户",
+    )?;
+    let table = draft.table(&id)?;
+    assert_eq!(table.style_id.as_deref(), Some(THEME));
+    assert_eq!(table.rows[0][0].text, "标题");
+    assert!(table.rows.iter().flatten().all(|c| {
+        let cell = c.cell.as_ref().unwrap();
+        !cell.direct_fill && cell.direct_borders.is_empty()
+    }));
+    draft.undo(draft.rev, false)?;
+    assert_eq!(
+        draft.table(&id)?.rows[1][1].cell.as_ref().unwrap().fill,
+        "#FF0066"
+    );
+    Ok(())
+}
+
+#[test]
+fn range_borders_only_touch_selected_segments_after_reopen() -> Result<()> {
+    for horizontal in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("边框.pptx");
+        let mut draft = Draft::create(&path)?;
+        let id = draft.insert_table(
+            0,
+            0,
+            None,
+            TableSpec {
+                rows: Some(2),
+                cols: Some(2),
+                style_id: Some(GRID.into()),
+                ..Default::default()
+            },
+            "用户",
+        )?;
+        let (rows, cols, side, other) = if horizontal {
+            (1, 2, "top", TableBorderSide::Bottom)
+        } else {
+            (2, 1, "left", TableBorderSide::Right)
+        };
+        draft.change_table(
+            &id,
+            draft.table(&id)?.structure_version,
+            TableOp::Merge {
+                row: 1,
+                col: 1,
+                rows,
+                cols,
+            },
+            "用户",
+        )?;
+        let before = draft.table(&id)?.structure_version;
+        let op = |area: [usize; 4]| {
+            serde_json::from_value(serde_json::json!({
+            "kind":"setBorders", "area":area,"range":side,"color":"#FF0066","widthPt":2.25,"dash":"lgDash"
+        })).unwrap()
+        };
+        assert!(
+            draft
+                .change_table(&id, before, op([1, 1, 1, 1]), "用户")
+                .is_err()
+        );
+        let rev = draft.rev;
+        draft.change_table(&id, before, op([2, 2, 1, 1]), "用户")?;
+        assert_eq!(draft.rev, rev + 1);
+        let check = |table: &Table| {
+            let lines: Vec<_> = table
+                .borders
+                .iter()
+                .filter(|b| b.style.color.as_deref() == Some("#FF0066"))
+                .collect();
+            assert_eq!(lines.len(), 1);
+            let line = lines[0];
+            assert_eq!(line.style.width, 3.);
+            assert_eq!(line.style.dash, LineDash::LgDash);
+            let target = &table.rows[1][1];
+            assert!(
+                (line.points[0] - target.x).abs() < 0.01
+                    && (line.points[1] - target.y).abs() < 0.01
+            );
+            assert!(
+                !table.rows[0][0]
+                    .cell
+                    .as_ref()
+                    .unwrap()
+                    .direct_borders
+                    .contains(&other)
+            );
+        };
+        check(draft.table(&id)?);
+        draft.undo(draft.rev, false)?;
+        assert!(
+            !draft
+                .table(&id)?
+                .borders
+                .iter()
+                .any(|b| b.style.color.as_deref() == Some("#FF0066"))
+        );
+        draft.change_table(
+            &id,
+            draft.table(&id)?.structure_version,
+            op([2, 2, 1, 1]),
+            "用户",
+        )?;
+        draft.save()?;
+        check(Draft::open(&path)?.table(&id)?);
+    }
+    Ok(())
+}

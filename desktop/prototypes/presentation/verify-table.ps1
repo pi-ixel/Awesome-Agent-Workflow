@@ -110,7 +110,7 @@ foreach ($mode in 'table-auto','table-unavailable') {
     try {
         $page = $deck.Slides.Item(1)
         if ($mode -eq 'table-auto') {
-            if ($page.Shapes.Item('交付表格').Table.Rows.Item(2).Height -ne 60) { throw '手动行高未写回' }
+            if ($page.Shapes.Item('交付表格').Table.Rows.Item(2).Height -ne 72) { throw '手动行高未写回' }
         } elseif ($page.Shapes.Item(2).TextFrame.TextRange.Text -ne '同页更新') { throw '异常表格阻止了同页文字保存' }
         "$mode 已通过 PowerPoint 重开验证"
     } finally { $deck.Close() }

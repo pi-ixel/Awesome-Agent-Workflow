@@ -513,6 +513,41 @@ fn deleting_the_last_media_cleans_timing_and_supports_undo_after_restart() -> Re
 }
 
 #[test]
+fn table_picture_range_fills_visible_cells_in_one_undo() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("多格图片填充.pptx");
+    let mut draft = Draft::create(&path)?;
+    let spec = pptx::TableSpec {
+        rows: Some(3),
+        cols: Some(3),
+        merges: vec![[1, 1, 1, 2]],
+        ..Default::default()
+    };
+    let id = draft.insert_table(0, 0, None, spec, "用户")?;
+    let version = draft.table(&id)?.structure_version;
+    let start = draft.rev;
+    for area in [[1, 2, 1, 1], [1, 1, usize::MAX, 2], [1, 1, 1, 0]] {
+        assert!(draft.set_cell_picture(&id, version, area, PNG_PIXEL.to_vec(), "用户").is_err());
+    }
+    assert_eq!(draft.rev, start);
+    draft.set_cell_picture(&id, version, [1, 1, 2, 2], PNG_PIXEL.to_vec(), "用户")?;
+    let batch = draft.rev;
+    assert_eq!(batch, start + 1);
+    let filled = |doc: &Draft| -> Result<Vec<usize>> {
+        Ok(doc.table(&id)?.rows.iter().flatten().enumerate()
+            .filter_map(|(i, shape)| shape.cell.as_ref()?.fill_picture.as_ref().map(|_| i))
+            .collect())
+    };
+    assert_eq!(filled(&draft)?, [0, 3, 4]);
+    draft.undo(batch, false)?;
+    assert!(filled(&draft)?.is_empty());
+    draft.undo(batch, true)?;
+    draft.save()?;
+    assert_eq!(filled(&Draft::open(&path)?)?, [0, 3, 4]);
+    Ok(())
+}
+
+#[test]
 fn inserting_at_a_layer_restores_object_and_order_in_one_undo() -> Result<()> {
     use document::{GeometryKind, object_number};
     let temp = tempfile::tempdir()?;
@@ -2358,6 +2393,9 @@ fn table_batch_is_atomic_and_preserves_pasted_text_after_save() -> Result<()> {
     assert!(draft.change_table(&id, version, bad, "用户").is_err());
     assert_eq!(draft.table(&id)?.rows[0][0].w, before);
     let edits = vec![
+        TableOp::ResizeColumn { col: 1, width: 1905000 },
+        TableOp::ResizeColumn { col: 2, width: 1428750 },
+        TableOp::ResizeRow { row: 1, height: 952500 },
         resize,
         TableOp::InsertRow { at: 3, size: None, values: vec![] },
         TableOp::Paste { row: 2, col: 1, fills: vec![],
@@ -2372,6 +2410,9 @@ fn table_batch_is_atomic_and_preserves_pasted_text_after_save() -> Result<()> {
     draft.undo(rev, true)?;
     draft.save()?;
     let loaded = Draft::open(&path)?;
+    assert_eq!(loaded.table(&id)?.rows[0][0].w, 100.);
+    assert_eq!(loaded.table(&id)?.rows[0][1].w, 150.);
+    assert_eq!(loaded.table(&id)?.rows[0][0].h, 100.);
     assert_eq!(loaded.table(&id)?.rows[1][0].text, "测试 & 1");
     assert_eq!(loaded.table(&id)?.rows[2][0].text, "新增");
     let mut loaded = loaded;
@@ -5556,6 +5597,74 @@ fn advanced_run_typography_roundtrips_and_restores_legacy_drafts() -> Result<()>
 }
 
 #[test]
+fn whole_word_replace_keeps_punctuation_and_unicode_neighbors() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut draft = Draft::create(&temp.path().join("全字.pptx"))?;
+    let text = "C++ C++17 中C++ C++中 (.NET) x.NET .NET6 C++";
+    let id = draft.insert_text_box(0, 0, None, text.into(), "用户")?;
+    let query = json!({"find":"C++","caseSensitive":true,"wholeWord":true,"notes":false});
+    let result = dispatch(&mut draft, json!({"op":"findText","query":query}), true)?;
+    assert_eq!(result["hits"].as_array().unwrap().len(), 2);
+    let version = draft.rev;
+    let all = json!({"op":"replaceText","version":version,"query":query,"all":true,"replace":"Rust"});
+    assert_eq!(dispatch(&mut draft, all, true)?["matches"], 2);
+    assert_eq!(draft.shape(&id)?.text, "Rust C++17 中C++ C++中 (.NET) x.NET .NET6 Rust");
+    let args = ["--find", ".NET", "--replace", "CLI", "--whole-word"].map(String::from);
+    let edit = parse_find_edit(&args)?.unwrap();
+    let op = json!({"op":"findEdit","path":"/","version":draft.rev,"edit":edit});
+    assert_eq!(dispatch(&mut draft, op, false)?["matches"], 1);
+    assert_eq!(draft.shape(&id)?.text, "Rust C++17 中C++ C++中 (CLI) x.NET .NET6 Rust");
+    Ok(())
+}
+
+#[test]
+fn editor_find_counts_utf16_spans_and_rejects_stale_replacements() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("编辑器查找.pptx");
+    let mut draft = Draft::create(&path)?;
+    let shape = draft.insert_text_box(0, 0, None, "📖 Item item Items".into(), "用户")?;
+    let slide = draft.deck.slides[0].id.clone();
+    draft.set_notes("用户", &slide, 0, "Item")?;
+    let query = json!({"find":"Item","caseSensitive":false,"wholeWord":true,"notes":false});
+    let find = |draft: &mut Draft, query: &Value| {
+        dispatch(draft, json!({"op":"findText", "query":query}), true)
+    };
+    let version = draft.rev;
+    let results = find(&mut draft, &query)?;
+    assert_eq!(results["hits"].as_array().unwrap().len(), 2);
+    assert_eq!(results["hits"][0]["start"], 3);
+    assert_eq!(results["hits"][0]["end"], 7);
+    assert_eq!(draft.rev, version);
+    let replace = json!({
+        "op":"replaceText","version":version,"query":query,
+        "target":results["hits"][1],"replace":"$1"
+    });
+    let mut wrong = replace.clone();
+    wrong["target"]["start"] = json!(1);
+    assert!(dispatch(&mut draft, wrong, true).is_err());
+    assert_eq!(dispatch(&mut draft, replace.clone(), true)?["matches"], 1);
+    assert_eq!(draft.shape(&shape)?.text, "📖 Item $1 Items");
+    assert!(dispatch(&mut draft, replace, true).is_err());
+    let mut notes_query = query.clone();
+    notes_query["notes"] = json!(true);
+    notes_query["caseSensitive"] = json!(true);
+    let results = find(&mut draft, &notes_query)?;
+    assert_eq!(results["hits"].as_array().unwrap().len(), 2);
+    assert_eq!(results["hits"][1]["notes"], true);
+    let all = json!({
+        "op":"replaceText","version":draft.rev,"query":notes_query,
+        "all":true,"replace":"新"
+    });
+    assert_eq!(dispatch(&mut draft, all, true)?["matches"], 2);
+    assert_eq!(draft.shape(&shape)?.text, "📖 新 $1 Items");
+    assert_eq!(draft.deck.slides[0].notes.text, "新");
+    draft.undo(draft.rev, false)?;
+    assert_eq!(draft.shape(&shape)?.text, "📖 Item $1 Items");
+    assert_eq!(draft.deck.slides[0].notes.text, "Item");
+    Ok(())
+}
+
+#[test]
 fn find_edit_is_atomic_for_text_objects_tables_and_notes() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("查找替换.pptx");
@@ -5584,6 +5693,7 @@ fn find_edit_is_atomic_for_text_objects_tables_and_notes() -> Result<()> {
     let replace = |find: &str, regex, text: &str| FindEdit {
         find: find.into(),
         regex,
+        whole_word: false,
         replace: Some(text.into()),
         style: Default::default(),
     };
@@ -9888,7 +9998,9 @@ fn import_warning_preserves_opaque_object_and_allows_unrelated_text_edit() -> Re
     let slide = "ppt/slides/slide1.xml";
     let original = fs::read(&path)?;
     let mut archive = zip::ZipArchive::new(Cursor::new(&original))?;
-    let opaque = r#"<p:sp><p:nvSpPr><p:cNvPr id="128" name="Unsupported"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:effectLst><a:glow rad="10000"><a:srgbClr val="FF0000"/></a:glow></a:effectLst></p:spPr></p:sp>"#;
+    // Glow on a rectangle is now editable. Use an unknown geometry preset
+    // to keep exercising the opaque-object protection and byte comparison.
+    let opaque = r#"<p:sp><p:nvSpPr><p:cNvPr id="128" name="Unsupported"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm><a:prstGeom prst="futureGeometry"><a:avLst/></a:prstGeom><a:effectLst><a:glow rad="10000"><a:srgbClr val="FF0000"/></a:glow></a:effectLst></p:spPr></p:sp>"#;
     use std::io::Read as _;
     let mut fixture = ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..archive.len() {
@@ -10035,5 +10147,151 @@ fn empty_table_with_grid_has_one_visible_row() -> Result<()> {
     assert_eq!(table.rows.len(), 1);
     assert!(table.rows[0][0].h > 0.);
     assert!(!table.rows[0][0].editable);
+    Ok(())
+}
+
+#[test]
+fn object_effects_native_save_reopen_batch_undo_and_stale_version() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("效果.pptx");
+    let mut d = Draft::create(&path)?;
+    let rect = d.insert_shape(0, 0, None, document::GeometryKind::Rect.into(), "用户")?;
+    let pic = d.insert_picture(0, 0, None, PNG_PIXEL.to_vec(), "用户")?;
+    let text = d.insert_text_box(0, 0, None, "格式".into(), "用户")?;
+    d.save()?;
+    let original = fs::read(&path)?;
+    let mut d = Draft::open(&path)?;
+    let shape = json!({"shadow":{"kind":"perspective","size":110,"skew":-15,"angle":315,"distance":8,"blur":3,"color":"#334455","transparency":23,"rotate":true},
+        "reflection":{"transparency":44,"blur":2,"distance":5,"size":60},
+        "glow":{"radius":9,"color":"#FF4400","transparency":10},"softEdge":2.5,
+        "format3d":{"top":"circle","topWidth":4,"topHeight":5,"bottom":"hardEdge","bottomWidth":2,"bottomHeight":4,"depth":6,"depthColor":"#003366","contour":1,"contourColor":"#ABCDEF","material":"plastic","lighting":"balanced","lightAngle":25},
+        "rotation3d":{"camera":"perspectiveFront","x":20,"y":15,"z":30,"perspective":40}});
+    let text_style = json!({"shadow":{"kind":"inner","distance":2},"fill":{"color":"#AA2200","transparency":12},
+        "outline":{"width":1.25,"dash":"dash","color":"#123456"},"glow":{"radius":7},"softEdge":1,
+        "rotation3d":{"camera":"orthographicFront","x":5},"format3d":{"depth":2,"lighting":"soft"}});
+    let change = |id: &str, v: Value| json!({"property":"effects","object":id,"version":0,"text":v.to_string()});
+    let batch = json!({"op":"set","changes":[change(&rect,json!({"shape":shape})),change(&pic,json!({"shape":{"shadow":{"kind":"outer","distance":2}}})),change(&text,json!({"text":text_style}))]});
+    let mut invalid = batch.clone();
+    invalid["changes"][1]["version"] = json!(9);
+    assert!(dispatch(&mut d, invalid, true).is_err());
+    assert_eq!(d.rev, 0);
+    dispatch(&mut d, batch.clone(), true)?;
+    let rev = d.rev;
+    assert!(dispatch(&mut d, batch, true).is_err());
+    assert_eq!(fs::read(&path)?, original);
+    d.undo(rev, false)?;
+    assert!(d.edits().is_empty());
+    d.undo(rev, true)?;
+    d.save()?;
+    let mut reopened = Draft::open(&path)?;
+    let style = reopened.shape(&rect)?.effects.display();
+    assert_eq!(style["shape"]["shadow"]["kind"], "perspective");
+    assert_eq!(style["shape"]["format3d"]["lighting"], "balanced");
+    assert_eq!(style["shape"]["format3d"]["contourColor"], "#ABCDEF");
+    assert_eq!(
+        style["shape"]["rotation3d"]["perspective"].as_f64(),
+        Some(40.)
+    );
+    assert_eq!(style["shape"]["reflection"]["size"].as_f64(), Some(60.));
+    assert_eq!(style["shape"]["glow"]["radius"].as_f64(), Some(9.));
+    assert_eq!(style["shape"]["softEdge"].as_f64(), Some(2.5));
+    let t = reopened.shape(&text)?.effects.display();
+    assert_eq!(t["text"]["shadow"]["kind"], "inner");
+    assert_eq!(t["text"]["fill"]["color"], "#AA2200");
+    assert_eq!(t["text"]["outline"]["width"].as_f64(), Some(1.25));
+    assert_eq!(t["text"]["format3d"]["depth"].as_f64(), Some(2.));
+    assert_eq!(
+        reopened.shape(&pic)?.effects.display()["shape"]["shadow"]["kind"],
+        "outer"
+    );
+    dispatch(
+        &mut reopened,
+        json!({"op":"set","changes":[change(&rect,json!({"shape":null})),change(&text,json!({"text":null}))]}),
+        true,
+    )?;
+    reopened.save()?;
+    let reset = Draft::open(&path)?;
+    let reset_rect = reset.shape(&rect)?.effects.display();
+    let reset_text = reset.shape(&text)?.effects.display();
+    assert!(reset_rect["shape"].is_null(), "{reset_rect}");
+    assert_eq!(reset_rect["text"], style["text"]);
+    assert!(reset_text["text"].is_null(), "{reset_text}");
+    assert_eq!(reset_text["shape"], t["shape"]);
+    Ok(())
+}
+
+#[test]
+fn object_effects_group_cli_and_member_checkpoint() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("组合效果.pptx");
+    let mut d = Draft::create(&path)?;
+    let rect = d.insert_shape(0, 0, None, document::GeometryKind::Rect.into(), "用户")?;
+    let text = d.insert_text_box(0, 0, None, "成员".into(), "用户")?;
+    let ids = [&rect, &text].map(|id| document::object_number(id).unwrap());
+    d.group_objects(0, d.rev, &ids, None, "用户")?;
+    d.save()?;
+    let mut d = Draft::open(&path)?;
+    let group = get_path(&d, "/slide[1]/group[1]")?;
+    dispatch(
+        &mut d,
+        json!({"op":"set","path":"/slide[1]/group[1]","changes":[{"property":"effects","version":group["effects_version"],"object":group["object"],"text":json!({"shape":{"glow":{"radius":6,"color":"#ACDCAC"},"rotation3d":{"x":24}}}).to_string()}]}),
+        false,
+    )?;
+    let rev = d.rev;
+    d.undo(rev, false)?;
+    d.undo(rev, true)?;
+    d.save()?;
+    let checkpoint = temp.path().join("group.json");
+    d.checkpoint(&checkpoint)?;
+    let mut restored = Draft::open(&path)?;
+    restored.recover(&checkpoint)?;
+    restored.undo(rev, false)?;
+    assert!(get_path(&restored, "/slide[1]/group[1]")?["effects"].is_null());
+    restored.undo(rev, true)?;
+    let recovered = Draft::open(&path)?;
+    let g = get_path(&recovered, "/slide[1]/group[1]")?;
+    assert_eq!(g["effects"]["shape"]["glow"]["color"], "#ACDCAC");
+    assert_eq!(g["effects"]["shape"]["rotation3d"]["x"].as_f64(), Some(24.));
+    Ok(())
+}
+
+#[test]
+fn object_effects_text_fill_yields_to_range_color_and_undo() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("色彩.pptx");
+    let mut d = Draft::create(&path)?;
+    let id = d.insert_text_box(0, 0, None, "局部".into(), "用户")?;
+    d.save()?;
+    let mut d = Draft::open(&path)?;
+    dispatch(
+        &mut d,
+        json!({"op":"set","changes":[{
+            "object":id,"property":"effects","version":0,
+            "text":json!({"text":{"fill":{"color":"#123456","transparency":20}}}).to_string()
+        }]}),
+        true,
+    )?;
+    let style = document::RunStyle {
+        color: Some("#224466".into()),
+        ..Default::default()
+    };
+    d.format_range(&id, None, 0..1, 0, style, "用户")?;
+    let rev = d.rev;
+    assert!(d.shape(&id)?.effects.display()["text"]["fill"]["color"].is_null());
+    d.undo(rev, false)?;
+    assert_eq!(
+        d.shape(&id)?.effects.display()["text"]["fill"]["color"],
+        "#123456"
+    );
+    d.undo(rev, true)?;
+    d.save()?;
+    let saved = Draft::open(&path)?;
+    let text = saved.shape(&id)?;
+    assert_eq!(text.paragraphs[0].runs[0].color.as_deref(), Some("#224466"));
+    assert_eq!(text.paragraphs[0].runs[1].color.as_deref(), Some("#123456"));
+    assert_eq!(
+        text.effects.display()["text"]["fill"]["transparency"].as_f64(),
+        Some(20.)
+    );
     Ok(())
 }

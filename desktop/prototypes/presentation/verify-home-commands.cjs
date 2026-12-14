@@ -179,9 +179,10 @@ async function verifyHomeCommands({ main, editor, project, work }) {
   await expect(menu("selectionTools")).toBeVisible();
   await expect(menu("inspector")).toBeHidden();
   assert.equal((await canvas.locator(".sheet").boundingBox()).width, slideWidth);
-  await button("查找").click();
+  await menu("homeFind").click();
   await menu("homeQuery").fill("研发工作方式升级");
-  await menu("homeFindResults").getByRole("button", { name: /研发工作方式升级/ }).click();
+  await expect(menu("homeFindCount")).toHaveText(/^1 \/ \d+$/);
+  await menu("homeQuery").press("Escape");
   const selectionTools = menu("selectionTools");
   const annotation = menu("selectionNote");
   const inspector = menu("inspector");

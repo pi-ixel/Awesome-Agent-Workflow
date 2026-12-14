@@ -774,6 +774,8 @@ fn get_deck_path(d: &Draft, deck: &document::Deck, path: &str) -> Result<Value> 
         .context("找不到组合")?;
         if member.is_empty() {
             let mut value = serde_json::to_value(group)?;
+            value["effects_version"] = json!(slide.grouping_version);
+            value["object"] = json!(format!("{}#{}", slide.id, group.id));
             value["zorder"] = json!(layout.zorder(group.id));
             value["version"] = json!(d.rev);
             if let Some(transform) = group.transform {
@@ -1485,6 +1487,16 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
 
 fn dispatch_with_state(d: &mut Draft, v: Value, human: bool, finish: fn(&Draft) -> Value) -> Result<Value> {
     match v["op"].as_str() {
+        Some("previewTableStyle" | "tableStyleGallery") => {
+            ensure!(human, "仅编辑器可以预览表格样式");
+            let table = d.table(v["object"].as_str().context("缺少表格标识")?)?;
+            if v["op"] == "tableStyleGallery" {
+                return table.style_thumbnails();
+            }
+            ensure!(v["version"].as_u64() == Some(table.structure_version), "表格结构已改变");
+            let style = v["style"].as_str().context("缺少样式标识")?;
+            return Ok(serde_json::to_value(d.preview_table_style(table, style.to_owned())?)?);
+        }
         Some("previewAddedAnimations") => {
             ensure!(human, "仅编辑器可以预览动画");
             let slide = animation_slide(d, &v)?;
@@ -2754,6 +2766,19 @@ fn dispatch_with_state(d: &mut Draft, v: Value, human: bool, finish: fn(&Draft) 
             }
             if let Some(path) = v["path"].as_str() {
                 let node = get_path(d, path)?;
+                if node["id"].is_u64() && let Some(id) = node["object"].as_str()
+                    && path.rsplit('/').next().is_some_and(|s| s.starts_with("group["))
+                {
+                    for edit in &mut edits {
+                        ensure!(edit.property == document::Field::Effects, "此路径仅支持修改组合效果");
+                        ensure!(if edit.object.is_empty() {
+                            d.order_version == v["orderVersion"].as_u64().unwrap_or(0)
+                        } else { edit.object == id }, "组合已改变，请重新读取");
+                        edit.object = id.into();
+                    }
+                    d.set(if human { "用户" } else { "Agent" }, &edits)?;
+                    return Ok(state(d));
+                }
                 let id = node
                     .get("id")
                     .and_then(Value::as_str)
@@ -2800,12 +2825,37 @@ fn dispatch_with_state(d: &mut Draft, v: Value, human: bool, finish: fn(&Draft) 
             }
             d.set(if human { "用户" } else { "Agent" }, &edits)?;
         }
-        Some("findEdit") => {
-            let scope = find_scope(d, v["path"].as_str(), v["object"].as_str())?;
+        Some("findText") => {
+            let hits = d.find_text(serde_json::from_value(v["query"].clone())?)?;
+            return Ok(json!({"rev":d.rev, "hits":hits}));
+        }
+        Some("findEdit" | "replaceText") => {
+            let (scope, edit) = if v["op"] == "replaceText" {
+                ensure!(human, "仅编辑器可以按查找位置替换");
+                let query: draft::EditorFind = serde_json::from_value(v["query"].clone())?;
+                let target = if v["all"] == true {
+                    None
+                } else {
+                    Some(serde_json::from_value(v["target"].clone())?)
+                };
+                let edit = FindEdit {
+                    find: query.find.clone(),
+                    whole_word: false,
+                    regex: false,
+                    replace: Some(v["replace"].as_str().context("缺少替换文字")?.into()),
+                    style: Default::default(),
+                };
+                (FindScope::Editor { query, target }, edit)
+            } else {
+                (
+                    find_scope(d, v["path"].as_str(), v["object"].as_str())?,
+                    serde_json::from_value(v["edit"].clone())?,
+                )
+            };
             let count = d.find_edit(
                 scope,
                 v["version"].as_u64().context("缺少草稿版本")?,
-                serde_json::from_value(v["edit"].clone())?,
+                edit,
                 if human { "用户" } else { "Agent" },
             )?;
             let mut current = state(d);
@@ -2921,12 +2971,11 @@ fn dispatch_with_state(d: &mut Draft, v: Value, human: bool, finish: fn(&Draft) 
                 d.set_paragraph_format(&id, index, version, None, Some(rtl), actor)?;
             }
         }
-        Some("setParagraphBatch") => {
+        Some(op @ ("setParagraphBatch" | "formatTableText")) => {
             ensure!(human, "仅编辑器可以批量设置段落");
             let id = v["object"].as_str().context("缺少对象")?;
-            let targets = serde_json::from_value::<Vec<(usize, u64)>>(v["paragraphs"].clone())?;
-            let value = v["value"].as_str().context("缺少段落格式")?;
-            let edit = match v["field"].as_str() {
+            let value = v["value"].as_str().unwrap_or_default();
+            let parse_paragraph = || -> Result<ParagraphEdit> { Ok(match v["field"].as_str() {
                 Some("marker") => ParagraphEdit::Marker(document::MarkerChoice::parse(value)?),
                 Some("align") => ParagraphEdit::Format(Some(document::ParagraphAlign::parse(value)?), None),
                 Some("spacing") => ParagraphEdit::Spacing(document::ParagraphSpacing::parse(value)?),
@@ -2937,8 +2986,18 @@ fn dispatch_with_state(d: &mut Draft, v: Value, human: bool, finish: fn(&Draft) 
                     _ => bail!("缩进操作无效"),
                 }),
                 _ => bail!("未知的段落格式"),
-            };
-            d.edit_paragraphs(id, &targets, edit, "用户", false)?;
+            }) };
+            if op == "formatTableText" {
+                d.format_table_text(
+                    id, v["version"].as_u64().context("缺少文稿版本")?,
+                    serde_json::from_value(v["area"].clone())?,
+                    serde_json::from_value(v["style"].clone())?,
+                    if v["field"].is_null() { None } else { Some(parse_paragraph()?) },
+                )?;
+            } else {
+                let targets = serde_json::from_value::<Vec<(usize, u64)>>(v["paragraphs"].clone())?;
+                d.edit_paragraphs(id, &targets, parse_paragraph()?, "用户", false)?;
+            }
         }
         Some(op @ ("replace" | "insertRun" | "formatRange")) => {
             let node = get_path(d, v["path"].as_str().context("缺少形状或段落路径")?)?;
@@ -3103,6 +3162,8 @@ struct CellPictureUpload {
     version: u64,
     row: usize,
     col: usize,
+    rows: Option<usize>,
+    cols: Option<usize>,
 }
 
 fn table_target(draft: &Draft, path: Option<&str>, object: Option<&str>) -> Result<String> {
@@ -3868,9 +3929,10 @@ fn parse_find_edit(args: &[String]) -> Result<Option<FindEdit>> {
         }
     }
     let regex_flag = args.iter().any(|arg| arg == "--regex");
+    let whole_word = args.iter().any(|arg| arg == "--whole-word");
     let Some(find) = find else {
         ensure!(
-            replace.is_none() && regex.is_none() && !regex_flag,
+            replace.is_none() && regex.is_none() && !regex_flag && !whole_word,
             "需要先指定查找文字"
         );
         return Ok(None);
@@ -3881,6 +3943,7 @@ fn parse_find_edit(args: &[String]) -> Result<Option<FindEdit>> {
     Ok(Some(FindEdit {
         find: find.into(),
         regex: regex.unwrap_or(regex_flag),
+        whole_word,
         replace: replace.map(str::to_owned),
         style: serde_json::from_value(Value::Object(style))?,
     }))
@@ -4531,6 +4594,16 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     .replacen("/* AAW_DESKTOP_ORIGIN */ null", &desktop_origin_js, 1)
                     .replacen("/* AAW_MOTION_PRESETS */ []", pptx::show_animation::MOTION_PRESETS_JSON, 1)
                     .replacen(
+                        "/* AAW_EMBED_OBJECT_EFFECTS */",
+                        include_str!("object-effects.js"),
+                        1,
+                    )
+                    .replacen(
+                        "/* AAW_EFFECT_DEFAULTS */ {}",
+                        &pptx::object_effects::editor_defaults(),
+                        1,
+                    )
+                    .replacen(
                         "/* AAW_EMBED_TABLE_TOOLS */",
                         include_str!("table-tools.js"),
                         1,
@@ -4556,6 +4629,11 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     .replacen(
                         "/* AAW_EMBED_PATTERNS */",
                         &format!("const patternPresets = {};", document::PATTERN_PRESETS),
+                        1,
+                    )
+                    .replacen(
+                        "/* AAW_EMBED_SHAPE_HANDLES */",
+                        include_str!("shape-handles.js"),
                         1,
                     )
                     .replacen(
@@ -4827,7 +4905,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                 draft.set_cell_picture(
                     &id,
                     upload.version,
-                    [upload.row, upload.col],
+                    [upload.row, upload.col, upload.rows.unwrap_or(1), upload.cols.unwrap_or(1)],
                     bytes,
                     if human { "用户" } else { "Agent" },
                 )?;
@@ -4883,7 +4961,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                 req.as_reader().take(1024 * 1024 + 1).read_to_end(&mut b)?;
                 ensure!(b.len() <= 1024 * 1024, "请求过大");
                 let v: Value = serde_json::from_slice(&b)?;
-                ensure!(!read_only || v["op"] == "get", "此演示文稿只读");
+                ensure!(!read_only || matches!(v["op"].as_str(), Some("get" | "findText")), "此演示文稿只读");
                 let editor = v["editorLease"]
                     .as_str()
                     .filter(|lease| human && valid_turn(lease))
@@ -5100,6 +5178,7 @@ fn command_reads_draft(command: &Value) -> bool {
         command["op"].as_str(),
         Some(
             "get"
+                | "findText"
                 | "query"
                 | "dateFormats"
                 | "dateSettings"
@@ -5107,6 +5186,8 @@ fn command_reads_draft(command: &Value) -> bool {
                 | "draftConflictDetails"
                 | "fontFamilies"
                 | "previewAddedAnimations"
+                | "previewTableStyle"
+                | "tableStyleGallery"
         )
     )
 }
@@ -7613,7 +7694,7 @@ fn main() -> Result<()> {
                     .rsplit('/')
                     .next()
                     .is_some_and(|part| part.starts_with("group["))
-            }) {
+            }) && !args.windows(2).any(|pair| pair[0] == "--prop" && pair[1].starts_with("effects=")) {
                 if let Some(name) = args
                     .windows(2)
                     .filter(|pair| pair[0] == "--prop")
@@ -7979,7 +8060,7 @@ fn main() -> Result<()> {
                     "placeholderFill" => serde_json::to_string(&placeholder_fill_property(v)?)?,
                     "x" | "y" | "width" | "height" => length_px(v)?.to_string(),
                     "text" | "color" | "headEnd" | "tailEnd" | "textAnchor" | "textOrientation"
-                    | "shapePreset" | "objectName" => v.into(),
+                    | "shapePreset" | "objectName" | "effects" => v.into(),
                     "rotation" => v.trim_end_matches("deg").into(),
                     "textRotation" => {
                         let degrees = v.trim_end_matches("deg").parse::<f64>()?;
@@ -8097,6 +8178,7 @@ fn main() -> Result<()> {
             client(&args, json!({"op":"set","changes":changes}))
         }
         None | Some("help" | "--help" | "-h") => {
+            println!("aaw-slides set /slide[N]/shape[M] --prop effects=<JSON> --expect-version effects_version --session 描述文件（shape 或 text 下的 shadow、reflection、glow、softEdge、format3d、rotation3d 和文字 fill、outline，长度 pt，角度 °，百分数 0–100，null 清除）");
             println!(
                 "aaw-slides get /theme 或 /slide[N]/theme --session 描述文件\naaw-slides set /theme --prop accent1=CC4422 --expect-version 主题版本 --session 描述文件"
             );
@@ -8257,7 +8339,7 @@ fn main() -> Result<()> {
                 "aaw-slides format 形状、单元格或段落路径 --start 起点 --end 终点 --prop 样式=值 --expect-version 文字版本 --session 描述文件（以 UTF-16 计，从 0 开始，右边界不计入）"
             );
             println!(
-                "aaw-slides set 范围 --find 文字 [--regex] [--replace 新文字] [--prop 样式=值] --expect-version 草稿版本 --session 描述文件"
+                "aaw-slides set 范围 --find 文字 [--regex | --whole-word] [--replace 新文字] [--prop 样式=值] --expect-version 草稿版本 --session 描述文件"
             );
             println!(
                 "aaw-slides add /slide[N]/shape[M][/paragraph[K]] --type run --after find:文字 --prop text=内容 --expect-version 文字版本 --session 描述文件（可用 --before 或 --prop regex=true）"
@@ -8333,7 +8415,7 @@ fn main() -> Result<()> {
                 "aaw-slides query 'slide[2] > table[1] > cell[text~=交付]' --session 描述文件\naaw-slides query 'slide[2] > chart[1] > series[name=计划]' --session 描述文件"
             );
             println!(
-                "aaw-slides create 新文件.pptx [--session 描述文件（打开新建草稿，保存时写入）]\naaw-slides inspect 文件\naaw-slides serve 文件 --session 描述文件 [--reference-dir 参考图目录]\naaw-slides query 选择器 --session 描述文件（slide、shape、textbox、table；例：slide[2] > shape[name~=Box][width>=1in]）\naaw-slides get [路径] --session 描述文件 [--object 对象标识]\n文字字号 size 以 px 返回，18 pt = 24 px。使用当前 paragraphs[].runs，未分段时使用 plainFlow.runs。\n路径示例：/slide[2]/shape[@name=TextBox 2]、/slide[1]/table[1]/cell[2,3]\naaw-slides set [对象路径] --session 描述文件 [--object 稳定标识] --expect-version 属性版本 --prop 属性=值（可重复）\n属性：text、color、x、y、width、height、rotation（单位为度，版本为 rotation_version）。长度支持 cm、mm、in、pt、px、emu，裸数字为 EMU。\naaw-slides table-edit /slide[1]/table[1] --edit JSON --expect-version 表格结构版本 --session 描述文件（支持 batch、paste、divide、resizeColumn、resizeRow、move、themeRows、styleFlags）\naaw-slides apply --session 描述文件 --changes 批次.json"
+                "aaw-slides create 新文件.pptx [--session 描述文件（打开新建草稿，保存时写入）]\naaw-slides inspect 文件\naaw-slides serve 文件 --session 描述文件 [--reference-dir 参考图目录]\naaw-slides query 选择器 --session 描述文件（slide、shape、textbox、table；例：slide[2] > shape[name~=Box][width>=1in]）\naaw-slides get [路径] --session 描述文件 [--object 对象标识]\n文字字号 size 以 px 返回，18 pt = 24 px。使用当前 paragraphs[].runs，未分段时使用 plainFlow.runs。\n路径示例：/slide[2]/shape[@name=TextBox 2]、/slide[1]/table[1]/cell[2,3]\naaw-slides set [对象路径] --session 描述文件 [--object 稳定标识] --expect-version 属性版本 --prop 属性=值（可重复）\n属性：text、color、x、y、width、height、rotation（单位为度，版本为 rotation_version）。长度支持 cm、mm、in、pt、px、emu，裸数字为 EMU。\naaw-slides table-edit /slide[1]/table[1] --edit JSON --expect-version 表格结构版本 --session 描述文件（支持 batch、paste、divide、resizeColumn、resizeRow、move、themeRows、styleFlags、setBorders。setBorders 使用 area:[起始行,起始列,行数,列数]，从 1 起算；range:all/inside/horizontal/vertical/outside/top/right/bottom/left/none，可指定 color、widthPt、dash）\naaw-slides apply --session 描述文件 --changes 批次.json"
             );
             Ok(())
         }

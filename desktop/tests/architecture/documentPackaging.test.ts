@@ -85,8 +85,32 @@ it("PPTX 表格工具共用版本化布局事务、画布文字编辑与 Desktop
   expect(drag).not.toMatch(/querySelectorAll|classList|paintCanvas|editTable/);
   expect(tools.slice(tools.indexOf("function navigateCell("), tools.indexOf("function tablePointer("))).not.toContain("paintCanvas(");
   expect(editor.slice(editor.indexOf("function selectTableRange("), editor.indexOf("function editTable("))).not.toContain("paintCanvas(");
-  expect(editor).toContain('addButton("删除表格",deleteTable');
-  expect(tools).not.toContain('kind: "deleteTable"');
+  const ribbon = source("home-ribbon.js");
+  expect(editor).toContain("context.commands = tableCommands(context)");
+  expect(editor).toContain('context.commands.get("deleteTable").run');
+  expect(tools).toContain("tableFocus !== context");
+  expect(tools).toContain("context.commands.get(key)");
+  expect(ribbon).toContain("tableFocus.commands.values()");
+  for (const sourceText of [editor, tools, ribbon]) {
+    expect(sourceText).not.toMatch(/(?:querySelector(?:All)?|closest)\([^)]*data-table-command|tableEditor[^\n]*\.click\(/);
+  }
+  expect(tools).toMatch(/hostTableTypography\(\s*\{/);
+  expect(tools).toContain("installTableColors(");
+  expect(tools).toContain("tableCentimeters(");
+  expect(tools).toContain("tableBordersControl(context, quick, tool)");
+  expect(tools).toContain("tableBordersControl(context, borders.menu, tool)");
+  expect(tools).toContain('grid.className = "table-border-choices"');
+  const floating = tools.split("function tableShortcuts(")[1]?.split("function placeTableHistory(")[0];
+  expect(floating).toMatch(/tablePaintControls\(context,\s*menus,\s*tool,\s*true\)/);
+  expect(floating).not.toMatch(/deleteTable|afterRow|afterColumn|beforeRow|beforeColumn/);
+  expect(tools).toMatch(/tablePaintControls\(context,\s*design,\s*tool,\s*false\)/);
+  expect(tools).toContain("context.previewStyle(id, controller.signal)");
+  expect(editor).toMatch(/op:\s*"previewTableStyle",\s*object:\s*table.id,\s*version:\s*table.structure_version/);
+  expect(editor.match(/id="homeFind"/g)).toHaveLength(1);
+  expect(editor.match(/id="foldRibbon"/g)).toHaveLength(1);
+  expect(ribbon).toMatch(/op:\s*"findText",\s*query:\s*options\(\)/);
+  expect(ribbon).toMatch(/op:\s*"replaceText",\s*version:\s*revision,\s*query:\s*options\(\)/);
+  expect(source("draft/find_text.rs").match(/editor_matches\(/g)).toHaveLength(2);
   expect(main).toContain("pptx::style_gallery()");
   expect(tools).toContain("/* AAW_TABLE_STYLES */");
   expect(tools).toContain("installRibbonPopover(menu, trigger)");
@@ -99,6 +123,53 @@ it("PPTX 表格工具共用版本化布局事务、画布文字编辑与 Desktop
   expect(editor).toContain("version: table.structure_version");
   expect(main).toMatch(/Some\("table-edit"\)[^]*?"op":"tableLayout"/);
   expect(main).toMatch(/Some\("tableLayout"\)[^]*?d\.change_table\(/);
+});
+
+it("表格边框与全字替换由 CLI 和编辑器共用 Rust 写入规则", () => {
+  const source = (name: string) => readFileSync('prototypes/presentation/src/' + name, "utf8");
+  const tools = source("table-tools.js");
+  const table = source("pptx/table.rs");
+  expect(tools).toContain("if (count < max)");
+  expect(tools).not.toMatch(/count === max \? whole|recolorBorders|kind:\s*"setBorder(?:Paint|Stroke)"/);
+  expect(tools).toContain("context.apply(borderRequest(tool, context.area, range))");
+  expect(tools).toContain("borderRequest(tool, area, sides[edge])");
+  expect(tools).toContain("lines.before(layer)");
+  expect(table).toContain("range_borders(table,");
+  expect(table).toContain("cell_owners(&table.rows)");
+  expect(table).toContain("cell_owners(rows)");
+  const find = source("draft/find_text.rs");
+  expect(find).toContain("literal_pattern(&self.find, self.whole_word, self.case_sensitive)");
+  expect(find).toContain("literal_pattern(&edit.find, edit.whole_word, true)");
+  expect(source("pptx/object_effects/xml.rs")).toContain("alpha_fill(edit, source, xml, t)?");
+});
+
+it("形状与文字特效复用 Rust 默认值和版本事务，预览不提交或重建画布", () => {
+  const source = (name: string) => readFileSync(`prototypes/presentation/src/${name}`, "utf8");
+  const fx = source("object-effects.js");
+  const editor = source("editor.html");
+  const main = source("main.rs");
+  new Script(fx);
+  expect(main).toContain('include_str!("object-effects.js")');
+  expect(main).toContain("object_effects::editor_defaults()");
+  expect(editor).toContain("objectEffects.mount(x,");
+  expect(editor).toContain("objectEffects.mount(node,");
+  expect(source("home-ribbon.js")).toContain("objectEffects.refresh()");
+  const preview = fx.split("const makePreview =")[1]?.split("const commit =")[0];
+  expect(preview).toContain("requestAnimationFrame(");
+  expect(preview).not.toMatch(/\b(?:change|commit|cmd|render)\(/);
+  expect(fx).not.toMatch(/\b(?:fetch|paintCanvas|cmd)\(/);
+  expect(fx).toContain('property: "effects"');
+  expect(fx).toContain('change({ op: "set", changes })');
+  expect(fx).toContain("model.effects_version");
+  expect(fx).toContain("slide.grouping_version");
+  expect(editor).toContain("shapeHandlePresets[");
+  expect(editor).toContain("dragShapeHandle(");
+  expect(main).toContain('include_str!("shape-handles.js")');
+  const complete = editor.replace("/* AAW_EMBED_OBJECT_EFFECTS */", fx)
+    .replace("/* AAW_EMBED_HOME_RIBBON */", () => source("home-ribbon.js"))
+    .replace("/* AAW_EMBED_TABLE_TOOLS */", () => source("table-tools.js"))
+    .replace("/* AAW_EMBED_SHAPE_HANDLES */", () => source("shape-handles.js"));
+  for (const script of complete.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Script(script[1] ?? "");
 });
 
 it("PPTX 字体选择共用系统字体目录和选区解析，预览不写入草稿", () => {

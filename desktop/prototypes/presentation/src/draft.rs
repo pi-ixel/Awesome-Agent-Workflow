@@ -8,7 +8,7 @@ mod arrange;
 mod routing;
 pub(crate) use arrange::Arrangement;
 mod find_text;
-pub(crate) use find_text::{FindEdit, FindScope};
+pub(crate) use find_text::{EditorFind, FindEdit, FindScope};
 mod grouping;
 pub(crate) use grouping::{GroupGeometry, StackOrder};
 mod layout;
@@ -527,6 +527,7 @@ fn edited_stroke(before: &str, patch: &str) -> Result<Stroke> {
 }
 fn decode_style(field: Field, value: &str) -> Result<()> {
     match field {
+        Field::Effects => crate::pptx::object_effects::decode(value),
         Field::TextAnchor => document::TextBodyAnchor::parse_edit(value).map(|_| ()),
         Field::TextOrientation => document::TextBodyOrientation::parse_edit(value).map(|_| ()),
         Field::TextRotation => value.parse::<i32>().map(|_| ()).map_err(Into::into),
@@ -939,6 +940,8 @@ impl Draft {
                 return false;
             }
             key.ends_with(":endpoints")
+                || key.ends_with(":effects")
+                || key.ends_with("#group-layout")
                 || key.ends_with(":shape-preset")
                 || key.ends_with("#slide-visibility")
                 || key.ends_with("#slide-name")
@@ -1787,6 +1790,11 @@ impl Draft {
         self.deck.slides[page].update_content_slots();
         Ok(id)
     }
+    pub fn preview_table_style(&self, table: &Table, style: String) -> Result<Table> {
+        use crate::pptx::TableOp;
+        let edit = TableOp::Style { id: style };
+        crate::pptx::edit_table(table, edit, &self.bullet_assets, &|_, _| unreachable!())
+    }
     pub fn change_table(
         &mut self,
         id: &str,
@@ -1861,7 +1869,7 @@ impl Draft {
         &mut self,
         id: &str,
         version: u64,
-        [row, col]: [usize; 2],
+        area: [usize; 4],
         data: Vec<u8>,
         actor: &str,
     ) -> Result<()> {
@@ -1874,7 +1882,7 @@ impl Draft {
         self.change_table(
             id,
             version,
-            crate::pptx::TableOp::SetCellPicture { row, col, picture },
+            crate::pptx::TableOp::SetCellPicture { area, picture },
             actor,
         )?;
         self.images.entry(image.digest.clone()).or_insert(data);
@@ -2043,6 +2051,10 @@ impl Draft {
             .find(|s| s.id == id)
             .expect("已校验对象");
         match field {
+            Field::Effects => {
+                shape.effects.set(&value);
+                shape.effects_version = self.rev;
+            }
             Field::ObjectName => {
                 shape.name = value;
                 shape.name_version = self.rev;
@@ -2317,9 +2329,19 @@ impl Draft {
                 shape.write_text(field, value, self.rev);
                 if field == Field::TextFlow {
                     shape.refresh_dates(&self.date_clock);
+                    if shape.cell.is_none() {
+                        let mut runs = shape.paragraphs.iter().flat_map(|p| &p.runs);
+                        let color = runs.next().and_then(|first| {
+                            let mixed = runs.any(|r| r.color != first.color);
+                            if mixed { Some(serde_json::Value::Null) }
+                            else { first.color.as_ref().map(|s| serde_json::json!(s)) }
+                        });
+                        shape.effects.sync_color(color);
+                    }
                 }
             }
             Field::Color => {
+                shape.effects.sync_color(Some(serde_json::json!(value)));
                 shape.color = value;
                 shape.color_version = self.rev;
             }
@@ -2387,7 +2409,27 @@ impl Draft {
                 ))
             })
             .collect::<Result<BTreeMap<_, _>>>()?;
+        let mut group_batch: Option<grouping::GroupBatch> = None;
         for c in changes {
+            if c.property == Field::Effects && let Some((page, id)) = c.object.rsplit_once('#')
+                && let Ok(number) = id.parse::<u32>()
+                && let Some(slide) = self.deck.slides.iter().find(|s| s.id == page)
+                && let Some(group) = slide.grouping.groups.iter().find(|g| g.id == number)
+            {
+                ensure!(seen.insert((&c.object, c.property)), "批次含重复属性");
+                ensure!(slide.grouping_version == c.version, "组合已更改，请重新读取版本");
+                let effects = crate::pptx::object_effects::change_group(&group.effects, &c.text)?;
+                if effects != group.effects {
+                    let batch = group_batch.get_or_insert_with(|| grouping::GroupBatch {
+                        slide: slide.id.clone(),
+                        before: slide.grouping.clone(),
+                        after: slide.grouping.clone(),
+                    });
+                    ensure!(batch.slide == page, "一批只能编辑同一页的组合效果");
+                    batch.after.groups.iter_mut().find(|g| g.id == number).unwrap().effects = effects;
+                }
+                continue;
+            }
             ensure!(
                 c.property != Field::ChartStructure,
                 "请通过图表系列命令修改结构"
@@ -2522,7 +2564,9 @@ impl Draft {
                         || (line_breaks && c == '\n')),
                 "此属性含不支持的控制字符"
             );
-            let new = if c.property == Field::ObjectName {
+            let new = if c.property == Field::Effects {
+                shape.effects.change(&c.text, shape.picture.is_none() && (shape.textbox || !shape.paragraphs.is_empty() || shape.plain_flow.is_some()))?
+            } else if c.property == Field::ObjectName {
                 object_name(&c.text)?.to_owned()
             } else if let Some(i) = c.property.axis() {
                 let n = c.text.parse::<f64>()?;
@@ -2809,6 +2853,13 @@ impl Draft {
             } else {
                 c.text.clone()
             };
+            if c.property == Field::Color
+                && let Some(change) = shape.effects.release_color(&shape.id, &mut [])
+            {
+                ensure!(!changes.iter().any(|e| e.object == shape.id && e.property == Field::Effects),
+                    "文字颜色与效果覆盖请分开提交");
+                values.push(change);
+            }
             if old != new {
                 if let Field::RunText { paragraph, run } = c.property
                     && shape.has_text_flow
@@ -2907,9 +2958,7 @@ impl Draft {
             ensure!(!values.iter().any(|v| v.0 == edit.0 && v.1 == Field::Endpoints), "请在移动端点后重新布线");
             values.push(edit);
         }
-        if !values.is_empty() {
-            self.apply_object_batch(actor, values, None, vec![], vec![])?;
-        }
+        self.apply_object_batch(actor, values, group_batch, vec![], vec![])?;
         Ok(())
     }
 
@@ -6794,7 +6843,7 @@ impl Draft {
                     && a.notes.matches(&b.notes.value())
                     && output.objects().count() == b.objects().count()
                     && (b.grouping_version == 0
-                        || output.visible_grouping() == b.visible_grouping())
+                        || crate::pptx::object_effects::saved_grouping(b.visible_grouping(), output.visible_grouping()))
                     && a.tables.len() == b.tables.len()
                     && a.tables.iter().all(|table| {
                         b.tables
@@ -6849,6 +6898,8 @@ impl Draft {
             } else {
                 shape
             };
+            let verified = expected.effects.verified_shape(expected, s)?;
+            let expected = verified.as_ref();
             if expected.placeholder.is_some()
                 && s.id
                     .split_once('#')

@@ -106,7 +106,7 @@ fn paragraph_styles<'a, 'i>(paragraph: Node<'a, 'i>, deck: Option<Node<'a, 'i>>)
     ]
 }
 
-fn default_run_styles<'a, 'i>(
+pub(super) fn default_run_styles<'a, 'i>(
     paragraph: Node<'a, 'i>,
     deck: Option<Node<'a, 'i>>,
 ) -> Styles<'a, 'i> {
