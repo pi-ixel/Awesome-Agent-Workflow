@@ -164,6 +164,10 @@
     "TaskDetail · <textarea>",
     "TaskDetail · <textarea>"
   ],
+  "plugins/supervisor/ui/FollowUpDetail.tsx": [
+    "FollowUpDetail · <input>",
+    "FollowUpDetail/textField · <textarea>"
+  ],
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"
   ],

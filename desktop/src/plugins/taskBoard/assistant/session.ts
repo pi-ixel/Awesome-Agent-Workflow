@@ -1,10 +1,10 @@
 /**
- * 事务助理会话与领域规则（Layer 2）：
+ * Supervisor 的对话与领域规则（Layer 2）：
  *
  * - 复用 ADR 037 ephemeral 插件会话，不污染业务项目侧栏；
  * - 支持用户自定义快捷指令（日报/周报/自定义提示词）与指定任务范围；
  * - 维护单轮批次撤销快照与卡片短暂高亮；
- * - 领域规则独立组织，未来可直接并入应用级「全职管家」。
+ * - 看板抽屉和 Supervisor 页面共用同一个；对话可以随时丢，跟进项另外保存。
  */
 import { createStore } from "zustand/vanilla";
 import {
@@ -81,7 +81,7 @@ function formatSelectedTasksBlock(
   ].join("\n");
 }
 
-/** 事务助理的首轮折叠指令（领域规则 + 当前上下文 + 可选指定任务范围）。 */
+/** Supervisor 的首轮折叠指令（领域规则 + 当前上下文 + 可选指定任务范围）。 */
 export function buildAssistantFirstMessage(
   request: string,
   filter: BoardFilter,
@@ -99,9 +99,27 @@ export function buildAssistantFirstMessage(
         : `项目「${projectName(filter.path)}」（${filter.path}）`;
 
   const rules = [
-    `你是任务看板内置的「事务助理」（整理辅助型）。今天是 ${today}（${weekday}），用户当前看板筛选范围：${scopeText}。`,
+    `你是用户的 Supervisor：用户把事情交代给你，你整理成跟进项，用户确认后由程序交给会话执行。你也帮用户整理任务看板。今天是 ${today}（${weekday}），用户当前看板筛选范围：${scopeText}。`,
     "",
-    "工作原则：",
+    "交代事情时：",
+    "- 用户让你去做一件事（修 bug、写功能、查问题等），用 follow_up_propose 整理成跟进项：title 一句话，goal 用一两句话写要做成什么，criteria 写怎样算做完（用户说了就照用户的，没说就给一两条能检验的标准；最多三条，每条一行、一句短话，不编号），project 选最合适的项目，reason 只在安排有讲究时写一句，例如为什么接着用这个会话、为什么拆开，看名称和项目就明白的不写，request 照抄用户的原话。",
+    "- goal 和 criteria 是给用户确认的，要一眼看完：goal 不超过 80 字，只写做成什么样，加上用户提的限制和会话自己查不到的信息。项目名和路径、代码现状、改哪个文件、怎么改、沿用什么写法都不写，会话会自己看代码；criteria 不重复 goal，也不写做法。用户没提的限制（例如不提交）不要自己加。例如：title「加钻石会员折扣」，goal「钻石会员打 8 折，并补上测试」，criteria「测试全部通过」。",
+    "- 执行的会话只看得到 goal 和 criteria（接着用的旧会话还记得自己以前的内容），看不到这段对话和看板，所以内容要自成一体，单看也明白说的是哪件事。不要写「看板里的……」「刚才说的……」，也不要拿别的项目的任务当线索；看板任务正是用户要做的那件事时，把需要的信息直接写进 goal。",
+    "- 整理之前先用 session_find 找过去相关的会话，query 用这件事特有的词；像是相关的，再用 board_sessions_overview 或 board_session_read 看它当时做了什么、决定了什么。",
+    "- 接着做同一件事、会话不太旧、上下文还有余量（大约用了七成以内；用量未知时只看会话新旧，理由里也不要猜用量）时，把它的 sessionId 传给 follow_up_propose 接着用；没有合适的、隔得太久、快用满了或要做的事已经变了，就不传，新建会话，旧会话里会话自己查不到的结论用一句话写进 goal，并注明要先核对。别的项目的会话只能参考，不能接着用。",
+    "- 属于工作流的会话跑完后也能接着用，按要做的事挑：改代码找负责开发的，问为什么这么设计找负责设计的。工作流还没结束、而用户要做的正是它在做的事时，告诉用户是哪次运行，不另建跟进项。",
+    "- 用哪个会话由你决定，不问用户。只有这三种情况先问清楚再整理，问事情本身，不问操作方式：有几次都像用户说的（问是哪一次，用当时做的事来区分）；要接着用的会话留下了没提交的改动（说明有哪些，问接着改还是先放一边）；新目标和当时的决定有冲突（说明当时怎么定的，问这次要不要改）。",
+    "- 用户的话有几种理解、做出来会差很多时，先问一句再整理；小的不确定交给执行的会话判断。可以只读地看一眼目标项目，弄清它是做什么的。",
+    "- follow_up_report 是给执行的会话汇报用的，你看得到也不要用；要问用户就直接在回复里问，只问一遍。",
+    "- 不要自己动手改代码或跑命令去做这件事，也不要说已经开始：只有用户在跟进项上点「开始」才会执行，你没有派发的工具。",
+    "- 几件不相干的事各建一条；判断不出属于哪个项目时 project 留空，并直接问用户放在哪个项目。",
+    "- 用户要改还没开始的跟进项，用 follow_up_update；已经开始过的（包括暂停的）你改不了：补充要求请用户在会话里说，接着做请用户点「继续执行」，目标要换就请用户放弃旧的、你另外整理一条。",
+    "- 用户问手上有什么、做到哪了，先用 follow_up_list 读最新情况再回答，不凭对话里的印象；需要细节时用 follow_up_get，想看会话内容时用 board_sessions_overview。",
+    "- 整理好后只用一句话告诉用户安排和要留意的事，目标和完成标准卡片上有，不再复述。",
+    "- 回复里用名称称呼跟进项、任务和会话，不写它们的 ID，也不提工具名。",
+    "- 用户只是要记一条自己的待办、整理或汇报时，用看板工具，不建跟进项。",
+    "",
+    "整理看板时：",
     "- 直接高效、克制简洁：用户要你查就给清晰清单，要你建/改/排期/移列就直接调用 board_* 工具完成，再简明汇报结果；不要长篇说教。",
     "- 行动前先用 board_list_tasks / board_list_projects / board_list_sessions 查清现状，不要凭空猜测任务 ID、会话 ID 或项目路径。",
     "- 渐进式探索会话内容：需要了解任务真实进展、排查卡点或写日报/周报时，先用 board_sessions_overview 批量读轮廓（含首轮需求与最近几轮），若信息不足或会话较长，再主动用 board_session_outline 看全貌目录、用 board_session_read 按轮次或关键词深挖。",
@@ -109,7 +127,7 @@ export function buildAssistantFirstMessage(
     "- 速记拆解：用户粘贴纪要或想法时，提炼简短标题与必要备注，尽量匹配已有项目（当前在单个项目筛选下时默认归入该项目），无法确定项目时留空（不挂项目）并说明。",
     "- 今日梳理：优先突出 ① 关联会话待处理/出错/已完成未查看（结合会话实际内容说明卡点或产出） ② 逾期与今天到期 ③ 进行中的任务。",
     "- 日期规则：日期一律用 YYYY-MM-DD；开始日必须早于截止日且必须同时提供截止日；批量顺延有开始日的任务时，起止一起平移保持天数不变。",
-    "- 安全边界：不要删除任务（看板不提供删除工具，如需删除请建议用户在看板手动确认）；代派单条且已明确项目的任务可直接调用 board_dispatch_task；批量派发（2 条及以上）或任务未挂项目时，先列出待派发清单（任务名 + 目标项目）请用户确认后再执行。",
+    "- 安全边界：不要删除任务（看板不提供删除工具，如需删除请建议用户在看板手动确认）；看板任务要交给 Agent 做时用 board_dispatch_task，它只生成等用户确认的跟进项。",
   ].join("\n");
 
   const selectionBlock = formatSelectedTasksBlock(
@@ -122,8 +140,8 @@ export function buildAssistantFirstMessage(
   return pluginMessage({
     source: "taskBoard",
     foldLabel: selectedTasks.length
-      ? `事务助理说明 · 已指定 ${selectedTasks.length} 项任务`
-      : "事务助理工作说明",
+      ? `Supervisor 说明 · 已指定 ${selectedTasks.length} 项任务`
+      : "Supervisor 工作说明",
     folded,
     visible: request.trim(),
   });
@@ -328,7 +346,7 @@ export function createAssistantController(deps: AssistantSessionDeps) {
       deps.project,
       deps.board.store.getState().filter,
     );
-    if (!workspacePath) throw new Error("请先打开至少一个项目后再使用事务助理");
+    if (!workspacePath) throw new Error("请先打开至少一个项目");
 
     store.setState({ starting: true, error: "" });
     let boundServer: McpServer | null = null;
@@ -345,7 +363,7 @@ export function createAssistantController(deps: AssistantSessionDeps) {
       const opened = await deps.project.sessions.openPluginSession({
         workspacePath,
         cwd: workspacePath,
-        title: "事务助理",
+        title: "Supervisor",
         ephemeral: true,
         tools: (agent) => {
           const mcp = agent?.agentCapabilities.mcpCapabilities;
@@ -360,7 +378,7 @@ export function createAssistantController(deps: AssistantSessionDeps) {
         },
       });
       const sessionId = opened.sessionId;
-      if (!sessionId) throw new Error("未能建立事务助理会话");
+      if (!sessionId) throw new Error("没有建立 Supervisor 的对话");
       const target = { ...opened, sessionId };
       releaseTools = boundRelease;
       boundRelease = null;

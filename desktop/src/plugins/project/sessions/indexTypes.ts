@@ -23,6 +23,8 @@ export interface SessionActivity {
   readonly agentKey?: string;
   /** 插件或定时任务打开的会话：提醒由它们负责，避免把一轮当作整件事完成。 */
   readonly externallyManaged?: boolean;
+  /** 插件内嵌的临时会话（如 Supervisor 的对话），不算在项目里干活。 */
+  readonly isEphemeral?: boolean;
   readonly project: string;
   readonly sessionId: string;
   readonly status:

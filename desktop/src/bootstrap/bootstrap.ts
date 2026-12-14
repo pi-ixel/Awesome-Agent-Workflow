@@ -28,6 +28,7 @@ import * as browserPlugin from "../plugins/browser/index.ts";
 import * as remoteProjectPlugin from "../plugins/remoteProject/index.ts";
 import * as scheduledTasksPlugin from "../plugins/scheduledTasks/index.ts";
 import * as taskBoardPlugin from "../plugins/taskBoard/index.ts";
+import * as supervisorPlugin from "../plugins/supervisor/index.ts";
 import * as visualPlugin from "../plugins/visual/index.ts";
 import { desktopPanelLayouts } from "./panelLayouts.ts";
 import { bindWorkbenchResume } from "./workbenchResume.ts";
@@ -112,6 +113,7 @@ export function createDesktopRuntime(
       await contribute?.(context);
       await context.plugin(scheduledTasksPlugin);
       await context.plugin(taskBoardPlugin);
+      await context.plugin(supervisorPlugin);
       context.project.sessions.resumePendingDeletions?.();
       if (options.observeWindowClose)
         context.effect(

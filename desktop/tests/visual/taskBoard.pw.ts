@@ -410,16 +410,19 @@ test("详情里开始、截止并排，先选开始日也行；右键推迟一�
 });
 
 for (const theme of ["warm", "dark"]) {
-  test(`${theme}：事务助理抽屉空态、快捷指令发送、内嵌对话撑满高度与批次撤销`, async ({
+  test(`${theme}：Supervisor 抽屉空态、快捷指令发送、内嵌对话撑满高度与批次撤销`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 760 });
     await page.goto(`/tests/visual/taskBoardFixture.html?theme=${theme}`);
-    const toggle = page.getByRole("button", { name: "事务助理", exact: true });
+    const toggle = page.getByRole("button", {
+      name: "Supervisor",
+      exact: true,
+    });
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
-    const drawer = page.getByRole("complementary", { name: "事务助理" });
+    const drawer = page.getByRole("complementary", { name: "Supervisor" });
     await expect(drawer).toBeVisible();
     await shoot(page, `assistant-empty-${theme}`);
 
@@ -427,12 +430,12 @@ for (const theme of ["warm", "dark"]) {
     await drawer.getByRole("button", { name: "梳理今日待办" }).click();
     await expect(drawer.getByText("查看看板任务")).toBeVisible();
     await expect(drawer.getByText("今天优先处理这 3 件事")).toBeVisible();
-    await expect(drawer.getByText("助理已更新 1 项任务")).toBeVisible();
+    await expect(drawer.getByText("Supervisor 已更新 1 项任务")).toBeVisible();
 
     // 验证内嵌对话占满抽屉（底部输入框贴底，没有高度塌陷）
     const box = await drawer.boundingBox();
     const composerBox = await drawer
-      .getByPlaceholder("告诉事务助理要整理、排期或派发什么…")
+      .getByPlaceholder("说一件要做的事…")
       .boundingBox();
     expect(box).not.toBeNull();
     expect(composerBox).not.toBeNull();
@@ -449,7 +452,7 @@ for (const theme of ["warm", "dark"]) {
     await expect(
       page.getByRole("region", { name: "待办" }).getByText("补齐发布检查清单"),
     ).toHaveCount(0);
-    await expect(drawer.getByText("助理已更新")).toHaveCount(0);
+    await expect(drawer.getByText("Supervisor 已更新")).toHaveCount(0);
 
     // 打开「选择关联任务」独立子视图，演示跨项目累积选择：先在 aaw-desktop 选进行中，再切 company-site 补选
     await drawer.getByRole("button", { name: "指定任务" }).click();

@@ -1,0 +1,117 @@
+/** Supervisor 侧栏：新建跟进项，按状态或项目筛选。 */
+import { useMemo, useState } from "react";
+import { useStore } from "zustand";
+import { pathKey } from "../../../shared/panelPaths.ts";
+import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import { SidebarCreateButton } from "../../../shared/ui/SidebarCreateButton.tsx";
+import { SidebarItemTitle } from "../../../shared/ui/SidebarItemTitle.tsx";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FolderGlyph,
+  PlusIcon,
+} from "../../../shared/ui/icons.tsx";
+import {
+  groupOf,
+  sameProject,
+  type FollowUpFilter,
+  type FollowUpGroup,
+} from "../followUps/state.ts";
+import { useProjects, useSupervisor } from "./supervisorHooks.ts";
+
+const sameFilter = (a: FollowUpFilter, b: FollowUpFilter) =>
+  a.kind === "project"
+    ? b.kind === "project" && sameProject(a.path, b.path)
+    : a.kind === b.kind;
+
+export function SupervisorSidebar() {
+  const { store } = useSupervisor();
+  const items = useStore(store, (state) => state.items);
+  const filter = useStore(store, (state) => state.filter);
+  const projects = useProjects();
+  const [isProjectsOpen, setProjectsOpen] = useState(true);
+  const groups = useMemo(() => {
+    const counts = new Map<string, { path: string; count: number }>();
+    for (const item of items) {
+      if (!item.project) continue;
+      const key = pathKey(item.project);
+      const entry = counts.get(key) ?? { path: item.project, count: 0 };
+      if (item.status !== "done") entry.count += 1;
+      counts.set(key, entry);
+    }
+    return [...counts.values()].sort((a, b) =>
+      projects.name(a.path).localeCompare(projects.name(b.path), "zh-CN"),
+    );
+  }, [items, projects]);
+  const count = (group: FollowUpGroup) =>
+    items.filter((item) => groupOf(item) === group).length;
+  const row = (
+    next: FollowUpFilter,
+    label: string,
+    total: number,
+    hint?: string,
+  ) => (
+    <li key={next.kind === "project" ? next.path : next.kind}>
+      <NavigationRow
+        aria-current={sameFilter(next, filter) || undefined}
+        onClick={() => store.setState({ filter: next })}
+      >
+        {next.kind === "project" && <FolderGlyph isExpanded={false} />}
+        <SidebarItemTitle hint={hint}>{label}</SidebarItemTitle>
+        {total > 0 && (
+          <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
+            {total}
+          </span>
+        )}
+      </NavigationRow>
+    </li>
+  );
+  return (
+    <section
+      className="flex min-h-0 flex-1 flex-col gap-2 px-2 py-2"
+      aria-label="跟进项筛选"
+    >
+      <SidebarCreateButton
+        label="新建跟进项"
+        Icon={PlusIcon}
+        onClick={() => store.setState({ detail: "new" })}
+      />
+      <nav aria-label="筛选跟进项" className="min-h-0 overflow-y-auto">
+        <ul>
+          {row({ kind: "all" }, "全部", items.length - count("done"))}
+          {row({ kind: "need" }, "需要我", count("need"))}
+          {row({ kind: "active" }, "进行中", count("active"))}
+          {row({ kind: "done" }, "已结束", count("done"))}
+        </ul>
+        {groups.length > 0 && (
+          <section aria-label="项目" className="mt-3">
+            <NavigationRow
+              aria-expanded={isProjectsOpen}
+              onClick={() => setProjectsOpen(!isProjectsOpen)}
+            >
+              <SidebarItemTitle>项目</SidebarItemTitle>
+              {isProjectsOpen ? (
+                <ChevronDownIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+              ) : (
+                <ChevronRightIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+              )}
+            </NavigationRow>
+            <ul
+              hidden={!isProjectsOpen}
+              className="ml-2 border-l border-line pl-1.5"
+            >
+              {groups.map((group) =>
+                row(
+                  { kind: "project", path: group.path },
+                  projects.name(group.path),
+                  group.count,
+                  group.path,
+                ),
+              )}
+            </ul>
+          </section>
+        )}
+      </nav>
+    </section>
+  );
+}

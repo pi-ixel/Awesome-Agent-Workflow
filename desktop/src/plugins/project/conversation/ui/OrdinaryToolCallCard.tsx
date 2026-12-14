@@ -92,8 +92,30 @@ const WORKFLOW_MCP_TOOLS: readonly {
   { pattern: /board_create_task/i, label: "新建任务", runningLabel: "正在新建任务" },
   { pattern: /board_update_task/i, label: "更新任务", runningLabel: "正在更新任务" },
   { pattern: /board_move_task/i, label: "移动任务", runningLabel: "正在移动任务" },
-  { pattern: /board_dispatch_task/i, label: "派发给 Agent", runningLabel: "正在派发给 Agent" },
+  { pattern: /board_dispatch_task/i, label: "整理成跟进项", runningLabel: "正在整理成跟进项" },
+  { pattern: /board_list_sessions/i, label: "查看会话列表", runningLabel: "正在查看会话列表" },
+  { pattern: /board_sessions_overview/i, label: "浏览会话内容", runningLabel: "正在浏览会话内容" },
+  { pattern: /board_session_outline/i, label: "查看会话目录", runningLabel: "正在查看会话目录" },
+  { pattern: /board_session_read/i, label: "阅读会话", runningLabel: "正在阅读会话" },
+  { pattern: /session_find/i, label: "查找会话", runningLabel: "正在查找会话" },
+  { pattern: /follow_up_list/i, label: "查看跟进项", runningLabel: "正在查看跟进项" },
+  { pattern: /follow_up_get/i, label: "查看跟进项详情", runningLabel: "正在查看跟进项详情" },
+  { pattern: /follow_up_propose/i, label: "整理成跟进项", runningLabel: "正在整理成跟进项" },
+  { pattern: /follow_up_update/i, label: "修改跟进项", runningLabel: "正在修改跟进项" },
+  { pattern: /follow_up_report/i, label: "向 Supervisor 汇报", runningLabel: "正在向 Supervisor 汇报" },
 ];
+
+/** 摘要截断后 JSON 不完整：取出 output 已有的部分，不露出原始 JSON。 */
+function partialMcpOutput(text: string): string | null {
+  const body = /^\{\s*"output"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text)?.[1];
+  if (body === undefined) return null;
+  try {
+    const output: unknown = JSON.parse(`"${body}"`);
+    return typeof output === "string" ? output : null;
+  } catch {
+    return null;
+  }
+}
 
 function unwrapMcpOutputSummary(text: string): string {
   const trimmed = text.trim();
@@ -128,7 +150,8 @@ function unwrapMcpOutputSummary(text: string): string {
       }
     }
   } catch {
-    // 非完整 JSON，按原文显示
+    const firstLine = partialMcpOutput(trimmed)?.trim().split(/\r?\n/, 1)[0];
+    if (firstLine) return firstLine;
   }
   return text;
 }

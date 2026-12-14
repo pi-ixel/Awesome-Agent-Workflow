@@ -39,10 +39,12 @@ import type {
   SessionArchiveState,
 } from "./sessions/indexTypes.ts";
 import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
+import type { SessionAction } from "./sessions/sessionActions.ts";
 import type {
   SessionGroupPublisher,
   SessionGroupsState,
 } from "./sessions/sessionGroups.ts";
+export type { SessionAction } from "./sessions/sessionActions.ts";
 export type {
   SessionGroup,
   SessionGroupMember,
@@ -170,6 +172,9 @@ export interface ProjectSessions extends Pick<
    * 发布方按项目路径整体替换自己的分组，dispose 时撤下全部分组。
    */
   registerSessionGroups(): SessionGroupPublisher;
+  /** 会话右键菜单上由其他插件登记的动作；打开菜单时现取。 */
+  sessionActions(): readonly SessionAction[];
+  registerSessionAction(action: SessionAction): () => void;
   readonly dismissArchiveNotice: SessionArchiveState["dismissNotice"];
   readonly archiveWithNotice: SessionArchiveState["archiveWithNotice"];
   readonly unarchiveSession: SessionArchiveState["unarchiveSession"];
@@ -229,6 +234,8 @@ export interface ProjectSessions extends Pick<
     target: SessionTarget,
     listener: (event: SessionTurnEvent) => void,
   ): () => void;
+  /** 会话的结果已经在别处看过，去掉它的未读标记。 */
+  markSessionRead?(target: SessionTarget): void;
   /** 订阅一个会话的原始事件（Agent 的消息、工具调用、计划等）。返回的函数取消订阅。 */
   watchEvents(
     this: void,
@@ -290,7 +297,7 @@ export interface EmbeddedSessionProps {
   readonly hideHeader?: boolean;
   readonly runningText?: string;
   readonly ariaLabel?: string;
-  /** 可选自定义发送逻辑（如事务助理按勾选任务注入范围）；未传时直接走 conversation.send。 */
+  /** 可选自定义发送逻辑（如 Supervisor 按勾选任务注入范围）；未传时直接走 conversation.send。 */
   readonly onSend?: (text: string) => boolean | void | Promise<unknown>;
 }
 

@@ -116,12 +116,12 @@ pub enum SessionInspectResponse {
 }
 
 #[derive(Default)]
-struct RawTurn {
-    turn: usize,
-    created_at: Option<String>,
-    user_parts: Vec<String>,
-    assistant_parts: Vec<String>,
-    edited_files: BTreeSet<String>,
+pub(crate) struct RawTurn {
+    pub turn: usize,
+    pub created_at: Option<String>,
+    pub user_parts: Vec<String>,
+    pub assistant_parts: Vec<String>,
+    pub edited_files: BTreeSet<String>,
     failed_tools: usize,
     tools: Vec<ToolDigest>,
 }
@@ -145,7 +145,7 @@ fn truncate_stream(chars: impl Iterator<Item = char>, max_chars: usize) -> Strin
     head
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     truncate_stream(text.chars(), max_chars)
 }
 
@@ -224,9 +224,14 @@ struct SnapshotDoc {
 }
 
 #[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ItemDisplay {
     #[serde(default, deserialize_with = "lenient_str")]
     visible: Option<String>,
+    #[serde(default, deserialize_with = "lenient_str")]
+    source: Option<String>,
+    #[serde(default, deserialize_with = "lenient_str")]
+    fold_label: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -285,7 +290,25 @@ fn extract_tool_files(item: &SnapshotItem) -> Vec<String> {
     files.into_iter().take(6).collect()
 }
 
-fn parse_turns(raw: &str) -> Vec<RawTurn> {
+/// 看板和 Supervisor 页面里的对话（不是干活的会话）：凭第一条消息的折叠说明识别。
+pub(crate) fn is_supervisor_chat(raw: &str) -> bool {
+    let Ok(parsed) = serde_json::from_str::<SnapshotDoc>(raw) else {
+        return false;
+    };
+    parsed
+        .items
+        .iter()
+        .find(|item| item.kind.as_deref() == Some("user"))
+        .and_then(|item| item.display.as_ref())
+        .is_some_and(|display| {
+            display.source.as_deref() == Some("taskBoard")
+                && display.fold_label.as_deref().is_some_and(|label| {
+                    label.starts_with("Supervisor") || label.starts_with("事务助理")
+                })
+        })
+}
+
+pub(crate) fn parse_turns(raw: &str) -> Vec<RawTurn> {
     let Ok(parsed) = serde_json::from_str::<SnapshotDoc>(raw) else {
         return Vec::new();
     };

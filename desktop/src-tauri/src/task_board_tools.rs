@@ -1,4 +1,4 @@
-//! 任务看板 MCP：AAW 会话里的 Agent 通过它查看、更新关联的任务，或帮用户记待办。
+//! 任务看板与 Supervisor 的 MCP：AAW 会话里的 Agent 通过它查看、更新关联的任务，或帮用户记待办。
 //!
 //! 任务数据在前端（任务看板插件），这里只做传输：
 //! - 应用运行期间共用一个本机端口；每个会话附加工具各领一个令牌，令牌对应哪个会话由前端记着；
@@ -15,24 +15,34 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, oneshot};
 
-const SERVER_NAME: &str = "aaw-task-board";
 const CALL_EVENT: &str = "aaw://task-board-tool-call";
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const FALLBACK_PROTOCOL_VERSION: &str = "2025-06-18";
 const SESSION_INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，用 task_set_dates 排期，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
-const BOARD_INSTRUCTIONS: &str = "你是任务看板内置的事务助理，可使用全局看板工具（board_*）查询任务、检视关联或近期会话内容（先 overview 扫全貌，必要时 outline/read 下钻），并新建、更新、排期、移动任务或代派给 Agent。常规整理直接执行并简明汇报；禁止删除任务；批量派发（2 条及以上）或任务未挂项目时先列清单请用户确认。";
+const BOARD_INSTRUCTIONS: &str = "你是用户的 Supervisor。用户交代一件要做的事时，先用 session_find 找有没有能接着用的旧会话，再用 follow_up_propose 整理成跟进项，等用户点「开始」后由程序执行；你没有派发的工具，也不要自己动手做。用户问做到哪了，先用 follow_up_list 读最新情况。整理看板用 board_* 工具：查询任务、检视会话内容（先 overview 扫全貌，必要时 outline/read 下钻），新建、更新、排期、移动任务，常规整理直接执行并简明汇报；禁止删除任务。";
+const FOLLOW_UP_INSTRUCTIONS: &str = "本会话由 Supervisor 派发。有阶段性进展时用 follow_up_report 汇报一句（kind 为 progress）；需要用户决定时汇报问题（kind 为 question），然后停下；做完或做不下去时汇报结果和证据（kind 为 result）。";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ToolScope {
     Session,
     Board,
+    FollowUp,
 }
 
 impl ToolScope {
     fn from_arg(scope: Option<&str>) -> Self {
         match scope {
             Some("board") => Self::Board,
+            Some("followUp") => Self::FollowUp,
             _ => Self::Session,
+        }
+    }
+
+    /// 会话里看到的 MCP 服务名；同一会话可以同时拿到看板和汇报工具，名字要分开。
+    fn server_name(self) -> &'static str {
+        match self {
+            Self::Session | Self::Board => "aaw-task-board",
+            Self::FollowUp => "aaw-supervisor",
         }
     }
 
@@ -40,6 +50,7 @@ impl ToolScope {
         match self {
             Self::Session => SESSION_INSTRUCTIONS,
             Self::Board => BOARD_INSTRUCTIONS,
+            Self::FollowUp => FOLLOW_UP_INSTRUCTIONS,
         }
     }
 }
@@ -113,13 +124,10 @@ pub async fn task_board_tools_bind(
         }
     };
     let token = random_id(32)?;
-    inner
-        .tokens
-        .lock()
-        .await
-        .insert(token.clone(), ToolScope::from_arg(scope.as_deref()));
+    let scope = ToolScope::from_arg(scope.as_deref());
+    inner.tokens.lock().await.insert(token.clone(), scope);
     Ok(TaskBoardToolsEndpoint {
-        name: SERVER_NAME.into(),
+        name: scope.server_name().into(),
         url,
         token,
     })
@@ -251,7 +259,7 @@ fn respond(request: &Value, scope: ToolScope) -> Step {
                 "protocolVersion": negotiate_protocol_version(requested)
                     .unwrap_or_else(|_| FALLBACK_PROTOCOL_VERSION.into()),
                 "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": SERVER_NAME, "version": "1.0"},
+                "serverInfo": {"name": scope.server_name(), "version": "1.0"},
                 "instructions": scope.instructions(),
             })
         }
@@ -283,7 +291,8 @@ fn respond(request: &Value, scope: ToolScope) -> Step {
 fn tools(scope: ToolScope) -> Vec<Value> {
     match scope {
         ToolScope::Session => session_tools(),
-        ToolScope::Board => board_tools(),
+        ToolScope::Board => [board_tools(), follow_up_tools()].concat(),
+        ToolScope::FollowUp => vec![report_tool()],
     }
 }
 
@@ -495,7 +504,7 @@ fn board_tools() -> Vec<Value> {
         }),
         json!({
             "name": "board_dispatch_task",
-            "description": "把指定任务新建会话派给项目 Agent 处理（与看板上点「新建会话处理」相同）。批量派发或任务未挂项目时应先请用户确认。",
+            "description": "把指定任务交给 Agent 做：用任务的标题、备注和项目生成跟进项，等用户点「开始」后执行。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -506,6 +515,100 @@ fn board_tools() -> Vec<Value> {
             },
         }),
     ]
+}
+
+/// Supervisor 的对话用的跟进项工具。没有派发工具：开始只能由人点。
+fn follow_up_tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "session_find",
+            "description": "按内容查找过去的会话（标题、说过的话、改过的文件），返回命中片段和能不能接着用的依据。安排工作前先查。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "空格分开的关键词，挑这件事特有的词，例如功能名、报错、文件名；命中的词越多越靠前。留空时按最近活动列出"},
+                    "project": {"type": "string", "description": "只找某个项目：路径或名称；留空找全部项目"},
+                    "limit": {"type": "integer", "description": "最多返回条数（默认 8，上限 20）"},
+                },
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "follow_up_list",
+            "description": "列出跟进项：名称、状态、项目、最新进展或结果。回答「手上有什么、做到哪了」之前先调用。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "group": {"type": "string", "enum": ["open", "need", "active", "done", "all"], "description": "open 没结束的（默认），need 需要用户处理的，active 运行和排队中的，done 已结束的"},
+                },
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "follow_up_get",
+            "description": "查看一条跟进项的目标、完成标准、结果、证据和全过程。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "跟进项 ID"},
+                },
+                "required": ["id"],
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "follow_up_propose",
+            "description": "把用户交代的一件事整理成跟进项，等用户确认。只是建议，不会开始执行。不相干的事分开建。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "名称，一句话"},
+                    "goal": {"type": "string", "description": "目标：一两句话写做成什么样，不超过 80 字，不写代码现状和做法。用户据此确认，执行的会话也会收到"},
+                    "criteria": {"type": "string", "description": "完成标准：怎样算做完，要能检验；最多三条，每条一行、一句短话，不编号，不重复目标"},
+                    "project": {"type": "string", "description": "在哪个项目做：项目路径或名称；判断不出时留空并询问用户"},
+                    "reason": {"type": "string", "description": "安排有讲究时说明原因，一句话；不言自明的不写（可选）"},
+                    "request": {"type": "string", "description": "用户的原话"},
+                    "sessionId": {"type": "string", "description": "接着用哪个旧会话，来自 session_find；留空则新建会话"},
+                    "taskId": {"type": "string", "description": "对应的看板任务 ID（可选）"},
+                },
+                "required": ["title", "goal", "criteria", "request"],
+            },
+        }),
+        json!({
+            "name": "follow_up_update",
+            "description": "修改还没确认的跟进项，未传的字段不变。用户已经确认的不能改。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "跟进项 ID"},
+                    "title": {"type": "string", "description": "名称"},
+                    "goal": {"type": "string", "description": "目标，一两句话，不超过 80 字"},
+                    "criteria": {"type": "string", "description": "完成标准，最多三条，每条一行"},
+                    "project": {"type": "string", "description": "项目路径或名称"},
+                    "reason": {"type": "string", "description": "安排理由"},
+                    "sessionId": {"type": "string", "description": "改为接着用哪个旧会话，来自 session_find；传 none 改成新建会话"},
+                },
+                "required": ["id"],
+            },
+        }),
+    ]
+}
+
+/// 派发出去的会话用它汇报。
+fn report_tool() -> Value {
+    json!({
+        "name": "follow_up_report",
+        "description": "向用户汇报这件事的进展或结果。用户不打开会话也能看到，所以写清楚做了什么、结论是什么。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["progress", "question", "result"], "description": "progress 阶段进展；question 要用户决定或补充才能继续，汇报后停下等回复；result 做完了，或做不下去了"},
+                "text": {"type": "string", "description": "进展和结果写一句话，不写文件名和命令；提问时写清问题和选项"},
+                "evidence": {"type": "string", "description": "结果的依据，一两句话，例如跑了哪些测试、结果如何（可选）"},
+            },
+            "required": ["kind", "text"],
+        },
+    })
 }
 
 fn tool_result(id: Value, text: &str, is_error: bool) -> Value {
@@ -595,8 +698,29 @@ mod tests {
                 "board_update_task",
                 "board_move_task",
                 "board_dispatch_task",
+                "session_find",
+                "follow_up_list",
+                "follow_up_get",
+                "follow_up_propose",
+                "follow_up_update",
             ]
         );
+    }
+
+    #[test]
+    fn dispatched_sessions_can_only_report() {
+        let listed = reply(
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            ToolScope::from_arg(Some("followUp")),
+        );
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], "follow_up_report");
+        let started = reply(
+            json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}),
+            ToolScope::FollowUp,
+        );
+        assert_eq!(started["result"]["serverInfo"]["name"], "aaw-supervisor");
     }
 
     #[test]

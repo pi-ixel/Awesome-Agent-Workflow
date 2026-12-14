@@ -452,7 +452,7 @@ export function formatSessionOverview(
     : "未打开/空闲";
   const blocker = liveBlockerNote(live);
   const header = [
-    `### [${session.sessionId}] ${session.title}`,
+    `### ${session.title} [${session.sessionId}]`,
     `项目：${projectName} | 状态：${statusText}${session.linkedTaskIds.length ? ` | 关联任务：${session.linkedTaskIds.join(", ")}` : " | 未关联任务"}${overview.found ? ` | 共 ${overview.totalTurns} 轮` : ""}`,
     ...(blocker ? [`卡点提示：${blocker}`] : []),
   ];

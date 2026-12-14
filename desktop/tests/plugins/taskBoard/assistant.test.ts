@@ -1,3 +1,4 @@
+import { friendlyWorkflowTool } from "../../../src/plugins/project/conversation/ui/OrdinaryToolCallCard.tsx";
 import { expect, it, vi } from "vitest";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
 import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
@@ -69,12 +70,13 @@ function createMockProject(options?: {
   };
 }
 
-it("全局看板工具：查询、新建、更新、移动与代派均生效并触发变更通知", async () => {
+it("全局看板工具：查询、新建、更新、移动与交给 Supervisor 均生效并触发变更通知", async () => {
   const board = createBoard({
     read: () => null,
     write: () => Promise.resolve(),
   });
-  const dispatch = vi.fn(async () => {});
+  const handOver = vi.fn(async () => {});
+  const runFollowUpTool = vi.fn(() => Promise.resolve("共 0 条跟进项。"));
   const mutated: string[] = [];
   const { project } = createMockProject({
     activityEntries: {
@@ -90,7 +92,8 @@ it("全局看板工具：查询、新建、更新、移动与代派均生效并�
   const caps = createBoardCapabilities({
     board,
     project,
-    dispatch,
+    handOver,
+    runFollowUpTool,
     now: () => new Date(2026, 11, 2),
     onMutated: (ids) => mutated.push(...ids),
   });
@@ -138,18 +141,26 @@ it("全局看板工具：查询、新建、更新、移动与代派均生效并�
   await caps.run("board_move_task", { taskId: id, column: "done" });
   expect(board.store.getState().tasks[0]!.column).toBe("done");
 
-  // 代派 Agent
-  await caps.run("board_dispatch_task", { taskId: id });
-  expect(dispatch).toHaveBeenCalledWith(id, undefined);
+  // 交给 Supervisor：只生成等用户确认的跟进项
+  expect(await caps.run("board_dispatch_task", { taskId: id })).toContain(
+    "等用户点「开始」",
+  );
+  expect(handOver).toHaveBeenCalledWith(id, undefined);
 
-  // 未挂项目任务直接派发会要求指定项目
+  // 未挂项目的任务也能整理，项目留给用户选
   const unlinkedId = await board.create({ title: "无项目任务" });
-  await expect(
-    caps.run("board_dispatch_task", { taskId: unlinkedId }),
-  ).rejects.toThrow("未挂项目");
+  expect(
+    await caps.run("board_dispatch_task", { taskId: unlinkedId }),
+  ).toContain("还没有项目");
+
+  // 跟进项工具转给 Supervisor
+  expect(await caps.run("follow_up_list", { group: "open" })).toContain("0 条");
+  expect(runFollowUpTool).toHaveBeenCalledWith("follow_up_list", {
+    group: "open",
+  });
 });
 
-it("事务助理会话：懒启动、跳过单任务 MCP 重复挂载，并支持单轮批次撤销", async () => {
+it("Supervisor 的对话：懒启动、跳过单任务 MCP 重复挂载，并支持单轮批次撤销", async () => {
   const board = createBoard({
     read: () => null,
     write: () => Promise.resolve(),
@@ -180,7 +191,7 @@ it("事务助理会话：懒启动、跳过单任务 MCP 重复挂载，并支�
   const caps = createBoardCapabilities({
     board,
     project,
-    dispatch: () => Promise.resolve(),
+    handOver: () => Promise.resolve(),
     onMutated: (ids) => mutationSink.current?.(ids),
   });
   const tools = createAgentTools(board, host, caps);
@@ -195,7 +206,7 @@ it("事务助理会话：懒启动、跳过单任务 MCP 重复挂载，并支�
 
   await assistant.send("帮我记两条待办");
   expect(openPluginSession).toHaveBeenCalledWith(
-    expect.objectContaining({ ephemeral: true, title: "事务助理" }),
+    expect.objectContaining({ ephemeral: true, title: "Supervisor" }),
   );
   expect(send).toHaveBeenCalledTimes(1);
 
@@ -458,7 +469,7 @@ it("只读会话感知工具：支持发现会话与三层检视（内存+快照
   const caps = createBoardCapabilities({
     board,
     project,
-    dispatch: vi.fn(async () => {}),
+    handOver: vi.fn(async () => {}),
     inspectSessionSnapshot,
   });
 
@@ -496,4 +507,18 @@ it("只读会话感知工具：支持发现会话与三层检视（内存+快照
   });
   expect(search).toContain("edit src/auth.ts");
   expect(search).not.toContain("顺便切回 main 分支");
+});
+
+it("工具行的摘要被截断时不露出原始 JSON", () => {
+  const summaryOf = (resultSummary: string) =>
+    friendlyWorkflowTool({
+      title: "aaw-task-board_follow_up_get",
+      toolName: undefined,
+      rawInput: {},
+      resultSummary,
+    })?.summary;
+  expect(summaryOf('{"output":"名称：升级依赖\\nID：follow-1\\n状态：运')).toBe(
+    "名称：升级依赖",
+  );
+  expect(summaryOf('{"output":"共 1 条"}')).toBe("共 1 条");
 });

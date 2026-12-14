@@ -319,6 +319,15 @@ if (params.get("filter") === "site")
 if (params.get("assistant") === "1")
   board.store.setState({ assistantOpen: true });
 
+if (!params.has("empty"))
+  board.store.setState({
+    followUps: {
+      e: { id: "follow-e", label: "等你处理", isOpen: true },
+      g: { id: "follow-g", label: "待你验收", isOpen: true },
+      h: { id: "follow-h", label: "已完成", isOpen: false },
+    },
+  });
+
 createRoot(document.getElementById("root")!).render(
   <div className="flex h-dvh bg-base text-ink">
     <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-sidebar">
@@ -329,6 +338,20 @@ createRoot(document.getElementById("root")!).render(
         board={board}
         project={project}
         assistant={assistant}
+        supervisor={{
+          handOver: (taskId) => {
+            board.store.setState(({ followUps }) => ({
+              followUps: {
+                ...followUps,
+                [taskId]: { id: taskId, label: "等你确认", isOpen: true },
+              },
+            }));
+            return Promise.resolve();
+          },
+          openFollowUp: (id) => {
+            sent.push({ followUp: id });
+          },
+        }}
         dispatch={(taskId, workspacePath) => {
           const task = board.store
             .getState()

@@ -32,6 +32,7 @@ const plugins = [
   "remoteProject",
   "scheduledTasks",
   "taskBoard",
+  "supervisor",
   "visual",
 ] as const;
 const uiOwners = [
@@ -252,7 +253,13 @@ it("keeps plugin names and dependency relations aligned with their production ow
     }
   }
   const optional = [
-    ["office", "批注写入会话输入框", "project", "src/plugins/office/ui/workbench.tsx", "ctx.project.drafts.composer.prefill"],
+    [
+      "office",
+      "批注写入会话输入框",
+      "project",
+      "src/plugins/office/ui/workbench.tsx",
+      "ctx.project.drafts.composer.prefill",
+    ],
     [
       "trace",
       "绑定会话身份与轮末通知",
@@ -282,7 +289,14 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "project.projects.workspace.getState()",
     ],
     ...(
-      ["browser", "remoteProject", "taskBoard", "visual", "workflow"] as const
+      [
+        "browser",
+        "remoteProject",
+        "taskBoard",
+        "supervisor",
+        "visual",
+        "workflow",
+      ] as const
     ).map(
       (owner) =>
         [
@@ -569,7 +583,10 @@ it("keeps plugin names and dependency relations aligned with their production ow
     async (context) => {
       await installDesktopWorkbench(context);
       for (const name of plugins.filter(
-        (item) => item !== "scheduledTasks" && item !== "taskBoard",
+        (item) =>
+          item !== "scheduledTasks" &&
+          item !== "taskBoard" &&
+          item !== "supervisor",
       ))
         expect(context.get(name), name).toBeDefined();
       expect(
@@ -607,13 +624,20 @@ it("keeps plugin names and dependency relations aligned with their production ow
     );
     expect(rail.map(({ id }) => id)).toEqual([
       "project-tree",
+      "supervisor",
       "workflow",
       "task-board",
       "scheduled-tasks",
       "plugin-management",
     ]);
     expect(rail.filter(({ WorkArea }) => WorkArea).map(({ id }) => id)).toEqual(
-      ["workflow", "task-board", "scheduled-tasks", "plugin-management"],
+      [
+        "supervisor",
+        "workflow",
+        "task-board",
+        "scheduled-tasks",
+        "plugin-management",
+      ],
     );
     expect(
       view.sidebar.filter((entry) => entry.default).map(({ id }) => id),

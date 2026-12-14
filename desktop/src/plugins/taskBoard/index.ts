@@ -15,6 +15,7 @@ import {
 import { KanbanIcon } from "../../shared/ui/icons.tsx";
 import activeTaskBoardIcon from "../../shared/assets/activity-rail/task-board.webp";
 import {
+  assistantWidthBounds,
   createBoard,
   parseView,
   sameLink,
@@ -32,6 +33,8 @@ import { createAgentTools } from "./agent/agentTools.ts";
 import { createBoardCapabilities } from "./assistant/capabilities.ts";
 import { createAssistantController } from "./assistant/session.ts";
 import type { TaskBoardService } from "./service.ts";
+import type { SupervisorChatProps, TaskSupervisor } from "./types.ts";
+import { AssistantPane } from "./assistant/AssistantPane.tsx";
 import type { SessionTurnEvent } from "../project/service.ts";
 import { BoardSidebar, BoardWorkspace } from "./ui/BoardViews.tsx";
 
@@ -158,18 +161,38 @@ export function apply(ctx: Context) {
     }
   };
 
-  // 给 Agent 的任务工具：普通会话拿单任务 MCP，事务助理（及未来全职管家）拿全局看板 MCP。
+  // 给 Agent 的任务工具：普通会话拿单任务 MCP，Supervisor 的对话拿全局看板 MCP。
   const toolsHost = host.taskBoardTools;
+  // Supervisor 插件在看板之后装配，接上之前看板照常用。
+  let supervisor: TaskSupervisor | undefined;
+  const connected = () => {
+    if (!supervisor) throw new Error("Supervisor 当前不可用");
+    return supervisor;
+  };
+  const supervisorActions = {
+    handOver: async (taskId: string, path?: string) =>
+      connected().handOver(taskId, path),
+    openFollowUp: (id: string) => connected().openFollowUp(id),
+  };
   const mutationSink: { current?: (ids: readonly string[]) => void } = {};
   const capabilities = createBoardCapabilities({
     board,
     project,
-    dispatch,
+    handOver: supervisorActions.handOver,
+    runFollowUpTool: async (toolName, args) =>
+      connected().runTool(toolName, args),
+    findSession: (sessionId) =>
+      supervisor?.findSession?.(sessionId) ?? Promise.resolve(undefined),
     inspectSessionSnapshot: toolsHost?.inspectSessionSnapshot,
     onMutated: (ids) => mutationSink.current?.(ids),
   });
   const tools = toolsHost
-    ? createAgentTools(board, toolsHost, capabilities)
+    ? createAgentTools(
+        board,
+        toolsHost,
+        capabilities,
+        (session) => supervisor?.ownsSession(session) ?? false,
+      )
     : undefined;
   const assistant = createAssistantController({
     board,
@@ -190,6 +213,35 @@ export function apply(ctx: Context) {
     dispatch,
     openSession,
     bindBoardTools: tools?.bindBoardTools,
+    bindFollowUpTools: tools?.bindFollowUpTools,
+    SupervisorChat: ({
+      title,
+      width,
+      onWidthChange,
+      onClose,
+    }: SupervisorChatProps) =>
+      createElement(AssistantPane, {
+        board,
+        assistant,
+        project,
+        title,
+        width: width ?? assistantWidthBounds.default,
+        onWidthChange,
+        onClose,
+      }),
+    attachSupervisor(next) {
+      if (supervisor) throw new Error("看板已经接上 Supervisor");
+      supervisor = next;
+      const sync = () =>
+        board.store.setState({ followUps: next.followUps.getState() });
+      const stop = next.followUps.subscribe(sync);
+      sync();
+      return () => {
+        stop();
+        supervisor = undefined;
+        board.store.setState({ followUps: {} });
+      };
+    },
   } satisfies TaskBoardService);
 
   if (tools) {
@@ -211,7 +263,7 @@ export function apply(ctx: Context) {
             id: "aaw-task-board",
             name: "任务看板",
             description:
-              "查看、记录、排期会话关联的任务，标记完成，帮用户记新待办；事务助理会话改用整个看板的工具。",
+              "查看、记录、排期会话关联的任务，标记完成，帮用户记新待办；Supervisor 的对话改用整个看板的工具。",
             scope: "支持 HTTP MCP 的 Desktop 会话",
             probe: { transport: "http", acquire: tools.probeServer },
           }),
@@ -247,6 +299,7 @@ export function apply(ctx: Context) {
           dispatch,
           openSession,
           assistant,
+          supervisor: supervisorActions,
         }),
       unread: {
         getCount: attentionCount,
@@ -262,6 +315,12 @@ export function apply(ctx: Context) {
         },
       },
     }),
+  );
+
+  // 切换 Agent 会收掉对话所在的会话：重新开始，下一句话在新 Agent 上接着说。
+  ctx.effect(
+    () => agents.subscribeSelection(() => void assistant.reset()),
+    "taskBoard:agent-selection",
   );
 
   // 关联会话开始一轮时，待办任务进入进行中；已完成的不因接着聊而退回。
@@ -281,6 +340,7 @@ export function apply(ctx: Context) {
       );
       // 普通方式打开的会话由应用自己提醒，避免同一轮弹两次。
       if (lookup(link)?.externallyManaged !== true) return;
+      if (supervisor?.ownsSession(link)) return;
       const task = board.store
         .getState()
         .tasks.find((item) =>

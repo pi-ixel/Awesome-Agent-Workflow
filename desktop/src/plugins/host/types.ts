@@ -32,6 +32,7 @@ export type {
   GitChange,
   GitSnapshot,
   GitDiff,
+  GitCommit,
   GitHost,
 } from "./filesystem/types.ts";
 
@@ -554,7 +555,7 @@ export interface TaskBoardToolCall {
   readonly arguments: Readonly<Record<string, unknown>>;
 }
 
-export type TaskBoardToolScope = "session" | "board";
+export type TaskBoardToolScope = "session" | "board" | "followUp";
 
 export interface SessionSnapshotToolDigest {
   readonly title: string;
@@ -633,9 +634,33 @@ export type SessionSnapshotInspectResponse =
       readonly turns: readonly SessionSnapshotTurnDigest[];
     };
 
+/** 在本机会话记录里找会话（session_search.rs），不启动 Agent。 */
+export interface SessionSearchRequest {
+  /** 空格分开的关键词；留空时按最近活动列出。 */
+  readonly query?: string;
+  /** 归一后的项目路径。 */
+  readonly projects: readonly string[];
+  readonly sessionId?: string;
+  readonly limit?: number;
+}
+
+export interface SessionSearchHit {
+  readonly agentId: string;
+  readonly project: string;
+  readonly sessionId: string;
+  readonly title: string;
+  readonly isArchived: boolean;
+  readonly updatedAt: string | null;
+  readonly cwd: string | null;
+  readonly totalTurns: number;
+  readonly snippet: string | null;
+  readonly turn: number | null;
+  readonly editedFiles: readonly string[];
+}
+
 /** 任务看板 MCP（task_board_tools.rs）：本机端点只做传输，工具在前端执行。 */
 export interface TaskBoardToolsHost {
-  /** 为一个会话领取令牌（首次调用时启动端点）；默认 session，看板助理用 board。 */
+  /** 为一个会话领取令牌（首次调用时启动端点）；默认 session，Supervisor 的对话用 board，它派发的会话另领 followUp。 */
   bind(scope?: TaskBoardToolScope): Promise<VisualGuideEndpoint>;
   unbind(token: string): Promise<void>;
   listen(receive: (call: TaskBoardToolCall) => void): Promise<() => void>;
@@ -644,6 +669,9 @@ export interface TaskBoardToolsHost {
   readonly inspectSessionSnapshot?: (
     request: SessionSnapshotInspectRequest,
   ) => Promise<SessionSnapshotInspectResponse>;
+  readonly searchSessions?: (
+    request: SessionSearchRequest,
+  ) => Promise<readonly SessionSearchHit[]>;
 }
 
 /** 运维/远程项目 sidecar（ops_service_* / aaw://ops-service*）的受限 IPC 面。 */

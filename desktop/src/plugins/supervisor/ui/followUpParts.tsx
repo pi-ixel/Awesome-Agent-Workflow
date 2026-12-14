@@ -1,0 +1,317 @@
+/** 跟进项在卡片和详情里共用的部分：状态、摘要、操作、项目和关联。 */
+import { useEffect, useState } from "react";
+import { useStore } from "zustand";
+import { ConfirmIconAction } from "../../../shared/ui/ConfirmIconAction.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import {
+  ActionButton,
+  Badge,
+  keyboardFocusClass,
+  Listbox,
+  Spinner,
+} from "../../../shared/ui/controls.tsx";
+import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
+import {
+  BanIcon,
+  FolderGlyph,
+  KanbanIcon,
+  MessageCircleIcon,
+} from "../../../shared/ui/icons.tsx";
+import { statusText, type FollowUp } from "../followUps/state.ts";
+import { SessionPicker } from "./SessionPicker.tsx";
+import {
+  useIsReadonly,
+  useProjects,
+  useRun,
+  useSupervisor,
+} from "./supervisorHooks.ts";
+
+const iconActionClass = `rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`;
+
+/** 已经跑了多久。 */
+function Elapsed({ since }: { readonly since: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = Math.max(0, Math.floor((now - since) / 60_000));
+  return minutes < 1
+    ? "不到 1 分钟"
+    : minutes < 60
+      ? `${minutes} 分钟`
+      : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
+}
+
+export function StatusMark({ item }: { readonly item: FollowUp }) {
+  if (item.status === "running")
+    return (
+      <span
+        role="status"
+        aria-label="运行中"
+        {...hintTooltipProps("运行中")}
+        className="flex shrink-0 items-center gap-1.5 text-ui-caption text-ink-mute tabular-nums"
+      >
+        <Spinner className="ui-icon-14" />
+        {item.startedAt ? <Elapsed since={item.startedAt} /> : null}
+      </span>
+    );
+  const tone =
+    item.status === "proposed"
+      ? "info"
+      : item.status === "review"
+        ? item.result?.isReported
+          ? "ok"
+          : "warn"
+        : item.status === "attention"
+          ? item.attention === "waiting"
+            ? "warn"
+            : "danger"
+          : "neutral";
+  return (
+    <span className="shrink-0">
+      <Badge tone={tone} compact>
+        {statusText(item)}
+      </Badge>
+    </span>
+  );
+}
+
+/** 完成标准逐条列出；limit 之外的只写还有几条。 */
+export function Criteria({
+  text,
+  limit = Infinity,
+}: {
+  readonly text: string;
+  readonly limit?: number;
+}) {
+  const lines = text
+    .split("\n")
+    .map((line) => line.replace(/^\s*(?:[-*·•]|\d+[.、)])\s*/, "").trim())
+    .filter(Boolean);
+  if (lines.length < 2) return lines[0] ?? null;
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {lines.slice(0, limit).map((line, index) => (
+        <li key={index} className="flex gap-1.5">
+          <span aria-hidden="true" className="text-ink-mute">
+            ·
+          </span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{line}</span>
+        </li>
+      ))}
+      {lines.length > limit && (
+        <li className="text-ink-mute">还有 {lines.length - limit} 条</li>
+      )}
+    </ul>
+  );
+}
+
+/** 主操作：每种状态下人最可能要做的那一件事。 */
+export function PrimaryActions({ item }: { readonly item: FollowUp }) {
+  const { engine, openSession } = useSupervisor();
+  const run = useRun();
+  const isReadonly = useIsReadonly();
+  const button = (
+    label: string,
+    action: () => Promise<unknown>,
+    tone: "primary" | "secondary" = "primary",
+    disabled = false,
+  ) => (
+    <ActionButton
+      key={label}
+      tone={tone}
+      size="compact"
+      type="button"
+      disabled={disabled || isReadonly}
+      onClick={(event) => {
+        event.stopPropagation();
+        void run(action());
+      }}
+    >
+      {label}
+    </ActionButton>
+  );
+  const pause = () => button("暂停", () => engine.pause(item.id), "secondary");
+  switch (item.status) {
+    case "proposed":
+      return button(
+        "开始",
+        () => engine.start(item.id),
+        "primary",
+        !item.project,
+      );
+    case "queued":
+      return button("立即开始", () => engine.start(item.id, true), "secondary");
+    case "running":
+      return pause();
+    case "attention": {
+      const { session } = item;
+      return (
+        <>
+          {pause()}
+          {item.attention === "waiting" && session
+            ? button(item.isAsking ? "去回答" : "去处理", () =>
+                openSession(session),
+              )
+            : button(item.attention === "unsent" ? "重新发送" : "重试", () =>
+                engine.retry(item.id),
+              )}
+        </>
+      );
+    }
+    case "review": {
+      const { session } = item;
+      const isReported = item.result?.isReported === true;
+      // 没汇报就停下的，先看会话再决定算不算完成。
+      return (
+        <>
+          {button(
+            "完成",
+            () => engine.complete(item.id),
+            isReported ? "primary" : "secondary",
+          )}
+          {!isReported &&
+            session &&
+            button("打开会话", () => openSession(session))}
+        </>
+      );
+    }
+    case "paused":
+      return button("继续执行", () => engine.resume(item.id));
+    default:
+      return null;
+  }
+}
+
+export function SessionButton({ item }: { readonly item: FollowUp }) {
+  const { openSession } = useSupervisor();
+  const run = useRun();
+  const { session } = item;
+  if (!session) return null;
+  return (
+    <IconButton
+      iconSize="compact"
+      type="button"
+      aria-label="打开会话"
+      {...hintTooltipProps("打开会话")}
+      onClick={(event) => {
+        event.stopPropagation();
+        void run(openSession(session));
+      }}
+      className={iconActionClass}
+    >
+      <MessageCircleIcon className="ui-icon-14" />
+    </IconButton>
+  );
+}
+
+export function DropButton({ item }: { readonly item: FollowUp }) {
+  const { engine } = useSupervisor();
+  const run = useRun();
+  const isReadonly = useIsReadonly();
+  const [confirming, setConfirming] = useState(false);
+  if (item.status === "done") return null;
+  return (
+    <ConfirmIconAction
+      label="放弃"
+      disabled={isReadonly}
+      icon={<BanIcon className="ui-icon-14" />}
+      confirming={confirming}
+      setConfirming={setConfirming}
+      onConfirm={() => void run(engine.drop(item.id))}
+    />
+  );
+}
+
+export function ProjectTag({ path }: { readonly path: string }) {
+  const projects = useProjects();
+  return (
+    <span
+      className="inline-flex min-w-0 items-center gap-1 rounded-control bg-surface-hover px-1.5 py-0.5 text-ui-caption text-ink-soft"
+      {...hintTooltipProps(path)}
+    >
+      <FolderGlyph
+        isExpanded={false}
+        className="ui-icon-12 shrink-0 text-ink-mute"
+      />
+      <span className="min-w-0 truncate">{projects.name(path)}</span>
+    </span>
+  );
+}
+
+export function ProjectPicker({ item }: { readonly item: FollowUp }) {
+  const { engine } = useSupervisor();
+  const run = useRun();
+  const projects = useProjects();
+  const isReadonly = useIsReadonly();
+  return (
+    <div onClick={(event) => event.stopPropagation()}>
+      <Listbox
+        label="项目"
+        placeholder="选择项目"
+        value={item.project}
+        options={projects.options(item.project)}
+        disabled={isReadonly}
+        onChange={(project) =>
+          void run(engine.edit(item.id, { project }, "user"))
+        }
+      />
+    </div>
+  );
+}
+
+/** 开始前写明用哪个会话，随时能换。 */
+export function ArrangementPicker({
+  item,
+  isField,
+}: {
+  readonly item: FollowUp;
+  readonly isField?: boolean;
+}) {
+  const { engine, finder } = useSupervisor();
+  const run = useRun();
+  const isReadonly = useIsReadonly();
+  if (
+    !finder.isAvailable ||
+    item.session ||
+    (item.status !== "proposed" && item.status !== "queued")
+  )
+    return null;
+  return (
+    <SessionPicker
+      project={item.project}
+      value={item.arrangement ?? null}
+      exceptId={item.id}
+      isField={isField}
+      disabled={isReadonly}
+      onChange={(arrangement) =>
+        void run(engine.edit(item.id, { arrangement }, "user"))
+      }
+    />
+  );
+}
+
+/** 关联的待办；待办删掉后不再显示。 */
+export function TaskLink({ taskId }: { readonly taskId: string }) {
+  const { taskBoard, openTask } = useSupervisor();
+  const task = useStore(taskBoard.store, (state) =>
+    state.tasks.find((item) => item.id === taskId),
+  );
+  if (!task) return null;
+  return (
+    <IconButton
+      iconSize="compact"
+      type="button"
+      aria-label={`打开待办：${task.title}`}
+      {...hintTooltipProps(`待办：${task.title}`)}
+      onClick={(event) => {
+        event.stopPropagation();
+        openTask(taskId);
+      }}
+      className={iconActionClass}
+    >
+      <KanbanIcon className="ui-icon-14" />
+    </IconButton>
+  );
+}

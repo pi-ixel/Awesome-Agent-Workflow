@@ -1,0 +1,429 @@
+/** 跟进项详情与新建：开始前可以改，开始后只看；过程按先后列出。 */
+import { useEffect, useState, type ReactNode } from "react";
+import { useStore } from "zustand";
+import { Callout } from "../../../shared/ui/Callout.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
+import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import {
+  ActionButton,
+  Badge,
+  keyboardFocusClass,
+  Listbox,
+} from "../../../shared/ui/controls.tsx";
+import {
+  fieldSurfaceClass,
+  settingsTextareaClass,
+} from "../../../shared/ui/inputStyles.ts";
+import {
+  ChevronRightIcon,
+  MessageCircleIcon,
+  XIcon,
+} from "../../../shared/ui/icons.tsx";
+import {
+  resultText,
+  sameProject,
+  type ArrangedSession,
+  type FollowUp,
+} from "../followUps/state.ts";
+import { SessionPicker, sessionFacts } from "./SessionPicker.tsx";
+import {
+  useIsReadonly,
+  useProjects,
+  useRun,
+  useSummary,
+  useSupervisor,
+} from "./supervisorHooks.ts";
+import {
+  ArrangementPicker,
+  Criteria,
+  DropButton,
+  PrimaryActions,
+  ProjectPicker,
+  ProjectTag,
+  StatusMark,
+} from "./followUpParts.tsx";
+
+const fieldLabelClass = "text-ui-sm font-medium text-ink-soft";
+
+/** 当天只写时刻，隔天的带上日期。 */
+const time = (at: number) => {
+  const date = new Date(at);
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString("zh-CN", { hour12: false })
+    : date.toLocaleString("zh-CN", {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      });
+};
+
+interface Draft {
+  readonly title?: string;
+  readonly goal?: string;
+  readonly criteria?: string;
+}
+
+export function FollowUpDetail({
+  item,
+}: {
+  readonly item: FollowUp | undefined;
+}) {
+  const { store, engine, finder } = useSupervisor();
+  const run = useRun();
+  const projects = useProjects();
+  const isReadonly = useIsReadonly();
+  const error = useStore(store, (state) => state.error);
+  // 只记人改过的字段：详情开着时 Supervisor 改了别的，不会被旧内容盖掉。
+  const [draft, setDraft] = useState<Draft>({});
+  const [project, setProject] = useState(
+    () => store.getState().handed?.project ?? null,
+  );
+  const [arrangement, setArrangement] = useState(
+    () => store.getState().handed?.session ?? null,
+  );
+  const [isCreating, setCreating] = useState(false);
+  const canEdit =
+    !isReadonly &&
+    (!item || item.status === "proposed" || item.status === "queued");
+  const title = draft.title ?? item?.title ?? "";
+
+  const save = () => {
+    if (!item || !canEdit || !Object.keys(draft).length) return;
+    void run(engine.edit(item.id, draft, "user")).then((isSaved) => {
+      // 存好后以记录为准；没存下的留在输入框里。
+      if (isSaved) setDraft((current) => (current === draft ? {} : current));
+    });
+  };
+  const close = () => {
+    save();
+    store.setState({ detail: null, handed: null, error: "" });
+  };
+  const create = async (isStarting: boolean) => {
+    setCreating(true);
+    let id = "";
+    const isSaved = await run(
+      engine
+        .create({ ...draft, title, project, arrangement }, "user")
+        .then((created) => {
+          id = created;
+        }),
+    );
+    if (isSaved) {
+      store.setState({ detail: null, handed: null });
+      if (isStarting) void run(engine.start(id));
+    } else setCreating(false);
+  };
+
+  const textField = (
+    key: "goal" | "criteria",
+    label: string,
+    placeholder: string,
+  ) => (
+    <Field label={label}>
+      <textarea
+        aria-label={label}
+        value={draft[key] ?? item?.[key] ?? ""}
+        placeholder={placeholder}
+        onChange={(event) =>
+          setDraft({ ...draft, [key]: event.currentTarget.value })
+        }
+        // 随内容长高，不用在小框里滚动。
+        className={`${settingsTextareaClass} field-sizing-content max-h-72`}
+      />
+    </Field>
+  );
+
+  return (
+    <ModalShell label="跟进项详情" size="form" onDismiss={close}>
+      <div className="flex min-h-0 flex-col" onBlur={save}>
+        <header className="flex shrink-0 items-center gap-2 px-6 pt-5 pb-4">
+          <h2 className="min-w-0 truncate text-ui-lg font-semibold text-ink">
+            {item ? "跟进项" : "新建跟进项"}
+          </h2>
+          {item && <StatusMark item={item} />}
+          <div className="ml-auto flex items-center gap-1">
+            {item && <DropButton item={item} />}
+            <IconButton
+              iconSize="dialog"
+              type="button"
+              aria-label="关闭"
+              autoFocus={Boolean(item)}
+              onClick={close}
+              className={`flex items-center justify-center rounded-pill text-ink-mute hover:bg-surface-hover hover:text-ink ${keyboardFocusClass}`}
+            >
+              <XIcon className="ui-icon-16" />
+            </IconButton>
+          </div>
+        </header>
+        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-6 pb-5">
+          {error && (
+            <Callout
+              tone="danger"
+              title={error}
+              onDismiss={() => store.setState({ error: "" })}
+            />
+          )}
+          {canEdit ? (
+            <>
+              <Field label="名称">
+                <input
+                  aria-label="名称"
+                  autoFocus={!item}
+                  value={title}
+                  placeholder="一句话说明要做什么"
+                  onChange={(event) =>
+                    setDraft({ ...draft, title: event.currentTarget.value })
+                  }
+                  className={`${fieldSurfaceClass} block min-h-8 w-full px-2.5 text-ui-base font-medium`}
+                />
+              </Field>
+              {textField("goal", "目标", "一两句话说清要做成什么样")}
+              {textField(
+                "criteria",
+                "完成标准",
+                "例如：登录测试通过，每条一行",
+              )}
+              <div className="flex items-center gap-2.5">
+                <span className={fieldLabelClass}>项目</span>
+                {!item ? (
+                  <Listbox
+                    label="项目"
+                    placeholder="选择项目"
+                    value={project}
+                    options={projects.options(project)}
+                    onChange={(path) => {
+                      setProject(path);
+                      // 旧会话只能在它自己的项目里接着用。
+                      if (
+                        !sameProject(arrangement?.workspacePath ?? null, path)
+                      )
+                        setArrangement(null);
+                    }}
+                  />
+                ) : item.session && item.project ? (
+                  <ProjectTag path={item.project} />
+                ) : (
+                  <ProjectPicker item={item} />
+                )}
+              </div>
+              {!item && finder.isAvailable && (
+                <ArrangementField>
+                  <SessionPicker
+                    isField
+                    project={project}
+                    value={arrangement}
+                    onChange={(session) => {
+                      setArrangement(session);
+                      if (session) setProject(session.workspacePath);
+                    }}
+                  />
+                  {arrangement && <ArrangedFacts session={arrangement} />}
+                </ArrangementField>
+              )}
+              {item && !item.session && <Arrangement item={item} />}
+            </>
+          ) : (
+            item && (
+              <>
+                <p className="text-ui-base font-semibold text-ink">
+                  {item.title}
+                </p>
+                <Situation item={item} />
+                {item.goal && item.goal !== item.title && (
+                  <Field label="目标">
+                    <ReadText>{item.goal}</ReadText>
+                  </Field>
+                )}
+                {item.criteria && (
+                  <Field label="完成标准">
+                    <ReadText>
+                      <Criteria text={item.criteria} />
+                    </ReadText>
+                  </Field>
+                )}
+              </>
+            )
+          )}
+          {item && canEdit && item.status === "queued" && (
+            <Situation item={item} />
+          )}
+          {item && <History item={item} />}
+        </div>
+        {item?.status !== "done" && (
+          <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-6 py-3">
+            {item ? (
+              <PrimaryActions item={item} />
+            ) : (
+              <>
+                <ActionButton
+                  tone="secondary"
+                  size="compact"
+                  type="button"
+                  disabled={!title.trim() || isReadonly || isCreating}
+                  onClick={() => void create(false)}
+                >
+                  创建
+                </ActionButton>
+                <ActionButton
+                  tone="primary"
+                  size="compact"
+                  type="button"
+                  disabled={
+                    !title.trim() || !project || isReadonly || isCreating
+                  }
+                  onClick={() => void create(true)}
+                >
+                  创建并开始
+                </ActionButton>
+              </>
+            )}
+          </footer>
+        )}
+      </div>
+    </ModalShell>
+  );
+}
+
+/** 现在的情况：验收时先看结果和证据。 */
+function Situation({ item }: { readonly item: FollowUp }) {
+  const summary = useSummary(item);
+  const evidence = item.result?.evidence;
+  return (
+    <>
+      {summary.text && (
+        <Field label={summary.label}>
+          <ReadText>{summary.text}</ReadText>
+        </Field>
+      )}
+      {evidence && (
+        <Field label="证据">
+          <ReadText>{evidence}</ReadText>
+        </Field>
+      )}
+    </>
+  );
+}
+
+/** 开始前：用哪个会话、为什么，以及它现在的情况。 */
+function Arrangement({ item }: { readonly item: FollowUp }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <ArrangementField>
+        <ArrangementPicker item={item} isField />
+        {item.arrangement && <ArrangedFacts session={item.arrangement} />}
+      </ArrangementField>
+      {item.note && <ReadText>{item.note}</ReadText>}
+      {item.reason && <ReadText>{item.reason}</ReadText>}
+    </div>
+  );
+}
+
+const ArrangementField = ({ children }: { readonly children: ReactNode }) => (
+  <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+    <span className={fieldLabelClass}>安排</span>
+    {children}
+  </div>
+);
+
+function ArrangedFacts({ session }: { readonly session: ArrangedSession }) {
+  const { finder } = useSupervisor();
+  const { sessionId, workspacePath } = session;
+  const [facts, setFacts] = useState("");
+  useEffect(() => {
+    let isCurrent = true;
+    void finder.get(sessionId, { workspacePath }).then(
+      (found) => {
+        if (isCurrent) setFacts(found ? sessionFacts(found).join(" · ") : "");
+      },
+      () => {},
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [finder, sessionId, workspacePath]);
+  return facts ? (
+    <span className="text-ui-caption text-ink-mute tabular-nums">{facts}</span>
+  ) : null;
+}
+
+/** 来由、会话和过程。 */
+function History({ item }: { readonly item: FollowUp }) {
+  const { openSession } = useSupervisor();
+  const run = useRun();
+  const projects = useProjects();
+  const { session } = item;
+  return (
+    <>
+      <Field label="来由">
+        <ReadText>
+          {item.origin}
+          {item.session && item.reason && `\n${item.reason}`}
+        </ReadText>
+      </Field>
+      {session && (
+        <Field label="会话">
+          <NavigationRow
+            onClick={() => void run(openSession(session))}
+            className="rounded-panel border border-line"
+          >
+            <MessageCircleIcon className="ui-icon-16 shrink-0 text-ink-mute" />
+            <span className="min-w-0 flex-1 truncate text-ui-base">
+              {item.arrangement?.title ?? item.title}
+            </span>
+            <span className="text-ui-caption text-ink-mute">
+              {projects.name(session.workspacePath)}
+            </span>
+            <ChevronRightIcon className="ui-icon-14 text-ink-mute" />
+          </NavigationRow>
+        </Field>
+      )}
+      <Field label="过程">
+        <ol className="flex flex-col gap-1.5 border-l border-line pl-3 text-ui-sm">
+          {item.trace.map((entry, index) => (
+            <li key={index} className="flex items-baseline gap-2">
+              <span className="shrink-0 text-ui-caption text-ink-mute tabular-nums">
+                {time(entry.at)}
+              </span>
+              <span className="min-w-0 [overflow-wrap:anywhere] text-ink-soft">
+                {/* 结果和证据已经写在上面，不重复。 */}
+                {item.result?.isReported &&
+                entry.text === resultText(item.result)
+                  ? "汇报结果"
+                  : entry.text}
+              </span>
+              {entry.isIntervention && (
+                <span className="shrink-0">
+                  <Badge compact>介入</Badge>
+                </span>
+              )}
+            </li>
+          ))}
+        </ol>
+      </Field>
+    </>
+  );
+}
+
+function Field({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div>
+      <div className={`mb-1.5 ${fieldLabelClass}`}>{label}</div>
+      {children}
+    </div>
+  );
+}
+
+const ReadText = ({ children }: { readonly children: ReactNode }) => (
+  <div className="text-ui-base whitespace-pre-line text-ink [overflow-wrap:anywhere]">
+    {children}
+  </div>
+);

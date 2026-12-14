@@ -1,0 +1,486 @@
+/**
+ * 跟进项：Supervisor 手上每件事的记录，应用级保存，与看板待办分开，互相只存关联。
+ *
+ * - 先写盘再更新界面，逐个排队执行：写盘失败时这次改动不生效，不用回滚；
+ * - 会话已经发生的变化是事实，写盘失败也照样显示，下次保存时一起写入；
+ * - 过程记录只追加。
+ */
+import { createStore } from "zustand/vanilla";
+import { pathKey } from "../../../shared/panelPaths.ts";
+
+export type FollowUpStatus =
+  /** 已整理好，等人点「开始」。 */
+  | "proposed"
+  /** 已确认，同项目还有别的工作在进行。 */
+  | "queued"
+  | "running"
+  /** 会话在等授权或回答、出错，或内容没有发出。 */
+  | "attention"
+  /** 会话停下了，等人看结果。 */
+  | "review"
+  | "paused"
+  | "done";
+
+export type Attention = "waiting" | "failed" | "unsent";
+
+/** 这条记录由谁产生：Supervisor、人、会话、程序。 */
+export type TraceKind = "supervisor" | "user" | "session" | "system";
+
+export interface TraceEntry {
+  readonly at: number;
+  readonly kind: TraceKind;
+  readonly text: string;
+  /** 派发之后人插手：停止、追加消息、暂停、改内容。只记事实。 */
+  readonly isIntervention?: true;
+}
+
+export interface FollowUpSession {
+  readonly workspacePath: string;
+  readonly agentKey: string;
+  readonly agentId: string;
+  readonly sessionId: string;
+}
+
+/** 安排来接着做这件事的旧会话。 */
+export interface ArrangedSession {
+  readonly workspacePath: string;
+  readonly agentId: string;
+  readonly sessionId: string;
+  readonly title: string;
+  /** 安排时它最后活动的时间。 */
+  readonly updatedAt?: number;
+}
+
+export interface FollowUpResult {
+  readonly text: string;
+  readonly evidence?: string;
+  /** 会话用工具汇报的；否则取自最后一条回复。 */
+  readonly isReported: boolean;
+}
+
+/** 过程里记下的一次结果汇报。 */
+export const resultText = ({
+  text,
+  evidence,
+}: Pick<FollowUpResult, "text" | "evidence">) =>
+  `汇报结果：${text}${evidence ? `；${evidence}` : ""}`;
+
+export interface FollowUp {
+  readonly id: string;
+  readonly title: string;
+  readonly goal: string;
+  readonly criteria: string;
+  readonly project: string | null;
+  /** 为什么这么安排。 */
+  readonly reason: string;
+  /** 接着用哪个旧会话；没有时新建。 */
+  readonly arrangement?: ArrangedSession;
+  /** 由什么引起，如人当时说的话。 */
+  readonly origin: string;
+  readonly taskId: string | null;
+  readonly status: FollowUpStatus;
+  readonly attention?: Attention;
+  /** 会话问了要你决定的事，内容在 note；它停下后等你回复。 */
+  readonly isAsking?: true;
+  /** 应用退出时中断：继续或放弃之前仍占着项目。 */
+  readonly isInterrupted?: true;
+  readonly outcome?: "completed" | "dropped";
+  /** 会话汇报的进展，或出错、没发出、没能接着用旧会话的原因。 */
+  readonly note: string;
+  readonly result?: FollowUpResult;
+  /** 授权依据：人点「开始」时确认的内容。 */
+  readonly approved?: {
+    readonly at: number;
+    readonly goal: string;
+    readonly criteria: string;
+  };
+  readonly session?: FollowUpSession;
+  /** 目标已经发到会话里；没发过时重试发的是完整内容。 */
+  readonly isSent?: true;
+  /** 这次开始运行的时间。 */
+  readonly startedAt?: number;
+  /** 开始排队的时间，先排的先开始。 */
+  readonly queuedAt?: number;
+  readonly trace: readonly TraceEntry[];
+  readonly createdAt: number;
+}
+
+export interface FollowUpData {
+  readonly version: 1;
+  readonly items: readonly FollowUp[];
+}
+
+export type FollowUpGroup = "need" | "active" | "done";
+
+export const groupOf = ({ status }: Pick<FollowUp, "status">): FollowUpGroup =>
+  status === "done"
+    ? "done"
+    : status === "running" || status === "queued"
+      ? "active"
+      : "need";
+
+export function statusText(item: FollowUp): string {
+  switch (item.status) {
+    case "proposed":
+      return "等你确认";
+    case "queued":
+      return "排队中";
+    case "running":
+      return "运行中";
+    case "attention":
+      return item.attention === "waiting"
+        ? item.isAsking
+          ? "等你回答"
+          : "等你处理"
+        : item.attention === "failed"
+          ? "出错"
+          : "未发出";
+    case "review":
+      return item.result?.isReported ? "待你验收" : "已停下";
+    case "paused":
+      return item.isInterrupted ? "已中断" : "已暂停";
+    case "done":
+      return item.outcome === "completed" ? "已完成" : "已放弃";
+  }
+}
+
+/** 要你动手的数量；你自己暂停的不催。 */
+export const needsYou = (item: FollowUp) =>
+  groupOf(item) === "need" &&
+  (item.status !== "paused" || item.isInterrupted === true);
+
+export const sameProject = (a: string | null, b: string | null) =>
+  a !== null && b !== null && pathKey(a) === pathKey(b);
+
+export const sameSession = (
+  a: Pick<FollowUpSession, "workspacePath" | "agentKey" | "sessionId">,
+  b: Pick<FollowUpSession, "workspacePath" | "agentKey" | "sessionId">,
+) =>
+  a.sessionId === b.sessionId &&
+  a.agentKey === b.agentKey &&
+  pathKey(a.workspacePath) === pathKey(b.workspacePath);
+
+/** 这条跟进项用的（或安排好要用的）会话。 */
+export const arrangementOf = (
+  item: Pick<FollowUp, "session" | "arrangement">,
+): Omit<ArrangedSession, "title"> | undefined =>
+  item.session ?? item.arrangement;
+
+export const sameArranged = (
+  a: Omit<ArrangedSession, "title"> | undefined,
+  b: Omit<ArrangedSession, "title"> | undefined,
+) =>
+  a !== undefined &&
+  b !== undefined &&
+  a.sessionId === b.sessionId &&
+  a.agentId === b.agentId &&
+  pathKey(a.workspacePath) === pathKey(b.workspacePath);
+
+/** 待办关联的跟进项：先取没结束的，再取最近的。 */
+export function followUpOfTask(
+  items: readonly FollowUp[],
+  taskId: string,
+): FollowUp | undefined {
+  const linked = items
+    .filter((item) => item.taskId === taskId)
+    .sort((a, b) => b.createdAt - a.createdAt);
+  return linked.find((item) => item.status !== "done") ?? linked[0];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const time = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0;
+const oneOf = <T extends string>(
+  value: unknown,
+  options: readonly T[],
+): T | undefined => options.find((option) => option === value);
+
+const statuses = [
+  "proposed",
+  "queued",
+  "running",
+  "attention",
+  "review",
+  "paused",
+  "done",
+] as const satisfies readonly FollowUpStatus[];
+
+function parseSession(value: unknown): FollowUpSession | undefined {
+  if (!isRecord(value)) return undefined;
+  const session = {
+    workspacePath: text(value.workspacePath),
+    agentKey: text(value.agentKey),
+    agentId: text(value.agentId),
+    sessionId: text(value.sessionId),
+  };
+  return Object.values(session).every(Boolean) ? session : undefined;
+}
+
+function parseArrangement(value: unknown): ArrangedSession | undefined {
+  if (!isRecord(value)) return undefined;
+  const session = {
+    workspacePath: text(value.workspacePath),
+    agentId: text(value.agentId),
+    sessionId: text(value.sessionId),
+    title: text(value.title),
+  };
+  if (!Object.values(session).every(Boolean)) return undefined;
+  const updatedAt = time(value.updatedAt);
+  return { ...session, ...(updatedAt ? { updatedAt } : {}) };
+}
+
+function parseItem(value: unknown, index: number): FollowUp {
+  const broken = (reason: string): never => {
+    throw new Error(`第 ${index + 1} 条记录${reason}`);
+  };
+  if (!isRecord(value)) return broken("格式不对");
+  const id = text(value.id) || broken("缺少 id");
+  const title = text(value.title) || broken("缺少名称");
+  const status = oneOf(value.status, statuses) ?? broken("缺少状态");
+  if (!Array.isArray(value.trace)) return broken("缺少过程记录");
+  const { result, approved } = value;
+  const session = parseSession(value.session);
+  const arrangement = parseArrangement(value.arrangement);
+  return {
+    id,
+    title,
+    status,
+    goal: text(value.goal),
+    criteria: text(value.criteria),
+    project: text(value.project) || null,
+    reason: text(value.reason),
+    origin: text(value.origin),
+    taskId: text(value.taskId) || null,
+    note: text(value.note),
+    createdAt: time(value.createdAt),
+    ...(status === "attention"
+      ? {
+          attention:
+            oneOf(value.attention, ["waiting", "failed", "unsent"] as const) ??
+            "failed",
+        }
+      : {}),
+    ...(value.isAsking === true ? { isAsking: true } : {}),
+    ...(status === "paused" && value.isInterrupted === true
+      ? { isInterrupted: true }
+      : {}),
+    ...(status === "done"
+      ? {
+          outcome:
+            oneOf(value.outcome, ["completed", "dropped"] as const) ??
+            "dropped",
+        }
+      : {}),
+    ...(isRecord(result)
+      ? {
+          result: {
+            text: text(result.text),
+            isReported: result.isReported === true,
+            ...(text(result.evidence)
+              ? { evidence: text(result.evidence) }
+              : {}),
+          },
+        }
+      : {}),
+    ...(isRecord(approved)
+      ? {
+          approved: {
+            at: time(approved.at),
+            goal: text(approved.goal),
+            criteria: text(approved.criteria),
+          },
+        }
+      : {}),
+    ...(arrangement ? { arrangement } : {}),
+    ...(session ? { session } : {}),
+    ...(value.isSent === true ? { isSent: true } : {}),
+    ...(status === "running" ? { startedAt: time(value.startedAt) } : {}),
+    ...(status === "queued" ? { queuedAt: time(value.queuedAt) } : {}),
+    trace: value.trace.filter(isRecord).map((entry) => ({
+      at: time(entry.at),
+      kind:
+        oneOf(entry.kind, [
+          "supervisor",
+          "user",
+          "session",
+          "system",
+        ] as const) ?? "system",
+      text: text(entry.text),
+      ...(entry.isIntervention === true ? { isIntervention: true } : {}),
+    })),
+  };
+}
+
+/** 读出保存的跟进项；记录损坏时抛错（不覆盖原记录）。 */
+export function parseFollowUps(raw: string | null): readonly FollowUp[] {
+  if (!raw) return [];
+  const data: unknown = JSON.parse(raw);
+  if (!isRecord(data) || !Array.isArray(data.items))
+    throw new Error("找不到跟进项列表");
+  const items = data.items.map(parseItem);
+  if (new Set(items.map(({ id }) => id)).size !== items.length)
+    throw new Error("有重复的 id");
+  return items;
+}
+
+/** 上次退出时还在运行的（已经停下等你回答的不算）：会话已经中断，等人决定继续还是放弃，不自动重新派发。 */
+function interrupt(item: FollowUp, at: number): FollowUp {
+  if (
+    item.status !== "running" &&
+    !(
+      item.status === "attention" &&
+      item.attention === "waiting" &&
+      !item.isAsking
+    )
+  )
+    return item;
+  return {
+    ...item,
+    status: "paused",
+    attention: undefined,
+    isAsking: undefined,
+    isInterrupted: true,
+    // 内容还没发出时，记着的只是启动过程。
+    note: item.isSent ? item.note : "",
+    trace: [...item.trace, { at, kind: "system", text: "应用退出，会话中断" }],
+  };
+}
+
+export type FollowUpFilter =
+  | { readonly kind: "all" | FollowUpGroup }
+  | { readonly kind: "project"; readonly path: string };
+
+export interface FollowUpState {
+  readonly items: readonly FollowUp[];
+  readonly filter: FollowUpFilter;
+  /** 打开的详情：跟进项 ID；"new" 是新建。 */
+  readonly detail: string | null;
+  /** 新建时预先选好的项目和会话（从会话菜单交过来的）。 */
+  readonly handed: {
+    readonly project: string;
+    readonly session: ArrangedSession | null;
+  } | null;
+  readonly error: string;
+  /** 记录读不出来的原因；有值时只能查看。 */
+  readonly loadError: string;
+  /** 刚建立的跟进项，短暂描边。 */
+  readonly highlighted: string | null;
+  readonly isChatOpen: boolean;
+  readonly chatWidth?: number;
+}
+
+/** 读出对话面板的展开和宽度；没有或读不懂时用默认。 */
+export function parseSupervisorView(
+  raw: string | null,
+): Partial<Pick<FollowUpState, "isChatOpen" | "chatWidth">> {
+  try {
+    const value: unknown = raw ? JSON.parse(raw) : null;
+    if (!isRecord(value)) return {};
+    return {
+      ...(typeof value.isChatOpen === "boolean"
+        ? { isChatOpen: value.isChatOpen }
+        : {}),
+      ...(time(value.chatWidth) > 0
+        ? { chatWidth: time(value.chatWidth) }
+        : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+export interface FollowUpStoreDeps {
+  readonly read: () => string | null;
+  readonly write: (data: FollowUpData) => Promise<void>;
+  readonly now?: () => number;
+}
+
+type Change = (items: readonly FollowUp[]) => readonly FollowUp[];
+
+export function createFollowUpStore(deps: FollowUpStoreDeps) {
+  const now = deps.now ?? Date.now;
+  let items: readonly FollowUp[] = [];
+  let loadError = "";
+  let hasInterrupted = false;
+  try {
+    const saved = parseFollowUps(deps.read());
+    items = saved.map((item) => interrupt(item, now()));
+    hasInterrupted = items.some((item, index) => item !== saved[index]);
+  } catch (error) {
+    loadError = error instanceof Error ? error.message : String(error);
+  }
+  const store = createStore<FollowUpState>(() => ({
+    items,
+    filter: { kind: "all" },
+    detail: null,
+    handed: null,
+    error: "",
+    loadError,
+    highlighted: null,
+    isChatOpen: true,
+  }));
+  let queue: Promise<unknown> = Promise.resolve();
+  let disposed = false;
+
+  function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = queue.then(operation);
+    queue = result.catch(() => undefined);
+    return result;
+  }
+
+  /** 人或 Supervisor 的改动：存好才生效，存不下时抛出原因。 */
+  function change(apply: Change): Promise<void> {
+    if (loadError)
+      return Promise.reject(new Error("跟进项记录无法读取，当前只能查看"));
+    return enqueue(async () => {
+      if (disposed) throw new Error("Supervisor 已关闭");
+      const before = store.getState().items;
+      const after = apply(before);
+      if (after === before) return;
+      try {
+        await deps.write({ version: 1, items: after });
+      } catch (cause) {
+        const reason = cause instanceof Error ? cause.message : String(cause);
+        store.setState({ error: `没有保存，已撤回这次改动：${reason}` });
+        throw new Error(reason, { cause });
+      }
+      store.setState({ items: after, error: "" });
+    });
+  }
+
+  /** 已经发生的变化：写盘失败也保留，返回是否存下了。 */
+  function record(apply: Change): Promise<boolean> {
+    return enqueue(async () => {
+      if (disposed || loadError) return false;
+      const before = store.getState().items;
+      const after = apply(before);
+      if (after === before) return true;
+      let error = "";
+      await deps.write({ version: 1, items: after }).catch((cause: unknown) => {
+        error = cause instanceof Error ? cause.message : String(cause);
+      });
+      store.setState({
+        items: after,
+        ...(error ? { error: `跟进项没有保存：${error}` } : {}),
+      });
+      return !error;
+    });
+  }
+
+  if (hasInterrupted) void record((current) => [...current]);
+
+  return {
+    store,
+    now,
+    get: (id: string) => store.getState().items.find((item) => item.id === id),
+    change,
+    record,
+    dispose: () => {
+      disposed = true;
+    },
+  };
+}
+
+export type FollowUpStore = ReturnType<typeof createFollowUpStore>;

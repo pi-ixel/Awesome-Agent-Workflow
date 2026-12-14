@@ -1,0 +1,1133 @@
+/**
+ * 跟进项的派发、排队和状态跟踪。人在界面上的操作和 Supervisor 的工具都走这里。
+ *
+ * - 只有 start / resume / retry 会派发，都由人点；Supervisor 的工具只能建立和修改建议；
+ * - 先保存、建立会话并关联，再发送内容；发送失败保留会话，重试不新建；
+ * - 安排了旧会话时打开它接着做，先告诉它这期间的变化；打不开就回到等人确认，不自动新建；
+ * - 会话开始、停下、等人处理都由程序记到跟进项上，不唤醒 Supervisor；
+ * - 项目空出来后，按排队先后自动开始下一条。
+ */
+import { pathKey } from "../../../shared/panelPaths.ts";
+import {
+  pluginMessage,
+  type MessageDisplay,
+} from "../../../shared/messageDisplay.ts";
+import type {
+  LiveSessionSnapshot,
+  ProjectService,
+  SessionTurnEvent,
+} from "../../project/service.ts";
+import {
+  resultText,
+  sameProject,
+  sameSession,
+  type ArrangedSession,
+  type FollowUp,
+  type FollowUpSession,
+  type FollowUpStore,
+  type TraceEntry,
+  type TraceKind,
+} from "./state.ts";
+
+export interface FollowUpDraft {
+  readonly title: string;
+  readonly goal?: string;
+  readonly criteria?: string;
+  readonly project?: string | null;
+  readonly reason?: string;
+  readonly origin?: string;
+  readonly taskId?: string | null;
+  readonly arrangement?: ArrangedSession | null;
+}
+
+export type FollowUpPatch = Partial<
+  Pick<FollowUp, "title" | "goal" | "criteria" | "project" | "reason">
+> & {
+  /** 接着用哪个旧会话；null 改成新建。 */
+  readonly arrangement?: ArrangedSession | null;
+};
+
+export interface FollowUpEngineDeps {
+  readonly followUps: FollowUpStore;
+  readonly project: Pick<
+    ProjectService,
+    "projects" | "sessions" | "conversation"
+  >;
+  /** 新派发的会话用哪个 Agent。 */
+  readonly agentId: () => string;
+  /** 现在不能接着用这个会话的原因；能用时为空。 */
+  readonly blockedReason?: (
+    session: ArrangedSession,
+    id: string,
+    canWait?: boolean,
+  ) => string;
+  /** 会话停下之后项目里的变化，没有变化时为空。 */
+  readonly changesSince?: (session: ArrangedSession) => Promise<string>;
+  /** 应用正在退出：会话被收掉不算人停下的，留给下次启动时标为中断。 */
+  readonly isExiting: () => boolean;
+  /** 会话已建立：关联到待办。 */
+  readonly onLinked?: (
+    item: FollowUp,
+    session: FollowUpSession,
+  ) => Promise<void>;
+  /** 人确认完成：处理关联的待办。 */
+  readonly onCompleted?: (item: FollowUp) => Promise<void>;
+  /** 要人看一眼：停下等验收，或出错。 */
+  readonly onNeedsUser?: (item: FollowUp) => void;
+  /** 会话停下后多久没有接着跑，才算真的停了（引导会先停再接着发）。 */
+  readonly settleMs?: number;
+}
+
+const noteLimit = 500;
+const replyPreviewLimit = 300;
+const idleTimeoutMs = 10_000;
+
+function clip(value: string, limit: number): string {
+  const trimmed = value.trim();
+  const chars = [...trimmed];
+  return chars.length > limit ? `${chars.slice(0, limit).join("")}…` : trimmed;
+}
+
+const errorText = (cause: unknown) =>
+  cause instanceof Error ? cause.message : String(cause);
+
+/** 内容里只给人看得懂的目标和标准，给 Agent 的汇报说明收起来。 */
+/** 跟进项上按纯文字显示，去掉代码和加粗的标记。 */
+const plain = (text: string) =>
+  text.replace(/`/g, "").replace(/\*\*(.+?)\*\*/g, "$1");
+
+const reportGuide =
+  "这件事由 Supervisor 跟进。用户不看会话，靠你的汇报了解情况：弄清现状后，先用 follow_up_report 汇报一句打算怎么做（kind 为 progress），之后每完成一个阶段再汇报一句；做完或做不下去时，用它汇报结果和证据（kind 为 result），例如跑了哪些测试、结果如何；结果用一句话说做成了什么，证据用一两句话写依据，两边不重复，也不逐个列出改了哪些代码；和要求不一样或需要用户留意的，写在结果里。需要用户决定或补充才能继续时，把问题和选项汇报清楚（kind 为 question），然后停下等回复。目标里提到的东西在项目里找不到时，不要去项目外面翻找，直接汇报缺什么。没有这个工具时，在最后一条回复开头说明结果。";
+
+function dispatchMessage(
+  item: FollowUp,
+  changes = "",
+): {
+  readonly text: string;
+  readonly display: MessageDisplay;
+} {
+  return pluginMessage({
+    source: "supervisor",
+    foldLabel: changes ? "这期间的变化和汇报说明" : "汇报说明",
+    visible: [
+      item.title,
+      item.goal !== item.title ? item.goal : "",
+      item.criteria
+        ? `完成标准：${item.criteria.includes("\n") ? "\n" : ""}${item.criteria}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+    folded: [
+      item.arrangement &&
+        "这是交给你的一件新的事，沿用你在这个会话里已经了解的背景。之前的目标不再继续，以这次的目标和完成标准为准。",
+      changes,
+      reportGuide,
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  });
+}
+
+const continueMessage = pluginMessage({
+  source: "supervisor",
+  foldLabel: "汇报说明",
+  visible: "继续完成刚才的工作",
+  folded: `刚才的执行中断了。先看已经做到哪一步，再接着做。\n\n${reportGuide}`,
+});
+
+export function createFollowUpEngine(deps: FollowUpEngineDeps) {
+  const { followUps, project } = deps;
+  const { store, now, get } = followUps;
+  const settleMs = deps.settleMs ?? 1500;
+  let disposed = false;
+  let sequence = 0;
+  /** 正在建立会话或发送内容的派发；暂停、放弃后作废。 */
+  const launches = new Map<string, object>();
+  /** 下一次「开始一轮」是程序发的消息引起的。 */
+  const expecting = new Set<string>();
+  /** 内容还没发出：会话里此刻的动静不是这件事的。 */
+  const preparing = new Set<string>();
+  const settling = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const entry = (
+    kind: TraceKind,
+    text: string,
+    isIntervention = false,
+  ): TraceEntry => ({
+    at: now(),
+    kind,
+    text,
+    ...(isIntervention ? { isIntervention: true } : {}),
+  });
+
+  /** 改一条跟进项；update 返回 null 表示这次不用改。 */
+  const onItem =
+    (
+      id: string,
+      update: (
+        item: FollowUp,
+        items: readonly FollowUp[],
+      ) => readonly [Partial<FollowUp>, ...TraceEntry[]] | null,
+    ) =>
+    (items: readonly FollowUp[]) => {
+      const item = items.find((other) => other.id === id);
+      const next = item && update(item, items);
+      if (!next) return items;
+      const [patch, ...trace] = next;
+      return items.map((other) =>
+        other === item
+          ? { ...item, ...patch, trace: [...item.trace, ...trace] }
+          : other,
+      );
+    };
+
+  const live = (session: FollowUpSession): LiveSessionSnapshot | undefined =>
+    project.sessions.readLiveSession?.(session);
+
+  // ---- 占用与排队 ----
+
+  function sessionTitle(path: string, sessionId: string): string {
+    const listed = Object.entries(
+      project.sessions.catalog.getState().sessionsByPath,
+    ).find(([key]) => pathKey(key) === pathKey(path))?.[1];
+    return (
+      listed?.find((session) => session.id === sessionId)?.title || "其他会话"
+    );
+  }
+
+  /** 正占着这个项目的工作：没结束且没被人暂停的跟进项，或正在运行的会话。 */
+  function blockerOf(
+    item: FollowUp,
+    items: readonly FollowUp[] = store.getState().items,
+  ): { readonly title: string; readonly id?: string } | undefined {
+    const holder = items.find(
+      (other) =>
+        other.id !== item.id &&
+        sameProject(other.project, item.project) &&
+        (other.status === "running" ||
+          other.status === "attention" ||
+          other.status === "review" ||
+          (other.status === "paused" && other.isInterrupted === true)),
+    );
+    if (holder) return { title: holder.title, id: holder.id };
+    const busy = Object.values(
+      project.sessions.activity.getState().entries,
+    ).find(
+      (session) =>
+        (session.status === "running" || session.status === "waiting") &&
+        !session.isEphemeral &&
+        sameProject(session.project, item.project) &&
+        !(
+          item.session?.sessionId === session.sessionId &&
+          (session.agentKey === undefined ||
+            session.agentKey === item.session.agentKey)
+        ),
+    );
+    return busy && { title: sessionTitle(busy.project, busy.sessionId) };
+  }
+
+  /** 轮到它了就运行，否则排队。 */
+  function admit(
+    item: FollowUp,
+    items: readonly FollowUp[],
+    isImmediate: boolean,
+    why: string,
+  ): readonly [Partial<FollowUp>, TraceEntry] {
+    const ahead = isImmediate ? undefined : blockerOf(item, items);
+    if (ahead)
+      return [
+        {
+          status: "queued",
+          isAsking: undefined,
+          isInterrupted: undefined,
+          attention: undefined,
+          queuedAt: now(),
+        },
+        entry("system", `同项目的「${ahead.title}」还在进行，开始排队`),
+      ];
+    return [
+      {
+        status: "running",
+        isAsking: undefined,
+        isInterrupted: undefined,
+        attention: undefined,
+        queuedAt: undefined,
+        result: undefined,
+        startedAt: now(),
+        // 停下再继续时，之前的进展还有用；出错的原因则已过时。
+        note: !item.session
+          ? item.arrangement
+            ? "正在打开会话"
+            : "正在启动会话"
+          : item.status === "paused"
+            ? item.note
+            : "",
+      },
+      entry(
+        "system",
+        `${why}，${item.session ? "在原会话继续" : item.arrangement ? `接着用「${item.arrangement.title}」` : "新建会话"}`,
+      ),
+    ];
+  }
+
+  const nextQueued = () =>
+    [...store.getState().items]
+      .filter((item) => item.status === "queued" && !blockerOf(item))
+      .sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0))[0];
+
+  let pumping = false;
+  /** 项目空出来后自动开始排队的；存不下就停，等下一次变化再试。 */
+  async function pump(): Promise<void> {
+    if (pumping) return;
+    pumping = true;
+    try {
+      for (;;) {
+        if (disposed || deps.isExiting()) return;
+        const next = nextQueued();
+        if (!next) return;
+        await followUps.change(
+          onItem(next.id, (item, items) =>
+            item.status === "queued" && !blockerOf(item, items)
+              ? admit(item, items, false, "前面的工作已结束，自动开始")
+              : null,
+          ),
+        );
+        if (get(next.id)?.status === "running") void launch(next.id);
+      }
+    } catch {
+      // 原因已经显示在界面上。
+    } finally {
+      pumping = false;
+    }
+  }
+
+  // ---- 派发 ----
+
+  /** 会话还在收尾（如刚停下）时等它这一轮结束。 */
+  function whenIdle(
+    session: FollowUpSession,
+    timeoutMs?: number,
+  ): Promise<void> {
+    return new Promise((resolve) => {
+      if (!live(session)?.isAgentRunning) return resolve();
+      const finish = () => {
+        clearTimeout(timer);
+        stop();
+        resolve();
+      };
+      const stop = project.sessions.watchTurns(session, (event) => {
+        if (event.type === "ended") finish();
+      });
+      const timer =
+        timeoutMs === undefined ? undefined : setTimeout(finish, timeoutMs);
+    });
+  }
+
+  /** 同一条的派发逐个来：前一次还在建立会话时暂停又继续，不会建出第二个会话。 */
+  const launching = new Map<string, Promise<void>>();
+  function launch(id: string): Promise<void> {
+    const token = {};
+    launches.set(id, token);
+    const run = (launching.get(id) ?? Promise.resolve()).then(() =>
+      runLaunch(id, token),
+    );
+    launching.set(id, run);
+    void run.finally(() => {
+      if (launching.get(id) === run) launching.delete(id);
+    });
+    return run;
+  }
+
+  async function runLaunch(id: string, token: object): Promise<void> {
+    const current = () =>
+      !disposed && launches.get(id) === token && get(id)?.status === "running";
+    try {
+      const item = get(id);
+      if (!item?.project || !current()) return;
+      preparing.add(id);
+      const previous = item.session;
+      const arranged = previous ? undefined : item.arrangement;
+      const blocked = arranged && deps.blockedReason?.(arranged, id, true);
+      if (blocked) throw new Error(blocked);
+      // 要在打开之前看：打开之后会话的最后活动时间就变了。
+      const unsent = item.isSent ? undefined : item.arrangement;
+      const changes =
+        (unsent &&
+          (await deps.changesSince?.(unsent).catch(() => undefined))) ??
+        "";
+      if (!current()) return;
+      if (previous) {
+        const opened = live(previous);
+        if (opened?.connectionFailure || opened?.agentCrashed)
+          await project.sessions.recoverSession(previous);
+      }
+      const reused = previous ?? arranged;
+      const agentId = reused?.agentId ?? deps.agentId();
+      const stopOpening = previous
+        ? undefined
+        : arranged
+          ? markRecalling(arranged)
+          : markOpening(item.project);
+      const target = await project.sessions
+        .openPluginSession({
+          workspacePath: reused?.workspacePath ?? item.project,
+          agentId,
+          ...(reused
+            ? { resumeSessionId: reused.sessionId }
+            : { title: item.title }),
+          // 会话可能正开着：声明一份工具，让它重新载入时拿到汇报工具。
+          ...(arranged ? { tools: () => [] } : {}),
+        })
+        .catch((cause: unknown) => {
+          stopOpening?.();
+          throw cause;
+        });
+      if (!target.sessionId) {
+        stopOpening?.();
+        throw new Error("会话没有建立");
+      }
+      const session: FollowUpSession = {
+        workspacePath: target.workspacePath,
+        agentKey: target.agentKey,
+        agentId,
+        sessionId: target.sessionId,
+      };
+      if (!previous || !sameSession(previous, session)) {
+        // 中途被暂停或放弃时也要关联：会话已经在侧栏里了，得找得到来处。
+        const isSaved = await followUps
+          .record(onItem(id, () => [{ session }]))
+          .finally(() => stopOpening?.());
+        if (!isSaved) throw new Error("会话关联没有保存");
+        await deps.onLinked?.(get(id) ?? item, session).catch(() => {});
+      }
+      if (arranged)
+        await project.sessions.unarchiveSession(
+          session.workspacePath,
+          session.sessionId,
+          session.agentKey,
+        );
+      // 人可能正在旧会话里说话，等那一轮说完。
+      await whenIdle(session, arranged ? undefined : idleTimeoutMs);
+      await project.sessions.pluginSessionReady(session);
+      const ready = get(id);
+      if (!ready || !current()) return;
+      const message = ready.isSent
+        ? continueMessage
+        : dispatchMessage(ready, changes);
+      preparing.delete(id);
+      expecting.add(id);
+      if (
+        !project.conversation.send(session, message.text, undefined, {
+          display: message.display,
+        })
+      )
+        throw new Error("会话没有接收这条消息");
+      await followUps.record(
+        onItem(id, (sent) =>
+          sent.isSent ? null : [{ isSent: true, note: "" }],
+        ),
+      );
+    } catch (cause) {
+      expecting.delete(id);
+      if (!current()) return;
+      const reason = errorText(cause);
+      await followUps.record(
+        onItem(id, (item) =>
+          item.status === "running"
+            ? !item.session && item.arrangement
+              ? [
+                  // 换一个还是新建，由人决定：旧会话里的背景不能悄悄丢掉。
+                  {
+                    status: "proposed",
+                    approved: undefined,
+                    startedAt: undefined,
+                    note: `没能接着用「${item.arrangement.title}」：${reason}`,
+                  },
+                  entry(
+                    "system",
+                    `没能接着用「${item.arrangement.title}」：${reason}`,
+                  ),
+                ]
+              : [
+                  { status: "attention", attention: "unsent", note: reason },
+                  entry("system", `内容没有发出：${reason}`),
+                ]
+            : null,
+        ),
+      );
+      const stopped = get(id);
+      if (stopped?.status === "proposed") deps.onNeedsUser?.(stopped);
+    } finally {
+      preparing.delete(id);
+      if (launches.get(id) === token) launches.delete(id);
+    }
+  }
+
+  /** 正在为跟进项新建会话的项目：会话工具据此给出汇报工具。 */
+  const opening = new Map<string, number>();
+  function markOpening(path: string): () => void {
+    const key = pathKey(path);
+    opening.set(key, (opening.get(key) ?? 0) + 1);
+    return () => {
+      const left = (opening.get(key) ?? 1) - 1;
+      if (left) opening.set(key, left);
+      else opening.delete(key);
+    };
+  }
+
+  /** 正在打开、还没关联上的旧会话：载入时就要给它汇报工具。 */
+  const recalling = new Map<string, number>();
+  const recallKey = (session: {
+    readonly workspacePath: string;
+    readonly sessionId: string;
+  }) => JSON.stringify([pathKey(session.workspacePath), session.sessionId]);
+  function markRecalling(session: ArrangedSession): () => void {
+    const key = recallKey(session);
+    recalling.set(key, (recalling.get(key) ?? 0) + 1);
+    return () => {
+      const left = (recalling.get(key) ?? 1) - 1;
+      if (left) recalling.set(key, left);
+      else recalling.delete(key);
+    };
+  }
+
+  /** 旧会话只能在它自己的项目里接着用。 */
+  function checkArrangement(
+    arrangement: ArrangedSession | null | undefined,
+    project: string | null,
+    id: string,
+  ) {
+    if (!arrangement) return;
+    if (!sameProject(arrangement.workspacePath, project))
+      throw new Error("这个会话属于别的项目，不能接着用");
+    const blocked = deps.blockedReason?.(arrangement, id);
+    if (blocked)
+      throw new Error(`「${arrangement.title}」现在不能接着用：${blocked}`);
+  }
+
+  async function dispatchIfRunning(
+    id: string,
+    apply: Parameters<typeof onItem>[1],
+  ): Promise<void> {
+    let admitted = false;
+    await followUps.change(
+      onItem(id, (item, items) => {
+        const next = apply(item, items);
+        admitted = next?.[0].status === "running";
+        return next;
+      }),
+    );
+    if (admitted) void launch(id);
+  }
+
+  // ---- 人的操作 ----
+
+  async function create(
+    draft: FollowUpDraft,
+    by: "user" | "supervisor",
+  ): Promise<string> {
+    const title = draft.title.trim();
+    if (!title) throw new Error("请填写名称");
+    const id = `follow-${now().toString(36)}-${(++sequence).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const { arrangement } = draft;
+    const project = draft.project ?? arrangement?.workspacePath ?? null;
+    checkArrangement(arrangement, project, id);
+    const item: FollowUp = {
+      id,
+      title,
+      goal: draft.goal?.trim() ?? "",
+      criteria: draft.criteria?.trim() ?? "",
+      project,
+      ...(arrangement ? { arrangement } : {}),
+      reason: draft.reason?.trim() ?? "",
+      origin: draft.origin?.trim() || "手动新建",
+      taskId: draft.taskId ?? null,
+      status: "proposed",
+      note: "",
+      createdAt: now(),
+      trace: [
+        by === "user"
+          ? entry("user", "新建跟进项")
+          : entry("supervisor", "Supervisor 整理成跟进项"),
+      ],
+    };
+    await followUps.change((items) => [item, ...items]);
+    return id;
+  }
+
+  const arrangementText = (arrangement: ArrangedSession | undefined) =>
+    arrangement ? `接着用「${arrangement.title}」` : "新建会话";
+
+  const fieldNames = {
+    title: "名称",
+    goal: "目标",
+    criteria: "完成标准",
+    project: "项目",
+    reason: "安排理由",
+  } as const;
+
+  /** 开始之前都能改；已确认的只有人能改，改完以新内容为准。 */
+  function edit(
+    id: string,
+    patch: FollowUpPatch,
+    by: "user" | "supervisor",
+  ): Promise<void> {
+    return followUps.change(
+      onItem(id, (item) => {
+        if (
+          item.status !== "proposed" &&
+          !(item.status === "queued" && by === "user")
+        ) {
+          if (by === "supervisor")
+            throw new Error("跟进项已经确认，只有用户能修改");
+          return null;
+        }
+        const { arrangement, ...fields } = patch;
+        const next = { ...fields };
+        if (next.title !== undefined && !next.title.trim()) delete next.title;
+        // 已有会话的跟进项不能换项目：会话就在原来的项目里。
+        if (item.session) delete next.project;
+        const changed = (
+          Object.keys(next) as (keyof typeof fieldNames)[]
+        ).filter((key) => next[key] !== undefined && next[key] !== item[key]);
+        const path = next.project === undefined ? item.project : next.project;
+        // 换了项目，原来安排的旧会话就用不上了。
+        const arranged = item.session
+          ? item.arrangement
+          : arrangement !== undefined
+            ? (arrangement ?? undefined)
+            : item.arrangement &&
+                sameProject(item.arrangement.workspacePath, path)
+              ? item.arrangement
+              : undefined;
+        const isRearranged =
+          arranged?.sessionId !== item.arrangement?.sessionId;
+        if (!changed.length && !isRearranged) return null;
+        if (isRearranged)
+          checkArrangement(
+            arranged,
+            path ?? arranged?.workspacePath ?? null,
+            id,
+          );
+        const merged = {
+          ...item,
+          ...next,
+          project: path ?? arranged?.workspacePath ?? null,
+        };
+        const isProjectChanged =
+          item.status === "queued" && merged.project !== item.project;
+        return [
+          {
+            ...next,
+            project: merged.project,
+            arrangement: arranged,
+            // 上次没能接着用的原因，改过之后就过时了。
+            ...(item.status === "proposed" ? { note: "" } : {}),
+            ...(item.approved
+              ? {
+                  approved: {
+                    at: now(),
+                    goal: merged.goal,
+                    criteria: merged.criteria,
+                  },
+                }
+              : {}),
+            ...(isProjectChanged ? { queuedAt: now() } : {}),
+          },
+          entry(
+            by,
+            [
+              changed.length &&
+                `修改${changed.map((key) => fieldNames[key]).join("、")}`,
+              isRearranged &&
+                `安排由${arrangementText(item.arrangement)}改为${arrangementText(arranged)}`,
+            ]
+              .filter(Boolean)
+              .join("，"),
+            Boolean(item.approved),
+          ),
+        ];
+      }),
+    );
+  }
+
+  /** 会话正忙时照常排队；被别的事占着或用不了时要换一个。 */
+  function checkStartable(item: FollowUp) {
+    const { arrangement } = item;
+    if (!arrangement || item.session) return;
+    const blocked = deps.blockedReason?.(arrangement, item.id, true);
+    if (blocked)
+      throw new Error(
+        `「${arrangement.title}」现在不能接着用：${blocked}。请换一个会话，或改成新建`,
+      );
+  }
+
+  function start(id: string, isImmediate = false): Promise<void> {
+    return dispatchIfRunning(id, (item, items) => {
+      if (!item.project) return null;
+      if (item.status === "proposed") {
+        checkStartable(item);
+        const [patch, system] = admit(item, items, isImmediate, "开始");
+        return [
+          {
+            ...patch,
+            approved: {
+              at: now(),
+              goal: item.goal,
+              criteria: item.criteria,
+            },
+          },
+          entry("user", "确认开始"),
+          system,
+        ];
+      }
+      if (item.status !== "queued" || !isImmediate) return null;
+      const [patch, system] = admit(item, items, true, "开始");
+      return [patch, entry("user", "不再等待，立即开始"), system];
+    });
+  }
+
+  const resume = (id: string) =>
+    dispatchIfRunning(id, (item, items) => {
+      if (item.status !== "paused") return null;
+      const [patch, system] = admit(item, items, false, "继续");
+      return [patch, entry("user", "继续执行"), system];
+    });
+
+  /** 出错或没发出去时再来一次，仍用同一个会话；项目本来就由它占着，不用排队。 */
+  const retry = (id: string) =>
+    dispatchIfRunning(id, (item, items) => {
+      if (item.status !== "attention" || item.attention === "waiting")
+        return null;
+      const [patch, system] = admit(item, items, true, "重试");
+      return [
+        patch,
+        entry("user", item.attention === "unsent" ? "重新发送" : "重试"),
+        system,
+      ];
+    });
+
+  function stopSession(item: FollowUp | undefined) {
+    launches.delete(item?.id ?? "");
+    if (!item?.session) return;
+    try {
+      project.conversation.cancel(item.session);
+    } catch {
+      // 会话没有打开，也就没有在执行。
+    }
+  }
+
+  const isWorking = (item: FollowUp) =>
+    item.status === "running" ||
+    (item.status === "attention" &&
+      item.attention === "waiting" &&
+      !item.isAsking);
+
+  async function pause(id: string): Promise<void> {
+    let wasWorking = false;
+    await followUps.change(
+      onItem(id, (item) => {
+        if (item.status !== "running" && item.status !== "attention")
+          return null;
+        wasWorking = isWorking(item);
+        return [
+          {
+            status: "paused",
+            attention: undefined,
+            isAsking: undefined,
+            note: progressOf(item),
+          },
+          entry("user", wasWorking ? "暂停，停止会话" : "暂停", true),
+        ];
+      }),
+    );
+    if (wasWorking) stopSession(get(id));
+  }
+
+  /** 结果已经在跟进项上看过，会话不再单独标未读。 */
+  function markRead({ session }: FollowUp) {
+    if (session) project.sessions.markSessionRead?.(session);
+  }
+
+  async function complete(id: string): Promise<void> {
+    let completed: FollowUp | undefined;
+    await followUps.change(
+      onItem(id, (item) => {
+        if (item.status !== "review") return null;
+        completed = item;
+        return [
+          { status: "done", outcome: "completed" },
+          entry("user", "验收通过，完成"),
+        ];
+      }),
+    );
+    if (!completed) return;
+    markRead(completed);
+    await deps.onCompleted?.(completed);
+  }
+
+  async function drop(id: string): Promise<void> {
+    let wasWorking = false;
+    await followUps.change(
+      onItem(id, (item) => {
+        if (item.status === "done") return null;
+        wasWorking = isWorking(item);
+        return [
+          {
+            status: "done",
+            outcome: "dropped",
+            attention: undefined,
+            isAsking: undefined,
+            isInterrupted: undefined,
+            queuedAt: undefined,
+          },
+          entry(
+            "user",
+            item.session ? "放弃，会话和已有改动保留" : "放弃",
+            Boolean(item.approved),
+          ),
+        ];
+      }),
+    );
+    const dropped = get(id);
+    if (wasWorking) stopSession(dropped);
+    if (dropped) markRead(dropped);
+  }
+
+  // ---- 会话带来的变化 ----
+
+  /** 会话用工具汇报；同一句话只记一次。 */
+  async function report(
+    id: string,
+    input: {
+      readonly kind: "progress" | "question" | "result";
+      readonly text: string;
+      readonly evidence?: string;
+    },
+  ): Promise<void> {
+    const text = clip(plain(input.text), noteLimit);
+    const evidence = clip(plain(input.evidence ?? ""), noteLimit);
+    await followUps.record(
+      onItem(id, (item) => {
+        if (item.status === "done") return null;
+        if (input.kind !== "result") {
+          const isAsking = input.kind === "question" || undefined;
+          return item.note === text && item.isAsking === isAsking
+            ? null
+            : [
+                { note: text, isAsking, result: undefined },
+                entry("session", `${isAsking ? "提问" : "汇报进展"}：${text}`),
+              ];
+        }
+        if (
+          item.result?.isReported &&
+          item.result.text === text &&
+          (item.result.evidence ?? "") === evidence
+        )
+          return null;
+        return [
+          {
+            isAsking: undefined,
+            result: { text, isReported: true, ...(evidence && { evidence }) },
+          },
+          entry("session", resultText({ text, evidence })),
+        ];
+      }),
+    );
+  }
+
+  /**
+   * 汇报记到哪一条。有的 Agent 在同一目录的会话之间共用工具，收到的调用不一定
+   * 来自 session：以正在运行的会话为准，都没在运行时不认。
+   */
+  function reporterOf(
+    session: Pick<FollowUpSession, "workspacePath" | "agentKey" | "sessionId">,
+  ): FollowUp | undefined {
+    const running = store
+      .getState()
+      .items.filter(
+        (item) =>
+          item.status !== "done" &&
+          item.session?.agentKey === session.agentKey &&
+          sameProject(item.session.workspacePath, session.workspacePath) &&
+          live(item.session)?.isAgentRunning,
+      );
+    return (
+      running.find(
+        (item) => item.session && sameSession(item.session, session),
+      ) ?? (running.length === 1 ? running[0] : undefined)
+    );
+  }
+
+  function lastReply(session: FollowUpSession): string {
+    const items = live(session)?.items ?? [];
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index]!;
+      if (item.kind === "user") break;
+      if (item.kind === "assistant" && item.text.trim())
+        return clip(plain(item.text), replyPreviewLimit);
+    }
+    return "";
+  }
+
+  /** 做到哪了：会话汇报过的进展；没汇报时用它最后说的一句。 */
+  const progressOf = (item: FollowUp): string =>
+    item.note || (item.session && item.isSent ? lastReply(item.session) : "");
+
+  const doingText: Readonly<Record<string, string>> = {
+    read: "正在读取",
+    edit: "正在编辑",
+    execute: "正在运行",
+    search: "正在搜索",
+    fetch: "正在抓取",
+  };
+  /** 还没有进展可说时，会话手上正在做的一步。 */
+  function doingOf(item: FollowUp): string {
+    const last = item.session && live(item.session)?.items.at(-1);
+    if (last?.kind === "thought") return "正在思考";
+    const label =
+      last?.kind === "tool" && last.toolKind && doingText[last.toolKind];
+    return label ? `${label} ${clip(last.title, 120)}` : "";
+  }
+
+  function lastUserText(session: FollowUpSession): string {
+    const items = live(session)?.items ?? [];
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index]!;
+      if (item.kind === "user")
+        return clip(item.display?.visible ?? item.text, 120);
+    }
+    return "";
+  }
+
+  function clearSettling(id: string) {
+    const timer = settling.get(id);
+    if (timer !== undefined) clearTimeout(timer);
+    settling.delete(id);
+  }
+
+  async function onTurn(
+    id: string,
+    session: FollowUpSession,
+    event: SessionTurnEvent,
+  ): Promise<void> {
+    if (disposed || deps.isExiting() || preparing.has(id)) return;
+    clearSettling(id);
+    if (event.type === "started") {
+      if (expecting.delete(id)) return;
+      const text = lastUserText(session);
+      await followUps.record(
+        onItem(id, (item) =>
+          item.status === "done"
+            ? null
+            : [
+                {
+                  status: "running",
+                  attention: undefined,
+                  isAsking: undefined,
+                  isInterrupted: undefined,
+                  queuedAt: undefined,
+                  result: undefined,
+                  startedAt: now(),
+                  note: "",
+                },
+                entry(
+                  "user",
+                  text ? `在会话里发消息：${text}` : "在会话里继续",
+                  true,
+                ),
+              ],
+        ),
+      );
+      return;
+    }
+    if (event.outcome === "cancelled") {
+      settling.set(
+        id,
+        setTimeout(() => {
+          settling.delete(id);
+          if (disposed || deps.isExiting()) return;
+          void followUps.record(
+            onItem(id, (item) =>
+              isWorking(item)
+                ? [
+                    {
+                      status: "paused",
+                      attention: undefined,
+                      isAsking: undefined,
+                      note: progressOf(item),
+                    },
+                    entry("user", "在会话里停止执行", true),
+                  ]
+                : null,
+            ),
+          );
+        }, settleMs),
+      );
+      return;
+    }
+    const reply = event.outcome === "completed" ? lastReply(session) : "";
+    const reason = event.error?.trim() || "会话中断";
+    let changed = false;
+    await followUps.record(
+      onItem(id, (item) => {
+        if (!isWorking(item)) return null;
+        changed = true;
+        if (event.outcome === "failed")
+          return [
+            {
+              status: "attention",
+              attention: "failed",
+              isAsking: undefined,
+              note: clip(reason, noteLimit),
+            },
+            entry("session", `执行出错：${clip(reason, noteLimit)}`),
+          ];
+        if (item.isAsking)
+          return [
+            { status: "attention", attention: "waiting" },
+            entry("session", "会话停下，等你回答"),
+          ];
+        return [
+          {
+            status: "review",
+            attention: undefined,
+            note: "",
+            result: item.result ?? { text: reply, isReported: false },
+          },
+          entry(
+            "session",
+            item.result ? "会话停下，等待验收" : "会话停下，没有汇报",
+          ),
+        ];
+      }),
+    );
+    const item = get(id);
+    if (changed && item) deps.onNeedsUser?.(item);
+  }
+
+  /** 会话在等授权或回答时标出来，处理完恢复运行。 */
+  function syncWaiting() {
+    if (disposed || deps.isExiting()) return;
+    const entries = Object.values(project.sessions.activity.getState().entries);
+    const statusOf = (item: FollowUp) =>
+      item.session &&
+      entries.find(
+        (other) =>
+          other.sessionId === item.session!.sessionId &&
+          other.agentKey === item.session!.agentKey &&
+          pathKey(other.project) === pathKey(item.session!.workspacePath),
+      )?.status;
+    const change = (item: FollowUp) => {
+      const status = statusOf(item);
+      if (item.status === "running" && status === "waiting")
+        return [
+          {
+            status: "attention",
+            attention: "waiting",
+          },
+          entry("session", "等待授权或回答"),
+        ] as const;
+      if (
+        item.status === "attention" &&
+        item.attention === "waiting" &&
+        !item.isAsking &&
+        status === "running"
+      )
+        return [
+          { status: "running", attention: undefined },
+          entry("user", "已在会话里处理"),
+        ] as const;
+      return null;
+    };
+    for (const item of store.getState().items)
+      if (!preparing.has(item.id) && change(item))
+        void followUps.record(onItem(item.id, change));
+  }
+
+  const watching = new Map<string, () => void>();
+  function syncWatching() {
+    const wanted = new Map<string, readonly [string, FollowUpSession]>();
+    for (const item of store.getState().items)
+      if (item.session && item.status !== "done")
+        wanted.set(JSON.stringify([item.id, item.session]), [
+          item.id,
+          item.session,
+        ]);
+    for (const [key, stop] of watching)
+      if (!wanted.has(key)) {
+        stop();
+        watching.delete(key);
+      }
+    for (const [key, [id, session]] of wanted)
+      if (!watching.has(key))
+        watching.set(
+          key,
+          project.sessions.watchTurns(
+            session,
+            (event) => void onTurn(id, session, event),
+          ),
+        );
+  }
+
+  syncWatching();
+  const stopItems = store.subscribe((next, previous) => {
+    if (next.items === previous.items) return;
+    syncWatching();
+    syncWaiting();
+    void pump();
+  });
+  const stopActivity = project.sessions.activity.subscribe(() => {
+    syncWaiting();
+    void pump();
+  });
+
+  return {
+    create,
+    edit,
+    start,
+    pause,
+    resume,
+    retry,
+    complete,
+    drop,
+    report,
+    reporterOf,
+    blockerOf,
+    progressOf,
+    doingOf,
+    /** 启动完成后调用一次：上次排着队、现在没有东西挡着的开始执行。 */
+    pump,
+    /** 会话是不是跟进项派发的；正在新建、还没有 ID 的按项目认。 */
+    isDispatched: (session: {
+      readonly workspacePath: string;
+      readonly agentKey: string;
+      readonly sessionId: string | null;
+    }) => {
+      const { sessionId } = session;
+      return sessionId
+        ? recalling.has(recallKey({ ...session, sessionId })) ||
+            store
+              .getState()
+              .items.some(
+                (item) =>
+                  item.session &&
+                  sameSession(item.session, { ...session, sessionId }),
+              )
+        : opening.has(pathKey(session.workspacePath));
+    },
+    dispose() {
+      disposed = true;
+      stopItems();
+      stopActivity();
+      for (const stop of watching.values()) stop();
+      watching.clear();
+      for (const id of [...settling.keys()]) clearSettling(id);
+      launches.clear();
+      followUps.dispose();
+    },
+  };
+}
+
+export type FollowUpEngine = ReturnType<typeof createFollowUpEngine>;

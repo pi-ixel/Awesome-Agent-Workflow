@@ -7,6 +7,7 @@
  */
 import { createStore } from "zustand/vanilla";
 import { pathKey } from "../../../shared/panelPaths.ts";
+import type { TaskFollowUp } from "../types.ts";
 import {
   isDateKey,
   normalizeDates,
@@ -72,18 +73,20 @@ export interface BoardState {
   readonly view: BoardViewMode;
   readonly calendarMode: CalendarMode;
   readonly timelineScale: TimelineScale;
-  /** 事务助理抽屉是否展开及宽度（像素）。 */
+  /** Supervisor 对话抽屉是否展开及宽度（像素）。 */
   readonly assistantOpen: boolean;
   readonly assistantWidth?: number;
-  /** 事务助理最近修改的任务 ID（短暂高亮提示，不落盘）。 */
+  /** Supervisor 最近修改的任务 ID（短暂高亮提示，不落盘）。 */
   readonly highlightedIds: readonly string[];
+  /** 待办关联的跟进项（由 Supervisor 提供，不落盘）。 */
+  readonly followUps: Readonly<Record<string, TaskFollowUp>>;
 }
 
 export type BoardViewMode = "board" | "calendar" | "timeline";
 export type CalendarMode = "month" | "week";
 export type TimelineScale = "day" | "week";
 
-/** 看板外观偏好：收起的列、列宽、视图与助理抽屉状态。 */
+/** 看板外观偏好：收起的列、列宽、视图与对话抽屉状态。 */
 export type BoardView = Pick<
   BoardState,
   | "collapsed"
@@ -337,6 +340,7 @@ export function createBoard(deps: BoardDeps) {
     detail: null,
     sending: [],
     highlightedIds: [],
+    followUps: {},
     ...defaultView,
   }));
   let writing: Promise<unknown> = Promise.resolve();
@@ -556,7 +560,7 @@ export function createBoard(deps: BoardDeps) {
           : task,
       );
     },
-    /** 整批恢复任务列表（事务助理批次撤销用）。 */
+    /** 整批恢复任务列表（Supervisor 批次撤销用）。 */
     restore(tasks: readonly BoardTask[]): Promise<void> {
       return commit(() => tasks);
     },

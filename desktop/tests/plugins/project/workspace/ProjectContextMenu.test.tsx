@@ -288,6 +288,36 @@ describe("ContextMenu × ProjectTree 行键控", () => {
     );
   });
 
+  it("会话菜单显示其他插件登记的动作，撤销后不再出现", () => {
+    const run = vi.fn();
+    indexes.catalog.setState({
+      agentKey: "chrys",
+      sessionsByPath: {
+        [PATH]: [{ id: "s", title: "会话 · 甲", updatedAt: null }],
+      },
+    });
+    const stop = indexes.registerSessionAction({
+      id: "hand",
+      label: "交给 Supervisor",
+      Icon: () => null,
+      run,
+    });
+    render(<ProjectTree />, { wrapper: fixture.Wrapper });
+    const row = screen.getByRole("button", { name: /会话 · 甲/ });
+    fireEvent.contextMenu(row);
+    fireEvent.click(screen.getByRole("menuitem", { name: "交给 Supervisor" }));
+    expect(run).toHaveBeenCalledExactlyOnceWith({
+      workspacePath: PATH,
+      sessionId: "s",
+      title: "会话 · 甲",
+    });
+    stop();
+    fireEvent.contextMenu(row);
+    expect(
+      screen.queryByRole("menuitem", { name: "交给 Supervisor" }),
+    ).toBeNull();
+  });
+
   it("会话菜单根据握手能力显示分支入口", () => {
     const forkSession = vi.fn();
     indexes.catalog.setState({

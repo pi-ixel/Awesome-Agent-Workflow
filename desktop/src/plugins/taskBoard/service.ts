@@ -1,5 +1,12 @@
 import type { McpServer } from "../../contracts/acp/protocol.ts";
+import type { ComponentType } from "react";
 import type { Board, TaskSessionLink } from "./board/state.ts";
+import type {
+  BoundTools,
+  SupervisorChatProps,
+  TaskSupervisor,
+  ToolRunner,
+} from "./types.ts";
 
 import type {} from "cordis";
 
@@ -20,11 +27,17 @@ export interface TaskBoardService extends Omit<Board, "dispose"> {
     link: Pick<TaskSessionLink, "workspacePath" | "agentKey" | "sessionId">,
   ): Promise<void>;
   /**
-   * 领取全局看板 MCP 端点（供看板事务助理或未来的全职管家挂载）。
+   * 领取全局看板 MCP 端点（供 Supervisor 的对话挂载）。
    * 桌面端外或宿主不支持时返回 undefined。
    */
   bindBoardTools?: () => Promise<{
     readonly server: McpServer;
     readonly release: () => Promise<void>;
   }>;
+  /** 借用本机工具服务，给派发出去的会话下发汇报工具；桌面端外没有。 */
+  bindFollowUpTools?: (run: ToolRunner) => Promise<BoundTools>;
+  /** Supervisor 的对话。看板抽屉和 Supervisor 页面显示的是同一段。 */
+  readonly SupervisorChat: ComponentType<SupervisorChatProps>;
+  /** 接上 Supervisor：看板据此显示跟进项、交出待办，对话得到跟进项工具。 */
+  attachSupervisor(supervisor: TaskSupervisor): () => void;
 }

@@ -1,7 +1,7 @@
 /**
- * 任务看板全局事务能力（Layer 1）：供看板内置事务助理调用，也可供未来的全职管家直接复用。
+ * 任务看板全局事务能力（Layer 1）：供 Supervisor 的对话调用。
  *
- * - 只做人在看板上能做的事（查任务、查项目、建/改/排期/移动任务、代派 Agent）；
+ * - 只做人在看板上能做的事（查任务、查项目、建/改/排期/移动任务、交给 Supervisor）；
  * - 不提供删除能力；所有写操作实时同步到看板并触发 onMutated 供高亮与批次撤销使用。
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -12,6 +12,7 @@ import type {
   SessionSnapshotOverviewItem,
 } from "../../host/types.ts";
 import type { ProjectService } from "../../project/service.ts";
+import type { TaskSupervisor, ToolRunner } from "../types.ts";
 import {
   dateRangeText,
   dueMark,
@@ -50,7 +51,12 @@ import {
 export interface BoardCapabilitiesDeps {
   readonly board: Board;
   readonly project: ProjectService;
-  readonly dispatch: (taskId: string, workspacePath?: string) => Promise<void>;
+  /** 生成等人确认的跟进项；派发只能由人点「开始」。 */
+  readonly handOver: (taskId: string, workspacePath?: string) => Promise<void>;
+  /** 跟进项工具（follow_up_*）。 */
+  readonly runFollowUpTool?: ToolRunner;
+  /** 看板和目录缓存里没有的会话，按 ID 再找一次。 */
+  readonly findSession?: TaskSupervisor["findSession"];
   readonly inspectSessionSnapshot?: (
     request: SessionSnapshotInspectRequest,
   ) => Promise<SessionSnapshotInspectResponse>;
@@ -157,6 +163,29 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
     const tasks = deps.board.store.getState().tasks;
     const today = todayKey();
     const projects = knownProjects(deps.project, tasks);
+    /** 先认看板和目录里的；没有时按 ID 在全部本机记录里找。 */
+    const knownSession = async (
+      sessionId: string,
+    ): Promise<KnownSession | undefined> => {
+      const listed = indexKnownSessions(tasks, deps.project).find(
+        (session) => session.sessionId === sessionId,
+      );
+      if (listed) return listed;
+      const found = await deps.findSession?.(sessionId);
+      return (
+        found && {
+          sessionId: found.sessionId,
+          workspacePath: found.workspacePath,
+          agentKey: found.agentKey,
+          title: found.title,
+          updatedAt: found.updatedAt
+            ? new Date(found.updatedAt).toISOString()
+            : null,
+          status: null,
+          linkedTaskIds: [],
+        }
+      );
+    };
 
     switch (name) {
       case "board_list_tasks": {
@@ -352,7 +381,9 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
             : 4;
         const cappedIds = targetIds.slice(0, 12);
         const knownMap = new Map(
-          indexKnownSessions(tasks, deps.project).map((s) => [s.sessionId, s]),
+          (await Promise.all(cappedIds.map(knownSession))).flatMap((s) =>
+            s ? [[s.sessionId, s] as const] : [],
+          ),
         );
 
         const resolved: {
@@ -416,9 +447,7 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
       case "board_session_outline": {
         const sessionId = text(args.sessionId);
         if (!sessionId) throw new Error("请提供 sessionId");
-        const session = indexKnownSessions(tasks, deps.project).find(
-          (s) => s.sessionId === sessionId,
-        );
+        const session = await knownSession(sessionId);
         if (!session) throw new Error(`未找到会话：${sessionId}`);
         const proj = session.workspacePath
           ? projects.nameOf(session.workspacePath)
@@ -455,9 +484,7 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
       case "board_session_read": {
         const sessionId = text(args.sessionId);
         if (!sessionId) throw new Error("请提供 sessionId");
-        const session = indexKnownSessions(tasks, deps.project).find(
-          (s) => s.sessionId === sessionId,
-        );
+        const session = await knownSession(sessionId);
         if (!session) throw new Error(`未找到会话：${sessionId}`);
         const proj = session.workspacePath
           ? projects.nameOf(session.workspacePath)
@@ -620,14 +647,16 @@ export function createBoardCapabilities(deps: BoardCapabilitiesDeps) {
         const workspacePath = projectArg
           ? resolveProject(projectArg, projects.list)
           : undefined;
-        if (!task.project && !workspacePath)
-          throw new Error("任务未挂项目，请先确认并指定所属项目后再派发");
-        await deps.dispatch(taskId, workspacePath);
-        deps.onMutated?.([taskId]);
-        return `已将任务 [${taskId}]「${task.title}」新建会话派给 Agent 处理`;
+        await deps.handOver(taskId, workspacePath);
+        return `已为任务「${task.title}」整理好跟进项，等用户点「开始」后执行${task.project || workspacePath ? "" : "；还没有项目，请问用户放在哪个项目"}`;
       }
 
       default:
+        if (
+          (name.startsWith("follow_up_") || name === "session_find") &&
+          deps.runFollowUpTool
+        )
+          return deps.runFollowUpTool(name, args);
         throw new Error(`未知工具：${name}`);
     }
   }

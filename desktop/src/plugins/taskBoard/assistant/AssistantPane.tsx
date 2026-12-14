@@ -1,5 +1,5 @@
 /**
- * 任务看板右侧「事务助理」可折叠对话抽屉（Layer 3 薄壳 UI）。
+ * Supervisor 的对话，显示在看板右侧抽屉和 Supervisor 页面（Layer 3 薄壳 UI）。
  *
  * - 支持自定义快捷指令（新增/编辑日报、周报等提示词，或恢复默认）；
  * - 支持在抽屉内勾选指定任务范围（如排除不进日报的杂事），空态与对话中均可随时调整；
@@ -23,13 +23,13 @@ import {
 import {
   ArrowLeftIcon,
   ArrowUpIcon,
+  BotIcon,
   ListFilterIcon,
   MessageCirclePlusIcon,
   PanelRightCloseIcon,
   PencilIcon,
   PlusIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
   TrashIcon,
   XIcon,
 } from "../../../shared/ui/icons.tsx";
@@ -70,6 +70,7 @@ export function AssistantPane({
   board,
   assistant,
   project,
+  title = "Supervisor",
   width,
   onWidthChange,
   onClose,
@@ -77,6 +78,7 @@ export function AssistantPane({
   readonly board: Board;
   readonly assistant: AssistantController;
   readonly project: ProjectService;
+  readonly title?: string;
   readonly width: number;
   readonly onWidthChange: (width: number | undefined) => void;
   readonly onClose: () => void;
@@ -250,7 +252,7 @@ export function AssistantPane({
   return (
     <>
       <ColumnResizer
-        label="调整事务助理宽度"
+        label="调整对话宽度"
         hint="拖动调整宽度，双击恢复默认"
         placement="seam"
         defaultWidthPx={assistantWidthBounds.default}
@@ -269,7 +271,7 @@ export function AssistantPane({
       />
       <aside
         ref={paneRef}
-        aria-label="事务助理"
+        aria-label="Supervisor"
         style={{ width }}
         className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-base"
       >
@@ -289,14 +291,14 @@ export function AssistantPane({
                 <ArrowLeftIcon className="ui-icon-14" />
               </IconButton>
             ) : (
-              <SparklesIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+              <BotIcon className="ui-icon-14 shrink-0 text-ink-mute" />
             )}
             <h2 className="truncate text-ui-sm font-medium text-ink">
               {mode === "manager"
                 ? "自定义快捷指令"
                 : mode === "picker"
                   ? "选择关联任务"
-                  : "事务助理"}
+                  : title}
             </h2>
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -336,7 +338,7 @@ export function AssistantPane({
             )}
             <IconButton
               iconSize="compact"
-              aria-label="收起事务助理"
+              aria-label="收起对话"
               data-hint="收起"
               onClick={onClose}
             >
@@ -394,7 +396,7 @@ export function AssistantPane({
                   </>
                 ) : (
                   <span className="truncate text-ink-mute">
-                    范围：{filterScopeLabel}
+                    看板范围：{filterScopeLabel}
                   </span>
                 )}
               </div>
@@ -451,15 +453,15 @@ export function AssistantPane({
               <EmbeddedView
                 target={target}
                 hideHeader
-                ariaLabel="事务助理对话"
-                placeholder="告诉事务助理要整理、排期或派发什么…"
-                emptyText="可以直接告诉我你要整理、排期或派发的任务。"
+                ariaLabel="Supervisor 对话"
+                placeholder="说一件要做的事…"
+                emptyText="说一件要做的事，或整理看板任务。"
                 onSend={(text) => submit(text)}
               />
             ) : (
               <section
                 className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-base"
-                aria-label="事务助理对话"
+                aria-label="Supervisor 对话"
               >
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3">
                   {message && <Callout tone="danger" title={message} />}
@@ -476,14 +478,13 @@ export function AssistantPane({
                         aria-live="polite"
                       >
                         <Spinner className="ui-icon-14 shrink-0" />
-                        <span>正在连接事务助理…</span>
+                        <span>正在连接…</span>
                       </div>
                     </>
                   ) : (
                     <div className="flex flex-col gap-3 pt-1">
                       <p className="text-ui-sm leading-relaxed text-ink-mute">
-                        速记拆解任务、梳理今日待办、生成日报/周报、批量调期或代派给
-                        Agent。可先在上方「指定任务」圈定范围，或点右上角自定义快捷提示词。
+                        说一件要做的事，或整理看板任务、生成日报。
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {quickActions.map((item) => (
@@ -534,8 +535,8 @@ export function AssistantPane({
                       ref={inputRef}
                       value={draft}
                       disabled={starting}
-                      aria-label="给事务助理发消息"
-                      placeholder="告诉事务助理要整理、排期或派发什么…（Enter 发送）"
+                      aria-label="给 Supervisor 发消息"
+                      placeholder="说一件要做的事…（Enter 发送）"
                       onChange={(event) => setDraft(event.target.value)}
                       onKeyDown={onKeyDown}
                       className={`${composerFieldClass} h-full min-h-0 flex-1 resize-none overflow-y-auto text-ui-sm leading-5 outline-none focus:outline-none disabled:opacity-60`}
@@ -557,7 +558,7 @@ export function AssistantPane({
 
             {undoBatch && (
               <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-surface px-3 py-2 text-ui-xs text-ink-mute">
-                <span>助理已更新 {undoBatch.count} 项任务</span>
+                <span>Supervisor 已更新 {undoBatch.count} 项任务</span>
                 <ActionButton
                   tone="secondary"
                   size="compact"

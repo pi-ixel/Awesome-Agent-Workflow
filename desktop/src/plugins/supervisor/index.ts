@@ -1,0 +1,409 @@
+/**
+ * Supervisor：人把事情交代给它，整理成跟进项，人确认后新建会话执行。
+ *
+ * - 跟进项应用级保存，与看板待办分开，互相只存关联；
+ * - 派发只由人点「开始」触发，Agent 没有派发的工具；
+ * - 对话由看板插件提供，这里接上跟进项工具；看板抽屉和本页面是同一段对话。
+ */
+import type { Context } from "cordis";
+import { createElement } from "react";
+import {
+  flushNativeConfiguration,
+  nativeConfigurationStatus,
+} from "../host/service.ts";
+import { pathKey } from "../../shared/panelPaths.ts";
+import { createSnapshotView } from "../../shared/state/readonlySnapshot.ts";
+import { basenameOf } from "../../shared/workspaceText.ts";
+import { BotIcon } from "../../shared/ui/icons.tsx";
+import { readSessionContext } from "./sessions/context.ts";
+import { createSessionFinder, toArranged } from "./sessions/finder.ts";
+import type { TaskFollowUp, TaskSupervisor } from "../taskBoard/types.ts";
+import { createFollowUpTools, type KnownProject } from "./agent/tools.ts";
+import { createFollowUpEngine } from "./followUps/engine.ts";
+import {
+  createFollowUpStore,
+  followUpOfTask,
+  needsYou,
+  parseSupervisorView,
+  statusText,
+  type FollowUp,
+} from "./followUps/state.ts";
+import type { SupervisorService } from "./service.ts";
+import { SupervisorSidebar } from "./ui/SupervisorSidebar.tsx";
+import { SupervisorWorkspace } from "./ui/SupervisorWorkspace.tsx";
+import {
+  SupervisorUiContext,
+  type SupervisorUi,
+} from "./ui/supervisorHooks.ts";
+
+export const name = "supervisor";
+export const inject = ["host", "project", "agents", "workbench", "taskBoard"];
+
+const storageKey = "aaw-desktop/supervisor.v1";
+const viewKey = "aaw-desktop/supervisor-view.v1";
+const section = "supervisor";
+const highlightMs = 2400;
+
+export function apply(ctx: Context) {
+  const { host, project, agents, workbench, taskBoard } = ctx;
+  let disposed = false;
+  let sequence = 1_700_000_000;
+
+  const followUps = createFollowUpStore({
+    read: () => {
+      const { error } = nativeConfigurationStatus.getState();
+      if (host.isNative() && error) throw new Error(error);
+      return host.storage.getItem(storageKey);
+    },
+    write: async (data) => {
+      const raw = JSON.stringify(data);
+      if (host.storage.setConfigurationItems)
+        return host.storage.setConfigurationItems({ [storageKey]: raw });
+      host.storage.setItem(storageKey, raw);
+      await flushNativeConfiguration();
+      const { error } = nativeConfigurationStatus.getState();
+      if (error) throw new Error(error);
+    },
+  });
+  const { store } = followUps;
+
+  // 对话的展开和宽度是外观偏好：单独保存，不进跟进项记录。
+  store.setState(parseSupervisorView(host.storage.getItem(viewKey)));
+  ctx.effect(
+    () =>
+      store.subscribe(({ isChatOpen, chatWidth }, previous) => {
+        if (
+          isChatOpen !== previous.isChatOpen ||
+          chatWidth !== previous.chatWidth
+        )
+          host.storage.setItem(
+            viewKey,
+            JSON.stringify({ isChatOpen, chatWidth }),
+          );
+      }),
+    "supervisor:view",
+  );
+
+  const taskOf = (id: string | null) =>
+    id === null
+      ? undefined
+      : taskBoard.store.getState().tasks.find((task) => task.id === id);
+
+  const openFollowUp = (id: string) => {
+    taskBoard.store.setState({ detail: null });
+    store.setState({ filter: { kind: "all" }, detail: id });
+    workbench.navigation.getState().openSidebar(section);
+  };
+  const openTask = (id: string) => {
+    store.setState({ detail: null });
+    taskBoard.store.setState({ filter: { kind: "all" }, detail: id });
+    workbench.navigation.getState().openSidebar("task-board");
+  };
+
+  /** 停下待验收或出错时提醒；等授权由应用统一提醒，窗口在前台时不打扰。 */
+  const notify = (item: FollowUp) => {
+    if (
+      !host.notifications.isAvailable() ||
+      (document.hasFocus() && document.visibilityState !== "hidden")
+    )
+      return;
+    void (async () => {
+      if (!(await host.notifications.ensurePermission()) || disposed) return;
+      await host.notifications.send({
+        id: ++sequence,
+        title: item.attention === "failed" ? "执行出错" : statusText(item),
+        body: item.title,
+        tag: `supervisor:${item.id}`,
+        extra: { supervisorFollowUp: item.id },
+      });
+    })().catch(() => {});
+  };
+
+  const agentKeyOf = (agentId: string) =>
+    agents.selectionKey(
+      project.projects.workspace.getState().toolPaths,
+      agentId,
+    );
+  const finder = createSessionFinder({
+    search: host.taskBoardTools?.searchSessions,
+    project,
+    projects: () => knownProjects(),
+    items: () => store.getState().items,
+    agent: (agentId) => {
+      const adapter = agents.resolve(agentId);
+      return (
+        adapter && {
+          key: agentKeyOf(agentId),
+          name: adapter.displayName,
+        }
+      );
+    },
+    contextUsage: (session) => readSessionContext(host.storage, session),
+    git: host.git,
+  });
+
+  const engine = createFollowUpEngine({
+    followUps,
+    project,
+    blockedReason: finder.blockedReason,
+    changesSince: finder.changesSince,
+    agentId: () =>
+      agents.configuration.getState().activeAgentId || agents.selectedId,
+    isExiting: () => host.exitGate.isExiting(),
+    onLinked: async (item, session) => {
+      const task = taskOf(item.taskId);
+      if (!task) return;
+      await taskBoard.link(
+        task.id,
+        {
+          workspacePath: session.workspacePath,
+          agentKey: session.agentKey,
+          sessionId: session.sessionId,
+          title: item.title,
+        },
+        true,
+      );
+    },
+    // 待办上还有别的没结束的跟进项时不动它。
+    onCompleted: async (item) => {
+      const task = taskOf(item.taskId);
+      const isShared = store
+        .getState()
+        .items.some(
+          (other) => other.taskId === item.taskId && other.status !== "done",
+        );
+      if (task && task.column !== "done" && !isShared)
+        await taskBoard.move(task.id, "done");
+    },
+    onNeedsUser: notify,
+  });
+
+  const knownProjects = (): readonly KnownProject[] => {
+    const workspace = project.projects.workspace.getState();
+    const paths = [
+      workspace.activePath,
+      workspace.selectedPath,
+      ...workspace.pinnedPaths,
+      ...workspace.recentWorkspaces.map(({ path }) => path),
+    ].filter((path): path is string => Boolean(path));
+    return [
+      ...new Map(paths.map((path) => [pathKey(path), path])).values(),
+    ].map((path) => ({
+      path,
+      name: workspace.projectFolders?.[pathKey(path)]?.name || basenameOf(path),
+    }));
+  };
+
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  const highlight = (id: string) => {
+    clearTimeout(highlightTimer);
+    store.setState({ highlighted: id });
+    highlightTimer = setTimeout(
+      () => store.setState({ highlighted: null }),
+      highlightMs,
+    );
+  };
+
+  const tools = createFollowUpTools({
+    followUps,
+    engine,
+    finder,
+    projects: knownProjects,
+    taskTitle: (id) => taskOf(id)?.title,
+    onProposed: highlight,
+  });
+
+  // ---- 接到看板 ----
+
+  const linkedFollowUps = createSnapshotView(store, ({ items }) => {
+    const result: Record<string, TaskFollowUp> = {};
+    for (const { taskId } of items) {
+      if (!taskId || result[taskId]) continue;
+      const item = followUpOfTask(items, taskId);
+      if (item)
+        result[taskId] = {
+          id: item.id,
+          label: statusText(item),
+          isOpen: item.status !== "done",
+        };
+    }
+    return result;
+  });
+  const handOver: TaskSupervisor["handOver"] = async (taskId, path) => {
+    const task = taskOf(taskId);
+    if (!task) throw new Error("任务已删除");
+    const current = followUpOfTask(store.getState().items, taskId);
+    if (current && current.status !== "done") return;
+    const id = await engine.create(
+      {
+        title: task.title,
+        goal: task.notes.trim() || task.title,
+        project: task.project ?? path ?? null,
+        origin: `看板待办：${task.title}`,
+        taskId,
+      },
+      "user",
+    );
+    highlight(id);
+  };
+  ctx.effect(
+    () =>
+      taskBoard.attachSupervisor({
+        followUps: linkedFollowUps.snapshot,
+        handOver,
+        openFollowUp,
+        ownsSession: engine.isDispatched,
+        runTool: tools.runChatTool,
+        findSession: (sessionId) => finder.get(sessionId),
+      }),
+    "supervisor:task-board",
+  );
+
+  // ---- 项目侧栏的会话菜单 ----
+
+  /** 为这个会话新建跟进项；用不了时仍打开新建，说明原因。 */
+  const handSession = async (target: {
+    readonly workspacePath: string;
+    readonly sessionId: string;
+    readonly title: string;
+  }) => {
+    const found = await finder
+      .get(target.sessionId, { workspacePath: target.workspacePath })
+      .catch(() => undefined);
+    if (disposed) return;
+    taskBoard.store.setState({ detail: null });
+    store.setState({
+      filter: { kind: "all" },
+      handed: {
+        project: target.workspacePath,
+        session: found && !found.blocked ? toArranged(found) : null,
+      },
+      detail: "new",
+      error:
+        found && !found.blocked
+          ? ""
+          : `「${found?.title ?? target.title}」现在不能接着用：${found?.blocked ?? "本机没有它的记录"}`,
+    });
+    workbench.navigation.getState().openSidebar(section);
+  };
+  if (finder.isAvailable)
+    ctx.effect(
+      () =>
+        project.sessions.registerSessionAction({
+          id: "supervisor",
+          label: "交给 Supervisor",
+          Icon: BotIcon,
+          run: (session) => void handSession(session),
+        }),
+      "supervisor:session-action",
+    );
+
+  // ---- 派发出去的会话 ----
+
+  const bind = taskBoard.bindFollowUpTools;
+  if (bind) {
+    ctx.effect(
+      () =>
+        project.sessions.registerSessionTools(tools.createReportProvider(bind)),
+      "supervisor:session-tools",
+    );
+    ctx.inject(["mcp"], (scoped) => {
+      scoped.effect(
+        () =>
+          scoped.mcp.registerBuiltin({
+            id: "aaw-supervisor",
+            name: "Supervisor",
+            description: "派发出去的会话用它汇报进展、结果和证据。",
+            scope: "Supervisor 派发的会话",
+            probe: { transport: "http", acquire: tools.probe(bind) },
+          }),
+        "supervisor:mcp-catalog",
+      );
+    });
+  }
+
+  const { create, edit, start, pause, resume, retry, complete, drop } = engine;
+  ctx.provide("supervisor", {
+    store,
+    create,
+    edit,
+    start,
+    pause,
+    resume,
+    retry,
+    complete,
+    drop,
+    openFollowUp,
+  } satisfies SupervisorService);
+
+  // ---- 界面 ----
+
+  const ui: SupervisorUi = {
+    store,
+    engine,
+    finder,
+    project,
+    taskBoard,
+    openTask,
+    openSession: (session) => taskBoard.openSession(session),
+    openArranged: ({ workspacePath, agentId, sessionId }) =>
+      taskBoard.openSession({
+        workspacePath,
+        agentKey: agentKeyOf(agentId),
+        sessionId,
+      }),
+  };
+  ctx.effect(
+    () =>
+      workbench.register("sidebar", {
+        id: section,
+        label: "Supervisor",
+        order: 5,
+        Icon: BotIcon,
+        View: () =>
+          createElement(
+            SupervisorUiContext,
+            { value: ui },
+            createElement(SupervisorSidebar),
+          ),
+        WorkArea: () =>
+          createElement(
+            SupervisorUiContext,
+            { value: ui },
+            createElement(SupervisorWorkspace),
+          ),
+        unread: {
+          getCount: () => store.getState().items.filter(needsYou).length,
+          subscribe: (listener) =>
+            store.subscribe((next, previous) => {
+              if (next.items !== previous.items) listener();
+            }),
+        },
+      }),
+    "supervisor:sidebar",
+  );
+
+  ctx.effect(() => {
+    const registration = host.notifications.isAvailable()
+      ? host.notifications.listen(({ actionId, extra }) => {
+          const id = extra?.supervisorFollowUp;
+          if (actionId !== "tap" || typeof id !== "string") return;
+          void host.window
+            .showAndFocus()
+            .then(() => {
+              if (!disposed) openFollowUp(id);
+            })
+            .catch(() => {});
+        })
+      : undefined;
+    void registration?.catch(() => {});
+    void engine.pump();
+    return () => {
+      disposed = true;
+      clearTimeout(highlightTimer);
+      engine.dispose();
+      linkedFollowUps.dispose();
+      void registration?.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, "supervisor:resources");
+}

@@ -681,6 +681,7 @@ export function createSessionCoordinator({
         agentKey: runtime.agentKey,
         externallyManaged:
           runtime.pluginOpened === true || runtime.scheduled === true,
+        ...(runtime.ephemeral ? { isEphemeral: true } : {}),
         project: runtime.workspacePath,
         sessionId: id,
         status,

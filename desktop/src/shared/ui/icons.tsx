@@ -34,6 +34,16 @@ export function BotIcon(props: IconProps) {
   );
 }
 
+/** 禁止符：放弃一件事，与关闭窗口的叉区分开。 */
+export function BanIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m5.7 5.7 12.6 12.6" />
+    </Svg>
+  );
+}
+
 /** 内容宽度·标准：窄内容列（两侧留白多）。 */
 export function WidthStandardIcon(props: IconProps) {
   return (

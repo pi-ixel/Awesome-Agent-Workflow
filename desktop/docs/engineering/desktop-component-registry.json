@@ -1139,10 +1139,12 @@
     "definitions": {
       "布局与操纵": [
         "apply/sidebar/section/View",
-        "apply/sidebar/section/WorkArea"
+        "apply/sidebar/section/WorkArea",
+        "apply/SupervisorChat"
       ]
     },
     "targets": [
+      "apply/SupervisorChat → (inline)",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#KanbanIcon",
       "apply/sidebar/section/View → (inline)",
       "apply/sidebar/section/WorkArea → (inline)"
@@ -1197,6 +1199,87 @@
     "definitions": {
       "布局与操纵": ["TimelineView", "TimelineHeader", "EdgeHandle"],
       "内容与专用绘制": ["TimelineRow"]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/TaskFollowUpMark.tsx": {
+    "definitions": {
+      "状态与统计": ["TaskFollowUpMark"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/index.ts": {
+    "definitions": {
+      "布局与操纵": [
+        "apply/sidebar/section/View",
+        "apply/sidebar/section/WorkArea"
+      ]
+    },
+    "targets": [
+      "apply/\"supervisor\"/Icon → shared/ui/icons.tsx#BotIcon",
+      "apply/sidebar/section/Icon → shared/ui/icons.tsx#BotIcon",
+      "apply/sidebar/section/View → (inline)",
+      "apply/sidebar/section/WorkArea → (inline)"
+    ]
+  },
+  "plugins/supervisor/ui/FollowUpDetail.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "FollowUpDetail",
+        "FollowUpDetail/textField",
+        "Field",
+        "ArrangementField"
+      ],
+      "内容与专用绘制": [
+        "Situation",
+        "History",
+        "ReadText",
+        "Arrangement",
+        "ArrangedFacts"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SessionPicker.tsx": {
+    "definitions": {
+      "选择控件": ["SessionPicker", "SessionChoices", "Choice"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SupervisorSidebar.tsx": {
+    "definitions": {
+      "导航与列表": ["SupervisorSidebar", "SupervisorSidebar/row"]
+    },
+    "targets": [
+      "SupervisorSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
+    ]
+  },
+  "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
+    "definitions": {
+      "布局与操纵": ["SupervisorWorkspace", "FollowUpCard"],
+      "内容与专用绘制": ["GroupTitle", "Line"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/followUpParts.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "DropButton",
+        "PrimaryActions",
+        "PrimaryActions/button",
+        "PrimaryActions/pause",
+        "SessionButton",
+        "TaskLink"
+      ],
+      "布局与操纵": ["ProjectPicker", "ArrangementPicker"],
+      "状态与统计": ["ProjectTag", "StatusMark"],
+      "内容与专用绘制": ["Criteria"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/supervisorHooks.ts": {
+    "definitions": {
+      "布局与操纵": ["SupervisorUiContext"]
     },
     "targets": []
   },
@@ -2235,6 +2318,7 @@
         "ArrowRightIcon",
         "ArrowUpIcon",
         "BarChart3Icon",
+        "BanIcon",
         "BotIcon",
         "BrainIcon",
         "CalendarIcon",

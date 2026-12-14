@@ -29,6 +29,7 @@ import {
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import {
   ArrowRightIcon,
+  BotIcon,
   MessageCircleIcon,
   SparklesIcon,
   TrashIcon,
@@ -61,6 +62,8 @@ import {
 } from "./boardHooks.ts";
 import { DueBadge } from "./DueBadge.tsx";
 import { LinkStatusMark } from "./LinkStatusMark.tsx";
+import { TaskFollowUpMark } from "./TaskFollowUpMark.tsx";
+import type { TaskSupervisorActions } from "../types.ts";
 
 const noProject = "";
 
@@ -77,6 +80,7 @@ export function TaskDetail({
   project,
   dispatch,
   openSession,
+  supervisor,
 }: {
   /** 编辑的任务；新建时为空。 */
   readonly task: BoardTask | undefined;
@@ -86,10 +90,14 @@ export function TaskDetail({
   readonly project: ProjectService;
   readonly dispatch: (taskId: string, workspacePath?: string) => Promise<void>;
   readonly openSession: (link: TaskSessionLink) => Promise<void>;
+  readonly supervisor?: TaskSupervisorActions;
 }) {
   const projects = useProjects(project);
   const lookup = useActivity(project);
   const sessionTitle = useSessionTitle(project);
+  const followUp = useStore(board.store, (state) =>
+    task ? state.followUps[task.id] : undefined,
+  );
   const isSending = useStore(board.store, (state) =>
     task ? state.sending.includes(task.id) : false,
   );
@@ -439,6 +447,40 @@ export function TaskDetail({
               className={settingsTextareaClass}
             />
           </label>
+          {supervisor && (
+            <div className="flex min-h-7 items-center gap-2">
+              <span className={fieldLabelClass}>跟进项</span>
+              <div className="ml-auto flex items-center gap-2">
+                {followUp && (
+                  <TaskFollowUpMark
+                    followUp={followUp}
+                    onOpen={(id) => {
+                      if (task) save();
+                      supervisor.openFollowUp(id);
+                    }}
+                  />
+                )}
+                {!followUp?.isOpen && (
+                  <ActionButton
+                    tone="secondary"
+                    size="compact"
+                    type="button"
+                    leadingIcon={<BotIcon className="ui-icon-14" />}
+                    onClick={() =>
+                      withTask((current) => {
+                        // 备注刚改完还没离开输入框：先存再交，交出去的是看到的内容。
+                        void run(board.change(current.id, edits()))
+                          .then(() => run(supervisor.handOver(current.id)))
+                          .catch(() => {});
+                      })
+                    }
+                  >
+                    交给 Supervisor
+                  </ActionButton>
+                )}
+              </div>
+            </div>
+          )}
           <section aria-label="会话">
             <div className="mb-1.5 flex min-h-7 items-center gap-2">
               <span className={`flex items-center ${fieldLabelClass}`}>

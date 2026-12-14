@@ -218,6 +218,8 @@ function buildWorkbenchHarness() {
       archive: indexes.archiveView,
       groups: indexes.groups.snapshot,
       registerSessionGroups: () => indexes.groups.register(),
+      sessionActions: () => [],
+      registerSessionAction: () => () => {},
       dismissArchiveNotice: indexes.archive.getState().dismissNotice,
       archiveWithNotice: indexes.archive.getState().archiveWithNotice,
       unarchiveSession: indexes.archive.getState().unarchiveSession,

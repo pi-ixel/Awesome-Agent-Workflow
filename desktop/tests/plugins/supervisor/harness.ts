@@ -1,0 +1,289 @@
+/** 用模拟会话跑跟进项：派发、排队、会话事件和汇报工具都走正式实现。 */
+import { createStore } from "zustand/vanilla";
+import type {
+  LiveSessionSnapshot,
+  ProjectService,
+  SessionToolContext,
+  SessionTurnEvent,
+} from "../../../src/plugins/project/service.ts";
+import type { SessionActivity } from "../../../src/plugins/project/types.ts";
+import { pathKey } from "../../../src/shared/panelPaths.ts";
+import type { ToolRunner } from "../../../src/plugins/taskBoard/types.ts";
+import { createSessionFinder } from "../../../src/plugins/supervisor/sessions/finder.ts";
+import type {
+  GitCommit,
+  GitSnapshot,
+  SessionSearchHit,
+  SessionSearchRequest,
+} from "../../../src/plugins/host/types.ts";
+import type { SessionGroupsState } from "../../../src/plugins/project/service.ts";
+import { createFollowUpTools } from "../../../src/plugins/supervisor/agent/tools.ts";
+import { createFollowUpEngine } from "../../../src/plugins/supervisor/followUps/engine.ts";
+import {
+  createFollowUpStore,
+  type FollowUp,
+} from "../../../src/plugins/supervisor/followUps/state.ts";
+
+export const web = "D:/work/web";
+export const api = "D:/work/api";
+
+export const ended = (
+  outcome: "completed" | "failed" | "cancelled",
+  error: string | null = null,
+): SessionTurnEvent => ({ type: "ended", outcome, stopReason: null, error });
+
+/** 等排着队的保存和派发都跑完。 */
+export const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+export interface Opened {
+  readonly workspacePath: string;
+  readonly agentId?: string;
+  readonly title?: string;
+  readonly resumeSessionId?: string;
+}
+
+/** 本机记录里的一个旧会话。 */
+export const oldSession = (
+  sessionId: string,
+  extra: Partial<SessionSearchHit> = {},
+): SessionSearchHit => ({
+  agentId: "agent",
+  project: pathKey(web),
+  sessionId,
+  title: `旧会话 ${sessionId}`,
+  isArchived: false,
+  updatedAt: "2026-12-01T08:00:00Z",
+  cwd: null,
+  totalTurns: 3,
+  snippet: null,
+  turn: null,
+  editedFiles: [],
+  ...extra,
+});
+
+export function createHarness(
+  options: {
+    readonly saved?: string | null;
+    readonly write?: (raw: string) => Promise<void>;
+    readonly sessions?: readonly SessionSearchHit[];
+    readonly hasUsage?: boolean;
+    readonly commits?: readonly GitCommit[];
+    /** 工作区里还没提交的文件。 */
+    readonly dirty?: readonly string[];
+  } = {},
+) {
+  let saved = options.saved ?? null;
+  let sequence = 0;
+  const opened: Opened[] = [];
+  const sent: { readonly sessionId: string; readonly text: string }[] = [];
+  const cancelled: string[] = [];
+  const needsUser: string[] = [];
+  const readSessions: string[] = [];
+  const listeners = new Map<string, Set<(event: SessionTurnEvent) => void>>();
+  const replies = new Map<string, readonly unknown[]>();
+  const flags = { isExiting: false, canSend: true, openError: "" };
+  const history = [...(options.sessions ?? [])];
+  const searches: SessionSearchRequest[] = [];
+  const unarchived: string[] = [];
+  const busy = new Set<string>();
+  const groups = createStore<SessionGroupsState>(() => ({ byPath: {} }));
+  const activity = createStore<{
+    entries: Record<string, SessionActivity>;
+  }>(() => ({ entries: {} }));
+
+  const setActivity = (
+    sessionId: string,
+    status: SessionActivity["status"],
+    project = web,
+    extra: Partial<SessionActivity> = {},
+  ) =>
+    activity.setState(({ entries }) => ({
+      entries: {
+        ...entries,
+        [sessionId]: {
+          agentKey: "agent",
+          project,
+          sessionId,
+          status,
+          unread: false,
+          pending: status === "waiting" ? 1 : 0,
+          ...extra,
+        },
+      },
+    }));
+  const emit = (sessionId: string, event: SessionTurnEvent) => {
+    if (event.type === "started") busy.add(sessionId);
+    else if (event.type === "ended") busy.delete(sessionId);
+    for (const listener of listeners.get(sessionId) ?? []) listener(event);
+  };
+
+  const project = {
+    sessions: {
+      activity,
+      groups,
+      unarchiveSession: (_path: string, sessionId: string) => {
+        unarchived.push(sessionId);
+        return Promise.resolve();
+      },
+      catalog: createStore(() => ({
+        sessionsByPath: { [web]: [{ id: "manual", title: "手动开的会话" }] },
+      })),
+      openPluginSession: async (request: Opened) => {
+        opened.push(request);
+        await Promise.resolve();
+        if (flags.openError) throw new Error(flags.openError);
+        return {
+          workspacePath: request.workspacePath,
+          agentKey: request.agentId ?? "agent",
+          sessionId: request.resumeSessionId ?? `s-${++sequence}`,
+        };
+      },
+      pluginSessionReady: () => Promise.resolve(),
+      recoverSession: () => Promise.resolve(),
+      markSessionRead: ({ sessionId }: { readonly sessionId: string }) =>
+        readSessions.push(sessionId),
+      watchTurns: (
+        target: { readonly sessionId: string },
+        listener: (event: SessionTurnEvent) => void,
+      ) => {
+        const set = listeners.get(target.sessionId) ?? new Set();
+        listeners.set(target.sessionId, set.add(listener));
+        return () => set.delete(listener);
+      },
+      readLiveSession: ({ sessionId }: { readonly sessionId: string }) =>
+        ({
+          items: replies.get(sessionId) ?? [],
+          isAgentRunning: busy.has(sessionId),
+        }) as unknown as LiveSessionSnapshot,
+    },
+    conversation: {
+      send: ({ sessionId }: { readonly sessionId: string }, text: string) => {
+        if (!flags.canSend) return false;
+        sent.push({ sessionId, text });
+        emit(sessionId, { type: "started" });
+        return true;
+      },
+      cancel: ({ sessionId }: { readonly sessionId: string }) => {
+        cancelled.push(sessionId);
+        emit(sessionId, ended("cancelled"));
+      },
+    },
+  } as unknown as ProjectService;
+
+  const followUps = createFollowUpStore({
+    read: () => saved,
+    write: async (data) => {
+      const raw = JSON.stringify(data);
+      await options.write?.(raw);
+      saved = raw;
+    },
+  });
+  const finder = createSessionFinder({
+    search: (request) => {
+      searches.push(request);
+      return Promise.resolve(
+        history.filter(
+          (hit) =>
+            request.projects.includes(hit.project) &&
+            (!request.sessionId || hit.sessionId === request.sessionId) &&
+            (!request.query ||
+              `${hit.title}${hit.snippet ?? ""}`.includes(request.query)),
+        ),
+      );
+    },
+    project,
+    projects: () => [{ path: web }, { path: api }],
+    items: () => followUps.store.getState().items,
+    agent: (id) =>
+      id === "gone" ? null : { key: id, name: id === "agent" ? "Agent" : id },
+    contextUsage: () =>
+      Promise.resolve(
+        options.hasUsage === false ? null : { capacity: 200, used: 82 },
+      ),
+    git: {
+      status: (root) =>
+        Promise.resolve({
+          repoRoot: root,
+          changes: (options.dirty ?? []).map((path) => ({ path })),
+        } as unknown as GitSnapshot),
+      commitsSince: () => Promise.resolve(options.commits ?? []),
+    },
+  });
+  const engine = createFollowUpEngine({
+    followUps,
+    project,
+    blockedReason: finder.blockedReason,
+    changesSince: finder.changesSince,
+    agentId: () => "agent",
+    isExiting: () => flags.isExiting,
+    onNeedsUser: (item) => needsUser.push(item.id),
+    settleMs: 5,
+  });
+  const tools = createFollowUpTools({
+    followUps,
+    engine,
+    finder,
+    projects: () => [
+      { path: web, name: "web" },
+      { path: api, name: "api" },
+    ],
+    taskTitle: () => undefined,
+  });
+
+  const item = (id: string): FollowUp => followUps.get(id)!;
+  return {
+    engine,
+    finder,
+    history,
+    searches,
+    unarchived,
+    busy,
+    groups,
+    tools,
+    followUps,
+    store: followUps.store,
+    item,
+    opened,
+    sent,
+    cancelled,
+    needsUser,
+    readSessions,
+    flags,
+    emit,
+    setActivity,
+    saved: () => saved,
+    setItems: (sessionId: string, items: readonly unknown[]) =>
+      replies.set(sessionId, items),
+    /** 建一条并开始，返回 ID。 */
+    async begin(title: string, path = web): Promise<string> {
+      const id = await engine.create({ title, project: path }, "user");
+      await engine.start(id);
+      await settle();
+      return id;
+    },
+    /** 派发出去的会话拿到的汇报工具。 */
+    async reportTool(sessionId: string, path = web): Promise<ToolRunner> {
+      let runner: ToolRunner | undefined;
+      const provide = tools.createReportProvider((run) => {
+        runner = run;
+        return Promise.resolve({
+          server: {
+            type: "http",
+            name: "aaw-supervisor",
+            url: "",
+            headers: [],
+          },
+          release: () => Promise.resolve(),
+        });
+      });
+      await provide({
+        workspacePath: path,
+        agentKey: "agent",
+        sessionId,
+        agent: null,
+      } as unknown as SessionToolContext);
+      if (!runner) throw new Error("这个会话没有汇报工具");
+      return runner;
+    },
+  };
+}

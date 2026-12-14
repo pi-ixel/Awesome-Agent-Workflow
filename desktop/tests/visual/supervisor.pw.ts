@@ -1,0 +1,146 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/** 设了 SUPERVISOR_SHOTS 时把各状态截图存到这个目录，供人工评审。 */
+const shots = process.env.SUPERVISOR_SHOTS;
+const shoot = async (page: Page, name: string) => {
+  if (!shots) return;
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${shots}/${name}.png` });
+};
+const url = (query: string) => `/tests/visual/supervisorFixture.html?${query}`;
+
+for (const theme of ["warm", "dark"])
+  test(`${theme}：各状态排版，窄窗口和大字号不横向溢出`, async ({ page }) => {
+    for (const [width, size] of [
+      [1440, 14],
+      [1080, 14],
+      [1280, 20],
+    ] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(url(`theme=${theme}`));
+      await page.evaluate(
+        (value) =>
+          document.documentElement.style.setProperty(
+            "--ui-font-size",
+            `${value}px`,
+          ),
+        size,
+      );
+      const need = page.getByRole("region", { name: "需要我" });
+      await expect(need.locator("[data-follow-up]")).toHaveCount(7);
+      const hasOverflow = await page
+        .locator("[data-follow-up]")
+        .evaluateAll((cards) =>
+          cards.some((card) => card.scrollWidth > card.clientWidth + 1),
+        );
+      expect(hasOverflow, `${width}px ${size}px`).toBe(false);
+      await shoot(page, `list-${theme}-${width}-${size}`);
+    }
+  });
+
+test("要人处理的排在前面，去处理直达会话", async ({ page }) => {
+  await page.goto(url(""));
+  const order = await page
+    .getByRole("region", { name: "需要我" })
+    .locator("[data-follow-up]")
+    .evaluateAll((cards) =>
+      cards.map((card) => (card as HTMLElement).dataset.status),
+    );
+  expect(order).toEqual([
+    "attention",
+    "attention",
+    "attention",
+    "review",
+    "review",
+    "proposed",
+    "proposed",
+  ]);
+  await page.getByRole("button", { name: "去处理" }).click();
+  expect(await page.evaluate(() => window.supervisorFixture.opened)).toEqual([
+    "s-wait",
+  ]);
+  await expect(
+    page.locator("[data-follow-up=queue]").getByText("整理接口文档"),
+  ).toBeVisible();
+  // 没选项目时不能开始，选好后可以。
+  const long = page.locator("[data-follow-up=long]");
+  await expect(long.getByRole("button", { name: "开始" })).toBeDisabled();
+  await long.getByRole("combobox", { name: "项目" }).click();
+  await shoot(page, "pick-project");
+  await page.getByRole("option", { name: "docs" }).click();
+  await expect(long.getByRole("button", { name: "开始" })).toBeEnabled();
+});
+
+for (const theme of ["warm", "dark"])
+  test(`${theme}：详情、新建、空状态和读取失败`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    for (const id of ["review", "propose", "new"]) {
+      await page.goto(url(`theme=${theme}&detail=${id}`));
+      await expect(
+        page.getByRole("dialog", { name: "跟进项详情" }),
+      ).toBeVisible();
+      await shoot(page, `detail-${id}-${theme}`);
+    }
+    await page.goto(url(`theme=${theme}&empty`));
+    await expect(page.getByText("没有跟进项")).toBeVisible();
+    await shoot(page, `empty-${theme}`);
+    await page.goto(url(`theme=${theme}&broken`));
+    await expect(page.getByText("跟进项记录无法读取")).toBeVisible();
+    await shoot(page, `broken-${theme}`);
+  });
+
+for (const theme of ["warm", "dark"])
+  test(`${theme}：安排写在卡片上，能搜索、换会话和改成新建`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(url(`theme=${theme}`));
+    const card = page.locator("[data-follow-up=propose]");
+    await card.getByRole("button", { name: /^接着用会话：修登录页/ }).click();
+    const picker = page.getByRole("group", { name: "选择会话" });
+    await expect(picker.getByRole("listitem")).toHaveCount(5);
+    await shoot(page, `picker-${theme}`);
+    // 运行中的写明原因，点了不会选中。
+    const busy = picker.getByRole("button", { name: /^给登录页补测试/ });
+    await expect(busy).toContainText("运行中");
+    await busy.click({ force: true });
+    await expect(picker).toBeVisible();
+    await picker.getByRole("searchbox", { name: "搜索会话" }).fill("接口");
+    await expect(picker.getByRole("listitem")).toHaveCount(2);
+    await shoot(page, `picker-search-${theme}`);
+    await picker
+      .getByRole("button", { name: "打开会话：登录接口改造 · 开发" })
+      .click();
+    expect(await page.evaluate(() => window.supervisorFixture.opened)).toEqual([
+      "h-code",
+    ]);
+    await picker.getByRole("button", { name: /^登录接口改造 · 开发/ }).click();
+    await expect(picker).toBeHidden();
+    const changed = card.getByRole("button", {
+      name: "接着用会话：登录接口改造 · 开发",
+    });
+    await expect(changed).toBeFocused();
+    await changed.click();
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await changed.click();
+    await picker.getByRole("button", { name: "新建会话" }).click();
+    await expect(card.getByRole("button", { name: "新建会话" })).toBeVisible();
+    // 详情里同样能换，Esc 只收起选择框。
+    await page.goto(url(`theme=${theme}&detail=propose`));
+    const detail = page.getByRole("dialog", { name: "跟进项详情" });
+    await detail.getByRole("button", { name: /^接着用会话/ }).click();
+    await expect(picker.getByRole("listitem")).toHaveCount(5);
+    await shoot(page, `picker-detail-${theme}`);
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(detail).toBeVisible();
+  });
+
+test("保存失败时撤回并说明原因", async ({ page }) => {
+  await page.goto(url("unsaved"));
+  const card = page.locator("[data-follow-up=review]");
+  await card.getByRole("button", { name: "完成" }).click();
+  await expect(page.getByText(/没有保存，已撤回这次改动/)).toBeVisible();
+  await expect(card).toHaveAttribute("data-status", "review");
+});

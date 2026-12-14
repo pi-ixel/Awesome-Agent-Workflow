@@ -7,7 +7,10 @@ import type {
   TaskBoardToolsHost,
 } from "../../../src/plugins/host/types.ts";
 
-function setup(http?: boolean) {
+function setup(
+  http?: boolean,
+  ownsSession?: Parameters<typeof createAgentTools>[3],
+) {
   const board = createBoard({
     read: () => null,
     write: () => Promise.resolve(),
@@ -25,7 +28,7 @@ function setup(http?: boolean) {
     listen: vi.fn(() => Promise.resolve(() => {})),
     reply: vi.fn(() => Promise.resolve()),
   };
-  const tools = createAgentTools(board, host);
+  const tools = createAgentTools(board, host, undefined, ownsSession);
   let established: ((id: string) => void) | undefined;
   let dispose: (() => Promise<void>) | undefined;
   const context = {
@@ -75,6 +78,17 @@ it("按 HTTP 下发并带会话令牌，Agent 明确不支持 HTTP 时不给", a
       headers: [{ name: "Authorization", value: "Bearer tok" }],
     },
   ]);
+});
+
+it("Supervisor 派发的会话不给看板工具，免得绕过验收", async () => {
+  const { tools, context } = setup(
+    undefined,
+    ({ workspacePath }) => workspacePath === "D:/repo",
+  );
+  expect(await tools.provider(context)).toEqual([]);
+  expect(
+    await tools.provider({ ...context, workspacePath: "D:/other" }),
+  ).toHaveLength(1);
 });
 
 it("查看、记备注、标完成都作用在本会话关联的任务上", async () => {

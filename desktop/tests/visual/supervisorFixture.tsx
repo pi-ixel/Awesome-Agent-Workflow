@@ -1,0 +1,384 @@
+/** Supervisor 验收页：侧栏、跟进项列表、详情和对话，覆盖每种状态与长文字。 */
+import { createRoot } from "react-dom/client";
+import { createStore } from "zustand";
+import { HintTooltip } from "../../src/shared/ui/controls/HintTooltip.tsx";
+import type { ProjectService } from "../../src/plugins/project/service.ts";
+import { createSessionStore } from "../../src/plugins/project/conversation/sessionStore.ts";
+import { createEmbeddedSessionView } from "../../src/plugins/project/conversation/ui/EmbeddedSessionView.tsx";
+import { createBoard } from "../../src/plugins/taskBoard/board/state.ts";
+import { AssistantPane } from "../../src/plugins/taskBoard/assistant/AssistantPane.tsx";
+import { createAssistantController } from "../../src/plugins/taskBoard/assistant/session.ts";
+import { createFollowUpEngine } from "../../src/plugins/supervisor/followUps/engine.ts";
+import { createSessionFinder } from "../../src/plugins/supervisor/sessions/finder.ts";
+import { pathKey } from "../../src/shared/panelPaths.ts";
+import type { SessionSearchHit } from "../../src/plugins/host/types.ts";
+import {
+  createFollowUpStore,
+  type FollowUp,
+} from "../../src/plugins/supervisor/followUps/state.ts";
+import { SupervisorSidebar } from "../../src/plugins/supervisor/ui/SupervisorSidebar.tsx";
+import { SupervisorWorkspace } from "../../src/plugins/supervisor/ui/SupervisorWorkspace.tsx";
+import { SupervisorUiContext } from "../../src/plugins/supervisor/ui/supervisorHooks.ts";
+import "../../src/shared/styles/index.css";
+
+const params = new URLSearchParams(location.search);
+document.documentElement.classList.toggle(
+  "theme-warm",
+  params.get("theme") !== "dark",
+);
+const web = "D:/dev/aaw-desktop";
+const site = "D:/dev/company-site";
+const docs = "D:/dev/docs";
+const at = Date.now() - 600_000;
+let sequence = 0;
+const item = (
+  id: string,
+  title: string,
+  extra: Partial<FollowUp>,
+): FollowUp => ({
+  id,
+  title,
+  goal: title,
+  criteria: "",
+  project: web,
+  reason: "",
+  origin: "手动新建",
+  taskId: null,
+  status: "proposed",
+  note: "",
+  createdAt: at + ++sequence,
+  trace: [{ at, kind: "user", text: "新建跟进项" }],
+  ...extra,
+});
+const session = (sessionId: string, workspacePath = web) => ({
+  workspacePath,
+  agentKey: "chrys",
+  agentId: "chrys",
+  sessionId,
+});
+const items: FollowUp[] = params.has("empty")
+  ? []
+  : [
+      item("propose", "修登录页报错", {
+        goal: "登录页点提交时报 500",
+        criteria: "登录测试通过\n连续提交两次不再报错",
+        reason: "报错来自登录接口",
+        origin: "你说：把登录页的报错修了，测试通过才算完",
+        taskId: "task",
+        trace: [{ at, kind: "supervisor", text: "Supervisor 整理成跟进项" }],
+        arrangement: {
+          workspacePath: web,
+          agentId: "chrys",
+          sessionId: "h-login",
+          title: "修登录页表单校验",
+          updatedAt: at - 6 * 86_400_000,
+        },
+      }),
+      item(
+        "long",
+        "评估把工作流引擎的节点重试策略改成指数退避，同时保证已有工作流的行为不变（需要和引擎组对齐）",
+        {
+          project: null,
+          goal: "在工作流引擎里把固定间隔重试换成指数退避，上限 5 分钟；已有工作流不改配置也能照旧运行，正在跑的不受影响。改动之前先给出对现有 12 个预置工作流的影响结论，拿不准的列出来由引擎组确认。",
+          criteria:
+            "给出结论和迁移步骤\n已有工作流的重试次数和总时长不变\n引擎测试全部通过\n文档写明新的默认值\n列出需要引擎组确认的事",
+        },
+      ),
+      item("wait", "升级依赖", {
+        project: docs,
+        status: "attention",
+        attention: "waiting",
+        note: "会话在等你授权或回答",
+        session: session("s-wait", docs),
+      }),
+      item("ask", "加铂金会员折扣", {
+        project: "D:/dev/price",
+        status: "attention",
+        attention: "waiting",
+        isAsking: true,
+        note: "铂金会员打几折？现在黄金 9 折、白银 95 折，可选 85 折或 88 折",
+        session: session("s-ask", "D:/dev/price"),
+      }),
+      item("stopped", "清理旧脚本", {
+        project: "D:/dev/scripts",
+        status: "review",
+        result: { text: "删了 4 个没人用的脚本", isReported: false },
+        session: session("s-stopped", "D:/dev/scripts"),
+      }),
+      item("fail", "首页改版", {
+        project: "D:/dev/landing",
+        status: "attention",
+        attention: "failed",
+        note: "网络断开",
+        session: session("s-fail", "D:/dev/landing"),
+      }),
+      item("review", "补充技能管理的回归用例", {
+        project: "D:/dev/skills",
+        status: "review",
+        criteria: "新增用例全部通过",
+        result: {
+          text: "补了 6 个用例，覆盖安装、升级和卸载",
+          evidence: "npm test 142 个全部通过",
+          isReported: true,
+        },
+        session: session("s-review", "D:/dev/skills"),
+        trace: [
+          { at, kind: "user", text: "新建跟进项" },
+          { at: at + 1000, kind: "user", text: "确认开始" },
+          { at: at + 2000, kind: "system", text: "开始，新建会话" },
+          {
+            at: at + 3000,
+            kind: "user",
+            text: "在会话里发消息：卸载也要测",
+            isIntervention: true,
+          },
+          {
+            at: at + 3500,
+            kind: "session",
+            text: "汇报结果：补了 6 个用例，覆盖安装、升级和卸载；npm test 142 个全部通过",
+          },
+          { at: at + 4000, kind: "session", text: "会话停下，等待验收" },
+        ],
+      }),
+      item("run", "整理接口文档", {
+        project: site,
+        status: "running",
+        note: "已整理 12 个接口，还剩 5 个",
+        session: session("s-run", site),
+      }),
+      item("queue", "接口文档加示例", {
+        project: site,
+        status: "queued",
+        queuedAt: at,
+      }),
+      item("done", "清理过期缓存", {
+        status: "done",
+        outcome: "completed",
+        result: { text: "已清理 3.2 GB", isReported: true },
+      }),
+    ];
+
+const chat = createSessionStore();
+const activity = createStore(() => ({
+  entries: {
+    busy: {
+      agentKey: "chrys",
+      project: web,
+      sessionId: "h-busy",
+      status: "running",
+      unread: false,
+      pending: 0,
+    },
+  },
+}));
+const opened: string[] = [];
+const project = {
+  projects: {
+    workspace: createStore(() => ({
+      activePath: web,
+      selectedPath: null,
+      pinnedPaths: [site, docs],
+      recentWorkspaces: [],
+      projectFolders: {},
+    })),
+  },
+  sessions: {
+    activity,
+    groups: createStore(() => ({
+      byPath: {
+        [pathKey(web)]: [
+          {
+            id: "run",
+            title: "登录接口改造",
+            status: "completed",
+            members: [
+              { sessionId: "h-design", title: "设计" },
+              { sessionId: "h-code", title: "开发" },
+            ],
+          },
+        ],
+      },
+    })),
+    catalog: createStore(() => ({ agentKey: "chrys", sessionsByPath: {} })),
+    openPluginSession: (request: { readonly workspacePath: string }) =>
+      Promise.resolve({
+        workspacePath: request.workspacePath,
+        agentKey: "chrys",
+        sessionId: `s-new-${++sequence}`,
+      }),
+    pluginSessionReady: () => Promise.resolve(),
+    closePluginSession: () => Promise.resolve(),
+    watchTurns: () => () => {},
+    watchEvents: () => () => {},
+    readLiveSession: () => undefined,
+    backgroundPromptOptions: () => Promise.resolve({ models: [], efforts: [] }),
+  },
+  conversation: {
+    EmbeddedView: createEmbeddedSessionView({
+      findStore: () => chat,
+      send: () => true,
+      cancel: () => {},
+    }),
+    send: () => true,
+    cancel: () => {},
+  },
+} as unknown as ProjectService;
+
+const board = createBoard({
+  read: () =>
+    JSON.stringify({
+      version: 1,
+      tasks: [
+        {
+          id: "task",
+          title: "修登录页报错",
+          notes: "",
+          column: "todo",
+          order: 0,
+          project: web,
+          sessions: [],
+          startDate: null,
+          dueDate: null,
+          createdAt: 0,
+          updatedAt: 0,
+        },
+      ],
+    }),
+  write: () => Promise.resolve(),
+});
+const assistant = createAssistantController({ board, project });
+const isBroken = params.has("broken");
+const followUps = createFollowUpStore({
+  read: () =>
+    isBroken ? '{"items":[{}]}' : JSON.stringify({ version: 1, items }),
+  write: () =>
+    params.has("unsaved")
+      ? Promise.reject(new Error("磁盘已满"))
+      : Promise.resolve(),
+});
+// 读取时运行中的会被当作上次退出时中断；这里要看运行中的样子。
+if (!isBroken) followUps.store.setState({ items });
+const hit = (
+  sessionId: string,
+  title: string,
+  days: number,
+  extra: Partial<SessionSearchHit> = {},
+): SessionSearchHit => ({
+  agentId: "chrys",
+  project: pathKey(web),
+  sessionId,
+  title,
+  isArchived: false,
+  updatedAt: new Date(at - days * 86_400_000).toISOString(),
+  cwd: null,
+  totalTurns: 6,
+  snippet: null,
+  turn: null,
+  editedFiles: [],
+  ...extra,
+});
+const hits = params.has("nosessions")
+  ? []
+  : [
+      hit("h-login", "修登录页表单校验", 6, {
+        editedFiles: ["src/login/form.ts"],
+      }),
+      hit("h-design", "登录接口改造 · 设计", 20),
+      hit("h-code", "登录接口改造 · 开发", 19),
+      hit("h-busy", "给登录页补测试", 0),
+      hit(
+        "h-long",
+        "把登录、注册、找回密码三个页面的表单校验规则统一到同一份配置里",
+        41,
+        { isArchived: true },
+      ),
+    ];
+const finder = createSessionFinder({
+  search: ({ query, sessionId }) =>
+    Promise.resolve(
+      hits
+        .filter((entry) => !sessionId || entry.sessionId === sessionId)
+        .filter((entry) => !query || entry.title.includes(query))
+        .map((entry) =>
+          query
+            ? {
+                ...entry,
+                snippet: `……接口返回 500 是因为${query}时会话已过期，先刷新令牌再重试……`,
+                turn: 2,
+              }
+            : entry,
+        ),
+    ),
+  project,
+  projects: () => [{ path: web }],
+  items: () => followUps.store.getState().items,
+  agent: (id) => ({ key: id, name: "Chrys" }),
+  contextUsage: ({ session: id }) =>
+    Promise.resolve(id === "h-long" ? null : { capacity: 100, used: 41 }),
+  git: {
+    status: (root) =>
+      Promise.resolve({
+        repoRoot: root,
+        changes: [{ path: "src/login/form.ts" }],
+      } as never),
+  },
+});
+const engine = createFollowUpEngine({
+  followUps,
+  project,
+  agentId: () => "chrys",
+  isExiting: () => false,
+});
+if (params.has("detail"))
+  followUps.store.setState({ detail: params.get("detail") });
+
+declare global {
+  interface Window {
+    supervisorFixture: { opened: string[] };
+  }
+}
+window.supervisorFixture = { opened };
+
+createRoot(document.getElementById("root")!).render(
+  <SupervisorUiContext
+    value={{
+      store: followUps.store,
+      engine,
+      finder,
+      openArranged: ({ sessionId }) => {
+        opened.push(sessionId);
+        return Promise.resolve();
+      },
+      project,
+      taskBoard: {
+        store: board.store,
+        SupervisorChat: ({ width, onWidthChange, onClose }) => (
+          <AssistantPane
+            board={board}
+            title="对话"
+            assistant={assistant}
+            project={project}
+            width={width ?? 400}
+            onWidthChange={onWidthChange}
+            onClose={onClose}
+          />
+        ),
+      },
+      openSession: ({ sessionId }) => {
+        opened.push(sessionId);
+        return Promise.resolve();
+      },
+      openTask: (id) => opened.push(id),
+    }}
+  >
+    <div className="flex h-dvh bg-base text-ink">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-sidebar">
+        <SupervisorSidebar />
+      </aside>
+      <main className="min-w-0 flex-1">
+        <SupervisorWorkspace />
+      </main>
+      <HintTooltip />
+    </div>
+  </SupervisorUiContext>,
+);

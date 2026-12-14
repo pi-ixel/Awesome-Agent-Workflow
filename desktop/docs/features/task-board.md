@@ -39,9 +39,11 @@
 
 关联会话开始一轮时，待办任务进入进行中。一轮结束只说明 Agent 回复了，不移动任务：进入已完成由你在看板上移，或由 Agent 调用 `task_complete`；已完成的任务在会话里接着聊也不退回。插件会话的轮末提醒由打开它的插件负责，看板在关联会话一轮结束且窗口不在前台时发系统通知，点开直达会话；以普通方式打开的会话由应用自己提醒，看板不重复发。
 
+「交给 Supervisor」是另一种交法：用任务的标题、备注和项目生成跟进项，等你在 Supervisor 里确认后开始。卡片和详情上显示关联跟进项的状态，点开直达；跟进项验收完成且没有别的未结束跟进项时，任务移到已完成。这类会话的提醒由 Supervisor 负责，看板不重复发。
+
 ## 给 Agent 的任务工具
 
-AAW 会话随会话附加工具（`registerSessionTools`）拿到任务看板 MCP `aaw-task-board`，规则与内置浏览器工具相同：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给。它同时登记在插件管理的 MCP 页「内置」里，可在那里查看说明并检测工具清单。
+AAW 会话随会话附加工具（`registerSessionTools`）拿到任务看板 MCP `aaw-task-board`，规则与内置浏览器工具相同：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给；Supervisor 派发的会话只有汇报工具，也不给。它同时登记在插件管理的 MCP 页「内置」里，可在那里查看说明并检测工具清单。
 
 | 工具                | 作用                                                       |
 | ------------------- | ---------------------------------------------------------- |
@@ -53,14 +55,14 @@ AAW 会话随会话附加工具（`registerSessionTools`）拿到任务看板 MC
 
 Rust 端 `src-tauri/src/task_board_tools.rs` 只做传输：应用内一个本机端口，每个会话一个令牌，`tools/call` 以 `aaw://task-board-tool-call` 事件转给前端，前端执行后经 `task_board_tools_reply` 交回，30 秒无响应按出错返回。令牌对应哪个会话由插件记着（`agent/agentTools.ts`），会话关闭时收回。工具只做人在看板上也能做的事，结果都在看板上可见、可改；会话未关联任务时，除 `task_create` 外的工具返回说明。日期参数格式不对、开始晚于截止或只给开始日时报错，不替 Agent 猜。
 
-## 事务助理
+## Supervisor 的对话
 
-看板工作区右上角提供「事务助理」开关，展开后在右侧显示可调宽的纯对话抽屉（默认收起，状态与宽度记在 `aaw-desktop/task-board-view.v2`）。事务助理定位为看板内置的整理辅助子功能：
+看板工作区右上角的「Supervisor」在右侧展开可调宽的对话抽屉（默认收起，状态与宽度记在 `aaw-desktop/task-board-view.v2`）。它和 [Supervisor 页面](supervisor.md)里的是同一段对话，既能交代事情，也能整理看板：
 
-- 复用 `ephemeral` 插件会话与 `EmbeddedView`，不污染业务项目侧栏；首次发消息或点快捷指令时懒启动，支持「新对话」重置；
+- 复用 `ephemeral` 插件会话与 `EmbeddedView`，不污染业务项目侧栏；首次发消息或点快捷指令时懒启动，支持「新对话」重置，切换 Agent 时自动重新开始；
 - 支持在抽屉内**自定义快捷指令**（自由新增、编辑日报/周报等提示词、删除或恢复默认，保存在 `aaw-desktop/task-board-assistant.v1`），并支持在抽屉顶部**指定相关任务**（搜索、按列快选或逐条勾选，排除无需纳入汇报的杂事，发送时仅针对已指定任务处理）；
 - 通过 `aaw-task-board` MCP 的 `board` 作用域领取全局看板工具：
-  - 看板读写：`board_list_tasks`、`board_get_task`、`board_list_projects`、`board_create_task`、`board_update_task`、`board_move_task`、`board_dispatch_task`（不开放删除工具）；
+  - 看板读写：`board_list_tasks`、`board_get_task`、`board_list_projects`、`board_create_task`、`board_update_task`、`board_move_task`、`board_dispatch_task`（生成等用户确认的跟进项，不直接派发；不开放删除工具）；
   - 只读会话感知：`board_list_sessions`（发现近期/未建卡会话）、`board_sessions_overview`（批量轮廓：首轮需求 + 最近 N 轮 + 状态/卡点）、`board_session_outline`（长会话轮次目录）、`board_session_read`（按轮次区间或关键词深挖，可选附带工具摘要）。已打开会话直读内存，历史会话由 Rust 侧 `session_snapshot_inspect` 在后台线程读本地 `messages.json` 裁剪，不拉起 ACP 进程；
-- 助理改动任务时，左侧卡片短暂高亮描边，并在抽屉底部提供单轮「撤销」条，一键回滚该轮全部增改；
-- 全局能力层（`assistant/capabilities.ts`）与 `TaskBoardService.bindBoardTools` 独立解耦，供未来应用级「全职管家」直接复用。
+- Supervisor 改动任务时，左侧卡片短暂高亮描边，并在抽屉底部提供单轮「撤销」条，一键回滚该轮全部增改；
+- 跟进项工具（`follow_up_*`）和会话查找（`session_find`）由 Supervisor 插件经 `TaskBoardService.attachSupervisor` 接入。

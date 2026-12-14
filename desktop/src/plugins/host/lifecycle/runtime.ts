@@ -370,6 +370,10 @@ export class DesktopHost implements HostService {
             this.resources.run(() =>
               this.invoke("session_snapshot_inspect", { request }),
             ),
+          searchSessions: (request) =>
+            this.resources.run(() =>
+              this.invoke("session_search", { request }),
+            ),
         }
       : undefined;
     this.mcp = isTauriEnv()

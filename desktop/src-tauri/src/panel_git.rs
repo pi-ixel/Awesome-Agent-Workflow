@@ -430,6 +430,84 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     })
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Commit {
+    pub hash: String,
+    pub subject: String,
+    pub files: Vec<String>,
+}
+
+/// 记录之间用 \x1e、字段之间用 \x1f 隔开，文件名按 -z 以 \0 结尾，都不会出现在内容里。
+fn parse_commits(text: &str) -> Vec<Commit> {
+    text.split('\u{1e}')
+        .filter_map(|entry| {
+            let mut fields = entry.splitn(3, '\u{1f}');
+            let hash = fields.next()?.trim_matches(['\0', '\n']).to_owned();
+            let subject = fields.next()?.to_owned();
+            let files = fields
+                .next()
+                .unwrap_or("")
+                .split('\0')
+                .map(|file| file.trim_matches('\n'))
+                .filter(|file| !file.is_empty())
+                .map(str::to_owned)
+                .collect();
+            (!hash.is_empty()).then_some(Commit {
+                hash,
+                subject,
+                files,
+            })
+        })
+        .collect()
+}
+
+/// 某个时间之后当前分支上的提交，新的在前，最多 `limit` 条。不是仓库时为空。
+#[tauri::command]
+pub async fn panel_git_commits_since(
+    project: String,
+    since: String,
+    limit: usize,
+) -> Result<Vec<Commit>, String> {
+    let since =
+        chrono::DateTime::parse_from_rfc3339(&since).map_err(|e| format!("时间无效：{e}"))?;
+    let Some((root, prefix)) = resolve(&project).await? else {
+        return Ok(vec![]);
+    };
+    // Git 认不出带小数的秒。
+    let since = format!(
+        "--since={}",
+        since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    );
+    let count = format!("--max-count={}", limit.clamp(1, 100));
+    let scope = if prefix.is_empty() {
+        "."
+    } else {
+        prefix.as_str()
+    };
+    let output = git(
+        &root,
+        &[
+            "log",
+            &since,
+            &count,
+            "--no-merges",
+            "--name-only",
+            "-z",
+            "--format=%x1e%h%x1f%s%x1f",
+            "--",
+            scope,
+        ],
+    )
+    .await?;
+    // 还没有提交的仓库会失败，等同没有提交。
+    Ok(if output.code == 0 {
+        parse_commits(&output.text)
+    } else {
+        vec![]
+    })
+}
+
 fn safe_relative(path: &str) -> Result<(), String> {
     let path = Path::new(path);
     if path.as_os_str().is_empty()
@@ -726,6 +804,57 @@ mod tests {
             .unwrap();
         assert!(!change.stats_unavailable);
         assert_eq!((change.added, change.removed), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn lists_commits_since_with_files() {
+        let base = std::env::temp_dir().join(format!("aaw-git-since-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        checked(&base, &["init"]).await.unwrap();
+        checked(&base, &["config", "user.email", "test@example.com"])
+            .await
+            .unwrap();
+        checked(&base, &["config", "user.name", "Test"])
+            .await
+            .unwrap();
+        let project = display_path(&base);
+        let long_ago = "2000-01-01T00:00:00Z".to_owned();
+        assert!(
+            panel_git_commits_since(project.clone(), long_ago.clone(), 5)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::write(base.join("登录 页.ts"), "a").unwrap();
+        std::fs::write(base.join("b.ts"), "b").unwrap();
+        checked(&base, &["add", "."]).await.unwrap();
+        checked(&base, &["commit", "-m", "修登录页"]).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        let between = (chrono::Utc::now() - chrono::Duration::milliseconds(500)).to_rfc3339();
+        std::fs::write(base.join("b.ts"), "c").unwrap();
+        checked(&base, &["commit", "-am", "再改 b"]).await.unwrap();
+        let commits = panel_git_commits_since(project.clone(), long_ago, 5)
+            .await
+            .unwrap();
+        assert_eq!(
+            commits
+                .iter()
+                .map(|c| c.subject.as_str())
+                .collect::<Vec<_>>(),
+            ["再改 b", "修登录页"]
+        );
+        assert_eq!(commits[0].files, ["b.ts"]);
+        assert_eq!(commits[1].files, ["b.ts", "登录 页.ts"]);
+        let recent = panel_git_commits_since(project, between, 5).await.unwrap();
+        assert_eq!(
+            recent
+                .iter()
+                .map(|c| c.subject.as_str())
+                .collect::<Vec<_>>(),
+            ["再改 b"]
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
