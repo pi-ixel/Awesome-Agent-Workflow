@@ -228,11 +228,32 @@ async function main() {
       await page.keyboard.press("Control+z");
       await cells.nth(count-1).waitFor();
       await first.click();
+      const highlight = frame.locator("#canvas [data-table-selection]");
+      assert.equal(await highlight.isVisible(), false, "文字编辑时隐藏单元格选区");
+      const tableFrame = frame.locator("#canvas [data-table-frame]");
+      const outlines = await tableFrame.evaluate(node =>
+        [...node.querySelectorAll(":scope > div, [data-grip]")].map(part =>
+          getComputedStyle(part).borderTopColor));
+      assert.deepEqual(outlines, Array(12).fill("rgb(55, 136, 246)"));
       const originalCell = await first.elementHandle();
       await first.locator("[data-inline-text]").press("Tab");
       await next.locator("[data-inline-text]").press("Escape");
       assert.ok(await originalCell.evaluate(n=>n.isConnected), "Tab 换格不得重建画布");
       const selectedCells = frame.locator("#canvas .table-cell.selected");
+      const checkHighlight = async () => {
+        assert.equal(await highlight.count(), 1);
+        const box = await highlight.boundingBox();
+        const rect = await selectedCells.evaluateAll(nodes=>{
+          const boxes=nodes.map(node=>node.getBoundingClientRect());
+          return [Math.min(...boxes.map(b=>b.left)), Math.min(...boxes.map(b=>b.top)),
+            Math.max(...boxes.map(b=>b.right)), Math.max(...boxes.map(b=>b.bottom))];
+        });
+        const canvasBox=await frame.locator("#canvas").boundingBox();
+        const local=await frame.locator("#canvas").evaluate(n=>n.getBoundingClientRect().toJSON());
+        const x=box.x-canvasBox.x+local.x,y=box.y-canvasBox.y+local.y;
+        assert.ok([x,y,x+box.width,y+box.height].every((v,i)=>Math.abs(v-rect[i])<1), "遮罩必须完整覆盖选区");
+      };
+      await checkHighlight();
       for (const [key, expected] of [
         ["Shift+ArrowRight", 2],
         ["Shift+ArrowDown", 4],
@@ -241,6 +262,7 @@ async function main() {
       ]) {
         await page.keyboard.press(key);
         assert.equal(await selectedCells.count(), expected, key);
+        await checkHighlight();
       }
       assert.ok(await originalCell.evaluate(n=>n.isConnected), "扩大选区不得重建画布");
       await originalCell.dispose();
@@ -254,6 +276,24 @@ async function main() {
       assert.equal(await frame.locator("[data-table-preview]").count(), 0);
       assert.equal(digest(), initial);
       const a = await first.boundingBox(), b = await last.boundingBox();
+      const merged = await cells.first().boundingBox();
+      const dragRange = async (from, to, expected) => {
+        await page.mouse.move(from.x,from.y);
+        await page.mouse.down();
+        await page.mouse.move(to.x,to.y,{steps:8});
+        const preview = await highlight.boundingBox();
+        await page.mouse.up();
+        assert.equal(await selectedCells.count(), expected);
+        assert.equal(await first.evaluate(n=>n.ownerDocument.getSelection().isCollapsed),true);
+        assert.deepEqual(await highlight.boundingBox(),preview,"松手前后选区应一致");
+        await checkHighlight();
+      };
+      await dragRange({x:a.x+2,y:a.y+14},{x:a.x+12,y:a.y+14},3);
+      await dragRange({x:merged.x+15,y:merged.y+2},{x:merged.x+35,y:merged.y+12},5);
+      await dragRange({x:b.x+14,y:b.y+14},{x:merged.x+14,y:merged.y+15},5);
+      await frame.locator("#canvas .sheet").first().click({position:{x:10,y:10}});
+      assert.equal(await highlight.count(),0);
+      assert.equal(await selectedCells.count(),0);
       await page.mouse.move(a.x+12,a.y+14);
       await page.mouse.down();
       await page.mouse.move(b.x+12,b.y+14,{steps:6});
