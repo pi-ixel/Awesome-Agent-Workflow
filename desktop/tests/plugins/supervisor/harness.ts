@@ -16,11 +16,17 @@ import type {
   GitCommit,
   GitSnapshot,
   SessionSearchHit,
+  SessionReading,
+  SessionReadRequest,
+  SessionRecordTurn,
   SessionSearchRequest,
-  SessionSnapshotTurnDigest,
 } from "../../../src/plugins/host/types.ts";
 import type { SessionGroupsState } from "../../../src/plugins/project/service.ts";
-import { createFollowUpTools } from "../../../src/plugins/supervisor/agent/tools.ts";
+import { createSessionTools } from "../../../src/plugins/supervisor/agent/sessionTools.ts";
+import {
+  createFollowUpTools,
+  resolveProject,
+} from "../../../src/plugins/supervisor/agent/tools.ts";
 import type {
   DelegatedOutcome,
   DelegatedRun,
@@ -160,7 +166,9 @@ export function createHarness(
     /** 副本怎么回答；默认答“因为网关会重试”。 */
     readonly answer?: (question: SessionCopyQuestion) => Promise<string>;
     /** 本机记录里的对话。 */
-    readonly turns?: readonly SessionSnapshotTurnDigest[];
+    readonly turns?: readonly SessionRecordTurn[];
+    /** 看板任务关联的会话。 */
+    readonly taskSessions?: Readonly<Record<string, readonly string[]>>;
     readonly askTimeoutMs?: number;
     readonly hasWorkflows?: boolean;
   } = {},
@@ -186,6 +194,7 @@ export function createHarness(
   const forkSupport: Record<string, boolean> = {};
   const history = [...(options.sessions ?? [])];
   const searches: SessionSearchRequest[] = [];
+  const reads: SessionReadRequest[] = [];
   const unarchived: string[] = [];
   const busy = new Set<string>();
   const groups = createStore<SessionGroupsState>(() => ({ byPath: {} }));
@@ -298,15 +307,18 @@ export function createHarness(
   const finder = createSessionFinder({
     search: (request) => {
       searches.push(request);
-      return Promise.resolve(
-        history.filter(
-          (hit) =>
-            request.projects.includes(hit.project) &&
-            (!request.sessionId || hit.sessionId === request.sessionId) &&
-            (!request.query ||
-              `${hit.title}${hit.snippet ?? ""}`.includes(request.query)),
-        ),
+      const found = history.filter(
+        (hit) =>
+          (!request.projects || request.projects.includes(hit.project)) &&
+          (!request.sessionIds || request.sessionIds.includes(hit.sessionId)) &&
+          (!request.query ||
+            `${hit.title}${hit.snippet ?? ""}`.includes(request.query)),
       );
+      const offset = request.offset ?? 0;
+      return Promise.resolve({
+        total: found.length,
+        hits: found.slice(offset, offset + (request.limit ?? 20)),
+      });
     },
     project,
     projects: () => [{ path: web }, { path: api }],
@@ -348,16 +360,41 @@ export function createHarness(
     },
     timeoutMs: options.askTimeoutMs,
   });
+  const projects = [
+    { path: web, name: "web" },
+    { path: api, name: "api" },
+  ];
   const tools = createFollowUpTools({
     followUps,
     engine,
     finder,
+    sessions: createSessionTools({
+      finder,
+      read: (request) => {
+        reads.push(request);
+        return Promise.resolve(
+          request.scopes.map((scope): SessionReading => {
+            const turns = options.turns ?? [];
+            return {
+              scope,
+              found: options.turns !== undefined,
+              totalTurns: turns.length,
+              matchedTurns: turns.length,
+              turns,
+            };
+          }),
+        );
+      },
+      live: (session) => project.sessions.readLiveSession?.(session),
+      resolveProject: (input) => resolveProject(input, projects),
+      projectName: (path) =>
+        projects.find((item) => pathKey(item.path) === pathKey(path))?.name,
+      taskSessions: (id) => options.taskSessions?.[id],
+      now: () => new Date(2026, 11, 14, 15, 20),
+    }),
     consultant,
     workflows,
-    projects: () => [
-      { path: web, name: "web" },
-      { path: api, name: "api" },
-    ],
+    projects: () => projects,
     taskTitle: () => undefined,
   });
 
@@ -371,6 +408,7 @@ export function createHarness(
     asked,
     history,
     searches,
+    reads,
     unarchived,
     busy,
     groups,

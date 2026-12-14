@@ -366,9 +366,9 @@ export class DesktopHost implements HostService {
                 ({ payload }) => receive(payload),
               );
             }),
-          inspectSessionSnapshot: (request) =>
+          readSessionRecords: (request) =>
             this.resources.run(() =>
-              this.invoke("session_snapshot_inspect", { request }),
+              this.invoke("session_record_read", { request }),
             ),
           searchSessions: (request) =>
             this.resources.run(() =>

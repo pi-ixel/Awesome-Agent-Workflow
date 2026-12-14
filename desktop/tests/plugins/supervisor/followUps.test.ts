@@ -422,7 +422,7 @@ it("Supervisor 查到的状态和跟进项一致", async () => {
   await test.begin("第二件");
   const list = await test.tools.runChatTool("follow_up_list", {});
   expect(list).toContain("共 2 条");
-  expect(list).toContain("第一件（运行中 · web）");
+  expect(list).toContain("第一件（运行中 · web · 最近变化");
   expect(list).toContain("等待「第一件」");
   expect(await test.tools.runChatTool("follow_up_get", { id })).toContain(
     "确认开始",

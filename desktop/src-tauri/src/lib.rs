@@ -357,7 +357,7 @@ pub fn run() {
             storage_preferences::storage_configuration_load,
             storage_preferences::storage_configuration_write,
             session_snapshots::session_data_read,
-            session_inspect::session_snapshot_inspect,
+            session_inspect::session_record_read,
             session_search::session_search,
             session_snapshots::migrate_session_files,
             session_snapshots::session_data_finish_deletion,

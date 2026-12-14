@@ -179,11 +179,8 @@ export function apply(ctx: Context) {
     board,
     project,
     handOver: supervisorActions.handOver,
-    runFollowUpTool: async (toolName, args) =>
+    runSupervisorTool: async (toolName, args) =>
       connected().runTool(toolName, args),
-    findSession: (sessionId) =>
-      supervisor?.findSession?.(sessionId) ?? Promise.resolve(undefined),
-    inspectSessionSnapshot: toolsHost?.inspectSessionSnapshot,
     onMutated: (ids) => mutationSink.current?.(ids),
   });
   const tools = toolsHost

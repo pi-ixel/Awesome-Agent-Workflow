@@ -1,11 +1,14 @@
-//! 在本机会话记录里找会话（供 Supervisor 挑选能接着用的旧会话）。
+//! 在本机会话记录里找会话（供 Supervisor 挑选能用的旧会话，以及看一段时间里做了什么）。
 //!
 //! - 只读本地记录，不启动 Agent，在 `spawn_blocking` 中执行；
 //! - 匹配标题、人说的话、Agent 的回复和改过的文件，命中的词越多越靠前，同分时新的在前；
+//! - 给了时间段时，只看那段时间里的轮次；
 //! - 没有消息记录的会话只按标题匹配；已删除的不出现；
 //! - Supervisor 自己的对话不算：里面总有用户刚说的那句话。
 use crate::{
-    session_inspect::{RawTurn, is_supervisor_chat, parse_turns, truncate_chars},
+    session_inspect::{
+        RawTurn, TimeRange, is_supervisor_chat, parse_turns, single_line_preview, truncate_chars,
+    },
     session_metadata::{SessionRecord, read_session_records},
     session_snapshots::read_snapshot_raw,
     storage_location::data_dir,
@@ -21,18 +24,47 @@ const MAX_TERMS: usize = 8;
 const MAX_FILES: usize = 40;
 const SNIPPET_BEFORE: usize = 24;
 const SNIPPET_CHARS: usize = 120;
+const MAX_ASKS: usize = 4;
+const ASK_CHARS: usize = 80;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSearchRequest {
     /// 空格分开的关键词；留空时按最近活动列出。
     #[serde(default)]
     query: String,
-    /// 只找这些项目（归一后的路径）。
-    projects: Vec<String>,
-    /// 只取这一个会话。
-    session_id: Option<String>,
+    /// 只找这些项目（归一后的路径）；不给时找全部。
+    projects: Option<Vec<String>>,
+    /// 只在这些会话里找。
+    session_ids: Option<Vec<String>>,
+    /// 不要这些会话。
+    #[serde(default)]
+    excluded: Vec<String>,
+    /// 这段时间里有对话的。
+    #[serde(flatten)]
+    range: TimeRange,
+    offset: Option<usize>,
     limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSearchResult {
+    /// 一共符合多少个。
+    total: usize,
+    hits: Vec<SessionSearchHit>,
+}
+
+/// 指定的时间段里做了什么。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionActivitySpan {
+    /// 有对话的轮数；为 0 时只知道这段时间更新过。
+    turns: usize,
+    first_turn: usize,
+    last_turn: usize,
+    /// 人最近说的几句话。
+    asks: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -50,7 +82,10 @@ pub struct SessionSearchHit {
     /// 命中的那一段，以及在第几轮。
     snippet: Option<String>,
     turn: Option<usize>,
+    /// 给了时间段时只算那段时间的。
     edited_files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    span: Option<SessionActivitySpan>,
 }
 
 fn terms_of(query: &str) -> Vec<String> {
@@ -91,7 +126,7 @@ struct Match {
 }
 
 /// 每个词取它命中的最重要的位置；至少命中一个词才算。
-fn match_terms(title: &str, turns: &[RawTurn], terms: &[String]) -> Option<Match> {
+fn match_terms(title: &str, turns: &[&RawTurn], terms: &[String]) -> Option<Match> {
     let title = title.to_lowercase();
     let mut score = 0;
     let mut best: Option<(usize, usize, String)> = None;
@@ -147,8 +182,15 @@ pub(crate) fn search_in_dir(
     data: &Path,
     history: Option<&Path>,
     request: &SessionSearchRequest,
-) -> Result<Vec<SessionSearchHit>, String> {
-    let projects: HashSet<&str> = request.projects.iter().map(String::as_str).collect();
+) -> Result<SessionSearchResult, String> {
+    let set_of = |values: &Option<Vec<String>>| -> Option<HashSet<String>> {
+        values
+            .as_ref()
+            .map(|values| values.iter().cloned().collect())
+    };
+    let projects = set_of(&request.projects);
+    let session_ids = set_of(&request.session_ids);
+    let excluded: HashSet<&str> = request.excluded.iter().map(String::as_str).collect();
     let terms = terms_of(&request.query);
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let mut found = Vec::new();
@@ -156,11 +198,13 @@ pub(crate) fn search_in_dir(
         let Some(session_id) = record.owner.session_id.clone() else {
             continue;
         };
-        if !projects.contains(record.owner.project.as_str())
-            || request
-                .session_id
+        if projects
+            .as_ref()
+            .is_some_and(|projects| !projects.contains(&record.owner.project))
+            || session_ids
                 .as_ref()
-                .is_some_and(|id| *id != session_id)
+                .is_some_and(|ids| !ids.contains(&session_id))
+            || excluded.contains(session_id.as_str())
         {
             continue;
         }
@@ -176,21 +220,37 @@ pub(crate) fn search_in_dir(
         }
         let turns = raw.as_deref().map(parse_turns).unwrap_or_default();
         let title = title_of(&record, &turns);
+        let last_spoken = turns
+            .iter()
+            .rev()
+            .find_map(|turn| turn.span.as_ref())
+            .map(|(_, end)| end.clone());
+        // 两个时间都是 ISO 格式的 UTC，按文字比较就是按先后比较。
+        let updated_at = last_spoken.clone().max(record.listed_at());
+        let active: Vec<&RawTurn> = turns
+            .iter()
+            .filter(|turn| turn.is_within(&request.range))
+            .collect();
+        // 对话没有时间可查时，才用会话的更新时间判断。
+        let is_touched = last_spoken.is_none()
+            && updated_at
+                .as_deref()
+                .is_some_and(|at| request.range.overlaps(at, at));
+        if !request.range.is_open() && active.is_empty() && !is_touched {
+            continue;
+        }
         let matched = if terms.is_empty() {
             Match {
                 score: 0,
                 snippet: None,
             }
-        } else if let Some(matched) = match_terms(&title, &turns, &terms) {
+        } else if let Some(matched) = match_terms(&title, &active, &terms) {
             matched
         } else {
             continue;
         };
-        let spoken = turns.iter().rev().find_map(|turn| turn.created_at.clone());
-        // 两个时间都是 ISO 格式的 UTC，按文字比较就是按先后比较。
-        let updated_at = spoken.max(record.listed_at());
         let mut edited_files = BTreeSet::new();
-        for file in turns.iter().rev().flat_map(|turn| &turn.edited_files) {
+        for file in active.iter().rev().flat_map(|turn| &turn.edited_files) {
             if edited_files.len() >= MAX_FILES {
                 break;
             }
@@ -200,6 +260,21 @@ pub(crate) fn search_in_dir(
             Some((turn, text)) => (Some(turn), Some(text)),
             None => (None, None),
         };
+        let span = (!request.range.is_open()).then(|| {
+            let spoken: Vec<_> = active
+                .iter()
+                .filter(|turn| !turn.user_parts.is_empty())
+                .collect();
+            SessionActivitySpan {
+                turns: active.len(),
+                first_turn: active.first().map_or(0, |turn| turn.turn),
+                last_turn: active.last().map_or(0, |turn| turn.turn),
+                asks: spoken[spoken.len().saturating_sub(MAX_ASKS)..]
+                    .iter()
+                    .map(|turn| single_line_preview(&turn.user_parts, ASK_CHARS))
+                    .collect(),
+            }
+        });
         found.push((
             matched.score,
             SessionSearchHit {
@@ -214,6 +289,7 @@ pub(crate) fn search_in_dir(
                 snippet,
                 turn,
                 edited_files: edited_files.into_iter().collect(),
+                span,
             },
         ));
     }
@@ -222,14 +298,22 @@ pub(crate) fn search_in_dir(
             .cmp(left)
             .then_with(|| b.updated_at.cmp(&a.updated_at))
     });
-    Ok(found.into_iter().take(limit).map(|(_, hit)| hit).collect())
+    Ok(SessionSearchResult {
+        total: found.len(),
+        hits: found
+            .into_iter()
+            .skip(request.offset.unwrap_or(0))
+            .take(limit)
+            .map(|(_, hit)| hit)
+            .collect(),
+    })
 }
 
 #[tauri::command]
 pub async fn session_search(
     app: tauri::AppHandle,
     request: SessionSearchRequest,
-) -> Result<Vec<SessionSearchHit>, String> {
+) -> Result<SessionSearchResult, String> {
     let data = data_dir(&app)?;
     let history = app
         .path()
@@ -271,12 +355,12 @@ mod tests {
             None,
             &SessionSearchRequest {
                 query: query.into(),
-                projects: projects.iter().map(|path| (*path).to_owned()).collect(),
-                session_id: None,
-                limit: None,
+                projects: Some(projects.iter().map(|path| (*path).to_owned()).collect()),
+                ..Default::default()
             },
         )
         .unwrap()
+        .hits
     }
 
     fn fixture() -> tempfile::TempDir {
@@ -376,5 +460,75 @@ mod tests {
         assert!(snippet.starts_with('…') && snippet.ends_with('…'));
         assert!(snippet.contains("目标词"));
         assert!(snippet.chars().count() <= SNIPPET_CHARS + 2);
+    }
+
+    #[test]
+    fn time_range_counts_only_turns_inside_it() {
+        let dir = fixture();
+        save(
+            dir.path(),
+            "d:/web",
+            "two-days",
+            listed("改下单接口", "2026-12-04T10:00:00Z"),
+            Some(json!([
+                {"kind": "user", "text": "先改校验", "createdAt": "2026-12-02T09:00:00Z"},
+                {"kind": "tool", "title": "edit", "toolKind": "edit", "locations": [{"path": "check.ts"}]},
+                {"kind": "user", "text": "再补测试", "createdAt": "2026-12-03T09:00:00Z"},
+                {"kind": "tool", "title": "edit", "toolKind": "edit", "locations": [{"path": "check.test.ts"}]}
+            ])),
+        );
+        let day = |from: &str, to: &str, extra: SessionSearchRequest| {
+            search_in_dir(
+                dir.path(),
+                None,
+                &SessionSearchRequest {
+                    range: TimeRange {
+                        from: Some(format!("{from}T00:00:00Z")),
+                        to: Some(format!("{to}T00:00:00Z")),
+                    },
+                    ..extra
+                },
+            )
+            .unwrap()
+        };
+        // 不限项目；对话没有时间的会话按更新时间算。
+        let found = day("2026-12-03", "2026-12-04", Default::default());
+        let ids: Vec<_> = found
+            .hits
+            .iter()
+            .map(|hit| hit.session_id.as_str())
+            .collect();
+        assert_eq!(ids, ["two-days", "other"]);
+        let span = found.hits[0].span.as_ref().unwrap();
+        assert_eq!((span.turns, span.first_turn, span.last_turn), (1, 2, 2));
+        assert_eq!(span.asks, ["再补测试"]);
+        assert_eq!(found.hits[0].edited_files, ["check.test.ts"]);
+        // 只改过标题或被打开过，不算那天有动静。
+        assert_eq!(day("2026-12-04", "2026-12-05", Default::default()).total, 0);
+        // 翻页时仍给出总数。
+        let page = day(
+            "2026-12-02",
+            "2026-12-04",
+            SessionSearchRequest {
+                offset: Some(1),
+                limit: Some(1),
+                ..Default::default()
+            },
+        );
+        assert_eq!((page.total, page.hits.len()), (3, 1));
+        // 关键词只在这段时间里找。
+        let search = |query: &str| {
+            day(
+                "2026-12-03",
+                "2026-12-04",
+                SessionSearchRequest {
+                    query: query.into(),
+                    excluded: vec!["other".into()],
+                    ..Default::default()
+                },
+            )
+            .total
+        };
+        assert_eq!((search("测试"), search("校验"), search("限流")), (1, 0, 0));
     }
 }

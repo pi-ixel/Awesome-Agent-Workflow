@@ -1,7 +1,7 @@
 /**
  * 跟进项工具。
  *
- * - Supervisor 的对话：查看、建立、修改跟进项。没有派发工具，开始由人点；
+ * - Supervisor 的对话：查看、建立、修改跟进项，查会话。没有派发工具，开始由人点；
  * - 派发出去的会话：汇报进展和结果。
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -13,11 +13,7 @@ import type { SessionToolProvider } from "../../project/service.ts";
 import type { BoundTools, ToolRunner } from "../../taskBoard/types.ts";
 import type { FollowUpEngine, FollowUpPatch } from "../followUps/engine.ts";
 import { toReference, type Consultant } from "../sessions/consult.ts";
-import {
-  toArranged,
-  type SessionCandidate,
-  type SessionFinder,
-} from "../sessions/finder.ts";
+import { toArranged, type SessionFinder } from "../sessions/finder.ts";
 import {
   groupOf,
   planText,
@@ -29,6 +25,7 @@ import {
   type FollowUpStore,
   type Reference,
 } from "../followUps/state.ts";
+import type { createSessionTools } from "./sessionTools.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
 
 export interface KnownProject {
@@ -39,7 +36,7 @@ export interface KnownProject {
 const text = (value: unknown) =>
   typeof value === "string" ? value.trim() : "";
 
-function resolveProject(
+export function resolveProject(
   input: string,
   known: readonly KnownProject[],
 ): string | null {
@@ -67,7 +64,8 @@ const askWaitMs = 20_000;
 export function createFollowUpTools(deps: {
   readonly followUps: FollowUpStore;
   readonly engine: FollowUpEngine;
-  readonly finder: Pick<SessionFinder, "find" | "get">;
+  readonly finder: Pick<SessionFinder, "get">;
+  readonly sessions: ReturnType<typeof createSessionTools>;
   readonly consultant: Pick<Consultant, "ask" | "get" | "wait" | "assign">;
   readonly workflows: Pick<WorkflowSource, "options">;
   readonly projects: () => readonly KnownProject[];
@@ -119,7 +117,7 @@ export function createFollowUpTools(deps: {
       `共 ${shown.length} 条跟进项${shown.length > limited.length ? `（展示最近 ${limited.length} 条）` : ""}：`,
       ...limited.map((item) =>
         [
-          `- [${item.id}] ${item.title}（${statusText(item)} · ${projectName(item.project)}）`,
+          `- [${item.id}] ${item.title}（${statusText(item)} · ${projectName(item.project)} · 最近变化 ${clock(item.trace.at(-1)?.at ?? item.createdAt)}）`,
           progress(item),
         ]
           .filter(Boolean)
@@ -155,64 +153,6 @@ export function createFollowUpTools(deps: {
           `- ${clock(entry.at)} ${entry.text}${entry.isIntervention ? "（用户介入）" : ""}`,
       ),
     ].join("\n");
-  }
-
-  function describe(session: SessionCandidate): string {
-    const facts = [
-      projectName(session.workspacePath),
-      session.updatedAt
-        ? `最后活动 ${new Date(session.updatedAt).toLocaleString("zh-CN", { hour12: false })}`
-        : "最后活动时间未知",
-      ...(session.contextPercent === null
-        ? ["上下文用量未知"]
-        : [`上下文已用 ${session.contextPercent}%`]),
-      session.agentName,
-      ...(session.isArchived ? ["已归档"] : []),
-    ].join(" · ");
-    return [
-      `- [${session.sessionId}] ${session.title}`,
-      facts,
-      session.blocked
-        ? `不能接着用：${session.blocked}`
-        : "可以接着用（只能做它所在项目的事）",
-      session.forkBlocked
-        ? `不能分出：${session.forkBlocked}`
-        : "可以分出新会话（只能做它所在项目的事）",
-      ...(session.run
-        ? [`属于工作流「${session.run.title}」，负责「${session.run.step}」`]
-        : []),
-      ...(session.snippet
-        ? [`第 ${session.turn} 轮提到：${session.snippet}`]
-        : []),
-      ...(session.editedFiles.length
-        ? [
-            `改过：${session.editedFiles.slice(0, 8).join("、")}${session.editedFiles.length > 8 ? ` 等 ${session.editedFiles.length} 个文件` : ""}`,
-          ]
-        : []),
-      ...(session.uncommitted.length
-        ? [`其中还没提交：${session.uncommitted.slice(0, 8).join("、")}`]
-        : []),
-      ...(session.history.length
-        ? [`在跟进项里做完过：${session.history.join("、")}`]
-        : []),
-    ].join("\n  ");
-  }
-
-  async function findSessions(
-    args: Readonly<Record<string, unknown>>,
-  ): Promise<string> {
-    const limit =
-      typeof args.limit === "number" && Number.isFinite(args.limit)
-        ? Math.max(1, Math.min(20, Math.trunc(args.limit)))
-        : 8;
-    const sessions = await finder.find({
-      query: text(args.query),
-      project: resolveProject(text(args.project), deps.projects()),
-      limit,
-    });
-    return sessions.length
-      ? `找到 ${sessions.length} 个会话，越靠前越相关：\n${sessions.map(describe).join("\n")}`
-      : "没有找到相关的会话。";
   }
 
   /** 按会话 ID 选中要用的旧会话，用不了时说明原因。 */
@@ -312,7 +252,9 @@ export function createFollowUpTools(deps: {
   const runChatTool: ToolRunner = async (name, args) => {
     switch (name) {
       case "session_find":
-        return findSessions(args);
+        return deps.sessions.find(args);
+      case "session_read":
+        return deps.sessions.read(args);
       case "session_ask":
         return askSession(args);
       case "session_ask_result":

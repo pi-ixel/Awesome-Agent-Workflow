@@ -19,7 +19,7 @@ const CALL_EVENT: &str = "aaw://task-board-tool-call";
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const FALLBACK_PROTOCOL_VERSION: &str = "2025-06-18";
 const SESSION_INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，用 task_set_dates 排期，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
-const BOARD_INSTRUCTIONS: &str = "你是用户的 Supervisor。用户交代一件要做的事时，先用 session_find 找有没有能接着用的旧会话，再用 follow_up_propose 整理成跟进项，等用户点「开始」后由程序执行；你没有派发的工具，也不要自己动手做。用户问做到哪了，先用 follow_up_list 读最新情况。整理看板用 board_* 工具：查询任务、检视会话内容（先 overview 扫全貌，必要时 outline/read 下钻），新建、更新、排期、移动任务，常规整理直接执行并简明汇报；禁止删除任务。";
+const BOARD_INSTRUCTIONS: &str = "你是用户的 Supervisor。用户交代一件要做的事时，先用 session_find 找有没有能接着用的旧会话，再用 follow_up_propose 整理成跟进项，等用户点「开始」后由程序执行；你没有派发的工具，也不要自己动手做。用户问做到哪了，先用 follow_up_list 读最新情况。用户问一段时间里做了什么，或要日报、周报，用 session_find 按时间找会话，再用 session_read 读内容。整理看板用 board_* 工具：查询、新建、更新、排期、移动任务，常规整理直接执行并简明汇报；禁止删除任务。";
 const FOLLOW_UP_INSTRUCTIONS: &str = "本会话由 Supervisor 派发。有阶段性进展时用 follow_up_report 汇报一句（kind 为 progress）；需要用户决定时汇报问题（kind 为 question），然后停下；做完或做不下去时汇报结果和证据（kind 为 result）。";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -391,70 +391,6 @@ fn board_tools() -> Vec<Value> {
             "annotations": {"readOnlyHint": true},
         }),
         json!({
-            "name": "board_list_sessions",
-            "description": "列出桌面端近期/活跃会话（含 sessionId、标题、项目、实时状态、更新时间及是否已关联看板任务），可用于发现尚未建卡的工作或定位要查看的会话。",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "project": {"type": "string", "description": "按项目名或路径筛选（可选）"},
-                    "unlinkedOnly": {"type": "boolean", "description": "为 true 时仅看尚未关联任何看板任务的会话"},
-                    "activeOnly": {"type": "boolean", "description": "为 true 时仅看正在运行/待处理/出错/未读的活跃会话"},
-                    "limit": {"type": "integer", "description": "最多返回条数（默认 20，上限 50）"},
-                },
-            },
-            "annotations": {"readOnlyHint": true},
-        }),
-        json!({
-            "name": "board_sessions_overview",
-            "description": "批量读取多个会话的轮廓（L1）：每个会话返回第 1 轮原始需求 + 最近 N 轮精简问答 + 元信息（总轮数、实时状态、待确认卡点）。仅读内存与本地快照，不拉起新进程。",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "sessionIds": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "会话 ID 列表（可从 board_get_task 或 board_list_sessions 获取，单次最多 12 个）",
-                    },
-                    "taskIds": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "任务 ID 列表（可选，自动展开这些任务关联的会话，与 sessionIds 合并）",
-                    },
-                    "recentTurns": {"type": "integer", "description": "每个会话保留的最近轮数（默认 4，范围 1～10）"},
-                },
-            },
-            "annotations": {"readOnlyHint": true},
-        }),
-        json!({
-            "name": "board_session_outline",
-            "description": "查看单个长会话的完整轮次目录（L2）：每轮一行索引（轮次号、用户摘要、助手摘要、改过的文件与失败工具标记），用于快速定位关键轮次后再用 board_session_read 精读。",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "sessionId": {"type": "string", "description": "会话 ID"},
-                },
-                "required": ["sessionId"],
-            },
-            "annotations": {"readOnlyHint": true},
-        }),
-        json!({
-            "name": "board_session_read",
-            "description": "深入精读或检索单个会话的具体轮次（L3）：支持按 fromTurn/toTurn 区间读取，或按 query 关键词搜索命中轮次，可选附带工具调用摘要。",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "sessionId": {"type": "string", "description": "会话 ID"},
-                    "fromTurn": {"type": "integer", "description": "起始轮次（从 1 开始，可选）"},
-                    "toTurn": {"type": "integer", "description": "结束轮次（含，可选）"},
-                    "query": {"type": "string", "description": "关键词检索（匹配用户/助手正文、工具名或文件路径；提供时优先按关键词筛选）"},
-                    "includeTools": {"type": "boolean", "description": "为 true 时附带每轮的工具调用标题、状态与涉及文件（默认 false）"},
-                    "maxCharsPerTurn": {"type": "integer", "description": "单轮单侧最大字符数（默认 2000，上限 6000）"},
-                },
-                "required": ["sessionId"],
-            },
-            "annotations": {"readOnlyHint": true},
-        }),
-        json!({
             "name": "board_create_task",
             "description": "在看板上新建一条任务。",
             "inputSchema": {
@@ -522,13 +458,36 @@ fn follow_up_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "session_find",
-            "description": "按内容查找过去的会话（标题、说过的话、改过的文件），返回命中片段和能不能接着用的依据。安排工作前先查。",
+            "description": "找会话，覆盖全部项目和全部 Agent。给 query 按内容找；给 from/to 列出那段时间里有对话的会话和当时说了什么；都不给时按最近活动列出。不给时间时，附上能不能接着用的依据。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "空格分开的关键词，挑这件事特有的词，例如功能名、报错、文件名；命中的词越多越靠前。留空时按最近活动列出"},
+                    "query": {"type": "string", "description": "空格分开的关键词，挑这件事特有的词，例如功能名、报错、文件名；命中的词越多越靠前"},
+                    "from": {"type": "string", "description": "从什么时候起，本地时间 YYYY-MM-DD 或 YYYY-MM-DD HH:mm"},
+                    "to": {"type": "string", "description": "到什么时候为止，格式同上；只写日期时包含那一整天，不写表示到现在"},
                     "project": {"type": "string", "description": "只找某个项目：路径或名称；留空找全部项目"},
-                    "limit": {"type": "integer", "description": "最多返回条数（默认 8，上限 20）"},
+                    "isActive": {"type": "boolean", "description": "为 true 时只列正在运行、等用户处理、出错或有新回复没看的"},
+                    "offset": {"type": "integer", "description": "跳过前几个，用来往下翻"},
+                    "limit": {"type": "integer", "description": "最多返回条数（默认 8，给时间时默认 30，上限 50）"},
+                },
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "session_read",
+            "description": "读会话的内容，可以一次读几个。时间、轮次和关键词可以一起用；都不给时返回第 1 轮和最近几轮。先用 outline 或 brief 了解大概，再用 full 看关键的几轮。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "sessionIds": {"type": "array", "items": {"type": "string"}, "description": "会话 ID，一次最多 12 个；个数越多，每个能显示的内容越少"},
+                    "taskIds": {"type": "array", "items": {"type": "string"}, "description": "看板任务 ID，读它们关联的会话"},
+                    "from": {"type": "string", "description": "只读这时候起的对话，本地时间 YYYY-MM-DD 或 YYYY-MM-DD HH:mm"},
+                    "to": {"type": "string", "description": "只读到这时候为止；只写日期时包含那一整天"},
+                    "fromTurn": {"type": "integer", "description": "从第几轮起"},
+                    "toTurn": {"type": "integer", "description": "到第几轮为止（含）"},
+                    "query": {"type": "string", "description": "只读提到这个词的轮次（对话、工具名或文件路径）"},
+                    "detail": {"type": "string", "enum": ["outline", "brief", "full"], "description": "outline 每轮一行，brief 每轮一小段（默认），full 接近全文"},
+                    "includeTools": {"type": "boolean", "description": "为 true 时附上每轮用过的工具和结果"},
                 },
             },
             "annotations": {"readOnlyHint": true},
@@ -727,15 +686,12 @@ mod tests {
                 "board_list_tasks",
                 "board_get_task",
                 "board_list_projects",
-                "board_list_sessions",
-                "board_sessions_overview",
-                "board_session_outline",
-                "board_session_read",
                 "board_create_task",
                 "board_update_task",
                 "board_move_task",
                 "board_dispatch_task",
                 "session_find",
+                "session_read",
                 "session_ask",
                 "session_ask_result",
                 "workflow_list",

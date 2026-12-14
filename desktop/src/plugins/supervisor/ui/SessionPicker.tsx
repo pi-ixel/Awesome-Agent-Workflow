@@ -266,10 +266,10 @@ function SessionChoices({
     let isCurrent = true;
     const timer = setTimeout(
       () =>
-        void finder.find({ query, project, exceptId, limit: 20 }).then(
+        void finder.find({ query, project, isListed: true, exceptId }).then(
           (found) => {
             if (!isCurrent) return;
-            setSessions(byRun(found));
+            setSessions(byRun(found.sessions));
             setError("");
           },
           (cause: unknown) => {

@@ -1,10 +1,9 @@
-//! 会话本地快照只读检视（Rust 侧解析与裁剪，供事务助理 / 全局管家调用）。
+//! 读本机会话记录（供 Supervisor 了解会话做过什么）。
 //!
-//! - 仅读本地 `messages.json`（不拉起 ACP 进程），在 `spawn_blocking` 中执行；
-//! - 剥离 thinking、图片、超长工具原始输出，支持三层检视：
-//!   1. `overview`：批量轮廓（第 1 轮需求 + 最近 N 轮精简问答 + 元信息）
-//!   2. `outline`：单会话轮次目录（每轮一句话索引 + 改动/报错标记）
-//!   3. `read`：按轮次区间精读或按关键词检索（可选附带工具摘要）
+//! - 只读本地 `messages.json`，不启动 Agent，在 `spawn_blocking` 中执行；
+//! - 去掉思考、图片和工具的原始输出，按轮次给出；
+//! - 时间段、轮次区间和关键词可以一起用；都不给时取第 1 轮和最近几轮；
+//! - 篇幅有上限，放不下时说明一共有多少轮符合，调用方缩小范围再读。
 use crate::{session_snapshots::read_snapshot_raw, storage_location::data_dir};
 use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -12,34 +11,47 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-const MAX_OVERVIEW_SCOPES: usize = 12;
+const MAX_SCOPES: usize = 12;
 const DEFAULT_RECENT_TURNS: usize = 4;
-const MAX_RECENT_TURNS: usize = 10;
-const DEFAULT_OVERVIEW_CHARS: usize = 420;
-const DEFAULT_READ_CHARS: usize = 2000;
-const MAX_TOTAL_READ_CHARS: usize = 20_000;
-const MAX_OUTLINE_TURNS: usize = 80;
-const MAX_SEARCH_HITS: usize = 10;
+const DEFAULT_CHARS: usize = 420;
+const MAX_TURNS: usize = 80;
+/// 一次返回的正文总量，几个会话平分。
+const MAX_TOTAL_CHARS: usize = 20_000;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", tag = "mode")]
-pub enum SessionInspectRequest {
-    Overview {
-        scopes: Vec<String>,
-        recent_turns: Option<usize>,
-        max_chars: Option<usize>,
-    },
-    Outline {
-        scope: String,
-    },
-    Read {
-        scope: String,
-        from_turn: Option<usize>,
-        to_turn: Option<usize>,
-        query: Option<String>,
-        include_tools: Option<bool>,
-        max_chars: Option<usize>,
-    },
+/// 一段时间，含起点、不含终点；ISO 格式的 UTC，按文字比较就是按先后比较。
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct TimeRange {
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+impl TimeRange {
+    pub(crate) fn is_open(&self) -> bool {
+        self.from.is_none() && self.to.is_none()
+    }
+
+    /// 一段活动和这段时间有没有重叠。
+    pub(crate) fn overlaps(&self, start: &str, end: &str) -> bool {
+        self.from.as_deref().is_none_or(|from| end >= from)
+            && self.to.as_deref().is_none_or(|to| start < to)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionReadRequest {
+    scopes: Vec<String>,
+    #[serde(flatten)]
+    range: TimeRange,
+    from_turn: Option<usize>,
+    to_turn: Option<usize>,
+    query: Option<String>,
+    /// 没有给任何范围时，除第 1 轮外取最近几轮。
+    recent_turns: Option<usize>,
+    #[serde(default)]
+    include_tools: bool,
+    /// 一轮里每一方最多多少字。
+    max_chars: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -70,55 +82,22 @@ pub struct TurnDigest {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionOverviewItem {
+pub struct SessionReading {
     pub scope: String,
+    /// 本机有没有它的对话记录。
     pub found: bool,
     pub total_turns: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_activity_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_turn: Option<TurnDigest>,
-    pub recent_turns: Vec<TurnDigest>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TurnOutlineItem {
-    pub turn: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<String>,
-    pub user_preview: String,
-    pub assistant_preview: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub edited_files: Vec<String>,
-    pub failed_tools: usize,
-    pub tool_count: usize,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase", tag = "mode")]
-pub enum SessionInspectResponse {
-    Overview {
-        items: Vec<SessionOverviewItem>,
-    },
-    Outline {
-        found: bool,
-        total_turns: usize,
-        truncated: bool,
-        turns: Vec<TurnOutlineItem>,
-    },
-    Read {
-        found: bool,
-        total_turns: usize,
-        truncated: bool,
-        turns: Vec<TurnDigest>,
-    },
+    /// 符合范围的轮数；比 `turns` 多时是篇幅不够没放下。
+    pub matched_turns: usize,
+    pub turns: Vec<TurnDigest>,
 }
 
 #[derive(Default)]
 pub(crate) struct RawTurn {
     pub turn: usize,
     pub created_at: Option<String>,
+    /// 这一轮从什么时候到什么时候；自己没有时间的跟前一轮算在一起，前面都没有时为空。
+    pub span: Option<(String, String)>,
     pub user_parts: Vec<String>,
     pub assistant_parts: Vec<String>,
     pub edited_files: BTreeSet<String>,
@@ -159,7 +138,7 @@ fn truncate_parts(parts: &[String], separator: &str, max_chars: usize) -> String
 }
 
 /// 各段空白折叠成单个空格后截断，凑够字数即停。
-fn single_line_preview(parts: &[String], max_chars: usize) -> String {
+pub(crate) fn single_line_preview(parts: &[String], max_chars: usize) -> String {
     let chars = parts
         .iter()
         .flat_map(|part| part.split_whitespace())
@@ -315,6 +294,7 @@ pub(crate) fn parse_turns(raw: &str) -> Vec<RawTurn> {
     let mut turns: Vec<RawTurn> = Vec::new();
     for item in &parsed.items {
         let created_at = non_empty(item.created_at.as_deref()).map(str::to_string);
+        let at = created_at.clone();
         match item.kind.as_deref().unwrap_or("") {
             "user" => {
                 let text = extract_user_text(item);
@@ -379,8 +359,46 @@ pub(crate) fn parse_turns(raw: &str) -> Vec<RawTurn> {
             // 跳过 thought、plan、compaction 等噪音条目
             _ => {}
         }
+        if let (Some(at), Some(turn)) = (at, turns.last_mut()) {
+            turn.span = Some(match turn.span.take() {
+                Some((start, end)) => (start.min(at.clone()), end.max(at)),
+                None => (at.clone(), at),
+            });
+        }
     }
+    fill_spans(&mut turns);
     turns
+}
+
+/// 有的消息没有记下时间：跟前一轮算在一起。开头的留空，只知道发生得更早，
+/// 例如分出会话时从原会话复制来的历史，算进后一轮的时间就成了现在做的事。
+fn fill_spans(turns: &mut [RawTurn]) {
+    let mut last: Option<String> = None;
+    for turn in turns {
+        match &turn.span {
+            Some((_, end)) => last = Some(end.clone()),
+            None => turn.span = last.clone().map(|at| (at.clone(), at)),
+        }
+    }
+}
+
+impl RawTurn {
+    pub(crate) fn is_within(&self, range: &TimeRange) -> bool {
+        range.is_open()
+            || self
+                .span
+                .as_ref()
+                .is_some_and(|(start, end)| range.overlaps(start, end))
+    }
+
+    fn mentions(&self, needle: &str) -> bool {
+        self.user_parts
+            .iter()
+            .chain(&self.assistant_parts)
+            .chain(&self.edited_files)
+            .chain(self.tools.iter().map(|tool| &tool.title))
+            .any(|text| text.to_lowercase().contains(needle))
+    }
 }
 
 fn to_digest(raw: &RawTurn, max_chars: usize, include_tools: bool) -> TurnDigest {
@@ -388,7 +406,10 @@ fn to_digest(raw: &RawTurn, max_chars: usize, include_tools: bool) -> TurnDigest
     let assistant = truncate_parts(&raw.assistant_parts, "\n\n", max_chars);
     TurnDigest {
         turn: raw.turn,
-        created_at: raw.created_at.clone(),
+        created_at: raw
+            .created_at
+            .clone()
+            .or_else(|| raw.span.as_ref().map(|(start, _)| start.clone())),
         user,
         assistant,
         edited_files: raw.edited_files.iter().take(8).cloned().collect(),
@@ -402,183 +423,90 @@ fn to_digest(raw: &RawTurn, max_chars: usize, include_tools: bool) -> TurnDigest
     }
 }
 
-pub(crate) fn inspect_in_dir(
-    data: &Path,
-    request: SessionInspectRequest,
-) -> Result<SessionInspectResponse, String> {
-    match request {
-        SessionInspectRequest::Overview {
-            scopes,
-            recent_turns,
-            max_chars,
-        } => {
-            let recent_n = recent_turns
-                .unwrap_or(DEFAULT_RECENT_TURNS)
-                .clamp(1, MAX_RECENT_TURNS);
-            let char_limit = max_chars.unwrap_or(DEFAULT_OVERVIEW_CHARS).clamp(120, 1500);
-            let mut items = Vec::new();
-            for scope in scopes.into_iter().take(MAX_OVERVIEW_SCOPES) {
-                let raw = match read_snapshot_raw(data, &scope) {
-                    Ok(Some(v)) => v,
-                    _ => {
-                        items.push(SessionOverviewItem {
-                            scope,
-                            found: false,
-                            total_turns: 0,
-                            last_activity_at: None,
-                            first_turn: None,
-                            recent_turns: Vec::new(),
-                        });
-                        continue;
-                    }
-                };
-                let turns = parse_turns(&raw);
-                let total = turns.len();
-                let last_activity_at = turns.iter().rev().find_map(|t| t.created_at.clone());
-                let start = total.saturating_sub(recent_n);
-                let first_turn = if start > 0 {
-                    turns.first().map(|t| to_digest(t, char_limit, false))
-                } else {
-                    None
-                };
-                let recent = turns[start..]
-                    .iter()
-                    .map(|t| to_digest(t, char_limit, false))
-                    .collect();
-                items.push(SessionOverviewItem {
-                    scope,
-                    found: true,
-                    total_turns: total,
-                    last_activity_at,
-                    first_turn,
-                    recent_turns: recent,
-                });
+fn read_turns(
+    turns: &[RawTurn],
+    request: &SessionReadRequest,
+    budget: usize,
+) -> (usize, Vec<TurnDigest>) {
+    let needle = request
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|query| !query.is_empty())
+        .map(str::to_lowercase);
+    let is_whole = request.range.is_open()
+        && request.from_turn.is_none()
+        && request.to_turn.is_none()
+        && needle.is_none();
+    let recent = request
+        .recent_turns
+        .unwrap_or(DEFAULT_RECENT_TURNS)
+        .clamp(1, MAX_TURNS);
+    let selected: Vec<_> = turns
+        .iter()
+        .filter(|turn| {
+            if is_whole {
+                return turn.turn == 1 || turn.turn + recent > turns.len();
             }
-            Ok(SessionInspectResponse::Overview { items })
+            turn.is_within(&request.range)
+                && request.from_turn.is_none_or(|from| turn.turn >= from)
+                && request.to_turn.is_none_or(|to| turn.turn <= to)
+                && needle.as_deref().is_none_or(|needle| turn.mentions(needle))
+        })
+        .collect();
+    let max_chars = request.max_chars.unwrap_or(DEFAULT_CHARS).clamp(60, 6000);
+    let mut used = 0;
+    let mut out = Vec::new();
+    // 了解大概时最近的要紧，指定了范围时从头往后读。
+    let ordered: Vec<_> = if is_whole {
+        selected.iter().rev().collect()
+    } else {
+        selected.iter().collect()
+    };
+    for turn in ordered.into_iter().take(MAX_TURNS) {
+        let digest = to_digest(turn, max_chars, request.include_tools);
+        used += digest.user.chars().count() + digest.assistant.chars().count();
+        if !out.is_empty() && used > budget {
+            break;
         }
-        SessionInspectRequest::Outline { scope } => {
-            let Some(raw) = read_snapshot_raw(data, &scope)? else {
-                return Ok(SessionInspectResponse::Outline {
-                    found: false,
-                    total_turns: 0,
-                    truncated: false,
-                    turns: Vec::new(),
-                });
-            };
-            let all = parse_turns(&raw);
-            let total = all.len();
-            let truncated = total > MAX_OUTLINE_TURNS;
-            let slice = if truncated {
-                &all[total - MAX_OUTLINE_TURNS..]
-            } else {
-                &all[..]
-            };
-            let turns = slice
-                .iter()
-                .map(|t| TurnOutlineItem {
-                    turn: t.turn,
-                    created_at: t.created_at.clone(),
-                    user_preview: single_line_preview(&t.user_parts, 100),
-                    assistant_preview: single_line_preview(&t.assistant_parts, 140),
-                    edited_files: t.edited_files.iter().take(6).cloned().collect(),
-                    failed_tools: t.failed_tools,
-                    tool_count: t.tools.len(),
-                })
-                .collect();
-            Ok(SessionInspectResponse::Outline {
-                found: true,
-                total_turns: total,
-                truncated,
-                turns,
-            })
-        }
-        SessionInspectRequest::Read {
-            scope,
-            from_turn,
-            to_turn,
-            query,
-            include_tools,
-            max_chars,
-        } => {
-            let Some(raw) = read_snapshot_raw(data, &scope)? else {
-                return Ok(SessionInspectResponse::Read {
-                    found: false,
-                    total_turns: 0,
-                    truncated: false,
-                    turns: Vec::new(),
-                });
-            };
-            let all = parse_turns(&raw);
-            let total = all.len();
-            let char_limit = max_chars.unwrap_or(DEFAULT_READ_CHARS).clamp(200, 6000);
-            let with_tools = include_tools.unwrap_or(false);
-            let q = query
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_lowercase());
-
-            let selected: Vec<&RawTurn> = if let Some(needle) = q {
-                all.iter()
-                    .filter(|t| {
-                        t.user_parts
-                            .iter()
-                            .any(|p| p.to_lowercase().contains(&needle))
-                            || t.assistant_parts
-                                .iter()
-                                .any(|p| p.to_lowercase().contains(&needle))
-                            || t.edited_files
-                                .iter()
-                                .any(|f| f.to_lowercase().contains(&needle))
-                            || t.tools
-                                .iter()
-                                .any(|tl| tl.title.to_lowercase().contains(&needle))
-                    })
-                    .take(MAX_SEARCH_HITS)
-                    .collect()
-            } else if from_turn.is_some() || to_turn.is_some() {
-                let from = from_turn.unwrap_or(1).max(1);
-                let to = to_turn.unwrap_or(total).max(from);
-                all.iter()
-                    .filter(|t| t.turn >= from && t.turn <= to)
-                    .collect()
-            } else {
-                let start = total.saturating_sub(5);
-                all[start..].iter().collect()
-            };
-
-            let mut used_chars = 0usize;
-            let mut truncated = false;
-            let mut out = Vec::new();
-            for raw_turn in selected {
-                let digest = to_digest(raw_turn, char_limit, with_tools);
-                let size = digest.user.chars().count() + digest.assistant.chars().count();
-                if !out.is_empty() && used_chars + size > MAX_TOTAL_READ_CHARS {
-                    truncated = true;
-                    break;
-                }
-                used_chars += size;
-                out.push(digest);
-            }
-            Ok(SessionInspectResponse::Read {
-                found: true,
-                total_turns: total,
-                truncated,
-                turns: out,
-            })
-        }
+        out.push(digest);
     }
+    if is_whole {
+        out.reverse();
+    }
+    (selected.len(), out)
+}
+
+pub(crate) fn read_in_dir(data: &Path, request: &SessionReadRequest) -> Vec<SessionReading> {
+    let scopes = &request.scopes[..request.scopes.len().min(MAX_SCOPES)];
+    let budget = MAX_TOTAL_CHARS / scopes.len().max(1);
+    scopes
+        .iter()
+        .map(|scope| {
+            // 单个会话读不出来时只影响它自己。
+            let raw = read_snapshot_raw(data, scope).ok().flatten();
+            let turns = raw.as_deref().map(parse_turns).unwrap_or_default();
+            let (matched_turns, digests) = read_turns(&turns, request, budget);
+            SessionReading {
+                scope: scope.clone(),
+                found: raw.is_some(),
+                total_turns: turns.len(),
+                matched_turns,
+                turns: digests,
+            }
+        })
+        .collect()
 }
 
 #[tauri::command]
-pub async fn session_snapshot_inspect(
+pub async fn session_record_read(
     app: tauri::AppHandle,
-    request: SessionInspectRequest,
-) -> Result<SessionInspectResponse, String> {
+    request: SessionReadRequest,
+) -> Result<Vec<SessionReading>, String> {
     let data = data_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || inspect_in_dir(&data, request))
+    tauri::async_runtime::spawn_blocking(move || read_in_dir(&data, &request))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -700,7 +628,7 @@ mod tests {
     }
 
     #[test]
-    fn inspects_real_on_disk_snapshot_across_all_three_modes() {
+    fn reads_saved_sessions_by_time_turn_and_keyword() {
         let dir =
             std::env::temp_dir().join(format!("aaw-session-inspect-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -715,83 +643,102 @@ mod tests {
         file.write_all(sample_snapshot().as_bytes()).unwrap();
         drop(file);
 
-        // L1: overview (recent_turns = 1 -> should preserve first_turn #1 AND recent_turns [#3])
-        let missing_scope = serde_json::to_string(&[agent_key, "d:/dev/repo#missing"]).unwrap();
-        let ov = inspect_in_dir(
-            &dir,
-            SessionInspectRequest::Overview {
-                scopes: vec![scope.clone(), missing_scope],
-                recent_turns: Some(1),
-                max_chars: None,
-            },
-        )
-        .unwrap();
-        match ov {
-            SessionInspectResponse::Overview { items } => {
-                assert_eq!(items.len(), 2);
-                assert!(items[0].found);
-                assert_eq!(items[0].total_turns, 3);
-                assert_eq!(items[0].first_turn.as_ref().unwrap().turn, 1);
-                assert_eq!(
-                    items[0].first_turn.as_ref().unwrap().user,
-                    "实现登录刷新逻辑"
-                );
-                assert_eq!(items[0].recent_turns.len(), 1);
-                assert_eq!(items[0].recent_turns[0].turn, 3);
-                assert!(!items[1].found);
-            }
-            _ => panic!("expected overview"),
-        }
+        let missing = serde_json::to_string(&[agent_key, "d:/dev/repo#missing"]).unwrap();
+        let read = |request: SessionReadRequest| {
+            read_in_dir(
+                &dir,
+                &SessionReadRequest {
+                    scopes: vec![scope.clone(), missing.clone()],
+                    ..request
+                },
+            )
+        };
+        let numbers = |reading: &SessionReading| -> Vec<usize> {
+            reading.turns.iter().map(|turn| turn.turn).collect()
+        };
 
-        // L2: outline
-        let ol = inspect_in_dir(
-            &dir,
-            SessionInspectRequest::Outline {
-                scope: scope.clone(),
-            },
-        )
-        .unwrap();
-        match ol {
-            SessionInspectResponse::Outline {
-                found,
-                total_turns,
-                turns,
-                ..
-            } => {
-                assert!(found);
-                assert_eq!(total_turns, 3);
-                assert_eq!(turns.len(), 3);
-                assert_eq!(turns[0].edited_files, vec!["src/auth.ts"]);
-                assert_eq!(turns[1].failed_tools, 1);
-            }
-            _ => panic!("expected outline"),
-        }
+        // 不给范围：第 1 轮和最近几轮；没有记录的单独标明。
+        let whole = read(SessionReadRequest {
+            recent_turns: Some(1),
+            ..Default::default()
+        });
+        assert_eq!(whole.len(), 2);
+        assert_eq!(whole[0].total_turns, 3);
+        assert_eq!(numbers(&whole[0]), [1, 3]);
+        assert_eq!(whole[0].turns[0].user, "实现登录刷新逻辑");
+        assert_eq!(whole[0].turns[0].edited_files, ["src/auth.ts"]);
+        assert!(!whole[1].found);
 
-        // L3: read by query + include_tools
-        let rd = inspect_in_dir(
-            &dir,
-            SessionInspectRequest::Read {
-                scope: scope.clone(),
-                from_turn: None,
-                to_turn: None,
-                query: Some("超时".into()),
-                include_tools: Some(true),
-                max_chars: None,
-            },
-        )
-        .unwrap();
-        match rd {
-            SessionInspectResponse::Read { found, turns, .. } => {
-                assert!(found);
-                assert_eq!(turns.len(), 1);
-                assert_eq!(turns[0].turn, 2);
-                assert_eq!(turns[0].tools.len(), 1);
-                assert_eq!(turns[0].tools[0].title, "npm test");
-                assert_eq!(turns[0].tools[0].status.as_deref(), Some("failed"));
-            }
-            _ => panic!("expected read"),
-        }
+        // 时间段：含起点、不含终点，和一轮有重叠就算。
+        let within = |from: &str, to: &str| {
+            numbers(
+                &read(SessionReadRequest {
+                    range: TimeRange {
+                        from: Some(from.into()),
+                        to: Some(to.into()),
+                    },
+                    ..Default::default()
+                })[0],
+            )
+        };
+        assert_eq!(
+            within("2026-12-01T10:01:00Z", "2026-12-01T10:10:00Z"),
+            [1, 2]
+        );
+        assert!(within("2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z").is_empty());
+
+        // 关键词和轮次一起用，附上工具。
+        let found = read(SessionReadRequest {
+            query: Some("超时".into()),
+            from_turn: Some(2),
+            include_tools: true,
+            ..Default::default()
+        });
+        assert_eq!(numbers(&found[0]), [2]);
+        assert_eq!(found[0].turns[0].tools[0].title, "npm test");
+        assert_eq!(found[0].turns[0].tools[0].status.as_deref(), Some("failed"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn turns_without_time_follow_the_previous_one() {
+        let turns = parse_turns(
+            &json!({"items": [
+                {"kind": "user", "text": "一"},
+                {"kind": "user", "text": "二", "createdAt": ""},
+                {"kind": "assistant", "text": "答", "createdAt": "2026-12-01T10:00:00Z"},
+                {"kind": "user", "text": "三"}
+            ]})
+            .to_string(),
+        );
+        let range = TimeRange {
+            from: Some("2026-12-01T00:00:00Z".into()),
+            to: Some("2026-12-02T00:00:00Z".into()),
+        };
+        let within: Vec<_> = turns.iter().map(|turn| turn.is_within(&range)).collect();
+        assert_eq!(within, [false, true, true]);
+        let untimed = parse_turns(&json!({"items": [{"kind": "user", "text": "一"}]}).to_string());
+        assert!(!untimed[0].is_within(&range));
+        assert!(untimed[0].is_within(&TimeRange::default()));
+    }
+
+    #[test]
+    fn long_sessions_say_how_many_turns_matched() {
+        let items: Vec<_> = (0..30)
+            .map(|_| json!({"kind": "user", "text": "长".repeat(2000)}))
+            .collect();
+        let turns = parse_turns(&json!({ "items": items }).to_string());
+        let (matched, shown) = read_turns(
+            &turns,
+            &SessionReadRequest {
+                from_turn: Some(1),
+                max_chars: Some(2000),
+                ..Default::default()
+            },
+            MAX_TOTAL_CHARS,
+        );
+        assert_eq!(matched, 30);
+        assert!(shown.len() < 30 && shown[0].turn == 1);
     }
 }

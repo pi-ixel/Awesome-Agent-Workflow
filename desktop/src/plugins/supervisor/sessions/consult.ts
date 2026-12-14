@@ -8,7 +8,7 @@
  */
 import { createStore } from "zustand/vanilla";
 import { describeUnknownError } from "../../../shared/errors.ts";
-import type { SessionSnapshotTurnDigest } from "../../host/types.ts";
+import type { SessionRecordTurn } from "../../host/types.ts";
 import type {
   ProjectService,
   SessionCopyQuestion,
@@ -30,7 +30,7 @@ export interface ConsultantDeps {
   /** 读本机记录；没有记录时返回空。 */
   readonly readTurns: (
     session: ArrangedSession,
-  ) => Promise<readonly SessionSnapshotTurnDigest[]>;
+  ) => Promise<readonly SessionRecordTurn[]>;
   readonly onCopied?: SessionCopyQuestion["onCopied"];
   readonly onDeleted?: SessionCopyQuestion["onDeleted"];
   /** 有了回答，或确定没有。 */
@@ -80,7 +80,7 @@ const commonTerms =
 /** 从记录里挑和问题最相关的两段；都不沾边时为空。 */
 export function answerFromRecord(
   question: string,
-  turns: readonly SessionSnapshotTurnDigest[],
+  turns: readonly SessionRecordTurn[],
 ): string {
   const terms = [...termsOf(question)];
   const best = turns
@@ -201,7 +201,7 @@ export function createConsultant(deps: ConsultantDeps) {
     const followUpId = input.followUpId ?? null;
     if (input.by === "supervisor" && askedFor(followUpId).length >= askLimit)
       throw new Error(
-        `同一件事最多问 ${askLimit} 次，已经问满了。用现有的信息继续，或自己用 board_session_read 查阅记录`,
+        `同一件事最多问 ${askLimit} 次，已经问满了。用现有的信息继续，或自己用 session_read 查阅记录`,
       );
     const { workspacePath, agentId, sessionId, title } = input.session;
     const item: Consultation = {

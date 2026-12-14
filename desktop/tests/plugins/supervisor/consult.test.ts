@@ -1,7 +1,7 @@
 /** 向旧会话提问，把回答作为参考带给执行的会话（迭代 2 验收用例 D 组和 A11）。 */
 import { describe, expect, it } from "vitest";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
-import type { SessionSnapshotTurnDigest } from "../../../src/plugins/host/types.ts";
+import type { SessionRecordTurn } from "../../../src/plugins/host/types.ts";
 import { answerFromRecord } from "../../../src/plugins/supervisor/sessions/consult.ts";
 import { api, createHarness, oldSession, settle, web } from "./harness.ts";
 
@@ -11,7 +11,7 @@ const turn = (
   number: number,
   user: string,
   assistant: string,
-): SessionSnapshotTurnDigest => ({
+): SessionRecordTurn => ({
   turn: number,
   user,
   assistant,

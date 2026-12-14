@@ -36,15 +36,7 @@ export interface TaskSupervisor {
       readonly sessionId: string | null;
     },
   ) => boolean;
-  /** 看板列表之外的会话（别的项目、别的 Agent）按 ID 找到，供对话阅读。 */
-  readonly findSession?: (sessionId: string) => Promise<
-    | (Pick<TaskSessionLink, "workspacePath" | "agentKey" | "sessionId"> & {
-        readonly title: string;
-        readonly updatedAt: number | null;
-      })
-    | undefined
-  >;
-  /** 对话里的跟进项工具。 */
+  /** 对话里看板之外的工具：跟进项、会话和工作流。 */
   readonly runTool: ToolRunner;
 }
 

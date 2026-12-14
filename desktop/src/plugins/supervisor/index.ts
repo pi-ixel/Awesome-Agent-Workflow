@@ -19,9 +19,14 @@ import { BotIcon } from "../../shared/ui/icons.tsx";
 import { readSessionContext } from "./sessions/context.ts";
 import { createConsultant } from "./sessions/consult.ts";
 import { createSessionFinder, toArranged } from "./sessions/finder.ts";
-import type { SessionSnapshotTurnDigest } from "../host/types.ts";
+import type { SessionRecordTurn } from "../host/types.ts";
 import type { TaskFollowUp, TaskSupervisor } from "../taskBoard/types.ts";
-import { createFollowUpTools, type KnownProject } from "./agent/tools.ts";
+import { createSessionTools, scopeOf } from "./agent/sessionTools.ts";
+import {
+  createFollowUpTools,
+  resolveProject,
+  type KnownProject,
+} from "./agent/tools.ts";
 import { createFollowUpEngine } from "./followUps/engine.ts";
 import {
   createFollowUpStore,
@@ -51,6 +56,7 @@ const section = "supervisor";
 const highlightMs = 2400;
 
 const recordPages = 5;
+const recordPageTurns = 10;
 
 interface SessionCopy {
   readonly workspacePath: string;
@@ -166,7 +172,18 @@ export function apply(ctx: Context) {
   const saveCopies = () =>
     host.storage.setItem(copiesKey, JSON.stringify([...copies.values()]));
   const finder = createSessionFinder({
-    isCopy: (sessionId) => copies.has(sessionId),
+    copies: () => [...copies.keys()],
+    taskTitles: ({ workspacePath, sessionId }) =>
+      taskBoard.store
+        .getState()
+        .tasks.filter((task) =>
+          task.sessions.some(
+            (link) =>
+              link.sessionId === sessionId &&
+              pathKey(link.workspacePath) === pathKey(workspacePath),
+          ),
+        )
+        .map((task) => task.title),
     search: host.taskBoardTools?.searchSessions,
     project,
     projects: () => knownProjects(),
@@ -233,28 +250,26 @@ export function apply(ctx: Context) {
     onNeedsUser: notify,
   });
 
-  const inspect = host.taskBoardTools?.inspectSessionSnapshot;
+  const readRecords = host.taskBoardTools?.readSessionRecords;
   const consultant = createConsultant({
     project,
-    readTurns: async ({ workspacePath, agentId, sessionId }) => {
-      if (!inspect) return [];
-      const scope = JSON.stringify([
-        agentKeyOf(agentId),
-        `${pathKey(workspacePath)}#${sessionId}`,
-      ]);
-      const turns: SessionSnapshotTurnDigest[] = [];
+    readTurns: async (session) => {
+      if (!readRecords) return [];
+      const scopes = [scopeOf(session)];
+      const turns: SessionRecordTurn[] = [];
+      const [latest] = await readRecords({ scopes, recentTurns: 1 });
       // 一次读不完长会话，从最近的往前分几次读。
-      let to = Number.MAX_SAFE_INTEGER;
+      let to = latest?.totalTurns ?? 0;
       for (let page = 0; page < recordPages && to > 0; page++) {
-        const read = await inspect({
-          mode: "read",
-          scope,
-          maxChars: 1000,
-          ...(page ? { fromTurn: Math.max(1, to - 9), toTurn: to } : {}),
+        const fromTurn = Math.max(1, to - recordPageTurns + 1);
+        const [read] = await readRecords({
+          scopes,
+          fromTurn,
+          toTurn: to,
+          maxChars: 900,
         });
-        if (read.mode !== "read" || !read.turns.length) break;
-        turns.unshift(...read.turns);
-        to = read.turns[0]!.turn - 1;
+        turns.unshift(...(read?.turns ?? []));
+        to = fromTurn - 1;
       }
       return turns;
     },
@@ -301,6 +316,17 @@ export function apply(ctx: Context) {
     followUps,
     engine,
     finder,
+    sessions: createSessionTools({
+      finder,
+      read: readRecords,
+      live: (session) => project.sessions.readLiveSession?.(session),
+      resolveProject: (input) => resolveProject(input, knownProjects()),
+      projectName: (path) =>
+        knownProjects().find((item) => pathKey(item.path) === pathKey(path))
+          ?.name,
+      taskSessions: (id) =>
+        taskOf(id)?.sessions.map(({ sessionId }) => sessionId),
+    }),
     consultant,
     workflows,
     projects: knownProjects,
@@ -349,7 +375,6 @@ export function apply(ctx: Context) {
         openFollowUp,
         ownsSession: engine.isDispatched,
         runTool: tools.runChatTool,
-        findSession: (sessionId) => finder.get(sessionId),
       }),
     "supervisor:task-board",
   );

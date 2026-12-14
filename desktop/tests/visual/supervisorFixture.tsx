@@ -330,21 +330,21 @@ const hits = params.has("nosessions")
       ),
     ];
 const finder = createSessionFinder({
-  search: ({ query, sessionId }) =>
-    Promise.resolve(
-      hits
-        .filter((entry) => !sessionId || entry.sessionId === sessionId)
-        .filter((entry) => !query || entry.title.includes(query))
-        .map((entry) =>
-          query
-            ? {
-                ...entry,
-                snippet: `……接口返回 500 是因为${query}时会话已过期，先刷新令牌再重试……`,
-                turn: 2,
-              }
-            : entry,
-        ),
-    ),
+  search: ({ query, sessionIds }) => {
+    const found = hits
+      .filter((entry) => !sessionIds || sessionIds.includes(entry.sessionId))
+      .filter((entry) => !query || entry.title.includes(query))
+      .map((entry) =>
+        query
+          ? {
+              ...entry,
+              snippet: `……接口返回 500 是因为${query}时会话已过期，先刷新令牌再重试……`,
+              turn: 2,
+            }
+          : entry,
+      );
+    return Promise.resolve({ total: found.length, hits: found });
+  },
   project,
   projects: () => [{ path: web }],
   items: () => followUps.store.getState().items,

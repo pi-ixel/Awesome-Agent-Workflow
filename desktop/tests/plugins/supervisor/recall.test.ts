@@ -68,7 +68,9 @@ describe("查找", () => {
   it("运行中的会话标明原因，不能选来接着用", async () => {
     const harness = createHarness({ sessions: [oldSession("a")] });
     harness.setActivity("a", "running");
-    expect(await harness.finder.find()).toMatchObject([{ blocked: "运行中" }]);
+    expect(await harness.finder.find()).toMatchObject({
+      sessions: [{ blocked: "运行中", state: "运行中" }],
+    });
     await expect(
       harness.tools.runChatTool("follow_up_propose", {
         title: "再修登录页",
@@ -81,7 +83,7 @@ describe("查找", () => {
     const harness = createHarness({
       sessions: [oldSession("b", { project: pathKey(api) })],
     });
-    expect(await harness.finder.find()).toHaveLength(1);
+    expect((await harness.finder.find()).total).toBe(1);
     await expect(
       harness.tools.runChatTool("follow_up_propose", {
         title: "再修登录页",
