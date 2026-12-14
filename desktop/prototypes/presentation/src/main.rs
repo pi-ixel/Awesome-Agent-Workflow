@@ -4521,6 +4521,14 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     .replacen("/* AAW_DESKTOP_ORIGIN */ null", &desktop_origin_js, 1)
                     .replacen("/* AAW_MOTION_PRESETS */ []", pptx::show_animation::MOTION_PRESETS_JSON, 1)
                     .replacen(
+                        "/* AAW_EMBED_TABLE_TOOLS */",
+                        include_str!("table-tools.js"),
+                        1,
+                    )
+                    .replacen(
+                        "/* AAW_TABLE_STYLES */ []", pptx::style_gallery(), 1,
+                    )
+                    .replacen(
                         "/* AAW_EMBED_HOME_RIBBON */",
                         include_str!("home-ribbon.js"),
                         1,
@@ -6091,6 +6099,12 @@ fn main() -> Result<()> {
                     json!(opt(&args, "--text").context("缺少 --text，删除选区请传空字符串")?);
             }
             client(&args, payload)
+        }
+        Some("table-edit") => {
+            let edit: Value = serde_json::from_str(opt(&args, "--edit").context("缺少 --edit JSON")?)?;
+            client(&args, json!({"op":"tableLayout","path":args.get(1).context("需要表格路径")?,
+                "object":opt(&args,"--object"),"edit":edit,
+                "version":opt(&args,"--expect-version").context("缺少表格结构版本")?.parse::<u64>()?}))
         }
         Some("set") => {
             let version: u64 = opt(&args, "--expect-version")
@@ -8285,7 +8299,7 @@ fn main() -> Result<()> {
                 "aaw-slides query 'slide[2] > table[1] > cell[text~=交付]' --session 描述文件\naaw-slides query 'slide[2] > chart[1] > series[name=计划]' --session 描述文件"
             );
             println!(
-                "aaw-slides create 新文件.pptx [--session 描述文件（打开新建草稿，保存时写入）]\naaw-slides inspect 文件\naaw-slides serve 文件 --session 描述文件 [--reference-dir 参考图目录]\naaw-slides query 选择器 --session 描述文件（slide、shape、textbox、table；例：slide[2] > shape[name~=Box][width>=1in]）\naaw-slides get [路径] --session 描述文件 [--object 对象标识]\n文字字号 size 以 px 返回，18 pt = 24 px。使用当前 paragraphs[].runs，未分段时使用 plainFlow.runs。\n路径示例：/slide[2]/shape[@name=TextBox 2]、/slide[1]/table[1]/cell[2,3]\naaw-slides set [对象路径] --session 描述文件 [--object 稳定标识] --expect-version 属性版本 --prop 属性=值（可重复）\n属性：text、color、x、y、width、height、rotation（单位为度，版本为 rotation_version）。长度支持 cm、mm、in、pt、px、emu，裸数字为 EMU。\naaw-slides apply --session 描述文件 --changes 批次.json"
+                "aaw-slides create 新文件.pptx [--session 描述文件（打开新建草稿，保存时写入）]\naaw-slides inspect 文件\naaw-slides serve 文件 --session 描述文件 [--reference-dir 参考图目录]\naaw-slides query 选择器 --session 描述文件（slide、shape、textbox、table；例：slide[2] > shape[name~=Box][width>=1in]）\naaw-slides get [路径] --session 描述文件 [--object 对象标识]\n文字字号 size 以 px 返回，18 pt = 24 px。使用当前 paragraphs[].runs，未分段时使用 plainFlow.runs。\n路径示例：/slide[2]/shape[@name=TextBox 2]、/slide[1]/table[1]/cell[2,3]\naaw-slides set [对象路径] --session 描述文件 [--object 稳定标识] --expect-version 属性版本 --prop 属性=值（可重复）\n属性：text、color、x、y、width、height、rotation（单位为度，版本为 rotation_version）。长度支持 cm、mm、in、pt、px、emu，裸数字为 EMU。\naaw-slides table-edit /slide[1]/table[1] --edit JSON --expect-version 表格结构版本 --session 描述文件（支持 batch、paste、divide、resizeColumn、resizeRow、move、themeRows、styleFlags）\naaw-slides apply --session 描述文件 --changes 批次.json"
             );
             Ok(())
         }

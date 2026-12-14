@@ -2592,6 +2592,31 @@
       border-color: #13785a;
       background: #c5eddf;
     }
+    .toolbar-menu.table-style-gallery:popover-open {
+      --menu-width: min(390px, var(--editor-viewport-width) - 16px);
+      display:grid; grid-template-columns: repeat(7,minmax(0,1fr));
+      gap:5px; padding:10px; max-height:min(450px,65vh); overflow:auto;
+    }
+    .table-style-gallery > div {grid-column:1/-1; padding:4px 0;}
+    .toolbar-menu.table-style-gallery button {display:grid; grid-template: repeat(4,1fr)/repeat(4,1fr); gap:1px; align-items:stretch; width:100%; min-width:0; height:30px; padding:0; box-shadow: inset 0 0 0 1px var(--editor-border);}
+    .table-style-gallery button:is(:hover,[aria-pressed="true"]) {outline:2px solid var(--editor-focus);}
+    .table-stack { display:grid; grid-template-rows:repeat(2, minmax(0, 1fr)); grid-auto-flow:column; align-items:center; gap:2px 5px; font-size:12px; }
+    .table-stack label { display:flex; align-items:center; gap:4px; white-space:nowrap; }
+    .table-stack :is(button,input,select) { min-height:0; height:24px; padding:1px 5px; font:inherit; white-space:nowrap; }
+    .table-stack input[type=number] { width:5em; }
+    .table-flags button { border-color:transparent; background:transparent; text-align:start; }
+    .table-flags button::before {content:"□"; margin-inline-end:5px;}
+    .table-flags button[aria-pressed=true]::before {content:"☑"; color:var(--editor-focus);}
+    .table-section button[data-reverse] svg {transform:rotate(180deg)}
+    .table-section .home-tile {white-space:nowrap;min-width:max-content;}
+    [data-table-frame][data-whole]{outline:2px solid var(--editor-focus);}
+    [data-table-frame] [data-grip] {position:absolute;translate:-50% -50%;width:9px;height:9px;border:1px solid currentColor;border-radius:50%;background:var(--editor-panel);pointer-events:auto;}
+    [data-table-frame] .table-insert-handle {position:absolute;pointer-events:auto;translate:-50% -50%;opacity:0;min-width:0;min-height:0;width:17px;height:17px;padding:0;line-height:14px;background:var(--editor-panel);border:1px solid currentColor;border-radius:50%;color:var(--editor-focus);}
+    [data-table-frame] .table-insert-handle:is(:hover,:focus-visible){opacity:1;}
+    .table-insert-handle:hover::after {content:"";position:absolute;background:currentColor;pointer-events:none;}
+    .table-insert-handle[aria-label="插入列"]:hover::after {top:24px;left:50%;height:var(--table-insert-span);width:1px;}
+    .table-insert-handle[aria-label="插入行"]:hover::after {left:24px;top:50%;width:var(--table-insert-span);height:1px;}
+    .table-cell[data-table-preview] { background:var(--table-preview) !important; }
     .shape.table-cell.selected {
       outline: 2px solid #598ad3;
       outline-offset: -2px;
@@ -2977,7 +3002,11 @@
       <button type="button" data-tools="startTools" aria-pressed="true" aria-controls="startTools">开始</button>
       <button type="button" data-tools="insertTools" aria-pressed="false" tabindex="-1" aria-controls="insertTools">插入</button>
       <button type="button" data-tools="viewTools" aria-pressed="false" tabindex="-1" aria-controls="viewTools">视图</button>
+      <button type="button" data-table-tab hidden data-tools="tableDesignTools" aria-pressed="false" tabindex="-1" aria-controls="tableDesignTools">表设计</button>
+      <button type="button" data-table-tab hidden data-tools="tableLayoutTools" aria-pressed="false" tabindex="-1" aria-controls="tableLayoutTools">表布局</button>
     </div>
+    <div class="tool-group" id="tableDesignTools" role="group" aria-label="表格设计"></div>
+    <div class="tool-group" id="tableLayoutTools" role="group" aria-label="表格布局"></div>
     <div class="tool-group home-ribbon" id="startTools" data-current-tool-group role="group" aria-label="常用命令">
       <div class="home-group home-history" role="group" aria-label="历史和剪贴板">
         <button type="button" id="homeFormatBrush" data-hint="格式刷" aria-label="格式刷" data-home-icon="brush" aria-pressed="false"></button>
@@ -3054,6 +3083,7 @@
         <button type="button" data-textbox-direction="vertical">竖排文本框</button>
       </div>
       <div id="insertTableMenu" class="toolbar-menu" popover>
+        <button type="button" id="drawTable">绘制表格</button>
         <div id="insertTableSize" aria-live="polite">插入表格</div>
         <div id="insertTableGrid" role="group" aria-label="选择表格行列"></div>
         <button type="button" data-home-command="insertTable">自定义行列数</button>
@@ -19542,6 +19572,7 @@
         if (table) {
           const frame = projectTable(table, placement(owner));
           const borders = tableBorders(table, d, fullResolution, frame.rotation);
+          for(const part of borders.layer.children) part.dataset.tableLines=table.id;
           host.append(borders.layer);
           if (focus && [...scene.ancestors(s)].includes(focus)) {
             groupPaints.push(project => borders.updateRotation(projectTable(table, project(owner)).rotation));
@@ -19586,6 +19617,7 @@
           }
           x.tabIndex = 0;
         x.dataset.objectId = s.id;
+          if (s.cell && !scene.parent(s)) tablePointer(x,s);
           const editableRun = (node) => node.closest("[data-editable-run]")
             ?? node.closest("[data-text-paragraph]")?.querySelector("[data-editable-run]");
           const isTextClick = (event) =>
@@ -19604,7 +19636,7 @@
               : s.text || (s.placeholder ? s.name : "空文本框"),
           );
           x.onclick = (e) => {
-            if (canvasTextTarget === s.id || x.querySelector("input,[data-inline-text]")) return;
+            if ((s.cell && borderTool) || canvasTextTarget === s.id || x.querySelector("input,[data-inline-text]")) return;
             if (regionMode) return;
             if (e.shiftKey && selectTableRange(s)) return;
             if (e.ctrlKey || e.metaKey) {
@@ -19621,6 +19653,7 @@
               if (multi.has(s.id)) multi.delete(s.id);
               else multi.add(s.id);
               selected = null;
+              tableTabs(null);
               setCropTarget(null);
               range = null;
               $("selection").textContent = "已选择 " + multi.size + " 个对象";
@@ -19640,7 +19673,7 @@
                   true;
               paintCanvas();
               $("canvas").focus({ preventScroll: true });
-            } else if (isTextClick(e)) {
+            } else if (isTextClick(e) || (desktopEditing && s.cell && !e.altKey)) {
               return editHere(e, false);
             } else if (groups.length) {
               if (e.detail > 1) return editHere(e);
@@ -19740,6 +19773,7 @@
             field.onkeydown = (event) => {
               event.stopPropagation();
               if (event.isComposing) return;
+              if (s.cell && navigateCell(event,s)) return;
               const shortcut = textStyleShortcut(event);
               if (shortcut) {
                 event.preventDefault();
@@ -19761,6 +19795,7 @@
                   field.oninput();
                 }
                 field.blur();
+                if (s.cell) $("canvas").focus({ preventScroll: true });
               }
               if (event.key === "Enter") {
                 event.preventDefault();
@@ -19796,6 +19831,7 @@
           x.addEventListener("aaw:edit-slide-text", (event) => editHere(event, false, event.detail));
           if (!groups.length) x.ondblclick = editHere;
           x.onkeydown = (e) => {
+            if (s.cell && navigateCell(e,s)) return;
             if (e.key === "Enter" || e.key === "F2") {
               e.preventDefault();
               if (e.shiftKey && selectTableRange(s)) return;
@@ -21481,16 +21517,33 @@
       if (!anchor) return false;
       const [row, col] = cellPosition(table, cell);
       const [fromRow, fromCol] = cellPosition(table, anchor);
-      const minRow = Math.min(row, fromRow);
-      const minCol = Math.min(col, fromCol);
-      const maxRow = Math.max(
+      let minRow = Math.min(row, fromRow);
+      let minCol = Math.min(col, fromCol);
+      let maxRow = Math.max(
         row + cell.cell.row_span,
         fromRow + anchor.cell.row_span,
       );
-      const maxCol = Math.max(
+      let maxCol = Math.max(
         col + cell.cell.col_span,
         fromCol + anchor.cell.col_span,
       );
+      // A rectangular selection must contain every intersecting merged cell in full.
+      let expanded;
+      do {
+        expanded=false;
+        table.rows.forEach((line,y)=>line.forEach((item,x)=>{
+          if(item.cell.covered || y>=maxRow || x>=maxCol) return;
+          const bottom=y+item.cell.row_span, right=x+item.cell.col_span;
+          if(bottom<=minRow || right<=minCol) return;
+          if(y<minRow || x<minCol || bottom>maxRow || right>maxCol) {
+            minRow=Math.min(minRow,y);
+            minCol=Math.min(minCol,x);
+            maxRow=Math.max(maxRow,bottom);
+            maxCol=Math.max(maxCol,right);
+            expanded=true;
+          }
+        }));
+      } while(expanded);
       if ((maxRow - minRow) * (maxCol - minCol) === 1) return false;
       multi.clear();
       for (const cells of table.rows.slice(minRow, maxRow)) {
@@ -21506,7 +21559,11 @@
         rows: maxRow - minRow,
         cols: maxCol - minCol,
       });
-      paintCanvas();
+      if (tableFocus) tableFocus.end=cell;
+      // 调整选区无需重建整页，保留单元格节点和焦点。
+      for (const node of $("canvas").querySelectorAll(".table-cell"))
+        node.classList.toggle("selected", multi.has(node.dataset.objectId));
+      scheduleSelectionTools();
       return true;
     }
     function editTable(cell, selection) {
@@ -21514,6 +21571,7 @@
       editor.replaceChildren();
       const table = cellTable(cell);
       editor.hidden = !table?.can_resize_grid;
+      if (editor.hidden) tableTabs(null);
       if (editor.hidden) return;
       const [row, col] = cellPosition(table, cell);
       const group = document.createElement("fieldset");
@@ -21529,20 +21587,37 @@
           ),
       );
       const apply = async (edit, offset) => {
+        if (agentEditing || handingOff || readOnly) throw new Error("当前表格只读");
         await commitTableEdits();
-        await change({
+        receive(await cmd({
           op: "tableLayout",
           object: table.id,
           version: table.structure_version,
           edit,
-        });
+        }));
+        if (edit.kind==="deleteTable") {
+          clearSelection();
+          render();
+          return;
+        }
         const updated = state.deck.slides[page].tables.find(
           (item) => item.id === table.id,
         );
         const cells =
           updated.rows[Math.min(row + offset[0], updated.rows.length - 1)];
         const target = cells[Math.min(col + offset[1], cells.length - 1)];
-        if (!target.cell.covered) select(target);
+        if (target.cell.covered) clearSelection();
+        else select(target, false);
+        render();
+      };
+      const formatCells = async changes => {
+        if (agentEditing || handingOff || readOnly) throw new Error("当前表格只读");
+        await commitTableEdits();
+        await change({op:"set", changes});
+      };
+      const context = {
+        table, cell, apply, formatCells, selection,
+        area: selection ?? { row: row+1, col: col+1, rows: cell.cell.row_span, cols: cell.cell.col_span },
       };
       const addButton = (label, edit, offset, enabled = true) => {
         const button = document.createElement("button");
@@ -21553,12 +21628,24 @@
         button.onclick = action(() => apply(edit, offset));
         group.append(button);
       };
+      const deleteTable = {kind:"deleteTable"};
+      addButton("删除表格",deleteTable,[0,0]);
       if (selection) {
         addButton("合并所选单元格", { kind: "merge", ...selection }, [
           selection.row - 1 - row,
           selection.col - 1 - col,
         ]);
+        const { row:top, col:left, rows:height, cols:width } = selection;
+        for (const [label,kind,at,count,max] of [
+          ["删除所选行","deleteRow",top,height,table.rows.length],
+          ["删除所选列","deleteColumn",left,width,table.rows[0].length],
+        ]) addButton(label,count===max?deleteTable:{kind:"batch",edits:Array.from({length:count},()=>({kind,at}))},[0,0]);
+        for(const [label,kind,at,count] of [
+          ["上方插入行","insertRow",top,height], ["下方插入行","insertRow",top+height,height],
+          ["左侧插入列","insertColumn",left,width], ["右侧插入列","insertColumn",left+width,width]
+        ]) addButton(label,{kind:"batch",edits:Array.from({length:count},()=>({kind,at}))},[0,0]);
         editor.append(group);
+        tableTabs(context);
         return;
       }
       const heightLabel = document.createElement("label");
@@ -21584,7 +21671,7 @@
         ["右侧插入列", "insertColumn", col + 2, [0, 0], true],
         ["删除列", "deleteColumn", col + 1, [0, 0], table.rows[0].length > 1],
       ]) {
-        addButton(label, { kind, at }, offset, enabled);
+        addButton(label, enabled ? { kind, at } : deleteTable, offset);
       }
       if (
         table.can_edit_structure &&
@@ -21596,6 +21683,7 @@
           [0, 0],
         );
       editor.append(group);
+      tableTabs(context);
       if (!table.can_edit_structure || cell.cell.covered) return;
       const fill = cell.cell.fill_style;
       const fillDetails = document.createElement("details");
@@ -27792,6 +27880,7 @@
         stopMedia();
       const el = sheet(slide, !readOnly);
       $("canvas").replaceChildren(el);
+      tableMoveFrame();
       updateAnimationAddSelection();
       if (liveSheetWidth) updateLivePaneScale($("canvas").getBoundingClientRect().width);
       updateCanvasZoom();
@@ -28308,6 +28397,12 @@
           return;
         }
       }
+      if (event.key==="Escape" && borderTool) {
+        borderTool=null;
+        tableTabs(tableFocus);
+        return;
+      }
+      if (tableKeys(event)) return;
       if (nudgeCanvasObjects(event)) return;
       if (
         event.key === "Delete" &&
@@ -28381,6 +28476,7 @@
       }),
     );
     function clearSelection() {
+      tableTabs(null);
       if (desktopEditing) updateInspectorSelection(null);
       $("color").disabled = true;
       selected = null;
@@ -32825,6 +32921,7 @@
       showPage(next);
       $("pages").children[next].focus();
     };
+    /* AAW_EMBED_TABLE_TOOLS */
     /* AAW_EMBED_HOME_RIBBON */
     installPresentationOverlays();
     function updateFooterToggle(button, expanded, closeLabel, openLabel) {
@@ -32962,7 +33059,7 @@
       $("previousTools").disabled = row.scrollLeft < 1;
       $("nextTools").disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
     }
-    for (const [index, button] of toolCategories.entries()) {
+    for (const button of toolCategories) {
       button.onclick = () => {
         for (const category of toolCategories) {
           const active = category === button;
@@ -32976,7 +33073,9 @@
       };
       button.onkeydown = (event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        const last = toolCategories.length - 1;
+        const visibleTabs = toolCategories.filter(tab => !tab.hidden);
+        const index = visibleTabs.indexOf(button);
+        const last = visibleTabs.length - 1;
         const next = {
           ArrowLeft: index === 0 ? last : index - 1,
           ArrowRight: index === last ? 0 : index + 1,
@@ -32985,8 +33084,8 @@
         }[event.key];
         if (next === undefined) return;
         event.preventDefault();
-        toolCategories[next].focus();
-        toolCategories[next].click();
+        visibleTabs[next].focus();
+        visibleTabs[next].click();
       };
     }
     for (const [id, direction] of [["previousTools", -1], ["nextTools", 1]]) {
@@ -33568,6 +33667,7 @@
         }
         paste.closest(".toolbar-menu")?.hidePopover();
       });
+      for (const type of ["copy", "cut", "paste"]) $("canvas").addEventListener(type, tableClipboard, true);
       $("canvas").addEventListener("paste", (event) => {
         if (event.defaultPrevented || event.target !== $("canvas") || $("insertTextBox").disabled) return;
         const text = event.clipboardData.getData("text/plain");
@@ -35201,16 +35301,27 @@
     }
     $("cancelTemplate").onclick = () => $("templateDialog").close();
     $("closeTemplateChart").onclick = () => $("templateChartDialog").close();
+    let splitContext = null;
     let tableTarget = null;
     $("tableDialog").onclose = () => {
+      if (splitContext) {
+        splitContext=null;
+        $("tableDialogTitle").textContent="插入表格";
+        $("confirmTable").textContent="插入";
+        $("tableForm").reset();
+      }
       tableTarget = null;
     };
+    if (desktopEditing) $("drawTable").onclick = action(() => {
+      $("insertTableMenu").hidePopover();
+      return placeTable(1,1);
+    });
     $("insertTable").onclick = () => {
       tableTarget = null;
       $("tableDialog").showModal();
     };
     $("cancelTable").onclick = () => $("tableDialog").close();
-    async function insertTable(rows, cols, target, frame) {
+    async function insertTable(rows, cols, target, frame, clipboard) {
         const slideId = state.deck.slides[page].id;
         await commit(pendingEdits());
         if (state.deck.slides[page].id !== slideId) return;
@@ -35219,6 +35330,7 @@
           path: target?.path ?? "/slide[" + (page + 1) + "]",
           version: target?.version ?? state.orderVersion,
           table: {
+            ...clipboard,
             rows,
             cols,
             x: frame?.[0],
@@ -35244,6 +35356,12 @@
     }
     $("tableForm").onsubmit = (event) => {
       event.preventDefault();
+      if (splitContext) {
+        const {area:{row,col},apply}=splitContext;
+        const rows=$("newTableRows").valueAsNumber,cols=$("newTableCols").valueAsNumber;
+        $("tableDialog").close();
+        return action(()=>apply({kind:"divide",row,col,rows,cols},[0,0]))();
+      }
       action(() => placeTable($("newTableRows").valueAsNumber, $("newTableCols").valueAsNumber, tableTarget))();
     };
     function chartRequest(kind) {

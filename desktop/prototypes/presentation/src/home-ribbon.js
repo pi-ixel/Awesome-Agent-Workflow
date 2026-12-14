@@ -1,10 +1,17 @@
-    /* global beginFreeform, inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
+    /* global tableFocus, cellTable, tableSelectionName, tableRangeText, clearTableContents, beginFreeform, inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
       getComputedStyle, inputs, NodeFilter, objects, page, pendingEdits, pendingNotes, requestAnimationFrame,
       MutationObserver, rect, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
       textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd, shapeFrameEdits, groupScene,
       desktopOrigin, readOnly, multi, selectedGroup, clearSelection, paintCanvas, showPage, requestDesktop, parent, innerWidth, CSS, KeyboardEvent,
       eastAsianScript, complexScript, renderRunText, formatListNumber, paragraphMarkerOptions, shapeTextBody, editableTextAnchor, Option */
     const homeIcons = {
+      clear:"M3 14 14 3l7 7L10 21H8zM8 9l7 7M10 21h12",
+      deleteTable:"M3 4h18v16H3zM3 9h18M9 4v16M13 12l5 5m0-5-5 5",
+      insertRow:"M3 3h18v9H3zM9 3v9m6-9v9M12 15v7m-4-3h8",
+      insertColumn:"M3 3h10v18H3zM3 9h10M3 15h10m3-3h6m-3-3v6",
+      mergeCells:"M3 3h18v18H3zM3 9h18M3 15h18M12 3v6m0 6v6",
+      splitCells:"M3 3h18v18H3zM3 9h18M3 15h18M9 9v6m6-6v6",
+      tableSize:"M3 3h18v18H3zM6 18 18 6M10 6h8v8M6 11v7h7",
       undo: "M9 10H4l4-4M4 10h10a5 5 0 0 1 0 10h-3",
       redo: "M15 10h5l-4-4m4 4H10a5 5 0 0 0 0 10h3",
       paste: "M9 5H6v16h12V5h-3M9 3h6v5H9z",
@@ -193,6 +200,9 @@
               else input?.select();
             }, { shortcut: "Ctrl+A" }),
           ];
+        } else if (event.target.closest("[data-table-frame]") && tableFocus) {
+          label="表格菜单";
+          entries=[item("deleteTable","删除表格",()=>tableFocus.remove(),{danger:true,disabled:editorLocked,shortcut:"Delete"})];
         } else if (thumbnail) {
           showPage(Number(thumbnail.dataset.page));
           label = "幻灯片菜单";
@@ -220,6 +230,18 @@
             option.parentElement.id !== "groupTransformCommands");
           const stack = [...$("stackCommands").children];
           entries = [];
+          if (shape?.cell && tableFocus?.table.id === cellTable(shape)?.id && many) {
+            const context=tableFocus;
+            label=tableSelectionName(context)+"菜单";
+            entries.push({id:"copyTable",label:"复制"+tableSelectionName(context),clipboardText:tableRangeText(context),shortcut:"Ctrl+C"});
+            if (!editorLocked) {
+              entries.push(item("clearCells","清除内容",()=>clearTableContents(context),{shortcut:"Delete"}));
+              for (const control of $("tableEditor").querySelectorAll("[data-table-command]"))
+                entries.push(item(control.dataset.tableCommand,control.textContent,()=>control.click(),{disabled:control.disabled}));
+            }
+          }
+          if(object?.cell && !many && !editorLocked && tableFocus)
+            entries.push(item("deleteTable","删除表格",()=>tableFocus.remove(),{danger:true}));
           if (object?.text) entries.push({ id: "copyText", label: "复制文字", clipboardText: object.text });
           if (!editorLocked && !object?.cell && stack.some((option) => !option.disabled)) {
             if (entries.length) entries.push(separator);
@@ -385,7 +407,9 @@
       selectionFrame = requestAnimationFrame(() => {
         selectionFrame = 0;
         const canvas = $("canvas");
-        const targets = [...canvas.querySelectorAll("[data-region-selection], .shape.selected")];
+        const frame = canvas.querySelector("[data-table-frame]");
+        const targets = frame && canvas.querySelector(".table-cell.selected") ? [frame] :
+          [...canvas.querySelectorAll("[data-region-selection], .shape.selected")];
         const tools = $("selectionTools");
         const note = $("selectionNote");
         const clip = $("canvasWorkspace").getBoundingClientRect();
@@ -402,8 +426,9 @@
         for (const surface of [tools, note]) {
           if (surface === note && !note.matches(":popover-open")) continue;
           const { width, height } = surface.getBoundingClientRect();
-          const top = topEdge - height - 8 >= clip.top ? topEdge - height - 8 :
-            Math.max(clip.top, Math.min(bottomEdge + 8, clip.bottom - height));
+          const gap = frame ? 28 : 8;
+          const top = topEdge - height - gap >= clip.top ? topEdge - height - gap :
+            Math.max(clip.top, Math.min(bottomEdge + gap, clip.bottom - height));
           const left = Math.max(clip.left + 4, Math.min(center - width / 2, clip.right - width - 4));
           surface.style.setProperty("--selection-left", left + "px");
           surface.style.setProperty("--selection-top", top + "px");
@@ -490,7 +515,7 @@
       return svg;
     }
 
-    function installSecondaryRibbon(id, sections) {
+    function installSecondaryRibbon(id, sections, readyGroups) {
       const ribbon = $(id);
       const row = ribbon.parentElement;
       ribbon.classList.add("home-ribbon");
@@ -509,7 +534,7 @@
         const command = event.target.closest("button:not([popovertarget])");
         if (command && overflow.matches(":popover-open")) overflow.hidePopover();
       });
-      const groups = sections.map((commands) => {
+      const groups = readyGroups ?? sections.map((commands) => {
         const group = document.createElement("div");
         group.className = "home-group secondary-ribbon-group";
         for (const [command, icon] of commands) {
@@ -562,8 +587,14 @@
         if (more.hidden && overflow.matches(":popover-open")) overflow.hidePopover();
       }
       more.hidden = true;
-      new ResizeObserver(layout).observe(row);
-      new MutationObserver(layout).observe(ribbon, { attributes: true, attributeFilter: ["data-current-tool-group"] });
+      const resize=new ResizeObserver(layout);
+      const mutation=new MutationObserver(layout);
+      resize.observe(row);
+      mutation.observe(ribbon, { attributes: true, attributeFilter: ["data-current-tool-group"] });
+      if(readyGroups) {
+        layout();
+        return ()=>{resize.disconnect();mutation.disconnect();overflow.remove();};
+      }
     }
 
     function homeTextTarget() {

@@ -1138,13 +1138,12 @@ fn resolves_theme_offset_shadow_unless_shape_overrides_effects() -> Result<()> {
 }
 
 fn read_preset_guide(guide: Node<'_, '_>) -> Result<f64> {
-    Ok(f64::from(
-        guide
-            .attribute("fmla")
-            .and_then(|s| s.strip_prefix("val "))
-            .context("暂未支持此调整点公式")?
-            .parse::<i32>()?,
-    ) / 100000.)
+    let raw = guide
+        .attribute("fmla")
+        .and_then(|s| s.strip_prefix("val "))
+        .context("暂未支持此调整点公式")?
+        .parse::<i64>()?;
+    Ok(raw as f64 / 100000.)
 }
 
 pub(super) fn text_body_node<'a, 'i>(shape: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
@@ -1452,14 +1451,14 @@ pub(super) fn encode_route(kind: GeometryKind, route: &[f64], scale: Option<[f64
             format!(
                 r#"<a:gd name="{}" fmla="val {}"/>"#,
                 kind.guide_name(i).expect("已校验预设调整点"),
-                (value * 100000.).round() as i32
+                (value * 100000.).round() as i64
             )
         })
         .collect();
     if let Some(scale) = scale {
         for name in ["hf", "vf"] {
             if let Some(axis) = kind.preset_scale_axis(Some(name)) {
-                let value = (scale[axis] * 100000.).round() as i32;
+                let value = (scale[axis] * 100000.).round() as i64;
                 guides.push_str(&format!(r#"<a:gd name="{name}" fmla="val {value}"/>"#));
             }
         }
@@ -1521,6 +1520,20 @@ pub(super) fn patch_route(
 #[cfg(test)]
 mod route_tests {
     use super::*;
+
+    #[test]
+    fn large_elbow_guides_round_trip_without_saturation() -> Result<()> {
+        for raw in [-22_860_000_000_i64, -7_620_000_000, 22_860_000_000] {
+            let xml = format!(r#"<prstGeom prst="bentConnector3"><avLst><gd name="adj1" fmla="val {raw}"/></avLst></prstGeom>"#);
+            let doc = Document::parse(&xml)?;
+            let kind = GeometryKind::Elbow3;
+            let outline = preset_outline(doc.root_element(), kind)?;
+            let route = outline.route.unwrap();
+            assert_eq!(route, [raw as f64 / 100000.]);
+            assert!(encode_route(kind, &route, None).contains(&format!("val {raw}\"")));
+        }
+        Ok(())
+    }
 
     #[test]
     fn edited_presets_write_implicit_scales_and_preserve_explicit_scales() -> Result<()> {

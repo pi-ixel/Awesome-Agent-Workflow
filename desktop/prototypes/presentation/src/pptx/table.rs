@@ -59,6 +59,35 @@ fn span(n: Node<'_, '_>, key: &str, left: usize) -> Result<usize> {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub(crate) enum TableOp {
+    Batch { edits: Vec<TableOp> },
+    DeleteTable,
+    Style { id: String },
+    ThemeRows { color: String },
+    Move { dx: i32, dy: i32 },
+    Margins { row: usize, col: usize, rows: usize, cols: usize, padding: [u32; 4] },
+    ResizeColumn { col: usize, width: u32 },
+    Divide { row: usize, col: usize, rows: usize, cols: usize },
+    StyleFlags {
+        #[serde(rename = "firstRow")]
+        first_row: bool,
+        #[serde(rename = "lastRow")]
+        last_row: bool,
+        #[serde(rename = "firstCol")]
+        first_col: bool,
+        #[serde(rename = "lastCol")]
+        last_col: bool,
+        #[serde(rename = "bandRow")]
+        band_row: bool,
+        #[serde(rename = "bandCol")]
+        band_col: bool,
+    },
+    Paste {
+        row: usize, col: usize, values: Vec<Vec<String>>,
+        #[serde(default)]
+        styles: Vec<Vec<crate::document::RunStyle>>,
+        #[serde(default)]
+        fills: Vec<Vec<Option<String>>>,
+    },
     Rename {
         name: String,
     },
@@ -434,14 +463,48 @@ pub(crate) fn edit_table(
     table: &Table,
     operation: TableOp,
     bullet_assets: &std::collections::BTreeMap<String, MarkerImage>,
+    format: &impl Fn(&mut TextRun, crate::document::RunStyle) -> Result<()>,
 ) -> Result<Table> {
+    if let TableOp::Move { dx, dy } = operation {
+        return translate_table(&translate_table(table, 0, i64::from(dx))?, 1, i64::from(dy));
+    }
+    if let TableOp::Batch { edits } = operation {
+        ensure!(!edits.is_empty(), "表格批量操作为空");
+        let mut current = table.clone();
+        for edit in edits {
+            ensure!(!matches!(edit, TableOp::Batch { .. }), "不支持嵌套表格操作");
+            current = edit_table(&current, edit, bullet_assets, format)?;
+        }
+        return Ok(current);
+    }
     let native = table.native.as_ref().context("此格式不支持表格结构编辑")?;
     let path = table.id.rsplit_once('#').context("表格标识无效")?.0;
     let mut xml = native.xml.clone();
     let doc = Document::parse(&xml)?;
     let frame = scoped_node(&doc)?;
     let tbl = named(frame, "tbl").context("缺少表格")?;
-    let visible_text = table.text_values().collect();
+    let mut visible_text: Edits = table.text_values().collect();
+    if let TableOp::Paste { row, col, values, styles, .. } = &operation {
+        let top = row.checked_sub(1).context("行号从 1 开始")?;
+        let left = col.checked_sub(1).context("列号从 1 开始")?;
+        for (r, line) in values.iter().enumerate() {
+            for (c, text) in line.iter().enumerate() {
+                let cell = table.rows.get(top.saturating_add(r))
+                    .and_then(|cells| cells.get(left.saturating_add(c))).context("粘贴区域越界")?;
+                if cell.cell.as_ref().is_some_and(|tc| tc.covered) && text.is_empty() {
+                    continue;
+                }
+                ensure!(cell.editable && !cell.cell.as_ref().is_some_and(|tc| tc.covered), "粘贴区域包含不可编辑单元格");
+                let mut flow = replacement_paragraphs(cell, text)?;
+                if let Some(style) = styles.get(r).and_then(|line| line.get(c)) {
+                    for run in flow.paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
+                        format(run, style.clone())?;
+                    }
+                }
+                visible_text.insert(Field::TextFlow.key(&cell.id), flow.encode());
+            }
+        }
+    }
     let mut spans = Vec::new();
     patch(path, frame, tbl, &xml, &visible_text, &mut spans)?;
     apply_spans(&mut xml, spans);
@@ -486,6 +549,9 @@ pub(crate) struct TableSpec {
     pub col_widths: Vec<f64>,
     pub header_fill: Option<String>,
     pub body_fill: Option<String>,
+    pub styles: Vec<Vec<crate::document::RunStyle>>,
+    pub fills: Vec<Vec<Option<String>>>,
+    pub merges: Vec<[usize; 4]>,
 }
 
 pub(crate) struct TableBlueprint {
@@ -652,6 +718,7 @@ pub(crate) fn new_table(
     layer: usize,
     deck_size: [f64; 2],
     spec: TableSpec,
+    source: (&[u8], &str),
     slot: Option<&LayoutTextSlot>,
 ) -> Result<Table> {
     let plan = plan_table(number, deck_size, spec)?;
@@ -660,6 +727,7 @@ pub(crate) fn new_table(
         &format!("{slide}#{number}"),
         layer,
         &xml,
+        source,
         &Default::default(),
     )
 }
@@ -668,17 +736,22 @@ pub(crate) fn read_new_table(
     id: &str,
     layer: usize,
     xml: &str,
+    source: (&[u8], &str),
     bullet_assets: &std::collections::BTreeMap<String, MarkerImage>,
 ) -> Result<Table> {
     let slide = id.rsplit_once('#').context("表格标识无效")?.0;
     let doc = Document::parse(xml)?;
     let mut links = std::collections::BTreeMap::new();
     merge_bullet_links(doc.root(), &mut links, bullet_assets);
+    // Newly inserted tables need the same fill and line reference matrix as existing ones.
+    let mut archive = ZipArchive::new(Cursor::new(source.0))?;
+    let page = part(&mut archive, source.1)?;
+    let theme = table_theme::SlideTheme::load(&mut archive, source.1, Document::parse(&page)?.root_element(), true)?;
     let mut table = read(
         slide,
         scoped_node(&doc)?,
         layer,
-        &Arc::new(Default::default()),
+        &Arc::new(theme),
         &Default::default(),
         &[(doc.root(), links)],
         &staged_picture_links(doc.root(), &Default::default()),
@@ -1302,6 +1375,38 @@ fn set_border(
     Ok(vec![span])
 }
 
+// Built-in style IDs and regional formatting exported from Windows PowerPoint
+// by applying each style to a separate table. A document's own definition wins.
+fn builtin_styles() -> &'static BTreeMap<&'static str, &'static str> {
+    static INDEX: std::sync::OnceLock<BTreeMap<&str, &str>> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| include_str!("table-styles.xml").lines().filter_map(|line| {
+        let id = line.split_once("styleId=\"")?.1.split_once('"')?.0;
+        Some((id, line))
+    }).collect())
+}
+
+pub(crate) fn style_gallery() -> &'static str {
+    static GALLERY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    GALLERY.get_or_init(|| {
+        let doc = Document::parse(include_str!("table-styles.xml")).unwrap();
+        let entries: Vec<_> = children(doc.root_element(), "tblStyle").map(|node| {
+            let fills: BTreeMap<_, _> = node.children().filter(Node::is_element).filter_map(|region| {
+                let style = children(region, "tcStyle").next()?;
+                let fill = style.children().find(|n| matches!(n.tag_name().name(), "fill" | "fillRef"))?;
+                let scheme = named(fill, "schemeClr")?;
+                let tone = scheme.children().find(Node::is_element);
+                Some((region.tag_name().name(), (
+                    scheme.attribute("val")?,
+                    tone.map(|t| t.tag_name().name()),
+                    tone.and_then(|t| t.attribute("val")),
+                )))
+            }).collect();
+            (node.attribute("styleId").unwrap(), node.attribute("styleName").unwrap(), fills)
+        }).collect();
+        serde_json::to_string(&entries).unwrap()
+    })
+}
+
 fn change_grid(
     frame: Node<'_, '_>,
     xml: &str,
@@ -1340,6 +1445,166 @@ fn change_grid(
         Ok((row, col, cell))
     };
     let (axis, at, adding, size, text) = match operation {
+        TableOp::DeleteTable => anyhow::bail!("删除表格须单独执行"),
+        TableOp::Batch { .. } | TableOp::Move { .. } => unreachable!(),
+        TableOp::Divide { row, col, rows: nr, cols: nc } => {
+            let (r, c, _) = select_cell(row, col)?;
+            ensure!(nr > 0 && nc > 0 && nr <= 256 && nc <= 256 && nr * nc > 1
+                && (rows.len()+nr-1)*(columns.len()+nc-1) <= 65536, "拆分行列数无效");
+            ensure!(!boxes.iter().any(|(origin, _)| *origin == [r,c]), "请先取消合并");
+            // Subdivide the grid axes, then stretch every unaffected cell across
+            // its new tracks. Keep original XML (including extensions) on anchors.
+            let split = |n: Node<'_, '_>, key: &str, count: usize| -> Result<(String,i64)> {
+                let attr = n.attribute_node(key).context("缺少行列尺寸")?;
+                let total = axis_size(key, attr.value().parse()?);
+                let total = if total == 0 { AUTO_ROW_EMU } else { total };
+                let step = total / count as i64;
+                ensure!(step > 0, "拆分后尺寸过小");
+                Ok(((total - step * (count-1) as i64).to_string(), step))
+            };
+            let mut result = vec![];
+            if nc > 1 {
+                let column = columns[c];
+                let (first, step) = split(column, "w", nc)?;
+                let mut value = xml[column.range()].to_string();
+                let range = column.attribute_node("w").unwrap().range_value();
+                value.replace_range(range.start-column.range().start..range.end-column.range().start, &first);
+                value.push_str(&format!(r#"<a:gridCol xmlns:a="{DRAWING_NS}" w="{step}"/>"#).repeat(nc-1));
+                result.push((column.range(),value));
+            }
+            let mut matrix = Vec::new();
+            for (y, line) in nodes.iter().enumerate() {
+                let mut current = Vec::new();
+                let mut extra = Vec::new();
+                for (x, cell) in line.iter().enumerate() {
+                    current.push(cell_xml(*cell, xml));
+                    if y==r { extra.push(blank_cell(*cell, xml, "")); }
+                    if x==c {
+                        for _ in 1..nc {
+                            current.push(blank_cell(*cell,xml,""));
+                            if y==r { extra.push(blank_cell(*cell,xml,"")); }
+                        }
+                    }
+                    if (x==c || y==r) && !["hMerge","vMerge"].iter().any(|key| matches!(cell.attribute(*key),Some("true"|"1")))
+                        && cell.attribute("gridSpan").unwrap_or("1")=="1" && cell.attribute("rowSpan").unwrap_or("1")=="1"
+                        && [y,x]!=[r,c] {
+                        boxes.push(([y,x],[1,1]));
+                    }
+                }
+                matrix.push(current);
+                if y==r { matrix.extend(std::iter::repeat_n(extra,nr-1)); }
+            }
+            for ([y,x],[h,w]) in boxes {
+                let height = h + if y<=r && r<y+h { nr-1 } else { 0 };
+                let width = w + if x<=c && c<x+w { nc-1 } else { 0 };
+                let top = y + if y>r { nr-1 } else { 0 };
+                let left = x + if x>c { nc-1 } else { 0 };
+                for (dy,line) in matrix.iter_mut().skip(top).take(height).enumerate() {
+                    for (dx,tc) in line.iter_mut().skip(left).take(width).enumerate() {
+                        mark_cell(tc,[height,width,dy,dx]);
+                    }
+                }
+            }
+            for (y,line) in nodes.iter().enumerate() {
+                let index = if y>r { y+nr-1 } else { y };
+                result.push((line[0].range().start..line.last().unwrap().range().end,matrix[index].concat()));
+            }
+            if nr>1 {
+                let (first,step) = split(rows[r],"h",nr)?;
+                result.push((rows[r].attribute_node("h").unwrap().range_value(),first));
+                let mut added=String::new();
+                for line in &matrix[r+1..r+nr] {
+                    write!(added,r#"<a:tr xmlns:a="{DRAWING_NS}" h="{step}">{}</a:tr>"#,line.concat())?;
+                }
+                let pos=rows[r].range().end;
+                result.push((pos..pos,added));
+            }
+            return Ok(result);
+        }
+        TableOp::Paste { row, col, fills, values, .. } => {
+            let mut spans = Vec::new();
+            for (y, line) in values.iter().enumerate() {
+                for x in 0..line.len() {
+                    if let Some(Some(color)) = fills.get(y).and_then(|r| r.get(x)) {
+                        let paint = Paint { color: Some(color.clone()), opacity: 1., binding: None, gradient: None };
+                        spans.push(set_cell_fill(nodes[row-1+y][col-1+x], xml, Some(FillStyle::Paint(paint)))?);
+                    }
+                }
+            }
+            return Ok(spans);
+        }
+        TableOp::Margins { row, col, rows: height, cols: width, padding } => {
+            let (r, c, _) = select_cell(row, col)?;
+            ensure!(height > 0 && width > 0 && height <= rows.len()-r && width <= columns.len()-c, "边距选区越界");
+            ensure!(padding.iter().all(|&value| value <= 51206400), "单元格边距越界");
+            let [t, right, b, l] = padding;
+            let mut spans = Vec::new();
+            for line in &nodes[r..r+height] {
+                for cell in &line[c..c+width] {
+                    if let Some(props) = children(*cell, "tcPr").next() {
+                        patch_attributes(props, xml, CELL_MARGINS.into_iter().zip([l,t,right,b].map(|v| Some(v.to_string()))), &mut spans)?;
+                    } else {
+                        let props = format!(r#"<a:tcPr xmlns:a="{DRAWING_NS}" marL="{l}" marT="{t}" marR="{right}" marB="{b}"/>"#);
+                        spans.push(insert_cell_child(*cell,xml,children(*cell,"extLst").next(),props)?);
+                    }
+                }
+            }
+            return Ok(spans);
+        }
+        TableOp::Style { id } => {
+            ensure!(builtin_styles().contains_key(id.as_str()), "未知表格样式");
+            let markup = format!(r#"<a:tableStyleId xmlns:a="{DRAWING_NS}">{id}</a:tableStyleId>"#);
+            let mut spans = Vec::new();
+            if let Some(props) = children(tbl, "tblPr").next() {
+                if let Some(old) = props.children().find(|n| matches!(n.tag_name().name(),"tableStyleId"|"tableStyle")) {
+                    spans.push((old.range(),markup));
+                } else {
+                    spans.push(insert_cell_child(props,xml,children(props,"extLst").next(),markup)?);
+                }
+            } else {
+                let at=columns[0].parent().unwrap().range().start;
+                spans.push((at..at,format!(r#"<a:tblPr xmlns:a="{DRAWING_NS}">{markup}</a:tblPr>"#)));
+            }
+            // Remove only direct fill/border overrides, keeping margins and extensions.
+            for cell in nodes.iter().flatten() {
+                if let Some(props)=children(*cell,"tcPr").next() {
+                    for n in props.children().filter(|n| n.tag_name().namespace()==Some(DRAWING_NS) &&
+                        matches!(n.tag_name().name(),"solidFill"|"gradFill"|"pattFill"|"noFill"|"blipFill"|"grpFill"|"lnL"|"lnR"|"lnT"|"lnB")) {
+                        spans.push((n.range(),String::new()));
+                    }
+                }
+            }
+            return Ok(spans);
+        }
+        TableOp::ThemeRows { color } => {
+            let mut spans = vec![];
+            for (r, line) in nodes.iter().enumerate() {
+                let opacity = if r == 0 { 0.6 } else if r % 2 == 1 { 0.25 } else { 0.095 };
+                let paint = Paint { color: Some(color.clone()), opacity, binding: None, gradient: None };
+                for cell in line {
+                    spans.push(set_cell_fill(*cell, xml, Some(FillStyle::Paint(paint.clone())))?);
+                }
+            }
+            return Ok(spans);
+        }
+        TableOp::StyleFlags { first_row, last_row, first_col, last_col, band_row, band_col } => {
+            let props = children(tbl, "tblPr").next().context("缺少表格属性")?;
+            let mut spans = Vec::new();
+            patch_attributes(props, xml, [
+                ("firstRow", first_row), ("lastRow", last_row), ("firstCol", first_col),
+                ("lastCol", last_col), ("bandRow", band_row), ("bandCol", band_col),
+            ].map(|(key, value)| (key, Some(u8::from(value).to_string()))), &mut spans)?;
+            return Ok(spans);
+        }
+        TableOp::ResizeColumn { col, width } => {
+            let column = col.checked_sub(1).and_then(|c| columns.get(c)).context("找不到表格列")?;
+            let attr = column.attribute_node("w").context("缺少列宽")?;
+            let ext = named(frame, "xfrm").and_then(|n| named(n, "ext")).context("缺少表格大小")?;
+            let cx = ext.attribute_node("cx").context("缺少表格宽度")?;
+            let next = cx.value().parse::<i64>()? + i64::from(width) - attr.value().parse::<i64>()?;
+            ensure!(width > 0 && width <= i32::MAX as u32 && (1..=i64::from(i32::MAX)).contains(&next), "列宽越界");
+            return Ok(vec![(attr.range_value(), width.to_string()), (cx.range_value(), next.to_string())]);
+        }
         TableOp::ResizeRow { row, height } => {
             let row = row.checked_sub(1).and_then(|r| rows.get(r)).context("找不到表格行")?;
             ensure!(height > 0 && height <= i32::MAX as u32, "行高越界");
@@ -1883,6 +2148,10 @@ pub(super) fn read(
             let doc = styles.as_ref()?;
             children(doc.root_element(), "tblStyle").find(|n| n.attribute("styleId") == Some(id))
         });
+    let builtin = style_id.filter(|_| table_style.is_none())
+        .and_then(|id| builtin_styles().get(id))
+        .map(|xml| Document::parse(xml)).transpose()?;
+    let table_style = table_style.or_else(|| builtin.as_ref().map(Document::root_element));
     let default_grid = style_id.is_none() && table_style.is_none();
     let grid = children(tbl, "tblGrid").next().context("缺少列宽")?;
     let dimension = |node: Node<'_, '_>, key| -> Result<f64> {
@@ -2308,6 +2577,9 @@ pub(super) fn read(
         rows,
         borders: Vec::new(),
         structure_version: 0,
+        style_id: style_id.map(str::to_owned),
+        style_flags: ["firstRow", "lastRow", "firstCol", "lastCol", "bandRow", "bandCol"]
+            .map(|key| matches!(tbl_props.and_then(|p| p.attribute(key)), Some("1" | "true"))),
         can_edit_structure: true,
         can_resize_grid: true,
         native: Some(NativeTable {
@@ -2433,6 +2705,10 @@ pub(crate) fn reflow_table(table: &mut Table) {
     table.borders = shared_borders(&table.rows, &grid.borders, &xs, &ys);
 }
 pub(super) fn replacement_flow(cell: &Shape, text: &str) -> Result<String> {
+    Ok(replacement_paragraphs(cell, text)?.encode())
+}
+
+fn replacement_paragraphs(cell: &Shape, text: &str) -> Result<TextFlow> {
     let flow = cell.flow_paragraphs();
     let (paragraph, run) = flow
         .iter()
@@ -2465,8 +2741,7 @@ pub(super) fn replacement_flow(cell: &Shape, text: &str) -> Result<String> {
         active: true,
         plain_text: None,
         paragraphs,
-    }
-    .encode())
+    })
 }
 
 pub(super) fn patch(

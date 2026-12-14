@@ -131,6 +131,106 @@ async function main() {
       assert.ok(response.ok(), await response.text());
       return response.json();
     };
+    if (mode === "--table-interaction") {
+      page.setDefaultTimeout(7000);
+      const cells = frame.locator("#canvas .table-cell");
+      await cells.first().waitFor();
+      const count = await cells.count();
+      const first = cells.nth(count - 6);
+      const next = cells.nth(count - 5);
+      const last = cells.nth(count - 2);
+      await first.click();
+      await first.locator("[data-inline-text]").press("Escape");
+      const outline = frame.locator("[data-table-frame]");
+      assert.equal(await outline.locator("[data-grip]").count(), 8);
+      await outline.locator('[data-hint="移动表格"]').first().click({position:{x:3,y:20}});
+      await outline.locator("xpath=self::*[@data-whole]").waitFor();
+      await page.keyboard.press("Delete");
+      await cells.first().waitFor({state:"detached"});
+      await frame.locator("#undo").evaluate(b=>b.click());
+      await first.waitFor();
+      assert.equal(await cells.count(), count);
+      assert.equal(digest(), initial);
+      await first.click();
+      const originalCell = await first.elementHandle();
+      await first.locator("[data-inline-text]").press("Tab");
+      await next.locator("[data-inline-text]").press("Escape");
+      assert.ok(await originalCell.evaluate(n=>n.isConnected), "Tab 换格不得重建画布");
+      const selectedCells = frame.locator("#canvas .table-cell.selected");
+      for (const [key, expected] of [
+        ["Shift+ArrowRight", 2],
+        ["Shift+ArrowDown", 4],
+        ["Shift+ArrowUp", 2],
+        ["Control+a", count],
+      ]) {
+        await page.keyboard.press(key);
+        assert.equal(await selectedCells.count(), expected, key);
+      }
+      assert.ok(await originalCell.evaluate(n=>n.isConnected), "扩大选区不得重建画布");
+      await originalCell.dispose();
+      await frame.locator('[data-tools="tableDesignTools"]').click();
+      await frame.locator("#tableDesignTools").getByText("表格样式", {exact:true}).click();
+      const gallery = frame.locator(".table-style-gallery button");
+      assert.equal(await gallery.count(), 74);
+      await gallery.nth(45).hover();
+      assert.equal(await frame.locator("[data-table-preview]").count(), count);
+      await page.keyboard.press("Escape");
+      assert.equal(await frame.locator("[data-table-preview]").count(), 0);
+      assert.equal(digest(), initial);
+      const a = await first.boundingBox(), b = await last.boundingBox();
+      await page.mouse.move(a.x+12,a.y+14);
+      await page.mouse.down();
+      await page.mouse.move(b.x+12,b.y+14,{steps:6});
+      await page.mouse.up();
+      assert.equal(await frame.locator("#canvas .table-cell.selected").count(),4);
+      await frame.locator('[data-tools="tableLayoutTools"]').click();
+      await frame.locator("#tableLayoutTools").getByText("合并所选单元格").waitFor();
+      const pair = a.width + (await next.boundingBox()).width;
+      await page.mouse.move(a.x+a.width-2,a.y+12);
+      await page.mouse.down();
+      await page.mouse.move(a.x+a.width+18,a.y+12,{steps:4});
+      await page.mouse.up();
+      await first.evaluate((node,width)=>new Promise((resolve,reject)=>{
+        const until=performance.now()+4000;
+        const check=()=>{
+          const current=document.querySelector('[data-object-id="'+CSS.escape(node.dataset.objectId)+'"]');
+          if (current?.getBoundingClientRect().width>width+12) resolve();
+          else if(performance.now()>until) reject(Error("列宽未更新"));
+          else requestAnimationFrame(check);
+        };
+        check();
+      }),a.width);
+      assert.ok(Math.abs((await first.boundingBox()).width+(await next.boundingBox()).width-pair)<1);
+      await last.click();
+      await last.locator("[data-inline-text]").evaluate(n=>{
+        const data=new DataTransfer();
+        data.setData("text/html",'<table><tr><td><b>金额</b></td><td>乙</td></tr><tr><td>追加</td><td>确认</td></tr></table>');
+        n.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));
+      });
+      await cells.filter({hasText:"确认"}).last().waitFor();
+      assert.equal(await cells.count(),count+3);
+      assert.equal(digest(),initial);
+      await frame.locator("#save").click();
+      const waitUntil = async (fn) => {
+        for(let i=0;i<100;i++){
+          if(await fn()) return;
+          await page.waitForTimeout(50);
+        }
+        assert.fail("未观察到预期表格状态");
+      };
+      await waitUntil(()=>digest()!==initial);
+      const tablePath="/slide[1]/table[1]";
+      const before=await cli("get",tablePath);
+      await cli("table-edit",tablePath,"--expect-version",String(before.structure_version),
+        "--edit",JSON.stringify({kind:"batch",edits:[{kind:"move",dx:12700,dy:12700},
+          {kind:"paste",row:4,col:3,values:[["CLI确认"]]}]}));
+      await cells.filter({hasText:"CLI确认"}).waitFor();
+      const after=await cli("get",tablePath);
+      assert.equal(after.rows[3][2].text,"CLI确认");
+      assert.ok(after.structure_version>before.structure_version);
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
     if (mode === "--table-auto" || mode === "--table-unavailable") {
       page.setDefaultTimeout(5000);
       const canvas = frame.locator("#canvas");

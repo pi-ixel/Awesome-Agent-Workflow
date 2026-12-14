@@ -242,7 +242,7 @@ struct TableLayout {
     id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     before: Option<TableContents>,
-    after: TableContents,
+    after: Option<TableContents>,
 }
 fn read_table_layouts<'de, D: serde::Deserializer<'de>>(
     data: D,
@@ -264,7 +264,7 @@ impl TableLayout {
             || self
                 .before
                 .iter()
-                .chain(std::iter::once(&self.after))
+                .chain(self.after.iter())
                 .flat_map(|table| &table.text)
                 .any(|(key, _)| key.split_once(':').map_or(key.as_str(), |(id, _)| id) == cell)
     }
@@ -441,7 +441,7 @@ fn normalized_guides(points: Vec<f64>, count: usize) -> Result<Vec<f64>> {
         .map(|point| -> Result<f64> {
             let units = (point * precision).round();
             ensure!(
-                units.is_finite() && units.abs() <= f64::from(i32::MAX),
+                units.abs() <= 9_007_199_254_740_991., // largest safe integer in the JS editor
                 "调整点超出文件格式范围"
             );
             Ok(units / precision)
@@ -1330,6 +1330,11 @@ impl Draft {
             self.cell_pictures
                 .insert(crate::pptx::cell_picture_relation(&image), image);
         }
+        for layout in saved.history.iter().filter(|entry| !entry.undone).flat_map(|b| &b.table_layout) {
+            if layout.after.is_none() {
+                self.drop_table(&layout.id);
+            }
+        }
         for (id, version, xml) in saved.table_layouts {
             ensure!(version <= saved.rev, "表格草稿版本错误");
             let mut layout = self.restore_table_model(&id, &xml)?;
@@ -1602,6 +1607,13 @@ impl Draft {
             .find(|table| table.id == id)
             .context("目标表格不存在")
     }
+    fn drop_table(&mut self, id: &str) {
+        for slide in &mut self.deck.slides {
+            let count = slide.tables.len();
+            slide.tables.retain(|table| table.id != id);
+            if count != slide.tables.len() { slide.update_content_slots(); }
+        }
+    }
     fn place_table(&mut self, mut table: Table) -> Result<()> {
         let page = table.id.rsplit_once('#').context("表格标识无效")?.0;
         let index = self
@@ -1656,7 +1668,7 @@ impl Draft {
             .max()
             .unwrap_or(1)
             + 1;
-        crate::pptx::read_new_table(id, layer, xml, &self.bullet_assets)
+        crate::pptx::read_new_table(id, layer, xml, (&self.source, self.source_slide(&slide.id)), &self.bullet_assets)
     }
     fn reserved_table_number(&self, page: &str) -> u32 {
         self.history
@@ -1733,8 +1745,26 @@ impl Draft {
             .unwrap_or(1)
             + 1;
         let size = [self.deck.width, self.deck.height];
-        let table = crate::pptx::new_table(&slide.id, number, layer, size, spec, slot.as_ref())?;
+        let mut spec = spec;
+        let mut edits = Vec::new();
+        if !spec.styles.is_empty() || !spec.fills.is_empty() {
+            edits.push(crate::pptx::TableOp::Paste {
+                row: 1, col: 1, values: spec.data.clone(),
+                styles: std::mem::take(&mut spec.styles),
+                fills: std::mem::take(&mut spec.fills),
+            });
+        }
+        for [row, col, rows, cols] in std::mem::take(&mut spec.merges) {
+            edits.push(crate::pptx::TableOp::Merge { row, col, rows, cols });
+        }
+        let mut table = crate::pptx::new_table(&slide.id, number, layer, size, spec, (&self.source, self.source_slide(&slide.id)), slot.as_ref())?;
         let id = table.id.clone();
+        if !edits.is_empty() {
+            table = crate::pptx::edit_table(&table, crate::pptx::TableOp::Batch { edits }, &self.bullet_assets, &|run, style| {
+                let paints = self.run_paints(&id, &style)?;
+                text_flow::apply_run_style(run, style, &paints)
+            })?;
+        }
         let mut values = Vec::new();
         let grouping = if let Some(blank) = slot
             .as_ref()
@@ -1763,6 +1793,18 @@ impl Draft {
             table.structure_version == version,
             "表格结构已改变，请重新读取"
         );
+        if matches!(operation, crate::pptx::TableOp::DeleteTable) {
+            ensure!(table.can_edit_structure, "当前表格只读");
+            self.require_disconnected(id)?;
+            let (page, local) = id.rsplit_once('#').context("表格标识无效")?;
+            if self.source_values.contains_key(&table.layout_key()) {
+                crate::pptx::check_removed_object(&self.source, self.source_slide(page), local)?;
+            }
+            let layout = TableLayout {
+                id: id.to_owned(), before: Some(TableContents::capture(table)?), after: None,
+            };
+            return self.apply_object_batch(actor, vec![], None, vec![(table.clone(), layout)], vec![]);
+        }
         let operation = match operation {
             crate::pptx::TableOp::Rename { name } => {
                 let name = object_name(&name)?;
@@ -1776,7 +1818,10 @@ impl Draft {
             operation => operation,
         };
         let before = TableContents::capture(table)?;
-        let next = crate::pptx::edit_table(table, operation, &self.bullet_assets)?;
+        let next = crate::pptx::edit_table(table, operation, &self.bullet_assets, &|run, style| {
+            let paints = self.run_paints(id, &style)?;
+            text_flow::apply_run_style(run, style, &paints)
+        })?;
         let mut values = Vec::new();
         if table.bounds != next.bounds {
             let [x, y, w, h] = next.bounds;
@@ -1801,7 +1846,7 @@ impl Draft {
             actor,
             values,
             grouping,
-            vec![(next, TableLayout { id, before, after })],
+            vec![(next, TableLayout { id, before, after: Some(after) })],
             vec![],
         )
     }
@@ -3217,7 +3262,11 @@ impl Draft {
             for cell in table.rows.iter_mut().flatten() {
                 cell.touch(self.rev);
             }
-            self.place_table(table)?;
+            if layout.after.is_none() {
+                self.drop_table(&layout.id);
+            } else {
+                self.place_table(table)?;
+            }
             table_layout.push(layout);
         }
         for (id, field, _, v) in &values {
@@ -5732,7 +5781,7 @@ impl Draft {
                 .history
                 .iter()
                 .flat_map(|entry| &entry.table_layout)
-                .filter(|layout| layout.before.is_none())
+                .filter(|layout| layout.before.is_none() || layout.after.is_none())
                 .any(|layout| {
                     self.original
                         .contains_key(&format!("{}:table-layout", layout.id))
@@ -5897,7 +5946,7 @@ impl Draft {
                 "请先撤销对此表格的后续编辑"
             );
             let restored = if redo {
-                Some(&layout.after)
+                layout.after.as_ref()
             } else {
                 layout.before.as_ref()
             };
@@ -6533,7 +6582,14 @@ impl Draft {
                     })
             })
             .collect();
+        let removed_tables: BTreeSet<_> = self.history.iter()
+            .filter(|entry| !entry.undone)
+            .flat_map(|entry| &entry.table_layout)
+            .filter(|layout| layout.after.is_none()
+                && self.source_values.contains_key(&format!("{}:table-layout", layout.id)))
+            .map(|layout| layout.id.clone()).collect();
         if source_edits.is_empty()
+            && removed_tables.is_empty()
             && order.is_none()
             && self.removed_objects.is_empty()
             && self.additions.is_empty()
@@ -6585,6 +6641,7 @@ impl Draft {
                     && !self.insertions.iter().any(|spec| spec.id() == **id)
             })
             .cloned()
+            .chain(removed_tables)
             .collect();
         let media =
             crate::pptx::replace_media_parts(source, &mut source_edits, &self.media_assets)?;
