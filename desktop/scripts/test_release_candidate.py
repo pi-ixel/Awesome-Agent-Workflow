@@ -47,13 +47,20 @@ class ReleaseCandidateTest(unittest.TestCase):
         merged = self.commit("squash")
         self.assertNotEqual(self.head, merged)
         self.assertEqual(candidate_key(merged), key)
-        for name in ["AAW_DESKTOP_UPDATE_SERVER", "AAW_DESKTOP_UPDATE_PUBLIC_KEY"]:
+        for name in ["AAW_DESKTOP_UPDATE_SERVER", "AAW_DESKTOP_UPDATE_PUBLIC_KEY", "PROFILE"]:
             self.assertNotEqual(candidate_key(merged, {name: "other"}), key)
         self.note.write_bytes(b"# AAW Desktop 0.1.100\nchanged")
         changed = self.commit("change note")
         self.assertNotEqual(candidate_key(changed), key)
         with self.assertRaises(ValueError):
             validate_head(self.base, changed)
+
+    def test_dependency_only_change_cannot_skip_the_matrix(self):
+        git("switch", "-q", "--detach", self.base)
+        lock = self.root / "package-lock.json"
+        lock.write_bytes(b'"0.1.99" "0.1.99" {"version":"1.2.3"}')
+        with self.assertRaises(ValueError):
+            validate_head(self.base, self.commit("change only a dependency"))
 
     def test_refuses_other_changes_and_non_sha_refs(self):
         for name in ["HEAD", self.head[:10], "--help"]:

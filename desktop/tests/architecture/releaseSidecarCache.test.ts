@@ -27,7 +27,7 @@ it("预热按命中情况构建 sidecar，校验缓存文件且不运行前端",
     for (const script of ["build-workflow-service", "fetch-ops-sidecar"]) {
       writeFileSync(
         join(root, `scripts/${script}.mjs`),
-        `console.log("${script}", process.argv.slice(2).join(" "));`,
+        `console.log("${script}", process.argv.slice(2).join(" "), process.env.CARGO_PROFILE_RELEASE_OPT_LEVEL);`,
       );
     }
     writeFileSync(
@@ -62,7 +62,7 @@ it("预热按命中情况构建 sidecar，校验缓存文件且不运行前端",
     }
     const cold = prepare("", true);
     expect(cold.status, cold.stderr).toBe(0);
-    expect(cold.stdout).toContain("build-workflow-service --locked");
+    expect(cold.stdout).toContain("build-workflow-service --locked z");
     expect(cold.stdout).not.toContain("--cached-release");
     expect(cold.stdout).toContain("fetch-ops-sidecar --force");
     expect(cold.stdout).toContain("compiled slides");
@@ -70,7 +70,7 @@ it("预热按命中情况构建 sidecar，校验缓存文件且不运行前端",
 
     const warm = prepare("true");
     expect(warm.status, warm.stderr).toBe(0);
-    expect(warm.stdout).toContain("--locked --cached-release");
+    expect(warm.stdout).toContain("--locked --cached-release z");
     expect(warm.stdout).not.toContain("--force");
     expect(warm.stdout).not.toContain("compiled slides");
     expect(warm.stdout).toContain("built frontend");
@@ -109,4 +109,80 @@ it("仅在 main 推送和分支手动构建时保存二进制缓存，冷构建�
     );
     expect(save).toContain(`steps.${id}.outputs.cache-hit != 'true'`);
   }
+});
+
+it("前端依赖缓存忽略应用版本，依赖摘要发生变化必须失效", () => {
+  const root = mkdtempSync(join(tmpdir(), "aaw-ci-node-"));
+  try {
+    copyFileSync("scripts/ci-node/key.mjs", join(root, "key.mjs"));
+    function key(version: string, integrity: string) {
+      writeFileSync(join(root, "package.json"), JSON.stringify({ version }));
+      writeFileSync(
+        join(root, "package-lock.json"),
+        JSON.stringify({
+          version,
+          packages: {
+            "": { version },
+            "node_modules/dependency": { integrity },
+          },
+        }),
+      );
+      const result = spawnSync(process.execPath, ["key.mjs"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim()).toMatch(/^[a-f0-9]{64}$/);
+      return result.stdout;
+    }
+    expect(key("0.1.99", "same")).toBe(key("0.1.100", "same"));
+    expect(key("0.1.99", "same")).not.toBe(key("0.1.99", "changed"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("原生缓存只代替编译，分片必须连续且完整，预构建不直接发布", () => {
+  const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
+  const cache = workflow.slice(
+    workflow.indexOf("Fingerprint native test build"),
+    workflow.indexOf("Restore native test executable"),
+  );
+  for (const input of [
+    "src-tauri",
+    "tests",
+    "public",
+    "src",
+    "update-public-key.txt",
+    ".gitattributes",
+    "rustc -vV",
+    "AAW_DESKTOP_UPDATE_PUBLIC_KEY",
+    "AAW_DESKTOP_UPDATE_SERVER",
+  ]) {
+    expect(cache).toContain(input);
+  }
+  expect(workflow).toMatch(
+    /name: Native Rust tests\s+if: matrix.suite == 'native'\s+env:/,
+  );
+  for (const [task, command] of [
+    ["edge", "test:visual"],
+    ["unit", "npm test"],
+  ] as const) {
+    const invocation = workflow
+      .split("\n")
+      .find((line) => line.includes(command) && line.includes("--shard="));
+    const count = Number(invocation?.split("/").at(-1));
+    expect(count).toBeGreaterThan(0);
+    const shards = Array.from(
+      workflow.matchAll(/- \{ task: (\w+), label: [^,]+, shard: (\d+) \}/g),
+    )
+      .filter((m) => m[1] === task)
+      .map((m) => Number(m[2]));
+    expect(shards).toEqual(Array.from({ length: count }, (_, i) => i + 1));
+  }
+  expect(workflow).toContain('prefix="desktop-prepared-$PREPARED_KEY"');
+  expect(workflow).toContain('prefix="desktop-windows-x64-$PREPARED_KEY"');
+  expect(workflow.slice(workflow.indexOf("  publish:"))).toContain(
+    "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')",
+  );
 });
