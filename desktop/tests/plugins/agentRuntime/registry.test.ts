@@ -140,6 +140,47 @@ it("按启动偏好路由，同一目录两条会话共用 SDK 服务与事件�
   expect(close).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ["", "codeagent"],
+  ["D:/Code Agent/codeagent.bat", "D:/Code Agent/codeagent.bat"],
+  ["D:/Code Agent/codeagent.exe", "D:/Code Agent/codeagent.exe"],
+  ["D:/Code Agent", "D:/Code Agent"],
+])(
+  "SDK 检测和热切换都由宿主解析路径「%s」，不启动 ACP 或预建会话",
+  async (input, program) => {
+    const { runtime, open, close, request } = start("acp");
+    try {
+      const { agents, project, agentRuntime, acpConnection } =
+        await runtime.ready;
+      const acp = vi.spyOn(acpConnection, "createTransport");
+      const config = () => agents.executableConfiguration("codeagent", "sdk")!;
+      if (input) config().setValue(input);
+      const adapter = agents.resolve("codeagent", "sdk")!;
+      await expect(agents.probeRuntime!(adapter, {}, "sdk")).resolves.toBe(
+        "1.0",
+      );
+      expect(open).toHaveBeenCalledExactlyOnceWith(program, null);
+      expect(close).toHaveBeenCalledOnce();
+      expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe("acp");
+      expect(config().appliedValue).toBe("");
+      await project.sessions.switchAgent("codeagent", undefined, {
+        runtimeId: "sdk",
+        commit: () => config().runtime!.save("sdk"),
+      });
+      expect(open).toHaveBeenNthCalledWith(2, program, null);
+      expect(config().appliedValue).toBe(input);
+      expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe("sdk");
+      expect(agents.executableConfiguration("codeagent", "acp")?.value).toBe(
+        "",
+      );
+      expect(acp).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      await runtime.shutdown();
+    }
+  },
+);
+
 it("同一 Agent 在两个项目间即时往返切换，恢复历史仍走各自的原运行方式", async () => {
   const { runtime, request, open } = start("acp");
   try {

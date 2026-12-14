@@ -463,7 +463,9 @@ async fn verify(
         directory: project,
     };
     let first = Instant::now();
-    let list = probe.call("session.list", json!({"limit":100})).await;
+    let list = probe
+        .call("session.list", json!({"scope":"project","limit":100}))
+        .await;
     assert!(list.is_array());
     println!("通过　项目会话列表 {} ms", first.elapsed().as_millis());
     if mock {
@@ -546,7 +548,7 @@ async fn managed_mock_shares_service_and_releases_only_its_own_child() {
             &registry.handles[&a.handle].service,
             &registry.handles[&b.handle].service
         ));
-        registry.managed.as_ref().unwrap().1.manifest()
+        registry.managed.last().unwrap().1.manifest()
     };
     let discovery = discovery::load(&manifest, &binary, config.path().to_str()).unwrap();
     host.close(&a.handle);

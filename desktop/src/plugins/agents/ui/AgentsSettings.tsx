@@ -401,7 +401,9 @@ function AgentListCard({
               .catch((error: unknown) => {
                 if (request === switchRequest.current)
                   setSwitchError(
-                    error instanceof Error ? error.message : String(error),
+                    redactText(
+                      error instanceof Error ? error.message : String(error),
+                    ),
                   );
               })
               .finally(() => {
@@ -613,8 +615,8 @@ function AgentListCard({
               >
                 {isSdk && (
                   <p className="text-ui-caption leading-relaxed text-ink-faint @min-[560px]/settings:col-span-3">
-                    需先配置本机 SDK 服务，程序路径用于核对服务进程。SDK
-                    暂不支持远程项目、关联目录和会话级 MCP。
+                    检测或切换时会自动连接或启动本机服务。也可填写 .bat、.exe
+                    路径或安装目录。SDK 暂不支持远程项目、关联目录和会话级 MCP。
                   </p>
                 )}
                 <label
@@ -642,24 +644,28 @@ function AgentListCard({
                   placeholder={configuration.placeholder}
                   className={textInputClass}
                 />
-                <ActionButton
-                  tone="secondary"
-                  type="button"
-                  disabled={
-                    switchBusy || configuration.probing || testingId === row.key
-                  }
-                  onClick={() => {
-                    setConnectionResults((previous) => {
-                      const next = { ...previous };
-                      delete next[row.key];
-                      return next;
-                    });
-                    void configuration.probe();
-                  }}
-                  className="shrink-0 px-3 py-1.5 text-sm"
-                >
-                  {configuration.probing ? "检测中…" : "重新检测路径"}
-                </ActionButton>
+                {!isSdk && (
+                  <ActionButton
+                    tone="secondary"
+                    type="button"
+                    disabled={
+                      switchBusy ||
+                      configuration.probing ||
+                      testingId === row.key
+                    }
+                    onClick={() => {
+                      setConnectionResults((previous) => {
+                        const next = { ...previous };
+                        delete next[row.key];
+                        return next;
+                      });
+                      void configuration.probe();
+                    }}
+                    className="shrink-0 px-3 py-1.5 text-sm"
+                  >
+                    {configuration.probing ? "检测中…" : "重新检测路径"}
+                  </ActionButton>
+                )}
                 {configuration.detectedPath ? (
                   <div className="flex min-w-0 items-center gap-2 @min-[560px]/settings:col-span-3">
                     <p

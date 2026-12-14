@@ -1,4 +1,5 @@
 import type { Context } from "cordis";
+import { createLogger } from "../../../shared/logging/logger.ts";
 import type { RuntimeProvider } from "../../agentRuntime/service.ts";
 import type {
   RuntimeResources,
@@ -10,18 +11,26 @@ import { openTransport } from "./transport.ts";
 import { SdkSession } from "./session.ts";
 
 type Connection = Awaited<ReturnType<typeof openTransport>>;
+interface Instance {
+  readonly path: string;
+  readonly ready: Promise<Connection>;
+  sessionCount: number;
+  closing?: Promise<void>;
+}
+
+const logger = createLogger("codeagent-sdk");
+
 export function createSdkProvider(
   host: Context["host"],
   agents: Context["agents"],
 ): RuntimeProvider {
-  const instances = new Map<string, Promise<Connection>>();
-  const sessions = new Set<SessionPort>();
-  let active: Connection | undefined;
+  const instances = new Set<Instance>();
+  const sessions = new Map<SessionPort, Instance>();
+  let active: Instance | undefined;
   let selection: RuntimeResources["selection"];
   let rev = 0;
   let candidate:
-    | { rev: number; connection: Connection; isCurrent: () => boolean }
-    | undefined;
+    { rev: number; instance: Instance; isCurrent: () => boolean } | undefined;
   let closing: Promise<void> | undefined;
   function check() {
     if (closing) throw new Error("CodeAgent SDK 已关闭");
@@ -34,24 +43,70 @@ export function createSdkProvider(
       : (config.appliedValue ?? config.value);
     return path.trim() || "codeagent";
   };
+  function connect(path: string): Instance {
+    check();
+    const instance = {
+      path,
+      ready: openTransport(host, path),
+      sessionCount: 0,
+    };
+    instances.add(instance);
+    void instance.ready.catch(() => {
+      if (instance === active) active = undefined;
+      instances.delete(instance);
+    });
+    return instance;
+  }
+
+  function dispose(instance: Instance) {
+    return (instance.closing ??= instance.ready
+      .then(
+        (connection) => connection.close(),
+        () => {},
+      )
+      .finally(() => instances.delete(instance)));
+  }
+
+  // 只保留当前连接、待确认的连接和仍有会话使用的旧连接。迟到的预热不阻塞切换。
+  function retire(instance?: Instance) {
+    if (
+      !instance ||
+      instance === active ||
+      instance === candidate?.instance ||
+      instance.sessionCount > 0
+    )
+      return;
+    return dispose(instance).catch(() =>
+      logger.warn("CodeAgent 旧连接关闭失败"),
+    );
+  }
+
   function prepare(path: string) {
     check();
-    let pending = instances.get(path);
-    if (!pending) {
-      pending = openTransport(host, path);
-      instances.set(path, pending);
-      void pending.catch(() => instances.delete(path));
-    }
-    return pending;
+    // 切换刚提交但偏好尚未更新时，后台任务可能仍读到旧路径。只有显式提交能替换当前连接。
+    if (active && active.path !== path) throw new Error("CodeAgent 配置已切换");
+    return (active ??= connect(path));
   }
-  function open(connection: Connection, options: RuntimeSessionOptions = {}) {
+
+  async function open(instance: Instance, options: RuntimeSessionOptions = {}) {
+    const connection = await instance.ready;
     check();
+    if (instance !== active) throw new Error("CodeAgent 配置已切换");
     const session = new SdkSession(connection, options);
-    sessions.add(session);
+    sessions.set(session, instance);
+    instance.sessionCount++;
     return session;
   }
   async function release(session: SessionPort) {
-    if (sessions.delete(session)) await session.closeSession();
+    const instance = sessions.get(session);
+    if (!instance) return;
+    sessions.delete(session);
+    try {
+      await session.closeSession();
+    } finally {
+      instance.sessionCount--;
+      if (!closing) await retire(instance);
+    }
   }
   function close() {
     return (closing ??= (async () => {
@@ -59,16 +114,10 @@ export function createSdkProvider(
       selection = undefined;
       candidate = undefined;
       active = undefined;
-      const results = await Promise.allSettled([...sessions].map(release));
-      results.push(
-        ...(await Promise.allSettled(
-          [...instances.values()].map(async (pending) => {
-            const transport = await pending.catch(() => undefined);
-            await transport?.close();
-          }),
-        )),
+      const results = await Promise.allSettled(
+        [...sessions.keys()].map(release),
       );
-      instances.clear();
+      results.push(...(await Promise.allSettled([...instances].map(dispose))));
       const failed = results.find((r) => r.status === "rejected");
       if (failed) throw failed.reason;
     })());
@@ -86,28 +135,38 @@ export function createSdkProvider(
       selection ??= { agentId: adapter.id, agentKey: key };
       const current = selection;
       const path = binary(adapter);
-      const connection = await prepare(path);
+      const instance = prepare(path);
+      await instance.ready;
       check();
       // 前后台共享会话目录，同一个目录键也可能已切换到另一份程序。
-      if (selection !== current || binary(adapter) !== path)
+      if (
+        selection !== current ||
+        instance !== active ||
+        binary(adapter) !== path
+      )
         throw new Error("CodeAgent 配置已切换");
-      active = connection;
     },
     async prepareSwitch(adapter, _paths, notify, runtimeId) {
       const id = ++rev;
+      const previous = candidate?.instance;
       candidate = undefined;
+      void retire(previous);
       notify?.({ kind: "starting", shared: true });
       try {
         const useDraft = runtimeId === "sdk";
         const path = binary(adapter, useDraft);
-        const connection = await prepare(path);
+        // 同路径的程序也可能已升级或重启。显式切换必须由宿主重新核验，不能沿用旧句柄。
+        const instance =
+          !useDraft && active?.path === path ? active : connect(path);
         const isCurrent = () =>
           id === rev && path === binary(adapter, useDraft);
+        candidate = { rev: id, instance, isCurrent };
+        await instance.ready;
         if (!isCurrent()) throw new Error("切换已失效");
-        candidate = { rev: id, connection, isCurrent };
         notify?.({ kind: "ready" });
         return id;
       } catch (e) {
+        await protocol.abortSwitch(id);
         notify?.({ kind: "failed", error: String(e) });
         throw e;
       }
@@ -115,14 +174,18 @@ export function createSdkProvider(
     commitSwitch(id) {
       if (!candidate || candidate.rev !== id || !candidate.isCurrent())
         throw new Error("切换已失效");
-      active = candidate.connection;
+      const previous = active;
+      active = candidate.instance;
       candidate = undefined;
       selection = undefined;
+      void retire(previous);
       return Promise.resolve();
     },
-    abortSwitch(id) {
-      if (candidate?.rev === id) candidate = undefined;
-      return Promise.resolve();
+    async abortSwitch(id) {
+      if (candidate?.rev !== id) return;
+      const discarded = candidate.instance;
+      candidate = undefined;
+      await retire(discarded);
     },
     setSelection(agentKey, agentId) {
       check();
@@ -131,10 +194,10 @@ export function createSdkProvider(
     open(key, options) {
       if (!active || selection?.agentKey !== key)
         throw new Error("CodeAgent 服务未就绪");
-      return Promise.resolve(open(active, options));
+      return open(active, options);
     },
     async openBackground(adapter, _paths, options) {
-      return open(await prepare(binary(adapter)), options);
+      return open(prepare(binary(adapter)), options);
     },
     openModelProbe() {
       throw new Error("请直接刷新模型列表");
@@ -146,7 +209,7 @@ export function createSdkProvider(
     },
     has: (session) => sessions.has(session),
     promote() {
-      /* Shared sessions do not consume foreground slots. */
+      /* 共享会话不占用前台连接额度。 */
     },
     release,
     async recover(session) {

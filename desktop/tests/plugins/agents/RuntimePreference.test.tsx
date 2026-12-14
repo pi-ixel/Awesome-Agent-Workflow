@@ -77,6 +77,21 @@ describe("Agent 接入方式", () => {
     expect(switchAgentFixture).not.toHaveBeenCalled();
     expect(agentService.selectedId).toBe("chrys");
     expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
+    await userEvent.click(
+      sdk.getByRole("button", { name: "编辑 CodeAgent · SDK" }),
+    );
+    expect(sdk.getByLabelText("CodeAgent SDK 路径")).toHaveAttribute(
+      "placeholder",
+      "留空时自动查找本机 CodeAgent",
+    );
+    expect(sdk.getByText(/自动连接或启动本机服务/)).toBeVisible();
+    expect(sdk.queryByRole("button", { name: "重新检测路径" })).toBeNull();
+    await userEvent.click(selectSdk);
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(
+      await screen.findByRole("button", { name: "确认切换" }),
+    ).toBeVisible();
+    expect(switchAgentFixture).not.toHaveBeenCalled();
   });
 
   it("点 SDK 行等检测通过才弹窗，取消后保留当前 Agent 和接入方式", async () => {
@@ -180,7 +195,9 @@ describe("Agent 接入方式", () => {
   it("切换失败不提交 SDK 路径和模式，进度弹窗重试成功后再生效", async () => {
     agentService.select("codeagent");
     agentService.probeRuntime = () => Promise.resolve("1.2.3");
-    switchAgentFixture.mockRejectedValueOnce(new Error("准备失败"));
+    switchAgentFixture.mockRejectedValueOnce(
+      new Error("准备失败 token=temporary-secret"),
+    );
     const { sdk, selectAcp, selectSdk } = await openRows();
     const Progress = settingsWorkbench
       .getSnapshot()
@@ -203,6 +220,8 @@ describe("Agent 接入方式", () => {
       name: "Agent 切换进度",
     });
     expect(await within(progress).findByText("切换失败")).toBeVisible();
+    expect(progress).toHaveTextContent("准备失败");
+    expect(document.body).not.toHaveTextContent("temporary-secret");
     expect(selectAcp).toHaveAttribute("aria-pressed", "true");
     expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
     expect(config()?.appliedValue).toBe("");

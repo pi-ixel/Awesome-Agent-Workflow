@@ -1,15 +1,17 @@
-//! 只有运维环境能声明启动命令。记录路径由宿主生成，自启服务只归本窗口所有。
+//! SDK 默认直接启动 CodeAgent serve。兼容运维显式配置的外部服务和文件发现方式。
 use serde::Deserialize;
 use std::{
+    io::{self, BufRead, BufReader, Read},
     path::Path,
     process::{Child, Command, Stdio},
-    time::Instant,
+    sync::mpsc,
+    time::{Duration, Instant},
 };
 
 use super::{
     CONNECT, Result,
     discovery::{self, Discovery},
-    invalid, unsupported,
+    install, invalid,
 };
 
 #[derive(Deserialize, PartialEq)]
@@ -18,6 +20,8 @@ pub(super) struct Launch {
     binary_path: String,
     args: Vec<String>,
     config_dir: String,
+    #[serde(skip)]
+    pub(super) native: bool,
 }
 
 pub(super) enum Source {
@@ -29,15 +33,26 @@ pub(super) fn configured(binary: String, config: Option<String>) -> Result<Sourc
     if let Some(path) = std::env::var_os("AAW_CODEAGENT_DISCOVERY") {
         return discovery::load(Path::new(&path), &binary, config.as_deref()).map(Source::External);
     }
-    let plan = std::env::var("AAW_CODEAGENT_LAUNCH").map_err(|_| {
-        unsupported(
-            "请设置 AAW_CODEAGENT_DISCOVERY 或 AAW_CODEAGENT_LAUNCH 以接入本机 CodeAgent SDK 服务",
-        )
-    })?;
-    Launch::parse(&plan, &binary, config.as_deref()).map(Source::Launch)
+    if let Some(plan) = std::env::var_os("AAW_CODEAGENT_LAUNCH") {
+        let plan = plan
+            .to_str()
+            .ok_or_else(|| invalid("受管 CodeAgent 启动配置编码无效"))?;
+        return Launch::parse(plan, &binary, config.as_deref()).map(Source::Launch);
+    }
+    Launch::automatic(&binary, config.as_deref()).map(Source::Launch)
 }
 
 impl Launch {
+    pub(super) fn automatic(binary: &str, config: Option<&str>) -> Result<Self> {
+        let (exe, dir) = install::resolve(binary, config)?;
+        Ok(Self {
+            binary_path: crate::panel_files::display_path(&exe),
+            config_dir: crate::panel_files::display_path(&dir),
+            args: vec![],
+            native: true,
+        })
+    }
+
     pub fn parse(plan: &str, binary: &str, config: Option<&str>) -> Result<Self> {
         let spec: Self = serde_json::from_str(plan)
             .map_err(|_| invalid("AAW_CODEAGENT_LAUNCH 需要 binaryPath、configDir 和 args 数组"))?;
@@ -60,6 +75,9 @@ impl Launch {
     }
 
     pub fn start(self) -> Result<(Running, Discovery)> {
+        if self.native {
+            return self.start_serve();
+        }
         let private = tempfile::Builder::new()
             .prefix("aaw-sdk-")
             .tempdir()
@@ -87,21 +105,7 @@ impl Launch {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
-        let child = command
-            .spawn()
-            .map_err(|_| invalid("无法启动受管 CodeAgent 服务"))?;
-        let mut running = Running {
-            #[cfg(windows)]
-            job: crate::acp_process::assign_kill_on_close_job(child.id()),
-            child,
-            spec: self,
-            private,
-        };
+        let mut running = self.spawn(command, Some(private))?;
         let started = Instant::now();
         loop {
             if !running.alive()? {
@@ -124,12 +128,105 @@ impl Launch {
             std::thread::sleep(std::time::Duration::from_millis(40));
         }
     }
+
+    fn spawn(self, mut command: Command, private: Option<tempfile::TempDir>) -> Result<Running> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let child = command
+            .spawn()
+            .map_err(|_| invalid("无法启动受管 CodeAgent 服务"))?;
+        Ok(Running {
+            #[cfg(windows)]
+            job: crate::acp_process::assign_kill_on_close_job(child.id()),
+            child,
+            spec: self,
+            private,
+        })
+    }
+
+    fn start_serve(self) -> Result<(Running, Discovery)> {
+        // 继承宿主已有的证书配置，端口和凭据由服务生成，不把密钥放进参数或文件。
+        let mut cmd = Command::new(&self.binary_path);
+        cmd.current_dir(&self.config_dir)
+            .args([
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--config-dir",
+                &self.config_dir,
+            ])
+            .env_remove("AAW_CODEAGENT_DISCOVERY")
+            .env_remove("AAW_CODEAGENT_LAUNCH")
+            .env("CODEAGENT_CONFIG_DIR", &self.config_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut running = self.spawn(cmd, None)?;
+        let pid = running.child.id();
+        let stdout = running
+            .child
+            .stdout
+            .take()
+            .ok_or_else(|| invalid("无法读取 CodeAgent 就绪信息"))?;
+        let binary = running.spec.binary_path.clone();
+        let config = running.spec.config_dir.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("codeagent-ready".into())
+            .spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                let result = await_ready(&mut reader, pid, &binary, &config);
+                let ready = result.is_ok();
+                if tx.send(result).is_ok() && ready {
+                    // 服务运行期间继续排空管道，避免后续日志写满 stdout 阻塞服务。
+                    let _ = io::copy(&mut reader, &mut io::sink());
+                }
+            })
+            .map_err(|_| invalid("无法创建 CodeAgent 就绪监听"))?;
+        let record = rx
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| invalid("等待 CodeAgent serve 就绪超时，请检查版本和配置目录"))??;
+        Ok((running, record))
+    }
+}
+
+pub(super) fn await_ready(
+    reader: &mut impl BufRead,
+    pid: u32,
+    binary: &str,
+    config: &str,
+) -> Result<Discovery> {
+    const MAX_LINE: u64 = 64 * 1024;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = reader
+            .take(MAX_LINE + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(|_| invalid("无法读取 CodeAgent 就绪信息"))?;
+        if n == 0 {
+            return Err(invalid(
+                "CodeAgent 在就绪前退出，请确认已安装的版本支持 serve",
+            ));
+        }
+        if n as u64 > MAX_LINE {
+            return Err(invalid("CodeAgent 就绪信息超出长度限制"));
+        }
+        if let Some(record) = discovery::ready(&line, pid, binary, config)? {
+            return Ok(record);
+        }
+    }
 }
 
 pub(super) struct Running {
     child: Child,
     pub spec: Launch,
-    private: tempfile::TempDir,
+    private: Option<tempfile::TempDir>,
     #[cfg(windows)]
     job: Option<usize>,
 }
@@ -143,7 +240,7 @@ impl Running {
     }
     #[cfg(test)]
     pub fn manifest(&self) -> std::path::PathBuf {
-        self.private.path().join("server.json")
+        self.private.as_ref().unwrap().path().join("server.json")
     }
 }
 
@@ -160,6 +257,7 @@ impl Drop for Running {
             let _ = self.child.kill();
         }
         let _ = self.child.wait();
-        let _ = std::fs::remove_file(self.private.path().join("server.json"));
+        // 旧协议中的临时目录由 TempDir 在进程结束后清理。
+        drop(self.private.take());
     }
 }

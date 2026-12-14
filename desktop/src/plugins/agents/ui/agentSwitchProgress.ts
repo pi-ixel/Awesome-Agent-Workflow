@@ -1,4 +1,5 @@
 import { createStore } from "zustand/vanilla";
+import { redactText } from "../../../shared/logging/logPrivacy.ts";
 import type { AgentsService, AgentSwitchGuard } from "../service.ts";
 import type {
   AgentRuntimeSwitch,
@@ -92,7 +93,7 @@ export function createAgentSwitchProgress(
       if (value.type === "failure")
         return {
           ...current,
-          error: value.error,
+          error: redactText(value.error),
           failedStage: current.steps.at(-1)?.stage,
           steps: current.steps.map((step, index) =>
             index === current.steps.length - 1
@@ -115,7 +116,7 @@ export function createAgentSwitchProgress(
           return {
             ...current,
             failedConnections: current.failedConnections + 1,
-            connectionError: value.event.error,
+            connectionError: redactText(value.event.error),
           };
       }
     });
@@ -177,7 +178,9 @@ export function createAgentSwitchProgress(
       }));
     } catch (error) {
       const endedAt = Date.now();
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactText(
+        error instanceof Error ? error.message : String(error),
+      );
       update(id, (current) => ({
         ...current,
         status: "failed",

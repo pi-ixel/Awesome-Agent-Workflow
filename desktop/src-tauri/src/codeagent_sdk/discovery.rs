@@ -1,4 +1,4 @@
-//! 服务地址与凭据只从运维显式指定的发现文件读取，绝不接受 WebView 传入。
+//! 发现记录来自本机受管子进程或运维指定文件。两种来源共用身份检查，不接受 WebView 传入的凭据。
 use reqwest::Url;
 use serde::Deserialize;
 use std::{
@@ -31,7 +31,7 @@ pub(super) struct Discovery {
     config: PathBuf,
 }
 
-fn canonical_dir(path: &Path) -> Result<PathBuf> {
+pub(super) fn canonical_dir(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() || !path.is_dir() {
         return Err(invalid("CodeAgent 配置目录必须是已存在的绝对路径"));
     }
@@ -59,6 +59,63 @@ pub(super) fn load(path: &Path, binary: &str, config: Option<&str>) -> Result<Di
     }
     let record: Manifest = serde_json::from_reader(file.take(16385))
         .map_err(|_| invalid("CodeAgent 发现文件缺少有效的进程、版本、配置或凭据"))?;
+    validate(record, binary, config)
+}
+
+#[derive(Deserialize)]
+struct Ready {
+    base_url: String,
+    auth: Auth,
+    pid: u32,
+    version: String,
+}
+
+#[derive(Deserialize)]
+struct Auth {
+    scheme: String,
+    token: String,
+}
+
+// serve 会先发送组件就绪事件，只有最终事件可用来建立连接。原始行和错误详情均不出宿主。
+pub(super) fn ready(
+    line: &[u8],
+    child: u32,
+    binary: &str,
+    config: &str,
+) -> Result<Option<Discovery>> {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else {
+        return Ok(None);
+    };
+    if value["type"] != "codeagent.server.ready" {
+        return Ok(None);
+    }
+    let ready: Ready = serde_json::from_value(value)
+        .map_err(|_| invalid("CodeAgent 就绪信息缺少地址、凭据、进程或版本"))?;
+    if ready.pid != child {
+        return Err(invalid("CodeAgent 就绪进程与实际子进程不一致"));
+    }
+    if !ready.auth.scheme.eq_ignore_ascii_case("bearer") {
+        return Err(invalid("CodeAgent 服务不支持 Bearer 认证"));
+    }
+    let mut record = validate(
+        Manifest {
+            base_url: ready.base_url,
+            token: ready.auth.token,
+            pid: ready.pid,
+            version: ready.version,
+            config_dir: config.into(),
+        },
+        binary,
+        Some(config),
+    )?;
+    // 1.2616.01 的就绪地址只有 origin。若服务已声明 API 路径，保留它，避免重复拼接。
+    if record.base.path() == "/" {
+        record.base.set_path("/api/v2");
+    }
+    Ok(Some(record))
+}
+
+fn validate(record: Manifest, binary: &str, config: Option<&str>) -> Result<Discovery> {
     let base = Url::parse(&record.base_url).map_err(|_| invalid("无效的 CodeAgent 服务地址"))?;
     let ip = base
         .host_str()
@@ -128,6 +185,10 @@ pub(super) fn validate_selection(
 }
 
 impl Discovery {
+    pub fn config_directory(&self) -> String {
+        crate::panel_files::display_path(&self.config)
+    }
+
     // 每次发送凭据之前检查监听者，防止服务退出后把凭据交给复用端口的进程。
     pub fn check_listener(&self) -> Result<()> {
         if !owns_listener(self.pid, self.address) {

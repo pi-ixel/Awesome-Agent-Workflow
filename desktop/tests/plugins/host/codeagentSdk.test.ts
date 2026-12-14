@@ -34,13 +34,25 @@ async function setup(
 }
 
 it("原生宿主只公开版本和受限操作，Rust 错误原样交给会话适配器", async () => {
-  const { fiber, sdk, invoke } = await setup();
+  const { fiber, sdk, invoke } = await setup(() => ({
+    handle: "id",
+    version: "1.0.0",
+    token: "unexpected",
+    baseUrl: "unexpected",
+    launchArgs: ["unexpected"],
+  }));
   const link = await sdk.open("D:/agent.exe", "D:/config");
   expect(invoke).toHaveBeenCalledWith("codeagent_sdk_open", {
     binaryPath: "D:/agent.exe",
     configDir: "D:/config",
   });
   expect(link.version).toBe("1.0.0");
+  expect(Object.keys(link).sort()).toEqual([
+    "close",
+    "request",
+    "subscribe",
+    "version",
+  ]);
   expect(link).not.toHaveProperty("handle");
   const params = {
     directory: "D:/test",
