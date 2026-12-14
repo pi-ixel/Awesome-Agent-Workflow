@@ -42,7 +42,7 @@ pub(crate) mod show_animation;
 pub(crate) mod show_settings;
 mod table;
 pub(crate) use table::{
-    NativeTable, TableOp, TableSpec, cell_picture_relation, edit_table, new_table, plan_table,
+    NativeTable, TableOp, TableSpec, style_gallery, cell_picture_relation, edit_table, new_table, plan_table,
     read_new_table, reflow_table, reposition_table, restore_table, translate_table,
 };
 mod table_theme;

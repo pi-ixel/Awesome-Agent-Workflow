@@ -318,7 +318,7 @@ impl Draft {
                     let layout = TableLayout {
                         id: table.id.clone(),
                         before: Some(TableContents::capture(table)?),
-                        after: TableContents::capture(&next)?,
+                        after: Some(TableContents::capture(&next)?),
                     };
                     tables.push((next, layout));
                 }

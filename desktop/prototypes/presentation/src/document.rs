@@ -8455,6 +8455,8 @@ pub struct Table {
     pub rows: Vec<Vec<Shape>>,
     pub borders: Vec<TableBorder>,
     pub structure_version: u64,
+    pub style_id: Option<String>,
+    pub style_flags: [bool; 6],
     pub can_edit_structure: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_resize_grid: bool,

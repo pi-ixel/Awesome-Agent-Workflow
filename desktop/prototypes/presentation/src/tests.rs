@@ -126,6 +126,28 @@ fn connector_detach_on_delete_roundtrip() -> Result<()> {
 }
 
 #[test]
+fn issue_713_large_elbow_adjustments_survive_real_pptx_edits() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("large-elbow.pptx");
+    let mut draft = Draft::create(&path)?;
+    let result = dispatch(&mut draft, json!({
+        "op":"insertShape","path":"/slide[1]","version":0,
+        "geometry":"elbow3","drag":[100,50,99,200]
+    }), true)?;
+    let id = result["insertedObject"].as_str().unwrap();
+    for value in [-228600., -76200., 0.5] {
+        let version = draft.shape(id)?.route_version;
+        dispatch(&mut draft, json!({"op":"set","changes":[{
+            "object":id,"property":"route","text":json!([value]).to_string(),"version":version
+        }]}), true)?;
+        draft.save()?;
+        draft = Draft::open(&path)?;
+        assert_eq!(draft.shape(id)?.geometry.as_ref().unwrap().route, Some(vec![value]));
+    }
+    Ok(())
+}
+
+#[test]
 fn connector_obstacle_detour_keeps_native_bends() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("obstacles.pptx");
@@ -2291,6 +2313,82 @@ fn pptx_custom_dash_survives_save_reset_and_undo() -> Result<()> {
 }
 
 #[test]
+fn every_powerpoint_table_style_applies_to_new_tables() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("styles.pptx");
+    let mut draft = Draft::create(&path)?;
+    let styles: Vec<(String, String, serde_json::Value)> = serde_json::from_str(pptx::style_gallery())?;
+    assert_eq!(styles.len(),74);
+    let mut expected = Vec::new();
+    for (style, name, _) in styles {
+        let id = draft.insert_table(0, 0, None, pptx::TableSpec {
+            rows: Some(3), cols: Some(3), name: Some(name.clone()), ..Default::default()
+        }, "用户")?;
+        let version = draft.table(&id)?.structure_version;
+        draft.change_table(&id,version,pptx::TableOp::Style {id:style.clone()}, "用户")
+            .with_context(|| name.clone())?;
+        assert_eq!(draft.table(&id)?.style_id.as_ref(), Some(&style));
+        expected.push((id, style));
+    }
+    draft.save()?;
+    let reopened = Draft::open(&path)?;
+    for (id, style) in expected {
+        assert_eq!(reopened.table(&id)?.style_id.as_ref(), Some(&style));
+    }
+    if let Some(output) = std::env::var_os("AAW_TABLE_STYLE_SAMPLE") {
+        std::fs::copy(path, output)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn table_batch_is_atomic_and_preserves_pasted_text_after_save() -> Result<()> {
+    use crate::pptx::{TableOp, TableSpec};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("batch.pptx");
+    let mut draft = Draft::create(&path)?;
+    let id = draft.insert_table(0, 0, None, TableSpec {
+        data: vec![vec!["A".into(), "B".into()], vec!["C".into(), "D".into()]],
+        ..TableSpec::default()
+    }, "用户")?;
+    let version = draft.table(&id)?.structure_version;
+    let resize = TableOp::ResizeColumn { col: 1, width: 952500 };
+    let before = draft.table(&id)?.rows[0][0].w;
+    let bad = TableOp::Batch { edits: vec![resize.clone(), TableOp::DeleteRow { at: 9 }] };
+    assert!(draft.change_table(&id, version, bad, "用户").is_err());
+    assert_eq!(draft.table(&id)?.rows[0][0].w, before);
+    let edits = vec![
+        resize,
+        TableOp::InsertRow { at: 3, size: None, values: vec![] },
+        TableOp::Paste { row: 2, col: 1, fills: vec![],
+            styles: vec![vec![document::RunStyle { bold: Some(true), ..Default::default() }]],
+            values: vec![vec!["测试 & 1".into()], vec!["新增".into()]] },
+    ];
+    draft.change_table(&id, version, TableOp::Batch { edits }, "用户")?;
+    assert_eq!(draft.table(&id)?.rows[0][0].w, 100.);
+    let rev = draft.rev;
+    draft.undo(rev, false)?;
+    assert_eq!(draft.table(&id)?.rows.len(), 2);
+    draft.undo(rev, true)?;
+    draft.save()?;
+    let loaded = Draft::open(&path)?;
+    assert_eq!(loaded.table(&id)?.rows[1][0].text, "测试 & 1");
+    assert_eq!(loaded.table(&id)?.rows[2][0].text, "新增");
+    let mut loaded = loaded;
+    let version = loaded.table(&id)?.structure_version;
+    loaded.change_table(&id, version, TableOp::Divide {row: 2, col: 1, rows: 2, cols: 3}, "用户")?;
+    loaded.save()?;
+    let reopened = Draft::open(&path)?;
+    let grid = &reopened.table(&id)?.rows;
+    assert_eq!((grid.len(),grid[0].len()),(4,4));
+    assert_eq!(grid[1][0].text,"测试 & 1");
+    assert!(grid[1][0].flow_paragraphs()[0].runs[0].bold);
+    assert_eq!(grid[3][0].text,"新增");
+    assert_eq!(grid[1][3].text,"D");
+    Ok(())
+}
+
+#[test]
 fn inserts_merges_splits_and_recovers_native_pptx_tables() -> Result<()> {
     use crate::pptx::{TableOp, TableSpec};
     let dir = tempfile::tempdir()?;
@@ -2598,6 +2696,37 @@ fn connector_projection_round_trips_rotated_and_mirrored_group() -> Result<()> {
             .zip(local)
             .all(|(actual, expected)| (actual - expected).abs() < 0.001)
     );
+    Ok(())
+}
+
+#[test]
+fn delete_original_table_recovers_undo_and_redo() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("delete.pptx");
+    let checkpoint = dir.path().join("draft.json");
+    let mut initial = Draft::create(&path)?;
+    let id = initial.insert_table(0, 0, None, pptx::TableSpec {
+        data: vec![vec!["保留".into()]], ..Default::default()
+    }, "用户")?;
+    initial.save()?;
+    let mut draft = Draft::open(&path)?;
+    assert!(draft.change_table(&id, 1, pptx::TableOp::DeleteTable, "用户").is_err());
+    draft.change_table(&id, 0, pptx::TableOp::DeleteTable, "用户")?;
+    assert!(draft.dirty());
+    draft.checkpoint(&checkpoint)?;
+    let mut restored = Draft::open(&path)?;
+    assert!(restored.table(&id).is_ok());
+    restored.recover(&checkpoint)?;
+    assert!(restored.table(&id).is_err());
+    let rev = restored.rev;
+    restored.save()?;
+    assert!(Draft::open(&path)?.deck.slides[0].tables.is_empty());
+    restored.undo(rev, false)?;
+    restored.save()?;
+    assert_eq!(Draft::open(&path)?.table(&id)?.rows[0][0].text, "保留");
+    restored.undo(rev, true)?;
+    restored.save()?;
+    assert!(Draft::open(&path)?.deck.slides[0].tables.is_empty());
     Ok(())
 }
 

@@ -60,6 +60,40 @@ it("随 Rust 编辑器打包的内联脚本可以解析", () => {
   );
 });
 
+it("PPTX 表格工具共用版本化布局事务、画布文字编辑与 Desktop 菜单", () => {
+  const source = (name: string) =>
+    readFileSync(`prototypes/presentation/src/${name}`, "utf8");
+  const tools = source("table-tools.js");
+  const editor = source("editor.html");
+  const main = source("main.rs");
+  expect(main).toContain('include_str!("table-tools.js")');
+  expect(editor).toContain("/* AAW_EMBED_TABLE_TOOLS */");
+  new Script(tools);
+  expect(tools).not.toMatch(
+    /\b(?:fetch|cmd|change|prompt|alert)\s*\(|contentEditable\s*=/,
+  );
+  expect(tools).toContain("restoreInlineCaret(");
+  expect(tools).toContain("installSecondaryRibbon(root.id, [], sections)");
+  expect(tools).toContain("if (tableFocus.whole) tableFocus.remove()");
+  expect(tools).toContain("tablePreview(table)");
+  expect(tools.slice(tools.indexOf("function navigateCell("), tools.indexOf("function tablePointer("))).not.toContain("paintCanvas(");
+  expect(editor.slice(editor.indexOf("function selectTableRange("), editor.indexOf("function editTable("))).not.toContain("paintCanvas(");
+  expect(editor).toContain('addButton("删除表格",deleteTable');
+  expect(tools).not.toContain('kind: "deleteTable"');
+  expect(main).toContain("pptx::style_gallery()");
+  expect(tools).toContain("/* AAW_TABLE_STYLES */");
+  expect(tools).toContain("installRibbonPopover(menu, trigger)");
+  expect(tools).toContain('document.createElement("template")');
+  expect(tools).toContain("clipboardGrid(source, row, col)");
+  expect(editor).toMatch(/addEventListener\(type,\s*tableClipboard,\s*true\)/);
+  expect(editor).toContain('if (desktopEditing) $("drawTable")');
+  expect(source("home-ribbon.js")).toContain("tableSelectionName(context)");
+  expect(editor).toContain('op: "tableLayout"');
+  expect(editor).toContain("version: table.structure_version");
+  expect(main).toMatch(/Some\("table-edit"\)[^]*?"op":"tableLayout"/);
+  expect(main).toMatch(/Some\("tableLayout"\)[^]*?d\.change_table\(/);
+});
+
 it("PPTX 字体选择共用系统字体目录和选区解析，预览不写入草稿", () => {
   const source = (file: string) =>
     readFileSync(`prototypes/presentation/src/${file}`, "utf8");
