@@ -1137,16 +1137,20 @@ function tableMoveFrame() {
           n.dataset.tableLines === table.id ||
           n.dataset.objectId?.startsWith(table.id + "/cell["),
       );
-      const reset = () => {
-        for (const n of [...parts, frame]) n.style.removeProperty("translate");
+      parts.push(frame);
+      const finish = () => {
         edge.onpointermove = edge.onpointerup = edge.onpointercancel = null;
       };
-      edge.onpointermove = (ev) => {
-        for (const n of [...parts, frame])
-          n.style.translate =
-            ev.clientX - e.clientX + "px " + (ev.clientY - e.clientY) + "px";
+      const preview = (ev) => {
+        const offset = ev.clientX - e.clientX + "px " + (ev.clientY - e.clientY) + "px";
+        for (const n of parts) n.style.translate = offset;
       };
-      edge.onpointercancel = reset;
+      const cancel = () => {
+        finish();
+        for (const n of parts) n.style.removeProperty("translate");
+      };
+      edge.onpointermove = preview;
+      edge.onpointercancel = cancel;
       edge.onpointerup = (ev) => {
         const dx = Math.round(
           (((ev.clientX - e.clientX) * state.deck.width) / rect.width) *
@@ -1156,14 +1160,22 @@ function tableMoveFrame() {
           (((ev.clientY - e.clientY) * state.deck.height) / rect.height) *
             emuPerPixel,
         );
-        reset();
-        if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4)
-          selectWholeTable(tableFocus);
-        else
-          action(async () => {
+        if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) {
+          cancel();
+          return selectWholeTable(tableFocus);
+        }
+        // 保持落点直到新画布替换旧节点，避免异步提交期间闪回。
+        finish();
+        preview(ev);
+        action(async () => {
+          try {
             await apply({ kind: "move", dx, dy }, [0, 0]);
             selectWholeTable(tableFocus);
-          })();
+          } catch (error) {
+            cancel();
+            throw error;
+          }
+        })();
       };
     };
     frame.append(edge);

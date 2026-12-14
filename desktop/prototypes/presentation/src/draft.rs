@@ -916,18 +916,19 @@ impl Draft {
                 let combined_outline = s.editable_preset().is_some();
                 s.fields()
                     .filter(move |property| !combined_outline || *property != Field::Route)
-                    .map(move |property| {
+                    .filter_map(move |property| {
                         let (v, version) = property.value(s);
-                        Change {
+                        if version == 0 { return None; }
+                        Some(Change {
                             object: s.id.clone(),
                             property,
                             text: v.to_owned(),
                             version,
-                        }
+                        })
                     })
             })
             .filter(|c| {
-                c.version > 0 && !matches!(c.property, Field::CustomPoints | Field::CustomArcs)
+                !matches!(c.property, Field::CustomPoints | Field::CustomArcs)
             })
             .collect();
         // Keep the source parts needed for undo after saving native edits.
@@ -1174,7 +1175,12 @@ impl Draft {
                 .collect(),
         };
         let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("草稿目录不存在")?)?;
-        serde_json::to_writer(tmp.as_file_mut(), &data)?;
+        // 合并序列化器产生的小写入，刷新成功后再同步落盘和原子替换。
+        {
+            let mut writer = std::io::BufWriter::with_capacity(64 * 1024, tmp.as_file_mut());
+            serde_json::to_writer(&mut writer, &data)?;
+            writer.flush()?;
+        }
         tmp.as_file().sync_all()?;
         tmp.persist(path)?;
         Ok(())
@@ -5768,6 +5774,11 @@ impl Draft {
     pub fn dirty(&self) -> bool {
         self.is_new
             || self.order_changed()
+            || self.deck.slides.iter().flat_map(|s| &s.tables).any(|table| {
+                table.layout().is_some_and(|layout| {
+                    self.original.get(&table.layout_key()).map(String::as_str) != Some(layout)
+                })
+            })
             || !self.edits().is_empty()
             || self
                 .removed_objects

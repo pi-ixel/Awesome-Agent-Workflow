@@ -158,8 +158,11 @@ it("独立 PPTX 编辑器使用 Desktop 控件 token，功能区命令与选区�
   }
   expect(editor).not.toMatch(/inspectorOpenTimer|inspectorPointerActive/);
   expect(editor).not.toContain('id="history"');
-  expect(editor).toContain("state.history.filter((b) => !b.undone)");
-  expect(editor).toContain('op: "redo", id: state.redoTarget');
+  expect(editor).toContain("state.history.findLast((b) => !b.undone)?.id");
+  expect(editor).toContain(": state.redoTarget;");
+  expect(editor).toContain("s.cell && !edited && historyShortcut(event, field)");
+  expect(editor).toContain("function moveHistory(command) {\n      return queueHistory(");
+  expect(editor).toContain("await change({ op: command, id })");
   expect(ribbon).toContain('op: "setParagraphBatch"');
   expect(ribbon).toContain("paragraphHost.append(paragraphControls)");
   expect(ribbon).toContain("button.append(ribbonIcon(icon))");

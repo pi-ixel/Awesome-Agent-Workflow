@@ -66,11 +66,20 @@ fn desktop_presentation_routes_share_the_agent_persistence_transaction() {
         .skip_while(|arm| !arm.contains("path.starts_with(\"/media/insert/\")"))
         .filter_map(|arm| {
             let (_, handler) = arm.split_once("let result = ")?;
-            let (handler, _) = handler.split_once("reply(result)?")?;
-            Some(handler)
+            // 普通响应与直接序列化的文稿响应都必须先走同一写入事务。
+            let end = handler.find("reply(result)?")
+                .or_else(|| handler.find("match result {"))?;
+            Some(&handler[..end])
         })
         .collect::<Vec<_>>();
     assert!(writes.len() >= 8);
+    assert!(writes.iter().any(|handler| handler.contains("dispatch_with_state(draft, v, human, state_metadata)")));
+    let storage = include_str!("draft.rs");
+    let checkpoint = storage.split_once("pub fn checkpoint(").unwrap().1;
+    let (_, buffered) = checkpoint.split_once("serde_json::to_writer(&mut writer, &data)?").unwrap();
+    let (_, flushed) = buffered.split_once("writer.flush()?").unwrap();
+    let (_, synced) = flushed.split_once("tmp.as_file().sync_all()?;").unwrap();
+    assert!(synced.trim_start().starts_with("tmp.persist(path)?"));
     assert!(
         writes
             .iter()

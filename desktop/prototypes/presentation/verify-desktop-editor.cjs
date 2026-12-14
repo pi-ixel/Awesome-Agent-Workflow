@@ -143,14 +143,90 @@ async function main() {
       await first.locator("[data-inline-text]").press("Escape");
       const outline = frame.locator("[data-table-frame]");
       assert.equal(await outline.locator("[data-grip]").count(), 8);
+      {
+        // 延长提交窗口，检查松手后每一帧都保持在拖动落点。
+        const edge = await outline.locator('[data-hint="移动表格"]').first().boundingBox();
+        const before = await first.boundingBox();
+        const delayMove = async route => {
+          const op = route.request().postDataJSON();
+          if (op?.edit?.kind === "move") await new Promise(resolve => setTimeout(resolve, 180));
+          await route.continue();
+        };
+        await page.route("**/cmd", delayMove);
+        await page.mouse.move(edge.x+3,edge.y+20);
+        await page.mouse.down();
+        await page.mouse.move(edge.x+23,edge.y+32,{steps:5});
+        const trace = await first.evaluateHandle(node => {
+          const points = [];
+          function sample() {
+            const rect = node.getBoundingClientRect();
+            if (node.isConnected) {
+              points.push([rect.x,rect.y]);
+              requestAnimationFrame(sample);
+            }
+          }
+          sample();
+          return points;
+        });
+        await page.mouse.up();
+        await frame.locator("[data-table-frame][data-whole]").waitFor();
+        await page.unroute("**/cmd", delayMove);
+        const points = await trace.jsonValue();
+        await trace.dispose();
+        assert.ok(points.length >= 2);
+        for (const [x,y] of points) {
+          assert.ok(Math.abs(x-points[0][0])<1 && Math.abs(y-points[0][1])<1, "松手时表格闪回原位");
+        }
+        const after = await first.boundingBox();
+        assert.ok(Math.abs(after.x-before.x-20)<1 && Math.abs(after.y-before.y-12)<1);
+        assert.equal(digest(), initial);
+      }
       await outline.locator('[data-hint="移动表格"]').first().click({position:{x:3,y:20}});
       await outline.locator("xpath=self::*[@data-whole]").waitFor();
       await page.keyboard.press("Delete");
       await cells.first().waitFor({state:"detached"});
-      await frame.locator("#undo").evaluate(b=>b.click());
+      await page.keyboard.press("Control+z");
       await first.waitFor();
       assert.equal(await cells.count(), count);
       assert.equal(digest(), initial);
+      await first.click();
+      // 编辑框未输入时，撤销应作用于上一条表格命令。
+      await first.locator("[data-inline-text]").press("Escape");
+      await page.keyboard.press("Shift+ArrowRight");
+      await frame.locator('[data-tools="tableLayoutTools"]').click();
+      await frame.locator("#tableLayoutTools").getByText("合并所选单元格").click();
+      await cells.nth(count - 1).waitFor({state:"detached"});
+      assert.equal(await cells.count(), count - 1);
+      // 拆分尚未返回就按撤销，必须等待拆分完成后再撤销它。
+      const splitDelay = async route => {
+        if (route.request().postDataJSON()?.edit?.kind === "split")
+          await new Promise(resolve => setTimeout(resolve, 180));
+        await route.continue();
+      };
+      await page.route("**/cmd", splitDelay);
+      const undone = page.waitForResponse(r => r.url().endsWith("/cmd") &&
+        r.request().postDataJSON()?.op === "undo");
+      await frame.locator("#tableLayoutTools").getByText("拆分单元格", {exact:true}).click();
+      await page.keyboard.press("Control+z");
+      assert.ok((await undone).ok());
+      await page.unroute("**/cmd", splitDelay);
+      await cells.nth(count-1).waitFor({state:"detached"});
+      assert.equal(await cells.count(), count - 1);
+      await cells.nth(count-6).click();
+      const inlineCell = cells.nth(count-6).locator("[data-inline-text]");
+      const initialText = await inlineCell.innerText();
+      await page.keyboard.type("X");
+      await page.keyboard.press("Control+z");
+      assert.equal(await inlineCell.innerText(), initialText);
+      assert.equal(await cells.count(), count - 1);
+      await inlineCell.press("Escape");
+      await cells.nth(count-6).click();
+      await inlineCell.press("Control+z");
+      await cells.nth(count-1).waitFor();
+      await page.keyboard.press("Control+y");
+      await cells.nth(count-1).waitFor({state:"detached"});
+      await page.keyboard.press("Control+z");
+      await cells.nth(count-1).waitFor();
       await first.click();
       const originalCell = await first.elementHandle();
       await first.locator("[data-inline-text]").press("Tab");
@@ -186,10 +262,13 @@ async function main() {
       await frame.locator('[data-tools="tableLayoutTools"]').click();
       await frame.locator("#tableLayoutTools").getByText("合并所选单元格").waitFor();
       const pair = a.width + (await next.boundingBox()).width;
+      const resizingCell = await first.elementHandle();
       await page.mouse.move(a.x+a.width-2,a.y+12);
       await page.mouse.down();
       await page.mouse.move(a.x+a.width+18,a.y+12,{steps:4});
       await page.mouse.up();
+      await resizingCell.waitForElementState("hidden");
+      await resizingCell.dispose();
       await first.evaluate((node,width)=>new Promise((resolve,reject)=>{
         const until=performance.now()+4000;
         const check=()=>{
