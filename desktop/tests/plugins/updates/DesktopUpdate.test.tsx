@@ -409,6 +409,42 @@ it.each([
     screen.getByText("GitHub：尚未发布带签名的 Desktop 版本"),
   ).toBeVisible();
 });
+const transfer = {
+  ...ready,
+  phase: "downloading",
+  available: {version:"0.3.0", notes:"## 下载版本说明", size: 20 * 1048576},
+  progress: 45,
+  downloadedBytes: 9 * 1048576,
+  bytesPerSecond: 2 * 1048576,
+};
+it("下载中的新版本优先于旧安装包，详情实时切换到校验和安装", () => {
+  publishUpdate(transfer);
+  render(<><UpdateButton updates={updates} /><UpdateController updates={updates} workbench={workbench} /></>);
+  const button = screen.getByRole("button", {name:"下载中 45%"});
+  fireEvent.focus(button);
+  expect(screen.getByText("9.00 / 20.00 MiB")).toBeVisible();
+  expect(screen.getByText("2.00 MiB/s")).toBeVisible();
+  fireEvent.click(button);
+  expect(screen.getByRole("heading",{name:"下载版本说明"})).toBeVisible();
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","45");
+  act(() => publishUpdate({...transfer,progress:100}));
+  expect(screen.getByRole("button",{name:"校验中"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"更新 Desktop"})).toBeNull();
+  act(() => publishUpdate({...ready,ready:transfer.available}));
+  expect(screen.getByRole("button",{name:"更新 Desktop"})).toBeVisible();
+  expect(screen.getByText("0.1.1 → 0.3.0")).toBeVisible();
+});
+it("紧凑进度环和下载重试共用更新服务，检查失败静默", () => {
+  publishUpdate({...transfer,ready:null});
+  const download = vi.fn().mockResolvedValue(undefined);
+  const view = render(<UpdateButton updates={{...updates,download}} compact />);
+  expect(view.container.querySelector(".update-ring")).not.toBeNull();
+  act(() => publishUpdate({...transfer,phase:"download-error",error:"hash"}));
+  fireEvent.click(screen.getByRole("button",{name:"重试下载更新"}));
+  expect(download).toHaveBeenCalledTimes(1);
+  act(() => publishUpdate({...transfer,ready:null,phase:"error"}));
+  expect(screen.queryByRole("button")).toBeNull();
+});
 it("仅准备好后显示更新，上传失败不阻挡更新入口", () => {
   publishUpdate({ ...ready, uploadError: "offline" });
   const view = render(<UpdateButton updates={updates} />);
