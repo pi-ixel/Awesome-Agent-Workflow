@@ -304,6 +304,84 @@ function tableTabs(context) {
     ],
   ]);
 }
+// 文稿响应会替换表格对象；同一版只建立一次坐标和合并格索引。
+const tableGrids = new WeakMap();
+function tableGrid(table) {
+  let grid = tableGrids.get(table);
+  if (!grid) {
+    const positions = new Map(),
+      merged = [];
+    table.rows.forEach((row, y) =>
+      row.forEach((item, x) => {
+        positions.set(item.id, [y, x, item]);
+        const { covered, row_span, col_span } = item.cell;
+        if (!covered && (row_span > 1 || col_span > 1))
+          merged.push([y, x, y + row_span, x + col_span]);
+      }),
+    );
+    grid = { positions, merged };
+    tableGrids.set(table, grid);
+  }
+  return grid;
+}
+function tableRange(table, anchor, end) {
+  const { positions, merged } = tableGrid(table);
+  const [r, c] = positions.get(anchor.id),
+    [y, x] = positions.get(end.id);
+  let minRow = Math.min(r, y),
+    minCol = Math.min(c, x);
+  let maxRow = Math.max(r + anchor.cell.row_span, y + end.cell.row_span);
+  let maxCol = Math.max(c + anchor.cell.col_span, x + end.cell.col_span);
+  let expanded;
+  do {
+    expanded = false;
+    for (const [top, left, bottom, right] of merged) {
+      if (
+        top >= maxRow ||
+        left >= maxCol ||
+        bottom <= minRow ||
+        right <= minCol
+      )
+        continue;
+      if (top < minRow || left < minCol || bottom > maxRow || right > maxCol) {
+        minRow = Math.min(minRow, top);
+        minCol = Math.min(minCol, left);
+        maxRow = Math.max(maxRow, bottom);
+        maxCol = Math.max(maxCol, right);
+        expanded = true;
+      }
+    }
+  } while (expanded);
+  return { minRow, minCol, maxRow, maxCol };
+}
+function selectionBounds(table, { minRow, minCol, maxRow, maxCol }) {
+  const [x, y, w, h] = table.bounds;
+  const left = table.rows[0][minCol].x,
+    top = table.rows[minRow][0].y;
+  return [
+    left,
+    top,
+    (table.rows[0][maxCol]?.x ?? x + w) - left,
+    (table.rows[maxRow]?.[0].y ?? y + h) - top,
+  ];
+}
+function selectionLayer(sheet) {
+  let layer = sheet.querySelector("[data-table-selection]");
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.dataset.tableSelection = "";
+    layer.setAttribute("aria-hidden", "true");
+    sheet.append(layer);
+  }
+  return layer;
+}
+function positionSelection(layer, [x, y, w, h]) {
+  const { width, height } = state.deck;
+  layer.style.left = (x * 100) / width + "%";
+  layer.style.top = (y * 100) / height + "%";
+  layer.style.width = (w * 100) / width + "%";
+  layer.style.height = (h * 100) / height + "%";
+}
 function tableSizes(table, horizontal) {
   const starts = horizontal
     ? table.rows[0].map((c) => c.x)
@@ -530,11 +608,16 @@ function tablePointer(node, cell) {
       dragging = false;
     const rowEdge = c === 0 && cursor === "e-resize",
       colEdge = r === 0 && cursor === "s-resize";
-    const positions = new Map();
-    if (!resize)
-      table.rows.forEach((row, y) =>
-        row.forEach((v, x) => positions.set(v.id, [y, x, v])),
-      );
+    const { positions } = tableGrid(table);
+    let overlay;
+    const endpoint = (next) => {
+      const [y, x] = positions.get(next.id);
+      return rowEdge
+        ? table.rows[y].at(-1)
+        : colEdge
+          ? table.rows.at(-1)[x]
+          : next;
+    };
     const adjacent = horizontal ? tableSizes(table, true)[index + 1] : null;
     const preview = resize ? tablePreview(table) : null;
     if (resize || rowEdge || colEdge) e.preventDefault();
@@ -568,17 +651,14 @@ function tablePointer(node, cell) {
       const next = positions.get(id)?.[2];
       if (!next || next === end) return;
       end = next;
-      const [y, x] = positions.get(id);
-      for (const item of $("canvas").querySelectorAll(".table-cell")) {
-        const pos = positions.get(item.dataset.objectId);
-        if (!pos) continue;
-        const [iy, ix] = pos;
-        item.classList.toggle(
-          "selected",
-          (rowEdge || (ix >= Math.min(c, x) && ix <= Math.max(c, x))) &&
-            (colEdge || (iy >= Math.min(r, y) && iy <= Math.max(r, y))),
-        );
+      if (!overlay) {
+        overlay = selectionLayer($("canvas").firstElementChild);
+        overlay.dataset.dragging = "";
       }
+      positionSelection(
+        overlay,
+        selectionBounds(table, tableRange(table, cell, endpoint(next))),
+      );
     };
     const finish = (ev) => {
       if (ev.pointerId !== e.pointerId) return;
@@ -615,13 +695,12 @@ function tablePointer(node, cell) {
           }),
         )();
       }
-      const [y, x] = cellPosition(table, end ?? cell);
-      const last = rowEdge
-        ? table.rows[y].at(-1)
-        : colEdge
-          ? table.rows.at(-1)[x]
-          : end;
-      if (!last || !selectTableRange(last)) select(cell);
+      const last = endpoint(end ?? cell);
+      if (!selectTableRange(last)) {
+        for (const n of $("canvas").querySelectorAll(".shape.selected"))
+          n.classList.remove("selected");
+        node.classList.add("selected");
+      }
       $("canvas").focus({ preventScroll: true });
     };
     window.addEventListener("pointermove", move, true);
@@ -1061,6 +1140,14 @@ function tablePreview(table) {
     byId.has(n.dataset.objectId),
   );
   const frame = sheet.querySelector("[data-table-frame]");
+  const overlay = sheet.querySelector("[data-table-selection]");
+  const bounds =
+    overlay && tableFocus?.table === table
+      ? selectionBounds(
+          table,
+          tableRange(table, tableFocus.cell, tableFocus.end ?? tableFocus.cell),
+        )
+      : null;
   let lines = [...sheet.querySelectorAll("[data-table-lines]")].filter(
     (n) => n.dataset.tableLines === table.id,
   );
@@ -1076,6 +1163,7 @@ function tablePreview(table) {
       position(n, [c.x, c.y, c.w, c.h], X, Y);
     }
     if (frame) position(frame, table.bounds, X, Y);
+    if (bounds) position(overlay, bounds, X, Y);
     if (!lines.length) return;
     const borders = table.borders.map((b) => ({
       ...b,
@@ -1093,6 +1181,7 @@ function tableMoveFrame() {
   const sheet = $("canvas").firstElementChild;
   if (!sheet) return;
   sheet.querySelector("[data-table-frame]")?.remove();
+  sheet.querySelector("[data-table-selection]")?.remove();
   if (!tableFocus || !desktopEditing || agentEditing || handingOff) return;
   const { table, apply } = tableFocus;
   if (!table.can_edit_structure || table.rotation || table.flips.some(Boolean))
@@ -1100,6 +1189,18 @@ function tableMoveFrame() {
   const [x, y, w, h] = table.bounds;
   const frame = document.createElement("div");
   frame.dataset.tableFrame = table.id;
+  if (!tableFocus.whole) {
+    const { row, col, rows, cols } = tableFocus.area;
+    positionSelection(
+      selectionLayer(sheet),
+      selectionBounds(table, {
+        minRow: row - 1,
+        minCol: col - 1,
+        maxRow: row - 1 + rows,
+        maxCol: col - 1 + cols,
+      }),
+    );
+  }
   frame.toggleAttribute("data-whole", !!tableFocus.whole);
   Object.assign(frame.style, {
     position: "absolute",
@@ -1137,12 +1238,15 @@ function tableMoveFrame() {
           n.dataset.tableLines === table.id ||
           n.dataset.objectId?.startsWith(table.id + "/cell["),
       );
+      const overlay = sheet.querySelector("[data-table-selection]");
+      if (overlay) parts.push(overlay);
       parts.push(frame);
       const finish = () => {
         edge.onpointermove = edge.onpointerup = edge.onpointercancel = null;
       };
       const preview = (ev) => {
-        const offset = ev.clientX - e.clientX + "px " + (ev.clientY - e.clientY) + "px";
+        const offset =
+          ev.clientX - e.clientX + "px " + (ev.clientY - e.clientY) + "px";
         for (const n of parts) n.style.translate = offset;
       };
       const cancel = () => {

@@ -76,6 +76,13 @@ it("PPTX 表格工具共用版本化布局事务、画布文字编辑与 Desktop
   expect(tools).toContain("installSecondaryRibbon(root.id, [], sections)");
   expect(tools).toContain("if (tableFocus.whole) tableFocus.remove()");
   expect(tools).toContain("tablePreview(table)");
+  expect(editor).toContain("tableRange(table, anchor, cell)");
+  expect(editor).toContain("background: var(--editor-table-selection)");
+  expect(editor).toContain("[data-table-frame] { color: var(--editor-table-outline); }");
+  const drag = tools.slice(tools.indexOf("const next = positions.get(id)"), tools.indexOf("const finish = (ev)", tools.indexOf("const next = positions.get(id)")));
+  expect(drag).toContain("positionSelection(");
+  expect(drag).toContain("tableRange(table, cell, endpoint(next))");
+  expect(drag).not.toMatch(/querySelectorAll|classList|paintCanvas|editTable/);
   expect(tools.slice(tools.indexOf("function navigateCell("), tools.indexOf("function tablePointer("))).not.toContain("paintCanvas(");
   expect(editor.slice(editor.indexOf("function selectTableRange("), editor.indexOf("function editTable("))).not.toContain("paintCanvas(");
   expect(editor).toContain('addButton("删除表格",deleteTable');

@@ -22,6 +22,8 @@
       --editor-control-line: #ccc;
       --editor-hover: #f2f2f2;
       --editor-selected: #e7edf7;
+      --editor-table-outline: #3788f6;
+      --editor-table-selection: color-mix(in srgb, var(--editor-table-outline) 38%, transparent);
       --editor-focus: #416b9b;
       --editor-danger: #8b2f22;
       --editor-radius-control: 8px;
@@ -2609,7 +2611,8 @@
     .table-flags button[aria-pressed=true]::before {content:"☑"; color:var(--editor-focus);}
     .table-section button[data-reverse] svg {transform:rotate(180deg)}
     .table-section .home-tile {white-space:nowrap;min-width:max-content;}
-    [data-table-frame][data-whole]{outline:2px solid var(--editor-focus);}
+    [data-table-frame] { color: var(--editor-table-outline); }
+    [data-table-frame][data-whole] { outline: 2px solid currentColor; }
     [data-table-frame] [data-grip] {position:absolute;translate:-50% -50%;width:9px;height:9px;border:1px solid currentColor;border-radius:50%;background:var(--editor-panel);pointer-events:auto;}
     [data-table-frame] .table-insert-handle {position:absolute;pointer-events:auto;translate:-50% -50%;opacity:0;min-width:0;min-height:0;width:17px;height:17px;padding:0;line-height:14px;background:var(--editor-panel);border:1px solid currentColor;border-radius:50%;color:var(--editor-focus);}
     [data-table-frame] .table-insert-handle:is(:hover,:focus-visible){opacity:1;}
@@ -2617,9 +2620,22 @@
     .table-insert-handle[aria-label="插入列"]:hover::after {top:24px;left:50%;height:var(--table-insert-span);width:1px;}
     .table-insert-handle[aria-label="插入行"]:hover::after {left:24px;top:50%;width:var(--table-insert-span);height:1px;}
     .table-cell[data-table-preview] { background:var(--table-preview) !important; }
+    main[data-desktop-editor]:not([data-read-only]) #canvas .table-cell {
+      user-select: none;
+      touch-action: none;
+    }
     .shape.table-cell.selected {
-      outline: 2px solid #598ad3;
-      outline-offset: -2px;
+      border-color: transparent;
+      outline: none;
+    }
+    [data-table-selection] {
+      position: absolute;
+      pointer-events: none;
+      z-index: 999;
+      background: var(--editor-table-selection);
+    }
+    .table-cell:has([data-inline-text]) ~ [data-table-selection]:not([data-dragging]) {
+      display: none;
     }
     .table-borders {
       position: absolute;
@@ -21501,50 +21517,21 @@
       return (
         cell?.cell &&
         state.deck.slides[page].tables.find((table) =>
-          table.rows.some((row) => row.some((item) => item.id === cell.id)),
+          tableGrid(table).positions.has(cell.id),
         )
       );
     }
     function cellPosition(table, cell) {
-      const row = table.rows.findIndex((cells) =>
-        cells.some((item) => item.id === cell.id),
-      );
-      return [row, table.rows[row].findIndex((item) => item.id === cell.id)];
+      const [row, col] = tableGrid(table).positions.get(cell.id);
+      return [row, col];
     }
     function selectTableRange(cell) {
       const table = cellTable(cell);
       if (!table?.can_edit_structure || !selected) return false;
-      const anchor = table.rows.flat().find((item) => item.id === selected);
+      const grid = tableGrid(table);
+      const anchor = grid.positions.get(selected)?.[2];
       if (!anchor) return false;
-      const [row, col] = cellPosition(table, cell);
-      const [fromRow, fromCol] = cellPosition(table, anchor);
-      let minRow = Math.min(row, fromRow);
-      let minCol = Math.min(col, fromCol);
-      let maxRow = Math.max(
-        row + cell.cell.row_span,
-        fromRow + anchor.cell.row_span,
-      );
-      let maxCol = Math.max(
-        col + cell.cell.col_span,
-        fromCol + anchor.cell.col_span,
-      );
-      // A rectangular selection must contain every intersecting merged cell in full.
-      let expanded;
-      do {
-        expanded=false;
-        table.rows.forEach((line,y)=>line.forEach((item,x)=>{
-          if(item.cell.covered || y>=maxRow || x>=maxCol) return;
-          const bottom=y+item.cell.row_span, right=x+item.cell.col_span;
-          if(bottom<=minRow || right<=minCol) return;
-          if(y<minRow || x<minCol || bottom>maxRow || right>maxCol) {
-            minRow=Math.min(minRow,y);
-            minCol=Math.min(minCol,x);
-            maxRow=Math.max(maxRow,bottom);
-            maxCol=Math.max(maxCol,right);
-            expanded=true;
-          }
-        }));
-      } while(expanded);
+      const { minRow, minCol, maxRow, maxCol } = tableRange(table, anchor, cell);
       if ((maxRow - minRow) * (maxCol - minCol) === 1) return false;
       multi.clear();
       for (const cells of table.rows.slice(minRow, maxRow)) {
@@ -33690,6 +33677,14 @@
           await insertTextBox(text);
         }
         paste.closest(".toolbar-menu")?.hidePopover();
+      });
+      $("canvasWorkspace").addEventListener("pointerdown", (event) => {
+        if (!tableFocus || event.button || !event.target.matches("#canvas, .sheet, #canvasWorkspace")) return;
+        clearSelection();
+        for (const cell of $("canvas").querySelectorAll(".table-cell.selected"))
+          cell.classList.remove("selected");
+        scheduleSelectionTools();
+        refreshHomeRibbon();
       });
       for (const type of ["copy", "cut", "paste"]) $("canvas").addEventListener(type, tableClipboard, true);
       $("canvas").addEventListener("paste", (event) => {
