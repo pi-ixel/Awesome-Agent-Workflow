@@ -1,46 +1,72 @@
+import { dirname } from "node:path";
+import { copyFileSync, mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 
 const cwd = new URL("../src-tauri/", import.meta.url);
-const build = spawnSync(
-  "cargo",
-  [
-    "test",
-    "--locked",
-    "--lib",
-    "--target",
-    "x86_64-pc-windows-msvc",
-    "--no-run",
-    "--message-format=json-render-diagnostics",
-  ],
-  {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-    maxBuffer: 16 * 1024 * 1024,
-  },
+
+const cached = fileURLToPath(
+  new URL("target/ci-tests/desktop-ci-tests.exe", cwd),
 );
-if (build.error) throw build.error;
-if (build.status !== 0) process.exit(build.status ?? 1);
+function buildTests() {
+  const build = spawnSync(
+    "cargo",
+    [
+      "test",
+      "--locked",
+      "--lib",
+      "--target",
+      "x86_64-pc-windows-msvc",
+      "--no-run",
+      "--message-format=json-render-diagnostics",
+    ],
+    {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+  if (build.error) throw build.error;
+  if (build.status !== 0) process.exit(build.status ?? 1);
 
-const executable = build.stdout
-  .trim()
-  .split("\n")
-  .map((line) => JSON.parse(line))
-  .find(
-    (message) =>
-      message.reason === "compiler-artifact" &&
-      message.profile.test &&
-      message.executable,
-  )?.executable;
-if (!executable)
-  throw new Error("Cargo did not report the native test executable");
+  const executable = build.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .find(
+      (message) =>
+        message.reason === "compiler-artifact" &&
+        message.profile.test &&
+        message.executable,
+    )?.executable;
+  if (!executable)
+    throw new Error("Cargo did not report the native test executable");
 
-// These tests use their own process table or temporary directories. Run them
-// alongside the remaining suite while preserving serial execution in both groups.
-const isolatedTests = [
-  "acp_process::tests::page_reload_reclaims_only_its_old_processes",
-  "codeagent_delete::tests::refuses_reparse_directories_and_a_live_external_session",
-  "session_snapshots::deletion_tests::migration_streams_a_100_mib_history_and_preserves_other_sessions",
+  // Cargo 的产物目录由工具链决定。首次和后续运行都从同一个独立目录执行。
+  if (process.env.GITHUB_ACTIONS !== "true") return executable;
+  mkdirSync(dirname(cached), { recursive: true });
+  copyFileSync(executable, cached);
+  return cached;
+}
+const executable =
+  process.env.AAW_NATIVE_TEST_CACHE_HIT === "true" ? cached : buildTests();
+
+// 慢用例只操作自己的子进程、临时目录或回环端口。各组独立进程并行，组内串行。
+const isolatedGroups = [
+  [
+    "acp_process::tests::page_reload_reclaims_only_its_old_processes",
+    "codeagent_delete::tests::refuses_reparse_directories_and_a_live_external_session",
+  ],
+  [
+    "session_snapshots::deletion_tests::migration_streams_a_100_mib_history_and_preserves_other_sessions",
+    "resource_monitor::tests::",
+  ],
+  [
+    "notification_links::windows_relay::tests::",
+    "panel_git::tests::",
+    "mcp_management::stdio_probe::tests::",
+  ],
 ];
 
 function runTests(args) {
@@ -58,8 +84,13 @@ function runTests(args) {
   });
 }
 
-const results = await Promise.all([
-  runTests(["--exact", ...isolatedTests]),
-  runTests(isolatedTests.flatMap((test) => ["--skip", test])),
-]);
+// libtest 按子串匹配。每组排除已分配的过滤条件，最后一组接收所有剩余用例。
+const runs = [];
+const exclusions = [];
+for (const group of isolatedGroups) {
+  runs.push(runTests([...group, ...exclusions]));
+  for (const filter of group) exclusions.push("--skip", filter);
+}
+runs.push(runTests(exclusions));
+const results = await Promise.all(runs);
 if (results.includes(false)) process.exitCode = 1;
