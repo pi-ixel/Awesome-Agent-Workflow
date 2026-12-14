@@ -266,6 +266,19 @@ describe("useWorkspaceStore", () => {
     expect(useWorkspaceStore.getState().activePath).toBeNull();
   });
 
+  it("用比较用的小写写法打开时仍落在登记的真实路径；登记成小写的用真实路径修正", () => {
+    const real = "D:\\Dev\\MyApp";
+    useWorkspaceStore.getState().openWorkspace(real);
+    useWorkspaceStore.getState().openWorkspace("d:/dev/myapp");
+    expect(useWorkspaceStore.getState()).toMatchObject({ activePath: real, selectedPath: real });
+    const poisoned = "d:/dev/another";
+    useWorkspaceStore.getState().openWorkspace(poisoned);
+    useWorkspaceStore.getState().openWorkspace("D:\\Dev\\Another");
+    const state = useWorkspaceStore.getState();
+    expect(state.activePath).toBe("D:\\Dev\\Another");
+    expect(state.recentWorkspaces.map((entry) => entry.path)).not.toContain(poisoned);
+  });
+
   it("持久化往返：recent / favorites（置顶集合，JSON 键不变）/ toolPaths 写入并可恢复", () => {
     const store = useWorkspaceStore.getState();
     store.selectWorkspace(DEMO_PATH);

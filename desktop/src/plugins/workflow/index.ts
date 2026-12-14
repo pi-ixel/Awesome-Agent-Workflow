@@ -30,7 +30,7 @@ import { createWorkflowService } from "./status/workflowService.ts";
 import { createNodePlans } from "./status/nodePlans.ts";
 import { attachWorkflowNotifications, openRunFromNotification } from "./status/notifications.ts";
 import type { TrackerStartParamsWire } from "./types.ts";
-import { pathKey } from "../../shared/panelPaths.ts";
+import { pathKey, preferredPath } from "../../shared/panelPaths.ts";
 import type {} from "../mcp/service.ts";
 
 export const name = "workflow";
@@ -101,9 +101,12 @@ export function apply(ctx: Context): void {
     return { command: launch.command, mcpServers: [], agentId: adapter.id };
   }
 
+  // 会话与运行的归属里可能是比较用的小写写法，打开项目要用登记的真实路径。
+  const projectPath = (path: string): string => preferredPath(path,
+    ...project.projects.workspace.getState().recentWorkspaces.map((entry) => entry.path));
   const legacyProject = (cwd: string, ids: readonly string[]): { project: string; agentId?: string } | null => {
     const evidence = project.sessions.workflowOwner(cwd, ids);
-    if (evidence !== undefined) return evidence;
+    if (evidence !== undefined) return evidence && { ...evidence, project: preferredPath(projectPath(evidence.project), cwd) };
     const single = project.projects.findProjectByFolders(cwd, []);
     return single ? { project: single } : null;
   };
@@ -113,6 +116,7 @@ export function apply(ctx: Context): void {
     logger,
     agentLaunch,
     legacyProject,
+    projectPath,
     sessionAgentKey: (id) => agents.selectionKey(project.projects.workspace.getState().toolPaths, id),
     sessionAgentId: (key) => {
       const parsed: unknown = JSON.parse(key);

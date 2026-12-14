@@ -31,6 +31,7 @@ import {
   isRemoteProjectPath,
   pathKey,
   parseRemoteProjectPath,
+  preferredPath,
 } from "../../../shared/panelPaths.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
 import { knownWorkspacePaths } from "./knownPaths.ts";
@@ -238,6 +239,13 @@ function serializeWorkspace(state: WorkspaceSnapshot): string {
   return JSON.stringify(payload);
 }
 
+/** 项目登记的真实路径；没登记过时原样返回。 */
+function registeredPath(recent: readonly WorkspaceEntry[], path: string): string {
+  const key = pathKey(path);
+  const entry = recent.find((item) => pathKey(item.path) === key);
+  return entry ? preferredPath(entry.path, path) : path;
+}
+
 /** 已有项目原位更新时间；只有新增项目置顶，避免切换时侧栏跳动。 */
 function withRecentEntry(
   recent: readonly WorkspaceEntry[],
@@ -248,7 +256,9 @@ function withRecentEntry(
   const key = pathKey(path);
   if (recent.some((entry) => pathKey(entry.path) === key)) {
     return recent.map((entry) =>
-      pathKey(entry.path) === key ? { ...entry, lastOpenedAt } : entry,
+      pathKey(entry.path) === key
+        ? { ...entry, path: preferredPath(entry.path, path), lastOpenedAt }
+        : entry,
     );
   }
   return [{ path, lastOpenedAt }, ...recent].filter(
@@ -526,7 +536,7 @@ export function createWorkspaceStore(
         return;
       }
       set((state) => ({
-        selectedPath: trimmed,
+        selectedPath: registeredPath(state.recentWorkspaces, trimmed),
         recentWorkspaces: withRecentEntry(
           state.recentWorkspaces,
           trimmed,
@@ -548,17 +558,19 @@ export function createWorkspaceStore(
       if (target === undefined || target === "") {
         return;
       }
+      // 调用方可能只拿得到比较用的小写写法；项目始终按登记的真实路径打开。
+      const opened = registeredPath(get().recentWorkspaces, target);
       set((state) => ({
-        activePath: target,
-        selectedPath: target,
+        activePath: opened,
+        selectedPath: opened,
         recentWorkspaces: withRecentEntry(
           state.recentWorkspaces,
-          target,
+          opened,
           state.projectFolders,
         ),
       }));
       persistWorkspace();
-      logger.info("已打开项目（绑定 ACP session cwd）", { path: target });
+      logger.info("已打开项目（绑定 ACP session cwd）", { path: opened });
     },
 
     closeWorkspace: () => {
