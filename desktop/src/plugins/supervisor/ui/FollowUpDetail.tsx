@@ -5,6 +5,7 @@ import { Callout } from "../../../shared/ui/Callout.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
+import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import {
   ActionButton,
@@ -24,7 +25,9 @@ import {
   XIcon,
 } from "../../../shared/ui/icons.tsx";
 import {
+  canReply,
   isStarted,
+  manualOrigin,
   resultText,
   sameProject,
   type ArrangedSession,
@@ -32,6 +35,7 @@ import {
   type Plan,
   type Reference,
 } from "../followUps/state.ts";
+import { ReplyForm } from "./ReplyForm.tsx";
 import { SessionPicker, sessionFacts } from "./SessionPicker.tsx";
 import {
   timeText as time,
@@ -43,6 +47,7 @@ import {
 } from "./supervisorHooks.ts";
 import {
   ArrangementPicker,
+  BusyNote,
   Criteria,
   DropButton,
   PrimaryActions,
@@ -52,7 +57,7 @@ import {
   openRun,
 } from "./followUpParts.tsx";
 
-const fieldLabelClass = "text-ui-sm font-medium text-ink-soft";
+const fieldLabelClass = "text-ui-sm text-ink-mute";
 
 interface Draft {
   readonly title?: string;
@@ -71,6 +76,11 @@ export function FollowUpDetail({
   const projects = useProjects();
   const isReadonly = useIsReadonly();
   const error = useStore(store, (state) => state.error);
+  const isReplying = useStore(
+    store,
+    (state) =>
+      item !== undefined && state.replying === item.id && canReply(item),
+  );
   // 只记人改过的字段：详情开着时 Supervisor 改了别的，不会被旧内容盖掉。
   const [draft, setDraft] = useState<Draft>({});
   const [project, setProject] = useState(
@@ -138,11 +148,12 @@ export function FollowUpDetail({
     <ModalShell label="跟进项详情" size="form" onDismiss={close}>
       <div className="flex min-h-0 flex-col" onBlur={save}>
         <header className="flex shrink-0 items-center gap-2 px-6 pt-5 pb-4">
-          <h2 className="min-w-0 truncate text-ui-lg font-semibold text-ink">
-            {item ? "跟进项" : "新建跟进项"}
-          </h2>
           {item && <StatusMark item={item} />}
-          <div className="ml-auto flex items-center gap-1">
+          <h2 className="min-w-0 text-ui-lg leading-snug font-semibold text-ink [overflow-wrap:anywhere]">
+            {!item ? "新建跟进项" : canEdit ? "跟进项" : item.title}
+          </h2>
+          {item && <BusyNote item={item} />}
+          <div className="ml-auto flex shrink-0 items-center gap-1 self-start">
             {item && <DropButton item={item} />}
             <IconButton
               iconSize="dialog"
@@ -240,9 +251,6 @@ export function FollowUpDetail({
           ) : (
             item && (
               <>
-                <p className="text-ui-base font-semibold text-ink">
-                  {item.title}
-                </p>
                 <Situation item={item} />
                 {item.goal && item.goal !== item.title && (
                   <Field label="目标">
@@ -267,8 +275,17 @@ export function FollowUpDetail({
         </div>
         {item?.status !== "done" && (
           <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-6 py-3">
-            {item ? (
-              <PrimaryActions item={item} />
+            {item && isReplying ? (
+              <ReplyForm key={item.note} item={item} />
+            ) : item ? (
+              <>
+                {item.project && !canEdit && (
+                  <div className="mr-auto min-w-0">
+                    <ProjectTag path={item.project} />
+                  </div>
+                )}
+                <PrimaryActions item={item} isDetail />
+              </>
             ) : (
               <>
                 <ActionButton
@@ -363,7 +380,7 @@ function ArrangedFacts({ session }: { readonly session: ArrangedSession }) {
     };
   }, [finder, sessionId, workspacePath]);
   return facts ? (
-    <span className="text-ui-caption text-ink-mute tabular-nums">{facts}</span>
+    <span className="text-ui-sm text-ink-mute tabular-nums">{facts}</span>
   ) : null;
 }
 
@@ -387,7 +404,7 @@ function References({
         {value.map((reference) => (
           <li
             key={reference.id}
-            className="flex flex-col gap-1 px-3 py-2 text-ui-sm"
+            className="flex flex-col gap-1 px-3 py-2 text-ui-caption"
           >
             <div className="flex items-start gap-2">
               <p className="min-w-0 flex-1 font-medium text-ink-soft [overflow-wrap:anywhere]">
@@ -415,7 +432,7 @@ function References({
               layout="compound"
               aria-label={`打开会话：${reference.session.title}`}
               onClick={() => void run(openArranged(reference.session))}
-              className="-ml-1.5 w-fit max-w-full items-center gap-1 px-1.5 text-ui-caption text-ink-mute enabled:hover:bg-surface-hover enabled:hover:text-ink"
+              className="-ml-1.5 w-fit max-w-full items-center gap-1 px-1.5 text-ui-sm text-ink-mute enabled:hover:bg-surface-hover enabled:hover:text-ink"
             >
               <MessageCircleIcon className="ui-icon-12 shrink-0" />
               <span className="min-w-0 truncate">
@@ -437,89 +454,121 @@ function References({
 function History({ item }: { readonly item: FollowUp }) {
   const { openSession, openLookChat, workflows } = useSupervisor();
   const run = useRun();
-  const projects = useProjects();
   const { session } = item;
+  const background = [
+    // 自己新建的，过程里已经有。
+    item.origin !== manualOrigin && item.origin,
+    isStarted(item) && item.reason,
+  ]
+    .filter(Boolean)
+    .join("\n");
   return (
     <>
-      <Field label="来由">
-        <ReadText>
-          {item.origin}
-          {isStarted(item) && item.reason && `\n${item.reason}`}
-        </ReadText>
-      </Field>
-      {session && (
-        <Field label="会话">
-          <NavigationRow
-            onClick={() => void run(openSession(session))}
-            className="rounded-panel border border-line"
-          >
-            <MessageCircleIcon className="ui-icon-16 shrink-0 text-ink-mute" />
-            <span className="min-w-0 flex-1 truncate text-ui-base">
-              {item.arrangement && !item.arrangement.isFork
-                ? item.arrangement.title
-                : item.title}
-            </span>
-            <span className="text-ui-caption text-ink-mute">
-              {projects.name(session.workspacePath)}
-            </span>
-            <ChevronRightIcon className="ui-icon-14 text-ink-mute" />
-          </NavigationRow>
+      {background && (
+        <Field label="来由">
+          <ReadText>{background}</ReadText>
         </Field>
       )}
-      {item.look && (
-        <Field label="Supervisor 的对话">
-          <NavigationRow
-            onClick={() => void run(openLookChat(item))}
-            className="rounded-panel border border-line"
-          >
-            <BotIcon className="ui-icon-16 shrink-0 text-ink-mute" />
-            <span className="min-w-0 flex-1 truncate text-ui-base">
-              最近一次查看
-            </span>
-            <ChevronRightIcon className="ui-icon-14 text-ink-mute" />
-          </NavigationRow>
-        </Field>
-      )}
-      {item.run && (
-        <Field label="工作流">
-          <NavigationRow
-            onClick={() => openRun(workflows, item.run)}
-            className="rounded-panel border border-line"
-          >
-            <WorkflowIcon className="ui-icon-16 shrink-0 text-ink-mute" />
-            <span className="min-w-0 flex-1 truncate text-ui-base">
-              {item.workflow?.name ?? item.title}
-            </span>
-            <span className="text-ui-caption text-ink-mute">
-              {projects.name(item.run.project)}
-            </span>
-            <ChevronRightIcon className="ui-icon-14 text-ink-mute" />
-          </NavigationRow>
+      {(session ?? item.run ?? item.look) && (
+        <Field label="相关">
+          <div className="flex flex-col rounded-panel border border-line p-1">
+            {session && (
+              <RelatedRow
+                icon={<MessageCircleIcon className="ui-icon-14" />}
+                label="会话"
+                title={
+                  item.arrangement && !item.arrangement.isFork
+                    ? item.arrangement.title
+                    : item.title
+                }
+                onOpen={() => void run(openSession(session))}
+              />
+            )}
+            {item.run && (
+              <RelatedRow
+                icon={<WorkflowIcon className="ui-icon-14" />}
+                label="工作流"
+                title={item.workflow?.name ?? item.title}
+                onOpen={() => openRun(workflows, item.run)}
+              />
+            )}
+            {item.look && (
+              <RelatedRow
+                icon={<BotIcon className="ui-icon-14" />}
+                label="Supervisor"
+                title="最近一次查看"
+                onOpen={() => void run(openLookChat(item))}
+              />
+            )}
+          </div>
         </Field>
       )}
       <Field label="过程">
-        <ol className="flex flex-col gap-1.5 border-l border-line pl-3 text-ui-sm">
-          {item.trace.map((entry, index) => (
-            <li key={index} className="flex items-baseline gap-2">
-              <span className="shrink-0 text-ui-caption text-ink-mute tabular-nums">
-                {time(entry.at)}
-              </span>
-              <span className="min-w-0 [overflow-wrap:anywhere] whitespace-pre-line text-ink-soft">
-                {/* 结果和证据已经写在上面，不重复。 */}
-                {item.result?.isReported &&
-                entry.text === resultText(item.result)
-                  ? "汇报结果"
-                  : entry.text}
-              </span>
-              {entry.isIntervention && (
-                <span className="shrink-0">
-                  <Badge compact>介入</Badge>
-                </span>
-              )}
-            </li>
-          ))}
-        </ol>
+        <Trace item={item} />
       </Field>
+    </>
+  );
+}
+
+function RelatedRow({
+  icon,
+  label,
+  title,
+  onOpen,
+}: {
+  readonly icon: ReactNode;
+  readonly label: string;
+  readonly title: string;
+  readonly onOpen: () => void;
+}) {
+  return (
+    <NavigationRow onClick={onOpen}>
+      <span className="shrink-0 text-ink-mute">{icon}</span>
+      <span className="min-w-0 flex-1 truncate text-ui-caption">{title}</span>
+      <span className="shrink-0 text-ui-sm text-ink-mute">{label}</span>
+      <ChevronRightIcon className="ui-icon-14 shrink-0 text-ink-mute" />
+    </NavigationRow>
+  );
+}
+
+/** 平时只列最近几条：先看现在怎样，要追查时再往前翻。 */
+const recentTrace = 6;
+
+function Trace({ item }: { readonly item: FollowUp }) {
+  const [isFull, setFull] = useState(false);
+  const { trace } = item;
+  const hidden =
+    isFull || trace.length <= recentTrace + 1 ? 0 : trace.length - recentTrace;
+  return (
+    <>
+      {hidden > 0 && (
+        <div className="mb-1.5 text-ui-caption">
+          <TextLink onClick={() => setFull(true)}>更早的 {hidden} 条</TextLink>
+        </div>
+      )}
+      <ol className="flex flex-col gap-1.5 border-l border-line pl-3 text-ui-caption">
+        {trace.slice(hidden).map((entry, index) => (
+          <li key={hidden + index} className="flex items-baseline gap-2">
+            <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
+              {time(entry.at)}
+            </span>
+            {/* 人和 Supervisor 做的决定看得清，例行的变化退后。 */}
+            <span
+              className={`min-w-0 whitespace-pre-line [overflow-wrap:anywhere] ${entry.kind === "user" || entry.kind === "supervisor" ? "text-ink" : "text-ink-mute"}`}
+            >
+              {/* 结果和证据已经写在上面，不重复。 */}
+              {item.result?.isReported && entry.text === resultText(item.result)
+                ? "汇报结果"
+                : entry.text}
+            </span>
+            {entry.isIntervention && (
+              <span className="shrink-0">
+                <Badge compact>介入</Badge>
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
     </>
   );
 }

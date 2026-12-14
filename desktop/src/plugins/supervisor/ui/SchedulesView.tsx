@@ -120,7 +120,9 @@ export function SchedulesView({ actions }: { readonly actions: ReactNode }) {
         )}
         {runs.length > 0 && (
           <section aria-label="结果" className="mt-6">
-            <h3 className="mb-2 text-ui-sm font-medium text-ink-soft">结果</h3>
+            <h3 className="mb-2 text-ui-caption font-medium text-ink-soft">
+              结果
+            </h3>
             <ul className="flex flex-col gap-2">
               {runs.map((run) => (
                 <RunCard key={run.id} run={run} name={nameOf(run)} />
@@ -157,12 +159,12 @@ function RuleRow({
     <li className="group flex min-h-12 items-center gap-3 px-3.5 py-2">
       <div className="min-w-0 flex-1">
         <div
-          className={`text-ui-sm font-medium [overflow-wrap:anywhere] ${task.enabled ? "text-ink" : "text-ink-mute"}`}
+          className={`text-ui-caption font-medium [overflow-wrap:anywhere] ${task.enabled ? "text-ink" : "text-ink-mute"}`}
           data-hint={task.prompt}
         >
           {task.name}
         </div>
-        <div className="text-ui-caption text-ink-mute tabular-nums">
+        <div className="text-ui-sm text-ink-mute tabular-nums">
           {scheduledTasks.scheduleText(task.schedule)}
           {next !== null && ` · 下次${planTime(next)}`}
         </div>
@@ -234,7 +236,7 @@ function RunCard({
           layout="compound"
           aria-expanded={isOpen}
           aria-controls={detailId}
-          className="flex min-w-0 flex-1 items-center gap-2 text-ui-sm"
+          className="flex min-w-0 flex-1 items-center gap-2 text-ui-caption"
           onClick={() =>
             isOpen
               ? scheduledTasks.store.setState({ openedRun: null })
@@ -251,7 +253,7 @@ function RunCard({
           >
             {name}
           </span>
-          <span className="shrink-0 text-ui-caption text-ink-mute tabular-nums">
+          <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
             {planTime(item.at)}
           </span>
           {item.unread && (
@@ -315,7 +317,7 @@ function RunCard({
       {isOpen && (
         <div
           id={detailId}
-          className="border-t border-line py-3 text-ui-sm [overflow-wrap:anywhere]"
+          className="border-t border-line py-3 text-ui-caption [overflow-wrap:anywhere]"
         >
           {result ? (
             <MarkdownView text={result} />

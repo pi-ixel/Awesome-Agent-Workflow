@@ -884,7 +884,7 @@ for (const deviceScaleFactor of [1, 1.25]) {
 
       await page.goto("/tests/visual/supervisorFixture.html?overseen");
       await applyAppearance();
-      for (const name of switchCoverage["plugins/supervisor/ui/SupervisorWorkspace.tsx"].flat()) await expectSameInk(name);
+      for (const name of switchCoverage["plugins/supervisor/ui/OversightControl.tsx"].flat()) await expectSameInk(name);
 
       await page.goto("/tests/visual/supervisorFixture.html?schedules");
       await applyAppearance();

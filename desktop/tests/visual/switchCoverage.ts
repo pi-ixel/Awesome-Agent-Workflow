@@ -5,7 +5,7 @@ export const switchCoverage = {
     ["自动检查更新"], ["自动下载更新"], ["空闲时自动安装"], ["使用服务器加速下载", "帮助分发更新（仅上传已验证的官方安装包）"],
   ],
   "plugins/scheduledTasks/index.ts": [["关闭窗口时留在托盘"]],
-  "plugins/supervisor/ui/SupervisorWorkspace.tsx": [["主动跟进"]],
+  "plugins/supervisor/ui/OversightControl.tsx": [["主动跟进"]],
   "plugins/supervisor/ui/SchedulesView.tsx": [["启用 写日报"]],
   "plugins/browser/ui/settings.tsx": [["重启后恢复标签"], ["Agent 浏览器控制"]],
   "plugins/project/ui/settings.tsx": [["在消息流中显示任务步骤"], ["问答自动应答"], ["自动归档闲置会话"]],

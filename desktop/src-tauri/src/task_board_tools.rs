@@ -602,6 +602,7 @@ fn follow_up_tools() -> Vec<Value> {
                     "id": {"type": "string", "description": "跟进项 ID"},
                     "decision": {"type": "string", "enum": ["continue", "ask_user", "wait"], "description": "continue 让会话在已确认的目标内接着做；ask_user 交给用户；wait 会话只是在等，继续等"},
                     "text": {"type": "string", "description": "continue 时是发给会话的话；ask_user 时是给用户看的情况和建议；wait 时写在等什么"},
+                    "reply": {"type": "string", "description": "只在会话提问、decision 为 ask_user 且你有倾向时写：照你的建议，用户可以直接发给会话的回答"},
                 },
                 "required": ["id", "decision", "text"],
             },

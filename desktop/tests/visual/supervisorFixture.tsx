@@ -212,6 +212,7 @@ if (params.has("overseen")) {
   patch("ask", {
     advice:
       "目标里没写折扣。按黄金 9 折、白银 95 折的间隔看，85 折更顺，建议选 85 折。",
+    suggestedReply: "打 85 折",
     look: look("l-ask"),
   });
   patch("review", {

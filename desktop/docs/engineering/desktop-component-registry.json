@@ -1230,12 +1230,14 @@
         "FollowUpDetail",
         "FollowUpDetail/textField",
         "Field",
-        "ArrangementField"
+        "ArrangementField",
+        "RelatedRow"
       ],
       "内容与专用绘制": [
         "Situation",
         "References",
         "History",
+        "Trace",
         "ReadText",
         "Arrangement",
         "ArrangedFacts"
@@ -1252,7 +1254,19 @@
         "GroupCard",
         "RecordRow"
       ],
-      "内容与专用绘制": ["Scope", "Detail", "Change"]
+      "内容与专用绘制": ["Scope", "Input", "Detail", "Change"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/OversightControl.tsx": {
+    "definitions": {
+      "布局与操纵": ["OversightControl", "LimitSettings"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/ReplyForm.tsx": {
+    "definitions": {
+      "编辑输入": ["ReplyForm"]
     },
     "targets": []
   },
@@ -1289,7 +1303,7 @@
   },
   "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
     "definitions": {
-      "布局与操纵": ["SupervisorWorkspace", "FollowUpCard", "OversightControl"],
+      "布局与操纵": ["SupervisorWorkspace", "FollowUpCard"],
       "内容与专用绘制": ["GroupTitle", "Line"]
     },
     "targets": []
@@ -1302,11 +1316,13 @@
         "PrimaryActions/button",
         "PrimaryActions/handBack",
         "PrimaryActions/pause",
+        "PrimaryActions/reply",
+        "PauseButton",
         "SessionButton",
         "TaskLink"
       ],
       "布局与操纵": ["ProjectPicker", "ArrangementPicker"],
-      "状态与统计": ["ProjectTag", "StatusMark"],
+      "状态与统计": ["ProjectTag", "StatusMark", "BusyNote"],
       "内容与专用绘制": ["Criteria"]
     },
     "targets": []
@@ -2400,6 +2416,7 @@
         "PinIcon",
         "PinOffIcon",
         "PlayIcon",
+        "PauseIcon",
         "PlugIcon",
         "PlusIcon",
         "ProjectGlyph",

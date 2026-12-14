@@ -16,9 +16,15 @@ import {
   FolderGlyph,
   KanbanIcon,
   MessageCircleIcon,
+  PauseIcon,
   WorkflowIcon,
 } from "../../../shared/ui/icons.tsx";
-import { isStarted, statusText, type FollowUp } from "../followUps/state.ts";
+import {
+  canReply,
+  isStarted,
+  statusText,
+  type FollowUp,
+} from "../followUps/state.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
 import { SessionPicker } from "./SessionPicker.tsx";
 import {
@@ -45,27 +51,17 @@ function Elapsed({ since }: { readonly since: number }) {
       : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
 }
 
+/** 标题前的状态：在忙时转圈，其余是一枚标记。 */
 export function StatusMark({ item }: { readonly item: FollowUp }) {
-  if (item.pendingLook)
+  if (item.pendingLook || item.status === "running")
     return (
       <span
         role="status"
-        className="flex shrink-0 items-center gap-1.5 text-ui-caption text-ink-mute"
+        aria-label={statusText(item)}
+        {...hintTooltipProps(statusText(item))}
+        className="flex shrink-0 items-center self-center text-ink-mute"
       >
         <Spinner className="ui-icon-14" />
-        {statusText(item)}
-      </span>
-    );
-  if (item.status === "running")
-    return (
-      <span
-        role="status"
-        aria-label="运行中"
-        {...hintTooltipProps("运行中")}
-        className="flex shrink-0 items-center gap-1.5 text-ui-caption text-ink-mute tabular-nums"
-      >
-        <Spinner className="ui-icon-14" />
-        {item.startedAt ? <Elapsed since={item.startedAt} /> : null}
       </span>
     );
   const tone =
@@ -81,12 +77,26 @@ export function StatusMark({ item }: { readonly item: FollowUp }) {
             : "danger"
           : "neutral";
   return (
-    <span className="shrink-0">
+    <span className="flex shrink-0">
       <Badge tone={tone} compact>
         {statusText(item)}
       </Badge>
     </span>
   );
+}
+
+/** 在忙什么、多久了。 */
+export function BusyNote({ item }: { readonly item: FollowUp }) {
+  const text = item.pendingLook ? (
+    statusText(item)
+  ) : item.status === "running" && item.startedAt ? (
+    <Elapsed since={item.startedAt} />
+  ) : null;
+  return text ? (
+    <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
+      {text}
+    </span>
+  ) : null;
 }
 
 /** 完成标准逐条列出；limit 之外的只写还有几条。 */
@@ -120,8 +130,15 @@ export function Criteria({
 }
 
 /** 主操作：每种状态下人最可能要做的那一件事。 */
-export function PrimaryActions({ item }: { readonly item: FollowUp }) {
-  const { engine, openSession, workflows, overseer } = useSupervisor();
+export function PrimaryActions({
+  item,
+  isDetail = false,
+}: {
+  readonly item: FollowUp;
+  /** 详情里另有「暂停」；卡片上在忙时用图标，停着时不放。 */
+  readonly isDetail?: boolean;
+}) {
+  const { store, engine, openSession, workflows, overseer } = useSupervisor();
   const run = useRun();
   const isReadonly = useIsReadonly();
   const isOverseen = useStore(overseer.store, (state) => state.isOn);
@@ -130,13 +147,16 @@ export function PrimaryActions({ item }: { readonly item: FollowUp }) {
     action: () => Promise<unknown>,
     tone: "primary" | "secondary" = "primary",
     disabled = false,
+    hint?: string,
   ) => (
     <ActionButton
       key={label}
-      tone={tone}
+      // Supervisor 还在看时不用人管，只留入口。
+      tone={item.pendingLook ? "secondary" : tone}
       size="compact"
       type="button"
       disabled={disabled || isReadonly}
+      data-hint={hint}
       onClick={(event) => {
         event.stopPropagation();
         void run(action());
@@ -147,9 +167,25 @@ export function PrimaryActions({ item }: { readonly item: FollowUp }) {
   );
   const handBack = () =>
     isOverseen && item.isTakenOver && !item.run
-      ? button("交还", () => engine.handBack(item.id), "secondary")
+      ? button(
+          "交还",
+          () => engine.handBack(item.id),
+          "secondary",
+          false,
+          "你在会话里发过消息，Supervisor 让开了；交还后它接着跟进",
+        )
       : null;
-  const pause = () => button("暂停", () => engine.pause(item.id), "secondary");
+  const pause = () =>
+    isDetail ? button("暂停", () => engine.pause(item.id), "secondary") : null;
+  const reply = (label: string, tone: "primary" | "secondary") =>
+    button(
+      label,
+      () => {
+        store.setState({ replying: item.id });
+        return Promise.resolve();
+      },
+      tone,
+    );
   switch (item.status) {
     case "proposed":
       return button(
@@ -173,36 +209,40 @@ export function PrimaryActions({ item }: { readonly item: FollowUp }) {
         <>
           {handBack()}
           {pause()}
-          {(item.attention === "waiting" ||
-            item.attention === "stalled" ||
-            item.isStuck) &&
-          (session ?? workflowRun)
-            ? button(item.isAsking ? "去回答" : "去处理", () => {
-                if (session) return openSession(session);
-                openRun(workflows, workflowRun);
-                return Promise.resolve();
-              })
-            : button(item.attention === "unsent" ? "重新发送" : "重试", () =>
-                engine.retry(item.id),
-              )}
+          {canReply(item)
+            ? reply("回答", "primary")
+            : (item.attention === "waiting" ||
+                  item.attention === "stalled" ||
+                  item.isStuck) &&
+                (session ?? workflowRun)
+              ? button("去处理", () => {
+                  if (session) return openSession(session);
+                  openRun(workflows, workflowRun);
+                  return Promise.resolve();
+                })
+              : button(item.attention === "unsent" ? "重新发送" : "重试", () =>
+                  engine.retry(item.id),
+                )}
         </>
       );
     }
     case "review": {
-      const { session } = item;
       const isReported = item.result?.isReported === true;
-      // 没汇报就停下的，先看会话再决定算不算完成。
+      const complete = button(
+        "完成",
+        () => engine.complete(item.id),
+        isReported ? "primary" : "secondary",
+      );
+      // 没汇报就停下的，多半要再说一句；汇报了的多半可以验收。
       return (
         <>
           {handBack()}
-          {button(
-            "完成",
-            () => engine.complete(item.id),
-            isReported ? "primary" : "secondary",
-          )}
-          {!isReported &&
-            session &&
-            button("打开会话", () => openSession(session))}
+          {!isReported && complete}
+          {canReply(item) &&
+            (isReported
+              ? reply("继续改", "secondary")
+              : reply("回复", "primary"))}
+          {isReported && complete}
         </>
       );
     }
@@ -211,6 +251,30 @@ export function PrimaryActions({ item }: { readonly item: FollowUp }) {
     default:
       return null;
   }
+}
+
+/** 卡片上的暂停：只在会话或工作流正在跑时出现。 */
+export function PauseButton({ item }: { readonly item: FollowUp }) {
+  const { engine } = useSupervisor();
+  const run = useRun();
+  const isReadonly = useIsReadonly();
+  if (item.status !== "running") return null;
+  return (
+    <IconButton
+      iconSize="compact"
+      type="button"
+      aria-label="暂停"
+      {...hintTooltipProps("暂停")}
+      disabled={isReadonly}
+      onClick={(event) => {
+        event.stopPropagation();
+        void run(engine.pause(item.id));
+      }}
+      className={iconActionClass}
+    >
+      <PauseIcon className="ui-icon-14" />
+    </IconButton>
+  );
 }
 
 /** 打开工作流的这次运行；有会话在等人时直接到那个会话。 */
@@ -279,7 +343,7 @@ export function ProjectTag({ path }: { readonly path: string }) {
   const projects = useProjects();
   return (
     <span
-      className="inline-flex min-w-0 items-center gap-1 rounded-control bg-surface-hover px-1.5 py-0.5 text-ui-caption text-ink-soft"
+      className="inline-flex min-w-0 items-center gap-1 rounded-control bg-surface-hover px-1.5 py-0.5 text-ui-sm text-ink-soft"
       {...hintTooltipProps(path)}
     >
       <FolderGlyph

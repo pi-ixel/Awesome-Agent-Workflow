@@ -63,7 +63,7 @@ export function SessionAsk({
             event.preventDefault();
             ask();
           }}
-          className={`${fieldSurfaceClass} min-h-7 flex-1 px-2 text-ui-sm`}
+          className={`${fieldSurfaceClass} min-h-7 flex-1 px-2 text-ui-caption`}
         />
         <IconButton
           iconSize="compact"
@@ -80,10 +80,10 @@ export function SessionAsk({
         <div
           role="status"
           aria-label="回答"
-          className="flex items-start gap-1 text-ui-sm"
+          className="flex items-start gap-1 text-ui-caption"
         >
           <div className="min-w-0 flex-1">
-            <p className="text-ui-caption text-ink-mute [overflow-wrap:anywhere]">
+            <p className="text-ui-sm text-ink-mute [overflow-wrap:anywhere]">
               {asked.question}
             </p>
             {isAsking ? (
@@ -96,7 +96,7 @@ export function SessionAsk({
                   {asked.answer}
                 </p>
                 {asked.source === "record" && (
-                  <p className="mt-0.5 text-ui-caption text-ink-mute">
+                  <p className="mt-0.5 text-ui-sm text-ink-mute">
                     来自会话记录 · {asked.note}
                   </p>
                 )}

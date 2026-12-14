@@ -363,7 +363,9 @@ test("主动跟进：开关和次数，看过的说明写在卡片上，接手�
   await page.goto("/tests/visual/supervisorFixture.html");
   const toggle = page.getByRole("switch", { name: "主动跟进" });
   await expect(toggle).not.toBeChecked();
-  await expect(page.getByLabel("每天最多看几次")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "主动跟进设置" })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole("button", { name: "交还" })).toHaveCount(0);
 
   for (const theme of ["warm", "dark"]) {
@@ -371,11 +373,12 @@ test("主动跟进：开关和次数，看过的说明写在卡片上，接手�
       `/tests/visual/supervisorFixture.html?overseen&theme=${theme}`,
     );
     await expect(toggle).toBeChecked();
-    await expect(page.getByText("今天 4 /")).toBeVisible();
     const active = page.getByRole("region", { name: "进行中" });
     await expect(
-      active.locator('[data-follow-up="stopped"]').getByRole("status"),
-    ).toHaveText("Supervisor 在看");
+      active
+        .locator('[data-follow-up="stopped"]')
+        .getByRole("status", { name: "Supervisor 在看" }),
+    ).toBeVisible();
     await expect(
       page.locator('[data-follow-up="review"]').getByText(/三条完成标准/),
     ).toBeVisible();
@@ -383,6 +386,13 @@ test("主动跟进：开关和次数，看过的说明写在卡片上，接手�
       page.locator('[data-follow-up="fail"]').getByText("没有动静"),
     ).toBeVisible();
     await shoot(page, `oversight-${theme}`);
+    await page.getByRole("button", { name: "主动跟进设置" }).click();
+    const settings = page.getByRole("group", { name: "主动跟进设置" });
+    await expect(settings.getByText("今天 4 次")).toBeVisible();
+    await shoot(page, `oversight-settings-${theme}`);
+    await settings.getByRole("button", { name: "10", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
   }
   const taken = page.locator('[data-follow-up="run"]');
   await taken.getByRole("button", { name: "交还" }).click();
@@ -398,6 +408,43 @@ test("主动跟进：开关和次数，看过的说明写在卡片上，接手�
   expect(await page.evaluate(() => window.supervisorFixture.opened)).toContain(
     "l-review",
   );
+});
+
+test("在卡片上回会话：带出拟好的回答，详情里接着写，验收不满意能要求继续改", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(url("overseen&theme=dark"));
+  const ask = page.locator('[data-follow-up="ask"]');
+  await ask.getByRole("button", { name: "回答" }).click();
+  const answer = page.getByRole("textbox", { name: "回答", exact: true });
+  await expect(answer).toBeFocused();
+  await expect(answer).toHaveValue("打 85 折");
+  await shoot(page, "reply-card");
+  await answer.fill("打 88 折");
+  await ask.getByRole("button", { name: "加铂金会员折扣" }).click();
+  const detail = page.getByRole("dialog", { name: "跟进项详情" });
+  const inDetail = detail.getByRole("textbox", { name: "回答", exact: true });
+  await expect(inDetail).toHaveValue("打 88 折");
+  await shoot(page, "reply-detail");
+  // Esc 只收起输入框。
+  await inDetail.press("Escape");
+  await expect(inDetail).toHaveCount(0);
+  await expect(detail).toBeVisible();
+  await detail.getByRole("button", { name: "回答" }).click();
+  await inDetail.press("Enter");
+  await expect(ask).toHaveAttribute("data-status", "running");
+  await expect(detail.getByText("回答：打 88 折")).toBeVisible();
+  await detail.getByRole("button", { name: "关闭" }).click();
+
+  const review = page.locator('[data-follow-up="review"]');
+  await review.getByRole("button", { name: "继续改" }).click();
+  const more = review.getByRole("textbox", { name: "回复" });
+  await expect(review.getByRole("button", { name: "发送" })).toBeDisabled();
+  await more.fill("卸载后的残留目录也要测");
+  await shoot(page, "reply-review");
+  await review.getByRole("button", { name: "发送" }).click();
+  await expect(review).toHaveAttribute("data-status", "running");
 });
 
 test("主动跟进：窄窗口不横向溢出", async ({ page }) => {

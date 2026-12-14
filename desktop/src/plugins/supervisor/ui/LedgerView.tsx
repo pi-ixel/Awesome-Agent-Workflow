@@ -51,7 +51,7 @@ export function PendingPermissions() {
           <div className="text-ui-base leading-snug font-semibold text-ink [overflow-wrap:anywhere]">
             {item.action}
           </div>
-          <div className="text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
+          <div className="text-ui-caption text-ink-soft [overflow-wrap:anywhere]">
             {item.reason}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -85,7 +85,7 @@ export function PendingPermissions() {
 
 const Scope = ({ project }: { readonly project: string | null }) =>
   project === null ? (
-    <span className="text-ui-caption text-ink-mute">不限项目</span>
+    <span className="text-ui-sm text-ink-mute">不限项目</span>
   ) : (
     <ProjectTag path={project} />
   );
@@ -148,7 +148,9 @@ export function LedgerView({ actions }: { readonly actions: ReactNode }) {
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
         <Permissions />
         <div className="mt-6 mb-2 flex min-h-8 items-center justify-between gap-2">
-          <h3 className="text-ui-sm font-medium text-ink-soft">做过的事</h3>
+          <h3 className="text-ui-caption font-medium text-ink-soft">
+            做过的事
+          </h3>
           <SegmentedControl
             groupLabel="显示哪些记录"
             value={filter}
@@ -216,7 +218,7 @@ function Permissions() {
   return (
     <section aria-label="已允许">
       <div className="mb-1 flex min-h-8 items-center justify-between">
-        <h3 className="text-ui-sm font-medium text-ink-soft">
+        <h3 className="text-ui-caption font-medium text-ink-soft">
           已允许
           <span className="ml-1.5 font-normal text-ink-mute tabular-nums">
             {usable.length}
@@ -248,7 +250,7 @@ function Permissions() {
             placeholder="例如：运行测试"
             value={action}
             onChange={(event) => setAction(event.target.value)}
-            className={`${fieldSurfaceClass} min-h-8 min-w-48 flex-1 px-2.5 text-ui-sm`}
+            className={`${fieldSurfaceClass} min-h-8 min-w-48 flex-1 px-2.5 text-ui-caption`}
           />
           <Listbox
             label="限于哪个项目"
@@ -276,7 +278,7 @@ function Permissions() {
               key={item.id}
               className="group flex min-h-10 items-center gap-2 px-3.5 py-1.5"
             >
-              <span className="min-w-0 flex-1 text-ui-sm text-ink [overflow-wrap:anywhere]">
+              <span className="min-w-0 flex-1 text-ui-caption text-ink [overflow-wrap:anywhere]">
                 {item.action}
               </span>
               {item.isOnce && <Badge compact>只这一次</Badge>}
@@ -292,7 +294,7 @@ function Permissions() {
           ))}
         </ul>
       ) : (
-        !isAdding && <p className="text-ui-sm text-ink-mute">无</p>
+        !isAdding && <p className="text-ui-caption text-ink-mute">无</p>
       )}
     </section>
   );
@@ -304,8 +306,8 @@ function GroupCard({ group }: { readonly group: Group }) {
   const isRegistered = records.some(({ source }) => source === "self");
   return (
     <li className="rounded-popover border border-line bg-surface px-3.5 py-2.5">
-      <div className="flex items-baseline gap-2 text-ui-sm">
-        <span className="shrink-0 text-ui-caption text-ink-mute tabular-nums">
+      <div className="flex items-baseline gap-2 text-ui-caption">
+        <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
           {timeText(first.at)}
         </span>
         <span
@@ -359,14 +361,14 @@ function RecordRow({
           )}
           {record.status === "started" && <Badge compact>没有结果</Badge>}
           {changesFiles(record) && !isRegistered && (
-            <Badge compact tone="warn">
+            <Badge compact tone="warn" title="改了文件，但没有在账本里写明依据">
               没有登记
             </Badge>
           )}
         </span>
       }
     >
-      <dl className="mb-2 flex flex-col gap-1.5 text-ui-sm">
+      <dl className="mb-2 flex flex-col gap-1.5 text-ui-caption">
         <Detail label="时间">
           {new Date(record.at).toLocaleString("zh-CN", { hour12: false })}
         </Detail>
@@ -383,7 +385,7 @@ function RecordRow({
         ))}
         {record.input && record.input !== "{}" && !changes.length && (
           <Detail label="内容">
-            <code className="text-ui-caption">{record.input}</code>
+            <Input raw={record.input} />
           </Detail>
         )}
         {record.output && !changes.length && (
@@ -393,6 +395,29 @@ function RecordRow({
         )}
       </dl>
     </Disclosure>
+  );
+}
+
+/** 工具收到的内容：只有一项时直接写值，多项时逐项列出。 */
+function Input({ raw }: { readonly raw: string }) {
+  let fields: readonly (readonly [string, unknown])[] = [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value === "object" && value !== null && !Array.isArray(value))
+      fields = Object.entries(value);
+  } catch {
+    // 太长被截断的，照原样显示。
+  }
+  const show = (value: unknown) =>
+    typeof value === "string" ? value : JSON.stringify(value);
+  return (
+    <code className="block max-h-48 overflow-y-auto whitespace-pre-wrap text-ui-sm">
+      {!fields.length
+        ? raw
+        : fields.length === 1
+          ? show(fields[0]![1])
+          : fields.map(([name, value]) => `${name}：${show(value)}`).join("\n")}
+    </code>
   );
 }
 

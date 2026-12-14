@@ -16,7 +16,6 @@ import { useAnchoredPopover } from "../../../shared/ui/controls/useAnchoredPopov
 import {
   ChevronDownIcon,
   CircleHelpIcon,
-  CornerDownRightIcon,
   ForkArrowIcon,
   MessageCircleIcon,
   MessageCirclePlusIcon,
@@ -134,7 +133,7 @@ export function SessionPicker({
               : "换一种安排",
         )}
         onClick={() => setOpen(!isOpen)}
-        className={`items-center gap-1 ${isField ? "min-h-7 border border-line-strong bg-surface px-2.5 py-1 text-ui-sm text-ink enabled:hover:border-ink-faint" : "min-h-6 px-1.5 text-ui-caption text-ink-soft enabled:hover:bg-surface-hover enabled:hover:text-ink"}`}
+        className={`items-center gap-1 ${isField ? "min-h-7 border border-line-strong bg-surface px-2.5 py-1 text-ui-caption text-ink enabled:hover:border-ink-faint" : "min-h-6 px-1.5 text-ui-sm text-ink-soft enabled:hover:bg-surface-hover enabled:hover:text-ink"}`}
       >
         <Icon className="ui-icon-12 shrink-0 text-ink-mute" />
         <span className="min-w-0 truncate">
@@ -225,11 +224,11 @@ function WorkflowChoices({
                 onClick={() => onChoose({ id: workflowId, entry, name })}
                 className="flex-col !gap-0.5"
               >
-                <span className="w-full truncate text-ui-sm text-ink">
+                <span className="w-full truncate text-ui-caption text-ink">
                   {name}
                 </span>
                 {description && (
-                  <span className="line-clamp-2 text-ui-caption text-ink-mute">
+                  <span className="line-clamp-2 text-ui-sm text-ink-mute">
                     {description}
                   </span>
                 )}
@@ -294,58 +293,66 @@ function SessionChoices({
         className="my-1.5 shrink-0"
         inputProps={{ ref: searchRef }}
       />
-      {error ? (
-        <p role="alert" className="px-2 py-3 text-ui-sm text-danger-ink">
-          {error}
-        </p>
-      ) : !sessions ? (
-        <p role="status" aria-label="正在查找" className="px-2 py-3">
-          <Spinner className="ui-icon-14" />
-        </p>
-      ) : !sessions.length ? (
-        <p className="px-2 py-3 text-ui-sm text-ink-mute">没有找到会话</p>
-      ) : (
-        <ul aria-label="会话" className="flex min-h-0 flex-col overflow-y-auto">
-          {sessions.map((session, index) => (
-            <li key={`${session.agentId}:${session.sessionId}`}>
-              {session.run &&
-                session.run.title !== sessions[index - 1]?.run?.title && (
-                  <div className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-ui-caption text-ink-mute">
-                    <WorkflowIcon className="ui-icon-12 shrink-0" />
-                    <span className="min-w-0 truncate">
-                      {session.run.title}
-                    </span>
-                  </div>
-                )}
-              <Choice
-                session={session}
-                isSelected={
-                  session.sessionId === value?.sessionId && !value?.isFork
-                }
-                isForkSelected={
-                  session.sessionId === value?.sessionId &&
-                  value.isFork === true
-                }
-                hasProject={project === null}
-                isAsking={asking === session.sessionId}
-                onAsk={() =>
-                  setAsking(
-                    asking === session.sessionId ? "" : session.sessionId,
-                  )
-                }
-                onChoose={(isFork) => onChoose(toArranged(session, isFork))}
-              />
-              {asking === session.sessionId && (
-                <SessionAsk
-                  session={toArranged(session)}
-                  followUpId={exceptId ?? null}
-                  references={references}
+      {/* 高度一开始就留好：查到结果时弹窗不跳动，放不下就往上展开。 */}
+      <div className="flex min-h-44 flex-col">
+        {error ? (
+          <p role="alert" className="px-2 py-3 text-ui-caption text-danger-ink">
+            {error}
+          </p>
+        ) : !sessions ? (
+          <p role="status" aria-label="正在查找" className="px-2 py-3">
+            <Spinner className="ui-icon-14" />
+          </p>
+        ) : !sessions.length ? (
+          <p className="px-2 py-3 text-ui-caption text-ink-mute">
+            没有找到会话
+          </p>
+        ) : (
+          <ul
+            aria-label="会话"
+            className="flex min-h-0 flex-col overflow-y-auto"
+          >
+            {sessions.map((session, index) => (
+              <li key={`${session.agentId}:${session.sessionId}`}>
+                {session.run &&
+                  session.run.title !== sessions[index - 1]?.run?.title && (
+                    <div className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-ui-sm text-ink-mute">
+                      <WorkflowIcon className="ui-icon-12 shrink-0" />
+                      <span className="min-w-0 truncate">
+                        {session.run.title}
+                      </span>
+                    </div>
+                  )}
+                <Choice
+                  session={session}
+                  isSelected={
+                    session.sessionId === value?.sessionId && !value?.isFork
+                  }
+                  isForkSelected={
+                    session.sessionId === value?.sessionId &&
+                    value.isFork === true
+                  }
+                  hasProject={project === null}
+                  isAsking={asking === session.sessionId}
+                  onAsk={() =>
+                    setAsking(
+                      asking === session.sessionId ? "" : session.sessionId,
+                    )
+                  }
+                  onChoose={(isFork) => onChoose(toArranged(session, isFork))}
                 />
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+                {asking === session.sessionId && (
+                  <SessionAsk
+                    session={toArranged(session)}
+                    followUpId={exceptId ?? null}
+                    references={references}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </>
   );
 }
@@ -364,7 +371,8 @@ function byRun(
   return [...groups.values()].flat();
 }
 
-const rowActionClass = `mt-0.5 flex shrink-0 items-center justify-center rounded-control text-ink-mute ${keyboardFocusClass}`;
+/** 平时只看会话本身；指到或聚焦这一行时才露出操作。 */
+const rowActionClass = `mt-0.5 flex opacity-0 group-focus-within/session:opacity-100 group-hover/session:opacity-100 aria-expanded:opacity-100 aria-pressed:opacity-100 shrink-0 items-center justify-center rounded-control text-ink-mute ${keyboardFocusClass}`;
 
 function Choice({
   session,
@@ -393,7 +401,7 @@ function Choice({
     ...sessionFacts(session),
   ];
   return (
-    <div className="flex items-start gap-1">
+    <div className="group/session flex items-start gap-1">
       <NavigationRow
         layout="choice"
         aria-pressed={isSelected}
@@ -404,21 +412,21 @@ function Choice({
         className={`flex-col !gap-0.5 ${blocked ? "cursor-not-allowed" : ""}`}
       >
         <span
-          className={`flex w-full min-w-0 items-baseline gap-2 text-ui-sm ${blocked ? "text-ink-mute" : "text-ink"}`}
+          className={`flex w-full min-w-0 items-baseline gap-2 text-ui-caption ${blocked ? "text-ink-mute" : "text-ink"}`}
         >
           <span className="min-w-0 truncate">{session.title}</span>
           {session.run && (
-            <span className="shrink-0 text-ui-caption text-ink-mute">
+            <span className="shrink-0 text-ui-sm text-ink-mute">
               {session.run.step}
             </span>
           )}
         </span>
         {session.snippet && (
-          <span className="line-clamp-2 text-ui-caption text-ink-soft [overflow-wrap:anywhere]">
+          <span className="line-clamp-2 text-ui-sm text-ink-soft [overflow-wrap:anywhere]">
             {session.snippet}
           </span>
         )}
-        <span className="text-ui-caption text-ink-mute tabular-nums">
+        <span className="text-ui-sm text-ink-mute tabular-nums">
           {blocked && <span className="text-ink-soft">{blocked}</span>}
           {blocked && facts.length > 0 && " · "}
           {facts.join(" · ")}
@@ -443,7 +451,7 @@ function Choice({
         onClick={() => {
           if (!forkBlocked) onChoose(true);
         }}
-        className={`${rowActionClass} ${forkBlocked ? "cursor-not-allowed opacity-50" : "hover:bg-surface-hover hover:text-ink"} ${isForkSelected ? `${rowSelectedClass} text-ink` : ""}`}
+        className={`${rowActionClass} ${forkBlocked ? "cursor-not-allowed text-ink-faint" : "hover:bg-surface-hover hover:text-ink"} ${isForkSelected ? `${rowSelectedClass} text-ink` : ""}`}
       >
         <ForkArrowIcon className="ui-icon-14" />
       </IconButton>
@@ -454,7 +462,7 @@ function Choice({
         onClick={() => void run(openArranged(session))}
         className={`${rowActionClass} hover:bg-surface-hover hover:text-ink`}
       >
-        <CornerDownRightIcon className="ui-icon-14" />
+        <MessageCircleIcon className="ui-icon-14" />
       </IconButton>
     </div>
   );

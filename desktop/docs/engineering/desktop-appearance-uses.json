@@ -169,6 +169,7 @@
     "FollowUpDetail/textField · <textarea>"
   ],
   "plugins/supervisor/ui/LedgerView.tsx": ["Permissions · <input>"],
+  "plugins/supervisor/ui/ReplyForm.tsx": ["ReplyForm · <textarea>"],
   "plugins/supervisor/ui/SessionAsk.tsx": ["SessionAsk · <input>"],
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"

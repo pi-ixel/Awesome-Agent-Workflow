@@ -6,27 +6,30 @@ import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
+import { ActionButton } from "../../../shared/ui/controls.tsx";
 import {
-  ActionButton,
-  Listbox,
-  ToggleSwitch,
-} from "../../../shared/ui/controls.tsx";
-import { BotIcon, MessageCircleIcon } from "../../../shared/ui/icons.tsx";
+  BotIcon,
+  MessageCircleIcon,
+  PlusIcon,
+} from "../../../shared/ui/icons.tsx";
 import {
   groupOf,
   sameProject,
   type FollowUp,
   type FollowUpFilter,
 } from "../followUps/state.ts";
-import { dailyLimits, usedToday } from "../oversight/overseer.ts";
 import { useProjects, useSummary, useSupervisor } from "./supervisorHooks.ts";
 import { FollowUpDetail } from "./FollowUpDetail.tsx";
 import { LedgerView, PendingPermissions } from "./LedgerView.tsx";
+import { OversightControl } from "./OversightControl.tsx";
+import { ReplyForm, useIsReplying } from "./ReplyForm.tsx";
 import { SchedulesView } from "./SchedulesView.tsx";
 import {
   ArrangementPicker,
+  BusyNote,
   Criteria,
   DropButton,
+  PauseButton,
   PrimaryActions,
   ProjectPicker,
   ProjectTag,
@@ -159,8 +162,19 @@ export function SupervisorWorkspace() {
               <EmptyState
                 icon={<BotIcon />}
                 title="没有跟进项"
-                description="在对话里说一件要做的事，或新建跟进项"
+                description="在对话里说一件要做的事，或自己新建"
                 className="pt-20"
+                action={
+                  <ActionButton
+                    tone="secondary"
+                    size="compact"
+                    type="button"
+                    leadingIcon={<PlusIcon className="ui-icon-14" />}
+                    onClick={() => store.setState({ detail: "new" })}
+                  >
+                    新建
+                  </ActionButton>
+                }
               />
             )}
             {groups.map(({ kind, list }) =>
@@ -218,41 +232,6 @@ export function SupervisorWorkspace() {
   );
 }
 
-/** 主动跟进：开关，以及今天看了几次、每天最多几次。 */
-function OversightControl() {
-  const { overseer } = useSupervisor();
-  const state = useStore(overseer.store);
-  const used = usedToday(state);
-  return (
-    <div className="flex flex-wrap items-center justify-end gap-2 text-ui-sm text-ink-soft">
-      {state.isOn && (
-        <span className="flex items-center gap-1 tabular-nums">
-          <span className={used >= state.dailyLimit ? "text-warn" : undefined}>
-            今天 {used} /
-          </span>
-          <Listbox
-            label="每天最多看几次"
-            value={String(state.dailyLimit)}
-            options={dailyLimits.map((value) => ({
-              value: String(value),
-              label: `${value} 次`,
-            }))}
-            onChange={(value) => overseer.setDailyLimit(Number(value))}
-          />
-        </span>
-      )}
-      <span data-hint="会话停下、出错或很久没动静时，Supervisor 先看一眼：能接着做的让会话接着做，需要你的再叫你">
-        主动跟进
-      </span>
-      <ToggleSwitch
-        label="主动跟进"
-        checked={state.isOn}
-        onChange={overseer.setOn}
-      />
-    </div>
-  );
-}
-
 function GroupTitle({
   label,
   count,
@@ -261,7 +240,7 @@ function GroupTitle({
   readonly count: number;
 }) {
   return (
-    <span className="text-ui-sm font-medium text-ink-soft">
+    <span className="text-ui-caption font-medium text-ink-soft">
       {label}
       <span className="ml-1.5 font-normal text-ink-mute tabular-nums">
         {count}
@@ -276,86 +255,124 @@ function FollowUpCard({ item }: { readonly item: FollowUp }) {
     store,
     (state) => state.highlighted === item.id,
   );
+  const isReplying = useIsReplying(item);
   const summary = useSummary(item);
   const open = () => store.setState({ detail: item.id });
+  // 不用人动手的收成两行，把地方留给要处理的。
+  const isCompact = groupOf(item) !== "need";
+  const isProposed = item.status === "proposed";
+  const meta = (
+    <>
+      {item.project ? (
+        <ProjectTag path={item.project} />
+      ) : item.status === "done" ? null : (
+        <ProjectPicker item={item} />
+      )}
+      <ArrangementPicker item={item} />
+      {item.taskId && <TaskLink taskId={item.taskId} />}
+    </>
+  );
   return (
     <li
       data-follow-up={item.id}
       data-status={item.status}
       onClick={open}
-      className={`group flex cursor-pointer flex-col gap-1.5 rounded-popover border bg-surface px-3.5 py-3 transition-[border-color,box-shadow] ${isHighlighted ? "border-focus-ring ring-1 ring-focus-ring/40" : "border-line hover:border-line-strong"}`}
+      className={`group flex cursor-pointer flex-col gap-1.5 rounded-popover border bg-surface px-3.5 transition-[border-color,box-shadow] ${isCompact ? "py-2" : "py-3"} ${isHighlighted ? "border-focus-ring ring-1 ring-focus-ring/40" : "border-line hover:border-line-strong"}`}
     >
-      <div className="flex min-h-6 items-start gap-2">
-        <NavigationRow
-          layout="compound"
-          onClick={(event) => {
-            event.stopPropagation();
-            open();
-          }}
-          className={`text-ui-base leading-snug font-semibold [overflow-wrap:anywhere] ${item.status === "done" ? "text-ink-mute" : "text-ink"}`}
-        >
-          {item.title}
-        </NavigationRow>
-        <div className="-mt-0.5 -mr-1.5 flex shrink-0 items-center">
+      <div className="flex min-h-7 items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          {/* 标记对齐标题第一行；太窄时标题整行换到下面。 */}
+          <div className="flex min-w-0 flex-[1_1_10rem] flex-wrap items-start gap-x-2">
+            <div className="flex min-h-7 items-center">
+              <StatusMark item={item} />
+            </div>
+            <NavigationRow
+              layout="compound"
+              onClick={(event) => {
+                event.stopPropagation();
+                open();
+              }}
+              className={`flex-[1_1_6rem] !py-1 text-ui-base leading-snug [overflow-wrap:anywhere] ${isCompact ? "font-medium" : "font-semibold"} ${item.status === "done" ? "text-ink-soft" : "text-ink"}`}
+            >
+              {item.title}
+            </NavigationRow>
+          </div>
+          {isCompact && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <BusyNote item={item} />
+              {meta}
+              {!isReplying && <PrimaryActions item={item} />}
+            </div>
+          )}
+        </div>
+        <div className="-mr-1.5 flex min-h-7 shrink-0 items-center">
+          <PauseButton item={item} />
           <SessionButton item={item} />
           <DropButton item={item} />
         </div>
       </div>
-      <dl className="flex flex-col gap-1 text-ui-sm leading-snug text-ink-soft">
-        {item.status === "proposed" && item.note && (
-          <Line label="原因">{item.note}</Line>
-        )}
+      <dl className="flex flex-col gap-1 text-ui-caption leading-snug text-ink-soft empty:hidden">
+        {isProposed && item.note && <Line label="原因">{item.note}</Line>}
         {summary.text && (
-          <Line label={summary.label} isFull={item.status === "proposed"}>
+          <Line label={summary.label} lines={isCompact && !isReplying ? 1 : 6}>
             {summary.text}
           </Line>
         )}
-        {item.status === "proposed" && item.criteria && (
-          <Line label="完成标准" isFull>
+        {isProposed && item.criteria && (
+          <Line label="完成标准" lines={6}>
             <Criteria text={item.criteria} limit={4} />
           </Line>
         )}
-        {item.status === "review" && item.result?.evidence && (
+        {item.status === "review" && !isCompact && item.result?.evidence && (
           <Line label="证据">{item.result.evidence}</Line>
         )}
         {item.advice && (
-          <Line label="建议" isFull>
+          <Line label="建议" lines={6} isStrong>
             {item.advice}
           </Line>
         )}
       </dl>
-      <div className="mt-1 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1.5">
-        <StatusMark item={item} />
-        {item.project ? (
-          <ProjectTag path={item.project} />
-        ) : item.status === "done" ? null : (
-          <ProjectPicker item={item} />
-        )}
-        <ArrangementPicker item={item} />
-        {item.taskId && <TaskLink taskId={item.taskId} />}
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <PrimaryActions item={item} />
+      {isReplying ? (
+        <div className="mt-1">
+          <ReplyForm key={item.note} item={item} />
         </div>
-      </div>
+      ) : (
+        !isCompact && (
+          <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1.5">
+            {meta}
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <PrimaryActions item={item} />
+            </div>
+          </div>
+        )
+      )}
     </li>
   );
 }
 
+const clampClass = {
+  1: "line-clamp-1",
+  2: "line-clamp-2",
+  6: "line-clamp-6",
+} as const;
+
 function Line({
   label,
-  isFull = false,
+  lines = 2,
+  isStrong = false,
   children,
 }: {
   readonly label: string;
-  /** 要人确认的内容尽量完整显示；其余只留两行。 */
-  readonly isFull?: boolean;
+  /** 要人判断的内容尽量完整显示。 */
+  readonly lines?: keyof typeof clampClass;
+  readonly isStrong?: boolean;
   readonly children: ReactNode;
 }) {
   return (
     <div className="flex gap-2">
       <dt className="w-[4em] shrink-0 text-ink-mute">{label}</dt>
       <dd
-        className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${isFull ? "line-clamp-6" : "line-clamp-2"}`}
+        className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${clampClass[lines]} ${isStrong ? "text-ink" : ""}`}
       >
         {children}
       </dd>

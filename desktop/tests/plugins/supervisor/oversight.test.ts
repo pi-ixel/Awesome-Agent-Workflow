@@ -153,6 +153,56 @@ describe("什么时候看", () => {
   });
 });
 
+describe("在跟进项上回会话", () => {
+  it("要求继续改：发到原会话，算介入，之后照常由 Supervisor 跟进", async () => {
+    const { test, id } = await stopped();
+    await test.decide("ask_user", "可以验收");
+    test.looks[0]!.finish("好");
+    await settle();
+    await test.engine.reply(id, "  卸载也要测 ");
+    await settle();
+    expect(test.sent.at(-1)).toMatchObject({ sessionId: "s-1" });
+    expect(test.sent.at(-1)!.text).toContain("卸载也要测");
+    const item = test.item(id);
+    expect(item).toMatchObject({ status: "running" });
+    expect(item.advice).toBeUndefined();
+    expect(item.isTakenOver).toBeUndefined();
+    expect(item.rounds).toBeUndefined();
+    expect(item.trace.at(-1)).toMatchObject({
+      kind: "user",
+      text: "要求继续改：卸载也要测",
+      isIntervention: true,
+    });
+    await expect(test.engine.reply(id, "再改")).rejects.toThrow("没有发出");
+    test.emit("s-1", ended("completed"));
+    await settle();
+    expect(test.looks).toHaveLength(2);
+  });
+
+  it("回答问题不算介入；拟好的回答只在提问时留下，回答后清掉", async () => {
+    const test = createHarness({ oversight: on() });
+    const id = await test.begin("加折扣");
+    await test.engine.report(id, { kind: "question", text: "打几折？" });
+    test.emit("s-1", ended("completed"));
+    await settle();
+    await test.decide("ask_user", "建议 85 折", "打 85 折");
+    expect(test.item(id)).toMatchObject({ suggestedReply: "打 85 折" });
+    expect(createHarness({ saved: test.saved() }).item(id)).toMatchObject({
+      suggestedReply: "打 85 折",
+    });
+    await test.engine.reply(id, "打 88 折");
+    await settle();
+    const item = test.item(id);
+    expect(item.suggestedReply).toBeUndefined();
+    expect(item.trace.at(-1)).toMatchObject({ text: "回答：打 88 折" });
+    expect(item.trace.at(-1)!.isIntervention).toBeUndefined();
+
+    const done = await stopped();
+    await done.test.decide("ask_user", "可以验收", "好的");
+    expect(done.test.item(done.id).suggestedReply).toBeUndefined();
+  });
+});
+
 describe("看完做什么", () => {
   it("让会话接着做：在原会话里发，不算人插手，最多连续两次", async () => {
     const { test, id } = await stopped();

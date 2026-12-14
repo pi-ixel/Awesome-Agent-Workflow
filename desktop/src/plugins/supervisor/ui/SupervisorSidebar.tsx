@@ -96,11 +96,11 @@ export function SupervisorSidebar() {
               <SidebarItemTitle>定时任务</SidebarItemTitle>
               {unread > 0 && (
                 <span
+                  role="img"
                   aria-label={`${unread} 个新结果`}
-                  className="shrink-0 text-ui-sm text-ink-mute tabular-nums"
-                >
-                  {unread}
-                </span>
+                  data-hint={`${unread} 个新结果`}
+                  className="size-1.5 shrink-0 rounded-pill bg-brand"
+                />
               )}
             </NavigationRow>
           </li>

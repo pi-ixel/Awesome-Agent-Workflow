@@ -939,6 +939,16 @@ export function PlayIcon(props: IconProps) {
   );
 }
 
+/** 暂停（Lucide pause）。 */
+export function PauseIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="14" y="4" width="4" height="16" rx="1" />
+      <rect x="6" y="4" width="4" height="16" rx="1" />
+    </Svg>
+  );
+}
+
 /** 取消归档（Lucide archive-restore）：箱盖 + 向上箭头。 */
 export function ArchiveRestoreIcon(props: IconProps) {
   return (

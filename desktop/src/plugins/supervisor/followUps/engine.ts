@@ -23,7 +23,9 @@ import type {
 import type { DelegatedRun } from "../../workflow/types.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
 import {
+  canReply,
   isStarted,
+  manualOrigin,
   maxRounds,
   planText,
   resultText,
@@ -132,7 +134,7 @@ const plain = (text: string) =>
   text.replace(/`/g, "").replace(/\*\*(.+?)\*\*/g, "$1");
 
 const reportGuide =
-  "这件事由 Supervisor 跟进。用户不看会话，靠你的汇报了解情况：弄清现状后，先用 follow_up_report 汇报一句打算怎么做（kind 为 progress），之后每完成一个阶段再汇报一句；做完或做不下去时，用它汇报结果和证据（kind 为 result），例如跑了哪些测试、结果如何；结果用一句话说做成了什么，证据用一两句话写依据，两边不重复，也不逐个列出改了哪些代码；和要求不一样或需要用户留意的，写在结果里。需要用户决定或补充才能继续时，把问题和选项汇报清楚（kind 为 question），然后停下等回复。目标里提到的东西在项目里找不到时，不要去项目外面翻找，直接汇报缺什么。没有这个工具时，在最后一条回复开头说明结果。";
+  "这件事由 Supervisor 跟进。用户不看会话，靠你的汇报了解情况：弄清现状后，先用 follow_up_report 汇报一句打算怎么做（kind 为 progress），之后每完成一个阶段再汇报一句；做完或做不下去时，用它汇报结果和证据（kind 为 result），例如跑了哪些测试、结果如何；结果用一句话说做成了什么，证据用一两句话写依据，两边不重复，也不逐个列出改了哪些代码；和要求不一样或需要用户留意的，写在结果里。需要用户决定或补充才能继续时，用一两句话把问题和选项汇报清楚（kind 为 question），然后停下等回复；只问用户才能定的，命名、写法之类自己定，写在结果里。目标里提到的东西在项目里找不到时，不要去项目外面翻找，直接汇报缺什么。没有这个工具时，在最后一条回复开头说明结果。";
 
 const arrangementGuide = ({ isFork, title }: ArrangedSession) =>
   isFork
@@ -194,12 +196,21 @@ const continueMessage = pluginMessage({
   folded: `刚才的执行中断了。先看已经做到哪一步，再接着做。\n\n${reportGuide}`,
 });
 
-const nudgeMessage = (text: string) =>
+interface Nudge {
+  readonly text: string;
+  readonly by: "supervisor" | "user";
+}
+
+const nudgeMessage = ({ text, by }: Nudge) =>
   pluginMessage({
     source: "supervisor",
     foldLabel: "汇报说明",
     visible: text,
-    folded: `这条由 Supervisor 发出，目标和完成标准不变。\n\n${reportGuide}`,
+    folded: `${
+      by === "user"
+        ? "这是用户在跟进项上写给你的，和原来的目标不一致时以这条为准。"
+        : "这条由 Supervisor 发出，目标和完成标准不变。"
+    }做完后汇报整件事的结果，不只写这次补的。\n\n${reportGuide}`,
   });
 
 /** 人处理过了：Supervisor 重新跟进，次数从头算。 */
@@ -219,8 +230,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   /** 内容还没发出：会话里此刻的动静不是这件事的。 */
   const preparing = new Set<string>();
   const settling = new Map<string, ReturnType<typeof setTimeout>>();
-  /** Supervisor 要发给会话的话，发出去为止。 */
-  const nudges = new Map<string, string>();
+  /** 要发给会话的话，发出去为止。 */
+  const nudges = new Map<string, Nudge>();
   /** 会话最近一次有动静的时间，以及这之后判断过几次“还在等”。 */
   const pulses = new Map<string, { at: number; waits: number }>();
 
@@ -251,7 +262,13 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       const [patch, ...trace] = next;
       // 状态一变，等着看的和之前的建议就过时了。
       const outdated =
-        "status" in patch ? { pendingLook: undefined, advice: undefined } : {};
+        "status" in patch
+          ? {
+              pendingLook: undefined,
+              advice: undefined,
+              suggestedReply: undefined,
+            }
+          : {};
       return items.map((other) =>
         other === item
           ? {
@@ -742,7 +759,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       ...(workflow ? { workflow } : {}),
       ...(draft.references?.length ? { references: draft.references } : {}),
       reason: draft.reason?.trim() ?? "",
-      origin: draft.origin?.trim() || "手动新建",
+      origin: draft.origin?.trim() || manualOrigin,
       taskId: draft.taskId ?? null,
       status: "proposed",
       note: "",
@@ -937,6 +954,23 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       ];
     });
 
+  /** 会话停着时回它一句，接着做；不算接手，Supervisor 照常跟进。 */
+  async function reply(id: string, input: string): Promise<void> {
+    const text = input.trim();
+    if (!text) throw new Error("请先写内容");
+    await dispatchIfRunning(id, (item, items) => {
+      if (!canReply(item)) throw new Error("会话已经在执行，这句没有发出");
+      nudges.set(id, { text, by: "user" });
+      const [patch] = admit(item, items, true, "继续");
+      return [
+        { ...patch, ...handedBack },
+        item.isAsking
+          ? entry("user", `回答：${text}`)
+          : entry("user", `要求继续改：${text}`, true),
+      ];
+    });
+  }
+
   function stopSession(item: FollowUp | undefined) {
     launches.delete(item?.id ?? "");
     if (item?.run) {
@@ -1094,7 +1128,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         throw new Error(
           `已经让它接着做过 ${rounds} 次，请选 ask_user 交给用户`,
         );
-      nudges.set(id, text);
+      nudges.set(id, { text, by: "supervisor" });
       const [patch] = admit(item, items, true, "继续");
       return [
         { ...patch, rounds: rounds + 1 },
@@ -1107,7 +1141,10 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   async function handOver(
     id: string,
     advice: string,
-    { failure }: { readonly failure?: string } = {},
+    {
+      failure,
+      suggestedReply,
+    }: { readonly failure?: string; readonly suggestedReply?: string } = {},
   ): Promise<void> {
     let isHanded = false;
     const said = clip(plain(advice), noteLimit);
@@ -1129,6 +1166,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
               : {}),
             pendingLook: undefined,
             advice: said || undefined,
+            suggestedReply:
+              (item.isAsking && said && suggestedReply?.trim()) || undefined,
           },
           ...(said
             ? [entry("supervisor", `Supervisor 看过：${said}`)]
@@ -1705,6 +1744,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   return {
     create,
     edit,
+    reply,
     start,
     pause,
     resume,

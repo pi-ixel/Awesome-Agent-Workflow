@@ -31,6 +31,9 @@ export type Attention =
 /** Supervisor 为什么要看一眼。 */
 export type LookReason = "stopped" | "asking" | "failed" | "stalled";
 
+/** 人自己新建、没有别的来由时写的。 */
+export const manualOrigin = "手动新建";
+
 /** 人没插手时，Supervisor 最多连续让会话接着做几次。 */
 export const maxRounds = 2;
 
@@ -150,6 +153,8 @@ export interface FollowUp {
   readonly pendingLook?: LookReason;
   /** Supervisor 看过之后给人的说明和建议。状态一变就作废。 */
   readonly advice?: string;
+  /** Supervisor 替人拟好的回答，人看过、改过后再发。和 advice 一起作废。 */
+  readonly suggestedReply?: string;
   /** Supervisor 已经连续让会话接着做了几次。 */
   readonly rounds?: number;
   /** 人在会话里接手了：Supervisor 不再插手，直到人交还。 */
@@ -261,6 +266,13 @@ export const planText = ({ arrangement, workflow }: Plan) =>
 /** 已经有会话或运行在做了：项目和安排不能再换。 */
 export const isStarted = (item: Pick<FollowUp, "session" | "run">) =>
   Boolean(item.session ?? item.run);
+
+/** 会话停着等人说话：不用打开会话就能回它。 */
+export const canReply = (item: FollowUp) =>
+  item.session !== undefined &&
+  !item.run &&
+  (item.status === "review" ||
+    (item.status === "attention" && item.isAsking === true));
 
 /** 待办关联的跟进项：先取没结束的，再取最近的。 */
 export function followUpOfTask(
@@ -447,6 +459,9 @@ function parseItem(value: unknown, index: number): FollowUp {
     ...(value.isSent === true ? { isSent: true } : {}),
     ...(pendingLook ? { pendingLook } : {}),
     ...(text(value.advice) ? { advice: text(value.advice) } : {}),
+    ...(text(value.suggestedReply)
+      ? { suggestedReply: text(value.suggestedReply) }
+      : {}),
     ...(time(value.rounds) ? { rounds: time(value.rounds) } : {}),
     ...(value.isTakenOver === true ? { isTakenOver: true } : {}),
     ...(look && lookId ? { look: { ...look, id: lookId } } : {}),
@@ -497,6 +512,7 @@ function interrupt(item: FollowUp, at: number): FollowUp {
     isAsking: undefined,
     pendingLook: undefined,
     advice: undefined,
+    suggestedReply: undefined,
     isInterrupted: true,
     // 内容还没发出时，记着的只是启动过程。
     note: item.isSent ? item.note : "",
@@ -532,6 +548,8 @@ export interface FollowUpState {
   readonly loadError: string;
   /** 刚建立的跟进项，短暂描边。 */
   readonly highlighted: string | null;
+  /** 正在写回复的那一条；卡片换了分组或打开详情时接着写。 */
+  readonly replying: string | null;
   readonly isChatOpen: boolean;
   readonly chatWidth?: number;
 }
@@ -585,6 +603,7 @@ export function createFollowUpStore(deps: FollowUpStoreDeps) {
     error: "",
     loadError,
     highlighted: null,
+    replying: null,
     isChatOpen: true,
   }));
   let queue: Promise<unknown> = Promise.resolve();

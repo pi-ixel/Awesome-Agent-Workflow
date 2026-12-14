@@ -173,6 +173,19 @@ export function AssistantPane({
         ? "不挂项目"
         : projects.name(filter.path);
 
+  const isNarrowed = validSelectedIds.length > 0 || filter.kind !== "all";
+  const openPicker = () => {
+    setPickerTab(
+      filter.kind === "project"
+        ? { kind: "project", path: filter.path }
+        : filter.kind === "none"
+          ? { kind: "none" }
+          : { kind: "all" },
+    );
+    setQuickBarOpen(false);
+    setMode("picker");
+  };
+
   const submit = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || starting) return;
@@ -310,6 +323,29 @@ export function AssistantPane({
                 <span>{starting ? "连接中…" : "处理中…"}</span>
               </span>
             )}
+            {mode === "chat" &&
+              !origin &&
+              target &&
+              quickActions.length > 0 && (
+                <ActionButton
+                  tone={quickBarOpen ? "secondary" : "ghost"}
+                  size="compact"
+                  aria-expanded={quickBarOpen}
+                  onClick={() => setQuickBarOpen((prev) => !prev)}
+                >
+                  快捷指令
+                </ActionButton>
+              )}
+            {mode === "chat" && !origin && !isNarrowed && (
+              <IconButton
+                iconSize="compact"
+                aria-label="指定任务"
+                data-hint="只针对指定的看板任务"
+                onClick={openPicker}
+              >
+                <ListFilterIcon className="ui-icon-14" />
+              </IconButton>
+            )}
             {mode === "chat" && (
               <IconButton
                 iconSize="compact"
@@ -379,10 +415,10 @@ export function AssistantPane({
           />
         ) : (
           <>
-            {/* 任务范围与快捷指令控制条（空态与对话态共用） */}
+            {/* 缩小了任务范围时才出现（空态与对话态共用） */}
             <div
-              hidden={origin !== null}
-              className={`${origin ? "hidden" : "flex"} shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-1.5 text-ui-xs`}
+              hidden={origin !== null || !isNarrowed}
+              className={`${origin || !isNarrowed ? "hidden" : "flex"} shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-1.5 text-ui-xs`}
             >
               <div className="flex min-w-0 items-center gap-1.5">
                 {validSelectedIds.length > 0 ? (
@@ -406,31 +442,11 @@ export function AssistantPane({
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                {target && quickActions.length > 0 && (
-                  <ActionButton
-                    tone={quickBarOpen ? "secondary" : "ghost"}
-                    size="compact"
-                    aria-expanded={quickBarOpen}
-                    onClick={() => setQuickBarOpen((prev) => !prev)}
-                  >
-                    快捷指令
-                  </ActionButton>
-                )}
                 <ActionButton
                   tone={validSelectedIds.length > 0 ? "secondary" : "ghost"}
                   size="compact"
                   leadingIcon={<ListFilterIcon className="ui-icon-12" />}
-                  onClick={() => {
-                    setPickerTab(
-                      filter.kind === "project"
-                        ? { kind: "project", path: filter.path }
-                        : filter.kind === "none"
-                          ? { kind: "none" }
-                          : { kind: "all" },
-                    );
-                    setQuickBarOpen(false);
-                    setMode("picker");
-                  }}
+                  onClick={openPicker}
                 >
                   {validSelectedIds.length > 0 ? "调整任务" : "指定任务"}
                 </ActionButton>
@@ -504,9 +520,6 @@ export function AssistantPane({
                     </>
                   ) : (
                     <div className="flex flex-col gap-3 pt-1">
-                      <p className="text-ui-sm leading-relaxed text-ink-mute">
-                        说一件要做的事，或整理看板任务、生成日报。
-                      </p>
                       <div className="flex flex-wrap gap-1.5">
                         {quickActions.map((item) => (
                           <ActionButton

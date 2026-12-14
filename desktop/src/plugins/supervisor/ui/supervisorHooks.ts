@@ -80,7 +80,11 @@ export function useSupervisor(): SupervisorUi {
 export const timeText = (at: number) => {
   const date = new Date(at);
   return date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString("zh-CN", { hour12: false })
+    ? date.toLocaleTimeString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
     : date.toLocaleString("zh-CN", {
         month: "numeric",
         day: "numeric",
