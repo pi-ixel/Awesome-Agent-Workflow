@@ -62,9 +62,17 @@ async function prepareSlides() {
   await writeFile(receipt, await digest());
 }
 
+// 缓存预热和正式构建都用同一套工作流体积优化，避免默认 release 配置放大安装包。
+const workflowEnv = ciRelease
+  ? {
+      ...sidecarEnv,
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "z",
+      CARGO_PROFILE_RELEASE_STRIP: "symbols",
+    }
+  : sidecarEnv;
 const tasks = [];
 if (!isWarmup || !hasWorkflow)
-  tasks.push(run(process.execPath, workflowArgs, { env: sidecarEnv }));
+  tasks.push(run(process.execPath, workflowArgs, { env: workflowEnv }));
 if (!isWarmup || !hasSlides) tasks.push(prepareSlides());
 if (!isWarmup || !hasOps) tasks.push(run(process.execPath, opsArgs));
 if (!isWarmup) {

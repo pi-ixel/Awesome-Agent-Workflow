@@ -1,39 +1,53 @@
+import { copyFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 
 const cwd = new URL("../src-tauri/", import.meta.url);
-const build = spawnSync(
-  "cargo",
-  [
-    "test",
-    "--locked",
-    "--lib",
-    "--target",
-    "x86_64-pc-windows-msvc",
-    "--no-run",
-    "--message-format=json-render-diagnostics",
-  ],
-  {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-    maxBuffer: 16 * 1024 * 1024,
-  },
-);
-if (build.error) throw build.error;
-if (build.status !== 0) process.exit(build.status ?? 1);
 
-const executable = build.stdout
-  .trim()
-  .split("\n")
-  .map((line) => JSON.parse(line))
-  .find(
-    (message) =>
-      message.reason === "compiler-artifact" &&
-      message.profile.test &&
-      message.executable,
-  )?.executable;
-if (!executable)
-  throw new Error("Cargo did not report the native test executable");
+const cached = fileURLToPath(
+  new URL("target/x86_64-pc-windows-msvc/debug/deps/desktop-ci-tests.exe", cwd),
+);
+function buildTests() {
+  const build = spawnSync(
+    "cargo",
+    [
+      "test",
+      "--locked",
+      "--lib",
+      "--target",
+      "x86_64-pc-windows-msvc",
+      "--no-run",
+      "--message-format=json-render-diagnostics",
+    ],
+    {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+  if (build.error) throw build.error;
+  if (build.status !== 0) process.exit(build.status ?? 1);
+
+  const executable = build.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .find(
+      (message) =>
+        message.reason === "compiler-artifact" &&
+        message.profile.test &&
+        message.executable,
+    )?.executable;
+  if (!executable)
+    throw new Error("Cargo did not report the native test executable");
+
+  // 保留 Cargo 产物的所在目录，子进程与夹具仍在相同目录运行。
+  if (process.env.GITHUB_ACTIONS === "true") copyFileSync(executable, cached);
+  return executable;
+}
+const executable =
+  process.env.AAW_NATIVE_TEST_CACHE_HIT === "true" ? cached : buildTests();
 
 // 慢用例只操作自己的子进程、临时目录或回环端口。各组独立进程并行，组内串行。
 const isolatedGroups = [

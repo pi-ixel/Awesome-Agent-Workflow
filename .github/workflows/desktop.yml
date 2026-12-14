@@ -14,6 +14,10 @@ on:
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
     inputs:
+      release_head:
+        description: 可选，基于 main 预构建的纯发版提交完整 SHA
+        type: string
+        required: false
       release_profile:
         description: Rust release profile for the unsigned candidate
         type: choice
@@ -51,44 +55,40 @@ jobs:
       contents: read
     outputs:
       release_only: ${{ steps.classify.outputs.release_only }}
+      prepared_head: ${{ steps.prepare.outputs.head }}
+      prepared_key: ${{ steps.prepare.outputs.key }}
+      version: ${{ steps.prebuild.outputs.version }}
       prebuild: ${{ steps.prebuild.outputs.needed }}
       release_run: ${{ steps.candidate.outputs.run_id }}
       release_artifact: ${{ steps.candidate.outputs.artifact_id }}
     steps:
       - name: Check out source
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: github.event_name != 'workflow_dispatch' || inputs.release_head != '' || github.ref == 'refs/heads/main'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '0' }}
           persist-credentials: false
 
-      # 只允许改发布说明，以及配置和锁文件里的版本号行（新旧版本号各只有一个）。
+      - name: Check release tag before reusing any package
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "desktop-v$(jq -er .version desktop/package.json)"
+          git merge-base --is-ancestor HEAD origin/main
+
+      # 新版本号和本版说明必须精确匹配。其余 PR 一律跑完整检查。
       - name: Detect release-only changes
         id: classify
         if: github.event_name == 'pull_request'
         shell: bash
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          semver='[0-9]+\.[0-9]+\.[0-9]+'
-          only=true
-          files=$(git diff --name-only "$BASE...$HEAD")
-          allowed='^desktop/(package\.json|package-lock\.json|src-tauri/tauri\.conf\.json|src-tauri/Cargo\.toml|src-tauri/Cargo\.lock|release-notes/[^/]+\.md)$'
-          if [ -z "$files" ] || grep -Evq "$allowed" <<<"$files"; then only=false; fi
-          if [ "$only" = true ]; then
-            changes=$(git diff -U0 "$BASE...$HEAD" -- desktop/package.json desktop/package-lock.json \
-              desktop/src-tauri/tauri.conf.json desktop/src-tauri/Cargo.toml desktop/src-tauri/Cargo.lock \
-              | grep -E '^[-+]' | grep -Ev '^(\+\+\+|---) ' || true)
-            if [ -n "$changes" ]; then
-              line="^[-+][[:space:]]*\"?version\"?[[:space:]]*[:=][[:space:]]*\"$semver\",?\$"
-              added=$(grep '^+' <<<"$changes" | grep -Eo "$semver" | sort -u | wc -l || true)
-              removed=$(grep '^-' <<<"$changes" | grep -Eo "$semver" | sort -u | wc -l || true)
-              if grep -Evq "$line" <<<"$changes" || [ "$added" -ne 1 ] || [ "$removed" -ne 1 ]; then
-                only=false
-              fi
-            fi
+          only=false
+          if [ "$(git rev-parse HEAD^1)" = "$BASE" ] &&
+             git diff --quiet "$BASE" HEAD -- desktop/scripts/release_candidate.py; then
+            only=$(python3 desktop/scripts/release_candidate.py)
           fi
           echo "release_only=$only" >> "$GITHUB_OUTPUT"
           echo "只改版本号和发布说明：$only"
@@ -135,23 +135,41 @@ jobs:
           version=$(jq -er '.version' desktop/package.json)
           if previous=$(git show "$BEFORE:desktop/package.json" | jq -er '.version') && [ "$previous" != "$version" ]; then
             echo 'needed=true' >> "$GITHUB_OUTPUT"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Find the verified package for this tag commit
+      - name: Identify exact release inputs
+        id: prepare
+        if: inputs.release_head != '' || steps.prebuild.outputs.needed == 'true' || github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+        env:
+          RELEASE_HEAD: ${{ inputs.release_head }}
+          PROFILE: ${{ inputs.release_profile || 'local-size' }}
+        run: python3 desktop/scripts/release_candidate.py
+
+      - name: Find the verified package for this release
         id: candidate
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+        if: github.event_name == 'push' && (github.ref_type == 'tag' || steps.prebuild.outputs.needed == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          PREPARED_KEY: ${{ steps.prepare.outputs.key }}
         shell: bash
         run: |
           set -euo pipefail
           repository="repos/$GITHUB_REPOSITORY"
+          source_sha="$GITHUB_SHA"
+          prefix="desktop-windows-x64-$PREPARED_KEY"
+          if [ "$GITHUB_REF_TYPE" = branch ]; then
+            # 只接受从合入前的 main 运行、源码树及配置完全相同的预构建。
+            source_sha="$BEFORE"
+            prefix="desktop-prepared-$PREPARED_KEY"
+          fi
           if ! runs=$(gh api --method GET "$repository/actions/workflows/desktop.yml/runs" \
-              -f branch=main -f status=success -f head_sha="$GITHUB_SHA"); then
-            echo '::notice::Could not look up main artifacts. Building the tag directly.'
+              -f branch=main -f status=success -f head_sha="$source_sha"); then
+            echo '::notice::Could not look up main artifacts. Building from source.'
             exit 0
           fi
-          matching=$(jq -r --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+          matching=$(jq -r --arg sha "$source_sha" --arg repo "$GITHUB_REPOSITORY" '
             .workflow_runs[] |
             select((.event == "push" or .event == "workflow_dispatch")
               and .conclusion == "success" and .head_branch == "main"
@@ -159,7 +177,7 @@ jobs:
             [.id, .run_attempt] | @tsv' <<<"$runs")
           while IFS=$'\t' read -r run_id attempt; do
             [ -n "$run_id" ] || continue
-            name="desktop-windows-x64-$run_id-$attempt"
+            name="$prefix-$run_id-$attempt"
             if artifact=$(gh api --method GET "$repository/actions/runs/$run_id/artifacts" -f name="$name"); then
               artifact_id=$(jq -r --arg name "$name" '
                 .artifacts[] | select(.name == $name and .expired == false) | .id' <<<"$artifact")
@@ -205,6 +223,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: ${{ matrix.task == 'static' && github.ref_type == 'tag' && '0' || '1' }}
+          ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
           persist-credentials: false
 
       - name: Install frontend dependencies
@@ -263,12 +282,18 @@ jobs:
         if: matrix.task == 'packaging'
         run: npm run build
 
+      - name: Test Desktop CI controls
+        if: matrix.task == 'packaging'
+        run: node --test scripts/test-merge-desktop-pr.mjs
+
       - name: Test signed release notes
         if: matrix.task == 'packaging'
         run: |
           python -m pip install "cryptography>=44,<47"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s scripts -p test_sign_update.py
+          python -m unittest discover -s scripts -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import json,runpy,pathlib; v=json.load(open('package.json', encoding='utf8'))['version']; runpy.run_path('scripts/sign-update.py')['read_release_notes'](pathlib.Path(f'release-notes/{v}.md'),v)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   rust:
@@ -289,6 +314,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
           persist-credentials: false
 
       - name: Set up Rust stable
@@ -298,8 +324,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup default stable
 
+      # 只缓存编译出的测试程序，每次仍执行所有测试。包含 Rust 引用的外部资源和更新配置。
+      - name: Fingerprint native test build
+        id: native_inputs
+        if: matrix.suite == 'native' && inputs.release_cache != 'cold'
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=$({
+            rustc -vV
+            git ls-tree HEAD -- .cargo src-tauri src public tests update-public-key.txt package.json package-lock.json scripts/test-native-ci.mjs
+            git -C .. ls-tree HEAD -- .cargo .github/workflows/desktop.yml
+            printf '%s\0' "$AAW_DESKTOP_UPDATE_PUBLIC_KEY" "$AAW_DESKTOP_UPDATE_SERVER"
+          } | sha256sum | cut -d' ' -f1)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore native test executable
+        id: native_test
+        if: steps.native_inputs.outputs.key != ''
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: desktop-native-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_inputs.outputs.key }}
+          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/deps/desktop-ci-tests.exe
+
       - name: Cache Rust dependencies and build output
-        if: matrix.suite == 'native'
+        if: matrix.suite == 'native' && steps.native_test.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
           workspaces: |
@@ -353,7 +402,17 @@ jobs:
         env:
           # 单测使用独立进程和临时文件。实际打包资源由 Windows 打包作业检查。
           TAURI_CONFIG: '{"bundle":{"resources":null}}'
+          AAW_NATIVE_TEST_CACHE_HIT: ${{ steps.native_test.outputs.cache-hit }}
         run: node scripts/test-native-ci.mjs
+
+      - name: Save native test executable
+        if: >-
+          steps.native_inputs.outputs.key != '' && steps.native_test.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'))
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: ${{ steps.native_test.outputs.cache-primary-key }}
+          path: desktop/src-tauri/target/x86_64-pc-windows-msvc/debug/deps/desktop-ci-tests.exe
 
   # main 预热正式打包缓存。合入版本变更时额外生成完整候选包。
   package:
@@ -378,6 +437,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+          ref: ${{ needs.release_bump.outputs.prepared_head || github.sha }}
           persist-credentials: false
 
       - name: Set up Rust stable
@@ -680,7 +740,7 @@ jobs:
         id: version
         shell: bash
         env:
-          PACKAGE_VERSION: ${{ needs.package.outputs.version }}
+          PACKAGE_VERSION: ${{ needs.package.outputs.version || needs.release_bump.outputs.version }}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             echo "version=${GITHUB_REF_NAME#desktop-v}" >> "$GITHUB_OUTPUT"
@@ -711,7 +771,14 @@ jobs:
 
       - name: Set verified artifact name
         id: verified
-        run: echo "artifact=desktop-windows-x64-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+        env:
+          PREPARED_HEAD: ${{ needs.release_bump.outputs.prepared_head }}
+          PREPARED_KEY: ${{ needs.release_bump.outputs.prepared_key }}
+        run: |
+          prefix="desktop-windows-x64-$PREPARED_KEY"
+          if [ -z "$PREPARED_KEY" ]; then prefix=desktop-benchmark; fi
+          if [ -n "$PREPARED_HEAD" ]; then prefix="desktop-prepared-$PREPARED_KEY"; fi
+          echo "artifact=$prefix-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Upload verified Windows downloads
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
