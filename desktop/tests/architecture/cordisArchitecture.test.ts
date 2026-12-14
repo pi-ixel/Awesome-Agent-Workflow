@@ -89,7 +89,7 @@ function isPluginImportAllowed(
       owner === "acpRuntime" ||
       owner === "codeagentSdk") &&
     !source.startsWith("src/bootstrap/") &&
-    !source.startsWith("src/plugins/agents/") &&
+    (owner === "codeagentSdk" || !source.startsWith("src/plugins/agents/")) &&
     !(owner === "acpConnection" && source.startsWith("src/plugins/acpRuntime/"))
   )
     return false;
@@ -737,15 +737,40 @@ it("keeps plugin names and dependency relations aligned with their production ow
   }
 }, 30_000);
 
+// SDK 的服务发现、进程管理、HTTP 和认证只在原生宿主中实现。
+const nativeSdkOnly = new Set([
+  "CodeAgentLauncher",
+  "createCodeAgentServer",
+  "launchArgs",
+  "spawn",
+  "args",
+  "headers",
+  "discoveryPath",
+  "baseUrl",
+  "Authorization",
+  "authorization",
+  "token",
+  "authToken",
+  "fetch",
+  "EventSource",
+  "XMLHttpRequest",
+  "WebSocket",
+]);
+
 // Cordis 上下文通过声明合并提供服务。即使不写 import，也不能直接读取实现。
 function concreteRuntimeAccess(path: string, source: ts.SourceFile) {
   const violations: string[] = [];
   const owner = path.split("/")[2];
   if (!path.startsWith("src/plugins/")) return violations;
+  const isSdk =
+    owner === "codeagentSdk" ||
+    path === "src/plugins/host/adapters/codeagentSdk.ts";
   function visit(node: ts.Node) {
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
       const key = node.text;
       if (
+        /AAW_CODEAGENT_(?:LAUNCH|DISCOVERY)/.test(key) ||
+        (isSdk && nativeSdkOnly.has(key)) ||
         ((key === "session.promptAsync" ||
           key === "message.part.delta" ||
           key === "permission.asked") &&
@@ -777,6 +802,21 @@ it.each([
   'event.type === "message.part.delta"',
 ])("rejects concrete runtime access without an import: %s", (code) => {
   const path = "src/plugins/project/index.ts";
+  const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest);
+  expect(concreteRuntimeAccess(path, source)).toHaveLength(1);
+});
+
+it.each([
+  ["agents/ui/AgentsSettings.tsx", '"请设置 AAW_CODEAGENT_LAUNCH"'],
+  ["agents/enhancements/codeagent/settings.ts", "env.AAW_CODEAGENT_DISCOVERY"],
+  [
+    "codeagentSdk/sessions/provider.ts",
+    'host.commands.runCommand("codeagent", launchArgs)',
+  ],
+  ["codeagentSdk/sessions/transport.ts", "fetch(url)"],
+  ["host/adapters/codeagentSdk.ts", 'result["token"]'],
+])("禁止 WebView 在 %s 处理 SDK 启动参数、网络或凭据", (file, code) => {
+  const path = "src/plugins/" + file;
   const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest);
   expect(concreteRuntimeAccess(path, source)).toHaveLength(1);
 });
@@ -852,6 +892,28 @@ it.each(["project", "workflow", "optimization", "mcp", "agentRuntime"])(
     }
   },
 );
+
+it("设置与 ACP 插件不能绕过公共运行服务导入 SDK，SDK 也不能依赖 ACP", () => {
+  for (const owner of ["agents", "acpRuntime", "acpConnection"]) {
+    for (const runtime of [true, false]) {
+      expect(
+        isPluginImportAllowed(
+          "src/plugins/" + owner + "/index.ts",
+          "src/plugins/codeagentSdk/service.ts",
+          runtime,
+        ),
+      ).toBe(false);
+      if (owner !== "agents")
+        expect(
+          isPluginImportAllowed(
+            "src/plugins/codeagentSdk/index.ts",
+            "src/plugins/" + owner + "/service.ts",
+            runtime,
+          ),
+        ).toBe(false);
+    }
+  }
+});
 
 it("keeps protocol and connection code out of feature UI and product state", () => {
   const publicErrorModules: Record<string, readonly string[]> = {

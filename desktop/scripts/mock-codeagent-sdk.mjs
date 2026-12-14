@@ -1,26 +1,43 @@
-// 仅供本机契约测试。启动与真实服务使用同一套发现和归属校验。
+// 仅供本机契约测试。模拟 CLI 的标准输出就绪协议，兼容旧版发现文件。
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { appendFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute } from "node:path";
+import { parseArgs } from "node:util";
 
-const {
-  AAW_CODEAGENT_DISCOVERY: manifest,
-  AAW_CODEAGENT_CONFIG_DIR: configDir,
-  AAW_CODEAGENT_MOCK_LOG: log,
-} = process.env;
-if (
-  !manifest ||
-  !configDir ||
-  !isAbsolute(manifest) ||
-  !isAbsolute(configDir) ||
-  existsSync(manifest)
-) {
-  throw new Error("模拟服务需要私有发现路径和配置目录");
+const { AAW_CODEAGENT_DISCOVERY: manifest, AAW_CODEAGENT_MOCK_LOG: log } =
+  process.env;
+// 既支持 node mock-codeagent-sdk.mjs serve，也支持原生宿主调用临时目录中的 node serve。
+const hasSubcommand = process.argv[2] === "serve";
+const isServe = hasSubcommand || basename(process.argv[1]) === "serve";
+const { values } = parseArgs({
+  args: process.argv.slice(hasSubcommand ? 3 : 2),
+  options: {
+    host: { type: "string" },
+    port: { type: "string" },
+    "config-dir": { type: "string" },
+    "invalid-token": { type: "boolean" },
+  },
+});
+const configDir = isServe
+  ? values["config-dir"]
+  : process.env.AAW_CODEAGENT_CONFIG_DIR;
+if (!configDir || !isAbsolute(configDir))
+  throw new Error("模拟服务需要绝对配置目录");
+if (isServe) {
+  if (
+    manifest ||
+    process.env.AAW_CODEAGENT_LAUNCH ||
+    values.host !== "127.0.0.1" ||
+    values.port !== "0"
+  )
+    throw new Error("模拟 CLI 仅支持自动启动和本机动态端口");
+} else if (!manifest || !isAbsolute(manifest) || existsSync(manifest)) {
+  throw new Error("模拟服务需要私有发现路径");
 }
 const token = randomBytes(32).toString("hex");
 const version = "1.0.0-aaw-mock";
-const prefix = "/api/v1";
+const prefix = isServe ? "/api/v2" : "/api/v1";
 const scopes = new Map();
 const globalStreams = new Set();
 const globalConfig = { model: "mock/test" };
@@ -198,12 +215,24 @@ async function serve(request, response) {
     response.writeHead(code, { "Content-Type": "application/json" });
     response.end(code === 204 ? undefined : JSON.stringify(value));
   };
-  if (request.headers.authorization !== "Bearer " + token)
-    return reply(false, 401);
   const url = new URL(request.url, "http://127.0.0.1");
   if (!url.pathname.startsWith(prefix + "/")) return reply(false, 404);
   const path = url.pathname.slice(prefix.length);
   const method = request.method;
+  const isHealth = method === "GET" && path === "/global/health";
+  if (
+    !(isServe && isHealth) &&
+    request.headers.authorization !== "Bearer " + token
+  ) {
+    return reply(false, 401);
+  }
+  if (
+    isServe &&
+    method === "GET" &&
+    path === "/session" &&
+    url.searchParams.get("scope") !== "project"
+  )
+    return reply(false, 400);
   const directory = url.searchParams.get("directory");
   const workspace = url.searchParams.get("workspace");
   const scope = scopeFor(directory, workspace);
@@ -215,9 +244,13 @@ async function serve(request, response) {
     bytes.push(chunk);
   }
   const body = bytes.length ? JSON.parse(Buffer.concat(bytes).toString()) : {};
-  record({ method, path });
-  if (method === "GET" && path === "/global/health")
-    return reply({ healthy: true, version });
+  record({
+    method,
+    path,
+    hasAuth: !!request.headers.authorization,
+    limit: url.searchParams.get("limit"),
+  });
+  if (isHealth) return reply({ healthy: true, version });
   if (method === "GET" && path === "/global/event")
     return subscribe(globalStreams, response);
   const [, resource, id, action] = path.split("/").map(decodeURIComponent);
@@ -526,8 +559,33 @@ const server = createServer((request, response) => {
     response.end();
   });
 });
+if (isServe) {
+  console.log("CodeAgent SDK 启动中");
+  console.log(
+    JSON.stringify({ type: "codeagent.server.starting", pid: process.pid }),
+  );
+}
 server.listen(0, "127.0.0.1", () => {
-  const baseUrl = "http://127.0.0.1:" + server.address().port + prefix;
+  const origin = "http://127.0.0.1:" + server.address().port;
+  if (isServe) {
+    record({ ready: true });
+    console.log(
+      JSON.stringify({
+        type: "codeagent.server.ready",
+        base_url: origin,
+        auth: {
+          scheme: "bearer",
+          token: values["invalid-token"]
+            ? randomBytes(32).toString("hex")
+            : token,
+        },
+        pid: process.pid,
+        version,
+      }),
+    );
+    return;
+  }
+  const baseUrl = origin + prefix;
   const payload = { baseUrl, configDir, pid: process.pid, token, version };
   const staging = manifest + ".tmp";
   writeFileSync(staging, JSON.stringify(payload), { mode: 0o600, flag: "wx" });

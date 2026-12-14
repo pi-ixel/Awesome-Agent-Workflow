@@ -14,15 +14,20 @@
 | 资源与异常   | 同一宿主配置共享本机服务，同一目录复用事件订阅。SDK 不预建空会话。已发送但未收到确认的写请求保留为结果未知，不自动重发。                                                        |
 | 保留原有实现 | MCP 和技能管理页仍沿用原有本机配置与管理方式。第 5 节逐项列出协议能力和验收目标，接口可访问不代表管理页已切换。未具备独占条件时禁止销毁实例。SDK 会话可归档，暂不提供永久删除。 |
 | 远程与工具   | SSH 继续通过 ACP 下发本机 MCP。缺少任何必需的远程绑定时停止打开会话。SDK 暂不接入会话专属工具、远程和关联目录。未向全局配置写入临时工具。                                       |
-| 仍需实测     | 厂商 Launcher 发现和启动参数、实际 API 前缀及认证、真实模型、工具隔离、跨模式双向续聊和进程树性能。未据模拟结果更改默认接入方式。                                               |
+| 仍需实测     | 企业证书、真实模型、工具隔离、跨模式双向续聊和进程树性能。Windows 启动协议依据 #716，集成测试使用本机模拟服务。                                                                 |
 
-### 配置运行环境
+### 本机自动接入
 
-ACP 行的程序路径用于启动命令。SDK 行的程序路径用于核对服务身份，Windows 下应选服务实际使用的可执行文件。SDK 服务仍需通过宿主进程的环境配置。若 Desktop 运行期间才在系统里添加或更改环境变量，需要退出并重新启动 Desktop 以加载新环境。
+安装好 CodeAgent 并完成登录后，在「设置 → Agent」点「CodeAgent · SDK」。留空时从 PATH 查找 `codeagent`，也可以填写安装目录、Windows 包装器路径或实际程序路径。检测通过并确认后，新会话立即使用 SDK，切换不需要重启 Desktop 或手动设置 AAW 环境变量。ACP 仍用自己的程序路径、启动命令和连接池。
 
-- 复用外部服务时，`AAW_CODEAGENT_DISCOVERY` 指向受信任的本地 JSON 文件绝对路径。文件包含 `baseUrl`（含 API 前缀的本机回环 HTTP 地址）、`token`、`pid`、`configDir` 和 `version`。宿主检查可执行文件、端口归属和服务版本。令牌仅由原生宿主用于 Bearer 认证，不要将发现文件放进项目或诊断包。
-- 受管启动时，`AAW_CODEAGENT_LAUNCH` 是包含 `binaryPath`、`configDir` 和 `args` 的 JSON。仅在已确认服务支持写出上述记录时使用。宿主传入 `AAW_CODEAGENT_DISCOVERY` 文件路径，等待该子进程就绪。若两种配置同时存在，优先复用外部服务。
-- 以上两种是 AAW 的接入约定。#704 未给出真实可执行文件的启动参数、默认发现文件位置或鉴权头。不能从接口名推断这些约定已获厂商支持。
+1. Rust 根据 [Windows CLI 1.2616.01 实测记录](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/716#issuecomment-7698577767) 解析安装目录。选 `codeagent.bat`、`codeagent.cmd` 或目录时重新读取 `current.json`，核对版本后定位 `versions/<版本>/bin/codeagentcli.exe`。指定真实程序时固定使用该程序。SDK 不执行包装器，继承宿主已有的证书环境，只有包装器内部设置的企业证书仍需在目标机器核验。
+2. 配置目录优先使用已指定的目录，其次沿用 `CODEAGENT_CONFIG_DIR`，缺省为 `~/.cac`。宿主启动 `serve --host 127.0.0.1 --port 0 --config-dir <目录>`。服务分配端口和令牌。宿主在 30 秒内逐行读取标准输出，跳过启动日志和各组件事件，仅接受 `codeagent.server.ready`。就绪信息留在 Rust 内存中，不写发现文件，也不输出原始报文。
+3. 核对直属子进程、实际镜像、回环地址和监听端口归属。就绪地址只有根路径时使用 `/api/v2`，已有前缀时保留。先检查公开的 `global/health` 健康状态和版本，再携带 Bearer 令牌查询一条项目会话列表（以配置目录为查询目录）。只检查响应是否为数组，不预建会话。认证失败不发布连接、不应用目标设置。
+4. 同一程序和配置目录共享服务，显式切换时重新核验，避免升级或服务重启后复用过期句柄。旧会话继续使用原有连接。检测失败时保留当前连接、路径和默认接入方式。
+
+### 兼容已有部署
+
+显式提供 `AAW_CODEAGENT_DISCOVERY` 时，仍优先使用受信任的外部发现文件。其次兼容 `AAW_CODEAGENT_LAUNCH` 指定的旧版受管程序。它必须按约定写入含 `baseUrl`、`token`、`pid`、`configDir` 和 `version` 的记录。这两种方式保留记录中的 API 前缀。未指定两者时走自动接入。请勿分享发现文件、服务输出或令牌。
 
 ## 1. 决策与约束
 
@@ -94,7 +99,7 @@ flowchart TD
 1. 仅选用 SDK 时在首屏之后异步准备服务。不发 `session.create`，不为每个项目预建会话。并发准备共享一次发现与启动，失败清理未就绪句柄。
 2. 只接受本机回环服务。按可信发现记录核验进程、配置目录、身份、版本和健康结果。请求禁用系统代理和重定向，令牌仅留 Rust，错误、日志、诊断包脱敏。无法核实的服务不接管。
 3. 复用外部实例只持有连接；自启实例记录进程句柄和所有权。末个租约退出仅释放会话资源。仅在明确独占且无其他用户时销毁项目实例或关闭自启服务。外部服务、其他项目和其他窗口的任务均不能被顺带终止。
-4. 不把示例端口、命令、认证头、API 前缀或发现路径写死。真实 Launcher 启动参数、凭据交接、发现记录权限、关闭方式需用官方实现或真实可执行文件确认。无法确认则保留 ACP 并给出诊断。
+4. 自动接入的协议约定集中在 Rust 启动器和发现模块。路由只追加相对路径，不重复拼接版本。新版本的声明、凭据和接口需用实机验证，不猜测端口或扫描其他进程。
 
 ### 4.2 发送、流式消息与取消
 
@@ -231,15 +236,17 @@ flowchart TD
 
 ### 真实环境与性能
 
-在 desktop 下运行 [验证脚本](../../scripts/verify-codeagent-sdk.ps1)。模拟模式启动本机测试服务，使用 Rust 宿主、Tauri Channel 和本机 HTTP/SSE。真实模式默认只检查健康、列表和订阅。`-ExerciseSession` 会创建真实测试会话和发送消息，可能消耗模型额度，需使用隔离配置。脚本没有自动启动原生窗口或登录远端。
+在 desktop 下运行 [验证脚本](../../scripts/verify-codeagent-sdk.ps1)。模拟模式启动本机测试服务，使用 Rust 宿主、Tauri Channel 和本机 HTTP/SSE。真实模式默认只检查健康、认证、列表、订阅和状态，不发送消息。`-ExerciseSession` 会创建真实测试会话和发送消息，可能消耗模型额度，需使用隔离配置。脚本没有自动启动原生窗口或登录远端。
 
 ```powershell
+./scripts/verify-codeagent-sdk.ps1
 ./scripts/verify-codeagent-sdk.ps1 -Mock
+./scripts/verify-codeagent-sdk.ps1 -MockLegacy
 ./scripts/verify-codeagent-sdk.ps1 -BinaryPath $exe -ConfigDir $isolatedConfig -DiscoveryPath $record
 ./scripts/verify-codeagent-sdk.ps1 -BinaryPath $exe -ConfigDir $isolatedConfig -LaunchArgs $confirmedArgs -ExerciseSession
 ```
 
-2026-12-14 模拟联调记录为 1 个受管服务进程、0 个预建会话、6 次消息派发和 67 次 HTTP 请求。覆盖跨目录回复拒绝、断线核对、取消、丢失回执、共享实例销毁保护与退出回收。另有 [注册与切换回归](../../tests/plugins/agentRuntime/registry.test.ts)、[会话来源回归](../../tests/plugins/project/sessions/runtimeSource.test.ts) 和 [接入设置界面测试](../../tests/visual/agentRuntime.pw.ts)。
+模拟联调分别验证标准输出与 v2 接口（`-Mock`）、旧版发现文件与 v1 接口（`-MockLegacy`）。每轮使用 1 个受管服务进程，0 个预建会话，6 次消息派发。覆盖跨目录回复拒绝、断线核对、取消、丢失回执、共享实例销毁保护与退出回收。另有 [注册与切换回归](../../tests/plugins/agentRuntime/registry.test.ts)、[会话来源回归](../../tests/plugins/project/sessions/runtimeSource.test.ts) 和 [接入设置界面测试](../../tests/visual/agentRuntime.pw.ts)。
 
 以下是需要真实环境继续执行的验收项。
 

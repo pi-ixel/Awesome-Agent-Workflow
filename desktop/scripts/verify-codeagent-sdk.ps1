@@ -1,15 +1,22 @@
-<#
+﻿<#
 .SYNOPSIS
 通过 Desktop Rust 宿主、Tauri Channel 和本机 HTTP/SSE 验证 CodeAgent SDK。
 .DESCRIPTION
--Mock 在独立目录启动 Node 模拟进程，并检查没有提前创建会话或重放写入。
-真实模式默认只检查健康、列表和订阅。-ExerciseSession 会在临时项目下创建一条
-真实会话并发送一次短消息，可能消耗模型额度并在指定配置中留下验收历史。
+无参数时由宿主自动查找本机 CodeAgent，只检查健康、鉴权、列表、订阅和状态。
+-Mock 在临时目录模拟 CLI 安装和 serve 启动，-MockLegacy 测试旧版发现文件。
+-ExerciseSession 需要指定隔离配置目录，会在临时项目下创建一条真实会话并发送
+一次短消息，可能消耗模型额度并在指定配置中留下验收历史。
 使用 -LaunchArgs 时仅接受由运维确认的参数数组。子进程应在服务就绪后原子写入
 AAW_CODEAGENT_DISCOVERY 指向的文件。在 args 中也可使用 {discovery}、{configDir}。
 外部实例记录的 baseUrl 应含 API 前缀，token 用于 Bearer 认证。不要在参数中放令牌。
 .EXAMPLE
+./scripts/verify-codeagent-sdk.ps1
+.EXAMPLE
 ./scripts/verify-codeagent-sdk.ps1 -Mock
+.EXAMPLE
+./scripts/verify-codeagent-sdk.ps1 -MockLegacy
+.EXAMPLE
+./scripts/verify-codeagent-sdk.ps1 -BinaryPath $cli -ConfigDir $isolatedConfig
 .EXAMPLE
 ./scripts/verify-codeagent-sdk.ps1 -BinaryPath $exe -ConfigDir $isolatedConfig -DiscoveryPath $record
 .EXAMPLE
@@ -18,6 +25,7 @@ AAW_CODEAGENT_DISCOVERY 指向的文件。在 args 中也可使用 {discovery}�
 [CmdletBinding()]
 param(
     [switch]$Mock,
+    [switch]$MockLegacy,
     [string]$BinaryPath = $env:AAW_CODEAGENT_BINARY,
     [string]$ConfigDir = $env:AAW_CODEAGENT_CONFIG_DIR,
     [string]$DiscoveryPath = $env:AAW_CODEAGENT_DISCOVERY,
@@ -30,15 +38,21 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $hasArgs = $PSBoundParameters.ContainsKey('LaunchArgs')
-if ($Mock -and ($ExerciseSession -or $hasArgs)) {
-    throw '模拟模式不能指定真实会话或启动参数。'
+$isMock = $Mock -or $MockLegacy
+if ($Mock -and $MockLegacy) {
+    throw '请只选择一种模拟模式。'
 }
-if (!$Mock -and $hasArgs -and $PSBoundParameters.ContainsKey('DiscoveryPath')) {
+if ($isMock -and ($ExerciseSession -or $hasArgs -or $PSBoundParameters.ContainsKey('DiscoveryPath'))) {
+    throw '模拟模式不能指定真实会话、发现文件或启动参数。'
+}
+if ($hasArgs -and $PSBoundParameters.ContainsKey('DiscoveryPath')) {
     throw '请指定外部记录或受管启动参数中的一种。'
 }
-if (!$Mock -and (!$BinaryPath -or !$ConfigDir -or (!$DiscoveryPath -and !$hasArgs -and !$env:AAW_CODEAGENT_LAUNCH))) {
-    Write-Warning '未测　真实 SDK 需要指定 BinaryPath、ConfigDir 和 DiscoveryPath 或已确认的 LaunchArgs。模拟验收请使用 -Mock。'
-    return
+if ($ExerciseSession -and !$ConfigDir) {
+    throw '发送真实消息需通过 -ConfigDir 指定隔离配置目录。'
+}
+if (!$isMock -and ($hasArgs -or $DiscoveryPath -or $env:AAW_CODEAGENT_LAUNCH) -and (!$BinaryPath -or !$ConfigDir)) {
+    throw '使用旧版发现文件或受管参数时需同时指定 BinaryPath 和 ConfigDir。'
 }
 
 $base = (Get-Item -LiteralPath $TempRoot).FullName
@@ -57,13 +71,35 @@ try {
     $env:AAW_CODEAGENT_VERIFY_PROJECT = (New-Item -ItemType Directory -Path (Join-Path $run 'project')).FullName
     $env:AAW_CODEAGENT_DISCOVERY = $null
     $env:AAW_CODEAGENT_MOCK_LOG = $null
-    if ($Mock) {
+    if ($isMock) {
         $env:AAW_CODEAGENT_VERIFY_MODE = 'mock'
         $env:AAW_CODEAGENT_MOCK_LOG = Join-Path $run 'requests.ndjson'
-        $BinaryPath = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+        $env:AAW_CODEAGENT_LAUNCH = $null
+        $DiscoveryPath = $null
+        $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
         $ConfigDir = (New-Item -ItemType Directory -Path (Join-Path $run 'config')).FullName
-        $LaunchArgs = @((Join-Path $PSScriptRoot 'mock-codeagent-sdk.mjs'))
-        $hasArgs = $true
+        $script = Join-Path $PSScriptRoot 'mock-codeagent-sdk.mjs'
+        if ($MockLegacy) {
+            $BinaryPath = $node
+            $LaunchArgs = @($script)
+            $hasArgs = $true
+        }
+        else {
+            # 宿主以配置目录为工作目录，Node 将首个参数 serve 当作入口脚本。
+            Copy-Item -LiteralPath $script -Destination $ConfigDir
+            [IO.File]::WriteAllText((Join-Path $ConfigDir 'serve'), "import('./mock-codeagent-sdk.mjs')")
+            if ($env:OS -eq 'Windows_NT') {
+                $bin = (New-Item -ItemType Directory -Path (Join-Path $run 'versions/1.2616.01/bin') -Force).FullName
+                Copy-Item -LiteralPath $node -Destination (Join-Path $bin 'codeagentcli.exe')
+                [IO.File]::WriteAllText((Join-Path $run 'current.json'), '{"version":"1.2616.01","path":"versions/1.2616.01"}')
+                $BinaryPath = Join-Path $run 'codeagent.bat'
+                [IO.File]::WriteAllText($BinaryPath, '@exit /b 1')
+            }
+            else {
+                $BinaryPath = Join-Path $run 'codeagentcli'
+                Copy-Item -LiteralPath $node -Destination $BinaryPath
+            }
+        }
     }
     elseif ($ExerciseSession) {
         $env:AAW_CODEAGENT_VERIFY_MODE = 'exercise'
@@ -71,8 +107,8 @@ try {
     else {
         $env:AAW_CODEAGENT_VERIFY_MODE = 'read'
     }
-    $env:AAW_CODEAGENT_BINARY = (Get-Item -LiteralPath $BinaryPath).FullName
-    $env:AAW_CODEAGENT_CONFIG_DIR = (Get-Item -LiteralPath $ConfigDir).FullName
+    $env:AAW_CODEAGENT_BINARY = if (!$BinaryPath -or $BinaryPath -eq 'codeagent') { 'codeagent' } else { (Get-Item -LiteralPath $BinaryPath).FullName }
+    $env:AAW_CODEAGENT_CONFIG_DIR = if ($ConfigDir) { (Get-Item -LiteralPath $ConfigDir).FullName } else { $null }
     if ($hasArgs) {
         $env:AAW_CODEAGENT_LAUNCH = @{
             binaryPath = $env:AAW_CODEAGENT_BINARY
@@ -93,7 +129,7 @@ try {
     if ($code -ne 0 -or !($lines -match '^test result: ok\. 1 passed;')) {
         throw 'SDK 验收未通过或未找到验收用例。'
     }
-    if ($Mock) {
+    if ($isMock) {
         $requests = @(Get-Content -LiteralPath $env:AAW_CODEAGENT_MOCK_LOG -Encoding utf8 | ForEach-Object { ConvertFrom-Json -InputObject $_ })
         $http = @($requests | Where-Object { $_.PSObject.Properties['path'] })
         $creates = @($http | Where-Object { $_.method -eq 'POST' -and $_.path -eq '/session' })
@@ -101,6 +137,9 @@ try {
         $processes = @($requests | Select-Object -ExpandProperty pid -Unique)
         if ($processes.Count -ne 1 -or $creates.Count -ne 1 -or $prompts.Count -ne 6 -or $http[0].path -ne '/global/health' -or $http[1].method -ne 'GET' -or $http[1].path -ne '/session') {
             throw '模拟服务的进程数、预热或派发次数与预期不符。'
+        }
+        if ($Mock -and ($http[0].hasAuth -or !$http[1].hasAuth -or $http[1].limit -ne '1')) {
+            throw 'CLI 模式应先检查公开健康接口，再携带令牌查询一条项目会话。'
         }
         if (Get-Process -Id $processes[0] -ErrorAction SilentlyContinue) {
             throw '验收结束后仍存在模拟服务进程。'

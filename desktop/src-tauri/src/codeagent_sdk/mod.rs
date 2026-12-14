@@ -1,7 +1,10 @@
 //! 本机 CodeAgent SDK 宿主。多个句柄可以共用 HTTP 连接，订阅及取消始终属于各自句柄。
 mod discovery;
+mod install;
 mod launcher;
 mod routes;
+#[cfg(test)]
+mod serve_tests;
 mod sse;
 #[cfg(test)]
 mod tests;
@@ -75,22 +78,27 @@ impl Service {
         }))
     }
 
-    async fn send(self: &Arc<Self>, builder: RequestBuilder) -> Result<Response> {
+    async fn send(
+        self: &Arc<Self>,
+        builder: RequestBuilder,
+        authenticated: bool,
+    ) -> Result<Response> {
         let service = self.clone();
         tokio::task::spawn_blocking(move || service.discovery.check_listener())
             .await
             .map_err(|_| invalid("无法检查 CodeAgent 服务"))??;
-        let response = builder
-            .bearer_auth(&self.discovery.token)
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_connect() || e.is_builder() {
-                    invalid("无法连接本机 CodeAgent 服务")
-                } else {
-                    unknown()
-                }
-            })?;
+        let builder = if authenticated {
+            builder.bearer_auth(&self.discovery.token)
+        } else {
+            builder
+        };
+        let response = builder.send().await.map_err(|e| {
+            if e.is_connect() || e.is_builder() {
+                invalid("无法连接本机 CodeAgent 服务")
+            } else {
+                unknown()
+            }
+        })?;
         let status = response.status();
         if !status.is_success() {
             // 错误正文可能含凭据或用户输入，禁止进入 IPC 和诊断日志。
@@ -105,6 +113,15 @@ impl Service {
     }
 
     async fn request(self: &Arc<Self>, method: &str, params: Map<String, Value>) -> Result<Value> {
+        self.call(method, params, true).await
+    }
+
+    async fn call(
+        self: &Arc<Self>,
+        method: &str,
+        params: Map<String, Value>,
+        authenticated: bool,
+    ) -> Result<Value> {
         let req = routes::request(&self.client, &self.discovery.base, method, params)?;
         let _permit = self
             .requests
@@ -115,7 +132,7 @@ impl Service {
         } else {
             TIMEOUT
         };
-        let mut response = self.send(req.timeout(timeout)).await?;
+        let mut response = self.send(req.timeout(timeout), authenticated).await?;
         if response.status() == 204 {
             return Ok(Value::Null);
         }
@@ -144,12 +161,26 @@ impl Service {
         Ok(value)
     }
 
-    async fn health(self: &Arc<Self>) -> Result<()> {
-        let health = self.request("global.health", Map::new()).await?;
+    async fn verify(self: &Arc<Self>, serve: bool) -> Result<()> {
+        let health = self.call("global.health", Map::new(), !serve).await?;
         if health["healthy"] != true || health["version"] != self.discovery.version {
             return Err(invalid(
                 "本机 CodeAgent 健康检查失败或服务版本与发现记录不符",
             ));
+        }
+        if serve {
+            // serve 的健康检查无需凭据。另用配置目录做一次只读认证，不加载用户项目、不创建会话。
+            let params = Map::from_iter([
+                ("directory".into(), json!(self.discovery.config_directory())),
+                ("scope".into(), json!("project")),
+                ("limit".into(), json!(1)),
+            ]);
+            let list = tokio::time::timeout(CONNECT, self.request("session.list", params))
+                .await
+                .map_err(|_| invalid("CodeAgent SDK 认证检查超时"))??;
+            if !list.is_array() {
+                return Err(invalid("CodeAgent SDK 会话列表响应格式不兼容"));
+            }
         }
         Ok(())
     }
@@ -161,7 +192,7 @@ impl Service {
     ) -> Result<Response> {
         let req = routes::stream(&self.client, &self.discovery.base, directory, workspace)?
             .header(ACCEPT, "text/event-stream");
-        let response = tokio::time::timeout(CONNECT, self.send(req))
+        let response = tokio::time::timeout(CONNECT, self.send(req, true))
             .await
             .map_err(|_| invalid("CodeAgent 事件流连接超时"))??;
         if !response
@@ -236,8 +267,39 @@ impl Drop for Lease {
 #[derive(Default)]
 struct Registry {
     generation: u64,
-    managed: Option<(Arc<Service>, Running)>,
+    managed: Vec<(Arc<Service>, Running)>,
     handles: HashMap<String, Lease>,
+}
+
+impl Registry {
+    fn reuse(&mut self, spec: &launcher::Launch) -> Result<Option<Arc<Service>>> {
+        let Some(index) = self.managed.iter().position(|(_, r)| &r.spec == spec) else {
+            return Ok(None);
+        };
+        if !self.managed[index].1.alive()? {
+            self.managed.remove(index);
+            return Ok(None);
+        }
+        // opening 串行化检测。把正在核验的实例留在末位，旧句柄关闭时不会中断核验。
+        let last = self.managed.len() - 1;
+        self.managed.swap(index, last);
+        Ok(Some(self.managed[last].0.clone()))
+    }
+
+    fn release_idle(&mut self) {
+        // 保留最近检测的服务供确认切换复用。取消中的请求也会短暂持有 Arc，按实际句柄回收旧进程。
+        let Some((latest, _)) = self.managed.last() else {
+            return;
+        };
+        let latest = latest.clone();
+        self.managed.retain(|(service, _)| {
+            Arc::ptr_eq(service, &latest)
+                || self
+                    .handles
+                    .values()
+                    .any(|lease| Arc::ptr_eq(&lease.service, service))
+        });
+    }
 }
 
 #[derive(Default)]
@@ -257,7 +319,7 @@ impl CodeAgentHost {
         let mut registry = lock(&self.registry);
         registry.generation = registry.generation.wrapping_add(1);
         registry.handles.clear();
-        let managed = registry.managed.take();
+        let managed = std::mem::take(&mut registry.managed);
         drop(registry);
         drop(managed);
     }
@@ -299,34 +361,23 @@ impl CodeAgentHost {
                     service
                 } else {
                     let service = Service::new(discovery)?;
-                    service.health().await?;
+                    service.verify(false).await?;
                     service
                 }
             }
             Source::Launch(spec) => {
-                let existing = {
-                    let mut registry = lock(&self.registry);
-                    match registry.managed.as_mut() {
-                        Some((service, running)) if running.spec == spec => {
-                            if running.alive()? {
-                                Some(service.clone())
-                            } else {
-                                registry.managed = None;
-                                None
-                            }
-                        }
-                        Some(_) => return Err(invalid("本窗口已有其他受管 CodeAgent 配置")),
-                        None => None,
-                    }
-                };
+                let existing = lock(&self.registry).reuse(&spec)?;
                 if let Some(service) = existing {
+                    if spec.native {
+                        service.verify(true).await?;
+                    }
                     service
                 } else {
                     let (running, discovery) = tokio::task::spawn_blocking(move || spec.start())
                         .await
                         .map_err(|_| invalid("受管 CodeAgent 启动失败"))??;
                     let service = Service::new(discovery)?;
-                    service.health().await?;
+                    service.verify(running.spec.native).await?;
                     started = Some(running);
                     service
                 }
@@ -340,7 +391,8 @@ impl CodeAgentHost {
             return Err(invalid("SDK 连接数已达上限"));
         }
         if let Some(running) = started {
-            registry.managed = Some((service.clone(), running));
+            registry.managed.push((service.clone(), running));
+            registry.release_idle();
         }
         let handle = uuid::Uuid::new_v4().to_string();
         let version = service.discovery.version.clone();
@@ -356,7 +408,9 @@ impl CodeAgentHost {
     }
 
     fn close(&self, handle: &str) {
-        lock(&self.registry).handles.remove(handle);
+        let mut registry = lock(&self.registry);
+        registry.handles.remove(handle);
+        registry.release_idle();
     }
 
     async fn request(

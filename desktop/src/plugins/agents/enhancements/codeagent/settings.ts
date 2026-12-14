@@ -58,12 +58,11 @@ export function configuredExecutable(settings: object): string | undefined {
   return pathValue(settings as AgentSettingsAccess, "acp").trim() || undefined;
 }
 
-/** 只查询 PATH；过滤 Windows 脚本入口，不猜测安装目录或调用模型。 */
+/** 查找 PATH 上可启动的 ACP 入口。 */
 export async function probeExecutable(
   host: HostCommands,
   program = "codeagent",
   signal?: AbortSignal,
-  mode: AgentRuntimeMode = "acp",
 ): Promise<string | null> {
   for (const lookup of ["where", "which"]) {
     if (signal?.aborted) return null;
@@ -76,12 +75,7 @@ export async function probeExecutable(
         .filter(Boolean)) {
         if (signal?.aborted) return null;
         try {
-          const resolved = await resolveCodeAgentExecutable(
-            path,
-            host,
-            signal,
-            mode,
-          );
+          const resolved = await resolveCodeAgentExecutable(path, host, signal);
           if (signal?.aborted) return null;
           if (await host.pathExists(resolved)) return resolved;
         } catch {
@@ -112,6 +106,8 @@ export async function probe(
   signal?: AbortSignal,
   runtime?: AgentRuntimeMode,
 ): Promise<void> {
+  // SDK 由原生宿主在连接时解析安装目录和启动入口，不能用 ACP 的 PATH 扫描判定可用性。
+  if (runtime === "sdk") return;
   const access = settings as AgentSettingsAccess;
   const mode = runtime ?? "acp";
   if (signal?.aborted || probeState(access, mode)?.probing) return;
@@ -122,8 +118,8 @@ export async function probe(
     const configured = pathValue(access, mode, !!runtime).trim() || undefined;
     const found =
       configured && /[\\/]/.test(configured)
-        ? await resolveCodeAgentExecutable(configured, host, signal, mode)
-        : await probeExecutable(host, configured, signal, mode);
+        ? await resolveCodeAgentExecutable(configured, host, signal)
+        : await probeExecutable(host, configured, signal);
     result = found
       ? { detectedPath: found }
       : {
@@ -167,7 +163,7 @@ export function executableConfiguration(
     label: mode === "sdk" ? "CodeAgent SDK 路径" : "CodeAgent ACP 路径",
     placeholder:
       mode === "sdk"
-        ? "留空时按 codeagent 进程名核验"
+        ? "留空时自动查找本机 CodeAgent"
         : "留空时使用 PATH 中的 codeagent",
     value: pathValue(access, mode, !!runtime),
     appliedValue: pathValue(access, mode),
