@@ -10,9 +10,9 @@ import {
 import type { PerformanceTotals } from "./sessionPerformance.ts";
 import { readPersistedSessionLog } from "./sessionStore.ts";
 import type { AssistantMessageItem, SessionItem } from "./types.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
-import { AcpClosedError } from "../../acpRuntime/service.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
+import { SessionClosedError } from "../../agentRuntime/service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { AgentsService } from "../../agents/service.ts";
 import { createLogger, type Logger } from "../../../shared/logging/logger.ts";
@@ -50,12 +50,12 @@ export class SessionFactory {
   >();
   private readonly registering = new WeakMap<
     SessionRuntime,
-    { session: AcpSessionPort; sessionId: string; resolution: SessionToolsResolution }
+    { session: SessionPort; sessionId: string; resolution: SessionToolsResolution }
   >();
   ensureCreated(runtime: SessionRuntime): Promise<{ sessionId: string }> {
     const session = runtime.session;
     if (runtime.disposed || runtime.recovering)
-      return Promise.reject(new AcpClosedError("会话已关闭或正在恢复"));
+      return Promise.reject(new SessionClosedError("会话已关闭或正在恢复"));
     const existing = this.creating.get(runtime);
     if (existing) return existing;
     const pending = this.registering.get(runtime);
@@ -122,10 +122,10 @@ export class SessionFactory {
   }
   private assertCurrent(
     runtime: SessionRuntime,
-    session: AcpSessionPort,
+    session: SessionPort,
   ): void {
     if (runtime.disposed || runtime.recovering || runtime.session !== session)
-      throw new AcpClosedError("旧连接已失效，保留新会话草稿");
+      throw new SessionClosedError("旧连接已失效，保留新会话草稿");
   }
   private readonly loading = new WeakMap<SessionRuntime, object>();
   private readonly loads = new WeakMap<SessionRuntime, Promise<void>>();
@@ -137,7 +137,7 @@ export class SessionFactory {
     runtime: SessionRuntime,
     sessionId: string,
   ): Promise<HistoryEvidence | null> {
-    if (!runtime.adapter.readHistoryEvidence) return null;
+    if (!runtime.adapter.readHistoryEvidence || (runtime.session.runtimeId ?? "acp") !== "acp") return null;
     try {
       const result = await withDeadline(
         this.readEvidence(
@@ -206,7 +206,7 @@ export class SessionFactory {
     fork?: { readonly imageScope: string; readonly tools: SessionToolsResolution },
   ): Promise<void> {
     const { session, workspacePath, adapter, store: viewStore } = runtime;
-    if (this.loading.has(runtime)) throw new AcpClosedError("历史加载正在进行");
+    if (this.loading.has(runtime)) throw new SessionClosedError("历史加载正在进行");
     const token = {};
     this.loading.set(runtime, token);
     const current = () =>
@@ -215,7 +215,7 @@ export class SessionFactory {
       !runtime.recovering &&
       runtime.session === session;
     const check = () => {
-      if (!current()) throw new AcpClosedError("历史加载已失效");
+      if (!current()) throw new SessionClosedError("历史加载已失效");
     };
     const store = viewStore.getState();
     const scope = `${pathKey(workspacePath)}#${sessionId}`;
@@ -239,10 +239,11 @@ export class SessionFactory {
         this.evidence(runtime, sessionId),
       ]);
       check();
-      let archive: AcpSessionEvent[] = [];
+      let archive: SessionEvent[] = [];
       let archiveError: string | null = null;
       try {
-        archive = await this.readArchive(adapter, sessionId, runtime.cwd ?? workspacePath);
+        if ((session.runtimeId ?? "acp") === "acp")
+          archive = await this.readArchive(adapter, sessionId, runtime.cwd ?? workspacePath);
       } catch (error) {
         archiveError = error instanceof Error ? error.message : String(error);
       }

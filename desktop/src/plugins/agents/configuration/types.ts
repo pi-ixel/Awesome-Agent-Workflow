@@ -1,5 +1,10 @@
 /** Optional executable editor supplied by an adapter. */
 export interface AgentExecutableConfiguration {
+  readonly runtime?: {
+    readonly value: "acp" | "sdk";
+    readonly initial: "acp" | "sdk";
+    readonly save: (mode: "acp" | "sdk") => void;
+  };
   readonly label: string;
   readonly placeholder: string;
   readonly value: string;
@@ -39,6 +44,7 @@ export interface DiscoveredAgent {
 }
 
 export interface AgentPreferences {
+  readonly codeagentRuntime?: "acp" | "sdk";
   readonly agentSettings: AgentSettingsMap;
   readonly agents: readonly CustomAgentEntry[];
   readonly activeAgentId: string;
@@ -46,6 +52,8 @@ export interface AgentPreferences {
 
 export interface AgentConfigurationState
   extends AgentPreferences, AgentSettingsAccess {
+  readonly startupCodeagentRuntime?: "acp" | "sdk";
+  readonly setCodeagentRuntime: (mode: "acp" | "sdk") => void;
   readonly agentSettingsState: AgentSettingsMap;
   readonly discoveredAgents: readonly DiscoveredAgent[];
   readonly isScanningAgents: boolean;

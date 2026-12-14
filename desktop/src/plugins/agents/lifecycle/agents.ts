@@ -92,6 +92,7 @@ export class DesktopAgents implements AgentsService {
       loggerFactory,
     );
     this.configurationView = createSnapshotView(this.preferences.store, (state) => ({
+      codeagentRuntime: state.codeagentRuntime,
       activeAgentId: state.activeAgentId,
       agents: state.agents,
       discoveredAgents: state.discoveredAgents,

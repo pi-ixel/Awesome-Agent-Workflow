@@ -1,4 +1,5 @@
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import { RuntimePreference } from "./RuntimePreference.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import type { AgentSwitchGuard, AgentSwitchWork } from "../service.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -254,8 +255,7 @@ function AgentListCard({
       <div className="border-b border-line px-0 py-3">
         <p className="text-ui-base font-medium text-ink">会话 Agent</p>
         <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">
-          切换 Agent 将停止当前任务并暂停消息队列。测试连接只检查启动和 ACP
-          握手，不发送对话。
+          切换 Agent 将停止当前任务并暂停消息队列。测试连接和协议自检使用 ACP。展开 CodeAgent 设置可单独检测 SDK。
         </p>
         {workspacePath === null ? (
           <p role="alert" className="mt-1 text-xs text-warn-ink">
@@ -356,6 +356,14 @@ function AgentListCard({
                 {row.name}
               </span>
               <Badge tone={row.tone}>{row.source}</Badge>
+              {configuration?.runtime ? (
+                <Badge tone="neutral">
+                  {configuration.runtime.initial.toUpperCase()}
+                  {configuration.runtime.value !== configuration.runtime.initial
+                    ? " · 重启后 " + configuration.runtime.value.toUpperCase()
+                    : ""}
+                </Badge>
+              ) : null}
               {isSelected ? <Badge tone="ok">当前使用</Badge> : null}
             </NavigationRow>
             <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -497,6 +505,16 @@ function AgentListCard({
                 hidden={expandedAgent !== row.key}
                 className="grid w-full grid-cols-1 items-center gap-2 rounded-control bg-raised/40 p-3 @min-[560px]/settings:grid-cols-[auto_minmax(0,1fr)_auto]"
               >
+                {configuration.runtime && expandedAgent === row.key ? (
+                  <RuntimePreference
+                    key={configuration.value}
+                    service={service}
+                    agentId={row.key}
+                    preference={configuration.runtime}
+                    toolPaths={toolPaths}
+                    disabled={testingId !== null || isDiagnosticBusy || switchBusy}
+                  />
+                ) : null}
                 <label
                   htmlFor={`agent-path-${row.key}`}
                   className="shrink-0 text-xs text-ink-faint"

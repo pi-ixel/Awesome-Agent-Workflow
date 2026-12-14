@@ -85,6 +85,29 @@ describe("Agent 切换进度", () => {
     expect(screen.getByRole("button", { name: "Agent" })).toHaveFocus();
   });
 
+  it("共享服务的切换进度不显示 ACP 握手和连接池额度", async () => {
+    const { controller, calls } = fixture();
+    render(<AgentSwitchPanel controller={controller} />);
+    let switching!: Promise<void>;
+    act(() => {
+      switching = controller.start("new");
+      calls[0]!.report?.({
+        type: "connection",
+        event: { kind: "starting", shared: true },
+      });
+    });
+    expect(screen.getByText("正在连接共享服务")).toBeVisible();
+    act(() => {
+      calls[0]!.report?.({ type: "connection", event: { kind: "ready" } });
+    });
+    expect(screen.getByText("共享服务已就绪")).toBeVisible();
+    expect(screen.queryByText(/会话连接额度|握手完成/)).not.toBeInTheDocument();
+    await act(async () => {
+      calls[0]!.pending.resolve();
+      await switching;
+    });
+  });
+
   it("显示并行连接进度、慢步骤提示，成功后等一秒关闭", async () => {
     vi.useFakeTimers();
     const { controller, calls } = fixture();
@@ -145,7 +168,7 @@ describe("Agent 切换进度", () => {
       calls[0]!.pending.reject(new Error("token=secret-value"));
       await switching;
     });
-    expect(screen.getByText("失败步骤：停止旧连接并切换连接池")).toBeVisible();
+    expect(screen.getByText("失败步骤：切换到目标 Agent")).toBeVisible();
     expect(screen.getByText(/已向 2 个会话发出停止请求/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "复制诊断信息" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledOnce());

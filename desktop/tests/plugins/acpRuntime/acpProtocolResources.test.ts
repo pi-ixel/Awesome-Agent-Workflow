@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { installDesktopFoundation } from "../../../src/bootstrap/foundation.ts";
 import * as acpConnection from "../../../src/plugins/acpConnection/index.ts";
 import * as acpRuntime from "../../../src/plugins/acpRuntime/index.ts";
+import * as agentRuntime from "../../../src/plugins/agentRuntime/index.ts";
 import * as agents from "../../../src/plugins/agents/index.ts";
 import { standardAcpPeer } from "../../helpers/standardAcpPeer.ts";
 
@@ -15,6 +16,7 @@ it("owns protocol leases without the project service and clears them on Fiber re
   try {
     await installDesktopFoundation(root);
     await root.plugin(acpConnection);
+    await root.plugin(agentRuntime);
     vi.spyOn(root.acpConnection, "createTransport").mockImplementation(unexpected);
     await root.plugin(agents);
     vi.spyOn(root.agents, "openTransport").mockImplementation(() => {
@@ -31,6 +33,8 @@ it("owns protocol leases without the project service and clears them on Fiber re
     });
     const releaseInitialized = root.agents.registerInitialized!(initialized);
     const fiber = await root.plugin(acpRuntime);
+    const registered = () => root.agentRuntime.protocol.acceptsSessionTools?.(adapter.id, "acp");
+    expect(registered()).toBe(true);
     const protocol = root.acpRuntime.protocol;
     await protocol.prepare(adapter, "test-agent", {});
     expect(initialized).toHaveBeenCalled();
@@ -63,6 +67,7 @@ it("owns protocol leases without the project service and clears them on Fiber re
     const load = peers.flatMap(({ received }) => received).find(({ method }) => method === "session/load");
     expect(load?.params).toMatchObject({ sessionId: "existing", mcpServers: [tool] });
     await fiber.dispose();
+    expect(registered).toThrow("原会话运行方式不可用");
     expect(peers).toHaveLength(2);
     expect(peers.every(({ client }) => client.isClosed)).toBe(true);
     expect(protocol.has(live)).toBe(false);
@@ -71,6 +76,7 @@ it("owns protocol leases without the project service and clears them on Fiber re
     );
 
     await root.plugin(acpRuntime);
+    expect(registered()).toBe(true);
     const replacement = root.acpRuntime.protocol;
     expect(replacement.selection).toBeUndefined();
     expect(replacement.has(live)).toBe(false);

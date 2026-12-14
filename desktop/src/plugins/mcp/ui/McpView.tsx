@@ -18,7 +18,7 @@ import type {
   NativeMcpDraft,
   NativeMcpSnapshot,
 } from "../../../contracts/mcp/management.ts";
-import type { RuntimeSnapshot } from "../../acpRuntime/types.ts";
+import type { RuntimeSnapshot } from "../../agentRuntime/types.ts";
 import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { EdgeDrawer } from "../../../shared/ui/controls/EdgeDrawer.tsx";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";

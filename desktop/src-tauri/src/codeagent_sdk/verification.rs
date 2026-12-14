@@ -1,0 +1,559 @@
+//! 独立验收脚本和常规回归都调用生产宿主，使用真实回环套接字与 Tauri Channel。
+//! 不把发现记录、原始报文、用户会话或模型输出写到测试日志。
+use super::*;
+use std::{path::PathBuf, time::Instant};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+struct Probe<'a> {
+    host: &'a CodeAgentHost,
+    handle: &'a str,
+    directory: &'a str,
+}
+
+impl Probe<'_> {
+    async fn call(&self, method: &str, mut params: Value) -> Value {
+        params["directory"] = json!(self.directory);
+        self.server(method, params).await
+    }
+
+    async fn server(&self, method: &str, params: Value) -> Value {
+        self.host
+            .request(self.handle, method, params.as_object().unwrap().clone())
+            .await
+            .unwrap_or_else(|e| panic!("{method} {e}"))
+    }
+    async fn subscribe(&self) -> UnboundedReceiver<Value> {
+        let (tx, rx) = unbounded_channel();
+        let channel = Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(raw) = body {
+                let _ = tx.send(serde_json::from_str::<Value>(&raw).unwrap());
+            }
+            Ok(())
+        });
+        self.host
+            .subscribe(
+                self.handle.into(),
+                self.directory.into(),
+                None,
+                "probe".into(),
+                channel,
+            )
+            .await
+            .unwrap();
+        rx
+    }
+
+    async fn prompt(&self, id: &str, message: &str, text: &str) {
+        let value = self
+            .call(
+                "session.promptAsync",
+                json!({"sessionID":id,"messageID":message,"parts":[{"type":"text","text":text}]}),
+            )
+            .await;
+        assert!(value.is_null(), "预期 promptAsync 返回 204");
+    }
+
+    async fn mock_flow(&self) {
+        let started = Instant::now();
+        let mut rx = self.subscribe().await;
+        event(&mut rx, None, "server.connected").await;
+        let created = self
+            .call("session.create", json!({"title":"隔离契约测试"}))
+            .await;
+        let id = created["id"].as_str().unwrap();
+        assert!(created["directory"] == self.directory);
+        assert!(self.call("session.get", json!({"sessionID":id})).await["id"] == id);
+        let dispatch = Instant::now();
+        self.prompt(id, "msg_1", "hello").await;
+        let accepted = dispatch.elapsed().as_millis();
+        let busy = event(&mut rx, Some(id), "session.status").await;
+        assert!(busy["status"]["type"] == "busy");
+        let delta = event(&mut rx, Some(id), "message.part.delta").await;
+        assert!(delta["delta"] == "中文回复");
+        let snapshot = event(&mut rx, Some(id), "message.part.updated").await;
+        assert!(snapshot["part"]["text"] == delta["delta"]);
+        event(&mut rx, Some(id), "session.idle").await;
+        println!("通过　会话创建、204 与中文增量和完整快照　受理 {accepted} ms");
+
+        self.prompt(id, "msg_2", "[approval]").await;
+        let permission = event(&mut rx, Some(id), "permission.asked").await;
+        let pending = self.call("permission.list", json!({})).await;
+        assert!(pending[0]["id"] == permission["id"]);
+        let foreign = tempfile::tempdir().unwrap();
+        let params =
+            json!({"directory":foreign.path(),"requestID":permission["id"],"reply":"once"});
+        let err = self
+            .host
+            .request(
+                self.handle,
+                "permission.reply",
+                params.as_object().unwrap().clone(),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("SDK_REJECTED"));
+        assert!(
+            self.call(
+                "permission.reply",
+                json!({"requestID":permission["id"],"reply":"once"})
+            )
+            .await
+                == true
+        );
+        let question = event(&mut rx, Some(id), "question.asked").await;
+        assert!(self.call("question.list", json!({})).await[0]["id"] == question["id"]);
+        assert!(
+            self.call(
+                "question.reply",
+                json!({"requestID":question["id"],"answers":[["继续"]]})
+            )
+            .await
+                == true
+        );
+        event(&mut rx, Some(id), "session.idle").await;
+        assert!(self.call("permission.list", json!({})).await == json!([]));
+        assert!(self.call("question.list", json!({})).await == json!([]));
+        println!("通过　跨目录错误回复被拒绝，同目录审批与问答分别确认");
+
+        self.prompt(id, "msg_3", "[disconnect]").await;
+        event(&mut rx, None, "transport.disconnected").await;
+        let reconnect = Instant::now();
+        rx = self.subscribe().await;
+        event(&mut rx, None, "server.connected").await;
+        let status = self.call("session.status", json!({})).await;
+        assert!(status[id]["type"] == "idle");
+        let history = self
+            .call("session.messages", json!({"sessionID":id,"limit":100}))
+            .await;
+        assert!(history.as_array().unwrap().len() == 6);
+        assert!(
+            history[5]["info"]["parentID"] == "msg_3"
+                && history[5]["info"]["time"]["completed"].is_u64()
+        );
+        assert!(history[5]["parts"][0]["text"] == "断流后完成");
+        assert!(
+            self.call(
+                "session.messages",
+                json!({"sessionID":id,"before":"msg_3","limit":2})
+            )
+            .await[0]["info"]["id"]
+                == "msg_2"
+        );
+        println!(
+            "通过　断流、重连、状态与分页历史核对　恢复 {} ms",
+            reconnect.elapsed().as_millis()
+        );
+
+        self.prompt(id, "msg_4", "[hold]").await;
+        event(&mut rx, Some(id), "session.status").await;
+        let abort = Instant::now();
+        assert!(self.call("session.abort", json!({"sessionID":id})).await == true);
+        event(&mut rx, Some(id), "session.idle").await;
+        println!(
+            "通过　取消仅作用于指定会话　终态 {} ms",
+            abort.elapsed().as_millis()
+        );
+
+        let params = json!({"directory":self.directory,"sessionID":id,"messageID":"msg_5","parts":[{"type":"text","text":"[drop-accept]"}]});
+        let err = self
+            .host
+            .request(
+                self.handle,
+                "session.promptAsync",
+                params.as_object().unwrap().clone(),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("SDK_UNKNOWN"));
+        event(&mut rx, None, "transport.disconnected").await;
+        let messages = self.call("session.messages", json!({"sessionID":id})).await;
+        assert!(
+            messages
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["info"]["id"] == "msg_5")
+                .count()
+                == 1
+        );
+        self.mock_extensions(id).await;
+        println!(
+            "通过　回执丢失时保留未知结果，未自动重发　全链路 {} ms",
+            started.elapsed().as_millis()
+        );
+    }
+
+    // 仅由脚本的 -Mock 分支及自动创建的临时服务调用，管理类写入只影响内存。
+    async fn mock_extensions(&self, id: &str) {
+        let mut rx = self.subscribe().await;
+        event(&mut rx, None, "server.connected").await;
+        let (tx, mut global) = unbounded_channel();
+        self.host
+            .subscribe(
+                self.handle.into(),
+                String::new(),
+                None,
+                "all".into(),
+                Channel::new(move |body| {
+                    if let tauri::ipc::InvokeResponseBody::Json(raw) = body {
+                        let _ = tx.send(serde_json::from_str::<Value>(&raw).unwrap());
+                    }
+                    Ok(())
+                }),
+            )
+            .await
+            .unwrap();
+        event(&mut global, None, "server.connected").await;
+        let fork = self
+            .call("session.fork", json!({"sessionID":id,"messageID":"msg_1"}))
+            .await;
+        let child = fork["id"].as_str().unwrap();
+        assert!(fork["parentID"] == id && child != id);
+        let cross = tokio::time::timeout(CONNECT, global.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            cross["directory"] == self.directory
+                && cross["payload"]["properties"]["sessionID"] == child
+        );
+        self.host.unsubscribe(self.handle, "all");
+        assert!(self.call("session.children", json!({"sessionID":id})).await[0]["id"] == child);
+        assert!(
+            self.call("session.update", json!({"sessionID":child,"title":"child"}))
+                .await["title"]
+                == "child"
+        );
+        assert!(
+            self.call("session.context", json!({"sessionID":child}))
+                .await["session_id"]
+                == child
+        );
+        assert!(
+            self.call(
+                "session.command",
+                json!({"sessionID":child,"command":"echo","arguments":"ok"})
+            )
+            .await["parts"][0]["text"]
+                == "ok"
+        );
+        assert!(
+            self.server(
+                "session.diff",
+                json!({"sessionID":child,"messageID":"msg_1"})
+            )
+            .await[0]["status"]
+                == "modified"
+        );
+        assert!(
+            self.call(
+                "session.summarize",
+                json!({"sessionID":child,"providerID":"mock","modelID":"test"})
+            )
+            .await
+                == true
+        );
+        assert!(
+            self.call(
+                "session.revert",
+                json!({"sessionID":child,"messageID":"msg_1"})
+            )
+            .await["revert"]["messageID"]
+                == "msg_1"
+        );
+        self.prompt(child, "msg_6", "[approval]").await;
+        let permission = event(&mut rx, Some(child), "permission.asked").await;
+        self.call(
+            "permission.reply",
+            json!({"requestID":permission["id"],"reply":"once"}),
+        )
+        .await;
+        let question = event(&mut rx, Some(child), "question.asked").await;
+        assert!(
+            self.call("question.reject", json!({"requestID":question["id"]}))
+                .await
+                == true
+        );
+        event(&mut rx, Some(child), "session.idle").await;
+        assert!(
+            self.call("session.delete", json!({"sessionID":child}))
+                .await
+                == true
+        );
+        println!("通过　全局流、分叉、命令、上下文、差异、摘要、回退及拒答");
+
+        let ws = self
+            .server("workspaces.create", json!({"cwd":self.directory}))
+            .await;
+        let key = json!({"workspaceId":ws["id"]});
+        assert!(
+            self.server("workspaces.list", json!({"cwd":self.directory}))
+                .await["data"][0]["id"]
+                == ws["id"]
+        );
+        assert!(self.server("workspaces.get", key.clone()).await["cwd"] == self.directory);
+        for method in [
+            "workspaces.agents",
+            "workspaces.commands",
+            "workspaces.skills",
+            "workspaces.tools",
+        ] {
+            assert!(self.server(method, key.clone()).await["data"][0]["name"].is_string());
+        }
+        assert!(self.call("find.files", json!({"query":"fixture"})).await[0] == "fixture.txt");
+        assert!(self.call("command.list", json!({})).await[0]["name"] == "echo");
+        assert!(
+            self.call(
+                "app.log",
+                json!({"service":"fixture","level":"debug","message":"test"})
+            )
+            .await
+                == true
+        );
+        assert!(self.call("app.agents", json!({})).await[0]["name"] == "mock");
+        assert!(self.call("provider.list", json!({})).await["connected"][0] == "mock");
+        assert!(self.server("provider.auth", json!({})).await["mock"].is_array());
+        assert!(self.call("config.providers", json!({})).await["providers"][0]["id"] == "mock");
+        self.server("global.config.update", json!({"language":"en"}))
+            .await;
+        self.call("config.update", json!({"language":"zh"})).await;
+        assert!(self.server("global.config.get", json!({})).await["language"] == "en");
+        assert!(self.call("config.get", json!({})).await["language"] == "zh");
+        let mcp = json!({"name":"mock"});
+        assert!(
+            self.call("mcp.add", json!({"source":"market","mcpId":"mock"}))
+                .await["success"]
+                == true
+        );
+        assert!(self.call("mcp.connect", mcp.clone()).await == true);
+        assert!(self.call("mcp.status", json!({})).await["mock"]["status"] == "connected");
+        assert!(self.call("mcp.disconnect", mcp.clone()).await == true);
+        assert!(self.call("mcp.remove", mcp).await["deleted"] == true);
+        let skill = json!({"id":"test"});
+        assert!(self.server("skills.add", skill.clone()).await["success"] == true);
+        assert!(self.server("skills.exists", skill.clone()).await["data"]["isExist"] == true);
+        assert!(self.call("skill.list", json!({})).await[0]["name"] == "test");
+        for method in ["skills.disable", "skills.enable", "skills.remove"] {
+            assert!(self.server(method, skill.clone()).await["success"] == true);
+        }
+        assert!(
+            self.call("server.reload", json!({"types":["skills"]}))
+                .await["results"]["skills"]["failed"]
+                == 0
+        );
+        let denied = self
+            .host
+            .request(
+                self.handle,
+                "instance.dispose",
+                json!({"directory":self.directory})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
+            .await
+            .unwrap_err();
+        assert!(denied.starts_with("SDK_UNSUPPORTED"));
+        println!("通过　工作区、模型、配置隔离、MCP、技能和重载。拒绝未经独占确认的销毁操作");
+    }
+
+    async fn real_flow(&self, exercise: bool) {
+        let mut rx = self.subscribe().await;
+        event(&mut rx, None, "server.connected").await;
+        let status = self.call("session.status", json!({})).await;
+        assert!(status.is_object());
+        println!("通过　目标服务的项目事件和状态查询");
+        if !exercise {
+            println!("未测　真实会话写入，需显式指定 -ExerciseSession");
+            return;
+        }
+        let created = self
+            .call("session.create", json!({"title":"AAW SDK 验收"}))
+            .await;
+        let id = created["id"].as_str().unwrap();
+        assert!(created["directory"] == self.directory);
+        let message = format!("msg_{}", uuid::Uuid::new_v4().simple());
+        self.prompt(
+            id,
+            &message,
+            "仅回复 OK。请勿调用工具或读取、修改任何文件。",
+        )
+        .await;
+        let result = tokio::time::timeout(TIMEOUT, async {
+            while let Some(event) = rx.recv().await {
+                let props = &event["properties"];
+                if event["type"] == "transport.disconnected" {
+                    return false;
+                }
+                if props["sessionID"] != id {
+                    continue;
+                }
+                match event["type"].as_str() {
+                    Some("session.error") => return false,
+                    Some("permission.asked") => {
+                        self.call(
+                            "permission.reply",
+                            json!({"requestID":props["id"],"reply":"reject"}),
+                        )
+                        .await;
+                    }
+                    Some("question.asked") => {
+                        self.call("question.reject", json!({"requestID":props["id"]}))
+                            .await;
+                    }
+                    Some("session.idle") => return true,
+                    Some("session.status") if props["status"]["type"] == "idle" => return true,
+                    _ => {}
+                }
+            }
+            false
+        })
+        .await;
+        if !matches!(result, Ok(true)) {
+            let _ = self
+                .host
+                .request(
+                    self.handle,
+                    "session.abort",
+                    json!({"directory":self.directory,"sessionID":id})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                )
+                .await;
+            panic!("真实会话没有收到可核对的终态，已尝试取消");
+        }
+        let history = self
+            .call("session.messages", json!({"sessionID":id,"limit":10}))
+            .await;
+        assert!(history.as_array().is_some_and(|items| items.iter().any(
+            |m| m["info"]["parentID"] == message
+                && m["info"]["role"] == "assistant"
+                && m["info"]["error"].is_null()
+        )));
+        println!("通过　单次发送和终态历史核对");
+    }
+}
+
+async fn event(rx: &mut UnboundedReceiver<Value>, id: Option<&str>, expected: &str) -> Value {
+    tokio::time::timeout(CONNECT, async {
+        while let Some(event) = rx.recv().await {
+            if event["type"] == expected
+                && id.is_none_or(|id| event["properties"]["sessionID"] == id)
+            {
+                return event["properties"].clone();
+            }
+        }
+        panic!("事件流在 {expected} 到达前中断");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("等待 {expected} 超时"))
+}
+
+async fn verify(
+    host: &CodeAgentHost,
+    connection: &Connection,
+    project: &str,
+    mock: bool,
+    exercise: bool,
+) {
+    let probe = Probe {
+        host,
+        handle: &connection.handle,
+        directory: project,
+    };
+    let first = Instant::now();
+    let list = probe.call("session.list", json!({"limit":100})).await;
+    assert!(list.is_array());
+    println!("通过　项目会话列表 {} ms", first.elapsed().as_millis());
+    if mock {
+        assert!(connection.version == "1.0.0-aaw-mock" && list == json!([]));
+        probe.mock_flow().await;
+    } else {
+        probe.real_flow(exercise).await;
+    }
+    host.unsubscribe(&connection.handle, "probe");
+}
+
+#[tokio::test]
+#[ignore = "由 verify-codeagent-sdk.ps1 提供隔离的项目和服务配置"]
+async fn probe() {
+    let host = CodeAgentHost::default();
+    let binary = std::env::var("AAW_CODEAGENT_BINARY").expect("未指定 AAW_CODEAGENT_BINARY");
+    let config = std::env::var("AAW_CODEAGENT_CONFIG_DIR").ok();
+    let project = std::env::var("AAW_CODEAGENT_VERIFY_PROJECT").expect("未指定验收项目");
+    let mode = std::env::var("AAW_CODEAGENT_VERIFY_MODE").unwrap_or_default();
+    let started = Instant::now();
+    let connection = host.connect(binary.clone(), config.clone()).await.unwrap();
+    println!(
+        "通过　服务版本 {}　就绪 {} ms",
+        connection.version,
+        started.elapsed().as_millis()
+    );
+    let warm = Instant::now();
+    let second = host.connect(binary, config).await.unwrap();
+    assert_ne!(second.handle, connection.handle);
+    host.close(&second.handle);
+    println!(
+        "通过　复用服务并独立释放句柄 {} ms",
+        warm.elapsed().as_millis()
+    );
+    verify(
+        &host,
+        &connection,
+        &project,
+        mode == "mock",
+        mode == "exercise",
+    )
+    .await;
+    host.close(&connection.handle);
+    host.retire();
+}
+
+#[tokio::test]
+async fn managed_mock_shares_service_and_releases_only_its_own_child() {
+    let mut node = std::process::Command::new("node");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        node.creation_flags(0x0800_0000);
+    }
+    let output = node
+        .args(["-p", "process.execPath"])
+        .output()
+        .expect("SDK 模拟服务需要 Node.js");
+    assert!(output.status.success());
+    let binary = String::from_utf8(output.stdout).unwrap().trim().to_string();
+    let config = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("scripts/mock-codeagent-sdk.mjs");
+    let json = json!({"binaryPath":binary,"configDir":config.path(),"args":[script]}).to_string();
+    assert!(launcher::Launch::parse(&json, "other", None).is_err());
+    assert!(launcher::Launch::parse(&json, &binary, project.path().to_str()).is_err());
+    let open = || {
+        let launch = launcher::Launch::parse(&json, &binary, config.path().to_str()).unwrap();
+        move || Ok(Source::Launch(launch))
+    };
+    let host = CodeAgentHost::default();
+    let (a, b) = tokio::join!(host.prepare(open()), host.prepare(open()));
+    let (a, b) = (a.unwrap(), b.unwrap());
+    let manifest = {
+        let registry = lock(&host.registry);
+        assert!(Arc::ptr_eq(
+            &registry.handles[&a.handle].service,
+            &registry.handles[&b.handle].service
+        ));
+        registry.managed.as_ref().unwrap().1.manifest()
+    };
+    let discovery = discovery::load(&manifest, &binary, config.path().to_str()).unwrap();
+    host.close(&a.handle);
+    verify(&host, &b, project.path().to_str().unwrap(), true, false).await;
+    host.close(&b.handle);
+    discovery.check_listener().unwrap();
+    host.retire();
+    assert!(!manifest.exists());
+    assert!(discovery.check_listener().is_err());
+}

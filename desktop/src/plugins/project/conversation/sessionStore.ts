@@ -8,11 +8,12 @@ import type {
   SessionItem,
   ConversationViewState,
 } from "./types.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { SessionSummary } from "../sessions/indexTypes.ts";
 export type { SessionSummary } from "../sessions/indexTypes.ts";
 import { createSessionActions } from "./actions.ts";
+import { MessageParts } from "./messageParts.ts";
 import type { PreparedSkillPrompt } from "../composer/promptSkills.ts";
 import type { createMessageImageHistory } from "./messageImageHistory.ts";
 import { readPersistedPromptQueue, readPromptQueue, writePromptQueue } from "./queuePersistence.ts";
@@ -28,21 +29,21 @@ import {
   type PromptSkillReference,
 } from "../composer/skillReferences.ts";
 import type { QueuedPrompt, SessionHandoff } from "./types.ts";
-import { supportsImagePrompt } from "../../../contracts/acp/content.ts";
-import type { ContentBlock } from "../../../contracts/acp/protocol.ts";
-import { nonTextContent } from "../../../contracts/acp/content.ts";
-import { parseToolLocations } from "../../../contracts/acp/toolLocations.ts";
+import { supportsImagePrompt } from "../../../contracts/agent/content.ts";
+import type { ContentBlock } from "../../../contracts/agent/session.ts";
+import { nonTextContent } from "../../../contracts/agent/content.ts";
+import { parseToolLocations } from "../../../contracts/agent/toolLocations.ts";
 import { parseEditPayload } from "./editPayload.ts";
 import { parseSubagentPresentation } from "./subagentPresentation.ts";
-import { configModels, configModes } from "../../acpRuntime/service.ts";
+import { configModels, configModes } from "../../agentRuntime/service.ts";
 import type { AnnotationDraftService } from "../composer/annotationTypes.ts";
 import { emptySession } from "./viewState.ts";
 /**
- * 会话视图 store：把 src/runtime/acpBase/protocol 的类型化事件流（AcpSessionEvent）折叠为
+ * 会话视图 store：把 src/runtime/acpBase/protocol 的类型化事件流（SessionEvent）折叠为
  * 可渲染的会话条目（用户 / 助手 / 思考 / 工具调用 / 系统提示）。
  *
  * 迁移前的数据流参见 docs/history/architecture.md。
- * - 上行：AcpSessionPort.onEvent → handleEvent（本 store 的唯一事件入口）；
+ * - 上行：SessionPort.onEvent → handleEvent（本 store 的唯一事件入口）；
  * - 下行：sendPrompt 经绑定的 SessionBinding 发起 session/prompt，
  *   requestCancel 发 session/cancel 通知；
  * - 轮次生命周期：beginTurn / endTurn 是公开的轮次归约入口——sendPrompt
@@ -67,7 +68,7 @@ import type {
   StopReason,
   ToolCallStatus,
   ToolKind,
-} from "../../../contracts/acp/protocol.ts";
+} from "../../../contracts/agent/session.ts";
 import {
   agentSessionTitle,
   displayTitleOf,
@@ -309,7 +310,7 @@ export interface SessionStoreState extends ConversationViewState {
   /** 绑定 / 解绑下行通道（prompt 与 cancel）。 */
   readonly bindSession: (binding: SessionBinding | null) => void;
   /** 事件流入口：消费协议层类型化事件。 */
-  readonly handleEvent: (event: AcpSessionEvent) => void;
+  readonly handleEvent: (event: SessionEvent) => void;
   /** 指定 session/load 回放目标；回放结束或失败时传 null。 */
   readonly setHistoryReplaySession: (sessionId: string | null) => void;
   /**
@@ -824,6 +825,8 @@ export const createSessionStore = (
     let openAssistantId: string | null = null;
     let openAssistantMessageId: string | undefined;
     let openThoughtId: string | null = null;
+    let openThoughtMessageId: string | undefined;
+    const messageParts = new MessageParts();
     let historyReplaySessionId: string | null = null;
     let replayCursors:
       | Map<string, { readonly id: string; readonly canFork: boolean }>
@@ -944,6 +947,7 @@ export const createSessionStore = (
       openAssistantId = null;
       openAssistantMessageId = undefined;
       openThoughtId = null;
+      openThoughtMessageId = undefined;
       openReplayUser = null;
       const endedAt = Date.now();
       return items.map((item) =>
@@ -1204,11 +1208,8 @@ export const createSessionStore = (
     ): void => {
       const attachments = nonTextContent(content);
       const openId = isThought ? openThoughtId : openAssistantId;
-      const canAppend =
-        isThought ||
-        !messageId ||
-        !openAssistantMessageId ||
-        openAssistantMessageId === messageId;
+      const openMessageId = isThought ? openThoughtMessageId : openAssistantMessageId;
+      const canAppend = !messageId || !openMessageId || openMessageId === messageId;
       if (openId !== null && canAppend) {
         if (!isThought && messageId && !openAssistantMessageId) {
           openAssistantMessageId = messageId;
@@ -1241,6 +1242,7 @@ export const createSessionStore = (
       const id = nextItemId(isThought ? "thought" : "assistant");
       if (isThought) {
         openThoughtId = id;
+        openThoughtMessageId = messageId;
       } else {
         openAssistantId = id;
         openAssistantMessageId = messageId;
@@ -1277,7 +1279,7 @@ export const createSessionStore = (
     /** tool_call / tool_call_update 按 toolCallId 合并为一张卡片。 */
     const applyToolEvent = (
       event: Extract<
-        AcpSessionEvent,
+        SessionEvent,
         { readonly type: "tool_call" | "tool_call_update" }
       >,
     ): void => {
@@ -1588,6 +1590,34 @@ export const createSessionStore = (
       },
 
       handleEvent: (event) => {
+        if ((event.type === "tool_call" || event.type === "tool_call_update") && event.removed) {
+          const items = get().items;
+          const kept = items.filter((item) => item.kind !== "tool" || item.toolCallId !== event.toolCallId);
+          if (kept.length !== items.length) {
+            set({ items: kept });
+            scheduleSessionLogFlush();
+          }
+          return;
+        }
+        if ((event.type === "agent_message_chunk" || event.type === "agent_thought_chunk" || event.type === "user_message_chunk") && event.partId && event.messageId) {
+          if (historyReplaySessionId && historyReplaySessionId !== event.sessionId) return;
+          const openId = event.type === "agent_message_chunk"
+            ? openAssistantId
+            : event.type === "agent_thought_chunk" ? openThoughtId : openReplayUser?.itemId ?? null;
+          const edit = messageParts.edit(event, openId, nonTextContent(event.content), (id) => {
+            if (id === openAssistantId || id === openThoughtId) flushPendingChunks();
+            return get().items;
+          });
+          if (edit) {
+            if (!edit.items) return;
+            if (edit.removedId === openAssistantId) openAssistantId = null;
+            if (edit.removedId === openThoughtId) openThoughtId = null;
+            if (edit.removedId && edit.removedId === openReplayUser?.itemId) openReplayUser = null;
+            set({ items: edit.items });
+            scheduleSessionLogFlush();
+            return;
+          }
+        }
         if (!historyReplaySessionId && (
           ((event.type === "agent_message_chunk" || event.type === "agent_thought_chunk") && !!event.text.trim()) ||
           event.type === "tool_call"
@@ -1643,13 +1673,14 @@ export const createSessionStore = (
             return;
           }
           case "agent_message_chunk":
-            appendChunk(false, event.text, event.content, event.messageId);
+          case "agent_thought_chunk": {
+            const isThought = event.type === "agent_thought_chunk";
+            appendChunk(isThought, event.text, event.content, isThought && !event.partId ? undefined : event.messageId);
+            const id = isThought ? openThoughtId : openAssistantId;
+            if (id && event.partId && event.messageId) messageParts.append(event, id, nonTextContent(event.content).length);
             scheduleSessionLogFlush();
             return;
-          case "agent_thought_chunk":
-            appendChunk(true, event.text, event.content);
-            scheduleSessionLogFlush();
-            return;
+          }
           case "session_info_update": {
             // ACP 推送的会话名变更（agent 侧自动总结改题）：原生名随时跟随，
             // 展示标题仍被手动覆盖层压制（手动 > 原生）
@@ -1763,6 +1794,7 @@ export const createSessionStore = (
                 ? { messageId: event.messageId, itemId: id }
                 : null;
             }
+            if (event.partId && openReplayUser) messageParts.append(event, openReplayUser.itemId, nonTextContent(event.content).length);
             scheduleSessionLogFlush();
             return;
           }
@@ -2095,6 +2127,7 @@ export const createSessionStore = (
 
       clear: () => {
         dropPendingChunks();
+        messageParts.clear();
         actions.resetSteering();
         set({ performanceTotals: undefined, historyPreview: undefined });
         interruptedPrompt = null;
@@ -2139,6 +2172,7 @@ export const createSessionStore = (
 
       restoreItems: (items, preserveQueue = false, replay) => {
         dropPendingChunks();
+        messageParts.clear();
         actions.resetSteering();
         interruptedPrompt = null;
         cancelledByUser = false;
@@ -2325,13 +2359,13 @@ export async function flushSavedSessionLog(store: Pick<SessionStore, "getState">
 // ---------------------------------------------------------------------------
 
 /**
- * 把 AcpSessionPort 挂接到会话视图 store：事件流接 handleEvent，下行通道
+ * 把 SessionPort 挂接到会话视图 store：事件流接 handleEvent，下行通道
  * （prompt / cancel）绑定为 session 的协议方法。返回解挂函数。
  *
  * 每条 ACP 连接绑定自己的 store；切换视图不会解除后台连接的事件订阅。
  */
 export function attachSession(
-  acp: AcpSessionPort,
+  acp: SessionPort,
   store: StoreApi<SessionStoreState>,
   logger = createLogger("session"),
   promptUsageBasis?: "prompt-total",

@@ -5,11 +5,11 @@ import type {
   TreeVersion,
 } from "../../../contracts/optimization/types.ts";
 import type { AgentsService } from "../../agents/service.ts";
-import type { AcpRuntimeService } from "../../acpRuntime/service.ts";
+import type { RuntimeService } from "../../agentRuntime/service.ts";
 import type {
-  AcpSessionPort,
+  SessionPort,
   PermissionOption,
-} from "../../acpRuntime/types.ts";
+} from "../../agentRuntime/types.ts";
 import type {
   NativeSkill,
   ProcessRunner,
@@ -34,7 +34,7 @@ import { canApply, passed, recommendedRound, roundResults } from "./results.ts";
 type Dependencies = {
   host: OptimizationHost;
   agents: AgentsService;
-  acp: AcpRuntimeService;
+  acp: RuntimeService;
   process: ProcessRunner;
   notify(message: string, isError?: boolean): void;
 };
@@ -54,7 +54,7 @@ export class OptimizationRuntime {
     controller: AbortController;
     promise: Promise<void>;
   };
-  private session?: AcpSessionPort;
+  private session?: SessionPort;
   private permissionReply?: (value: string | null) => void;
   private writes: Promise<void> = Promise.resolve();
   private isStopping = false;
@@ -201,7 +201,7 @@ export class OptimizationRuntime {
       skill: skill?.path ?? null,
     });
     let lease:
-      | Awaited<ReturnType<NonNullable<AcpRuntimeService["openIsolated"]>>>
+      | Awaited<ReturnType<NonNullable<RuntimeService["openIsolated"]>>>
       | undefined;
     let output = "";
     const events: unknown[] = [];

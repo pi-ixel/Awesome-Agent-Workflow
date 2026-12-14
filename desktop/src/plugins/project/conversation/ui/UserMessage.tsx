@@ -3,7 +3,7 @@ import { PencilIcon } from "../../../../shared/ui/icons.tsx";
 import { foldedText } from "../../../../shared/messageDisplay.ts";
 import { Disclosure } from "../../../../shared/ui/Disclosure.tsx";
 import type { UserMessageItem } from "../types.ts";
-import type { ContentBlock } from "../../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import { MessageAttachments } from "./MessageAttachments.tsx";
 import { decodeAnnotationMessage } from "../../composer/annotationMessage.ts";
 import { AnnotationSummary } from "./AnnotationSummary.tsx";

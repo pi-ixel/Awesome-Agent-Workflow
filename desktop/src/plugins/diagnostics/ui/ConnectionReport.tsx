@@ -1,9 +1,6 @@
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
-import type {
-  AcpConnectionDiagnostic,
-  AcpProbeResult,
-} from "../../acpConnection/types.ts";
+import type { AcpConnectionDiagnostic, AcpProbeResult } from "../types.ts";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { MetricStrip } from "../../../shared/ui/MetricStrip.tsx";
 import {

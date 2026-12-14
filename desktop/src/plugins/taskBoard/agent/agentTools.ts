@@ -8,7 +8,7 @@
 import type {
   McpServer,
   McpServerHttp,
-} from "../../../contracts/acp/protocol.ts";
+} from "../../../contracts/agent/session.ts";
 import type {
   TaskBoardToolCall,
   TaskBoardToolsHost,

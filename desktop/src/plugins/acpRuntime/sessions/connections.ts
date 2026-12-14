@@ -225,7 +225,6 @@ export class RuntimeConnections implements AcpProtocolResources {
     onConnection?: (event: AcpConnectionPreparationEvent) => void,
   ): Promise<number> {
     this.assertOpen();
-    if (!this.pool) throw new Error("ACP connection pool is not ready");
     const configured = this.configured(adapter, toolPaths);
     if (onConnection)
       this.preparationObservers.set(configured.key, onConnection);
@@ -252,7 +251,7 @@ export class RuntimeConnections implements AcpProtocolResources {
   async commitSwitch(revision: number): Promise<void> {
     this.assertOpen();
     const candidate = this.candidate;
-    if (!this.pool || candidate?.revision !== revision)
+    if (candidate?.revision !== revision)
       throw new Error("ACP switch is not ready or is superseded");
     this.selectionNeedsUpdate = true;
     try {

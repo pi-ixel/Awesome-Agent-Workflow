@@ -2,7 +2,7 @@ import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { PlanEntry } from "../../../../contracts/acp/protocol.ts";
+import type { PlanEntry } from "../../../../contracts/agent/session.ts";
 import type { TaskProgressSummary } from "../sessionStatusModel.ts";
 import { EntryStatusIcon } from "./PlanCard.tsx";
 

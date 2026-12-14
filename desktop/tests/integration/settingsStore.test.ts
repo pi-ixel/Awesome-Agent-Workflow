@@ -70,6 +70,7 @@ describe("Agent configuration", () => {
     expect(defaultChrysPath).toBe("");
     expect(state.chrysPath).toBe(defaultChrysPath);
     expect(state.chrysPath).toBe("");
+    expect(state.codeagentRuntime).toBe("acp");
     expect(projectPreferences.getState().approvalMode).toBe("ask");
     expect(appearance.getSnapshot().language).toBe("zh-CN");
     // 工具来源由用户选择，不能默认指向某位开发者的机器。
@@ -90,6 +91,7 @@ describe("Agent configuration", () => {
     projectPreferences.setMessageStreamShowTodos(true);
     projectPreferences.setMessageStreamMode("conclusion");
     expect(readPersisted()).toEqual({
+      codeagentRuntime: "acp",
       agentSettings: {
         chrys: { executablePath: "X:/tools/chrys.exe" },
         codeagent: { executablePath: "" },
@@ -113,6 +115,19 @@ describe("Agent configuration", () => {
     });
     expect(createTestProjectPreferences(webviewStorage).getState().messageStreamMode)
       .toBe("conclusion");
+  });
+
+  it("接入偏好单独保存，当前实例保留启动值，重启后读取新值", () => {
+    const prior = readPersisted();
+    if (!prior || typeof prior !== "object") throw new Error("未写入初始设置");
+    agentConfiguration.getState().setCodeagentRuntime("sdk");
+    expect(readPersisted()).toEqual({ ...prior, codeagentRuntime: "sdk" });
+    expect(agentConfiguration.getState().startupCodeagentRuntime).toBe("acp");
+    const next = createTestAgentConfiguration(webviewStorage, demoHost);
+    expect(next.getState().startupCodeagentRuntime).toBe("sdk");
+    expect(next.getState().codeagentRuntime).toBe("sdk");
+    next.getState().resetToDefaults();
+    expect(readPersisted()).toEqual(prior);
   });
 
   it("新格式的空路径优先于旧配置，保存后仍保留旧数据供回退", () => {
@@ -170,6 +185,7 @@ describe("Agent configuration", () => {
       storageKey,
       JSON.stringify({
         chrysPath: 123,
+        codeagentRuntime: "invalid",
         approvalMode: "yolo",
         language: "fr-FR",
         skillsSourceDir: "  ",
@@ -180,6 +196,7 @@ describe("Agent configuration", () => {
     const state = withICode(freshStore.getState());
     const appearance = loadAppearance();
     expect(state.chrysPath).toBe(defaultChrysPath);
+    expect(state.codeagentRuntime).toBe("acp");
     expect(
       createTestProjectPreferences(webviewStorage).getState().approvalMode,
     ).toBe("ask");

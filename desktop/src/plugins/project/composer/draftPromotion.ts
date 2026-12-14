@@ -1,5 +1,5 @@
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
-import { AcpClosedError } from "../../acpRuntime/service.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
+import { SessionClosedError } from "../../agentRuntime/service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { AnnotationDraftService } from "./annotationTypes.ts";
 import { draftScopeKey } from "./draftStore.ts";
@@ -9,7 +9,7 @@ interface SessionIdentity {
   readonly workspacePath: string;
   readonly disposed: boolean;
   readonly recovering?: boolean;
-  readonly session: Pick<AcpSessionPort, "sessionId" | "models" | "modes">;
+  readonly session: Pick<SessionPort, "sessionId" | "models" | "modes">;
   readonly store: ReturnType<typeof createSessionStore>;
 }
 
@@ -27,7 +27,7 @@ export function completeSessionIdentity(
     runtime.recovering ||
     runtime.session.sessionId !== sessionId
   )
-    throw new AcpClosedError("会话已失效，不能绑定历史或草稿");
+    throw new SessionClosedError("会话已失效，不能绑定历史或草稿");
   const state = runtime.store.getState();
   options.annotationDrafts?.migrate(
     draftScopeKey(runtime.workspacePath, null, state.agentKey),
@@ -45,7 +45,7 @@ export function completeSessionIdentity(
   const target = state.setSessionLogTarget(scope);
   const publish = () => {
     if (runtime.disposed || runtime.recovering || runtime.session.sessionId !== sessionId)
-      throw new AcpClosedError("会话已失效，不能绑定历史或草稿");
+      throw new SessionClosedError("会话已失效，不能绑定历史或草稿");
     void state.flushSessionLog();
     runtime.store.setState({ firstPromptPending: !options.restored });
     options.publish();
@@ -72,18 +72,18 @@ export function prepareDraftPromotion(
   const session = runtime.session;
   const assertBound = () => {
     if (runtime.disposed || runtime.recovering || runtime.session !== session)
-      throw new AcpClosedError("旧连接已失效，保留新会话草稿");
+      throw new SessionClosedError("旧连接已失效，保留新会话草稿");
   };
   runtime.bindDraft(async () => {
     assertBound();
     if (!isCurrent())
-      throw new AcpClosedError(
+      throw new SessionClosedError(
         "Agent 已切换，请等待当前 Agent 连接就绪后再发送",
       );
     if (session.sessionId !== null && runtime.store.getState().activeSessionId === session.sessionId) return;
     const created = await create();
     assertBound();
-    if (!isCurrent()) throw new AcpClosedError("Agent 已切换，保留新会话草稿");
+    if (!isCurrent()) throw new SessionClosedError("Agent 已切换，保留新会话草稿");
     const binding = completeSessionIdentity(runtime, created.sessionId, {
       annotationDrafts,
       publish: () => publish(created.sessionId),

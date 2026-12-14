@@ -14,7 +14,7 @@ import {
   type SessionStoreState,
   type SessionSummary,
 } from "../conversation/sessionStore.ts";
-import type { SessionInfo } from "../../../contracts/acp/protocol.ts";
+import type { SessionInfo } from "../../../contracts/agent/session.ts";
 import type { SessionTarget } from "./types.ts";
 import type { SessionRecords } from "./sessionMetadata.ts";
 

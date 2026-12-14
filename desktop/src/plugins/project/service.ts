@@ -2,7 +2,7 @@ import type { PromptSkills } from "./composer/promptSkills.ts";
 import type { ProjectFolders, ProjectFolderSave } from "./workspace/types.ts";
 import type { ComponentType, ReactNode } from "react";
 import type { SessionHandoff, SessionItem } from "./conversation/types.ts";
-import type { AcpSessionEvent } from "../acpRuntime/events.ts";
+import type { SessionEvent } from "../agentRuntime/events.ts";
 import type {
   PluginSessionOptions,
   SessionForkProgress,
@@ -30,7 +30,7 @@ import type { ProjectComposer } from "./composer/types.ts";
 import type {
   FormResponse,
   FormValues,
-} from "../../contracts/acp/elicitation.ts";
+} from "../../contracts/agent/elicitation.ts";
 import type { FormViewState } from "./interactions/form.ts";
 import type { QuestionDraft } from "./interactions/types.ts";
 import type {
@@ -69,7 +69,7 @@ export type {
   SessionToolProvider,
 } from "./sessions/sessionTools.ts";
 import type { ExitReason } from "../workbench/types.ts";
-import type { ContentBlock } from "../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../contracts/agent/session.ts";
 import type { DocumentAnnotation } from "../documents/types.ts";
 import type {
   BackgroundPrompt,
@@ -233,7 +233,7 @@ export interface ProjectSessions extends Pick<
   watchEvents(
     this: void,
     target: SessionTarget,
-    listener: (event: AcpSessionEvent) => void,
+    listener: (event: SessionEvent) => void,
   ): () => void;
   deliverToSession(
     path: string,

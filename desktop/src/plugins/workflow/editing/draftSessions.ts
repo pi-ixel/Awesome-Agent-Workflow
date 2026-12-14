@@ -10,7 +10,7 @@ import { createElement } from "react";
 import { pluginMessage, type MessageDisplay } from "../../../shared/messageDisplay.ts";
 import type { ProjectService, SessionTarget, SessionToolProvider } from "../../project/service.ts";
 import type { WorkflowDraft, WorkflowDraftEditor } from "../types.ts";
-import type { McpServer } from "../../../contracts/acp/protocol.ts";
+import type { McpServer } from "../../../contracts/agent/session.ts";
 
 /** 节点提示词（Prompt）的标准 Markdown 骨架：编辑、格式化展示与给 AI 执行三者统一。 */
 export const NODE_PROMPT_TEMPLATE = `你负责 [角色/核心目标]，依据 [关键输入] 完成 [目标产物]。

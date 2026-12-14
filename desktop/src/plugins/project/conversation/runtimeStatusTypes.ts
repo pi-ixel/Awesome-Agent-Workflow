@@ -1,4 +1,4 @@
-import type { AgentCommandEntry, RuntimeSnapshot } from "../../acpRuntime/types.ts";
+import type { AgentCommandEntry, RuntimeSnapshot } from "../../agentRuntime/types.ts";
 import type { ContextUsage } from "./contextUsageStorage.ts";
 
 /** 上下文占用、调用明细与会话累计的展示快照。 */

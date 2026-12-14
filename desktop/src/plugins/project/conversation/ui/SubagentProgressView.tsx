@@ -1,6 +1,6 @@
 import { Disclosure } from "../../../../shared/ui/Disclosure.tsx";
-import type { SubagentToolPresentation } from "../../../acpRuntime/types.ts";
-import type { SubagentCompaction } from "../../../acpRuntime/types.ts";
+import type { SubagentToolPresentation } from "../../../agentRuntime/types.ts";
+import type { SubagentCompaction } from "../../../agentRuntime/types.ts";
 
 export function SubagentProgressView({
   agent,

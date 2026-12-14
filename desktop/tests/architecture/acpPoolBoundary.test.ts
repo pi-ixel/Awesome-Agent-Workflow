@@ -1,7 +1,7 @@
 /**
  * ACP 资源池边界守卫（单 Agent 原则，ADR 024 §7 的资源纪律）：
  *
- * 桌面端只允许**一支** Agent 进程队伍——连接池只能由 acpRuntime 的资源层
+ * ACP 的所有会话共用物理连接额度，连接池只能由 acpRuntime 的资源层
  * （sessions/connections.ts）装配；建池入口不进插件可见的
  * AcpConnectionService 类型，运行时经 AcpConnectionInternals 单点收窄。
  * 本守卫用 TS AST 扫全仓源码，任何新出现的建池/收窄引用即红：
@@ -215,7 +215,7 @@ describe("ACP 资源池边界（单池原则）", () => {
     }
   });
 
-  it("模型手动刷新只借用当前会话的 ACP 连接，切模校验只在发送边界按探测结果放行", () => {
+  it("模型手动刷新走当前运行时探查端口，ACP 只借用当前会话连接", () => {
     const coordinator = "src/plugins/project/sessions/sessionCoordinator.ts";
     const actions = "src/plugins/project/conversation/actions.ts";
     const probe = sourceOf(coordinator)
@@ -224,6 +224,9 @@ describe("ACP 资源池边界（单池原则）", () => {
       ?.body?.statements.filter(ts.isFunctionDeclaration)
       .find(({ name }) => name?.text === "refreshModels")
       ?.getText();
+    const direct = probe?.indexOf("session.refreshModels(cwd)") ?? -1;
+    expect(direct).toBeGreaterThanOrEqual(0);
+    expect(direct).toBeLessThan(probe?.indexOf("openModelProbe(") ?? -1);
     expect(probe).toContain(
       "getProtocol().openModelProbe(session, runtime.adapter)",
     );
@@ -241,7 +244,7 @@ describe("ACP 资源池边界（单池原则）", () => {
       actions,
       "src/plugins/project/conversation/sessionStore.ts",
       "src/plugins/acpRuntime/protocol/session.ts",
-      "src/plugins/acpRuntime/types.ts",
+      "src/plugins/agentRuntime/types.ts",
     ];
     const offenders = [...productionFiles("src")].filter(
       (path) =>

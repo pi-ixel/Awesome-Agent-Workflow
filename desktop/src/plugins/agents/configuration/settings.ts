@@ -152,6 +152,7 @@ async function resolveNativeExe(
 
 export function defaultAgentPreferences(): AgentPreferences {
   return {
+    codeagentRuntime: "acp",
     agentSettings: defaultAgentSettings(),
     agents: [],
     activeAgentId: DEFAULT_AGENT_ID,
@@ -163,6 +164,7 @@ export function loadAgentPreferences(
 ): AgentPreferences {
   const agents = asCustomAgents(record.agents);
   return {
+    codeagentRuntime: record.codeagentRuntime === "sdk" ? "sdk" : "acp",
     agentSettings: loadAgentSettings(record),
     agents,
     activeAgentId: isValidAgentId(record.activeAgentId, agents)
@@ -228,6 +230,7 @@ export function createAgentConfiguration(
       const next = { ...get(), ...patch };
       try {
         scope.update({
+          codeagentRuntime: next.codeagentRuntime,
           agentSettings: next.agentSettings,
           agents: next.agents,
           activeAgentId: next.activeAgentId,
@@ -239,6 +242,13 @@ export function createAgentConfiguration(
     };
     return {
       ...persisted,
+      startupCodeagentRuntime: persisted.codeagentRuntime,
+      setCodeagentRuntime(mode) {
+        lifecycle.throwIfAborted();
+        if (mode === get().codeagentRuntime) return;
+        scope.update({ codeagentRuntime: mode });
+        set({ codeagentRuntime: mode });
+      },
       ...temporary,
       ...createAgentSettingsActions(get, write, apply, context, logger),
       resetToDefaults: () => {

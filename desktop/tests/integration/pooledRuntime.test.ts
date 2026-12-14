@@ -313,7 +313,7 @@ describe("main runtime with the ACP pool", () => {
       await preloadSessionList(path);
       expect(save).toHaveBeenCalledExactlyOnceWith(path, agentKey, [
         { sessionId: "history", title: "ACP 标题", updatedAt: "2026-11-28T11:00:00.000Z" },
-      ]);
+      ], "acp");
     } finally {
       save.mockRestore();
     }

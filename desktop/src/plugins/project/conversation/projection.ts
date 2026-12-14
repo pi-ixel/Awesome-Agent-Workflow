@@ -1,11 +1,11 @@
 import type { TurnUsage } from "./turnUsage.ts";
 import type { UsageScope } from "../usage/service.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import type { ProjectFormState } from "../interactions/form.ts";
 /**
- * 项目会话视图投影：把一条 AcpSessionPort 的事件流同时接到
+ * 项目会话视图投影：把一条 SessionPort 的事件流同时接到
  * 三个消费方——
  *
  * - 会话视图（经 attachSession 订阅 sessionStore.handleEvent）；
@@ -17,16 +17,17 @@ import type { ProjectFormState } from "../interactions/form.ts";
  * 返回的解挂函数同时撤销全部订阅与下行通道绑定。
  */
 import { attachSession } from "./sessionStore.ts";
+import { attachSessionSummary } from "./sessionSummary.ts";
 import type { Logger } from "../../../shared/logging/logger.ts";
 import type { ProjectForegroundStores } from "./foreground.ts";
 import { projectStorage } from "../lifecycle/persistence.ts";
 
 export function attachSessionViews(
-  acp: AcpSessionPort,
+  acp: SessionPort,
   sessionStore: ProjectForegroundStores["session"],
   approvalStore: ProjectForegroundStores["approval"],
   statusStore: ProjectForegroundStores["runtime"],
-  onEvent?: (event: AcpSessionEvent) => void,
+  onEvent?: (event: SessionEvent) => void,
   forms?: ReadonlySnapshot<ProjectFormState>,
   logger?: Logger,
   promptUsageBasis?: "prompt-total",
@@ -156,7 +157,9 @@ export function attachSessionViews(
     runtimeStatus.beginTurn();
     syncAwaitingUser();
   }
+  const detachSummary = attachSessionSummary(acp, sessionStore, statusStore);
   return () => {
+    detachSummary();
     unsubscribeForms?.();
     unsubscribeApproval();
     unsubscribeTurn();

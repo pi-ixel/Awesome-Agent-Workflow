@@ -1,6 +1,6 @@
 import { createStore } from "zustand/vanilla";
 import { managedProjectStorage } from "../lifecycle/persistence.ts";
-import type { ModelInfo } from "../../../contracts/acp/protocol.ts";
+import type { ModelInfo } from "../../../contracts/agent/session.ts";
 import type { StorageCategory } from "../../diagnostics/service.ts";
 import { usageModelId } from "./modelIdentity.ts";
 import {

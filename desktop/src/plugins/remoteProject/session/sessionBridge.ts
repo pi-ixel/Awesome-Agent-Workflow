@@ -1,8 +1,8 @@
 import type {
   McpServer,
   RequestPermissionOutcome,
-} from "../../../contracts/acp/protocol.ts";
-import type { PermissionOption } from "../../acpRuntime/types.ts";
+} from "../../../contracts/agent/session.ts";
+import type { PermissionOption } from "../../agentRuntime/types.ts";
 import type {
   SessionToolContext,
   SessionToolProvider,

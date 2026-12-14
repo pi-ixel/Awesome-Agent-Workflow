@@ -1,6 +1,6 @@
 import type { ProjectActivity } from "../ui/extension.ts";
 import type { GitSnapshot } from "../../host/types.ts";
-import type { PlanEntry } from "../../../contracts/acp/protocol.ts";
+import type { PlanEntry } from "../../../contracts/agent/session.ts";
 
 export function gitStatusSummary(snapshot?: GitSnapshot) {
   if (!snapshot?.repoRoot) return null;

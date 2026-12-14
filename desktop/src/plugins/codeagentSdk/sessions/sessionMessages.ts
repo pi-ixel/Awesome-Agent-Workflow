@@ -1,0 +1,373 @@
+import type { SessionEvent } from "../../agentRuntime/events.ts";
+import { asNumber, asRecord, asString } from "../../../shared/valueGuards.ts";
+import type { SdkTransport } from "./transport.ts";
+
+type Data = Readonly<Record<string, unknown>>;
+type Part =
+  | {
+      kind:
+        "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk";
+      text: string;
+    }
+  | { kind: "tool"; id: string; snapshot: string };
+
+export function rows(value: unknown): Data[] {
+  if (!Array.isArray(value)) throw new Error("CodeAgent 返回的列表格式无效");
+  return value.map(asRecord).filter((row): row is Data => row !== null);
+}
+
+export function updatedAt(info: Data) {
+  const time = asRecord(info.time);
+  const timestamp = asNumber(time?.updated) ?? asNumber(time?.created);
+  if (timestamp !== null && Math.abs(timestamp) <= 8.64e15)
+    return new Date(timestamp).toISOString();
+}
+
+const pageSize = 100;
+
+/** 接口返回时间正序，before 指向当前页最早的消息。遇到重复游标停止。 */
+export async function readHistory(
+  transport: SdkTransport,
+  directory: string,
+  sessionID: string,
+  isCurrent: () => boolean,
+) {
+  const messages = new Map<string, Data>();
+  const cursors = new Set<string>();
+  let before: string | undefined;
+  for (let page = 0; page < 100 && isCurrent(); page++) {
+    const entries = rows(
+      await transport.request("session.messages", {
+        directory,
+        sessionID,
+        limit: pageSize,
+        ...(before && { before }),
+      }),
+    );
+    const valid = entries.filter(({ info }) => {
+      const item = asRecord(info);
+      return item && item.sessionID === sessionID && !!asString(item.id);
+    });
+    const earliest = asString(asRecord(valid[0]?.info)?.id);
+    for (const entry of valid.reverse()) {
+      const id = String(asRecord(entry.info)?.id);
+      if (!messages.has(id)) messages.set(id, entry);
+    }
+    if (entries.length < pageSize || !earliest || cursors.has(earliest)) break;
+    before = earliest;
+    cursors.add(before);
+  }
+  return [...messages.values()].reverse();
+}
+
+/** 消息与片段在同一会话内有稳定 ID。增量和完整快照共用一份投影状态。 */
+export class SessionMessages {
+  private readonly users = new Set<string>();
+  private readonly parts = new Map<string, Map<string, Part>>();
+  private readonly tasks = new Map<
+    string,
+    { name: string; task: string; toolCallId: string }
+  >();
+
+  constructor(
+    private readonly sessionId: string,
+    private readonly emit: (event: SessionEvent) => void,
+  ) {}
+
+  rememberUser(messageId: string) {
+    this.users.add(messageId);
+  }
+
+  history(entries: Data[]) {
+    for (const entry of entries) {
+      const info = asRecord(entry.info);
+      if (!info || info.sessionID !== this.sessionId) continue;
+      const messageId = asString(info.id);
+      if (!messageId) continue;
+      if (info.role === "user") this.rememberUser(messageId);
+      const seen = new Set<string>();
+      for (const part of rows(entry.parts)) {
+        if (part.messageID && part.messageID !== messageId) continue;
+        this.update({ ...part, messageID: messageId });
+        if (typeof part.id === "string") seen.add(part.id);
+      }
+      for (const id of this.parts.get(messageId)?.keys() ?? []) {
+        if (!seen.has(id)) this.remove(messageId, id);
+      }
+      this.info(info);
+    }
+  }
+
+  private info(info: Data) {
+    if (info.sessionID && info.sessionID !== this.sessionId) return;
+    const messageId = asString(info.id);
+    if (!messageId) return;
+    if (info.role === "user") this.rememberUser(messageId);
+    if (
+      info.role === "assistant" &&
+      (asNumber(asRecord(info.time)?.completed) !== null || info.finish)
+    ) {
+      this.emit({
+        type: "cursor_update",
+        sessionId: this.sessionId,
+        cursorId: messageId,
+        messageId,
+        canFork: !info.error,
+      });
+    }
+  }
+
+  handle(type: string, props: Data) {
+    const messageId = asString(props.messageID);
+    const partId = asString(props.partID);
+    switch (type) {
+      case "message.updated":
+      case "message.created":
+        this.info(asRecord(props.info) ?? {});
+        break;
+      case "message.removed":
+        if (messageId) {
+          for (const id of this.parts.get(messageId)?.keys() ?? [])
+            this.remove(messageId, id);
+          this.parts.delete(messageId);
+          this.users.delete(messageId);
+        }
+        break;
+      case "message.part.removed":
+        if (messageId && partId) this.remove(messageId, partId);
+        break;
+      case "message.part.updated":
+        this.update(asRecord(props.part) ?? {});
+        break;
+      case "message.part.delta":
+        if (
+          messageId &&
+          partId &&
+          (props.field === "text" || props.field === "reasoning")
+        ) {
+          this.text(
+            messageId,
+            partId,
+            asString(props.delta) ?? "",
+            props.field === "reasoning",
+            true,
+          );
+        }
+        break;
+      case "session.next.reasoning.started":
+      case "session.next.reasoning.delta":
+      case "session.next.reasoning.ended": {
+        const assistant = asString(props.assistantMessageID);
+        const reasoning = asString(props.reasoningID);
+        if (assistant && reasoning)
+          this.text(
+            assistant,
+            reasoning,
+            asString(props.text) ?? asString(props.delta) ?? "",
+            true,
+            !type.endsWith(".ended"),
+          );
+        break;
+      }
+      case "task.started":
+      case "task.progress":
+      case "task.notification":
+        this.task(type, props);
+        break;
+      case "todo.updated":
+        if (Array.isArray(props.todos))
+          this.emit({
+            type: "plan",
+            sessionId: this.sessionId,
+            entries: rows(props.todos).flatMap((todo) =>
+              typeof todo.content !== "string"
+                ? []
+                : [
+                    {
+                      content: todo.content,
+                      priority:
+                        todo.priority === "high" || todo.priority === "low"
+                          ? todo.priority
+                          : "medium",
+                      status:
+                        todo.status === "completed" ||
+                        todo.status === "in_progress"
+                          ? todo.status
+                          : "pending",
+                    },
+                  ],
+            ),
+          });
+        break;
+    }
+  }
+
+  private task(type: string, props: Data) {
+    const participantId = asString(props.task_id);
+    if (!participantId) return;
+    const task = this.tasks.get(participantId) ?? {
+      name: asString(props.agent_type) ?? "子任务",
+      task: asString(props.description) ?? "",
+      toolCallId: asString(props.tool_use_id) ?? participantId,
+    };
+    this.tasks.set(participantId, task);
+    const ended = type === "task.notification";
+    this.emit({
+      type: type === "task.started" ? "tool_call" : "tool_call_update",
+      sessionId: this.sessionId,
+      toolCallId: task.toolCallId,
+      title: task.task || task.name,
+      status: ended
+        ? props.status === "completed"
+          ? "completed"
+          : "failed"
+        : "in_progress",
+      subagent: {
+        name: task.name,
+        task: task.task,
+        stats: null,
+        detail:
+          asString(props.summary) ?? asString(props.description) ?? undefined,
+      },
+    });
+    if (ended) this.tasks.delete(participantId);
+  }
+
+  private message(messageId: string) {
+    let parts = this.parts.get(messageId);
+    if (!parts) {
+      parts = new Map();
+      this.parts.set(messageId, parts);
+    }
+    return parts;
+  }
+
+  private remove(messageId: string, partId: string) {
+    const parts = this.parts.get(messageId);
+    const part = parts?.get(partId);
+    if (!part) return;
+    parts?.delete(partId);
+    if (part.kind === "tool") {
+      this.emit({
+        type: "tool_call_update",
+        sessionId: this.sessionId,
+        toolCallId: part.id,
+        removed: true,
+      });
+    } else {
+      this.emit({
+        type: part.kind,
+        sessionId: this.sessionId,
+        messageId,
+        partId,
+        text: "",
+        removed: true,
+      });
+    }
+  }
+
+  private text(
+    messageId: string,
+    partId: string,
+    value: string,
+    isReasoning: boolean,
+    isDelta = false,
+    content?: unknown,
+  ) {
+    const parts = this.message(messageId);
+    const previous = parts.get(partId);
+    const type = this.users.has(messageId)
+      ? "user_message_chunk"
+      : isReasoning || (isDelta && previous?.kind === "agent_thought_chunk")
+        ? "agent_thought_chunk"
+        : "agent_message_chunk";
+    if (previous && previous.kind !== type) this.remove(messageId, partId);
+    const before = previous?.kind === type ? previous.text : "";
+    const after = isDelta ? before + value : value;
+    parts.set(partId, { kind: type, text: after });
+    if (after === before && !content) return;
+    const replace = !isDelta && !after.startsWith(before);
+    this.emit({
+      type,
+      sessionId: this.sessionId,
+      messageId,
+      partId,
+      text: replace ? after : isDelta ? value : after.slice(before.length),
+      ...(replace && { replace }),
+      ...(content ? { content } : {}),
+    });
+  }
+
+  private update(part: Data) {
+    if (part.sessionID && part.sessionID !== this.sessionId) return;
+    const messageId = asString(part.messageID);
+    const partId = asString(part.id);
+    if (!messageId || !partId) return;
+    if (part.ignored || part.synthetic) return this.remove(messageId, partId);
+    switch (part.type) {
+      case "text":
+      case "reasoning":
+        this.text(
+          messageId,
+          partId,
+          asString(part.text) ?? "",
+          part.type === "reasoning",
+        );
+        break;
+      case "file": {
+        const mime = asString(part.mime);
+        const url = asString(part.url);
+        if (!mime || !url || this.parts.get(messageId)?.has(partId)) return;
+        const prefix = "data:" + mime + ";base64,";
+        if (mime.startsWith("image/") && url.startsWith(prefix))
+          this.text(messageId, partId, "", false, false, {
+            type: "image",
+            mimeType: mime,
+            data: url.slice(prefix.length),
+          });
+        else
+          this.text(
+            messageId,
+            partId,
+            asString(part.filename) ?? "附件",
+            false,
+          );
+        break;
+      }
+      case "tool": {
+        const state = asRecord(part.state);
+        const id = asString(part.callID);
+        if (!state || !id) return;
+        const parts = this.message(messageId);
+        const prev = parts.get(partId);
+        const snapshot = JSON.stringify(state);
+        if (
+          prev?.kind === "tool" &&
+          prev.snapshot === snapshot &&
+          prev.id === id
+        )
+          return;
+        parts.set(partId, { kind: "tool", id, snapshot });
+        const toolName = asString(part.tool) ?? "工具";
+        this.emit({
+          type: prev ? "tool_call_update" : "tool_call",
+          sessionId: this.sessionId,
+          toolCallId: id,
+          title: asString(state.title) ?? toolName,
+          toolName,
+          rawInput: state.input,
+          rawOutput: state.output ?? state.error,
+          status:
+            state.status === "error"
+              ? "failed"
+              : state.status === "running"
+                ? "in_progress"
+                : state.status === "completed"
+                  ? "completed"
+                  : "pending",
+        });
+        break;
+      }
+    }
+  }
+}

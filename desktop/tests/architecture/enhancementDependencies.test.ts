@@ -152,11 +152,34 @@ describe("enhancement dependency boundary", () => {
     const bad: string[] = [];
     const vendorHostBoundary = new Map<string, readonly string[]>([
       ["adapters/trace.ts", ["codeagent_trace", "chrys_trace"]],
+      [
+        "adapters/codeagentSdk.ts",
+        [
+          "CodeAgentSdkHost",
+          "CodeAgentSdkConnection",
+          "createCodeAgentSdkHost",
+          "codeagent_sdk_open",
+          "codeagent_sdk_close",
+          "codeagent_sdk_request",
+          "codeagent_sdk_subscribe",
+          "codeagent_sdk_unsubscribe",
+          "SDK_NOT_SENT CodeAgent 连接句柄无效",
+          "SDK_NOT_SENT CodeAgent 版本无效",
+          "SDK_NOT_SENT CodeAgent 连接已关闭",
+          "SDK_UNKNOWN CodeAgent 连接已关闭，请核对执行结果",
+        ],
+      ],
       ["filesystem/skillLibrary.ts", ["cleanupCodeAgent"]],
-      ["index.ts", ["readCodeAgentCredit", "readCodeAgentTokenQuota"]],
+      [
+        "index.ts",
+        ["readCodeAgentCredit", "readCodeAgentTokenQuota", "codeagentSdk"],
+      ],
       [
         "lifecycle/runtime.ts",
         [
+          "createCodeAgentSdkHost",
+          "../adapters/codeagentSdk.ts",
+          "codeagentSdk",
           "readCodeAgentCredit",
           "CodeAgentCreditResult",
           "codeagent_credit_quota",
@@ -170,6 +193,9 @@ describe("enhancement dependency boundary", () => {
       [
         "service.ts",
         [
+          "CodeAgentSdkConnection",
+          "CodeAgentSdkHost",
+          "codeagentSdk",
           "readCodeAgentCredit",
           "CodeAgentCreditResult",
           "readCodeAgentTokenQuota",
@@ -207,6 +233,12 @@ describe("enhancement dependency boundary", () => {
             ((ts.isIdentifier(node) &&
               node.text === "normalizeCodeAgentForm") ||
               (ts.isStringLiteral(node) && node.text === "codeagent"));
+          const runtimeAssembly =
+            path === resolve("src/bootstrap/bootstrap.ts") &&
+            ((ts.isIdentifier(node) &&
+              (node.text === "codeagentSdkPlugin" || node.text === "codeagentSdk")) ||
+              (ts.isStringLiteral(node) &&
+                node.text === "../plugins/codeagentSdk/index.ts"));
           const vendorHostAdapter =
             (ts.isIdentifier(node) || ts.isStringLiteral(node)) &&
             vendorHostBoundary
@@ -219,11 +251,14 @@ describe("enhancement dependency boundary", () => {
               ?.includes(node.text);
           if (
             !runtimeFormCompatibility &&
+            !runtimeAssembly &&
             !vendorHostAdapter &&
             (ts.isIdentifier(node) || ts.isStringLiteral(node)) &&
             /chrys|icode|codeagent/i.test(node.text)
           )
-            bad.push(`${relative(resolve("src"), path)}: ${node.getText(ast)}`);
+            bad.push(
+              `${relative(resolve("src"), path)}: ${node.getText(ast)}`,
+            );
           ts.forEachChild(node, visit);
         };
         visit(ast);
@@ -233,6 +268,7 @@ describe("enhancement dependency boundary", () => {
       "bootstrap",
       "contracts",
       "shared",
+      "plugins/agentRuntime",
       "plugins/acpConnection",
       "plugins/acpRuntime",
       "plugins/project",

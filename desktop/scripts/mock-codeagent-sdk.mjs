@@ -1,0 +1,536 @@
+// 仅供本机契约测试。启动与真实服务使用同一套发现和归属校验。
+import { randomBytes, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { appendFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
+
+const {
+  AAW_CODEAGENT_DISCOVERY: manifest,
+  AAW_CODEAGENT_CONFIG_DIR: configDir,
+  AAW_CODEAGENT_MOCK_LOG: log,
+} = process.env;
+if (
+  !manifest ||
+  !configDir ||
+  !isAbsolute(manifest) ||
+  !isAbsolute(configDir) ||
+  existsSync(manifest)
+) {
+  throw new Error("模拟服务需要私有发现路径和配置目录");
+}
+const token = randomBytes(32).toString("hex");
+const version = "1.0.0-aaw-mock";
+const prefix = "/api/v1";
+const scopes = new Map();
+const globalStreams = new Set();
+const globalConfig = { model: "mock/test" };
+const workspaces = new Map();
+const skills = new Map();
+
+function record(entry) {
+  if (log)
+    appendFileSync(
+      log,
+      JSON.stringify({ pid: process.pid, time: Date.now(), ...entry }) + "\n",
+    );
+}
+
+function scopeFor(directory, workspace) {
+  const id = JSON.stringify([directory, workspace]);
+  if (!scopes.has(id)) {
+    scopes.set(id, {
+      directory,
+      workspace,
+      sessions: new Map(),
+      streams: new Set(),
+      config: {},
+      mcp: new Map(),
+      permissions: new Map(),
+      questions: new Map(),
+    });
+  }
+  return scopes.get(id);
+}
+
+function send(stream, event) {
+  const bytes = Buffer.from(
+    "event: message\r\ndata: " + JSON.stringify(event) + "\r\n\r\n",
+  );
+  const at = bytes.indexOf("中");
+  if (at < 0) {
+    stream.write(bytes);
+    return;
+  }
+  stream.write(bytes.subarray(0, at + 1));
+  stream.write(bytes.subarray(at + 1));
+}
+
+function emit(scope, type, properties = {}) {
+  const event = { id: randomUUID(), type, properties };
+  for (const stream of scope.streams) send(stream, event);
+  for (const stream of globalStreams)
+    send(stream, {
+      directory: scope.directory,
+      workspace: scope.workspace,
+      payload: event,
+    });
+}
+
+function subscribe(streams, response) {
+  response.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache",
+  });
+  response.write(": ready\n\n");
+  send(response, { type: "server.connected", properties: {} });
+  streams.add(response);
+  const pulse = setInterval(
+    () =>
+      send(response, {
+        type: "server.heartbeat",
+        properties: { intervalMs: 10000 },
+      }),
+    10000,
+  );
+  response.on("close", () => {
+    clearInterval(pulse);
+    streams.delete(response);
+  });
+}
+
+function status(scope, session, type) {
+  session.status = { type };
+  emit(scope, "session.status", {
+    sessionID: session.info.id,
+    status: session.status,
+  });
+  if (type === "idle")
+    emit(scope, "session.idle", { sessionID: session.info.id });
+}
+
+function create(scope, body, parent) {
+  const id = "ses_" + randomUUID();
+  const info = {
+    id,
+    directory: scope.directory,
+    workspaceID: scope.workspace || undefined,
+    parentID: parent?.info.id || body.parentID,
+    title: body.title || "模拟会话",
+    model: { providerID: "mock", id: "test" },
+    time: { created: Date.now(), updated: Date.now() },
+  };
+  const messages = [];
+  if (parent) {
+    for (const previous of parent.messages) {
+      const copy = structuredClone(previous);
+      copy.info.sessionID = id;
+      for (const part of copy.parts) part.sessionID = id;
+      messages.push(copy);
+      if (previous.info.id === body.messageID) break;
+    }
+  }
+  scope.sessions.set(id, { info, messages, status: { type: "idle" } });
+  emit(scope, "session.created", { sessionID: id, info });
+  return info;
+}
+
+function finish(scope, session, text = "中文回复") {
+  const sessionID = session.info.id;
+  const messageID = "msg_" + randomUUID();
+  const part = { sessionID, messageID, id: "part_1", type: "text", text };
+  const info = {
+    id: messageID,
+    sessionID,
+    parentID: session.userID,
+    role: "assistant",
+    time: { created: Date.now(), completed: Date.now() },
+    finish: "stop",
+    modelID: "test",
+    providerID: "mock",
+  };
+  const assistant = { info, parts: [part] };
+  session.messages.push(assistant);
+  session.info.time.updated = Date.now();
+  emit(scope, "message.updated", { sessionID, info });
+  emit(scope, "message.part.delta", {
+    sessionID,
+    messageID,
+    partID: part.id,
+    field: "text",
+    delta: text,
+  });
+  emit(scope, "message.part.updated", { sessionID, part, time: Date.now() });
+  status(scope, session, "idle");
+  return assistant;
+}
+
+function ask(scope, session, kind) {
+  const id = kind + "_" + randomUUID();
+  const sessionID = session.info.id;
+  const item =
+    kind === "permission"
+      ? {
+          id,
+          sessionID,
+          permission: "read",
+          patterns: ["fixture.txt"],
+          metadata: {},
+          always: [],
+        }
+      : {
+          id,
+          sessionID,
+          questions: [
+            {
+              header: "模拟问答",
+              question: "继续？",
+              multiSelect: false,
+              options: [{ label: "继续", description: "完成本轮" }],
+            },
+          ],
+        };
+  (kind === "permission" ? scope.permissions : scope.questions).set(id, item);
+  emit(scope, kind + ".asked", item);
+}
+
+async function serve(request, response) {
+  const reply = (value, code = 200) => {
+    response.writeHead(code, { "Content-Type": "application/json" });
+    response.end(code === 204 ? undefined : JSON.stringify(value));
+  };
+  if (request.headers.authorization !== "Bearer " + token)
+    return reply(false, 401);
+  const url = new URL(request.url, "http://127.0.0.1");
+  if (!url.pathname.startsWith(prefix + "/")) return reply(false, 404);
+  const path = url.pathname.slice(prefix.length);
+  const method = request.method;
+  const directory = url.searchParams.get("directory");
+  const workspace = url.searchParams.get("workspace");
+  const scope = scopeFor(directory, workspace);
+  const bytes = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 16 * 1024 * 1024) return reply(false, 413);
+    bytes.push(chunk);
+  }
+  const body = bytes.length ? JSON.parse(Buffer.concat(bytes).toString()) : {};
+  record({ method, path });
+  if (method === "GET" && path === "/global/health")
+    return reply({ healthy: true, version });
+  if (method === "GET" && path === "/global/event")
+    return subscribe(globalStreams, response);
+  const [, resource, id, action] = path.split("/").map(decodeURIComponent);
+  // 管理接口只改动本进程内存，模拟安装时不会下载或执行用户指定的配置。
+  if (path === "/global/config") {
+    if (method === "PATCH") Object.assign(globalConfig, body);
+    if (method === "PATCH" || method === "GET") return reply(globalConfig);
+  }
+  if (path === "/provider/auth" && method === "GET")
+    return reply({ mock: [{ type: "api_key", label: "测试密钥" }] });
+  if (resource === "workspaces") {
+    const page = (data) => ({ data, next_cursor: null });
+    if (!id && method === "POST") {
+      const item = { id: "ws_" + randomUUID(), ...body };
+      workspaces.set(item.id, item);
+      return reply(item);
+    }
+    if (!id && method === "GET") return reply(page([...workspaces.values()]));
+    if (!workspaces.has(id) || method !== "GET") return reply(false, 404);
+    if (!action) return reply(workspaces.get(id));
+    const name = {
+      agents: "mock",
+      commands: "echo",
+      skills: "sample",
+      tools: "read",
+    }[action];
+    return name ? reply(page([{ name }])) : reply(false, 404);
+  }
+  if (resource === "skills") {
+    if (id === "exists" && method === "GET")
+      return reply({
+        success: true,
+        data: { isExist: skills.has(url.searchParams.get("id")) },
+      });
+    if (id === "add" && method === "POST") {
+      skills.set(body.id, { name: body.id, enabled: true });
+      return reply({ success: true, version: "1.0.0" });
+    }
+    const item = skills.get(body.id);
+    if (item && method === "POST" && ["enable", "disable"].includes(id))
+      item.enabled = id === "enable";
+    else if (item && method === "DELETE" && !id) skills.delete(body.id);
+    else return reply(false, 404);
+    return reply({ success: true, message: "ok" });
+  }
+  if (resource === "session" && action === "diff" && method === "GET") {
+    const known = [...scopes.values()].some((s) => s.sessions.has(id));
+    return known
+      ? reply([
+          {
+            file: "fixture.txt",
+            status: "modified",
+            additions: 1,
+            deletions: 0,
+          },
+        ])
+      : reply(false, 404);
+  }
+  if (!directory || !isAbsolute(directory)) return reply(false, 400);
+  if (path === "/config") {
+    if (method === "PATCH") Object.assign(scope.config, body);
+    if (method === "GET" || method === "PATCH")
+      return reply({ ...globalConfig, ...scope.config });
+  }
+  if (path === "/config/providers" && method === "GET")
+    return reply({
+      providers: [
+        { id: "mock", models: { test: { max_context_tokens: 4096 } } },
+      ],
+      default: { chat: "mock" },
+    });
+  if (path === "/find/file" && method === "GET")
+    return reply(
+      ["fixture.txt"].filter((p) => p.includes(url.searchParams.get("query"))),
+    );
+  if (path === "/skill" && method === "GET")
+    return reply([...skills.values()].filter((s) => s.enabled));
+  if (path === "/agent" && method === "GET")
+    return reply([{ name: "mock", mode: "primary" }]);
+  if (path === "/log" && method === "POST") return reply(true);
+  if (path === "/server/reload" && method === "POST")
+    return reply({
+      results: Object.fromEntries(
+        (body.types || ["skills"]).map((t) => [
+          t,
+          { success: 1, failed: 0, errors: [] },
+        ]),
+      ),
+    });
+  if (path === "/instance/dispose" && method === "POST") {
+    emit(scope, "server.instance.disposed", { directory });
+    for (const stream of scope.streams) stream.end();
+    scopes.delete(JSON.stringify([directory, workspace]));
+    return reply(true);
+  }
+  if (resource === "mcp") {
+    if (!id && method === "GET") return reply(Object.fromEntries(scope.mcp));
+    if (!id && method === "POST") {
+      const name = body.name || body.mcpId;
+      const isExist = scope.mcp.has(name);
+      scope.mcp.set(name, { status: "disabled" });
+      return reply({
+        success: true,
+        name,
+        mcpId: body.mcpId || name,
+        config: body.config || {},
+        isExist,
+      });
+    }
+    if (id && method === "DELETE")
+      return reply({ deleted: scope.mcp.delete(id) });
+    if (
+      scope.mcp.has(id) &&
+      method === "POST" &&
+      ["connect", "disconnect"].includes(action)
+    ) {
+      scope.mcp.set(id, {
+        status: action === "connect" ? "connected" : "disabled",
+      });
+      return reply(true);
+    }
+    return reply(false, 404);
+  }
+  if (method === "GET" && path === "/event")
+    return subscribe(scope.streams, response);
+  if (method === "GET" && path === "/provider")
+    return reply({
+      all: [{ id: "mock", models: { test: { id: "test", name: "模拟模型" } } }],
+      default: { mock: "test" },
+      connected: ["mock"],
+    });
+  if (method === "GET" && path === "/command")
+    return reply([{ name: "echo", hints: ["内容"] }]);
+  if (method === "GET" && path === "/permission")
+    return reply([...scope.permissions.values()]);
+  if (method === "GET" && path === "/question")
+    return reply([...scope.questions.values()]);
+  if (method === "GET" && path === "/session/status")
+    return reply(
+      Object.fromEntries([...scope.sessions].map(([id, s]) => [id, s.status])),
+    );
+  if (method === "GET" && path === "/session")
+    return reply(
+      [...scope.sessions.values()]
+        .map((s) => s.info)
+        .filter((s) => !s.parentID || url.searchParams.get("roots") !== "true")
+        .slice(0, Number(url.searchParams.get("limit") || 1000)),
+    );
+  if (method === "POST" && path === "/session")
+    return reply(create(scope, body));
+
+  if (
+    method === "POST" &&
+    (resource === "permission" || resource === "question")
+  ) {
+    const pending =
+      resource === "permission" ? scope.permissions : scope.questions;
+    const item = pending.get(id);
+    if (!item) return reply(false, 404);
+    const session = scope.sessions.get(item.sessionID);
+    if (
+      resource === "permission" &&
+      (action !== "reply" || !["once", "always", "reject"].includes(body.reply))
+    )
+      return reply(false, 400);
+    if (
+      resource === "question" &&
+      !(
+        action === "reject" ||
+        (action === "reply" && Array.isArray(body.answers))
+      )
+    )
+      return reply(false, 400);
+    pending.delete(id);
+    emit(scope, resource + (action === "reject" ? ".rejected" : ".replied"), {
+      sessionID: item.sessionID,
+      requestID: id,
+      ...body,
+    });
+    if (resource === "permission" && body.reply !== "reject")
+      ask(scope, session, "question");
+    else
+      finish(
+        scope,
+        session,
+        action === "reject" || body.reply === "reject" ? "已拒绝" : "已确认",
+      );
+    return reply(true);
+  }
+  const session = scope.sessions.get(id);
+  if (resource !== "session" || !session) return reply(false, 404);
+  if (method === "GET" && !action) return reply(session.info);
+  if (method === "PATCH" && !action) {
+    Object.assign(session.info, body);
+    emit(scope, "session.updated", { sessionID: id, info: session.info });
+    return reply(session.info);
+  }
+  if (method === "DELETE" && !action) {
+    scope.sessions.delete(id);
+    emit(scope, "session.deleted", { sessionID: id, info: session.info });
+    return reply(true);
+  }
+  if (method === "GET" && action === "children")
+    return reply(
+      [...scope.sessions.values()]
+        .map((s) => s.info)
+        .filter((s) => s.parentID === id),
+    );
+  if (method === "POST" && action === "summarize") {
+    emit(scope, "session.compacted", { sessionID: id });
+    return reply(true);
+  }
+  if (method === "POST" && action === "revert") {
+    session.info.revert = body;
+    emit(scope, "session.reverted", { sessionID: id, ...body });
+    return reply(session.info);
+  }
+  if (method === "POST" && action === "fork")
+    return reply(create(scope, body, session));
+  if (method === "GET" && action === "context")
+    return reply({
+      session_id: id,
+      token_budget: { used: 42, available: 4096 },
+    });
+  if (method === "GET" && action === "message") {
+    const before = url.searchParams.get("before");
+    const end = before
+      ? session.messages.findIndex((m) => m.info.id === before)
+      : session.messages.length;
+    if (end < 0) return reply(false, 400);
+    return reply(
+      session.messages.slice(
+        Math.max(0, end - Number(url.searchParams.get("limit") || 100)),
+        end,
+      ),
+    );
+  }
+  if (method === "POST" && action === "abort") {
+    for (const pending of [scope.permissions, scope.questions])
+      for (const [key, item] of pending)
+        if (item.sessionID === id) pending.delete(key);
+    status(scope, session, "idle");
+    return reply(true);
+  }
+  if (
+    method === "POST" &&
+    (action === "prompt_async" || action === "command")
+  ) {
+    if (session.status.type !== "idle") return reply(false, 409);
+    if (!scope.streams.size) return reply(false, 412);
+    const messageID = body.messageID || "msg_" + randomUUID();
+    if (session.messages.some((m) => m.info.id === messageID))
+      return reply(false, 409);
+    const parts =
+      action === "command"
+        ? [{ type: "text", text: body.arguments || "" }]
+        : body.parts;
+    if (!Array.isArray(parts) || !parts.length) return reply(false, 400);
+    const text = parts[0].text;
+    if (text === "[reject]") return reply(false, 403);
+    session.userID = messageID;
+    const info = {
+      id: messageID,
+      sessionID: id,
+      role: "user",
+      time: { created: Date.now() },
+    };
+    session.messages.push({
+      info,
+      parts: parts.map((p, i) => ({
+        ...p,
+        id: "user_" + i,
+        messageID,
+        sessionID: id,
+      })),
+    });
+    status(scope, session, "busy");
+    emit(scope, "message.updated", { sessionID: id, info });
+    if (action === "command") return reply(finish(scope, session, text));
+    if (text === "[approval]") ask(scope, session, "permission");
+    else if (text === "[disconnect]" || text === "[drop-accept]") {
+      for (const stream of scope.streams) stream.end();
+      scope.streams.clear();
+      finish(scope, session, "断流后完成");
+      if (text === "[drop-accept]") return response.destroy();
+    } else if (text === "[error]") {
+      emit(scope, "session.error", {
+        sessionID: id,
+        error: { name: "UnknownError", message: "模拟错误" },
+      });
+      status(scope, session, "idle");
+    } else if (text === "[delay]") {
+      setTimeout(() => {
+        if (session.userID === messageID && session.status.type === "busy")
+          finish(scope, session);
+      }, 300);
+    } else if (text !== "[hold]") finish(scope, session);
+    return reply(null, 204);
+  }
+  return reply(false, 404);
+}
+
+const server = createServer((request, response) => {
+  serve(request, response).catch(() => {
+    if (!response.headersSent) response.writeHead(400);
+    response.end();
+  });
+});
+server.listen(0, "127.0.0.1", () => {
+  const baseUrl = "http://127.0.0.1:" + server.address().port + prefix;
+  const payload = { baseUrl, configDir, pid: process.pid, token, version };
+  const staging = manifest + ".tmp";
+  writeFileSync(staging, JSON.stringify(payload), { mode: 0o600, flag: "wx" });
+  renameSync(staging, manifest);
+  record({ ready: true });
+});

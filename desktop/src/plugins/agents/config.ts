@@ -3,4 +3,5 @@ export const agentPreferenceFields = [
   "agentSettings",
   "agents",
   "activeAgentId",
+  "codeagentRuntime",
 ] as const;

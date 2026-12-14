@@ -1,0 +1,154 @@
+import { asRecord, asString } from "../../../shared/valueGuards.ts";
+import type {
+  PermissionOption,
+  RuntimeSessionOptions,
+} from "../../agentRuntime/types.ts";
+import type { SdkTransport } from "./transport.ts";
+import { rows } from "./sessionMessages.ts";
+
+type Kind = "permission" | "question";
+type Data = Readonly<Record<string, unknown>>;
+const permissionOptions: PermissionOption[] = [
+  { optionId: "once", name: "仅本次允许", kind: "allow_once" },
+  { optionId: "always", name: "始终允许", kind: "allow_always" },
+  { optionId: "reject", name: "拒绝", kind: "reject_once" },
+];
+
+function questions(raw: unknown) {
+  return rows(raw).map((q) => ({
+    question: asString(q.question) ?? "",
+    header: asString(q.header) ?? "",
+    multiSelect: q.multiSelect === true,
+    options: rows(q.options).map((o) => ({
+      label: asString(o.label) ?? "",
+      description: asString(o.description) ?? "",
+    })),
+  }));
+}
+
+/** 同一请求在列表与事件中只展示一次。已发出的答复在结果未知时也不再提交。 */
+export class SessionInteractions {
+  private readonly pending = new Map<string, Data>();
+  private readonly settled = new Set<string>();
+  private isDisposed = false;
+
+  constructor(
+    private readonly sessionId: string,
+    private readonly directory: string,
+    private readonly transport: SdkTransport,
+    private readonly hooks: RuntimeSessionOptions,
+    private readonly warn: (message: string) => void,
+  ) {}
+
+  dispose() {
+    this.isDisposed = true;
+    this.pending.clear();
+  }
+
+  handle(type: string, props: Data) {
+    const kind = type.startsWith("permission.") ? "permission" : "question";
+    if (props.sessionID !== this.sessionId) return;
+    if (
+      type === "permission.asked" ||
+      type === "permission.updated" ||
+      type === "question.asked"
+    ) {
+      this.ask(kind, props);
+    } else if (typeof props.requestID === "string") {
+      this.finish(kind + ":" + props.requestID);
+    }
+  }
+
+  reconcile(kind: Kind, requests: Data[]) {
+    const remaining = new Set<string>();
+    for (const item of requests) {
+      if (item.sessionID !== this.sessionId || typeof item.id !== "string")
+        continue;
+      remaining.add(kind + ":" + item.id);
+      this.ask(kind, item);
+    }
+    for (const key of this.pending.keys()) {
+      if (key.startsWith(kind + ":") && !remaining.has(key)) this.finish(key);
+    }
+  }
+
+  private finish(key: string) {
+    this.pending.delete(key);
+    this.settled.add(key);
+  }
+
+  private ask(kind: Kind, props: Data) {
+    const id = asString(props.id);
+    if (!id || this.isDisposed) return;
+    const key = kind + ":" + id;
+    if (this.pending.has(key) || this.settled.has(key)) return;
+    this.pending.set(key, props);
+    void this.respond(kind, id, props)
+      .then(async ([method, params]) => {
+        if (!this.pending.has(key)) return;
+        const ok = await this.transport.request(method, {
+          directory: this.directory,
+          requestID: id,
+          ...params,
+        });
+        if (ok !== true) throw new Error("答复未确认");
+        this.finish(key);
+      })
+      .catch(() => {
+        if (!this.pending.has(key)) return;
+        this.warn("无法确认审批或答复是否送达，请检查会话状态。未自动重发。");
+      });
+  }
+
+  private async respond(
+    kind: Kind,
+    requestId: string,
+    props: Data,
+  ): Promise<[string, Data]> {
+    const tool = asRecord(props.tool);
+    if (kind === "permission") {
+      const result = await this.hooks.onPermissionRequest?.(
+        this.sessionId,
+        {
+          toolCallId:
+            asString(tool?.callID) ?? asString(props.callID) ?? requestId,
+          title:
+            asString(props.title) ??
+            asString(props.permission) ??
+            "工具请求授权",
+          rawInput: { patterns: props.patterns, metadata: props.metadata },
+        },
+        permissionOptions,
+      );
+      const selected = result?.outcome === "selected" ? result.optionId : null;
+      return [
+        "permission.reply",
+        {
+          reply:
+            selected === "once" || selected === "always" ? selected : "reject",
+        },
+      ];
+    }
+    const list = questions(props.questions);
+    const result = await this.hooks.onQuestion?.(
+      this.sessionId,
+      requestId,
+      list,
+      asString(tool?.name),
+    );
+    if (
+      result?.cancelled ||
+      !result?.answers ||
+      result.answers.length !== list.length
+    )
+      return ["question.reject", {}];
+    return [
+      "question.reply",
+      {
+        answers: result.answers.map((answer) =>
+          answer.note ? [...answer.values, answer.note] : [...answer.values],
+        ),
+      },
+    ];
+  }
+}

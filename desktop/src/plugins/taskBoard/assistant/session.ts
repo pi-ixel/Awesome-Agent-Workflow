@@ -13,9 +13,9 @@ import {
 } from "../../../shared/messageDisplay.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
-import type { McpServer } from "../../../contracts/acp/protocol.ts";
+import type { McpServer } from "../../../contracts/agent/session.ts";
 import type { ProjectService, SessionTarget } from "../../project/service.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
 import { dateRangeText, toDateKey } from "../board/dates.ts";
 import type {
   Board,
@@ -162,7 +162,7 @@ function resolveAssistantWorkspace(
 export interface AssistantSessionDeps {
   readonly board: Board;
   readonly project: ProjectService;
-  readonly bindBoardTools?: (agent: AcpSessionPort["agentInfo"]) => Promise<{
+  readonly bindBoardTools?: (agent: SessionPort["agentInfo"]) => Promise<{
     readonly server: McpServer;
     readonly release: () => Promise<void>;
   } | null>;
