@@ -1,4 +1,4 @@
-/* global state */
+/* global state, tableFocus, pendingHistory, select, tableFill, tableBody */
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
@@ -198,9 +198,60 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   );
   assert.equal(await panel.locator("[data-table-command]").count(), 0);
   const edgeMap = panel.locator(".table-border-choices");
-  assert.equal(await edgeMap.locator("button").count(), 10);
+  assert.equal(await edgeMap.locator("button").count(), 12);
   assert.equal(await edgeMap.locator("button:disabled").count(), 3);
   await page.screenshot({ path: path.join(work, "table-properties.png") });
+  // 同一轮事件中发出连续命令，不能静默丢掉第二次，也不能把旧命令转给新选区。
+  const firstRev = await rev();
+  await body.evaluate(async () => {
+    const ctx = tableFocus;
+    const border = (color,widthPt) => ctx.apply({kind:"setBorders",area:[1,1,1,1],range:"top",color,widthPt});
+    await Promise.all([
+      border("#FF0000", 1), border("#0088FF", 3),
+      tableFill(ctx,{color:"#112233",opacity:1}),
+      tableFill(ctx,c => ({color:c.cell.fill_style.color,opacity:0.6})),
+      tableBody(ctx,"textAnchor","b"),tableBody(ctx,"textAnchor","ctr"),
+    ]);
+  });
+  const rapid = (await table()).rows[0][0].cell;
+  assert.equal(await rev(), firstRev + 6);
+  assert.equal(rapid.border_colors.top[0].toUpperCase(),"#0088FF");
+  assert.equal(rapid.border_strokes.top.width,4);
+  assert.equal(rapid.fill_style.color,"#112233");
+  assert.equal(rapid.fill_style.opacity,0.6);
+  assert.equal(rapid.anchor,"ctr");
+  for (let i=0;i<6;i++) await undo();
+  await press(at(1,1));
+  const rejected = await body.evaluate(async () => {
+    const ctx = tableFocus;
+    const pending = tableFill(ctx,{color:"#334455",opacity:1});
+    select(ctx.table.rows[1][1]);
+    return pending.then(()=>"",e=>e.message);
+  });
+  assert.match(rejected,/选区已改变/);
+  assert.equal(await rev(),firstRev + 12);
+  await press(at(1,1));
+  await tab("tableDesignTools");
+  const penWeight = bar.getByLabel("画笔粗细（磅）",{exact:true});
+  const paintCell = at(1,1);
+  const point = { x: 22, y: 2 };
+  await penWeight.selectOption("3");
+  await commit(() => paintCell.click({position:point}));
+  assert.equal((await table()).rows[0][0].cell.border_strokes.top.width,4);
+  await penWeight.selectOption("1.5");
+  await commit(() => paintCell.click({position:point}));
+  assert.equal((await table()).rows[0][0].cell.border_strokes.top.width,2);
+  await commit(() => paintCell.click({position:point,modifiers:["Shift"]}));
+  assert.equal((await table()).rows[0][0].cell.border_colors?.top,undefined);
+  assert.equal(await frame.locator("#canvas[data-border-pen]").count(),1);
+  await penWeight.selectOption("0.75");
+  await page.keyboard.press("Escape");
+  for(let i=0;i<3;i++) await undo();
+  await press(paintCell);
+  await commit(() => click(edgeMap,"斜下框线"));
+  assert.ok((await table()).rows[0][0].cell.border_colors.diagonalDown);
+  await undo();
+  await press(at(1,1));
   await tab("tableLayoutTools");
   const margins = frame.locator("#tableMarginsMenu");
   await click(layout, "单元格边距");
@@ -220,7 +271,7 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   assert.equal(await selected(), 4);
   assert.equal(await edgeMap.locator("button:disabled").count(), 0);
   const ink = await body.evaluate(() => state.deck.themes[state.deck.slides[0].theme]?.colors?.dk1 ?? "#000000");
-  await commit(() => click(edgeMap, "上边框"));
+  await commit(() => click(edgeMap, "上框线"));
   assert.equal((await table()).rows[0][0].cell.border_colors.top[0].toUpperCase(), ink.toUpperCase());
   await undo();
   assert.equal((await table()).rows[0][0].cell.border_colors.top[0].toUpperCase(), "#FFFFFF");
@@ -251,6 +302,29 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   await page.locator("iframe").evaluate((i) => (i.width = "1700"));
   await bar.locator("#homeFontFields").waitFor();
   const start = await rev();
+  // 字体弹层首帧不允许全量触发本机字体排版。滚动后仅为进入视口的行加载预览。
+  const fonts = frame.locator("#homeFontChoices");
+  const fontStats = await bar.locator('[aria-label="选择字体"]').evaluate(button => {
+    const menu = document.getElementById("homeFontChoices");
+    const t = performance.now();
+    button.click();
+    const height = menu.scrollHeight;
+    return { ms:performance.now()-t, height, count:menu.querySelectorAll("[data-family]").length,
+      previews:[...menu.querySelectorAll("[data-family]")].filter(row=>row.style.fontFamily).length };
+  });
+  console.log({fontStats});
+  assert.ok(fontStats.count > 0);
+  assert.equal(fontStats.previews,0);
+  await fonts.locator('button[data-family][style*="font-family"]').first().waitFor();
+  assert.equal(await fonts.evaluate(m=>m.scrollHeight),fontStats.height);
+  const last = fonts.locator("button[data-family]:not(:has(small))").last();
+  await last.scrollIntoViewIfNeeded();
+  await last.evaluate(async row => {
+    for(let i=0;i<120 && !row.style.fontFamily;i++) await new Promise(requestAnimationFrame);
+    if(!row.style.fontFamily) throw Error("字体滚动预览未加载");
+  });
+  assert.equal(await fonts.evaluate(m=>m.scrollHeight),fontStats.height);
+  await page.keyboard.press("Escape");
   await page.screenshot({ path: path.join(work, "table-style.png") });
   await bar.locator(".table-gallery-strip button").first().hover();
   await frame.locator("[data-table-preview]").first().waitFor();
@@ -271,6 +345,11 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
     "#FFC000",
   );
   assert.equal(await selected(), 4);
+  const originalBold = (await table()).rows[1][1].cell.bold;
+  await bar.locator('[data-home-toggle="bold"]').evaluate(async b=>{
+    b.click(); b.click(); await pendingHistory;
+  });
+  assert.equal((await table()).rows[1][1].cell.bold,originalBold);
   await commit(() => click(bar, "粗体"));
   const bold = (await table()).rows;
   assert.equal(bold[0][0].cell.bold, bold[1][1].cell.bold);
@@ -298,6 +377,15 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   await width.focus();
   assert.equal(await width.inputValue(), "4.2234");
   await width.blur();
+  await layout.getByRole("button",{name:"增加列宽",exact:true}).evaluate(async b=>{
+    b.click(); b.click(); await pendingHistory;
+  });
+  assert.equal(await width.inputValue(), "4.42");
+  await undo();
+  assert.equal(await width.inputValue(), "4.32");
+  await undo();
+  assert.equal(await selected(),4);
+  assert.equal(await width.inputValue(), "4.22");
   await page.screenshot({ path: path.join(work, "table-layout.png") });
   await click(shortcuts, "垂直对齐");
   await commit(() => click(frame.locator("#tableVerticalMenu"), "垂直居中"));
@@ -322,15 +410,23 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
     assert.ok(preview?.width >= min, "收起的边框画笔应显示线段");
   }
   await dash.selectOption("lgDash");
+  assert.equal(await frame.locator("#canvas[data-border-pen]").count(),1);
+  assert.match(await bar.locator(".table-pen-preview").textContent(), /所有框线/);
+  await page.keyboard.press("Escape");
+  assert.equal(await frame.locator("#canvas[data-border-pen]").count(),0);
   await weight.selectOption("2.25");
   await click(shortcuts, "选择边框颜色");
   await frame.locator('#floatLineMenu [aria-label="#FFC000"]').first().click();
   assert.equal(await rev(), penRev);
+  assert.equal(await frame.locator("#canvas[data-border-pen]").count(),1);
   await click(bar, "边框范围");
+  await bar.locator("#tableBordersMenu").screenshot({path:path.join(work,"border-menu.png")});
   const buttons = bar.locator("#tableBordersMenu [data-border-kind]");
-  assert.equal(await buttons.count(), 10);
+  assert.deepEqual(await buttons.allTextContents(), [
+    "无框线","所有框线","外侧框线","内部框线","上框线","下框线","左框线","右框线","内部横框线","内部竖框线","斜下框线","斜上框线",
+  ]);
   const boxes = await buttons.evaluateAll(nodes => nodes.map(n => Math.round(n.getBoundingClientRect().top)));
-  assert.equal(new Set(boxes).size, 2);
+  assert.equal(new Set(boxes).size, 12);
   await commit(() => bar.locator('[data-border-kind="right"]').click());
   const right = (await table()).rows[0][0].cell.border_strokes.right;
   assert.equal(right.dash, "lgDash");

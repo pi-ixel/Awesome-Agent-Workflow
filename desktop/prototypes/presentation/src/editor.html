@@ -1702,7 +1702,7 @@
     }
     #homeFontChoices { --menu-width: min(258px, var(--editor-viewport-width) - 16px); }
     #homeFontChoices .font-group { padding: 6px 8px; font-weight: 600; }
-    #homeFontChoices .ribbon-menu-item { display: flex; justify-content: space-between; gap: 6px; }
+    #homeFontChoices .ribbon-menu-item { display: flex; justify-content: space-between; gap: 6px; height: 32px; line-height: 1.2; overflow: hidden; white-space: nowrap; }
     #homeFontChoices small { font-family: system-ui; opacity: .75; }
     #homeSizeChoices { --menu-width: min(96px, var(--editor-viewport-width) - 16px); }
     #homeSpacingMenu { --menu-width: min(152px, var(--editor-viewport-width) - 16px); }
@@ -2787,7 +2787,27 @@
     }
     .secondary-overflow .table-gallery-strip { display:none; }
     .table-margins { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; margin:8px 0; }
-    .table-border-choices { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px; }
+    .table-border-choices { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:2px; }
+    .table-pen-preview {
+      display:flex; align-items:center; gap:10px; min-height:30px; padding:2px 6px;
+      color:var(--editor-muted); font-size:12px; white-space:nowrap;
+    }
+    .table-pen-preview svg { width:48px; height:14px; flex:none; }
+    .toolbar-menu .table-pen-preview { border-bottom:1px solid var(--editor-line); margin-bottom:4px; }
+    .toolbar-menu .table-border-choices { grid-template-columns:1fr; gap:0; }
+    :is(#tableBordersMenu,#floatBordersMenu) .table-border-choices button:nth-child(4n+1):not(:first-child) {
+      margin-top:5px; border-top:1px solid var(--editor-line);
+    }
+    :is(#tableBordersMenu,#floatBordersMenu) .table-border-choices button[data-border-kind] {
+      justify-content:flex-start; gap:10px; padding:5px 10px; min-height:29px; white-space:nowrap;
+    }
+    #canvas[data-border-pen] .table-cell {
+      cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M2 21l1-6L17 1l5 5L8 20z' fill='white' stroke='white' stroke-width='3'/%3E%3Cpath d='M2 21l1-6L17 1l5 5L8 20zM3 15l5 5M14 4l5 5' fill='white' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") 2 21,crosshair !important;
+    }
+    #canvas[data-border-pen][data-erase] .table-cell {
+      cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M2 15L15 2l7 7L10 21H8z' fill='white' stroke='white' stroke-width='3'/%3E%3Cpath d='M2 15L15 2l7 7L10 21H8zM8 9l7 7M9 21h13' fill='white' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") 8 21,crosshair !important;
+    }
+    #canvas[data-border-pen] [data-table-frame] * { pointer-events:none !important; }
     :is(.toolbar-menu, #tableEditor) .table-border-choices button {
       display:flex; align-items:center; justify-content:center; padding:6px 0;
       min-width:0; margin:0; border-color:transparent; background:transparent;
@@ -21988,43 +22008,56 @@
         pendingEdits().filter(entry => tableGrid(table).positions.has(entry.object)), deferRender,
       );
       const transaction = (request, offset = [0,0], keep = true, send = cmd) => queueHistory(async () => {
-        if (tableLocked(table)) throw new Error("当前表格只读");
-        if (tableFocus !== context) throw new Error("选区已改变，请重新选择单元格");
+        // 只有本次格式提交引起的重选继承令牌。用户换格、撤销、结构变化都中断队列。
+        const current = tableFocus;
+        if (current?.selectionToken !== context.selectionToken) throw new Error("选区已改变，请重新选择单元格");
+        if (tableLocked(current.table)) throw new Error("当前表格只读");
         await commitTableEdits(true);
-        receive(await send(request()));
-        const updated = state.deck.slides[page].tables.find(item => item.id === table.id);
-        if (!updated) {
-          clearSelection();
-          render();
-          return;
-        }
-        const y = Math.min(row + offset[0],updated.rows.length-1);
-        const x = Math.min(col + offset[1],updated.rows[0].length-1);
-        select(tableGrid(updated).owners[y][x],false);
-        if (keep && selection && context.end) {
-          const [r,c] = cellPosition(table,context.end);
+        if (current !== tableFocus) throw new Error("选区已改变，请重新选择单元格");
+        const payload = request(current);
+        if (!payload) return;
+        const result = await send(payload);
+        const focused = tableFocus;
+        receive(result);
+        // 请求在途时用户可以换格。只刷新当前选区，不能抢回已离开的表格。
+        if (!focused) { render(); return; }
+        const updated = state.deck.slides[page].tables.find(item => item.id === focused.table.id);
+        if (!updated) { clearSelection(); render(); return; }
+        const [y,x] = cellPosition(focused.table, focused.cell);
+        const [dy,dx] = focused === current ? offset : [0,0];
+        const anchor = tableGrid(updated).owners[Math.min(y + dy, updated.rows.length - 1)]
+          [Math.min(x + dx, updated.rows[0].length - 1)];
+        select(anchor,false);
+        if (keep && focused.selection && focused.end) {
+          const [r,c] = cellPosition(focused.table, focused.end);
           if (updated.rows[r]?.[c]) selectTableRange(updated.rows[r][c]);
-          if (context.whole) {
+          if (focused.whole && tableFocus) {
             tableFocus.whole = true;
             tableTabs(tableFocus);
           }
         }
+        if (keep && tableFocus) tableFocus.selectionToken = focused.selectionToken;
         render();
       });
-      const apply = (edit,offset) => transaction(() => ({
-        op: "tableLayout", object: table.id, version: table.structure_version, edit,
-      }),offset,!(edit.edits ?? [edit]).some(e=>/^(insert|delete|divide|merge|split)/.test(e.kind)));
+      const apply = (edit,offset) => transaction(current => {
+        const op = typeof edit === "function" ? edit(current) : edit;
+        return op && {op: "tableLayout", object: table.id, version: current.table.structure_version, edit: op};
+      },offset,!(edit.edits ?? [edit]).some(e=>/^(insert|delete|divide|merge|split)/.test(e.kind)));
       const area = selection ?? { row:row+1,col:col+1,rows:cell.cell.row_span,cols:cell.cell.col_span };
       const context = {
-        table,cell,apply,selection,area,
+        table,cell,apply,selection,area,selectionToken: Symbol(),
         styleSamples: () => cmd({op:"tableStyleGallery",object:table.id}),
         previewStyle: (style, signal) => cmd({
           op:"previewTableStyle",object:table.id,version:table.structure_version,style,
         }, signal),
-        formatCells: changes => transaction(()=>({op:"set",changes})),
+        formatCells: build => transaction(current => {
+          const changes = build(current.items);
+          return changes.length ? {op:"set",changes} : null;
+        }),
         formatText: options => transaction(()=>({
           op:"formatTableText",object:table.id,version:state.rev,
-          area:[area.row,area.col,area.rows,area.cols],...options,
+          area:[area.row,area.col,area.rows,area.cols],
+          ...(typeof options === "function" ? options() : options),
         })),
         reorder: zorder => transaction(()=>({
           op:"reorderObjects",objects:[objectNumber(table.id)],version:state.rev,path:`/slide[${page+1}]`,zorder,
@@ -22074,9 +22107,13 @@
       }}, (_, patch) => {
         if (patch.pattern) return setFill(patch.pattern);
         if (patch.gradient) return setFill({gradient: patch.gradient, opacity: 1});
-        return setFill({color: Object.hasOwn(patch, "color") ? patch.color : fill?.color,
-          opacity: patch.opacity ?? fill?.opacity ?? 1,
-          ...(!Object.hasOwn(patch, "color") && fill?.binding ? {binding: fill.binding} : {})});
+        return setFill(item => {
+          const base = item.cell.fill_style;
+          const recolor = Object.hasOwn(patch, "color");
+          return {color: recolor ? patch.color : base?.color,
+            opacity: patch.opacity ?? base?.opacity ?? 1,
+            ...(!recolor && base?.binding ? {binding: base.binding} : {})};
+        });
       }, "tableFill", (_, gradient) => {
         const slide = state.deck.slides[page];
         if (!gradient) return paintCanvas();
@@ -22125,7 +22162,7 @@
         pictureFile.value = "";
         if (!file) return;
         await transaction(
-          () => ({ object: table.id, version: table.structure_version, ...area }),
+          current => ({ object: table.id, version: current.table.structure_version, ...area }),
           [0, 0], true,
           settings => uploadPictureWithSettings("/cell/picture", file, settings, "单元格图片填充失败"),
         );
@@ -35936,7 +35973,23 @@
       receive(result);
       render();
       const s = objects(state.deck.slides[page]).find((x) => x.id === selected);
+      const previous = tableFocus;
       if (s) select(s, !s.cell);
+      if ((op.op === "undo" || op.op === "redo") && previous?.end && tableFocus?.table.id === previous.table.id) {
+        // 格式和尺寸的撤销保留多格选区，不能把下一次操作缩小到首格。
+        const next = tableFocus.table;
+        const sameGrid = next.rows.length === previous.table.rows.length &&
+          next.rows[0].length === previous.table.rows[0].length &&
+          previous.items.every(item => {
+            const cell = tableGrid(next).positions.get(item.id)?.[2].cell;
+            return cell && !cell.covered && cell.row_span === item.cell.row_span && cell.col_span === item.cell.col_span;
+          });
+        const end = sameGrid && tableGrid(next).positions.get(previous.end.id)?.[2];
+        if (end && selectTableRange(end)) {
+          if (previous.whole) tableFocus.whole = true;
+          tableTabs(tableFocus);
+        }
+      }
       return result;
     }
     $("compare").hidden = !(/* AAW_HAS_REFERENCE */ false);

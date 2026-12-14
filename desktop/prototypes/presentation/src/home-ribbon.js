@@ -705,6 +705,10 @@
       });
       return result;
     }
+    function wholeCellText(target) {
+      return target?.shape.cell && tableFocus && (tableFocus.selection ||
+        homeTextRange?.id !== target.shape.id && !document.activeElement?.closest("[data-inline-text]"));
+    }
     function tableRunStyles(target) {
       if (!target?.shape.cell || !tableFocus?.selection) return null;
       const values = tableFocus.items.flatMap(c=>(c.paragraphs ?? [c.plainFlow]).flatMap(p=>
@@ -783,7 +787,7 @@
       async function apply(field, value) {
         let target = homeParagraphTarget();
         if (!target?.indexes.length || agentEditing) return;
-        if (target.shape.cell && tableFocus?.selection) return tableFocus.formatText({field,value});
+        if (wholeCellText(target) && (tableFocus.selection || !target.range && homeParagraphCaret?.id !== target.shape.id)) return tableFocus.formatText({field,value});
         const original = target;
         const edits = pendingEdits().filter((edit) => edit.object === original.shape.id);
         if (edits.length) {
@@ -1133,7 +1137,7 @@
       async function format(target, style) {
         if (!target) return;
         const { shape, start, end } = target;
-        if (shape.cell && tableFocus?.selection) return tableFocus.formatText({style});
+        if (wholeCellText(target)) return tableFocus.formatText({style});
         if (inputs.has(shape.id) || [...runInputs.values()].some((edit) => edit.object === shape.id))
           throw Error("请先应用尚未提交的文字");
         if (start < end) {
@@ -1167,14 +1171,19 @@
         button.onclick = action(async () => {
           const target = homeTextTarget();
           if (!target || !currentRun(target)) return;
-          const style = runStyleValues(target.shape, currentRun(target));
-          const toggle = button.dataset.homeToggle;
-          if (toggle && tableRunStyles(target) && button.getAttribute("aria-pressed") === "mixed")
-            return format(target,{[toggle]:toggle === "underline_style" ? "sng" : toggle === "strike" ? "sngStrike" : true});
-          await format(target, toggle === "strike" ? { strike: style.strike === "noStrike" ? "sngStrike" : "noStrike" } :
-            toggle ? toggledTextStyle(target.shape, target.runs.length ? target.runs : [currentRun(target)], toggle) :
-            button.dataset.homeSize ? { size: Math.min(4000, Math.max(1, style.size + Number(button.dataset.homeSize))) } :
-            { baseline: style.baseline === Number(button.dataset.homeBaseline) ? 0 : Number(button.dataset.homeBaseline) });
+          const nextStyle = current => {
+            const style = runStyleValues(current.shape, currentRun(current));
+            const toggle = button.dataset.homeToggle;
+            const styles = toggle && tableRunStyles(current);
+            if (styles && tableCommon(styles, s => s[toggle]) === undefined)
+              return {[toggle]: toggle === "underline_style" ? "sng" : toggle === "strike" ? "sngStrike" : true};
+            if (toggle === "strike") return {strike: style.strike === "noStrike" ? "sngStrike" : "noStrike"};
+            if (toggle) return toggledTextStyle(current.shape, current.runs.length ? current.runs : [currentRun(current)], toggle);
+            if (button.dataset.homeSize) return {size: Math.min(4000, Math.max(1, style.size + Number(button.dataset.homeSize)))};
+            return {baseline: style.baseline === Number(button.dataset.homeBaseline) ? 0 : Number(button.dataset.homeBaseline)};
+          };
+          if (wholeCellText(target)) return tableFocus.formatText(() => ({style:nextStyle(homeTextTarget())}));
+          await format(target, nextStyle(target));
         });
       }
       $("homeClearFormat").onclick = action(() => format(homeTextTarget(),
@@ -1532,8 +1541,39 @@
           refreshHomeRibbon();
         })();
       }
-      function displayFonts() {
+      // 先用界面字体排出完整列表。WebView2 首次解析本机字体开销较高，每帧只处理少数可见行。
+      const visibleFonts = new Set();
+      let previewFrame;
+      function paintVisibleFonts() {
+        previewFrame = null;
+        const deadline = window.performance.now() + 4;
+        let remaining = 2;
+        for (const row of visibleFonts) {
+          visibleFonts.delete(row);
+          if (!row.isConnected) continue;
+          row.style.fontFamily = JSON.stringify(row.dataset.family);
+          fontObserver.unobserve(row);
+          if (!--remaining || window.performance.now() >= deadline) break;
+        }
+        if (visibleFonts.size) previewFrame = requestAnimationFrame(paintVisibleFonts);
+      }
+      const fontObserver = new window.IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+          if (isIntersecting && fontMenu.contains(target) && fontMenu.matches(":popover-open"))
+            visibleFonts.add(target);
+          else visibleFonts.delete(target);
+        }
+        if (visibleFonts.size && !previewFrame) previewFrame = requestAnimationFrame(paintVisibleFonts);
+      }, {root: fontMenu});
+      function stopFontPreviews() {
+        fontObserver.disconnect();
+        visibleFonts.clear();
+        window.cancelAnimationFrame(previewFrame);
+        previewFrame = null;
         clearPreview();
+      }
+      function displayFonts() {
+        stopFontPreviews();
         const current = selectionFont(homeTextTarget());
         const list = document.createDocumentFragment();
         const filter = query.trim().toLowerCase();
@@ -1552,7 +1592,7 @@
             }
             const button = mark(ribbonChoice(label, () => chooseFont(name)), label === current);
             button.dataset.family = family?.name ?? name;
-            button.style.fontFamily = JSON.stringify(family?.name ?? name);
+            if (family) fontObserver.observe(button);
             if (note) {
               const hint = document.createElement("small");
               hint.textContent = note;
@@ -1598,7 +1638,7 @@
       }).catch(() => { $("notice").textContent = "无法读取字体列表"; });
       fontMenu.addEventListener("beforetoggle", (event) => {
         if (event.newState === "open") displayFonts();
-        else { clearPreview(); query = ""; }
+        else { stopFontPreviews(); query = ""; }
       });
       font.addEventListener("input", (event) => {
         if (event.isComposing) return;

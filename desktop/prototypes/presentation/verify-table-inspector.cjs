@@ -69,13 +69,13 @@ module.exports = async ({ frame, page, work, digest, initial }) => {
   const groups = panel.locator(":scope > details[open] > summary");
   assert.deepEqual(await groups.allInnerTexts(), ["填充", "边框"]);
   const borders = panel.locator(".table-border-choices button");
-  assert.equal(await borders.count(), 10);
-  assert.equal(await borders.locator("svg").count(), 10);
+  assert.equal(await borders.count(), 12);
+  assert.equal(await borders.locator("svg").count(), 12);
   assert.equal(
     await borders.evaluateAll(
       (items) => new Set(items.map((b) => b.offsetTop)).size,
     ),
-    2,
+    3,
   );
   await groups.first().click();
   assert.equal(await groups.count(), 1);
