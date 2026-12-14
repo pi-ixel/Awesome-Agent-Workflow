@@ -1,0 +1,319 @@
+/** 主动跟进（迭代 3 第四步）：会话停下时 Supervisor 先看一眼，再决定要不要叫人。 */
+import { describe, expect, it } from "vitest";
+import {
+  groupOf,
+  needsYou,
+  statusText,
+} from "../../../src/plugins/supervisor/followUps/state.ts";
+import {
+  lookNote,
+  parseOversight,
+  usedToday,
+} from "../../../src/plugins/supervisor/oversight/overseer.ts";
+import { api, createHarness, ended, settle, web } from "./harness.ts";
+
+const on = (extra: object = {}) =>
+  JSON.stringify({ isOn: true, dailyLimit: 30, day: "", used: 0, ...extra });
+
+async function stopped(options: Parameters<typeof createHarness>[0] = {}) {
+  const test = createHarness({ oversight: on(), ...options });
+  const id = await test.begin("加折扣");
+  test.emit("s-1", ended("completed"));
+  await settle();
+  return { test, id };
+}
+
+describe("什么时候看", () => {
+  it("停下时先看不提醒；没开时照旧直接提醒", async () => {
+    const { test, id } = await stopped();
+    expect(test.looks).toHaveLength(1);
+    expect(test.needsUser).toEqual([]);
+    const item = test.item(id);
+    expect(item).toMatchObject({
+      status: "review",
+      pendingLook: "stopped",
+      look: { sessionId: "look-1" },
+    });
+    expect(statusText(item)).toBe("Supervisor 在看");
+    expect(groupOf(item)).toBe("active");
+    expect(needsYou(item)).toBe(false);
+
+    const off = await stopped({ oversight: undefined });
+    expect(off.test.looks).toEqual([]);
+    expect(off.test.needsUser).toEqual([off.id]);
+  });
+
+  it("等授权、人停下的和工作流都不看", async () => {
+    const test = createHarness({ oversight: on(), hasWorkflows: true });
+    const id = await test.begin("加折扣");
+    test.setActivity("s-1", "waiting");
+    await settle();
+    expect(test.item(id).attention).toBe("waiting");
+    test.setActivity("s-1", "running");
+    await settle();
+    test.emit("s-1", ended("cancelled"));
+    await settle();
+    expect(test.item(id).status).toBe("paused");
+    const flow = await test.engine.create(
+      {
+        title: "导出",
+        project: api,
+        workflow: { id: "dev", entry: "full", name: "轻量开发" },
+      },
+      "user",
+    );
+    await test.engine.start(flow);
+    await settle();
+    test.workflow.setRun("run-1", "completed");
+    await settle();
+    expect(test.item(flow).status).toBe("review");
+    expect(test.looks).toEqual([]);
+  });
+
+  it("出错和提问也先看，说明里带上目标、标准和原因", async () => {
+    const test = createHarness({ oversight: on() });
+    const id = await test.engine.create(
+      {
+        title: "加折扣",
+        goal: "铂金 85 折",
+        criteria: "测试通过",
+        project: web,
+      },
+      "user",
+    );
+    await test.engine.start(id);
+    await settle();
+    test.emit("s-1", ended("failed", "网络断开"));
+    await settle();
+    const { note } = test.looks[0]!.request;
+    for (const part of ["铂金 85 折", "测试通过", "网络断开", "出错", id])
+      expect(note).toContain(part);
+    expect(lookNote({ ...test.item(id), rounds: 2 }, "failed")).not.toContain(
+      "- continue",
+    );
+    expect(lookNote(test.item(id), "stalled")).toContain("- wait");
+  });
+
+  it("很久没动静时看一眼；说还在等的，下次等更久", async () => {
+    let clock = 1_000_000;
+    const minutes = (count: number) => (clock += count * 60_000);
+    const test = createHarness({ oversight: on(), now: () => clock });
+    const id = await test.begin("加折扣");
+    minutes(19);
+    test.engine.checkStalled();
+    await settle();
+    expect(test.looks).toHaveLength(0);
+    minutes(1);
+    test.engine.checkStalled();
+    await settle();
+    expect(test.item(id)).toMatchObject({
+      status: "running",
+      pendingLook: "stalled",
+    });
+    await expect(test.decide("continue", "快点")).rejects.toThrow("不能插话");
+    await test.decide("wait", "在跑构建");
+    test.looks[0]!.finish("好");
+    await settle();
+    expect(test.item(id).pendingLook).toBeUndefined();
+    expect(test.needsUser).toEqual([]);
+    minutes(15);
+    test.engine.checkStalled();
+    await settle();
+    expect(test.looks).toHaveLength(1);
+    minutes(10);
+    test.engine.checkStalled();
+    await settle();
+    expect(test.looks).toHaveLength(2);
+    await test.decide("ask_user", "端口被占着");
+    expect(test.item(id)).toMatchObject({
+      status: "attention",
+      attention: "stalled",
+      advice: "端口被占着",
+    });
+    expect(test.needsUser).toEqual([id]);
+    // 又动起来就回到运行中，停下时照常处理。
+    test.pulse("s-1");
+    await settle();
+    expect(test.item(id)).toMatchObject({ status: "running" });
+    expect(test.item(id).advice).toBeUndefined();
+  });
+
+  it("看的途中会话自己动起来：不用看了", async () => {
+    let clock = 1_000_000;
+    const test = createHarness({ oversight: on(), now: () => clock });
+    const id = await test.begin("加折扣");
+    clock += 20 * 60_000;
+    test.engine.checkStalled();
+    await settle();
+    test.pulse("s-1");
+    await settle();
+    expect(test.item(id).pendingLook).toBeUndefined();
+    expect(test.lookCancelled).toEqual(["look-1"]);
+    expect(test.needsUser).toEqual([]);
+  });
+});
+
+describe("看完做什么", () => {
+  it("让会话接着做：在原会话里发，不算人插手，最多连续两次", async () => {
+    const { test, id } = await stopped();
+    await test.decide("continue", "还没跑测试，补上");
+    test.looks[0]!.finish("已让它补测试");
+    await settle();
+    expect(test.opened.at(-1)).toMatchObject({ resumeSessionId: "s-1" });
+    expect(test.sent.at(-1)).toMatchObject({ sessionId: "s-1" });
+    expect(test.sent.at(-1)!.text).toContain("还没跑测试，补上");
+    expect(test.item(id)).toMatchObject({ status: "running", rounds: 1 });
+    expect(test.item(id).isTakenOver).toBeUndefined();
+    expect(test.needsUser).toEqual([]);
+
+    test.emit("s-1", ended("completed"));
+    await settle();
+    await test.decide("continue", "再补一个用例");
+    test.looks[1]!.finish("好");
+    await settle();
+    test.emit("s-1", ended("completed"));
+    await settle();
+    await expect(test.decide("continue", "再来")).rejects.toThrow("ask_user");
+    await test.decide("ask_user", "补了两次仍有一个用例没过");
+    expect(test.item(id)).toMatchObject({
+      status: "review",
+      advice: "补了两次仍有一个用例没过",
+    });
+    expect(test.needsUser).toEqual([id]);
+    expect(test.sent).toHaveLength(3);
+  });
+
+  it("只认正在看的那段对话，且只能决定一次", async () => {
+    const { test, id } = await stopped();
+    const args = { id, decision: "continue", text: "接着做" };
+    const chat = { workspacePath: web, agentKey: "agent", sessionId: "main" };
+    await expect(test.overseer.decide(args, chat)).rejects.toThrow(
+      "不用你决定",
+    );
+    await test.decide("ask_user", "可以验收");
+    await expect(test.decide("continue", "接着做")).rejects.toThrow("已经决定");
+    expect(test.needsUser).toEqual([id]);
+  });
+
+  it("没交出决定时把它说的话给人；没看成时说明原因", async () => {
+    const first = await stopped();
+    first.test.looks[0]!.finish("看起来做完了");
+    await settle();
+    expect(first.test.item(first.id)).toMatchObject({ advice: "看起来做完了" });
+    expect(first.test.needsUser).toEqual([first.id]);
+    const second = await stopped();
+    second.test.looks[0]!.fail("网络断开");
+    await settle();
+    const item = second.test.item(second.id);
+    expect(item.pendingLook).toBeUndefined();
+    expect(item.trace.at(-1)!.text).toContain("网络断开");
+    expect(second.test.needsUser).toEqual([second.id]);
+  });
+
+  it("发不进会话时叫人，重新发送仍是这句话", async () => {
+    const { test, id } = await stopped();
+    test.flags.canSend = false;
+    await test.decide("continue", "补上测试");
+    await settle();
+    expect(test.item(id)).toMatchObject({ attention: "unsent" });
+    expect(test.needsUser).toEqual([id]);
+    test.flags.canSend = true;
+    await test.engine.retry(id);
+    await settle();
+    expect(test.sent.at(-1)!.text).toContain("补上测试");
+  });
+});
+
+describe("不吵、不乱花", () => {
+  it("到时间没看完就停下并叫人，只叫一次", async () => {
+    const { test, id } = await stopped({ lookTimeoutMs: 40 });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(test.needsUser).toEqual([id]);
+    expect(test.lookCancelled).toEqual(["look-1"]);
+    await expect(test.decide("continue", "晚了")).rejects.toThrow("不用你决定");
+  });
+
+  it("一次只看一条，其余排队", async () => {
+    const test = createHarness({ oversight: on() });
+    await test.begin("甲");
+    await test.begin("乙", api);
+    test.emit("s-1", ended("completed"));
+    test.emit("s-2", ended("completed"));
+    await settle();
+    expect(test.looks).toHaveLength(1);
+    test.looks[0]!.finish("甲可以验收");
+    await settle();
+    expect(test.looks.map(({ request }) => request.origin.title)).toEqual([
+      "甲",
+      "乙",
+    ]);
+  });
+
+  it("当天次数用完后直接提醒，第二天重新算", async () => {
+    const today = new Date().toDateString();
+    const full = await stopped({
+      oversight: on({ day: today, used: 30 }),
+    });
+    expect(full.test.looks).toEqual([]);
+    expect(full.test.needsUser).toEqual([full.id]);
+    const next = await stopped({
+      oversight: on({ day: "Mon Jan 01 2024", used: 30 }),
+    });
+    expect(next.test.looks).toHaveLength(1);
+    expect(usedToday(parseOversight(next.test.savedOversight()))).toBe(1);
+  });
+
+  it("人在会话里说话就让开，交还后马上看", async () => {
+    const { test, id } = await stopped();
+    test.emit("s-1", { type: "started" });
+    await settle();
+    expect(test.lookCancelled).toEqual(["look-1"]);
+    expect(test.item(id)).toMatchObject({
+      status: "running",
+      isTakenOver: true,
+    });
+    test.emit("s-1", ended("completed"));
+    await settle();
+    expect(test.looks).toHaveLength(1);
+    expect(test.needsUser).toEqual([id]);
+    await test.engine.handBack(id);
+    await settle();
+    expect(test.looks).toHaveLength(2);
+    expect(test.item(id).isTakenOver).toBeUndefined();
+  });
+
+  it("看的途中人直接验收，或关掉开关：停下，不重复处理", async () => {
+    const done = await stopped();
+    await done.test.engine.complete(done.id);
+    await settle();
+    expect(done.test.lookCancelled).toEqual(["look-1"]);
+    expect(done.test.item(done.id).status).toBe("done");
+    expect(done.test.needsUser).toEqual([]);
+
+    const off = await stopped();
+    off.test.overseer.setOn(false);
+    await settle();
+    expect(off.test.lookCancelled).toEqual(["look-1"]);
+    expect(off.test.needsUser).toEqual([off.id]);
+    expect(off.test.looks).toHaveLength(1);
+  });
+
+  it("重启后没看完的接着看，看过的不再看", async () => {
+    const { test, id } = await stopped();
+    test.flags.isExiting = true;
+    test.looks[0]!.fail("应用退出");
+    await settle();
+    const again = createHarness({ saved: test.saved(), oversight: on() });
+    again.overseer.sync();
+    await settle();
+    expect(again.looks).toHaveLength(1);
+    await again.decide("ask_user", "可以验收");
+    again.looks[0]!.finish("好");
+    await settle();
+    const third = createHarness({ saved: again.saved(), oversight: on() });
+    third.overseer.sync();
+    await settle();
+    expect(third.looks).toEqual([]);
+    expect(third.item(id)).toMatchObject({ advice: "可以验收" });
+  });
+});

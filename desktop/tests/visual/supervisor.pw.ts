@@ -355,3 +355,59 @@ test("定时任务：没有内容、窄窗口不横向溢出", async ({ page }) 
   expect(hasOverflow).toBe(false);
   await shoot(page, "schedules-1080");
 });
+
+test("主动跟进：开关和次数，看过的说明写在卡片上，接手的能交还", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await page.goto("/tests/visual/supervisorFixture.html");
+  const toggle = page.getByRole("switch", { name: "主动跟进" });
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByLabel("每天最多看几次")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "交还" })).toHaveCount(0);
+
+  for (const theme of ["warm", "dark"]) {
+    await page.goto(
+      `/tests/visual/supervisorFixture.html?overseen&theme=${theme}`,
+    );
+    await expect(toggle).toBeChecked();
+    await expect(page.getByText("今天 4 /")).toBeVisible();
+    const active = page.getByRole("region", { name: "进行中" });
+    await expect(
+      active.locator('[data-follow-up="stopped"]').getByRole("status"),
+    ).toHaveText("Supervisor 在看");
+    await expect(
+      page.locator('[data-follow-up="review"]').getByText(/三条完成标准/),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-follow-up="fail"]').getByText("没有动静"),
+    ).toBeVisible();
+    await shoot(page, `oversight-${theme}`);
+  }
+  const taken = page.locator('[data-follow-up="run"]');
+  await taken.getByRole("button", { name: "交还" }).click();
+  await expect(taken.getByRole("button", { name: "交还" })).toHaveCount(0);
+
+  await page.locator('[data-follow-up="review"]').click();
+  const detail = page.getByRole("dialog", { name: "跟进项详情" });
+  await expect(
+    detail.getByText("Supervisor 的建议", { exact: true }),
+  ).toBeVisible();
+  await shoot(page, "oversight-detail");
+  await detail.getByRole("button", { name: "最近一次查看" }).click();
+  expect(await page.evaluate(() => window.supervisorFixture.opened)).toContain(
+    "l-review",
+  );
+});
+
+test("主动跟进：窄窗口不横向溢出", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto("/tests/visual/supervisorFixture.html?overseen");
+  await expect(page.getByRole("switch", { name: "主动跟进" })).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
+  await shoot(page, "oversight-narrow");
+});

@@ -313,7 +313,7 @@ function GroupCard({ group }: { readonly group: Group }) {
           data-hint={first.trigger?.text}
         >
           {first.trigger
-            ? `${first.trigger.isScheduled ? "定时任务" : "你说"}：${first.trigger.text}`
+            ? `${first.trigger.isScheduled ? "定时任务" : first.trigger.followUpId ? "主动跟进" : "你说"}：${first.trigger.text}`
             : first.by === "user"
               ? "你的操作"
               : "Supervisor"}

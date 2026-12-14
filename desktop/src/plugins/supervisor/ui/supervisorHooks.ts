@@ -20,6 +20,7 @@ import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { FollowUpEngine } from "../followUps/engine.ts";
 import type { Consultant } from "../sessions/consult.ts";
 import type { SessionFinder } from "../sessions/finder.ts";
+import type { Overseer } from "../oversight/overseer.ts";
 import type { Ledger } from "../ledger/ledger.ts";
 import { executorId } from "../schedules/executor.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
@@ -33,6 +34,9 @@ import type {
 export interface SupervisorUi {
   readonly store: StoreApi<FollowUpState>;
   readonly engine: FollowUpEngine;
+  readonly overseer: Pick<Overseer, "store" | "setOn" | "setDailyLimit">;
+  /** 在对话区打开最近一次看这条跟进项的对话。 */
+  readonly openLookChat: (item: FollowUp) => Promise<void>;
   readonly ledger: Ledger;
   /** 决定一条申请，并告诉等着的对话。 */
   readonly decide: (
@@ -206,7 +210,10 @@ export function useSummary(item: FollowUp): {
               label: "等待",
               text: item.run ? item.note : "会话在等你授权或回答",
             }
-          : { label: "原因", text: item.note };
+          : {
+              label: item.attention === "stalled" ? "情况" : "原因",
+              text: item.note,
+            };
     case "review":
       return {
         label: item.result?.isReported ? "结果" : "最后说",

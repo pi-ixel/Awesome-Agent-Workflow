@@ -1,11 +1,12 @@
 /**
  * 跟进项的派发、排队和状态跟踪。人在界面上的操作和 Supervisor 的工具都走这里。
  *
- * - 只有 start / resume / retry 会派发，都由人点；Supervisor 的工具只能建立和修改建议；
+ * - start / resume / retry 由人点；Supervisor 的工具只能建立和修改建议；
  * - 先保存、建立会话并关联，再发送内容；发送失败保留会话，重试不新建；
  * - 安排了旧会话时打开它接着做，或从它分出新会话，先告诉它这期间的变化；
  *   打不开、分不出来就回到等人确认，不自动新建；
- * - 会话开始、停下、等人处理都由程序记到跟进项上，不唤醒 Supervisor；
+ * - 会话开始、停下、等人处理都由程序记到跟进项上；开了主动跟进时先等 Supervisor
+ *   看一眼，它只能在人确认过的目标内让会话接着做，或交给人；
  * - 安排了工作流时启动一次运行，之后跟着这次运行走，暂停和继续对应它的停止和继续；
  * - 项目空出来后，按排队先后自动开始下一条。
  */
@@ -23,6 +24,7 @@ import type { DelegatedRun } from "../../workflow/types.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
 import {
   isStarted,
+  maxRounds,
   planText,
   resultText,
   samePlan,
@@ -33,6 +35,7 @@ import {
   type FollowUp,
   type FollowUpSession,
   type FollowUpStore,
+  type LookReason,
   type Reference,
   type TraceEntry,
   type TraceKind,
@@ -96,6 +99,10 @@ export interface FollowUpEngineDeps {
   readonly onCompleted?: (item: FollowUp) => Promise<void>;
   /** 要人看一眼：停下等验收，或出错。 */
   readonly onNeedsUser?: (item: FollowUp) => void;
+  /** 先让 Supervisor 看一眼，而不是直接叫人。 */
+  readonly wantsLook?: (item: FollowUp) => boolean;
+  /** 运行中的会话多久没有动静，就让 Supervisor 看一眼。 */
+  readonly stallMs?: number;
   /** 会话停下后多久没有接着跑，才算真的停了（引导会先停再接着发）。 */
   readonly settleMs?: number;
 }
@@ -109,6 +116,13 @@ function clip(value: string, limit: number): string {
   const chars = [...trimmed];
   return chars.length > limit ? `${chars.slice(0, limit).join("")}…` : trimmed;
 }
+
+const clockText = (at: number) =>
+  new Date(at).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
 
 const errorText = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause);
@@ -180,10 +194,22 @@ const continueMessage = pluginMessage({
   folded: `刚才的执行中断了。先看已经做到哪一步，再接着做。\n\n${reportGuide}`,
 });
 
+const nudgeMessage = (text: string) =>
+  pluginMessage({
+    source: "supervisor",
+    foldLabel: "汇报说明",
+    visible: text,
+    folded: `这条由 Supervisor 发出，目标和完成标准不变。\n\n${reportGuide}`,
+  });
+
+/** 人处理过了：Supervisor 重新跟进，次数从头算。 */
+const handedBack = { isTakenOver: undefined, rounds: undefined } as const;
+
 export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   const { followUps, project } = deps;
   const { store, now, get } = followUps;
   const settleMs = deps.settleMs ?? 1500;
+  const stallMs = deps.stallMs ?? 20 * 60_000;
   let disposed = false;
   let sequence = 0;
   /** 正在建立会话或发送内容的派发；暂停、放弃后作废。 */
@@ -193,6 +219,10 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   /** 内容还没发出：会话里此刻的动静不是这件事的。 */
   const preparing = new Set<string>();
   const settling = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Supervisor 要发给会话的话，发出去为止。 */
+  const nudges = new Map<string, string>();
+  /** 会话最近一次有动静的时间，以及这之后判断过几次“还在等”。 */
+  const pulses = new Map<string, { at: number; waits: number }>();
 
   const entry = (
     kind: TraceKind,
@@ -219,9 +249,17 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       const next = item && update(item, items);
       if (!next) return items;
       const [patch, ...trace] = next;
+      // 状态一变，等着看的和之前的建议就过时了。
+      const outdated =
+        "status" in patch ? { pendingLook: undefined, advice: undefined } : {};
       return items.map((other) =>
         other === item
-          ? { ...item, ...patch, trace: [...item.trace, ...trace] }
+          ? {
+              ...item,
+              ...outdated,
+              ...patch,
+              trace: [...item.trace, ...trace],
+            }
           : other,
       );
     };
@@ -550,9 +588,12 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       await project.sessions.pluginSessionReady(session);
       const ready = get(id);
       if (!ready || !current()) return;
-      const message = ready.isSent
-        ? continueMessage
-        : dispatchMessage(ready, changes);
+      const nudge = nudges.get(id);
+      const message = !ready.isSent
+        ? dispatchMessage(ready, changes)
+        : nudge
+          ? nudgeMessage(nudge)
+          : continueMessage;
       preparing.delete(id);
       expecting.add(id);
       if (
@@ -561,6 +602,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         })
       )
         throw new Error("会话没有接收这条消息");
+      nudges.delete(id);
       await followUps.record(
         onItem(id, (sent) =>
           sent.isSent ? null : [{ isSent: true, note: "" }],
@@ -594,7 +636,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         ),
       );
       const stopped = get(id);
-      if (stopped?.status === "proposed") deps.onNeedsUser?.(stopped);
+      if (stopped && (stopped.status === "proposed" || nudges.has(id)))
+        deps.onNeedsUser?.(stopped);
     } finally {
       preparing.delete(id);
       if (launches.get(id) === token) launches.delete(id);
@@ -874,17 +917,21 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     dispatchIfRunning(id, (item, items) => {
       if (item.status !== "paused") return null;
       const [patch, system] = admit(item, items, false, "继续");
-      return [patch, entry("user", "继续执行"), system];
+      return [{ ...patch, ...handedBack }, entry("user", "继续执行"), system];
     });
 
   /** 出错或没发出去时再来一次，仍用同一个会话；项目本来就由它占着，不用排队。 */
   const retry = (id: string) =>
     dispatchIfRunning(id, (item, items) => {
-      if (item.status !== "attention" || item.attention === "waiting")
+      if (
+        item.status !== "attention" ||
+        item.attention === "waiting" ||
+        item.attention === "stalled"
+      )
         return null;
       const [patch, system] = admit(item, items, true, "重试");
       return [
-        patch,
+        { ...patch, ...handedBack },
         entry("user", item.attention === "unsent" ? "重新发送" : "重试"),
         system,
       ];
@@ -908,8 +955,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   const isWorking = (item: FollowUp) =>
     item.status === "running" ||
     (item.status === "attention" &&
-      item.attention === "waiting" &&
-      !item.isAsking);
+      (item.attention === "stalled" ||
+        (item.attention === "waiting" && !item.isAsking)));
 
   async function pause(id: string): Promise<void> {
     let wasWorking = false;
@@ -1015,6 +1062,165 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       ]),
     );
   }
+
+  // ---- Supervisor 看过之后 ----
+
+  /** 现在停在哪种要看一眼的情况；还在跑、没开始或人暂停的不用看。 */
+  const reasonOf = (item: FollowUp): LookReason | undefined =>
+    item.status === "review"
+      ? "stopped"
+      : item.status !== "attention"
+        ? undefined
+        : item.attention === "failed"
+          ? "failed"
+          : item.isAsking
+            ? "asking"
+            : undefined;
+
+  /** 停下来的这一步要不要先让 Supervisor 看。 */
+  const lookPatch = (item: FollowUp): Partial<FollowUp> => {
+    const reason = reasonOf(item);
+    return reason && deps.wantsLook?.(item) ? { pendingLook: reason } : {};
+  };
+
+  /** 在人确认过的目标内，让会话接着做；只有正等着看的才行。 */
+  async function continueWith(id: string, text: string): Promise<void> {
+    await dispatchIfRunning(id, (item, items) => {
+      if (!item.pendingLook) throw new Error("用户已经在处理了");
+      if (item.pendingLook === "stalled")
+        throw new Error("会话还在运行，不能插话。选 wait 或 ask_user");
+      const rounds = item.rounds ?? 0;
+      if (rounds >= maxRounds)
+        throw new Error(
+          `已经让它接着做过 ${rounds} 次，请选 ask_user 交给用户`,
+        );
+      nudges.set(id, text);
+      const [patch] = admit(item, items, true, "继续");
+      return [
+        { ...patch, rounds: rounds + 1 },
+        entry("supervisor", `Supervisor 让会话接着做：${text}`),
+      ];
+    });
+  }
+
+  /** 交给人：带上 Supervisor 的说明；没看成时只写原因。 */
+  async function handOver(
+    id: string,
+    advice: string,
+    { failure }: { readonly failure?: string } = {},
+  ): Promise<void> {
+    let isHanded = false;
+    const said = clip(plain(advice), noteLimit);
+    await followUps.record(
+      onItem(id, (item) => {
+        if (!item.pendingLook) return null;
+        const isStalled = item.pendingLook === "stalled";
+        // 只是关掉了主动跟进时，还在跑的会话不算要人处理。
+        const isMarked = isStalled && Boolean(said || failure);
+        isHanded = !isStalled || isMarked;
+        return [
+          {
+            ...(isMarked
+              ? {
+                  status: "attention" as const,
+                  attention: "stalled" as const,
+                  note: `最后一次有动静是 ${clockText(pulses.get(id)?.at ?? now())}`,
+                }
+              : {}),
+            pendingLook: undefined,
+            advice: said || undefined,
+          },
+          ...(said
+            ? [entry("supervisor", `Supervisor 看过：${said}`)]
+            : failure
+              ? [entry("system", `Supervisor 没看成：${failure}`)]
+              : []),
+        ];
+      }),
+    );
+    const item = get(id);
+    if (isHanded && item) deps.onNeedsUser?.(item);
+  }
+
+  /** 会话只是在等，过更久再看。 */
+  async function keepWaiting(id: string, text: string): Promise<void> {
+    await followUps.change(
+      onItem(id, (item) => {
+        if (item.pendingLook !== "stalled")
+          throw new Error("会话已经停下，选 continue 或 ask_user");
+        return [
+          { pendingLook: undefined },
+          entry(
+            "supervisor",
+            `Supervisor 看过，继续等：${clip(text, noteLimit)}`,
+          ),
+        ];
+      }),
+    );
+    const pulse = pulses.get(id);
+    if (pulse) pulse.waits += 1;
+  }
+
+  const noteLook = (id: string, look: NonNullable<FollowUp["look"]>) =>
+    followUps.record(onItem(id, () => [{ look }]));
+
+  /** 人接手之后交还：已经停着的马上看一眼。 */
+  const handBack = (id: string) =>
+    followUps.change(
+      onItem(id, (item) =>
+        item.isTakenOver && item.status !== "done"
+          ? [
+              { ...handedBack, ...lookPatch({ ...item, ...handedBack }) },
+              entry("user", "交还给 Supervisor"),
+            ]
+          : null,
+      ),
+    );
+
+  /** 会话有动静了：之前说的“没动静”不再成立。 */
+  function onPulse(id: string) {
+    pulses.set(id, { at: now(), waits: 0 });
+    const item = get(id);
+    if (item?.pendingLook !== "stalled" && item?.attention !== "stalled")
+      return;
+    void followUps.record(
+      onItem(id, (current) =>
+        current.attention === "stalled"
+          ? [
+              { status: "running", attention: undefined, note: "" },
+              entry("session", "会话又有动静了"),
+            ]
+          : current.pendingLook === "stalled"
+            ? [{ pendingLook: undefined }]
+            : null,
+      ),
+    );
+  }
+
+  function checkStalled() {
+    if (disposed || deps.isExiting()) return;
+    const isStalled = (item: FollowUp) => {
+      const pulse = pulses.get(item.id);
+      return (
+        item.status === "running" &&
+        !item.pendingLook &&
+        item.session !== undefined &&
+        !launches.has(item.id) &&
+        live(item.session)?.isAgentRunning === true &&
+        pulse !== undefined &&
+        // 说过还在等的，下次等更久再看。
+        now() - pulse.at >= stallMs * 2 ** pulse.waits &&
+        deps.wantsLook?.(item) === true
+      );
+    };
+    for (const { id } of store.getState().items.filter(isStalled))
+      void followUps.record(
+        onItem(id, (item) =>
+          isStalled(item) ? [{ pendingLook: "stalled" }] : null,
+        ),
+      );
+  }
+  const stallTimer = setInterval(checkStalled, Math.min(stallMs, 60_000));
 
   // ---- 会话带来的变化 ----
 
@@ -1137,6 +1343,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     clearSettling(id);
     if (event.type === "started") {
       if (expecting.delete(id)) return;
+      nudges.delete(id);
       const text = lastUserText(session);
       await followUps.record(
         onItem(id, (item) =>
@@ -1152,6 +1359,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
                   result: undefined,
                   startedAt: now(),
                   note: "",
+                  isTakenOver: true,
+                  rounds: undefined,
                 },
                 entry(
                   "user",
@@ -1190,42 +1399,48 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     }
     const reply = event.outcome === "completed" ? lastReply(session) : "";
     const reason = event.error?.trim() || "会话中断";
+    const endOfTurn = (
+      item: FollowUp,
+    ): readonly [Partial<FollowUp>, TraceEntry] => {
+      if (event.outcome === "failed")
+        return [
+          {
+            status: "attention",
+            attention: "failed",
+            isAsking: undefined,
+            note: clip(reason, noteLimit),
+          },
+          entry("session", `执行出错：${clip(reason, noteLimit)}`),
+        ];
+      if (item.isAsking)
+        return [
+          { status: "attention", attention: "waiting" },
+          entry("session", "会话停下，等你回答"),
+        ];
+      return [
+        {
+          status: "review",
+          attention: undefined,
+          note: "",
+          result: item.result ?? { text: reply, isReported: false },
+        },
+        entry(
+          "session",
+          item.result ? "会话停下，等待验收" : "会话停下，没有汇报",
+        ),
+      ];
+    };
     let changed = false;
     await followUps.record(
       onItem(id, (item) => {
         if (!isWorking(item)) return null;
         changed = true;
-        if (event.outcome === "failed")
-          return [
-            {
-              status: "attention",
-              attention: "failed",
-              isAsking: undefined,
-              note: clip(reason, noteLimit),
-            },
-            entry("session", `执行出错：${clip(reason, noteLimit)}`),
-          ];
-        if (item.isAsking)
-          return [
-            { status: "attention", attention: "waiting" },
-            entry("session", "会话停下，等你回答"),
-          ];
-        return [
-          {
-            status: "review",
-            attention: undefined,
-            note: "",
-            result: item.result ?? { text: reply, isReported: false },
-          },
-          entry(
-            "session",
-            item.result ? "会话停下，等待验收" : "会话停下，没有汇报",
-          ),
-        ];
+        const [patch, end] = endOfTurn(item);
+        return [{ ...patch, ...lookPatch({ ...item, ...patch }) }, end];
       }),
     );
     const item = get(id);
-    if (changed && item) deps.onNeedsUser?.(item);
+    if (changed && item && !item.pendingLook) deps.onNeedsUser?.(item);
   }
 
   /** 会话在等授权或回答时标出来，处理完恢复运行。 */
@@ -1242,7 +1457,10 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       )?.status;
     const change = (item: FollowUp) => {
       const status = statusOf(item);
-      if (item.status === "running" && status === "waiting")
+      if (
+        (item.status === "running" || item.attention === "stalled") &&
+        status === "waiting"
+      )
         return [
           {
             status: "attention",
@@ -1453,14 +1671,18 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         watching.delete(key);
       }
     for (const [key, [id, session]] of wanted)
-      if (!watching.has(key))
-        watching.set(
-          key,
-          project.sessions.watchTurns(
-            session,
-            (event) => void onTurn(id, session, event),
-          ),
-        );
+      if (!watching.has(key)) watching.set(key, watch(id, session));
+  }
+  function watch(id: string, session: FollowUpSession): () => void {
+    const stopTurns = project.sessions.watchTurns(session, (event) => {
+      onPulse(id);
+      void onTurn(id, session, event);
+    });
+    const stopEvents = project.sessions.watchEvents(session, () => onPulse(id));
+    return () => {
+      stopTurns();
+      stopEvents();
+    };
   }
 
   syncWatching();
@@ -1489,6 +1711,12 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     retry,
     complete,
     drop,
+    continueWith,
+    handOver,
+    keepWaiting,
+    noteLook,
+    handBack,
+    checkStalled,
     noteAsked,
     report,
     reporterOf,
@@ -1517,6 +1745,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     },
     dispose() {
       disposed = true;
+      clearInterval(stallTimer);
       stopItems();
       stopActivity();
       stopRuns?.();

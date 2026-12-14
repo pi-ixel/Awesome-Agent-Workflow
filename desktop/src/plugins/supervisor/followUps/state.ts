@@ -21,7 +21,18 @@ export type FollowUpStatus =
   | "paused"
   | "done";
 
-export type Attention = "waiting" | "failed" | "unsent";
+export type Attention =
+  | "waiting"
+  | "failed"
+  | "unsent"
+  /** 会话还在跑，但很久没有动静。 */
+  | "stalled";
+
+/** Supervisor 为什么要看一眼。 */
+export type LookReason = "stopped" | "asking" | "failed" | "stalled";
+
+/** 人没插手时，Supervisor 最多连续让会话接着做几次。 */
+export const maxRounds = 2;
 
 /** 这条记录由谁产生：Supervisor、人、会话、程序。 */
 export type TraceKind = "supervisor" | "user" | "session" | "system";
@@ -135,6 +146,16 @@ export interface FollowUp {
   readonly startedAt?: number;
   /** 开始排队的时间，先排的先开始。 */
   readonly queuedAt?: number;
+  /** 等 Supervisor 看一眼或正在看；看完才提醒人。状态一变就作废。 */
+  readonly pendingLook?: LookReason;
+  /** Supervisor 看过之后给人的说明和建议。状态一变就作废。 */
+  readonly advice?: string;
+  /** Supervisor 已经连续让会话接着做了几次。 */
+  readonly rounds?: number;
+  /** 人在会话里接手了：Supervisor 不再插手，直到人交还。 */
+  readonly isTakenOver?: true;
+  /** 最近一次看它的那段对话。 */
+  readonly look?: FollowUpSession & { readonly id: string };
   readonly trace: readonly TraceEntry[];
   readonly createdAt: number;
 }
@@ -146,14 +167,18 @@ export interface FollowUpData {
 
 export type FollowUpGroup = "need" | "active" | "done";
 
-export const groupOf = ({ status }: Pick<FollowUp, "status">): FollowUpGroup =>
+export const groupOf = ({
+  status,
+  pendingLook,
+}: Pick<FollowUp, "status" | "pendingLook">): FollowUpGroup =>
   status === "done"
     ? "done"
-    : status === "running" || status === "queued"
+    : status === "running" || status === "queued" || pendingLook
       ? "active"
       : "need";
 
 export function statusText(item: FollowUp): string {
+  if (item.pendingLook) return "Supervisor 在看";
   switch (item.status) {
     case "proposed":
       return "等你确认";
@@ -166,9 +191,11 @@ export function statusText(item: FollowUp): string {
         ? item.isAsking
           ? "等你回答"
           : "等你处理"
-        : item.attention === "failed"
-          ? "出错"
-          : "未发出";
+        : item.attention === "stalled"
+          ? "没有动静"
+          : item.attention === "failed"
+            ? "出错"
+            : "未发出";
     case "review":
       return item.result?.isReported ? "待你验收" : "已停下";
     case "paused":
@@ -344,6 +371,14 @@ function parseItem(value: unknown, index: number): FollowUp {
   const arrangement = parseArrangement(value.arrangement);
   const workflow = parseWorkflow(value.workflow);
   const run = parseRun(value.run);
+  const look = parseSession(value.look);
+  const lookId = isRecord(value.look) ? text(value.look.id) : "";
+  const pendingLook = oneOf(value.pendingLook, [
+    "stopped",
+    "asking",
+    "failed",
+    "stalled",
+  ] as const);
   const references = Array.isArray(value.references)
     ? value.references.flatMap(parseReference)
     : [];
@@ -362,8 +397,12 @@ function parseItem(value: unknown, index: number): FollowUp {
     ...(status === "attention"
       ? {
           attention:
-            oneOf(value.attention, ["waiting", "failed", "unsent"] as const) ??
-            "failed",
+            oneOf(value.attention, [
+              "waiting",
+              "failed",
+              "unsent",
+              "stalled",
+            ] as const) ?? "failed",
         }
       : {}),
     ...(value.isAsking === true ? { isAsking: true } : {}),
@@ -406,6 +445,11 @@ function parseItem(value: unknown, index: number): FollowUp {
     ...(session ? { session } : {}),
     ...(run ? { run } : {}),
     ...(value.isSent === true ? { isSent: true } : {}),
+    ...(pendingLook ? { pendingLook } : {}),
+    ...(text(value.advice) ? { advice: text(value.advice) } : {}),
+    ...(time(value.rounds) ? { rounds: time(value.rounds) } : {}),
+    ...(value.isTakenOver === true ? { isTakenOver: true } : {}),
+    ...(look && lookId ? { look: { ...look, id: lookId } } : {}),
     ...(status === "running" ? { startedAt: time(value.startedAt) } : {}),
     ...(status === "queued" ? { queuedAt: time(value.queuedAt) } : {}),
     trace: value.trace.filter(isRecord).map((entry) => ({
@@ -441,8 +485,8 @@ function interrupt(item: FollowUp, at: number): FollowUp {
     item.status !== "running" &&
     !(
       item.status === "attention" &&
-      item.attention === "waiting" &&
-      !item.isAsking
+      (item.attention === "stalled" ||
+        (item.attention === "waiting" && !item.isAsking))
     )
   )
     return item;
@@ -451,6 +495,8 @@ function interrupt(item: FollowUp, at: number): FollowUp {
     status: "paused",
     attention: undefined,
     isAsking: undefined,
+    pendingLook: undefined,
+    advice: undefined,
     isInterrupted: true,
     // 内容还没发出时，记着的只是启动过程。
     note: item.isSent ? item.note : "",

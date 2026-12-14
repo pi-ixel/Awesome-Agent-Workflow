@@ -46,6 +46,16 @@ function Elapsed({ since }: { readonly since: number }) {
 }
 
 export function StatusMark({ item }: { readonly item: FollowUp }) {
+  if (item.pendingLook)
+    return (
+      <span
+        role="status"
+        className="flex shrink-0 items-center gap-1.5 text-ui-caption text-ink-mute"
+      >
+        <Spinner className="ui-icon-14" />
+        {statusText(item)}
+      </span>
+    );
   if (item.status === "running")
     return (
       <span
@@ -66,7 +76,7 @@ export function StatusMark({ item }: { readonly item: FollowUp }) {
           ? "ok"
           : "warn"
         : item.status === "attention"
-          ? item.attention === "waiting"
+          ? item.attention === "waiting" || item.attention === "stalled"
             ? "warn"
             : "danger"
           : "neutral";
@@ -111,9 +121,10 @@ export function Criteria({
 
 /** 主操作：每种状态下人最可能要做的那一件事。 */
 export function PrimaryActions({ item }: { readonly item: FollowUp }) {
-  const { engine, openSession, workflows } = useSupervisor();
+  const { engine, openSession, workflows, overseer } = useSupervisor();
   const run = useRun();
   const isReadonly = useIsReadonly();
+  const isOverseen = useStore(overseer.store, (state) => state.isOn);
   const button = (
     label: string,
     action: () => Promise<unknown>,
@@ -134,6 +145,10 @@ export function PrimaryActions({ item }: { readonly item: FollowUp }) {
       {label}
     </ActionButton>
   );
+  const handBack = () =>
+    isOverseen && item.isTakenOver && !item.run
+      ? button("交还", () => engine.handBack(item.id), "secondary")
+      : null;
   const pause = () => button("暂停", () => engine.pause(item.id), "secondary");
   switch (item.status) {
     case "proposed":
@@ -146,13 +161,21 @@ export function PrimaryActions({ item }: { readonly item: FollowUp }) {
     case "queued":
       return button("立即开始", () => engine.start(item.id, true), "secondary");
     case "running":
-      return pause();
+      return (
+        <>
+          {handBack()}
+          {pause()}
+        </>
+      );
     case "attention": {
       const { session, run: workflowRun } = item;
       return (
         <>
+          {handBack()}
           {pause()}
-          {(item.attention === "waiting" || item.isStuck) &&
+          {(item.attention === "waiting" ||
+            item.attention === "stalled" ||
+            item.isStuck) &&
           (session ?? workflowRun)
             ? button(item.isAsking ? "去回答" : "去处理", () => {
                 if (session) return openSession(session);
@@ -171,6 +194,7 @@ export function PrimaryActions({ item }: { readonly item: FollowUp }) {
       // 没汇报就停下的，先看会话再决定算不算完成。
       return (
         <>
+          {handBack()}
           {button(
             "完成",
             () => engine.complete(item.id),

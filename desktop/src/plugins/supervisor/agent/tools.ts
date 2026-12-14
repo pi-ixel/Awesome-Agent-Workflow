@@ -144,6 +144,7 @@ export function createFollowUpTools(deps: {
       `来由：${item.origin}`,
       ...(progress(item) ? [progress(item)] : []),
       ...(item.result?.evidence ? [`证据：${item.result.evidence}`] : []),
+      ...(item.advice ? [`你看过后的说明：${item.advice}`] : []),
       ...(task ? [`关联待办：[${item.taskId}] ${task}`] : []),
       ...(item.session ? [`会话：${item.session.sessionId}`] : []),
       ...(item.status === "proposed" && item.note ? [item.note] : []),

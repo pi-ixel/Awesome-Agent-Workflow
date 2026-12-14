@@ -18,6 +18,7 @@ import {
   createFollowUpStore,
   type FollowUp,
 } from "../../src/plugins/supervisor/followUps/state.ts";
+import { createOverseer } from "../../src/plugins/supervisor/oversight/overseer.ts";
 import { createLedger } from "../../src/plugins/supervisor/ledger/ledger.ts";
 import {
   createScheduler,
@@ -189,6 +190,37 @@ const items: FollowUp[] = params.has("empty")
         result: { text: "已清理 3.2 GB", isReported: true },
       }),
     ];
+
+if (params.has("overseen")) {
+  const patch = (id: string, extra: Partial<FollowUp>) => {
+    const index = items.findIndex((entry) => entry.id === id);
+    items[index] = { ...items[index]!, ...extra };
+  };
+  const look = (sessionId: string) => ({
+    ...session(sessionId),
+    id: `look-${sessionId}`,
+  });
+  patch("stopped", { pendingLook: "stopped" });
+  patch("run", { isTakenOver: true });
+  patch("fail", {
+    attention: "stalled",
+    note: "最后一次有动静是 10:24",
+    advice:
+      "卡在等开发服务器启动，端口 5173 被别的程序占着。建议关掉占用的程序后让它重试。",
+    look: look("l-fail"),
+  });
+  patch("ask", {
+    advice:
+      "目标里没写折扣。按黄金 9 折、白银 95 折的间隔看，85 折更顺，建议选 85 折。",
+    look: look("l-ask"),
+  });
+  patch("review", {
+    advice:
+      "三条完成标准都对上了，测试记录里是 142 个通过。卸载后的残留目录没有用例覆盖，不影响验收。",
+    look: look("l-review"),
+    rounds: 1,
+  });
+}
 
 const chat = createSessionStore();
 const activity = createStore(() => ({
@@ -400,6 +432,24 @@ const engine = createFollowUpEngine({
   project,
   agentId: () => "chrys",
   isExiting: () => false,
+});
+const overseer = createOverseer({
+  followUps,
+  engine,
+  run: () => new Promise(() => {}),
+  cancel: () => {},
+  agentId: () => "chrys",
+  isExiting: () => false,
+  read: () =>
+    params.has("overseen")
+      ? JSON.stringify({
+          isOn: true,
+          dailyLimit: 30,
+          day: new Date().toDateString(),
+          used: 3,
+        })
+      : null,
+  write: () => {},
 });
 const consultant = createConsultant({
   project,
@@ -656,6 +706,11 @@ createRoot(document.getElementById("root")!).render(
     value={{
       store: followUps.store,
       engine,
+      overseer,
+      openLookChat: ({ look }) => {
+        opened.push(look!.sessionId);
+        return Promise.resolve();
+      },
       ledger,
       decide: async (id, choice) => {
         await ledger.decide(id, choice);

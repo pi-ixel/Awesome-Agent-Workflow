@@ -20,6 +20,8 @@ export interface ConversationOrigin {
   /** 哪一次运行。 */
   readonly id: string;
   readonly title: string;
+  /** 因哪条跟进项的变化开始；定时任务开始的没有。 */
+  readonly followUpId?: string;
 }
 
 export interface ConversationTarget extends SessionTarget {

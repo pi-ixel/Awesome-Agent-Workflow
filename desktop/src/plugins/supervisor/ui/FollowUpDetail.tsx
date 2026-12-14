@@ -17,6 +17,7 @@ import {
   settingsTextareaClass,
 } from "../../../shared/ui/inputStyles.ts";
 import {
+  BotIcon,
   ChevronRightIcon,
   MessageCircleIcon,
   WorkflowIcon,
@@ -315,6 +316,11 @@ function Situation({ item }: { readonly item: FollowUp }) {
           <ReadText>{evidence}</ReadText>
         </Field>
       )}
+      {item.advice && (
+        <Field label="Supervisor 的建议">
+          <ReadText>{item.advice}</ReadText>
+        </Field>
+      )}
     </>
   );
 }
@@ -429,7 +435,7 @@ function References({
 
 /** 来由、会话或工作流，以及过程。 */
 function History({ item }: { readonly item: FollowUp }) {
-  const { openSession, workflows } = useSupervisor();
+  const { openSession, openLookChat, workflows } = useSupervisor();
   const run = useRun();
   const projects = useProjects();
   const { session } = item;
@@ -455,6 +461,20 @@ function History({ item }: { readonly item: FollowUp }) {
             </span>
             <span className="text-ui-caption text-ink-mute">
               {projects.name(session.workspacePath)}
+            </span>
+            <ChevronRightIcon className="ui-icon-14 text-ink-mute" />
+          </NavigationRow>
+        </Field>
+      )}
+      {item.look && (
+        <Field label="Supervisor 的对话">
+          <NavigationRow
+            onClick={() => void run(openLookChat(item))}
+            className="rounded-panel border border-line"
+          >
+            <BotIcon className="ui-icon-16 shrink-0 text-ink-mute" />
+            <span className="min-w-0 flex-1 truncate text-ui-base">
+              最近一次查看
             </span>
             <ChevronRightIcon className="ui-icon-14 text-ink-mute" />
           </NavigationRow>

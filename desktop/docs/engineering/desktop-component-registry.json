@@ -1289,7 +1289,7 @@
   },
   "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
     "definitions": {
-      "布局与操纵": ["SupervisorWorkspace", "FollowUpCard"],
+      "布局与操纵": ["SupervisorWorkspace", "FollowUpCard", "OversightControl"],
       "内容与专用绘制": ["GroupTitle", "Line"]
     },
     "targets": []
@@ -1300,6 +1300,7 @@
         "DropButton",
         "PrimaryActions",
         "PrimaryActions/button",
+        "PrimaryActions/handBack",
         "PrimaryActions/pause",
         "SessionButton",
         "TaskLink"

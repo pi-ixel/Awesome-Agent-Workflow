@@ -593,6 +593,19 @@ fn follow_up_tools() -> Vec<Value> {
                 "required": ["id"],
             },
         }),
+        json!({
+            "name": "follow_up_decide",
+            "description": "跟进项有变化、程序叫你来看时，用它交出决定，只调用一次。平时的对话里不能用。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "跟进项 ID"},
+                    "decision": {"type": "string", "enum": ["continue", "ask_user", "wait"], "description": "continue 让会话在已确认的目标内接着做；ask_user 交给用户；wait 会话只是在等，继续等"},
+                    "text": {"type": "string", "description": "continue 时是发给会话的话；ask_user 时是给用户看的情况和建议；wait 时写在等什么"},
+                },
+                "required": ["id", "decision", "text"],
+            },
+        }),
     ]
 }
 
@@ -782,6 +795,7 @@ mod tests {
                 "follow_up_get",
                 "follow_up_propose",
                 "follow_up_update",
+                "follow_up_decide",
                 "schedule_list",
                 "schedule_save",
                 "ledger_list",

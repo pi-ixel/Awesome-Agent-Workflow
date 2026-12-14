@@ -34,6 +34,8 @@ import type {
   WorkflowOption,
 } from "../../../src/plugins/workflow/types.ts";
 import { createWorkflowSource } from "../../../src/plugins/supervisor/workflows/source.ts";
+import { createOverseer } from "../../../src/plugins/supervisor/oversight/overseer.ts";
+import type { ConversationRequest } from "../../../src/plugins/taskBoard/types.ts";
 import { createFollowUpEngine } from "../../../src/plugins/supervisor/followUps/engine.ts";
 import {
   createFollowUpStore,
@@ -171,6 +173,10 @@ export function createHarness(
     readonly taskSessions?: Readonly<Record<string, readonly string[]>>;
     readonly askTimeoutMs?: number;
     readonly hasWorkflows?: boolean;
+    /** 主动跟进的设置；不给时没有开。 */
+    readonly oversight?: string;
+    readonly lookTimeoutMs?: number;
+    readonly now?: () => number;
   } = {},
 ) {
   let saved = options.saved ?? null;
@@ -182,6 +188,7 @@ export function createHarness(
   const needsUser: string[] = [];
   const readSessions: string[] = [];
   const listeners = new Map<string, Set<(event: SessionTurnEvent) => void>>();
+  const pulseListeners = new Map<string, Set<() => void>>();
   const replies = new Map<string, readonly unknown[]>();
   const asked: SessionCopyQuestion[] = [];
   const flags = {
@@ -268,6 +275,14 @@ export function createHarness(
       recoverSession: () => Promise.resolve(),
       markSessionRead: ({ sessionId }: { readonly sessionId: string }) =>
         readSessions.push(sessionId),
+      watchEvents: (
+        target: { readonly sessionId: string },
+        listener: () => void,
+      ) => {
+        const set = pulseListeners.get(target.sessionId) ?? new Set();
+        pulseListeners.set(target.sessionId, set.add(listener));
+        return () => set.delete(listener);
+      },
       watchTurns: (
         target: { readonly sessionId: string },
         listener: (event: SessionTurnEvent) => void,
@@ -298,6 +313,7 @@ export function createHarness(
 
   const followUps = createFollowUpStore({
     read: () => saved,
+    ...(options.now ? { now: options.now } : {}),
     write: async (data) => {
       const raw = JSON.stringify(data);
       await options.write?.(raw);
@@ -341,6 +357,7 @@ export function createHarness(
   const workflows = createWorkflowSource();
   const workflow = fakeWorkflows();
   if (options.hasWorkflows) workflows.attach(workflow.delegate);
+  const oversight: { overseer?: ReturnType<typeof createOverseer> } = {};
   const engine = createFollowUpEngine({
     followUps,
     project,
@@ -350,8 +367,45 @@ export function createHarness(
     agentId: () => "agent",
     isExiting: () => flags.isExiting,
     onNeedsUser: (item) => needsUser.push(item.id),
+    wantsLook: (item) => oversight.overseer?.wants(item) ?? false,
     settleMs: 5,
   });
+  /** Supervisor 看过的每一段对话；finish 给出最后的回复。 */
+  const looks: {
+    readonly request: ConversationRequest;
+    readonly finish: (reply: string) => void;
+    readonly fail: (reason: string) => void;
+  }[] = [];
+  const lookCancelled: string[] = [];
+  let savedOversight = options.oversight ?? null;
+  oversight.overseer = createOverseer({
+    followUps,
+    engine,
+    run: (request) =>
+      new Promise((resolve, reject) => {
+        const index = looks.push({
+          request,
+          finish: resolve,
+          fail: (reason) => reject(new Error(reason)),
+        });
+        void request
+          .onOpened({
+            workspacePath: web,
+            agentKey: "agent",
+            sessionId: `look-${index}`,
+          })
+          .catch(reject);
+      }),
+    cancel: ({ sessionId }) => lookCancelled.push(sessionId),
+    agentId: () => "agent",
+    isExiting: () => flags.isExiting,
+    read: () => savedOversight,
+    write: (raw) => {
+      savedOversight = raw;
+    },
+    ...(options.lookTimeoutMs ? { timeoutMs: options.lookTimeoutMs } : {}),
+  });
+  const overseer = oversight.overseer;
   const consultant = createConsultant({
     project,
     readTurns: () => Promise.resolve(options.turns ?? []),
@@ -401,6 +455,21 @@ export function createHarness(
   const item = (id: string): FollowUp => followUps.get(id)!;
   return {
     engine,
+    overseer,
+    looks,
+    lookCancelled,
+    savedOversight: () => savedOversight,
+    /** 会话里有一点动静。 */
+    pulse: (sessionId: string) =>
+      pulseListeners.get(sessionId)?.forEach((listener) => listener()),
+    /** 正在看的那段对话交出决定。 */
+    decide: (decision: string, text: string) => {
+      const { origin } = looks.at(-1)!.request;
+      return overseer.decide(
+        { id: origin.followUpId, decision, text },
+        { workspacePath: web, agentKey: "agent", sessionId: "look", origin },
+      );
+    },
     workflow,
     workflows,
     finder,

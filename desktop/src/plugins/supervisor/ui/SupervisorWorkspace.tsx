@@ -6,7 +6,11 @@ import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
-import { ActionButton } from "../../../shared/ui/controls.tsx";
+import {
+  ActionButton,
+  Listbox,
+  ToggleSwitch,
+} from "../../../shared/ui/controls.tsx";
 import { BotIcon, MessageCircleIcon } from "../../../shared/ui/icons.tsx";
 import {
   groupOf,
@@ -14,6 +18,7 @@ import {
   type FollowUp,
   type FollowUpFilter,
 } from "../followUps/state.ts";
+import { dailyLimits, usedToday } from "../oversight/overseer.ts";
 import { useProjects, useSummary, useSupervisor } from "./supervisorHooks.ts";
 import { FollowUpDetail } from "./FollowUpDetail.tsx";
 import { LedgerView, PendingPermissions } from "./LedgerView.tsx";
@@ -120,7 +125,12 @@ export function SupervisorWorkspace() {
               visible.filter((item) => item.status !== "done").length ||
               undefined
             }
-            actions={openChat}
+            actions={
+              <>
+                <OversightControl />
+                {openChat}
+              </>
+            }
           />
           <PendingPermissions />
           {loadError ? (
@@ -208,6 +218,41 @@ export function SupervisorWorkspace() {
   );
 }
 
+/** 主动跟进：开关，以及今天看了几次、每天最多几次。 */
+function OversightControl() {
+  const { overseer } = useSupervisor();
+  const state = useStore(overseer.store);
+  const used = usedToday(state);
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2 text-ui-sm text-ink-soft">
+      {state.isOn && (
+        <span className="flex items-center gap-1 tabular-nums">
+          <span className={used >= state.dailyLimit ? "text-warn" : undefined}>
+            今天 {used} /
+          </span>
+          <Listbox
+            label="每天最多看几次"
+            value={String(state.dailyLimit)}
+            options={dailyLimits.map((value) => ({
+              value: String(value),
+              label: `${value} 次`,
+            }))}
+            onChange={(value) => overseer.setDailyLimit(Number(value))}
+          />
+        </span>
+      )}
+      <span data-hint="会话停下、出错或很久没动静时，Supervisor 先看一眼：能接着做的让会话接着做，需要你的再叫你">
+        主动跟进
+      </span>
+      <ToggleSwitch
+        label="主动跟进"
+        checked={state.isOn}
+        onChange={overseer.setOn}
+      />
+    </div>
+  );
+}
+
 function GroupTitle({
   label,
   count,
@@ -272,6 +317,11 @@ function FollowUpCard({ item }: { readonly item: FollowUp }) {
         )}
         {item.status === "review" && item.result?.evidence && (
           <Line label="证据">{item.result.evidence}</Line>
+        )}
+        {item.advice && (
+          <Line label="建议" isFull>
+            {item.advice}
+          </Line>
         )}
       </dl>
       <div className="mt-1 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1.5">

@@ -31,6 +31,7 @@ const toolTitles: Readonly<Record<string, string>> = {
   follow_up_get: "查看跟进项详情",
   follow_up_propose: "提出跟进项",
   follow_up_update: "修改跟进项",
+  follow_up_decide: "决定跟进项下一步",
   schedule_list: "查看定时任务",
   schedule_save: "设定时任务",
 };
@@ -41,6 +42,7 @@ const changingTools: ReadonlySet<string> = new Set([
   "board_dispatch_task",
   "follow_up_propose",
   "follow_up_update",
+  "follow_up_decide",
   "schedule_save",
 ]);
 /** 没人在场时不做的：改看板和定时任务，把建议写进结果就行。 */
@@ -57,6 +59,14 @@ const seenKinds: Readonly<Record<string, string>> = {
   move: "移动文件",
   execute: "运行命令",
 };
+const decisionTitles: Readonly<Record<string, string>> = {
+  continue: "让会话接着做",
+  ask_user: "交给你决定",
+  wait: "继续等会话",
+};
+const titleOf = (name: string, args: Readonly<Record<string, unknown>>) =>
+  (name === "follow_up_decide" && decisionTitles[String(args.decision)]) ||
+  (toolTitles[name] ?? name);
 const columns = { todo: "待办", doing: "进行中", done: "已完成" } as const;
 
 const clip = (text: string, limit: number) =>
@@ -119,7 +129,9 @@ export function createRecorder(deps: {
       return {
         id: `run:${target.origin.id}`,
         text: target.origin.title,
-        isScheduled: true,
+        ...(target.origin.followUpId
+          ? { followUpId: target.origin.followUpId }
+          : { isScheduled: true as const }),
         agentId: deps.agentId(),
         ...(target.sessionId ? { sessionId: target.sessionId } : {}),
       };
@@ -216,7 +228,7 @@ export function createRecorder(deps: {
     const entry = {
       by: "supervisor" as const,
       source: "tool" as const,
-      title: toolTitles[name] ?? name,
+      title: titleOf(name, args),
       trigger: triggerOf(target),
       input: clip(JSON.stringify(args), 2000),
     };

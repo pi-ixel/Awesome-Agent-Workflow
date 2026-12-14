@@ -28,6 +28,8 @@ export interface LedgerTrigger {
   readonly text: string;
   /** 定时任务到点自动开始的，text 是任务名称。 */
   readonly isScheduled?: true;
+  /** 因哪条跟进项的变化自动开始的，text 是它的名称。 */
+  readonly followUpId?: string;
   readonly agentId?: string;
   readonly sessionId?: string;
 }

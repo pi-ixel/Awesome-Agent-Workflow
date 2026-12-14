@@ -5,7 +5,8 @@
  * - 派发只由人点「开始」触发，Agent 没有派发的工具；
  * - 工作流插件可有可无：有可用的工作流时，跟进项可以交给它做；
  * - 对话由看板插件提供，这里接上跟进项工具；看板抽屉和本页面是同一段对话；
- * - 计时由定时任务插件负责，到点另开一段对话来做。
+ * - 计时由定时任务插件负责，到点另开一段对话来做；
+ * - 开了主动跟进时，会话停下、出错或很久没动静，先另开一段对话看一眼再叫人。
  */
 import type { Context } from "cordis";
 import { createElement } from "react";
@@ -40,11 +41,17 @@ import { createLedger, permissionsKey } from "./ledger/ledger.ts";
 import { createRecorder } from "./ledger/recorder.ts";
 import { createFollowUpEngine } from "./followUps/engine.ts";
 import {
+  createOverseer,
+  oversightKey,
+  type Overseer,
+} from "./oversight/overseer.ts";
+import {
   createFollowUpStore,
   followUpOfTask,
   needsYou,
   parseSupervisorView,
   statusText,
+  type FollowUp,
 } from "./followUps/state.ts";
 import type { SupervisorService } from "./service.ts";
 import { createWorkflowSource } from "./workflows/source.ts";
@@ -66,7 +73,7 @@ export const inject = [
 ];
 
 const storageKey = "aaw-desktop/supervisor.v1";
-/** 提问用的临时副本：有的 Agent 删不掉，记下来一直不显示。 */
+/** 提问用的临时副本（有的 Agent 删不掉）和主动跟进的对话：记下来一直不显示。 */
 const copiesKey = "aaw-desktop/supervisor-copies.v1";
 const viewKey = "aaw-desktop/supervisor-view.v1";
 const section = "supervisor";
@@ -301,7 +308,9 @@ export function apply(ctx: Context) {
     );
   });
 
+  const oversight: { overseer?: Overseer } = {};
   const engine = createFollowUpEngine({
+    wantsLook: (item) => oversight.overseer?.wants(item) ?? false,
     followUps,
     project,
     workflows,
@@ -341,11 +350,44 @@ export function apply(ctx: Context) {
     onNeedsUser: (item) =>
       notify({
         title: item.attention === "failed" ? "执行出错" : statusText(item),
-        body: item.title,
+        body: item.advice ? `${item.title}\n${item.advice}` : item.title,
         tag: `supervisor:${item.id}`,
         extra: { supervisorFollowUp: item.id },
       }),
   });
+
+  const overseer = createOverseer({
+    followUps,
+    engine,
+    run: (request) => taskBoard.runConversation(request),
+    cancel: (session) => {
+      try {
+        project.conversation.cancel(session);
+      } catch {
+        // 对话已经关掉。
+      }
+    },
+    agentId,
+    isExiting: () => host.exitGate.isExiting(),
+    read: () => host.storage.getItem(oversightKey),
+    write: (raw) => host.storage.setItem(oversightKey, raw),
+    onOpened: ({ workspacePath, agentKey, sessionId }) => {
+      const own = { workspacePath, agentKey, sessionId };
+      copies.set(sessionId, own);
+      saveCopies();
+      project.sessions.excludeSessionsFromCatalog([own]);
+    },
+  });
+  oversight.overseer = overseer;
+  const openLookChat = async ({ id, title, look }: FollowUp) => {
+    if (!look) throw new Error("没有留下对话");
+    const { id: lookId, ...session } = look;
+    store.setState({ isChatOpen: true, detail: null });
+    await taskBoard.openConversation({
+      ...session,
+      origin: { id: lookId, title, followUpId: id },
+    });
+  };
 
   const readRecords = host.taskBoardTools?.readSessionRecords;
   const consultant = createConsultant({
@@ -499,7 +541,11 @@ export function apply(ctx: Context) {
           run: ({ name, args }, target, execute) =>
             isLedgerTool(name)
               ? runLedgerTool(name, args, target)
-              : recorder.record({ name, args }, target, execute),
+              : recorder.record({ name, args }, target, () =>
+                  name === "follow_up_decide"
+                    ? overseer.decide(args, target)
+                    : execute(),
+                ),
           observe: recorder.observe,
           noteUndone: recorder.noteUndone,
         },
@@ -609,6 +655,8 @@ export function apply(ctx: Context) {
   const ui: SupervisorUi = {
     store,
     engine,
+    overseer,
+    openLookChat,
     ledger,
     decide: async (id, choice) => {
       const { action, isOnce, sessionId } = await ledger.decide(id, choice);
@@ -619,11 +667,15 @@ export function apply(ctx: Context) {
       const run = scheduleRuns().find(
         ({ session }) => session?.sessionId === sessionId,
       );
+      const looked = store
+        .getState()
+        .items.find(({ look }) => look && look.sessionId === sessionId);
       // 让等着的对话接着往下走；对话已经清空时不用说。
-      if (!run) return void (await taskBoard.tellSupervisor(text));
+      if (!run && !looked) return void (await taskBoard.tellSupervisor(text));
       // 自动运行已经结束，拒绝了就不用再叫醒它。
       if (choice === "deny") return;
-      await openRunChat(run);
+      if (run) await openRunChat(run);
+      else if (looked) await openLookChat(looked);
       await taskBoard.tellSupervisor(text, sessionId);
     },
     scheduledTasks,
@@ -712,10 +764,12 @@ export function apply(ctx: Context) {
       : undefined;
     void registration?.catch(() => {});
     void engine.pump();
+    overseer.sync();
     return () => {
       disposed = true;
       clearTimeout(highlightTimer);
       consultant.dispose();
+      overseer.dispose();
       engine.dispose();
       linkedFollowUps.dispose();
       void registration?.then((unlisten) => unlisten()).catch(() => {});
