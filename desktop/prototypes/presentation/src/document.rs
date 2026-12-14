@@ -3898,6 +3898,10 @@ pub struct Geometry {
     pub fill_gradient: Option<Gradient>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill_pattern: Option<PatternFill>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) inherits_fill: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) fill_group: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) picture_fill: Option<Box<SlideBackgroundPicture>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4907,6 +4911,8 @@ impl Geometry {
             fill_binding: None,
             fill_gradient: None,
             fill_pattern: None,
+            inherits_fill: false,
+            fill_group: None,
             picture_fill: None,
             line_binding: None,
             line_gradient: None,
@@ -7937,7 +7943,7 @@ impl Shape {
             .chain(
                 self.geometry
                     .as_ref()
-                    .filter(|g| !g.kind.is_connector())
+                    .filter(|g| !g.kind.is_connector() && !g.inherits_fill)
                     .map(|_| Field::Fill),
             )
             .chain(self.geometry.as_ref().map(|_| Field::Stroke))
