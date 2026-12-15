@@ -183,12 +183,8 @@ async fn exercise(binary: &Path, acp_binary: &Path, config: &str, project: &str,
                 "SDK 原会话身份或目录不一致"
             );
             if step > 0 {
-                let history = probe
-                    .call("session.messages", json!({"sessionID":session,"limit":20}))
-                    .await;
+                let history = probe.check_pagination(&session).await;
                 let user_text = history
-                    .as_array()
-                    .unwrap()
                     .iter()
                     .filter(|entry| {
                         entry["info"]["role"] == "user" && entry["info"]["sessionID"] == session

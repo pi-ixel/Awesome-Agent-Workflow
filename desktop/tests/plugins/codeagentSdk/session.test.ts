@@ -1,3 +1,4 @@
+import { sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
 import { describe, expect, it, vi } from "vitest";
 import { SessionError } from "../../../src/plugins/agentRuntime/service.ts";
 import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
@@ -27,7 +28,7 @@ async function setup(
       session_id: "s",
       token_budget: { used: 0, available: 1000 },
     }),
-    "session.messages": () => [],
+    "session.messages": () => sdkMessagePage(),
     "session.promptAsync": () => undefined,
     "session.abort": () => true,
     "provider.list": () => ({ all: [], connected: [], default: {} }),
@@ -491,12 +492,12 @@ describe("CodeAgent SDK 会话", () => {
     await f.session.closeSession();
   });
 
-  it("加载历史依照 before 翻页，顺序重放并跳过其他会话，不产生实时轮次", async () => {
-    function entry(i: number, sessionID = "s") {
+  it("加载历史依照 before 翻页，只重放当前会话，不产生实时轮次", async () => {
+    function entry(i: number) {
       return {
         info: {
           id: "m" + i,
-          sessionID,
+          sessionID: "s",
           role: i % 2 === 0 ? "user" : "assistant",
         },
         parts: [{ id: "p", type: "text", text: String(i) }],
@@ -507,8 +508,11 @@ describe("CodeAgent SDK 会话", () => {
       {
         "session.messages": ({ before }) =>
           before
-            ? [entry(0), entry(1, "other")]
-            : Array.from({ length: 100 }, (_, i) => entry(i + 1)),
+            ? sdkMessagePage([entry(0)], null, "m0")
+            : sdkMessagePage(
+                Array.from({ length: 100 }, (_, i) => entry(i + 1)),
+                "m1",
+              ),
       },
     );
     await f.session.loadSession("s", "/p");
@@ -668,19 +672,22 @@ describe("CodeAgent SDK 会话", () => {
   });
 
   it("命令只发送一次，压缩与回退在确认后刷新历史及用量，禁止并发写入", async () => {
+    const answer = {
+      info: { sessionID: "s", id: "m", role: "assistant" },
+      parts: [{ type: "text", id: "p", text: "完成" }],
+    };
+    let hasReverted = false;
     const f = await ready(
       {},
       {
         "command.list": () => [{ name: "summary" }],
-        "session.command": () => ({
-          info: { sessionID: "s", id: "answer", role: "assistant" },
-          parts: [{ type: "text", id: "t", text: "完成" }],
-        }),
+        "session.command": () => answer,
+        "session.messages": () => sdkMessagePage(hasReverted ? [] : [answer]),
         "session.summarize": () => true,
-        "session.revert": () => ({
-          id: "s",
-          revert: { messageID: "m", partID: "p" },
-        }),
+        "session.revert": () => {
+          hasReverted = true;
+          return { id: "s", revert: { messageID: "m", partID: "p" } };
+        },
       },
     );
     const ext = f.session.extensions!;
@@ -877,6 +884,164 @@ it.each(["permission", "question"])(
   },
 );
 
+it.each([
+  "message.created",
+  "message.removed",
+  "session.reverted",
+  "session.compacted",
+])(
+  "向前翻页时收到 %s，按变更后快照正序回放，不保留已撤回的内容",
+  async (event) => {
+    let hasChanged = false;
+    const entry = (id: string) => ({
+      info: { id, sessionID: "s", role: "assistant" },
+      parts: [{ id: "p", type: "text", text: id }],
+    });
+    const f = await setup(
+      {},
+      {
+        "session.messages": ({ before }) => {
+          if (!before)
+            return sdkMessagePage(
+              hasChanged && event === "message.created"
+                ? [entry("m2"), entry("m3")]
+                : [entry("m2")],
+              "m2",
+            );
+          if (!hasChanged) {
+            hasChanged = true;
+            f.emit(
+              event,
+              event === "message.created"
+                ? { info: entry("m3").info }
+                : { messageID: event === "session.reverted" ? "m2" : "m1" },
+            );
+            return sdkMessagePage([entry("m0"), entry("m1")], null, "m1");
+          }
+          return event === "message.created"
+            ? sdkMessagePage([entry("m0"), entry("m1")], null, "m1")
+            : sdkMessagePage([entry("m0")], null, "m0");
+        },
+      },
+    );
+    await f.session.loadSession("s", "/p");
+    expect(
+      f.events.flatMap((e) =>
+        e.type === "agent_message_chunk" ? [e.text] : [],
+      ),
+    ).toEqual(
+      event === "message.created" ? ["m0", "m1", "m2", "m3"] : ["m0", "m2"],
+    );
+    expect(f.calls("session.messages")).toHaveLength(4);
+    await f.session.closeSession();
+  },
+);
+
+it("断线后游标失效保留已显示的消息并支持重试，不能重发请求", async () => {
+  let isInvalid = true;
+  const onConnectionFailure = vi.fn();
+  const old = {
+    info: { id: "old", sessionID: "s", role: "assistant" },
+    parts: [{ id: "p", type: "text", text: "已显示" }],
+  };
+  const recent = {
+    info: { id: "new", sessionID: "s", role: "assistant" },
+    parts: [{ id: "p", type: "text", text: "新消息" }],
+  };
+  const f = await ready(
+    { onConnectionFailure },
+    {
+      "session.messages": ({ before }) => {
+        if (!before) return sdkMessagePage([recent], "new");
+        return isInvalid
+          ? sdkMessagePage()
+          : sdkMessagePage([old], null, "old");
+      },
+    },
+  );
+  f.emit("message.part.updated", {
+    part: { ...old.parts[0], messageID: "old" },
+  });
+  f.emit("transport.disconnected");
+  await vi.waitFor(() =>
+    expect(onConnectionFailure).toHaveBeenCalledWith(
+      expect.stringMatching(/历史未完整加载.*重试/),
+    ),
+  );
+  const chunks = () =>
+    f.events.flatMap((e) => (e.type === "agent_message_chunk" ? [e.text] : []));
+  expect(chunks()).toEqual(["已显示"]);
+  isInvalid = false;
+  await f.session.recover();
+  expect(chunks()).toEqual(["已显示", "新消息"]);
+  expect(f.calls("session.promptAsync")).toHaveLength(0);
+  expect(f.calls("session.create")).toHaveLength(1);
+  await f.session.closeSession();
+});
+
+it("重连读取旧页时网络短暂中断，只重试读取，不重复投递消息", async () => {
+  let hasFailed = false;
+  const entry = (id: string) => ({
+    info: { id, sessionID: "s", role: "assistant" },
+    parts: [{ id: "p", type: "text", text: id }],
+  });
+  const f = await ready(
+    {},
+    {
+      "session.messages": ({ before }) => {
+        if (!before) return sdkMessagePage([entry("m2")], "m2");
+        if (!hasFailed) {
+          hasFailed = true;
+          throw new Error("临时中断");
+        }
+        return sdkMessagePage([entry("m1")], null, "m1");
+      },
+    },
+  );
+  await f.session.recover();
+  expect(f.calls("session.messages")).toHaveLength(4);
+  expect(
+    f.events.flatMap((e) => (e.type === "agent_message_chunk" ? [e.text] : [])),
+  ).toEqual(["m1", "m2"]);
+  expect(f.calls("session.promptAsync")).toHaveLength(0);
+  await f.session.closeSession();
+});
+
+it.each(["重连", "压缩", "主动回退"])(
+  "%s 收到空历史时，只有已确认回退允许清空消息",
+  async (action) => {
+    const onConnectionFailure = vi.fn();
+    const f = await ready(
+      { onConnectionFailure },
+      {
+        "session.revert": () => ({ id: "s", revert: { messageID: "m" } }),
+        "session.summarize": () => true,
+      },
+    );
+    f.emit("message.part.updated", {
+      part: { type: "text", id: "p", messageID: "m", text: "已有消息" },
+    });
+    if (action === "重连") {
+      await expect(f.session.recover()).rejects.toThrow("已有历史");
+    } else if (action === "压缩") {
+      await f.session.extensions!.summarize({ providerId: "a", modelId: "b" });
+      expect(onConnectionFailure).toHaveBeenCalledWith(
+        expect.stringContaining("已有历史"),
+      );
+    } else {
+      await f.session.extensions!.revert({
+        messageId: "m",
+        confirmedFileChanges: true,
+      });
+      expect(onConnectionFailure).not.toHaveBeenCalled();
+    }
+    expect(
+      f.events.filter((e) => e.type === "agent_message_chunk" && e.removed),
+    ).toHaveLength(action === "主动回退" ? 1 : 0);
+    await f.session.closeSession();
+  },
+);
+
 it("回放时只接受最新快照，完整历史中消失的消息同步删除", async () => {
   let reads = 0;
   const f = await ready(
@@ -887,12 +1052,12 @@ it("回放时只接受最新快照，完整历史中消失的消息同步删除"
           f.emit("message.part.updated", {
             part: { type: "text", id: "p", messageID: "m", text: "AB" },
           });
-        return [
+        return sdkMessagePage([
           {
             info: { sessionID: "s", id: "m", role: "assistant" },
             parts: [{ id: "p", type: "text", text: "ABC" }],
           },
-        ];
+        ]);
       },
     },
   );
@@ -925,14 +1090,14 @@ it("最后一次快照仍有增量时重新绑定，不能静默漏掉结尾", a
             field: "text",
             delta: "尾",
           });
-        return [
+        return sdkMessagePage([
           {
             info: { sessionID: "s", id: "m", role: "assistant" },
             parts: [
               { id: "p", type: "text", text: reads <= 4 ? "开头" : "开头尾" },
             ],
           },
-        ];
+        ]);
       },
     },
   );
@@ -976,12 +1141,12 @@ it.each(["load", "recover"])(
             field: "text",
             delta: "A",
           });
-          return [
+          return sdkMessagePage([
             {
               info: { id: "m", sessionID: "s", role: "assistant" },
               parts: [{ id: "p", type: "text", text }],
             },
-          ];
+          ]);
         },
       },
     );
@@ -1024,7 +1189,7 @@ it("恢复时本轮失败优先于缓冲的 idle", async () => {
           f.emit("message.updated", { info });
           f.idle();
         }
-        return [{ info, parts: [] }];
+        return sdkMessagePage([{ info, parts: [] }]);
       },
     },
   );
@@ -1057,14 +1222,17 @@ it("长会话持续推送消息信息和片段时，只需补读末页", async (
     {
       "session.status": () => ({ s: { type: "busy" } }),
       "session.messages": ({ before }) => {
-        if (before) return [entry(0)];
+        if (before) return sdkMessagePage([entry(0)], null, "m0");
         reads++;
         const current = entry(100);
         f.emit("message.updated", { info: current.info });
         f.emit("message.part.updated", {
           part: { ...current.parts[0], messageID: "m100" },
         });
-        return Array.from({ length: 100 }, (_, i) => entry(i + 1));
+        return sdkMessagePage(
+          Array.from({ length: 100 }, (_, i) => entry(i + 1)),
+          "m1",
+        );
       },
     },
   );

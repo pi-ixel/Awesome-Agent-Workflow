@@ -1,5 +1,6 @@
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import { asNumber, asRecord, asString } from "../../../shared/valueGuards.ts";
+import { MessagePageError, readMessagePage } from "./messagePage.ts";
 import type { SdkTransport } from "./transport.ts";
 
 type Data = Readonly<Record<string, unknown>>;
@@ -23,62 +24,49 @@ export function updatedAt(info: Data) {
     return new Date(timestamp).toISOString();
 }
 
-const pageSize = 100;
-
-/** 接口返回时间正序，before 指向当前页最早的消息。遇到重复游标停止。 */
+/** 从末页向前读。只提交完整快照，分页失败时由调用方保留原来的历史。 */
 export async function readHistory(
   transport: SdkTransport,
   directory: string,
   sessionID: string,
   isCurrent: () => boolean,
-  previous?: { entries: Data[]; complete: boolean },
+  previous?: { entries: Data[] },
 ) {
   const messages = new Map<string, Data>();
   const cursors = new Set<string>();
-  let complete = false;
-  let validPages = true;
   let before: string | undefined;
-  for (let page = 0; page < 100 && isCurrent(); page++) {
-    const pageData = await transport.request("session.messages", {
+  while (isCurrent()) {
+    const page = await readMessagePage(transport, {
       directory,
       sessionID,
-      limit: pageSize,
+      limit: 100,
       ...(before && { before }),
     });
-    const entries = rows(pageData);
-    const valid = entries.filter(({ info }) => {
-      const item = asRecord(info);
-      return item && item.sessionID === sessionID && !!asString(item.id);
-    });
-    const earliest = asString(asRecord(valid[0]?.info)?.id);
-    for (const entry of valid.reverse()) {
-      const id = String(asRecord(entry.info)?.id);
-      if (!messages.has(id)) messages.set(id, entry);
+    // 页内按时间正序。较新的页先入表，重叠消息保留新版本。
+    for (let i = page.data.length - 1; i >= 0; i--) {
+      const entry = page.data[i]!;
+      if (!messages.has(entry.info.id)) messages.set(entry.info.id, entry);
     }
-    validPages &&= Array.isArray(pageData) && valid.length === pageData.length;
-    if (entries.length < pageSize) {
-      complete = validPages;
-      break;
-    }
-    // 新消息通常只改变末页。锚点还在时复用已加载的前缀，避免每个增量触发全量翻页。
-    if (previous && page === 0 && validPages && earliest) {
+    if (page.previous === null)
+      return { entries: Array.from(messages.values()).reverse() };
+    if (cursors.has(page.previous)) throw new MessagePageError("消息游标重复");
+    // 仅在本轮收到的变更只涉及末条消息时复用已核实的前缀。
+    if (previous && !before) {
       const index = previous.entries.findIndex(
-        (entry) => asRecord(entry.info)?.id === earliest,
+        (entry) => asRecord(entry.info)?.id === page.previous,
       );
-      if (index >= 0)
+      if (index > 0)
         return {
           entries: [
             ...previous.entries.slice(0, index),
             ...Array.from(messages.values()).reverse(),
           ],
-          complete: previous.complete,
         };
     }
-    if (!earliest || cursors.has(earliest)) break;
-    before = earliest;
+    before = page.previous;
     cursors.add(before);
   }
-  return { entries: [...messages.values()].reverse(), complete };
+  throw new MessagePageError("会话已切换");
 }
 
 /** 核对读取期间到达的文字。完整片段可以覆盖旧值，增量必须在本次新增文本中出现。 */
@@ -172,8 +160,11 @@ export class SessionMessages {
     this.users.add(messageId);
   }
 
-  history(entries: Data[], complete = false) {
-    if (complete) {
+  history(entries: Data[], mode: "append" | "replay" | "revert" = "append") {
+    if (mode !== "append") {
+      // 主动回退可能清空会话，断线重连时的意外空页不能删除原投影。
+      if (mode === "replay" && !entries.length && this.parts.size)
+        throw new MessagePageError("已有历史，但 SDK 返回了空记录");
       const present = new Set(entries.map((item) => asRecord(item.info)?.id));
       for (const messageID of this.parts.keys())
         if (!present.has(messageID))

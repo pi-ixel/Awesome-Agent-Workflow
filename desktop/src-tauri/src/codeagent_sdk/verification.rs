@@ -1,9 +1,10 @@
 //! 独立验收脚本和常规回归都调用生产宿主，使用真实回环套接字与 Tauri Channel。
 //! 不把发现记录、原始报文、用户会话或模型输出写到测试日志。
 mod continuity;
+mod message_pages;
 use super::*;
 use std::{path::PathBuf, time::Instant};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 struct Probe<'a> {
     host: &'a CodeAgentHost,
@@ -64,6 +65,8 @@ impl Probe<'_> {
         let id = created["id"].as_str().unwrap();
         assert!(created["directory"] == self.directory);
         assert!(self.call("session.get", json!({"sessionID":id})).await["id"] == id);
+        let empty = self.message_page(id, 1, None).await;
+        assert!(empty.data.is_empty(), "新会话应返回空消息页");
         let dispatch = Instant::now();
         self.prompt(id, "msg_1", "hello").await;
         let accepted = dispatch.elapsed().as_millis();
@@ -123,23 +126,17 @@ impl Probe<'_> {
         event(&mut rx, None, "server.connected").await;
         let status = self.call("session.status", json!({})).await;
         assert!(status[id]["type"] == "idle");
-        let history = self
-            .call("session.messages", json!({"sessionID":id,"limit":100}))
-            .await;
-        assert!(history.as_array().unwrap().len() == 6);
+        let missing = self.message_page(id, 1, Some("missing")).await;
+        assert!(missing.data.is_empty(), "失效的 before 应返回空消息页");
+        let history = self.check_pagination(id).await;
+        assert!(history.len() == 6);
         assert!(
             history[5]["info"]["parentID"] == "msg_3"
                 && history[5]["info"]["time"]["completed"].is_u64()
         );
         assert!(history[5]["parts"][0]["text"] == "断流后完成");
-        assert!(
-            self.call(
-                "session.messages",
-                json!({"sessionID":id,"before":"msg_3","limit":2})
-            )
-            .await[0]["info"]["id"]
-                == "msg_2"
-        );
+        let older = self.message_page(id, 2, Some("msg_3")).await;
+        assert!(older.data[0]["info"]["id"] == "msg_2");
         println!(
             "通过　断流、重连、状态与分页历史核对　恢复 {} ms",
             reconnect.elapsed().as_millis()
@@ -167,11 +164,10 @@ impl Probe<'_> {
             .unwrap_err();
         assert!(err.starts_with("SDK_UNKNOWN"));
         event(&mut rx, None, "transport.disconnected").await;
-        let messages = self.call("session.messages", json!({"sessionID":id})).await;
+        let messages = self.message_page(id, 10, None).await;
         assert!(
             messages
-                .as_array()
-                .unwrap()
+                .data
                 .iter()
                 .filter(|m| m["info"]["id"] == "msg_5")
                 .count()
@@ -429,12 +425,9 @@ impl Probe<'_> {
                 .await;
             panic!("真实会话没有收到可核对的终态，已尝试取消");
         }
-        let history = self
-            .call("session.messages", json!({"sessionID":id,"limit":10}))
-            .await;
+        let history = self.message_page(id, 10, None).await;
         let reply = history
-            .as_array()
-            .unwrap()
+            .data
             .iter()
             .rev()
             .find(|m| m["info"]["parentID"] == message && m["info"]["role"] == "assistant")

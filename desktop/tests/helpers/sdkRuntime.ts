@@ -1,3 +1,4 @@
+import { sdkMessagePage } from "./sdkMessagePage.ts";
 import { vi } from "vitest";
 import { createDesktopRuntime } from "../../src/bootstrap/bootstrap.ts";
 import { desktopSettingsKey } from "../../src/plugins/configuration/config.ts";
@@ -36,13 +37,13 @@ export function startSdkRuntime(mode: "sdk" | "acp") {
       }
       return Promise.resolve(undefined);
     }
+    if (method === "session.messages") return Promise.resolve(sdkMessagePage());
     if (method === "provider.list")
       return Promise.resolve({ all: [], connected: [], default: {} });
     if (
       [
         "command.list",
         "session.list",
-        "session.messages",
         "question.list",
         "permission.list",
       ].includes(method)

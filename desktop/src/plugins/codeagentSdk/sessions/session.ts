@@ -12,6 +12,7 @@ import type {
 } from "../../agentRuntime/service.ts";
 import { RuntimeDispatchError } from "../../agentRuntime/service.ts";
 import {
+  type SessionEdit,
   dispatchError,
   recoveryError,
   sessionExtensions,
@@ -22,6 +23,7 @@ import type {
   SessionSetupOptions,
 } from "../../agentRuntime/types.ts";
 import type { SdkTransport } from "./transport.ts";
+import { MessagePageError } from "./messagePage.ts";
 import { sdkParts, sdkCommands, sdkModels } from "./sessionCatalog.ts";
 import {
   SessionMessages,
@@ -122,7 +124,7 @@ export class SdkSession implements SessionPort {
   private turn?: Turn;
   private isBusy = false;
   private isOpening = false;
-  private isEditing = false;
+  private edit: "pending" | SessionEdit | null = null;
   private boundExtensions?: SessionExtensions;
   private isClosed = false;
   private hasStatusIdle = false;
@@ -304,7 +306,7 @@ export class SdkSession implements SessionPort {
     source?: string,
   ) {
     this.checkOpen();
-    if (this.turn || this.isOpening || this.recovery || this.isEditing)
+    if (this.turn || this.isOpening || this.recovery || this.edit)
       throw new Error("CodeAgent 会话正在使用");
     const directory = this.localDirectory(cwd);
     if (
@@ -502,24 +504,26 @@ export class SdkSession implements SessionPort {
     this.catalogListeners.clear();
     await this.options.onSessionDisposed?.();
   }
-  private async editSession(action: () => Promise<void>) {
+  private async editSession(action: () => Promise<SessionEdit>) {
     if (
       this.turn ||
       this.isBusy ||
       this.isOpening ||
-      this.isEditing ||
+      this.edit ||
       this.recovery ||
       !this.unsubscribe
     )
       throw new RuntimeDispatchError("not_sent", "当前会话正在使用");
-    this.isEditing = true;
+    this.edit = "pending";
     try {
-      await action();
+      this.edit = await action();
       if (this.isClosed) return;
-      await this.recover().catch(() => {
+      await this.recover().catch((error: unknown) => {
         if (!this.isClosed)
           this.options.onConnectionFailure?.(
-            "操作已确认，刷新历史失败，请重新连接",
+            error instanceof MessagePageError
+              ? "操作已确认，" + error.message
+              : "操作已确认，刷新历史失败，请重新连接",
           );
       });
       if (!this.isClosed && this.sessionId) this.updateContext(this.sessionId);
@@ -531,7 +535,7 @@ export class SdkSession implements SessionPort {
       }
       throw failure;
     } finally {
-      this.isEditing = false;
+      this.edit = null;
     }
   }
 
@@ -548,7 +552,7 @@ export class SdkSession implements SessionPort {
     command?: Parameters<SessionExtensions["command"]>[0],
   ): Promise<Result> {
     const sessionId = this.sessionId;
-    if (this.turn || this.isBusy || this.isEditing)
+    if (this.turn || this.isBusy || this.edit)
       return Promise.reject(
         new RuntimeDispatchError("not_sent", "上一轮尚未结束"),
       );
@@ -873,11 +877,13 @@ export class SdkSession implements SessionPort {
   }
   private reconnect() {
     if (this.recovery) return;
-    void this.recover().catch(() => {
+    void this.recover().catch((error: unknown) => {
       if (this.isClosed) return;
       this.isBusy = true;
-      this.options.onConnectionFailure?.(recoveryError);
-      this.finish(null, new RuntimeDispatchError("unknown", recoveryError));
+      const reason =
+        error instanceof MessagePageError ? error.message : recoveryError;
+      this.options.onConnectionFailure?.(reason);
+      this.finish(null, new RuntimeDispatchError("unknown", reason));
     });
   }
 
@@ -890,16 +896,21 @@ export class SdkSession implements SessionPort {
   }
 
   private async retryBind() {
+    let lastFailure: unknown;
     for (const delay of [0, 250, 1000]) {
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       this.checkOpen();
       try {
         await this.bind(true);
         return;
-      } catch {
+      } catch (error) {
         if (this.isClosed || !this.sessionId) break;
+        // 传输中断仍按原策略重连。格式或归属错误留给用户处理，不重复读取。
+        if (error instanceof MessagePageError && !error.cause) throw error;
+        lastFailure = error;
       }
     }
+    if (lastFailure instanceof MessagePageError) throw lastFailure;
     throw new Error(recoveryError);
   }
 
@@ -963,7 +974,9 @@ export class SdkSession implements SessionPort {
       if (!isBuffering) return this.event(type, props);
       if (
         type.startsWith("message.") ||
-        type.startsWith("session.next.reasoning.")
+        type.startsWith("session.next.reasoning.") ||
+        type === "session.reverted" ||
+        type === "session.compacted"
       ) {
         const info = asRecord(props.info);
         if (
@@ -1010,6 +1023,8 @@ export class SdkSession implements SessionPort {
             props.assistantMessageID ??
             asRecord(props.info)?.id;
           return (
+            type !== "session.reverted" &&
+            type !== "session.compacted" &&
             !type.endsWith(".removed") &&
             id &&
             id === asRecord(messages.entries.at(-1)?.info)?.id
@@ -1029,7 +1044,10 @@ export class SdkSession implements SessionPort {
           changes.length = 0;
       }
       if (changes.length) throw new Error(recoveryError);
-      this.messages?.history(messages.entries, messages.complete);
+      this.messages?.history(
+        messages.entries,
+        this.edit === "revert" ? "revert" : "replay",
+      );
       for (const id of bufferedIds) this.remember(id);
       bufferedIds.clear();
       this.interactions?.reconcile("permission", rows(permissions));
