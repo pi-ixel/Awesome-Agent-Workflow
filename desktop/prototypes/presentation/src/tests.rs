@@ -1512,6 +1512,35 @@ fn group_fill_inherits_through_nested_groups_and_survives_saving() -> Result<()>
 }
 
 #[test]
+fn editor_shape_patch_requires_an_exact_revision_and_one_changed_shape() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("format.pptx");
+    let mut draft = Draft::create(&path)?;
+    let a = draft.insert_text_box(0, 0, None, "A".into(), "用户")?;
+    let b = draft.insert_text_box(0, 0, None, "B".into(), "用户")?;
+    draft.save()?;
+    let mut draft = Draft::open(&path)?;
+    let width = |id: &str, version, text: &str| {
+        json!({"object":id, "property":"width", "version":version, "text":text})
+    };
+    let first = json!({"op":"set","changes":[width(&a,0,"123")]});
+    let metadata = dispatch_with_state(&mut draft, first, true, editor_metadata)?;
+    assert!(metadata.get("deck").is_none());
+    assert_eq!(metadata["history"], json!([{"id":1,"undone":false}]));
+    assert_eq!(draft.single_shape_update(0, &a).unwrap().w, 123.);
+    assert!(draft.single_shape_update(0, &b).is_none());
+    assert!(draft.single_shape_update(1, &a).is_none());
+    let both = json!({"op":"set","changes":[width(&a,1,"130"),width(&b,0,"122")]});
+    dispatch_with_state(&mut draft, both, true, editor_metadata)?;
+    assert!(draft.single_shape_update(1, &a).is_none());
+    assert!(draft.single_shape_update(1, &b).is_none());
+    draft.undo(2, false)?;
+    assert!(draft.single_shape_update(2, &a).is_none());
+    assert_eq!(draft.shape(&a)?.w, 123.);
+    Ok(())
+}
+
+#[test]
 fn mixed_group_and_shape_frames_are_atomic_across_save_and_undo() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("mixed.pptx");

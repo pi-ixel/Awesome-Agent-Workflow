@@ -5838,22 +5838,25 @@
           ? ""
           : "本机草稿";
     }
+    function refreshHistoryControls() {
+      updateSaveButton();
+      $("info").textContent = saveStatus();
+      $("undo").disabled = agentEditing || !state.history.some((batch) => !batch.undone);
+      $("redo").disabled = agentEditing || state.redoTarget == null;
+    }
     function syncEditingAvailability() {
       if (!state) return;
       if (agentEditing && objectPlacement) {
         objectPlacement = null;
         $("canvas").querySelector(".object-placement")?.remove();
       }
-      updateSaveButton();
+      refreshHistoryControls();
       $("saveCopy").disabled = agentEditing;
-      $("undo").disabled = agentEditing || !state.history.some((batch) => !batch.undone);
-      $("redo").disabled = agentEditing || state.redoTarget == null;
       $("addSlide").disabled = agentEditing;
       $("copySlide").disabled = agentEditing || pageHasEditRestrictions();
       for (const id of ["inspector", "speakerNotesPanel", "insertTools", "pageTools", "designTools", "objectTools"])
         $(id).inert = agentEditing;
       $("info").hidden = desktopEditing && !agentEditing;
-      $("info").textContent = saveStatus();
       syncDocumentFind();
       refreshHomeRibbon();
     }
@@ -13315,7 +13318,7 @@
         const initial = [model.x, model.y, model.w, model.h, model.rotation];
         const adjust = adjustment && dragShapeHandle(model, adjustment);
         const peers = kind === "move" && !cropping && !groupEdit && model.rotation === 0
-          ? spacingTargets?.filter((peer) => peer.id !== model.id)
+          ? spacingTargets?.().filter((peer) => peer.id !== model.id)
           : null;
         const ordered = peers && [peers.slice().sort((a, b) => a.x - b.x), peers.sort((a, b) => a.y - b.y)];
         let guide;
@@ -14266,7 +14269,7 @@
         const originX = event.clientX;
         const originY = event.clientY;
         const ports = control === 0 || control === 1
-          ? connectorSnap(sheet, deck, targets.filter(target => target.id !== model.id)) : null;
+          ? connectorSnap(sheet, deck, targets().filter(target => target.id !== model.id)) : null;
         const snapped = points => ports.snap(points, control * 2);
         const next = (e) => {
           const dx = ((e.clientX - originX) * deck.width) / width;
@@ -19545,9 +19548,10 @@
       fullResolution = interactive,
       viewMode = "editor",
       textFitTargets,
+      replacement,
     ) {
       const d = state.deck;
-      for (const object of slide.unavailable ?? []) {
+      for (const object of replacement ? [] : slide.unavailable ?? []) {
         const placeholder = document.createElement("div");
         placeholder.className = "unavailable-object";
         placeholder.textContent = object.reason;
@@ -19582,11 +19586,12 @@
         }
         return containers.get(group.id);
       };
-      const spacingTargets = interactive ? slide.shapes.filter((shape) =>
+      // 其他对象可能已经原位更新过，按下鼠标时读取最新吸附目标。
+      const spacingTargets = () => state.deck.slides[page].shapes.filter((shape) =>
         !shape.cell && !shape.endpoints && !scene.parent(shape) && shape.rotation === 0 &&
-        shape.w > 0 && shape.h > 0) : [];
+        shape.w > 0 && shape.h > 0);
       const targets = interactive ? connectionTargets(slide) : [];
-      const snapTargets = targets.map((shape) =>
+      const snapTargets = () => connectionTargets(state.deck.slides[page]).map((shape) =>
         projectShape(shape, placement(scene.parent(shape))),
       );
       const byNumber = new Map(
@@ -19623,6 +19628,7 @@
         tableEnds.set(last.id, table);
       }
       for (const s of objects(slide)) {
+        if (replacement && s !== replacement.shape) continue;
         if (textFitTargets && !textFitTargets.has(s.id)) continue;
         const owner = scene.parent(s);
         const view = projectPaint(s, owner, placement);
@@ -20076,7 +20082,10 @@
             host.append(background);
           }
         }
-        host.append(x);
+        if (replacement) {
+          if (interactive) replacement.node.nextElementSibling.remove();
+          replacement.node.replaceWith(x);
+        } else host.append(x);
         if (!s.cell && !s.chart && !s.media)
           objectEffects.mount(x, s.picture ? null : label, s, view, d.width);
         const table = tableEnds.get(s.id);
@@ -21104,11 +21113,16 @@
       const geometry = shape.geometry;
       const focus = desktopEditing && editor.contains(document.activeElement)
         ? document.activeElement.getAttribute("aria-label") : null;
+      // 同种形状的连续编辑复用图库，避免每次改色都重建所有预设的 SVG。
+      const picker = editor.querySelector("select[data-shape-preset]");
       editor.hidden = !geometry;
       editor.replaceChildren();
       if (!geometry) return;
       if (!shape.placeholder && !shape.picture && !shape.endpoints && editableShapePresets.has(geometry.kind)) {
-        const select = shapePresetPicker(geometry.kind, !shape.editable);
+        const select = picker?.dataset.shapePreset === geometry.kind
+          ? picker : shapePresetPicker(geometry.kind, !shape.editable);
+        select.dataset.shapePreset = select.value = geometry.kind;
+        select.disabled = !shape.editable;
         select.onchange = action(async () => {
           try {
             await change({ op: "set", changes: [{
@@ -33762,7 +33776,7 @@
         (state.referenceName || "独立渲染") + " · 参考图";
       $("file").textContent = state.file;
       $("file").dataset.hint = state.file;
-      $("info").textContent = saveStatus();
+      refreshHistoryControls();
       const status = $("status");
       if (desktopOrigin === null) {
         status.textContent = presentationStatus();
@@ -33900,7 +33914,6 @@
           return group;
         }),
       );
-      updateSaveButton();
       $("addSlide").disabled = agentEditing;
       $("copySlide").disabled = agentEditing || pageHasEditRestrictions();
       $("insertPicture").disabled = pageHasEditRestrictions();
@@ -33920,8 +33933,6 @@
       $("toggleSlideVisibility").setAttribute("aria-pressed", String(d.slides[page].hidden_in_show));
       $("earlier").disabled = page === 0;
       $("later").disabled = page + 1 === d.slides.length;
-      $("undo").disabled = agentEditing || !state.history.some((b) => !b.undone);
-      $("redo").disabled = agentEditing || state.redoTarget == null;
       renderThumbnails(d);
       paintCanvas();
     }
@@ -36132,13 +36143,58 @@
       uploadObject($("pictureFile"), false),
     );
     $("mediaFile").onchange = action(() => uploadObject($("mediaFile"), true));
+    // 只替换独立对象和它的控制点。组合和关联连线需要一起重算。
+    function refreshShape(before, slide, shape) {
+      if (selected !== shape.id || selectedGroup !== null || multi.size || tableFocus ||
+          cropTarget || rect || regionMode || objectPlacement || thumbnailDeck !== before.deck ||
+          state.deck.slides[page] !== slide || shape.picture || shape.media || shape.chart ||
+          shape.endpoints || shape.placeholder || groupScene(slide).parent(shape) ||
+          slide.shapes.some(line => line.connections?.some(c => c?.target === objectNumber(shape.id))))
+        return false;
+      const canvas = $("canvas").querySelector(":scope > .sheet");
+      const thumb = $("pages").children[page]?.querySelector(":scope > .sheet");
+      const selector = ':scope > .shape[data-anim-shape="' + objectNumber(shape.id) + '"]';
+      const node = canvas?.querySelector(selector);
+      const preview = thumb?.querySelector(selector);
+      if (!node?.nextElementSibling?.matches(".transform-controls") || (thumb && !preview))
+        return false;
+      paintSheetObjects(canvas, slide, true, true, "editor", null, { node, shape });
+      if (preview) paintSheetObjects(thumb, slide, false, false, "editor", null, { node: preview, shape });
+      thumbnailDeck = state.deck;
+      select(shape, false);
+      refreshHistoryControls();
+      syncDocumentFind();
+      return true;
+    }
+
+    let shapeWrites = 0;
     async function change(op) {
-      const result = await cmd(op);
+      const before = state;
+      const current = before.deck.slides[page];
+      const target = desktopEditing && selected &&
+        ["set", "formatRange", "setRun", "setParagraphBatch"].includes(op.op) &&
+        current.shapes.some(s => s.id === selected) ? selected : null;
+      let result;
+      if (target) shapeWrites++;
+      try {
+        result = await cmd(target ? { ...op, shapeSince: before.rev, shapeTarget: target } : op);
+      } finally {
+        if (target) shapeWrites--;
+      }
+      const shape = result.shapePatch;
+      let updated;
+      if (shape) {
+        updated = { ...current, shapes: current.shapes.map(item => item.id === shape.id ? shape : item) };
+        result.deck = { ...before.deck, slides: before.deck.slides.map(s => s === current ? updated : s) };
+      }
+      if (result.rev < state.rev) return result;
+      const inSync = state === before;
       receive(result);
+      if (shape && inSync && refreshShape(before, updated, shape)) return result;
       render();
       const s = objects(state.deck.slides[page]).find((x) => x.id === selected);
       const previous = tableFocus;
-      if (s) select(s, !s.cell);
+      if (s) select(s, !target && !s.cell);
       if ((op.op === "undo" || op.op === "redo") && previous?.end && tableFocus?.table.id === previous.table.id) {
         // 格式和尺寸的撤销保留多格选区，不能把下一次操作缩小到首格。
         const next = tableFocus.table;
@@ -36703,6 +36759,8 @@
       sessionStorage.setItem(token, $("message").value);
     async function poll() {
       try {
+        // 属性回包已携带修改结果，避免轮询抢先拉取整份文稿。
+        if (shapeWrites) return;
         const s = await cmd({
           op: "get",
           since: state?.rev,
@@ -36729,16 +36787,19 @@
           syncEditingAvailability();
         }
         if (
-          !pendingHistory && !s.unchanged &&
-          (!state || s.rev !== state.rev || s.dirty !== state.dirty)
+          !shapeWrites && !pendingHistory && !s.unchanged &&
+          (!state || s.rev > state.rev || (s.rev === state.rev && s.dirty !== state.dirty))
         ) {
           if (document.activeElement?.hasAttribute("data-inline-text")) return;
           const prior = objects(state?.deck.slides[page]).find(
             (o) => o.id === selected,
           );
           const local = $("edit").value;
+          const first = !state;
           receive(s);
           render();
+          if (first && desktopEditing)
+            requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new Event("aaw:first-slide"))));
           const next = objects(state.deck.slides[page]).find(
             (o) => o.id === selected,
           );

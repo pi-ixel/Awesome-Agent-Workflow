@@ -255,7 +255,7 @@ impl Draft {
         Ok(charts.or(inherited))
     }
 
-    fn has_inheritance_updates(&self) -> bool {
+    pub(super) fn has_inheritance_updates(&self) -> bool {
         self.layout_updates().next().is_some()
             || self.template_updates().next().is_some()
             || !self.theme_updates().is_empty()
