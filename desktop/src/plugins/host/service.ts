@@ -80,10 +80,7 @@ export interface CodeAgentSdkConnection {
 }
 
 export interface CodeAgentSdkHost {
-  open(
-    binaryPath: string,
-    configDir: string | null,
-  ): Promise<CodeAgentSdkConnection>;
+  open(binaryPath: string): Promise<CodeAgentSdkConnection>;
 }
 
 export interface HostService {

@@ -10,10 +10,10 @@ export function createCodeAgentSdkHost(
   resources: HostResources,
 ): CodeAgentSdkHost {
   return {
-    open: (binaryPath, configDir) =>
+    open: (binaryPath) =>
       resources.acquire<CodeAgentSdkConnection>(async () => {
         const result = asRecord(
-          await invoke("codeagent_sdk_open", { binaryPath, configDir }),
+          await invoke("codeagent_sdk_open", { binaryPath }),
         );
         const handle = asString(result?.handle);
         const version = asString(result?.version);

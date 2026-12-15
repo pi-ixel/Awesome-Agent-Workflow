@@ -12,8 +12,11 @@ struct Acp {
 impl Acp {
     async fn start(binary: &Path, config: &str, project: &str) -> Self {
         let mut command = std::process::Command::new(binary);
-        launcher::configure_child(&mut command, binary, config);
+        launcher::configure_child(&mut command, binary);
+        let home = Path::new(config).parent().unwrap();
         command
+            .env("HOME", home)
+            .env("USERPROFILE", home)
             .arg("acp")
             .current_dir(project)
             .stdin(Stdio::piped())
@@ -237,7 +240,7 @@ async fn real_roundtrip() {
     }
     let binary = std::env::var("AAW_CODEAGENT_BINARY").unwrap_or_else(|_| "codeagent".into());
     let root = tempfile::tempdir().unwrap();
-    let config = root.path().join("config");
+    let config = root.path().join(".cac");
     let project = root.path().join("project");
     std::fs::create_dir(&config).unwrap();
     std::fs::create_dir(&project).unwrap();

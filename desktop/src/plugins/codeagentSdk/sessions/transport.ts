@@ -26,7 +26,7 @@ export async function openTransport(
   if (!host.codeagentSdk)
     throw new Error("SDK_UNSUPPORTED 当前宿主不支持 CodeAgent SDK");
   const sdk = host.codeagentSdk;
-  let connection = await sdk.open(binaryPath, null);
+  let connection = await sdk.open(binaryPath);
   let reopening: Promise<void> | undefined;
   const streams = new Map<string, Stream>();
   const retiring = new Set<Promise<void>>();
@@ -62,7 +62,7 @@ export async function openTransport(
     assertOpen();
     if (previous !== connection) return Promise.resolve();
     return (reopening ??= sdk
-      .open(binaryPath, null)
+      .open(binaryPath)
       .then(async (next) => {
         if (closing) {
           await next.close();

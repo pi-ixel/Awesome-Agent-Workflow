@@ -115,28 +115,22 @@ fn scripts_and_links_outside_the_installation_are_rejected() {
 }
 
 #[test]
-fn config_prefers_explicit_then_vendor_then_private_default() {
+fn config_uses_private_user_root_and_preserves_isolated_verification() {
     let home = tempfile::tempdir().unwrap();
     let explicit = tempfile::tempdir().unwrap();
-    let vendor = tempfile::tempdir().unwrap();
-    let env_dir = Some(vendor.path().as_os_str());
     assert_eq!(
-        resolve_config(explicit.path().to_str(), env_dir, None).unwrap(),
+        resolve_config(explicit.path().to_str(), None).unwrap(),
         explicit.path().canonicalize().unwrap()
-    );
-    assert_eq!(
-        resolve_config(None, env_dir, None).unwrap(),
-        vendor.path().canonicalize().unwrap()
     );
     let path = || Some(home.path().to_path_buf());
     let default = home.path().join(".cac");
-    assert!(resolve_config(Some("relative"), env_dir, path()).is_err());
-    assert!(resolve_config(None, Some(OsStr::new("relative")), path()).is_err());
-    assert!(resolve_config(default.to_str(), None, path()).is_err());
+    assert!(resolve_config(None, None).is_err());
+    assert!(resolve_config(Some("relative"), path()).is_err());
+    assert!(resolve_config(default.to_str(), path()).is_err());
     assert!(!default.exists());
-    let config = resolve_config(None, None, path()).unwrap();
+    let config = resolve_config(None, path()).unwrap();
     assert_eq!(config, default.canonicalize().unwrap());
-    assert_eq!(resolve_config(None, None, path()).unwrap(), config);
+    assert_eq!(resolve_config(None, path()).unwrap(), config);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

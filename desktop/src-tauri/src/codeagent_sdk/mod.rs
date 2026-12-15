@@ -536,10 +536,9 @@ pub(crate) async fn codeagent_sdk_open(
     webview: Webview,
     host: State<'_, CodeAgentHost>,
     binary_path: String,
-    config_dir: Option<String>,
 ) -> Result<Connection> {
     main_only(&webview)?;
-    host.connect(binary_path, config_dir).await
+    host.connect(binary_path, None).await
 }
 
 #[tauri::command]

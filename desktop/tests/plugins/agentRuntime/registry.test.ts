@@ -91,7 +91,7 @@ it.each([
       await expect(agents.probeRuntime!(adapter, {}, "sdk")).resolves.toBe(
         "1.0",
       );
-      expect(open).toHaveBeenCalledExactlyOnceWith(program, null);
+      expect(open).toHaveBeenCalledExactlyOnceWith(program);
       expect(close).toHaveBeenCalledOnce();
       expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe("acp");
       expect(config().appliedValue).toBe("");
@@ -99,7 +99,7 @@ it.each([
         runtimeId: "sdk",
         commit: () => config().runtime!.save("sdk"),
       });
-      expect(open).toHaveBeenNthCalledWith(2, program, null);
+      expect(open).toHaveBeenNthCalledWith(2, program);
       expect(config().appliedValue).toBe(input);
       expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe("sdk");
       expect(agents.executableConfiguration("codeagent", "acp")?.value).toBe(
@@ -159,7 +159,7 @@ it("同一 Agent 在两个项目间切换，SDK 接管旧 ACP 会话并保留切
     request.mockImplementationOnce((_method, params) =>
       Promise.resolve([{ id: "listed-sdk", directory: params.directory }]),
     );
-    expect(open).toHaveBeenCalledWith("sdk-binary", null);
+    expect(open).toHaveBeenCalledWith("sdk-binary");
     expect(sessions.catalog.getState().agentKey).toBe(key);
     expect(sessions.runtimeDebugSnapshot()).toMatchObject([
       { sessionId: "acp-2" },

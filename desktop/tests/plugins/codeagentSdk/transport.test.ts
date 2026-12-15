@@ -61,7 +61,7 @@ it("非原生环境显式报告 SDK 不可用", async () => {
 
 it("只打开一次，直接返回请求结果且不重试结果未知的写入", async () => {
   const { transport, open, request } = await setup();
-  expect(open).toHaveBeenCalledWith("agent.exe", null);
+  expect(open).toHaveBeenCalledWith("agent.exe");
   expect(transport.version).toBe("2.0");
   const params = { directory: "/p", sessionID: "s", messageID: "msg" };
   const error = "SDK_UNKNOWN 断开";
@@ -240,6 +240,7 @@ it("服务退出后并发读与重新订阅只重建一次，旧目录收到断�
   expect(list).toEqual([]);
   expect(request).toHaveBeenCalledTimes(2);
   expect(f.open).toHaveBeenCalledTimes(2);
+  expect(f.open).toHaveBeenNthCalledWith(2, "agent.exe");
   expect(subscribe).toHaveBeenCalledOnce();
   expect(f.close).toHaveBeenCalledOnce();
   f.receive[0]!({ type: "permission.asked" });

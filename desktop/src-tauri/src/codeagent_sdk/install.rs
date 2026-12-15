@@ -1,6 +1,6 @@
 //! SDK 只启动真实的 CodeAgent 程序。包装器用于定位安装目录，绝不交给 shell。
 use super::{Result, discovery::canonical_dir, invalid};
-use crate::codeagent_config::{choose, is_local};
+use crate::codeagent_config::{self, is_local};
 use serde::Deserialize;
 
 use std::{
@@ -29,11 +29,7 @@ const ENTRIES: &[&str] = if cfg!(windows) {
 
 pub(super) fn resolve(binary: &str, config: Option<&str>) -> Result<(PathBuf, PathBuf)> {
     let binary = resolve_binary(binary.trim(), &env::var_os("PATH").unwrap_or_default())?;
-    let config = resolve_config(
-        config,
-        env::var_os("CODEAGENT_CONFIG_DIR").as_deref(),
-        env::home_dir(),
-    )?;
+    let config = resolve_config(config, env::home_dir())?;
     // 启动参数使用字符串，拒绝有损转换后可能指向其他文件的路径。
     if binary.to_str().is_none() || config.to_str().is_none() {
         return Err(invalid("CodeAgent 程序或配置目录的路径编码无效"));
@@ -41,34 +37,32 @@ pub(super) fn resolve(binary: &str, config: Option<&str>) -> Result<(PathBuf, Pa
     Ok((binary, config))
 }
 
-fn resolve_config(
-    config: Option<&str>,
-    vendor: Option<&OsStr>,
-    home: Option<PathBuf>,
-) -> Result<PathBuf> {
-    let path = choose(config, vendor, home.as_deref()).map_err(invalid)?;
-    if config.is_none() && vendor.is_none_or(OsStr::is_empty) {
-        let default = &path;
+fn resolve_config(config: Option<&str>, home: Option<PathBuf>) -> Result<PathBuf> {
+    // 只有隔离验收会传入现有目录。Desktop 首次启动和重连共用用户级存储目录。
+    let path = if let Some(explicit) = config {
+        codeagent_config::checked(PathBuf::from(explicit)).map_err(invalid)?
+    } else {
+        let home = home.ok_or_else(|| invalid("无法定位 CodeAgent 用户目录"))?;
+        let default = codeagent_config::root(&home).map_err(invalid)?;
         #[cfg(unix)]
         let created = {
             use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new().mode(0o700).create(default)
+            fs::DirBuilder::new().mode(0o700).create(&default)
         };
         #[cfg(not(unix))]
-        let created = fs::create_dir(default);
+        let created = fs::create_dir(&default);
         if let Err(e) = created
             && e.kind() != ErrorKind::AlreadyExists
         {
             return Err(invalid("无法创建 CodeAgent 默认配置目录"));
         }
+        default
+    };
+    let actual = canonical_dir(&path)?;
+    if !is_local(&actual) {
+        return Err(invalid("CodeAgent 配置目录必须是本机绝对路径"));
     }
-    if is_local(&path) {
-        let actual = canonical_dir(&path)?;
-        if is_local(&actual) {
-            return Ok(actual);
-        }
-    }
-    Err(invalid("CodeAgent 配置目录必须是本机绝对路径"))
+    Ok(actual)
 }
 
 fn resolve_binary(binary: &str, path: &OsStr) -> Result<PathBuf> {

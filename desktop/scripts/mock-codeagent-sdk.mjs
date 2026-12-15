@@ -26,6 +26,7 @@ if (!configDir || !isAbsolute(configDir))
   throw new Error("模拟服务需要绝对配置目录");
 if (isServe) {
   if (
+    process.env.CODEAGENT_CONFIG_DIR !== undefined ||
     manifest ||
     process.env.AAW_CODEAGENT_LAUNCH ||
     values.host !== "127.0.0.1" ||

@@ -41,10 +41,9 @@ it("原生宿主只公开版本和受限操作，Rust 错误原样交给会话�
     baseUrl: "unexpected",
     launchArgs: ["unexpected"],
   }));
-  const link = await sdk.open("D:/agent.exe", "D:/config");
+  const link = await sdk.open("D:/agent.exe");
   expect(invoke).toHaveBeenCalledWith("codeagent_sdk_open", {
     binaryPath: "D:/agent.exe",
-    configDir: "D:/config",
   });
   expect(link.version).toBe("1.0.0");
   expect(Object.keys(link).sort()).toEqual([
@@ -89,7 +88,7 @@ it("原生宿主只公开版本和受限操作，Rust 错误原样交给会话�
 
 it("按工作区安装独立 Tauri 通道，退订或宿主卸载后丢弃已排队事件", async () => {
   const { fiber, sdk, invoke } = await setup();
-  const link = await sdk.open("agent", null);
+  const link = await sdk.open("agent");
   const receive = vi.fn();
   const stop = await link.subscribe("/p", "w", receive);
   const args = asRecord(invoke.mock.calls.at(-1)?.[1]);
@@ -131,7 +130,7 @@ it("卸载与打开交错，迟到的原生句柄依旧回收", async () => {
     respond = () => resolve({ handle: "late", version: "1" });
   });
   const { fiber, sdk, invoke } = await setup(() => pending);
-  const opening = expect(sdk.open("agent", null)).rejects.toThrow("卸载");
+  const opening = expect(sdk.open("agent")).rejects.toThrow("卸载");
   await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
   const disposal = fiber.dispose();
   respond();
@@ -143,7 +142,7 @@ it("卸载与打开交错，迟到的原生句柄依旧回收", async () => {
 
 it("原生打开结果缺少版本时立即归还已申请的句柄", async () => {
   const { sdk, invoke } = await setup(() => ({ handle: "bad" }));
-  await expect(sdk.open("agent", null)).rejects.toThrow("SDK_NOT_SENT");
+  await expect(sdk.open("agent")).rejects.toThrow("SDK_NOT_SENT");
   expect(invoke).toHaveBeenLastCalledWith("codeagent_sdk_close", {
     handle: "bad",
   });
@@ -191,7 +190,7 @@ it("共用同一原生订阅，断线自动摘除后只向新通道分发后续�
 
 it("握手被拒绝仍回收原生订阅，保留原始错误前缀", async () => {
   const { sdk, invoke } = await setup();
-  const link = await sdk.open("agent", null);
+  const link = await sdk.open("agent");
   const cause = "SDK_REJECTED CodeAgent HTTP 401";
   invoke.mockRejectedValueOnce(cause);
   await expect(link.subscribe("/p", null, vi.fn())).rejects.toBe(cause);
@@ -205,7 +204,7 @@ it("握手被拒绝仍回收原生订阅，保留原始错误前缀", async () =
 
 it("关闭期间返回的写入响应不能作为本轮成功回执", async () => {
   const { sdk, invoke } = await setup();
-  const link = await sdk.open("agent", null);
+  const link = await sdk.open("agent");
   let respond!: () => void;
   invoke.mockImplementationOnce(
     () =>

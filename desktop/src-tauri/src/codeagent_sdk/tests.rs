@@ -575,7 +575,13 @@ fn managed_environment_matches_wrapper_without_mutating_parent() {
         let exe = root.path().join(layout).join("codeagentcli.exe");
         let mut command = std::process::Command::new(&exe);
         command.env("SSL_CERT_FILE", "existing");
-        launcher::configure_child(&mut command, &exe, "test-config");
+        command.env("CODEAGENT_CONFIG_DIR", "other");
+        launcher::configure_child(&mut command, &exe);
+        assert!(
+            command
+                .get_envs()
+                .any(|(key, value)| key == "CODEAGENT_CONFIG_DIR" && value.is_none())
+        );
         assert!(
             command
                 .get_envs()
@@ -586,7 +592,7 @@ fn managed_environment_matches_wrapper_without_mutating_parent() {
         for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
             command.env(name, "proxy");
         }
-        launcher::configure_child(&mut command, &exe, "test-config");
+        launcher::configure_child(&mut command, &exe);
         for (name, value) in command.get_envs() {
             if name.to_string_lossy().to_lowercase().ends_with("_proxy") {
                 assert!(value.is_none());

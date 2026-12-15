@@ -797,7 +797,7 @@ async function prepareIsolatedWindow(handoff) {
   // 撤销只接受能核对本轮工具 ID 的变更日志。使用隔离的模拟 CodeAgent，
   // 连同日志目录一起绑定到本次测试，避免启动本机安装的 Agent。
   const journalAgent = path.join(dataDirectory, "codeagent.cmd");
-  const journalRoot = path.join(dataDirectory, "agent-fixture");
+  const agentHome = path.join(dataDirectory, "agent-fixture");
   const preferences = JSON.stringify({
     agents: [agent],
     activeAgentId: lifecycle || promptLatency ? "codeagent" : agent.id,
@@ -1022,12 +1022,13 @@ async function prepareIsolatedWindow(handoff) {
     );
     const environment = { AAW_CORDIS_SMOKE_IDENTIFIER: identifier };
     if (promptLatency) {
-      await fs.mkdir(journalRoot);
+      await fs.mkdir(path.join(agentHome, ".cac"), { recursive: true });
       await fs.writeFile(
         journalAgent,
         `@echo off\r\n"${process.execPath}" "%~dp0acp-peer.mjs"\r\n`,
       );
-      environment.CODEAGENT_CONFIG_DIR = journalRoot;
+      environment.HOME = agentHome;
+      environment.USERPROFILE = agentHome;
       environment.PATH = dataDirectory + path.delimiter + process.env.PATH;
     }
     const executable = path.resolve(
