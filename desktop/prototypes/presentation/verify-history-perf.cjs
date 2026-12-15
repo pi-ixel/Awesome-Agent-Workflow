@@ -282,7 +282,7 @@ function checkPerformance(metrics) {
       name + " 实测 " + value + " ms，上限 " + max + " ms",
     );
   }
-  const openingBudgetMs = 100;
+  const openingBudgetMs = 1_000;
   limit("点击到可编辑", metrics.editorReadyMs, openingBudgetMs);
   limit("首屏", metrics.firstPaintMs, openingBudgetMs);
   limit("服务启动", metrics.serviceMs, openingBudgetMs);

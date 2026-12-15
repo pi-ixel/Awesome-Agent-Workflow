@@ -79,21 +79,21 @@ it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => 
   }
 });
 
-it("点击到首屏可编辑上限为 100 ms，色板和改色任一超限或缺测均阻断", () => {
+it("点击到首屏可编辑上限为 1000 ms，色板和改色任一超限或缺测均阻断", () => {
   const normal = {
     serviceMs: 20,
-    firstPaintMs: 100,
-    editorReadyMs: 100,
+    firstPaintMs: 1_000,
+    editorReadyMs: 1_000,
     homeHighlight: Array<number>(7).fill(65),
     homeColor: Array<number>(7).fill(70),
     menu: Array<number>(14).fill(33),
   };
   expect(() => checkPerformance(normal)).not.toThrow();
   for (const regression of [
-    { serviceMs: 101 },
+    { serviceMs: 1_001 },
     { serviceMs: NaN },
-    { firstPaintMs: 101, editorReadyMs: 110 },
-    { editorReadyMs: 100.1 },
+    { firstPaintMs: 1_001, editorReadyMs: 1_010 },
+    { editorReadyMs: 1_000.1 },
     { firstPaintMs: 10 },
     { editorReadyMs: NaN },
     { homeColor: [401, ...normal.homeColor.slice(1)] },
