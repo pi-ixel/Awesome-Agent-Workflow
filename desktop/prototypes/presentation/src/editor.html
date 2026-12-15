@@ -3132,7 +3132,8 @@
       padding: 0;
       border-radius: var(--editor-radius-control);
       font-size: 12.25px;
-      font-weight: 500;
+      /* 与当前页签共用字重，避免首屏只为这个按钮同步匹配两套新字体。 */
+      font-weight: 600;
     }
     #pages {
       padding: 7px 14px;
