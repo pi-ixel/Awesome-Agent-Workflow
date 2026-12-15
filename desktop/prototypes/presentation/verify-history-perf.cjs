@@ -395,10 +395,6 @@ function run() {
         "debug",
         "aaw-slides.exe",
       );
-      execFileSync(env.AAW_SLIDES_EXE, ["--help"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
     }
     for (const count of Object.keys(cases)) {
       const fixture = path.join(dir, count, "sample.pptx");

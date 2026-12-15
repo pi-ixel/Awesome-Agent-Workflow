@@ -403,15 +403,6 @@ jobs:
           RUST_MIN_STACK: '16777216'
         run: cargo test --manifest-path prototypes/presentation/Cargo.toml --locked
 
-      - name: Record system font hashes for the Windows desktop baseline
-        if: matrix.suite == 'presentation'
-        run: |
-          # 记录运行器的系统字体版本并让云磁盘完成首次读取。此时尚未生成样本文稿或启动编辑器。
-          $fonts = 'segoeui.ttf', 'seguisb.ttf', 'msyh.ttc', 'msyhbd.ttc'
-          foreach ($font in $fonts) {
-            Get-FileHash -LiteralPath (Join-Path $env:WINDIR "Fonts\$font") -Algorithm SHA256
-          }
-
       - name: Check presentation recovery and color latency
         if: matrix.suite == 'presentation'
         timeout-minutes: 8

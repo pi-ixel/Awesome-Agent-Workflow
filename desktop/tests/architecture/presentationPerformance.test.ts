@@ -30,6 +30,8 @@ it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => 
   const root = "prototypes/presentation/";
   const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");
   expect(runner).toContain("tests::build_history_perf_fixtures");
+  expect(runner).not.toContain('execFileSync(env.AAW_SLIDES_EXE, ["--help"]');
+  expect(rust).not.toMatch(/Get-FileHash[^\n]*Fonts/);
   expect(runner).toMatch(/83: \{ pages: 3, minBytes: 2_300_000/);
   expect(runner).toMatch(/286: \{ pages: 1, minBytes: 7_500_000/);
   expect(runner).toContain("state.history.length !== count");

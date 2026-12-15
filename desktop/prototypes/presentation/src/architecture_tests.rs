@@ -94,6 +94,10 @@ fn only_static_editor_can_load_before_recovery() {
     let service = include_str!("main.rs").split_once("fn serve(").unwrap().1;
     let (shell, after_recovery) = service.split_once("worker.join()").unwrap();
     assert!(shell.contains(".try_lock()"));
+    let load = shell.split_once("let load = move ||").unwrap().1;
+    assert!(load.contains("Draft::open(&target)?"));
+    assert!(load.contains("draft.path == target"));
+    assert!(load.contains(".spawn(load)?"));
     assert!(shell.contains("conflicts.recover_on_open(&mut draft)?"));
     assert!(shell.contains("editor_page(read_only"));
     assert!(!shell.contains("apply_draft_write("));

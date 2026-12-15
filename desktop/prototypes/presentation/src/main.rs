@@ -4510,10 +4510,10 @@ fn serve(args: &[String], new: bool) -> Result<()> {
     );
     let desktop_origin_js = serde_json::to_string(&desktop_origin)?;
     let path = Path::new(args.first().context("需要文件路径")?);
-    let mut draft = if new {
-        Draft::create(path)?
-    } else {
-        Draft::open(path)?
+    let created = new.then(|| Draft::create(path)).transpose()?;
+    let target = match &created {
+        Some(draft) => draft.path.clone(),
+        None => path.canonicalize()?,
     };
     let descriptor = PathBuf::from(opt(args, "--session").context("需要 --session 会话描述文件")?);
     let draft_root = draft_directory(
@@ -4525,7 +4525,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
     use sha2::{Digest, Sha256};
     let key = format!(
         "{:x}",
-        Sha256::digest(draft.path.as_os_str().as_encoded_bytes())
+        Sha256::digest(target.as_os_str().as_encoded_bytes())
     );
     let checkpoint = draft_root.join(format!("{key}.json"));
     let conflicts = draft::DraftConflicts::new(&checkpoint);
@@ -4542,24 +4542,30 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             .context("此文档已经有一个草稿窗口，请使用已打开的会话")?;
         Some(owner)
     };
-    // 仅允许静态页面与历史恢复并行。所有文稿请求（包括 Agent）必须等恢复成功。
-    let mut opening = None;
-    let mut ready = if desktop_origin.is_some() && !read_only && checkpoint.try_exists()? {
-        let file = checkpoint.clone();
-        opening = Some(std::thread::Builder::new()
-            .name("presentation-recovery".into())
-            .spawn(move || -> Result<Draft> {
-                let conflicts = draft::DraftConflicts::new(&file);
-                conflicts.recover_on_open(&mut draft)?;
-                Ok(draft)
-            })?);
-        None
-    } else {
+    // 点击后，静态页面和原件解析并行。任何文稿操作都必须等同一路径的加锁与恢复成功。
+    let file = checkpoint.clone();
+    let load = move || -> Result<Draft> {
+        let mut draft = match created {
+            Some(draft) => draft,
+            None => Draft::open(&target)?,
+        };
+        ensure!(draft.path == target, "打开时文件路径发生变化，请重新打开");
         if !read_only {
+            let conflicts = draft::DraftConflicts::new(&file);
             conflicts.recover_on_open(&mut draft)?;
             draft.prepare_file_fingerprint();
         }
-        Some(Ok(draft))
+        Ok(draft)
+    };
+    let mut opening = None;
+    let mut ready = if desktop_origin.is_some() && !read_only && !new {
+        opening = Some(std::thread::Builder::new()
+            .name("presentation-recovery".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(load)?);
+        None
+    } else {
+        Some(Ok(load()?))
     };
     let reference = opt(args, "--reference-dir").map(PathBuf::from);
     let reference_name = opt(args, "--reference-name").unwrap_or("PowerPoint");
