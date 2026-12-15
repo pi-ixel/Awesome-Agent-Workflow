@@ -135,6 +135,7 @@ import {
   readDraftRecoveries,
   writeDraft,
 } from "../../composer/draftStore.ts";
+import { onDraftSelected } from "../../composer/runtimeDraft.ts";
 import {
   projectDraftImageMigration,
   rememberDraftImageSource,
@@ -529,6 +530,18 @@ export function ChatInput({
   useEffect(() => {
     draftTextRef.current = draft;
   }, [draft]);
+  useEffect(() => onDraftSelected(({ text, images }) => {
+    const key = draftKeyRef.current;
+    if (key && Object.hasOwn(text, key)) {
+      draftTextRef.current = readDraft(key);
+      setDraft(draftTextRef.current);
+    }
+    if (Object.keys(images).length) {
+      const next = { ...imagesRef.current, ...images };
+      imagesRef.current = importedSnapshot.current = next;
+      setImagesByScope(next);
+    }
+  }), []);
   // 写穿透：草稿一变即落盘（含预填通道送进来的文本）
   useEffect(() => {
     if (draftKeyRef.current !== null) {

@@ -29,7 +29,14 @@ type DraftRecord = { text: string; recoveries: readonly DraftRecovery[] };
 
 function readRecord(key: string): DraftRecord {
   try {
-    const raw = projectStorage.getItem(key) ?? "";
+    return decodeRecord(projectStorage.getItem(key) ?? "");
+  } catch {
+    return { text: "", recoveries: [] };
+  }
+}
+
+export function decodeRecord(raw: string): DraftRecord {
+  try {
     if (raw.startsWith(RECOVERED_DRAFT)) {
       const parsed = JSON.parse(raw.slice(RECOVERED_DRAFT.length)) as DraftRecord;
       if (typeof parsed.text === "string" && Array.isArray(parsed.recoveries))

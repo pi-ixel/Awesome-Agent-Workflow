@@ -273,3 +273,22 @@ it("SDK 会话写入和临时插件必须通过 Rust 归属与激活检查", () 
   expect(layout).toContain("agents/codeagent/runtimes");
   expect(rust("usage_statistics")).toContain("join_runtimes(");
 });
+
+it("草稿选择由 Rust 核对两侧版本，只有会话切换提交后才能更新输入框", () => {
+  const read = (name: string) => readFileSync(name, "utf8");
+  const service = read("src-tauri/src/session_runtime_store.rs");
+  expect(service).toMatch(
+    /draft_token\(owner,[\s\S]*?d\.token != token[\s\S]*?publish_file\(&source/,
+  );
+  const store = read("src/plugins/project/sessions/runtimeStore.ts");
+  expect(store).toMatch(
+    /await storage\.flush\(\)[\s\S]*?session_runtime_activate/,
+  );
+  expect(store).toMatch(/afterCommit\.push[\s\S]*?notifyDraftSelected/);
+  const coordinator = read(
+    "src/plugins/project/sessions/sessionCoordinator.ts",
+  );
+  expect(coordinator).toMatch(
+    /await protocol\.commitSwitch[\s\S]*?for \(const applyDraft of afterCommit\)/,
+  );
+});

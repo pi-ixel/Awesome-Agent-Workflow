@@ -1,13 +1,37 @@
 import type { SessionRuntime } from "../conversation/SessionRuntime.ts";
+import type { ChooseDraft } from "../types.ts";
 import { managedProjectStorage } from "../lifecycle/persistence.ts";
 import { flushTextDrafts } from "../composer/draftStore.ts";
+import {
+  draftPreview,
+  notifyDraftSelected,
+  type RuntimeDraft,
+} from "../composer/runtimeDraft.ts";
 
-// 归属取自建立连接时绑定的运行方式，避免迟到的回执使用刚切换过去的设置。
+type Activation =
+  | { kind: "ready" }
+  | {
+      kind: "conflict";
+      token: string;
+      current: RuntimeDraft;
+      target: RuntimeDraft;
+    }
+  | { kind: "selected"; draft: RuntimeDraft; undo: string };
+
+export interface DraftSwitch {
+  chooseDraft?: ChooseDraft;
+  checkCurrent: () => void;
+  flushImages?: () => Promise<void>;
+  afterCommit: Array<() => void>;
+}
+
 export async function activateRuntimeStore(
   runtime: SessionRuntime,
   sessionId: string | null,
   mode = runtime.session.runtimeId ?? "acp",
   created = false,
+  handoff?: DraftSwitch,
+  undo?: string,
 ) {
   const storage = managedProjectStorage();
   if (
@@ -16,16 +40,47 @@ export async function activateRuntimeStore(
     !storage?.available()
   )
     return;
-  if (runtime.disposed) throw new Error("不能交接已关闭会话的草稿");
-  flushTextDrafts();
-  await storage.flushConfiguration?.();
-  const failure = storage.configurationError?.();
-  if (failure) throw new Error(failure);
-  await storage.request("session_runtime_activate", {
-    agentId: runtime.adapter.id,
-    project: runtime.workspacePath,
-    sessionId,
-    mode,
-    created,
-  });
+  const request = async (decision?: { token: string; useTarget: boolean }) => {
+    if (runtime.disposed) throw new Error("不能交接已关闭会话的草稿");
+    await handoff?.flushImages?.();
+    flushTextDrafts();
+    await storage.flush();
+    const failure = storage.configurationError() || storage.conversationError();
+    if (failure) throw new Error(failure);
+    handoff?.checkCurrent();
+    return storage.request<Activation>("session_runtime_activate", {
+      agentId: runtime.adapter.id,
+      project: runtime.workspacePath,
+      sessionId,
+      mode,
+      created,
+      decision,
+    });
+  };
+  let result = await request(
+    undo ? { token: undo, useTarget: true } : undefined,
+  );
+  if (result?.kind === "conflict") {
+    if (!handoff?.chooseDraft)
+      throw new Error("两侧的草稿已保留，请在 Agent 设置中切换并选择草稿");
+    const choice = await handoff.chooseDraft({
+      project: runtime.workspacePath,
+      sessionId,
+      current: draftPreview(result.current),
+      target: draftPreview(result.target),
+    });
+    if (choice === "cancel") throw new Error("已取消切换，两份草稿均已保留");
+    result = await request({
+      token: result.token,
+      useTarget: choice === "target",
+    });
+  }
+  if (result?.kind === "selected" && handoff) {
+    const { draft } = result;
+    handoff.afterCommit.push(() => {
+      storage.adoptConversationDraft?.(draft.text);
+      notifyDraftSelected(draft);
+    });
+    return result.undo;
+  }
 }

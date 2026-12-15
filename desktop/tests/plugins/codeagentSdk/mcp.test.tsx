@@ -387,7 +387,9 @@ it("冷恢复的临时插件 pending 不算就绪，也不会通过新建会话�
   const f = fixture({ [name]: { scope: "dynamic", status: "pending" } }, [row]);
   f.request.mockImplementation((method) => {
     if (method === "mcp.status")
-      return Promise.resolve({ [name]: { scope: "dynamic", status: "pending" } });
+      return Promise.resolve({
+        [name]: { scope: "dynamic", status: "pending" },
+      });
     if (method === "mcp.connect") return Promise.resolve({ status: "pending" });
     return Promise.reject(new Error(method));
   });

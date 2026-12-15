@@ -122,13 +122,11 @@ it("自动审批只限有完整目标的已知 SDK 操作，不继承永久授�
 });
 
 it("单目录兼容旧记录，多目录核对完整根集合并拒绝重复、缺失、替换和错误身份", async () => {
-  const request = vi
-    .fn()
-    .mockResolvedValue({
-      id: "w",
-      cwd: "D:/A",
-      additional_roots: ["D:/B", "D:/C"],
-    });
+  const request = vi.fn().mockResolvedValue({
+    id: "w",
+    cwd: "D:/A",
+    additional_roots: ["D:/B", "D:/C"],
+  });
   const api = { request, subscribe: () => Promise.resolve(() => {}) };
   for (const id of [null, undefined, ""]) {
     await expect(verifyWorkspace(api, "D:/A", [], id)).resolves.toBeUndefined();

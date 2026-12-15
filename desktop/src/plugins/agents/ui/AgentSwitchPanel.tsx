@@ -106,6 +106,72 @@ export function AgentSwitchPanel({
   }, [controller, progress?.id, progress?.status]);
 
   if (!progress) return null;
+  if (progress.drafts) {
+    const { project, sessionId, current, target } = progress.drafts;
+    const targetName = progress.runtimeId === "sdk" ? "SDK" : "ACP";
+    const cancel = () => controller.choose(progress.id, "cancel");
+    return (
+      <ModalShell
+        label="选择要继续编辑的草稿"
+        layer="foreground"
+        dismissOnBackdrop={false}
+        onDismiss={cancel}
+      >
+        <div className="max-h-[85vh] overflow-y-auto p-4">
+          <h2 className="text-ui-base font-medium text-ink">
+            选择要继续编辑的草稿
+          </h2>
+          <p className="mt-1 break-words text-ui-sm text-ink-soft">
+            {project} · {sessionId || "新会话"}
+          </p>
+          <p className="mt-2 text-ui-sm text-ink-soft">
+            文件引用和图片随草稿一起切换。另一份保留在本机，消息不会自动发送。
+          </p>
+          {(["current", "target"] as const).map((side) => {
+            const name =
+              side === "target"
+                ? targetName
+                : targetName === "SDK"
+                  ? "ACP"
+                  : "SDK";
+            return (
+              <div
+                key={side}
+                className="mt-3 rounded-control border border-line p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ui-sm font-medium text-ink">
+                    {name} · {side === "current" ? "当前" : "切换后"}
+                  </span>
+                  <ActionButton
+                    type="button"
+                    tone="secondary"
+                    className="px-3 py-1.5 text-ui-sm"
+                    onClick={() => controller.choose(progress.id, side)}
+                  >
+                    使用 {name} 草稿
+                  </ActionButton>
+                </div>
+                <p className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words text-ui-sm text-ink-soft">
+                  {side === "current" ? current : target}
+                </p>
+              </div>
+            );
+          })}
+          <div className="mt-3 flex justify-end">
+            <ActionButton
+              type="button"
+              tone="ghost"
+              className="px-3 py-1.5 text-ui-sm"
+              onClick={cancel}
+            >
+              取消切换
+            </ActionButton>
+          </div>
+        </div>
+      </ModalShell>
+    );
+  }
   const end = progress.endedAt ?? Math.max(now, progress.startedAt);
   const currentStep = progress.steps.at(-1);
   const waitingLong =
