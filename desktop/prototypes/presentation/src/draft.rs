@@ -5898,6 +5898,21 @@ impl Draft {
                         && self.table(&layout.id).is_err()
                 })
     }
+    // 只根据实际落入历史的变更生成增量。联动连线、组合、表格等仍返回完整文稿。
+    pub(crate) fn single_shape_update(&self, since: u64, target: &str) -> Option<&Shape> {
+        let batch = self.history.last()?;
+        if since.checked_add(1) != Some(self.rev)
+            || batch.id != self.rev || batch.undone || batch.values.is_empty()
+            || batch.values.iter().any(|(id, ..)| id != target)
+            || batch.grouping.is_some() || !batch.table_layout.is_empty()
+            || !batch.notes.is_empty() || batch.page_size.is_some()
+            || self.has_inheritance_updates()
+        {
+            return None;
+        }
+        self.deck.slides.iter().flat_map(|slide| &slide.shapes).find(|s| s.id == target)
+    }
+
     pub fn human_undo_history(&self) -> impl Iterator<Item = &Batch> {
         self.history
             .iter()

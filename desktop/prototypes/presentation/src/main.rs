@@ -43,7 +43,16 @@ fn state(d: &Draft) -> Value {
 }
 
 fn state_metadata(d: &Draft) -> Value {
-    json!({"file":d.path.file_name().unwrap_or_default().to_string_lossy(),"rev":d.rev,"orderVersion":d.order_version,"referenceOrder":d.reference_order,"dirty":d.dirty(),"redoTarget":d.redo_target(),"history":d.human_undo_history().map(draft::Batch::response).collect::<Vec<_>>()})
+    state_with_history(d, d.human_undo_history().map(draft::Batch::response).collect())
+}
+
+fn editor_metadata(d: &Draft) -> Value {
+    state_with_history(d, d.human_undo_history()
+        .map(|b| json!({"id":b.id, "undone":b.undone})).collect())
+}
+
+fn state_with_history(d: &Draft, history: Vec<Value>) -> Value {
+    json!({"file":d.path.file_name().unwrap_or_default().to_string_lossy(),"rev":d.rev,"orderVersion":d.order_version,"referenceOrder":d.reference_order,"dirty":d.dirty(),"redoTarget":d.redo_target(),"history":history})
 }
 fn indexed(part: &str, kind: &str) -> Result<usize> {
     part.strip_prefix(kind)
@@ -4469,6 +4478,10 @@ fn serve(args: &[String], new: bool) -> Result<()> {
     };
     let reference = opt(args, "--reference-dir").map(PathBuf::from);
     let reference_name = opt(args, "--reference-name").unwrap_or("PowerPoint");
+    if desktop_origin.is_some() && !read_only {
+        // 字体枚举和页面加载并行，首屏不等待 Windows 字体列表。
+        std::thread::spawn(fonts::installed);
+    }
     let mut agent: Option<std::process::Child> = None;
     let mut agent_status = String::new();
     let server = bind_editor_server()?;
@@ -5073,6 +5086,9 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     ensure!(human, "仅用户可以放弃人工草稿");
                     draft.discard(&checkpoint)?;
                     state(&draft)
+                } else if human && op == "get" && v["path"].is_null() && v["object"].is_null() {
+                    stream_deck = true;
+                    editor_metadata(&draft)
                 } else if command_reads_draft(&v) {
                     dispatch(&mut draft, v, human)?
                 } else {
@@ -5088,7 +5104,21 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                         draft.verify_current_source()?;
                     }
                     apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
-                        stream_deck = human && matches!(op.as_str(), "tableLayout" | "undo" | "redo");
+                        let formatting = human && matches!(op.as_str(),
+                            "set" | "setRun" | "formatRange" | "setParagraphBatch");
+                        if formatting && let Some(since) = v["shapeSince"].as_u64()
+                            && since == draft.rev && let Some(target) = v["shapeTarget"].as_str()
+                        {
+                            let target = target.to_owned();
+                            let mut result = dispatch_with_state(draft, v, human, editor_metadata)?;
+                            if let Some(shape) = draft.single_shape_update(since, &target) {
+                                result["shapePatch"] = json!(shape);
+                            } else {
+                                stream_deck = true;
+                            }
+                            return Ok(result);
+                        }
+                        stream_deck = formatting || human && matches!(op.as_str(), "tableLayout" | "undo" | "redo");
                         if stream_deck {
                             dispatch_with_state(draft, v, human, state_metadata)
                         } else {

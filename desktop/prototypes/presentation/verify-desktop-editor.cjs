@@ -101,10 +101,13 @@ async function main() {
       viewport: { width: 1350, height: 890 },
     });
     const requestedMedia = new Set();
+    const openingCommands = [];
     if (mode === "--open-perf") {
       page.on("request", (request) => {
         const pathname = new URL(request.url()).pathname;
         if (pathname.startsWith("/media/")) requestedMedia.add(pathname);
+        if (pathname === "/cmd" && request.method() === "POST")
+          openingCommands.push(request.postDataJSON().op);
       });
     }
     const navigationStartedAt = performance.now();
@@ -611,6 +614,8 @@ async function main() {
           servicePeakBytes: service.PeakWorkingSet64, rendererPeakBytes };
       }
       const cold = await measureOpen(navigationStartedAt);
+      assert.equal(openingCommands[0], "get", "先请求文稿，不能等待字体枚举");
+      assert.ok(openingCommands.includes("fontFamilies"), "首屏后仍须提供字体列表");
       requestedMedia.clear();
       const warmStartedAt = performance.now();
       await page.reload({ waitUntil: "domcontentloaded" });

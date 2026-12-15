@@ -45,6 +45,24 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
         .click(),
     );
   };
+  // 改选中对象时保留邻居及缩略图，避免整页重绘和控制点重复。
+  const peers = await at("canvas").evaluateHandle(() => [
+    document.querySelectorAll("#canvas .shape[data-object-id]")[1],
+    document.querySelectorAll("#pages .sheet [data-anim-shape]")[1],
+    document.querySelector("#paintEditor select[data-shape-preset]"),
+  ]);
+  const stablePeers = async () => {
+    assert.ok(await peers.evaluate(nodes => nodes.every(node => node?.isConnected)));
+    assert.equal(await frame.locator("#canvas .shape.selected + .transform-controls").count(), 1);
+  };
+  const bold = frame.locator('[data-home-toggle="bold"]');
+  const initialBold = await bold.getAttribute("aria-pressed");
+  for (const pressed of [initialBold === "true" ? "false" : "true", initialBold]) {
+    await write(() => bold.click());
+    assert.equal(await bold.getAttribute("aria-pressed"), pressed);
+    assert.equal((await read())[0].text, "Alpha0");
+    await stablePeers();
+  }
   await tools.screenshot({ path: path.join(work, "float.png") });
   await button("文字垂直对齐").click();
   await write(() =>
@@ -53,6 +71,7 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   await choose("stroke", "边框颜色", "#C00000");
   assert.equal((await read())[0].geometry.line.toUpperCase(), "#C00000");
   assert.equal((await read())[0].geometry.lineWidth, 3);
+  await stablePeers();
   await button("大小与位置").click();
   await panel.waitFor();
   await panel.screenshot({ path: path.join(work, "frame.png") });
@@ -67,6 +86,8 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   await enter("缩放宽度（%）", "130");
   await enter("缩放宽度（%）", "110");
   assert.equal(Math.round((await read())[0].h), 88);
+  await stablePeers();
+  await peers.dispose();
   await panel.getByLabel("锁定纵横比").uncheck();
   await click(1, ["Control"]);
   assert.equal(await field("宽度（cm）").inputValue(), "");

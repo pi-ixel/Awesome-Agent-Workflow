@@ -207,6 +207,32 @@ it("表格格式回包只续接未冲突的原格文字，失败时先清理外�
   expect(drafts).toContain('$("tableDraftTexts").append(text)');
 });
 
+it("演示文稿按开发构建复用程序，首屏不等待字体枚举", () => {
+  const service = readFileSync("src-tauri/src/presentation_service.rs", "utf8");
+  const launcher = service
+    .split("async fn open_editor(")[1]
+    ?.split("pub async fn presentation_release(")[0];
+  expect(service).toContain("dev_directory(&root)?");
+  expect(launcher).toContain("Command::new(&executable)");
+  expect(launcher).not.toContain("fs::copy(");
+  expect(launcher).toContain('session.path().join("session.json")');
+  const editor = readFileSync(
+    "prototypes/presentation/src/editor.html",
+    "utf8",
+  );
+  const ribbon = readFileSync(
+    "prototypes/presentation/src/home-ribbon.js",
+    "utf8",
+  );
+  const poll = editor.split("async function poll()")[1];
+  expect(poll).toMatch(
+    /render\(\);[^]*?requestAnimationFrame[^]*?new Event\("aaw:first-slide"\)/,
+  );
+  expect(ribbon).toMatch(
+    /addEventListener\("aaw:first-slide"[^]*?cmd\(\{ op: "fontFamilies"/,
+  );
+});
+
 it("表格和开始页共用字体列表，首帧不为全部字体排版，关闭时回收预览任务", () => {
   const ribbon = readFileSync("prototypes/presentation/src/home-ribbon.js", "utf8");
   const render = ribbon.slice(ribbon.indexOf("function displayFonts()"), ribbon.indexOf('void cmd({ op: "fontFamilies"'));
@@ -216,6 +242,27 @@ it("表格和开始页共用字体列表，首帧不为全部字体排版，关�
   expect(ribbon).toContain("requestAnimationFrame(paintVisibleFonts)");
   expect(ribbon).toContain("fontObserver.disconnect()");
   expect(ribbon).toContain("window.cancelAnimationFrame(previewFrame)");
+});
+
+it("单个文本框和形状的属性响应校验版本，复用绘制器局部更新画布与缩略图", () => {
+  const source = (name: string) =>
+    readFileSync("prototypes/presentation/src/" + name, "utf8");
+  const rust = source("main.rs");
+  const editor = source("editor.html");
+  const local = editor
+    .split("function refreshShape(")[1]
+    ?.split("let shapeWrites")[0];
+  expect(rust).toContain("draft.single_shape_update(since, &target)");
+  expect(rust).toContain(
+    "dispatch_with_state(draft, v, human, editor_metadata)",
+  );
+  expect(editor).toContain("shapeSince: before.rev");
+  expect(editor).toContain("shape && inSync && refreshShape(");
+  expect(editor).toContain("!shapeWrites && !pendingHistory && !s.unchanged");
+  expect(local).toContain("paintSheetObjects(canvas, slide");
+  expect(local).toContain("paintSheetObjects(thumb, slide");
+  expect(local).toContain("refreshHistoryControls()");
+  expect(local).not.toMatch(/\b(?:paintCanvas|render|renderThumbnails|cmd)\(/);
 });
 
 it("批量框线操作按阶段合并，稳定选区只更新框线层", () => {

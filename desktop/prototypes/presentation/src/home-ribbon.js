@@ -1633,18 +1633,21 @@
         fontMenu.replaceChildren(list);
         fontMenu.scrollTop = 0;
       }
-      void cmd({ op: "fontFamilies" }).then(({ fonts, installed, recent }) => {
-        referenced = fonts;
-        recentFonts = recent;
-        for (const family of installed) {
-          family.search = [family.name, family.display, initials(family.display)].join(" ").toLowerCase();
-          for (const alias of [family.display, family.name]) fontAliases.set(alias.toLowerCase(), family);
-        }
-        catalog = [...new Map(installed.map((f) => [f.display, f])).values()]
-          .sort((a, b) => collator.compare(a.display, b.display));
-        if (state) refreshHomeRibbon();
-        if (fontMenu.matches(":popover-open")) displayFonts();
-      }).catch(() => { $("notice").textContent = "无法读取字体列表"; });
+      // 首屏先取文稿，字体枚举不占用文稿读取的请求队列。
+      window.addEventListener("aaw:first-slide", () => {
+        void cmd({ op: "fontFamilies" }).then(({ fonts, installed, recent }) => {
+          referenced = fonts;
+          recentFonts = recent;
+          for (const family of installed) {
+            family.search = [family.name, family.display, initials(family.display)].join(" ").toLowerCase();
+            for (const alias of [family.display, family.name]) fontAliases.set(alias.toLowerCase(), family);
+          }
+          catalog = [...new Map(installed.map((f) => [f.display, f])).values()]
+            .sort((a, b) => collator.compare(a.display, b.display));
+          if (state) refreshHomeRibbon();
+          if (fontMenu.matches(":popover-open")) displayFonts();
+        }).catch(() => { $("notice").textContent = "无法读取字体列表"; });
+      }, { once: true });
       fontMenu.addEventListener("beforetoggle", (event) => {
         if (event.newState === "open") displayFonts();
         else { stopFontPreviews(); query = ""; }
