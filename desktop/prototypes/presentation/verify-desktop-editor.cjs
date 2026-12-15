@@ -34,11 +34,11 @@ async function main() {
   };
   // 性能宿主沿用 Desktop 的界面字体和文件入口，文稿服务与编辑器仍只在点击后加载。
   const fileEntry = historyPerf ? `<style>
-      body, textarea, button { font: 14px system-ui, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
+      body, textarea, button { font: 14px "Segoe UI", "Microsoft YaHei", sans-serif; }
       header { display: flex; gap: 8px; align-items: center; }
       strong { font-weight: 600; }
     </style>
-    <header><strong>项目文件</strong><span>sample.pptx</span><button id="open">打开演示文稿</button></header>` : "";
+    <header><strong>AAW 项目文件</strong><span>汇报文稿.pptx</span><button id="open">打开演示文稿</button></header>` : "";
   const host = http.createServer((req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(`<textarea id="composer"></textarea>
@@ -82,7 +82,17 @@ async function main() {
   const viewport = { width: 1350, height: 890 };
   const prepared = historyPerf ? await browser.newPage({ viewport }) : null;
   let startedAt;
+  let trace;
+  const slow = [];
   if (prepared) {
+    trace = await prepared.context().newCDPSession(prepared);
+    trace.on("Tracing.dataCollected", ({value}) => {
+      for (const {name, dur} of value) {
+        if (dur > 4000 && /font|layout|style|text|sync|wait|shape|measure|parse|glyph/i.test(name))
+          slow.push([name, Math.round(dur / 1000)]);
+      }
+    });
+    await trace.send("Tracing.start", {categories: "devtools.timeline,blink,fonts,ipc,base,mojom,disabled-by-default-fonts"});
     await prepared.addInitScript(historyPerf.observeOpening);
     await prepared.goto(origin);
     await prepared.evaluate(() => document.fonts.ready);
@@ -144,6 +154,10 @@ async function main() {
       const {firstPaintAt, editorReadyAt} = await historyPerf.openingTimes(frame);
       const firstPaintMs = firstPaintAt - startedAt;
       const editorReadyMs = editorReadyAt - startedAt;
+      const traced = once(trace, "Tracing.tracingComplete");
+      await trace.send("Tracing.end");
+      await traced;
+      console.log("Opening tasks", JSON.stringify(slow.slice(0, 60)));
       await historyPerf.verifyHistory(frame, history, {serviceMs, firstPaintMs, editorReadyMs});
       assert.equal(digest(), initial);
       return;
