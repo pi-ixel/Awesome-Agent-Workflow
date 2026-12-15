@@ -478,16 +478,27 @@ async function serve(request, response) {
     });
   if (method === "GET" && action === "message") {
     const before = url.searchParams.get("before");
-    const end = before
-      ? session.messages.findIndex((m) => m.info.id === before)
-      : session.messages.length;
-    if (end < 0) return reply(false, 400);
-    return reply(
-      session.messages.slice(
-        Math.max(0, end - Number(url.searchParams.get("limit") || 100)),
-        end,
-      ),
+    const limit = Number(
+      url.searchParams.get("limit") ?? session.messages.length,
     );
+    if (!Number.isSafeInteger(limit) || limit < 0) return reply(false, 400);
+    const end =
+      before === null
+        ? session.messages.length
+        : session.messages.findIndex((m) => m.info.id === before);
+    // 真实服务对未知的 before 返回 200 空页，不返回 400。
+    const start = Math.max(0, end - limit);
+    const data = end > 0 ? session.messages.slice(start, end) : [];
+    return reply({
+      data,
+      cursor: {
+        previous: data.length && start > 0 ? data[0].info.id : null,
+        next:
+          data.length && end < session.messages.length
+            ? data.at(-1).info.id
+            : null,
+      },
+    });
   }
   if (method === "POST" && action === "abort") {
     for (const pending of [scope.permissions, scope.questions])

@@ -89,6 +89,8 @@ function fileDiff(value: unknown): SessionFileDiff[] {
   });
 }
 
+export type SessionEdit = "summarize" | "revert";
+
 type Scope = {
   directory: string;
   sessionID: string;
@@ -96,7 +98,7 @@ type Scope = {
   assertCurrent: () => void;
   allowsCommand: (name: string) => boolean;
   runCommand: SessionExtensions["command"];
-  write: (action: () => Promise<void>) => Promise<void>;
+  write: (action: () => Promise<SessionEdit>) => Promise<void>;
 };
 
 /** 仅暴露明确定义的会话操作，调用参数不能带入其他会话或应用配置。 */
@@ -184,6 +186,7 @@ export function sessionExtensions(
           );
         if (ok !== true)
           throw new RuntimeDispatchError("unknown", recoveryError);
+        return "summarize";
       });
     },
     revert: async (input) => {
@@ -209,6 +212,7 @@ export function sessionExtensions(
           (input.partId && target.partID !== input.partId)
         )
           throw new RuntimeDispatchError("unknown", recoveryError);
+        return "revert";
       });
     },
   };

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { sdkMessagePage } from "../../../helpers/sdkMessagePage.ts";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { prepareSessionRecovery } from "../../../../src/plugins/host/service.ts";
 import { createProjectForeground } from "../../../../src/plugins/project/conversation/foreground.ts";
@@ -511,6 +512,7 @@ it("选择 SDK 时由 SDK 插件恢复已登记的历史，不重复新建", asy
   const request = vi.fn<CodeAgentSdkConnection["request"]>((method) => {
     if (method === "session.get")
       return Promise.resolve({ id: sessionId, directory: workspacePath });
+    if (method === "session.messages") return Promise.resolve(sdkMessagePage());
     if (method === "session.status")
       return Promise.resolve({ [sessionId]: { type: "idle" } });
     return Promise.resolve([]);
@@ -583,6 +585,7 @@ it("SDK 独占恢复旧 ACP 会话，404 保留标题与草稿，再次打开沿
       return Promise.reject(new Error("SDK_REJECTED CodeAgent HTTP 404"));
     if (method === "session.get")
       return Promise.resolve({ id: sessionId, directory: workspacePath });
+    if (method === "session.messages") return Promise.resolve(sdkMessagePage());
     if (method === "session.status")
       return Promise.resolve({ [sessionId]: { type: "idle" } });
     return Promise.resolve([]);

@@ -1,3 +1,4 @@
+import { sdkMessagePage } from "../../../helpers/sdkMessagePage.ts";
 import {
   act,
   cleanup,
@@ -36,6 +37,7 @@ const files = [
 async function setup(overrides: Record<string, () => unknown> = {}) {
   const responses: Record<string, () => unknown> = {
     "session.get": () => ({ id: "s", directory }),
+    "session.messages": () => sdkMessagePage(),
     "session.status": () => ({ s: { type: "idle" } }),
     "session.context": () => budget,
     "session.diff": () => files,

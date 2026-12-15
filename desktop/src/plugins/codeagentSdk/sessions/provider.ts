@@ -1,4 +1,5 @@
 import { declarations } from "./operations.ts";
+import { MessagePageError, readMessagePage } from "./messagePage.ts";
 import type { Context } from "cordis";
 import { createLogger } from "../../../shared/logging/logger.ts";
 import {
@@ -279,31 +280,18 @@ export function createSdkProvider(
       )
         throw new Error("原会话身份或目录不一致");
       // 仅读取末页，不能在探测时派发审批、订阅前台事件或创建记录。
-      const tail = await transport.request("session.messages", {
+      const { data: tail } = await readMessagePage(transport, {
         ...params,
         limit: 10,
       });
-      if (
-        !Array.isArray(tail) ||
-        (hasMessages && !tail.length) ||
-        tail.some((entry: unknown) => {
-          const message = asRecord(asRecord(entry)?.info);
-          return message?.sessionID !== sessionId || !asString(message.id);
-        })
-      )
-        throw new Error("原会话消息未能核实");
+      if ((hasMessages || expected) && !tail.length)
+        throw new MessagePageError("原会话有消息，但 SDK 返回了空记录");
       if (expected) {
         let actual = "";
-        for (const row of tail as unknown[]) {
-          const entry = asRecord(row);
-          if (
-            asRecord(entry?.info)?.role !== "assistant" ||
-            !Array.isArray(entry?.parts)
-          )
-            continue;
-          for (const part of entry.parts as unknown[]) {
-            const content = asRecord(part);
-            if (content?.type === "text")
+        for (const entry of tail) {
+          if (entry.info.role !== "assistant") continue;
+          for (const content of entry.parts) {
+            if (content.type === "text")
               actual = replyTail(asString(content.text) ?? "", actual);
           }
         }

@@ -1,5 +1,5 @@
 import { minimalOperations } from "../helpers/limitedRuntime.ts";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { expect, it } from "vitest";
 import { createRuntime } from "../../src/plugins/agentRuntime/core/registry.ts";
 import type { RuntimeService } from "../../src/plugins/agentRuntime/service.ts";
@@ -86,6 +86,52 @@ it("启动与用户级存储共用 CodeAgent 目录规则，代理和证书只�
   expect(launcher).not.toMatch(/env::(?:set_var|remove_var)/);
   expect(launcher).toContain("configure_child(&mut command");
   expect(launcher.match(/\.spawn\(\)/g)).toHaveLength(1);
+});
+
+it("只有消息页适配器可以请求 session.messages，切换、回放及原生验收不能另行解包", () => {
+  const owners = (root: string, files: RegExp) =>
+    readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => files.test(file))
+      .flatMap((file) => {
+        const source = readFileSync(root + "/" + file, "utf8");
+        return Array.from(source.matchAll(/["'`]session\.messages["'`]/g), () =>
+          file.replaceAll("\\", "/"),
+        );
+      })
+      .sort();
+  // 每个文件只能出现一次。传输层仅将消息读取列为可重连重试的只读请求。
+  expect(owners("src", /\.[cm]?[jt]sx?$/)).toEqual([
+    "plugins/codeagentSdk/sessions/messagePage.ts",
+    "plugins/codeagentSdk/sessions/transport.ts",
+  ]);
+  expect(owners("src-tauri/src/codeagent_sdk", /\.rs$/)).toEqual([
+    "routes.rs",
+    "tests.rs",
+    "verification/message_pages.rs",
+  ]);
+});
+
+it("仅消息页使用 data 与 cursor，审批、问答和会话列表仍要求数组", async () => {
+  const { rows } =
+    await import("../../src/plugins/codeagentSdk/sessions/sessionMessages.ts");
+  const { readMessagePage } =
+    await import("../../src/plugins/codeagentSdk/sessions/messagePage.ts");
+  const page = { data: [], cursor: { previous: null, next: null } };
+  expect(() => rows(page)).toThrow("列表格式无效");
+  expect(rows([])).toEqual([]);
+  const params = { directory: "/p", sessionID: "s", limit: 10 };
+  const transport = (response: unknown) => ({
+    request: () => Promise.resolve(response),
+    subscribe: () => {
+      throw new Error("读取消息不能建立订阅");
+    },
+  });
+  await expect(readMessagePage(transport(page), params)).resolves.toMatchObject(
+    { data: [] },
+  );
+  await expect(readMessagePage(transport([]), params)).rejects.toThrow(
+    "格式不兼容",
+  );
 });
 
 it("SDK 草稿预读仅允许查询模型与命令，不得建立会话或派发消息", async () => {

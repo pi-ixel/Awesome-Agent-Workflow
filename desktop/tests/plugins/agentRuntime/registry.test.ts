@@ -1,3 +1,4 @@
+import { sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
 import { mutableProjectForeground } from "../../helpers/foreground.ts";
 import {
   draftScopeKey,
@@ -676,7 +677,7 @@ it("定时任务预备 ACP 期间切换 SDK，释放旧通道后只通过 SDK �
   }
 });
 
-it.each(["目录错误", "会话不存在", "消息串线"])(
+it.each(["目录错误", "会话不存在", "消息串线", "旧数组", "游标缺失"])(
   "切换前核验当前会话失败保留原连接和选择 · %s",
   async (fault) => {
     const { runtime, request } = start("acp");
@@ -691,6 +692,12 @@ it.each(["目录错误", "会话不存在", "消息串线"])(
       await sessions.openSession(path, { forceNew: true });
       const selection = agentRuntime.protocol.selection;
       const commit = vi.fn();
+      const draft = draftScopeKey(
+        path,
+        "same-session",
+        sessions.catalog.getState().agentKey!,
+      );
+      writeDraft(draft, "待发送");
       request.mockImplementation((method, params) => {
         if (fault === "会话不存在") return Promise.reject(new Error("404"));
         if (method === "session.get")
@@ -698,17 +705,31 @@ it.each(["目录错误", "会话不存在", "消息串线"])(
             id: params.sessionID,
             directory: fault === "目录错误" ? "D:/wrong" : path,
           });
-        return Promise.resolve([
-          { info: { id: "other", sessionID: "other-session" } },
-        ]);
+        if (fault === "旧数组") return Promise.resolve([]);
+        if (fault === "游标缺失") return Promise.resolve({ data: [] });
+        return Promise.resolve(
+          sdkMessagePage([
+            {
+              info: { id: "other", sessionID: "other-session", role: "user" },
+              parts: [],
+            },
+          ]),
+        );
       });
       await expect(
         sessions.switchAgent("codeagent", undefined, {
           runtimeId: "sdk",
           commit,
         }),
-      ).rejects.toThrow("当前会话");
+      ).rejects.toThrow(
+        fault === "消息串线"
+          ? /消息不属于当前会话/
+          : fault === "旧数组" || fault === "游标缺失"
+            ? /消息接口格式不兼容/
+            : /当前会话/,
+      );
       expect(commit).not.toHaveBeenCalled();
+      expect(readDraft(draft)).toBe("待发送");
       expect(agentRuntime.protocol.selection).toBe(selection);
       expect(sessions.runtimeDebugSnapshot()).toMatchObject([
         { sessionId: "same-session", isAgentRunning: false },
@@ -821,23 +842,28 @@ it("同一个 ID 和目录也要核对原回复，双向拒绝串线，重试回
   const { runtime, request } = start("acp");
   const path = "D:/round-trip";
   let mismatch = true;
+  let isEmptyPage = true;
   const id = "same-session";
   const question = "记住这个编号 ABC";
   const answer = "编号已记录 ABC";
   const reply = () => (mismatch ? "这个会话里是另一份记录" : answer);
   const original = request.getMockImplementation()!;
   request.mockImplementation((method, params) => {
+    if (method === "session.messages" && isEmptyPage)
+      return Promise.resolve(sdkMessagePage());
     if (method === "session.messages")
-      return Promise.resolve([
-        {
-          info: { id: "usr", sessionID: id, role: "user" },
-          parts: [{ id: "p1", type: "text", text: question }],
-        },
-        {
-          info: { id: "ans", sessionID: id, role: "assistant" },
-          parts: [{ id: "p2", type: "text", text: reply() }],
-        },
-      ]);
+      return Promise.resolve(
+        sdkMessagePage([
+          {
+            info: { id: "usr", sessionID: id, role: "user" },
+            parts: [{ id: "p1", type: "text", text: question }],
+          },
+          {
+            info: { id: "ans", sessionID: id, role: "assistant" },
+            parts: [{ id: "p2", type: "text", text: reply() }],
+          },
+        ]),
+      );
     return original(method, params);
   });
   try {
@@ -883,6 +909,12 @@ it("同一个 ID 和目录也要核对原回复，双向拒绝串线，重试回
           runtimeId: mode,
           commit,
         });
+      if (mode === "sdk") {
+        await expect(select()).rejects.toThrow("原会话有消息");
+        expect(commit).not.toHaveBeenCalled();
+        expect(hasReply()).toBe(true);
+        isEmptyPage = false;
+      }
       mismatch = true;
       await expect(select()).rejects.toThrow("当前会话");
       expect(commit).not.toHaveBeenCalled();

@@ -128,6 +128,10 @@ flowchart TD
 
 共 55 个 HTTP 操作（含两个 SSE 流）和 5 个 Launcher 方法。链接指向对应原文。表中列出的路径是文档相对路径，Launcher 是 SDK 辅助方法。Rust 复现所需行为，五个方法共用服务生命周期逻辑。管理类操作需要显式触发。接口评估范围与默认开放范围分开。
 
+消息接口遵循 [CodeAgent 1.2616.01 实测结果](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/733#issuecomment-7723776699)。切换前核验和历史回放都由 [消息页解析](../../src/plugins/codeagentSdk/sessions/messagePage.ts) 读取 `{ data, cursor: { previous, next } }`，拒绝旧数组。会话列表、审批和提问仍返回数组。
+
+切换前只核对最近 10 条消息。历史回放每页最多 100 条，从最新一页开始，把 `cursor.previous` 作为下一次的 `before`，直到它为 `null`。短页仍可能有更早的消息。各页按消息 ID 去重后按时间正序回放。如果游标失效导致中途返回 HTTP 200 空页、游标重复或消息属于其他会话，保留已有历史并提示重试。
+
 | 序号 | SDK 接口及依据                                                                                                             | 方法与路径                               | Desktop 用法和验收重点                                        |
 | ---- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------- |
 | 1    | [`global.health`](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/704)                                            | `GET /global/health`                     | 服务健康与版本，健康不等于会话可用                            |
@@ -140,7 +144,7 @@ flowchart TD
 | 8    | [`session.update`](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/704#issuecomment-7684473766)                   | `PATCH /session/{sessionID}`             | 修改标题等元数据，手动标题优先                                |
 | 9    | [`session.delete`](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/704#issuecomment-7684473766)                   | `DELETE /session/{sessionID}`            | 仅显式删除经确认的原生会话，关闭标签不调用                    |
 | 10   | [`session.status`](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/704#issuecomment-7684473766)                   | `GET /session/status`                    | 恢复时核对 busy、idle、retry，不能单独判定某轮成功            |
-| 11   | [`session.messages`](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/704#issuecomment-7684473766)                 | `GET /session/{sessionID}/message`       | 按 before、limit 分页恢复消息和工具片段                       |
+| 11   | [`session.messages`](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/733#issuecomment-7723776699)                 | `GET /session/{sessionID}/message`       | 按 before、limit 分页恢复消息和工具片段                       |
 | 12   | [`session.promptAsync`](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/704#issuecomment-7684473766)              | `POST /session/{sessionID}/prompt_async` | 流式发送，204 后继续等待轮次终态                              |
 | 13   | [`session.abort`](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/704#issuecomment-7684473766)                    | `POST /session/{sessionID}/abort`        | 仅停止指定会话，保留已执行工具结果                            |
 | 14   | [`session.command`](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/704#issuecomment-7684473766)                  | `POST /session/{sessionID}/command`      | 派发已发现的斜杠命令，结果未知不重发                          |

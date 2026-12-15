@@ -1,3 +1,4 @@
+import { sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
 import { SdkSession } from "../../../src/plugins/codeagentSdk/sessions/session.ts";
@@ -48,7 +49,7 @@ async function fixture(status = "busy", losesReceipt = false) {
               field: "text",
             });
           }
-          return [
+          return sdkMessagePage([
             {
               info: {
                 id: "m",
@@ -59,7 +60,7 @@ async function fixture(status = "busy", losesReceipt = false) {
               },
               parts: [{ type: "text", id: "p", text: "你好" }],
             },
-          ];
+          ]);
         }
         case "permission.list":
           return [

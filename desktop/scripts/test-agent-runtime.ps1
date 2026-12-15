@@ -70,7 +70,7 @@ try {
     $report.localChanges = [bool](git status --porcelain -- .)
     $report.contract = '失败'
     Write-Host '正在执行能力契约、会话切换和恢复回归…'
-    & npm.cmd test -- tests/plugins/agentRuntime tests/plugins/codeagentSdk tests/plugins/project/sessions/runtimeSource.test.ts tests/architecture/runtimeCapabilityCoverage.test.ts tests/architecture/cordisArchitecture.test.ts --no-fsModuleCache --testTimeout=60000 --hookTimeout=30000 --maxWorkers=2 *> $null
+    & npm.cmd test -- tests/plugins/agentRuntime tests/plugins/codeagentSdk tests/plugins/project/sessions/runtimeSource.test.ts tests/architecture/codeagentSdkBoundary.test.ts tests/architecture/runtimeCapabilityCoverage.test.ts tests/architecture/cordisArchitecture.test.ts --no-fsModuleCache --testTimeout=60000 --hookTimeout=30000 --maxWorkers=2 *> $null
     if ($LASTEXITCODE -ne 0) { throw '接入层回归未通过。' }
     $report.contract = '通过'
     $report.nativeMock = '失败'
@@ -96,6 +96,8 @@ try {
         if ($LASTEXITCODE -ne 0 -or !($lines -match '^test result: ok\. 1 passed;')) {
             $reason = '请确认安装、隔离环境登录和模型权限'
             if ($lines -match '未声明恢复能力') { $reason = '当前 ACP 版本没有声明恢复能力' }
+            elseif ($lines -match '消息接口格式不兼容') { $reason = 'SDK 消息接口格式不兼容，需要包含 data 和 cursor 的响应' }
+            elseif ($lines -match '消息分页') { $reason = 'SDK 消息分页未通过，请检查会话归属、游标和消息顺序' }
             elseif ($lines -match '历史标记丢失或重复') { $reason = '原会话没有完整回放或历史重复' }
             elseif ($lines -match '续聊未能回忆上一轮标记') { $reason = '切换后回复未包含上一轮随机标记' }
             elseif ($lines -match '身份或目录不一致') { $reason = '原会话身份或目录不一致' }
@@ -103,7 +105,7 @@ try {
             $report.realCodeAgent = $reason
             throw "双向续聊未通过。$reason"
         }
-        $report.realCodeAgent = 'ACP → SDK → ACP 与 SDK → ACP → SDK 均通过，原 ID、历史和跨协议上下文已核验'
+        $report.realCodeAgent = 'ACP → SDK → ACP 与 SDK → ACP → SDK 均通过，原 ID、分页游标、历史和跨协议上下文已核验'
     }
 } finally {
     foreach ($name in $names) {
