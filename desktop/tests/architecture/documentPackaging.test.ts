@@ -158,7 +158,18 @@ it("表格边框与全字替换由 CLI 和编辑器共用 Rust 写入规则", ()
   const table = source("pptx/table.rs");
   expect(tools).toContain("if (count < max)");
   expect(tools).not.toMatch(/count === max \? whole|recolorBorders|kind:\s*"setBorder(?:Paint|Stroke)"/);
-  expect(tools).toContain("context.apply(borderRequest(tool, context.area, range))");
+  expect(tools).toContain('borderRequest(tool, context.area, range), mode: "range"');
+  const pen = tools.slice(tools.indexOf("function tablePenControls("), tools.indexOf("function tableFrameControls("));
+  expect(pen).toContain('kind: "setBorders", mode: key, range: "all"');
+  expect(pen).not.toContain("borderTool = {");
+  expect(tools).not.toContain("paint.popoverTargetElement");
+  expect(tools.match(/strokePicker\(context, tool\.(?:width|dash)\)/g)).toHaveLength(4);
+  expect(table).toContain("enum BorderMode");
+  // 画布和属性写入必须按同一规则解析相邻格共用的边。
+  const range = table.slice(table.indexOf("fn range_borders("), table.indexOf("pub(crate) fn edit_table("));
+  const render = table.slice(table.indexOf("fn shared_borders("), table.indexOf("fn visible_border("));
+  for (const consumer of [range, render]) expect(consumer).toContain("shared_border_style(");
+  expect(source("main.rs")).toContain("color/width/dash");
   expect(tools).toContain("borderRequest(tool, area, sides[edge])");
   expect(tools).toContain("lines.before(layer)");
   expect(table).toContain("range_borders(table,");

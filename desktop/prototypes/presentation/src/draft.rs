@@ -1831,11 +1831,15 @@ impl Draft {
             }
             operation => operation,
         };
+        let borders = matches!(operation, crate::pptx::TableOp::SetBorders { .. });
         let before = TableContents::capture(table)?;
         let next = crate::pptx::edit_table(table, operation, &self.bullet_assets, &|run, style| {
             let paints = self.run_paints(id, &style)?;
             text_flow::apply_run_style(run, style, &paints)
         })?;
+        if borders && next.layout() == table.layout() {
+            return Ok(());
+        }
         let mut values = Vec::new();
         if table.bounds != next.bounds {
             let [x, y, w, h] = next.bounds;

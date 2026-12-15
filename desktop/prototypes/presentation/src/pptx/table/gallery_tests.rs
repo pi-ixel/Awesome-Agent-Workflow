@@ -129,6 +129,86 @@ fn style_gallery_preserves_direct_formats_and_resolves_no_fill() -> Result<()> {
 }
 
 #[test]
+fn border_properties_preserve_mixed_strokes_and_missing_edges() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("属性独立.pptx");
+    let mut draft = Draft::create(&path)?;
+    let id = draft.insert_table(
+        0, 0, None,
+        TableSpec { rows: Some(2), cols: Some(2), style_id: Some(GRID.into()), ..Default::default() },
+        "用户",
+    )?;
+    let apply = |draft: &mut Draft, range: &str, mode: &str, color: &str, width: f64, dash: &str| {
+        let op = serde_json::from_value(serde_json::json!({
+            "kind":"setBorders","area":[1,1,1,1],"range":range,"mode":mode,
+            "color":color,"widthPt":width,"dash":dash
+        }))?;
+        draft.change_table(&id, draft.table(&id)?.structure_version, op, "用户")
+    };
+    // 相邻格仅一侧有显式无框线，另一侧的主题线不能在修改属性时重新出现。
+    draft.change_table(
+        &id,
+        draft.table(&id)?.structure_version,
+        TableOp::SetBorderPaint {
+            row: 1, col: 2, side: TableBorderSide::Left, paint: Some(Paint::default()),
+        },
+        "用户",
+    )?;
+    let hidden_rev = draft.rev;
+    for mode in ["color", "width", "dash"] {
+        apply(&mut draft, "right", mode, "#FF0000", 6., "dot")?;
+    }
+    assert_eq!(draft.rev, hidden_rev);
+    apply(&mut draft, "none", "range", "#123456", 1., "solid")?;
+    let rev = draft.rev;
+    for mode in ["color", "width", "dash"] {
+        apply(&mut draft, "all", mode, "#FF0000", 6., "dot")?;
+    }
+    assert_eq!(draft.rev, rev);
+    apply(&mut draft, "top", "paint", "#113355", 3., "solid")?;
+    apply(&mut draft, "bottom", "paint", "#668822", 0.75, "lgDash")?;
+    apply(&mut draft, "all", "color", "#FF0000", 6., "dot")?;
+    use TableBorderSide::{Top, Bottom, Left, Right};
+    let check = |table: &Table| {
+        let cell = table.rows[0][0].cell.as_ref().unwrap();
+        assert_eq!(cell.border_strokes.len(), 2);
+        assert_eq!(cell.border_strokes[&Top].width, 4.);
+        assert_eq!(cell.border_strokes[&Top].dash, LineDash::Solid);
+        assert_eq!(cell.border_strokes[&Bottom].width, 1.);
+        assert_eq!(cell.border_strokes[&Bottom].dash, LineDash::LgDash);
+        assert_eq!(cell.border_colors[&Top].0, "#FF0000");
+        assert_eq!(cell.border_colors[&Bottom].0, "#FF0000");
+        assert_eq!(table.rows[1][0].cell.as_ref().unwrap().border_colors[&Top].0, "#FF0000");
+    };
+    check(draft.table(&id)?);
+    apply(&mut draft, "all", "width", "#000000", 1.5, "solid")?;
+    let cell = draft.table(&id)?.rows[0][0].cell.as_ref().unwrap();
+    assert_eq!(cell.border_strokes[&Bottom].width, 2.);
+    assert_eq!(cell.border_strokes[&Bottom].dash, LineDash::LgDash);
+    assert_eq!(cell.border_colors[&Bottom].0, "#FF0000");
+    apply(&mut draft, "all", "dash", "#000000", 6., "dot")?;
+    let cell = draft.table(&id)?.rows[0][0].cell.as_ref().unwrap();
+    assert_eq!(cell.border_strokes[&Top].width, 2.);
+    assert_eq!(cell.border_strokes[&Top].dash, LineDash::Dot);
+    assert_eq!(cell.border_colors[&Top].0, "#FF0000");
+    apply(&mut draft, "all", "range", "#114488", 3., "dash")?;
+    let cell = draft.table(&id)?.rows[0][0].cell.as_ref().unwrap();
+    for side in [Top, Bottom, Left, Right] {
+        let color = if matches!(side, Left | Right) { "#114488" } else { "#FF0000" };
+        assert_eq!(cell.border_colors[&side].0, color);
+        assert_eq!(cell.border_strokes[&side].width, 4.);
+        assert_eq!(cell.border_strokes[&side].dash, LineDash::Dash);
+    }
+    for batch in (draft.rev - 2..=draft.rev).rev() {
+        draft.undo(batch, false)?;
+    }
+    check(draft.table(&id)?);
+    draft.save()?;
+    check(Draft::open(&path)?.table(&id)?);
+    Ok(())
+}
+
+#[test]
 fn range_borders_only_touch_selected_segments_after_reopen() -> Result<()> {
     for horizontal in [false, true] {
         let dir = tempfile::tempdir()?;

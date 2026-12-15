@@ -126,12 +126,13 @@ pub(crate) enum TableOp {
         area: [usize; 4],
         range: BorderRange,
         #[serde(default)]
+        mode: BorderMode,
+        #[serde(default)]
         erase: bool,
         color: Option<String>,
         #[serde(rename = "widthPt")]
         width_pt: Option<f64>,
-        #[serde(default)]
-        dash: LineDash,
+        dash: Option<LineDash>,
     },
     SetBorderGradient {
         row: usize,
@@ -490,6 +491,18 @@ pub(crate) enum BorderRange {
     None,
 }
 
+// 省略 mode 时保留 CLI 及手绘边框的完整画笔语义。
+#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum BorderMode {
+    #[default]
+    Paint,
+    Range,
+    Color,
+    Width,
+    Dash,
+}
+
 // CLI 和画布共用同一份网格。相邻合并格只有整条边都落在选区时才可以同步。
 fn range_borders(
     table: &Table,
@@ -498,8 +511,15 @@ fn range_borders(
     erase: bool,
     color: Option<String>,
     width_pt: Option<f64>,
-    dash: LineDash,
-) -> Result<TableOp> {
+    dash: Option<LineDash>,
+    mode: BorderMode,
+) -> Result<Vec<TableOp>> {
+    let existing = matches!(mode, BorderMode::Color | BorderMode::Width | BorderMode::Dash);
+    ensure!(!existing || (!erase && range != BorderRange::None), "单项修改不能清除框线");
+    ensure!(mode != BorderMode::Color || color.is_some(), "请指定 color");
+    ensure!(mode != BorderMode::Width || width_pt.is_some(), "请指定 widthPt");
+    ensure!(mode != BorderMode::Dash || dash.is_some(), "请指定 dash");
+    let dash = dash.unwrap_or_default();
     let [row, col, rows, cols] = area;
     let h = table.rows.len();
     let w = table.rows[0].len();
@@ -528,7 +548,11 @@ fn range_borders(
             if [r, c] != [y, x] {
                 continue;
             }
-            // 斜线属于合并后的单元格本身，不与邻格共享。
+            // 属性编辑也覆盖已有斜线；添加“所有框线”不会新画斜线。
+            if existing && range == BorderRange::All {
+                edges.insert((4, y, x));
+                edges.insert((5, y, x));
+            }
             if matches!(range, BorderRange::DiagonalDown | BorderRange::None) {
                 edges.insert((4, y, x));
             }
@@ -597,37 +621,55 @@ fn range_borders(
         opacity: 1.,
         ..Default::default()
     };
-    let stroke = BorderStrokeEdit {
-        width: Some(width_pt.unwrap_or(0.75) / 0.75),
-        dash: Some(dash),
-        cap: Some(if dash == LineDash::SysDot {
-            LineCap::Round
-        } else {
-            LineCap::Flat
-        }),
-        compound: Some(LineCompound::Single),
-    };
+    let grid = &table.native.as_ref().context("缺少表格边框")?.grid.borders;
     let mut edits = Vec::new();
     let mut strokes = Vec::new();
     for (i, y, x) in edges {
         let (row, col, side) = (y + 1, x + 1, TableBorderSide::ALL[i]);
-        edits.push(TableOp::SetBorderPaint {
-            row,
-            col,
-            side,
-            paint: Some(paint.clone()),
-        });
-        if !erase {
-            strokes.push(TableOp::SetBorderStroke {
-                row,
-                col,
-                side,
-                stroke: stroke.clone(),
-            });
+        let old = grid[y][x][i].as_ref().filter(|s| visible_border(s));
+        if existing {
+            let Some(style) = old else { continue };
+            if i < 4 {
+                let cell = table.rows[y][x].cell.as_ref().unwrap();
+                let (axis, segments) = match i {
+                    0 => (y, x..x + cell.col_span),
+                    1 => (x + cell.col_span, y..y + cell.row_span),
+                    2 => (y + cell.row_span, x..x + cell.col_span),
+                    _ => (x, y..y + cell.row_span),
+                };
+                if !segments.into_iter().any(|k| {
+                    shared_border_style(&table.rows, grid, &owners, i % 2 == 0, axis, k)
+                        .is_some_and(|shown| same_border_appearance(shown, style))
+                }) {
+                    continue;
+                }
+            }
         }
+        if erase || mode == BorderMode::Paint || mode == BorderMode::Color || old.is_none() {
+            let mut paint = paint.clone();
+            if mode == BorderMode::Color {
+                let style = old.unwrap();
+                if style.color == paint.color && style.gradient.is_none() {
+                    continue;
+                }
+                paint.opacity = style.opacity;
+            }
+            edits.push(TableOp::SetBorderPaint { row, col, side, paint: Some(paint) });
+        }
+        if erase || mode == BorderMode::Color {
+            continue;
+        }
+        let change_dash = mode != BorderMode::Width;
+        let stroke = BorderStrokeEdit {
+            width: (mode != BorderMode::Dash).then(|| width_pt.unwrap_or(0.75) / 0.75),
+            dash: change_dash.then_some(dash),
+            cap: change_dash.then_some(if dash == LineDash::SysDot { LineCap::Round } else { LineCap::Flat }),
+            compound: (mode == BorderMode::Paint || old.is_none()).then_some(LineCompound::Single),
+        };
+        strokes.push(TableOp::SetBorderStroke { row, col, side, stroke });
     }
     edits.extend(strokes);
-    Ok(TableOp::Batch { edits })
+    Ok(edits)
 }
 
 pub(crate) fn edit_table(
@@ -636,9 +678,12 @@ pub(crate) fn edit_table(
     bullet_assets: &std::collections::BTreeMap<String, MarkerImage>,
     format: &impl Fn(&mut TextRun, crate::document::RunStyle) -> Result<()>,
 ) -> Result<Table> {
-    if let TableOp::SetBorders {area, range, erase, color, width_pt, dash} = operation {
-        let edits = range_borders(table, area, range, erase, color, width_pt, dash)?;
-        return edit_table(table, edits, bullet_assets, format);
+    if let TableOp::SetBorders {area, range, erase, color, width_pt, dash, mode} = operation {
+        let edits = range_borders(table, area, range, erase, color, width_pt, dash, mode)?;
+        if edits.is_empty() {
+            return Ok(table.clone());
+        }
+        return edit_table(table, TableOp::Batch { edits }, bullet_assets, format);
     }
     // 各格属性可以共用 XML 坐标，同一格再次修改或结构变化时重新取坐标。
     let operation = if matches!(operation, TableOp::Style { .. }) && table.gallery_flags() != table.style_flags {
@@ -2233,6 +2278,52 @@ fn cell_owners(rows: &[Vec<Shape>]) -> Vec<Vec<Option<[usize; 2]>>> {
     owners
 }
 
+// 读写共用同一条共享边的优先级，避免改色把对侧明确隐藏的线重新画出来。
+fn shared_border_style<'a>(
+    rows: &[Vec<Shape>],
+    styles: &'a [Vec<[Option<TableBorderStyle>; 6]>],
+    owners: &[Vec<Option<[usize; 2]>>],
+    horizontal: bool,
+    axis: usize,
+    along: usize,
+) -> Option<&'a TableBorderStyle> {
+    let sides = if horizontal { [2, 0] } else { [1, 3] };
+    let cell_at = |index| {
+        let (r, c) = if horizontal {
+            (index, along)
+        } else {
+            (along, index)
+        };
+        owners.get(r)?.get(c).copied().flatten()
+    };
+    let left = axis.checked_sub(1).and_then(cell_at);
+    let right = cell_at(axis);
+    if left == right {
+        return None;
+    }
+    // 同优先级选更短的局部边，等长时合并延伸段让给对侧的起始格。
+    let segment_axis = usize::from(horizontal);
+    let left_continues = left.is_some_and(|p| p[segment_axis] < along);
+    let right_starts = right.is_some_and(|p| p[segment_axis] == along);
+    let mut candidates = [(left, sides[0]), (right, sides[1])];
+    let span = |[r,c]: [usize; 2]| {
+        let cell = rows[r][c].cell.as_ref().unwrap();
+        if horizontal { cell.col_span } else { cell.row_span }
+    };
+    if left.zip(right).is_some_and(|(l, r)| span(l) > span(r)
+        || (span(l) == span(r) && left_continues && right_starts)) {
+        candidates.swap(0, 1);
+    }
+    // 先按直接格式、区域样式、整表样式选择，再判定可见性，保留显式 noFill。
+    candidates
+        .into_iter()
+        .filter_map(|(cell, side)| {
+            let [r, c] = cell?;
+            styles[r][c][side].as_ref()
+        })
+        .min_by_key(|style| std::cmp::Reverse(style.priority))
+}
+
 fn shared_borders(
     rows: &[Vec<Shape>],
     styles: &[Vec<[Option<TableBorderStyle>; 6]>],
@@ -2241,44 +2332,11 @@ fn shared_borders(
 ) -> Vec<TableBorder> {
     let owners = cell_owners(rows);
     let mut borders: Vec<TableBorder> = Vec::new();
-    for (horizontal, axes, stops, sides) in [(true, ys, xs, [2, 0]), (false, xs, ys, [1, 3])] {
+    for (horizontal, axes, stops) in [(true, ys, xs), (false, xs, ys)] {
         for (axis, &at) in axes.iter().enumerate() {
             let mut previous = None::<usize>;
             for (along, pair) in stops.windows(2).enumerate() {
-                let cell_at = |index| {
-                    let (r, c) = if horizontal {
-                        (index, along)
-                    } else {
-                        (along, index)
-                    };
-                    owners.get(r)?.get(c).copied().flatten()
-                };
-                let left = axis.checked_sub(1).and_then(cell_at);
-                let right = cell_at(axis);
-                if left == right {
-                    continue;
-                }
-                // 同优先级选更短的局部边，等长时合并延伸段让给对侧的起始格。
-                let segment_axis = usize::from(horizontal);
-                let left_continues = left.is_some_and(|p| p[segment_axis] < along);
-                let right_starts = right.is_some_and(|p| p[segment_axis] == along);
-                let mut candidates = [(left, sides[0]), (right, sides[1])];
-                let span = |[r,c]: [usize; 2]| {
-                    let cell = rows[r][c].cell.as_ref().unwrap();
-                    if horizontal { cell.col_span } else { cell.row_span }
-                };
-                if left.zip(right).is_some_and(|(l, r)| span(l) > span(r)
-                    || (span(l) == span(r) && left_continues && right_starts)) {
-                    candidates.swap(0, 1);
-                }
-                // 先按直接格式、区域样式、整表样式选择，再判定可见性，保留显式 noFill。
-                let Some(style) = candidates
-                    .into_iter()
-                    .filter_map(|(cell, side)| {
-                        let [r, c] = cell?;
-                        styles[r][c][side].as_ref()
-                    })
-                    .min_by_key(|style| std::cmp::Reverse(style.priority))
+                let Some(style) = shared_border_style(rows, styles, &owners, horizontal, axis, along)
                     .filter(|style| visible_border(style))
                 else {
                     continue;
