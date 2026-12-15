@@ -78,11 +78,11 @@ it("检测和显式切换才使用草稿，两行的输入均不触发预热或�
     await protocol.prepare(adapter, key, {});
     const background = await protocol.openBackground!(adapter, {}, {});
     await protocol.release(background);
-    expect(open).toHaveBeenCalledExactlyOnceWith("sdk-stable", null);
+    expect(open).toHaveBeenCalledExactlyOnceWith("sdk-stable");
     const diagnostic = connection();
     open.mockResolvedValueOnce(diagnostic);
     await expect(agentRuntime.probe(adapter, {}, "sdk")).resolves.toBe("1.0");
-    expect(open).toHaveBeenLastCalledWith("sdk-new", null);
+    expect(open).toHaveBeenLastCalledWith("sdk-new");
     expect(diagnostic.close).toHaveBeenCalledOnce();
     const implicit = await protocol.prepareSwitch(adapter, {});
     await protocol.abortSwitch(implicit);
@@ -93,7 +93,7 @@ it("检测和显式切换才使用草稿，两行的输入均不触发预热或�
       undefined,
       "sdk",
     );
-    expect(open).toHaveBeenNthCalledWith(3, "sdk-new", null);
+    expect(open).toHaveBeenNthCalledWith(3, "sdk-new");
     await protocol.commitSwitch(explicit, () => sdk().runtime!.save("sdk"));
     protocol.setSelection(key, adapter.id);
     expect(sdk().appliedValue).toBe("sdk-new");
@@ -145,9 +145,9 @@ it("同路径重新应用从宿主获取新连接，旧连接在原会话全部�
     expect(replacement.request).toHaveBeenCalledTimes(2);
     expect(diagnostic.request).not.toHaveBeenCalled();
     expect(open.mock.calls).toEqual([
-      ["sdk-stable", null],
-      ["sdk-stable", null],
-      ["sdk-stable", null],
+      ["sdk-stable"],
+      ["sdk-stable"],
+      ["sdk-stable"],
     ]);
     await protocol.release(prior);
     expect(original.close).not.toHaveBeenCalled();
