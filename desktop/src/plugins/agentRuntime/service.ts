@@ -1,4 +1,3 @@
-export { replyTail, verifyReply } from "./core/historyCheck.ts";
 import type { Declarations } from "./core/capabilities.ts";
 import type { Activity } from "./core/domains.ts";
 export {

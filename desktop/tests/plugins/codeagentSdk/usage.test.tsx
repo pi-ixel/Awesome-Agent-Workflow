@@ -1,3 +1,4 @@
+import { TurnUsageBadge } from "../../../src/plugins/project/conversation/ui/TurnUsageBadge.tsx";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { SdkSession } from "../../../src/plugins/codeagentSdk/sessions/session.ts";
@@ -169,7 +170,8 @@ it.each([0, undefined])(
       const card = screen.getByRole("tooltip");
       expect(card).toHaveTextContent("本轮用量未知");
       expect(card).toHaveTextContent("仅此消息");
-      expect(card).toHaveTextContent("other/m");
+      expect(card).not.toHaveTextContent("other/m");
+      expect(card).toHaveTextContent("本轮总量待核实");
       expect(card).toHaveTextContent("输入87,815 tok");
       expect(card).toHaveTextContent("输出64 tok");
       expect(card).toHaveTextContent("缓存读取31,232 tok");
@@ -736,4 +738,25 @@ it("V09 · 分页重叠、合并消息和双向切换只按 ID 补缺项，旧 A
   } finally {
     await f.close();
   }
+});
+
+it("#747 七条不完整记录能逐条查看，真实零值保留，整轮与命中率不补算", () => {
+  const samples = Array.from({ length: 7 }, (_, i) => ({
+    scope: "message" as const,
+    messageId: "id" + i,
+    inputTokens: i,
+    modelId: "openai/GLM-5.3-CodeAgent",
+  }));
+  render(<TurnUsageBadge usage={{ samples }} />);
+  const button = screen.getByRole("button");
+  fireEvent.mouseEnter(button);
+  expect(screen.getByText(/已收到 7 条用量记录/)).toBeInTheDocument();
+  expect(screen.getByText("GLM-5.3-CodeAgent")).toBeInTheDocument();
+  expect(screen.queryByText("openai/GLM-5.3-CodeAgent")).toBeNull();
+  expect(screen.getByText("口径待核实")).toBeInTheDocument();
+  for (let i = 6; i >= 0; i--) {
+    expect(screen.getByText(i + " tok")).toBeInTheDocument();
+    fireEvent.click(button);
+  }
+  expect(screen.queryByText("21 tok")).toBeNull();
 });

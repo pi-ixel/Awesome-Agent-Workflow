@@ -5,7 +5,11 @@ import type { WorkbenchContributions } from "../../workbench/types.ts";
 import { UsageAgentFilter, UsageSettings } from "./UsageSettings.tsx";
 
 export function createUsageSettingsEntry(
-  agents: readonly { id: string; displayName: string }[],
+  agents: readonly {
+    id: string;
+    displayName: string;
+    runtimeStores?: readonly string[];
+  }[],
 ): WorkbenchContributions["settings"] {
   const filter = createStore(() => ({ agent: "" }));
   return {

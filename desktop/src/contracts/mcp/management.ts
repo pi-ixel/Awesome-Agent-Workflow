@@ -174,7 +174,7 @@ export interface NativeMcpHost {
 export interface McpManagementHost {
   readonly project?: ProjectMcpHost;
   native(provider: string): NativeMcpHost;
-  managedRead(agentId: string): Promise<ManagedMcpSnapshot>;
+  managedRead(agentId: string, workspace?: string): Promise<ManagedMcpSnapshot>;
   managedChange(
     agentId: string,
     revision: string,

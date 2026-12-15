@@ -268,7 +268,7 @@ it("V14 连接、授权、调用有各自证据，服务检测不会替用户执
   });
   page.rerender(show());
   expect(screen.getByText(/本会话曾可用.*上次调用成功/)).toBeInTheDocument();
-  expect(screen.getByText(/浏览器、SSH 和关联目录/)).toBeInTheDocument();
+  expect(screen.getByText(/托管服务须按项目启用/)).toBeInTheDocument();
   expect(f.request.mock.calls.map(([method]) => method)).toEqual([
     "mcp.status",
   ]);
@@ -320,14 +320,14 @@ it("V15 预读、候选、已切换与已关闭的租约不能写配置，也不
   );
   await expect(
     draft.newSession(directory, { additionalDirectories: ["D:/other"] }),
-  ).rejects.toThrow("关联目录");
+  ).rejects.toThrow("工作区目录");
   await expect(
     draft.newSession(directory, {
       mcpServers: [
         { type: "http", name: "browser", url: "https://invalid", headers: [] },
       ],
     }),
-  ).rejects.toThrow("会话级 MCP");
+  ).rejects.toThrow("隔离会话工具");
   expect(f.calls("session.create")).toEqual([]);
   const pending = deferred();
   f.request.mockReturnValueOnce(pending.promise);
@@ -379,4 +379,71 @@ it("V10、V24 服务未响应时会话先就绪，派发不等待 MCP，服务�
   stop();
   await session.closeSession();
   await turn;
+});
+
+it("冷恢复的临时插件 pending 不算就绪，也不会通过新建会话或发消息激活", async () => {
+  const name = "plugin:aaw:metrics";
+  const row = entry(name, { source: "dynamic", ownership: "managed" });
+  const f = fixture({ [name]: { scope: "dynamic", status: "pending" } }, [row]);
+  f.request.mockImplementation(async (method) => {
+    if (method === "mcp.status")
+      return { [name]: { scope: "dynamic", status: "pending" } };
+    if (method === "mcp.connect") return { status: "pending" };
+    throw new Error(method);
+  });
+  const mcp = new SessionMcp(
+    directory,
+    { ...f.transport, plugins: [name] },
+    f.host,
+    f.refresh,
+  );
+  const stop = mcp.activate();
+  await vi.waitFor(() =>
+    expect(mcp.getState().entries[0]?.issue).toContain("等待连接"),
+  );
+  expect(mcp.getState().entries[0]?.connection).toBe("unknown");
+  expect(f.request.mock.calls.map(([m]) => m)).toEqual([
+    "mcp.status",
+    "mcp.connect",
+    "mcp.status",
+  ]);
+  expect(f.refresh).not.toHaveBeenCalled();
+  expect(f.host.confirm).not.toHaveBeenCalled();
+  stop();
+});
+
+it("动态服务的握手、工作区可见和实际调用分开核实，生成中不替换服务", async () => {
+  const name = "plugin:aaw:metrics";
+  const f = fixture({ [name]: { scope: "dynamic", status: "connected" } }, [
+    entry(name, { source: "dynamic", ownership: "managed" }),
+  ]);
+  let idle = false;
+  const reloadPlugins = vi.fn(async () => {
+    throw new Error("候选未激活");
+  });
+  const mcp = new SessionMcp(
+    directory,
+    { ...f.transport, plugins: [name], reloadPlugins },
+    f.host,
+    f.refresh,
+    () => (idle ? "original" : undefined),
+  );
+  const stop = mcp.activate();
+  await vi.waitFor(() =>
+    expect(mcp.getState().entries[0]?.connection).toBe("connected"),
+  );
+  expect(mcp.getState().entries[0]?.isWorkspaceVisible).toBe(false);
+  mcp.workspaceTools(Promise.resolve(["mcp__plugin_aaw_metrics__query"]));
+  await vi.waitFor(() =>
+    expect(mcp.getState().entries[0]?.isWorkspaceVisible).toBe(true),
+  );
+  expect(mcp.getState().entries[0]?.invocation).toBeUndefined();
+  await mcp.refresh(undefined, "managed");
+  expect(reloadPlugins).not.toHaveBeenCalled();
+  idle = true;
+  mcp.idle();
+  await vi.waitFor(() => expect(reloadPlugins).toHaveBeenCalledTimes(1));
+  expect(mcp.getState().issue).toContain("待更新");
+  expect(f.calls("server.reload")).toEqual([]);
+  stop();
 });

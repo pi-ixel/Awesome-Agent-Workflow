@@ -167,8 +167,25 @@ pub(crate) fn source_lock(data: &Path, owner: &SessionIdentity) -> Result<(File,
 }
 
 pub(crate) fn mark_source_deleted(data: &Path, owner: &SessionIdentity) -> Result<(), String> {
+    if read_record::<Option<SessionIdentity>>(&source_marker(data,owner)?)?.as_ref()==Some(owner){return Ok(())}
     runtime_metadata(data, owner, "acp", true)?;
     write_record(&source_marker(data, owner)?, owner)
+}
+
+// SDK 必须同时核实原生身份和本机唯一归档项。只有明确回执才发布删除标记。
+pub(crate) fn sdk_archive(data:&Path,project:&str,id:&str)->Result<(SessionIdentity,PathBuf,PathBuf),String>{
+    let target=SessionIdentity::new("codeagent",project,Some(id)).ok_or("缺少会话归属")?;
+    let marker=source_marker(data,&target)?;
+    let pending=marker.with_extension("pending");
+    if let Some(done)=read_record::<Option<SessionIdentity>>(&marker)?{
+        if source(&done)!=source(&target){return Err("删除标记与目标不符".into())}
+        return Ok((done,marker,pending))
+    }
+    let owners=memberships(data,Some("codeagent"))?.into_iter().filter(|o|o.session_id==target.session_id).collect::<Vec<_>>();
+    let [owner]=owners.as_slice() else{return Err("会话归属存在冲突，已保留归档".into())};
+    let meta:SessionMetadata=read_record(&owner.directory(data).join("metadata.json"))?;
+    if source(owner)!=source(&target)||meta.archive.is_none(){return Err("请先核对项目并归档会话".into())}
+    Ok((owner.clone(),marker,pending))
 }
 
 // 文件删除器只认识 ACP 的目录布局。另一个窗口可能已经登记了 SDK 同名会话。
@@ -187,7 +204,7 @@ pub(crate) fn acp_deletion_lock(
     Ok(lock)
 }
 
-fn deleted(data: &Path, owner: &SessionIdentity) -> Result<bool, String> {
+pub(crate) fn deleted(data: &Path, owner: &SessionIdentity) -> Result<bool, String> {
     for marker in [
         source_marker(data, owner)?,
         owner
@@ -1018,6 +1035,30 @@ mod tests {
 
     fn owner(project: &str, id: &str) -> SessionIdentity {
         SessionIdentity::new("agent", project, Some(id)).unwrap()
+    }
+
+    #[test]
+    fn sdk_delete_requires_verified_archived_owner_and_receipt_blocks_late_writes() {
+        let temp=tempfile::tempdir().unwrap();
+        let data=temp.path();
+        let owner=SessionIdentity::new("codeagent","D:/project",Some("session")).unwrap();
+        let archive=||sdk_archive(data,"D:/project","session");
+        assert!(archive().is_err());
+        update(data,owner.clone(),None,"sdk").unwrap();
+        assert!(archive().is_err());
+        let row=Archive{title:"archived".into(),updated_at:None};
+        update(data,owner.clone(),Some(SessionChange::Archive(Some(row))),"sdk").unwrap();
+        assert!(sdk_archive(data,"D:/other","session").is_err());
+        let (target,marker,pending)=archive().unwrap();
+        assert_eq!(owner,target);
+        std::fs::create_dir_all(pending.parent().unwrap()).unwrap();
+        File::create_new(&pending).unwrap();
+        assert!(!deleted(data,&owner).unwrap());
+        assert!(File::create_new(&pending).is_err());
+        write_record(&marker,&target).unwrap();
+        assert!(deleted(data,&owner).unwrap());
+        assert!(update(data,owner,None,"sdk").is_err());
+        assert!(archive().is_ok());
     }
 
     #[test]

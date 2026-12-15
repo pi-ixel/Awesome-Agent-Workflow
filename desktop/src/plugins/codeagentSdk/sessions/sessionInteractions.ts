@@ -103,7 +103,9 @@ export class SessionInteractions {
     const id = asString(props.id);
     if (!id || this.isDisposed) return;
     const key = kind + ":" + id;
-    if (this.pending.has(key) || this.settled.has(key)) return;
+    if (this.settled.has(key)) return;
+    const previous = this.pending.get(key);
+    if (previous && JSON.stringify(previous) === JSON.stringify(props)) return;
     const reply = this.scope + key;
     if (this.replies.has(reply)) {
       this.warn("上次审批或答复结果未知，未自动重发。请核对会话状态。");
@@ -112,7 +114,12 @@ export class SessionInteractions {
     this.pending.set(key, props);
     void this.respond(kind, id, props)
       .then(async ([method, params]) => {
-        if (!this.pending.has(key) || this.replies.has(reply)) return;
+        if (
+          this.isDisposed ||
+          this.pending.get(key) !== props ||
+          this.replies.has(reply)
+        )
+          return;
         this.replies.add(reply);
         const ok = await this.transport.request(method, {
           directory: this.directory,
@@ -157,7 +164,18 @@ export class SessionInteractions {
             asString(props.title) ??
             asString(props.permission) ??
             "工具请求授权",
-          rawInput: { patterns: props.patterns, metadata: props.metadata },
+          sdkPermission: {
+            requestId,
+            sessionId: this.sessionId,
+            operation: props.permission,
+            callId: tool?.callID ?? props.callID,
+            targets: props.patterns,
+          },
+          rawInput: {
+            permission: props.permission,
+            patterns: props.patterns,
+            metadata: props.metadata,
+          },
         },
         permissionOptions,
       );

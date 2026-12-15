@@ -1,3 +1,4 @@
+import { verifyWorkspace } from "./workspace.ts";
 import {
   isRemoteProjectPath,
   pathKey,
@@ -91,6 +92,7 @@ export class SdkSession implements SessionPort {
   /** 来自会话、人工选择或上次主回复的模型优先于项目默认。 */
   private sessionModel: string | null = null;
   private manualModel = false;
+  private explicitSessionModel = false;
   private removedModel?: string;
   private readonly inventoryListeners = new Set<
     (kind: InventoryKind) => void
@@ -168,8 +170,22 @@ export class SdkSession implements SessionPort {
           this.transport,
           this.transport.projectMcp,
           () => {
-            if (this.sessionId) this.refreshInventory("tools");
+            if (this.sessionId) {
+              this.refreshInventory("tools");
+              if (this.transport.plugins?.length)
+                void this.readNames("tools").catch(() => {});
+            }
           },
+          () =>
+            this.isClosed ||
+            this.isOpening ||
+            this.turn ||
+            this.edit ||
+            this.isBusy ||
+            this.isCandidate ||
+            this.recovery
+              ? undefined
+              : (this.sessionId ?? undefined),
         )
       : undefined;
   }
@@ -189,7 +205,7 @@ export class SdkSession implements SessionPort {
   private recovery?: Promise<void>;
 
   constructor(
-    private readonly transport: SdkTransport,
+    private transport: SdkTransport,
     private readonly options: RuntimeSessionOptions = {},
     private isCandidate = false,
   ) {}
@@ -227,7 +243,7 @@ export class SdkSession implements SessionPort {
     if (!this.agentInfo) {
       const agentCapabilities = {
         loadSession: true,
-        sessionCapabilities: { list: {}, fork: {} },
+        sessionCapabilities: { list: {}, fork: {}, additionalDirectories: {} },
         promptCapabilities: { image: true },
       };
       await this.options.onCapabilitiesReady?.(agentCapabilities);
@@ -330,7 +346,6 @@ export class SdkSession implements SessionPort {
   prepareDraft(cwd: string, onModels: ModelsReady) {
     if (
       this.isClosed ||
-      this.options.mcpServers?.length ||
       isRemoteProjectPath(cwd) ||
       isRemoteProjectPath(this.options.project?.path ?? "")
     )
@@ -391,16 +406,41 @@ export class SdkSession implements SessionPort {
     if (this.turn || this.isOpening || this.recovery || this.edit)
       throw new Error("CodeAgent 会话正在使用");
     const directory = this.localDirectory(cwd);
+    const roots = options.additionalDirectories ?? [];
+    const servers = [
+      ...(this.options.mcpServers ?? []),
+      ...(options.mcpServers ?? []),
+    ];
     if (
-      this.options.mcpServers?.length ||
-      options.mcpServers?.length ||
-      options.additionalDirectories?.length
+      servers.length &&
+      !this.transport.forSession &&
+      !(method === "session.get" && this.forkParentId && this.transport.plugins)
     )
-      throw new Error("CodeAgent SDK 不支持会话级 MCP 或关联目录，请选择 ACP");
+      throw new Error("当前服务无法隔离会话工具");
     this.isOpening = true;
     try {
       await this.initialize();
       this.checkOpen();
+      if (this.transport.forSession) {
+        const scoped = await this.transport.forSession({
+          directory,
+          roots,
+          operation: method,
+          source,
+          servers,
+          project: projectFolderPath(this.options.project?.path ?? directory),
+          parent: this.options.expectedParentId,
+        });
+        if (this.isClosed) {
+          await scoped.release?.();
+          this.checkOpen();
+        }
+        this.transport = scoped;
+      }
+      const workspaceID =
+        method === "session.create" && roots.length
+          ? await verifyWorkspace(this.transport, directory, roots, null, true)
+          : undefined;
       const cursorId =
         method === "session.fork" && source && options.cursorId !== undefined
           ? await forkCursor(
@@ -416,6 +456,8 @@ export class SdkSession implements SessionPort {
       const info = asRecord(
         await this.requestSession(method, {
           directory,
+          ...(method === "session.create" && { permission_mode: "default" }),
+          ...(workspaceID && { workspaceID }),
           ...(source && { sessionID: source }),
           ...(cursorId && { messageID: cursorId }),
         }),
@@ -434,6 +476,15 @@ export class SdkSession implements SessionPort {
         (parent && (id === parent || info?.parentID !== parent))
       )
         throw new Error("CodeAgent 返回的会话身份、父会话或目录不匹配");
+      if (workspaceID && workspaceID !== info?.workspaceID)
+        throw new Error("CodeAgent 返回的工作区与新建项目不一致");
+      if (!workspaceID && roots.length)
+        await verifyWorkspace(
+          this.transport,
+          directory,
+          roots,
+          info?.workspaceID,
+        );
       if (method === "session.fork") {
         this.forkParentId = source;
         await options.onForkCreated?.(id);
@@ -459,6 +510,7 @@ export class SdkSession implements SessionPort {
       this.hasStatusIdle = false;
       const currentModelId = sdkSessionModel(info?.model);
       this.manualModel = false;
+      this.explicitSessionModel = !!currentModelId;
       this.sessionModel = currentModelId;
       this.removedModel = undefined;
       this.models = currentModelId
@@ -629,7 +681,11 @@ export class SdkSession implements SessionPort {
     this.detach();
     this.listeners.clear();
     this.catalogListeners.clear();
-    await this.options.onSessionDisposed?.();
+    try {
+      await this.transport.release?.();
+    } finally {
+      await this.options.onSessionDisposed?.();
+    }
   }
   private async editSession(action: () => Promise<SessionEdit>) {
     if (
@@ -768,6 +824,11 @@ export class SdkSession implements SessionPort {
     if (this.turn !== turn) return;
     if (this.recovery || !this.unsubscribe || this.isBusy)
       throw new Error("CodeAgent 会话状态已变化，请重新发送");
+    if (this.invalidWorkspace)
+      throw new RuntimeDispatchError(
+        "not_sent",
+        "会话的工作区已变化，请重新核对项目目录",
+      );
     const blocks =
       typeof input === "string" ? [{ type: "text", text: input }] : input;
     const parts = sdkParts([...blocks, ...context]);
@@ -826,6 +887,7 @@ export class SdkSession implements SessionPort {
     } else {
       await this.transport.request("session.promptAsync", {
         ...scope,
+        permission_mode: "default",
         parts,
         ...(model && {
           model: {
@@ -867,12 +929,14 @@ export class SdkSession implements SessionPort {
     const sessionId = this.sessionId;
     if (!turn || !sessionId) return;
     this.turn = undefined;
+    this.projectMcp?.idle();
     clearTimeout(turn.timer);
     if (
       !error &&
       stopReason === "end_turn" &&
       turn.modelId &&
-      !this.sessionModel
+      !this.manualModel &&
+      !this.explicitSessionModel
     ) {
       this.sessionModel = turn.modelId;
       this.models = {
@@ -987,6 +1051,7 @@ export class SdkSession implements SessionPort {
         }
       }
       const model = sdkSessionModel(info.model);
+      if (model) this.explicitSessionModel = true;
       if (model && !this.manualModel && model !== this.sessionModel) {
         this.sessionModel = model;
         this.models = {
@@ -1062,7 +1127,10 @@ export class SdkSession implements SessionPort {
       if (info.error) return this.sessionError(info.error);
       if (
         (!info.sessionID || info.sessionID === this.sessionId) &&
-        (!info.finish || info.finish === "stop" || info.finish === "length")
+        (info.finish === "end_turn" ||
+          info.finish === "stop" ||
+          info.finish === "length" ||
+          (!info.finish && typeof asRecord(info.time)?.completed === "number"))
       )
         turn.modelId = sdkReplyModel(info) ?? turn.modelId;
     }

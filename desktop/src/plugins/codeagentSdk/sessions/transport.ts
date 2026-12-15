@@ -1,3 +1,7 @@
+import { asRecord, asString } from "../../../shared/valueGuards.ts";
+import { readHistory } from "./sessionMessages.ts";
+import { workspaceNames } from "./inventory.ts";
+import type { SessionLeaseScope } from "../../host/service.ts";
 import type { Context } from "cordis";
 import type { ProjectMcpHost } from "../../../contracts/mcp/runtime.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
@@ -7,6 +11,10 @@ type Listener = (event: Record<string, unknown>) => void;
 type Stop = () => Promise<void>;
 
 export interface SdkTransport {
+  readonly plugins?: readonly string[];
+  forSession?(scope: SessionLeaseScope): Promise<SdkTransport>;
+  release?(): Promise<void>;
+  reloadPlugins?(id: string, current: () => boolean): Promise<void>;
   readonly projectMcp?: ProjectMcpHost;
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   subscribe(directory: string, listener: Listener): Promise<() => void>;
@@ -24,11 +32,15 @@ const logger = createLogger("codeagent-sdk");
 export async function openTransport(
   host: Context["host"],
   binaryPath: string,
+  scope?: SessionLeaseScope,
 ): Promise<SdkTransport & { version: string; close(): Promise<void> }> {
   if (!host.codeagentSdk)
     throw new Error("SDK_UNSUPPORTED 当前宿主不支持 CodeAgent SDK");
   const sdk = host.codeagentSdk;
-  let connection = await sdk.open(binaryPath);
+  let connection = await (scope
+    ? sdk.open(binaryPath, scope)
+    : sdk.open(binaryPath));
+  let workspace: string | null = null;
   let reopening: Promise<void> | undefined;
   const streams = new Map<string, Stream>();
   const retiring = new Set<Promise<void>>();
@@ -122,17 +134,19 @@ export async function openTransport(
         const previous = connection;
         let stop: Stop;
         try {
-          stop = await previous.subscribe(directory, null, receive);
+          stop = await previous.subscribe(directory, workspace, (event) => {
+            if (connection === previous) receive(event);
+          });
           if (previous !== connection) {
             release(stop);
             throw new Error("SDK_NOT_SENT SDK_DISCONNECTED SDK 连接已释放");
           }
         } catch (error) {
-          if (!stale(error)) throw error;
+          if (scope || !stale(error)) throw error;
           await renew(previous);
           assertOpen();
           if (streams.get(key) !== stream) throw error;
-          stop = await connection.subscribe(directory, null, receive);
+          stop = await connection.subscribe(directory, workspace, receive);
         }
         if (streams.get(key) !== stream) {
           release(stop);
@@ -147,7 +161,114 @@ export async function openTransport(
     return stream;
   }
 
+  // 替换前保留原连接。只允许原生 ID、完整回放和实际工具清单均匹配的空闲候选接手。
+  async function reloadPlugins(id: string, current: () => boolean) {
+    if (!scope || closing || !current()) throw new Error("会话繁忙");
+    const previous = connection;
+    const { directory } = scope;
+    const candidate = await sdk!.open(binaryPath, {
+      ...scope,
+      operation: "session.get",
+      source: id,
+      parent: undefined,
+    });
+    const pending: { stream: Stream; stop: Stop }[] = [];
+    const assertCurrent = () => {
+      if (closing || previous !== connection || !current())
+        throw new Error("会话已变化");
+    };
+    const params = { directory, sessionID: id };
+    const asTransport = (client: typeof connection): SdkTransport => ({
+      request: client.request.bind(client),
+      subscribe: () => Promise.reject(new Error()),
+    });
+    try {
+      assertCurrent();
+      const info = asRecord(await candidate.request("session.get", params));
+      if (
+        info?.id !== id ||
+        (asString(info.workspaceID)?.trim() || null) !== workspace
+      )
+        throw new Error("候选工作区不一致");
+      const plugins = candidate.plugins ?? [];
+      if (plugins.length) {
+        const statuses = asRecord(
+          await candidate.request("mcp.status", { directory }),
+        );
+        const names = await workspaceNames(
+          asTransport(candidate),
+          directory,
+          workspace,
+          "tools",
+          assertCurrent,
+        );
+        for (const name of plugins) {
+          const row = asRecord(statuses?.[name]);
+          const prefix = "mcp__" + name.replaceAll(":", "_") + "__";
+          if (
+            row?.scope !== "dynamic" ||
+            row.status !== "connected" ||
+            !names.some((tool) => tool.startsWith(prefix))
+          ) {
+            throw new Error("候选服务工具未就绪");
+          }
+        }
+      }
+      const [old, next] = await Promise.all(
+        [previous, candidate].map((client) =>
+          readHistory(asTransport(client), directory, id, current),
+        ),
+      );
+      if (JSON.stringify(old) !== JSON.stringify(next))
+        throw new Error("原会话历史不一致");
+      for (const stream of streams.values()) {
+        if (!stream.stop) throw new Error("原订阅尚未建立");
+        const stop = await candidate.subscribe(
+          directory,
+          workspace,
+          (event) => {
+            if (connection === candidate && !closing)
+              for (const receive of stream.listeners) receive(event);
+          },
+        );
+        pending.push({ stream, stop });
+      }
+      assertCurrent();
+      if (
+        pending.length !== streams.size ||
+        pending.some(({ stream }) => !stream.listeners.size)
+      )
+        throw new Error("订阅已变化");
+      connection = candidate;
+      for (const { stream, stop } of pending) {
+        release(stream.stop);
+        stream.stop = stop;
+      }
+      await previous.close().catch(() => logger.warn("原会话释放失败"));
+    } finally {
+      if (connection !== candidate) {
+        for (const { stop } of pending) release(stop);
+        await candidate.close();
+      }
+    }
+  }
   return {
+    ...(scope
+      ? {
+          reloadPlugins,
+          release(this: { close: () => Promise<void> }) {
+            return this.close();
+          },
+        }
+      : sdk.sessionLeases
+        ? {
+            forSession: (next: SessionLeaseScope) =>
+              openTransport(host, binaryPath, next),
+          }
+        : {}),
+    get plugins() {
+      return scope ? connection.plugins : undefined;
+    },
     projectMcp: host.mcp?.project,
     get version() {
       return connection.version;
@@ -156,9 +277,12 @@ export async function openTransport(
       assertOpen();
       const previous = connection;
       try {
-        return await previous.request(method, params);
+        const value = await previous.request(method, params);
+        if (scope && (method === scope.operation || method === "session.get"))
+          workspace = asString(asRecord(value)?.workspaceID)?.trim() || null;
+        return value;
       } catch (error) {
-        if (!stale(error) || closing) throw error;
+        if (scope || !stale(error) || closing) throw error;
         const read = [
           "session.list",
           "session.get",

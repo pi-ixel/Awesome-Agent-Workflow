@@ -426,10 +426,11 @@ pub async fn mcp_managed_read(
     app: AppHandle,
     webview: Webview,
     agent_id: String,
+    workspace:Option<String>,
 ) -> Result<managed::Snapshot> {
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
-    blocking(move || managed::snapshot(&root, &agent_id)).await
+    blocking(move || managed::snapshot_for_project(&root, &agent_id,workspace.as_deref())).await
 }
 
 #[tauri::command]
@@ -472,6 +473,37 @@ pub async fn mcp_install_commit(
     blocking(move || managed::commit_install_with_state(&root, plan, &excluded, true, workspace.as_deref())).await
 }
 
+pub(crate) struct SessionPlugins {
+    generation:String,
+    proxy: ProxyHost,
+    pub servers:serde_json::Map<String,serde_json::Value>,
+}
+
+impl SessionPlugins{
+    pub(crate) fn enable(&self)->Result<()>{self.proxy.enable_generation(&self.generation)}
+}
+impl Drop for SessionPlugins {
+    fn drop(&mut self){self.proxy.retire(Some(&self.generation))}
+}
+
+pub(crate) async fn sdk_plugins(app:&AppHandle,directory:&str)->Result<SessionPlugins>{
+    let root=crate::storage_location::data_dir(app)?;
+    let home=codeagent_home(app)?;
+    let mut resolved=blocking({
+        let directory=directory.to_owned();let root=root.clone();
+        move||{
+            let excluded=managed::project::native_names(&home,&directory)?;
+            managed::sdk_resolve(&root,&directory,&excluded)
+        }
+    }).await?;
+    let mut plugins=SessionPlugins{generation:uuid::Uuid::new_v4().to_string(),proxy:app.state::<ProxyHost>().inner().clone(),servers:Default::default()};
+    plugins.proxy.provision(root,"codeagent".into(),plugins.generation.clone(),&mut resolved).await?;
+    for server in resolved.servers {
+        plugins.servers.insert(server.name,serde_json::json!({"type":"http","url":server.url,"headers":server.headers}));
+    }
+    Ok(plugins)
+}
+
 #[tauri::command]
 pub async fn mcp_project_sync(
     app: AppHandle,
@@ -483,7 +515,7 @@ pub async fn mcp_project_sync(
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
     let home = codeagent_home(&app)?;
-    blocking(move || managed::project::sync(&root, &home, &directory, sources, only.as_deref())).await
+    blocking(move || managed::project::inventory(&root, &home, &directory, sources, only.as_deref())).await
 }
 
 #[tauri::command]
@@ -690,4 +722,8 @@ pub async fn mcp_test_config(
         TestTarget::Managed { draft } => managed::connection(&draft),
     })
     .await
+}
+
+pub(crate) fn empty_plugins()->SessionPlugins{
+    SessionPlugins{generation:uuid::Uuid::new_v4().to_string(),proxy:ProxyHost::default(),servers:Default::default()}
 }

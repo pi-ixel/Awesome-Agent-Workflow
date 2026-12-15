@@ -1,3 +1,4 @@
+import { verifyWorkspace } from "./workspace.ts";
 import { declarations } from "./operations.ts";
 import { readMessagePage } from "./messagePage.ts";
 import type { Context } from "cordis";
@@ -10,7 +11,7 @@ import type {
 } from "../../agentRuntime/types.ts";
 import type { AgentAdapter } from "../../agents/types.ts";
 import { asRecord, asString } from "../../../shared/valueGuards.ts";
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
 import { openTransport } from "./transport.ts";
 import { SdkSession } from "./session.ts";
 
@@ -150,8 +151,30 @@ export function createSdkProvider(
     get selection() {
       return selection;
     },
-    acceptsSessionTools: () => false,
+    acceptsSessionTools: () => host.codeagentSdk?.sessionLeases === true,
     preloadsSessions: () => false,
+    async deleteHistory(adapter, { project, directory, roots, sessionId }) {
+      check();
+      if (!host.codeagentSdk?.sessionLeases)
+        throw new Error("宿主不支持会话身份核验");
+      const client = await openTransport(host, binary(adapter), {
+        project: projectFolderPath(project),
+        directory,
+        roots,
+        operation: "session.delete",
+        source: sessionId,
+        servers: [],
+      });
+      try {
+        const ok = await client.request("session.delete", {
+          directory,
+          sessionID: sessionId,
+        });
+        if (ok !== true) throw new Error("删除回执未确认，已保留归档");
+      } finally {
+        await client.close();
+      }
+    },
     async prepare(adapter, key) {
       check();
       if (selection && selection.agentKey !== key)
@@ -281,8 +304,6 @@ export function createSdkProvider(
       id,
       { sessionId, cwd: directory, additionalDirectories },
     ) {
-      if (additionalDirectories?.length)
-        throw new Error("当前运行方式不支持隔离的关联目录");
       const pending = candidate;
       if (pending?.rev !== id || !pending.isCurrent())
         throw new Error("切换已失效");
@@ -294,6 +315,13 @@ export function createSdkProvider(
         pathKey(asString(info.directory) ?? "") !== pathKey(directory)
       )
         throw new Error("原会话身份或目录不一致");
+      if (additionalDirectories?.length)
+        await verifyWorkspace(
+          transport,
+          directory,
+          additionalDirectories,
+          info.workspaceID,
+        );
       // 仅读取末页，不能在探测时派发审批、订阅前台事件或创建记录。
       await readMessagePage(transport, { ...params, limit: 10 });
       if (!pending.isCurrent()) throw new Error("切换已失效");

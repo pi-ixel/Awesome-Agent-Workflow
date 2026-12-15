@@ -22,7 +22,7 @@ export const declarations = {
     fork: "implemented",
     forkCursor: "implemented",
     rename: "unsupported",
-    delete: "unsupported",
+    delete: "conditional",
     archiveEvidence: "unsupported",
   },
   conversation: {
@@ -54,11 +54,11 @@ export const declarations = {
   },
   tools: {
     catalog: "conditional",
-    bind: "unsupported",
-    unbind: "unsupported",
+    bind: "conditional",
+    unbind: "conditional",
     refresh: "conditional",
-    additionalDirectories: "unsupported",
-    browser: "unsupported",
+    additionalDirectories: "conditional",
+    browser: "conditional",
     ssh: "unsupported",
   },
   skills: {

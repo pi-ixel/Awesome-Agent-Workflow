@@ -1,3 +1,4 @@
+import {modelDisplay} from "../conversation/modelDisplay.ts";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { observeAppearance } from "../../../shared/ui/observeAppearance.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -147,7 +148,7 @@ export function UsageAgentFilter({
   agents,
   filter,
 }: {
-  agents: readonly { id: string; displayName: string }[];
+  agents: readonly { id: string; displayName: string;runtimeStores?:readonly string[] }[];
   filter: AgentFilter;
 }) {
   const agent = useStore(filter, (state) => state.agent);
@@ -155,7 +156,7 @@ export function UsageAgentFilter({
     <Listbox
       label="Agent"
       value={agent}
-      options={[{ value: "", label: "全部 Agent" }, ...agents.map(({ id, displayName }) => ({ value: id, label: displayName }))]}
+      options={[{ value: "", label: "全部 Agent" }, ...agents.flatMap(({id,displayName,runtimeStores})=>[{value:id,label:displayName},...(runtimeStores?.length?[...runtimeStores,"unknown"].map(runtime=>({value:id+"/"+runtime,label:displayName+" · "+(runtime==="unknown"?"来源未核实":runtime.toUpperCase())})):[])])]}
       onChange={(value) => filter.setState({ agent: value })}
       className="py-1.5 text-ui-base"
     />
@@ -365,8 +366,8 @@ export function UsageSettings({
                         style={{ background: `var(${seriesTokens[index % seriesTokens.length]})` }}
                       />
                       <span className="flex min-w-0 items-center gap-1.5 font-mono">
-                        <span className="min-w-0 wrap-anywhere">{model.label}</span>
-                        {model.showModelId && model.model && (
+                        <span className="min-w-0 wrap-anywhere">{model.model ? modelDisplay(model.model,model.label):model.label}</span>
+                        {(model.showModelId || model.model?.includes("/")) && model.model && (
                           <span
                             role="img"
                             tabIndex={0}

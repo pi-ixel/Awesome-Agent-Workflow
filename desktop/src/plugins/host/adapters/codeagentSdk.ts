@@ -10,10 +10,14 @@ export function createCodeAgentSdkHost(
   resources: HostResources,
 ): CodeAgentSdkHost {
   return {
-    open: (binaryPath) =>
+    sessionLeases: true,
+    open: (binaryPath, scope) =>
       resources.acquire<CodeAgentSdkConnection>(async () => {
         const result = asRecord(
-          await invoke("codeagent_sdk_open", { binaryPath }),
+          await invoke("codeagent_sdk_open", {
+            binaryPath,
+            ...(scope && { scope }),
+          }),
         );
         const handle = asString(result?.handle);
         const version = asString(result?.version);
@@ -38,6 +42,11 @@ export function createCodeAgentSdkHost(
 
         return {
           version,
+          plugins: Array.isArray(result?.plugins)
+            ? result.plugins.filter(
+                (name): name is string => typeof name === "string",
+              )
+            : [],
           async request(method, params) {
             assertOpen();
             const response = await invoke("codeagent_sdk_request", {

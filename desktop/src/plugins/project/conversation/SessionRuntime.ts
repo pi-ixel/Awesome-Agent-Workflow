@@ -17,7 +17,9 @@ export interface SessionRuntimeResources {
   /** Agent 的工作目录（插件打开时可与项目目录不同）；缺省为项目目录。 */
   readonly cwd?: string;
   /** 插件这次打开时额外装的 MCP 工具。 */
-  readonly openTools?: (agent: SessionPort["agentInfo"]) => readonly McpServer[];
+  readonly openTools?: (
+    agent: SessionPort["agentInfo"],
+  ) => readonly McpServer[];
   readonly agentKey: string;
   listed: readonly SessionInfo[];
   disposed: boolean;
@@ -99,7 +101,10 @@ export class SessionRuntime {
   declare pluginOpened: SessionRuntimeResources["pluginOpened"];
   declare ephemeral: SessionRuntimeResources["ephemeral"];
   private closeTask?: Promise<void>;
-  constructor(resources: SessionRuntimeResources, private readonly logger = createLogger("session")) {
+  constructor(
+    resources: SessionRuntimeResources,
+    private readonly logger = createLogger("session"),
+  ) {
     Object.assign(this, resources);
   }
   usageScope(): UsageScope | undefined {
@@ -108,6 +113,9 @@ export class SessionRuntime {
     return {
       agent,
       agentKey: this.agentKey,
+      ...(this.adapter.runtimeStores?.length && {
+        runtimeId: this.session.runtimeId ?? "acp",
+      }),
       workspace: this.workspacePath,
       accounting: this.adapter.promptUsage.accounting,
       sessionId: () => this.session.sessionId,
@@ -118,14 +126,16 @@ export class SessionRuntime {
     const session = this.session;
     this.store.getState().bindSession({
       steerAgentId: this.adapter.id,
-      promptUsageBasis: this.adapter.promptUsageBasis ?? this.adapter.turnUsageBasis,
+      promptUsageBasis:
+        this.adapter.promptUsageBasis ?? this.adapter.turnUsageBasis,
       imageOnlyPromptFallback: this.adapter.imageOnlyPromptFallback,
       usageScope: this.usageScope(),
-      ...sessionDomains(session).binding(this.adapter.supportsSteer===true),
+      ...sessionDomains(session).binding(this.adapter.supportsSteer === true),
       ensureSession: () =>
         ensureSession()?.then(() => {
           const scope = this.usageScope();
-          if (scope && session.models) rememberUsageModels(scope, session.models.availableModels);
+          if (scope && session.models)
+            rememberUsageModels(scope, session.models.availableModels);
         }),
     });
   }
@@ -187,11 +197,14 @@ export class SessionRuntime {
    * 失败时界面照旧接回，原因抛给调用方。
    */
   async reload(options: SessionReloadOptions): Promise<void> {
-    const sessionId = this.session.sessionId ?? this.store.getState().activeSessionId;
+    const sessionId =
+      this.session.sessionId ?? this.store.getState().activeSessionId;
     if (this.disposed || this.listOnly) throw new Error("会话已关闭");
     if (!sessionId) throw new Error("会话还没建好");
-    if (this.recovering || this.recoveryControl?.task) throw new Error("会话正在恢复连接");
-    if (this.store.getState().isAgentRunning) throw new Error("会话正在回复，稍后再试");
+    if (this.recovering || this.recoveryControl?.task)
+      throw new Error("会话正在恢复连接");
+    if (this.store.getState().isAgentRunning)
+      throw new Error("会话正在回复，稍后再试");
     const state = this.store;
     const desiredModel = state.getState().currentModelId;
     const desiredMode = this.session.modes?.currentModeId;
@@ -222,16 +235,23 @@ export class SessionRuntime {
     if (
       models &&
       (current.currentModelId !== (models.currentModelId ?? null) ||
-        JSON.stringify(current.availableModels.map((model) => model.modelId)) !==
+        JSON.stringify(
+          current.availableModels.map((model) => model.modelId),
+        ) !==
           JSON.stringify(models.availableModels.map((model) => model.modelId)))
     )
-      current.setSessionModels(models.availableModels, models.currentModelId ?? null);
+      current.setSessionModels(
+        models.availableModels,
+        models.currentModelId ?? null,
+      );
     const mode = this.session.modes;
     if (mode && current.approvalMode?.id !== mode.currentModeId)
       current.setSessionMeta({
         approvalMode: {
           id: mode.currentModeId,
-          name: mode.availableModes.find((item) => item.id === mode.currentModeId)?.name ?? mode.currentModeId,
+          name:
+            mode.availableModes.find((item) => item.id === mode.currentModeId)
+              ?.name ?? mode.currentModeId,
         },
       });
     this.logger.info("会话已在原连接上重新载入", { sessionId });
@@ -380,7 +400,8 @@ export class SessionRuntime {
               modelId: desiredModel,
               modeId: desiredMode,
               configuration: desiredConfig,
-              isCurrent: () => !control.stopped && !this.disposed && !options.isClosing(),
+              isCurrent: () =>
+                !control.stopped && !this.disposed && !options.isClosing(),
               onReplay: (event) => {
                 if (!REPLAYED_CONTENT.has(event.type)) replayState.push(event);
               },

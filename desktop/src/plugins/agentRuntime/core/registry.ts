@@ -117,9 +117,17 @@ export function createRuntime(): AgentRuntimeService {
       const selected = preferred(agentId);
       return (
         !!selected &&
-        (source === undefined || source === selected.id) &&
+        (source === undefined ||
+          source === selected.id ||
+          (source === "acp" && !!selected.service.protocol.deleteHistory)) &&
         selected.declarations.session.delete !== "unsupported"
       );
+    },
+    async deleteHistory(adapter, target) {
+      const service = resolve(adapter.id).service.protocol;
+      if (!service.deleteHistory)
+        throw new Error("当前运行方式无法核实原生会话删除");
+      await service.deleteHistory(adapter, target);
     },
     async retireInactiveAgent(agentId) {
       const selected = preferred(agentId);

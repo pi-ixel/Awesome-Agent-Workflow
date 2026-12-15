@@ -25,8 +25,8 @@ const scopes = new Map([
   ["user", "用户配置"],
   ["enterprise", "企业配置"],
   ["managed", "服务托管"],
+  ["dynamic", "会话临时插件"],
   ["additional", "关联目录"],
-  ["dynamic", "动态工具"],
 ]);
 
 // 服务原始报错可能含地址、命令、环境变量、令牌。只显示已识别的原因。
@@ -50,7 +50,20 @@ function statuses(raw: unknown) {
       throw new Error();
     const source = asString(status.scope) ?? "unknown";
     switch (status.status) {
+      case "pending":
+        result.set(name, { source, connection: "unknown", issue: "等待连接" });
+        break;
       case "connected":
+        if (source === "dynamic" && status.tool_count === 0) {
+          result.set(name, {
+            source,
+            connection: "unknown",
+            issue: "已连接，尚未核实工具清单",
+          });
+          break;
+        }
+        result.set(name, { source, connection: "connected" });
+        break;
       case "disabled":
         result.set(name, { source, connection: status.status });
         break;
@@ -138,7 +151,8 @@ type Evidence = Pick<RuntimeMcpEntry, "permissionDecision" | "invocation">;
 type Reason = "native" | "managed";
 
 function serverName(tool?: string) {
-  return /^mcp__(.+?)__.+$/.exec(tool ?? "")?.[1];
+  const id = /^mcp__(.+?)__.+$/.exec(tool ?? "")?.[1];
+  return id?.replace(/^plugin_aaw_/, "plugin:aaw:");
 }
 
 /** 只有用户正在查看的真实项目能激活。所有请求串行核对，同名服务不会重复连接。 */
@@ -153,6 +167,12 @@ export class SessionMcp implements RuntimeMcp {
   private readonly visible = new Set<string>();
   private inventoryRevision = 0;
   private needsNativeReload = false;
+  private pendingManifest = false;
+  private manifestVersion = 0;
+  idle() {
+    if (this.pendingManifest && this.isActive && !this.isClosed)
+      void this.refresh();
+  }
   private readonly permissions = new Map<
     string,
     Evidence["permissionDecision"]
@@ -168,6 +188,7 @@ export class SessionMcp implements RuntimeMcp {
     private readonly transport: SdkTransport,
     private readonly project: ProjectMcpHost,
     private readonly refreshTools: () => void,
+    private readonly idleSession?: () => string | undefined,
   ) {}
 
   getState = () => this.state;
@@ -275,6 +296,11 @@ export class SessionMcp implements RuntimeMcp {
   }
 
   refresh(name?: string, reason?: Reason) {
+    if (reason === "managed" && this.transport.reloadPlugins) {
+      this.pendingManifest = true;
+      this.manifestVersion++;
+      this.publish({ issue: "会话插件待更新，空闲后自动核对" });
+    }
     const epoch = this.epoch;
     const current = () =>
       this.isActive &&
@@ -283,7 +309,10 @@ export class SessionMcp implements RuntimeMcp {
       epoch === this.epoch;
     this.queue = this.queue.then(async () => {
       if (!current()) return;
-      this.publish({ pending: true, issue: undefined });
+      this.publish({
+        pending: true,
+        issue: this.pendingManifest ? "会话插件待更新，正在核对" : undefined,
+      });
       if (reason) {
         this.evidence.clear();
         this.permissions.clear();
@@ -306,6 +335,26 @@ export class SessionMcp implements RuntimeMcp {
           return raw;
         };
         const read = async () => statuses(await request("mcp.status"));
+        if (this.pendingManifest && this.transport.reloadPlugins) {
+          const id = this.idleSession?.();
+          const version = this.manifestVersion;
+          const valid = () =>
+            current() &&
+            !!id &&
+            this.idleSession?.() === id &&
+            version === this.manifestVersion;
+          if (id) {
+            try {
+              await this.transport.reloadPlugins(id, valid);
+              if (valid()) {
+                this.pendingManifest = false;
+                this.refreshTools();
+              }
+            } catch {
+              // 保留原连接与草稿，禁用的工具由宿主立即停止转发。
+            }
+          }
+        }
         let live = await read();
         if (!current()) return;
         issue = "无法核对本机 MCP 配置或归属，请检查配置文件后重试";
@@ -359,6 +408,28 @@ export class SessionMcp implements RuntimeMcp {
             this.needsNativeReload = false;
           }
         }
+        for (const entry of entries) {
+          const id = entry.name;
+          if (
+            !this.transport.plugins?.includes(id) ||
+            entry.source !== "dynamic" ||
+            live.get(id)?.issue !== "等待连接" ||
+            !current()
+          )
+            continue;
+          try {
+            await request("mcp.connect", { name: id });
+            live = await read();
+            if (live.get(id)?.connection === "connected") changed = true;
+          } catch (error) {
+            errors.set(
+              id,
+              String(error).includes("尚未完成工具初始化")
+                ? "等待连接，当前服务尚未完成工具初始化"
+                : "等待连接，请重新核对",
+            );
+          }
+        }
         const connect = entries.filter(
           (item) =>
             !errors.has(item.name) && shouldConnect(item, live.get(item.name)),
@@ -409,6 +480,13 @@ export class SessionMcp implements RuntimeMcp {
             pendingReload: item.pendingReload && errors.has(item.name),
           };
         });
+        if (this.pendingManifest)
+          errors.set(
+            "",
+            this.idleSession?.()
+              ? "会话插件待更新，原会话或工具尚未核实，可重试"
+              : "会话插件待更新，空闲后自动核对",
+          );
         const previous = this.state;
         this.publish({
           entries: name

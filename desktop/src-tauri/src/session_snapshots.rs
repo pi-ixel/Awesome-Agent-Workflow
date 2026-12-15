@@ -12,8 +12,8 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-static WRITER: Mutex<()> = Mutex::new(());
-static IMAGE_DRAFT_WRITER: Mutex<()> = Mutex::new(());
+pub(crate) static WRITER: Mutex<()> = Mutex::new(());
+pub(crate) static IMAGE_DRAFT_WRITER: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]

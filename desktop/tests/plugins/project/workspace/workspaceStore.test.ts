@@ -106,27 +106,22 @@ describe("useWorkspaceStore", () => {
     ).not.toContain(related);
   });
 
-  it("同一个主目录可以注册不同项目，创建和编辑都拒绝重复目录组合", async () => {
-    const state = useWorkspaceStore.getState();
-    const related = ["D:/dev/library", "D:/dev/docs"];
-    const single = state.registerProject(DEMO_PATH, { name: "单目录", relatedPaths: [] });
-    const group = state.registerProject(DEMO_PATH, { name: "多目录", relatedPaths: related });
-    expect(group).not.toBe(single);
-    expect(() => state.registerProject("d:/DEV/demo/", {
-      name: "重复",
-      relatedPaths: ["d:/DEV/DOCS/", "d:/DEV/LIBRARY"],
-    })).toThrow("组合已有项目");
-    expect(() => state.updateProjectFolders(group, { name: "重复", relatedPaths: [] }))
-      .toThrow("组合已有项目");
-    expect(useWorkspaceStore.getState().projectFolders?.[group]?.relatedPaths).toEqual(related);
-    state.updateProjectFolders(group, { name: "编辑后", relatedPaths: [related[0]!] });
-    expect(useWorkspaceStore.getState().projectFolders?.[group])
-      .toEqual({ name: "编辑后", relatedPaths: [related[0]] });
+  it("主目录唯一，关联目录可另作主目录，SDK 禁用编辑并在提交时复核", async () => {
+    const state=useWorkspaceStore.getState();
+    const related=["D:/dev/library","D:/dev/docs"];
+    const group=state.registerProject(DEMO_PATH,{name:"多目录",relatedPaths:related});
+    for(const relatedPaths of [[], ["D:/new"], related]){
+      expect(()=>state.registerProject("d:/DEV/demo/",{name:"同主目录",relatedPaths})).toThrow("已有项目");
+    }
+    state.registerProject(related[0]!, {name:"独立项目",relatedPaths:[related[1]!]});
+    state.updateProjectFolders(group,{name:"编辑后",relatedPaths:[related[0]!]});
+    useWorkspaceStore.setState({projectEditDisabled:true});
+    expect(()=>state.updateProjectFolders(group,{name:"旧对话框",relatedPaths:[]})).toThrow("不支持编辑");
     await state.removeFromRecent(group);
-    expect(useWorkspaceStore.getState().recentWorkspaces.map(({ path }) => path)).toEqual([single]);
-    state.hydrateFromStorage();
-    expect(state.registerProject(DEMO_PATH, { name: "重新添加", relatedPaths: [related[0]!] }))
-      .toBe(group);
+    const other=state.registerProject(DEMO_PATH,{name:"新范围",relatedPaths:[]});
+    expect(other).not.toBe(group);
+    await expect(state.restoreRemovedProject(group)).rejects.toThrow("主目录已有项目");
+    expect(useWorkspaceStore.getState().removedProjects.some(entry=>entry.path===group)).toBe(true);
   });
 
   it("重启后按原身份加回多目录项目，保持当前项目和清理后的星标", async () => {

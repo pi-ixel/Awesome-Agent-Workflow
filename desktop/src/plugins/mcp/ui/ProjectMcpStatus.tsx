@@ -42,8 +42,8 @@ export function ProjectMcpStatus({
         </ActionButton>
       </div>
       <p className="text-ui-caption text-ink-mute">
-        浏览器、SSH
-        和关联目录尚无法验证会话隔离与撤销，当前接入方式不提供这些工具。
+        托管服务须按项目启用。会话独立连接，工具未就绪时仍可聊天。SSH
+        未完成验证时禁止本地替代。
       </p>
       {state.issue && (
         <p role="alert" className="text-warn-ink">

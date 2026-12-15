@@ -43,10 +43,14 @@ function checkMessage(
     throw new MessagePageError("消息不属于当前会话");
   if (info.role !== "user" && info.role !== "assistant")
     throw new MessagePageError("消息格式无效，缺少可识别的角色");
+  const partIds = new Set<string>();
   for (const raw of entry.parts as unknown[]) {
     const part = asRecord(raw);
     if (!part || !asString(part.id) || !asString(part.type))
       throw new MessagePageError("消息格式无效");
+    const key = JSON.stringify([part.messageID ?? rowId, part.id]);
+    if (partIds.has(key)) throw new MessagePageError("消息片段重复");
+    partIds.add(key);
     if (!partSource(part, rowId, sessionID))
       throw new MessagePageError("消息片段的会话归属或来源 ID 无效");
   }
@@ -78,6 +82,8 @@ export async function readMessagePage(
     checkMessage(entry, params.sessionID);
     return entry;
   });
+  if (new Set(data.map((item) => item.info.id)).size !== data.length)
+    throw new MessagePageError("同页消息重复");
   // 无效的 before 也会得到 200 空页。此时上一页已明确声明还有历史。
   if (params.before && !data.length)
     throw new MessagePageError("历史游标已失效");

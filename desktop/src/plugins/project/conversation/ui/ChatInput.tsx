@@ -1894,7 +1894,7 @@ export function ChatInput({
                 id: option.value,
                 label: warning ? "自动放行" : "每次询问",
                 description: warning
-                  ? "自动批准可放行的请求，其余仍询问。"
+                  ? "自动批准可放行的请求，其余仍询问。工具可能访问项目外文件。"
                   : "收到权限请求时，由你确认。",
                 icon: warning ? <ShieldAlertIcon /> : <HandIcon strokeWidth={2} />,
                 warning,

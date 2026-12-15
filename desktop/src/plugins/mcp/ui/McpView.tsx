@@ -271,6 +271,7 @@ export function McpView({
   nativeTransports = [],
   canManageInjected,
   canTest,
+  managedWorkspace,
   nativeWorkspace,
   hasScopedNative = false,
   hasHostInspection = false,
@@ -288,6 +289,7 @@ export function McpView({
   nativeTransports?: readonly NativeMcpDraft["transport"][];
   canManageInjected: boolean;
   canTest: boolean;
+  managedWorkspace?: string;
   nativeWorkspace?: string;
   hasScopedNative?: boolean;
   hasHostInspection?: boolean;
@@ -369,9 +371,16 @@ export function McpView({
   const managed = useLoad(
     () =>
       service && canManageInjected
-        ? service.host.managedRead(agentId)
+        ? service.host.managedRead(agentId, managedWorkspace)
         : Promise.resolve(null),
-    [service, agentId, canManageInjected, refresh, marketplace?.localRevision],
+    [
+      service,
+      agentId,
+      managedWorkspace,
+      canManageInjected,
+      refresh,
+      marketplace?.localRevision,
+    ],
   );
   const builtinTools = useLoad(
     async () =>
@@ -1057,7 +1066,10 @@ export function McpView({
         throw new Error("原服务已移除或改名，已保留表单输入。");
       setEditing({ ...target, snapshot, entry });
     } else {
-      const snapshot = await service.host.managedRead(agentId);
+      const snapshot = await service.host.managedRead(
+        agentId,
+        managedWorkspace,
+      );
       const entry = snapshot.entries.find(
         ({ name }) => name === target.entry?.name,
       );

@@ -48,6 +48,7 @@ it("原生宿主只公开版本和受限操作，Rust 错误原样交给会话�
   expect(link.version).toBe("1.0.0");
   expect(Object.keys(link).sort()).toEqual([
     "close",
+    "plugins",
     "request",
     "subscribe",
     "version",

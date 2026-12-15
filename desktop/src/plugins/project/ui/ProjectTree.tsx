@@ -280,6 +280,7 @@ function ProjectNodeRow({
   const navigation = useProjectNavigation();
   // 扩展经 zustand store 发布（不是 ReadonlySnapshot），渲染时现取。
   const treeAction = useProjectExtension()?.getState().view?.treeAction;
+  const editDisabled = useWorkspaceValue((state) => state.projectEditDisabled === true);
   const togglePinned = projectService?.projects.togglePinned;
   const toggleExpanded = useProjectSidebarValue((state) => state.toggleExpanded);
   const config = useWorkspaceValue((state) => state.projectFolders?.[pathKey(path)]);
@@ -331,6 +332,7 @@ function ProjectNodeRow({
   }
 
   function editProject() {
+    if (editDisabled) return;
     closeCard();
     setDialog("edit");
   }
@@ -400,7 +402,7 @@ function ProjectNodeRow({
         id: "edit-project",
         label: "编辑项目",
         icon: <SettingsIcon className="ui-icon-16" />,
-        disabled: !navigation?.renderEditProjectForm,
+        disabled: editDisabled || !navigation?.renderEditProjectForm,
         onSelect: editProject,
       },
       {
@@ -647,7 +649,7 @@ function ProjectNodeRow({
               ))}
             </ul>
             {navigation?.renderEditProjectForm && (
-              <NavigationRow className="mt-1 gap-2" onClick={editProject}>
+              <NavigationRow className="mt-1 gap-2" disabled={editDisabled} onClick={editProject}>
                 <SettingsIcon className="ui-icon-14 text-ink-mute" />
                 编辑项目
               </NavigationRow>

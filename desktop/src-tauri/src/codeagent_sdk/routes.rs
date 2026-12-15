@@ -45,6 +45,7 @@ const CONFIG: &[&str] = &[
     "sensitiveFilePatterns",
 ];
 
+pub(super) const MESSAGE_PAGE: &str="session.messages";
 fn route(name: &str) -> Result<Route> {
     // 前缀 ! 表示必传字段。路径中的占位符也必传。
     let project = |method, path, query, body| Route {
@@ -99,7 +100,7 @@ fn route(name: &str) -> Result<Route> {
         ),
         "session.delete" => project(DELETE, "session/{sessionID}", &[], &[]),
         "session.status" => project(GET, "session/status", &[], &[]),
-        "session.messages" => project(
+        MESSAGE_PAGE => project(
             GET,
             "session/{sessionID}/message",
             &["limit", "before"],

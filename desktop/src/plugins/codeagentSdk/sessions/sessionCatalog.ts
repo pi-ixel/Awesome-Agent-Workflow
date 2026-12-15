@@ -37,6 +37,7 @@ export function historyModel(
     if (!info) continue;
     if (!isMainReply(info) || info.error) continue;
     if (
+      info.finish === "end_turn" ||
       info.finish === "stop" ||
       info.finish === "length" ||
       (!info.finish && typeof asRecord(info.time)?.completed === "number")

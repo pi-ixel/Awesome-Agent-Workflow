@@ -39,6 +39,7 @@ export interface ConnectError {
 }
 
 export interface WorkspaceSnapshot {
+  readonly projectEditDisabled?: boolean;
   readonly recentWorkspaces: readonly WorkspaceEntry[];
   readonly removedProjects: readonly RemovedProject[];
   readonly pinnedPaths: readonly string[];
@@ -63,7 +64,10 @@ export interface WorkspaceStoreState extends WorkspaceSnapshot {
    * 跳过已在列表或已被用户「从列表移除」（removedProjects）的路径。
    */
   backfillWorkspaces: (
-    entries: readonly { readonly path: string; readonly lastOpenedAt?: string | null }[],
+    entries: readonly {
+      readonly path: string;
+      readonly lastOpenedAt?: string | null;
+    }[],
   ) => readonly string[];
   /** 目录搬迁或改名时迁移会话级置顶与星标键（oldPath -> newPath）。 */
   relocateSessionPins: (from: string, to: string) => void;
@@ -80,9 +84,16 @@ export interface WorkspaceStoreState extends WorkspaceSnapshot {
     sessionId: string,
     agentKey?: string,
   ) => void;
-  toggleSessionStarred: (path: string, sessionId: string, agentKey?: string) => void;
+  toggleSessionStarred: (
+    path: string,
+    sessionId: string,
+    agentKey?: string,
+  ) => void;
   removeFromRecent: (path: string) => Promise<void>;
-  restoreRemovedProject: (path: string, binding?: ProjectFolderSave) => Promise<void>;
+  restoreRemovedProject: (
+    path: string,
+    binding?: ProjectFolderSave,
+  ) => Promise<void>;
   forgetRemovedProjects: (path?: string) => Promise<void>;
   setToolPaths: (paths: WorkspaceToolPaths) => void;
   /** 连接失败回填入口（realRuntime 调用；UI 据此渲染错误横幅与徽标）。 */

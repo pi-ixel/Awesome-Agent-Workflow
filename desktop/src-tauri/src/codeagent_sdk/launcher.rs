@@ -22,6 +22,8 @@ pub(super) struct Launch {
     config_dir: String,
     #[serde(skip)]
     pub(super) native: bool,
+    #[serde(skip)]
+    pub(super) plugin_dir: Option<std::path::PathBuf>,
 }
 
 pub(super) enum Source {
@@ -83,6 +85,7 @@ impl Launch {
             config_dir: crate::panel_files::display_path(&dir),
             args: vec![],
             native: true,
+            plugin_dir: None,
         })
     }
 
@@ -199,6 +202,7 @@ impl Launch {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if let Some(dir)=&self.plugin_dir {cmd.arg("--plugin-dir").arg(dir);}
         let mut running = self.spawn(cmd, None)?;
         let pid = running.child.id();
         let stdout = running

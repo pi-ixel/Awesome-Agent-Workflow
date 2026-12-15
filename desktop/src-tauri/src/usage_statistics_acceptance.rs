@@ -94,6 +94,7 @@ fn stamp(value: &str) -> i64 {
 
 fn row(workspace: &str, agent: &str, id: &str, when: &str, tokens: Option<i64>) -> Turn {
     Turn {
+        runtime_id:None,
         workspace: workspace.into(),
         agent: agent.into(),
         agent_key: "profile".into(),
@@ -504,4 +505,24 @@ fn s06_process_exit_without_commit_leaves_only_committed_turns() {
     let (db, zone, enabled) = open(&dir.0, "UTC", 1).unwrap();
     let snapshot = query(&db, zone, enabled, end.parse().unwrap(), None, None, 7).unwrap();
     assert_eq!(snapshot.days, [("2026-11-12".into(), "10".into(), 0, 1)]);
+}
+
+#[test]
+fn merged_runtime_snapshots_count_intervening_turn_once(){
+    let temp=tempfile::tempdir().unwrap();
+    let base=temp.path().join("statistics");
+    let now=DateTime::parse_from_rfc3339("2026-12-16T12:00:00Z").unwrap().with_timezone(&Utc);
+    for (mode,id,time,total,snapshot) in [("acp","1","2026-12-16T09:00:00Z",1000,Some(1000)),("sdk","2","2026-12-16T10:00:00Z",200,None),("acp","3","2026-12-16T11:00:00Z",300,Some(1300))]{
+       let (db,tz,start)=open(&runtime_statistics(&base,mode).unwrap(),"UTC",1).unwrap();
+       for _ in 0..2{
+        let mut t=row("a","codeagent",id,time,Some(total));t.cumulative_total=snapshot;insert(&db,tz,start,t).unwrap();
+       }
+    }
+    for (mode,total) in [(None,"1300"),(Some("acp"),"1100"),(Some("sdk"),"200"),(Some("unknown"),"0")]{
+        let (db,tz,start)=open(&base,"UTC",1).unwrap();
+        join_runtimes(&db,&base,mode).unwrap();
+        let snap=query(&db,tz,start,now,None,None,7).unwrap();
+        assert_eq!(snap.total,total);
+        assert_eq!(snap.days.iter().map(|r|r.1.parse::<u64>().unwrap()).sum::<u64>().to_string(),total);
+    }
 }

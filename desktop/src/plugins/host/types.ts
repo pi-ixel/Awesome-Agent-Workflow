@@ -402,6 +402,7 @@ export interface HostManagedStorage {
       | "migrate_session_files"
       | "session_recovery_update"
       | "session_data_finish_deletion"
+      | "session_runtime_activate"
       | "session_metadata_list"
       | "session_metadata_update"
       | "session_metadata_save_listings"
