@@ -32,10 +32,17 @@ async function main() {
     fs.writeFileSync(file, JSON.stringify({ addr: endpoint.host, token }));
     return { file, token, release: () => fs.rmSync(file, { force: true }) };
   };
+  // 性能宿主沿用 Desktop 的界面字体和文件入口，文稿服务与编辑器仍只在点击后加载。
+  const fileEntry = historyPerf ? `<style>
+      body, textarea, button { font: 14px system-ui, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
+      header { display: flex; gap: 8px; align-items: center; }
+      strong { font-weight: 600; }
+    </style>
+    <header><strong>项目文件</strong><span>sample.pptx</span><button id="open">打开演示文稿</button></header>` : "";
   const host = http.createServer((req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(`<textarea id="composer"></textarea>
-      ${historyPerf ? '<button id="open">打开演示文稿</button>' : ""}
+      ${fileEntry}
       <iframe width="1280" height="800" sandbox="allow-scripts allow-same-origin${readOnly ? "" : " allow-forms allow-modals"}" src="${editorUrl ?? "about:blank"}"></iframe>
       <script>
         const iframe = document.querySelector('iframe');
@@ -78,6 +85,7 @@ async function main() {
   if (prepared) {
     await prepared.addInitScript(historyPerf.observeOpening);
     await prepared.goto(origin);
+    await prepared.evaluate(() => document.fonts.ready);
     await prepared.locator("#open").click();
     startedAt = await prepared.evaluate(() => window.clickedAt);
   }

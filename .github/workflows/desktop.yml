@@ -403,27 +403,6 @@ jobs:
           RUST_MIN_STACK: '16777216'
         run: cargo test --manifest-path prototypes/presentation/Cargo.toml --locked
 
-      # Windows Server 镜像可能没有简体中文字体，逐字查找回退字体后仍只能显示方框。
-      # 只在临时运行器注册，不复制到 Desktop 或产物目录。
-      - name: Ensure Chinese glyph coverage for presentation tests
-        if: matrix.suite == 'presentation'
-        run: |
-          if (Test-Path "$env:WINDIR\Fonts\msyh.ttc") {
-            Write-Host "Using Microsoft YaHei"
-            exit 0
-          }
-          $font = Join-Path $env:RUNNER_TEMP 'NotoSansSC.ttf'
-          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/google/fonts/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf' -OutFile $font -MaximumRetryCount 2
-          if ((Get-FileHash -LiteralPath $font -Algorithm SHA256).Hash -ne 'a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da') {
-            throw 'Unexpected Noto Sans SC digest'
-          }
-          Add-Type -Name Fonts -Namespace Slides -MemberDefinition '[System.Runtime.InteropServices.DllImport("gdi32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern int AddFontResource(string file);'
-          if ([Slides.Fonts]::AddFontResource($font) -eq 0) { throw 'Unable to register Noto Sans SC' }
-          $key = 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
-          if (!(Test-Path $key)) { New-Item -Path $key -Force }
-          New-ItemProperty -Path $key -Name 'Noto Sans SC (TrueType)' -Value $font -Force
-          Write-Host "Registered Noto Sans SC for this runner"
-
       - name: Check presentation recovery and color latency
         if: matrix.suite == 'presentation'
         timeout-minutes: 8
