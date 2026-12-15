@@ -131,6 +131,11 @@ async function main() {
       assert.ok(response.ok(), await response.text());
       return response.json();
     };
+    if (mode === "--selection-tools") {
+      await require("./verify-selection-tools.cjs")({frame,page,work,digest,initial,cli});
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
     if (mode === "--find" || mode === "--find-read-only") {
       await require("./verify-find-editor.cjs")({frame, page, work, digest, initial, readOnly, human, openTurn, runCli});
       console.log(JSON.stringify({work, sample, readOnly}));

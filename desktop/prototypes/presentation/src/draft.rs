@@ -2414,13 +2414,38 @@ impl Draft {
             })
             .collect::<Result<BTreeMap<_, _>>>()?;
         let mut group_batch: Option<grouping::GroupBatch> = None;
+        let mut group_frames = BTreeMap::<u32, grouping::GroupGeometry>::new();
+        let mut group_slide = None;
         for c in changes {
-            if c.property == Field::Effects && let Some((page, id)) = c.object.rsplit_once('#')
+            if (c.property == Field::Effects || c.property.axis().is_some() || c.property == Field::Rotation)
+                && let Some((page, id)) = c.object.rsplit_once('#')
                 && let Ok(number) = id.parse::<u32>()
                 && let Some(slide) = self.deck.slides.iter().find(|s| s.id == page)
                 && let Some(group) = slide.grouping.groups.iter().find(|g| g.id == number)
             {
                 ensure!(seen.insert((&c.object, c.property)), "批次含重复属性");
+                if c.property != Field::Effects {
+                    ensure!(self.rev == c.version, "草稿已更改，请重新读取");
+                    if group_slide.is_none() {
+                        ensure!(
+                            changes.iter().all(|e| e.object.rsplit_once('#').is_some_and(|(part, _)| part == page)
+                                && (e.property.axis().is_some() || e.property == Field::Rotation)),
+                            "组合尺寸批次只能修改同页位置、大小与角度"
+                        );
+                        group_slide = Some(slide);
+                    }
+                    let edit = group_frames.entry(number).or_default();
+                    let value = Some(c.text.parse::<f64>()?);
+                    match c.property {
+                        Field::X => edit.x = value,
+                        Field::Y => edit.y = value,
+                        Field::Width => edit.width = value,
+                        Field::Height => edit.height = value,
+                        Field::Rotation => edit.rotation = value,
+                        _ => unreachable!(),
+                    }
+                    continue;
+                }
                 ensure!(slide.grouping_version == c.version, "组合已更改，请重新读取版本");
                 let effects = crate::pptx::object_effects::change_group(&group.effects, &c.text)?;
                 if effects != group.effects {
@@ -2957,7 +2982,28 @@ impl Draft {
             }
         }
         bounds.extend(self.table_reflow_bounds(&values)?);
-        self.plan_connections(&bounds, &mut values)?;
+        if let Some(slide) = group_slide {
+            self.require_preserved_imports(Some(&slide.id))?;
+            let mut layout = slide.grouping.clone();
+            for group in &mut layout.groups {
+                if let Some(edit) = group_frames.remove(&group.id)
+                    && let Some(transform) = Self::group_transform(slide, group, edit)?
+                {
+                    group.transform = Some(transform);
+                }
+            }
+            if layout != slide.grouping {
+                let connections = grouping::group_connection_updates(slide, &layout, &bounds)?;
+                ensure!(!connections.iter().any(|(id, field, _, _)| values.iter().any(|v| v.0 == *id && v.1 == *field)), "请单独调整已绑定的连线");
+                values.extend(connections);
+                self.reset_straight_frames(&mut values);
+                group_batch = Some(grouping::GroupBatch::new(slide, layout));
+            } else {
+                self.plan_connections(&bounds, &mut values)?;
+            }
+        } else {
+            self.plan_connections(&bounds, &mut values)?;
+        }
         for edit in route_frames {
             ensure!(!values.iter().any(|v| v.0 == edit.0 && v.1 == Field::Endpoints), "请在移动端点后重新布线");
             values.push(edit);

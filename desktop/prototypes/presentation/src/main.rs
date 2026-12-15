@@ -4617,7 +4617,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     )
                     .replacen(
                         "/* AAW_EMBED_HOME_RIBBON */",
-                        include_str!("home-ribbon.js"),
+                        concat!(include_str!("home-ribbon.js"), "\n", include_str!("selection-tools.js")),
                         1,
                     )
                     .replacen(
@@ -8034,7 +8034,9 @@ fn main() -> Result<()> {
                     );
                     continue;
                 }
-                if pptx::chart::style::cli_property(&mut chart_style, k, v)? {
+                // 折线图与形状的线条属性同名。显式形状路径必须走描边解析器。
+                let shape_path = path.is_some_and(|p| p.rsplit('/').next().is_some_and(|s| s.starts_with("shape[")));
+                if !shape_path && pptx::chart::style::cli_property(&mut chart_style, k, v)? {
                     continue;
                 }
                 if chart.property(k, v)? {

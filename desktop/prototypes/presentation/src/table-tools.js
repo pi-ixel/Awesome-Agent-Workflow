@@ -1,4 +1,4 @@
-/* global lineDashNames, formatPicker, dashSample, arrangeSelection, readOnly, closeRibbonMenus, hostTableTypography, installTableColors, $, action, agentEditing, cellPosition, cellTable, CSS, KeyboardEvent, desktopEditing, document,
+/* global selectionTools, lineDashNames, formatPicker, dashSample, arrangeSelection, readOnly, closeRibbonMenus, hostTableTypography, installTableColors, $, action, agentEditing, cellPosition, cellTable, CSS, KeyboardEvent, desktopEditing, document,
    editableTextAnchor, emuPerPixel, handingOff, insertTable, installSecondaryRibbon, ribbonIcon, tableBorders, installRibbonPopover, Option, page, paintCanvas,
    regionMode, restoreInlineCaret, select, selected, selectTableRange, drawBackgroundGradient, paintSheetObjects,
    scheduleSelectionTools, splitContext:writable, state, textOrientationOptions, toolCategories, window */
@@ -1466,51 +1466,7 @@ function tablePenControls(context) {
 }
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器的表格属性栏调用。
 function tableFrameControls(context) {
-  const { table } = context;
-  const [x, y, width, height] = table.bounds;
-  const fields = document.createElement("div");
-  fields.id = "tableFrameControls";
-  const section = (title) => {
-    const group = document.createElement("details");
-    group.open = true;
-    const heading = document.createElement("summary");
-    heading.textContent = title;
-    group.append(heading);
-    fields.append(group);
-    return group;
-  };
-  const size = section("大小");
-  const lock = document.createElement("input");
-  lock.type = "checkbox";
-  lock.disabled = tableLocked(table);
-  const frame = $("inspectorFrame");
-  lock.checked = frame.dataset.lockedTable === table.id;
-  lock.onchange = () => {
-    frame.dataset.lockedTable = lock.checked ? table.id : "";
-  };
-  const resize = (horizontal, value) => {
-    const factor = value / (horizontal ? width : height);
-    const axes = lock.checked ? [true, false] : [horizontal];
-    return tableBatch(context, axes.flatMap((axis) =>
-      tableSizes(table, axis).map((track, i) => dimensionEdit(axis, i, track * factor)),
-    ));
-  };
-  const ratio = document.createElement("label");
-  ratio.append(lock, "锁定纵横比");
-  size.append(
-    tableCentimeters(context, "高度", height, (v) => resize(false, v)),
-    tableCentimeters(context, "宽度", width, (v) => resize(true, v)),
-    ratio,
-  );
-  const move = (axis, value) => context.apply(({table}) => {
-    const delta = Math.round((value - table.bounds[axis]) * emuPerPixel);
-    return {kind:"move", dx:axis === 0 ? delta : 0, dy:axis === 1 ? delta : 0};
-  });
-  section("位置").append(
-    tableCentimeters(context, "水平位置", x, (v) => move(0, v), -5965.23),
-    tableCentimeters(context, "垂直位置", y, (v) => move(1, v), -5965.23),
-  );
-  frame.prepend(fields);
+  selectionTools.tablePanel(context);
 }
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器的表格属性栏调用。
 function tableBorderPen(context, quick) {
@@ -1801,6 +1757,8 @@ function tablePreview(table) {
     node.style.height = ((Y(y + h) - Y(y)) * 100) / deck.height + "%";
   };
   return (X, Y) => {
+    const [left, top, width, height] = table.bounds;
+    $("tableFrameControls")?.showFrame([X(left), Y(top), X(left+width)-X(left), Y(top+height)-Y(top), 0]);
     for (const n of parts) {
       const c = byId.get(n.dataset.objectId);
       position(n, [c.x, c.y, c.w, c.h], X, Y);
@@ -1925,10 +1883,13 @@ function tableMoveFrame() {
         const offset =
           ev.clientX - e.clientX + "px " + (ev.clientY - e.clientY) + "px";
         for (const n of parts) n.style.translate = offset;
+        $("tableFrameControls")?.showFrame([x+(ev.clientX-e.clientX)*state.deck.width/rect.width,
+          y+(ev.clientY-e.clientY)*state.deck.height/rect.height,w,h,0]);
       };
       const cancel = () => {
         finish();
         for (const n of parts) n.style.removeProperty("translate");
+        $("tableFrameControls")?.showFrame([...table.bounds,0]);
       };
       edge.onpointermove = preview;
       edge.onpointercancel = cancel;
@@ -2001,7 +1962,7 @@ function tableMoveFrame() {
             ((ev.clientY - e.clientY) / initial.height) *
               (top ? -1 : bottom ? 1 : 0),
         );
-        if (ev.shiftKey && direction.length === 2)
+        if ((ev.shiftKey && direction.length === 2) || selectionTools.locked(table.id))
           sx = sy = Math.abs(sx - 1) > Math.abs(sy - 1) ? sx : sy;
         preview(
           (p) => ax + (p - ax) * sx,
