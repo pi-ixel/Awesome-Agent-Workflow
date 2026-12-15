@@ -52,12 +52,22 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
     document.querySelector("#paintEditor select[data-shape-preset]"),
   ]);
   const stablePeers = async () => {
-    assert.ok(await peers.evaluate(nodes => nodes.every(node => node?.isConnected)));
-    assert.equal(await frame.locator("#canvas .shape.selected + .transform-controls").count(), 1);
+    assert.ok(
+      await peers.evaluate((nodes) => nodes.every((node) => node?.isConnected)),
+    );
+    assert.equal(
+      await frame
+        .locator("#canvas .shape.selected + .transform-controls")
+        .count(),
+      1,
+    );
   };
   const bold = frame.locator('[data-home-toggle="bold"]');
   const initialBold = await bold.getAttribute("aria-pressed");
-  for (const pressed of [initialBold === "true" ? "false" : "true", initialBold]) {
+  for (const pressed of [
+    initialBold === "true" ? "false" : "true",
+    initialBold,
+  ]) {
     await write(() => bold.click());
     assert.equal(await bold.getAttribute("aria-pressed"), pressed);
     assert.equal((await read())[0].text, "Alpha0");
