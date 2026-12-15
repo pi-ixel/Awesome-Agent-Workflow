@@ -18,12 +18,12 @@ export function SessionRunningIndicator({
       {...(inConversation ? {} : hintTooltipProps("运行中"))}
       className={
         inConversation
-          ? "flex ui-icon-20 shrink-0 items-center justify-center text-brand"
+          ? "flex w-fit shrink-0 text-brand"
           : "flex ui-icon-16 shrink-0 items-center justify-center"
       }
     >
       {inConversation ? (
-        <BrandOrb paused={paused} className="ui-icon-20" />
+        <BrandOrb paused={paused} className="ui-icon-28" />
       ) : (
         <Spinner className="ui-icon-16 shrink-0 text-ink-mute" />
       )}
