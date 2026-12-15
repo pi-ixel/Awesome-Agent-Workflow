@@ -6,7 +6,8 @@
  * - 安排了旧会话时打开它接着做，或从它分出新会话，先告诉它这期间的变化；
  *   打不开、分不出来就回到等人确认，不自动新建；
  * - 会话开始、停下、等人处理都由程序记到跟进项上；开了主动跟进时先等 Supervisor
- *   看一眼，它只能在人确认过的目标内让会话接着做，或交给人；
+ *   看一眼，它在人确认过的目标内让会话接着做、替人回答或结束，或交给人；
+ *   替人回答和结束都记成决定，人可以撤回或纠正；
  * - 安排了工作流时启动一次运行，之后跟着这次运行走，暂停和继续对应它的停止和继续；
  * - 项目空出来后，按排队先后自动开始下一条。
  */
@@ -34,6 +35,7 @@ import {
   sameSession,
   type ArrangedSession,
   type ArrangedWorkflow,
+  type Decision,
   type FollowUp,
   type FollowUpSession,
   type FollowUpStore,
@@ -97,8 +99,15 @@ export interface FollowUpEngineDeps {
   ) => Promise<void>;
   /** 交给工作流了，没有一个会话可以关联。 */
   readonly onRunStarted?: (item: FollowUp) => Promise<void>;
-  /** 人确认完成：处理关联的待办。 */
+  /** 完成了（人验收或 Supervisor 结束）：处理关联的待办。 */
   readonly onCompleted?: (item: FollowUp) => Promise<void>;
+  /** 人撤回了 Supervisor 的结束：关联的待办回到进行中。 */
+  readonly onReopened?: (item: FollowUp) => Promise<void>;
+  /** 人撤回或纠正了 Supervisor 的一个决定。 */
+  readonly onRevisited?: (
+    decision: Decision,
+    outcome: NonNullable<Decision["outcome"]>,
+  ) => void;
   /** 要人看一眼：停下等验收，或出错。 */
   readonly onNeedsUser?: (item: FollowUp) => void;
   /** 先让 Supervisor 看一眼，而不是直接叫人。 */
@@ -215,6 +224,13 @@ const nudgeMessage = ({ text, by }: Nudge) =>
 
 /** 人处理过了：Supervisor 重新跟进，次数从头算。 */
 const handedBack = { isTakenOver: undefined, rounds: undefined } as const;
+
+const marked = (
+  decisions: readonly Decision[] = [],
+  id: string,
+  outcome: NonNullable<Decision["outcome"]>,
+) =>
+  decisions.map((other) => (other.id === id ? { ...other, outcome } : other));
 
 export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   const { followUps, project } = deps;
@@ -605,7 +621,14 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       await project.sessions.pluginSessionReady(session);
       const ready = get(id);
       if (!ready || !current()) return;
-      const nudge = nudges.get(id);
+      // 人写好、等这一轮停下再发的话，也走这里。
+      const isPending =
+        ready.isSent && !nudges.has(id) && Boolean(ready.pendingReply);
+      const nudge =
+        nudges.get(id) ??
+        (isPending
+          ? { text: ready.pendingReply ?? "", by: "user" as const }
+          : undefined);
       const message = !ready.isSent
         ? dispatchMessage(ready, changes)
         : nudge
@@ -622,7 +645,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       nudges.delete(id);
       await followUps.record(
         onItem(id, (sent) =>
-          sent.isSent ? null : [{ isSent: true, note: "" }],
+          !sent.isSent
+            ? [{ isSent: true, note: "" }]
+            : isPending
+              ? [{ pendingReply: undefined }]
+              : null,
         ),
       );
     } catch (cause) {
@@ -954,6 +981,109 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       ];
     });
 
+  /** Supervisor 对照完成标准有证据，自己结束；人可以撤回。 */
+  async function settle(
+    id: string,
+    text: string,
+    decision: Pick<Decision, "id" | "basis" | "category">,
+  ): Promise<void> {
+    let completed: FollowUp | undefined;
+    await followUps.change(
+      onItem(id, (item) => {
+        if (item.pendingLook !== "stopped" || item.status !== "review")
+          throw new Error(
+            "会话不是做完停下的，不能结束。选 continue 或 ask_user",
+          );
+        completed = item;
+        return [
+          {
+            status: "done",
+            outcome: "completed",
+            decisions: [
+              ...(item.decisions ?? []),
+              { ...decision, at: now(), kind: "complete", text },
+            ],
+          },
+          entry(
+            "supervisor",
+            `Supervisor 结束：${clip(text, noteLimit)}（依据：${decision.basis}）`,
+          ),
+        ];
+      }),
+    );
+    if (!completed) return;
+    markRead(completed);
+    await deps.onCompleted?.(completed);
+  }
+
+  /** 人撤回 Supervisor 的结束：回到等验收，人写还差什么。 */
+  async function withdraw(id: string, decisionId: string): Promise<void> {
+    let decision: Decision | undefined;
+    await followUps.change(
+      onItem(id, (item) => {
+        const last = item.decisions?.at(-1);
+        if (
+          item.status !== "done" ||
+          item.outcome !== "completed" ||
+          last?.id !== decisionId ||
+          last.kind !== "complete" ||
+          last.outcome
+        )
+          throw new Error("这件事后来有了变化，已经不能撤回");
+        decision = last;
+        return [
+          {
+            status: "review",
+            outcome: undefined,
+            ...handedBack,
+            decisions: marked(item.decisions, decisionId, "withdrawn"),
+          },
+          entry("user", "撤回 Supervisor 的结束", true),
+        ];
+      }),
+    );
+    if (!decision) return;
+    deps.onRevisited?.(decision, "withdrawn");
+    const reopened = get(id);
+    if (reopened) await deps.onReopened?.(reopened).catch(() => {});
+  }
+
+  /** 人纠正 Supervisor 替他做的回答：会话停着就马上发，在做就等这一轮停下。 */
+  async function correct(
+    id: string,
+    decisionId: string,
+    input: string,
+  ): Promise<void> {
+    const text = input.trim();
+    if (!text) throw new Error("请先写内容");
+    let decision: Decision | undefined;
+    await dispatchIfRunning(id, (item, items) => {
+      const found = item.decisions?.find((other) => other.id === decisionId);
+      if (found?.kind !== "answer" || found.outcome)
+        throw new Error("这个回答已经处理过");
+      if (item.outcome === "dropped" || !item.session)
+        throw new Error("这件事已经放弃了");
+      decision = found;
+      const decisions = marked(item.decisions, decisionId, "corrected");
+      const said = entry("user", `纠正 Supervisor 的回答：${text}`, true);
+      if (!canReply(item) && item.status !== "done")
+        return [{ ...handedBack, decisions, pendingReply: text }, said];
+      nudges.set(id, { text, by: "user" });
+      const [patch] = admit(item, items, true, "继续");
+      return [
+        {
+          ...patch,
+          ...handedBack,
+          outcome: undefined,
+          decisions,
+          pendingReply: undefined,
+        },
+        said,
+      ];
+    });
+    if (decision) deps.onRevisited?.(decision, "corrected");
+  }
+
   /** 会话停着时回它一句，接着做；不算接手，Supervisor 照常跟进。 */
   async function reply(id: string, input: string): Promise<void> {
     const text = input.trim();
@@ -1055,6 +1185,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             isAsking: undefined,
             isInterrupted: undefined,
             queuedAt: undefined,
+            pendingReply: undefined,
           },
           entry(
             "user",
@@ -1117,8 +1248,12 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     return reason && deps.wantsLook?.(item) ? { pendingLook: reason } : {};
   };
 
-  /** 在人确认过的目标内，让会话接着做；只有正等着看的才行。 */
-  async function continueWith(id: string, text: string): Promise<void> {
+  /** 在人确认过的目标内，让会话接着做；只有正等着看的才行。回答提问时记成决定。 */
+  async function continueWith(
+    id: string,
+    text: string,
+    decision?: Pick<Decision, "id" | "basis" | "category">,
+  ): Promise<void> {
     await dispatchIfRunning(id, (item, items) => {
       if (!item.pendingLook) throw new Error("用户已经在处理了");
       if (item.pendingLook === "stalled")
@@ -1130,9 +1265,26 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         );
       nudges.set(id, { text, by: "supervisor" });
       const [patch] = admit(item, items, true, "继续");
+      const isAnswer = item.pendingLook === "asking" && decision !== undefined;
       return [
-        { ...patch, rounds: rounds + 1 },
-        entry("supervisor", `Supervisor 让会话接着做：${text}`),
+        {
+          ...patch,
+          rounds: rounds + 1,
+          ...(isAnswer
+            ? {
+                decisions: [
+                  ...(item.decisions ?? []),
+                  { ...decision, at: now(), kind: "answer" as const, text },
+                ],
+              }
+            : {}),
+        },
+        entry(
+          "supervisor",
+          isAnswer
+            ? `Supervisor 替你回答：${text}（依据：${decision.basis}）`
+            : `Supervisor 让会话接着做：${text}`,
+        ),
       ];
     });
   }
@@ -1400,6 +1552,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
                   note: "",
                   isTakenOver: true,
                   rounds: undefined,
+                  pendingReply: undefined,
                 },
                 entry(
                   "user",
@@ -1470,14 +1623,22 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       ];
     };
     let changed = false;
+    let isResent = false;
     await followUps.record(
-      onItem(id, (item) => {
+      onItem(id, (item, items) => {
         if (!isWorking(item)) return null;
+        // 人纠正过的话在等这一轮停下：接着发，不用看也不用叫人。
+        if (event.outcome === "completed" && item.pendingReply) {
+          isResent = true;
+          const [patch] = admit(item, items, true, "继续");
+          return [patch, entry("system", "会话停下，发出你的纠正")];
+        }
         changed = true;
         const [patch, end] = endOfTurn(item);
         return [{ ...patch, ...lookPatch({ ...item, ...patch }) }, end];
       }),
     );
+    if (isResent) return void launch(id);
     const item = get(id);
     if (changed && item && !item.pendingLook) deps.onNeedsUser?.(item);
   }
@@ -1745,6 +1906,9 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     create,
     edit,
     reply,
+    settle,
+    withdraw,
+    correct,
     start,
     pause,
     resume,

@@ -463,10 +463,23 @@ export function createHarness(
     pulse: (sessionId: string) =>
       pulseListeners.get(sessionId)?.forEach((listener) => listener()),
     /** 正在看的那段对话交出决定。 */
-    decide: (decision: string, text: string, reply?: string) => {
+    decide: (
+      decision: string,
+      text: string,
+      reply?: string,
+      extra: Readonly<Record<string, unknown>> = {},
+    ) => {
       const { origin } = looks.at(-1)!.request;
       return overseer.decide(
-        { id: origin.followUpId, decision, text, reply },
+        {
+          id: origin.followUpId,
+          decision,
+          text,
+          reply,
+          basis: "完成标准",
+          category: "补做验证",
+          ...extra,
+        },
         { workspacePath: web, agentKey: "agent", sessionId: "look", origin },
       );
     },

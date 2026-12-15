@@ -1,4 +1,4 @@
-/** 在跟进项上回会话一句：回答它的问题，或说还差什么。不用打开会话。 */
+/** 在跟进项上回会话一句：回答它的问题、说还差什么，或纠正 Supervisor 的回答。不用打开会话。 */
 import { useState } from "react";
 import { useStore } from "zustand";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -22,22 +22,55 @@ export function useIsReplying(item: FollowUp): boolean {
 
 export function ReplyForm({ item }: { readonly item: FollowUp }) {
   const { store, engine } = useSupervisor();
-  const run = useRun();
-  const key = draftKey(item);
-  const [typed, setTyped] = useState(() => drafts.get(key));
-  const [isSending, setSending] = useState(false);
-  // 没动过时跟着 Supervisor 拟好的走：它可能在输入框打开之后才看完。
-  const text = typed ?? item.suggestedReply ?? "";
-  const label = item.isAsking ? "回答" : "回复";
   const close = () => store.setState({ replying: null });
+  return (
+    <MessageForm
+      draft={draftKey(item)}
+      suggested={item.suggestedReply}
+      label={item.isAsking ? "回答" : "回复"}
+      placeholder={item.isAsking ? "写下你的决定" : "还差什么，要怎么改"}
+      onSend={(text) => engine.reply(item.id, text)}
+      onSent={() => {
+        if (store.getState().replying === item.id) close();
+      }}
+      onClose={close}
+    />
+  );
+}
+
+/** 一行会自己长高的输入框：Enter 发出，Shift+Enter 换行，Esc 收起。 */
+export function MessageForm({
+  draft,
+  suggested,
+  label,
+  placeholder,
+  onSend,
+  onSent,
+  onClose,
+}: {
+  /** 草稿按它保存。 */
+  readonly draft: string;
+  /** 没动过时显示的内容，例如 Supervisor 拟好的回答。 */
+  readonly suggested?: string;
+  readonly label: string;
+  readonly placeholder: string;
+  readonly onSend: (text: string) => Promise<unknown>;
+  readonly onSent: () => void;
+  readonly onClose: () => void;
+}) {
+  const run = useRun();
+  const [typed, setTyped] = useState(() => drafts.get(draft));
+  const [isSending, setSending] = useState(false);
+  // 没动过时跟着拟好的走：它可能在输入框打开之后才写好。
+  const text = typed ?? suggested ?? "";
   const send = () => {
     if (!text.trim() || isSending) return;
     setSending(true);
-    void run(engine.reply(item.id, text)).then((isSent) => {
+    void run(onSend(text)).then((isSent) => {
       setSending(false);
       if (!isSent) return;
-      drafts.delete(key);
-      if (store.getState().replying === item.id) close();
+      drafts.delete(draft);
+      onSent();
     });
   };
   return (
@@ -49,14 +82,14 @@ export function ReplyForm({ item }: { readonly item: FollowUp }) {
         autoFocus
         rows={1}
         aria-label={label}
-        placeholder={item.isAsking ? "写下你的决定" : "还差什么，要怎么改"}
+        placeholder={placeholder}
         value={text}
         disabled={isSending}
         onFocus={({ currentTarget }) =>
           currentTarget.setSelectionRange(text.length, text.length)
         }
         onChange={({ currentTarget: { value } }) => {
-          drafts.set(key, value);
+          drafts.set(draft, value);
           setTyped(value);
         }}
         onKeyDown={(event) => {
@@ -64,7 +97,7 @@ export function ReplyForm({ item }: { readonly item: FollowUp }) {
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            close();
+            onClose();
           } else if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             send();
@@ -77,7 +110,7 @@ export function ReplyForm({ item }: { readonly item: FollowUp }) {
         type="button"
         aria-label="取消"
         {...hintTooltipProps("取消")}
-        onClick={close}
+        onClick={onClose}
         className="shrink-0 rounded-control text-ink-mute hover:bg-surface-hover hover:text-ink"
       >
         <XIcon className="ui-icon-14" />

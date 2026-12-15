@@ -1,4 +1,4 @@
-/** 主动跟进的开关；每天最多看几次平时收在设置里，用完时才写出来。 */
+/** 主动跟进的开关；替你定多少、每天最多看几次收在设置里，次数用完时才写出来。 */
 import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -6,7 +6,12 @@ import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.t
 import { useAnchoredPopover } from "../../../shared/ui/controls/useAnchoredPopover.ts";
 import { ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { SlidersHorizontalIcon } from "../../../shared/ui/icons.tsx";
-import { dailyLimits, usedToday } from "../oversight/overseer.ts";
+import {
+  dailyLimits,
+  stances,
+  usedToday,
+  type Stance,
+} from "../oversight/overseer.ts";
 import { useSupervisor } from "./supervisorHooks.ts";
 
 export function OversightControl() {
@@ -22,10 +27,12 @@ export function OversightControl() {
         </span>
       )}
       {state.isOn && (
-        <LimitSettings
+        <Settings
           used={used}
           limit={state.dailyLimit}
-          onChange={overseer.setDailyLimit}
+          stance={state.stance}
+          onLimitChange={overseer.setDailyLimit}
+          onStanceChange={overseer.setStance}
         />
       )}
       <span data-hint="会话停下、出错或很久没动静时，Supervisor 先看一眼：能接着做的让会话接着做，需要你的再叫你">
@@ -40,14 +47,18 @@ export function OversightControl() {
   );
 }
 
-function LimitSettings({
+function Settings({
   used,
   limit,
-  onChange,
+  stance,
+  onLimitChange,
+  onStanceChange,
 }: {
   readonly used: number;
   readonly limit: number;
-  readonly onChange: (limit: number) => void;
+  readonly stance: Stance;
+  readonly onLimitChange: (limit: number) => void;
+  readonly onStanceChange: (stance: Stance) => void;
 }) {
   const [isOpen, setOpen] = useState(false);
   const panelId = useId();
@@ -101,7 +112,19 @@ function LimitSettings({
           aria-label="主动跟进设置"
           className="absolute z-40 rounded-popover border border-line-strong bg-surface px-3.5 py-3 text-ui-caption text-ink shadow-floating selection-popup"
         >
-          <div className="mb-2 flex items-baseline justify-between gap-6">
+          <div
+            className="mb-2"
+            data-hint="会话提问、做完停下时，Supervisor 能替你回答和结束到什么程度。删除、推送、对外发送和超出目标的事总是问你"
+          >
+            替你定多少
+          </div>
+          <SegmentedControl
+            groupLabel="替你定多少"
+            value={stance}
+            onChange={onStanceChange}
+            options={stances}
+          />
+          <div className="mt-4 mb-2 flex items-baseline justify-between gap-6">
             <span>每天最多看几次</span>
             <span className="text-ui-sm text-ink-mute tabular-nums">
               今天 {used} 次
@@ -110,7 +133,7 @@ function LimitSettings({
           <SegmentedControl
             groupLabel="每天最多看几次"
             value={limit}
-            onChange={onChange}
+            onChange={onLimitChange}
             options={[...new Set<number>([...dailyLimits, limit])]
               .sort((a, b) => a - b)
               .map((value) => ({ value, label: String(value) }))}

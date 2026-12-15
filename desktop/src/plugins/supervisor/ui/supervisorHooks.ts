@@ -34,7 +34,10 @@ import type {
 export interface SupervisorUi {
   readonly store: StoreApi<FollowUpState>;
   readonly engine: FollowUpEngine;
-  readonly overseer: Pick<Overseer, "store" | "setOn" | "setDailyLimit">;
+  readonly overseer: Pick<
+    Overseer,
+    "store" | "setOn" | "setDailyLimit" | "setStance"
+  >;
   /** 在对话区打开最近一次看这条跟进项的对话。 */
   readonly openLookChat: (item: FollowUp) => Promise<void>;
   readonly ledger: Ledger;

@@ -224,7 +224,7 @@ it("A13 用工作流做：在跟进项的项目里启动，待办进入进行中
   );
 });
 
-it("在页面上新建、修改、开始；角标是需要我的数量", async () => {
+it("在简报上新建、修改、开始；角标是需要你的数量", async () => {
   await withRuntime(async ({ ctx }) => {
     const entry = ctx.workbench
       .getSnapshot()
@@ -232,7 +232,7 @@ it("在页面上新建、修改、开始；角标是需要我的数量", async (
     const view = show(ctx, "supervisor");
     const sidebar = render(createElement(entry.View, { project: null }));
     try {
-      expect(screen.getByText("没有跟进项")).toBeInTheDocument();
+      expect(screen.getByText("没有要你处理的事")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "新建跟进项" }));
       const creating = screen.getByRole("dialog", { name: "跟进项详情" });
       await userEvent.type(

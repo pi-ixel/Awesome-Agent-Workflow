@@ -52,6 +52,8 @@ export interface LedgerRecord {
   readonly permissionId?: string;
   /** 凭什么可以做：许可的内容，或用户的原话。 */
   readonly basis?: string;
+  /** 替人做的决定后来被人撤回或纠正了。 */
+  readonly outcome?: "withdrawn" | "corrected";
 }
 
 export interface Permission {
@@ -214,6 +216,18 @@ export function createLedger(deps: LedgerDeps) {
       return next;
     });
 
+  /** 标上决定后来怎样了；记录不在已读出的范围里时不补。 */
+  const markOutcome = (
+    id: string,
+    outcome: NonNullable<LedgerRecord["outcome"]>,
+  ) =>
+    enqueue(async () => {
+      const found = store.getState().records.find((item) => item.id === id);
+      if (!found) return;
+      const next = { ...found, outcome };
+      await append(next).catch(() => show(next));
+    });
+
   function changePermission(
     title: string,
     by: LedgerRecord["by"],
@@ -282,6 +296,7 @@ export function createLedger(deps: LedgerDeps) {
     },
     create,
     finish,
+    markOutcome,
     permission,
     request: (
       entry: Pick<Permission, "action" | "project" | "reason">,

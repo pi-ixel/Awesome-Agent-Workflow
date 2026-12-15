@@ -61,6 +61,7 @@ const seenKinds: Readonly<Record<string, string>> = {
 };
 const decisionTitles: Readonly<Record<string, string>> = {
   continue: "让会话接着做",
+  complete: "结束跟进项",
   ask_user: "交给你决定",
   wait: "继续等会话",
 };
@@ -211,14 +212,14 @@ export function createRecorder(deps: {
     });
   }
 
-  /** 执行一次工具并记账。会改动东西的先记再做，记不进去就不做。 */
+  /** 执行一次工具并记账。会改动东西的先记再做，记不进去就不做；run 拿到先记下的那一条。 */
   async function record(
     call: {
       readonly name: string;
       readonly args: Readonly<Record<string, unknown>>;
     },
     target: ConversationTarget,
-    run: () => Promise<string>,
+    run: (started?: LedgerRecord) => Promise<string>,
   ): Promise<string> {
     const { name, args } = call;
     if (attendedTools.has(name) && isUnattended(target))
@@ -231,6 +232,9 @@ export function createRecorder(deps: {
       title: titleOf(name, args),
       trigger: triggerOf(target),
       input: clip(JSON.stringify(args), 2000),
+      ...(name === "follow_up_decide" && typeof args.basis === "string"
+        ? { basis: clip(args.basis, 400) }
+        : {}),
     };
     if (!changingTools.has(name)) {
       const keep = (status: "done" | "failed", output: string) =>
@@ -269,7 +273,7 @@ export function createRecorder(deps: {
       });
     let output: string;
     try {
-      output = await run();
+      output = await run(started);
     } catch (cause) {
       await finish("failed", reasonOf(cause));
       throw cause;

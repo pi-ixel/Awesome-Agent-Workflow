@@ -360,6 +360,11 @@ function RecordRow({
             </Badge>
           )}
           {record.status === "started" && <Badge compact>没有结果</Badge>}
+          {record.outcome && (
+            <Badge compact>
+              {record.outcome === "withdrawn" ? "你撤回了" : "你纠正了"}
+            </Badge>
+          )}
           {changesFiles(record) && !isRegistered && (
             <Badge compact tone="warn" title="改了文件，但没有在账本里写明依据">
               没有登记

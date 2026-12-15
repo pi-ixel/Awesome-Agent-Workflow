@@ -1,4 +1,4 @@
-/** Supervisor 侧栏：新建跟进项，按状态或项目筛选。 */
+/** Supervisor 侧栏：新建跟进项，看简报、全部或某个项目的跟进项。 */
 import { useMemo, useState } from "react";
 import { useStore } from "zustand";
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -12,10 +12,9 @@ import {
   PlusIcon,
 } from "../../../shared/ui/icons.tsx";
 import {
-  groupOf,
+  needsYou,
   sameProject,
   type FollowUpFilter,
-  type FollowUpGroup,
 } from "../followUps/state.ts";
 import { useProjects, useSchedules, useSupervisor } from "./supervisorHooks.ts";
 
@@ -32,6 +31,7 @@ export function SupervisorSidebar() {
   const projects = useProjects();
   const unread = useSchedules().runs.filter((run) => run.unread).length;
   const [isProjectsOpen, setProjectsOpen] = useState(true);
+  const needed = items.filter(needsYou).length;
   const groups = useMemo(() => {
     const counts = new Map<string, { path: string; count: number }>();
     for (const item of items) {
@@ -45,8 +45,6 @@ export function SupervisorSidebar() {
       projects.name(a.path).localeCompare(projects.name(b.path), "zh-CN"),
     );
   }, [items, projects]);
-  const count = (group: FollowUpGroup) =>
-    items.filter((item) => groupOf(item) === group).length;
   const row = (
     next: FollowUpFilter,
     label: string,
@@ -82,10 +80,24 @@ export function SupervisorSidebar() {
       />
       <nav aria-label="筛选跟进项" className="min-h-0 overflow-y-auto">
         <ul>
-          {row({ kind: "all" }, "全部", items.length - count("done"))}
-          {row({ kind: "need" }, "需要我", count("need"))}
-          {row({ kind: "active" }, "进行中", count("active"))}
-          {row({ kind: "done" }, "已结束", count("done"))}
+          <li>
+            <NavigationRow
+              aria-current={page === "brief" || undefined}
+              onClick={() => store.setState({ page: "brief", error: "" })}
+            >
+              <SidebarItemTitle>简报</SidebarItemTitle>
+              {needed > 0 && (
+                <span className="shrink-0 text-ui-sm text-ink-mute tabular-nums">
+                  {needed}
+                </span>
+              )}
+            </NavigationRow>
+          </li>
+          {row(
+            { kind: "all" },
+            "全部跟进项",
+            items.filter((item) => item.status !== "done").length,
+          )}
         </ul>
         <ul className="mt-3">
           <li>

@@ -297,6 +297,35 @@ describe("记录", () => {
     expect(execute).toHaveBeenCalledTimes(3);
   });
 
+  it("决定记下依据，交给决定的是这一条；人撤回后标在同一条上", async () => {
+    const test = setup();
+    let given: string | undefined;
+    await test.recorder.record(
+      {
+        name: "follow_up_decide",
+        args: { decision: "complete", basis: "完成标准", text: "做完了" },
+      },
+      target,
+      (started) => {
+        given = started?.id;
+        return Promise.resolve("已经结束");
+      },
+    );
+    const [record] = test.records();
+    expect(record).toMatchObject({
+      id: given,
+      title: "结束跟进项",
+      basis: "完成标准",
+      status: "done",
+    });
+    await test.ledger.markOutcome(given!, "withdrawn");
+    const reopened = test.open();
+    await reopened.load();
+    expect(reopened.store.getState().records).toEqual([
+      expect.objectContaining({ id: given, outcome: "withdrawn" }),
+    ]);
+  });
+
   it("账本写不进去时不执行改动，查看照常", async () => {
     const test = setup();
     test.disk.failure = "磁盘已满";

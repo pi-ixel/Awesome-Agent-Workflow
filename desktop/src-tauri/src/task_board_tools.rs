@@ -600,8 +600,10 @@ fn follow_up_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "id": {"type": "string", "description": "跟进项 ID"},
-                    "decision": {"type": "string", "enum": ["continue", "ask_user", "wait"], "description": "continue 让会话在已确认的目标内接着做；ask_user 交给用户；wait 会话只是在等，继续等"},
-                    "text": {"type": "string", "description": "continue 时是发给会话的话；ask_user 时是给用户看的情况和建议；wait 时写在等什么"},
+                    "decision": {"type": "string", "enum": ["continue", "complete", "ask_user", "wait"], "description": "continue 让会话在已确认的目标内接着做，也用来替用户回答提问；complete 对照完成标准有证据，结束这件事；ask_user 交给用户；wait 会话只是在等，继续等"},
+                    "text": {"type": "string", "description": "continue 时是发给会话的话；complete 时是结论和证据；ask_user 时是给用户看的情况和建议；wait 时写在等什么"},
+                    "basis": {"type": "string", "description": "依据：用户的原话、目标或完成标准里的那句，或「默认处理」。wait 以外都写"},
+                    "category": {"type": "string", "description": "几个字说这类事是什么，例如「变量命名」。wait 以外都写"},
                     "reply": {"type": "string", "description": "只在会话提问、decision 为 ask_user 且你有倾向时写：照你的建议，用户可以直接发给会话的回答"},
                 },
                 "required": ["id", "decision", "text"],

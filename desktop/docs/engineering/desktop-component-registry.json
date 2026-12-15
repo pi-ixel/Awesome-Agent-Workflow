@@ -1260,13 +1260,13 @@
   },
   "plugins/supervisor/ui/OversightControl.tsx": {
     "definitions": {
-      "布局与操纵": ["OversightControl", "LimitSettings"]
+      "布局与操纵": ["OversightControl", "Settings"]
     },
     "targets": []
   },
   "plugins/supervisor/ui/ReplyForm.tsx": {
     "definitions": {
-      "编辑输入": ["ReplyForm"]
+      "编辑输入": ["ReplyForm", "MessageForm"]
     },
     "targets": []
   },
@@ -1303,7 +1303,20 @@
   },
   "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
     "definitions": {
-      "布局与操纵": ["SupervisorWorkspace", "FollowUpCard"],
+      "布局与操纵": ["SupervisorWorkspace", "Notices", "FollowUpList"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/BriefView.tsx": {
+    "definitions": {
+      "布局与操纵": ["BriefView", "Group", "DecisionRow"],
+      "命令按钮": ["DecisionRow/action"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/FollowUpCard.tsx": {
+    "definitions": {
+      "布局与操纵": ["FollowUpCard"],
       "内容与专用绘制": ["GroupTitle", "Line"]
     },
     "targets": []

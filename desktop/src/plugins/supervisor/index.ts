@@ -130,22 +130,47 @@ export function apply(ctx: Context) {
   });
   const { store } = followUps;
 
-  // 对话的展开和宽度是外观偏好：单独保存，不进跟进项记录。
+  // 对话的展开和宽度、上次看简报的时间是界面状态：单独保存，不进跟进项记录。
   store.setState(parseSupervisorView(host.storage.getItem(viewKey)));
   ctx.effect(
     () =>
-      store.subscribe(({ isChatOpen, chatWidth }, previous) => {
+      store.subscribe(({ isChatOpen, chatWidth, seenAt }, previous) => {
         if (
           isChatOpen !== previous.isChatOpen ||
-          chatWidth !== previous.chatWidth
+          chatWidth !== previous.chatWidth ||
+          seenAt !== previous.seenAt
         )
           host.storage.setItem(
             viewKey,
-            JSON.stringify({ isChatOpen, chatWidth }),
+            JSON.stringify({ isChatOpen, chatWidth, seenAt }),
           );
       }),
     "supervisor:view",
   );
+  // 简报只列上次看过之后的：开始看时定下起点，离开时记下这次开始看的时间。
+  ctx.effect(() => {
+    let viewingSince: number | null = null;
+    const sync = () => {
+      const isViewing =
+        workbench.navigation.getState().sidebarId === section &&
+        store.getState().page === "brief";
+      if (isViewing && viewingSince === null) {
+        viewingSince = Date.now();
+        store.setState({ since: store.getState().seenAt ?? 0 });
+      } else if (!isViewing && viewingSince !== null) {
+        store.setState({ seenAt: viewingSince });
+        viewingSince = null;
+      }
+    };
+    sync();
+    const stops = [
+      workbench.navigation.subscribe(sync),
+      store.subscribe((next, previous) => {
+        if (next.page !== previous.page) sync();
+      }),
+    ];
+    return () => stops.forEach((stop) => stop());
+  }, "supervisor:brief");
 
   const taskOf = (id: string | null) =>
     id === null
@@ -347,6 +372,12 @@ export function apply(ctx: Context) {
       if (task && task.column !== "done" && !isShared)
         await taskBoard.move(task.id, "done");
     },
+    onReopened: async (item) => {
+      const task = taskOf(item.taskId);
+      if (task?.column === "done") await taskBoard.move(task.id, "doing");
+    },
+    onRevisited: (decision, outcome) =>
+      void ledger.markOutcome(decision.id, outcome).catch(() => {}),
     onNeedsUser: (item) =>
       notify({
         title: item.attention === "failed" ? "执行出错" : statusText(item),
@@ -541,9 +572,9 @@ export function apply(ctx: Context) {
           run: ({ name, args }, target, execute) =>
             isLedgerTool(name)
               ? runLedgerTool(name, args, target)
-              : recorder.record({ name, args }, target, () =>
+              : recorder.record({ name, args }, target, (started) =>
                   name === "follow_up_decide"
-                    ? overseer.decide(args, target)
+                    ? overseer.decide(args, target, started?.id)
                     : execute(),
                 ),
           observe: recorder.observe,

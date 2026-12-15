@@ -88,10 +88,11 @@ describe("什么时候看", () => {
     const { note } = test.looks[0]!.request;
     for (const part of ["铂金 85 折", "测试通过", "网络断开", "出错", id])
       expect(note).toContain(part);
-    expect(lookNote({ ...test.item(id), rounds: 2 }, "failed")).not.toContain(
-      "- continue",
-    );
-    expect(lookNote(test.item(id), "stalled")).toContain("- wait");
+    const judgment = { stance: "ask", setbacks: [] } as const;
+    expect(
+      lookNote({ ...test.item(id), rounds: 2 }, "failed", judgment),
+    ).not.toContain("- continue");
+    expect(lookNote(test.item(id), "stalled", judgment)).toContain("- wait");
   });
 
   it("很久没动静时看一眼；说还在等的，下次等更久", async () => {
@@ -365,5 +366,143 @@ describe("不吵、不乱花", () => {
     await settle();
     expect(third.looks).toEqual([]);
     expect(third.item(id)).toMatchObject({ advice: "可以验收" });
+  });
+});
+
+describe("替你定（迭代 4）", () => {
+  it("都问我：做完交人验收，不能自己结束；决定要写依据和类别", async () => {
+    const { test } = await stopped();
+    const { note } = test.looks[0]!.request;
+    expect(note).toContain("「都问我」");
+    expect(note).not.toContain("- complete");
+    await expect(test.decide("complete", "做完了")).rejects.toThrow("都问我");
+    await expect(
+      test.decide("continue", "补测试", undefined, { basis: "" }),
+    ).rejects.toThrow("basis");
+    expect(parseOversight(on()).stance).toBe("ask");
+    expect(parseOversight(on({ stance: "free" })).stance).toBe("free");
+    expect(parseOversight(on({ stance: "all" })).stance).toBe("ask");
+  });
+
+  it("常规的自己定：有证据时结束、不叫人；人撤回后回到待验收，同类事下次先问", async () => {
+    const { test, id } = await stopped({
+      oversight: on({ stance: "routine" }),
+    });
+    expect(test.looks[0]!.request.note).toContain("- complete");
+    await test.decide("complete", "折扣做完了：测试全过", undefined, {
+      category: "测试全过即可验收",
+    });
+    test.looks[0]!.finish("好");
+    await settle();
+    expect(test.item(id)).toMatchObject({
+      status: "done",
+      outcome: "completed",
+      decisions: [
+        {
+          kind: "complete",
+          text: "折扣做完了：测试全过",
+          basis: "完成标准",
+          category: "测试全过即可验收",
+        },
+      ],
+    });
+    expect(test.item(id).trace.at(-1)!.text).toContain("依据：完成标准");
+    expect(test.needsUser).toEqual([]);
+    // 换个实例读回来，决定还在。
+    expect(createHarness({ saved: test.saved() }).item(id).decisions).toEqual(
+      test.item(id).decisions,
+    );
+
+    const [decision] = test.item(id).decisions!;
+    await test.engine.withdraw(id, decision!.id);
+    expect(test.item(id)).toMatchObject({
+      status: "review",
+      decisions: [{ outcome: "withdrawn" }],
+    });
+    expect(test.item(id).outcome).toBeUndefined();
+    expect(test.item(id).trace.at(-1)).toMatchObject({
+      kind: "user",
+      text: "撤回 Supervisor 的结束",
+      isIntervention: true,
+    });
+    await expect(test.engine.withdraw(id, decision!.id)).rejects.toThrow(
+      "不能撤回",
+    );
+
+    await test.engine.reply(id, "还差 README");
+    await settle();
+    test.emit("s-1", ended("completed"));
+    await settle();
+    expect(test.looks.at(-1)!.request.note).toContain(
+      "同类事这次交给用户：测试全过即可验收",
+    );
+  });
+
+  it("替人回答记成决定；人纠正时会话在做，就等这一轮停下再发", async () => {
+    const test = createHarness({ oversight: on({ stance: "routine" }) });
+    const id = await test.begin("加折扣");
+    await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
+    test.emit("s-1", ended("completed"));
+    await settle();
+    await test.decide("continue", "叫 discountRate", undefined, {
+      basis: "默认处理",
+      category: "变量命名",
+    });
+    test.looks[0]!.finish("好");
+    await settle();
+    expect(test.item(id)).toMatchObject({
+      status: "running",
+      decisions: [{ kind: "answer", text: "叫 discountRate" }],
+    });
+    expect(test.item(id).trace.at(-1)!.text).toBe(
+      "Supervisor 替你回答：叫 discountRate（依据：默认处理）",
+    );
+
+    const [decision] = test.item(id).decisions!;
+    const sent = test.sent.length;
+    await test.engine.correct(id, decision!.id, "叫 rate");
+    expect(test.sent).toHaveLength(sent);
+    expect(test.item(id)).toMatchObject({
+      status: "running",
+      pendingReply: "叫 rate",
+      decisions: [{ outcome: "corrected" }],
+    });
+    await expect(test.engine.correct(id, decision!.id, "再改")).rejects.toThrow(
+      "处理过",
+    );
+
+    test.emit("s-1", ended("completed"));
+    await settle();
+    expect(test.sent.at(-1)!.text).toContain("叫 rate");
+    expect(test.item(id).status).toBe("running");
+    expect(test.item(id).pendingReply).toBeUndefined();
+    expect(test.looks).toHaveLength(1);
+    expect(test.needsUser).toEqual([]);
+  });
+
+  it("纠正时会话停着就马上发", async () => {
+    const test = createHarness({ oversight: on({ stance: "routine" }) });
+    const id = await test.begin("加折扣");
+    await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
+    test.emit("s-1", ended("completed"));
+    await settle();
+    await test.decide("continue", "叫 discountRate", undefined, {
+      category: "变量命名",
+    });
+    test.looks[0]!.finish("好");
+    await settle();
+    test.emit("s-1", ended("completed"));
+    await settle();
+    await test.decide("ask_user", "可以验收");
+    test.looks[1]!.finish("好");
+    await settle();
+    const [decision] = test.item(id).decisions!;
+    await test.engine.correct(id, decision!.id, "叫 rate");
+    await settle();
+    expect(test.sent.at(-1)!.text).toContain("叫 rate");
+    expect(test.item(id).trace.at(-1)).toMatchObject({
+      text: "纠正 Supervisor 的回答：叫 rate",
+      isIntervention: true,
+    });
   });
 });

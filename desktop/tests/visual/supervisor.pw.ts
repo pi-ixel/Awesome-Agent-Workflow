@@ -26,7 +26,7 @@ for (const theme of ["warm", "dark"])
           ),
         size,
       );
-      const need = page.getByRole("region", { name: "需要我" });
+      const need = page.getByRole("region", { name: "需要你" });
       await expect(need.locator("[data-follow-up]")).toHaveCount(8);
       const hasOverflow = await page
         .locator("[data-follow-up]")
@@ -41,7 +41,7 @@ for (const theme of ["warm", "dark"])
 test("要人处理的排在前面，去处理直达会话", async ({ page }) => {
   await page.goto(url(""));
   const order = await page
-    .getByRole("region", { name: "需要我" })
+    .getByRole("region", { name: "需要你" })
     .locator("[data-follow-up]")
     .evaluateAll((cards) =>
       cards.map((card) => (card as HTMLElement).dataset.status),
@@ -269,7 +269,7 @@ test("账本：申请在两页都看得到，能决定、添加和撤回许可",
     await shoot(page, `ledger-${theme}`);
   }
   const nav = page.getByRole("navigation", { name: "筛选跟进项" });
-  await nav.getByRole("button", { name: "全部" }).click();
+  await nav.getByRole("button", { name: "简报" }).click();
   const pending = page.getByRole("list", { name: "等你决定的申请" });
   await expect(pending).toBeVisible();
   await pending.getByRole("button", { name: "允许一次" }).click();
@@ -389,6 +389,9 @@ test("主动跟进：开关和次数，看过的说明写在卡片上，接手�
     await page.getByRole("button", { name: "主动跟进设置" }).click();
     const settings = page.getByRole("group", { name: "主动跟进设置" });
     await expect(settings.getByText("今天 4 次")).toBeVisible();
+    await expect(
+      settings.getByRole("button", { name: "常规的自己定" }),
+    ).toHaveAttribute("aria-pressed", "true");
     await shoot(page, `oversight-settings-${theme}`);
     await settings.getByRole("button", { name: "10", exact: true }).click();
     await page.keyboard.press("Escape");
@@ -445,6 +448,67 @@ test("在卡片上回会话：带出拟好的回答，详情里接着写，验�
   await shoot(page, "reply-review");
   await review.getByRole("button", { name: "发送" }).click();
   await expect(review).toHaveAttribute("data-status", "running");
+});
+
+test("简报：需要你的写全，替你定的能撤回和纠正，进行中只写数量", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  for (const theme of ["warm", "dark"]) {
+    await page.goto(url(`brief&overseen&theme=${theme}`));
+    const need = page.getByRole("region", { name: "需要你" });
+    await expect(need.locator('[data-follow-up="ask"]')).toBeVisible();
+    await expect(need.locator('[data-follow-up="stopped"]')).toHaveCount(0);
+    const decided = page.getByRole("region", { name: "替你定了" });
+    await expect(decided.locator("[data-decision]")).toHaveCount(2);
+    await expect(
+      decided.getByText("依据：完成标准：测试全部通过"),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "做完了" })
+        .locator('[data-follow-up="done"]'),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /件在进行/ })).toBeVisible();
+    await shoot(page, `brief-${theme}`);
+  }
+
+  const answer = page.locator('[data-decision="d-answer"]');
+  await answer.getByRole("button", { name: "纠正" }).click();
+  const correction = answer.getByRole("textbox", { name: "纠正" });
+  await expect(correction).toBeFocused();
+  await correction.fill("叫 rate 就行");
+  await shoot(page, "brief-correct");
+  await correction.press("Enter");
+  await expect(answer.getByText("已纠正")).toBeVisible();
+
+  const settled = page.locator('[data-decision="d-settled"]');
+  await settled.getByRole("button", { name: "撤回" }).click();
+  await expect(settled.getByText("已撤回")).toBeVisible();
+  const reopened = page
+    .getByRole("region", { name: "需要你" })
+    .locator('[data-follow-up="settled"]');
+  await expect(reopened).toHaveAttribute("data-status", "review");
+  await expect(reopened.getByRole("textbox", { name: "回复" })).toBeFocused();
+  await shoot(page, "brief-withdrawn");
+
+  await page.getByRole("button", { name: /件在进行/ }).click();
+  await expect(page.getByRole("region", { name: "进行中" })).toBeVisible();
+});
+
+test("简报：没有要处理的事、窄窗口不横向溢出", async ({ page }) => {
+  await page.goto(url("brief&empty"));
+  await expect(page.getByText("没有要你处理的事")).toBeVisible();
+  await shoot(page, "brief-empty");
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(url("brief&overseen"));
+  await expect(page.getByRole("region", { name: "替你定了" })).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    ),
+  ).toBeLessThanOrEqual(0);
+  await shoot(page, "brief-narrow");
 });
 
 test("主动跟进：窄窗口不横向溢出", async ({ page }) => {

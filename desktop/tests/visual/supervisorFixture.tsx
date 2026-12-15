@@ -221,6 +221,41 @@ if (params.has("overseen")) {
     look: look("l-review"),
     rounds: 1,
   });
+  patch("run", {
+    decisions: [
+      {
+        id: "d-answer",
+        at: at + 30_000,
+        kind: "answer",
+        text: "变量叫 discountRate，和现有的 taxRate 一个写法",
+        basis: "默认处理：常规的自己定",
+        category: "变量命名",
+      },
+    ],
+  });
+  items.push(
+    item("settled", "订单导出加日期筛选", {
+      project: site,
+      status: "done",
+      outcome: "completed",
+      session: session("s-settled", site),
+      result: {
+        text: "导出可以按下单日期筛选，文件名带上日期范围",
+        evidence: "新增 4 个用例，全部测试通过",
+        isReported: true,
+      },
+      decisions: [
+        {
+          id: "d-settled",
+          at: at + 60_000,
+          kind: "complete",
+          text: "日期筛选做好了：4 个新用例和全部测试都通过，导出的文件也看过",
+          basis: "完成标准：测试全部通过",
+          category: "测试全过即可验收的改动",
+        },
+      ],
+    }),
+  );
 }
 
 const chat = createSessionStore();
@@ -445,6 +480,7 @@ const overseer = createOverseer({
     params.has("overseen")
       ? JSON.stringify({
           isOn: true,
+          stance: "routine",
           dailyLimit: 30,
           day: new Date().toDateString(),
           used: 3,
@@ -591,6 +627,7 @@ const ledger = createLedger({
   writePermissions: () => Promise.resolve(),
 });
 void ledger.load();
+followUps.store.setState({ page: params.has("brief") ? "brief" : "followUps" });
 if (params.has("ledger")) followUps.store.setState({ page: "ledger" });
 if (params.has("schedules")) followUps.store.setState({ page: "schedules" });
 

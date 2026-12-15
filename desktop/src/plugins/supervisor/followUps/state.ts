@@ -98,6 +98,21 @@ export interface FollowUpResult {
   readonly isReported: boolean;
 }
 
+/** Supervisor 替人做的决定：结束这件事，或回答会话的提问。人可以撤回或纠正。 */
+export interface Decision {
+  /** 账本里那条记录的 ID。 */
+  readonly id: string;
+  readonly at: number;
+  readonly kind: "complete" | "answer";
+  /** 结束时的结论，或发给会话的回答。 */
+  readonly text: string;
+  /** 凭什么：许可、人的原话或目标原文。 */
+  readonly basis: string;
+  /** 这类事是什么，一句话。 */
+  readonly category: string;
+  readonly outcome?: "withdrawn" | "corrected";
+}
+
 /** 过程里记下的一次结果汇报。 */
 export const resultText = ({
   text,
@@ -161,6 +176,10 @@ export interface FollowUp {
   readonly isTakenOver?: true;
   /** 最近一次看它的那段对话。 */
   readonly look?: FollowUpSession & { readonly id: string };
+  /** Supervisor 替人做过的决定，旧的在前。 */
+  readonly decisions?: readonly Decision[];
+  /** 人写好、等会话这一轮停下再发的话。 */
+  readonly pendingReply?: string;
   readonly trace: readonly TraceEntry[];
   readonly createdAt: number;
 }
@@ -369,6 +388,26 @@ function parseReference(value: unknown): Reference[] {
     : [];
 }
 
+function parseDecision(value: unknown): Decision[] {
+  if (!isRecord(value)) return [];
+  const kind = oneOf(value.kind, ["complete", "answer"] as const);
+  const outcome = oneOf(value.outcome, ["withdrawn", "corrected"] as const);
+  const id = text(value.id);
+  return kind && id
+    ? [
+        {
+          id,
+          at: time(value.at),
+          kind,
+          text: text(value.text),
+          basis: text(value.basis),
+          category: text(value.category),
+          ...(outcome ? { outcome } : {}),
+        },
+      ]
+    : [];
+}
+
 function parseItem(value: unknown, index: number): FollowUp {
   const broken = (reason: string): never => {
     throw new Error(`第 ${index + 1} 条记录${reason}`);
@@ -393,6 +432,9 @@ function parseItem(value: unknown, index: number): FollowUp {
   ] as const);
   const references = Array.isArray(value.references)
     ? value.references.flatMap(parseReference)
+    : [];
+  const decisions = Array.isArray(value.decisions)
+    ? value.decisions.flatMap(parseDecision)
     : [];
   return {
     id,
@@ -465,6 +507,10 @@ function parseItem(value: unknown, index: number): FollowUp {
     ...(time(value.rounds) ? { rounds: time(value.rounds) } : {}),
     ...(value.isTakenOver === true ? { isTakenOver: true } : {}),
     ...(look && lookId ? { look: { ...look, id: lookId } } : {}),
+    ...(decisions.length ? { decisions } : {}),
+    ...(text(value.pendingReply)
+      ? { pendingReply: text(value.pendingReply) }
+      : {}),
     ...(status === "running" ? { startedAt: time(value.startedAt) } : {}),
     ...(status === "queued" ? { queuedAt: time(value.queuedAt) } : {}),
     trace: value.trace.filter(isRecord).map((entry) => ({
@@ -528,14 +574,14 @@ function interrupt(item: FollowUp, at: number): FollowUp {
 }
 
 export type FollowUpFilter =
-  | { readonly kind: "all" | FollowUpGroup }
+  | { readonly kind: "all" }
   | { readonly kind: "project"; readonly path: string };
 
 export interface FollowUpState {
   readonly items: readonly FollowUp[];
   readonly filter: FollowUpFilter;
-  /** 左边显示跟进项还是账本。 */
-  readonly page: "followUps" | "schedules" | "ledger";
+  /** 左边显示什么：简报、全部跟进项、定时任务或账本。 */
+  readonly page: "brief" | "followUps" | "schedules" | "ledger";
   /** 打开的详情：跟进项 ID；"new" 是新建。 */
   readonly detail: string | null;
   /** 新建时预先选好的项目和会话（从会话菜单交过来的）。 */
@@ -552,12 +598,16 @@ export interface FollowUpState {
   readonly replying: string | null;
   readonly isChatOpen: boolean;
   readonly chatWidth?: number;
+  /** 上次开始看简报的时间，保存下来。 */
+  readonly seenAt?: number;
+  /** 这次看简报从什么时候算起：只列这之后替人定的和做完的。 */
+  readonly since: number;
 }
 
 /** 读出对话面板的展开和宽度；没有或读不懂时用默认。 */
 export function parseSupervisorView(
   raw: string | null,
-): Partial<Pick<FollowUpState, "isChatOpen" | "chatWidth">> {
+): Partial<Pick<FollowUpState, "isChatOpen" | "chatWidth" | "seenAt">> {
   try {
     const value: unknown = raw ? JSON.parse(raw) : null;
     if (!isRecord(value)) return {};
@@ -568,6 +618,7 @@ export function parseSupervisorView(
       ...(time(value.chatWidth) > 0
         ? { chatWidth: time(value.chatWidth) }
         : {}),
+      ...(time(value.seenAt) > 0 ? { seenAt: time(value.seenAt) } : {}),
     };
   } catch {
     return {};
@@ -597,7 +648,7 @@ export function createFollowUpStore(deps: FollowUpStoreDeps) {
   const store = createStore<FollowUpState>(() => ({
     items,
     filter: { kind: "all" },
-    page: "followUps",
+    page: "brief",
     detail: null,
     handed: null,
     error: "",
@@ -605,6 +656,7 @@ export function createFollowUpStore(deps: FollowUpStoreDeps) {
     highlighted: null,
     replying: null,
     isChatOpen: true,
+    since: 0,
   }));
   let queue: Promise<unknown> = Promise.resolve();
   let disposed = false;
