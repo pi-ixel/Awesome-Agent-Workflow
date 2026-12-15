@@ -4428,6 +4428,73 @@ fn bind_editor_server() -> Result<Server> {
     anyhow::bail!("未能分配浏览器可用的本地端口")
 }
 
+fn editor_page(read_only: bool, desktop_origin_js: &str, has_reference: bool) -> Vec<u8> {
+    let shapes = format!(
+        "const shapePresets = {}; const editableShapePresets = new Set({}); const shapeGalleryPresets = {};",
+        preset_shapes::DATA,
+        json!(
+            document::PresetOutline::editable_kinds()
+                .map(document::GeometryKind::preset)
+                .collect::<Vec<_>>()
+        ),
+        json!(
+            document::GeometryKind::closed_presets()
+                .chain([document::GeometryKind::Line])
+                .chain(document::GeometryKind::ROUTED_CONNECTORS)
+                .flat_map(|kind| {
+                    let name = json!(kind);
+                    let model = json!([kind, kind.default_guides(), kind.is_connector(), kind.preset_scale()]);
+                    [(kind.preset().to_owned(), model.clone()),
+                     (name.as_str().unwrap().to_owned(), model)]
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        )
+    );
+    let effects = include_str!("object-effects.js").replacen(
+        "/* AAW_EFFECT_DEFAULTS */ {}", &pptx::object_effects::editor_defaults(), 1,
+    );
+    let tables = include_str!("table-tools.js").replacen(
+        "/* AAW_TABLE_STYLES */ []", pptx::style_gallery(), 1,
+    );
+    let patterns = format!("const patternPresets = {};", document::PATTERN_PRESETS);
+
+    // 按模板顺序一次拼接，避免每嵌入一个模块就扫描并复制整份编辑器。
+    let mut rest = include_str!("editor.html");
+    let parts: [(&str, &str); 11] = [
+        ("/* AAW_EMBED_SSF */", include_str!("../vendor/ssf-0.11.3/ssf.js")),
+        ("/* AAW_EMBED_PATTERNS */", &patterns),
+        ("/* AAW_EMBED_SHAPE_PRESETS */", &shapes),
+        ("/* AAW_EMBED_SHAPE_HANDLES */", include_str!("shape-handles.js")),
+        ("/* AAW_DESKTOP_ORIGIN */ null", desktop_origin_js),
+        ("/* AAW_READ_ONLY */ false", if read_only { "true" } else { "false" }),
+        ("/* AAW_MOTION_PRESETS */ []", pptx::show_animation::MOTION_PRESETS_JSON),
+        ("/* AAW_EMBED_OBJECT_EFFECTS */", &effects),
+        ("/* AAW_EMBED_TABLE_TOOLS */", &tables),
+        ("/* AAW_EMBED_HOME_RIBBON */", concat!(include_str!("home-ribbon.js"), "\n", include_str!("selection-tools.js"))),
+        ("/* AAW_HAS_REFERENCE */ false", if has_reference { "true" } else { "false" }),
+    ];
+    let mut html = String::with_capacity(rest.len() + parts.iter().map(|(_, s)| s.len()).sum::<usize>());
+    for (marker, value) in parts {
+        let (prefix, tail) = rest.split_once(marker).expect("编辑器模板缺少标记或顺序错误");
+        html.push_str(prefix);
+        html.push_str(value);
+        rest = tail;
+    }
+    html.push_str(rest);
+    html.into_bytes()
+}
+
+#[test]
+fn editor_page_includes_all_modules_and_session_flags() {
+    for enabled in [true, false] {
+        let html = String::from_utf8(editor_page(enabled, "null", !enabled)).unwrap();
+        assert!(!html.contains("/* AAW_"));
+        assert!(html.contains("const desktopOrigin = null;"));
+        assert!(html.contains(&format!("const readOnly = {enabled};")));
+        assert!(html.contains(&format!(r#"$("compare").hidden = !({});"#, !enabled)));
+    }
+}
+
 fn serve(args: &[String], new: bool) -> Result<()> {
     let read_only = args.iter().any(|arg| arg == "--read-only");
     let display_name = if read_only {
@@ -4473,8 +4540,26 @@ fn serve(args: &[String], new: bool) -> Result<()> {
         owner
             .try_lock()
             .context("此文档已经有一个草稿窗口，请使用已打开的会话")?;
-        conflicts.recover_on_open(&mut draft)?;
         Some(owner)
+    };
+    // 仅允许静态页面与历史恢复并行。所有文稿请求（包括 Agent）必须等恢复成功。
+    let mut opening = None;
+    let mut ready = if desktop_origin.is_some() && !read_only && checkpoint.try_exists()? {
+        let file = checkpoint.clone();
+        opening = Some(std::thread::Builder::new()
+            .name("presentation-recovery".into())
+            .spawn(move || -> Result<Draft> {
+                let conflicts = draft::DraftConflicts::new(&file);
+                conflicts.recover_on_open(&mut draft)?;
+                Ok(draft)
+            })?);
+        None
+    } else {
+        if !read_only {
+            conflicts.recover_on_open(&mut draft)?;
+            draft.prepare_file_fingerprint();
+        }
+        Some(Ok(draft))
     };
     let reference = opt(args, "--reference-dir").map(PathBuf::from);
     let reference_name = opt(args, "--reference-name").unwrap_or("PowerPoint");
@@ -4501,9 +4586,6 @@ fn serve(args: &[String], new: bool) -> Result<()> {
     }
     println!("{origin}/#{ui}");
     std::io::stdout().flush()?;
-    if !read_only {
-        draft.prepare_file_fingerprint();
-    }
     let closing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     if desktop_origin.is_some() {
         let closing = closing.clone();
@@ -4545,6 +4627,11 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             .filter(|(path, _)| *path == "/")
             .map_or(req.url(), |(path, _)| path)
             .to_owned();
+        if valid_host && permitted_origin && req.method() == &Method::Get && path == "/" {
+            let html = editor_page(read_only, &desktop_origin_js, reference.is_some());
+            send_editor_response(req, &path, desktop_origin, 200, "text/html; charset=utf-8", html);
+            continue;
+        }
         let auth = h("Authorization")
             .unwrap_or("")
             .strip_prefix("Bearer ")
@@ -4564,6 +4651,21 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             } else {
                 auth == cli
             };
+        if let Some(worker) = opening.take() {
+            ready = Some(worker.join().map_err(|_| anyhow!("草稿恢复线程异常退出"))?);
+        }
+        let draft = match ready.as_mut().expect("草稿恢复已结束") {
+            Ok(draft) => draft,
+            Err(error) => {
+                let (status, mime, body) = if valid_host && permitted_origin && authorized {
+                    json_response(Err(anyhow!("草稿恢复失败：{error:#}")))?
+                } else {
+                    (403, "text/plain", vec![])
+                };
+                send_editor_response(req, &path, desktop_origin, status, mime, body);
+                continue;
+            }
+        };
         if valid_host && permitted_origin && authorized && req.method() == &Method::Post {
             editing.retain_live_turns(&valid_turn);
         }
@@ -4598,88 +4700,6 @@ fn serve(args: &[String], new: bool) -> Result<()> {
         let agent_writes_file = managed && !human;
         let (status, mime, data) = if !valid_host || !permitted_origin {
             (403, "text/plain", vec![])
-        } else if req.method() == &Method::Get && path == "/" {
-            (
-                200,
-                "text/html; charset=utf-8",
-                include_str!("editor.html")
-                    .replacen(
-                        "/* AAW_READ_ONLY */ false",
-                        if read_only { "true" } else { "false" },
-                        1,
-                    )
-                    .replacen("/* AAW_DESKTOP_ORIGIN */ null", &desktop_origin_js, 1)
-                    .replacen("/* AAW_MOTION_PRESETS */ []", pptx::show_animation::MOTION_PRESETS_JSON, 1)
-                    .replacen(
-                        "/* AAW_EMBED_OBJECT_EFFECTS */",
-                        include_str!("object-effects.js"),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_EFFECT_DEFAULTS */ {}",
-                        &pptx::object_effects::editor_defaults(),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_EMBED_TABLE_TOOLS */",
-                        include_str!("table-tools.js"),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_TABLE_STYLES */ []", pptx::style_gallery(), 1,
-                    )
-                    .replacen(
-                        "/* AAW_EMBED_HOME_RIBBON */",
-                        concat!(include_str!("home-ribbon.js"), "\n", include_str!("selection-tools.js")),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_HAS_REFERENCE */ false",
-                        if reference.is_some() { "true" } else { "false" },
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_EMBED_SSF */",
-                        include_str!("../vendor/ssf-0.11.3/ssf.js"),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_EMBED_PATTERNS */",
-                        &format!("const patternPresets = {};", document::PATTERN_PRESETS),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_EMBED_SHAPE_HANDLES */",
-                        include_str!("shape-handles.js"),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_EMBED_SHAPE_PRESETS */",
-                        &format!(
-                            "const shapePresets = {}; const editableShapePresets = new Set({}); const shapeGalleryPresets = {};",
-                            preset_shapes::DATA,
-                            json!(
-                                document::PresetOutline::editable_kinds()
-                                    .map(document::GeometryKind::preset)
-                                    .collect::<Vec<_>>()
-                            ),
-                            json!(
-                                document::GeometryKind::closed_presets()
-                                    .chain([document::GeometryKind::Line])
-                                    .chain(document::GeometryKind::ROUTED_CONNECTORS)
-                                    .flat_map(|kind| {
-                                        let name = json!(kind);
-                                        let model = json!([kind, kind.default_guides(), kind.is_connector(), kind.preset_scale()]);
-                                        [(kind.preset().to_owned(), model.clone()),
-                                         (name.as_str().unwrap().to_owned(), model)]
-                                    })
-                                    .collect::<std::collections::BTreeMap<_, _>>()
-                            )
-                        ),
-                        1,
-                    )
-                    .into_bytes(),
-            )
         } else if req.method() == &Method::Get && path == "/chevron-down.svg" {
             (200, "image/svg+xml", include_bytes!("chevron-down.svg").to_vec())
         } else if req.method() == &Method::Get && path == "/licenses/sheetjs-ssf" {
@@ -4755,7 +4775,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             reply(Err(error))?
         } else if authorized && req.method() == &Method::Post && path.starts_with("/media/insert/")
         {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (page, version) = path["/media/insert/".len()..]
                     .split_once('/')
                     .context("缺少媒体插入页号或版本")?;
@@ -4800,7 +4820,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/transition/sound" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (settings, body) = read_upload(req.as_reader(), pptx::MAX_INSERT_MEDIA)?;
                 dispatch_transition(draft, settings, human, Some(body))?;
 
@@ -4810,11 +4830,11 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/media/replace" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (upload, body): (MediaReplacement, _) =
                     read_upload(req.as_reader(), pptx::MAX_INSERT_MEDIA)?;
                 let id = if let Some(path) = upload.path {
-                    let target = get_path(&draft, &path)?;
+                    let target = get_path(draft, &path)?;
                     let id = target["id"].as_str().context("路径必须指向具体媒体")?;
                     if let Some(expected) = upload.object {
                         ensure!(id == expected, "路径对应的对象已改变");
@@ -4843,11 +4863,11 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/picture-bullet" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (upload, bytes): (BulletImageUpload, _) =
                     read_upload(req.as_reader(), pptx::MAX_INSERT_IMAGE)?;
                 let (id, paragraph) = if let Some(path) = upload.path {
-                    let node = get_path(&draft, &path)?;
+                    let node = get_path(draft, &path)?;
                     ensure!(node["runIndex"].is_null(), "请选择段落");
                     let id = node["id"].as_str().context("缺少对象")?;
                     if let Some(expected) = upload.object.as_deref() {
@@ -4879,7 +4899,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/template/picture" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (upload, bytes): (TemplatePictureUpload, _) =
                     read_upload(req.as_reader(), pptx::MAX_INSERT_IMAGE)?;
                 let part = if let Some(index) = slide_background_index(&upload.target) {
@@ -4915,7 +4935,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/cell/picture" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (upload, bytes): (CellPictureUpload, _) =
                     read_upload(req.as_reader(), pptx::MAX_INSERT_IMAGE)?;
                 let id = table_target(draft, upload.path.as_deref(), upload.object.as_deref())?;
@@ -4931,7 +4951,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path.starts_with("/picture/") {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let mut parts = path["/picture/".len()..].split('/');
                 let page = parts
                     .next()
@@ -5085,12 +5105,12 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                 } else if v["op"] == "discardDraft" {
                     ensure!(human, "仅用户可以放弃人工草稿");
                     draft.discard(&checkpoint)?;
-                    state(&draft)
+                    state(draft)
                 } else if human && op == "get" && v["path"].is_null() && v["object"].is_null() {
                     stream_deck = true;
-                    editor_metadata(&draft)
+                    editor_metadata(draft)
                 } else if command_reads_draft(&v) {
-                    dispatch(&mut draft, v, human)?
+                    dispatch(draft, v, human)?
                 } else {
                     ensure!(
                         !agent_writes_file
@@ -5103,7 +5123,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     if human && op == "save" && !draft.dirty() {
                         draft.verify_current_source()?;
                     }
-                    apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+                    apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                         let formatting = human && matches!(op.as_str(),
                             "set" | "setRun" | "formatRange" | "setParagraphBatch");
                         if formatting && let Some(since) = v["shapeSince"].as_u64()
@@ -5166,7 +5186,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     match draft.with_display_deck(|deck| serde_json::to_vec(&EditorState { meta: &meta, deck })) {
                         Ok(bytes) => (200, "application/json", bytes?),
                         Err(_) => {
-                            meta["deck"] = state(&draft)["deck"].take();
+                            meta["deck"] = state(draft)["deck"].take();
                             reply(Ok(meta))?
                         }
                     }
@@ -5176,36 +5196,46 @@ fn serve(args: &[String], new: bool) -> Result<()> {
         } else {
             (403, "text/plain", vec![])
         };
-        let density = if path.starts_with("/media/") {
-            pptx::picture_density(mime, &data)
-        } else {
-            None
-        };
-        let desktop_frame = desktop_origin.filter(|_| status == 200 && path == "/");
-        let csp = if mime == "image/svg+xml" {
-            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:".to_owned()
-        } else {
-            let ancestor = desktop_frame.unwrap_or("'none'");
-            format!(
-                "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-ancestors {ancestor}; base-uri 'none'; form-action 'none'"
-            )
-        };
-        let mut resp = Response::from_data(data)
-            .with_status_code(status)
-            .with_header(header(b"Content-Type", mime.as_bytes()))
-            .with_header(header(b"Cache-Control", b"no-store"))
-            .with_header(header(b"Referrer-Policy", b"no-referrer"))
-            .with_header(header(b"Content-Security-Policy", csp.as_bytes()));
-        if desktop_frame.is_none() {
-            resp = resp.with_header(header(b"X-Frame-Options", b"DENY"));
-        }
-        if let Some([x, y]) = density {
-            let value = format!("{x},{y}");
-            resp = resp.with_header(header(b"X-AAW-Image-Density", value.as_bytes()));
-        }
-        let _ = req.respond(resp);
+        send_editor_response(req, &path, desktop_origin, status, mime, data);
+    }
+    if let Some(worker) = opening {
+        let _ = worker.join();
     }
     Ok(())
+}
+
+fn send_editor_response(
+    req: tiny_http::Request, path: &str, desktop_origin: Option<&str>,
+    status: u16, mime: &str, data: Vec<u8>,
+) {
+    let density = if path.starts_with("/media/") {
+        pptx::picture_density(mime, &data)
+    } else {
+        None
+    };
+    let desktop_frame = desktop_origin.filter(|_| status == 200 && path == "/");
+    let csp = if mime == "image/svg+xml" {
+        "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:".to_owned()
+    } else {
+        let ancestor = desktop_frame.unwrap_or("'none'");
+        format!(
+            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-ancestors {ancestor}; base-uri 'none'; form-action 'none'"
+        )
+    };
+    let mut resp = Response::from_data(data)
+        .with_status_code(status)
+        .with_header(header(b"Content-Type", mime.as_bytes()))
+        .with_header(header(b"Cache-Control", b"no-store"))
+        .with_header(header(b"Referrer-Policy", b"no-referrer"))
+        .with_header(header(b"Content-Security-Policy", csp.as_bytes()));
+    if desktop_frame.is_none() {
+        resp = resp.with_header(header(b"X-Frame-Options", b"DENY"));
+    }
+    if let Some([x, y]) = density {
+        let value = format!("{x},{y}");
+        resp = resp.with_header(header(b"X-AAW-Image-Density", value.as_bytes()));
+    }
+    let _ = req.respond(resp);
 }
 fn command_reads_draft(command: &Value) -> bool {
     matches!(

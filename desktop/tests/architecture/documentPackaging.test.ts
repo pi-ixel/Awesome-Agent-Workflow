@@ -214,7 +214,11 @@ it("演示文稿批量读取恢复文件，连续改色复用旧批次并原子�
     "utf8",
   );
   const checkpoint = draft.split("pub fn checkpoint(")[1]?.split("pub fn recover(")[0];
-  expect(draft).toContain("serde_json::from_slice(&fs::read(path)?)");
+  const restore = draft.split("fn restore_snapshot(")[1]?.split("fn require_preserved_imports(")[0];
+  expect(restore).toMatch(/fs::read\(path\)\?[\s\S]*serde_json::from_slice\(&bytes\)/);
+  expect(restore).toContain("serde_json::from_str::<Batch>(raw.get())");
+  expect(restore).toContain("raw.to_owned()");
+  expect(restore).toContain("to_raw_value(batch)?");
   expect(recovery).toContain("serde_json::from_slice(&bytes)");
   expect(checkpoint).not.toContain("self.history.clone()");
   expect(checkpoint).toContain("self.encode_history()?");

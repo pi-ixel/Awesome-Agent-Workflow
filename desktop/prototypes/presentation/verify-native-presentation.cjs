@@ -24,6 +24,8 @@ function humanFixtureSession(handle) {
 
 async function openPerformance(main, browser, iframe, filename, desktopPid, history) {
   const frame = iframe.contentFrame();
+  const historyPerf = history && require("./verify-history-perf.cjs");
+  if (historyPerf) await main.context().addInitScript(historyPerf.observeOpening);
   const menu = main.getByRole("menuitem", { name: "在演示文稿编辑器打开" });
   const treeitem = main.getByRole("treeitem", { name: filename, exact: true });
   const tabs = main.getByRole("tablist", { name: "内容标签" });
@@ -61,10 +63,11 @@ async function openPerformance(main, browser, iframe, filename, desktopPid, hist
       }, { capture: true, once: true });
     }, filename);
     const canvas = frame.locator("#canvas .sheet");
-    const painted = canvas.evaluate(() => new Promise((resolve) =>
+    const opening = historyPerf && historyPerf.openingTimes(frame);
+    const painted = opening ? opening.then(t => t.firstPaintAt) : canvas.evaluate(() => new Promise((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.timeOrigin + performance.now()))),
     ));
-    const editable = frame.locator("#addSlide:not([disabled])").evaluate(() => performance.timeOrigin + performance.now());
+    const editable = opening ? opening.then(t => t.editorReadyAt) : frame.locator("#addSlide:not([disabled])").evaluate(() => performance.timeOrigin + performance.now());
     const decoded = (async () => {
       await canvas.waitFor();
       await canvas.locator("img[data-asset]:not([src])").first().waitFor({ state: "detached" });
@@ -77,7 +80,7 @@ async function openPerformance(main, browser, iframe, filename, desktopPid, hist
       iframe.getAttribute("src"), painted, editable, decoded, menu.click(),
     ]);
     const { clickedAt, mountedAt } = await main.evaluate(() => globalThis.presentationOpenTrace);
-    const elapsed = (timestamp) => Math.round(timestamp - clickedAt);
+    const elapsed = (timestamp) => timestamp - clickedAt;
     const mountedMs = elapsed(mountedAt);
     const firstPaintMs = elapsed(firstPaintAt);
     const editorReadyMs = elapsed(editorReadyAt);

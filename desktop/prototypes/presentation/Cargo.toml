@@ -25,3 +25,10 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# 开发版同样需要快速恢复包含大量表格 XML 的 JSON 草稿。
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.roxmltree]
+opt-level = 3

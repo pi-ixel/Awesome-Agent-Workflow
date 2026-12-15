@@ -213,6 +213,10 @@ pub struct Batch {
     page_size: Option<page_size::Edit>,
 }
 impl Batch {
+    fn cache_key(&self) -> (u64, bool, Option<u64>) {
+        (self.id, self.undone, self.undone_at)
+    }
+
     pub fn response(&self) -> serde_json::Value {
         if let [layout] = self.table_layout.as_slice() {
             serde_json::json!({"id":self.id, "actor":self.actor, "undone":self.undone, "table":layout.id})
@@ -896,7 +900,7 @@ impl Draft {
         let mut cache = self.encoded_history.borrow_mut();
         cache.truncate(self.history.len());
         for (index, batch) in self.history.iter().enumerate() {
-            let key = (batch.id, batch.undone, batch.undone_at);
+            let key = batch.cache_key();
             if cache.get(index).is_some_and(|entry| entry.key == key) {
                 continue;
             }
@@ -1210,7 +1214,10 @@ impl Draft {
         let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("草稿目录不存在")?)?;
         // 合并序列化器产生的小写入，刷新成功后再同步落盘和原子替换。
         {
-            let mut writer = std::io::BufWriter::with_capacity(64 * 1024, tmp.as_file_mut());
+            // 大型历史有数百段已编码的表格数据，合并成大块写入，仍在同步落盘后才确认操作。
+            let capacity = history.iter().map(|entry| entry.json.get().len()).sum::<usize>()
+                .clamp(64 * 1024, 1024 * 1024);
+            let mut writer = std::io::BufWriter::with_capacity(capacity, tmp.as_file_mut());
             serde_json::to_writer(&mut writer, &data)?;
             writer.flush()?;
         }
@@ -1227,7 +1234,12 @@ impl Draft {
 
     fn restore_snapshot(&mut self, path: &Path, assets: &Path) -> Result<()> {
         // 从内存切片解析，避免未缓冲的文件读取为每个字节执行一次系统调用。
-        let mut saved: Snapshot = serde_json::from_slice(&fs::read(path)?)?;
+        let bytes = fs::read(path)?;
+        let mut saved: Snapshot<Vec<&RawValue>> = serde_json::from_slice(&bytes)?;
+        // 借用快照中的原始批次供检查点复用，仍逐条完整反序列化和校验。
+        let mut history = saved.history.iter()
+            .map(|raw| serde_json::from_str::<Batch>(raw.get()))
+            .collect::<serde_json::Result<Vec<_>>>()?;
         if saved.path != self.path
             || saved.is_new != self.is_new
             || saved.fingerprint != self.file_fingerprint()
@@ -1246,12 +1258,15 @@ impl Draft {
             );
             let bytes = fs::read(assets.with_extension(format!("{hash}.base")))?;
             ensure!(fingerprint(&bytes) == *hash, "草稿源文件已改变");
-            let mut deck = document::read(&bytes)?;
-            deck.refresh_dates(&self.date_clock);
-            self.source_values = Self::source_values(&deck, Self::values(&deck));
-            self.source_order = deck.slides.iter().map(|p| p.id.clone()).collect();
-            self.deck = deck;
-            self.source = Arc::new(bytes);
+            // 新打开的文稿通常就是表格草稿的基线。仍校验基线文件，内容完全相同时复用已解析的文稿。
+            if self.rev != 0 || !self.history.is_empty() || self.source.as_slice() != bytes {
+                let mut deck = document::read(&bytes)?;
+                deck.refresh_dates(&self.date_clock);
+                self.source_values = Self::source_values(&deck, Self::values(&deck));
+                self.source_order = deck.slides.iter().map(|p| p.id.clone()).collect();
+                self.deck = deck;
+                self.source = Arc::new(bytes);
+            }
         }
         if let Some([width, height]) = saved.page_size {
             ensure!(
@@ -1260,15 +1275,14 @@ impl Draft {
             );
             [self.deck.width, self.deck.height] = [width, height];
         }
-        self.restore_themes(saved.themes, &saved.history, saved.rev)?;
-        self.restore_template_pictures(assets, &saved.template_appearances, &saved.history)?;
+        self.restore_themes(saved.themes, &history, saved.rev)?;
+        self.restore_template_pictures(assets, &saved.template_appearances, &history)?;
         if !saved.show_catalogue_aware {
             let imported = &self.deck.show_properties.settings.custom_shows;
             if let Some((settings, _)) = &mut saved.show_settings {
                 settings.custom_shows.clone_from(imported);
             }
-            for edit in saved
-                .history
+            for edit in history
                 .iter_mut()
                 .filter_map(|batch| batch.show_settings.as_mut())
             {
@@ -1289,8 +1303,7 @@ impl Draft {
             master.settings.validate()?;
             self.deck.print_masters.insert(target, master);
         }
-        for edit in saved
-            .history
+        for edit in history
             .iter()
             .filter_map(|batch| batch.print_fields.as_ref())
         {
@@ -1311,7 +1324,7 @@ impl Draft {
             self.register_template(spec, page, self.deck.slides.len())?;
         }
         self.restore_template_appearances(saved.template_appearances, saved.rev)?;
-        self.restore_layouts(saved.slide_layouts, &saved.history, saved.rev)?;
+        self.restore_layouts(saved.slide_layouts, &history, saved.rev)?;
         for (id, version, hidden) in saved.slide_visibility {
             ensure!(
                 version > 0 && version <= saved.rev,
@@ -1330,7 +1343,7 @@ impl Draft {
             page.name = name;
             page.name_version = version;
         }
-        self.restore_transition_audio_assets(assets, &saved.slide_transitions, &saved.history)?;
+        self.restore_transition_audio_assets(assets, &saved.slide_transitions, &history)?;
         for (id, version, value) in saved.slide_transitions {
             ensure!(version <= saved.rev, "转场草稿版本错误");
             self.restore_transition(&id, value, version)?;
@@ -1353,11 +1366,11 @@ impl Draft {
             if let Some(image) = &spec.image {
                 self.restore_image_asset(assets, image)?;
             }
-            self.register_object(spec, 0, &saved.history)?;
+            self.register_object(spec, 0, &history)?;
         }
         // Grid edits materialize paragraph XML, so register staged image relations
         // before restoring any of the table layouts that can reference them.
-        for batch in &saved.history {
+        for batch in &history {
             for (_, field, before, after) in &batch.values {
                 if *field == Field::TextFlow {
                     self.restore_bullet_images(assets, before)?;
@@ -1370,7 +1383,7 @@ impl Draft {
             self.cell_pictures
                 .insert(crate::pptx::cell_picture_relation(&image), image);
         }
-        for layout in saved.history.iter().filter(|entry| !entry.undone).flat_map(|b| &b.table_layout) {
+        for layout in history.iter().filter(|entry| !entry.undone).flat_map(|b| &b.table_layout) {
             if layout.after.is_none() {
                 self.drop_table(&layout.id);
             }
@@ -1403,7 +1416,7 @@ impl Draft {
                 self.restore_media_playback(&change.object, &mut change.text)?;
             }
         }
-        for batch in &mut saved.history {
+        for batch in &mut history {
             for (id, field, before, after) in &mut batch.values {
                 if *field == Field::TextFlow {
                     self.restore_run_typography(id, before)?;
@@ -1472,7 +1485,7 @@ impl Draft {
             }
             ensure!(c.version <= saved.rev, "草稿版本错误")
         }
-        for b in &saved.history {
+        for b in &history {
             for (k, field, before, after) in &b.values {
                 if !self
                     .insertions
@@ -1480,7 +1493,7 @@ impl Draft {
                     .any(|spec| spec.id() == *k && spec.hidden)
                 {
                     if !(matches!(field, Field::Text | Field::RunText { .. } | Field::TextFlow)
-                        && saved.history.iter().any(|entry| {
+                        && history.iter().any(|entry| {
                             entry
                                 .table_layout
                                 .iter()
@@ -1565,8 +1578,7 @@ impl Draft {
             self.rev = c.version;
             self.write(&c.object, c.property, c.text)
         }
-        for batch in saved
-            .history
+        for batch in history
             .iter_mut()
             .filter_map(|batch| batch.grouping.as_mut())
         {
@@ -1611,10 +1623,25 @@ impl Draft {
             self.removed = self.deck.slides.split_off(saved.order.len());
         }
         self.deck.refresh_slide_numbers(self.order_version);
-        self.history = saved.history;
+        self.history = history;
         // 必须在旧版草稿的字段迁移完成后再缓存，不能带入另一份快照的同号批次。
-        self.encoded_history.get_mut().clear();
-        self.encode_history()
+        let cache = self.encoded_history.get_mut();
+        cache.clear();
+        for (batch, raw) in self.history.iter().zip(saved.history) {
+            let key = batch.cache_key();
+            // 表格布局含前后两份 XML。只复用未涉及上方文字、组合及放映设置迁移的批次。
+            let json = if !batch.table_layout.is_empty()
+                && batch.values.is_empty()
+                && batch.grouping.is_none()
+                && batch.show_settings.is_none()
+            {
+                raw.to_owned()
+            } else {
+                to_raw_value(batch)?
+            };
+            cache.push(EncodedBatch { key, json: json.into() });
+        }
+        Ok(())
     }
     fn require_preserved_imports(&self, target: Option<&str>) -> Result<()> {
         let limits = &self.deck.import_restrictions;
@@ -7170,6 +7197,59 @@ impl Draft {
         self.rev += 1;
         Ok(())
     }
+}
+
+#[test]
+fn recovered_table_reuses_validated_json_until_undo() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("表格.pptx");
+    let file = temp.path().join("表格.json");
+    let mut draft = Draft::create(&path)?;
+    draft.insert_table(0, draft.order_version, None, crate::pptx::TableSpec {
+        data: vec![vec!["进度".into(); 3]; 2],
+        ..Default::default()
+    }, "用户")?;
+    draft.save()?;
+    let original = fs::read(&path)?;
+    let reopen = || -> Result<Draft> {
+        let mut draft = Draft::open(&path)?;
+        draft.recover(&file)?;
+        Ok(draft)
+    };
+    let mut draft = Draft::open(&path)?;
+    let id = draft.deck.slides[0].tables[0].id.clone();
+    let before = draft.table(&id)?.rows[0][0].w;
+    draft.change_table(
+        &id, draft.table(&id)?.structure_version,
+        crate::pptx::TableOp::ResizeColumn { col: 1, width: 952500 }, "用户",
+    )?;
+    let after = draft.table(&id)?.rows[0][0].w;
+    assert_ne!(before, after);
+    draft.checkpoint(&file)?;
+    // 用无语义的空格区分原始 JSON 和重新编码的结果。
+    let snapshot = fs::read_to_string(&file)?.replacen("\"history\":[{", "\"history\":[{  ", 1);
+    fs::write(&file, &snapshot)?;
+    let mut draft = reopen()?;
+    assert!(Arc::ptr_eq(&draft.source, &draft.saved_source));
+    assert!(draft.encoded_history.borrow()[0].json.get().starts_with("{  "));
+    draft.undo(1, false)?;
+    draft.checkpoint(&file)?;
+    let mut draft = reopen()?;
+    assert_eq!(draft.table(&id)?.rows[0][0].w, before);
+    assert_eq!(draft.redo_target(), Some(1));
+    draft.undo(1, true)?;
+    draft.checkpoint(&file)?;
+    assert_eq!(reopen()?.table(&id)?.rows[0][0].w, after);
+    let mut invalid: serde_json::Value = serde_json::from_str(&snapshot)?;
+    let base = file.with_extension(format!("{}.base", invalid["base_hash"].as_str().unwrap()));
+    fs::write(&base, b"damaged")?;
+    assert!(reopen().is_err());
+    fs::write(&base, &original)?;
+    invalid["history"][0]["id"] = serde_json::json!("invalid");
+    fs::write(&file, serde_json::to_vec(&invalid)?)?;
+    assert!(reopen().is_err());
+    assert_eq!(original, fs::read(&path)?);
+    Ok(())
 }
 
 #[test]

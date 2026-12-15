@@ -35,13 +35,17 @@ async function main() {
   const host = http.createServer((req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(`<textarea id="composer"></textarea>
-      <iframe width="1280" height="800" sandbox="allow-scripts allow-same-origin${readOnly ? "" : " allow-forms allow-modals"}" src="${editorUrl}"></iframe>
+      ${historyPerf ? '<button id="open">打开演示文稿</button>' : ""}
+      <iframe width="1280" height="800" sandbox="allow-scripts allow-same-origin${readOnly ? "" : " allow-forms allow-modals"}" src="${editorUrl ?? "about:blank"}"></iframe>
       <script>
         const iframe = document.querySelector('iframe');
         window.dirtyStatuses = [];
         window.clipboardFixture = "粘贴回归";
-        const origin = new URL(iframe.src).origin;
+        document.getElementById('open')?.addEventListener('click', () => {
+          window.clickedAt = performance.timeOrigin + performance.now();
+        }, {once: true});
         addEventListener('message', (event) => {
+          const origin = new URL(iframe.src).origin;
           if (event.source !== iframe.contentWindow || event.origin !== origin) return;
           if (event.data?.kind === 'aaw:presentation:dirty') window.dirtyStatuses.push(event.data.dirty);
           if (event.data?.kind === 'aaw:presentation:clipboard') {
@@ -62,6 +66,21 @@ async function main() {
   await once(host, "listening");
   const origin = `http://127.0.0.1:${host.address().port}`;
   const session = path.join(work, "session.json");
+  // 与 Desktop 一致，先加载宿主。点击前不启动文稿服务、不加载编辑器。
+  const launchBrowser = () => chromium.launch({
+    headless: true,
+    ...(executablePath ? { executablePath } : {}),
+  });
+  let browser = historyPerf ? await launchBrowser() : null;
+  const viewport = { width: 1350, height: 890 };
+  const prepared = historyPerf ? await browser.newPage({ viewport }) : null;
+  let startedAt;
+  if (prepared) {
+    await prepared.addInitScript(historyPerf.observeOpening);
+    await prepared.goto(origin);
+    await prepared.locator("#open").click();
+    startedAt = await prepared.evaluate(() => window.clickedAt);
+  }
   const serviceStartedAt = performance.now();
   const child = spawn(
     exe,
@@ -81,7 +100,6 @@ async function main() {
       env: { ...process.env, LOCALAPPDATA: work },
     },
   );
-  let browser;
   try {
     editorUrl = await Promise.race([
       once(child.stdout, "data").then(([buffer]) => buffer.toString().trim()),
@@ -95,13 +113,8 @@ async function main() {
       editorUrl = url.href;
     }
     const serviceMs = Math.round(performance.now() - serviceStartedAt);
-    browser = await chromium.launch({
-      headless: true,
-      ...(executablePath ? { executablePath } : {}),
-    });
-    const page = await browser.newPage({
-      viewport: { width: 1350, height: 890 },
-    });
+    browser ??= await launchBrowser();
+    const page = prepared ?? await browser.newPage({ viewport });
     const requestedMedia = new Set();
     const openingCommands = [];
     if (mode === "--open-perf") {
@@ -113,16 +126,16 @@ async function main() {
       });
     }
     const navigationStartedAt = performance.now();
-    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    if (historyPerf) {
+      await page.evaluate((url) => { document.querySelector("iframe").src = url; }, editorUrl);
+    } else {
+      await page.goto(origin, { waitUntil: "domcontentloaded" });
+    }
     const frame = page.frameLocator("iframe");
     if (historyPerf) {
-      // 排除测试用浏览器进程自身启动时间，保留服务启动、文稿恢复和界面加载。
-      const elapsed = () => serviceMs + performance.now() - navigationStartedAt;
-      const [firstPaintMs, editorReadyMs] = await Promise.all([
-        frame.locator("#canvas .sheet").evaluate(() => new Promise(resolve =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve)))).then(elapsed),
-        frame.locator("#addSlide:not([disabled])").waitFor().then(elapsed),
-      ]);
+      const {firstPaintAt, editorReadyAt} = await historyPerf.openingTimes(frame);
+      const firstPaintMs = firstPaintAt - startedAt;
+      const editorReadyMs = editorReadyAt - startedAt;
       await historyPerf.verifyHistory(frame, history, {serviceMs, firstPaintMs, editorReadyMs});
       assert.equal(digest(), initial);
       return;

@@ -90,6 +90,20 @@ fn desktop_presentation_routes_share_the_agent_persistence_transaction() {
 }
 
 #[test]
+fn only_static_editor_can_load_before_recovery() {
+    let service = include_str!("main.rs").split_once("fn serve(").unwrap().1;
+    let (shell, after_recovery) = service.split_once("worker.join()").unwrap();
+    assert!(shell.contains(".try_lock()"));
+    assert!(shell.contains("conflicts.recover_on_open(&mut draft)?"));
+    assert!(shell.contains("editor_page(read_only"));
+    assert!(!shell.contains("apply_draft_write("));
+    assert!(!shell.contains("dispatch("));
+    let (guard, _) = after_recovery.split_once("editing.retain_live_turns").unwrap();
+    assert!(guard.contains("草稿恢复失败"));
+    assert!(guard.contains("continue;"));
+}
+
+#[test]
 fn conflicting_drafts_are_reviewed_locally_and_cleanup_requires_manual_save() {
     let service = include_str!("main.rs");
     let editor = include_str!("editor.html");
