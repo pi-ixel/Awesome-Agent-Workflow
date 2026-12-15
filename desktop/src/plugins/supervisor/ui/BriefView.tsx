@@ -90,7 +90,11 @@ export function BriefView({
             icon={<CheckIcon />}
             title="没有要你处理的事"
             description={
-              active ? undefined : "在对话里说一件要做的事，或自己新建"
+              active ? (
+                <TextLink onClick={showAll}>{active} 件在进行</TextLink>
+              ) : (
+                "在对话里说一件要做的事，或自己新建"
+              )
             }
             className="pt-20"
             action={
@@ -121,7 +125,7 @@ export function BriefView({
             <FollowUpCard key={item.id} item={item} />
           ))}
         </Group>
-        {active > 0 && (
+        {active > 0 && !isEmpty && (
           <p className="mt-5 text-ui-caption text-ink-soft">
             <TextLink onClick={showAll}>{active} 件在进行</TextLink>
           </p>

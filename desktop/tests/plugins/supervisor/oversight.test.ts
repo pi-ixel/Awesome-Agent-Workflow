@@ -433,9 +433,17 @@ describe("替你定（迭代 4）", () => {
     await settle();
     test.emit("s-1", ended("completed"));
     await settle();
-    expect(test.looks.at(-1)!.request.note).toContain(
-      "同类事这次交给用户：测试全过即可验收",
-    );
+    const { note } = test.looks.at(-1)!.request;
+    expect(note).toContain("同类事这次交给用户：测试全过即可验收");
+    // 撤回过的事，换个类别也不能再自己结束。
+    expect(note).toContain("用户撤回过你对这件事的结束");
+    expect(note).not.toContain("- complete");
+    await expect(
+      test.decide("complete", "README 也补了", undefined, {
+        category: "已按用户要求改完",
+      }),
+    ).rejects.toThrow("撤回过");
+    expect(test.item(id).status).not.toBe("done");
   });
 
   it("替人回答记成决定；人纠正时会话在做，就等这一轮停下再发", async () => {

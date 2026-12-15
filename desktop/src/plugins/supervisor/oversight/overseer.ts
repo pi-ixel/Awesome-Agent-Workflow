@@ -95,6 +95,15 @@ const stanceRules: Readonly<Record<Stance, string>> = {
   free: "除下面几种情况都自己定：能回答的替用户回答；有证据或你只读核实过就结束。",
 };
 
+/** 用户撤回过 Supervisor 对这件事的结束：之后做完都由用户验收。 */
+export function isReclaimed(item: FollowUp): boolean {
+  return (
+    item.decisions?.some(
+      ({ kind, outcome }) => kind === "complete" && outcome === "withdrawn",
+    ) ?? false
+  );
+}
+
 /** 怎么拿主意：用户选的默认处理，和最近被撤回或纠正过的几类事。 */
 export interface Judgment {
   readonly stance: Stance;
@@ -109,7 +118,8 @@ export function lookNote(
 ): string {
   const rounds = item.rounds ?? 0;
   const canContinue = reason !== "stalled" && rounds < maxRounds;
-  const canComplete = reason === "stopped" && stance !== "ask";
+  const reclaimed = isReclaimed(item);
+  const canComplete = reason === "stopped" && stance !== "ask" && !reclaimed;
   const label = stances.find(({ value }) => value === stance)?.label ?? "";
   return [
     `这次是跟进项「${item.title}」的变化自动叫你来看的：${reasonText[reason]}。用户现在不在，不要提问，等不到回答。`,
@@ -131,6 +141,7 @@ export function lookNote(
     "",
     `用户选的默认处理是「${label}」：${stanceRules[stance]}`,
     "不论默认处理是什么，这些都交给用户：要删除、覆盖、推送、对外发送或花钱；超出确认过的目标；你拿不准。",
+    ...(reclaimed ? ["用户撤回过你对这件事的结束，做完了交给用户验收。"] : []),
     ...(setbacks.length
       ? [
           `用户最近撤回或纠正过这几类决定，同类事这次交给用户：${setbacks.join("；")}。`,
@@ -140,7 +151,7 @@ export function lookNote(
     "先用 session_read 看这个会话最近做了什么，需要时用 follow_up_get 看过程，或只读地看一眼代码。然后调用一次 follow_up_decide 交出决定，之后用一句话结束。决定只有这几种：",
     ...(canContinue
       ? [
-          "- continue：让会话接着做。用在没做完、漏了完成标准里的验证、出错后重试就能继续时；会话提问、按默认处理可以替用户回答时也用它。text 是发给会话的话：说清还差什么或回答是什么，不加新的要求。",
+          "- continue：让会话接着做。用在没做完、漏了完成标准里的验证、出错后重试就能继续时；会话提问、按默认处理可以替用户回答时也用它。text 是发给会话的话：说清还差什么或回答是什么，不加新的要求；替用户回答时第一句就是回答本身，例如「用 bronze」。",
         ]
       : []),
     ...(canComplete
@@ -385,6 +396,15 @@ export function createOverseer(deps: {
       throw new Error("请写明 basis 和 category");
     if (args.decision === "complete" && store.getState().stance === "ask")
       throw new Error("用户选的是都问我，做完的交给用户验收，选 ask_user");
+    if (args.decision === "complete") {
+      const item = followUps.store
+        .getState()
+        .items.find(({ id }) => id === current.itemId);
+      if (item && isReclaimed(item))
+        throw new Error(
+          "用户撤回过这件事的结束，做完的交给用户验收，选 ask_user",
+        );
+    }
     // 决定生效后这条就不再等着看，先记下，免得被当成人接手而停掉。
     current.isDecided = true;
     try {
