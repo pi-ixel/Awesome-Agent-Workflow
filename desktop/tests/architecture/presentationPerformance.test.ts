@@ -109,6 +109,10 @@ it("文稿加载与脚本解析并行，首次绘制完成后再绘制可见缩�
   );
   expect(editor).toContain("firstRead ?? cmd(");
   expect(editor).toContain("<main inert>");
+  expect(editor).toContain("main[inert]:not([data-mounted])");
+  expect(editor).toMatch(
+    /\$\("canvas"\)\.replaceChildren\(el\);[^]*?editorRoot\.dataset\.mounted = "";[^]*?updateCanvasZoom\(\)/,
+  );
   expect(editor).toMatch(
     /receive\(s\);\s*render\(\);[^]*?editorRoot\.inert = false/,
   );

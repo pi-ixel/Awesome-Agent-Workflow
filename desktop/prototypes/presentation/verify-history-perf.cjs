@@ -318,6 +318,23 @@ async function verifyHistory(frame, info, timings) {
       "当前页缩略图丢失或重复",
     );
   }
+  // 判断首张幻灯片的真实字体是否把不同汉字都绘制成同一个缺字方框。
+  const distinctGlyphs = await frame.locator("#canvas .sheet").first().evaluate((sheet) => {
+    const target = [...sheet.querySelectorAll(".shape")].find((el) => el.textContent.includes("汇报指标 0"));
+    if (!target) return false;
+    const style = getComputedStyle(target.querySelector("[data-font-preview-run]") ?? target);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 48;
+    const ctx = canvas.getContext("2d");
+    ctx.font = "32px " + style.fontFamily;
+    const glyph = (char) => {
+      ctx.clearRect(0, 0, 48, 48);
+      ctx.fillText(char, 2, 36);
+      return canvas.toDataURL();
+    };
+    return new Set([..."汇报指标"].map(glyph)).size === 4;
+  });
+  assert.ok(distinctGlyphs, "首页中文缺字，请检查运行器的中文字体");
   const saved = JSON.parse(fs.readFileSync(checkpoint, "utf8"));
   assert.equal(saved.rev, count + 14, "改色版本必须连续");
   assert.equal(saved.history.length, count + 14, "每次选色必须完成草稿落盘");
