@@ -141,6 +141,72 @@ it("表格格式重选继承同一选区令牌，按排队后的版本写入，�
   expect(tools).toContain("event.shiftKey ? { ...borderTool, erase: true }");
 });
 
+it("表格图库预览和提交共用一次 Rust 样式变更，重排不触发指针预览", () => {
+  const source = (name: string) =>
+    readFileSync("prototypes/presentation/src/" + name, "utf8");
+  const tools = source("table-tools.js");
+  const gallery = tools.slice(
+    tools.indexOf("function tablePresets("),
+    tools.indexOf("function tablePreview("),
+  );
+  expect(gallery).toContain('chooseStyle({ kind: "style", id })');
+  expect(gallery).toContain("populate(menu, gallery)");
+  expect(gallery).toContain("b.onpointermove");
+  expect(gallery).toContain("tableGalleryWindow?.tableId === table.id");
+  expect(source("home-ribbon.js")).toContain('button.getAttribute("aria-pressed") === "true"');
+  expect(gallery).not.toMatch(/onpointerenter|onmouseenter|onmouseover/);
+  const preview = source("draft.rs")
+    .split("pub fn preview_table_style(")[1]
+    ?.split("pub fn change_table(")[0];
+  expect(preview).toContain("TableOp::Style");
+  expect(preview).toContain("crate::pptx::edit_table(");
+  const patch = source("pptx/table.rs").split("fn change_grid(")[1];
+  expect(patch).toMatch(
+    /TableOp::Style \{ \.\. \} \| TableOp::ClearStyleOverrides/,
+  );
+  const editor = source("editor.html");
+  expect(editor).toContain("original.structure_version !== target.version");
+  expect(editor).toContain("target.slide");
+});
+
+it("原件和副本都在编辑队列内提交输入、测量并写盘，轮询不抢先接收结果", () => {
+  const editor = readFileSync("prototypes/presentation/src/editor.html", "utf8");
+  const saves = editor.slice(
+    editor.indexOf("function saveDocument("),
+    editor.indexOf('$("undo").onclick = action'),
+  );
+  expect(saves).toMatch(
+    /return queueHistory\(async \(\) => \{\s*await commitNotes\(pendingNotes\(\)\);\s*await commit\(pendingEdits\(\)\);\s*await change\(\{ \.\.\.request, \.\.\.await measureAutoFitForSave\(\)/,
+  );
+  expect(saves).toContain('await saveDocument({ op: "save" })');
+  expect(saves).toContain('await saveDocument({ op: "saveCopy", path: result.destination })');
+  expect(editor.match(/await measureAutoFitForSave\(\)/g)).toHaveLength(1);
+  expect(editor).toContain("!pendingHistory && !s.unchanged");
+});
+
+it("表格格式回包只续接未冲突的原格文字，失败时先清理外层预览", () => {
+  const editor = readFileSync("prototypes/presentation/src/editor.html", "utf8");
+  const transaction = editor.slice(
+    editor.indexOf("const transaction =", editor.indexOf("function editTable(")),
+    editor.indexOf("const apply = (edit,offset)"),
+  );
+  expect(transaction).toMatch(
+    /finally \{[^{}]*tableFocus\?\.clearStylePreview\?\.\(\);\s*if \(restore\) restore\(\)/,
+  );
+  expect(transaction).toContain("result.rev === state.rev + 1");
+  expect(transaction).toContain("receive(result, isFormatting ? payload.object : null)");
+  const drafts = editor.split("function retainTableDrafts(")[1]?.split("function receive(")[0];
+  expect(drafts).toContain("cell?.id !== oldCell.id || cell.cell.covered");
+  expect(drafts).toMatch(
+    /old\.version !== entry\.version \|\| old\.text !== current\.text\) continue;\s*entry\.version = current\.version/,
+  );
+  expect(drafts).toContain("retained.has(entry)");
+  const commit = editor.split("async function commit(entries,")[1]?.split("if (deferRender)")[0];
+  expect(commit).toContain("if (pending === entry) drafts.delete(key)");
+  expect(commit).toContain("pending.version === entry.version");
+  expect(drafts).toContain('$("tableDraftTexts").append(text)');
+});
+
 it("表格和开始页共用字体列表，首帧不为全部字体排版，关闭时回收预览任务", () => {
   const ribbon = readFileSync("prototypes/presentation/src/home-ribbon.js", "utf8");
   const render = ribbon.slice(ribbon.indexOf("function displayFonts()"), ribbon.indexOf('void cmd({ op: "fontFamilies"'));
@@ -150,6 +216,26 @@ it("表格和开始页共用字体列表，首帧不为全部字体排版，关�
   expect(ribbon).toContain("requestAnimationFrame(paintVisibleFonts)");
   expect(ribbon).toContain("fontObserver.disconnect()");
   expect(ribbon).toContain("window.cancelAnimationFrame(previewFrame)");
+});
+
+it("批量框线操作按阶段合并，稳定选区只更新框线层", () => {
+  const source = (name: string) => readFileSync("prototypes/presentation/src/" + name, "utf8");
+  const rust = source("pptx/table.rs");
+  const tools = source("table-tools.js");
+  const editor = source("editor.html");
+  const range = rust.split("pub(crate) fn edit_table(")[1]?.split("if let TableOp::Batch { edits } = operation")[0];
+  const preview = rust.split("pub(crate) fn preview_borders(")[1]?.split("pub(crate) fn style_thumbnails(")[0];
+  expect(preview).toContain("range_borders(self,");
+  expect(preview).toContain("shared_borders(&self.rows");
+  expect(preview).not.toMatch(/\b(?:edit_table_grid|restore_table|checkpoint)\(/);
+  expect(source("main.rs").split("fn command_reads_draft(")[1]?.split("fn apply_draft_write(")[0])
+    .toContain('"previewTableBorders"');
+  expect(range).toContain("for edits in [paints, strokes]");
+  expect(range).not.toMatch(/\bedit_table\(/);
+  const patch = tools.split("function refreshTableLines(")[1]?.split("function tableMoveFrame(")[0];
+  expect(patch).toContain("replaceTableLines(");
+  expect(patch).not.toMatch(/\b(?:paintCanvas|render|renderThumbnails|selectTableRange)\(/);
+  expect(editor).toMatch(/payload\.edit\.kind === "setBorders"[^]*?refreshTableLines\(focused, updated\)/);
 });
 
 it("表格边框与全字替换由 CLI 和编辑器共用 Rust 写入规则", () => {

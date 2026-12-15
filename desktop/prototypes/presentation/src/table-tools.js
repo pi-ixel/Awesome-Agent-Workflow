@@ -635,7 +635,7 @@ function tableDesign(context, design) {
     ...["标题行", "汇总行", "第一列", "最后一列", "镶边行", "镶边列"].map(
       (name, i) => {
         const b = tableButton(context, name, () =>
-          apply({
+          apply(({ table }) => ({
             kind: "styleFlags",
             ...Object.fromEntries(
               flags.map((key, j) => [
@@ -643,7 +643,7 @@ function tableDesign(context, design) {
                 i === j ? !table.style_flags[j] : table.style_flags[j],
               ]),
             ),
-          }),
+          })),
         );
         b.ariaLabel = name;
         b.dataset.tableFlag = flags[i];
@@ -1523,21 +1523,23 @@ function tableBorderPen(context, quick) {
   row.className = "table-pen";
   row.append("粗细", strokePicker(context, tool.width), strokePicker(context, tool.dash));
   quick.append(color, row);
-  const values = context.items.flatMap((c) =>
-    tableSides.map((side) => [
-      c.cell.border_colors?.[side],
-      c.cell.border_gradients?.[side],
-      c.cell.border_strokes?.[side],
-    ]),
-  );
-  if (tableCommon(values, (v) => v) === undefined) {
-    const note = document.createElement("p");
-    note.textContent = "所选边框样式混合";
-    quick.append(note);
-  }
+  const note = document.createElement("p");
+  note.textContent = "所选边框样式混合";
+  quick.append(note);
+  context.refreshBorderNote = () => {
+    const values = context.items.flatMap((c) =>
+      tableSides.map((side) => [
+        c.cell.border_colors?.[side],
+        c.cell.border_gradients?.[side],
+        c.cell.border_strokes?.[side],
+      ]),
+    );
+    note.hidden = tableCommon(values, (v) => v) !== undefined;
+  };
+  context.refreshBorderNote();
 }
-// 同一页内切换选区时复用主题样表。缩略图不带用户手绘格式，画布预览则完整保留。
-let tableStyleSamples;
+// 同页复用主题样表。只要新款仍在可见组内，就保留原有缩略图顺序。
+let tableStyleSamples, tableGalleryWindow;
 function drawTableSample(canvas, sample, background) {
   const ctx = canvas.getContext("2d");
   const [left, top, width, height] = sample.bounds;
@@ -1608,7 +1610,6 @@ function tablePresets(design, button, context) {
     slide.id,
     state.deck.themes[slide.theme],
     table.style_flags,
-    !!table.style_id,
   ]);
   if (tableStyleSamples?.key !== key) {
     const samples = context.styleSamples();
@@ -1622,10 +1623,20 @@ function tablePresets(design, button, context) {
     restore?.();
     restore = null;
   }
+  context.clearStylePreview = clearPreview;
   ribbonCleanup.push(clearPreview);
+  function chooseStyle(edit) {
+    clearPreview();
+    closeRibbonMenus();
+    borderTool = null;
+    syncBorderPen(context);
+    return apply(edit);
+  }
   const preview = async (id) => {
     if (tableFocus !== context || request?.style === id) return;
     clearPreview();
+    if (id === table.style_id && !table.rows.some(row =>
+      row.some(({cell}) => cell.direct_fill || cell.direct_borders?.length))) return;
     const controller = new AbortController();
     request = { controller, style: id };
     const canvas = $("canvas");
@@ -1698,11 +1709,7 @@ function tablePresets(design, button, context) {
         label.textContent = i < 14 ? gallery[i + 1][2] : group;
         menu.append(label);
       }
-      const b = button(parent, "", () => {
-        clearPreview();
-        closeRibbonMenus();
-        return apply({ kind: "style", id }, [0, 0]);
-      });
+      const b = button(parent, "", () => chooseStyle({ kind: "style", id }));
       b.dataset.hint = b.ariaLabel = name;
       b.dataset.styleId = id;
       b.setAttribute("aria-pressed", String(id === table.style_id));
@@ -1716,27 +1723,30 @@ function tablePresets(design, button, context) {
         .catch((error) => {
           if (tableFocus === context) $("notice").textContent = error.message;
         });
-      b.onpointerenter = () => preview(id);
+      // 样式切换会重排图库。静止指针下新出现的按钮不能抢走刚提交的预览。
+      b.onpointermove = (event) => {
+        if (!event.buttons && event.pointerType !== "touch") void preview(id);
+      };
       b.onpointerleave = clearPreview;
-      b.onfocus = b.onpointerenter;
+      b.onfocus = () => {
+        if (b.matches(":focus-visible")) void preview(id);
+      };
       b.onblur = clearPreview;
     }
   }
   const current = gallery.findIndex(([id]) => id === table.style_id);
-  const first = Math.max(0, current - 1);
-  populate(
-    inline,
-    [...gallery.slice(first), ...gallery.slice(0, first)].slice(0, 5),
-  );
+  const previous = tableGalleryWindow?.tableId === table.id ? tableGalleryWindow.first : null;
+  const first = previous != null && current >= 0 && (current - previous + gallery.length) % gallery.length < 5
+    ? previous : Math.max(0, current - 1);
+  tableGalleryWindow = { tableId: table.id, first };
+  populate(inline, [...gallery.slice(first), ...gallery.slice(0, first)].slice(0, 5));
   menu.addEventListener("beforetoggle", (e) => {
     clearPreview();
     if (e.newState !== "open" || menu.childElementCount) return;
     populate(menu, gallery);
-    const reset = button(menu, "清除自定义格式", () => {
-      clearPreview();
-      closeRibbonMenus();
-      return apply({ kind: "clearStyleOverrides" });
-    });
+    const reset = button(menu, "清除自定义格式", () =>
+      chooseStyle({ kind: "clearStyleOverrides" }),
+    );
     reset.className = "table-gallery-reset";
     reset.dataset.hint = "清除整表的手动填充和边框，保留文字和单元格边距";
   });
@@ -1804,12 +1814,44 @@ function tablePreview(table) {
       points: b.points.map((v, i) => (i % 2 ? Y(v) : X(v))),
     }));
     const { layer } = tableBorders({ ...table, borders }, deck, true, 0);
-    const next = [...layer.children];
-    for (const part of next) part.dataset.tableLines = table.id;
-    lines[0].before(layer);
-    lines.forEach((n) => n.remove());
-    lines = next;
+    lines = replaceTableLines(table, lines, layer);
   };
+}
+function replaceTableLines(table, lines, layer) {
+  const next = [...layer.children];
+  for (const part of next) part.dataset.tableLines = table.id;
+  lines[0].before(layer);
+  lines.forEach((n) => n.remove());
+  return next;
+}
+// 只替换框线层，保留文字、选区、输入焦点与拖动监听。组合/旋转场景交回完整绘制流程。
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器的表格事务调用。
+function refreshTableLines(context, updated) {
+  const table = context.table;
+  const sheets = [$("canvas").firstElementChild, $("pages").children[page]?.querySelector(".sheet")];
+  const layers = [];
+  for (const sheet of sheets) {
+    if (!sheet) continue;
+    const lines = [...sheet.querySelectorAll('[data-table-lines="' + CSS.escape(table.id) + '"]')];
+    if (!lines.length || lines[0].closest(".grouped-table")) return false;
+    layers.push({ lines, full: sheet === sheets[0] });
+  }
+  if (!layers.length || !sheets[0]) return false;
+  // 已安装的事件引用原表格及单元格。仅在结构和文本未变的单次边框事务中复用。
+  const rows = table.rows;
+  if (rows.length !== updated.rows.length || rows.some((row, r) =>
+    row.length !== updated.rows[r].length || row.some((cell, c) => cell.id !== updated.rows[r][c].id))) return false;
+  for (const [r, row] of rows.entries())
+    for (const [c, cell] of row.entries()) Object.assign(cell, updated.rows[r][c]);
+  Object.assign(table, updated, { rows });
+  const tables = state.deck.slides[page].tables;
+  tables[tables.indexOf(updated)] = table;
+  for (const { lines, full } of layers)
+    replaceTableLines(table, lines, tableBorders(table, state.deck, full, 0).layer);
+  context.refreshBorderNote();
+  context.refreshBorderFields?.();
+  scheduleSelectionTools();
+  return true;
 }
 function tableMoveFrame() {
   const sheet = $("canvas").firstElementChild;

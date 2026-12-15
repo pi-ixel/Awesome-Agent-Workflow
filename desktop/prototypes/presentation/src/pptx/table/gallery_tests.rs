@@ -6,7 +6,7 @@ const NONE: &str = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}";
 const GRID: &str = "{5940675A-B579-460E-94D1-54222C63F5DA}";
 
 #[test]
-fn style_gallery_preserves_direct_formats_and_resolves_no_fill() -> Result<()> {
+fn style_gallery_resets_cell_paint_in_one_edit_including_same_style() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("gallery.pptx");
     let mut draft = Draft::create(&path)?;
@@ -59,6 +59,12 @@ fn style_gallery_preserves_direct_formats_and_resolves_no_fill() -> Result<()> {
                     paint: Some(ink),
                 },
                 TableOp::SetBorderPaint {
+                    row: 3,
+                    col: 3,
+                    side: TableBorderSide::DiagonalDown,
+                    paint: Some(Paint::default()),
+                },
+                TableOp::SetBorderPaint {
                     row: 1,
                     col: 2,
                     side: TableBorderSide::Top,
@@ -68,63 +74,84 @@ fn style_gallery_preserves_direct_formats_and_resolves_no_fill() -> Result<()> {
         },
         "用户",
     )?;
-    let table = draft.table(&id)?;
-    let preview = draft.preview_table_style(table, THEME.into())?;
-    let before = draft.rev;
-    draft.change_table(
-        &id,
-        table.structure_version,
-        TableOp::Style { id: THEME.into() },
-        "用户",
-    )?;
-    assert_eq!(draft.rev, before + 1);
-    let table = draft.table(&id)?;
-    assert_eq!(table.style_background, preview.style_background);
-    assert_eq!(table.rows[0][0].text, "标题");
-    assert_eq!(table.rows[0][0].color, "#FFFFFF");
-    assert_eq!(table.rows[1][1].cell.as_ref().unwrap().fill, "#FF0066");
-    assert!(
-        table
-            .borders
-            .iter()
-            .any(|b| b.style.color.as_deref() == Some("#FF0066"))
-    );
-    assert!(
-        table.rows[0][1]
-            .cell
-            .as_ref()
-            .unwrap()
-            .direct_borders
-            .contains(&TableBorderSide::Top)
-    );
-    draft.save()?;
-    let mut draft = Draft::open(&path)?;
-    let table = draft.table(&id)?;
-    assert_eq!(table.rows[1][1].cell.as_ref().unwrap().fill, "#FF0066");
-    assert!(
-        table
-            .borders
-            .iter()
-            .any(|b| b.style.color.as_deref() == Some("#FF0066"))
-    );
-    draft.change_table(
-        &id,
-        table.structure_version,
-        TableOp::ClearStyleOverrides,
-        "用户",
-    )?;
-    let table = draft.table(&id)?;
-    assert_eq!(table.style_id.as_deref(), Some(THEME));
-    assert_eq!(table.rows[0][0].text, "标题");
-    assert!(table.rows.iter().flatten().all(|c| {
-        let cell = c.cell.as_ref().unwrap();
-        !cell.direct_fill && cell.direct_borders.is_empty()
-    }));
+    let assert_clean = |table: &Table| {
+        assert_eq!(table.rows[0][0].text, "标题");
+        assert!(table.rows.iter().flatten().all(|c| {
+            let cell = c.cell.as_ref().unwrap();
+            !cell.direct_fill && cell.direct_borders.is_empty()
+        }));
+        assert!(table.borders.iter().all(|b| b.style.color.as_deref() != Some("#FF0066")));
+    };
+    let flags = draft.table(&id)?.style_flags;
+    for style in [GRID, NONE, THEME] {
+        let table = draft.table(&id)?;
+        let before = draft.rev;
+        let preview = draft.preview_table_style(table, style.into())?;
+        assert_clean(&preview);
+        assert_eq!(table.rows[1][1].cell.as_ref().unwrap().fill, "#FF0066");
+        assert_eq!(draft.rev, before);
+        draft.change_table(&id, table.structure_version, TableOp::Style { id: style.into() }, "用户")?;
+        assert_eq!(draft.rev, before + 1);
+        let table = draft.table(&id)?;
+        assert_clean(table);
+        assert_eq!(table.style_id.as_deref(), Some(style));
+        assert_eq!(table.style_flags, flags);
+        assert_eq!(table.style_background, preview.style_background);
+        assert_eq!(table.borders.len(), preview.borders.len());
+        if style == NONE { assert!(table.borders.is_empty()); }
+        if style == THEME { assert_eq!(table.rows[0][0].color, "#FFFFFF"); }
+        draft.undo(draft.rev, false)?;
+        let restored = draft.table(&id)?;
+        assert_eq!(restored.style_id.as_deref(), Some(GRID));
+        assert_eq!(restored.rows[1][1].cell.as_ref().unwrap().fill, "#FF0066");
+        assert!(restored.borders.iter().any(|b| b.style.color.as_deref() == Some("#FF0066")));
+        assert!(restored.rows[0][1].cell.as_ref().unwrap().direct_borders.contains(&TableBorderSide::Top));
+    }
+    draft.change_table(&id, draft.table(&id)?.structure_version, TableOp::ClearStyleOverrides, "用户")?;
+    assert_clean(draft.table(&id)?);
     draft.undo(draft.rev, false)?;
-    assert_eq!(
-        draft.table(&id)?.rows[1][1].cell.as_ref().unwrap().fill,
-        "#FF0066"
-    );
+    draft.change_table(&id, draft.table(&id)?.structure_version, TableOp::Style { id: THEME.into() }, "用户")?;
+    draft.save()?;
+    let reopened = Draft::open(&path)?;
+    let table = reopened.table(&id)?;
+    assert_eq!(table.style_id.as_deref(), Some(THEME));
+    assert_clean(table);
+    Ok(())
+}
+
+#[test]
+fn first_style_removes_generated_grid_without_changing_margins_or_enabling_flags() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("首次套用样式.pptx");
+    let mut draft = Draft::create(&path)?;
+    let id = draft.insert_table(
+        0, 0, None,
+        TableSpec { rows: Some(2), cols: Some(3), ..Default::default() },
+        "用户",
+    )?;
+    draft.change_table(
+        &id, draft.table(&id)?.structure_version,
+        TableOp::Margins {
+            row: 1, col: 1, rows: 1, cols: 1,
+            padding: [Some(12700), Some(25400), Some(38100), Some(165100)],
+        },
+        "用户",
+    )?;
+    let source = draft.table(&id)?;
+    assert_eq!(source.style_flags, [false; 6]);
+    assert!(source.style_id.is_none() && !source.borders.is_empty());
+    let padding = source.rows[0][0].cell.as_ref().unwrap().padding;
+    let preview = draft.preview_table_style(source, NONE.into())?;
+    assert!(preview.borders.is_empty());
+    assert_eq!(preview.style_flags, source.style_flags);
+    draft.change_table(&id, source.structure_version, TableOp::Style { id: NONE.into() }, "用户")?;
+    draft.save()?;
+    let reopened = Draft::open(&path)?;
+    let table = reopened.table(&id)?;
+    assert_eq!(table.style_flags, [false; 6]);
+    assert_eq!(table.rows[0][0].cell.as_ref().unwrap().padding, padding);
+    assert!(table.borders.is_empty());
+    assert!(table.rows.iter().flatten().all(|c| !c.cell.as_ref().unwrap().direct_fill));
     Ok(())
 }
 
@@ -143,7 +170,17 @@ fn border_properties_preserve_mixed_strokes_and_missing_edges() -> Result<()> {
             "kind":"setBorders","area":[1,1,1,1],"range":range,"mode":mode,
             "color":color,"widthPt":width,"dash":dash
         }))?;
-        draft.change_table(&id, draft.table(&id)?.structure_version, op, "用户")
+        let op: TableOp = op;
+        let table = draft.table(&id)?;
+        let preview = table.preview_borders(op.clone())?;
+        draft.change_table(&id, table.structure_version, op, "用户")?;
+        let actual = &draft.table(&id)?.borders;
+        assert_eq!(preview.len(), actual.len(), "{range} {mode}");
+        for (a, b) in preview.iter().zip(actual) {
+            assert_eq!(a.points, b.points);
+            assert!(same_border_appearance(&a.style, &b.style), "{range} {mode}: {a:?} {b:?}");
+        }
+        Ok::<_, anyhow::Error>(())
     };
     // 相邻格仅一侧有显式无框线，另一侧的主题线不能在修改属性时重新出现。
     draft.change_table(

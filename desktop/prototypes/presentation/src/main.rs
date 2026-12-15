@@ -1487,13 +1487,17 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
 
 fn dispatch_with_state(d: &mut Draft, v: Value, human: bool, finish: fn(&Draft) -> Value) -> Result<Value> {
     match v["op"].as_str() {
-        Some("previewTableStyle" | "tableStyleGallery") => {
+        Some("previewTableStyle" | "previewTableBorders" | "tableStyleGallery") => {
             ensure!(human, "仅编辑器可以预览表格样式");
             let table = d.table(v["object"].as_str().context("缺少表格标识")?)?;
             if v["op"] == "tableStyleGallery" {
                 return table.style_thumbnails();
             }
             ensure!(v["version"].as_u64() == Some(table.structure_version), "表格结构已改变");
+            if v["op"] == "previewTableBorders" {
+                let borders = table.preview_borders(serde_json::from_value(v["edit"].clone())?)?;
+                return Ok(json!({ "borders": borders }));
+            }
             let style = v["style"].as_str().context("缺少样式标识")?;
             return Ok(serde_json::to_value(d.preview_table_style(table, style.to_owned())?)?);
         }
@@ -5187,6 +5191,7 @@ fn command_reads_draft(command: &Value) -> bool {
                 | "fontFamilies"
                 | "previewAddedAnimations"
                 | "previewTableStyle"
+                | "previewTableBorders"
                 | "tableStyleGallery"
         )
     )

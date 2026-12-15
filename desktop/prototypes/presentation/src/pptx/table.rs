@@ -513,7 +513,7 @@ fn range_borders(
     width_pt: Option<f64>,
     dash: Option<LineDash>,
     mode: BorderMode,
-) -> Result<Vec<TableOp>> {
+) -> Result<(Vec<TableOp>, Vec<TableOp>)> {
     let existing = matches!(mode, BorderMode::Color | BorderMode::Width | BorderMode::Dash);
     ensure!(!existing || (!erase && range != BorderRange::None), "单项修改不能清除框线");
     ensure!(mode != BorderMode::Color || color.is_some(), "请指定 color");
@@ -668,8 +668,7 @@ fn range_borders(
         };
         strokes.push(TableOp::SetBorderStroke { row, col, side, stroke });
     }
-    edits.extend(strokes);
-    Ok(edits)
+    Ok((edits, strokes))
 }
 
 pub(crate) fn edit_table(
@@ -679,21 +678,19 @@ pub(crate) fn edit_table(
     format: &impl Fn(&mut TextRun, crate::document::RunStyle) -> Result<()>,
 ) -> Result<Table> {
     if let TableOp::SetBorders {area, range, erase, color, width_pt, dash, mode} = operation {
-        let edits = range_borders(table, area, range, erase, color, width_pt, dash, mode)?;
-        if edits.is_empty() {
-            return Ok(table.clone());
+        let (paints, strokes) = range_borders(table, area, range, erase, color, width_pt, dash, mode)?;
+        // 一个阶段内每条边只出现一次。新增边必须先写颜色，下一阶段才能读取它的线宽。
+        let mut next = None;
+        for edits in [paints, strokes] {
+            if !edits.is_empty() {
+                next = Some(edit_table_grid(
+                    next.as_ref().unwrap_or(table), TableOp::Batch { edits }, bullet_assets, format,
+                )?);
+            }
         }
-        return edit_table(table, TableOp::Batch { edits }, bullet_assets, format);
+        return Ok(next.unwrap_or_else(|| table.clone()));
     }
     // 各格属性可以共用 XML 坐标，同一格再次修改或结构变化时重新取坐标。
-    let operation = if matches!(operation, TableOp::Style { .. }) && table.gallery_flags() != table.style_flags {
-        TableOp::Batch { edits: vec![operation, TableOp::StyleFlags {
-            first_row: true, last_row: false, first_col: false, last_col: false,
-            band_row: true, band_col: false,
-        }]}
-    } else {
-        operation
-    };
     if let TableOp::Batch { edits } = operation {
         ensure!(!edits.is_empty(), "表格批量操作为空");
         let mut current = table.clone();
@@ -1514,6 +1511,20 @@ fn set_border(
     style: Option<&TableBorderStyle>,
     edit: BorderEdit,
 ) -> Result<Vec<(Range<usize>, String)>> {
+    let mut lines = Vec::new();
+    let mut spans = patch_border(cell, xml, side, style, edit, &mut lines)?;
+    insert_border_lines(cell, xml, lines, &mut spans)?;
+    Ok(spans)
+}
+
+fn patch_border(
+    cell: Node<'_, '_>,
+    xml: &str,
+    side: TableBorderSide,
+    style: Option<&TableBorderStyle>,
+    edit: BorderEdit,
+    lines: &mut Vec<(TableBorderSide, String)>,
+) -> Result<Vec<(Range<usize>, String)>> {
     let props = children(cell, "tcPr").next();
     let tag = side.xml();
     let direct = props.and_then(|props| children(props, tag).next());
@@ -1660,28 +1671,41 @@ fn set_border(
     let line = format!(
         r#"<a:{tag}{namespace} w="{width}" cap="{cap}" cmpd="{compound}">{paint}{dash}</a:{tag}>"#
     );
-    let span = if let Some(props) = props {
-        let order = ["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr"];
-        let slot = order
-            .iter()
-            .position(|name| *name == tag)
-            .context("未知边线")?;
-        let before = props.children().filter(Node::is_element).find(|node| {
-            order
-                .iter()
-                .position(|name| node.tag_name().name() == *name)
-                .is_none_or(|position| position > slot)
-        });
-        insert_cell_child(props, xml, before, line)
+    lines.push((side, line));
+    Ok(Vec::new())
+}
+
+// 多条边可能共用一个自闭合 tcPr，或同时插入在填充之前。按 OOXML 顺序合并同位置插入。
+fn insert_border_lines(
+    cell: Node<'_, '_>,
+    xml: &str,
+    mut lines: Vec<(TableBorderSide, String)>,
+    spans: &mut Vec<(Range<usize>, String)>,
+) -> Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let order = ["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr"];
+    let slot = |name: &str| order.iter().position(|tag| *tag == name).unwrap_or(order.len());
+    lines.sort_by_key(|(side, _)| slot(side.xml()));
+    if let Some(props) = children(cell, "tcPr").next() {
+        let mut chunks = BTreeMap::new();
+        for (side, line) in lines {
+            let before = props.children().filter(Node::is_element)
+                .find(|node| slot(node.tag_name().name()) > slot(side.xml()));
+            let (_, chunk) = chunks.entry(before.map(|n| n.range().start))
+                .or_insert((before, String::new()));
+            chunk.push_str(&line);
+        }
+        for (before, chunk) in chunks.into_values() {
+            spans.push(insert_cell_child(props, xml, before, chunk)?);
+        }
     } else {
-        insert_cell_child(
-            cell,
-            xml,
-            None,
-            format!("<a:tcPr{namespace}>{line}</a:tcPr>"),
-        )
-    }?;
-    Ok(vec![span])
+        let body: String = lines.into_iter().map(|(_, line)| line).collect();
+        let props = format!(r#"<a:tcPr xmlns:a="{DRAWING_NS}">{body}</a:tcPr>"#);
+        spans.push(insert_cell_child(cell, xml, children(cell, "extLst").next(), props)?);
+    }
+    Ok(())
 }
 
 // Built-in style IDs and regional formatting exported from Windows PowerPoint
@@ -1708,18 +1732,56 @@ pub(crate) fn style_gallery() -> &'static str {
 }
 
 impl Table {
-    fn gallery_flags(&self) -> [bool; 6] {
-        if self.style_id.is_none() && !self.style_flags.contains(&true) {
-            DEFAULT_STYLE_FLAGS
-        } else {
-            self.style_flags
+    // 预览使用与写回相同的选区和共享边规则。只在副本上计算线段，不触碰 XML、版本或历史。
+    pub(crate) fn preview_borders(&self, operation: TableOp) -> Result<Vec<TableBorder>> {
+        let TableOp::SetBorders { area, range, erase, color, width_pt, dash, mode } = operation else {
+            anyhow::bail!("需要边框操作")
+        };
+        let (paints, strokes) = range_borders(self, area, range, erase, color, width_pt, dash, mode)?;
+        let mut grid = self.native.as_ref().context("缺少表格边框")?.grid.borders.clone();
+        for edit in paints.into_iter().chain(strokes) {
+            let (row, col) = independent_cell(&edit).context("无效的边框位置")?;
+            let (side, change) = border_edit(edit);
+            let line = grid[row - 1][col - 1][side as usize].get_or_insert_with(|| TableBorderStyle {
+                priority: u8::MAX, color: None, opacity: 1., width: 1., gradient: None, binding: None,
+                dash: LineDash::Solid, dash_pattern: None, cap: LineCap::Flat, compound: LineCompound::Single,
+            });
+            line.priority = u8::MAX;
+            match change {
+                BorderEdit::Paint(Some(mut paint)) => {
+                    paint.normalize()?;
+                    line.color = paint.color;
+                    line.opacity = paint.opacity;
+                    line.gradient = None;
+                    line.binding = None;
+                }
+                BorderEdit::Stroke(stroke) => {
+                    if let Some(width) = stroke.width {
+                        ensure!((1. / 9525. ..=2112.).contains(&width), "边线宽度超出范围");
+                        line.width = (width * 9525.).round() / 9525.;
+                    }
+                    if let Some(dash) = stroke.dash {
+                        line.dash = dash;
+                        line.dash_pattern = None;
+                    }
+                    line.cap = stroke.cap.unwrap_or(line.cap);
+                    line.compound = stroke.compound.unwrap_or(line.compound);
+                }
+                BorderEdit::Paint(None) => anyhow::bail!("不能预览清除局部覆盖"),
+            }
         }
+        let [x, y, w, h] = self.bounds;
+        let mut xs: Vec<_> = self.rows[0].iter().map(|cell| cell.x).collect();
+        let mut ys: Vec<_> = self.rows.iter().map(|row| row[0].y).collect();
+        xs.push(x + w);
+        ys.push(y + h);
+        Ok(shared_borders(&self.rows, &grid, &xs, &ys))
     }
 
     // 只对四行四列的样表求值，复用当前文档中的样式定义、主题、共享边线和文字继承。
     pub(crate) fn style_thumbnails(&self) -> Result<serde_json::Value> {
         let theme = &self.native.as_ref().context("当前表格无法预览")?.theme;
-        let flags = self.gallery_flags();
+        let flags = self.style_flags;
         let mut output = serde_json::Map::new();
         for id in builtin_styles().keys() {
             let mut plan = plan_table(1, [320., 176.], TableSpec {
@@ -1825,6 +1887,7 @@ fn change_grid(
         }
         TableOp::Batch { edits } => {
             let mut result = Vec::new();
+            let mut pending = BTreeMap::new();
             for edit in edits {
                 let (row, col) = independent_cell(&edit).context("批处理只支持各格独立的属性")?;
                 let (r, c, cell) = select_cell(row, col)?;
@@ -1832,8 +1895,13 @@ fn change_grid(
                     result.push(set_cell_fill(cell, xml, fill)?);
                 } else {
                     let (side, value) = border_edit(edit);
-                    result.extend(set_border(cell, xml, side, native.borders[r][c][side as usize].as_ref(), value)?);
+                    let lines = pending.entry((r, c)).or_default();
+                    let style = native.borders[r][c][side as usize].as_ref();
+                    result.extend(patch_border(cell, xml, side, style, value, lines)?);
                 }
+            }
+            for ((r, c), lines) in pending {
+                insert_border_lines(nodes[r][c], xml, lines, &mut result)?;
             }
             return Ok(result);
         }
@@ -1944,10 +2012,20 @@ fn change_grid(
             }
             return Ok(spans);
         }
-        TableOp::Style { id } => {
+        edit @ (TableOp::Style { .. } | TableOp::ClearStyleOverrides) => {
+            // 与 PowerPoint 一致，重选同款也重置各格的填充和线条，保留文字、边距、合并及扩展。
+            let mut spans = Vec::new();
+            for cell in nodes.iter().flatten() {
+                if let Some(props)=children(*cell,"tcPr").next() {
+                    for n in props.children().filter(|n| n.tag_name().namespace()==Some(DRAWING_NS) &&
+                        matches!(n.tag_name().name(),"solidFill"|"gradFill"|"pattFill"|"noFill"|"blipFill"|"grpFill"|"lnL"|"lnR"|"lnT"|"lnB"|"lnTlToBr"|"lnBlToTr")) {
+                        spans.push((n.range(),String::new()));
+                    }
+                }
+            }
+            let TableOp::Style { id } = edit else { return Ok(spans) };
             ensure!(builtin_styles().contains_key(id.as_str()), "未知表格样式");
             let markup = format!(r#"<a:tableStyleId xmlns:a="{DRAWING_NS}">{id}</a:tableStyleId>"#);
-            let mut spans = Vec::new();
             if let Some(props) = children(tbl, "tblPr").next() {
                 if let Some(old) = props.children().find(|n| matches!(n.tag_name().name(),"tableStyleId"|"tableStyle")) {
                     spans.push((old.range(),markup));
@@ -1957,19 +2035,6 @@ fn change_grid(
             } else {
                 let at=columns[0].parent().unwrap().range().start;
                 spans.push((at..at,format!(r#"<a:tblPr xmlns:a="{DRAWING_NS}">{markup}</a:tblPr>"#)));
-            }
-            return Ok(spans);
-        }
-        TableOp::ClearStyleOverrides => {
-            // 仅清除单元格填充和边线，保留文字、边距、合并及扩展。
-            let mut spans = Vec::new();
-            for cell in nodes.iter().flatten() {
-                if let Some(props)=children(*cell,"tcPr").next() {
-                    for n in props.children().filter(|n| n.tag_name().namespace()==Some(DRAWING_NS) &&
-                        matches!(n.tag_name().name(),"solidFill"|"gradFill"|"pattFill"|"noFill"|"blipFill"|"grpFill"|"lnL"|"lnR"|"lnT"|"lnB"|"lnTlToBr"|"lnBlToTr")) {
-                        spans.push((n.range(),String::new()));
-                    }
-                }
             }
             return Ok(spans);
         }
