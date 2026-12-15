@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
+import { mergedReply, sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
 import { readHistory } from "../../../src/plugins/codeagentSdk/sessions/sessionMessages.ts";
 import type { SdkTransport } from "../../../src/plugins/codeagentSdk/sessions/transport.ts";
 
@@ -28,6 +28,32 @@ function load(...responses: unknown[]) {
 }
 
 const end = { previous: null, next: null };
+
+it("#737 同会话 73 条消息、43 个片段保留原条目 ID，游标仍按合并消息翻页", async () => {
+  const data = Array.from({ length: 73 }, (_, i) =>
+    i < 30 ? message(i) : mergedReply("s", "m" + i, "正文"),
+  );
+  const { result, request } = load(
+    sdkMessagePage(data.slice(50), "m50"),
+    sdkMessagePage(data.slice(0, 50), null, "m49"),
+  );
+  expect((await result).entries).toEqual(data);
+  expect(request.mock.calls[1]?.[1]).toMatchObject({ before: "m50" });
+});
+
+it.each([
+  { sessionID: "foreign" },
+  { sessionID: "foreign", messageID: "m" },
+  { messageID: "" },
+  { messageID: 5 },
+  { messageID: null },
+])("#737 非法片段仍中止整页回放 %o", async (patch) => {
+  const row = mergedReply("s", "m", "正文");
+  Object.assign(row.parts[0]!, patch);
+  await expect(load(sdkMessagePage([message(1), row])).result).rejects.toThrow(
+    "片段",
+  );
+});
 
 it.each([380, 400])(
   "按实测协议倒序读取 %i 条，完整回放恰好请求四次",

@@ -30,6 +30,7 @@ export class DesktopAcpRuntime {
         get selection() { return connections.selection; },
         prepare: connections.prepare.bind(connections),
         prepareSwitch: connections.prepareSwitch.bind(connections),
+        openCandidate: connections.openCandidate.bind(connections),
         commitSwitch: connections.commitSwitch.bind(connections),
         abortSwitch: connections.abortSwitch.bind(connections),
         setSelection: connections.setSelection.bind(connections),

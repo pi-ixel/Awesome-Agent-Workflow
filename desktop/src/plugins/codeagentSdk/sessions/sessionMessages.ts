@@ -1,6 +1,10 @@
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import { asNumber, asRecord, asString } from "../../../shared/valueGuards.ts";
-import { MessagePageError, readMessagePage } from "./messagePage.ts";
+import {
+  MessagePageError,
+  partSource,
+  readMessagePage,
+} from "./messagePage.ts";
 import type { SdkTransport } from "./transport.ts";
 
 type Data = Readonly<Record<string, unknown>>;
@@ -79,11 +83,17 @@ export function coversStream(
     string,
     { message: string; part: string; full?: string; delta: string }
   >();
-  const findEntry = (entries: Data[], id: string) => {
+  const findEntry = (entries: Data[], id: string, partId?: string) => {
+    const matches = (entry: Data) => {
+      const owner = asRecord(entry.info)?.id;
+      if (!partId && owner === id) return true;
+      return rows(entry.parts).some(
+        (part) =>
+          (part.messageID ?? owner) === id && (!partId || part.id === partId),
+      );
+    };
     const last = entries.at(-1);
-    return asRecord(last?.info)?.id === id
-      ? last
-      : entries.find((e) => asRecord(e.info)?.id === id);
+    return last && matches(last) ? last : entries.find(matches);
   };
   for (const { type, props } of changes) {
     if (type === "message.updated" || type === "message.created") {
@@ -122,8 +132,17 @@ export function coversStream(
     } else return false;
   }
   const text = (entries: Data[], message: string, id: string) => {
-    const entry = findEntry(entries, message);
-    return entry && asString(rows(entry.parts).find((p) => p.id === id)?.text);
+    const entry = findEntry(entries, message, id);
+    return (
+      entry &&
+      asString(
+        rows(entry.parts).find(
+          (part) =>
+            part.id === id &&
+            (part.messageID ?? asRecord(entry.info)?.id) === message,
+        )?.text,
+      )
+    );
   };
   for (const { message, part, full, delta } of changed.values()) {
     const current = text(after, message, part);
@@ -165,31 +184,51 @@ export class SessionMessages {
       // 主动回退可能清空会话，断线重连时的意外空页不能删除原投影。
       if (mode === "replay" && !entries.length && this.parts.size)
         throw new MessagePageError("已有历史，但 SDK 返回了空记录");
-      const present = new Set(entries.map((item) => asRecord(item.info)?.id));
+      const sources = new Set<unknown>();
+      for (const item of entries) {
+        sources.add(asRecord(item.info)?.id);
+        for (const part of rows(item.parts)) sources.add(part.messageID);
+      }
       for (const messageID of this.parts.keys())
-        if (!present.has(messageID))
+        if (!sources.has(messageID))
           this.handle("message.removed", { messageID });
     }
+    // 以原始消息和片段的组合定位增量，不能用分页游标覆盖原始消息 ID。
+    const present = new Map<string, Set<string>>();
+    const remember = (source: string) => {
+      let ids = present.get(source);
+      if (!ids) {
+        ids = new Set();
+        present.set(source, ids);
+      }
+      return ids;
+    };
     for (const entry of entries) {
       const info = asRecord(entry.info);
       if (!info || info.sessionID !== this.sessionId) continue;
       const messageId = asString(info.id);
       if (!messageId) continue;
       if (info.role === "user") this.rememberUser(messageId);
-      const seen = new Set<string>();
+      remember(messageId);
+      let replyId = messageId;
       for (const part of rows(entry.parts)) {
-        if (part.messageID && part.messageID !== messageId) continue;
-        this.update({ ...part, messageID: messageId });
-        if (typeof part.id === "string") seen.add(part.id);
+        const source = partSource(part, messageId, this.sessionId);
+        if (!source || (mode === "append" && source !== messageId)) continue;
+        if (info.role === "user") this.rememberUser(source);
+        if (part.type === "text" && !part.ignored && !part.synthetic)
+          replyId = source;
+        this.update({ ...part, messageID: source });
+        if (typeof part.id === "string") remember(source).add(part.id);
       }
-      for (const id of this.parts.get(messageId)?.keys() ?? []) {
-        if (!seen.has(id)) this.remove(messageId, id);
-      }
-      this.info(info);
+      this.info(info, replyId);
+    }
+    for (const [messageID, ids] of present) {
+      for (const id of this.parts.get(messageID)?.keys() ?? [])
+        if (!ids.has(id)) this.remove(messageID, id);
     }
   }
 
-  private info(info: Data) {
+  private info(info: Data, replyId?: string) {
     if (info.sessionID && info.sessionID !== this.sessionId) return;
     const messageId = asString(info.id);
     if (!messageId) return;
@@ -202,7 +241,7 @@ export class SessionMessages {
         type: "cursor_update",
         sessionId: this.sessionId,
         cursorId: messageId,
-        messageId,
+        messageId: replyId ?? messageId,
         canFork: !info.error,
       });
     }

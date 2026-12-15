@@ -1,4 +1,4 @@
-import { sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
+import { mergedReply, sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
 import { mutableProjectForeground } from "../../helpers/foreground.ts";
 import {
   draftScopeKey,
@@ -156,7 +156,7 @@ it("同一 Agent 在两个项目间切换，SDK 接管旧 ACP 会话并保留切
       request.mock.calls
         .filter(([method]) => method === "session.get")
         .map(([, params]) => params.sessionID),
-    ).toEqual(["acp-2", "acp-1", "acp-2"]);
+    ).toEqual(["acp-1", "acp-2"]);
     request.mockImplementationOnce((_method, params) =>
       Promise.resolve([{ id: "listed-sdk", directory: params.directory }]),
     );
@@ -215,7 +215,7 @@ it("同一 Agent 在两个项目间切换，SDK 接管旧 ACP 会话并保留切
     expect(await create(first)).toMatchObject({ sessionId: "acp-3" });
     expect(
       request.mock.calls.filter(([method]) => method === "session.get"),
-    ).toHaveLength(4);
+    ).toHaveLength(3);
     expect(
       await sessions.openSession(first, { sessionId: "acp-1" }),
     ).toMatchObject({ sessionId: "acp-1" });
@@ -228,7 +228,7 @@ it("同一 Agent 在两个项目间切换，SDK 接管旧 ACP 会话并保留切
             message.method === "session/load" &&
             (message.params as { sessionId: string }).sessionId === "acp-1",
         ),
-    ).toHaveLength(2); // 候选连接核验一次，正式恢复一次，重复打开不再请求。
+    ).toHaveLength(1); // 候选租约直接成为前台会话，重复打开也不再加载。
     expect(
       Object.values(sessions.catalog.getState().sessionsByPath).flat(),
     ).toContainEqual(expect.objectContaining({ id: "listed-sdk" }));
@@ -838,6 +838,88 @@ it.each(["acp", "sdk"] as const)(
   },
 );
 
+it.each([
+  "早页串线",
+  "游标循环",
+  "订阅失败",
+  "待审批",
+  "待提问",
+  "busy",
+  "running",
+  "requires_action",
+  "retry",
+])("#737 末页正确也要等当前会话完整可用再提交 · %s", async (fault) => {
+  const { runtime, request, subscribe } = start("acp");
+  try {
+    const { project, agents, agentRuntime } = await runtime.ready;
+    const peer = standardAcpPeer();
+    vi.spyOn(agents, "openTransport").mockResolvedValue(peer.client);
+    const path = "D:/restore";
+    const { sessions } = project;
+    const id = (await sessions.openSession(path, { forceNew: true }))!
+      .sessionId!;
+    const scope = draftScopeKey(
+      path,
+      id,
+      sessions.catalog.getState().agentKey!,
+    );
+    writeDraft(scope, "不要丢失");
+    const original = request.getMockImplementation()!;
+    request.mockImplementation((method, params) => {
+      if (method === "session.messages") {
+        const last = mergedReply(id, "ans", "正文");
+        if (!params.before)
+          return Promise.resolve(sdkMessagePage([last], "ans"));
+        if (fault === "游标循环")
+          return Promise.resolve(sdkMessagePage([last], "ans", "ans"));
+        const older = mergedReply(id, "prior", "之前");
+        if (fault === "早页串线") older.parts[0]!.sessionID = "foreign";
+        return Promise.resolve(sdkMessagePage([older], null, "prior"));
+      }
+      if (
+        (fault === "待审批" && method === "permission.list") ||
+        (fault === "待提问" && method === "question.list")
+      )
+        return Promise.resolve([{ sessionID: id, id: "ask" }]);
+      if (
+        ["busy", "running", "requires_action", "retry"].includes(fault) &&
+        method === "session.status"
+      )
+        return Promise.resolve({ [id]: { type: fault } });
+      return original(method, params);
+    });
+    if (fault === "订阅失败")
+      subscribe.mockRejectedValueOnce(new Error("订阅失败"));
+    const selection = agentRuntime.protocol.selection;
+    const commit = vi.fn();
+    const progress = vi.fn();
+    await expect(
+      sessions.switchAgent("codeagent", progress, {
+        runtimeId: "sdk",
+        commit,
+      }),
+    ).rejects.toThrow("当前会话");
+    expect(progress).toHaveBeenCalledWith({
+      type: "stage",
+      stage: "history",
+    });
+    expect(commit).not.toHaveBeenCalled();
+    expect(agentRuntime.protocol.selection).toBe(selection);
+    expect(peer.client.isClosed).toBe(false);
+    expect(readDraft(scope)).toBe("不要丢失");
+    expect(mutableProjectForeground(project).session.getState()).toMatchObject({
+      activeSessionId: id,
+      operationsBlocked: false,
+      isConnecting: false,
+    });
+    expect(request.mock.calls.map(([m]) => m)).not.toContainEqual(
+      expect.stringMatching(/reply|reject|abort|promptAsync|create/),
+    );
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
 it("同一个 ID 和目录也要核对原回复，双向拒绝串线，重试回放分片不重发", async () => {
   const { runtime, request } = start("acp");
   const path = "D:/round-trip";
@@ -858,10 +940,7 @@ it("同一个 ID 和目录也要核对原回复，双向拒绝串线，重试回
             info: { id: "usr", sessionID: id, role: "user" },
             parts: [{ id: "p1", type: "text", text: question }],
           },
-          {
-            info: { id: "ans", sessionID: id, role: "assistant" },
-            parts: [{ id: "p2", type: "text", text: reply() }],
-          },
+          mergedReply(id, "ans", reply()),
         ]),
       );
     return original(method, params);

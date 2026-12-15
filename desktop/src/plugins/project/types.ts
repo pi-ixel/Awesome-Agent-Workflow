@@ -12,7 +12,7 @@ export type AgentSwitchProgressEvent =
   | {
       readonly type: "stage";
       readonly stage:
-        | "queued" | "current" | "target" | "openQueue"
+        | "queued" | "current" | "target" | "openQueue" | "history"
         | "commit" | "dispose" | "select" | "rollback";
     }
   | { readonly type: "connection"; readonly event: RuntimePreparationEvent }

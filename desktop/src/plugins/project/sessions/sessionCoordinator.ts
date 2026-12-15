@@ -1,4 +1,5 @@
-import { replyTail, sessionDomains, resourceDomains } from "../../agentRuntime/service.ts";
+import { sessionDomains, resourceDomains } from "../../agentRuntime/service.ts";
+import { restoreForSwitch } from "./restoreForSwitch.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import { createProjectTurnChangesSession } from "../conversation/changes/service.ts";
 import {
@@ -467,6 +468,7 @@ export function createSessionCoordinator({
     void task.finally(() => scopeUpdates.delete(runtime));
   }
 
+  const switchCandidates = new WeakSet<SessionRuntime>();
   /** 会话的附加工具：打开它的插件给的在前，登记方给的在后；同名只留第一个。 */
   const toolsFor = async (
     runtime: SessionRuntime,
@@ -537,7 +539,7 @@ export function createSessionCoordinator({
           ? undefined
           : related,
       establish: async (establishedId: string) => {
-        if (!runtime.ephemeral)
+        if (!runtime.ephemeral && !switchCandidates.has(runtime))
           await indexes.claimSessionProject(
             runtime.workspacePath,
             runtime.agentKey,
@@ -546,6 +548,7 @@ export function createSessionCoordinator({
             storageSource(session, establishedId),
           );
         if (
+          !switchCandidates.has(runtime) &&
           desired === undefined &&
           !scope?.error &&
           (related.length || scope?.historyPaths?.length)
@@ -918,20 +921,17 @@ export function createSessionCoordinator({
   async function checkSwitchHistory(
     protocol: RuntimeResources,
     revision: number,
-    agentId: string,
+    adapter: AgentAdapter,
+    runtimeId: string,
     assertCurrent: () => void,
   ) {
-    if (!protocol.checkHistory || getAgents().selectedId !== agentId) return;
+    const agentId = adapter.id;
+    if (getAgents().selectedId !== agentId) return;
     const owner = selectedAgentKey();
-    const seen = new Set<string>();
     const current = activeRuntime;
     const currentId =
       current?.session.sessionId ?? current?.store.getState().activeSessionId;
-    const verify = async (
-      path: string,
-      id: string,
-      runtime?: SessionRuntime,
-    ) => {
+    const directoryOf = async (path: string, id: string, runtime?: SessionRuntime) => {
       assertCurrent();
       if (!isProjectSession(path, owner, id))
         throw new Error("原会话归属待确认");
@@ -940,39 +940,13 @@ export function createSessionCoordinator({
         sessionWorkingDirectory(path, owner, id) ??
         (await resolveSessionCwd(path));
       if (isRemoteProjectPath(path)) throw new Error("需要先核验远程工具授权");
-      const state = runtime?.store.getState();
-      let expected: string | undefined;
-      const items = state?.items ?? [];
-      for (let i = items.length - 1; i >= 0; i--) {
-        const item = items[i];
-        if (item?.kind !== "assistant" || item.isStreaming) continue;
-        expected = replyTail(item.text);
-        if (expected) break;
-      }
-      await protocol.checkHistory!(revision, {
-        cwd,
-        sessionId: id,
-        additionalDirectories:
-          state?.relatedProjects?.paths ?? projectScope(path),
-        replyTail: expected,
-        hasMessages: state?.items.some((item) => item.kind === "user") ?? false,
-      });
+      return cwd;
     };
-    if (current && currentId && current.agentKey === owner) {
-      try {
-        await verify(current.workspacePath, currentId, current);
-        seen.add(pathKey(current.workspacePath));
-      } catch (cause) {
-        throw new Error(
-          "当前会话无法通过目标运行方式恢复，已保留原连接。" + String(cause),
-          { cause },
-        );
-      }
-    }
     const catalog = catalogStore.getState();
-    if (catalog.agentKey !== owner) return;
-    for (const [path, entries] of Object.entries(catalog.sessionsByPath)) {
-      if (seen.has(pathKey(path))) continue;
+    const samples = catalog.agentKey === owner ? Object.entries(catalog.sessionsByPath) : [];
+    for (const [path, entries] of samples) {
+      if (!protocol.checkHistory) break;
+      if (current && currentId && pathKey(current.workspacePath) === pathKey(path)) continue;
       const entry = entries
         .filter(
           ({ id }) =>
@@ -987,18 +961,50 @@ export function createSessionCoordinator({
         )[0];
       if (!entry) continue;
       try {
-        await verify(path, entry.id);
+        await protocol.checkHistory(revision, {
+          cwd: await directoryOf(path, entry.id), sessionId: entry.id,
+          additionalDirectories: projectScope(path),
+        });
       } catch {
         logger.warn("项目代表会话未通过切换预检，保留原记录，打开时重新核验");
       }
     }
-    assertCurrent();
-    if (
-      activeRuntime !== current ||
-      (current?.session.sessionId ??
-        current?.store.getState().activeSessionId) !== currentId
-    )
-      throw new Error("当前会话已变化，请重新确认切换");
+    const checkFocus = () => {
+      assertCurrent();
+      if (activeRuntime !== current || current?.disposed ||
+          (current?.session.sessionId ?? current?.store.getState().activeSessionId) !== currentId)
+        throw new Error("当前会话已变化，请重新确认切换");
+    };
+    checkFocus();
+    if (!current || !currentId || current.agentKey !== owner) return;
+    let prepared: SessionRuntime | null = null;
+    try {
+      const cwd = await directoryOf(current.workspacePath, currentId, current);
+      prepared = await prepareRuntime(current.workspacePath, owner, () => false, undefined, undefined, {
+        cwd, historyId: currentId, handoff: { revision, runtimeId, adapter },
+      });
+      if (!prepared) throw new Error("候选连接不可用");
+      checkFocus();
+      initializeRelatedScope(prepared, currentId);
+      const scope = prepared.store.getState().relatedProjects;
+      if (scope?.error) throw new Error(scope.error);
+      await restoreForSwitch(sessionFactory, current, prepared, currentId);
+      checkFocus();
+      const state = prepared.store.getState();
+      if (state.connectionFailure || state.agentCrashed || !protocol.has(prepared.session))
+        throw new Error("候选连接已中断");
+      return { runtime: prepared, id: currentId };
+    } catch (cause) {
+      if (prepared) await discardSwitchSession(prepared);
+      throw new Error(
+        "当前会话无法通过目标运行方式恢复，已保留原连接。" + String(cause),
+        { cause },
+      );
+    }
+  }
+
+  function discardSwitchSession(runtime: SessionRuntime) {
+    return disposeRuntime(runtime).catch(() => logger.warn("清理候选会话失败"));
   }
 
   async function performAgentSwitch(
@@ -1037,6 +1043,7 @@ export function createSessionCoordinator({
         queuePaused: true,
       });
     let revision: number | undefined;
+    let handoff: Awaited<ReturnType<typeof checkSwitchHistory>>;
     try {
       // 明确指定运行方式时只准备目标，原方式尚未启动或已离线也能切换。
       if (!targetRuntime && !protocol.selection) {
@@ -1090,8 +1097,10 @@ export function createSessionCoordinator({
           }
         };
         checkIdle();
-        if (protocol.selectedRuntime?.(agentId) !== targetRuntime.runtimeId)
-          await checkSwitchHistory(protocol, revision, agentId, checkIdle);
+        if (protocol.selectedRuntime?.(agentId) !== targetRuntime.runtimeId) {
+          report({ type: "stage", stage: "history" });
+          handoff = await checkSwitchHistory(protocol, revision, target, targetRuntime.runtimeId, checkIdle);
+        }
         checkIdle();
       } else {
         for (const runtime of old) {
@@ -1105,6 +1114,7 @@ export function createSessionCoordinator({
       report({ type: "stage", stage: "commit" });
       await protocol.commitSwitch(revision, targetRuntime?.commit);
       revision = undefined;
+      if (handoff) projectFactory.addSession(handoff.runtime);
       report({ type: "stage", stage: "dispose" });
       // 目标已提交，即使旧租约释放失败也必须完成新入口和项目目录的绑定。
       const disposed = await Promise.allSettled(old.map(disposeRuntime));
@@ -1112,7 +1122,7 @@ export function createSessionCoordinator({
       agents.select(agentId);
       protocol.setSelection(selectedAgentKey(), agentId);
       projectFactory.invalidateWarmups(() => false);
-      unfocusRealRuntime();
+      if (!handoff) unfocusRealRuntime();
       const agentKey = activateCatalog();
       if (targetRuntime) {
         // 保留共用的本地目录。只清空运行时查询结果，防止新列表失败后按旧列表预热。
@@ -1120,6 +1130,7 @@ export function createSessionCoordinator({
           project.setHistory(agentKey, []);
         catalogStore.setState({ statusByPath: {}, supportsFork: undefined });
       }
+      if (handoff) await publishRestoredSession(handoff.runtime, handoff.id);
       const errors = disposed.flatMap((result) =>
         result.status === "rejected" ? [result.reason as unknown] : [],
       );
@@ -1138,7 +1149,10 @@ export function createSessionCoordinator({
         error: error instanceof Error ? error.message : String(error),
       });
       if (revision !== undefined) report({ type: "stage", stage: "rollback" });
-      if (revision !== undefined) await protocol.abortSwitch(revision);
+      if (revision !== undefined && handoff) await discardSwitchSession(handoff.runtime);
+      if (revision !== undefined) await protocol.abortSwitch(revision).catch(() =>
+        logger.warn("关闭切换候选连接失败"),
+      );
       for (const runtime of old)
         if (request === agentSwitchRevision && !closing && !runtime.disposed) {
           if (!targetRuntime && runtime.recovering) {
@@ -2671,6 +2685,76 @@ export function createSessionCoordinator({
     }
   }
 
+  function attachRuntime(runtime: SessionRuntime) {
+    const { store: viewStore } = runtime;
+    runtime.detachViews = attachProjectSessionViews(runtime);
+    const stopActivity = observeRuntime(runtime);
+    const stopFailure = viewStore.subscribe((state, previous) => {
+      if (
+        state.connectionFailure &&
+        state.connectionFailure !== previous.connectionFailure &&
+        !runtime.disposed &&
+        !runtime.recovering &&
+        !runtime.scheduled &&
+        !runtime.listOnly &&
+        (getProtocol().has(runtime.session) ||
+          activeRuntime === runtime ||
+          state.isAgentRunning)
+      )
+        scheduleRecovery(runtime);
+    });
+    const stopCatalog = viewStore.subscribe((state, previous) => {
+      const sessionId = runtime.session.sessionId;
+      if (
+        closing ||
+        retired ||
+        runtime.listOnly ||
+        runtime.disposed ||
+        !sessionId ||
+        !matchesSessionSource(runtime, sessionId) ||
+        state.sessions === previous.sessions
+      )
+        return;
+      const before = previous.sessions.find((entry) => entry.id === sessionId);
+      const after = state.sessions.find((entry) => entry.id === sessionId);
+      if (
+        before &&
+        after &&
+        before !== after &&
+        directory.updateCatalogEntry(selectedAgentKey(), runtime, before, after)
+      )
+        syncForegroundCatalog(runtime.agentKey);
+    });
+    runtime.disposeActivity = () => {
+      stopActivity();
+      stopFailure();
+      stopCatalog();
+    };
+  }
+
+  async function publishRestoredSession(runtime: SessionRuntime, id: string) {
+    const { store, workspacePath, agentKey, session } = runtime;
+    switchCandidates.delete(runtime);
+    runtime.detachViews();
+    runtime.listOnly = false;
+    attachRuntime(runtime);
+    recordForkSupport(agentKey, session);
+    await completeSessionIdentity(runtime, id, {
+      restored: true,
+      publish: () => backfillSessionList(store, [], id, runtime, (other) =>
+        other.agentKey === agentKey && pathKey(other.workspacePath) === pathKey(workspacePath)),
+    });
+    store.getState().endOpenSession(id);
+    store.getState().setConnecting(false);
+    focusRuntime(runtime);
+    workspaceStore.getState().dismissConnectError(workspacePath);
+    const recoveryOwner = retainedOwner(workspacePath, agentKey, id);
+    if (recoveryOwner) {
+      await flushSavedSessionLog(store);
+      await indexes.finishSessionRecovery?.(recoveryOwner, "restored");
+    }
+  }
+
   async function prepareRuntime(
     workspacePath: string,
     agentKey: string,
@@ -2680,9 +2764,11 @@ export function createSessionCoordinator({
     plugin?: Pick<SessionRuntimeResources, "cwd" | "openTools"> & {
       readonly ephemeral?: boolean;
       readonly historyId?: string;
+      readonly handoff?: { revision: number; runtimeId: string; adapter: AgentAdapter };
     },
   ): Promise<SessionRuntime | null> {
-    const adapter = retained?.adapter ?? backgroundAdapter ?? currentAdapter();
+    const handoff = plugin?.handoff;
+    const adapter = handoff?.adapter ?? retained?.adapter ?? backgroundAdapter ?? currentAdapter();
     if (!adapter) {
       setListStatus(workspacePath, agentKey, {
         state: "error",
@@ -2771,15 +2857,15 @@ export function createSessionCoordinator({
       const storedSource = historyId
         ? indexes.runtimeOf(workspacePath, agentKey, historyId) ?? "acp"
         : undefined;
-      const runtimeId =
-        storedSource && historyRuntime(adapter.id, storedSource);
+      const runtimeId = handoff?.runtimeId ??
+        (storedSource && historyRuntime(adapter.id, storedSource));
       const protocol =
-        backgroundAdapter || needsSeparateHistoryProvider(runtimeId, adapter.id, retained?.scheduled)
+        handoff || backgroundAdapter || needsSeparateHistoryProvider(runtimeId, adapter.id, retained?.scheduled)
           ? getProtocol()
           : await prepareProtocol(adapter, agentKey);
       if (retained && !isCurrent()) return null;
       const browser = getBrowser();
-      const browserEndpoint = browser.isAvailable() && protocol.acceptsSessionTools?.(adapter.id, runtimeId) !== false
+      const browserEndpoint = browser.isAvailable() && protocol.acceptsSessionTools?.(adapter.id, runtimeId, handoff?.revision) !== false
         ? await browserOperation(
             "注册浏览器工具",
             () => browser.createMcpEndpoint(),
@@ -2792,6 +2878,7 @@ export function createSessionCoordinator({
         const target = retained ?? candidate;
         return (
           !!candidate &&
+          !switchCandidates.has(candidate) &&
           !!target &&
           !candidate.disposed &&
           !target.disposed &&
@@ -3034,7 +3121,9 @@ export function createSessionCoordinator({
           });
         },
       };
-      const session = runtimeId && protocol.openHistory
+      const session = handoff
+        ? await protocol.openCandidate?.(handoff.revision, sessionOptions)
+        : runtimeId && protocol.openHistory
         ? await protocol.openHistory(runtimeId, adapter, agentKey, workspaceStore.getState().toolPaths, {
             ...sessionOptions, background: !retained,
           })
@@ -3066,6 +3155,7 @@ export function createSessionCoordinator({
         listOnly: true,
         scheduled: backgroundAdapter !== undefined,
       });
+      if (handoff) switchCandidates.add(candidate);
       if (retained?.recoveryControl)
         retained.recoveryControl.replacement = session;
       if (runtimeId !== undefined && (session.runtimeId ?? "acp") !== runtimeId)
@@ -3092,54 +3182,12 @@ export function createSessionCoordinator({
       await sessionDomains(session).connection.initialize({ timeoutMs: 30_000 });
       if (!backgroundAdapter && isCurrent())
         recordForkSupport(agentKey, session);
-      if (retained) return candidate;
+      if (retained || handoff) return candidate;
 
       // 事件桥先挂再 load：loadSession 的历史回放（session/update 通知）
       // 必须被会话视图接住，晚挂会丢整段恢复历史
       const runtime = candidate;
-      runtime.detachViews = attachProjectSessionViews(runtime);
-      const stopActivity = observeRuntime(runtime);
-      const stopFailure = viewStore.subscribe((state, previous) => {
-        if (
-          state.connectionFailure &&
-          state.connectionFailure !== previous.connectionFailure &&
-          !runtime.disposed &&
-          !runtime.recovering &&
-          !runtime.scheduled &&
-          !runtime.listOnly &&
-          (getProtocol().has(runtime.session) ||
-            activeRuntime === runtime ||
-            state.isAgentRunning)
-        )
-          scheduleRecovery(runtime);
-      });
-      const stopCatalog = viewStore.subscribe((state, previous) => {
-        const sessionId = runtime.session.sessionId;
-        if (
-          closing ||
-          retired ||
-          runtime.listOnly ||
-          runtime.disposed ||
-          !sessionId ||
-          !matchesSessionSource(runtime, sessionId) ||
-          state.sessions === previous.sessions
-        )
-          return;
-        const before = previous.sessions.find((entry) => entry.id === sessionId);
-        const after = state.sessions.find((entry) => entry.id === sessionId);
-        if (
-          before &&
-          after &&
-          before !== after &&
-          directory.updateCatalogEntry(selectedAgentKey(), runtime, before, after)
-        )
-          syncForegroundCatalog(runtime.agentKey);
-      });
-      runtime.disposeActivity = () => {
-        stopActivity();
-        stopFailure();
-        stopCatalog();
-      };
+      attachRuntime(runtime);
 
       if (!backgroundAdapter && isCurrent()) {
         runtime.listed = projectFactory.open(workspacePath).history(agentKey).filter(
@@ -3175,7 +3223,7 @@ export function createSessionCoordinator({
           }
         } else await disposeRuntime(candidate);
       }
-      if (backgroundAdapter) throw error;
+      if (backgroundAdapter || handoff) throw error;
       if (isCurrent())
         setListStatus(workspacePath, agentKey, {
           state: "error",

@@ -231,18 +231,17 @@ export type RuntimePreparationEvent =
   | { readonly kind: "handshake" | "ready" }
   | { readonly kind: "failed"; readonly error: string };
 
-/** 会话与连接资源。项目层通过此端口协调 Agent 切换及会话投影。 */
+/** 非当前项目只抽查代表会话。当前会话使用候选连接实际加载。 */
 export interface HistoryCheck {
   readonly sessionId: string;
   readonly cwd: string;
-  readonly hasMessages: boolean;
-  /** 仅切换当前会话时在内存中核对，不写入日志、诊断和偏好。 */
-  readonly replyTail?: string;
   readonly additionalDirectories?: readonly string[];
 }
 export interface RuntimeResources {
   checkHistory?(revision: number, sample: HistoryCheck): Promise<void>;
-  acceptsSessionTools?(agentId: string, runtimeId?: string): boolean;
+  /** 只为当前会话申请候选通道。提交前保持原选择，恢复失败由调用方释放。 */
+  openCandidate?(revision: number, options: RuntimeSessionOptions): Promise<SessionPort>;
+  acceptsSessionTools?(agentId: string, runtimeId?: string, revision?: number): boolean;
   historyRuntime?(agentId: string, source: string): string;
   retireInactiveAgent?(agentId: string): Promise<void>;
   canDeleteHistory?(agentId: string, source?: string): boolean;

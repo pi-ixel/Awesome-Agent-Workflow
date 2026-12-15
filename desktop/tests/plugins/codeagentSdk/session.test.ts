@@ -1,4 +1,4 @@
-import { sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
+import { mergedReply, sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
 import { describe, expect, it, vi } from "vitest";
 import { SessionError } from "../../../src/plugins/agentRuntime/service.ts";
 import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
@@ -1041,6 +1041,50 @@ it.each(["重连", "压缩", "主动回退"])(
     await f.session.closeSession();
   },
 );
+
+it("#737 合并条目的思考、工具和正文按原 ID 接续，重连不重复、不误删", async () => {
+  const row = mergedReply("s", "ans", "正文");
+  const tool = {
+    type: "tool",
+    id: "r-ans",
+    sessionID: "s",
+    messageID: "tool-src",
+    callID: "call",
+    tool: "read",
+    state: { status: "completed" },
+  };
+  const f = await setup(
+    {},
+    {
+      "session.messages": () =>
+        sdkMessagePage([{ ...row, parts: [row.parts[0], tool, row.parts[1]] }]),
+    },
+  );
+  await f.session.loadSession("s", "/p");
+  f.emit("message.part.delta", {
+    messageID: "raw-ans",
+    partID: "r-ans",
+    field: "reasoning",
+    delta: "续",
+  });
+  row.parts[0]!.text += "续";
+  await f.session.recover();
+  expect(
+    f.events.filter((e) => e.type === "agent_thought_chunk"),
+  ).toMatchObject([
+    { text: "思考", messageId: "raw-ans" },
+    { text: "续", messageId: "raw-ans" },
+  ]);
+  expect(
+    f.events.filter((e) => e.type === "agent_message_chunk"),
+  ).toMatchObject([{ text: "正文" }]);
+  expect(
+    f.events.filter(
+      (e) => e.type === "tool_call" || e.type === "tool_call_update",
+    ),
+  ).toMatchObject([{ type: "tool_call", toolCallId: "call" }]);
+  await f.session.closeSession();
+});
 
 it("回放时只接受最新快照，完整历史中消失的消息同步删除", async () => {
   let reads = 0;

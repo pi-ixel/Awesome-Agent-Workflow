@@ -152,7 +152,7 @@ function create(scope, body, parent) {
   return info;
 }
 
-function finish(scope, session, text = "中文回复") {
+function finish(scope, session, text = "中文回复", merged = false) {
   const sessionID = session.info.id;
   const messageID = "msg_" + randomUUID();
   const part = { sessionID, messageID, id: "part_1", type: "text", text };
@@ -166,7 +166,15 @@ function finish(scope, session, text = "中文回复") {
     modelID: "test",
     providerID: "mock",
   };
-  const assistant = { info, parts: [part] };
+  // 与 1.2616.01 的合并回放一致。思考来自同轮的另一条原始记录。
+  const reasoning = {
+    sessionID,
+    messageID: "msg_" + randomUUID(),
+    id: "reasoning_1",
+    type: "reasoning",
+    text: "模拟思考",
+  };
+  const assistant = { info, parts: merged ? [reasoning, part] : [part] };
   session.messages.push(assistant);
   session.info.time.updated = Date.now();
   emit(scope, "message.updated", { sessionID, info });
@@ -546,7 +554,7 @@ async function serve(request, response) {
     else if (text === "[disconnect]" || text === "[drop-accept]") {
       for (const stream of scope.streams) stream.end();
       scope.streams.clear();
-      finish(scope, session, "断流后完成");
+      finish(scope, session, "断流后完成", true);
       if (text === "[drop-accept]") return response.destroy();
     } else if (text === "[error]") {
       emit(scope, "session.error", {

@@ -128,11 +128,14 @@ export function createRuntime(): AgentRuntimeService {
         if (provider !== selected) await provider.retireAgent?.(agentId);
       }
     },
-    acceptsSessionTools: (agentId, source) =>
-      resolve(
-        agentId,
-        historyRuntime(agentId, source),
-      ).service.protocol.acceptsSessionTools?.(agentId) ?? true,
+    acceptsSessionTools(agentId, source, revision) {
+      const target =
+        revision === undefined
+          ? resolve(agentId, historyRuntime(agentId, source)).service.protocol
+          : switches.get(revision)?.target;
+      if (!target) throw new Error("切换已失效");
+      return target.acceptsSessionTools?.(agentId) ?? true;
+    },
     selectedRuntime: (agentId) => preferred(agentId)?.id,
     preloadsSessions: (agentId) =>
       resolve(agentId).service.protocol.preloadsSessions?.(agentId) ?? true,
@@ -177,6 +180,21 @@ export function createRuntime(): AgentRuntimeService {
         throw new Error("候选连接不支持历史核验");
       await candidate.provider.checkHistory(candidate.revision, sample);
       if (switches.get(id) !== candidate) throw new Error("切换已失效");
+    },
+    async openCandidate(id, options) {
+      const candidate = switches.get(id);
+      if (!candidate?.target.openCandidate)
+        throw new Error("目标运行方式无法预先恢复当前会话");
+      const { target, revision } = candidate;
+      const session = await bind(
+        target,
+        candidate.target.openCandidate(revision, options),
+      );
+      if (switches.get(id) !== candidate) {
+        await protocol.release(session);
+        throw new Error("切换已失效");
+      }
+      return session;
     },
     async commitSwitch(id, commitPreference) {
       const candidate = switches.get(id);

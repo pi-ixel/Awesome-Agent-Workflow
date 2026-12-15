@@ -74,5 +74,7 @@ export function startSdkRuntime(mode: "sdk" | "acp") {
       Object.assign(ctx.host, { codeagentSdk: { open } });
     },
   );
-  return { runtime, request, close, open, stop, subscribe };
+  const emitSdk = (type: string, properties: Record<string, unknown>) =>
+    emit?.({ type, properties });
+  return { runtime, request, close, open, stop, subscribe, emitSdk };
 }

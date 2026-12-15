@@ -1,5 +1,5 @@
 import type { HistoryCheck } from "../../agentRuntime/types.ts";
-import { replyTail, supportsRelatedDirectories, verifyReply } from "../../agentRuntime/service.ts";
+import { supportsRelatedDirectories } from "../../agentRuntime/service.ts";
 import type { AcpSessionPort } from "../types.ts";
 import type {
   AcpConnectionPort,
@@ -41,6 +41,7 @@ export class RuntimeConnections implements AcpProtocolResources {
     readonly adapter: AgentAdapter;
     readonly pool: AcpSessionPool;
     readonly key: string;
+    session?: AcpSessionPort;
   };
   private selected?: NonNullable<AcpProtocolResources["selection"]>;
   private selectionNeedsUpdate = false;
@@ -252,7 +253,24 @@ export class RuntimeConnections implements AcpProtocolResources {
     }
   }
 
-  /** 用候选配置的租约验证原 ID。回放仅用于核验，不接入前台消息或审批。 */
+  async openCandidate(revision: number, options: AcpProtocolSessionOptions) {
+    this.assertOpen();
+    const candidate = this.candidate;
+    if (candidate?.revision !== revision) throw new Error("切换已失效");
+    const session = await candidate.pool.acquireSession(
+      this.sessionOptions(candidate.adapter, options),
+    );
+    if (candidate !== this.candidate || this.closing || this.disposed || candidate.session) {
+      await candidate.pool.release(session);
+      throw new Error("切换已失效");
+    }
+    // 暂不加入旧的普通租约集合，避免提交清理时把刚恢复的会话一并释放。
+    candidate.session = session;
+    this.sessions.set(session, candidate.pool);
+    return session;
+  }
+
+  /** 其他项目的代表会话仅用于抽查，核对后立即归还租约。 */
   async checkHistory(revision: number, sample: HistoryCheck) {
     const candidate = this.candidate;
     if (candidate?.revision !== revision) throw new Error("切换已失效");
@@ -262,15 +280,6 @@ export class RuntimeConnections implements AcpProtocolResources {
       onQuestion: () => Promise.resolve(null),
       onPermissionRequest: () => Promise.resolve({ outcome: "cancelled" }),
     }));
-    let hasMessages = false;
-    let actual = "";
-    const stop = session.onEvent((event) => {
-      if (event.type !== "agent_message_chunk" && event.type !== "user_message_chunk") return;
-      if (event.sessionId !== sample.sessionId) return;
-      hasMessages = true;
-      if (sample.replyTail && event.type === "agent_message_chunk")
-        actual = replyTail(event.text, event.replace ? "" : actual);
-    });
     try {
       await session.initialize({ timeoutMs: 15_000 });
       if (!session.agentInfo?.agentCapabilities.loadSession)
@@ -278,11 +287,9 @@ export class RuntimeConnections implements AcpProtocolResources {
       if (sample.additionalDirectories?.length && !supportsRelatedDirectories(session))
         throw new Error("当前运行方式不支持隔离的关联目录");
       await session.loadSession(sample.sessionId, sample.cwd);
-      if (session.sessionId !== sample.sessionId || (sample.hasMessages && !hasMessages))
-        throw new Error("原会话身份或消息未能核实");
-      verifyReply(sample.replyTail, actual);
+      if (session.sessionId !== sample.sessionId)
+        throw new Error("原会话身份不一致");
     } finally {
-      stop();
       await candidate.pool.release(session);
     }
   }
@@ -310,6 +317,7 @@ export class RuntimeConnections implements AcpProtocolResources {
       if (!publish) await this.discardOrdinary();
       await this.shared!.commitSwitch(revision, publish);
       if (publish) await this.discardOrdinary();
+      if (candidate.session) this.ordinary.add(candidate.session);
       this.pool = candidate.pool;
       this.adapter = candidate.adapter;
       this.candidate = undefined;
