@@ -4563,10 +4563,8 @@ fn serve(args: &[String], new: bool) -> Result<()> {
     };
     let reference = opt(args, "--reference-dir").map(PathBuf::from);
     let reference_name = opt(args, "--reference-name").unwrap_or("PowerPoint");
-    if desktop_origin.is_some() && !read_only {
-        // 字体枚举和页面加载并行，首屏不等待 Windows 字体列表。
-        std::thread::spawn(fonts::installed);
-    }
+    // 首屏排版与 GDI+ 枚举会争用 Windows 字体服务。等编辑器首次请求再启动枚举。
+    let mut first_font_query = true;
     let mut agent: Option<std::process::Child> = None;
     let mut agent_status = String::new();
     let server = bind_editor_server()?;
@@ -4993,6 +4991,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
         } else if authorized && req.method() == &Method::Post && path == "/cmd" {
             let auth = auth.to_owned();
             let mut stream_deck = false;
+            let mut query_fonts = false;
             let result = (|| -> Result<Value> {
                 let mut b = vec![];
                 req.as_reader().take(1024 * 1024 + 1).read_to_end(&mut b)?;
@@ -5087,7 +5086,8 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     json!({"unchanged":true})
                 } else if op == "fontFamilies" {
                     ensure!(human, "仅编辑器可以读取当前文稿字体");
-                    return Ok(json!({ "fonts": draft.font_families()?, "installed": fonts::installed(),
+                    query_fonts = true;
+                    return Ok(json!({ "fonts": draft.font_families()?,
                         "recent": recent_fonts(draft_root.parent().unwrap()) }));
                 } else if op == "rememberFont" {
                     ensure!(human && !read_only, "仅编辑器可以记录字体");
@@ -5176,6 +5176,21 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             })();
             // 直接序列化文稿，避免为每个单元格构造额外的 JSON 树。
             match result {
+                Ok(mut meta) if query_fonts => {
+                    // 只移交已授权的字体快照，避免冷枚举阻塞后续改色和撤销命令。
+                    if first_font_query {
+                        first_font_query = false;
+                        std::thread::spawn(move || {
+                            meta["installed"] = json!(fonts::installed());
+                            if let Ok((code, mime, data)) = json_response(Ok(meta)) {
+                                send_editor_response(req, "/cmd", None, code, mime, data);
+                            }
+                        });
+                        continue;
+                    }
+                    meta["installed"] = json!(fonts::installed());
+                    reply(Ok(meta))?
+                }
                 Ok(mut meta) if stream_deck => {
                     #[derive(serde::Serialize)]
                     struct EditorState<'a> {

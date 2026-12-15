@@ -242,6 +242,12 @@ it("演示文稿按开发构建复用程序，首屏不等待字体枚举", () =
     "prototypes/presentation/src/home-ribbon.js",
     "utf8",
   );
+  const sidecar = readFileSync("prototypes/presentation/src/main.rs", "utf8");
+  const serve = sidecar.split("fn serve(")[1].split("fn send_editor_response(")[0];
+  expect(serve.split('op == "fontFamilies"')[0]).not.toContain("fonts::installed");
+  expect(serve).toMatch(
+    /if query_fonts =>[^]*?std::thread::spawn\(move \|\|[^]*?fonts::installed\(\)/,
+  );
   const poll = editor.split("async function poll()")[1];
   expect(poll).toMatch(
     /render\(\);[^]*?requestAnimationFrame[^]*?new Event\("aaw:first-slide"\)/,
