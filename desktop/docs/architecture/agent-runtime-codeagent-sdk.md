@@ -23,7 +23,7 @@
 安装好 CodeAgent 并完成登录后，在「设置 → Agent」点「CodeAgent · SDK」。留空时从 PATH 查找 `codeagent`，也可以填写安装目录、Windows 包装器路径或实际程序路径。检测通过并确认后，新旧会话立即使用 SDK，切换不需要重启 Desktop 或手动设置 AAW 环境变量。ACP 仍用自己的程序路径、启动命令和连接池。
 
 1. Rust 根据 [Windows CLI 1.2616.01 实测记录](https://github.com/pi-ixel/Awesome-Agent-Workflow/issues/716#issuecomment-7698577767) 解析安装目录。选 `codeagent.bat`、`codeagent.cmd` 或目录时重新读取 `current.json`，核对版本后定位 `versions/<版本>/bin/codeagentcli.exe`。指定真实程序时固定使用该程序。SDK 不执行包装器。仅为受管子进程清除大小写 HTTP 和 HTTPS 代理变量，安装目录存在 `custom/cert.pem` 时设置 `NODE_EXTRA_CA_CERTS` 和 `SSL_CERT_FILE`。没有该文件时保留已有证书设置。
-2. 配置目录优先使用已指定的目录，其次沿用 `CODEAGENT_CONFIG_DIR`，缺省为 `~/.cac`。宿主启动 `serve --host 127.0.0.1 --port 0 --config-dir <目录>`。用户级历史、轨迹、凭据、技能、插件目录也遵循 `CODEAGENT_CONFIG_DIR`，项目下的 `.cac` 和用户级单文件 `~/.cac.json` 保持原约定。服务分配端口和令牌。宿主在 30 秒内逐行读取标准输出，跳过启动日志和各组件事件，仅接受 `codeagent.server.ready`。就绪信息留在 Rust 内存中，不写发现文件，也不输出原始报文。
+2. Desktop 自动启动和重连时只传程序路径。Rust 将 `~/.cac` 解析为绝对路径，首次使用时创建目录，随后启动 `serve --host 127.0.0.1 --port 0 --config-dir <绝对路径>`。宿主忽略 `CODEAGENT_CONFIG_DIR`，仅在受管子进程中清除继承值。用户级历史、轨迹、凭据、技能和插件也使用同一目录。项目内的 `.cac` 和用户级单文件 `~/.cac.json` 保持原约定。原自定义目录的文件不会自动迁移或删除。服务分配端口和令牌。宿主在 30 秒内逐行读取标准输出，跳过启动日志和各组件事件，仅接受 `codeagent.server.ready`。就绪信息留在 Rust 内存中，不写发现文件，也不输出原始报文。
 3. 核对直属子进程、实际镜像、回环地址和监听端口归属。就绪地址只有根路径时使用 `/api/v2`，已有前缀时保留。先检查公开的 `global/health` 健康状态和版本，再携带 Bearer 令牌查询一条项目会话列表（以配置目录为查询目录）。只检查响应是否为数组，不预建会话。认证失败不发布连接、不应用目标设置。
 4. 同一程序和配置目录共享服务，显式切换时重新核验，避免升级或服务重启后复用过期句柄。自动启动、受管兼容、外部发现及复用连接都做健康、版本和会话列表认证检查。成功只代表本机接口可用，不保证模型网关可用。确认服务已退出后合并并发重连，重新订阅并核对历史，只重试读取。检测失败时保留当前连接、路径和默认接入方式。
 

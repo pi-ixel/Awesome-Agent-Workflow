@@ -50,6 +50,7 @@ it("启动与用户级存储共用 CodeAgent 目录规则，代理和证书只�
   const read = (name: string) =>
     readFileSync("src-tauri/src/" + name + ".rs", "utf8");
   for (const path of [
+    "codeagent_sdk/install",
     "codeagent_credit",
     "codeagent_history",
     "codeagent_trace",
@@ -60,7 +61,9 @@ it("启动与用户级存储共用 CodeAgent 目录规则，代理和证书只�
     "mcp_management/codeagent",
     "turn_changes/journal",
   ]) {
-    expect(read(path), path).toContain("codeagent_config::root(");
+    const source = read(path);
+    expect(source, path).toContain("codeagent_config::root(");
+    expect(source, path).not.toContain('"CODEAGENT_CONFIG_DIR"');
   }
   // 技能库在入口解析一次，列举、清理必须只使用注入的目录。
   expect(read("skill_library/mod")).toContain(
@@ -71,8 +74,15 @@ it("启动与用户级存储共用 CodeAgent 目录规则，代理和证书只�
     expect(source).toContain("loc.codeagent");
     expect(source).not.toMatch(/codeagent_config::root|CODEAGENT_CONFIG_DIR/);
   }
-  expect(read("codeagent_sdk/install")).toContain("codeagent_config::");
   const launcher = read("codeagent_sdk/launcher");
+  // 宿主只认用户主目录。允许清除继承变量，不能读取它或把它传给子进程。
+  const remove = '.env_remove("CODEAGENT_CONFIG_DIR")';
+  expect(launcher).toContain(remove);
+  for (const source of [read("codeagent_config"), launcher]) {
+    expect(source.replaceAll(remove, "")).not.toContain(
+      '"CODEAGENT_CONFIG_DIR"',
+    );
+  }
   expect(launcher).not.toMatch(/env::(?:set_var|remove_var)/);
   expect(launcher).toContain("configure_child(&mut command");
   expect(launcher.match(/\.spawn\(\)/g)).toHaveLength(1);

@@ -134,6 +134,51 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn serve_ignores_inherited_config_and_shares_the_user_root() {
+    // 用独立进程设置主目录，避免并发测试读到临时环境或写入真实用户目录。
+    if let Some(binary) = std::env::var_os("AAW_TEST_SERVE_BINARY") {
+        let home = std::env::home_dir().unwrap();
+        let expected = home.join(".cac");
+        assert_eq!(crate::codeagent_config::root(&home).unwrap(), expected);
+        let host = CodeAgentHost::default();
+        let link = host
+            .connect(binary.into_string().unwrap(), None)
+            .await
+            .unwrap();
+        let dir = lock(&host.registry).handles[&link.handle]
+            .service
+            .discovery
+            .config_directory();
+        assert_eq!(
+            PathBuf::from(dir).canonicalize().unwrap(),
+            expected.canonicalize().unwrap()
+        );
+        host.close(&link.handle);
+        host.retire();
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.setup(".cac", false);
+    let other = fixture.config.join(".config/open");
+    fs::create_dir_all(&other).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "codeagent_sdk::serve_tests::serve_ignores_inherited_config_and_shares_the_user_root",
+        ])
+        .env("HOME", &fixture.config)
+        .env("USERPROFILE", &fixture.config)
+        .env("AAW_TEST_SERVE_BINARY", &fixture.binary)
+        .env("CODEAGENT_CONFIG_DIR", &other)
+        .env_remove("AAW_CODEAGENT_DISCOVERY")
+        .env_remove("AAW_CODEAGENT_LAUNCH")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(fs::read_dir(other).unwrap().count(), 0);
+}
+
+#[tokio::test]
 async fn authenticated_probe_and_hot_switch_preserve_previous_handles() {
     let fixture = Fixture::new();
     let host = CodeAgentHost::default();

@@ -30,11 +30,6 @@ pub(super) enum Source {
 }
 
 pub(super) fn configured(binary: String, config: Option<String>) -> Result<Source> {
-    let config = config.or_else(|| {
-        std::env::var("CODEAGENT_CONFIG_DIR")
-            .ok()
-            .filter(|v| !v.is_empty())
-    });
     if let Some(path) = std::env::var_os("AAW_CODEAGENT_DISCOVERY") {
         return discovery::load(Path::new(&path), &binary, config.as_deref()).map(Source::External);
     }
@@ -48,11 +43,12 @@ pub(super) fn configured(binary: String, config: Option<String>) -> Result<Sourc
 }
 
 // 与 codeagent.bat 一致，只调整受管 SDK 子进程，不能改变 Desktop 或 ACP 的环境。
-pub(super) fn configure_child(command: &mut Command, executable: &Path, config: &str) {
+pub(super) fn configure_child(command: &mut Command, executable: &Path) {
     for name in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
         command.env_remove(name);
     }
-    command.env("CODEAGENT_CONFIG_DIR", config);
+    // serve 使用 --config-dir，不能再继承父进程指定的其他目录。
+    command.env_remove("CODEAGENT_CONFIG_DIR");
     let Some(mut root) = executable.parent() else {
         return;
     };
@@ -167,7 +163,7 @@ impl Launch {
     }
 
     fn spawn(self, mut command: Command, private: Option<tempfile::TempDir>) -> Result<Running> {
-        configure_child(&mut command, Path::new(&self.binary_path), &self.config_dir);
+        configure_child(&mut command, Path::new(&self.binary_path));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

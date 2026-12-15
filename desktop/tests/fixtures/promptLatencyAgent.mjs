@@ -66,6 +66,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         const directory = join(
           fileURLToPath(new URL(".", import.meta.url)),
           "agent-fixture",
+          ".cac",
           "projects",
           cwd.replace(/[^\p{L}\p{N}]/gu, "-"),
         );
