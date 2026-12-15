@@ -55,15 +55,13 @@ if (profile === "debug" && process.platform === "win32") {
     await mkdir(directory, { recursive: true });
     const pending = join(directory, randomUUID() + ".tmp");
     await copyFile(source, pending);
+    // 只校验副本，不在构建阶段启动演示文稿进程。
+    if (digest(await readFile(pending)) !== revision) {
+      await unlink(pending);
+      throw new Error("PPTX 开发版程序校验失败");
+    }
     await rename(pending, executable);
   }
-  // 首次加载开销留在开发构建阶段，只有能正常启动的版本才交给 Desktop。
-  const probe = spawnSync(executable, ["--help"], {
-    windowsHide: true,
-    stdio: "ignore",
-  });
-  if (probe.error) throw probe.error;
-  if (probe.status !== 0) throw new Error("PPTX 开发版启动检查失败");
   const pending = join(staged, randomUUID() + ".tmp");
   await writeFile(pending, revision);
   await rename(pending, join(staged, "current"));

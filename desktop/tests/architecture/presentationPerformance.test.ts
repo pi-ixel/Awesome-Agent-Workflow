@@ -31,12 +31,19 @@ it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => 
   const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");
   expect(runner).toContain("tests::build_history_perf_fixtures");
   expect(runner).not.toContain('execFileSync(env.AAW_SLIDES_EXE, ["--help"]');
+  expect(readFileSync("scripts/build-presentation.mjs", "utf8")).not.toContain(
+    "spawnSync(executable",
+  );
   expect(rust).not.toMatch(/Get-FileHash[^\n]*Fonts/);
   expect(runner).toMatch(/83: \{ pages: 3, minBytes: 2_300_000/);
   expect(runner).toMatch(/286: \{ pages: 1, minBytes: 7_500_000/);
   expect(runner).toContain("state.history.length !== count");
   expect(runner).toContain("getComputedStyle(el)[prop]");
   expect(runner).toContain("checkPerformance(metrics);");
+  expect(runner).toContain("throw new AggregateError(failures");
+  const panel = readFileSync("src/plugins/office/ui/PresentationEditor.tsx", "utf8");
+  expect(panel).toContain("useState(isActive)");
+  expect(panel).toMatch(/useLayoutEffect\(\(\) => \{\s*if \(!hasOpened\) return;[^]*?host\.open\(path\)/);
   expect(runner).toContain("item?.checkVisibility(");
   expect(runner).toContain("item.click()");
   expect(runner).toContain("#homeColor:enabled");
@@ -72,22 +79,22 @@ it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => 
   }
 });
 
-it("点击到首屏可编辑上限为 500 ms，色板和改色任一超限或缺测均阻断", () => {
+it("点击到首屏可编辑上限为 100 ms，色板和改色任一超限或缺测均阻断", () => {
   const normal = {
-    serviceMs: 120,
-    firstPaintMs: 500,
-    editorReadyMs: 500,
+    serviceMs: 20,
+    firstPaintMs: 100,
+    editorReadyMs: 100,
     homeHighlight: Array<number>(7).fill(65),
     homeColor: Array<number>(7).fill(70),
     menu: Array<number>(14).fill(33),
   };
   expect(() => checkPerformance(normal)).not.toThrow();
   for (const regression of [
-    { serviceMs: 501 },
+    { serviceMs: 101 },
     { serviceMs: NaN },
-    { firstPaintMs: 501, editorReadyMs: 510 },
-    { editorReadyMs: 500.1 },
-    { firstPaintMs: 110 },
+    { firstPaintMs: 101, editorReadyMs: 110 },
+    { editorReadyMs: 100.1 },
+    { firstPaintMs: 10 },
     { editorReadyMs: NaN },
     { homeColor: [401, ...normal.homeColor.slice(1)] },
     { menu: Array<number>(14).fill(86) },

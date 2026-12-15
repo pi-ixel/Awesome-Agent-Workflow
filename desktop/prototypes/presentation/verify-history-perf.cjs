@@ -282,9 +282,10 @@ function checkPerformance(metrics) {
       name + " 实测 " + value + " ms，上限 " + max + " ms",
     );
   }
-  limit("服务启动", metrics.serviceMs, 500);
-  limit("首屏", metrics.firstPaintMs, 500);
-  limit("可编辑", metrics.editorReadyMs, 500);
+  const openingBudgetMs = 100;
+  limit("点击到可编辑", metrics.editorReadyMs, openingBudgetMs);
+  limit("首屏", metrics.firstPaintMs, openingBudgetMs);
+  limit("服务启动", metrics.serviceMs, openingBudgetMs);
   assert.ok(
     metrics.firstPaintMs >= metrics.serviceMs &&
       metrics.editorReadyMs >= metrics.firstPaintMs,
@@ -359,8 +360,9 @@ async function verifyHistory(frame, info, timings) {
       typeof v === "number" ? Math.round(v) : v,
     ),
   );
-  checkPerformance(metrics);
+  // 首屏超限也要保留本轮缩放和改色的测量结果。
   await require("./verify-zoom.cjs").verifyZoom(frame);
+  checkPerformance(metrics);
 }
 
 function run() {
@@ -396,35 +398,41 @@ function run() {
         "aaw-slides.exe",
       );
     }
+    const failures = [];
     for (const count of Object.keys(cases)) {
-      const fixture = path.join(dir, count, "sample.pptx");
-      assert.ok(fs.existsSync(fixture), "缺少性能样本 " + count);
-      if (native.length) {
-        const [exe, identifier, origin] = native;
-        run(process.execPath, [
-          "verify-native-presentation.cjs",
-          exe,
-          fixture,
-          identifier,
-          origin,
-          "--history-perf",
-        ]);
-      } else {
-        const edge = path.join(
-          process.env["ProgramFiles(x86)"],
-          "Microsoft",
-          "Edge",
-          "Application",
-          "msedge.exe",
-        );
-        run(process.execPath, [
-          "verify-desktop-editor.cjs",
-          fixture,
-          edge,
-          "--history-perf",
-        ]);
+      try {
+        const fixture = path.join(dir, count, "sample.pptx");
+        assert.ok(fs.existsSync(fixture), "缺少性能样本 " + count);
+        if (native.length) {
+          const [exe, identifier, origin] = native;
+          run(process.execPath, [
+            "verify-native-presentation.cjs",
+            exe,
+            fixture,
+            identifier,
+            origin,
+            "--history-perf",
+          ]);
+        } else {
+          const edge = path.join(
+            process.env["ProgramFiles(x86)"],
+            "Microsoft",
+            "Edge",
+            "Application",
+            "msedge.exe",
+          );
+          run(process.execPath, [
+            "verify-desktop-editor.cjs",
+            fixture,
+            edge,
+            "--history-perf",
+          ]);
+        }
+      } catch (error) {
+        failures.push(error);
       }
     }
+    if (failures.length) throw new AggregateError(failures, "演示文稿性能门禁未通过");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
