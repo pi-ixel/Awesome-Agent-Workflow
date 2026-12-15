@@ -393,11 +393,20 @@ jobs:
         if: matrix.suite == 'ops'
         run: npm run ops:fetch -- --test
 
+      - name: Install presentation test dependencies
+        if: matrix.suite == 'presentation'
+        uses: ./desktop/scripts/ci-node
+
       - name: Presentation editor tests
         if: matrix.suite == 'presentation'
         env:
           RUST_MIN_STACK: '16777216'
         run: cargo test --manifest-path prototypes/presentation/Cargo.toml --locked
+
+      - name: Check presentation recovery and color latency
+        if: matrix.suite == 'presentation'
+        timeout-minutes: 8
+        run: npm run test:presentation-perf
 
       - name: Workflow engine tests
         if: matrix.suite == 'workflow'

@@ -22,6 +22,8 @@ async function main() {
   const digest = () =>
     createHash("sha256").update(fs.readFileSync(sample)).digest("hex");
   const initial = digest();
+  const historyPerf = mode === "--history-perf" && require("./verify-history-perf.cjs");
+  const history = historyPerf && historyPerf.prepareHistory(fixture, sample, work);
   let editorUrl;
   const openTurn = () => {
     const endpoint = new URL(editorUrl);
@@ -113,6 +115,18 @@ async function main() {
     const navigationStartedAt = performance.now();
     await page.goto(origin, { waitUntil: "domcontentloaded" });
     const frame = page.frameLocator("iframe");
+    if (historyPerf) {
+      // 排除测试用浏览器进程自身启动时间，保留服务启动、文稿恢复和界面加载。
+      const elapsed = () => serviceMs + performance.now() - navigationStartedAt;
+      const [firstPaintMs, editorReadyMs] = await Promise.all([
+        frame.locator("#canvas .sheet").evaluate(() => new Promise(resolve =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)))).then(elapsed),
+        frame.locator("#addSlide:not([disabled])").waitFor().then(elapsed),
+      ]);
+      await historyPerf.verifyHistory(frame, history, {serviceMs, firstPaintMs, editorReadyMs});
+      assert.equal(digest(), initial);
+      return;
+    }
     const execute = promisify(execFile);
     const runCli = async (turn, ...args) => {
       const { stdout } = await execute(exe, [...args, "--session", turn.file], {
@@ -1681,6 +1695,10 @@ async function main() {
     await browser?.close();
     child.kill();
     host.close();
+    if (historyPerf) {
+      if (child.exitCode === null && child.signalCode === null) await once(child, "exit");
+      fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 }
 

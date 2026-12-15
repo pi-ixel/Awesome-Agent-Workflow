@@ -9882,6 +9882,48 @@ fn real_roundtrip() -> Result<()> {
     Ok(())
 }
 #[test]
+#[ignore = "由 test:presentation-perf 指定独立样本目录"]
+fn build_history_perf_fixtures() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("AAW_SLIDES_PERF_DIR").context("缺少性能测试目录")?);
+    for (count, pages) in [(83, 3), (286, 1)] {
+        let dir = root.join(count.to_string());
+        fs::create_dir(&dir)?;
+        let file = dir.join("sample.pptx");
+        let mut draft = Draft::create(&file)?;
+        for index in 1..pages {
+            draft.insert_slide(0, index, true, draft.order_version, "用户")?;
+        }
+        // 保留足够的同页对象，让整页重绘也反映在点击到下一帧的时间里。
+        for index in 0..48 {
+            let x = 16. + 150. * (index % 6) as f64;
+            let y = 12. + 40. * (index / 6) as f64;
+            draft.insert_text_box_with_frame(
+                0, draft.order_version, None, format!("汇报指标 {index}"),
+                ([Some(x), Some(y), Some(140.), Some(32.)], false), "用户",
+            )?;
+        }
+        draft.insert_table(0, draft.order_version, None, pptx::TableSpec {
+            x: Some(16.), y: Some(350.),
+            data: vec![vec!["进度".into(); 6]; 3],
+            ..Default::default()
+        }, "用户")?;
+        draft.save()?;
+        let mut draft = Draft::open(&file)?;
+        let id = draft.deck.slides[0].tables[0].id.clone();
+        for index in 0..count {
+            let width = 952500 + 9525 * (index % 2);
+            draft.change_table(
+                &id, draft.table(&id)?.structure_version,
+                pptx::TableOp::ResizeColumn { col: 1, width }, "用户",
+            )?;
+        }
+        assert_eq!(draft.history.len(), count as usize);
+        draft.checkpoint(&dir.join("history.json"))?;
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires an isolated PPTX benchmark fixture"]
 fn profile_open_phases() -> anyhow::Result<()> {
     use sha2::{Digest, Sha256};

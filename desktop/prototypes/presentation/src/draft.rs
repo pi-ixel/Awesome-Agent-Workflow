@@ -22,6 +22,7 @@ mod theme;
 mod transition;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use serde_json::value::{RawValue, to_raw_value};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -295,6 +296,12 @@ struct NotesEdit {
 }
 
 #[derive(Clone)]
+struct EncodedBatch {
+    key: (u64, bool, Option<u64>),
+    json: Arc<RawValue>,
+}
+
+#[derive(Clone)]
 pub struct Draft {
     date_clock: crate::date_field::DateClock,
     additions: Vec<SlideTemplate>,
@@ -318,6 +325,7 @@ pub struct Draft {
     pub reference_order: Vec<String>,
     pub order_version: u64,
     pub history: Vec<Batch>,
+    encoded_history: RefCell<Vec<EncodedBatch>>,
     undo_floor: u64,
     theme_view: RefCell<Option<(u64, Deck)>>,
     theme_saved_values: Edits,
@@ -587,7 +595,7 @@ fn fields_overlap(left: Field, right: Field) -> bool {
         )
 }
 #[derive(Serialize, Deserialize)]
-struct Snapshot {
+struct Snapshot<H = Vec<Batch>> {
     path: PathBuf,
     #[serde(default)]
     is_new: bool,
@@ -595,7 +603,7 @@ struct Snapshot {
     #[serde(default)]
     has_unsaved_edits: Option<bool>,
     rev: u64,
-    history: Vec<Batch>,
+    history: H,
     #[serde(default)]
     undo_floor: u64,
     changes: Vec<Change>,
@@ -854,6 +862,7 @@ impl Draft {
             deck,
             original,
             history: vec![],
+            encoded_history: RefCell::default(),
             undo_floor: 0,
             theme_view: RefCell::new(None),
             theme_saved_values: Edits::new(),
@@ -880,6 +889,25 @@ impl Draft {
 
     pub(crate) fn font_families(&self) -> Result<Vec<String>> {
         crate::pptx::font_families(&self.saved_source)
+    }
+
+    // 批次追加后只会改变撤销状态。保留已编码的 JSON，写入时仍原子替换完整快照。
+    fn encode_history(&self) -> Result<()> {
+        let mut cache = self.encoded_history.borrow_mut();
+        cache.truncate(self.history.len());
+        for (index, batch) in self.history.iter().enumerate() {
+            let key = (batch.id, batch.undone, batch.undone_at);
+            if cache.get(index).is_some_and(|entry| entry.key == key) {
+                continue;
+            }
+            let entry = EncodedBatch { key, json: to_raw_value(batch)?.into() };
+            if let Some(old) = cache.get_mut(index) {
+                *old = entry;
+            } else {
+                cache.push(entry);
+            }
+        }
+        Ok(())
     }
 
     pub fn checkpoint(&self, path: &Path) -> Result<()> {
@@ -1004,6 +1032,8 @@ impl Draft {
         } else {
             None
         };
+        self.encode_history()?;
+        let history = self.encoded_history.borrow();
         let data = Snapshot {
             cell_pictures: self.cell_pictures.values().cloned().collect(),
             show_catalogue_aware: true,
@@ -1109,7 +1139,7 @@ impl Draft {
             fingerprint: self.file_fingerprint().to_owned(),
             has_unsaved_edits: Some(has_unsaved_edits),
             rev: self.rev,
-            history: self.history.clone(),
+            history: history.iter().map(|entry| entry.json.as_ref()).collect::<Vec<_>>(),
             undo_floor: self.undo_floor,
             removed_objects: self.removed_objects.keys().cloned().collect(),
             changes,
@@ -1196,7 +1226,8 @@ impl Draft {
     }
 
     fn restore_snapshot(&mut self, path: &Path, assets: &Path) -> Result<()> {
-        let mut saved: Snapshot = serde_json::from_reader(fs::File::open(path)?)?;
+        // 从内存切片解析，避免未缓冲的文件读取为每个字节执行一次系统调用。
+        let mut saved: Snapshot = serde_json::from_slice(&fs::read(path)?)?;
         if saved.path != self.path
             || saved.is_new != self.is_new
             || saved.fingerprint != self.file_fingerprint()
@@ -1581,7 +1612,9 @@ impl Draft {
         }
         self.deck.refresh_slide_numbers(self.order_version);
         self.history = saved.history;
-        Ok(())
+        // 必须在旧版草稿的字段迁移完成后再缓存，不能带入另一份快照的同号批次。
+        self.encoded_history.get_mut().clear();
+        self.encode_history()
     }
     fn require_preserved_imports(&self, target: Option<&str>) -> Result<()> {
         let limits = &self.deck.import_restrictions;
@@ -7137,6 +7170,54 @@ impl Draft {
         self.rev += 1;
         Ok(())
     }
+}
+
+#[test]
+fn checkpoint_reuses_unchanged_batches_and_recovers_undo_and_redo() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("历史.pptx");
+    let file = temp.path().join("历史.json");
+    let mut draft = Draft::create(&path)?;
+    let id = draft.insert_text_box(0, 0, None, "初始".into(), "用户")?;
+    draft.save()?;
+    let source = fs::read(&path)?;
+    let mut draft = Draft::open(&path)?;
+    let append = |draft: &mut Draft, value: &str| -> Result<()> {
+        draft.set("用户", &[Change {
+            object: id.clone(),
+            property: Field::Width,
+            text: value.to_owned(),
+            version: Field::Width.value(draft.shape(&id)?).1,
+        }])?;
+        draft.checkpoint(&file)
+    };
+    let reopen = || -> Result<Draft> {
+        let mut restored = Draft::open(&path)?;
+        restored.recover(&file)?;
+        Ok(restored)
+    };
+    append(&mut draft, "123")?;
+    let mut draft = reopen()?;
+    let first = Arc::clone(&draft.encoded_history.borrow()[0].json);
+    append(&mut draft, "234")?;
+    assert!(Arc::ptr_eq(&first, &draft.encoded_history.borrow()[0].json));
+    let second = Arc::clone(&draft.encoded_history.borrow()[1].json);
+    draft.undo(2, false)?;
+    draft.checkpoint(&file)?;
+    assert!(Arc::ptr_eq(&first, &draft.encoded_history.borrow()[0].json));
+    assert!(!Arc::ptr_eq(&second, &draft.encoded_history.borrow()[1].json));
+    let mut draft = reopen()?;
+    assert_eq!(draft.shape(&id)?.w, 123.);
+    assert_eq!(draft.redo_target(), Some(2));
+    draft.undo(2, true)?;
+    draft.checkpoint(&file)?;
+    let mut draft = reopen()?;
+    assert_eq!(draft.shape(&id)?.w, 234.);
+    assert_eq!(draft.redo_target(), None);
+    draft.undo(2, false)?;
+    assert_eq!(draft.shape(&id)?.w, 123.);
+    assert_eq!(source, fs::read(&path)?);
+    Ok(())
 }
 
 pub(crate) struct MediaDurationQuery {
