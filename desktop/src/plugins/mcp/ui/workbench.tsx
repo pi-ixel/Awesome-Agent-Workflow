@@ -6,6 +6,10 @@ import type { ProjectService } from "../../project/service.ts";
 import type { McpMarketplaceProps, McpService } from "../service.ts";
 import type { McpManagement } from "../runtime/management.ts";
 import { activeMcpProfile } from "../runtime/profile.ts";
+import { activeMcpProject } from "../runtime/foreground.ts";
+
+const noProject = () => () => {};
+const noState = () => undefined;
 
 const McpView = lazy(async () => ({
   default: (await import("./McpView.tsx")).McpView,
@@ -55,8 +59,15 @@ export function McpWorkbench({
     project.projects.workspace,
     (state) => state.activePath,
   );
+  const selected = activeMcpProject(project, agents, agentId);
+  const projectRuntime = selected?.runtime;
+  const projectStatus = useSyncExternalStore(
+    projectRuntime?.subscribe ?? noProject,
+    projectRuntime?.getState ?? noState,
+    noState,
+  );
   const nativeWorkspace = capabilities?.native?.scoped
-    ? (activePath ?? undefined)
+    ? (selected?.workspace ?? activePath ?? undefined)
     : undefined;
   const sessionId =
     session.isBound &&
@@ -73,6 +84,8 @@ export function McpWorkbench({
       <McpView
         key={JSON.stringify([agentId, profile, nativeWorkspace])}
         nativeWorkspace={nativeWorkspace}
+        projectRuntime={projectRuntime}
+        projectStatus={projectStatus}
         hasScopedNative={!!capabilities?.native?.scoped}
         hasHostInspection={!!capabilities?.native?.hostInspection}
         service={service}
@@ -89,7 +102,7 @@ export function McpWorkbench({
           sessionId &&
           project.sessions.readSessionCatalog && (
             <SessionInventory
-              key={sessionId}
+              key={JSON.stringify([activePath, session.agentKey, sessionId])}
               kind="tools"
               sessionId={sessionId}
               read={project.sessions.readSessionCatalog}

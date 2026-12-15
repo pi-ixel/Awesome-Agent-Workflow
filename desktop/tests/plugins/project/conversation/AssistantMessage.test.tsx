@@ -91,6 +91,42 @@ describe("AssistantMessage", () => {
     expect(screen.queryByText("生成中…")).not.toBeInTheDocument();
   });
 
+  it("V18 指定最后一条回复缺少必需游标时提示原因，不回退到整段分支", () => {
+    const reply = makeItem({ messageId: "merged" });
+    const workspace = createTestWorkspace();
+    workspace.setState({ activePath: "D:/dev/fork" });
+    const fixture = createTestProjectWorkbench({
+      projects: { workspace },
+      sessions: { forkSession: vi.fn() },
+    });
+    const previous = useSessionStore.getState();
+    useSessionStore.setState({
+      agentKey: "codeagent",
+      activeSessionId: "source",
+      supportsFork: true,
+      supportsForkCursor: true,
+      requiresReplyCursor: true,
+      isBound: true,
+      items: [reply],
+      forkCursors: new Map(),
+    });
+    try {
+      const view = render(<AssistantMessage item={reply} />, {
+        wrapper: fixture.Wrapper,
+      });
+      const action = screen.getByRole("button", { name: "分支到新聊天" });
+      expect(action).toBeDisabled();
+      expect(action.getAttribute("data-hint")).toContain("无法定位");
+      view.unmount();
+    } finally {
+      useSessionStore.setState({
+        ...previous,
+        requiresReplyCursor: previous.requiresReplyCursor,
+      });
+      fixture.dispose();
+    }
+  });
+
   it("在复制旁从指定旧回复分支，任何回合运行中均禁用", async () => {
     const reply = makeItem({ messageId: "agent-first" });
     const latest = makeItem({ id: "a-2", messageId: "agent-latest" });

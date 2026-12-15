@@ -9,6 +9,7 @@ import type {
 import type { TurnUsage } from "./turnUsage.ts";
 import type {
   ContentBlock,
+  MessageUsage,
   ModelInfo,
   PlanEntry,
   SessionMode,
@@ -54,6 +55,8 @@ export interface UserMessageItem {
   readonly imageFallbackText?: string;
   readonly performance?: TurnPerformance;
   readonly turnUsage?: TurnUsage;
+  readonly messageId?: string;
+  readonly messageUsage?: readonly MessageUsage[];
   readonly attachments?: readonly unknown[];
   readonly kind: "user";
   readonly stopped?: true;
@@ -87,6 +90,7 @@ export function replyForkPoint(
     ? state.forkCursors?.get(reply.messageId)
     : undefined;
   if (state.supportsForkCursor && cursor?.canFork) return cursor.id;
+  if (state.requiresReplyCursor) return undefined;
   return state.items.at(-1)?.id === reply.id ? null : undefined;
 }
 
@@ -204,6 +208,7 @@ export interface ConversationValues {
   readonly supportsImages?: boolean;
   readonly supportsFork?: boolean;
   readonly supportsForkCursor?: boolean;
+  readonly requiresReplyCursor?: boolean;
   readonly forkCursors?: ReadonlyMap<
     string,
     { readonly id: string; readonly canFork: boolean }
@@ -243,6 +248,7 @@ export interface ConversationValues {
   readonly modelLabel: string | null;
   /** 会话提供的可用模型清单。 */
   readonly availableModels: readonly ModelInfo[];
+  readonly modelCatalogState?: "pending" | "ready" | "failed";
   /** 当前模型 id（输入行模型切换器的选中态；未知为 null）。 */
   readonly currentModelId: string | null;
   readonly pendingModelId: string | null;

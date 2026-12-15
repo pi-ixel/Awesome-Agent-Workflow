@@ -257,6 +257,36 @@ describe("ContextMenu × ProjectTree 行键控", () => {
     expect(within(sessionMenu).getAllByRole("separator")).toHaveLength(1);
   });
 
+  it("V19–20 待核对入口展开同名候选，按 ID 打开且不重发", async () => {
+    const forkSession = vi.fn();
+    const openSessionFromEntry = vi.fn().mockResolvedValue(undefined);
+    const reviewFork = vi.fn().mockResolvedValue(undefined);
+    indexes.catalog.setState({
+      agentKey: "codeagent",
+      supportsFork: true,
+      sessionsByPath: {
+        [PATH]: [{
+          id: "source", title: "会话 · 甲", updatedAt: null,
+          pendingFork: {},
+          children: ["task", "branch"].map((id) => ({ id, title: "相同标题", updatedAt: null })),
+        }],
+      },
+    });
+    fixture.register({
+      sessions: { ...indexes, forkSession, openSessionFromEntry, reviewFork },
+      projects: { workspace: useWorkspaceStore },
+    });
+    render(<ProjectTree />, { wrapper: fixture.Wrapper });
+    const review = screen.getByRole("button", { name: /分支待核对/ });
+    expect(review).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(review);
+    expect(screen.getAllByText("相同标题")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: /打开.*branch/ }));
+    await waitFor(() => expect(openSessionFromEntry).toHaveBeenCalledWith(PATH, "branch"));
+    expect(forkSession).not.toHaveBeenCalled();
+    expect(reviewFork).not.toHaveBeenCalled();
+  });
+
   it("会话右键确认后才分支整段历史", async () => {
     const forkSession = vi.fn().mockResolvedValue(undefined);
     indexes.catalog.setState({

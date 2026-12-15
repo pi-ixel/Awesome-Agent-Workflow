@@ -188,6 +188,37 @@ it("抽查、分页和重连共用合并消息归属规则，分页 ID 与流式
   await expect(load()).rejects.toThrow("消息片段");
 });
 
+it("V23/V25 模型、工作区分页与双 ID 流只由 SDK 解析，业务和共享视图不读原始字段", () => {
+  const protocol =
+    /\b(?:config\.providers|workspaces\.(?:tools|skills)|display_name|next_cursor|message\.part\.(?:delta|updated))\b/;
+  for (const example of [
+    'request("config.providers", {})',
+    'request("workspaces.tools", p)',
+    'row["display_name"]',
+    "const { next_cursor } = page",
+    'type === "message.part.delta"',
+  ])
+    expect(example).toMatch(protocol);
+  expect("item.modelId").not.toMatch(protocol);
+  for (const dir of [
+    "src/contracts/agent",
+    "src/plugins/agentRuntime",
+    "src/plugins/project",
+    "src/plugins/mcp",
+    "src/plugins/skills",
+    "src/shared/ui",
+    "src/plugins/codeagentSdk",
+  ]) {
+    const banned = dir.endsWith("codeagentSdk")
+      ? /\bprovider\.list\b/
+      : protocol;
+    const violations = readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
+      .filter((file) => banned.test(readFileSync(dir + "/" + file, "utf8")));
+    expect(violations, dir).toEqual([]);
+  }
+});
+
 it("SDK 草稿预读仅允许查询模型与命令，不得建立会话或派发消息", async () => {
   const { SdkSession } =
     await import("../../src/plugins/codeagentSdk/sessions/session.ts");
@@ -202,7 +233,11 @@ it("SDK 草稿预读仅允许查询模型与命令，不得建立会话或派发
     },
   });
   session.prepareDraft("D:/draft", () => {});
-  expect(calls.sort()).toEqual(["command.list", "provider.list"]);
+  expect(calls.sort()).toEqual([
+    "command.list",
+    "config.get",
+    "config.providers",
+  ]);
   expect(session.sessionId).toBeNull();
   await session.closeSession();
 });

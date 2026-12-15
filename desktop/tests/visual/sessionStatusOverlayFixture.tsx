@@ -1,4 +1,7 @@
 import { createRoot } from "react-dom/client";
+import sdkSample from "../fixtures/codeagent-1.2616.01.json";
+import { sdkModels } from "../../src/plugins/codeagentSdk/sessions/sessionCatalog.ts";
+import { SessionMessages } from "../../src/plugins/codeagentSdk/sessions/sessionMessages.ts";
 import { cloneElement, useEffect, useState } from "react";
 import { createStorageSettings } from "../../src/plugins/diagnostics/ui/StorageSettings.tsx";
 import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
@@ -119,6 +122,22 @@ if (params.has("send-morph")) {
     prompt: () => Promise.resolve({ stopReason: "end_turn" as const }),
     cancel: () => {},
   });
+}
+if (params.has("sdk-740")) {
+  const store = foreground.view.session;
+  const models = sdkModels(sdkSample.catalog, null, "deepseek-v4.1-flash-1017")!;
+  store.setState({ items: items.slice(0, 1), agentKey: "preview", ...models, modelCatalogState: "ready" });
+  const messages = new SessionMessages("sample", (event) => store.getState().handleEvent(event));
+  for (const { id, type, field, partID, chunks } of sdkSample.streamBlocks) {
+    const messageID = "answer";
+    const part = { id, type, messageID };
+    messages.handle("message.part.updated", { part: { ...part, text: "" } });
+    for (const delta of chunks)
+      messages.handle("message.part.delta", { messageID, partID, field, delta });
+    store.getState().flushStreamingChunks();
+    messages.handle("message.part.updated", { part: { ...part, text: chunks.join("") } });
+  }
+  store.getState().flushStreamingChunks();
 }
 if (params.has("stream-playback")) {
   window.addEventListener("fixture-stream-chunk", (event) => {

@@ -31,6 +31,7 @@ export function renderProjectTree(
     empty = false,
     fork = false,
     forkProgress = false,
+    forkReview = false,
     archiveRows = 0,
   } = {},
 ) {
@@ -119,6 +120,14 @@ export function renderProjectTree(
       ],
     },
   });
+  const source = { workspacePath: path, agentKey, sessionId: "notes" };
+  if (forkReview) {
+    const children = ["branch-01", "task-02"].map((sessionId) => ({
+      sessionId, title: "相同标题", cwd: path,
+    }));
+    indexes.forks.observe(source, [{ sessionId: source.sessionId, cwd: path, children }], () => true);
+    void indexes.forks.begin(source).then(() => indexes.catalog.refreshVisibility());
+  }
   if (running) {
     indexes.activity.getState().update({
       agentKey,
@@ -224,7 +233,14 @@ export function renderProjectTree(
     openSessionFromEntry(_path, sessionId) {
       session.setState({ agentKey, activeSessionId: sessionId });
       page.setState({ conversationPage: true });
+      if (forkReview)
+        return Promise.resolve(indexes.forks.opened({ ...source, sessionId }));
       return Promise.resolve();
+    },
+    async reviewFork(_target, childId) {
+      if (childId) await indexes.forks.confirm(source, childId);
+      else await indexes.forks.clear(source);
+      indexes.catalog.refreshVisibility();
     },
     renameSession(_agent, sessionId, title) {
       indexes.catalog.store.setState((state) => ({
@@ -250,6 +266,7 @@ export function renderProjectTree(
     | "openSessionFromEntry"
     | "renameSession"
     | "forkSession"
+    | "reviewFork"
   >;
   const project = {
     sessions,

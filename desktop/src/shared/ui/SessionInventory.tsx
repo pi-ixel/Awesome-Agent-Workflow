@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Inventory } from "../../contracts/agent/inventory.ts";
 import { redactText } from "../logging/logPrivacy.ts";
 import { ActionButton } from "./controls.tsx";
@@ -25,7 +25,7 @@ export function SessionInventory({
     setError(undefined);
     setResult(undefined);
   }
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const latest = ++request.current;
     setPending(true);
     setError(undefined);
@@ -40,7 +40,11 @@ export function SessionInventory({
     } finally {
       if (latest === request.current) setPending(false);
     }
-  }
+  }, [kind, read, sessionId]);
+  useEffect(
+    () => result?.onInvalidated?.(() => void refresh()),
+    [refresh, result],
+  );
   return (
     <>
       <ActionButton
@@ -76,7 +80,7 @@ export function SessionInventory({
             {result && (
               <>
                 <p className="text-ink-mute">
-                  {error ? "上次成功 · " : ""}
+                  {error ? "上次成功 · 已过期 · " : ""}
                   {
                     {
                       session: "当前会话上报",

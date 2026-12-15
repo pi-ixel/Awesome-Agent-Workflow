@@ -16,6 +16,7 @@ import { pathKey } from "../../../shared/panelPaths.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 import { createStore } from "zustand";
 import type { Logger } from "../../../shared/logging/logger.ts";
+import type { McpProject } from "./foreground.ts";
 
 export const duplicateNameMessage = "名称重复，请修改名称";
 const nativeReadTtlMs = 3_000;
@@ -40,6 +41,7 @@ export function createMcpManagement(
   agents: AgentsService,
   toolPaths: () => object,
   logger?: Pick<Logger, "warn">,
+  activeProject?: (agentId: string) => McpProject | undefined,
 ) {
   const resolutions = createStore<ReadonlyMap<string, SessionMcpStatus>>(
     () => new Map(),
@@ -292,6 +294,7 @@ export function createMcpManagement(
       revision: string,
       change: McpChange<NativeMcpDraft>,
     ) {
+      const project = activeProject?.(agentId);
       return mutate(async () => {
         const name = newName(change);
         if (name !== undefined && !nativeAdapter(agentId).scoped) {
@@ -303,7 +306,10 @@ export function createMcpManagement(
         const receipt = await provider
           .nativeHost(host)
           .change(profile, revision, change);
-        if (receipt !== revision) provider.processConfig?.changed();
+        if (receipt !== revision) {
+          provider.processConfig?.changed();
+          void project?.runtime?.refresh(undefined, "native");
+        }
         nativeReads.clear();
         return receipt;
       });
@@ -314,6 +320,7 @@ export function createMcpManagement(
       revision: string,
       change: McpChange<ManagedMcpDefinition>,
     ) {
+      const project = activeProject?.(agentId);
       return mutate(async () => {
         const name = newName(change);
         if (
@@ -321,7 +328,19 @@ export function createMcpManagement(
           (await nativeNames(agentId, selector)).includes(name)
         )
           throw new Error(duplicateNameMessage);
-        return host.managedChange(agentId, revision, change);
+        const receipt = project
+          ? await host.managedChange(
+              agentId,
+              revision,
+              change,
+              project.workspace,
+            )
+          : await host.managedChange(agentId, revision, change);
+        if (receipt !== revision) {
+          nativeReads.clear();
+          void project?.runtime?.refresh(undefined, "managed");
+        }
+        return receipt;
       });
     },
     async previewInstall(
@@ -336,9 +355,18 @@ export function createMcpManagement(
       );
     },
     commitInstall(plan: McpImportPlan, selector: string | null) {
-      return mutate(async () =>
-        host.commitInstall(plan, await nativeNames(plan.agentId, selector)),
-      );
+      const project = activeProject?.(plan.agentId);
+      return mutate(async () => {
+        const names = await nativeNames(plan.agentId, selector);
+        const result = project
+          ? await host.commitInstall(plan, names, project.workspace)
+          : await host.commitInstall(plan, names);
+        if (result.applied.length) {
+          nativeReads.clear();
+          void project?.runtime?.refresh(undefined, "managed");
+        }
+        return result;
+      });
     },
     async test(agentId: string, target: McpTestTarget) {
       if (target.source === "managed" && host.inspection)

@@ -1,7 +1,7 @@
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
 import { HintNumber } from "../../../../shared/ui/controls/HintNumber.tsx";
-import type { TurnUsageDetails } from "../turnUsage.ts";
+import type { UsageBadgeData } from "../turnUsage.ts";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DatabaseIcon } from "../../../../shared/ui/icons.tsx";
@@ -15,9 +15,14 @@ const percent = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 1,
 });
 
-export function TurnUsageBadge({ usage }: { readonly usage: TurnUsageDetails | null }) {
+export function TurnUsageBadge({
+  usage,
+}: {
+  readonly usage: UsageBadgeData | null;
+}) {
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const [offset, setOffset] = useState(0);
   const [position, setPosition] = useState<{
     left: number;
     bottom: number;
@@ -42,10 +47,27 @@ export function TurnUsageBadge({ usage }: { readonly usage: TurnUsageDetails | n
   }, [position]);
   const tokens = (value?: number) =>
     value === undefined ? "未知" : `${value.toLocaleString("en-US")} tok`;
-  const total = usage?.totalTokens;
-  const cacheRead = usage?.cachedReadTokens;
+  const samples = usage && "samples" in usage ? usage.samples : undefined;
+  const reported = usage && "inputTokens" in usage ? usage : undefined;
+  const whole = samples?.find((sample) => sample.scope === "turn");
+  const count = samples?.length ?? 0;
+  const index = count ? count - 1 - (offset % count) : 0;
+  const sample = whole ?? samples?.[index];
+  const scope =
+    sample?.scope === "message"
+      ? "仅此消息"
+      : sample?.scope === "step"
+        ? "仅此步骤"
+        : sample?.scope === "session"
+          ? "会话累计"
+          : undefined;
+  const counts = sample ?? reported;
+  const total = whole?.totalTokens ?? reported?.totalTokens;
+  const cacheRead = counts?.cachedReadTokens;
   const cacheBase =
-    usage?.cacheHitBasis === "total" ? usage.totalTokens : usage?.inputTokens;
+    reported?.cacheHitBasis === "total"
+      ? reported.totalTokens
+      : reported?.inputTokens;
   const cacheHit =
     cacheRead !== undefined &&
     cacheBase !== undefined &&
@@ -55,7 +77,8 @@ export function TurnUsageBadge({ usage }: { readonly usage: TurnUsageDetails | n
       : "未知";
   return (
     <div className="w-fit text-ui-sm text-ink-mute">
-      <ActionButton contentLayout="custom"
+      <ActionButton
+        contentLayout="custom"
         tone="ghost"
         ref={anchor}
         type="button"
@@ -64,49 +87,81 @@ export function TurnUsageBadge({ usage }: { readonly usage: TurnUsageDetails | n
         onMouseLeave={() => setPosition(null)}
         onFocus={open}
         onBlur={() => setPosition(null)}
-        onClick={open}
+        onClick={() => {
+          if (position && scope && count > 1) setOffset((value) => value + 1);
+          open();
+        }}
         onKeyDown={(event) => {
           if (event.key === "Escape") setPosition(null);
         }}
         className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-control px-1.5 leading-none tabular-nums transition-colors hover:bg-raised hover:text-ink-soft"
       >
         <DatabaseIcon className="ui-icon-15 shrink-0" />
-        用量 {total === undefined ? "未知" : `${compactTokens.format(total)} tok`}
+        用量{" "}
+        {scope ??
+          (total === undefined ? "未知" : `${compactTokens.format(total)} tok`)}
       </ActionButton>
       {createPortal(
-          <HintSurface
-            open={position !== null}
-            unfoldFrom="bottom"
-            id={id}
-            style={position ?? undefined}
-            className="pointer-events-none fixed z-[60] w-72 space-y-2 p-3 text-ui-sm"
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-line pb-2">
-              <span className="inline-flex items-center gap-1">
-                <DatabaseIcon className="ui-icon-14 shrink-0" />
-                本轮用量
-              </span>
-              <span className="tabular-nums">
-                <HintNumber value={tokens(total)} />
-              </span>
+        <HintSurface
+          open={position !== null}
+          unfoldFrom="bottom"
+          id={id}
+          style={position ?? undefined}
+          className="pointer-events-none fixed z-[60] w-72 space-y-2 p-3 text-ui-sm"
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-line pb-2">
+            <span className="inline-flex items-center gap-1">
+              <DatabaseIcon className="ui-icon-14 shrink-0" />
+              本轮用量
+            </span>
+            <span className="tabular-nums">
+              <HintNumber value={tokens(total)} />
+            </span>
+          </div>
+          {scope && (
+            <div className="flex justify-between gap-2 text-ink-soft">
+              <span>{scope}</span>
+              {count > 1 && (
+                <span>
+                  {index + 1} / {count} · 点击切换
+                </span>
+              )}
             </div>
-            <dl className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2">
-              <dt>缓存命中率</dt>
-              <dd className="text-right tabular-nums"><HintNumber value={cacheHit} /></dd>
-              <dt>输入</dt>
-              <dd className="text-right tabular-nums">
-                <HintNumber value={tokens(usage?.inputTokens)} />
-              </dd>
-              <dt>缓存读取</dt>
-              <dd className="text-right tabular-nums"><HintNumber value={tokens(cacheRead)} /></dd>
-              <dt>输出</dt>
-              <dd className="text-right tabular-nums">
-                <HintNumber value={tokens(usage?.outputTokens)} />
-              </dd>
-            </dl>
-          </HintSurface>,
-          document.body,
-        )}
+          )}
+          {sample?.modelId && <div className="break-all">{sample.modelId}</div>}
+          <dl className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2">
+            {!sample && (
+              <>
+                <dt>缓存命中率</dt>
+                <dd className="text-right tabular-nums">
+                  <HintNumber value={cacheHit} />
+                </dd>
+              </>
+            )}
+            <dt>输入</dt>
+            <dd className="text-right tabular-nums">
+              <HintNumber value={tokens(counts?.inputTokens)} />
+            </dd>
+            <dt>缓存读取</dt>
+            <dd className="text-right tabular-nums">
+              <HintNumber value={tokens(cacheRead)} />
+            </dd>
+            {sample && (
+              <>
+                <dt>缓存写入</dt>
+                <dd className="text-right tabular-nums">
+                  <HintNumber value={tokens(sample.cachedWriteTokens)} />
+                </dd>
+              </>
+            )}
+            <dt>输出</dt>
+            <dd className="text-right tabular-nums">
+              <HintNumber value={tokens(counts?.outputTokens)} />
+            </dd>
+          </dl>
+        </HintSurface>,
+        document.body,
+      )}
     </div>
   );
 }

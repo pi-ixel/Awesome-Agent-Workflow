@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 pub const PROFILE: &str = "CodeAgent 用户配置";
 
-fn config(bytes: Option<&[u8]>) -> Result<Map<String, Value>> {
+pub(super) fn config(bytes: Option<&[u8]>) -> Result<Map<String, Value>> {
     match bytes {
         None => Ok(Map::new()),
         Some(bytes) => {
@@ -13,7 +13,7 @@ fn config(bytes: Option<&[u8]>) -> Result<Map<String, Value>> {
     }
 }
 
-fn servers(value: &Map<String, Value>) -> Result<Option<&Map<String, Value>>> {
+pub(super) fn servers(value: &Map<String, Value>) -> Result<Option<&Map<String, Value>>> {
     value
         .get("mcpServers")
         .map(|value| {

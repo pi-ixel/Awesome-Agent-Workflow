@@ -1,6 +1,17 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
 
+test("V22/V25 SDK 输入框显示完整模型标识，增量与快照只渲染一份回复", async ({ page }) => {
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?appearance&sdk-740");
+  const model = page.getByRole("button", { name: "模型选择" });
+  await expect(model).toContainText("DeepSeek");
+  await expect(model).toHaveAttribute("data-hint", /w3\/deepseek-v4\.1-flash-1017/);
+  await expect(page.getByText("中文回复", { exact: true })).toHaveCount(1);
+  await expect(page.getByText(/中文回复中文回复/)).toHaveCount(0);
+  await model.click();
+  await expect(page.getByRole("option", { name: /DeepSeek-V4.1-Flash-1017/ })).toBeVisible();
+});
+
 test("窄窗中的模型名称单行截断，图标和选中勾各自保留空间", async ({ page }) => {
   await page.setViewportSize({ width: 330, height: 660 });
   await page.goto("/tests/visual/sessionStatusOverlayFixture.html?model-brand-icons");

@@ -2,6 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--aaw-managed-mcp") {
+        if desktop_lib::run_managed_stdio().is_err() {
+            eprintln!("托管 MCP 的项目、凭据或连接无法核实");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().any(|arg| arg == "--installer-ui") {
         desktop_lib::installer_ui::run();
         return;

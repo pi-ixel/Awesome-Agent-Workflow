@@ -56,6 +56,7 @@ export function sessionDomains(port: SessionPort) {
 
 export function draftModelDomain(port: Pick<SessionPort, "prepareDraft">) {
   return {
+    canPrepare: typeof port.prepareDraft === "function",
     prepare: (...args: Parameters<NonNullable<SessionPort["prepareDraft"]>>) =>
       port.prepareDraft?.(...args),
   };
@@ -259,6 +260,12 @@ function createChannel(
     }
   };
   const model = {
+    observe(listener: () => void) {
+      return port.onCatalogChanged?.(listener);
+    },
+    get status() {
+      return port.catalogState?.models;
+    },
     get refresh() {
       const read = port.refreshModels?.bind(port);
       if (!read) return undefined;
@@ -299,7 +306,19 @@ function createChannel(
         const names = await catalog[kind]();
         if (!valid()) throw new Error("会话或清单请求已切换");
         catalogState[kind] = "ready";
-        return { names, scope: catalog.scope, observedAt: Date.now() };
+        const subscribe = catalog.subscribe?.bind(catalog);
+        return {
+          names,
+          scope: catalog.scope,
+          observedAt: Date.now(),
+          ...(subscribe && {
+            onInvalidated: (listener: () => void) =>
+              subscribe((changed) => {
+                if (changed === kind && !closed && port.sessionId === sessionId)
+                  listener();
+              }),
+          }),
+        };
       } catch (error) {
         if (valid()) catalogState[kind] = "failed";
         throw error;
@@ -363,6 +382,12 @@ function createChannel(
           definition?.session.forkCursor !== "unsupported"
         );
       },
+      get canReviewForks() {
+        return !!definition && definition.session.children !== "unsupported";
+      },
+      get requiresReplyCursor() {
+        return port.requiresReplyCursor === true;
+      },
       get canLoad() {
         return (
           definition?.session.load !== "unsupported" &&
@@ -401,6 +426,11 @@ function createChannel(
     conversation: { subscribe, send, cancel },
     model,
     tools: {
+      get mcp() {
+        return closed || definition?.tools.refresh === "unsupported"
+          ? undefined
+          : port.mcp;
+      },
       get requestExtension() {
         const extension = port.requestAgentExtension?.bind(port);
         if (!extension || definition?.tools.bind === "unsupported")

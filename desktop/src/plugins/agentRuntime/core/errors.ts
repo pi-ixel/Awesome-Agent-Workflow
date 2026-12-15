@@ -8,6 +8,7 @@ export class RuntimeDispatchError extends SessionError {
   constructor(
     readonly outcome: DispatchOutcome,
     message: string,
+    readonly requiresModelSelection = false,
   ) {
     super(message, { kind: outcome });
     this.name = "RuntimeDispatchError";

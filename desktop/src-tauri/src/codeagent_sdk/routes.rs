@@ -165,8 +165,8 @@ fn route(name: &str) -> Result<Route> {
         "workspaces.get" => server(GET, "workspaces/{workspaceId}", &[], &[]),
         "workspaces.agents" => server(GET, "workspaces/{workspaceId}/agents", &[], &[]),
         "workspaces.commands" => server(GET, "workspaces/{workspaceId}/commands", &[], &[]),
-        "workspaces.skills" => server(GET, "workspaces/{workspaceId}/skills", &[], &[]),
-        "workspaces.tools" => server(GET, "workspaces/{workspaceId}/tools", &[], &[]),
+        "workspaces.skills" => server(GET, "workspaces/{workspaceId}/skills", &["cursor"], &[]),
+        "workspaces.tools" => server(GET, "workspaces/{workspaceId}/tools", &["cursor"], &[]),
         "find.files" => project(GET, "find/file", &["!query", "dirs", "type", "limit"], &[]),
         "permission.list" => project(GET, "permission", &[], &[]),
         "permission.reply" => project(

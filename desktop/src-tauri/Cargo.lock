@@ -852,6 +852,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
+ "dirs",
  "http-body-util",
  "hyper",
  "hyper-util",

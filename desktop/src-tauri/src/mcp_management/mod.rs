@@ -6,6 +6,7 @@ mod managed;
 mod native;
 mod proxy;
 pub use proxy::ProxyHost;
+pub use proxy::run_managed_stdio;
 #[cfg(test)]
 mod tests;
 
@@ -394,7 +395,7 @@ pub(crate) fn marketplace_mcp_install(
             if excluded.iter().any(|existing| existing == name) {
                 return Err("CodeAgent 已有同名原生 MCP".into());
             }
-            let result = managed::commit_install_with_state(root, plan, &excluded, false)?;
+            let result = managed::commit_install_with_state(root, plan, &excluded, false, None)?;
             result
                 .marketplace_name()
                 .ok_or("MCP 未导入，请重新预检".into())
@@ -438,10 +439,11 @@ pub async fn mcp_managed_change(
     agent_id: String,
     revision: String,
     change: Change<managed::Definition>,
+    workspace: Option<String>,
 ) -> Result<String> {
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
-    blocking(move || managed::change(&root, &agent_id, &revision, change)).await
+    blocking(move || managed::change_for_project(&root, &agent_id, &revision, change, workspace.as_deref())).await
 }
 
 #[tauri::command]
@@ -463,10 +465,39 @@ pub async fn mcp_install_commit(
     webview: Webview,
     plan: managed::ImportPlan,
     excluded: Vec<String>,
+    workspace: Option<String>,
 ) -> Result<managed::InstallResult> {
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
-    blocking(move || managed::commit_install(&root, plan, &excluded)).await
+    blocking(move || managed::commit_install_with_state(&root, plan, &excluded, true, workspace.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn mcp_project_sync(
+    app: AppHandle,
+    webview: Webview,
+    directory: String,
+    sources: BTreeMap<String, String>,
+    only: Option<String>,
+) -> Result<managed::project::Sync> {
+    main_only(&webview)?;
+    let root = crate::storage_location::data_dir(&app)?;
+    let home = codeagent_home(&app)?;
+    blocking(move || managed::project::sync(&root, &home, &directory, sources, only.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn mcp_project_confirm(
+    app: AppHandle,
+    webview: Webview,
+    directory: String,
+    revision: String,
+    names: Vec<String>,
+) -> Result<()> {
+    main_only(&webview)?;
+    let root = crate::storage_location::data_dir(&app)?;
+    let home = codeagent_home(&app)?;
+    blocking(move || managed::project::confirm(&root, &home, &directory, &revision, &names)).await
 }
 
 #[tauri::command]

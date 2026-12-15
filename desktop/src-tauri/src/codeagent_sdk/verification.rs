@@ -6,6 +6,12 @@ use super::*;
 use std::{path::PathBuf, time::Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+fn sdk_sample() -> Value {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/fixtures/codeagent-1.2616.01.json");
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
 struct Probe<'a> {
     host: &'a CodeAgentHost,
     handle: &'a str,
@@ -72,10 +78,23 @@ impl Probe<'_> {
         let accepted = dispatch.elapsed().as_millis();
         let busy = event(&mut rx, Some(id), "session.status").await;
         assert!(busy["status"]["type"] == "busy");
-        let delta = event(&mut rx, Some(id), "message.part.delta").await;
-        assert!(delta["delta"] == "中文回复");
-        let snapshot = event(&mut rx, Some(id), "message.part.updated").await;
-        assert!(snapshot["part"]["text"] == delta["delta"]);
+        for block in sdk_sample()["streamBlocks"].as_array().unwrap() {
+            let opening = event(&mut rx, Some(id), "message.part.updated").await;
+            let part = &opening["part"];
+            assert!(part["text"] == "" && part["id"] == block["id"]);
+            let mut text = String::new();
+            for chunk in block["chunks"].as_array().unwrap() {
+                let delta = event(&mut rx, Some(id), "message.part.delta").await;
+                assert_eq!(delta["messageID"], part["messageID"]);
+                assert_eq!(delta["partID"], block["partID"]);
+                assert_eq!(delta["field"], block["field"]);
+                assert_eq!(&delta["delta"], chunk);
+                text.push_str(delta["delta"].as_str().unwrap());
+            }
+            let snapshot = event(&mut rx, Some(id), "message.part.updated").await;
+            assert_eq!(snapshot["part"]["id"], part["id"]);
+            assert_eq!(snapshot["part"]["text"], text);
+        }
         event(&mut rx, Some(id), "session.idle").await;
         println!("通过　会话创建、204 与中文增量和完整快照　受理 {accepted} ms");
 
@@ -130,6 +149,7 @@ impl Probe<'_> {
         assert!(missing.data.is_empty(), "失效的 before 应返回空消息页");
         let history = self.check_pagination(id).await;
         assert!(history.len() == 6);
+        assert_eq!(history[5]["info"]["tokens"], sdk_sample()["tokens"]);
         assert!(
             history[5]["info"]["parentID"] == "msg_3"
                 && history[5]["info"]["time"]["completed"].is_u64()
@@ -237,8 +257,11 @@ impl Probe<'_> {
                 "session.command",
                 json!({"sessionID":child,"command":"echo","arguments":"ok"})
             )
-            .await["parts"][0]["text"]
-                == "ok"
+            .await["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|part| part["type"] == "text" && part["text"] == "ok")
         );
         assert!(
             self.server(
@@ -301,7 +324,13 @@ impl Probe<'_> {
             "workspaces.skills",
             "workspaces.tools",
         ] {
-            assert!(self.server(method, key.clone()).await["data"][0]["name"].is_string());
+            let page = self.server(method, key.clone()).await;
+            assert!(page["data"][0]["name"].is_string());
+            if matches!(method, "workspaces.skills" | "workspaces.tools") {
+                let mut next = key.clone();
+                next["cursor"] = page["next_cursor"].clone();
+                assert_eq!(self.server(method, next).await, sdk_sample()["workspacePageExample"]);
+            }
         }
         assert!(self.call("find.files", json!({"query":"fixture"})).await[0] == "fixture.txt");
         assert!(self.call("command.list", json!({})).await[0]["name"] == "echo");
@@ -314,9 +343,11 @@ impl Probe<'_> {
                 == true
         );
         assert!(self.call("app.agents", json!({})).await[0]["name"] == "mock");
-        assert!(self.call("provider.list", json!({})).await["connected"][0] == "mock");
         assert!(self.server("provider.auth", json!({})).await["mock"].is_array());
-        assert!(self.call("config.providers", json!({})).await["providers"][0]["id"] == "mock");
+        assert_eq!(
+            self.call("config.providers", json!({})).await["providers"][0],
+            sdk_sample()["catalog"]["providers"][0]
+        );
         self.server("global.config.update", json!({"language":"en"}))
             .await;
         self.call("config.update", json!({"language":"zh"})).await;

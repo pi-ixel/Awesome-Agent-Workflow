@@ -1,5 +1,6 @@
 import type { Inventory } from "../agentRuntime/service.ts";
 import type { PromptSkills } from "./composer/promptSkills.ts";
+import type { RuntimeMcp } from "../../contracts/mcp/runtime.ts";
 import type { ProjectFolders, ProjectFolderSave } from "./workspace/types.ts";
 import type { ComponentType, ReactNode } from "react";
 import type { SessionHandoff, SessionItem } from "./conversation/types.ts";
@@ -205,6 +206,8 @@ export interface ProjectSessions extends Pick<
     replyId?: string,
     progress?: SessionForkProgress,
   ): Promise<void>;
+  /** 核对候选分支。未选中候选时仅结束待核对记录，绝不重新创建。 */
+  reviewFork?(target: SessionTarget, childId?: string): Promise<void>;
   /**
    * 登记会话附加工具（ADR 037）：会话新建、打开或重连时，应用问各登记方这个
    * 会话要额外装哪些 MCP 工具（如工作流的交结果工具）。返回的函数撤销登记。
@@ -272,6 +275,7 @@ export interface ProjectSessions extends Pick<
   busySessionIds(agentKey?: string, path?: string): ReadonlySet<string>;
   /** 只读读取当前窗口已打开会话的内存消息与卡点状态；未打开时返回 undefined。 */
   readLiveSession?(target: SessionTarget): LiveSessionSnapshot | undefined;
+  getSessionMcp?(this: void, workspace: string): RuntimeMcp | undefined;
   readSessionCatalog?(this: void, sessionId: string, kind: "tools" | "skills"): Promise<Inventory>;
   runtimeDebugSnapshot(): readonly ProjectRuntimeDebugEntry[];
 }

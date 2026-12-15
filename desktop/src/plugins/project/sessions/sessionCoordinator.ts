@@ -1,4 +1,4 @@
-import { sessionDomains, resourceDomains } from "../../agentRuntime/service.ts";
+import { draftModelDomain, sessionDomains, resourceDomains } from "../../agentRuntime/service.ts";
 import { restoreForSwitch } from "./restoreForSwitch.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import { createProjectTurnChangesSession } from "../conversation/changes/service.ts";
@@ -1974,6 +1974,8 @@ export function createSessionCoordinator({
       const scope = viewStore.getState().relatedProjects;
       if (
         draft ||
+        // 能在草稿内读取模型的运行方式，点击新建时不必提前创建空会话。
+        (targetId === null && createFromDraft && draftModelDomain(candidate.session).canPrepare) ||
         (targetId === null &&
           (createFromDraft || !options.background) &&
           scope &&
@@ -2038,6 +2040,11 @@ export function createSessionCoordinator({
           ),
       });
       if (binding) await binding;
+      if (restoredHistoric && indexes.forks.parent({ workspacePath, agentKey, sessionId: restoredId })) {
+        await indexes.forks.opened({ workspacePath, agentKey, sessionId: restoredId });
+        directory.refreshVisibility();
+        syncForegroundCatalog(agentKey);
+      }
       if(recoveryOwner && restoredHistoric){
         await flushSavedSessionLog(viewStore);
         await indexes.finishSessionRecovery?.(recoveryOwner,"restored");
@@ -2557,6 +2564,7 @@ export function createSessionCoordinator({
       if (!valid()) return null;
       session = await resourceDomains(protocol).execution.acquire(agentKey, {
         background: true,
+        reviewChildren: indexes.forks.reviewParents({ workspacePath, agentKey }),
         project: { id: pathKey(workspacePath), path: workspacePath },
         onQuestion: () => Promise.resolve(null),
         onPermissionRequest: () => Promise.resolve({ outcome: "cancelled" }),
@@ -2626,7 +2634,11 @@ export function createSessionCoordinator({
           },
           valid,
         );
-        if (!scopedHistory) return null;
+        if (!scopedHistory || !valid()) return null;
+        indexes.forks.observe({ workspacePath, agentKey }, scopedHistory, (sessionId) =>
+          matches(sessionId) && !directory.isExternal({ workspacePath, agentKey, sessionId }) &&
+          !indexes.deletions.blocked({ workspacePath, agentKey, sessionId }),
+        );
         const entries = sessionListEntries(
           {
             sessionsByPath: catalogStore.getState().sessionsByPath,
@@ -2854,8 +2866,10 @@ export function createSessionCoordinator({
     }
     try {
       const historyId = plugin?.historyId ?? retained?.session.sessionId ?? retained?.store.getState().activeSessionId;
+      const expectedParentId = historyId ? indexes.forks.parent({ workspacePath, agentKey, sessionId: historyId }) : undefined;
       const storedSource = historyId
-        ? indexes.runtimeOf(workspacePath, agentKey, historyId) ?? "acp"
+        ? indexes.runtimeOf(workspacePath, agentKey, historyId) ??
+          (expectedParentId ? getProtocol().selectedRuntime?.(adapter.id) : undefined) ?? "acp"
         : undefined;
       const runtimeId = handoff?.runtimeId ??
         (storedSource && historyRuntime(adapter.id, storedSource));
@@ -2889,6 +2903,7 @@ export function createSessionCoordinator({
         );
       };
       const sessionOptions: RuntimeSessionOptions = {
+        ...(expectedParentId && { expectedParentId }),
         diagnosticScope: encodeURIComponent(
           JSON.stringify([agentKey, pathKey(workspacePath)]),
         ),
@@ -3553,7 +3568,7 @@ export function createSessionCoordinator({
       .then((opened) =>
         opened === null
           ? null
-          : { sessionId: opened.sessionId, draft: options.draft === true },
+          : { sessionId: opened.sessionId, draft: opened.sessionId === null },
       );
     openQueue = Promise.all([previous, task]).catch(() => {});
     return task.then(
@@ -3803,6 +3818,7 @@ export function createSessionCoordinator({
           });
         }
         await indexes.forgetArchived(target);
+        await indexes.forks.forget(target);
         indexes.forgetSessionMetadata(target);
         await indexes.deletions.save({ ...target, phase: "done" });
         sessionLogger.info("归档会话删除完成", {
@@ -3854,6 +3870,28 @@ export function createSessionCoordinator({
 
   const pendingForks = new Set<string>();
   const uncertainForks = new Set<string>();
+  async function reviewFork(target: SessionTarget, childId?: string) {
+    const { workspacePath, agentKey, sessionId } = target;
+    if (!sessionId || retired || closing || switchingAgent || agentKey !== selectedAgentKey() ||
+      !isProjectSession(workspacePath, agentKey, sessionId) ||
+      pendingForks.has(JSON.stringify([agentKey, pathKey(workspacePath), sessionId])))
+      throw new Error("原聊天已切换或仍在等待分支回执，请稍后重试。");
+    const source = { ...target, sessionId };
+    const pending = indexes.forks.pending(source);
+    if (pending?.id) throw new SessionForkCreatedError("分支已创建，请直接打开已登记的分支。");
+    if (childId) {
+      const child = { ...target, sessionId: childId };
+      if (!indexes.forks.isOpenedChild(child) || indexes.forks.parent(child) !== sessionId ||
+        !isProjectSession(workspacePath, agentKey, childId) ||
+        indexes.deletions.blocked(child) || directory.isExternal(child) ||
+        !indexes.runtimeOf(workspacePath, agentKey, childId))
+        throw new Error("请先打开候选会话，核对历史后再确认。");
+      await indexes.forks.confirm(source, childId);
+    } else if (pending) await indexes.forks.clear(source);
+    directory.refreshVisibility();
+    syncForegroundCatalog(agentKey);
+  }
+
   async function forkSession(
     target: SessionTarget,
     title: string,
@@ -3878,6 +3916,7 @@ export function createSessionCoordinator({
     )
       throw new Error("原聊天已不可用");
     const sourceId = sessionId;
+    const sourceTarget = { workspacePath, agentKey, sessionId: sourceId };
     let inheritedItems: readonly SessionItem[] | undefined;
     const checkSource = (captureHistory = false) => {
       if (!current()) throw new Error("原聊天已不可用");
@@ -3916,11 +3955,16 @@ export function createSessionCoordinator({
       "分支仍在等待 Agent 确认。创建成功后会出现在原项目的会话列表中。",
     );
     if (pendingForks.has(key)) throw pending;
+    const outstanding = indexes.forks.pending(sourceTarget);
+    if (outstanding?.id)
+      throw new SessionForkCreatedError("分支已创建，请从原聊天下的分支入口重新打开。");
+    if (outstanding)
+      throw new SessionForkPendingError("上一次分支结果未知，请先在原聊天下核对候选会话。");
     if (uncertainForks.has(key))
       throw new SessionForkPendingError(
         "上一次分支结果未知。请先刷新项目会话列表检查结果。",
       );
-    checkSource();
+    const initialCursor = checkSource();
     pendingForks.add(key);
     return withDeadline(runFork(), SESSION_FORK_WAIT_MS, pending);
 
@@ -3928,6 +3972,7 @@ export function createSessionCoordinator({
       let runtime: SessionRuntime | null = null;
       let tools: SessionToolsResolution | undefined;
       let hasDispatched = false;
+      let hasRecord = false;
       let createdId: string | undefined;
       let registeredFork: SessionSummary | undefined;
       const forkTitle = `${title.trim() || "新聊天"}（分支）`;
@@ -3951,12 +3996,32 @@ export function createSessionCoordinator({
           sessionDomains(child.session).session.canLoad;
         tools = await toolsFor(child, null);
         const cursorId = checkSource();
+        if (initialCursor !== cursorId) throw new Error("分支位置已变化，请重新选择回复");
         onStage?.("fork");
+        if (sessionDomains(child.session).session.canReviewForks) {
+          // 在可能产生写入之前确认待核对记录已持久化，重启不能再次派发同一请求。
+          await indexes.forks.begin(sourceTarget);
+          hasRecord = true;
+        }
+        const knownChildren = indexes.forks.discoveredIds(sourceTarget);
+        const recordCreated = async (id: string) => {
+          if (!id || id === sourceId || knownChildren.has(id) ||
+            findSessionRuntime(workspacePath, agentKey, id) ||
+            indexes.runtimeOf(workspacePath, agentKey, id) !== undefined ||
+            !isProjectSession(workspacePath, agentKey, id) ||
+            indexes.deletions.blocked({ ...sourceTarget, sessionId: id }) ||
+            directory.isExternal({ ...sourceTarget, sessionId: id }) ||
+            projectFactory.open(workspacePath).history(agentKey).some((entry) => entry.sessionId === id))
+            throw new Error("Agent 返回了已有或不属于当前项目的会话 ID");
+          createdId = id;
+          if (hasRecord) await indexes.forks.created(sourceTarget, id);
+        };
         const { sessionId: forkId } = await sessionDomains(runtime.session).session.fork(
           sourceId,
           child.cwd ?? workspacePath,
           {
             cursorId,
+            ...(hasRecord && { onForkCreated: recordCreated }),
             mcpServers: tools.servers,
             additionalDirectories: tools.additionalDirectories,
             beforeDispatch: () => {
@@ -3966,16 +4031,8 @@ export function createSessionCoordinator({
             },
           },
         );
-        if (
-          findSessionRuntime(workspacePath, agentKey, forkId) ||
-          indexes.runtimeOf(workspacePath, agentKey, forkId) !== undefined ||
-          projectFactory
-            .open(workspacePath)
-            .history(agentKey)
-            .some((entry) => entry.sessionId === forkId)
-        )
-          throw new Error("Agent 返回了已有会话 ID");
-        createdId = forkId;
+        if (!createdId) await recordCreated(forkId);
+        if (createdId !== forkId) throw new Error("分支回执不一致");
         onStage?.("load");
         child.listOnly = false;
         await indexes.claimSessionProject(
@@ -4030,6 +4087,7 @@ export function createSessionCoordinator({
                 pathKey(other.workspacePath) === pathKey(workspacePath),
             ),
         });
+        if (hasRecord) await indexes.forks.confirm(sourceTarget, forkId);
         return forkId;
       } catch (error) {
         await tools?.dispose?.().catch(() => undefined);
@@ -4051,15 +4109,27 @@ export function createSessionCoordinator({
           error instanceof SessionError &&
           (error.kind === "unsupported" || error.kind === "rejected" || error.kind === "not_sent");
         if (hasDispatched && !isRejected) {
+          if (hasRecord) {
+            if (current()) void preloadSessionList(workspacePath, true);
+            throw new SessionForkPendingError(
+              "分支结果未知，请在原聊天下核对候选会话。未自动重发。",
+              { cause: error },
+            );
+          }
           uncertainForks.add(key);
           throw new SessionForkPendingError(
             "分支结果未知，请先刷新项目会话列表检查结果。",
             { cause: error },
           );
         }
+        if (hasRecord) await indexes.forks.clear(sourceTarget);
         throw error;
       } finally {
         pendingForks.delete(key);
+        if (hasRecord && current()) {
+          directory.refreshVisibility();
+          syncForegroundCatalog(agentKey);
+        }
       }
     }
   }
@@ -4376,6 +4446,16 @@ export function createSessionCoordinator({
       };
     },
     runtimeDebugSnapshot,
+    getSessionMcp(this: void, workspace: string) {
+      const owner = activeRuntime;
+      if (!owner || owner.listOnly || owner.disposed || owner.recovering ||
+          owner.ephemeral || switchingAgent || switchCandidates.has(owner) ||
+          pathKey(owner.workspacePath) !== pathKey(workspace)) return;
+      const state = owner.store.getState();
+      if (!state.isBound || state.connectionFailure || state.agentCrashed ||
+          state.activeSessionId !== owner.session.sessionId) return;
+      return sessionDomains(owner.session).tools.mcp;
+    },
     async readSessionCatalog(this: void, sessionId: string, kind: "tools" | "skills") {
       const owner = activeRuntime;
       if(!owner || owner.disposed || owner.session.sessionId!==sessionId || switchingAgent)
@@ -4402,6 +4482,7 @@ export function createSessionCoordinator({
     backgroundPromptOptions,
     refreshModels,
     forkSession,
+    reviewFork,
     closeProjectRuntime,
     findSessionRuntime,
     promptSkills,

@@ -11,6 +11,7 @@ mod optimization;
 mod command_cancellation;
 mod marketplace;
 mod mcp_management;
+pub use mcp_management::run_managed_stdio;
 mod config_edit;
 mod codeagent_config;
 mod codeagent_sdk;
@@ -423,6 +424,8 @@ pub fn run() {
             mcp_management::mcp_session_profile,
             mcp_management::mcp_managed_read,
             mcp_management::mcp_managed_change,
+            mcp_management::mcp_project_sync,
+            mcp_management::mcp_project_confirm,
             mcp_management::mcp_install_preview,
             mcp_management::mcp_install_commit,
             mcp_management::mcp_managed_resolve,

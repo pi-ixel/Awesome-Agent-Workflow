@@ -1,9 +1,27 @@
 // 仅供本机契约测试。模拟 CLI 的标准输出就绪协议，兼容旧版发现文件。
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { appendFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { parseArgs } from "node:util";
+
+// 独立 serve 测试将同一份脱敏样本随脚本一起拷贝到隔离目录。
+const sampleName = "codeagent-1.2616.01.json";
+const localSample = new URL(sampleName, import.meta.url);
+const sample = JSON.parse(
+  readFileSync(
+    existsSync(localSample)
+      ? localSample
+      : new URL("../tests/fixtures/" + sampleName, import.meta.url),
+    "utf8",
+  ),
+);
 
 const { AAW_CODEAGENT_DISCOVERY: manifest, AAW_CODEAGENT_MOCK_LOG: log } =
   process.env;
@@ -155,7 +173,8 @@ function create(scope, body, parent) {
 function finish(scope, session, text = "中文回复", merged = false) {
   const sessionID = session.info.id;
   const messageID = "msg_" + randomUUID();
-  const part = { sessionID, messageID, id: "part_1", type: "text", text };
+  const [thought, answer] = sample.streamBlocks;
+  const part = { sessionID, messageID, id: answer.id, type: answer.type, text };
   const info = {
     id: messageID,
     sessionID,
@@ -163,29 +182,48 @@ function finish(scope, session, text = "中文回复", merged = false) {
     role: "assistant",
     time: { created: Date.now(), completed: Date.now() },
     finish: "stop",
+    tokens: sample.tokens,
     modelID: "test",
     providerID: "mock",
   };
   // 与 1.2616.01 的合并回放一致。思考来自同轮的另一条原始记录。
   const reasoning = {
     sessionID,
-    messageID: "msg_" + randomUUID(),
-    id: "reasoning_1",
-    type: "reasoning",
-    text: "模拟思考",
+    messageID: merged ? "msg_" + randomUUID() : messageID,
+    id: thought.id,
+    type: thought.type,
+    text: thought.chunks.join(""),
   };
-  const assistant = { info, parts: merged ? [reasoning, part] : [part] };
+  const assistant = { info, parts: [reasoning, part] };
   session.messages.push(assistant);
   session.info.time.updated = Date.now();
   emit(scope, "message.updated", { sessionID, info });
-  emit(scope, "message.part.delta", {
-    sessionID,
-    messageID,
-    partID: part.id,
-    field: "text",
-    delta: text,
-  });
-  emit(scope, "message.part.updated", { sessionID, part, time: Date.now() });
+  for (const [block, snapshot] of [
+    [thought, reasoning],
+    [answer, part],
+  ]) {
+    emit(scope, "message.part.updated", {
+      sessionID,
+      part: { ...snapshot, text: "" },
+      time: Date.now(),
+    });
+    const chunks =
+      snapshot.text === block.chunks.join("") ? block.chunks : [snapshot.text];
+    for (const delta of chunks) {
+      emit(scope, "message.part.delta", {
+        sessionID,
+        messageID: snapshot.messageID,
+        partID: block.partID,
+        field: block.field,
+        delta,
+      });
+    }
+    emit(scope, "message.part.updated", {
+      sessionID,
+      part: snapshot,
+      time: Date.now(),
+    });
+  }
   status(scope, session, "idle");
   return assistant;
 }
@@ -280,11 +318,18 @@ async function serve(request, response) {
     if (!id && method === "GET") return reply(page([...workspaces.values()]));
     if (!workspaces.has(id) || method !== "GET") return reply(false, 404);
     if (!action) return reply(workspaces.get(id));
+    if (action === "skills" || action === "tools")
+      return reply(
+        url.searchParams.get("cursor") === "next+page="
+          ? sample.workspacePageExample
+          : {
+              data: [{ name: action === "tools" ? "read" : "sample" }],
+              next_cursor: "next+page=",
+            },
+      );
     const name = {
       agents: "mock",
       commands: "echo",
-      skills: "sample",
-      tools: "read",
     }[action];
     return name ? reply(page([{ name }])) : reply(false, 404);
   }
@@ -327,6 +372,7 @@ async function serve(request, response) {
   if (path === "/config/providers" && method === "GET")
     return reply({
       providers: [
+        ...sample.catalog.providers,
         { id: "mock", models: { test: { max_context_tokens: 4096 } } },
       ],
       default: { chat: "mock" },
@@ -386,11 +432,7 @@ async function serve(request, response) {
   if (method === "GET" && path === "/event")
     return subscribe(scope.streams, response);
   if (method === "GET" && path === "/provider")
-    return reply({
-      all: [{ id: "mock", models: { test: { id: "test", name: "模拟模型" } } }],
-      default: { mock: "test" },
-      connected: ["mock"],
-    });
+    return reply(sample.legacyProvider.message, sample.legacyProvider.status);
   if (method === "GET" && path === "/command")
     return reply([{ name: "echo", hints: ["内容"] }]);
   if (method === "GET" && path === "/permission")

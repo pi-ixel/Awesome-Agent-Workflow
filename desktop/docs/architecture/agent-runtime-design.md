@@ -4,6 +4,8 @@
 
 **评审顺序**　本文 → [十域操作及两种实现的映射](agent-runtime-capabilities.md) → [迁移、测试与验收清单](agent-runtime-acceptance.md)。协议原始资料见 [CodeAgent SDK 接入记录](agent-runtime-codeagent-sdk.md)，现行数据约定见 [会话存储](session-storage.md)。
 
+**专项需求**　[CodeAgent SDK 需求单 002](../需求单/002-CodeAgent-SDK-740.md)补充模型选择、每轮用量、MCP 与技能恢复及分支发现的验收要求。实现进度仍以验收记录为准。
+
 ## 1. 需要交付什么
 
 用户选择一种运行方式后，同一 Agent 的新会话、原有会话、工作流和定时任务均使用所选方式。用 ACP 写下第一句话，改用 SDK 后打开同一会话，能继续上文。再切回 ACP 仍成立。任一步骤都不能复制出一个新会话来冒充恢复。

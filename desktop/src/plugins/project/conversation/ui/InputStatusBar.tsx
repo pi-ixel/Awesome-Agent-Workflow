@@ -319,6 +319,7 @@ export function ContextRing(): React.JSX.Element {
 export function ModelTag(): React.JSX.Element {
   const sessionModelLabel = useSessionValue((state) => state.modelLabel);
   const sessionModels = useSessionValue((state) => state.availableModels);
+  const catalogState = useSessionValue((state) => state.modelCatalogState);
   const refreshedModels = useSessionValue((state) => state.refreshedModels);
   const availableModels = refreshedModels ?? sessionModels;
   const currentModelId = useSessionValue((state) => state.currentModelId);
@@ -330,6 +331,12 @@ export function ModelTag(): React.JSX.Element {
   );
   const runtime = useRuntimeValue((state) => state.runtime);
   const selectedModelId = pendingModelId ?? currentModelId;
+  const names = new Set<string>();
+  const repeated = new Set<string>();
+  for (const model of availableModels) {
+    if (names.has(model.name)) repeated.add(model.name);
+    names.add(model.name);
+  }
   const label =
     (selectedModelId !== null
       ? (availableModels.find((model) => model.modelId === selectedModelId)
@@ -338,6 +345,7 @@ export function ModelTag(): React.JSX.Element {
           ?.name ??
         selectedModelId)
       : null) ??
+    (catalogState ? "服务默认" : null) ??
     runtime.modelName ??
     runtime.modelProfileId ??
     sessionModelLabel;
@@ -352,7 +360,7 @@ export function ModelTag(): React.JSX.Element {
     return (
       <span
         className="flex min-w-0 items-center gap-1 px-1.5 py-0.5 text-sm text-ink-mute"
-        data-hint={hoverLines([label ?? "", runtime.modelProvider ?? ""])}
+        data-hint={hoverLines([label ?? "", selectedModelId ?? runtime.modelProvider ?? ""])}
       >
         {label !== null && <ModelIcon label={label} />}
         <span className="truncate">
@@ -366,22 +374,30 @@ export function ModelTag(): React.JSX.Element {
       title={
         modelSelectionError
           ? `模型切换失败：${modelSelectionError}`
-          : `模型：${label ?? "—"}（仅本会话生效）`
+          : hoverLines([
+              `模型：${label ?? "—"}（仅本会话生效）`,
+              selectedModelId && selectedModelId !== label ? selectedModelId : "",
+              catalogState === "failed" ? "模型清单未刷新" : "",
+            ])
       }
       menuLabel="模型选择"
       leadingIcon={label === null ? undefined : <ModelIcon label={label} />}
       search={{
         label: "搜索模型",
-        emptyLabel: "暂无可用模型",
+        emptyLabel: catalogState === "failed" ? "模型清单读取失败，请刷新" : catalogState === "pending" ? "正在读取模型" : "暂无可用模型",
         noMatchesLabel: "未找到匹配的模型",
         action: isBound ? <RefreshButton label="刷新模型" onRefresh={refreshModels} /> : undefined,
       }}
       header={
-        modelSelectionError && (
+        modelSelectionError ? (
           <p role="status" className="px-2 pb-1 text-ui-sm text-danger-ink">
             模型切换失败：{modelSelectionError}
           </p>
-        )
+        ) : catalogState === "failed" && availableModels.length > 0 ? (
+          <p role="status" className="px-2 pb-1 text-ui-sm text-ink-mute">
+            模型清单未刷新，显示上次结果
+          </p>
+        ) : undefined
       }
       label={
         <span className="block max-w-40 truncate">
@@ -390,7 +406,9 @@ export function ModelTag(): React.JSX.Element {
       }
       entries={availableModels.map((model) => ({
         id: model.modelId,
-        label: model.name,
+        label: repeated.has(model.name)
+          ? `${model.name}（${model.modelId}）`
+          : model.name,
         icon: <ModelIcon label={model.name} />,
         isLabelSingleLine: true,
         radio: true,

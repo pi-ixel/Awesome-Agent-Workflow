@@ -11,6 +11,32 @@ import type { Inventory } from "../../../src/contracts/agent/inventory.ts";
 
 afterEach(cleanup);
 
+it("V17 重载时重新查询，失败保留上次清单并标记过期，退出订阅后旧响应无效", async () => {
+  let reload!: () => void;
+  const off = vi.fn();
+  const read = vi
+    .fn<() => Promise<Inventory>>()
+    .mockResolvedValueOnce({
+      scope: "workspace",
+      observedAt: 1100,
+      names: ["demo"],
+      onInvalidated(fn) {
+        reload = fn;
+        return off;
+      },
+    })
+    .mockRejectedValueOnce(new Error("工作区身份无法核验"));
+  render(<SessionInventory kind="tools" sessionId="a" read={read} />);
+  fireEvent.click(screen.getByRole("button", { name: "会话工具" }));
+  expect(await screen.findByText("demo")).toBeVisible();
+  act(() => reload());
+  expect(await screen.findByText(/已过期/)).toBeVisible();
+  expect(screen.getByText("demo")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("工作区身份无法核验");
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  expect(off).toHaveBeenCalledOnce();
+});
+
 it.each([
   ["skills", "会话技能"],
   ["tools", "会话工具"],

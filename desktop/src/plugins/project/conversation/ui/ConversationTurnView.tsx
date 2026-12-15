@@ -92,8 +92,10 @@ function ConversationTurnViewBase({
   readonly renderItem: (item: SessionItem) => ReactNode;
 }) {
   const units = useMemo(() => groupTurnWork(turn.history), [turn.history]);
-  const usage =
+  const reported =
     turn.tokenCounts === undefined ? turn.user?.turnUsage : turn.tokenCounts;
+  const samples = turn.user?.messageUsage;
+  const usage = reported ?? (samples?.length ? { samples } : reported);
   const [historyExpanded, setHistoryExpanded] = useExpansionState(
     `turn-history-${turn.id}`,
   );

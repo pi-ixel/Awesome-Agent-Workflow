@@ -83,6 +83,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     | "busySessionIds"
     | "foregroundSessionSource"
     | "runtimeDebugSnapshot"
+    | "getSessionMcp"
     | "readSessionCatalog"
     | "openSession"
     | "registerSessionTools"
@@ -117,6 +118,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
       replyId?: string,
       onStage?: SessionForkProgress["onStage"],
     ): Promise<string>;
+    reviewFork?: ProjectSessions["reviewFork"];
   };
 
 export class DesktopProject {
@@ -268,6 +270,7 @@ export class DesktopProject {
           this.sessionEntryListeners.add(listener);
           return () => { this.sessionEntryListeners.delete(listener); };
         },
+        reviewFork: operations.reviewFork,
         forkSession: async (target, title, replyId, progress) => {
           this.assertOpen();
           if (!this.operations.forkSession) throw new Error("当前会话无法分支");
@@ -328,6 +331,7 @@ export class DesktopProject {
         },
         foregroundSessionSource: (project) => this.operations.foregroundSessionSource?.(project),
         runtimeDebugSnapshot: this.runtimeDebugSnapshot.bind(this),
+        getSessionMcp: this.operations.getSessionMcp,
         readSessionCatalog: this.operations.readSessionCatalog,
       },
       conversation: {

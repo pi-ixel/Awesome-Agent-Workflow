@@ -47,6 +47,7 @@ export class SessionInteractions {
     private readonly hooks: RuntimeSessionOptions,
     private readonly warn: (message: string) => void,
     workspaceId: string | null,
+    private readonly onPermission?: (callId: string, allowed: boolean) => void,
   ) {
     this.scope = JSON.stringify([pathKey(directory), workspaceId, sessionId]);
     this.replies = unconfirmed.get(transport) ?? new Set();
@@ -119,6 +120,11 @@ export class SessionInteractions {
           ...params,
         });
         if (ok !== true) throw new Error("答复未确认");
+        if (!this.isDisposed && method === "permission.reply") {
+          const callId =
+            asString(asRecord(props.tool)?.callID) ?? asString(props.callID);
+          if (callId) this.onPermission?.(callId, params.reply !== "reject");
+        }
         this.finish(key);
       })
       .catch((error: unknown) => {
