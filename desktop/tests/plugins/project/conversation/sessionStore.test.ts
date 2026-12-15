@@ -6,7 +6,7 @@ import { createChrysDialect } from "../../../../src/plugins/agents/enhancements/
 /**
  * 项目会话投影 store 测试。
  * - 事件折叠：chunk 增量拼接 / 异类封口 / 工具调用合并 / 系统提示；
- * - 摘要：工具输入优先级、结果截断（对齐 wire.py 口径）；
+ * - 摘要：工具输入优先级、结果截断；
  * - 轮次生命周期：sendPrompt / requestCancel / 失败路径，以及
  *   beginTurn / endTurn 公开归约入口（回放脚本走它们）；
  * - 端到端：AcpSession + inMemoryTransport + EchoAgent → attachSession。
@@ -386,7 +386,7 @@ describe("事件折叠：元信息与系统提示", () => {
   });
 });
 
-describe("摘要函数（对照 wire.py）", () => {
+describe("工具输入和结果摘要", () => {
   it("优先取 skill_name / command，最多两个字段", () => {
     const summary = toolInputSummary(
       {
