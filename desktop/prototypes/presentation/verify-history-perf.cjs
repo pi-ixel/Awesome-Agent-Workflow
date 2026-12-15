@@ -162,6 +162,7 @@ async function verifyHistory(frame, info, timings) {
     ),
   );
   checkPerformance(metrics);
+  await require("./verify-zoom.cjs").verifyZoom(frame);
 }
 
 function run() {

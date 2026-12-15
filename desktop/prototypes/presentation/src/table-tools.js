@@ -1851,11 +1851,11 @@ function tableMoveFrame() {
     const vertical = side === "left" || side === "right";
     Object.assign(edge.style, {
       position: "absolute",
-      [side]: "-7px",
+      [side]: "calc(-7 * var(--screen-px))",
       cursor: "move",
       pointerEvents: "auto",
       [vertical ? "height" : "width"]: "100%",
-      [vertical ? "width" : "height"]: "7px",
+      [vertical ? "width" : "height"]: "calc(7 * var(--screen-px))",
       ["border" + side[0].toUpperCase() + side.slice(1)]:
         "1px solid currentColor",
     });
@@ -1879,12 +1879,16 @@ function tableMoveFrame() {
       const finish = () => {
         edge.onpointermove = edge.onpointerup = edge.onpointercancel = null;
       };
+      // 预览和提交都使用页面坐标，避免非 100% 时鼠标和表格分离。
+      const delta = (ev) => [
+        ((ev.clientX - e.clientX) * state.deck.width) / rect.width,
+        ((ev.clientY - e.clientY) * state.deck.height) / rect.height,
+      ];
       const preview = (ev) => {
-        const offset =
-          ev.clientX - e.clientX + "px " + (ev.clientY - e.clientY) + "px";
+        const [dx, dy] = delta(ev);
+        const offset = dx + "px " + dy + "px";
         for (const n of parts) n.style.translate = offset;
-        $("tableFrameControls")?.showFrame([x+(ev.clientX-e.clientX)*state.deck.width/rect.width,
-          y+(ev.clientY-e.clientY)*state.deck.height/rect.height,w,h,0]);
+        $("tableFrameControls")?.showFrame([x + dx, y + dy, w, h, 0]);
       };
       const cancel = () => {
         finish();
@@ -1894,14 +1898,7 @@ function tableMoveFrame() {
       edge.onpointermove = preview;
       edge.onpointercancel = cancel;
       edge.onpointerup = (ev) => {
-        const dx = Math.round(
-          (((ev.clientX - e.clientX) * state.deck.width) / rect.width) *
-            emuPerPixel,
-        );
-        const dy = Math.round(
-          (((ev.clientY - e.clientY) * state.deck.height) / rect.height) *
-            emuPerPixel,
-        );
+        const [dx, dy] = delta(ev).map((px) => Math.round(px * emuPerPixel));
         if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) {
           cancel();
           return selectWholeTable(tableFocus);
@@ -2024,7 +2021,7 @@ function tableMoveFrame() {
       };
       add.style[horizontal ? "left" : "top"] =
         (offset * 100) / (horizontal ? w : h) + "%";
-      add.style[horizontal ? "top" : "left"] = "-17px";
+      add.style[horizontal ? "top" : "left"] = "calc(-17 * var(--screen-px))";
       add.onpointerdown = (e) => {
         e.stopPropagation();
         e.preventDefault();

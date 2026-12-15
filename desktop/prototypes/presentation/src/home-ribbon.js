@@ -1,4 +1,4 @@
-    /* global selectionAnnotationTarget, selectionTools, objectEffects, tableFocus, cellTable, tableSelectionName, tableRangeText, clearTableContents, beginFreeform, inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
+    /* global canvasTextField, selectionAnnotationTarget, selectionTools, objectEffects, tableFocus, cellTable, tableSelectionName, tableRangeText, clearTableContents, beginFreeform, inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
       getComputedStyle, inputs, NodeFilter, objects, page, pendingEdits, pendingNotes, requestAnimationFrame,
       MutationObserver, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
       textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd,
@@ -470,7 +470,7 @@
       properties.append(ribbonIcon("properties"));
       properties.onclick = () => {
         showFormatInspector();
-        $("inspector").focus();
+        if (!document.activeElement.matches(canvasTextField)) $("inspector").focus();
       };
       let draftAnchor;
       const drafts = new Map();
@@ -2227,6 +2227,7 @@
         $("inspectorFrame").append($(id));
       $("closeInspector").onclick = () => {
         setInspectorOpen(false);
+        if (document.activeElement.matches(canvasTextField)) return;
         const trigger = [$("selectionProperties"), $("toggleInspector"), $("canvas")]
           .find((node) => node.getClientRects().length);
         trigger?.focus({ preventScroll: true });

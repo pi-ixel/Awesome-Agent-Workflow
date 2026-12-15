@@ -9902,6 +9902,13 @@ fn build_history_perf_fixtures() -> Result<()> {
                 ([Some(x), Some(y), Some(140.), Some(32.)], false), "用户",
             )?;
         }
+        draft.insert_text_box_with_frame(
+            0, draft.order_version, None, "跨倍率排版 PowerPoint 123 测试文字".into(),
+            ([Some(740.), Some(350.), Some(156.), Some(152.)], false), "用户",
+        )?;
+        for kind in [document::GeometryKind::Triangle, document::GeometryKind::Elbow3] {
+            draft.insert_shape(0, draft.order_version, None, kind.into(), "用户")?;
+        }
         draft.insert_table(0, draft.order_version, None, pptx::TableSpec {
             x: Some(16.), y: Some(350.),
             data: vec![vec!["进度".into(); 6]; 3],

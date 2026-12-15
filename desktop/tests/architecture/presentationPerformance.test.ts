@@ -35,6 +35,9 @@ it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => 
   expect(runner).toContain("state.history.length !== count");
   expect(runner).toContain("getComputedStyle(el)[prop]");
   expect(runner).toContain("checkPerformance(metrics);");
+  expect(runner).toContain(
+    'await require("./verify-zoom.cjs").verifyZoom(frame)',
+  );
   for (const host of ["desktop-editor", "native-presentation"]) {
     const harness = readFileSync(root + "verify-" + host + ".cjs", "utf8");
     expect(harness).toContain("prepareHistory(");
@@ -64,5 +67,50 @@ it("首屏、可编辑、色板、文字高亮和字体色任一超限或缺测�
     { firstPaintMs: NaN },
   ]) {
     expect(() => checkPerformance({ ...normal, ...regression })).toThrow();
+  }
+});
+
+it("缩放使用文稿原始尺寸，不得在拖动结束后重新排版", () => {
+  const root = "prototypes/presentation/";
+  const editor = readFileSync(root + "src/editor.html", "utf8");
+  expect(editor).toMatch(
+    /:is\(#canvas, \.thumb\) > \.sheet\s*\{[^}]*width: var\(--page-width\);[^}]*scale: var\(--view-scale\)/,
+  );
+  expect(editor).toMatch(
+    /#slideshowFrame\s*\{[^}]*width: var\(--page-width\);[^}]*scale:/,
+  );
+  const resize = editor
+    .split("function setLivePaneResize(active) {")[1]
+    ?.split("}")[0];
+  expect(resize).toContain("toggleAttribute");
+  expect(resize).not.toMatch(/paintCanvas|replaceChildren|\.style\./);
+  const zoom = readFileSync(root + "verify-zoom.cjs", "utf8");
+  for (const required of [
+    "getPointAtLength",
+    "range.getBoundingClientRect",
+    "startShow(",
+    "setLivePaneResize(true)",
+    "setLivePaneResize(false)",
+    "checkZoomFrames(result.samples)",
+    "state.rev === rev",
+  ]) {
+    expect(zoom).toContain(required);
+  }
+});
+
+it("连续缩放样本缺失、持续掉帧或发生长停顿时阻断", () => {
+  const { checkZoomFrames } = createRequire(import.meta.url)(
+    "../../prototypes/presentation/verify-zoom.cjs",
+  ) as { checkZoomFrames: (times: number[]) => void };
+  const normal = Array<number>(40).fill(16.7);
+  expect(() => checkZoomFrames(normal)).not.toThrow();
+  for (const times of [
+    [],
+    normal.slice(1),
+    [NaN, ...normal.slice(1)],
+    [201, ...normal.slice(1)],
+    [68, 68, 68, ...normal.slice(3)],
+  ]) {
+    expect(() => checkZoomFrames(times)).toThrow();
   }
 });

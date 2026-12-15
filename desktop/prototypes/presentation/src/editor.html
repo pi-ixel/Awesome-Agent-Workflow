@@ -2298,18 +2298,53 @@
       container-type: inline-size;
       isolation: isolate;
     }
-    #canvas[data-live-resize] {
+    /* 排版只使用文稿尺寸。容器决定显示倍率，不能让倍率参与断行。 */
+    @property --view-scale {
+      syntax: "<number>";
+      inherits: true;
+      initial-value: 1;
+    }
+    #canvas, .thumb {
+      container-type: inline-size;
+    }
+    #canvas {
       position: relative;
       aspect-ratio: var(--canvas-slide-ratio);
       overflow: clip;
       overflow-clip-margin: 12px;
     }
-    #canvas[data-live-resize] > .sheet {
+    :is(#canvas, .thumb) > .sheet {
       position: absolute;
       inset: 0 auto auto 0;
-      width: var(--resize-sheet-width);
+      width: var(--page-width);
+      /* 先在页面上求值，避免子元素的 cqw 改用页面自身作为参照。 */
+      --view-scale: tan(atan2(100cqw, var(--page-width)));
+      scale: var(--view-scale);
       transform-origin: top left;
-      will-change: scale;
+    }
+    #canvas:is([data-live-resize], [data-zooming]) > .sheet {
+      will-change: transform;
+    }
+    #canvas .sheet {
+      --screen-px: calc(1px / max(.001, var(--view-scale)));
+    }
+    #canvas :is(.grip, .connector-handle, .custom-point-handle) {
+      transform-origin: top left;
+      scale: calc(1 / max(.001, var(--view-scale)));
+    }
+    #canvas .transform-controls .rotate { top: calc(-26 * var(--screen-px)); }
+    #canvas [data-table-frame] :is([data-grip], .table-insert-handle) {
+      scale: calc(1 / max(.001, var(--view-scale)));
+    }
+    /* outline-width 会先取整为设备像素，放大后选框容易粗到遮挡内容。 */
+    #canvas .transform-controls {
+      outline: none;
+      box-shadow: 0 0 0 var(--screen-px) #598ad3;
+    }
+    #canvas .transform-controls.cropping { box-shadow: 0 0 0 var(--screen-px) #292929; }
+    #canvas [data-table-frame][data-whole] {
+      outline: none;
+      box-shadow: 0 0 0 calc(2 * var(--screen-px)) currentColor;
     }
     #slideshow[open] {
       position: fixed;
@@ -2332,6 +2367,7 @@
     }
     #slideshowStage {
       display: grid;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
       place-items: center;
       overflow: hidden;
       container-type: size;
@@ -2339,8 +2375,9 @@
     #slideshowFrame {
       position: relative;
       overflow: hidden;
-      width: min(100cqw, calc(100cqh * var(--slide-ratio)));
+      width: var(--page-width);
       aspect-ratio: var(--slide-ratio);
+      scale: tan(atan2(min(100cqw, 100cqh * var(--slide-ratio)), var(--page-width)));
       background: #000;
     }
     #slideshowFrame > .sheet {
@@ -3107,15 +3144,9 @@
     }
     .thumb .sheet {
       position: absolute;
-      inset: 0;
-      height: 100%;
-      width: 100%;
       pointer-events: none;
       margin: 0;
       box-shadow: none;
-    }
-    .thumb .shape {
-      border: 0;
     }
     .reference {
       display: block;
@@ -17656,6 +17687,21 @@
         centerShapeTextBlocks();
       });
     }
+    // DOMRect 包含外层视图变换，scrollHeight、字体和画布绘制使用排版坐标。
+    // 仅在排版内容时同步测量，缩放期间不重排文字或重建描边位图。
+    function measurePageContent(nodes, measure) {
+      const pages = new Set();
+      for (const node of nodes) {
+        const page = node.closest("#slideshowFrame, #canvas > .sheet, .thumb > .sheet");
+        if (page) pages.add(page);
+      }
+      for (const page of pages) page.style.scale = "none";
+      try {
+        measure();
+      } finally {
+        for (const page of pages) page.style.removeProperty("scale");
+      }
+    }
     function measureUntransformedText(frames, measure) {
       const transforms = new Map();
       for (const [frame] of frames) {
@@ -17671,7 +17717,7 @@
         }
       }
       try {
-        measure();
+        measurePageContent(frames.map(([frame]) => frame), measure);
       } finally {
         for (const [node, settings] of transforms)
           for (const [property, value, priority] of settings) node.style.setProperty(property, value, priority);
@@ -18673,6 +18719,7 @@
       const d = state.deck,
         el = document.createElement("div");
       el.className = "sheet";
+      el.style.setProperty("--page-width", d.width + "px");
       el.style.aspectRatio = d.width + "/" + d.height;
       const shadow = slide.background_outer_shadow;
       const glow = slide.background_glow;
@@ -20325,7 +20372,9 @@
                 if (entry) action(() => commit([entry]))();
               }
             };
-            field.onblur = () => {
+            field.onblur = event => {
+              if (document.activeElement === field || (zoomSelection?.field === field &&
+                  (event?.relatedTarget === zoomRange || zoomPicker.contains(event?.relatedTarget)))) return;
               field.oninput = field.onkeydown = field.onblur = field.onpaste = null;
               for (const attr of ["contenteditable", "spellcheck", "role", "aria-label", "data-inline-text"])
                 field.removeAttribute(attr);
@@ -26769,8 +26818,8 @@
     }
     const slideRasterResize = new ResizeObserver(() => {
       if (radarTickLayouts.length || chartLabelLayouts.length ||
-          document.querySelector("canvas.text-outline, [data-chart-pattern]"))
-        requestSlideRasterLayout();
+          document.querySelector("[data-chart-pattern]"))
+        requestChartLayout();
     });
     for (const id of [
       "canvas",
@@ -27079,8 +27128,10 @@
       // 测量字形在本地坐标系的位置。位图随后与父元素一起旋转。
       for (const node of transforms.keys()) node.style.transform = "none";
       try {
-        for (const [i, canvas] of canvases.entries())
-          drawTextOutline(canvas, textOutlines.get(canvas), rotations[i]);
+        measurePageContent(canvases, () => {
+          for (const [i, canvas] of canvases.entries())
+            drawTextOutline(canvas, textOutlines.get(canvas), rotations[i]);
+        });
       } finally {
         for (const [node, [value]] of transforms) node.style.transform = value;
       }
@@ -27898,26 +27949,16 @@
       width ??= $("canvas").firstElementChild?.getBoundingClientRect().width;
       return width && state ? Math.round(width / state.deck.width * 100) : 100;
     }
-    // 侧栏使用实时宽度。幻灯片保留自己的排版坐标，通过单个图层同步缩放。
-    let liveSheetWidth = 0;
     function setLivePaneResize(active) {
+      $("canvas").toggleAttribute("data-live-resize", active);
+    }
+    let zoomEnd;
+    function markCanvasZoom() {
       const canvas = $("canvas");
-      if (active) {
-        if (liveSheetWidth || !canvas.firstElementChild) return;
-        liveSheetWidth = canvas.getBoundingClientRect().width;
-        if (!liveSheetWidth) return;
-        canvas.style.setProperty("--resize-sheet-width", liveSheetWidth + "px");
-        canvas.setAttribute("data-live-resize", "");
-      } else {
-        if (!liveSheetWidth) return;
-        liveSheetWidth = 0;
-        canvas.removeAttribute("data-live-resize");
-        canvas.style.removeProperty("--resize-sheet-width");
-        if (canvas.firstElementChild) canvas.firstElementChild.style.removeProperty("scale");
-      }
-      refreshCanvasZoomControls();
-      paintRulers();
-      requestSlideRasterLayout();
+      canvas.toggleAttribute("data-zooming", true);
+      clearTimeout(zoomEnd);
+      // 连续操作时复用合成图层，停下后以最终倍率清晰绘制。
+      zoomEnd = setTimeout(() => canvas.removeAttribute("data-zooming"), 160);
     }
     let lastZoom;
     let lastFit;
@@ -27951,13 +27992,13 @@
       }
       refreshCanvasZoomControls();
       requestRulers();
-      requestSlideRasterLayout();
     }
     function setCanvasZoom(next, { clientX, clientY } = {}) {
       const workspace = $("canvases");
       const sheet = $("canvas").firstElementChild;
       const old = sheet?.getBoundingClientRect();
       const view = workspace.getBoundingClientRect();
+      markCanvasZoom();
       manualCanvasZoom = next === null ? null : clampCanvasZoom(next);
       updateCanvasZoom();
       if (next === null) {
@@ -27971,6 +28012,38 @@
           bounds.top + (anchorY - old.top) * bounds.height / old.height - anchorY,
         );
       }
+      rememberViewport();
+    }
+    // 记住视口中心在页面中的位置。滚动条消失时浏览器会提前钳制滚动量，
+    // 因此不能在 resize 回调中从已经改变的 scrollLeft 推算旧中心。
+    let viewport;
+    function rememberViewport() {
+      if (manualCanvasZoom === null) {
+        viewport = undefined;
+        return;
+      }
+      const area = $("canvases");
+      const box = $("canvas").getBoundingClientRect();
+      const origin = area.getBoundingClientRect();
+      viewport = {
+        width: area.clientWidth, height: area.clientHeight,
+        left: area.scrollLeft, top: area.scrollTop,
+        x: origin.left + area.clientWidth / 2 - box.left,
+        y: origin.top + area.clientHeight / 2 - box.top,
+      };
+    }
+    function preserveViewport() {
+      const area = $("canvases");
+      if (!viewport || manualCanvasZoom === null ||
+          (viewport.width === area.clientWidth && viewport.height === area.clientHeight)) return;
+      const before = viewport;
+      rememberViewport();
+      area.scrollBy(before.x - viewport.x, before.y - viewport.y);
+      // 保留小数中心，避免每次只拖动一个像素时，滚动取整误差逐帧累加。
+      viewport.x = before.x;
+      viewport.y = before.y;
+      viewport.left = area.scrollLeft;
+      viewport.top = area.scrollTop;
     }
     $("canvases").addEventListener("wheel", (event) => {
       if (!event.ctrlKey && !event.metaKey) return;
@@ -28033,6 +28106,25 @@
       });
     }
     $("toggleRulers").onclick = () => toggleRulers(!$("canvasWorkspace").hasAttribute("data-rulers"));
+    let zoomSelection;
+    const canvasTextField = "[data-inline-text], [data-canvas-text-range]";
+    function rememberZoomSelection() {
+      const field = document.activeElement;
+      if (!field.matches(canvasTextField)) return;
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
+      zoomSelection = { field, anchorNode, anchorOffset, focusNode, focusOffset };
+    }
+    document.addEventListener("mousedown", event => {
+      if (event.button !== 0 || !document.activeElement.matches(canvasTextField) ||
+          !event.target.closest(".canvas-zoom-controls, #toggleThumbnails, #footerInspector, #toggleInspector, #closeInspector, #selectionProperties")) return;
+      // 滑块需要原生的按下和拖动行为，普通按钮则无需转移文字焦点。
+      if (event.target === zoomRange) rememberZoomSelection();
+      else event.preventDefault();
+    });
+    for (const type of ["pointerup", "pointercancel"])
+      window.addEventListener(type, () => {
+        if (zoomSelection && document.activeElement === zoomRange) restoreZoomSelection();
+      });
     zoomRange.oninput = () => {
       updateRangeProgress(zoomRange);
       setCanvasZoom(zoomRange.valueAsNumber);
@@ -28041,12 +28133,31 @@
     $("footerFitCanvas").onclick = () => setCanvasZoom(null);
     $("zoomIn").onclick = () => setCanvasZoom(shownCanvasZoom() + 10);
     zoomPicker.addEventListener("beforetoggle", (event) => {
-      if (event.newState === "open") zoomInput.value = clampCanvasZoom(shownCanvasZoom());
+      if (event.newState !== "open") return;
+      zoomInput.value = clampCanvasZoom(shownCanvasZoom());
+      rememberZoomSelection();
     });
+    zoomPicker.addEventListener("toggle", event => {
+      if (event.newState === "closed") restoreZoomSelection();
+    });
+    function restoreZoomSelection() {
+      if (!zoomSelection) return;
+      const { field, anchorNode, anchorOffset, focusNode, focusOffset } = zoomSelection;
+      zoomSelection = undefined;
+      if (!field.isConnected || !field.matches(canvasTextField)) return;
+      const active = document.activeElement;
+      if (active !== document.body && active !== zoomOptions && active !== zoomRange && active !== field && !zoomPicker.contains(active)) {
+        field.onblur?.();
+        return;
+      }
+      field.focus({ preventScroll: true });
+      if (field.contains(anchorNode) && field.contains(focusNode))
+        getSelection().setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+    }
     function selectCanvasZoom(value) {
       setCanvasZoom(value);
       zoomPicker.hidePopover();
-      zoomOptions.focus({ preventScroll: true });
+      if (!zoomSelection) zoomOptions.focus({ preventScroll: true });
     }
     $("applyZoom").onclick = () => {
       if (zoomInput.reportValidity()) selectCanvasZoom(zoomInput.valueAsNumber);
@@ -28061,17 +28172,18 @@
       preset.onclick = () => selectCanvasZoom(Number(preset.dataset.zoomPreset));
     }
     $("canvases").addEventListener("scroll", () => {
+      if (viewport?.width === panWorkspace.clientWidth && viewport.height === panWorkspace.clientHeight &&
+          (viewport.left !== panWorkspace.scrollLeft || viewport.top !== panWorkspace.scrollTop))
+        rememberViewport();
       requestRulers();
       if ($("canvas").querySelector("[data-chart-pattern]"))
         requestChartLayout();
     }, { passive: true });
     const rulerResize = new ResizeObserver(() => {
+      preserveViewport();
       const canvas = $("canvas");
       const sheet = canvas.firstElementChild;
-      // 拖动时 canvas 与缩放后的幻灯片同宽、同高。先量实际布局，再写入图层缩放，
-      // 避免为计算标尺读回刚写入的 transform。
-      const liveBounds = liveSheetWidth && sheet ? canvas.getBoundingClientRect() : null;
-      const slideBounds = liveBounds ?? sheet?.getBoundingClientRect();
+      const slideBounds = sheet?.getBoundingClientRect();
       // ResizeObserver runs after layout and before paint. Deferring the rulers
       // to the next frame shows the previous origin beside the resized slide.
       if (rulerFrame !== undefined) {
@@ -28080,11 +28192,8 @@
       }
       paintRulers(slideBounds);
       refreshCanvasZoomControls(shownCanvasZoom(slideBounds?.width));
-      if (liveBounds?.width) {
-        const scale = String(liveBounds.width / liveSheetWidth);
-        if (sheet.style.scale !== scale) sheet.style.scale = scale;
-      }
     });
+    rulerResize.observe(panWorkspace);
     rulerResize.observe($("canvasWorkspace"));
     rulerResize.observe($("canvas"));
     toggleRulers(!readOnly);
@@ -28473,10 +28582,10 @@
         stopMedia();
       const el = sheet(slide, !readOnly);
       $("canvas").replaceChildren(el);
+      requestSlideRasterLayout();
       syncDocumentFind();
       tableMoveFrame();
       updateAnimationAddSelection();
-      if (liveSheetWidth) updateLivePaneScale($("canvas").getBoundingClientRect().width);
       updateCanvasZoom();
       paintFreeform(el, slide);
       paintObjectPlacement(el);
@@ -31627,6 +31736,7 @@
       showIndex = index;
       showPrevious = -1;
       showReturnFocus = trigger;
+      $("slideshowFrame").style.setProperty("--page-width", deck.width + "px");
       $("slideshowFrame").style.setProperty("--slide-ratio", deck.width / deck.height);
       $("slideshow").showModal();
       $("slideshowStage").focus({ preventScroll: true });
