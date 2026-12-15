@@ -73,6 +73,29 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
     assert.equal((await read())[0].text, "Alpha0");
     await stablePeers();
   }
+  // 连续切换文字高亮和字体颜色，不应丢失选区、重建整张幻灯片或写回原件。
+  for (const [id, color] of [
+    ["homeHighlight", "#FFFF00"],
+    ["homeColor", "#0070C0"],
+    ["homeHighlight", "#92D050"],
+    ["homeColor", "#C00000"],
+  ]) {
+    await at(id).click();
+    await write(() =>
+      at(id + "Menu")
+        .getByRole("group", { name: "标准色" })
+        .getByRole("button", { name: color, exact: true })
+        .click(),
+    );
+    assert.equal(
+      await at(id).evaluate((el) =>
+        el.style.getPropertyValue("--paint-preview").trim().toUpperCase(),
+      ),
+      color,
+    );
+    await stablePeers();
+  }
+  assert.equal(digest(), initial);
   await tools.screenshot({ path: path.join(work, "float.png") });
   await button("文字垂直对齐").click();
   await write(() =>

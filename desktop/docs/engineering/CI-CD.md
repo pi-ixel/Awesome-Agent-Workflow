@@ -14,6 +14,15 @@
 - Windows 打包从 `ops-sidecar/version.json` 锁定的 OpsCopilot 提交构建运维服务，将远程 PPTX 所需的 SFTP 读取补丁应用于构建副本。产物检查会解包比较安装包、便携包内的运维服务与构建产物的 SHA256。开发时可运行 `npm run ops:fetch` 准备同一版本；已有本地 OpsCopilot Git 检出时可通过 `OPSCOPILOT_REPO` 复用其锁定提交。
 - 流水线不需要本机 iCode 或 AAW 配置；原生测试使用测试子进程。安装后的应用需用户自行配置 ACP agent、AAW 工具及 WebView2。
 
+## PPTX 历史草稿性能门禁
+
+Windows 的 `Check Rust (presentation)` 在 Rust 用例通过后运行 `npm run test:presentation-perf`。在 `desktop` 目录执行同一命令即可复测。脚本在临时目录生成 83 条和 286 条表格编辑记录，草稿至少为 2.3 MB 和 7.5 MB，首页各有 48 个文本框。它使用独立的配置目录和本机 Edge，无需 Office 或用户文稿。
+
+- 启动 Rust 服务并恢复草稿限时 1,800 ms。首屏和编辑就绪各限时 3,000 ms，均包含服务启动时间，扣除测试浏览器自身的启动时间。
+- 交替操作文字高亮、字体颜色各 7 次。打开色板的中位数上限为 85 ms，选色至画布更新后下一帧的中位数上限各为 135 ms，任何一次不得超过 400 ms。
+- 样本缩水、历史未恢复、画布颜色不符、草稿记录缺失、原件哈希改变或耗时超限，均导致任务失败。
+- 原生复测使用 `npm run test:presentation-perf -- <隔离版桌面程序绝对路径> <隔离应用标识> <本机开发站点地址>`，需先启动开发站点并构建带当前 Slides 的隔离版 Desktop。该模式从文件树点击开始计时，服务启动指标包含宿主挂载编辑器的时间。
+
 ## 测速与按授权合入
 
 - 在独立分支运行 `gh workflow run desktop.yml --ref <分支> -f checks_only=true`，仅运行完整检查矩阵，跳过打包。省略参数可测量含安装包的整个过程。手动运行的耗时不能代替真实 PR 从创建到合入的时间。

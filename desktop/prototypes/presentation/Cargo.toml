@@ -10,7 +10,7 @@ roxmltree = "0.20"
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 sha2 = "0.10"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }

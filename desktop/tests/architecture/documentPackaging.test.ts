@@ -207,6 +207,20 @@ it("表格格式回包只续接未冲突的原格文字，失败时先清理外�
   expect(drafts).toContain('$("tableDraftTexts").append(text)');
 });
 
+it("演示文稿批量读取恢复文件，连续改色复用旧批次并原子保存", () => {
+  const draft = readFileSync("prototypes/presentation/src/draft.rs", "utf8");
+  const recovery = readFileSync(
+    "prototypes/presentation/src/draft/recovery.rs",
+    "utf8",
+  );
+  const checkpoint = draft.split("pub fn checkpoint(")[1]?.split("pub fn recover(")[0];
+  expect(draft).toContain("serde_json::from_slice(&fs::read(path)?)");
+  expect(recovery).toContain("serde_json::from_slice(&bytes)");
+  expect(checkpoint).not.toContain("self.history.clone()");
+  expect(checkpoint).toContain("self.encode_history()?");
+  expect(checkpoint).toMatch(/writer\.flush\(\)\?[\s\S]*sync_all\(\)\?[\s\S]*persist\(path\)/);
+});
+
 it("演示文稿按开发构建复用程序，首屏不等待字体枚举", () => {
   const service = readFileSync("src-tauri/src/presentation_service.rs", "utf8");
   const launcher = service

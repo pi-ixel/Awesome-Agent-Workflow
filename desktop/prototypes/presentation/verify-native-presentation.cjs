@@ -22,7 +22,7 @@ function humanFixtureSession(handle) {
   return file;
 }
 
-async function openPerformance(main, browser, iframe, filename, desktopPid) {
+async function openPerformance(main, browser, iframe, filename, desktopPid, history) {
   const frame = iframe.contentFrame();
   const menu = main.getByRole("menuitem", { name: "在演示文稿编辑器打开" });
   const treeitem = main.getByRole("treeitem", { name: filename, exact: true });
@@ -107,6 +107,12 @@ async function openPerformance(main, browser, iframe, filename, desktopPid) {
   }
   try {
     const cold = await open();
+    if (history) {
+      await require("./verify-history-perf.cjs").verifyHistory(frame, history, {
+        serviceMs: cold.mountedMs, firstPaintMs: cold.firstPaintMs, editorReadyMs: cold.editorReadyMs,
+      });
+      return { cold };
+    }
     await tabs.getByRole("tab", { name: filename }).getByRole("button", { name: "关闭 " + filename }).click();
     await expect(iframe).toHaveCount(0);
     await expect.poll(async () =>
@@ -261,6 +267,8 @@ async function run() {
   }
   const digest = () => createHash("sha256").update(fs.readFileSync(sample)).digest("hex");
   const initial = digest();
+  const history = mode === "--history-perf" &&
+    require("./verify-history-perf.cjs").prepareHistory(fixture, sample, path.join(work, "local"));
 
   const portProbe = net.createServer();
   portProbe.listen(0, "127.0.0.1");
@@ -350,8 +358,8 @@ async function run() {
       panels.getState().openTab(project, { id: "files", kind: "files" });
     }, project);
     const iframe = main.locator(`iframe[aria-label="${filename}"]`);
-    if (mode === "--open-perf") {
-      const measurements = await openPerformance(main, browser, iframe, filename, child.pid);
+    if (mode === "--open-perf" || history) {
+      const measurements = await openPerformance(main, browser, iframe, filename, child.pid, history);
       assert.equal(digest(), initial);
       assert.deepEqual(runtimeErrors, []);
       console.log(JSON.stringify({ ...measurements, bytes: fs.statSync(sample).size, sha256: initial }));
