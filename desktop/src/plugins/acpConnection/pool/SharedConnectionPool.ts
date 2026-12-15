@@ -431,7 +431,7 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
       acquireChannel: (options) => this.acquire(config, options),
       prepareSwitch: (factory) => this.prepareSwitch(factory),
       abortSwitch: (revision) => this.abortSwitch(revision),
-      commitSwitch: (revision) => this.commitSwitch(revision),
+      commitSwitch: (revision, publish) => this.commitSwitch(revision, publish),
       // 分区不拥有物理进程，只有根所有者可以退出整支连接队伍。
       shutdown: () => Promise.resolve(),
     };
@@ -531,14 +531,19 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     });
   }
 
-  async commitSwitch(revision: number): Promise<void> {
+  async commitSwitch(revision: number, publish?: () => void): Promise<void> {
     const candidate = this.candidate;
     if (candidate?.revision !== revision)
       throw new Error("ACP switch is not ready or is superseded");
-    await this.ensure(candidate.config);
+    if (publish) {
+      // 保留原会话时不能等待它自己交还最后一个连接。
+      if (!(await this.enqueue(() => this.available(candidate.config, true))))
+        throw new Error("当前连接已满，请释放空闲会话后再切换");
+    } else await this.ensure(candidate.config);
     await this.enqueue(async () => {
       if (this.candidate !== candidate)
         throw new Error("ACP switch superseded");
+      publish?.();
       this.current = candidate.config;
       this.candidate = undefined;
       for (const slot of [...this.slots])

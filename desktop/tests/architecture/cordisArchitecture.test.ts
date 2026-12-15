@@ -762,10 +762,81 @@ function concreteRuntimeAccess(path: string, source: ts.SourceFile) {
   const violations: string[] = [];
   const owner = path.split("/")[2];
   if (!path.startsWith("src/plugins/")) return violations;
+  const viaRuntime = ![
+    "acpRuntime",
+    "agentRuntime",
+    "acpConnection",
+    "codeagentSdk",
+  ].includes(owner ?? "");
+  const portNames = new Set(["acp", "session", "port", "probe"]);
+  const operations = new Set([
+    "initialize",
+    "listSessions",
+    "cancel",
+    "closeSession",
+    "refreshModels",
+    "prepareDraft",
+    "refreshForNewSession",
+    "requestAgentExtension",
+    "newSession",
+    "loadSession",
+    "prompt",
+    "setModel",
+    "setMode",
+    "setConfigOption",
+    "forkSession",
+    "onEvent",
+  ]);
+  const isPort = (node: ts.Node): boolean =>
+    ts.isIdentifier(node)
+      ? portNames.has(node.text)
+      : ts.isPropertyAccessExpression(node) && node.name.text === "session";
   const isSdk =
     owner === "codeagentSdk" ||
     path === "src/plugins/host/adapters/codeagentSdk.ts";
   function visit(node: ts.Node) {
+    if (viaRuntime) {
+      if (
+        ts.isVariableDeclaration(node) &&
+        node.initializer &&
+        isPort(node.initializer)
+      ) {
+        if (ts.isIdentifier(node.name)) portNames.add(node.name.text);
+        if (ts.isObjectBindingPattern(node.name))
+          for (const binding of node.name.elements) {
+            const key = binding.propertyName ?? binding.name;
+            if (ts.isIdentifier(key) && operations.has(key.text))
+              violations.push(`${path} -> ${key.text}`);
+          }
+      }
+      if (
+        ts.isParameter(node) &&
+        node.type &&
+        ts.isTypeReferenceNode(node.type) &&
+        ts.isIdentifier(node.type.typeName) &&
+        node.type.typeName.text === "SessionPort" &&
+        ts.isIdentifier(node.name)
+      )
+        portNames.add(node.name.text);
+      if (
+        ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)
+      ) {
+        const key = ts.isPropertyAccessExpression(node)
+          ? node.name.text
+          : ts.isStringLiteralLike(node.argumentExpression)
+            ? node.argumentExpression.text
+            : undefined;
+        if (key && operations.has(key) && isPort(node.expression))
+          violations.push(`${path} -> ${key}`);
+        if (
+          key === "agentCapabilities" &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === "agentInfo"
+        )
+          violations.push(`${path} -> agentCapabilities`);
+      }
+    }
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
       const key = node.text;
       if (
@@ -795,6 +866,18 @@ function concreteRuntimeAccess(path: string, source: ts.SourceFile) {
 
 it.each([
   "ctx.acpRuntime.protocol.open()",
+  "const another = runtime.session; another.prompt('hello')",
+  "const { loadSession: restore } = port",
+  "const peer = session; peer.initialize()",
+  "const { requestAgentExtension: send } = session",
+  "session.cancel()",
+  "port.prepareDraft?.(cwd, apply)",
+  "probe.closeSession()",
+  "session.listSessions(path)",
+  "function run(current: SessionPort) { current['newSession']('test') }",
+  "if (port.agentInfo?.agentCapabilities.loadSession) proceed()",
+  "session.onEvent(handler)",
+  "acp.setConfigOption('model','x')",
   'type Service = Context["acpConnection"]',
   "const { codeagentSdk } = ctx.host",
   'host.invoke("codeagent_sdk_request", {})',

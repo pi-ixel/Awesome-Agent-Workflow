@@ -1117,3 +1117,80 @@ it("草稿首条斜杠命令只等命令目录，模型目录未返回也能正�
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(onModels).not.toHaveBeenCalled();
 });
+
+it("目录失败与空清单分开，禁止把待确认的命令改作普通提示", async () => {
+  const f = await setup(
+    {},
+    {
+      "command.list": () => {
+        throw new Error("offline");
+      },
+      "provider.list": () => {
+        throw new Error("offline");
+      },
+    },
+  );
+  await f.session.newSession("/p");
+  expect(f.session.catalogState).toEqual({
+    models: "failed",
+    commands: "failed",
+  });
+  await expect(f.session.prompt("/summary abc")).rejects.toMatchObject({
+    outcome: "not_sent",
+  });
+  expect(f.calls("session.promptAsync")).toHaveLength(0);
+  const sent = f.session.prompt("普通消息");
+  await f.sent();
+  f.busy();
+  f.idle();
+  await sent;
+  await f.session.closeSession();
+});
+it("模型刷新失败保留有效选项，旧响应不能覆盖新目录", async () => {
+  let older!: (value: unknown) => void;
+  let calls = 0;
+  const f = await setup(
+    {},
+    {
+      "provider.list": () => {
+        calls++;
+        if (calls === 2)
+          return new Promise((resolve) => {
+            older = resolve;
+          });
+        if (calls === 4) throw new Error("offline");
+        return { all: [{ id: "p", models: { new: {} } }] };
+      },
+    },
+  );
+  await f.session.newSession("/p");
+  const pending = f.session.refreshModels("/p");
+  await f.session.refreshModels("/p");
+  older({ all: [{ id: "p", models: { old: {} } }] });
+  await pending;
+  expect(f.session.models?.availableModels[0]?.modelId).toBe("p/new");
+  await expect(f.session.refreshModels("/p")).rejects.toThrow();
+  expect(f.session.catalogState).toEqual({
+    commands: "ready",
+    models: "failed",
+  });
+  expect(f.session.models?.availableModels[0]?.modelId).toBe("p/new");
+  await f.session.closeSession();
+});
+it("技能与工具按已绑定工作区读取，释放后拒收旧结果", async () => {
+  const f = await setup(
+    {},
+    {
+      "session.get": () => ({ id: "s", directory: "/p", workspaceID: "w" }),
+      "workspaces.skills": () => [{ name: "写作" }],
+      "workspaces.tools": () => [{ id: "files" }, { name: "files" }],
+    },
+  );
+  await f.session.loadSession("s", "/p");
+  expect(await f.session.runtimeCatalog.skills()).toEqual(["写作"]);
+  expect(await f.session.runtimeCatalog.tools()).toEqual(["files"]);
+  expect(f.calls("workspaces.tools")).toEqual([{ workspaceId: "w" }]);
+  const pending = f.session.runtimeCatalog.tools();
+  await f.session.closeSession();
+  await expect(pending).rejects.toThrow("失效");
+});

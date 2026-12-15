@@ -1,3 +1,4 @@
+import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { MessageDisplay } from "../../../shared/messageDisplay.ts";
 import type {
   AssistantMessageItem,
@@ -29,7 +30,6 @@ import {
   type PromptSkillReference,
 } from "../composer/skillReferences.ts";
 import type { QueuedPrompt, SessionHandoff } from "./types.ts";
-import { supportsImagePrompt } from "../../../contracts/agent/content.ts";
 import type { ContentBlock } from "../../../contracts/agent/session.ts";
 import { nonTextContent } from "../../../contracts/agent/content.ts";
 import { parseToolLocations } from "../../../contracts/agent/toolLocations.ts";
@@ -144,7 +144,7 @@ export interface SessionBinding {
    * （新建会话不立即 session/new），首条消息发送前调用一次真正创建
    * 会话；会话已存在时实现必须立即返回。
    */
-  ensureSession?(): Promise<void>;
+  ensureSession?(): Promise<void> | void;
 }
 
 // ---------------------------------------------------------------------------
@@ -2374,28 +2374,20 @@ export function attachSession(
   supportsSteer = false,
   steerAgentId?: string,
 ): () => void {
-  const unsubscribe = acp.onEvent((event) => {
+  const channel = sessionDomains(acp);
+  const unsubscribe = channel.conversation.subscribe((event) => {
     store.getState().handleEvent(event);
   });
   store.setState({
-    supportsFork: acp.supportsFork === true,
-    supportsForkCursor: acp.supportsForkCursor === true,
+    supportsFork: channel.session.canFork,
+    supportsForkCursor: channel.session.canForkCursor,
   });
   store.getState().bindSession({
-    supportsSteer,
     steerAgentId,
     promptUsageBasis,
     usageScope,
     imageOnlyPromptFallback,
-    prompt: (text, beforeDispatch) =>
-      beforeDispatch ? acp.prompt(text, { beforeDispatch }) : acp.prompt(text),
-    promptBlocks: (blocks, beforeDispatch) =>
-      beforeDispatch ? acp.prompt(blocks, { beforeDispatch }) : acp.prompt(blocks),
-    supportsImages: supportsImagePrompt(acp.agentInfo?.agentCapabilities),
-    cancel: () => acp.cancel(),
-    listModels: () => Promise.resolve(acp.models?.availableModels ?? []),
-    setModel: (modelId, options) => acp.setModel(modelId, options),
-    setMode: (modeId) => acp.setMode(modeId),
+    ...channel.binding(supportsSteer),
   });
   store
     .getState()

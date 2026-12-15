@@ -83,6 +83,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     | "busySessionIds"
     | "foregroundSessionSource"
     | "runtimeDebugSnapshot"
+    | "readSessionCatalog"
     | "openSession"
     | "registerSessionTools"
     | "openPluginSession"
@@ -327,6 +328,7 @@ export class DesktopProject {
         },
         foregroundSessionSource: (project) => this.operations.foregroundSessionSource?.(project),
         runtimeDebugSnapshot: this.runtimeDebugSnapshot.bind(this),
+        readSessionCatalog: this.operations.readSessionCatalog,
       },
       conversation: {
         promptSkills: this.operations.promptSkills,

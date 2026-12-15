@@ -1,3 +1,4 @@
+import type { HistoryCheck } from "../../agentRuntime/types.ts";
 import type { AcpRuntimeService } from "../service.ts";
 import type { AcpConnectionInternals } from "../../acpConnection/service.ts";
 import type { AgentsService } from "../../agents/service.ts";
@@ -46,6 +47,9 @@ export class DesktopAcpRuntime {
       shutdown: this.shutdown.bind(this),
     };
   }
+
+  checkHistory = (revision: number, sample: HistoryCheck) =>
+    this.connections.checkHistory(revision, sample);
 
   retireAgent = (id: string) => this.connections.retireAgent(id);
 

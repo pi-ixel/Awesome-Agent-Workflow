@@ -1,4 +1,5 @@
 interface RequestOptions {
+  readonly foregroundPrompt?: boolean;
   readonly background?: boolean;
   readonly signal?: AbortSignal;
   readonly onQueued?: (background: boolean) => void;
@@ -98,8 +99,11 @@ export class RequestScheduler {
       };
       entry.cleanup = () => options.signal?.removeEventListener("abort", abort);
       options.signal?.addEventListener("abort", abort, { once: true });
+      // 前台消息无需排队时，在本次事件内写出。避免界面同步刷新占住下一次微任务。
+      const immediate =
+        options.foregroundPrompt && !entry.background && this.canAdmit(false);
       this.waiting.push(entry);
-      this.drain();
+      this.drain(immediate ? entry : undefined);
       if (this.waiting.includes(entry)) options.onQueued?.(entry.background);
     });
   }
@@ -123,7 +127,7 @@ export class RequestScheduler {
     this.notifyIdle();
   }
 
-  private drain(): void {
+  private drain(immediate?: WaitingRequest): void {
     while (!this.closed && this.running < this.capacity) {
       let index = this.waiting.findIndex((entry) => !entry.background);
       if (index < 0 && this.backgroundRunning === 0)
@@ -135,15 +139,15 @@ export class RequestScheduler {
       entry.cleanup();
       this.running++;
       if (entry.background) this.backgroundRunning++;
-      void Promise.resolve()
-        .then(() => {
-          if (this.closed) throw this.closed;
-          return entry.run();
-        })
-        .then(
-          (value) => this.finish(entry, true, value),
-          (error: unknown) => this.finish(entry, false, error),
-        );
+      const run = async () => {
+        if (entry !== immediate) await Promise.resolve();
+        if (this.closed) throw this.closed;
+        return entry.run();
+      };
+      void run().then(
+        (value) => this.finish(entry, true, value),
+        (error: unknown) => this.finish(entry, false, error),
+      );
     }
   }
 

@@ -2066,6 +2066,12 @@
     },
     "targets": []
   },
+  "shared/ui/SessionInventory.tsx": {
+    "definitions": {
+      "状态与统计": ["SessionInventory"]
+    },
+    "targets": []
+  },
   "shared/ui/SettingsPageParts.tsx": {
     "definitions": {
       "编辑输入": ["IntegerSettingInput"],

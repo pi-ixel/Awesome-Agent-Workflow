@@ -4,7 +4,7 @@
 
 - 箭头指向被依赖或被注册的服务，不表示启动顺序或事件流向。
 - 实线表示必需服务依赖。虚线标签区分启动注入、可选业务接入、UI 注册、界面调用、界面订阅、安装退出调用、关闭参与者注册和导航检查注册。
-- 全图共 **140 条唯一关系**，包括 77 条必需服务依赖，以及 63 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
+- 全图共 **139 条唯一关系**，包括 76 条必需服务依赖，以及 63 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
 - 同一对插件间的不同关系保留为独立边，例如 updates → workbench 的 UI 注册和安装退出调用。
 - UI 和关闭参与者由子模块/装配层注册，不将其变为业务核心的强制依赖。documents → project 的关闭注册与 project → documents 的可选上下文接入，不代表核心服务循环注入。
 - 公共基础依赖逐条绘制，不合并节点、不省略公共连线。通过中间插件形成的间接依赖不新增为直接边。
@@ -68,7 +68,6 @@ flowchart TB
   agents --> host
   agents --> configuration
   agents --> diagnostics
-  agents --> acpConnection
   agents --> agentRuntime
   acpConnection --> host
   acpConnection --> diagnostics
@@ -211,7 +210,7 @@ flowchart TB
 | diagnostics    | host、configuration                                                                                                                                                                                                            | —                                                                                                                        | workbench（帮助菜单）                                                   | —                                                                                      |
 | workbench      | host、configuration                                                                                                                                                                                                            | —                                                                                                                        | —                                                                       | 启动时注入 Diagnostics 日志入口和 Documents、Git、Workflow 的历史布局规则              |
 | agentRuntime | — | — | — | 接收运行实现注册 |
-| agents         | host、configuration、diagnostics、acpConnection、agentRuntime                                                                                                                                                                                | —                                                                                                                        | workbench（Agent 设置、关于页展示项）                                   | project（设置页读取探查路径并请求切换 Agent）                                          |
+| agents         | host、configuration、diagnostics、agentRuntime                                                                                                                                                                                               | —                                                                                                                        | workbench（Agent 设置、关于页展示项）                                   | project（设置页读取探查路径并请求切换 Agent）                                          |
 | acpConnection  | host、diagnostics（提交当前根的 ACP 原文）                                                                                                                                                                                     | —                                                                                                                        | —                                                                       | —                                                                                      |
 | acpRuntime     | acpConnection、agents、diagnostics、agentRuntime                                                                                                                                                                                             | —                                                                                                                        | —                                                                       | agents（注册探查会话工厂）                                                             |
 | codeagentSdk | agentRuntime、agents、host | — | — | — |

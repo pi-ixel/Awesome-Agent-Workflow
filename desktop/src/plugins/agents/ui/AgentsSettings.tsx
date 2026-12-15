@@ -279,19 +279,26 @@ function AgentListCard({
     });
     let result: ConnectionTestResult;
     try {
-      if (mode === "sdk") {
-        const adapter = service.resolve(agentId, mode);
-        if (!adapter || !service.probeRuntime)
-          throw new Error("当前环境没有可用的 SDK 探测服务");
-        const version = await service.probeRuntime(adapter, toolPaths, mode);
-        result = {
-          ok: true,
-          message: `SDK 本机服务与认证通过${version ? " · " + redactText(version) : ""}，未验证模型调用`,
-          stderr: "",
-        };
-      } else {
-        result = await service.testConnection(agentId, toolPaths, setTestStep);
-      }
+      const adapter = service.resolve(agentId, mode);
+      if (!adapter || !service.probeRuntime)
+        throw new Error("当前环境没有可用的探测服务");
+      const report =
+        mode === "sdk"
+          ? await service.probeRuntime(adapter, toolPaths, mode)
+          : await service.probeRuntime(
+              adapter,
+              toolPaths,
+              mode ?? "acp",
+              setTestStep,
+            );
+      result =
+        typeof report === "string"
+          ? {
+              ok: true,
+              message: `SDK 本机服务与认证通过${report ? " · " + redactText(report) : ""}，未验证模型调用`,
+              stderr: "",
+            }
+          : report;
     } catch (error) {
       result = {
         ok: false,
@@ -341,8 +348,8 @@ function AgentListCard({
       <div className="border-b border-line px-0 py-3">
         <p className="text-ui-base font-medium text-ink">会话 Agent</p>
         <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">
-          切换 Agent 将停止当前任务并暂停消息队列。切到 SDK 后，所有 CodeAgent
-          会话都通过 SDK 打开。
+          切换运行方式前请先结束当前任务。所有 CodeAgent
+          会话都使用选中的运行方式。
         </p>
         {workspacePath === null ? (
           <p role="alert" className="mt-1 text-xs text-warn-ink">
@@ -413,7 +420,9 @@ function AgentListCard({
           }}
         >
           <p>
-            当前任务将停止，消息队列将暂停。已保存的历史会话会保留，未完成消息不会自动重发。
+            {switchTarget.mode
+              ? "将核验已有会话。运行中的任务会阻止切换，未完成消息不会自动重发。"
+              : "当前任务将停止，消息队列将暂停。已保存的历史会话会保留，未完成消息不会自动重发。"}
           </p>
           {switchGuard && activeWork !== null && activeWork.length > 0 ? (
             <p>{switchGuard.describe(activeWork)}</p>

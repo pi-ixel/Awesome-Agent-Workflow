@@ -1,3 +1,4 @@
+import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { HostAgentCommands, HostArchiveFiles } from "../../host/types.ts";
 import type {
   ConfigurationRecord,
@@ -54,6 +55,7 @@ export class DesktopAgents implements AgentsService {
   private readonly probes = new Set<ProbeTransportOwner>();
   private probeSessions?: {
     readonly create: AgentProbeSessionFactory;
+    readonly createTransport: AcpConnectionService["createTransport"];
     readonly lifecycle: AbortController;
   };
   private readonly preferences: ReturnType<typeof createAgentConfiguration>;
@@ -78,7 +80,6 @@ export class DesktopAgents implements AgentsService {
   constructor(
     private readonly commands: HostAgentCommands,
     private readonly archives: HostArchiveFiles,
-    private readonly connections: AcpConnectionService,
     scope: ConfigurationScope,
     readLegacy: () => ConfigurationRecord | null,
     private readonly loggerFactory = createLogger,
@@ -280,12 +281,14 @@ export class DesktopAgents implements AgentsService {
     options?: { isolated?: boolean },
   ): Promise<AcpTransport | null> {
     this.lifecycle.signal.throwIfAborted();
+    const factory = this.probeSessions;
+    if (!factory) throw new Error("ACP 连接服务尚未就绪");
     return createAgentTransport(launch, {
       isolated: options?.isolated,
       adapter,
       commands: this.commands,
       signal: this.lifecycle.signal,
-      createTransport: (options) => this.connections.createTransport(options),
+      createTransport: (options) => factory.createTransport(options),
     });
   }
 
@@ -308,10 +311,10 @@ export class DesktopAgents implements AgentsService {
       .scanNativeAgents(this.commands, this.lifecycle.signal);
   }
 
-  registerProbeSessions(create: AgentProbeSessionFactory): () => Promise<void> {
+  registerProbeSessions(create: AgentProbeSessionFactory, createTransport: AcpConnectionService["createTransport"]): () => Promise<void> {
     this.lifecycle.signal.throwIfAborted();
     if (this.probeSessions) throw new Error("Agent 探查会话工厂已注册");
-    const owner = { create, lifecycle: new AbortController() };
+    const owner = { create, createTransport, lifecycle: new AbortController() };
     this.probeSessions = owner;
     return async () => {
       if (this.probeSessions !== owner) return;
@@ -353,6 +356,12 @@ export class DesktopAgents implements AgentsService {
     run: (client: AgentExtensionClient) => Promise<T>,
   ): Promise<T> {
     const adapter = this.resolve(id);
+    if (
+      (this.configurationFor(adapter)?.runtime?.value ?? "acp") !== "acp"
+    )
+      return Promise.reject(
+        new Error("SDK 未提供会话级 MCP 管理，未启动其他连接"),
+      );
     if (!adapter?.mcpManagement)
       return Promise.reject(new Error("此 Agent 暂未提供 MCP 管理"));
     return this.withProbe(async (resources) => {
@@ -370,9 +379,9 @@ export class DesktopAgents implements AgentsService {
       );
       try {
         const session = lease.openSession();
-        const handshake = await session.initialize();
+        const handshake = await sessionDomains(session).connection.initialize();
         await this.afterInitialize(adapter, launch, handshake);
-        const request = session.requestAgentExtension?.bind(session);
+        const request = sessionDomains(session).tools.requestExtension;
         if (!request) throw new Error("当前 ACP 连接不支持扩展请求");
         return await run({
           capabilities: handshake.agentCapabilities,
@@ -472,7 +481,7 @@ export class DesktopAgents implements AgentsService {
             commands: this.commands,
             signal,
             createTransport: (options) =>
-              this.connections.createTransport(options, "diagnostic"),
+              factory.createTransport(options, "diagnostic"),
           });
           const transport = await owned.opening;
           owned.transport = transport ?? undefined;

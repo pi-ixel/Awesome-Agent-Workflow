@@ -1,3 +1,4 @@
+import { interactionDomain } from "../../agentRuntime/service.ts";
 import { asRecord, asString } from "../../../shared/valueGuards.ts";
 import type {
   PermissionOption,
@@ -141,7 +142,7 @@ export class SessionInteractions {
   ): Promise<[string, Data]> {
     const tool = asRecord(props.tool);
     if (kind === "permission") {
-      const result = await this.hooks.onPermissionRequest?.(
+      const result = await interactionDomain(this.hooks).replyPermission?.(
         this.sessionId,
         {
           toolCallId:
@@ -164,7 +165,7 @@ export class SessionInteractions {
       ];
     }
     const list = questions(props.questions);
-    const result = await this.hooks.onQuestion?.(
+    const result = await interactionDomain(this.hooks).answer?.(
       this.sessionId,
       requestId,
       list,

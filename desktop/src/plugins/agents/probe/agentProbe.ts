@@ -1,3 +1,4 @@
+import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
 import type { AgentInitialized } from "../service.ts";
 import type { AcpSessionPort } from "../../acpRuntime/types.ts";
@@ -127,7 +128,7 @@ export async function testAgentConnection(
     stage = "ACP 握手";
     onStep?.(stage);
     signal?.throwIfAborted();
-    const result = await session.initialize();
+    const result = await sessionDomains(session).connection.initialize();
     await options.afterInitialize?.(adapter, launch, result);
     signal?.throwIfAborted();
     outcome = {
@@ -271,9 +272,11 @@ export async function runAgentProbe(
       },
     }, adapter.diagnosticPrivacy);
     const session = (openedSession = lease.openSession());
-    session.onEvent((event) => tallyEvent(run, event));
+    sessionDomains(session).conversation.subscribe((event) =>
+      tallyEvent(run, event),
+    );
     step("握手 initialize");
-    const init = await session.initialize();
+    const init = await sessionDomains(session).connection.initialize();
     await options.afterInitialize?.(adapter, adapter.buildLaunch({ workspacePath: options.cwd, executablePath: options.executablePath }), init);
     protocolVersion = init.protocolVersion;
     agentName = init.agentInfo.name;
@@ -281,7 +284,7 @@ export async function runAgentProbe(
     capabilities = init.agentCapabilities;
 
     step("新建会话 session/new");
-    const created = await session.newSession(options.cwd);
+    const created = await sessionDomains(session).session.create(options.cwd);
     models = created.models ?? null;
     modes = created.modes ?? null;
 
@@ -292,7 +295,7 @@ export async function runAgentProbe(
       // 计划与权限审批；两轮之后仍未出现的对话类能力才是真缺失。
       step("深度对话 · 轮 1/2：轻量回复");
       try {
-        const turn = await session.prompt(DEEP_TURN1_TEXT, {
+        const turn = await sessionDomains(session).conversation.send(DEEP_TURN1_TEXT, {
           timeoutMs: 90_000,
         });
         prompts.push({ status: "ok", stopReason: turn.stopReason });
@@ -305,7 +308,7 @@ export async function runAgentProbe(
       }
       step("深度对话 · 轮 2/2：多步任务（列目录 + 跑命令）");
       try {
-        const turn = await session.prompt(DEEP_TURN2_TEXT, {
+        const turn = await sessionDomains(session).conversation.send(DEEP_TURN2_TEXT, {
           timeoutMs: 120_000,
         });
         prompts.push({ status: "ok", stopReason: turn.stopReason });
@@ -323,7 +326,7 @@ export async function runAgentProbe(
 
     step("列出会话 session/list");
     try {
-      const listed = await session.listSessions(options.cwd);
+      const listed = await sessionDomains(session).session.list(options.cwd);
       listOutcome = { status: "ok", count: listed.sessions.length };
     } catch (error) {
       listOutcome = {
@@ -338,7 +341,7 @@ export async function runAgentProbe(
 
     step("关闭会话");
     try {
-      await session.closeSession();
+      await sessionDomains(session).session.release();
       closeAck = true;
     } catch {
       closeAck = false;

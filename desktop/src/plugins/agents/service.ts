@@ -1,3 +1,4 @@
+import type { AcpConnectionService } from "../acpConnection/service.ts";
 import type { HistoryEvidence } from "../host/types.ts";
 import type { AgentExtensionClient } from "../../contracts/mcp/management.ts";
 import type { AcpTransport } from "../host/types.ts";
@@ -53,7 +54,7 @@ export interface AgentSwitchGuard {
 }
 
 export interface AgentsService {
-  probeRuntime?(adapter: AgentAdapter, toolPaths: object, mode: string): Promise<string>;
+  probeRuntime?(adapter: AgentAdapter, toolPaths: object, mode: string, onStep?: (step: string) => void): Promise<string | ConnectionTestResult>;
   registerInitialized?(listener: AgentInitialized): () => void;
   afterInitialize?: AgentInitialized;
   readonly configuration: ReadonlySnapshot<AgentConfigurationSnapshot>;
@@ -93,7 +94,7 @@ export interface AgentsService {
     sessionId: string,
   ): Promise<void>;
   scan(): Promise<void>;
-  registerProbeSessions(factory: AgentProbeSessionFactory): () => Promise<void>;
+  registerProbeSessions(factory: AgentProbeSessionFactory, createTransport: AcpConnectionService["createTransport"]): () => Promise<void>;
   runMcpExtension<T>(
     id: string,
     toolPaths: object,

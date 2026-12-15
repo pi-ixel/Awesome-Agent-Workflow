@@ -1,3 +1,4 @@
+import { minimalOperations } from "../helpers/limitedRuntime.ts";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { createRuntime } from "../../src/plugins/agentRuntime/core/registry.ts";
@@ -18,10 +19,16 @@ it("接管历史的插件独占恢复、工具能力和后台入口，失败不�
       },
     }) as unknown as RuntimeService;
   const adapter = { id: "example" } as AgentAdapter;
-  runtime.register({ id: "acp", service: service("acp") });
+  runtime.register({
+    id: "acp",
+    isDefault: true,
+    declarations: minimalOperations,
+    service: service("acp"),
+  });
   const off = runtime.register({
     id: "exclusive",
-    handlesAllHistory: true,
+    declarations: minimalOperations,
+
     selected: (id) => id === adapter.id,
     service: service("exclusive"),
   });

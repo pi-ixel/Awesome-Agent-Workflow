@@ -87,9 +87,11 @@ it.each(["Enter", "发送按钮"])(
           open: ready - opened,
           firstCall,
           firstPrompt: times.shift(),
-          nextP95: times.sort((a, b) => a - b)[
-            Math.ceil(times.length * 0.95) - 1
+          count: times.length,
+          nextP50: times.sort((a, b) => a - b)[
+            Math.ceil(times.length * 0.5) - 1
           ],
+          nextP95: times[Math.ceil(times.length * 0.95) - 1],
         }),
       );
     } finally {

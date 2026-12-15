@@ -157,8 +157,14 @@ export function createAgentSwitchProgress(
       if (runtime?.isCurrent?.() === false)
         throw new Error("程序路径已变更，请重新检测并确认切换");
       if (guard) {
-        const work = await guard.activeWork().catch(() => []);
+        const work = runtime
+          ? await guard.activeWork()
+          : await guard.activeWork().catch(() => []);
         if (id !== revision) throw new Error("切换已被后续确认替代");
+        if (runtime && work.length > 0)
+          throw new Error(
+            "请等待任务结束或主动停止后切换运行方式。" + guard.describe(work),
+          );
         if (work.length > 0) await guard.stopAll(work);
         if (id !== revision) throw new Error("切换已被后续确认替代");
       }

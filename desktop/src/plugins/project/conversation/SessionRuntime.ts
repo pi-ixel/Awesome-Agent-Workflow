@@ -1,10 +1,10 @@
+import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { McpServer } from "../../../contracts/agent/session.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
 import { rememberUsageModels, type UsageScope } from "../usage/service.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
-import { supportsImagePrompt } from "../../../contracts/agent/content.ts";
 import type { SessionInfo } from "../../../contracts/agent/session.ts";
 import type { AgentAdapter, AgentLaunch } from "../../agents/types.ts";
 import type { RuntimeResources } from "../../agentRuntime/types.ts";
@@ -114,26 +114,19 @@ export class SessionRuntime {
       selectedModel: () => this.session.models?.currentModelId ?? undefined,
     };
   }
-  bindDraft(ensureSession: () => Promise<void>): void {
+  bindDraft(ensureSession: () => Promise<void> | void): void {
     const session = this.session;
     this.store.getState().bindSession({
       steerAgentId: this.adapter.id,
-      supportsSteer: this.adapter.supportsSteer === true,
       promptUsageBasis: this.adapter.promptUsageBasis ?? this.adapter.turnUsageBasis,
       imageOnlyPromptFallback: this.adapter.imageOnlyPromptFallback,
       usageScope: this.usageScope(),
-      prompt: (text, beforeDispatch) => beforeDispatch ? session.prompt(text, { beforeDispatch }) : session.prompt(text),
-      promptBlocks: (blocks, beforeDispatch) => beforeDispatch ? session.prompt(blocks, { beforeDispatch }) : session.prompt(blocks),
-      supportsImages: supportsImagePrompt(session.agentInfo?.agentCapabilities),
-      cancel: () => session.cancel(),
-      listModels: () => Promise.resolve(session.models?.availableModels ?? []),
-      setModel: (id, options) => session.setModel(id, options),
-      setMode: (id) => session.setMode(id),
-      ensureSession: async () => {
-        await ensureSession();
-        const scope = this.usageScope();
-        if (scope && session.models) rememberUsageModels(scope, session.models.availableModels);
-      },
+      ...sessionDomains(session).binding(this.adapter.supportsSteer===true),
+      ensureSession: () =>
+        ensureSession()?.then(() => {
+          const scope = this.usageScope();
+          if (scope && session.models) rememberUsageModels(scope, session.models.availableModels);
+        }),
     });
   }
 
@@ -314,7 +307,7 @@ export class SessionRuntime {
     const run = async () => {
       try {
         try {
-          this.session.cancel();
+          sessionDomains(this.session).conversation.cancel();
         } catch {
           /* already closed */
         }

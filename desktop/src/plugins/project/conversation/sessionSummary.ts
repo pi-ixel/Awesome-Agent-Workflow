@@ -1,9 +1,10 @@
+import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
 import type { ProjectForegroundStores } from "./foreground.ts";
 
 /** 会话打开后补读上下文，每轮结束时刷新会话级文件摘要。两项读取均不阻塞发送。 */
 export function attachSessionSummary(
-  session: Pick<SessionPort, "sessionId" | "extensions">,
+  session: SessionPort,
   view: ProjectForegroundStores["session"],
   status: ProjectForegroundStores["runtime"],
 ) {
@@ -37,6 +38,8 @@ export function attachSessionSummary(
     const revision = ++generation;
     clear();
     if (!extensions || !id || running) return;
+    const domains = sessionDomains(session).extensions;
+    if (!domains) return;
     const current = () =>
       generation === revision &&
       session.sessionId === id &&
@@ -44,8 +47,8 @@ export function attachSessionSummary(
     // 轮末已有用量事件。打开历史时的补读不可覆盖更晚的用量或下一轮。
     if (changed && extensions.capabilities.context) {
       const usage = status.getState().usage;
-      void extensions
-        .context()
+      void domains.context
+        .inspect()
         .then(({ capacity, used }) => {
           if (
             !current() ||
@@ -69,8 +72,8 @@ export function attachSessionSummary(
         });
     }
     if (extensions.capabilities.diff) {
-      void extensions
-        .diff()
+      void domains.changes
+        .summary()
         .then((changes) => {
           if (!current() || !changes.length) return;
           const files = changes.map(
