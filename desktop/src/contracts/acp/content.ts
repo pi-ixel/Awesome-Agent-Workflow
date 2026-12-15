@@ -3,8 +3,7 @@ export { nonTextContent, supportsImagePrompt } from "../agent/content.ts";
 /**
  * 宽容抽取 chunk 文本。兼容的形状包括：
  * `{type:"text", text}`（标准）、裸字符串、`{ text }`、
- * `[{ content: { text } }]`（嵌套，见 skill-eval 测试夹具）。
- * 对齐 Python wire.py 的 chunk_text 递归。
+ * `[{ content: { text } }]`（递归处理嵌套内容）。
  */
 export function parseChunkText(content: unknown): string {
   if (typeof content === "string") {

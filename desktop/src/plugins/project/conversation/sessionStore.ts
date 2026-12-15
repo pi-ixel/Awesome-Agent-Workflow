@@ -49,7 +49,7 @@ import { emptySession } from "./viewState.ts";
  * - 轮次生命周期：beginTurn / endTurn 是公开的轮次归约入口——sendPrompt
  *   走它们落笔用户消息与收尾，其他调用方（测试、未来的会话回放）同路。
  *
- * 折叠规则（对照 skill-eval 参考实现 session.py 的通知处理）：
+ * 会话通知的折叠规则
  * - agent_message_chunk / agent_thought_chunk 增量拼接为一条流式条目，
  *   出现异类事件（工具调用 / 新轮次）即封口；
  * - tool_call / tool_call_update 按 toolCallId 合并为一张卡片，
@@ -162,7 +162,7 @@ export const stopReasonNotices: Readonly<
 };
 
 // ---------------------------------------------------------------------------
-// 工具输入 / 结果的一行摘要（移植 skill-eval wire.py 的摘要优先级）
+// 工具输入 / 结果的一行摘要
 // ---------------------------------------------------------------------------
 
 /** 输入摘要优先取值的键（skill_name > command > path > …）。 */
@@ -233,7 +233,7 @@ function valueToSummaryText(value: unknown): string {
 /**
  * 工具输入的一行摘要：最多两个字段、优先取标识性键（skill_name、
  * command、path…）、跳过与标题重复的值（chrys 用 command/path 当工具
- * 标题）、单值截断 120 字符。对齐 wire.py 的 tool_input_summary。
+ * 标题）、单值截断 120 字符。
  */
 export function toolInputSummary(rawInput: unknown, title: string): string {
   if (typeof rawInput === "string") {
@@ -272,8 +272,7 @@ export function toolInputSummary(rawInput: unknown, title: string): string {
 
 /**
  * 工具结果的一行摘要（截断 200 字符）。协议层事件携带 rawOutput
- * （chrys 的 bridge.py 在发 content 的同时也发 raw_output），此处对齐
- * wire.py 的 tool_result_summary 的回落口径。
+ * （chrys 的 bridge.py 在发 content 的同时也发 raw_output）。
  */
 export function toolResultSummary(rawOutput: unknown): string {
   if (typeof rawOutput === "string") {

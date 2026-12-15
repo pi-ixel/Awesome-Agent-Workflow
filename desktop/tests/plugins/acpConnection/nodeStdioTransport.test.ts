@@ -3,7 +3,7 @@
 /**
  * Node stdio transport（src/runtime/acpBase/protocol/transport/nodeStdioTransport.ts）：
  * 真实子进程下的行分帧（含半包）、stderr 分离、退出事件、优雅关闭与
- * Windows 进程树终止（对照 Python 参考的 _terminate_process_tree）。
+ * Windows 进程树终止。
  *
  * 半包用例直接覆盖「分帧解析含半包」的端到端路径（子进程分段写出）。
  *

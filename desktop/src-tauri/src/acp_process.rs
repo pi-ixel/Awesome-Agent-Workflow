@@ -9,9 +9,7 @@
 //! - `acp_stdin_write`：写一行（自动补 `\n` 并 flush）；
 //! - `acp_stdin_close`：drop stdin（对端读到 EOF，通常自行退出）；
 //! - `acp_kill_tree`：Windows `taskkill /PID <pid> /T /F`、POSIX
-//!   SIGTERM→宽限→SIGKILL，随后返回最终退出状态——与 TS 侧
-//!   `src/acp/transport/nodeStdioTransport.ts`（及 skill-eval Python 参考的
-//!   `_terminate_process_tree`）同一语义：单杀父进程会留下孤儿子进程。
+//!   SIGTERM→宽限→SIGKILL，随后返回最终退出状态。仅终止父进程会留下孤儿子进程。
 //!
 //! 事件（`app.emit` 广播，前端按句柄过滤）：
 //! - `acp://stdout`：`{ handle, data }`（已按行分帧、剔除行尾 `\r`）；
