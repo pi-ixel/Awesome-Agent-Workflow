@@ -14,13 +14,25 @@ function isCursor(value: unknown): value is string | null {
   return value === null || (typeof value === "string" && value.length > 0);
 }
 
+/** serve 合并同一轮的多个原始条目，片段的 messageID 仍是流事件使用的原始 ID。
+ * 只有片段本身明确属于当前会话时，才能接受不同的来源 ID。 */
+export function partSource(part: Data, rowId: string, sessionID: string) {
+  if (part.sessionID !== undefined && part.sessionID !== sessionID) return null;
+  if (part.messageID === undefined) return rowId;
+  const source = asString(part.messageID);
+  return source && (source === rowId || part.sessionID === sessionID)
+    ? source
+    : null;
+}
+
 function checkMessage(
   value: unknown,
   sessionID: string,
 ): asserts value is Message {
   const entry = asRecord(value);
   const info = asRecord(entry?.info);
-  if (!info || !asString(info.id) || !Array.isArray(entry?.parts))
+  const rowId = asString(info?.id);
+  if (!info || !rowId || !Array.isArray(entry?.parts))
     throw new MessagePageError("消息格式无效");
   if (info.sessionID !== sessionID)
     throw new MessagePageError("消息不属于当前会话");
@@ -30,11 +42,8 @@ function checkMessage(
     const part = asRecord(raw);
     if (!part || !asString(part.id) || !asString(part.type))
       throw new MessagePageError("消息格式无效");
-    if (
-      (part.sessionID !== undefined && part.sessionID !== sessionID) ||
-      (part.messageID !== undefined && part.messageID !== info.id)
-    )
-      throw new MessagePageError("消息片段与当前会话或消息不匹配");
+    if (!partSource(part, rowId, sessionID))
+      throw new MessagePageError("消息片段的会话归属或来源 ID 无效");
   }
 }
 

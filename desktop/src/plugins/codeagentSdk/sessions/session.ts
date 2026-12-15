@@ -50,6 +50,15 @@ type Turn = {
 
 type ModelsReady = (models: NonNullable<SessionPort["models"]>) => void;
 
+function isActiveStatus(status: unknown) {
+  return (
+    status === "busy" ||
+    status === "running" ||
+    status === "retry" ||
+    status === "requires_action"
+  );
+}
+
 export class SdkSession implements SessionPort {
   readonly runtimeId = "sdk";
   readonly acceptsSessionTools = false;
@@ -136,7 +145,22 @@ export class SdkSession implements SessionPort {
   constructor(
     private readonly transport: SdkTransport,
     private readonly options: RuntimeSessionOptions = {},
+    private isCandidate = false,
   ) {}
+
+  /** 直到同步发布选择之前，都不能替正在运行的会话处理审批或提问。 */
+  finishHandoff(publish?: () => void) {
+    if (
+      !this.sessionId ||
+      !this.unsubscribe ||
+      this.isBusy ||
+      this.recovery ||
+      this.isClosed
+    )
+      throw new Error("当前会话仍在运行或连接已中断，请重试");
+    publish?.();
+    this.isCandidate = false;
+  }
 
   get diagnosticScope() {
     return this.options.diagnosticScope;
@@ -825,12 +849,7 @@ export class SdkSession implements SessionPort {
         this.finish(turn.isCancelling ? "cancelled" : "end_turn");
       return;
     }
-    if (
-      status === "busy" ||
-      status === "running" ||
-      status === "retry" ||
-      status === "requires_action"
-    ) {
+    if (isActiveStatus(status)) {
       if (turn?.hasDispatched) turn.isActive = true;
       else this.isBusy = true;
       if (status === "retry")
@@ -960,6 +979,16 @@ export class SdkSession implements SessionPort {
       }
       const props = asRecord(event.properties);
       if (!props || props.sessionID !== sessionID) return;
+      if (
+        this.isCandidate &&
+        (type === "permission.asked" ||
+          type === "permission.updated" ||
+          type === "question.asked")
+      ) {
+        isDisconnected = true;
+        this.isBusy = true;
+        return;
+      }
       const id = asString(event.id);
       if (id) {
         if (this.seen.has(id) || bufferedIds.has(id)) return;
@@ -1050,9 +1079,20 @@ export class SdkSession implements SessionPort {
       );
       for (const id of bufferedIds) this.remember(id);
       bufferedIds.clear();
-      this.interactions?.reconcile("permission", rows(permissions));
-      this.interactions?.reconcile("question", rows(questions));
       const state = asRecord(asRecord(status)?.[sessionID])?.type;
+      const pendingPermissions = rows(permissions);
+      const pendingQuestions = rows(questions);
+      if (
+        this.isCandidate &&
+        (isActiveStatus(state) ||
+          pendingPermissions.some((item) => item.sessionID === sessionID) ||
+          pendingQuestions.some((item) => item.sessionID === sessionID))
+      )
+        throw new Error(
+          "当前会话仍在运行或有待处理的审批、提问，请处理后再切换",
+        );
+      this.interactions?.reconcile("permission", pendingPermissions);
+      this.interactions?.reconcile("question", pendingQuestions);
       const turn = this.turn;
       const last = messages.entries
         .map((entry) => asRecord(entry.info))
@@ -1061,7 +1101,7 @@ export class SdkSession implements SessionPort {
           (info) =>
             info?.role === "assistant" && info.parentID === turn?.messageID,
         );
-      if (state === "busy" || state === "retry") {
+      if (isActiveStatus(state)) {
         if (turn) turn.isActive = true;
         else this.isBusy = true;
       } else if (!turn) this.isBusy = false;
@@ -1073,12 +1113,11 @@ export class SdkSession implements SessionPort {
       if (
         turn &&
         this.turn === turn &&
-        state !== "busy" &&
-        state !== "retry" &&
+        !isActiveStatus(state) &&
         !queue.some(
           (e) =>
             e.type === "session.status" &&
-            ["busy", "retry"].includes(String(asRecord(e.props.status)?.type)),
+            isActiveStatus(asRecord(e.props.status)?.type),
         )
       ) {
         if (turn.isCancelling && turn.isActive) this.finish("cancelled");

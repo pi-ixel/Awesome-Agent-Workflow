@@ -1,12 +1,8 @@
 import { declarations } from "./operations.ts";
-import { MessagePageError, readMessagePage } from "./messagePage.ts";
+import { readMessagePage } from "./messagePage.ts";
 import type { Context } from "cordis";
 import { createLogger } from "../../../shared/logging/logger.ts";
-import {
-  replyTail,
-  verifyReply,
-  type RuntimeProvider,
-} from "../../agentRuntime/service.ts";
+import type { RuntimeProvider } from "../../agentRuntime/service.ts";
 import type {
   RuntimeResources,
   RuntimeSessionOptions,
@@ -38,7 +34,13 @@ export function createSdkProvider(
   let selection: RuntimeResources["selection"];
   let rev = 0;
   let candidate:
-    { rev: number; instance: Instance; isCurrent: () => boolean } | undefined;
+    | {
+        rev: number;
+        instance: Instance;
+        isCurrent: () => boolean;
+        session?: SdkSession;
+      }
+    | undefined;
   let closing: Promise<void> | undefined;
   function check() {
     if (closing) throw new Error("CodeAgent SDK 已关闭");
@@ -96,11 +98,25 @@ export function createSdkProvider(
     return (active ??= connect(path));
   }
 
-  async function open(instance: Instance, options: RuntimeSessionOptions = {}) {
+  async function open(
+    instance: Instance,
+    options: RuntimeSessionOptions = {},
+    revision?: number,
+  ) {
     const connection = await instance.ready;
     check();
-    if (instance !== active) throw new Error("CodeAgent 配置已切换");
-    const session = new SdkSession(connection, options);
+    const pending = candidate;
+    if (
+      revision === undefined
+        ? instance !== active
+        : pending?.rev !== revision ||
+          pending.instance !== instance ||
+          !pending.isCurrent() ||
+          pending.session
+    )
+      throw new Error("CodeAgent 配置已切换");
+    const session = new SdkSession(connection, options, revision !== undefined);
+    if (revision !== undefined && pending) pending.session = session;
     sessions.set(session, instance);
     instance.sessionCount++;
     return session;
@@ -179,11 +195,16 @@ export function createSdkProvider(
         throw e;
       }
     },
+    openCandidate(id, options) {
+      if (candidate?.rev !== id) throw new Error("切换已失效");
+      return open(candidate.instance, options, id);
+    },
     commitSwitch(id, publish) {
       if (!candidate || candidate.rev !== id || !candidate.isCurrent())
         throw new Error("切换已失效");
       const previous = active;
-      publish?.();
+      if (candidate.session) candidate.session.finishHandoff(publish);
+      else publish?.();
       active = candidate.instance;
       candidate = undefined;
       selection = undefined;
@@ -258,13 +279,7 @@ export function createSdkProvider(
     },
     async checkHistory(
       id,
-      {
-        sessionId,
-        cwd: directory,
-        hasMessages,
-        additionalDirectories,
-        replyTail: expected,
-      },
+      { sessionId, cwd: directory, additionalDirectories },
     ) {
       if (additionalDirectories?.length)
         throw new Error("当前运行方式不支持隔离的关联目录");
@@ -280,23 +295,7 @@ export function createSdkProvider(
       )
         throw new Error("原会话身份或目录不一致");
       // 仅读取末页，不能在探测时派发审批、订阅前台事件或创建记录。
-      const { data: tail } = await readMessagePage(transport, {
-        ...params,
-        limit: 10,
-      });
-      if ((hasMessages || expected) && !tail.length)
-        throw new MessagePageError("原会话有消息，但 SDK 返回了空记录");
-      if (expected) {
-        let actual = "";
-        for (const entry of tail) {
-          if (entry.info.role !== "assistant") continue;
-          for (const content of entry.parts) {
-            if (content.type === "text")
-              actual = replyTail(asString(content.text) ?? "", actual);
-          }
-        }
-        verifyReply(expected, actual);
-      }
+      await readMessagePage(transport, { ...params, limit: 10 });
       if (!pending.isCurrent()) throw new Error("切换已失效");
     },
     supports: (id) => id === "codeagent",

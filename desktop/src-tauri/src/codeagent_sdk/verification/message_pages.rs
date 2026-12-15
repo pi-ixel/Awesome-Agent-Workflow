@@ -30,7 +30,12 @@ fn valid_message(row: &Value, session: &str, before: Option<&str>) -> bool {
             part["id"].as_str().is_some_and(|v| !v.is_empty())
                 && part["type"].as_str().is_some_and(|v| !v.is_empty())
                 && part.get("sessionID").is_none_or(|v| v == session)
-                && part.get("messageID").is_none_or(|v| v == id)
+                // 合并回放时游标是外层 ID，片段仍引用同会话的原始条目。
+                && part.get("messageID").is_none_or(|v| {
+                    v.as_str().is_some_and(|source| {
+                        !source.is_empty() && (source == id || part["sessionID"] == session)
+                    })
+                })
         })
 }
 
@@ -101,4 +106,13 @@ fn message_probe_rejects_old_arrays_and_mismatched_parts() {
     assert!(!valid_message(&row, "s", Some("m")));
     row["parts"][0]["messageID"] = json!("other");
     assert!(!valid_message(&row, "s", None));
+    row["parts"][0]["sessionID"] = json!("s");
+    assert!(valid_message(&row, "s", None));
+    row["parts"][0]["sessionID"] = json!("foreign");
+    assert!(!valid_message(&row, "s", None));
+    row["parts"][0]["sessionID"] = json!("s");
+    for invalid in [json!(null), json!(""), json!(1)] {
+        row["parts"][0]["messageID"] = invalid;
+        assert!(!valid_message(&row, "s", None));
+    }
 }

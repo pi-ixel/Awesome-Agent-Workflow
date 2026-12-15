@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { createRuntime } from "../../src/plugins/agentRuntime/core/registry.ts";
 import type { RuntimeService } from "../../src/plugins/agentRuntime/service.ts";
 import type { AgentAdapter } from "../../src/plugins/agents/types.ts";
+import { mergedReply, sdkMessagePage } from "../helpers/sdkMessagePage.ts";
 
 it("接管历史的插件独占恢复、工具能力和后台入口，失败不向原提供方派发", async () => {
   const runtime = createRuntime();
@@ -132,6 +133,59 @@ it("仅消息页使用 data 与 cursor，审批、问答和会话列表仍要求
   await expect(readMessagePage(transport([]), params)).rejects.toThrow(
     "格式不兼容",
   );
+});
+
+it("抽查、分页和重连共用合并消息归属规则，分页 ID 与流式片段 ID 分开", async () => {
+  const { readMessagePage } =
+    await import("../../src/plugins/codeagentSdk/sessions/messagePage.ts");
+  const { readHistory, SessionMessages, coversStream } =
+    await import("../../src/plugins/codeagentSdk/sessions/sessionMessages.ts");
+  const row = mergedReply("s", "outer", "回答");
+  const params = { directory: "/p", sessionID: "s", limit: 10 };
+  const wire = {
+    request: () => Promise.resolve(sdkMessagePage([row])),
+    subscribe: () => {
+      throw new Error("不能订阅");
+    },
+  };
+  const sample = () => readMessagePage(wire, params);
+  const load = () => readHistory(wire, "/p", "s", () => true);
+  const { data } = await sample();
+  const { entries } = await load();
+  expect(entries).toEqual(data);
+  const events: unknown[] = [];
+  const projection = new SessionMessages("s", (event) => events.push(event));
+  projection.history(entries, "replay");
+  projection.history(entries, "replay");
+  expect(
+    events.filter((event) => (event as { text?: string }).text),
+  ).toMatchObject([
+    { messageId: "raw-outer", text: "思考" },
+    { messageId: "outer", text: "回答" },
+  ]);
+  expect(
+    coversStream([], entries, [
+      {
+        type: "message.updated",
+        props: { info: { id: "raw-outer", sessionID: "s", role: "assistant" } },
+      },
+      {
+        type: "message.part.delta",
+        props: { messageID: "raw-outer", partID: "r-outer", delta: "思考" },
+      },
+    ]),
+  ).toBe(true);
+  expect(
+    coversStream([], entries, [
+      {
+        type: "message.part.delta",
+        props: { messageID: "outer", partID: "r-outer", delta: "思考" },
+      },
+    ]),
+  ).toBe(false);
+  row.parts[0]!.sessionID = "other";
+  await expect(sample()).rejects.toThrow("消息片段");
+  await expect(load()).rejects.toThrow("消息片段");
 });
 
 it("SDK 草稿预读仅允许查询模型与命令，不得建立会话或派发消息", async () => {

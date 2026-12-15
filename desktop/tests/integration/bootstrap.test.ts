@@ -230,7 +230,7 @@ describe("Cordis desktop lifecycle", () => {
     expect(routing.selection).toBeUndefined();
     const { protocol } = services.acpRuntime;
     expect(Object.keys(protocol).sort()).toEqual([
-      "abortSwitch", "close", "commitSwitch", "has", "open", "openBackground", "openModelProbe", "prepare", "prepareSwitch",
+      "abortSwitch", "close", "commitSwitch", "has", "open", "openBackground", "openCandidate", "openModelProbe", "prepare", "prepareSwitch",
       "promote", "readProjectHistory", "recover", "release", "restore", "selection", "setSelection",
     ]);
     expect(protocol.selection).toBeUndefined();

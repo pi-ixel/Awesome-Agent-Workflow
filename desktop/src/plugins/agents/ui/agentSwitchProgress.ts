@@ -15,6 +15,7 @@ export const stageNames: Record<Stage, string> = {
   current: "准备当前 Agent 连接",
   target: "启动目标 Agent 并建立连接",
   openQueue: "等待已有会话操作结束",
+  history: "核对并恢复当前会话",
   commit: "切换到目标 Agent",
   dispose: "清理旧会话",
   select: "更新当前 Agent",

@@ -134,7 +134,13 @@ impl Probe<'_> {
             history[5]["info"]["parentID"] == "msg_3"
                 && history[5]["info"]["time"]["completed"].is_u64()
         );
-        assert!(history[5]["parts"][0]["text"] == "断流后完成");
+        let reply = &history[5];
+        assert!(
+            reply["parts"][0]["type"] == "reasoning"
+                && reply["parts"][0]["messageID"] != reply["info"]["id"]
+                && reply["parts"][0]["sessionID"] == id
+                && reply["parts"][1]["text"] == "断流后完成"
+        );
         let older = self.message_page(id, 2, Some("msg_3")).await;
         assert!(older.data[0]["info"]["id"] == "msg_2");
         println!(
