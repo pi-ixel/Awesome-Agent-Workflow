@@ -147,7 +147,7 @@ async function main() {
       return;
     }
     if (mode === "--table-gallery") {
-      await require("./verify-table-gallery.cjs")({frame,page,work,digest,initial,fixture});
+      await require("./verify-table-gallery.cjs")({frame,page,work,digest,initial,fixture,sample});
       console.log(JSON.stringify({work,sample}));
       return;
     }

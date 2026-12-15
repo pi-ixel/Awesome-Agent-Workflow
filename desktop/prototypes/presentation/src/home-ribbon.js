@@ -599,7 +599,10 @@
           const step = 74;
           const shrink = Math.min(2, Math.max(0, Math.ceil((width - available) / step)));
           strip.style.width = (5 - shrink) * step + "px";
-          Array.from(strip.children).forEach((button, i) => { button.hidden = i >= 5 - shrink; });
+          const buttons = Array.from(strip.children);
+          const active = buttons.findIndex(button => button.getAttribute("aria-pressed") === "true");
+          const first = Math.max(0, active - (5 - shrink) + 1);
+          buttons.forEach((button, i) => { button.hidden = i < first || i >= first + 5 - shrink; });
           sizes[index] -= shrink * step;
           width -= shrink * step;
           overflow.style.setProperty("--menu-width","min(355px, var(--editor-viewport-width) - 16px)");

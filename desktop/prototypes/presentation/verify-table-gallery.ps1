@@ -37,5 +37,22 @@ try {
     $custom.Borders.Item(3).Weight = 3
     $doc.SaveAs($file, 24)
 } finally { $doc.Close() }
-node (Join-Path $PSScriptRoot 'verify-desktop-editor.cjs') $file $Edge --table-gallery
+$run = node (Join-Path $PSScriptRoot 'verify-desktop-editor.cjs') $file $Edge --table-gallery
+$run
 if ($LASTEXITCODE) { throw '表格图库与 PowerPoint 对照失败' }
+$result = $run[-1] | ConvertFrom-Json
+# 分别回读另存时和随后保存时的框线，确认连续输入没有丢失。
+foreach ($name in 'queue-copy.pptx', 'gallery.pptx') {
+    $expected = if ($name -eq 'gallery.pptx') { 0x0E31CA } else { 0x895C00 }
+    $doc = $app.Presentations.Open((Join-Path $result.work $name), -1, 0, 0)
+    try {
+        $table = $doc.Slides.Item(1).Shapes.Item(1).Table
+        $line = $table.Cell(1,1).Borders.Item(1)
+        if ($line.ForeColor.RGB -ne $expected -or $line.Weight -ne 3 -or
+            $table.Cell(2,2).Shape.TextFrame.TextRange.Text -ne 'R2 C2beforeafter!' -or
+            $table.Cell(2,3).Shape.TextFrame.TextRange.Text -ne 'R2 C3beforeafter!' -or
+            $table.Cell(2,4).Shape.TextFrame.TextRange.Text -ne 'R2 C4firstsecond') {
+            throw "$name 在 PowerPoint 中回读的边框或连续输入不符"
+        }
+    } finally { $doc.Close() }
+}

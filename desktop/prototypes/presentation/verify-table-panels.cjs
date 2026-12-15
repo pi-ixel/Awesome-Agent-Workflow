@@ -129,6 +129,21 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
     await commit(() => height.press("Enter"));
     await frame.locator("#closeInspector").click();
     await press(cells.first());
+    // 侧栏收起时画布会重新居中。等实际布局稳定，再读首尾格的拖动坐标。
+    await body.evaluate(async () => {
+      const first = document.querySelector("#canvas .table-cell");
+      let last, stable = 0;
+      for (let i = 0; i < 120; i++) {
+        await new Promise(requestAnimationFrame);
+        const box = first.getBoundingClientRect();
+        const rect = JSON.stringify(box);
+        const target = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        stable = rect === last && first.contains(target) ? stable + 1 : 0;
+        if (stable >= 4) return;
+        last = rect;
+      }
+      throw new Error("首格拖动位置未稳定");
+    });
     const a = await cells.first().boundingBox(),
       b = await cells.last().boundingBox();
     const canvas = await frame.locator("#canvas").boundingBox();
@@ -174,9 +189,109 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
       rebuilds,
     });
     await tab("tableDesignTools");
+    // 每次修改都要同时更新画布和缩略图，不能重建 200 个单元格或丢失整表选区。
+    await click(bar, "选择边框颜色");
+    const timing = await body.evaluate(async () => {
+      const canvas = document.getElementById("canvas");
+      const thumbnail = document.querySelector("#pages .thumb .sheet");
+      const first = canvas.querySelector(".table-cell");
+      const miniature = thumbnail.querySelector(".table-cell");
+      const ribbon = document.getElementById("tableDesignTools");
+      const samples = [];
+      for (const property of ["color", "width", "line"]) {
+        const start = performance.now(), before = state.rev;
+        const old = canvas.querySelector(".table-borders");
+        let previewMs;
+        const observer = new MutationObserver(() => {
+          if (!old.isConnected && state.rev === before) previewMs ??= performance.now() - start;
+        });
+        observer.observe(old.parentNode, { childList: true });
+        if (property === "color") {
+          ribbon.querySelector('#tableLineMenu [aria-label="#FFC000"]').click();
+        } else if (property === "width") {
+          const width = ribbon.querySelector(".table-stroke-weight");
+          width.value = "3";
+          width.dispatchEvent(new Event("input"));
+        } else {
+          ribbon.querySelector(".table-edge-split button").click();
+        }
+        await pendingHistory;
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        observer.disconnect();
+        const line = canvas.querySelector(".table-borders path");
+        const small = thumbnail.querySelector(".table-borders path");
+        samples.push({
+          property, previewMs, ms: Math.round(performance.now() - start), delta: state.rev - before,
+          kept: first.isConnected && miniature.isConnected && !old.isConnected,
+          synced: line.getAttribute("stroke") === small.getAttribute("stroke") &&
+            line.getAttribute("stroke-width") === small.getAttribute("stroke-width"),
+          color: line.getAttribute("stroke").toUpperCase(), width: Number(line.getAttribute("stroke-width")),
+        });
+      }
+      return samples;
+    });
+    console.log({ borders: timing });
+    for (const sample of timing) {
+      assert.equal(sample.delta, 1);
+      assert.ok(sample.previewMs < sample.ms, "写入完成前应显示框线预览");
+      assert.ok(sample.kept && sample.synced);
+      assert.equal(sample.color, "#FFC000");
+      if (sample.property !== "color") assert.equal(sample.width, 4);
+    }
+    assert.equal(await selected(), 200);
+    // 模拟预览成功后实际写入被拒，不能遗留临时框线或制造撤销记录。
+    const rejected = await body.evaluate(async () => {
+      const canvas = document.getElementById("canvas");
+      const original = canvas.querySelector(".table-borders");
+      const version = state.rev;
+      const realFetch = window.fetch;
+      let previewed = false;
+      try {
+        window.fetch = (url, options) => {
+          if (url === "/cmd" && JSON.parse(options.body).op === "tableLayout") {
+            previewed = !original.isConnected;
+            return Promise.resolve(new Response(JSON.stringify({error:"写入被拒"}), {status:409}));
+          }
+          return realFetch(url, options);
+        };
+        await tableFocus.apply({kind:"setBorders", mode:"color", color:"#FF0000", area:[1,1,20,10], range:"all"});
+      } catch (error) {
+        return [error.message, previewed, original.isConnected, state.rev === version];
+      } finally {
+        window.fetch = realFetch;
+      }
+    });
+    assert.deepEqual(rejected, ["写入被拒", true, true, true]);
     await commit(() => bar.locator('[data-table-flag="firstRow"]').click());
     await undo();
-    assert.equal(await rev(), before + 2);
+    assert.equal(await rev(), before + timing.length + 2);
+    // 200 格手工边框，点第三款后在原位等待，不能被重排后的悬停预览覆盖。
+    const strip = bar.locator(".table-gallery-strip button:visible");
+    const third = strip.nth(2);
+    const style = await third.getAttribute("data-style-id");
+    const previews = frame.locator("#canvas [data-table-preview]");
+    await third.hover();
+    await previews.first().waitFor();
+    const slot = await third.boundingBox();
+    await commit(() => third.click());
+    await page.mouse.move(slot.x + slot.width / 2 + 1, slot.y + slot.height / 2);
+    assert.equal(await third.getAttribute("data-style-id"), style);
+    await body.evaluate(async () => {
+      for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
+    });
+    assert.equal((await table()).style_id, style);
+    assert.equal(await previews.count(), 0);
+    assert.equal(await selected(), 200);
+    assert.ok(
+      (await table()).rows.flat().every((c) => !c.cell.direct_borders?.length),
+    );
+    await strip.first().hover();
+    await previews.first().waitFor();
+    await bar.locator(".table-gallery-more").hover();
+    assert.equal(await previews.count(), 0);
+    assert.equal((await table()).style_id, style);
+    await undo();
+    assert.equal((await table()).rows[0][0].cell.border_strokes.top.width, 4);
     assert.equal(digest(), initial);
     assert.deepEqual(failures, []);
     return;
@@ -230,6 +345,45 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   });
   assert.match(rejected,/选区已改变/);
   assert.equal(await rev(),firstRev + 12);
+  // 样式和框线已在点击时确定目标，排队中换格不会丢操作，也不把焦点拉回原格。
+  const ordered = await body.evaluate(async () => {
+    const ctx = tableFocus;
+    const area = [2, 2, 1, 1];
+    const writes = [
+      ctx.apply({
+        kind: "setBorders",
+        mode: "range",
+        range: "all",
+        area,
+        color: "#112233",
+        widthPt: 3,
+      }),
+      ctx.apply({
+        kind: "setBorders",
+        mode: "color",
+        range: "all",
+        area,
+        color: "#FF0000",
+      }),
+      ctx.apply({
+        kind: "style",
+        id: "{2D5ABB26-0587-4C30-8999-92F81FD0307C}",
+      }),
+    ];
+    select(ctx.table.rows[2][2]);
+    await Promise.all(writes);
+    return [tableFocus.area.row, tableFocus.area.col, state.rev];
+  });
+  assert.deepEqual(ordered, [3, 3, firstRev + 15]);
+  assert.equal((await table()).borders.length, 0);
+  await undo();
+  assert.equal(
+    (await table()).rows[1][1].cell.border_colors.top[0].toUpperCase(),
+    "#FF0000",
+  );
+  await undo();
+  assert.equal((await table()).rows[1][1].cell.border_strokes.top.width, 4);
+  await undo();
   await press(at(1,1));
   await tab("tableDesignTools");
   await bar.locator('[role="group"][aria-label="边框"]').screenshot({path:path.join(work,"border-controls.png")});

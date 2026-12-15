@@ -1,9 +1,17 @@
-/* global state */
+/* global state, tableFocus, pendingHistory */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-module.exports = async ({ frame, page, work, digest, initial, fixture }) => {
+module.exports = async ({
+  frame,
+  page,
+  work,
+  digest,
+  initial,
+  fixture,
+  sample,
+}) => {
   page.setDefaultTimeout(9000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -200,8 +208,8 @@ module.exports = async ({ frame, page, work, digest, initial, fixture }) => {
     "{D113A9D2-9D6B-4929-AA2D-F23B5EE8CBE7}",
   );
   const custom = (await table()).rows[3][3].cell;
-  assert.equal(custom.fill, "#FF0066");
-  assert.ok(custom.direct_borders.length);
+  assert.ok(!custom.direct_fill && !custom.direct_borders?.length);
+  assert.notEqual(custom.fill, "#FF0066");
   await compare(9);
   await commit(() => page.keyboard.press("Control+z"));
   assert.equal(
@@ -209,10 +217,29 @@ module.exports = async ({ frame, page, work, digest, initial, fixture }) => {
     "{3C2FFA5D-87B4-456A-9821-1D502468CF0F}",
   );
   await compare(2);
+  const restored = (await table()).rows[3][3].cell;
+  assert.equal(restored.fill, "#FF0066");
+  assert.ok(restored.direct_borders.length);
   await cells.first().click();
   if (await cells.locator("[data-inline-text]").count())
     await page.keyboard.press("Escape");
   await frame.locator('[data-tools="tableDesignTools"]').click();
+  // 同款重选也必须重置，预览阶段不修改原表，退出绘制后仍保留选区。
+  await bar.locator('[popovertarget="tablePenMenu"]').click();
+  await bar
+    .locator("#tablePenMenu")
+    .getByRole("button", { name: "绘制边框", exact: true })
+    .click();
+  assert.equal(await frame.locator("#canvas[data-border-pen]").count(), 1);
+  await pressed.hover();
+  await preview.first().waitFor();
+  assert.equal((await table()).rows[3][3].cell.fill, "#FF0066");
+  await commit(() => pressed.click());
+  assert.equal(await frame.locator("#canvas[data-border-pen]").count(), 0);
+  assert.equal(await preview.count(), 0);
+  assert.ok(!(await table()).rows[3][3].cell.direct_fill);
+  await commit(() => page.keyboard.press("Control+z"));
+  assert.equal((await table()).rows[3][3].cell.fill, "#FF0066");
   await more.click();
   await commit(() => menu.locator(".table-gallery-reset").click());
   const clean = (await table()).rows[3][3].cell;
@@ -220,5 +247,145 @@ module.exports = async ({ frame, page, work, digest, initial, fixture }) => {
   await commit(() => page.keyboard.press("Control+z"));
   assert.equal((await table()).rows[3][3].cell.fill, "#FF0066");
   assert.equal(digest(), initial);
+
+  // 仅暂停一次指定请求，其余操作仍通过真实草稿服务。使用显式闸门避开机器速度差异。
+  const hold = async (op, edit, reject = false) => {
+    await body.evaluate(
+      (_, { op, edit, reject }) => {
+        const raw = window.fetch;
+        window.fetch = async (url, init) => {
+          if (url !== "/cmd" || JSON.parse(init.body).op !== op)
+            return raw(url, init);
+          window.fetch = raw;
+          await new Promise((resolve) => {
+            window.resumeWrite = resolve;
+          });
+          if (reject)
+            return new Response(JSON.stringify({ error: "拒绝框线写入" }), {
+              status: 409,
+            });
+          return raw(url, init);
+        };
+        window.tableWrite = tableFocus.apply(edit).then(
+          () => "",
+          (e) => e.message,
+        );
+      },
+      { op, edit, reject },
+    );
+    await wait(() => body.evaluate(() => !!window.resumeWrite));
+  };
+  const resume = () =>
+    body.evaluate(() => {
+      window.resumeWrite();
+      delete window.resumeWrite;
+      return window.tableWrite;
+    });
+  const border = {
+    kind: "setBorders",
+    area: [1, 1, 1, 1],
+    range: "all",
+    mode: "paint",
+    color: "#CA310E",
+    widthPt: 3,
+  };
+  const lines = frame.locator("#canvas .table-borders path");
+  const strokes = () =>
+    lines.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("stroke")));
+  const originalStrokes = await strokes();
+  const beforeFailure = await rev();
+  await hold("tableLayout", border, true);
+  assert.ok((await strokes()).includes(border.color));
+  await strip.locator("button:visible").first().hover();
+  await preview.first().waitFor();
+  await body.evaluate(() => document.getElementById("save").click());
+  assert.match(await resume(), /拒绝框线写入/);
+  await more.hover();
+  assert.equal(await preview.count(), 0);
+  assert.deepEqual(await strokes(), originalStrokes);
+  assert.equal(await rev(), beforeFailure);
+  assert.equal(digest(), initial);
+
+  // 在框线预览和整表重绘期间换格打字，回包后仍能在原光标处继续编辑。
+  const style = await strip
+    .locator("button:visible")
+    .nth(2)
+    .getAttribute("data-style-id");
+  for (const [op, edit, index] of [
+    ["previewTableBorders", border, 5],
+    ["tableLayout", { kind: "style", id: style }, 6],
+  ]) {
+    await hold(op, edit);
+    await cells.nth(index).click();
+    const input = cells.nth(index).locator("[data-inline-text]");
+    await input.waitFor();
+    await page.keyboard.press("End");
+    await page.keyboard.type("before!");
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await resume(), "");
+    assert.ok(await input.evaluate((el) => el === document.activeElement));
+    await page.keyboard.type("after");
+    assert.match(await input.textContent(), /beforeafter!$/);
+    assert.equal(await frame.locator("#tableDraftTexts textarea").count(), 0);
+    await page.keyboard.press("Tab");
+  }
+
+  // 同一格旧文字正在提交时继续键入，不能由旧响应删除新输入。
+  await cells.nth(7).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("first");
+  await hold("set", border);
+  await page.keyboard.type("second");
+  assert.equal(await resume(), "");
+  assert.match(
+    await cells.nth(7).locator("[data-inline-text]").textContent(),
+    /firstsecond$/,
+  );
+  await page.keyboard.press("Tab");
+
+  // 另存和原件保存都必须等待先前的框线，解包核对实际落盘结果。
+  const copy = path.join(work, "queue-copy.pptx");
+  await page.evaluate((destination) => {
+    function choose(event) {
+      if (event.data?.kind !== "aaw:presentation:save-copy-path") return;
+      window.removeEventListener("message", choose);
+      event.source.postMessage(
+        {
+          id: event.data.id,
+          kind: event.data.kind + "-result",
+          ok: true,
+          destination,
+        },
+        event.origin,
+      );
+    }
+    window.addEventListener("message", choose);
+  }, copy);
+  for (const [button, file, color] of [
+    ["saveCopy", copy, "#005C89"],
+    ["save", sample, border.color],
+  ]) {
+    await hold(button === "save" ? "previewTableBorders" : "tableLayout", {
+      ...border,
+      color,
+    });
+    await body.evaluate((_, id) => {
+      window.priorWrite = pendingHistory;
+      document.getElementById(id).click();
+    }, button);
+    await wait(() => body.evaluate(() => pendingHistory !== window.priorWrite));
+    assert.equal(digest(), initial);
+    assert.equal(await resume(), "");
+    await body.evaluate(() => pendingHistory);
+    const xml = Buffer.from(
+      require("fflate").unzipSync(fs.readFileSync(file))[
+        "ppt/slides/slide1.xml"
+      ],
+    ).toString();
+    assert.ok(xml.includes(color.slice(1)), button + " 漏掉框线");
+    assert.equal(xml.match(/beforeafter!/g)?.length, 2, button + " 漏掉输入");
+    assert.match(xml, /firstsecond/);
+  }
+  assert.equal(await body.evaluate(() => state.dirty), false);
   assert.deepEqual(errors, []);
 };

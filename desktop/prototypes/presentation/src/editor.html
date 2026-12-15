@@ -20208,7 +20208,7 @@
             field.oninput = () => {
               edited = true;
               if (source) {
-                stageRunText(s.id, paragraph, run, source.text, version, field.textContent);
+                stageRunText(s.id, paragraph, run, source.text, runInputs.get(key)?.version ?? version, field.textContent);
                 const sidebar = [...$("runEditor").querySelectorAll("[data-run-key]")]
                   .find((node) => node.dataset.runKey === key);
                 if (sidebar) sidebar.value = field.textContent;
@@ -22013,6 +22013,24 @@
       scheduleSelectionTools();
       return true;
     }
+    // 只临时替换正在看的框线层。保存状态、撤销和版本始终等正式命令返回后才更新。
+    async function previewTableBorders(context, payload) {
+      const {table} = context;
+      const sheet = $("canvas").firstElementChild;
+      const lines = [...sheet.querySelectorAll('[data-table-lines="' + CSS.escape(table.id) + '"]')];
+      if (!lines.length || lines[0].closest(".grouped-table")) return;
+      const {borders} = await cmd({...payload, op: "previewTableBorders"});
+      if (!lines[0].isConnected || tableFocus !== context) return;
+      const {layer} = tableBorders({...table, borders}, state.deck, true, 0);
+      const preview = replaceTableLines(table, lines, layer);
+      return () => {
+        if (!preview[0].isConnected) return;
+        preview[0].before(...lines);
+        preview.forEach(node => node.remove());
+      };
+    }
+    // 同一表格只在连续的样式和边线写入之间传递版本，撤销、删除或结构变化自动断开。
+    const tableFormatTargets = new WeakMap();
     function editTable(cell, selection) {
       const editor = $("tableEditor");
       editor.replaceChildren();
@@ -22025,22 +22043,64 @@
       const commitTableEdits = (deferRender = false) => commit(
         pendingEdits().filter(entry => tableGrid(table).positions.has(entry.object)), deferRender,
       );
-      const transaction = (request, offset = [0,0], keep = true, send = cmd) => queueHistory(async () => {
-        // 只有本次格式提交引起的重选继承令牌。用户换格、撤销、结构变化都中断队列。
-        const current = tableFocus;
-        if (current?.selectionToken !== context.selectionToken) throw new Error("选区已改变，请重新选择单元格");
+      const transaction = (request, offset = [0,0], keep = true, send = cmd, target = null) => queueHistory(async () => {
+        // 已确定边线坐标或整表样式的命令按点击时的表格执行，其他操作仍须保持选区。
+        let current = tableFocus;
+        if (current?.selectionToken !== context.selectionToken) {
+          const original = target && state.deck.slides.find(s => s.id === target.slide)?.tables.find(t => t.id === table.id);
+          if (!original || original.structure_version !== target.version)
+            throw new Error("选区已改变，请重新选择单元格");
+          current = {table: original};
+        }
+        current.clearStylePreview?.();
         if (tableLocked(current.table)) throw new Error("当前表格只读");
+        const prior = state;
         await commitTableEdits(true);
-        if (current !== tableFocus) throw new Error("选区已改变，请重新选择单元格");
+        if (!target && current !== tableFocus) throw new Error("选区已改变，请重新选择单元格");
         const payload = request(current);
         if (!payload) return;
-        const result = await send(payload);
+        const bordersOnly = desktopEditing && current === tableFocus && payload.op === "tableLayout" &&
+          payload.edit.kind === "setBorders" && prior === state && !inputs.size && !runInputs.size;
+        const restore = bordersOnly && await previewTableBorders(current, payload);
+        let result;
+        try {
+          if (tableLocked(current.table)) throw new Error("当前表格只读");
+          result = await send(payload);
+        } finally {
+          // 样式预览会暂时移走框线层，写入被拒绝时也要先让原节点归位。
+          tableFocus?.clearStylePreview?.();
+          if (restore) restore();
+        }
         const focused = tableFocus;
-        receive(result);
+        const isFormatting = payload.op === "tableLayout" && result.rev === state.rev + 1 &&
+          (payload.edit.edits ?? [payload.edit]).every(edit =>
+            ["setBorders", "style", "clearStyleOverrides", "styleFlags", "setCellFill",
+             "setBorderPaint", "setBorderStroke", "setBorderGradient", "margins"].includes(edit.kind));
+        const field = document.activeElement;
+        const caret = isFormatting && field?.hasAttribute("data-inline-text")
+          ? { id: selected, paragraph: field.dataset.paragraph, run: field.dataset.run, ...inlineRange(field) }
+          : null;
+        receive(result, isFormatting ? payload.object : null);
+        if (target && result === state) {
+          const changed = state.deck.slides.find(s => s.id === target.slide)?.tables.find(t => t.id === table.id);
+          if (changed) {
+            target.version = changed.structure_version;
+            tableFormatTargets.set(changed, target);
+          }
+        }
         // 请求在途时用户可以换格。只刷新当前选区，不能抢回已离开的表格。
-        if (!focused) { render(); return; }
+        if (!focused) { render(); restoreTableCaret(caret); return; }
         const updated = state.deck.slides[page].tables.find(item => item.id === focused.table.id);
         if (!updated) { clearSelection(); render(); return; }
+        if (bordersOnly && focused.table.id === payload.object && focused === tableFocus &&
+            prior.deck === thumbnailDeck && result === state && result.rev === prior.rev + 1 &&
+            !focused.cell.paragraphs &&
+            refreshTableLines(focused, updated)) {
+          thumbnailDeck = state.deck;
+          expected = inputs.get(focused.cell.id)?.version ?? focused.cell.version;
+          syncEditingAvailability();
+          return;
+        }
         const [y,x] = cellPosition(focused.table, focused.cell);
         const [dy,dx] = focused === current ? offset : [0,0];
         const anchor = tableGrid(updated).owners[Math.min(y + dy, updated.rows.length - 1)]
@@ -22054,13 +22114,22 @@
             tableTabs(tableFocus);
           }
         }
-        if (keep && tableFocus) tableFocus.selectionToken = focused.selectionToken;
         render();
+        restoreTableCaret(caret);
+        if (keep && tableFocus) tableFocus.selectionToken = focused.selectionToken;
       });
-      const apply = (edit,offset) => transaction(current => {
-        const op = typeof edit === "function" ? edit(current) : edit;
-        return op && {op: "tableLayout", object: table.id, version: current.table.structure_version, edit: op};
-      },offset,!(edit.edits ?? [edit]).some(e=>/^(insert|delete|divide|merge|split)/.test(e.kind)));
+      const apply = (edit,offset) => {
+        const edits = edit.edits ?? [edit];
+        let target;
+        if (tableFocus === context && edits.every(e => ["style","clearStyleOverrides","setBorders"].includes(e.kind))) {
+          target = tableFormatTargets.get(table) ?? {slide: state.deck.slides[page].id, version: table.structure_version};
+          tableFormatTargets.set(table, target);
+        }
+        return transaction(current => {
+          const op = typeof edit === "function" ? edit(current) : edit;
+          return op && {op: "tableLayout", object: table.id, version: current.table.structure_version, edit: op};
+        },offset,!edits.some(e=>/^(insert|delete|divide|merge|split)/.test(e.kind)),cmd,target);
+      };
       const area = selection ?? { row:row+1,col:col+1,rows:cell.cell.row_span,cols:cell.cell.col_span };
       const context = {
         table,cell,apply,selection,area,selectionToken: Symbol(),
@@ -22309,8 +22378,8 @@
       const refreshBorder = () => {
         editor.dataset.gradientSide = sides.value;
         fields.replaceChildren();
-        const gradient = gradients[sides.value];
-        const existing = colors[sides.value];
+        const gradient = cell.cell.border_gradients?.[sides.value];
+        const existing = cell.cell.border_colors?.[sides.value];
         const first = gradient?.stops[0];
         const [color, opacity] = existing ?? [first?.color ?? "#B7C6D8", first?.opacity ?? 1];
         const solid = document.createElement("fieldset");
@@ -22404,6 +22473,7 @@
           fields.append(create);
         }
       };
+      context.refreshBorderFields = refreshBorder;
       sides.onchange = refreshBorder;
       details.append(summary, sides, fields);
       quick.append(details);
@@ -27545,6 +27615,16 @@
       await change({ op: "formatRange", ...request, style });
       return offset + end;
     }
+    function restoreTableCaret(caret) {
+      if (!caret || selected !== caret.id) return;
+      const shape = $("canvas").querySelector('[data-object-id="' + CSS.escape(caret.id) + '"]');
+      const target = caret.run == null ? shape : shape?.querySelector(
+        '[data-editable-run][data-paragraph="' + caret.paragraph + '"][data-run="' + caret.run + '"]',
+      );
+      target?.dispatchEvent(new CustomEvent("aaw:edit-slide-text", { bubbles: true, detail: caret.start }));
+      const field = document.activeElement;
+      if (field?.hasAttribute("data-inline-text")) selectInlineText(field, caret.start, caret.end);
+    }
     function restoreInlineCaret(id, paragraph, offset) {
       const shape = $("canvas").querySelector(`[data-object-id="${CSS.escape(id)}"]`);
       if (!shape) return;
@@ -28849,7 +28929,12 @@
     function queueHistory(run) {
       const task = (pendingHistory ?? Promise.resolve()).then(run);
       pendingHistory = task;
-      const release = () => { if (pendingHistory === task) pendingHistory = null; };
+      updateSaveButton();
+      const release = () => {
+        if (pendingHistory !== task) return;
+        pendingHistory = null;
+        updateSaveButton();
+      };
       task.then(release, release);
       return task;
     }
@@ -29033,7 +29118,7 @@
     }
     function updateSaveButton() {
       const dirty = state.dirty || pendingEdits().length > 0 || pendingNotes().length > 0;
-      $("save").disabled = agentEditing || (!dirty && !draftConflicts.length);
+      $("save").disabled = agentEditing || (!pendingHistory && !dirty && !draftConflicts.length);
       if (desktopEditing) $("discardDraft").disabled = agentEditing || !dirty;
       if (desktopEditing && reportedDirty !== dirty) {
         reportedDirty = dirty;
@@ -33801,8 +33886,30 @@
       renderThumbnails(d);
       paintCanvas();
     }
-    function retainTableDrafts(next) {
-      if (!state || !inputs.size) return false;
+    // 本地格式命令会一起递增单元格与文字版本。只有同一格、同一原文才可续写。
+    function retainTableDrafts(next, formattedTableId) {
+      if (!state || (!inputs.size && !runInputs.size)) return false;
+      const retained = new Set();
+      if (formattedTableId) {
+        const find = snapshot => snapshot.deck.slides.flatMap(slide => slide.tables)
+          .find(table => table.id === formattedTableId);
+        const before = find(state), after = find(next);
+        if (before && after) {
+          for (const entry of [...inputs.values(), ...runInputs.values()]) {
+            const pos = tableGrid(before).positions.get(entry.object);
+            if (!pos) continue;
+            const [y, x, oldCell] = pos;
+            const cell = after.rows[y]?.[x];
+            if (cell?.id !== oldCell.id || cell.cell.covered) continue;
+            const part = entry.property?.runText;
+            const value = item => part ? item.paragraphs?.[part.paragraph]?.runs[part.run] : item;
+            const old = value(oldCell), current = value(cell);
+            if (!old || !current || old.version !== entry.version || old.text !== current.text) continue;
+            entry.version = current.version;
+            retained.add(entry);
+          }
+        }
+      }
       let retarget = false;
       const versions = new Map(
         next.deck.slides.flatMap((slide) =>
@@ -33822,7 +33929,7 @@
       );
       for (const [id, entry] of inputs) {
         const split = id.indexOf("/cell[");
-        if (split < 0 || !moved.has(id.slice(0, split))) continue;
+        if (retained.has(entry) || split < 0 || !moved.has(id.slice(0, split))) continue;
         const text = document.createElement("textarea");
         text.readOnly = true;
         text.value = entry.text;
@@ -33835,14 +33942,14 @@
       }
       return retarget;
     }
-    function receive(next) {
+    function receive(next, formattedTableId = null) {
       if (state && next.rev < state.rev) return;
       if (next.draftConflicts) {
         draftConflicts = next.draftConflicts;
         $("draftConflictBanner").hidden = !draftConflicts.length;
       }
       const id = state?.deck.slides[page].id;
-      const retarget = retainTableDrafts(next);
+      const retarget = retainTableDrafts(next, formattedTableId);
       state = next;
       if (id) {
         const index = next.deck.slides.findIndex((s) => s.id === id);
@@ -36170,15 +36277,18 @@
     );
     async function commit(entries, deferRender = false) {
       if (!entries.length) return;
-      receive(await cmd({ op: "set", changes: entries }));
-      entries.forEach((e) => {
-        if (e.property?.runText) {
-          const { paragraph, run } = e.property.runText;
-          runInputs.delete(runKey(e.object, paragraph, run));
-        } else {
-          inputs.delete(e.object);
-        }
-      });
+      const result = await cmd({ op: "set", changes: entries });
+      // 只消费实际送出的输入。等待提交期间继续键入的内容基于刚确认的文字版本。
+      for (const entry of entries) {
+        const part = entry.property?.runText;
+        const drafts = part ? runInputs : inputs;
+        const key = part ? runKey(entry.object, part.paragraph, part.run) : entry.object;
+        const pending = drafts.get(key);
+        if (pending === entry) drafts.delete(key);
+        else if (pending && pending.version === entry.version) pending.version = result.rev;
+        if (!part && selected === entry.object && expected === entry.version) expected = result.rev;
+      }
+      receive(result);
       if (deferRender) return;
       render();
       const s = objects(state.deck.slides[page]).find((o) => o.id === selected);
@@ -36285,10 +36395,16 @@
         restoreConflict.disabled = conflictSelect.disabled = false;
       }
     };
+    // 保存也占用同一队列，前一条编辑失败时不写出部分结果。
+    function saveDocument(request) {
+      return queueHistory(async () => {
+        await commitNotes(pendingNotes());
+        await commit(pendingEdits());
+        await change({ ...request, ...await measureAutoFitForSave() });
+      });
+    }
     const savePresentation = action(async () => {
-      await commitNotes(pendingNotes());
-      await commit(pendingEdits());
-      await change({ op: "save", ...await measureAutoFitForSave() });
+      await saveDocument({ op: "save" });
       if (state.draftConflictNotice) $("notice").textContent = state.draftConflictNotice;
     });
     $("save").onclick = () => {
@@ -36306,9 +36422,7 @@
         try {
           const result = await requestDesktop("save-copy-path", {}, "无法选择另存路径", null);
           if (typeof result.destination !== "string") return;
-          await commitNotes(pendingNotes());
-          await commit(pendingEdits());
-          await change({ op: "saveCopy", path: result.destination, ...await measureAutoFitForSave() });
+          await saveDocument({ op: "saveCopy", path: result.destination });
           $("notice").textContent = "已另存副本";
         } finally {
           saveCopy.disabled = false;
@@ -36585,7 +36699,7 @@
           syncEditingAvailability();
         }
         if (
-          !s.unchanged &&
+          !pendingHistory && !s.unchanged &&
           (!state || s.rev !== state.rev || s.dirty !== state.dirty)
         ) {
           if (document.activeElement?.hasAttribute("data-inline-text")) return;
