@@ -69,6 +69,10 @@
         "Microsoft YaHei",
         sans-serif;
     }
+    /* 脚本到达前先不排版旧工具栏和属性页，避免整棵编辑器在挂载时重复布局。 */
+    main[inert]:not([data-mounted]) {
+      display: none;
+    }
     main {
       height: 100dvh;
       display: grid;
@@ -5186,6 +5190,7 @@
     let reportedDirty;
     const $ = (id) => document.getElementById(id);
     const editorRoot = document.querySelector("main");
+    editorRoot.dataset.mounted = "";
     if (desktopOrigin !== null) {
       editorRoot.setAttribute("data-desktop-editor", "");
       window.addEventListener("message", (event) => {

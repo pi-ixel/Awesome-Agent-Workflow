@@ -42,6 +42,11 @@ function prepareHistory(fixture, sample, profile) {
 // 在页面脚本执行前监听。首张幻灯片绘制两帧后核验真实对象和编辑状态，
 // 记录页面时间戳，避免把自动化协议的轮询时间计入，也不能拿空白容器充当首屏。
 function observeOpening() {
+  const tasks = [];
+  const observer = new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) tasks.push([e.startTime, e.duration]);
+  });
+  observer.observe({ type: "longtask" });
   window.addEventListener(
     "aaw:first-slide",
     () => {
@@ -82,7 +87,9 @@ function observeOpening() {
         !document.querySelector("#homeHighlight:enabled")
       )
         return;
+      observer.disconnect();
       window.presentationOpening = {
+        tasks,
         firstPaintAt,
         editorReadyAt: performance.timeOrigin + performance.now(),
       };
@@ -314,7 +321,19 @@ async function verifyHistory(frame, info, timings) {
   const saved = JSON.parse(fs.readFileSync(checkpoint, "utf8"));
   assert.equal(saved.rev, count + 14, "改色版本必须连续");
   assert.equal(saved.history.length, count + 14, "每次选色必须完成草稿落盘");
-  const metrics = { count, bytes, ...timings, ...measurements };
+  const phases = await frame.locator("#canvas").evaluate(() => {
+    const nav = performance.getEntriesByType("navigation")[0];
+    const read = performance.getEntriesByType("resource").find((r) => r.name.endsWith("/cmd"));
+    return {
+      tasks: window.presentationOpening.tasks,
+      navigationMs: nav.responseStart,
+      htmlMs: nav.responseEnd,
+      readMs: read?.responseEnd,
+      domReadyMs: nav.domContentLoadedEventEnd,
+      framePaintMs: window.presentationOpening.firstPaintAt - performance.timeOrigin,
+    };
+  });
+  const metrics = { count, bytes, ...timings, phases, ...measurements };
   console.log(
     JSON.stringify(metrics, (_, v) =>
       typeof v === "number" ? Math.round(v) : v,
