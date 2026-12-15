@@ -5175,6 +5175,7 @@
     </div>
   </main>
   <script>
+    performance.mark("slides:script");
     /* AAW_EMBED_SSF */
     /* AAW_EMBED_PATTERNS */
     /* AAW_EMBED_SHAPE_PRESETS */
@@ -5190,7 +5191,6 @@
     let reportedDirty;
     const $ = (id) => document.getElementById(id);
     const editorRoot = document.querySelector("main");
-    editorRoot.dataset.mounted = "";
     if (desktopOrigin !== null) {
       editorRoot.setAttribute("data-desktop-editor", "");
       window.addEventListener("message", (event) => {
@@ -28595,6 +28595,10 @@
         stopMedia();
       const el = sheet(slide, !readOnly);
       $("canvas").replaceChildren(el);
+      if (editorRoot.inert) {
+        performance.mark("slides:content");
+        editorRoot.dataset.mounted = "";
+      }
       requestSlideRasterLayout();
       syncDocumentFind();
       tableMoveFrame();
@@ -33806,6 +33810,7 @@
       }
       editorRoot.querySelector(":scope > header").hidden = true;
       layout.before(slideToolbar);
+      performance.mark("slides:ribbon");
       installHomeRibbon();
       const fold = $("foldRibbon");
       fold.onclick = () => {
@@ -33816,6 +33821,7 @@
       };
       installSelectionTools();
       installInspector();
+      performance.mark("slides:controls");
     }
     if (desktopOrigin !== null) {
       if (readOnly) {
@@ -36929,8 +36935,10 @@
           );
           const local = $("edit").value;
           const first = !state;
+          if (first) performance.mark("slides:render");
           receive(s);
           render();
+          if (first) performance.mark("slides:layout");
           $("openingError").hidden = true;
           editorRoot.inert = false;
           if (first && desktopEditing)

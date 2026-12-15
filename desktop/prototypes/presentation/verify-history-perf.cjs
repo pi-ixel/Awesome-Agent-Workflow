@@ -325,6 +325,9 @@ async function verifyHistory(frame, info, timings) {
     const nav = performance.getEntriesByType("navigation")[0];
     const read = performance.getEntriesByType("resource").find((r) => r.name.endsWith("/cmd"));
     return {
+      marks: Object.fromEntries(performance.getEntriesByType("mark")
+        .filter((e) => e.name.startsWith("slides:"))
+        .map((e) => [e.name.slice(7), e.startTime])),
       tasks: window.presentationOpening.tasks,
       navigationMs: nav.responseStart,
       htmlMs: nav.responseEnd,
