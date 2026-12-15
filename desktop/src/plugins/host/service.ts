@@ -60,15 +60,35 @@ export interface ToolPanelBounds {
 /** 工具插件使用的原生展示接口，工作台布局仍由工具插件自己管理。 */
 export interface ToolPanelHost {
   isSupported(): boolean;
-  attach(toolId: string, dir: string | undefined, viewKey: string): Promise<void>;
-  layout(toolId: string, viewKey: string, bounds: ToolPanelBounds | null): Promise<boolean>;
+  attach(
+    toolId: string,
+    dir: string | undefined,
+    viewKey: string,
+  ): Promise<void>;
+  layout(
+    toolId: string,
+    viewKey: string,
+    bounds: ToolPanelBounds | null,
+  ): Promise<boolean>;
   close(toolId: string, viewKey: string): Promise<void>;
   onWindowOpened(open: (toolId: string) => void): Promise<() => void>;
-  onTabRequested(open: (request: { toolId: string; viewKey: string }) => void): Promise<() => void>;
+  onTabRequested(
+    open: (request: { toolId: string; viewKey: string }) => void,
+  ): Promise<() => void>;
 }
 
 /** 令牌和网络地址只在 Rust 侧使用。每次打开获得独立的会话资源句柄。 */
+export interface SessionLeaseScope {
+  readonly directory: string;
+  readonly project: string;
+  readonly roots: readonly string[];
+  readonly source?: string;
+  readonly operation: string;
+  readonly parent?: string;
+  readonly servers: readonly unknown[];
+}
 export interface CodeAgentSdkConnection {
+  readonly plugins?: readonly string[];
   readonly version: string;
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   subscribe(
@@ -80,7 +100,11 @@ export interface CodeAgentSdkConnection {
 }
 
 export interface CodeAgentSdkHost {
-  open(binaryPath: string): Promise<CodeAgentSdkConnection>;
+  readonly sessionLeases?: boolean;
+  open(
+    binaryPath: string,
+    scope?: SessionLeaseScope,
+  ): Promise<CodeAgentSdkConnection>;
 }
 
 export interface HostService {
@@ -142,7 +166,10 @@ export interface HostService {
   /** 打开「工具开发指导」窗口（内容与 AI 读的规范同源）。 */
   openToolsGuide(this: void): Promise<void>;
   writeToolArchive(this: void, path: string, bytes: Uint8Array): Promise<void>;
-  listenLauncher(this: void, open: (target: string) => void | Promise<void>): Promise<() => void>;
+  listenLauncher(
+    this: void,
+    open: (target: string) => void | Promise<void>,
+  ): Promise<() => void>;
 }
 
 export interface ToolAgentRequest {
@@ -156,9 +183,15 @@ export interface ToolAgentRequest {
 }
 
 export interface ToolAgentHost {
-  listenRequest(receive: (request: ToolAgentRequest) => void): Promise<() => void>;
+  listenRequest(
+    receive: (request: ToolAgentRequest) => void,
+  ): Promise<() => void>;
   listenDetach(receive: (instance: string) => void): Promise<() => void>;
-  reply(requestId: string, value: unknown, error: string | null): Promise<boolean>;
+  reply(
+    requestId: string,
+    value: unknown,
+    error: string | null,
+  ): Promise<boolean>;
 }
 
 export interface PresentationHandle {
@@ -176,7 +209,16 @@ export interface PresentationHost {
   chooseCopyPath(path: string): Promise<string | null>;
 }
 export { AcpWriteError } from "./process/transportErrors.ts";
-export { prepareSessionRecovery, type MigrationReport } from "./storage/sessionRecovery.ts";
+export {
+  prepareSessionRecovery,
+  type MigrationReport,
+} from "./storage/sessionRecovery.ts";
 export { openWindowRequests } from "./storage/windowRequests.ts";
-export { desktopManagedStorage, flushNativeConfiguration, loadNativeConfiguration, nativeConfigurationStatus,
-  nativeConversationTextStatus, webviewStorage } from "./storage/storage.ts";
+export {
+  desktopManagedStorage,
+  flushNativeConfiguration,
+  loadNativeConfiguration,
+  nativeConfigurationStatus,
+  nativeConversationTextStatus,
+  webviewStorage,
+} from "./storage/storage.ts";

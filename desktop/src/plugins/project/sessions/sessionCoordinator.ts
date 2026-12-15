@@ -1,3 +1,4 @@
+import { activateRuntimeStore } from "./runtimeStore.ts";
 import { draftModelDomain, sessionDomains, resourceDomains } from "../../agentRuntime/service.ts";
 import { restoreForSwitch } from "./restoreForSwitch.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
@@ -493,9 +494,9 @@ export function createSessionCoordinator({
     const remote = isRemoteProjectPath(runtime.workspacePath);
     if (
       !sessionDomains(session).tools.acceptsSessionTools &&
-      (remote || related.length)
+      remote
     )
-      throw new Error("当前接入方式无法隔离远程工具或关联目录，请使用 ACP");
+      throw new Error("远程工具尚无法确认会话归属，已阻止本机执行");
     const explicit = runtime.openTools?.(session.agentInfo) ?? [];
     const resolved: SessionToolsResolution = !sessionDomains(session).tools.acceptsSessionTools
       ? { servers: [], establish: () => {} }
@@ -513,7 +514,7 @@ export function createSessionCoordinator({
             if (runtime.disposed || runtime.session !== session || !sessionId) {
               return Promise.resolve({ outcome: "cancelled" });
             }
-            const automatic = resolveAutoPermission(getApprovalMode(), options);
+            const automatic = resolveAutoPermission(getApprovalMode(), options, toolCall);
             if (automatic !== null) return Promise.resolve(automatic);
             runtime.store.getState().sealStreamingItems();
             return runtime.approval.getState().offerPermission({ sessionId, toolCall, options });
@@ -547,6 +548,8 @@ export function createSessionCoordinator({
             runtime.cwd,
             storageSource(session, establishedId),
           );
+        if (!switchCandidates.has(runtime) && session === runtime.session)
+          await activateRuntimeStore(runtime,establishedId,session.runtimeId??"acp",sessionId===null);
         if (
           !switchCandidates.has(runtime) &&
           desired === undefined &&
@@ -988,12 +991,12 @@ export function createSessionCoordinator({
       initializeRelatedScope(prepared, currentId);
       const scope = prepared.store.getState().relatedProjects;
       if (scope?.error) throw new Error(scope.error);
-      await restoreForSwitch(sessionFactory, current, prepared, currentId);
+      const verifyBeforeCommit=await restoreForSwitch(sessionFactory, current, prepared, currentId);
       checkFocus();
       const state = prepared.store.getState();
       if (state.connectionFailure || state.agentCrashed || !protocol.has(prepared.session))
         throw new Error("候选连接已中断");
-      return { runtime: prepared, id: currentId };
+      return { runtime: prepared, id: currentId, verifyBeforeCommit };
     } catch (cause) {
       if (prepared) await discardSwitchSession(prepared);
       throw new Error(
@@ -1044,6 +1047,7 @@ export function createSessionCoordinator({
       });
     let revision: number | undefined;
     let handoff: Awaited<ReturnType<typeof checkSwitchHistory>>;
+    const revertStorage: Array<()=>Promise<void>>=[];
     try {
       // 明确指定运行方式时只准备目标，原方式尚未启动或已离线也能切换。
       if (!targetRuntime && !protocol.selection) {
@@ -1112,6 +1116,19 @@ export function createSessionCoordinator({
       report({ type: "stopRequested", count: old.length });
       projectFactory.invalidatePreparations(() => false);
       report({ type: "stage", stage: "commit" });
+      if(targetRuntime && target?.runtimeStores?.includes(targetRuntime.runtimeId)){
+        for(const runtime of old){
+          if(runtime.disposed || runtime.adapter.id!==agentId || runtime.listOnly) continue;
+          const id=runtime.session.sessionId??runtime.store.getState().activeSessionId??null;
+          if(id && handoff?.id!==id)continue;
+          const previous=runtime.session.runtimeId??"acp";
+          if(previous===targetRuntime.runtimeId) continue;
+          await activateRuntimeStore(runtime,id,targetRuntime.runtimeId);
+          revertStorage.push(()=>activateRuntimeStore(runtime,id,previous));
+        }
+        assertCurrent();
+      }
+      handoff?.verifyBeforeCommit();
       await protocol.commitSwitch(revision, targetRuntime?.commit);
       revision = undefined;
       if (handoff) projectFactory.addSession(handoff.runtime);
@@ -1148,7 +1165,10 @@ export function createSessionCoordinator({
         type: "failure",
         error: error instanceof Error ? error.message : String(error),
       });
-      if (revision !== undefined) report({ type: "stage", stage: "rollback" });
+      if (revision !== undefined) {
+        report({ type: "stage", stage: "rollback" });
+        for(const revert of revertStorage.reverse())await revert().catch(()=>logger.warn("会话存储归属回滚待核对"));
+      }
       if (revision !== undefined && handoff) await discardSwitchSession(handoff.runtime);
       if (revision !== undefined) await protocol.abortSwitch(revision).catch(() =>
         logger.warn("关闭切换候选连接失败"),
@@ -1306,6 +1326,7 @@ export function createSessionCoordinator({
       {
         workspace: runtime.workspacePath,
         agent: runtime.adapter.id,
+        ...(runtime.adapter.runtimeStores?.length && {runtimeId:runtime.session.runtimeId??"acp"}),
         canWrite: () => !runtime.disposed && !runtime.recovering,
       },
       usageLogger,
@@ -1985,6 +2006,7 @@ export function createSessionCoordinator({
         // 草稿连接就绪：会话不创建，日志/快照/侧栏回填全部延后到
         // ensureSession 转正时。转正能力只挂草稿运行时的绑定——非草稿
         // 运行时保持 prompt 同步派发（取消竞态与测试都依赖同步性）。
+        await activateRuntimeStore(candidate,null);
         workspaceStore.getState().dismissConnectError(workspacePath);
         viewStore.getState().setAgentCrashed(null);
         if (viewStore.getState().supportsSteer)
@@ -3118,7 +3140,7 @@ export function createSessionCoordinator({
           if (!acceptsRequests())
             return Promise.resolve({ outcome: "cancelled" as const });
           const mode = getApprovalMode();
-          const auto = resolveAutoPermission(mode, options);
+          const auto = resolveAutoPermission(mode, options, toolCall);
           if (auto !== null) {
             logger.info("已按审批默认模式自动应答权限请求", {
               mode,
@@ -3743,11 +3765,23 @@ export function createSessionCoordinator({
           );
         if (phase !== "local") {
           const sourceStarted = performance.now();
-          await getAgents().deleteSession!(
-            target.agentKey,
-            projectFolderPath(target.workspacePath),
-            target.sessionId,
-          );
+          const protocol=getProtocol();
+          if(protocol.selectedRuntime?.(ownerId)==="sdk"){
+            const adapter=getAgents().resolve(ownerId);
+            if(!adapter||!protocol.deleteHistory||isRemoteProjectPath(target.workspacePath))throw new Error("当前运行方式无法核实原生会话删除");
+            await protocol.deleteHistory(adapter,{
+              project:target.workspacePath,
+              directory:indexes.workingDirectory(target.workspacePath,target.agentKey,target.sessionId)??projectFolderPath(target.workspacePath),
+              roots:projectScope(target.workspacePath),
+              sessionId:target.sessionId,
+            });
+          }else{
+            await getAgents().deleteSession!(
+              target.agentKey,
+              projectFolderPath(target.workspacePath),
+              target.sessionId,
+            );
+          }
           sourceMs = Math.round(performance.now() - sourceStarted);
           phase = "local";
           await indexes.deletions.save({ ...target, phase });
@@ -4042,6 +4076,7 @@ export function createSessionCoordinator({
           child.cwd,
           child.session.runtimeId ?? "acp",
         );
+        await activateRuntimeStore(child,forkId);
         registeredFork = {
           id: forkId,
           title: forkTitle,

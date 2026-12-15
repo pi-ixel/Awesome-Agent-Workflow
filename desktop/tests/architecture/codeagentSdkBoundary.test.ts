@@ -241,3 +241,35 @@ it("SDK 草稿预读仅允许查询模型与命令，不得建立会话或派发
   expect(session.sessionId).toBeNull();
   await session.closeSession();
 });
+
+it("SDK 会话写入和临时插件必须通过 Rust 归属与激活检查", () => {
+  const rust = (file: string) =>
+    readFileSync("src-tauri/src/" + file + ".rs", "utf8");
+  const host = rust("codeagent_sdk/mod");
+  const scope = rust("codeagent_sdk/scope");
+  const launch = rust("codeagent_sdk/launcher");
+  expect(host).toMatch(
+    /!scope::catalog_read\(&method\)[\s\S]*?host\.request\(/,
+  );
+  expect(host).toMatch(
+    /scope\.check\(\)\?[\s\S]*?sdk_plugins\([\s\S]*?scope::plugin_files/,
+  );
+  expect(host).toMatch(
+    /scope::writes_session\(method\)[\s\S]*?\.claim\([\s\S]*?session\.request\(/,
+  );
+  expect(scope).toMatch(
+    /self\.check\(method,\s*&p\)\?[\s\S]*?self\.plugins\.enable\(\)\?/,
+  );
+  expect(scope).toMatch(
+    /self\.created\.load\([\s\S]*?\.request\("mcp.connect"/,
+  );
+  expect(launch).toContain('"--plugin-dir"');
+  expect(launch).not.toContain("--mcp-config");
+  const management = rust("mcp_management/mod");
+  expect(management).toContain("managed::project::inventory(");
+  expect(management).not.toContain("managed::project::sync(");
+  const layout = rust("session_layout");
+  expect(layout).toContain("session_runtime_store::checked(");
+  expect(layout).toContain("agents/codeagent/runtimes");
+  expect(rust("usage_statistics")).toContain("join_runtimes(");
+});

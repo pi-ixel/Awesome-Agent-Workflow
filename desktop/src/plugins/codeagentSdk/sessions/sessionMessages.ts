@@ -48,6 +48,8 @@ export async function readHistory(
       limit: 100,
       ...(before && { before }),
     });
+    if (before && page.data.every((entry) => messages.has(entry.info.id)))
+      throw new MessagePageError("历史页重复，没有更早的消息");
     // 页内按时间正序。较新的页先入表，重叠消息保留新版本。
     for (let i = page.data.length - 1; i >= 0; i--) {
       const entry = page.data[i]!;

@@ -1,3 +1,4 @@
+import { modelDisplay } from "../modelDisplay.ts";
 import { ActionButton } from "../../../../shared/ui/controls.tsx";
 import { HintSurface } from "../../../../shared/ui/controls/HintSurface.tsx";
 import { HintNumber } from "../../../../shared/ui/controls/HintNumber.tsx";
@@ -118,6 +119,9 @@ export function TurnUsageBadge({
               <HintNumber value={tokens(total)} />
             </span>
           </div>
+          {!!scope && count > 0 && (
+            <div>已收到 {count} 条用量记录 · 本轮总量待核实</div>
+          )}
           {scope && (
             <div className="flex justify-between gap-2 text-ink-soft">
               <span>{scope}</span>
@@ -128,13 +132,17 @@ export function TurnUsageBadge({
               )}
             </div>
           )}
-          {sample?.modelId && <div className="break-all">{sample.modelId}</div>}
+          {sample?.modelId && (
+            <div className="break-all" data-hint={sample.modelId}>
+              {modelDisplay(sample.modelId)}
+            </div>
+          )}
           <dl className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2">
-            {!sample && (
+            {(!sample || scope) && (
               <>
                 <dt>缓存命中率</dt>
                 <dd className="text-right tabular-nums">
-                  <HintNumber value={cacheHit} />
+                  <HintNumber value={sample ? "口径待核实" : cacheHit} />
                 </dd>
               </>
             )}

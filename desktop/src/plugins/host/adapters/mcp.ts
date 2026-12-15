@@ -35,7 +35,8 @@ export function createMcpHost(invoke: NativeInvoke): McpManagementHost {
           target: target.draft,
         }),
     }),
-    managedRead: (agentId) => invoke("mcp_managed_read", { agentId }),
+    managedRead: (agentId, workspace) =>
+      invoke("mcp_managed_read", { agentId, ...(workspace && { workspace }) }),
     managedChange: (agentId, revision, change, workspace) =>
       invoke("mcp_managed_change", { agentId, revision, change, workspace }),
     previewInstall: (agentId, definitions, excluded) =>

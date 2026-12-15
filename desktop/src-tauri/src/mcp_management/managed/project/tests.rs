@@ -28,7 +28,23 @@ impl Fixture {
     }
     fn update(&self, change: Change<Definition>) {
         let current = snapshot(self.root.path(), AGENT).unwrap().revision;
-        change_for_project(self.root.path(), AGENT, &current, change, Some(self.a())).unwrap();
+        // 旧版同步用例通过全局开关验证备份与旧凭证的撤销。项目级授权另测。
+        let scope = if matches!(change, Change::Toggle { .. }) {
+            None
+        } else {
+            Some(self.a())
+        };
+        let legacy = match &change {
+            Change::Save { draft, .. } => Some(draft.name.clone()),
+            _ => None,
+        };
+        change_for_project(self.root.path(), AGENT, &current, change, scope).unwrap();
+        if let Some(name) = legacy {
+            self.update(Change::Toggle {
+                name,
+                enabled: true,
+            });
+        }
     }
     fn save(&self, name: &str, url: &str, previous: Option<&str>) {
         self.update(Change::Save {
@@ -328,4 +344,90 @@ fn v15_protected_services_reuse_stdio_relay_with_no_credentials_and_require_curr
             .any(|e| e.name == "aaw-remote-project" && e.ownership == "conflict")
     );
     assert!(!f.read().to_string().contains("aaw-remote-project"));
+}
+
+#[test]
+fn scoped_plugins_never_modify_native_settings_or_reuse_revoked_grants() {
+    let f = Fixture::new();
+    fs::write(f.path(), br#"{"mcpServers":{}}"#).unwrap();
+    let before = fs::read(f.path()).unwrap();
+    let root = f.root.path();
+    change_for_project(
+        root,
+        AGENT,
+        &snapshot(root, AGENT).unwrap().revision,
+        Change::Save {
+            previous_name: None,
+            draft: Definition {
+                name: "metrics".into(),
+                transport: "http".into(),
+                url: "https://example.org/mcp".into(),
+                headers: vec![],
+                description: String::new(),
+            },
+        },
+        Some(f.a()),
+    )
+    .unwrap();
+    let a = sdk_resolve(root, f.a(), &[]).unwrap();
+    let binding = &a.bindings["metrics"];
+    assert!(live_policy(root, AGENT, "metrics", binding).is_ok());
+    assert!(
+        snapshot_for_project(root, AGENT, Some(f.a()))
+            .unwrap()
+            .entries[0]
+            .entry
+            .enabled
+    );
+    assert!(
+        !snapshot_for_project(root, AGENT, Some(f.b()))
+            .unwrap()
+            .entries[0]
+            .entry
+            .enabled
+    );
+    assert!(sdk_resolve(root, f.b(), &[]).unwrap().servers.is_empty());
+    let row = inventory(
+        root,
+        f.home.path(),
+        f.a(),
+        BTreeMap::from([("plugin:aaw:metrics".to_string(), "dynamic".to_string())]),
+        None,
+    )
+    .unwrap();
+    assert_eq!(row.entries[0].ownership, "managed");
+    for enabled in [false, true] {
+        let revision = snapshot(root, AGENT).unwrap().revision;
+        change_for_project(
+            root,
+            AGENT,
+            &revision,
+            Change::Toggle {
+                name: "metrics".into(),
+                enabled,
+            },
+            Some(f.a()),
+        )
+        .unwrap();
+        assert!(live_policy(root, AGENT, "metrics", binding).is_err());
+    }
+    // SDK 项目授权不会顺带开启 ACP 的全局转发。
+    assert!(!snapshot(root, AGENT).unwrap().entries[0].entry.enabled);
+    assert!(!sdk_resolve(root, f.a(), &[]).unwrap().servers.is_empty());
+    let missing = inventory(root, f.home.path(), f.a(), BTreeMap::new(), None).unwrap();
+    assert!(
+        missing.entries[0]
+            .issue
+            .as_ref()
+            .unwrap()
+            .contains("尚未加载")
+    );
+    assert_eq!(fs::read(f.path()).unwrap(), before);
+    assert!(!f.a.path().join(".mcp.json").exists());
+    assert!(
+        sdk_resolve(root, f.a(), &["metrics".into()])
+            .unwrap()
+            .servers
+            .is_empty()
+    );
 }

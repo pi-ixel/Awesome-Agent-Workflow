@@ -32,6 +32,7 @@ mod panel_git_runtime;
 mod resource_monitor;
 mod session_layout;
 mod session_metadata;
+mod session_runtime_store;
 mod session_recovery;
 mod session_image_drafts;
 mod session_inspect;
@@ -360,6 +361,7 @@ pub fn run() {
             storage_preferences::storage_titles_load,
             storage_preferences::storage_title_write,
             session_metadata::session_metadata_list,
+            session_runtime_store::session_runtime_activate,
             session_metadata::session_metadata_update,
             session_metadata::session_metadata_save_listings,
             session_metadata::session_metadata_relocate_project,

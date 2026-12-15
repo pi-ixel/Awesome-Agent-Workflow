@@ -1,3 +1,4 @@
+import {modelDisplay} from "../modelDisplay.ts";
 import { UiIcon } from "../../../../shared/ui/UiIcon.tsx";
 import { isVisibleQueuedPrompt } from "../queuedPrompt.ts";
 import { BotIcon } from "../../../../shared/ui/icons.tsx";
@@ -331,9 +332,10 @@ export function ModelTag(): React.JSX.Element {
   );
   const runtime = useRuntimeValue((state) => state.runtime);
   const selectedModelId = pendingModelId ?? currentModelId;
+  const visibleModels=availableModels.map(m=>({...m,name:catalogState?modelDisplay(m.modelId,m.name):m.name}));
   const names = new Set<string>();
   const repeated = new Set<string>();
-  for (const model of availableModels) {
+  for (const model of visibleModels) {
     if (names.has(model.name)) repeated.add(model.name);
     names.add(model.name);
   }
@@ -364,7 +366,7 @@ export function ModelTag(): React.JSX.Element {
       >
         {label !== null && <ModelIcon label={label} />}
         <span className="truncate">
-          {label === null ? "—" : shortModelLabel(label)}
+          {label === null ? "—" : shortModelLabel(catalogState ? modelDisplay(selectedModelId ?? label,label) : label)}
         </span>
       </span>
     );
@@ -401,14 +403,13 @@ export function ModelTag(): React.JSX.Element {
       }
       label={
         <span className="block max-w-40 truncate">
-          {label === null ? "—" : shortModelLabel(label)}
+          {label === null ? "—" : shortModelLabel(catalogState ? modelDisplay(selectedModelId ?? label,label) : label)}
         </span>
       }
-      entries={availableModels.map((model) => ({
+      entries={visibleModels.map((model) => ({
         id: model.modelId,
-        label: repeated.has(model.name)
-          ? `${model.name}（${model.modelId}）`
-          : model.name,
+        label: model.name,
+        description:repeated.has(model.name)?model.modelId.split("/")[0]:undefined,
         icon: <ModelIcon label={model.name} />,
         isLabelSingleLine: true,
         radio: true,

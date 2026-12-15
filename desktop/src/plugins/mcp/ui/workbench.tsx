@@ -83,6 +83,7 @@ export function McpWorkbench({
     >
       <McpView
         key={JSON.stringify([agentId, profile, nativeWorkspace])}
+        managedWorkspace={selected?.workspace}
         nativeWorkspace={nativeWorkspace}
         projectRuntime={projectRuntime}
         projectStatus={projectStatus}

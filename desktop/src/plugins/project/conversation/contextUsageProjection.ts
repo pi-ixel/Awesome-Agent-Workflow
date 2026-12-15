@@ -11,7 +11,12 @@ export function attachContextUsage(
   session: Pick<SessionPort, "sessionId">,
   sessionStore: ProjectForegroundStores["session"],
   status: ProjectForegroundStores["runtime"],
-  scope: { workspace: string; agent: string; canWrite: () => boolean },
+  scope: {
+    runtimeId?: string;
+    workspace: string;
+    agent: string;
+    canWrite: () => boolean;
+  },
   logger?: Logger,
 ): () => void {
   let isActive = true;

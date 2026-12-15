@@ -96,6 +96,12 @@ export async function apply(
     (resume, path) => getLayout()?.navigationGuard.guard(resume, path) ?? true,
     loggerFactory("store"),
   );
+  const refreshProjectEditing = () => {
+    const selection = agents.configuration.getState();
+    workspace.store.setState({ projectEditDisabled: agents.executableConfiguration?.(selection.activeAgentId)?.runtime?.value === "sdk" });
+  };
+  refreshProjectEditing();
+  ctx.effect(() => agents.configuration.subscribe(refreshProjectEditing), "project:runtime-editing");
   const operations =
     options.operations ??
     createProjectOperations({

@@ -12,8 +12,8 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-static WRITER: Mutex<()> = Mutex::new(());
-static IMAGE_DRAFT_WRITER: Mutex<()> = Mutex::new(());
+pub(crate) static WRITER: Mutex<()> = Mutex::new(());
+pub(crate) static IMAGE_DRAFT_WRITER: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -144,7 +144,11 @@ pub async fn session_data_read(
     }
     let data = data_dir(&app)?;
     if let Some(owner) = SessionIdentity::from_scope(&scope) {
-        if owner.deleted_marker(&data).and_then(|marker| marker.try_exists()).map_err(|e| e.to_string())? {
+        if owner
+            .deleted_marker(&data)
+            .and_then(|marker| marker.try_exists())
+            .map_err(|e| e.to_string())?
+        {
             return Ok(None);
         }
     }
@@ -184,8 +188,16 @@ pub async fn session_data_write(
     let _guard = WRITER.lock().map_err(|e| e.to_string())?;
     let data = data_dir(&app)?;
     if let Some(owner) = SessionIdentity::from_scope(&scope) {
-        if owner.deleted_marker(&data).and_then(|marker| marker.try_exists()).map_err(|e| e.to_string())? {
-            return if migrate { Ok(()) } else { Err("会话已彻底删除".into()) };
+        if owner
+            .deleted_marker(&data)
+            .and_then(|marker| marker.try_exists())
+            .map_err(|e| e.to_string())?
+        {
+            return if migrate {
+                Ok(())
+            } else {
+                Err("会话已彻底删除".into())
+            };
         }
     }
     let path = kind
@@ -409,7 +421,9 @@ pub async fn migrate_session_files(
         let mut report = migrate_with_index(&data, &turns, webview_index.as_ref())?;
         let pending = crate::session_metadata::migrate_legacy(&data, webview_index.as_ref())?;
         if pending > 0 {
-            report.retained_orphans.push(format!("{pending} 条旧会话元数据等待核对"));
+            report
+                .retained_orphans
+                .push(format!("{pending} 条旧会话元数据等待核对"));
         }
         Ok(report)
     })
@@ -513,8 +527,11 @@ fn migrate_with_index(
             Err(e) => return Err(e.to_string()),
         }
     }
-    relocate_directory(&data.join("notification-instances"), &data.join("runtime/notification-instances"))
-        .map_err(|e|format!("迁移通知接收记录：{e}"))?;
+    relocate_directory(
+        &data.join("notification-instances"),
+        &data.join("runtime/notification-instances"),
+    )
+    .map_err(|e| format!("迁移通知接收记录：{e}"))?;
     let version_path = data.join("configuration/session-storage-version.json");
     let version: u32 = crate::storage_preferences::read_record(&version_path)?;
     if version > 4 {
@@ -902,7 +919,11 @@ pub async fn session_data_finish_deletion(
                 if identity.as_ref() != Some(&owner) {
                     return Err("旧会话记录身份不匹配".into());
                 }
-                for kind in [SessionData::Snapshot, SessionData::Queue, SessionData::MessageImage] {
+                for kind in [
+                    SessionData::Snapshot,
+                    SessionData::Queue,
+                    SessionData::MessageImage,
+                ] {
                     let path = path(&kind.legacy_directory(&data), &scope);
                     match fs::remove_file(path) {
                         Ok(()) => {}

@@ -206,6 +206,7 @@ export function backfillMessageUsage(
     )
       continue;
     measured.add(item.messageId);
-    recordMessageUsage(scope, item, "completed");
+    // 历史的读取方式不能证明当时的执行方式。原生消息 ID 与已有明细对齐后再汇总。
+    recordMessageUsage(scope.runtimeId ? { ...scope, runtimeId: "unknown" } : scope, item, "completed");
   }
 }

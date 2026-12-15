@@ -266,12 +266,20 @@ function withRecentEntry(
   );
 }
 
+function assertPrimaryAvailable(state: WorkspaceSnapshot, path: string, except?: string) {
+  const root = pathKey(projectFolderPath(path));
+  if (knownWorkspacePaths(state).some((item) =>
+    pathKey(item) !== pathKey(except ?? "") && pathKey(projectFolderPath(item)) === root,
+  )) throw new Error("这个主目录已有项目，请打开已有项目");
+}
+
 function prepareRegistration(state: WorkspaceSnapshot, path: string, folders?: ProjectFolders) {
   const primary = path.trim();
   if (!primary) throw new Error("请选择主目录");
   const config = folders ? normalizeProjectFolders(primary, folders) : undefined;
   if (config && findProjectByFolders(state, primary, config.relatedPaths))
     throw new Error("这个主目录和关联目录的组合已有项目");
+  assertPrimaryAvailable(state, primary, config ? undefined : primary);
   const saved = config && findProjectByFolders(
     state, primary, config.relatedPaths, undefined, Object.keys(state.projectFolders ?? {}),
   );
@@ -290,6 +298,8 @@ function prepareRegistration(state: WorkspaceSnapshot, path: string, folders?: P
 }
 
 function prepareFolderEdit(state: WorkspaceSnapshot, path: string, folders: ProjectFolders) {
+  if (state.projectEditDisabled) throw new Error("当前接入方式不支持编辑项目目录");
+  assertPrimaryAvailable(state,path,path);
   const config = normalizeProjectFolders(path, folders);
   if (findProjectByFolders(state, path, config.relatedPaths, path, [
     ...knownWorkspacePaths(state), ...Object.keys(state.projectFolders ?? {}),
@@ -644,6 +654,7 @@ export function createWorkspaceStore(
       return saveWorkspaceUpdate((state) => {
         if (!state.removedProjects.some((entry) => pathKey(entry.path) === key))
           throw new Error("该项目已不在恢复列表中");
+        assertPrimaryAvailable(state,path,path);
         return {
           removedProjects: state.removedProjects.filter((entry) => pathKey(entry.path) !== key),
           recentWorkspaces: withRecentEntry(state.recentWorkspaces, path, state.projectFolders, openedAt),

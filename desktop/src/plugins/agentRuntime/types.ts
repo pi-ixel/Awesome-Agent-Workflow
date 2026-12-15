@@ -251,11 +251,27 @@ export interface HistoryCheck {
 export interface RuntimeResources {
   checkHistory?(revision: number, sample: HistoryCheck): Promise<void>;
   /** 只为当前会话申请候选通道。提交前保持原选择，恢复失败由调用方释放。 */
-  openCandidate?(revision: number, options: RuntimeSessionOptions): Promise<SessionPort>;
-  acceptsSessionTools?(agentId: string, runtimeId?: string, revision?: number): boolean;
+  openCandidate?(
+    revision: number,
+    options: RuntimeSessionOptions,
+  ): Promise<SessionPort>;
+  acceptsSessionTools?(
+    agentId: string,
+    runtimeId?: string,
+    revision?: number,
+  ): boolean;
   historyRuntime?(agentId: string, source: string): string;
   retireInactiveAgent?(agentId: string): Promise<void>;
   canDeleteHistory?(agentId: string, source?: string): boolean;
+  deleteHistory?(
+    adapter: AgentAdapter,
+    target: {
+      project: string;
+      directory: string;
+      roots: readonly string[];
+      sessionId: string;
+    },
+  ): Promise<void>;
   selectedRuntime?(agentId: string): string | undefined;
   preloadsSessions?(agentId: string): boolean;
   openHistory?(

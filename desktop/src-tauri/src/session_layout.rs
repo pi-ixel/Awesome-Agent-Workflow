@@ -9,7 +9,10 @@ use std::{
 
 fn project_index(project: &Path) -> io::Result<Arc<Mutex<()>>> {
     static LOCKS: OnceLock<Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
-    let mut locks = LOCKS.get_or_init(Default::default).lock().map_err(|_| io::Error::other("项目索引不可用"))?;
+    let mut locks = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| io::Error::other("项目索引不可用"))?;
     locks.retain(|_, lock| lock.strong_count() > 0);
     if let Some(lock) = locks.get(project).and_then(Weak::upgrade) {
         return Ok(lock);
@@ -117,7 +120,8 @@ impl SessionIdentity {
             agent.to_owned()
         };
         let mut project = project.replace('\\', "/");
-        if !project.starts_with("//aaw-remote/") && !project.starts_with("//aaw-project/")
+        if !project.starts_with("//aaw-remote/")
+            && !project.starts_with("//aaw-project/")
             && (project.starts_with("//") || project.as_bytes().get(1) == Some(&b':'))
         {
             project = project.to_lowercase();
@@ -151,7 +155,11 @@ impl SessionIdentity {
         self.project
             .strip_prefix("//aaw-project/")
             .and_then(|reference| reference.split_once('/'))
-            .and_then(|(_, root)| percent_encoding::percent_decode_str(root).decode_utf8().ok())
+            .and_then(|(_, root)| {
+                percent_encoding::percent_decode_str(root)
+                    .decode_utf8()
+                    .ok()
+            })
             .unwrap_or_else(|| self.project.as_str().into())
     }
 
@@ -172,6 +180,13 @@ impl SessionIdentity {
     }
 
     pub(crate) fn directory(&self, data: &Path) -> PathBuf {
+        if let Some(target) = crate::session_runtime_store::current(data, self) {
+            return self.in_runtime(data, &target);
+        }
+        self.legacy_directory(data)
+    }
+
+    pub(crate) fn legacy_directory(&self, data: &Path) -> PathBuf {
         let project = self.project_directory(data);
         match &self.session_id {
             Some(id) => id_directory(&project.join("sessions"), id),
@@ -179,12 +194,47 @@ impl SessionIdentity {
         }
     }
 
+    pub(crate) fn in_runtime(
+        &self,
+        data: &Path,
+        target: &crate::session_runtime_store::Target,
+    ) -> PathBuf {
+        let base = data
+            .join("agents/codeagent/runtimes")
+            .join(target.mode.name())
+            .join("projects")
+            .join(self.project_directory(data).file_name().unwrap());
+        match &self.session_id {
+            Some(id) => id_directory(&base.join("sessions"), id),
+            None => base.join("draft").join(format!("{:032x}", target.draft_id)),
+        }
+    }
+
     pub(crate) fn ensure(&self, data: &Path) -> io::Result<PathBuf> {
-        if self.deleted_marker(data)?.try_exists()? {
+        let target = crate::session_runtime_store::checked(data, self).map_err(io::Error::other)?;
+        self.ensure_at(data, target.as_ref())
+    }
+
+    pub(crate) fn ensure_at(
+        &self,
+        data: &Path,
+        target: Option<&crate::session_runtime_store::Target>,
+    ) -> io::Result<PathBuf> {
+        if self.deleted_marker(data)?.try_exists()?
+            || (self.agent_id == "codeagent"
+                && self.session_id.is_some()
+                && crate::session_metadata::deleted(data, self).map_err(io::Error::other)?)
+        {
             return Err(io::Error::other("会话已彻底删除"));
         }
-        let directory = self.directory(data);
-        let project = self.project_directory(data);
+        let directory = target
+            .map(|t| self.in_runtime(data, t))
+            .unwrap_or_else(|| self.legacy_directory(data));
+        let project = if target.is_some() {
+            directory.parent().unwrap().parent().unwrap().to_owned()
+        } else {
+            self.project_directory(data)
+        };
         let marker = project.join(".index-pending");
         let index = project.join("sessions-index.json");
         if index.try_exists()?
@@ -195,9 +245,7 @@ impl SessionIdentity {
             return Ok(directory);
         }
         let lock = project_index(&project)?;
-        let _guard = lock
-            .lock()
-            .map_err(|e| io::Error::other(e.to_string()))?;
+        let _guard = lock.lock().map_err(|e| io::Error::other(e.to_string()))?;
         let incremental = index.try_exists()? && !marker.try_exists()?;
         let new_identity = !directory.join("identity.json").try_exists()?;
         if new_identity {
@@ -228,7 +276,7 @@ impl SessionIdentity {
             }
             fs::remove_file(marker)?;
         } else if marker.try_exists()? || !index.try_exists()? {
-            rebuild_index(data, &project, self)?;
+            rebuild_index(&project, self)?;
         }
         Ok(directory)
     }
@@ -249,16 +297,23 @@ impl SessionIdentity {
     }
 }
 
-fn rebuild_index(data: &Path, project: &Path, owner: &SessionIdentity) -> io::Result<()> {
+fn rebuild_index(project: &Path, owner: &SessionIdentity) -> io::Result<()> {
     let mut ids = BTreeSet::new();
     for dir in children(&project.join("sessions"))? {
         let entry: SessionIdentity = match fs::File::open(dir.join("identity.json")) {
             Ok(file) => serde_json::from_reader(file)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound
-                && fs::read_dir(&dir)?.next().is_none() => continue,
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && fs::read_dir(&dir)?.next().is_none() =>
+            {
+                continue;
+            }
             Err(error) => return Err(error),
         };
-        if entry.directory(data) != dir
+        if entry
+            .session_id
+            .as_deref()
+            .is_none_or(|id| id_directory(&project.join("sessions"), id) != dir)
             || entry.project != owner.project
             || entry.agent_id != owner.agent_id
         {
@@ -287,20 +342,44 @@ fn rebuild_index(data: &Path, project: &Path, owner: &SessionIdentity) -> io::Re
 
 pub(crate) fn remove_indexed_directory(data: &Path, owner: &SessionIdentity) -> io::Result<()> {
     let project = owner.project_directory(data);
+    if owner.agent_id == "codeagent" && owner.session_id.is_some() {
+        for mode in ["acp", "sdk"] {
+            let folder = data
+                .join("agents/codeagent/runtimes")
+                .join(mode)
+                .join("projects")
+                .join(project.file_name().unwrap());
+            remove_from_project(owner, &folder)?;
+        }
+    }
+    remove_from_project(owner, &project)?;
+    crate::session_runtime_store::forget(data, owner)
+}
+
+fn remove_from_project(owner: &SessionIdentity, project: &Path) -> io::Result<()> {
     let pending = project.join(".index-pending");
     // 原子移出 sessions，索引重建不会看到删除了一半的目录。
-    let id = owner.session_id.as_deref().ok_or_else(|| io::Error::other("缺少会话 ID"))?;
-    let staged = project.join(".deleting").join(format!("{:x}", Sha256::digest(id.as_bytes())));
+    let id = owner
+        .session_id
+        .as_deref()
+        .ok_or_else(|| io::Error::other("缺少会话 ID"))?;
+    let staged = project
+        .join(".deleting")
+        .join(format!("{:x}", Sha256::digest(id.as_bytes())));
     {
         let lock = project_index(&project)?;
-        let _guard = lock.lock().map_err(|_| io::Error::other("项目索引不可用"))?;
+        let _guard = lock
+            .lock()
+            .map_err(|_| io::Error::other("项目索引不可用"))?;
         let index = project.join("sessions-index.json");
         let ids = if pending.try_exists()? {
             None
         } else {
-            fs::read(&index).ok().and_then(|bytes| serde_json::from_slice::<BTreeSet<String>>(&bytes).ok())
+            fs::read(&index)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<BTreeSet<String>>(&bytes).ok())
         };
-        let directory = owner.directory(data);
+        let directory = id_directory(&project.join("sessions"), id);
         if directory.try_exists()? {
             fs::create_dir_all(staged.parent().unwrap())?;
             fs::File::create(&pending)?.sync_all()?;
@@ -314,7 +393,7 @@ pub(crate) fn remove_indexed_directory(data: &Path, owner: &SessionIdentity) -> 
                 fs::remove_file(pending)?;
             }
         } else if project.try_exists()? {
-            rebuild_index(data, &project, owner)?;
+            rebuild_index(project, owner)?;
         }
     }
     if staged.try_exists()? {
@@ -375,7 +454,7 @@ pub(crate) fn upgrade_directory_names(data: &Path) -> io::Result<()> {
                 if entry.agent_id != owner.agent_id || entry.project != owner.project {
                     return Err(io::Error::other("会话目录归属冲突"));
                 }
-                let dest = entry.directory(data);
+                let dest = entry.legacy_directory(data);
                 if dest != dir {
                     let id = entry
                         .session_id
@@ -399,20 +478,48 @@ pub(crate) fn upgrade_directory_names(data: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn stores(mut agents: Vec<PathBuf>) -> Vec<PathBuf> {
+    if let Some(base) = agents
+        .iter()
+        .find(|p| p.file_name() == Some(std::ffi::OsStr::new("codeagent")))
+        .cloned()
+    {
+        for name in ["acp", "sdk"] {
+            agents.push(base.join("runtimes").join(name));
+        }
+    }
+    agents
+}
+fn matches_project(data: &Path, meta: &SessionIdentity, project: &Path) -> bool {
+    let base = meta.project_directory(data);
+    base == project
+        || meta.agent_id == "codeagent"
+            && ["acp", "sdk"].iter().any(|mode| {
+                data.join("agents/codeagent/runtimes")
+                    .join(mode)
+                    .join("projects")
+                    .join(base.file_name().unwrap())
+                    == project
+            })
+}
 pub(crate) fn directories(data: &Path) -> io::Result<Vec<PathBuf>> {
     let mut result = Vec::new();
-    for agent in children(&data.join("agents"))? {
+    for agent in stores(children(&data.join("agents"))?) {
         for project in children(&agent.join("projects"))? {
             let draft = project.join("draft");
             if draft.try_exists()? {
-                result.push(draft);
+                if draft.join("identity.json").try_exists()? {
+                    result.push(draft)
+                } else {
+                    result.extend(children(&draft)?);
+                }
             }
 
             let index = project.join("sessions-index.json");
             if index.try_exists()? && !project.join(".index-pending").try_exists()? {
                 let meta: SessionIdentity =
                     serde_json::from_reader(fs::File::open(project.join("project.json"))?)?;
-                if meta.project_directory(data) != project || meta.session_id.is_some() {
+                if !matches_project(data, &meta, &project) || meta.session_id.is_some() {
                     return Err(io::Error::other("项目索引归属不一致"));
                 }
                 let ids: BTreeSet<String> = serde_json::from_reader(fs::File::open(index)?)?;
@@ -425,7 +532,21 @@ pub(crate) fn directories(data: &Path) -> io::Result<Vec<PathBuf>> {
             }
         }
     }
-    Ok(result)
+    let mut active = Vec::new();
+    for path in result {
+        if path.starts_with(data.join("agents/codeagent")) {
+            let file = path.join("identity.json");
+            if !file.try_exists()? {
+                continue;
+            }
+            let owner: SessionIdentity = serde_json::from_reader(fs::File::open(file)?)?;
+            if owner.directory(data) != path {
+                continue;
+            }
+        }
+        active.push(path)
+    }
+    Ok(active)
 }
 
 pub(crate) fn identities(data: &Path) -> io::Result<Vec<SessionIdentity>> {
@@ -443,27 +564,42 @@ pub(crate) fn identities(data: &Path) -> io::Result<Vec<SessionIdentity>> {
 }
 
 /// 正常读取项目级索引，落盘中断时只从受影响的项目恢复可核验的身份。
-pub(crate) fn indexed_sessions(data: &Path, agent: Option<&str>) -> io::Result<Vec<SessionIdentity>> {
+pub(crate) fn indexed_sessions(
+    data: &Path,
+    agent: Option<&str>,
+) -> io::Result<Vec<SessionIdentity>> {
     let mut result = Vec::new();
     let agents = match agent {
         Some(id) => vec![id_directory(&data.join("agents"), id)],
         None => children(&data.join("agents"))?,
     };
-    for agent_dir in agents {
+    for agent_dir in stores(agents) {
         for project in children(&agent_dir.join("projects"))? {
             let index = project.join("sessions-index.json");
             let meta: Option<SessionIdentity> = fs::File::open(project.join("project.json"))
                 .ok()
                 .and_then(|file| serde_json::from_reader(file).ok());
-            if let Some(meta) = meta.filter(|owner| owner.project_directory(data) == project
-                && owner.session_id.is_none() && agent.is_none_or(|id| owner.agent_id == id)) {
+            if let Some(meta) = meta.filter(|owner| {
+                matches_project(data, owner, &project)
+                    && owner.session_id.is_none()
+                    && agent.is_none_or(|id| owner.agent_id == id)
+            }) {
                 if !project.join(".index-pending").try_exists()? {
-                    if let Some(ids) = fs::File::open(&index).ok()
-                        .and_then(|file| serde_json::from_reader::<_, BTreeSet<String>>(file).ok()) {
-                        result.extend(ids.into_iter().map(|id| SessionIdentity {
-                            session_id: Some(id),
-                            ..meta.clone()
-                        }));
+                    if let Some(ids) = fs::File::open(&index)
+                        .ok()
+                        .and_then(|file| serde_json::from_reader::<_, BTreeSet<String>>(file).ok())
+                    {
+                        result.extend(
+                            ids.into_iter()
+                                .map(|id| SessionIdentity {
+                                    session_id: Some(id),
+                                    ..meta.clone()
+                                })
+                                .filter(|owner| {
+                                    owner.agent_id != "codeagent"
+                                        || owner.directory(data).starts_with(&project)
+                                }),
+                        );
                         continue;
                     }
                 }
@@ -471,10 +607,17 @@ pub(crate) fn indexed_sessions(data: &Path, agent: Option<&str>) -> io::Result<V
             for directory in children(&project.join("sessions"))? {
                 let identity = match fs::File::open(directory.join("identity.json")) {
                     Ok(file) => serde_json::from_reader::<_, SessionIdentity>(file)?,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound
-                        && fs::read_dir(&directory)?.next().is_none() => continue,
+                    Err(error)
+                        if error.kind() == io::ErrorKind::NotFound
+                            && fs::read_dir(&directory)?.next().is_none() =>
+                    {
+                        continue;
+                    }
                     Err(error) => return Err(error),
                 };
+                if identity.agent_id == "codeagent" && identity.directory(data) != directory {
+                    continue;
+                }
                 if identity.directory(data) != directory || identity.session_id.is_none() {
                     return Err(io::Error::other("会话归属与目录不一致"));
                 }
@@ -581,30 +724,33 @@ pub(crate) fn relocate_project_prefix(
     }
     for agent_dir in children(&agents_root).map_err(|e| e.to_string())? {
         for project_dir in children(&agent_dir.join("projects")).map_err(|e| e.to_string())? {
-            let old_owner: Option<SessionIdentity> = fs::File::open(project_dir.join("project.json"))
-                .ok()
-                .and_then(|file| serde_json::from_reader(file).ok())
-                .or_else(|| {
-                    children(&project_dir.join("sessions"))
-                        .ok()?
-                        .into_iter()
-                        .find_map(|dir| {
-                            let entry: SessionIdentity =
-                                serde_json::from_reader(fs::File::open(dir.join("identity.json")).ok()?)
-                                    .ok()?;
-                            Some(SessionIdentity {
-                                session_id: None,
-                                ..entry
+            let old_owner: Option<SessionIdentity> =
+                fs::File::open(project_dir.join("project.json"))
+                    .ok()
+                    .and_then(|file| serde_json::from_reader(file).ok())
+                    .or_else(|| {
+                        children(&project_dir.join("sessions"))
+                            .ok()?
+                            .into_iter()
+                            .find_map(|dir| {
+                                let entry: SessionIdentity = serde_json::from_reader(
+                                    fs::File::open(dir.join("identity.json")).ok()?,
+                                )
+                                .ok()?;
+                                Some(SessionIdentity {
+                                    session_id: None,
+                                    ..entry
+                                })
                             })
-                        })
-                });
+                    });
             let Some(old_owner) = old_owner else {
                 continue;
             };
             let Some(rewritten) = rewrite_project_str(&old_owner.project, changes) else {
                 continue;
             };
-            let Some(new_owner) = SessionIdentity::new(&old_owner.agent_id, &rewritten, None) else {
+            let Some(new_owner) = SessionIdentity::new(&old_owner.agent_id, &rewritten, None)
+            else {
                 continue;
             };
             let target_project_dir = new_owner.project_directory(data);
@@ -633,7 +779,10 @@ pub(crate) fn relocate_project_prefix(
                 let dest = new_entry.directory(data);
                 if !dest.try_exists().map_err(|e| e.to_string())? {
                     move_dir_fallback(&dir, &dest).map_err(|e| e.to_string())?;
-                    crate::storage_preferences::write_record(&dest.join("identity.json"), &new_entry)?;
+                    crate::storage_preferences::write_record(
+                        &dest.join("identity.json"),
+                        &new_entry,
+                    )?;
                     let meta_path = dest.join("metadata.json");
                     if meta_path.try_exists().map_err(|e| e.to_string())? {
                         let mut meta: serde_json::Value =
@@ -664,7 +813,7 @@ pub(crate) fn relocate_project_prefix(
                 }
             }
 
-            rebuild_index(data, &target_project_dir, &new_owner).map_err(|e| e.to_string())?;
+            rebuild_index(&target_project_dir, &new_owner).map_err(|e| e.to_string())?;
             if project_dir.try_exists().map_err(|e| e.to_string())? {
                 fs::remove_dir_all(&project_dir).map_err(|e| e.to_string())?;
             }
@@ -778,7 +927,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod deletion_tests {
     use super::*;
@@ -798,7 +946,8 @@ mod deletion_tests {
         assert!(neighbor_dir.exists());
         let ids: BTreeSet<String> = serde_json::from_slice(
             &fs::read(target.project_directory(data).join("sessions-index.json")).unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(ids, BTreeSet::from(["two".to_owned()]));
     }
 
@@ -818,9 +967,9 @@ mod deletion_tests {
         fs::rename(directory, &staged).unwrap();
         repair_after_removal(data, &target).unwrap();
         assert!(!staged.exists());
-        let ids: BTreeSet<String> = serde_json::from_slice(
-            &fs::read(project.join("sessions-index.json")).unwrap(),
-        ).unwrap();
+        let ids: BTreeSet<String> =
+            serde_json::from_slice(&fs::read(project.join("sessions-index.json")).unwrap())
+                .unwrap();
         assert_eq!(ids, BTreeSet::from(["two".to_owned()]));
     }
 }
