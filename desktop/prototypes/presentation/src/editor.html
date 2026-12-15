@@ -956,8 +956,42 @@
       .format-sample.line { width: clamp(48px, 12vw, 112px); height: 18px; color: var(--editor-ink); }
       main .format-picker .shape-gallery-icon { width: 22px; height: 22px; }
     }
-    .inspector-dimensions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .inspector-dimensions input { width: 100%; }
+    #inspectorFrame .frame-options details { padding-block: 8px 14px; }
+    #inspectorFrame .frame-options summary { line-height: 28px; cursor: pointer; font-weight: 500; margin-block-end: 8px; }
+    #inspectorFrame .frame-size, #inspectorFrame .frame-position {
+      display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px 16px;
+    }
+    #inspectorFrame .frame-options label { display:flex; flex-direction:column; align-items:center; gap:5px; min-width:0; margin:0; }
+    #inspectorFrame .frame-options label:has(input[type=checkbox]) { flex-direction:row; margin-top:14px; gap:8px; }
+    #inspectorFrame .frame-options input[type=checkbox] { width:15px; height:15px; margin:0; accent-color:var(--editor-focus); }
+    #inspectorFrame .frame-position { align-items:end; margin:10px 0 16px; }
+    #inspectorFrame .frame-position label { flex-direction:column-reverse; align-items:start; color:var(--editor-muted); gap:8px; }
+    #inspectorFrame .frame-number { position:relative; width:100%; display:block; }
+    #inspectorFrame .frame-number::after {
+      content:attr(data-unit); position:absolute; inset-inline-end:22px; top:50%; transform:translateY(-50%);
+      color:var(--editor-muted); font-size:11px; pointer-events:none;
+    }
+    #inspectorFrame .frame-options :is(input[type=number],select) {
+      width:100%; height:28px; box-sizing:border-box; min-width:0; padding:3px 2px 3px 6px;
+      border:1px solid var(--editor-control-line); border-radius:var(--editor-radius-control);
+      color:var(--editor-ink); background:var(--editor-panel); text-align:left; font-size:12px;
+    }
+    #inspectorFrame .frame-number:focus-within::after { visibility:hidden; }
+    #inspectorFrame .frame-options input[type=number]::-webkit-inner-spin-button {opacity:1;}
+    #inspectorFrame .frame-options .frame-rotation { flex-direction:row; justify-content:start; gap:12px; }
+    #inspectorFrame .frame-rotation .frame-number { width:82px; }
+    #inspectorFrame button.frame-angle {
+      position:relative; height:28px; width:28px; border:1px solid var(--editor-control-line);
+      border-radius:50%; background:var(--editor-panel); transform:rotate(var(--rotation)); padding:0; touch-action:none;
+    }
+    .frame-angle::before { content:""; position:absolute; inset:calc(50% - 3px) 2px auto auto;
+      height:6px; width:6px; border-radius:50%; background:currentColor; }
+    #selectionTools .table-split[data-mixed] button:first-child::after {
+      background:repeating-linear-gradient(125deg,var(--editor-muted) 0 2px,transparent 2px 4px);
+    }
+    #selectionTools { max-width:calc(100vw - 16px); flex-wrap:wrap; }
+    #selectionTools #selectionAnnotate, #selectionTools #selectionProperties { padding:2px 5px; min-height:24px; }
+    #selectionTools .selection-dropdown::after { margin-left:2px; }
     .inspector h3 {
       font-size: 14px;
       margin: 16px 0 6px;
@@ -1400,6 +1434,10 @@
       width: max-content;
     }
     #notice:empty { display: none; }
+    .layout:has(> #inspector:not([hidden])) > #notice {
+      right: min(var(--inspector-width), 50%);
+      max-width: min(360px, 50% - 38px);
+    }
     #selectionTools button, .toolbar-menu > button,
     .toolbar-menu :is(.ribbon-menu-item, .tool-group > button) {
       display: flex;
@@ -2754,7 +2792,7 @@
       background:var(--table-color); box-shadow:inset 0 0 0 1px rgb(0 0 0 / 10%);
     }
     .table-split:not(.table-edge-split) button:first-child svg { margin-block-end:3px; }
-    .table-caret::after { content:""; border:3px solid transparent; border-top-color:currentColor; border-bottom:0; }
+    .selection-dropdown::after, .table-caret::after { content:""; border:3px solid transparent; border-top-color:currentColor; border-bottom:0; }
     .table-float { gap:2px; border-inline-start:1px solid var(--editor-line); padding-inline-start:5px; }
     #selectionTools .table-float button { min-width:22px; min-height:24px; padding:2px 3px; gap:3px; }
     #selectionTools .table-split .table-caret, .table-section .table-split .table-caret { min-width:14px; width:14px; padding:0; }
@@ -2837,11 +2875,8 @@
     .table-pen, .table-margins label, #tableLayoutMenu > label { display:flex; align-items:center; gap:4px; font-size:12px; white-space:nowrap; }
     .table-pen { margin:6px 0; }
     .table-margins input { width:5em; padding-inline:3px; min-width:0; }
-    :is(#tableEditor,#tableFrameControls) > details { padding:6px 0 10px; border-block-end:1px solid var(--editor-line); }
-    :is(#tableEditor,#tableFrameControls) summary { cursor:pointer; font-weight:500; line-height:28px; }
-    #tableFrameControls label { display:grid; grid-template-columns:minmax(0,1fr) minmax(110px,52%); align-items:center; gap:6px; margin-block:8px; }
-    #tableFrameControls label:has(input[type=checkbox]) { display:flex; }
-    #tableFrameControls input[type=checkbox] { width:15px; height:15px; margin:0; accent-color:var(--editor-focus); }
+    #tableEditor > details { padding:6px 0 10px; border-block-end:1px solid var(--editor-line); }
+    #tableEditor summary { cursor:pointer; font-weight:500; line-height:28px; }
     #tableEditor .table-border-choices { margin:4px 0 10px; }
     #tableEditor .table-border-choices button { justify-content:center; padding:5px 0; margin:0; }
     #tableEditor .table-border-choices svg { width:19px; height:19px; }
@@ -3136,6 +3171,13 @@
         --inspector-width: 205px;
       }
       #inspectorSections .inspector-categories button { padding-inline: 4px; font-size: 12px; }
+      /* 窄栏把单位跟在标签后，给负号、三位小数和微调按钮留足空间。 */
+      #inspectorFrame .frame-number::after { display:none; }
+      #inspectorFrame label > [data-unit]:not(.frame-number)::after {
+        content:" (" attr(data-unit) ")"; font-size:11px; color:var(--editor-muted);
+      }
+      #inspectorFrame .frame-position, #inspectorFrame .frame-size { column-gap:8px; }
+      #inspectorFrame .frame-options label { font-size:12px; white-space:nowrap; }
       #inspectorBody > section { padding-inline: 10px; }
       #canvases {
         flex-direction: column;
@@ -13053,7 +13095,8 @@
         !includeUnchanged && Math.abs(values[index] - initial[index]) < 1e-8 ? [] : [{
           object: shape.id,
           property,
-          version: index === 4 ? shape.rotation_version : shape.geometry_versions[index],
+          version: shape.placeholder?.frame_version ?? (shape.endpoints ? shape.endpoints_version :
+              index === 4 ? shape.rotation_version : shape.geometry_versions[index]),
           text: String(values[index]),
         }]);
     }
@@ -13223,6 +13266,15 @@
             : "";
         });
       }
+      // 侧栏预览与拖动共用重绘及手柄，不能只拉伸最外层 DOM。
+      shape.previewFrame = values => {
+        const style = shapeBox(values, values[4], deck);
+        Object.assign(shape.style, style);
+        Object.assign(controls.style, style);
+        positionHandles(values[2], values[3], model.geometry?.route);
+        if (imageWindow) clipPicture(imageWindow, model.picture.mask, values[2], values[3]);
+        preview(values);
+      };
       function start(event, kind, horizontal = 0, vertical = 0, adjustment) {
         if (
           !event.isPrimary ||
@@ -13358,7 +13410,7 @@
             const minW = Math.min(1, model.w) - model.w, minH = Math.min(1, model.h) - model.h;
             let dw = horizontal * (dx * cos + dy * sin) * factor;
             let dh = vertical * (-dx * sin + dy * cos) * factor;
-            if (e.shiftKey && !cropping) {
+            if ((e.shiftKey || (desktopEditing && selectionTools.locked(model.id))) && !cropping) {
               // 投影到原始对角线，边中点则只按拖动轴计算比例。
               const scale = Math.max(minW / model.w, minH / model.h,
                 (dw * model.w + dh * model.h) / ((horizontal * model.w) ** 2 + (vertical * model.h) ** 2));
@@ -13392,6 +13444,7 @@
           Object.assign(shape.style, style);
           Object.assign(controls.style, style);
           preview(values);
+          if (desktopEditing && showGuides) $("inspectorFrameForm")?.showFrame(values);
           return { values, crop, tileOffset };
         }
         const finish = () => {
@@ -13408,6 +13461,7 @@
         };
         capture.onpointercancel = capture.onlostpointercapture = () => {
           finish();
+          if (desktopEditing) $("inspectorFrameForm")?.showFrame(initial);
           paintCanvas();
         };
         function cancelDrag(e) {
@@ -14145,6 +14199,10 @@
           handle.style.top = (100 * positions[i][1]) / deck.height + "%";
         });
       }
+      shape.previewFrame = ([x,y,w,h]) => {
+        const [x1,y1,x2,y2] = initial;
+        draw([x1 > x2 ? x+w : x, y1 > y2 ? y+h : y, x1 > x2 ? x : x+w, y1 > y2 ? y : y+h]);
+      };
       const commitConnector = (property, values, focus, bindings) =>
         action(async () => {
           try {
@@ -14221,6 +14279,7 @@
           );
         };
         const finish = () => {
+          if (desktopEditing) $("inspectorFrameForm")?.showFrame([model.x,model.y,model.w,model.h,0]);
           ports?.clear();
           target.onpointermove =
             target.onpointerup =
@@ -14232,6 +14291,10 @@
         target.onpointermove = (e) => {
           if (e.pointerId !== event.pointerId) return;
           const value = next(e);
+          if (desktopEditing && control < 2) {
+            const [x,y,u,v] = value;
+            $("inspectorFrameForm")?.showFrame([Math.min(x,u),Math.min(y,v),Math.abs(x-u),Math.abs(y-v),0]);
+          }
           if (control >= 2) draw(initial, value);
           else {
             if (control !== null)
@@ -19970,6 +20033,7 @@
         x.append(textFrame || label);
         if (interactive && figure && selected === s.id && selectedCustomPoint?.id === s.id && selectedCustomPoint.active)
           drawCustomPointHandle(x, figure, s, view, d.width);
+        if (interactive) label.dataset.selectionText = "";
         if (interactive && canvasTextTarget === s.id) {
           label.dataset.canvasTextRange = "";
           label.tabIndex = 0;
@@ -20371,28 +20435,12 @@
         const [x, y, w, h] = world;
         const rotation = shown.rotation / unitsPerDegree;
         const parent = placement(scene.groups.get(focus.parent));
-        const [a, b, c, d2] = parent?.matrix ?? [1, 0, 0, 1];
-        const determinant = a * d2 - b * c;
         const options = focus.transform;
-        const [lx, ly, lw, lh] = options.bounds.map(
-          (value) => value / emuPerPixel,
-        );
-        const reverseRotation =
-          parent?.transform.flip_h !== parent?.transform.flip_v;
-        function localGeometry([left, top, width, height, angle]) {
-          const dx = left + width / 2 - x - w / 2;
-          const dy = top + height / 2 - y - h / 2;
-          const nextW = lw + (width - w) / Math.hypot(a, b);
-          const nextH = lh + (height - h) / Math.hypot(c, d2);
-          return {
-            x: lx + (d2 * dx - c * dy) / determinant + (lw - nextW) / 2,
-            y: ly + (a * dy - b * dx) / determinant + (lh - nextH) / 2,
-            width: nextW,
-            height: nextH,
-            rotation:
-              options.rotation / unitsPerDegree +
-              (reverseRotation ? -1 : 1) * (angle - rotation),
-          };
+        const local = [...options.bounds.map(v => v / emuPerPixel), options.rotation / unitsPerDegree];
+        const values = [...world, rotation];
+        function localGeometry(next) {
+          const [x, y, width, height, rotation] = selectionTools.localFrame(next, values, local, parent);
+          return { x, y, width, height, rotation };
         }
         const shape = document.createElement("div");
         shape.className = "shape selected group-selection";
@@ -20400,11 +20448,7 @@
         Object.assign(shape.style, shapeBox(world, rotation, d));
         const wrapper = container(focus);
         wrapper.after(shape);
-        moveGroup = attachTransform(
-          shape,
-          el,
-          { x, y, w, h, rotation },
-          (values) => {
+        const preview = (values) => {
             const { x, y, width, height, rotation } = localGeometry(values);
             const project = scene.projector(focus.id, {
               ...options,
@@ -20415,24 +20459,17 @@
             });
             groupPaints.forEach((paint) => paint(project));
             previewGroupConnections(slide.shapes, scene, focus, placement, project, byNumber, paints);
-          },
-          {
-            save: (next, version) =>
-              change({
-                op: "groupGeometry",
-                path: `/slide[${page + 1}]`,
-                group: focus.id,
-                version,
-                geometry: localGeometry([
-                  next.x ?? x,
-                  next.y ?? y,
-                  next.width ?? w,
-                  next.height ?? h,
-                  next.rotation ?? rotation,
-                ]),
-              }),
-          },
-        );
+        };
+        const id = slide.id + "#" + focus.id;
+        const path = "/slide[" + (page + 1) + "]";
+        const save = (next, version) => change({
+          op: "groupGeometry", path, group: focus.id, version, geometry: localGeometry(next),
+        });
+        shape.frameAdapter = { id, values, preview: next => shape.previewFrame(next), save };
+        moveGroup = attachTransform(shape, el, { id, x, y, w, h, rotation }, preview, {
+          save: (next, version) => save([next.x ?? x, next.y ?? y, next.width ?? w, next.height ?? h,
+            next.rotation ?? rotation], version),
+        });
       }
     }
     function guideInputs(group, geometry, w, h, connector = false) {
@@ -28471,6 +28508,8 @@
           h: Math.abs(from[1] - to[1]),
         };
         selected = null;
+        selectedGroup = null;
+        tableTabs(null);
         multi.clear();
         range = null;
         $("edit").disabled = $("commit").disabled = true;
@@ -36596,12 +36635,7 @@
         );
       });
     }
-    $("append").onclick = action(async () => {
-      if (
-        (!selected && selectedGroup === null && !multi.size && !rect) ||
-        !$("note").value.trim()
-      )
-        throw Error("请先选择文本框或区域并填写批注");
+    function selectionAnnotationTarget() {
       const slide = state.deck.slides[page];
       const shapes = objects(slide);
       const groups = groupScene(slide);
@@ -36610,35 +36644,31 @@
         ? shapes.filter((o) =>
             intersectsRegion(o, rect, state.deck, placement(groups.parent(o))),
           )
-        : shapes.filter(
-            (o) =>
-              o.id === selected ||
-              multi.has(o.id) ||
-              [...groups.ancestors(o)].some(
-                (group) => group.id === selectedGroup,
-              ),
-          );
+        : tableFocus ? tableFocus.items : selectionTools.members(slide);
+      const part = selectionTools.textRange() ?? range;
+      const area = tableFocus?.area;
       const anchor =
         (rect ? "区域（页面百分比）" + JSON.stringify(rect) + "，" : "") +
-        targets.map((o) => o.id + " 原文「" + o.text + "」").join("、") +
-        (range
+        (area ? tableFocus.table.id + " 第" + area.row + "至" + (area.row + area.rows - 1) +
+          "行，第" + area.col + "至" + (area.col + area.cols - 1) + "列，" : "") +
+        (selectedGroup !== null ? "组合 " + slide.id + "#" + selectedGroup + "，" : "") +
+        targets.map((o) => o.id + " 原文「" + (inputs.get(o.id)?.text ?? o.text) + "」").join("、") +
+        (part
           ? "，选中文字「" +
-            range.quote +
+            part.quote +
             "」[" +
-            range.start +
+            part.start +
             "," +
-            range.end +
+            part.end +
             ")"
           : "");
+      return state.file + " 第 " + (page + 1) + " 页，" + anchor + "。";
+    }
+    $("append").onclick = action(async () => {
       const note = $("note").value;
-      const annotation =
-        state.file +
-        " 第 " +
-        (page + 1) +
-        " 页，" +
-        anchor +
-        "。" +
-        note.trim();
+      if ((!selected && selectedGroup === null && !multi.size && !rect) || !note.trim())
+        throw Error("请先选择文本框或区域并填写批注");
+      const annotation = ($("selectionNote").annotationTarget ?? selectionAnnotationTarget()) + note.trim();
       if (desktopOrigin !== null) {
         $("append").disabled = true;
         try {

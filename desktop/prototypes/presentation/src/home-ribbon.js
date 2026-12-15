@@ -1,7 +1,7 @@
-    /* global objectEffects, tableFocus, cellTable, tableSelectionName, tableRangeText, clearTableContents, beginFreeform, inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
+    /* global selectionAnnotationTarget, selectionTools, objectEffects, tableFocus, cellTable, tableSelectionName, tableRangeText, clearTableContents, beginFreeform, inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
       getComputedStyle, inputs, NodeFilter, objects, page, pendingEdits, pendingNotes, requestAnimationFrame,
-      MutationObserver, rect, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
-      textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd, shapeFrameEdits, groupScene,
+      MutationObserver, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
+      textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd,
       desktopOrigin, readOnly, multi, selectedGroup, clearSelection, paintCanvas, showPage, requestDesktop, parent, innerWidth, CSS, KeyboardEvent,
       eastAsianScript, complexScript, renderRunText, formatListNumber, paragraphMarkerOptions, shapeTextBody, editableTextAnchor, Option */
     /* global tableBody, tableCommon, handingOff, Highlight, renderSpeakerNotes */
@@ -9,6 +9,7 @@
     let hostTableTypography, installTableColors;
     const homeIcons = {
       tableFold: "m5 9 7 7 7-7",
+      frameSize: "M4 3h16v13H4zM4 21h16M4 19v3m16-3v3",
       cellFill: "m4 12 8-8 8 8-8 8zM6 2l6 7m8 6c2 2 3 5 0 5s-2-3 0-5",
       penLine: "M3 19l1-5L16 2l5 5L9 19H3zm10-14 5 5",
       cellMargins: "M3 4h18v16H3zM7 4v16m10 0V4M7 8h10M7 16h10",
@@ -421,6 +422,8 @@
       if (!desktopEditing || selectionFrame) return;
       selectionFrame = requestAnimationFrame(() => {
         selectionFrame = 0;
+        if (selectionTools.dragging) return;
+        selectionTools.refresh();
         const canvas = $("canvas");
         const frame = canvas.querySelector("[data-table-frame]");
         const targets = frame && canvas.querySelector(".table-cell.selected") ?
@@ -466,15 +469,16 @@
       const properties = $("selectionProperties");
       properties.append(ribbonIcon("properties"));
       properties.onclick = () => {
-        if ($("inspector").hidden) $("toggleInspector").click();
+        showFormatInspector();
         $("inspector").focus();
       };
       let draftAnchor;
       const drafts = new Map();
-      const anchorKey = () => JSON.stringify([page, selected, selectedGroup, rect,
-        ...Array.from($("canvas").querySelectorAll(".shape.selected[data-object-id]"), (item) => item.dataset.objectId)]);
+      const anchorKey = selectionTools.anchor;
       note.addEventListener("beforetoggle", (event) => {
         if (event.newState !== "open") return;
+        // 在焦点转移到批注框之前固定文本、对象和单元格范围。
+        note.annotationTarget = selectionAnnotationTarget();
         draftAnchor = anchorKey();
         field.value = drafts.get(draftAnchor) ?? "";
         $("selectionNoteError").textContent = "";
@@ -1077,7 +1081,7 @@
 
       document.addEventListener("selectionchange", () => {
         const selection = window.getSelection();
-        const label = $("canvas").querySelector("[data-canvas-text-range]");
+        const label = $("canvas").querySelector("[data-canvas-text-range], .shape.selected [data-selection-text]:has([data-inline-text]), .shape.selected [data-selection-text][data-inline-text]");
         const target = homeTextTarget();
         if (!label || !target || !selection.rangeCount ||
           !label.contains(selection.anchorNode) || !label.contains(selection.focusNode)) return;
@@ -1086,6 +1090,7 @@
         const end = canvasTextOffset(label, range.endContainer, range.endOffset);
         homeParagraphCaret = selection.isCollapsed ? { id: target.shape.id, offset: start } : null;
         homeTextRange = selection.isCollapsed ? null : { id: target.shape.id, version: target.shape.version, start, end };
+        scheduleSelectionTools();
         refreshHomeRibbon();
       });
       $("canvas").addEventListener("pointerdown", () => { homeTextRange = undefined; homeParagraphCaret = undefined; }, true);
@@ -1110,9 +1115,10 @@
       const currentRun = ({ runs, paragraphs }) => runs[0] ?? paragraphs[0]?.runs[0];
       function restoreTextRange(id, start, end) {
         const shape = objects(state.deck.slides[page]).find((object) => object.id === id);
-        const label = $("canvas").querySelector("[data-canvas-text-range]");
+        const label = $("canvas").querySelector("[data-canvas-text-range], .shape.selected [data-selection-text]");
         if (!shape || !label || selected !== id) return;
         homeTextRange = { id, version: shape.version, start, end };
+        scheduleSelectionTools();
         const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         let offset = 0, priorParagraph, hasStart = false;
@@ -1718,7 +1724,7 @@
           recent.unshift(color);
           recent.length = Math.min(10, recent.length);
         }
-        void apply({ [property]: color });
+        return apply({ [property]: color });
       }
       function tintColor(color, lift) {
         const hex = color.slice(1);
@@ -1779,6 +1785,7 @@
           const current = style();
           return property === "color" ? current?.color : current?.highlight_on ? current.highlight_color : "none";
         },color=>chooseColor(property,color), property === "highlight" ? "无颜色" : null);
+      selectionTools.install(chooseColor);
       customSwatch.oninput = () => { customHex.value = customSwatch.value.toUpperCase(); };
       customHex.oninput = () => {
         if (/^#[\da-f]{6}$/i.test(customHex.value)) customSwatch.value = customHex.value;
@@ -2262,36 +2269,5 @@
         empty.textContent = shape ? "此对象的外观随文稿样式。可在「文本」中调整文字。" : "请选择幻灯片上的对象";
         $("inspectorPaint").prepend(empty);
       }
-      if (!shape || shape.cell || shape.endpoints || groupScene(state.deck.slides[page]).frame(shape) !== null) return;
-      const form = document.createElement("form");
-      form.className = "inspector-dimensions";
-      form.id = "inspectorFrameForm";
-      const initial = [shape.x, shape.y, shape.w, shape.h, shape.rotation];
-      const fields = ["X 位置", "Y 位置", "宽度", "高度", "旋转"].map((name, index) => {
-        const label = document.createElement("label");
-        const input = document.createElement("input");
-        input.type = "number";
-        input.required = true;
-        input.step = "any";
-        if (index === 2 || index === 3) input.min = "0.001";
-        input.value = String(Number((index < 4 ? initial[index] * 2.54 / 96 : initial[index]).toFixed(3)));
-        input.disabled = !shape.editable || agentEditing;
-        label.append(name + (index < 4 ? "（cm）" : "（°）"), input);
-        form.append(label);
-        return input;
-      });
-      const apply = document.createElement("button");
-      apply.className = "primary";
-      apply.textContent = "应用";
-      apply.disabled = fields[0].disabled;
-      form.append(apply);
-      form.onsubmit = (event) => {
-        event.preventDefault();
-        const values = fields.map((input, index) => input.value === input.defaultValue ? initial[index] :
-          index < 4 ? input.valueAsNumber * 96 / 2.54 : input.valueAsNumber);
-        const changes = shapeFrameEdits(shape, values, initial);
-        if (changes.length) action(() => change({ op: "set", changes }))();
-      };
-      for (const input of fields) input.defaultValue = input.value;
-      $("inspectorFrame").prepend(form);
+      scheduleSelectionTools();
     }

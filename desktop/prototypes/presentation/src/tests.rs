@@ -1512,6 +1512,45 @@ fn group_fill_inherits_through_nested_groups_and_survives_saving() -> Result<()>
 }
 
 #[test]
+fn mixed_group_and_shape_frames_are_atomic_across_save_and_undo() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let file = temp.path().join("mixed.pptx");
+    let mut draft = Draft::create(&file)?;
+    draft.save()?;
+    let a = draft.insert_text_box(0, 0, None, "A".into(), "用户")?;
+    let b = draft.insert_text_box(0, 0, None, "B".into(), "用户")?;
+    let c = draft.insert_text_box(0, 0, None, "C".into(), "用户")?;
+    let ids = [a.as_str(), b.as_str()].map(|id| document::object_number(id).unwrap());
+    let number = draft.group_objects(0, draft.rev, &ids, None, "用户")?;
+    draft.save()?;
+    let mut draft = Draft::open(&file)?;
+    let group = format!("{}#{number}", draft.deck.slides[0].id);
+    let original = draft.deck.slides[0].grouping.groups[0].transform;
+    let width = draft.shape(&c)?.w;
+    let batch = |size| json!({"op":"set","changes":[
+        {"object":c,"property":"width","version":0,"text":"123"},
+        {"object":group,"property":"width","version":0,"text":size},
+        {"object":group,"property":"rotation","version":0,"text":"-15"}
+    ]});
+    assert!(dispatch(&mut draft, batch("-1"), true).is_err());
+    assert_eq!(draft.rev, 0);
+    assert_eq!(draft.shape(&c)?.w, width);
+    dispatch(&mut draft, batch("123"), true)?;
+    assert_eq!(draft.rev, 1);
+    assert!(dispatch(&mut draft, batch("999"), true).is_err());
+    draft.save()?;
+    let saved = Draft::open(&file)?;
+    let frame = saved.deck.slides[0].grouping.groups[0].transform.unwrap();
+    assert_eq!(frame.bounds[2], 123 * 9525);
+    assert_eq!(frame.rotation, 345 * 60000);
+    assert_eq!(saved.shape(&c)?.w, 123.);
+    draft.undo(1, false)?;
+    assert_eq!(draft.deck.slides[0].grouping.groups[0].transform, original);
+    assert_eq!(draft.shape(&c)?.w, width);
+    Ok(())
+}
+
+#[test]
 fn pptx_group_geometry_writes_native_transform_and_recovers_one_batch() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("group.pptx");

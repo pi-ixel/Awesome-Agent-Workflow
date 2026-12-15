@@ -728,21 +728,12 @@ impl Draft {
         Ok(())
     }
 
-    pub fn transform_group(
-        &mut self,
-        page: usize,
-        version: u64,
-        id: u32,
+    // 画布拖动和批量尺寸面板共用校验、单位换算和旋转归一化。
+    pub(super) fn group_transform(
+        slide: &Slide,
+        group: &ObjectGroup,
         edit: GroupGeometry,
-        actor: &str,
-    ) -> Result<()> {
-        let slide = self.require_grouping(page, version)?;
-        let mut next = slide.grouping.clone();
-        let group = next
-            .groups
-            .iter_mut()
-            .find(|group| group.id == id)
-            .context("找不到组合")?;
+    ) -> Result<Option<GroupTransform>> {
         let before = match group.transform {
             Some(transform) => transform,
             None => initial_transform(slide, &slide.grouping, &group.children)?,
@@ -789,9 +780,27 @@ impl Draft {
                 && after.matrix().iter().all(|value| value.is_finite()),
             "组合的尺寸超出范围"
         );
-        if after == before {
+        Ok((after != before).then_some(after))
+    }
+
+    pub fn transform_group(
+        &mut self,
+        page: usize,
+        version: u64,
+        id: u32,
+        edit: GroupGeometry,
+        actor: &str,
+    ) -> Result<()> {
+        let slide = self.require_grouping(page, version)?;
+        let mut next = slide.grouping.clone();
+        let group = next
+            .groups
+            .iter_mut()
+            .find(|group| group.id == id)
+            .context("找不到组合")?;
+        let Some(after) = Self::group_transform(slide, group, edit)? else {
             return Ok(());
-        }
+        };
         group.transform = Some(after);
         let mut values = group_connection_updates(slide, &next, &BTreeMap::new())?;
         self.reset_straight_frames(&mut values);

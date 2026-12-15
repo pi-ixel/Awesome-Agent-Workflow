@@ -290,7 +290,7 @@ it("形状与文字特效复用 Rust 默认值和版本事务，预览不提交�
   expect(editor).toContain("dragShapeHandle(");
   expect(main).toContain('include_str!("shape-handles.js")');
   const complete = editor.replace("/* AAW_EMBED_OBJECT_EFFECTS */", fx)
-    .replace("/* AAW_EMBED_HOME_RIBBON */", () => source("home-ribbon.js"))
+    .replace("/* AAW_EMBED_HOME_RIBBON */", () => [source("home-ribbon.js"), source("selection-tools.js")].join("\n"))
     .replace("/* AAW_EMBED_TABLE_TOOLS */", () => source("table-tools.js"))
     .replace("/* AAW_EMBED_SHAPE_HANDLES */", () => source("shape-handles.js"));
   for (const script of complete.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Script(script[1] ?? "");
@@ -394,6 +394,28 @@ it("独立 PPTX 编辑器使用 Desktop 控件 token，功能区命令与选区�
   expect(ribbon).toContain("sections.append(body)");
 });
 
+it("PPTX 选区浮条与属性面板复用画布、表格、文字和 Rust 批次入口", () => {
+  const source = (name: string) => readFileSync(`prototypes/presentation/src/${name}`, "utf8");
+  const tools = source("selection-tools.js");
+  const editor = source("editor.html");
+  const ribbon = source("home-ribbon.js");
+  expect(source("main.rs")).toContain('include_str!("selection-tools.js")');
+  expect(source("table-tools.js")).toContain("selectionTools.tablePanel(context)");
+  expect(ribbon).toContain("selectionTools.install(chooseColor)");
+  expect(ribbon).toContain("selectionTools.refresh()");
+  expect(editor).toContain("selectionTools.members(slide)");
+  expect(editor).toContain("selectionTools.localFrame(");
+  expect(tools).toContain("shapeFrameEdits(shape, values, initial)");
+  expect(tools).toContain("installTableColors(");
+  expect(tools).toContain("tableBatch(context,");
+  expect(tools).toMatch(/queueHistory\(\(\) => change\(\{\s*op:\s*"set",\s*changes/);
+  expect(tools).not.toMatch(/\b(?:fetch|cmd|paintCanvas|render)\(|\.title\s*=/);
+  const preview = tools.slice(tools.indexOf("function preview(values)"), tools.indexOf("const commit = action"));
+  expect(preview).toContain("previewFrame");
+  expect(preview).not.toMatch(/\b(?:queueHistory|change|save)\(/);
+  expect(editor.match(/id="selectionTools"/g)).toHaveLength(1);
+});
+
 it("PPTX 属性开关、原位文本和插入入口复用同一编辑路径", () => {
   const editor = readFileSync(
     "prototypes/presentation/src/editor.html",
@@ -418,7 +440,6 @@ it("PPTX 属性开关、原位文本和插入入口复用同一编辑路径", ()
   );
   expect(ribbon).toContain('$("inspectorText").append($(id))');
   expect(ribbon).toContain('$("inspectorPaint").append($(id))');
-  expect(ribbon).toContain("shapeFrameEdits(shape, values, initial)");
   expect(editor.match(/field\.dataset\.inlineText = ""/g)).toHaveLength(1);
   expect(editor).toContain(
     'addEventListener("aaw:edit-slide-text", (event) => editHere(event, false, event.detail))',
