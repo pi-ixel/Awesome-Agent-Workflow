@@ -63,6 +63,7 @@ export function createDesktopRuntime(
           (() => ({
             ...diagnosticsSnapshot(),
             connections: context.acpConnection?.diagnostics() ?? [],
+            agentRuntimes: context.agentRuntime?.diagnostics() ?? [],
           })),
         async (id) => context.acpConnection?.probe(id),
       );

@@ -1,5 +1,5 @@
 import type { SessionPort } from "../../agentRuntime/types.ts";
-import { SessionClosedError } from "../../agentRuntime/service.ts";
+import { draftModelDomain, SessionClosedError } from "../../agentRuntime/service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { AnnotationDraftService } from "./annotationTypes.ts";
 import { draftScopeKey } from "./draftStore.ts";
@@ -66,7 +66,7 @@ export function completeSessionIdentity(
 
 export function prepareDraftPromotion(
   runtime: SessionIdentity & {
-    bindDraft(ensureSession: () => Promise<void>): void;
+    bindDraft(ensureSession: () => Promise<void> | void): void;
   },
   annotationDrafts: AnnotationDraftService,
   create: () => Promise<{ sessionId: string }>,
@@ -74,7 +74,7 @@ export function prepareDraftPromotion(
   publish: (sessionId: string) => void,
 ): void {
   const session = runtime.session;
-  session.prepareDraft?.(runtime.cwd ?? runtime.workspacePath, (models) => {
+  draftModelDomain(session).prepare(runtime.cwd ?? runtime.workspacePath, (models) => {
     if (!runtime.disposed && !runtime.recovering && runtime.session === session)
       runtime.store
         .getState()
@@ -87,20 +87,20 @@ export function prepareDraftPromotion(
     if (runtime.disposed || runtime.recovering || runtime.session !== session)
       throw new SessionClosedError("旧连接已失效，保留新会话草稿");
   };
-  runtime.bindDraft(async () => {
+  runtime.bindDraft(() => {
     assertBound();
     if (!isCurrent())
       throw new SessionClosedError(
         "Agent 已切换，请等待当前 Agent 连接就绪后再发送",
       );
     if (session.sessionId !== null && runtime.store.getState().activeSessionId === session.sessionId) return;
-    const created = await create();
-    assertBound();
-    if (!isCurrent()) throw new SessionClosedError("Agent 已切换，保留新会话草稿");
-    const binding = completeSessionIdentity(runtime, created.sessionId, {
-      annotationDrafts,
-      publish: () => publish(created.sessionId),
+    return create().then((created) => {
+      assertBound();
+      if (!isCurrent()) throw new SessionClosedError("Agent 已切换，保留新会话草稿");
+      return completeSessionIdentity(runtime, created.sessionId, {
+        annotationDrafts,
+        publish: () => publish(created.sessionId),
+      });
     });
-    if (binding) await binding;
   });
 }

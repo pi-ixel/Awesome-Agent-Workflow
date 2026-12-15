@@ -1,14 +1,35 @@
+import {
+  registerChannel,
+  retireChannel,
+  newActivity,
+  type Activity,
+} from "./domains.ts";
+import { checkDeclarations } from "./capabilities.ts";
 import type { AgentRuntimeService, RuntimeProvider } from "../service.ts";
 import type { SessionPort, RuntimeResources } from "../types.ts";
 
 export function createRuntime(): AgentRuntimeService {
   const providers = new Map<string, RuntimeProvider>();
+  const activity = new Map<RuntimeProvider, Activity>();
   const owners = new WeakMap<SessionPort, RuntimeResources>();
+  const live = new Set<SessionPort>();
+  const releasing = new WeakMap<SessionPort, Promise<void>>();
+  let generation = 0;
+  function retire(session: SessionPort) {
+    live.delete(session);
+    owners.delete(session);
+    retireChannel(session);
+  }
+  function retireAll(target?: RuntimeResources) {
+    for (const session of live)
+      if (!target || owners.get(session) === target) retire(session);
+  }
   let active: RuntimeResources | undefined;
   let nextRevision = 0;
+  let committing = false;
   const switches = new Map<
     number,
-    { target: RuntimeResources; revision: number }
+    { provider: RuntimeProvider; target: RuntimeResources; revision: number }
   >();
   let stopping: Promise<void> | undefined;
   function assertOpen() {
@@ -31,13 +52,20 @@ export function createRuntime(): AgentRuntimeService {
       p.selected?.(agentId),
     );
     if (selected.length > 1) throw new Error("多个运行插件同时被选中");
-    const provider = selected[0] ?? providers.get("acp");
+    const provider =
+      selected[0] ??
+      [...providers.values()].find(
+        (p) => p.isDefault && p.defaultFor?.(agentId) !== false,
+      );
     return provider?.supports?.(agentId) === false ? undefined : provider;
   }
   // 存储来源用于识别原记录，实际连接由当前运行插件的接管策略决定。
-  function historyRuntime(agentId: string, source: string) {
+  function historyRuntime(agentId: string, source?: string) {
+    if (source && providers.get(source)?.supports?.(agentId) === false)
+      throw new Error("原会话与 Agent 不匹配");
     const selected = preferred(agentId);
-    return selected?.handlesAllHistory ? selected.id : source;
+    if (!selected) throw new Error("原会话运行方式不可用");
+    return selected.id;
   }
   function current() {
     assertOpen();
@@ -49,11 +77,33 @@ export function createRuntime(): AgentRuntimeService {
     if (!target) throw new Error("会话已释放");
     return target;
   }
-  function bind(target: RuntimeResources, session: SessionPort) {
+  async function bind(
+    target: RuntimeResources,
+    opening: Promise<SessionPort>,
+    agentId?: string,
+  ) {
+    const started = generation;
+    const session = await opening;
+    const provider = [...providers.values()].find(
+      (p) => p.service.protocol === target,
+    );
+    if (
+      !provider ||
+      stopping ||
+      started !== generation ||
+      (agentId && preferred(agentId) !== provider)
+    ) {
+      await target.release(session).catch(() => {});
+      throw new Error("运行连接已失效");
+    }
+    registerChannel(session, provider.declarations, activity.get(provider)!);
+    live.add(session);
     owners.set(session, target);
     return session;
   }
   async function close(options?: { force?: boolean }) {
+    generation++;
+    retireAll();
     await Promise.all(
       [...providers.values()].map((p) => p.service.protocol.close(options)),
     );
@@ -63,9 +113,17 @@ export function createRuntime(): AgentRuntimeService {
       return active?.selection;
     },
     historyRuntime,
+    canDeleteHistory(agentId, source) {
+      const selected = preferred(agentId);
+      return (
+        !!selected &&
+        (source === undefined || source === selected.id) &&
+        selected.declarations.session.delete !== "unsupported"
+      );
+    },
     async retireInactiveAgent(agentId) {
       const selected = preferred(agentId);
-      if (!selected?.handlesAllHistory) return;
+      if (!selected) return;
       for (const provider of providers.values()) {
         if (provider !== selected) await provider.retireAgent?.(agentId);
       }
@@ -73,7 +131,7 @@ export function createRuntime(): AgentRuntimeService {
     acceptsSessionTools: (agentId, source) =>
       resolve(
         agentId,
-        source && historyRuntime(agentId, source),
+        historyRuntime(agentId, source),
       ).service.protocol.acceptsSessionTools?.(agentId) ?? true,
     selectedRuntime: (agentId) => preferred(agentId)?.id,
     preloadsSessions: (agentId) =>
@@ -84,7 +142,11 @@ export function createRuntime(): AgentRuntimeService {
       if (target === active && target.selection?.agentKey === key)
         return protocol.open(key, options);
       if (!target.openBackground) throw new Error("原会话运行方式无法恢复");
-      return bind(target, await target.openBackground(adapter, paths, options));
+      return bind(
+        target,
+        target.openBackground(adapter, paths, options),
+        adapter.id,
+      );
     },
     async prepare(adapter, key, paths) {
       const target = resolve(adapter.id).service.protocol;
@@ -105,19 +167,42 @@ export function createRuntime(): AgentRuntimeService {
         await target.abortSwitch(revision);
         throw new Error("切换已失效");
       }
-      switches.set(++nextRevision, { target, revision });
+      switches.set(++nextRevision, { provider, target, revision });
       return nextRevision;
+    },
+    async checkHistory(id, sample) {
+      const candidate = switches.get(id);
+      if (!candidate) throw new Error("切换已失效");
+      if (!candidate.provider.checkHistory)
+        throw new Error("候选连接不支持历史核验");
+      await candidate.provider.checkHistory(candidate.revision, sample);
+      if (switches.get(id) !== candidate) throw new Error("切换已失效");
     },
     async commitSwitch(id, commitPreference) {
       const candidate = switches.get(id);
       if (!candidate) throw new Error("切换已失效");
-      await candidate.target.commitSwitch(candidate.revision);
-      assertOpen();
-      if (!switches.has(id)) throw new Error("切换已失效");
-      // 先确认目标可用，再同步保存选择并发布前台入口。写入失败时不替换原入口。
-      commitPreference?.();
-      active = candidate.target;
-      switches.delete(id);
+      let published = false;
+      // 候选连接完成最后核验后，在释放旧资源之前同步保存偏好。失败可原样中止。
+      const publish = () => {
+        assertOpen();
+        if (switches.get(id) !== candidate) throw new Error("切换已失效");
+        commitPreference?.();
+        generation++;
+        active = candidate.target;
+        switches.delete(id);
+        published = true;
+      };
+      if (committing) throw new Error("已有切换正在提交");
+      committing = true;
+      try {
+        await candidate.target.commitSwitch(
+          candidate.revision,
+          commitPreference ? publish : undefined,
+        );
+        if (!published) publish();
+      } finally {
+        committing = false;
+      }
     },
     async abortSwitch(id) {
       const candidate = switches.get(id);
@@ -126,13 +211,19 @@ export function createRuntime(): AgentRuntimeService {
     },
     setSelection: (key, id) => current().setSelection(key, id),
     async open(key, options) {
+      if (committing) throw new Error("Agent 已切换，请重试");
       const target = current();
-      return bind(target, await target.open(key, options));
+      return bind(target, target.open(key, options));
     },
     async openBackground(adapter, paths, options) {
+      if (committing) throw new Error("Agent 已切换，请重试后台任务");
       const target = resolve(adapter.id).service.protocol;
       if (!target.openBackground) throw new Error("当前运行方式不支持后台任务");
-      return bind(target, await target.openBackground(adapter, paths, options));
+      return bind(
+        target,
+        target.openBackground(adapter, paths, options),
+        adapter.id,
+      );
     },
     openModelProbe: (session, adapter) =>
       owner(session).openModelProbe(session, adapter),
@@ -140,39 +231,66 @@ export function createRuntime(): AgentRuntimeService {
       owner(session).readProjectHistory(session, path, isCurrent),
     has: (session) => owners.get(session)?.has(session) ?? false,
     promote: (session) => owner(session).promote(session),
-    async release(session, options) {
+    release(session, options) {
+      const pending = releasing.get(session);
+      if (pending) return pending;
       const target = owners.get(session);
-      if (target) {
-        await target.release(session, options);
-        owners.delete(session);
-      }
+      if (!target) return Promise.resolve();
+      // 普通释放立即停止派发。关联目录重载若失败，原连接要留给用户重试。
+      if (!options?.forReload) retire(session);
+      const task = target
+        .release(session, options)
+        .then(() => {
+          if (options?.forReload) retire(session);
+        })
+        .finally(() => releasing.delete(session));
+      releasing.set(session, task);
+      return task;
     },
-    recover: (session) => owner(session).recover(session),
+    async recover(session) {
+      const target = owners.get(session);
+      if (!target) return;
+      await target.recover(session);
+      retire(session);
+    },
     restore: (session, options) => owner(session).restore(session, options),
     close,
   };
   return {
     protocol,
+    diagnostics: () =>
+      [...activity].map(([provider, counters]) =>
+        Object.freeze({ provider: provider.id, ...counters }),
+      ),
     register(provider) {
       assertOpen();
       if (providers.has(provider.id))
         throw new Error("运行插件重复注册 " + provider.id);
+      if (
+        provider.isDefault &&
+        [...providers.values()].some((p) => p.isDefault)
+      )
+        throw new Error("不能注册多个默认运行插件");
+      checkDeclarations(provider.declarations);
+      activity.set(provider, newActivity());
       providers.set(provider.id, provider);
       return () => {
         if (providers.get(provider.id) !== provider) return;
         providers.delete(provider.id);
+        activity.delete(provider);
         const target = provider.service.protocol;
+        retireAll(target);
         if (active === target) active = undefined;
         for (const [id, candidate] of switches)
           if (candidate.target === target) switches.delete(id);
       };
     },
-    async probe(adapter, paths, mode) {
+    async probe(adapter, paths, mode, onStep) {
       assertOpen();
       const provider = providers.get(mode);
       if (!provider?.probe || provider.supports?.(adapter.id) === false)
         throw new Error("无法检测该运行方式");
-      return provider.probe(adapter, paths);
+      return provider.probe(adapter, paths, onStep);
     },
     async openIsolated(adapter, launch, options) {
       const service = resolve(adapter.id).service;
@@ -180,6 +298,7 @@ export function createRuntime(): AgentRuntimeService {
       return service.openIsolated(adapter, launch, options);
     },
     shutdown(options) {
+      retireAll();
       return (stopping ??= Promise.all(
         [...providers.values()].map((p) => p.service.shutdown(options)),
       ).then(() => {

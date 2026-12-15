@@ -1,12 +1,19 @@
+import { declarations } from "./operations.ts";
 import type { Context } from "cordis";
 import { createLogger } from "../../../shared/logging/logger.ts";
-import type { RuntimeProvider } from "../../agentRuntime/service.ts";
+import {
+  replyTail,
+  verifyReply,
+  type RuntimeProvider,
+} from "../../agentRuntime/service.ts";
 import type {
   RuntimeResources,
   RuntimeSessionOptions,
   SessionPort,
 } from "../../agentRuntime/types.ts";
 import type { AgentAdapter } from "../../agents/types.ts";
+import { asRecord, asString } from "../../../shared/valueGuards.ts";
+import { pathKey } from "../../../shared/panelPaths.ts";
 import { openTransport } from "./transport.ts";
 import { SdkSession } from "./session.ts";
 
@@ -171,10 +178,11 @@ export function createSdkProvider(
         throw e;
       }
     },
-    commitSwitch(id) {
+    commitSwitch(id, publish) {
       if (!candidate || candidate.rev !== id || !candidate.isCurrent())
         throw new Error("切换已失效");
       const previous = active;
+      publish?.();
       active = candidate.instance;
       candidate = undefined;
       selection = undefined;
@@ -239,7 +247,70 @@ export function createSdkProvider(
   };
   return {
     id: "sdk",
-    handlesAllHistory: true,
+    declarations,
+    async retireAgent(agentId) {
+      if (agentId !== "codeagent") return;
+      const previous = active;
+      active = undefined;
+      selection = undefined;
+      await retire(previous);
+    },
+    async checkHistory(
+      id,
+      {
+        sessionId,
+        cwd: directory,
+        hasMessages,
+        additionalDirectories,
+        replyTail: expected,
+      },
+    ) {
+      if (additionalDirectories?.length)
+        throw new Error("当前运行方式不支持隔离的关联目录");
+      const pending = candidate;
+      if (pending?.rev !== id || !pending.isCurrent())
+        throw new Error("切换已失效");
+      const transport = await pending.instance.ready;
+      const params = { directory, sessionID: sessionId };
+      const info = asRecord(await transport.request("session.get", params));
+      if (
+        info?.id !== sessionId ||
+        pathKey(asString(info.directory) ?? "") !== pathKey(directory)
+      )
+        throw new Error("原会话身份或目录不一致");
+      // 仅读取末页，不能在探测时派发审批、订阅前台事件或创建记录。
+      const tail = await transport.request("session.messages", {
+        ...params,
+        limit: 10,
+      });
+      if (
+        !Array.isArray(tail) ||
+        (hasMessages && !tail.length) ||
+        tail.some((entry: unknown) => {
+          const message = asRecord(asRecord(entry)?.info);
+          return message?.sessionID !== sessionId || !asString(message.id);
+        })
+      )
+        throw new Error("原会话消息未能核实");
+      if (expected) {
+        let actual = "";
+        for (const row of tail as unknown[]) {
+          const entry = asRecord(row);
+          if (
+            asRecord(entry?.info)?.role !== "assistant" ||
+            !Array.isArray(entry?.parts)
+          )
+            continue;
+          for (const part of entry.parts as unknown[]) {
+            const content = asRecord(part);
+            if (content?.type === "text")
+              actual = replyTail(asString(content.text) ?? "", actual);
+          }
+        }
+        verifyReply(expected, actual);
+      }
+      if (!pending.isCurrent()) throw new Error("切换已失效");
+    },
     supports: (id) => id === "codeagent",
     selected: (id) =>
       id === "codeagent" &&

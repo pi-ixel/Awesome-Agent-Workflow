@@ -1,3 +1,4 @@
+import type { AgentRuntimeService } from "../agentRuntime/service.ts";
 import type { CaptureHealth } from "./capture/captureHealth.ts";
 
 /** 主窗口采集并交给独立诊断窗口的只读连接快照。 */
@@ -55,6 +56,9 @@ export interface DiagnosticsSnapshot {
   at: number;
   data: {
     connections?: readonly AcpConnectionDiagnostic[];
+    agentRuntimes?: ReturnType<
+      AgentRuntimeService["diagnostics"]
+    >;
     runtime: {
       diagnosticScope?: string;
       sessionId?: string | null;

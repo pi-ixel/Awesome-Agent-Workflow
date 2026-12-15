@@ -269,6 +269,7 @@ export function McpView({
   hasScopedNative = false,
   hasHostInspection = false,
   sessionId,
+  sessionCatalog,
   runtime,
 }: {
   service: McpManagement | null;
@@ -283,6 +284,7 @@ export function McpView({
   hasScopedNative?: boolean;
   hasHostInspection?: boolean;
   sessionId?: string;
+  sessionCatalog?: ReactNode;
   runtime?: RuntimeSnapshot;
 } & McpMarketplaceProps) {
   const feedback = useFeedback();
@@ -1105,6 +1107,7 @@ export function McpView({
         count={`${count} 服务 · ${enabledCount} 已启用 · ${activeToolCount === undefined ? "会话工具未知" : `${activeToolCount} 个会话工具`}${errorCount ? ` · ${errorCount} 个异常` : ""}`}
         actions={
           <>
+            {sessionCatalog}
             {jobs.some((job) => job.enabled && !job.manualOnly) && (
               <ActionButton
                 tone="secondary"

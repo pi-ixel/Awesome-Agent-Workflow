@@ -1,3 +1,4 @@
+import type { RuntimeCatalog } from "./core/capabilities.ts";
 import type { SessionExtensions } from "./core/extensions.ts";
 import type {
   ContentBlock,
@@ -128,7 +129,16 @@ export type SessionLoadOptions = SessionSetupOptions & {
 
 /** One normalized session. The runtime owns the underlying channel. */
 export interface SessionPort {
+  readonly catalogState?: Readonly<RuntimeCatalog>;
+  readonly canSummarize?: boolean;
+  onCatalogChanged?(notify: () => void): () => void;
+  readonly runtimeCatalog?: {
+    readonly scope: "workspace" | "directory";
+    tools(): Promise<readonly string[]>;
+    skills(): Promise<readonly string[]>;
+  };
   readonly runtimeId?: string;
+  readonly historyIncomplete?: boolean;
   readonly extensions?: SessionExtensions;
   readonly acceptsSessionTools?: boolean;
   /** 草稿的只读目录查询可以提前开始，不得创建会话或阻塞首条普通消息。 */
@@ -222,10 +232,20 @@ export type RuntimePreparationEvent =
   | { readonly kind: "failed"; readonly error: string };
 
 /** 会话与连接资源。项目层通过此端口协调 Agent 切换及会话投影。 */
+export interface HistoryCheck {
+  readonly sessionId: string;
+  readonly cwd: string;
+  readonly hasMessages: boolean;
+  /** 仅切换当前会话时在内存中核对，不写入日志、诊断和偏好。 */
+  readonly replyTail?: string;
+  readonly additionalDirectories?: readonly string[];
+}
 export interface RuntimeResources {
+  checkHistory?(revision: number, sample: HistoryCheck): Promise<void>;
   acceptsSessionTools?(agentId: string, runtimeId?: string): boolean;
   historyRuntime?(agentId: string, source: string): string;
   retireInactiveAgent?(agentId: string): Promise<void>;
+  canDeleteHistory?(agentId: string, source?: string): boolean;
   selectedRuntime?(agentId: string): string | undefined;
   preloadsSessions?(agentId: string): boolean;
   openHistory?(

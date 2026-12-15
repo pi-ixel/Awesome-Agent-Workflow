@@ -101,7 +101,7 @@ export interface AcpConnectionPoolPort {
   warm(): Promise<void>;
   prepareSwitch(connect: () => Promise<AcpConnectionPort>): Promise<number>;
   abortSwitch(revision: number): Promise<void>;
-  commitSwitch(revision: number): Promise<void>;
+  commitSwitch(revision: number, publish?: () => void): Promise<void>;
   openChannel(options?: AcpChannelOptions): AcpChannelLease;
   acquireChannel?(options?: AcpChannelOptions): Promise<AcpChannelLease>;
   shutdown(options?: { force?: boolean }): Promise<void>;

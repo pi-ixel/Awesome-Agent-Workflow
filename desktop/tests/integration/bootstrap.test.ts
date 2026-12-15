@@ -1,3 +1,4 @@
+import { minimalOperations } from "../helpers/limitedRuntime.ts";
 import { diagnosticsOwner } from "../helpers/diagnosticsOwner.ts";
 import type { Context } from "cordis";
 import { describe, expect, it, vi } from "vitest";
@@ -68,6 +69,7 @@ describe("Cordis desktop lifecycle", () => {
       const stopSecond = vi.fn(async () => {});
       const provider = {
         id: "test",
+        declarations: minimalOperations,
         service: { protocol: a.acpRuntime.protocol, shutdown: stopFirst },
         probe: () => Promise.resolve("first"),
       };
@@ -75,6 +77,7 @@ describe("Cordis desktop lifecycle", () => {
       expect(() => a.agentRuntime.register(provider)).toThrow();
       b.agentRuntime.register({
         id: "test",
+        declarations: minimalOperations,
         service: { protocol: b.acpRuntime.protocol, shutdown: stopSecond },
         probe: () => Promise.resolve("second"),
       });
@@ -210,14 +213,19 @@ describe("Cordis desktop lifecycle", () => {
     ]);
     expect(Object.keys(services.acpRuntime).sort()).toEqual(["openIsolated", "protocol", "shutdown"]);
     expect(Object.keys(services.agentRuntime).sort()).toEqual([
-      "openIsolated", "probe", "protocol", "register", "shutdown",
+      "diagnostics",
+      "openIsolated",
+      "probe",
+      "protocol",
+      "register",
+      "shutdown",
     ]);
     expect(Object.keys(services.codeagentSdk)).toEqual(["shutdown"]);
     expect(services.agentRuntime.protocol).not.toBe(services.acpRuntime.protocol);
     expect(services.agentRuntime.protocol.selection).toBeUndefined();
     const routing = services.agentRuntime.protocol;
     expect(routing.acceptsSessionTools?.("codeagent", "acp")).toBe(true);
-    expect(routing.acceptsSessionTools?.("codeagent", "sdk")).toBe(false);
+    expect(routing.acceptsSessionTools?.("codeagent", "sdk")).toBe(true);
     expect(() => routing.acceptsSessionTools?.("icode", "sdk")).toThrow();
     expect(routing.selection).toBeUndefined();
     const { protocol } = services.acpRuntime;

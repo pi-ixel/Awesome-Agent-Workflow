@@ -1450,6 +1450,10 @@ function ProjectChildren({
           重试
         </ActionButton>
       </div>
+    ) : status?.state === "ready" && status.incomplete ? (
+      <p className="ml-2 pl-2 pt-1 text-ui-sm text-ink-ghost">
+        Agent 返回的会话已达查询上限，已保留本地历史。
+      </p>
     ) : status?.state === "unsupported" ? (
       <p className="ml-2 pl-2 pt-1 text-ui-sm text-ink-ghost">
         当前 Agent 不支持查询历史会话

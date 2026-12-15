@@ -1,3 +1,4 @@
+import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { SessionToolsResolution } from "../sessions/sessionTools.ts";
 import type { HistoryEvidence } from "../../host/types.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
@@ -70,12 +71,13 @@ export class SessionFactory {
           this.registering.delete(runtime);
           return { sessionId: pending.sessionId };
         }
-        if (session.refreshForNewSession) await session.refreshForNewSession();
+        const { refreshForNewSession } = sessionDomains(session).connection;
+        if (refreshForNewSession) await refreshForNewSession();
         this.assertCurrent(runtime, session);
         let resolution = await this.tools(runtime, null);
-        while (session.refreshForNewSession) {
+        while (refreshForNewSession) {
           try {
-            if (!(await session.refreshForNewSession())) break;
+            if (!(await refreshForNewSession())) break;
           } catch (error) {
             await resolution.dispose?.();
             throw error;
@@ -92,7 +94,7 @@ export class SessionFactory {
         } = resolution;
         try {
           this.assertCurrent(runtime, session);
-          const result = await session.newSession(
+          const result = await sessionDomains(session).session.create(
             runtime.cwd ?? runtime.workspacePath,
             mcpServers.length || additionalDirectories !== undefined
               ? { mcpServers, additionalDirectories }
@@ -137,7 +139,11 @@ export class SessionFactory {
     runtime: SessionRuntime,
     sessionId: string,
   ): Promise<HistoryEvidence | null> {
-    if (!runtime.adapter.readHistoryEvidence || (runtime.session.runtimeId ?? "acp") !== "acp") return null;
+    if (
+      !runtime.adapter.readHistoryEvidence ||
+      !sessionDomains(runtime.session).session.readsArchive
+    )
+      return null;
     try {
       const result = await withDeadline(
         this.readEvidence(
@@ -242,14 +248,14 @@ export class SessionFactory {
       let archive: SessionEvent[] = [];
       let archiveError: string | null = null;
       try {
-        if ((session.runtimeId ?? "acp") === "acp")
+        if (sessionDomains(session).session.readsArchive)
           archive = await this.readArchive(adapter, sessionId, runtime.cwd ?? workspacePath);
       } catch (error) {
         archiveError = error instanceof Error ? error.message : String(error);
       }
       check();
       const replay = createReplayEvidence(sessionId);
-      unsubscribe = session.onEvent((event) => {
+      unsubscribe = sessionDomains(session).conversation.subscribe((event) => {
         if (current()) replay.receive(event);
       });
       if (!preview.items.length)
@@ -269,7 +275,7 @@ export class SessionFactory {
       } = fork?.tools ?? (await this.tools(runtime, sessionId));
       try {
         check();
-        await session.loadSession(
+        await sessionDomains(session).session.load(
           sessionId,
           runtime.cwd ?? workspacePath,
           fork || mcpServers.length || additionalDirectories !== undefined

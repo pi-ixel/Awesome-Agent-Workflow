@@ -460,6 +460,7 @@ export class AcpConnection implements AcpConnectionPort {
       ) {
         if (this.admissionError) return Promise.reject(this.admissionError);
         const admission = {
+          foregroundPrompt: method === "session/prompt",
           background: c.background,
           signal: c.controller.signal,
           onQueued: options.onQueued,

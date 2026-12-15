@@ -126,7 +126,7 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     const confirmation = screen.getByRole("dialog", {
       name: "切换 Agent 确认",
     });
-    expect(confirmation).toHaveTextContent("当前任务将停止");
+    expect(confirmation).toHaveTextContent("运行中的任务会阻止切换");
     expect(
       within(confirmation).getByRole("button", { name: "取消" }),
     ).toHaveFocus();

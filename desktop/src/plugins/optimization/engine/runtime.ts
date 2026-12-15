@@ -1,3 +1,4 @@
+import { sessionDomains } from "../../agentRuntime/service.ts";
 import { createStore } from "zustand";
 import type {
   OptimizationHost,
@@ -206,7 +207,7 @@ export class OptimizationRuntime {
     let output = "";
     const events: unknown[] = [];
     const abort = () => {
-      this.session?.cancel();
+      if (this.session) sessionDomains(this.session).execution.stop();
       this.respondPermission(null);
     };
     try {
@@ -227,16 +228,16 @@ export class OptimizationRuntime {
       const session = lease.session;
       this.session = session;
       signal.addEventListener("abort", abort, { once: true });
-      const info = await session.initialize();
+      const info = await sessionDomains(session).connection.initialize();
       this.assertCurrent(signal);
       const version = info.agentInfo?.version;
       if (!version) throw new Error("Agent 未报告可固定的版本");
       if (job.agentVersions[role] && job.agentVersions[role] !== version)
         throw new Error("Agent 版本已变化，请新建优化任务重新对比");
       job.agentVersions[role] = version;
-      await session.newSession(workspace);
+      await sessionDomains(session).session.create(workspace);
       this.assertCurrent(signal);
-      await session.setModel(setting.modelId);
+      await sessionDomains(session).model.setModel(setting.modelId);
       const verify = () =>
         adapter.skillIsolation!.verify(
           lease!.request,
@@ -245,17 +246,21 @@ export class OptimizationRuntime {
           setting.modelId,
         );
       await verify();
-      const unsubscribe = session.onEvent((event) => {
-        if (event.type === "agent_message_chunk") output += event.text;
-        if (
-          event.type === "tool_call" ||
-          event.type === "tool_call_update" ||
-          event.type === "agent_error"
-        )
-          events.push(event);
-      });
+      const unsubscribe = sessionDomains(session).conversation.subscribe(
+        (event) => {
+          if (event.type === "agent_message_chunk") output += event.text;
+          if (
+            event.type === "tool_call" ||
+            event.type === "tool_call_update" ||
+            event.type === "agent_error"
+          )
+            events.push(event);
+        },
+      );
       try {
-        const result = await session.prompt(prompt, { timeoutMs: 2147483647 });
+        const result = await sessionDomains(session).conversation.send(prompt, {
+          timeoutMs: 2147483647,
+        });
         this.assertCurrent(signal);
         if (result.stopReason !== "end_turn")
           throw new Error(`Agent 未完成任务：${result.stopReason}`);
@@ -623,9 +628,8 @@ export class OptimizationRuntime {
   async stop() {
     const active = this.active;
     if (!active) return;
+    // 由当前租约的 abort 监听器负责停止，避免向同一轮发送两次取消。
     active.controller.abort(new Error("用户已停止"));
-    this.session?.cancel();
-    this.respondPermission(null);
     await active.promise;
   }
   async apply(id: string, roundNumber: number) {

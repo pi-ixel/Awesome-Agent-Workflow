@@ -6,7 +6,10 @@ import {
 import { asNumber, asRecord, asString } from "../../../shared/valueGuards.ts";
 import { redactText } from "../../../shared/logging/logPrivacy.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
-import type { SessionExtensions } from "../../agentRuntime/service.ts";
+import type {
+  RuntimeCatalog,
+  SessionExtensions,
+} from "../../agentRuntime/service.ts";
 import { RuntimeDispatchError } from "../../agentRuntime/service.ts";
 import {
   dispatchError,
@@ -57,6 +60,58 @@ export class SdkSession implements SessionPort {
   agentInfo: SessionPort["agentInfo"] = null;
   private directory = "";
   private workspaceId: string | null = null;
+  private modelRevision = 0;
+  private readonly catalogListeners = new Set<() => void>();
+  private catalog: RuntimeCatalog = { models: "pending", commands: "pending" };
+  get catalogState() {
+    return this.catalog;
+  }
+  canSummarize?: boolean;
+  onCatalogChanged(listener: () => void) {
+    this.catalogListeners.add(listener);
+    return () => this.catalogListeners.delete(listener);
+  }
+  private publish(patch: Partial<RuntimeCatalog>) {
+    this.catalog = Object.freeze({ ...this.catalog, ...patch });
+    for (const notify of this.catalogListeners) notify();
+  }
+  get runtimeCatalog() {
+    return {
+      scope: this.workspaceId ? ("workspace" as const) : ("directory" as const),
+      skills: () => this.readNames("skills"),
+      tools: () => this.readNames("tools"),
+    };
+  }
+  private async readNames(kind: "skills" | "tools") {
+    this.checkOpen();
+    const id = this.sessionId;
+    const revision = this.revision;
+    const workspaceId = this.workspaceId;
+    if (!id) throw new Error("会话尚未绑定");
+    if (!workspaceId && kind === "tools")
+      throw new Error("当前会话缺少可核验的工作区");
+    const result = workspaceId
+      ? await this.transport.request("workspaces." + kind, { workspaceId })
+      : await this.transport.request("skill.list", {
+          directory: this.directory,
+        });
+    if (this.isClosed || revision !== this.revision || this.sessionId !== id)
+      throw new Error("会话已失效");
+    const list = Array.isArray(result) ? result : asRecord(result)?.[kind];
+    if (!Array.isArray(list)) throw new Error("运行清单格式无效");
+    return [
+      ...new Set(
+        list.map((entry: unknown) => {
+          const name =
+            asString(entry) ??
+            asString(asRecord(entry)?.name) ??
+            asString(asRecord(entry)?.id);
+          if (!name?.trim()) throw new Error("运行清单缺少名称");
+          return name;
+        }),
+      ),
+    ];
+  }
   private commands: ReturnType<typeof sdkCommands> = [];
   private draftCatalog?: ReturnType<SdkSession["readCatalog"]>;
   private commandsReady?: Promise<void>;
@@ -159,6 +214,7 @@ export class SdkSession implements SessionPort {
     }
   }
 
+  historyIncomplete = false;
   async listSessions(cwd = this.options.project?.path ?? this.directory) {
     this.checkOpen();
     const directory = this.localDirectory(cwd);
@@ -168,7 +224,10 @@ export class SdkSession implements SessionPort {
       scope: "project",
       limit: 1000,
     });
-    const sessions = rows(raw).flatMap((entry) => {
+    const records = rows(raw);
+    // 达到服务端上限时无法证明列表完整，不能据此清理旧索引。
+    this.historyIncomplete = records.length >= 1000;
+    const sessions = records.flatMap((entry) => {
       const sessionId = asString(entry.id);
       const path = asString(entry.directory);
       if (
@@ -200,7 +259,7 @@ export class SdkSession implements SessionPort {
       commands: this.transport
         .request("command.list", { directory })
         .then(sdkCommands)
-        .catch(() => []),
+        .catch(() => null),
     };
   }
 
@@ -313,19 +372,37 @@ export class SdkSession implements SessionPort {
         const catalog = draft ?? this.readCatalog(directory);
         this.commands = [];
         const messages = this.messages;
+        const modelRequest = ++this.modelRevision;
+        this.publish({ models: "pending", commands: "pending" });
         const modelsReady = catalog.providers
           .then((raw) => {
-            if (this.messages !== messages) return;
+            if (
+              this.messages !== messages ||
+              modelRequest !== this.modelRevision
+            )
+              return;
             const models = sdkModels(raw, this.models?.currentModelId ?? null);
             if (models) {
               this.models = models;
               draft?.onModels?.(models);
             }
+            this.publish({ models: models ? "ready" : "failed" });
           })
-          .catch(() => {});
+          .catch(() => {
+            if (
+              this.messages === messages &&
+              this.modelRevision === modelRequest
+            )
+              this.publish({ models: "failed" });
+          });
         this.commandsReady = catalog.commands.then((commands) => {
           if (this.messages !== messages) return;
+          if (!commands) {
+            this.publish({ commands: "failed" });
+            return;
+          }
           this.commands = commands;
+          this.publish({ commands: "ready" });
           if (commands.length)
             this.emit({ type: "available_commands", sessionId: id, commands });
         });
@@ -350,6 +427,7 @@ export class SdkSession implements SessionPort {
           () => this.commands.length > 0,
         );
         this.boundExtensions = extensions;
+        this.publish({});
         await this.options.onSessionReady?.(id);
         this.checkOpen();
         return { sessionId: id, models: this.models };
@@ -365,12 +443,23 @@ export class SdkSession implements SessionPort {
   async refreshModels(cwd: string) {
     this.checkOpen();
     const directory = this.localDirectory(cwd);
-    const models = sdkModels(
-      await this.transport.request("provider.list", { directory }),
-      this.models?.currentModelId ?? null,
-    );
-    if (models && !this.isClosed) this.models = models;
-    return models;
+    if (this.sessionId && pathKey(directory) !== pathKey(this.directory))
+      throw new Error("刷新目录不属于当前会话");
+    const request = ++this.modelRevision;
+    this.publish({ models: "pending" });
+    try {
+      const raw = await this.transport.request("provider.list", { directory });
+      if (this.isClosed || request !== this.modelRevision) return null;
+      const models = sdkModels(raw, this.models?.currentModelId ?? null);
+      if (!models) throw new Error("模型清单格式无效");
+      this.models = models;
+      this.publish({ models: "ready" });
+      return models;
+    } catch (error) {
+      if (!this.isClosed && request === this.modelRevision)
+        this.publish({ models: "failed" });
+      throw error;
+    }
   }
 
   setModel(modelId: string) {
@@ -390,6 +479,8 @@ export class SdkSession implements SessionPort {
   }
 
   private detach() {
+    this.modelRevision++;
+    this.canSummarize = undefined;
     this.commandsReady = undefined;
     this.boundExtensions = undefined;
     this.revision++;
@@ -408,6 +499,7 @@ export class SdkSession implements SessionPort {
     this.draftCatalog = undefined;
     this.detach();
     this.listeners.clear();
+    this.catalogListeners.clear();
     await this.options.onSessionDisposed?.();
   }
   private async editSession(action: () => Promise<void>) {
@@ -518,8 +610,14 @@ export class SdkSession implements SessionPort {
       typeof input === "string" &&
       input.startsWith("/") &&
       !context.length
-    )
+    ) {
       await this.commandsReady;
+      if (this.catalog.commands === "failed")
+        throw new RuntimeDispatchError(
+          "not_sent",
+          "命令清单读取失败，请重新连接后重试",
+        );
+    }
     if (this.turn !== turn) return;
     if (this.recovery || !this.unsubscribe || this.isBusy)
       throw new Error("CodeAgent 会话状态已变化，请重新发送");
@@ -634,14 +732,16 @@ export class SdkSession implements SessionPort {
     const request = ++this.contextRevision;
     void extensions
       .context()
-      .then(({ used, capacity }) => {
+      .then(({ used, capacity, canSummarize }) => {
         if (
           request !== this.contextRevision ||
           revision !== this.revision ||
-          this.turn ||
-          (used === null && capacity === null)
+          this.turn
         )
           return;
+        this.canSummarize = canSummarize ?? undefined;
+        this.publish({});
+        if (used === null && capacity === null) return;
         this.emit({
           type: "usage_update",
           sessionId,

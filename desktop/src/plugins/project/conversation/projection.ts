@@ -1,5 +1,6 @@
 import type { TurnUsage } from "./turnUsage.ts";
 import type { UsageScope } from "../usage/service.ts";
+import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
@@ -84,7 +85,7 @@ export function attachSessionViews(
   };
   restoreCounters(acp.sessionId);
   restoreCounters(sessionStore.getState().openingSessionId);
-  const unsubscribeEvents = acp.onEvent((event) => {
+  const unsubscribeEvents = sessionDomains(acp).conversation.subscribe((event) => {
     if ("sessionId" in event) restoreCounters(event.sessionId);
     onEvent?.(event);
     statusStore.getState().handleSessionEvent(event);

@@ -9,7 +9,8 @@ export interface SessionSummary {
 }
 
 export type SessionListStatus =
-  | { state: "loading" | "ready" | "unsupported" }
+  | { state: "loading" | "unsupported" }
+  | { state: "ready"; incomplete?: boolean }
   | { state: "error"; message: string };
 
 export interface SessionCatalogState {

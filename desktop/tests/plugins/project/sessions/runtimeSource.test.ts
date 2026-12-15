@@ -498,7 +498,7 @@ it.each([
   },
 );
 
-it("默认 ACP 离线时仍可由 SDK 插件恢复已登记的历史，不重复新建", async () => {
+it("选择 SDK 时由 SDK 插件恢复已登记的历史，不重复新建", async () => {
   const sessionId = "sdk-history";
   await projectIndexes.claimSessionProject(
     workspacePath,
@@ -527,7 +527,8 @@ it("默认 ACP 离线时仍可由 SDK 插件恢复已登记的历史，不重复
     codeagentSdk: { open: () => Promise.resolve(connection) },
   });
   const agents = {
-    configuration: { getState: () => ({ codeagentRuntime: "acp" }) },
+    selectedId: "codeagent",
+    configuration: { getState: () => ({ codeagentRuntime: "sdk" }) },
     executableConfiguration: () => ({ value: "codeagent" }),
     selectionKey: () => agentKey,
     resolve: () => ({

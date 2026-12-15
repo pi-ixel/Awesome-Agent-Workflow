@@ -1,3 +1,10 @@
+import { mutableProjectForeground } from "../../helpers/foreground.ts";
+import {
+  draftScopeKey,
+  readDraft,
+  writeDraft,
+} from "../../../src/plugins/project/composer/draftStore.ts";
+import { minimalOperations } from "../../helpers/limitedRuntime.ts";
 import { afterEach, expect, it, vi } from "vitest";
 import "../../helpers/workbenchOwner.ts";
 import { createRuntime } from "../../../src/plugins/agentRuntime/core/registry.ts";
@@ -143,13 +150,20 @@ it("同一 Agent 在两个项目间切换，SDK 接管旧 ACP 会话并保留切
     expect(sessions.runtimeDebugSnapshot()).toHaveLength(2);
 
     agents.executableConfiguration("codeagent", "sdk")!.setValue("sdk-binary");
+    await select("sdk");
+    expect(
+      request.mock.calls
+        .filter(([method]) => method === "session.get")
+        .map(([, params]) => params.sessionID),
+    ).toEqual(["acp-2", "acp-1", "acp-2"]);
     request.mockImplementationOnce((_method, params) =>
       Promise.resolve([{ id: "listed-sdk", directory: params.directory }]),
     );
-    await select("sdk");
     expect(open).toHaveBeenCalledWith("sdk-binary", null);
     expect(sessions.catalog.getState().agentKey).toBe(key);
-    expect(sessions.runtimeDebugSnapshot()).toHaveLength(0);
+    expect(sessions.runtimeDebugSnapshot()).toMatchObject([
+      { sessionId: "acp-2" },
+    ]);
     expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe("sdk");
     await Promise.all(paths.map((path) => sessions.preloadSessionList(path)));
     expect(
@@ -188,7 +202,11 @@ it("同一 Agent 在两个项目间切换，SDK 接管旧 ACP 会话并保留切
     const list = vi
       .spyOn(acpRuntime.protocol, "readProjectHistory")
       .mockRejectedValue(new Error("列表不可用"));
+    const beforeReopen = peers.flatMap((peer) => peer.received).length;
     await select("acp");
+    expect(sessions.runtimeDebugSnapshot()).toMatchObject([
+      { sessionId: "acp-1" },
+    ]);
     expect(sessions.catalog.getState().agentKey).toBe(key);
     expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe("acp");
     await Promise.all(paths.map((path) => sessions.preloadSessionList(path)));
@@ -196,25 +214,42 @@ it("同一 Agent 在两个项目间切换，SDK 接管旧 ACP 会话并保留切
     expect(await create(first)).toMatchObject({ sessionId: "acp-3" });
     expect(
       request.mock.calls.filter(([method]) => method === "session.get"),
-    ).toHaveLength(1);
+    ).toHaveLength(4);
     expect(
       await sessions.openSession(first, { sessionId: "acp-1" }),
     ).toMatchObject({ sessionId: "acp-1" });
     expect(
       peers
         .flatMap((peer) => peer.received)
-        .filter((message) => message.method === "session/load"),
-    ).toMatchObject([{ params: { sessionId: "acp-1" } }]);
+        .slice(beforeReopen)
+        .filter(
+          (message) =>
+            message.method === "session/load" &&
+            (message.params as { sessionId: string }).sessionId === "acp-1",
+        ),
+    ).toHaveLength(2); // 候选连接核验一次，正式恢复一次，重复打开不再请求。
     expect(
       Object.values(sessions.catalog.getState().sessionsByPath).flat(),
     ).toContainEqual(expect.objectContaining({ id: "listed-sdk" }));
     expect(
       await sessions.openSession(first, { sessionId: "sdk-1" }),
     ).toMatchObject({ sessionId: "sdk-1" });
-    expect(request).toHaveBeenCalledWith("session.get", {
+    expect(agentRuntime.protocol.historyRuntime?.("codeagent", "sdk")).toBe(
+      "acp",
+    );
+    expect(request).not.toHaveBeenCalledWith("session.get", {
       directory: first,
       sessionID: "sdk-1",
     });
+    expect(
+      peers
+        .flatMap((peer) => peer.received)
+        .filter((m) => m.method === "session/load"),
+    ).toContainEqual(
+      expect.objectContaining({
+        params: expect.objectContaining({ sessionId: "sdk-1" }) as unknown,
+      }),
+    );
     expect(
       request.mock.calls.filter(([method]) => method === "session.create"),
     ).toHaveLength(2);
@@ -436,6 +471,7 @@ it("运行方式更新无需重启，插件卸载后不能提交旧切换或走�
     const { protocol } = registry;
     const provider = {
       id: "test",
+      declarations: minimalOperations,
       selected: () => true,
       service: agentRuntime,
     };
@@ -636,6 +672,248 @@ it("定时任务预备 ACP 期间切换 SDK，释放旧通道后只通过 SDK �
     ).toHaveLength(1);
   } finally {
     resume();
+    await runtime.shutdown();
+  }
+});
+
+it.each(["目录错误", "会话不存在", "消息串线"])(
+  "切换前核验当前会话失败保留原连接和选择 · %s",
+  async (fault) => {
+    const { runtime, request } = start("acp");
+    try {
+      const { agents, project, agentRuntime } = await runtime.ready;
+      const peer = standardAcpPeer();
+      vi.spyOn(agents, "openTransport").mockImplementation(() =>
+        Promise.resolve(peer.client),
+      );
+      const path = "D:/before-switch";
+      const { sessions } = project;
+      await sessions.openSession(path, { forceNew: true });
+      const selection = agentRuntime.protocol.selection;
+      const commit = vi.fn();
+      request.mockImplementation((method, params) => {
+        if (fault === "会话不存在") return Promise.reject(new Error("404"));
+        if (method === "session.get")
+          return Promise.resolve({
+            id: params.sessionID,
+            directory: fault === "目录错误" ? "D:/wrong" : path,
+          });
+        return Promise.resolve([
+          { info: { id: "other", sessionID: "other-session" } },
+        ]);
+      });
+      await expect(
+        sessions.switchAgent("codeagent", undefined, {
+          runtimeId: "sdk",
+          commit,
+        }),
+      ).rejects.toThrow("当前会话");
+      expect(commit).not.toHaveBeenCalled();
+      expect(agentRuntime.protocol.selection).toBe(selection);
+      expect(sessions.runtimeDebugSnapshot()).toMatchObject([
+        { sessionId: "same-session", isAgentRunning: false },
+      ]);
+      expect(request.mock.calls.map(([m]) => m)).not.toContain(
+        "session.create",
+      );
+    } finally {
+      await runtime.shutdown();
+    }
+  },
+);
+
+it("SDK 切回 ACP 不支持恢复时不清空当前 SDK 会话", async () => {
+  const { runtime, close } = start("sdk");
+  try {
+    const { agents, project, agentRuntime } = await runtime.ready;
+    vi.spyOn(agents, "openTransport").mockImplementation(() => {
+      const peer = standardAcpPeer();
+      peer.handlers.set("initialize", () => ({
+        protocolVersion: 1,
+        agentInfo: { name: "no-load" },
+        agentCapabilities: { loadSession: false },
+      }));
+      return Promise.resolve(peer.client);
+    });
+    const { sessions } = project;
+    await sessions.openSession("D:/no-load", { forceNew: true });
+    const commit = vi.fn();
+    await expect(
+      sessions.switchAgent("codeagent", undefined, {
+        runtimeId: "acp",
+        commit,
+      }),
+    ).rejects.toThrow("当前会话");
+    expect(commit).not.toHaveBeenCalled();
+    expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe("sdk");
+    expect(sessions.runtimeDebugSnapshot()).toMatchObject([
+      { sessionId: "sdk-1" },
+    ]);
+    expect(close).not.toHaveBeenCalled();
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+it.each(["acp", "sdk"] as const)(
+  "从 %s 切换时偏好写入失败，保留原连接与草稿，重试后仍打开同一 ID",
+  async (source) => {
+    const target = source === "sdk" ? "acp" : "sdk";
+    const { runtime, request } = start(source);
+    try {
+      const { project, agents, agentRuntime } = await runtime.ready;
+      const peers: ReturnType<typeof standardAcpPeer>[] = [];
+      vi.spyOn(agents, "openTransport").mockImplementation(() => {
+        const peer = standardAcpPeer();
+        peers.push(peer);
+        return Promise.resolve(peer.client);
+      });
+      const path = "D:/save-failure";
+      project.projects.registerProject(path);
+      const { sessions } = project;
+      const sessionId = (await sessions.openSession(path, { forceNew: true }))
+        ?.sessionId;
+      expect(sessionId).toBeTruthy();
+      const key = sessions.catalog.getState().agentKey!;
+      const scope = draftScopeKey(path, sessionId!, key);
+      expect(writeDraft(scope, "尚未发出")).toBe(true);
+      const previous = agentRuntime.protocol.selection;
+      const attempt = (commit: () => void) =>
+        sessions.switchAgent("codeagent", undefined, {
+          runtimeId: target,
+          commit,
+        });
+      await expect(
+        attempt(() => {
+          throw new Error("保存失败");
+        }),
+      ).rejects.toThrow("保存失败");
+      expect(agentRuntime.protocol.selection).toBe(previous);
+      expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe(source);
+      expect(sessions.runtimeDebugSnapshot()).toMatchObject([{ sessionId }]);
+      expect(readDraft(scope)).toBe("尚未发出");
+      const setting = agents.executableConfiguration(
+        "codeagent",
+        target,
+      )!.runtime!;
+      await attempt(() => setting.save(target));
+      expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe(target);
+      expect(sessions.runtimeDebugSnapshot()).toMatchObject([{ sessionId }]);
+      expect(readDraft(scope)).toBe("尚未发出");
+      const acp = peers.flatMap((p) => p.received.map((frame) => frame.method));
+      expect(acp.filter((name) => name === "session/new")).toHaveLength(
+        source === "acp" ? 1 : 0,
+      );
+      expect(
+        request.mock.calls.filter(([method]) => method === "session.create"),
+      ).toHaveLength(source === "sdk" ? 1 : 0);
+      expect(acp).not.toContain("session/prompt");
+      expect(request.mock.calls.map(([m]) => m)).not.toContain(
+        "session.promptAsync",
+      );
+    } finally {
+      await runtime.shutdown();
+    }
+  },
+);
+
+it("同一个 ID 和目录也要核对原回复，双向拒绝串线，重试回放分片不重发", async () => {
+  const { runtime, request } = start("acp");
+  const path = "D:/round-trip";
+  let mismatch = true;
+  const id = "same-session";
+  const question = "记住这个编号 ABC";
+  const answer = "编号已记录 ABC";
+  const reply = () => (mismatch ? "这个会话里是另一份记录" : answer);
+  const original = request.getMockImplementation()!;
+  request.mockImplementation((method, params) => {
+    if (method === "session.messages")
+      return Promise.resolve([
+        {
+          info: { id: "usr", sessionID: id, role: "user" },
+          parts: [{ id: "p1", type: "text", text: question }],
+        },
+        {
+          info: { id: "ans", sessionID: id, role: "assistant" },
+          parts: [{ id: "p2", type: "text", text: reply() }],
+        },
+      ]);
+    return original(method, params);
+  });
+  try {
+    const { project, agents, agentRuntime } = await runtime.ready;
+    const { sessions } = project;
+    const sent = vi.fn();
+    vi.spyOn(agents, "openTransport").mockImplementation(() => {
+      const peer = standardAcpPeer();
+      const emit = (text: string, sessionUpdate = "agent_message_chunk") =>
+        peer.update({ sessionUpdate, content: { type: "text", text } }, id);
+      peer.handlers.set("session/prompt", () => {
+        sent();
+        emit(answer);
+        return { stopReason: "end_turn" };
+      });
+      peer.handlers.set("session/load", () => {
+        emit(question, "user_message_chunk");
+        emit(reply().slice(0, 3));
+        emit(reply().slice(3));
+        return {};
+      });
+      return Promise.resolve(peer.client);
+    });
+    project.projects.registerProject(path);
+    await sessions.openSession(path, { forceNew: true });
+    const view = () => mutableProjectForeground(project).session.getState();
+    expect(view().sendPrompt(question)).toBe(true);
+    const hasReply = () =>
+      view().items.some(
+        (item) => item.kind === "assistant" && item.text.includes(answer),
+      );
+    await vi.waitFor(() =>
+      expect(!view().isAgentRunning && hasReply()).toBe(true),
+    );
+    for (const mode of ["sdk", "acp"] as const) {
+      const setting = agents.executableConfiguration(
+        "codeagent",
+        mode,
+      )!.runtime!;
+      const commit = vi.fn(() => setting.save(mode));
+      const select = () =>
+        sessions.switchAgent("codeagent", undefined, {
+          runtimeId: mode,
+          commit,
+        });
+      mismatch = true;
+      await expect(select()).rejects.toThrow("当前会话");
+      expect(commit).not.toHaveBeenCalled();
+      expect(hasReply()).toBe(true);
+      mismatch = false;
+      await select();
+      expect(agentRuntime.protocol.selectedRuntime?.("codeagent")).toBe(mode);
+      expect(view().activeSessionId).toBe(id);
+      expect(hasReply()).toBe(true);
+    }
+    expect(sent).toHaveBeenCalledOnce();
+    expect(request.mock.calls.map(([m]) => m)).not.toContain(
+      "session.promptAsync",
+    );
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+it("SDK 已选中时 MCP 扩展不能启动旁路 ACP 连接", async () => {
+  const { runtime } = start("sdk");
+  try {
+    const { agents } = await runtime.ready;
+    const transport = vi.spyOn(agents, "openTransport");
+    const run = vi.fn(() => Promise.resolve("forbidden"));
+    await expect(agents.runMcpExtension("codeagent", {}, run)).rejects.toThrow(
+      "未启动其他连接",
+    );
+    expect(transport).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  } finally {
     await runtime.shutdown();
   }
 });

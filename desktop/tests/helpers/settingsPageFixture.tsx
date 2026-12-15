@@ -68,7 +68,8 @@ export async function setupSettingsRuntime(
     demoHost,
   );
   onTestFinished(() => runtime.shutdown());
-  const { agents, workbench, project, skills } = await runtime.ready;
+  const { agents, workbench, project, skills, workflow } = await runtime.ready;
+  vi.spyOn(workflow, "runsAcrossProjects").mockResolvedValue([]);
   projectService = project;
   agentService = agents;
   settingsWorkbench = workbench;

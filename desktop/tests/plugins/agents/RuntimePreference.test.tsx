@@ -114,7 +114,11 @@ describe("Agent 接入方式", () => {
   });
 
   it("确认后立即切换 SDK，返回 ACP 要先握手通过并再次确认", async () => {
-    agentService.probeRuntime = () => Promise.resolve("1.2.3");
+    const probe = agentService.probeRuntime!.bind(agentService);
+    agentService.probeRuntime = (adapter, paths, mode, step) =>
+      mode === "sdk"
+        ? Promise.resolve("1.2.3")
+        : probe(adapter, paths, mode, step);
     const check = vi
       .spyOn(agentService, "testConnection")
       .mockResolvedValueOnce({ ok: false, message: "握手失败", stderr: "" })

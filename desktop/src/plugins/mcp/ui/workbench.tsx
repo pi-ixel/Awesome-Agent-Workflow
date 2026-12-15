@@ -1,3 +1,4 @@
+import { SessionInventory } from "../../../shared/ui/SessionInventory.tsx";
 import { lazy, Suspense, useCallback, useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 import type { AgentsService } from "../../agents/service.ts";
@@ -84,6 +85,17 @@ export function McpWorkbench({
         canManageInjected={!!capabilities?.injection}
         canTest={!!capabilities?.testHttp}
         sessionId={sessionId}
+        sessionCatalog={
+          sessionId &&
+          project.sessions.readSessionCatalog && (
+            <SessionInventory
+              key={sessionId}
+              kind="tools"
+              sessionId={sessionId}
+              read={project.sessions.readSessionCatalog}
+            />
+          )
+        }
         runtime={
           sessionId && runtime.lastSessionId === sessionId
             ? runtime.runtime

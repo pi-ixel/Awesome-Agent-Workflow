@@ -730,31 +730,32 @@ export function createSessionActions(
       try {
         // 草稿态转正：首条消息发送前才真正 session/new（创建失败走
         // onFailure 落错误态，不会发出半条消息）
-        const started = (): Promise<PromptResult> =>
-          binding.ensureSession !== undefined
-            ? binding.ensureSession().then(async () => {
-                if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
-                if (!first) return send();
-                if (first.stopped) throw new Error("已停止发送");
-                first.sessionId = get().activeSessionId ?? undefined;
-                first.scheduled = true;
-                if (first.held) {
-                  const originalId = first.held.originalId;
-                  set({ queuedPrompts: get().queuedPrompts.map((item) =>
-                    typeof item !== "string" && item.id === originalId
-                      ? { ...item, steerDelivery: "unknown", steerOriginal: true }
-                      : item) });
-                  await context.persistSteer?.();
-                }
-                if (!isCurrent() || first.stopped) throw new Error("已停止发送");
-                return send(() => {
-                  if (!isCurrent() || first.stopped || first.sessionId !== get().activeSessionId)
-                    throw new Error("已停止发送");
-                  first.attempted = true;
-                });
-              })
-            : send();
-        void started().then((result) => {
+        // 已绑定的会话仍同步核对身份，不额外等待一次微任务。
+        const preparing = binding.ensureSession?.();
+        const started: Promise<PromptResult> = preparing
+          ? preparing.then(async () => {
+              if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
+              if (!first) return send();
+              if (first.stopped) throw new Error("已停止发送");
+              first.sessionId = get().activeSessionId ?? undefined;
+              first.scheduled = true;
+              if (first.held) {
+                const originalId = first.held.originalId;
+                set({ queuedPrompts: get().queuedPrompts.map((item) =>
+                  typeof item !== "string" && item.id === originalId
+                    ? { ...item, steerDelivery: "unknown", steerOriginal: true }
+                    : item) });
+                await context.persistSteer?.();
+              }
+              if (!isCurrent() || first.stopped) throw new Error("已停止发送");
+              return send(() => {
+                if (!isCurrent() || first.stopped || first.sessionId !== get().activeSessionId)
+                  throw new Error("已停止发送");
+                first.attempted = true;
+              });
+            })
+          : send();
+        void started.then((result) => {
           if (!isCurrent()) return;
           context.interruptedPrompt = null;
           settleAnnotation(trimmed, false);

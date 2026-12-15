@@ -99,6 +99,7 @@ function fixture(
   let failure = options.failAt;
   let blocking = options.blockAt;
   let cancelPending: (() => void) | undefined;
+  const cancel = vi.fn(() => cancelPending?.());
   const inputs: { role: OptimizationRole; text: string }[] = [];
   const verify = vi.fn(async () => {});
   const adapter = {
@@ -158,7 +159,7 @@ function fixture(
           newSession: async () => ({}),
           sessionId: "session",
           setModel: async () => {},
-          cancel: () => cancelPending?.(),
+          cancel,
           onEvent: (receive: typeof listener) => {
             listener = receive;
             return () => {
@@ -248,7 +249,17 @@ function fixture(
     durationMinutes: null,
     roles: { optimizer: setting, executor: setting, evaluator: setting },
   };
-  return { runtime, deps, host, settings, inputs, verify, versions, persisted };
+  return {
+    runtime,
+    deps,
+    host,
+    settings,
+    inputs,
+    verify,
+    versions,
+    persisted,
+    cancel,
+  };
 }
 describe("能力优化闭环", () => {
   it("应用后记录写入失败保留真实应用状态，阻止重复应用并允许恢复", async () => {
@@ -392,6 +403,7 @@ describe("能力优化闭环", () => {
     await vi.waitFor(() => expect(f.inputs).toHaveLength(1));
     await f.runtime.stop();
     await running;
+    expect(f.cancel).toHaveBeenCalledOnce();
     expect(f.runtime.state.getState().jobs[0]?.status).toBe("interrupted");
     expect(f.runtime.state.getState().jobs[0]?.results).toHaveLength(0);
     await f.runtime.start("job");

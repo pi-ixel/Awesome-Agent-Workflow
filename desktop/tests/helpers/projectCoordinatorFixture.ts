@@ -50,6 +50,7 @@ export const {
   flushSessionLogs,
   busyRuntimeSessionIds,
   runtimeDebugSnapshot,
+  readSessionCatalog,
   foregroundSessionSource,
   backgroundPendingCount,
   unfocusRealRuntime,

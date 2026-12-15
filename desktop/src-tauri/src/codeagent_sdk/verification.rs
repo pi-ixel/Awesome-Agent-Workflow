@@ -1,8 +1,9 @@
 //! 独立验收脚本和常规回归都调用生产宿主，使用真实回环套接字与 Tauri Channel。
 //! 不把发现记录、原始报文、用户会话或模型输出写到测试日志。
+mod continuity;
 use super::*;
 use std::{path::PathBuf, time::Instant};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
 struct Probe<'a> {
     host: &'a CodeAgentHost,
@@ -372,13 +373,18 @@ impl Probe<'_> {
             .await;
         let id = created["id"].as_str().unwrap();
         assert!(created["directory"] == self.directory);
+        self.send_verified(id, &mut rx, "仅回复 OK。请勿调用工具或读取、修改任何文件。")
+            .await;
+    }
+
+    async fn send_verified(
+        &self,
+        id: &str,
+        rx: &mut UnboundedReceiver<Value>,
+        text: &str,
+    ) -> String {
         let message = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        self.prompt(
-            id,
-            &message,
-            "仅回复 OK。请勿调用工具或读取、修改任何文件。",
-        )
-        .await;
+        self.prompt(id, &message, text).await;
         let result = tokio::time::timeout(TIMEOUT, async {
             while let Some(event) = rx.recv().await {
                 let props = &event["properties"];
@@ -426,12 +432,22 @@ impl Probe<'_> {
         let history = self
             .call("session.messages", json!({"sessionID":id,"limit":10}))
             .await;
-        assert!(history.as_array().is_some_and(|items| items.iter().any(
-            |m| m["info"]["parentID"] == message
-                && m["info"]["role"] == "assistant"
-                && m["info"]["error"].is_null()
-        )));
+        let reply = history
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|m| m["info"]["parentID"] == message && m["info"]["role"] == "assistant")
+            .expect("当前请求没有对应回复");
+        assert!(reply["info"]["error"].is_null(), "当前请求回复失败");
         println!("通过　单次发送和终态历史核对");
+        reply["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["type"] == "text")
+            .filter_map(|p| p["text"].as_str())
+            .collect()
     }
 }
 

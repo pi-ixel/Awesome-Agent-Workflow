@@ -224,14 +224,15 @@ describe("ACP 资源池边界（单池原则）", () => {
       ?.body?.statements.filter(ts.isFunctionDeclaration)
       .find(({ name }) => name?.text === "refreshModels")
       ?.getText();
-    const direct = probe?.indexOf("session.refreshModels(cwd)") ?? -1;
+    expect(probe).toContain("sessionDomains(session).model.refresh");
+    const direct = probe?.indexOf("refreshModels(cwd)") ?? -1;
     expect(direct).toBeGreaterThanOrEqual(0);
     expect(direct).toBeLessThan(probe?.indexOf("openModelProbe(") ?? -1);
     expect(probe).toContain(
       "getProtocol().openModelProbe(session, runtime.adapter)",
     );
-    expect(probe).toContain("probe.newSession(cwd)");
-    expect(probe).toContain("await probe.closeSession()");
+    expect(probe).toContain("sessionDomains(probe).session.create(cwd)");
+    expect(probe).toContain("await sessionDomains(probe).session.release()");
     expect(probe).not.toMatch(
       /\.(initialize|openBackground|openTransport|prompt|loadSession)\(/,
     );

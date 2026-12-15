@@ -1,3 +1,4 @@
+import type { Inventory } from "../agentRuntime/service.ts";
 import type { PromptSkills } from "./composer/promptSkills.ts";
 import type { ProjectFolders, ProjectFolderSave } from "./workspace/types.ts";
 import type { ComponentType, ReactNode } from "react";
@@ -271,6 +272,7 @@ export interface ProjectSessions extends Pick<
   busySessionIds(agentKey?: string, path?: string): ReadonlySet<string>;
   /** 只读读取当前窗口已打开会话的内存消息与卡点状态；未打开时返回 undefined。 */
   readLiveSession?(target: SessionTarget): LiveSessionSnapshot | undefined;
+  readSessionCatalog?(this: void, sessionId: string, kind: "tools" | "skills"): Promise<Inventory>;
   runtimeDebugSnapshot(): readonly ProjectRuntimeDebugEntry[];
 }
 

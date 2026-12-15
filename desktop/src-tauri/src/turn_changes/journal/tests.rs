@@ -143,6 +143,12 @@ fn fragments_require_a_full_preimage_to_restore() {
 
 #[test]
 fn journal_persists_summary_and_protects_restore_and_undo_against_later_edits() {
+    for sid in ["session", "ses_SDK-123"] {
+        check_journal_roundtrip(sid);
+    }
+}
+
+fn check_journal_roundtrip(sid: &str) {
     use crate::codeagent_history::project_slug;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("work");
@@ -152,8 +158,7 @@ fn journal_persists_summary_and_protects_restore_and_undo_against_later_edits() 
     let logs = tmp.path().join("logs");
     let project = logs.join(project_slug(&cwd));
     fs::create_dir_all(&project).unwrap();
-    let sid = "session";
-    let main = project.join("session.jsonl");
+    let main = project.join(format!("{sid}.jsonl"));
     append(
         &main,
         json!({"type":"system","subtype":"init","cwd":cwd,"sessionId":sid}),
