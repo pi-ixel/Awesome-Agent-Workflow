@@ -175,6 +175,12 @@ export function capability(
     case "model.list":
     case "model.setModel":
     case "model.current": {
+      if (
+        key === "model.setModel" &&
+        port.selectsModelOnSend &&
+        port.models?.availableModels.length
+      )
+        return yes;
       if (port.catalogState?.models === "failed") return failed;
       if (port.catalogState?.models === "pending") return unknown;
       if (key === "model.current")

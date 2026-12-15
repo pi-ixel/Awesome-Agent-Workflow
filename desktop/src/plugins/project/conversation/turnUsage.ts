@@ -1,4 +1,7 @@
-import type { PromptUsage } from "../../../contracts/agent/session.ts";
+import type {
+  MessageUsage,
+  PromptUsage,
+} from "../../../contracts/agent/session.ts";
 
 export interface TurnUsage extends PromptUsage {
   readonly basis: "prompt-total";
@@ -9,6 +12,9 @@ export type TurnUsageDetails = Pick<
   TurnUsage,
   "inputTokens" | "outputTokens" | "totalTokens" | "cachedReadTokens"
 > & { readonly cacheHitBasis?: "total" };
+
+export type UsageBadgeData =
+  TurnUsageDetails | { readonly samples: readonly MessageUsage[] };
 
 export function sessionUsageDelta(
   current: TurnUsage,

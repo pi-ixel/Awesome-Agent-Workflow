@@ -8,6 +8,7 @@ import { createSessionGroups } from "./sessionGroups.ts";
 import type { HostStorage } from "../../host/types.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 import { createSessionCatalog } from "./catalog.ts";
+import { createSessionForks } from "./sessionForks.ts";
 import { createSessionActivityStore, sessionActivityKey } from "./sessionActivityStore.ts";
 import type { DeleteSessionTarget } from "./sessionDeletion.ts";
 import { createSessionArchiveStore } from "./sessionArchiveStore.ts";
@@ -30,6 +31,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
   const metadata = initial && createSessionMetadata(storage, initial);
   bindNativeSessionTitles(metadata);
   const deletions = createSessionDeletions(storage);
+  const forks = createSessionForks(storage);
   const modelProbeStorageKey = "aaw-desktop/model-probe-sessions.v1";
   const modelProbes = new Set<string>();
   const ownerKey = (project: string, agent: string, id: string) =>
@@ -158,6 +160,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
     retainedSessions,
     metadata?.list,
     requiresListingRegistration,
+    forks,
   );
   let writes = Promise.resolve();
   function claimSessionProject(project: string, agentKey: string, sessionId: string, cwd?: string, source?: string): Promise<void> {
@@ -222,6 +225,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
   }));
   return {
     catalog,
+    forks,
     runtimeOf,
     requiresListingRegistration,
     async saveListings(project: string, agentKey: string, sessions: readonly StoredListing[], runtimeId = "acp") {
@@ -394,6 +398,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
           archive.setState({ archivedSessions: nextArchived, metadata: nextArchMeta });
         }
 
+        await forks.relocate(from, to);
         catalog.relocateCatalogProject(from, to);
         catalog.refreshVisibility();
       });

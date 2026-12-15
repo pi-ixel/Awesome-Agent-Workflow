@@ -4,6 +4,11 @@ import type { SdkTransport } from "./transport.ts";
 type Data = Readonly<Record<string, unknown>>;
 type Message = { info: Data & { id: string }; parts: Data[] };
 
+export function rows(value: unknown): Data[] {
+  if (!Array.isArray(value)) throw new Error("CodeAgent 返回的列表格式无效");
+  return value.map(asRecord).filter((row): row is Data => row !== null);
+}
+
 export class MessagePageError extends Error {
   constructor(reason: string, options?: ErrorOptions) {
     super("历史未完整加载，" + reason + "，请重试。", options);

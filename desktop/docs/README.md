@@ -6,6 +6,7 @@
 - [插件依赖图](architecture/cordis-plugin-dependencies.md)列出插件之间的依赖。原始图源为同目录的 `cordis-plugin-dependencies.mmd`，架构测试会核对两者及实际装配。
 - [ACP 架构与 Agent 方言扩展](architecture/acp-architecture.md)说明协议分层和 Agent 增强。
 - [agentRuntime 十领域重构方案](architecture/agent-runtime-design.md)包含 ACP 与 SDK 接入、历史会话切换、测试与性能验收计划。
+- [CodeAgent SDK 需求单 002](需求单/002-CodeAgent-SDK-740.md)定义模型选择、每轮用量、MCP 与技能恢复、会话分支及候选包验收要求。
 
 ## 开发与维护
 

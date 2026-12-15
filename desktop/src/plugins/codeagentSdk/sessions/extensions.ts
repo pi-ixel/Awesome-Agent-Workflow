@@ -10,7 +10,7 @@ import {
   asNumber,
   asBoolean,
 } from "../../../shared/valueGuards.ts";
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { sessionChildren } from "./forks.ts";
 import { redactText } from "../../../shared/logging/logPrivacy.ts";
 import { rows, updatedAt } from "./sessionMessages.ts";
 import type { SdkTransport } from "./transport.ts";
@@ -139,28 +139,16 @@ export function sessionExtensions(
         }),
       ),
     children: async () =>
-      rows(await read("session.children", { sessionID, directory })).flatMap(
-        (entry) => {
-          const id = asString(entry.id);
-          const cwd = asString(entry.directory);
-          if (
-            !id ||
-            id === sessionID ||
-            entry.parentID !== sessionID ||
-            !cwd ||
-            pathKey(cwd) !== pathKey(directory) ||
-            (scope.workspaceId && entry.workspaceID !== scope.workspaceId)
-          )
-            return [];
-          return [
-            {
-              sessionId: id,
-              title: asString(entry.title),
-              updatedAt: updatedAt(entry),
-            },
-          ];
-        },
-      ),
+      sessionChildren(
+        await read("session.children", { sessionID, directory }),
+        sessionID,
+        directory,
+        scope.workspaceId,
+      ).map((entry) => ({
+        sessionId: String(entry.id),
+        title: asString(entry.title),
+        updatedAt: updatedAt(entry),
+      })),
     command: async (input) => {
       scope.assertCurrent();
       if (!scope.allowsCommand(input.name))

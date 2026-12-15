@@ -1,4 +1,5 @@
 import type { RuntimeCatalog } from "./core/capabilities.ts";
+import type { RuntimeMcp } from "../../contracts/mcp/runtime.ts";
 import type { SessionExtensions } from "./core/extensions.ts";
 import type {
   ContentBlock,
@@ -104,6 +105,9 @@ interface SessionCallbacks {
 }
 
 type ChannelSessionOptions = SessionCallbacks & {
+  /** 仅为有待核对创建记录的父会话补查子项。 */
+  readonly reviewChildren?: readonly string[];
+  readonly expectedParentId?: string;
   readonly diagnosticScope?: string;
   readonly processConfigRevision?: () => number;
   readonly background?: boolean;
@@ -129,11 +133,15 @@ export type SessionLoadOptions = SessionSetupOptions & {
 
 /** One normalized session. The runtime owns the underlying channel. */
 export interface SessionPort {
+  readonly mcp?: RuntimeMcp;
   readonly catalogState?: Readonly<RuntimeCatalog>;
+  /** 选择只在本地校验并记录，随下一条消息一起提交。可以使用上次有效的完整选项。 */
+  readonly selectsModelOnSend?: boolean;
   readonly canSummarize?: boolean;
   onCatalogChanged?(notify: () => void): () => void;
   readonly runtimeCatalog?: {
     readonly scope: "workspace" | "directory";
+    subscribe?(listener: (kind: "tools" | "skills") => void): () => void;
     tools(): Promise<readonly string[]>;
     skills(): Promise<readonly string[]>;
   };
@@ -162,6 +170,7 @@ export interface SessionPort {
   readonly agentInfo: InitializeResult | null;
   readonly supportsFork?: boolean;
   readonly supportsForkCursor?: boolean;
+  readonly requiresReplyCursor?: boolean;
   closeSession(): Promise<void>;
   closeRemoteForReload?(): Promise<void>;
   onEvent(listener: (event: SessionEvent) => void): () => void;
@@ -170,6 +179,8 @@ export interface SessionPort {
     cwd: string,
     options?: SessionSetupOptions & {
       readonly cursorId?: string;
+      /** 在核验返回身份后、订阅或加载历史前保存回执。 */
+      readonly onForkCreated?: (sessionId: string) => Promise<void>;
       readonly beforeDispatch?: () => void;
     },
   ): Promise<NewSessionResult>;

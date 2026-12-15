@@ -38,8 +38,9 @@ export function startSdkRuntime(mode: "sdk" | "acp") {
       return Promise.resolve(undefined);
     }
     if (method === "session.messages") return Promise.resolve(sdkMessagePage());
-    if (method === "provider.list")
-      return Promise.resolve({ all: [], connected: [], default: {} });
+    if (method === "config.get") return Promise.resolve({});
+    if (method === "config.providers")
+      return Promise.resolve({ providers: [] });
     if (
       [
         "command.list",

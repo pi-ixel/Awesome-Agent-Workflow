@@ -156,6 +156,13 @@ pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     )
 }
 
+/// 子进程仅从 Desktop 自身的存储位置记录读取配置根，不接受命令行或项目指定的位置。
+pub(crate) fn managed_mcp_data_dir() -> Result<PathBuf, String> {
+    let default = dirs::data_local_dir().ok_or("找不到 Desktop 数据目录")?.join("com.aaw.desktop");
+    let state: Location = read_record(&default.join("storage-location.json"))?;
+    Ok(state.active.unwrap_or(default))
+}
+
 pub(crate) fn migration_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(location) = app.try_state::<StorageLocation>() {
         if let Some(message) = location.error.lock().map_err(|e| e.to_string())?.as_ref() {

@@ -398,6 +398,12 @@
     },
     "targets": []
   },
+  "plugins/mcp/ui/ProjectMcpStatus.tsx": {
+    "definitions": {
+      "状态与统计": ["ProjectMcpStatus"]
+    },
+    "targets": []
+  },
   "plugins/mcp/ui/workbench.tsx": {
     "definitions": {
       "布局与操纵": ["McpView", "McpWorkbench"]
@@ -886,6 +892,12 @@
   "plugins/project/ui/ProjectWelcomeArt.tsx": {
     "definitions": {
       "内容与专用绘制": ["ProjectWelcomeArt"]
+    },
+    "targets": []
+  },
+  "plugins/project/ui/SessionChildren.tsx": {
+    "definitions": {
+      "导航与列表": ["SessionChildren"]
     },
     "targets": []
   },

@@ -1,6 +1,7 @@
 import { createStore } from "zustand/vanilla";
 import { managedProjectStorage } from "../lifecycle/persistence.ts";
-import type { ModelInfo } from "../../../contracts/agent/session.ts";
+import type { ModelInfo, PromptUsage } from "../../../contracts/agent/session.ts";
+import { nonnegativeInteger } from "../../../shared/valueGuards.ts";
 import type { StorageCategory } from "../../diagnostics/service.ts";
 import { usageModelId } from "./modelIdentity.ts";
 import {
@@ -23,6 +24,7 @@ export interface UsageStart {
   turn: string;
   startedAt: number;
   selectedModel: string | null;
+  userMessageId?: string;
 }
 
 interface UsageTurn extends Omit<UsageStart, "selectedModel"> {
@@ -137,15 +139,16 @@ export function recordUsage(
   result: {
     actualModel?: string;
     status: UsageTurn["status"];
-    usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
+    usage?: Partial<PromptUsage>;
     cumulativeTotal?: number;
+    endedAt?: number;
   },
 ) {
   const session = scope.sessionId();
   if (!managedProjectStorage()?.available() || !session) return;
   const { turn, startedAt, selectedModel } = start;
   const { actualModel, usage, status, cumulativeTotal } = result;
-  const valid = (count: number) => Number.isSafeInteger(count) && count >= 0;
+  const valid = nonnegativeInteger;
   const known =
     usage &&
     valid(usage.inputTokens) &&
@@ -159,7 +162,7 @@ export function recordUsage(
     turn,
     accounting: scope.accounting ?? "turn",
     startedAt,
-    endedAt: Date.now(),
+    endedAt: result.endedAt ?? Date.now(),
     model: usageModelId(scope.agent, actualModel || selectedModel),
     modelSource: actualModel
       ? "actual"

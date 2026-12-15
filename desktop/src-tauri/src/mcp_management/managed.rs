@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::HashSet;
 
+pub(super) mod project;
+
 const STORE: &str = "configuration/mcp-servers.json";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -33,9 +35,12 @@ pub struct Definition {
 #[serde(rename_all = "camelCase")]
 struct Entry {
     agent_id: String,
-    // Retain rows from development builds without enabling them globally.
+    // 保留开发版项目条目，不把它们视为全局启用。
     #[serde(rename = "project", default, skip_serializing_if = "Option::is_none")]
     legacy_project: Option<String>,
+    // 只限制 SDK 的项目本机接入。已有全局配置及 ACP 注入的适用范围保持不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sdk_project: Option<String>,
     enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     disabled_tools: Vec<String>,
@@ -203,8 +208,25 @@ pub(super) fn has_global_name(root: &Path, agent: &str, name: &str) -> Result<bo
         .any(|entry| entry.is_global_for(agent) && entry.definition.name == name))
 }
 
-pub fn change(root: &Path, agent: &str, expected: &str, action: Change<Definition>) -> Result<String> {
+#[cfg(test)]
+pub fn change(
+    root: &Path,
+    agent: &str,
+    expected: &str,
+    action: Change<Definition>,
+) -> Result<String> {
+    change_for_project(root, agent, expected, action, None)
+}
+
+pub(super) fn change_for_project(
+    root: &Path,
+    agent: &str,
+    expected: &str,
+    action: Change<Definition>,
+    workspace: Option<&str>,
+) -> Result<String> {
     validate_agent(agent)?;
+    let sdk_project = project::selection(agent, workspace)?;
     let target = root.join(STORE);
     let _lock = lock(target.parent().ok_or("配置目录无效")?, ".mcp-servers.lock")?;
     let (raw, mut data) = read_document(root)?;
@@ -237,6 +259,7 @@ pub fn change(root: &Path, agent: &str, expected: &str, action: Change<Definitio
                 data.entries.push(Entry {
                     agent_id: agent.into(),
                     legacy_project: None,
+                    sdk_project,
                     enabled: true,
                     disabled_tools: Vec::new(),
                     definition: draft,
@@ -245,6 +268,10 @@ pub fn change(root: &Path, agent: &str, expected: &str, action: Change<Definitio
         }
         Change::Toggle { name, enabled } => {
             let index = locate(&name)?;
+            if enabled && !data.entries[index].enabled && data.entries[index].sdk_project.is_none()
+            {
+                data.entries[index].sdk_project = sdk_project;
+            }
             data.entries[index].enabled = enabled;
         }
         Change::Remove { name } => {
@@ -327,8 +354,9 @@ pub fn preview_install(
     })
 }
 
+#[cfg(test)]
 pub fn commit_install(root: &Path, plan: ImportPlan, excluded: &[String]) -> Result<InstallResult> {
-    commit_install_with_state(root, plan, excluded, true)
+    commit_install_with_state(root, plan, excluded, true, None)
 }
 
 pub(super) fn commit_install_with_state(
@@ -336,6 +364,7 @@ pub(super) fn commit_install_with_state(
     plan: ImportPlan,
     excluded: &[String],
     enabled: bool,
+    workspace: Option<&str>,
 ) -> Result<InstallResult> {
     let ImportPlan {
         agent_id,
@@ -345,6 +374,7 @@ pub(super) fn commit_install_with_state(
         ..
     } = plan;
     validate_import(&agent_id, &definitions)?;
+    let sdk_project = project::selection(&agent_id, workspace)?;
     let target = root.join(STORE);
     let _lock = lock(target.parent().ok_or("配置目录无效")?, ".mcp-servers.lock")?;
     let (raw, mut data) = read_document(root)?;
@@ -370,6 +400,7 @@ pub(super) fn commit_install_with_state(
         data.entries.push(Entry {
             agent_id: agent_id.clone(),
             legacy_project: None,
+            sdk_project: sdk_project.clone(),
             enabled,
             disabled_tools: Vec::new(),
             definition,
@@ -452,8 +483,7 @@ pub(super) fn optional_system_credential(reference: &str) -> Result<Option<Strin
 
 #[cfg(windows)]
 pub(super) fn system_credential(reference: &str) -> Result<String> {
-    optional_system_credential(reference)?
-        .ok_or_else(|| "找不到指定的 Windows 通用凭据".into())
+    optional_system_credential(reference)?.ok_or_else(|| "找不到指定的 Windows 通用凭据".into())
 }
 
 #[cfg(not(windows))]

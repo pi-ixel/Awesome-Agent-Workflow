@@ -22,6 +22,7 @@ import { nativeSnapshots, sessionLogKey } from "./snapshotStorage.ts";
 import { initialStreamBatchEnd, STREAM_COMMIT_MS, streamBatchEnd } from "./streamPlayback.ts";
 import { collectPerformance, addPerformance, currentTurnItems, parsePerformanceTotals, type PerformanceTotals, beginPerformance, parsePerformance, performanceTool, performanceWait, type TurnPerformance } from "./sessionPerformance.ts";
 import { parseTurnUsage, type TurnUsage } from "./turnUsage.ts";
+import { applyMessageUsage, mergeMessageUsage, readMessageUsage } from "./messageUsage.ts";
 import type { UsageScope, UsageStart } from "../usage/service.ts";
 import { rememberUsageModels } from "../usage/service.ts";
 import { queuedText } from "./queuedPrompt.ts";
@@ -30,7 +31,7 @@ import {
   type PromptSkillReference,
 } from "../composer/skillReferences.ts";
 import type { QueuedPrompt, SessionHandoff } from "./types.ts";
-import type { ContentBlock } from "../../../contracts/agent/session.ts";
+import type { ContentBlock, MessageUsage } from "../../../contracts/agent/session.ts";
 import { nonTextContent } from "../../../contracts/agent/content.ts";
 import { parseToolLocations } from "../../../contracts/agent/toolLocations.ts";
 import { parseEditPayload } from "./editPayload.ts";
@@ -603,6 +604,7 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
         ...(record.steer === true ? { steer: true as const } : {}),
         ...(parseDisplay(record.display) ? { display: parseDisplay(record.display) } : {}),
         ...(parsePerformance(record.performance) ? { performance: parsePerformance(record.performance) } : {}),
+        ...readMessageUsage(record),
         ...(record.turnUsage && (record.turnUsage as Record<string, unknown>).basis === "prompt-total" ? { turnUsage: parseTurnUsage(record.turnUsage) } : {}),
         ...(Array.isArray(record.attachments)
           ? { attachments: record.attachments }
@@ -827,6 +829,18 @@ export const createSessionStore = (
     let openThoughtMessageId: string | undefined;
     const messageParts = new MessageParts();
     let historyReplaySessionId: string | null = null;
+    // 长历史只在封口时合并一次，避免每个计量快照都复制、通知整条时间线。
+    const replayUsage = new Map<string, MessageUsage[]>();
+    const flushReplayUsage = (items: readonly SessionItem[]) => {
+      if (!replayUsage.size) return items;
+      const merged = items.map((item) => {
+        if (item.kind !== "user" || !item.messageId) return item;
+        const samples = replayUsage.get(item.messageId);
+        return samples ? { ...item, messageUsage: mergeMessageUsage(item.messageUsage, samples) } : item;
+      });
+      replayUsage.clear();
+      return merged;
+    };
     let replayCursors:
       | Map<string, { readonly id: string; readonly canFork: boolean }>
       | undefined;
@@ -1088,7 +1102,7 @@ export const createSessionStore = (
       set({ historyPreview: undefined });
       turnGeneration += 1;
       set({ pendingModeId: null });
-      const closed = sealedItems();
+      const closed = flushReplayUsage(sealedItems());
       set({
         items: [
           ...closed,
@@ -1487,7 +1501,7 @@ export const createSessionStore = (
       },
 
       sealStreamingItems: () => {
-        set({ items: sealedItems() });
+        set({ items: flushReplayUsage(sealedItems()) });
       },
 
       setPlaybackActive: (active) => {
@@ -1578,10 +1592,11 @@ export const createSessionStore = (
 
       setHistoryReplaySession: (sessionId) => {
         const wasReplaying = historyReplaySessionId !== null;
+        if (sessionId && historyReplaySessionId !== sessionId) replayUsage.clear();
         historyReplaySessionId = sessionId;
         openReplayUser = null;
         if (wasReplaying && sessionId === null) {
-          set({ forkCursors: replayCursors });
+          set({ forkCursors: replayCursors, items: flushReplayUsage(get().items) });
           replayCursors = undefined;
         }
         if (wasReplaying && sessionId === null && get().items.length > 0)
@@ -1589,6 +1604,22 @@ export const createSessionStore = (
       },
 
       handleEvent: (event) => {
+        if (event.type === "message_usage") {
+          const sessionId = historyReplaySessionId ?? get().activeSessionId;
+          if (sessionId && sessionId !== event.sessionId) return;
+          if (historyReplaySessionId && !get().isAgentRunning) {
+            const pending = replayUsage.get(event.userMessageId);
+            if (pending) pending.push(event.usage);
+            else replayUsage.set(event.userMessageId, [event.usage]);
+            return;
+          }
+          const items = applyMessageUsage(get().items, event.userMessageId, event.usage);
+          if (items !== get().items) {
+            set({ items });
+            scheduleSessionLogFlush();
+          }
+          return;
+        }
         if ((event.type === "tool_call" || event.type === "tool_call_update") && event.removed) {
           const items = get().items;
           const kept = items.filter((item) => item.kind !== "tool" || item.toolCallId !== event.toolCallId);
@@ -1730,6 +1761,7 @@ export const createSessionStore = (
                     kind: "user",
                     id: nextItemId("user"),
                     text: event.text,
+                    ...(event.messageId && { messageId: event.messageId }),
                     createdAt:
                       historyReplaySessionId === null
                         ? new Date().toISOString()
@@ -1783,6 +1815,7 @@ export const createSessionStore = (
                     kind: "user",
                     id,
                     text: event.text,
+                    ...(event.messageId && { messageId: event.messageId }),
                     attachments: nonTextContent(event.content),
                     createdAt: "",
                   },
@@ -1908,6 +1941,18 @@ export const createSessionStore = (
             scheduleSessionLogFlush();
             return;
           case "turn_started":
+            if (event.userMessageId && get().isAgentRunning) {
+              if (interruptedPrompt?.statistics)
+                interruptedPrompt.statistics.userMessageId = event.userMessageId;
+              const items = get().items.slice();
+              for (let i = items.length - 1; i >= 0; i--) {
+                const item = items[i]!;
+                if (item.kind !== "user") continue;
+                items[i] = { ...item, messageId: event.userMessageId };
+                set({ items });
+                break;
+              }
+            }
             // 本地轮次开始（协议层真实 pendingPrompts 状态）：任何驱动方
             // 一视同仁。已运行（sendPrompt 先到的双路径）幂等跳过；不落笔
             // 用户消息——调度文本由 agent 的 user_message_chunk 正常推送。
@@ -2140,6 +2185,7 @@ export const createSessionStore = (
         set({ pendingModeId: null });
         stopIdleTimer();
         historyReplaySessionId = null;
+        replayUsage.clear();
         replayCursors = undefined;
         openReplayUser = null;
         // 会话清空时流式落笔锚点一并复位，否则后续 chunk 会拼到已消失的条目上
@@ -2185,6 +2231,7 @@ export const createSessionStore = (
         set({ pendingModeId: null });
         stopIdleTimer();
         historyReplaySessionId = replay?.sessionId ?? null;
+        replayUsage.clear();
         replayCursors = undefined;
         openReplayUser = null;
         openAssistantId = null;
@@ -2374,12 +2421,24 @@ export function attachSession(
   steerAgentId?: string,
 ): () => void {
   const channel = sessionDomains(acp);
+  let previousModels = acp.models;
+  const offModels = channel.model.observe(() => {
+    const status = channel.model.status;
+    if (store.getState().modelCatalogState !== status)
+      store.setState({ modelCatalogState: status });
+    if (previousModels === acp.models || !acp.models) return;
+    previousModels = acp.models;
+    store.getState().setSessionModels(acp.models.availableModels, acp.models.currentModelId ?? null);
+    if (store.getState().refreshedModels) store.setState({ refreshedModels: null });
+  });
   const unsubscribe = channel.conversation.subscribe((event) => {
     store.getState().handleEvent(event);
   });
   store.setState({
     supportsFork: channel.session.canFork,
+    modelCatalogState: channel.model.status,
     supportsForkCursor: channel.session.canForkCursor,
+    requiresReplyCursor: channel.session.requiresReplyCursor,
   });
   store.getState().bindSession({
     steerAgentId,
@@ -2410,6 +2469,7 @@ export function attachSession(
     );
   logger.info("会话视图已挂接 ACP 会话");
   return () => {
+    offModels?.();
     unsubscribe();
     store.getState().bindSession(null);
   };

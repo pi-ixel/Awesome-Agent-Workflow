@@ -235,11 +235,11 @@ async fn prompt_dispatch_does_not_queue_behind_provider_list() {
     let handle = opened.unwrap().handle;
     let providers = host.request(
         &handle,
-        "provider.list",
+        "config.providers",
         map(json!({"directory":directory()})),
     );
     let send = async {
-        let mut blocked = receive(&listener, "GET /api/v1/provider?").await;
+        let mut blocked = receive(&listener, "GET /api/v1/config/providers?").await;
         let mut elapsed = Vec::new();
         for _ in 0..31 {
             let params = map(

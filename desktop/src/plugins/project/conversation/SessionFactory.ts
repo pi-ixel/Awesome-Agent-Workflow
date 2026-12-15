@@ -10,6 +10,7 @@ import {
 } from "./historyCompaction.ts";
 import type { PerformanceTotals } from "./sessionPerformance.ts";
 import { readPersistedSessionLog } from "./sessionStore.ts";
+import { backfillMessageUsage, mergeMessageUsage, wholeTurnUsage } from "./messageUsage.ts";
 import type { AssistantMessageItem, SessionItem } from "./types.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
@@ -361,6 +362,11 @@ export class SessionFactory {
       check();
       if (viewStore.getState().items !== original) return;
       viewStore.setState({ performanceTotals, items: restored });
+      if (!fork && restored.some(item => item.kind === "user" && wholeTurnUsage(item))) {
+        const usageScope = runtime.usageScope();
+        if (usageScope?.sessionId() === sessionId)
+          backfillMessageUsage(usageScope, restored, savedItems);
+      }
       if (archiveError)
         store.pushNotice(
           "warn",
@@ -469,17 +475,45 @@ export function restoreStoppedTurns(
   const sameSequence =
     users.length === saved.length &&
     users.every((item, i) => item.text === saved[i]?.text);
+  type User = (typeof saved)[number];
+  const byId = new Map<string, User | null>();
+  const byReply = new Map<string, User | null>();
+  const byQuestion = new Map<string, User | null>();
+  const counts = new Map<string, number>();
+  const byResponse = new Map<User, User | null>();
+  const remember = <K>(index: Map<K, User | null>, key: K, value: User) => {
+    index.set(key, index.has(key) && index.get(key) !== value ? null : value);
+  };
+  for (const item of saved) {
+    remember(byQuestion, item.text, item);
+    if (!item.messageId) continue;
+    remember(byId, item.messageId, item);
+    for (const usage of item.messageUsage ?? [])
+      remember(byReply, usage.messageId, item);
+  }
+  // 对端可能只回放助手消息 ID。此时只用稳定的回复归属恢复分项。
+  let owner: User | undefined;
+  for (const item of items) {
+    if (item.kind === "user") {
+      owner = item;
+      counts.set(item.text, (counts.get(item.text) ?? 0) + 1);
+    } else if (item.kind === "compaction") owner = undefined;
+    else if (owner && !owner.messageId && item.kind === "assistant" && item.messageId) {
+      const source = byReply.get(item.messageId);
+      if (source) remember(byResponse, owner, source);
+    }
+  }
   let index = 0;
   return items.map((item) => {
     if (item.kind !== "user") return item;
     const ordinal = index++;
-    const matches = saved.filter((entry) => entry.text === item.text);
-    const match = sameSequence
+    const byText = sameSequence
       ? saved[ordinal]
-      : matches.length === 1 &&
-          users.filter((entry) => entry.text === item.text).length === 1
-        ? matches[0]
+      : counts.get(item.text) === 1
+        ? byQuestion.get(item.text)
         : undefined;
+    const identified = item.messageId ? byId.get(item.messageId) : byResponse.get(item);
+    const match = identified ?? (item.messageId && byText?.messageId ? undefined : byText);
     return match
       ? {
           ...item,
@@ -490,7 +524,11 @@ export function restoreStoppedTurns(
           ...(match.skillReferences
             ? { skillReferences: match.skillReferences }
             : {}),
-          ...(match.turnUsage ? { turnUsage: match.turnUsage } : {}),
+          ...(match.turnUsage && !item.turnUsage ? { turnUsage: match.turnUsage } : {}),
+          ...(identified?.messageUsage && {
+            messageId: identified.messageId,
+            messageUsage: mergeMessageUsage(item.messageUsage, identified.messageUsage),
+          }),
           ...(match.performance ? { performance: match.performance } : {}),
         }
       : item;

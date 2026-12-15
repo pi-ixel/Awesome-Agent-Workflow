@@ -87,6 +87,7 @@ try {
         else {
             # 宿主以配置目录为工作目录，Node 将首个参数 serve 当作入口脚本。
             Copy-Item -LiteralPath $script -Destination $ConfigDir
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../tests/fixtures/codeagent-1.2616.01.json') -Destination $ConfigDir
             [IO.File]::WriteAllText((Join-Path $ConfigDir 'serve'), "import('./mock-codeagent-sdk.mjs')")
             if ($env:OS -eq 'Windows_NT') {
                 $bin = (New-Item -ItemType Directory -Path (Join-Path $run 'versions/1.2616.01/bin') -Force).FullName

@@ -24,7 +24,18 @@ import type {
 } from "../../agentRuntime/types.ts";
 import type { SdkTransport } from "./transport.ts";
 import { MessagePageError } from "./messagePage.ts";
-import { sdkParts, sdkCommands, sdkModels } from "./sessionCatalog.ts";
+import { bufferUsage } from "./messageUsage.ts";
+import { forkCursor, projectHistory } from "./forks.ts";
+import {
+  sdkParts,
+  sdkCommands,
+  readProjectModels,
+  sdkSessionModel,
+  sdkReplyModel,
+  isMainReply,
+  historyModel,
+} from "./sessionCatalog.ts";
+import { workspaceNames, type InventoryKind } from "./inventory.ts";
 import {
   SessionMessages,
   coversStream,
@@ -33,6 +44,7 @@ import {
   updatedAt,
 } from "./sessionMessages.ts";
 import { SessionInteractions } from "./sessionInteractions.ts";
+import { SessionMcp } from "./mcp.ts";
 
 type Data = Readonly<Record<string, unknown>>;
 type Result = Awaited<ReturnType<SessionPort["prompt"]>>;
@@ -44,8 +56,8 @@ type Turn = {
   resolve: (result: Result) => void;
   reject: (error: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
-  usage?: Result["usage"];
   modelId?: string;
+  requestedModel?: string;
 };
 
 type ModelsReady = (models: NonNullable<SessionPort["models"]>) => void;
@@ -62,16 +74,27 @@ function isActiveStatus(status: unknown) {
 export class SdkSession implements SessionPort {
   readonly runtimeId = "sdk";
   readonly acceptsSessionTools = false;
+  readonly selectsModelOnSend = true;
   readonly configOptions = [];
   readonly modes = null;
   readonly supportsFork = true;
   readonly supportsForkCursor = true;
+  readonly requiresReplyCursor = true;
   sessionId: string | null = null;
   models: SessionPort["models"] = null;
   agentInfo: SessionPort["agentInfo"] = null;
   private directory = "";
   private workspaceId: string | null = null;
+  private invalidWorkspace = false;
+  private inventoryVersion = 0;
   private modelRevision = 0;
+  /** 来自会话、人工选择或上次主回复的模型优先于项目默认。 */
+  private sessionModel: string | null = null;
+  private manualModel = false;
+  private removedModel?: string;
+  private readonly inventoryListeners = new Set<
+    (kind: InventoryKind) => void
+  >();
   private readonly catalogListeners = new Set<() => void>();
   private catalog: RuntimeCatalog = { models: "pending", commands: "pending" };
   get catalogState() {
@@ -89,50 +112,73 @@ export class SdkSession implements SessionPort {
   get runtimeCatalog() {
     return {
       scope: this.workspaceId ? ("workspace" as const) : ("directory" as const),
+      subscribe: (listener: (kind: InventoryKind) => void) => {
+        this.inventoryListeners.add(listener);
+        return () => this.inventoryListeners.delete(listener);
+      },
       skills: () => this.readNames("skills"),
       tools: () => this.readNames("tools"),
     };
   }
-  private async readNames(kind: "skills" | "tools") {
+  private refreshInventory(kind: InventoryKind) {
+    for (const listener of this.inventoryListeners) listener(kind);
+  }
+  private async readNames(kind: InventoryKind) {
     this.checkOpen();
+    if (this.invalidWorkspace)
+      throw new Error("当前会话的工作区已改变，请重新打开会话");
+    const scope = this.inventoryVersion;
     const id = this.sessionId;
-    const revision = this.revision;
-    const workspaceId = this.workspaceId;
     if (!id) throw new Error("会话尚未绑定");
-    if (!workspaceId && kind === "tools")
-      throw new Error("当前会话缺少可核验的工作区");
-    const result = workspaceId
-      ? await this.transport.request("workspaces." + kind, { workspaceId })
-      : await this.transport.request("skill.list", {
-          directory: this.directory,
-        });
-    if (this.isClosed || revision !== this.revision || this.sessionId !== id)
-      throw new Error("会话已失效");
-    const list = Array.isArray(result) ? result : asRecord(result)?.[kind];
-    if (!Array.isArray(list)) throw new Error("运行清单格式无效");
-    return [
-      ...new Set(
-        list.map((entry: unknown) => {
-          const name =
-            asString(entry) ??
-            asString(asRecord(entry)?.name) ??
-            asString(asRecord(entry)?.id);
-          if (!name?.trim()) throw new Error("运行清单缺少名称");
-          return name;
-        }),
-      ),
-    ];
+    const revision = this.revision;
+    const names = workspaceNames(
+      this.transport,
+      this.directory,
+      this.workspaceId,
+      kind,
+      () => {
+        if (
+          this.isClosed ||
+          this.revision !== revision ||
+          id !== this.sessionId ||
+          this.inventoryVersion !== scope
+        )
+          throw new Error("会话已失效");
+      },
+    );
+    if (kind === "tools") this.projectMcp?.workspaceTools(names);
+    return names;
   }
   private commands: ReturnType<typeof sdkCommands> = [];
   private draftCatalog?: ReturnType<SdkSession["readCatalog"]>;
   private commandsReady?: Promise<void>;
   private messages?: SessionMessages;
   private interactions?: SessionInteractions;
+  private projectMcp?: SessionMcp;
+
+  get mcp() {
+    return this.isCandidate ? undefined : this.projectMcp;
+  }
+
+  private prepareMcp(directory: string) {
+    this.projectMcp?.close();
+    this.projectMcp = this.transport.projectMcp
+      ? new SessionMcp(
+          directory,
+          this.transport,
+          this.transport.projectMcp,
+          () => {
+            if (this.sessionId) this.refreshInventory("tools");
+          },
+        )
+      : undefined;
+  }
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private readonly seen = new Set<string>();
   private turn?: Turn;
   private isBusy = false;
   private isOpening = false;
+  private forkParentId?: string;
   private edit: "pending" | SessionEdit | null = null;
   private boundExtensions?: SessionExtensions;
   private isClosed = false;
@@ -203,6 +249,14 @@ export class SdkSession implements SessionPort {
   }
 
   private emit = (event: SessionEvent) => {
+    if (
+      this.turn &&
+      !this.recovery &&
+      !this.isOpening &&
+      (event.type === "tool_call" || event.type === "tool_call_update") &&
+      event.sessionId === this.sessionId
+    )
+      this.projectMcp?.observe(event);
     if (!this.isClosed) for (const listener of this.listeners) listener(event);
   };
 
@@ -246,32 +300,18 @@ export class SdkSession implements SessionPort {
     const directory = this.localDirectory(cwd);
     const raw = await this.requestSession("session.list", {
       directory,
-      roots: true,
+      roots: false,
       scope: "project",
       limit: 1000,
     });
-    const records = rows(raw);
-    // 达到服务端上限时无法证明列表完整，不能据此清理旧索引。
-    this.historyIncomplete = records.length >= 1000;
-    const sessions = records.flatMap((entry) => {
-      const sessionId = asString(entry.id);
-      const path = asString(entry.directory);
-      if (
-        !sessionId ||
-        !path ||
-        pathKey(path) !== pathKey(directory) ||
-        entry.parentID
-      )
-        return [];
-      return [
-        {
-          sessionId,
-          cwd: path,
-          title: asString(entry.title),
-          updatedAt: updatedAt(entry),
-        },
-      ];
-    });
+    const { sessions, incomplete } = await projectHistory(
+      this.transport,
+      directory,
+      rows(raw),
+      this.options.reviewChildren,
+    );
+    this.checkOpen();
+    this.historyIncomplete = incomplete;
     return { sessions };
   }
 
@@ -279,9 +319,7 @@ export class SdkSession implements SessionPort {
     return {
       directory,
       onModels,
-      providers: this.transport
-        .request("provider.list", { directory })
-        .catch(() => null),
+      providers: readProjectModels(this.transport, directory).catch(() => null),
       commands: this.transport
         .request("command.list", { directory })
         .then(sdkCommands)
@@ -298,7 +336,25 @@ export class SdkSession implements SessionPort {
     )
       return;
     const directory = projectFolderPath(cwd);
-    if (directory) this.draftCatalog = this.readCatalog(directory, onModels);
+    if (!directory) return;
+    this.prepareMcp(directory);
+    const catalog = this.readCatalog(directory, onModels);
+    this.draftCatalog = catalog;
+    const request = ++this.modelRevision;
+    void catalog.providers.then((models) => {
+      if (
+        this.isClosed ||
+        this.draftCatalog !== catalog ||
+        this.modelRevision !== request ||
+        this.sessionId
+      )
+        return;
+      if (models) {
+        this.models = models;
+        onModels(models);
+      }
+      this.publish({ models: models ? "ready" : "failed" });
+    });
   }
 
   newSession(cwd: string, options?: SessionSetupOptions) {
@@ -314,6 +370,7 @@ export class SdkSession implements SessionPort {
     cwd: string,
     options: SessionSetupOptions & {
       cursorId?: string;
+      onForkCreated?: (sessionId: string) => Promise<void>;
       beforeDispatch?: () => void;
     } = {},
   ) {
@@ -324,6 +381,7 @@ export class SdkSession implements SessionPort {
     cwd: string,
     options: SessionSetupOptions & {
       cursorId?: string;
+      onForkCreated?: (sessionId: string) => Promise<void>;
       beforeDispatch?: () => void;
     },
     method: string,
@@ -343,30 +401,49 @@ export class SdkSession implements SessionPort {
     try {
       await this.initialize();
       this.checkOpen();
+      const cursorId =
+        method === "session.fork" && source && options.cursorId !== undefined
+          ? await forkCursor(
+              this.transport,
+              directory,
+              source,
+              options.cursorId,
+              () => !this.isClosed,
+            )
+          : undefined;
+      this.checkOpen();
       options.beforeDispatch?.();
       const info = asRecord(
         await this.requestSession(method, {
           directory,
           ...(source && { sessionID: source }),
-          ...(options.cursorId && { messageID: options.cursorId }),
+          ...(cursorId && { messageID: cursorId }),
         }),
       );
-      this.checkOpen();
       const id = asString(info?.id);
       const path = asString(info?.directory);
+      const parent =
+        method === "session.fork"
+          ? source
+          : (this.forkParentId ?? this.options.expectedParentId);
       if (
-        !id ||
+        !id?.trim() ||
         !path ||
         pathKey(path) !== pathKey(directory) ||
         (method === "session.get" && id !== source) ||
-        (method === "session.fork" &&
-          (id === source || (info?.parentID && info.parentID !== source)))
+        (parent && (id === parent || info?.parentID !== parent))
       )
-        throw new Error("CodeAgent 返回的会话身份或目录不匹配");
+        throw new Error("CodeAgent 返回的会话身份、父会话或目录不匹配");
+      if (method === "session.fork") {
+        this.forkParentId = source;
+        await options.onForkCreated?.(id);
+      }
+      this.checkOpen();
       this.detach();
       this.directory = directory;
       this.sessionId = id;
-      this.workspaceId = asString(info?.workspaceID);
+      this.workspaceId = asString(info?.workspaceID)?.trim() || null;
+      this.invalidWorkspace = false;
       this.messages = new SessionMessages(id, this.emit);
       this.interactions = new SessionInteractions(
         id,
@@ -375,20 +452,21 @@ export class SdkSession implements SessionPort {
         this.options,
         this.warn,
         this.workspaceId,
+        (callId, allowed) => this.projectMcp?.permission(callId, allowed),
       );
       this.seen.clear();
       this.isBusy = false;
       this.hasStatusIdle = false;
-      const model = asRecord(info?.model);
-      const currentModelId =
-        typeof model?.providerID === "string" && typeof model.id === "string"
-          ? model.providerID + "/" + model.id
-          : null;
+      const currentModelId = sdkSessionModel(info?.model);
+      this.manualModel = false;
+      this.sessionModel = currentModelId;
+      this.removedModel = undefined;
       this.models = currentModelId
         ? { currentModelId, availableModels: [] }
         : null;
       try {
         await this.bind(method === "session.get");
+        this.prepareMcp(directory);
         const draft =
           method === "session.create" &&
           this.draftCatalog?.directory === directory
@@ -407,7 +485,10 @@ export class SdkSession implements SessionPort {
               modelRequest !== this.modelRevision
             )
               return;
-            const models = sdkModels(raw, this.models?.currentModelId ?? null);
+            const models = raw && {
+              ...raw,
+              currentModelId: this.sessionModel ?? raw.currentModelId,
+            };
             if (models) {
               this.models = models;
               draft?.onModels?.(models);
@@ -474,10 +555,27 @@ export class SdkSession implements SessionPort {
     const request = ++this.modelRevision;
     this.publish({ models: "pending" });
     try {
-      const raw = await this.transport.request("provider.list", { directory });
+      const providers = readProjectModels(this.transport, directory);
+      if (this.draftCatalog?.directory === directory)
+        this.draftCatalog.providers = providers.catch(() => null);
+      const raw = await providers;
       if (this.isClosed || request !== this.modelRevision) return null;
-      const models = sdkModels(raw, this.models?.currentModelId ?? null);
-      if (!models) throw new Error("模型清单格式无效");
+      const models = {
+        ...raw,
+        currentModelId: this.sessionModel ?? raw.currentModelId,
+      };
+      if (
+        this.sessionModel &&
+        models.availableModels.some((m) => m.modelId === this.sessionModel)
+      )
+        this.removedModel = undefined;
+      else if (
+        this.sessionModel &&
+        this.models?.availableModels.some(
+          (m) => m.modelId === this.sessionModel,
+        )
+      )
+        this.removedModel = this.sessionModel;
       this.models = models;
       this.publish({ models: "ready" });
       return models;
@@ -491,6 +589,9 @@ export class SdkSession implements SessionPort {
   setModel(modelId: string) {
     if (!this.models?.availableModels.some((m) => m.modelId === modelId))
       return Promise.reject(new Error("当前项目未提供该模型"));
+    this.sessionModel = modelId;
+    this.manualModel = true;
+    this.removedModel = undefined;
     this.models = { ...this.models, currentModelId: modelId };
     return Promise.resolve();
   }
@@ -505,6 +606,8 @@ export class SdkSession implements SessionPort {
   }
 
   private detach() {
+    this.projectMcp?.close();
+    this.projectMcp = undefined;
     this.modelRevision++;
     this.canSummarize = undefined;
     this.commandsReady = undefined;
@@ -616,6 +719,22 @@ export class SdkSession implements SessionPort {
             // HTTP 回执和事件流可能同时丢失。用本轮消息 ID 对账，只重试读取。
             return this.reconnect();
           }
+          if (
+            turn.requestedModel &&
+            failure instanceof RuntimeDispatchError &&
+            failure.outcome === "rejected" &&
+            /^CodeAgent HTTP 403\b/.test(failure.message)
+          ) {
+            this.finish(
+              null,
+              new RuntimeDispatchError(
+                "rejected",
+                "服务拒绝请求（403），请核对权限并重新选择模型。",
+                true,
+              ),
+            );
+            return;
+          }
           this.finish(null, failure);
         },
       );
@@ -653,6 +772,13 @@ export class SdkSession implements SessionPort {
       typeof input === "string" ? [{ type: "text", text: input }] : input;
     const parts = sdkParts([...blocks, ...context]);
     const model = this.models?.currentModelId;
+    if (model && model === this.removedModel)
+      throw new RuntimeDispatchError(
+        "not_sent",
+        "所选模型已不在项目清单中，请重新选择模型。",
+        true,
+      );
+    turn.requestedModel = model ?? undefined;
     const match =
       typeof input === "string" && !context.length
         ? /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(input)
@@ -671,7 +797,11 @@ export class SdkSession implements SessionPort {
     if (this.turn !== turn) return;
     this.messages?.rememberUser(turn.messageID);
     turn.hasDispatched = true;
-    this.emit({ type: "turn_started", sessionId });
+    this.emit({
+      type: "turn_started",
+      sessionId,
+      userMessageId: turn.messageID,
+    });
     if (options.timeoutMs)
       turn.timer = setTimeout(() => {
         if (this.turn === turn) this.reconnect();
@@ -690,6 +820,7 @@ export class SdkSession implements SessionPort {
       if (!response || info?.sessionID !== sessionId)
         throw new Error("命令响应的会话身份不匹配");
       this.messages?.history([response]);
+      turn.modelId = sdkReplyModel(info);
       if (info.error) this.sessionError(info.error);
       else this.finish("end_turn");
     } else {
@@ -737,6 +868,19 @@ export class SdkSession implements SessionPort {
     if (!turn || !sessionId) return;
     this.turn = undefined;
     clearTimeout(turn.timer);
+    if (
+      !error &&
+      stopReason === "end_turn" &&
+      turn.modelId &&
+      !this.sessionModel
+    ) {
+      this.sessionModel = turn.modelId;
+      this.models = {
+        availableModels: this.models?.availableModels ?? [],
+        currentModelId: turn.modelId,
+      };
+      this.publish({});
+    }
     if (turn.hasDispatched)
       this.emit({ type: "turn_ended", sessionId, stopReason });
     void Promise.resolve(this.options.onPromptSettled?.(sessionId)).catch(() =>
@@ -747,7 +891,6 @@ export class SdkSession implements SessionPort {
       turn.resolve({
         stopReason,
         userMessageId: turn.messageID,
-        usage: turn.usage,
         modelId: turn.modelId,
       });
     if (stopReason && turn.hasDispatched) this.updateContext(sessionId);
@@ -801,6 +944,24 @@ export class SdkSession implements SessionPort {
       message,
       recoverable: null,
     });
+    if (
+      code &&
+      [
+        "ProviderModelNotFoundError",
+        "ModelNotFoundError",
+        "ModelAccessDeniedError",
+      ].includes(code)
+    ) {
+      this.finish(
+        null,
+        new RuntimeDispatchError(
+          "rejected",
+          message + "，请重新选择模型。",
+          true,
+        ),
+      );
+      return;
+    }
     this.finish(null, new Error(message));
   }
 
@@ -814,6 +975,26 @@ export class SdkSession implements SessionPort {
     if (part?.sessionID && part.sessionID !== sessionId) return;
     if (type === "session.updated" && info) {
       if (info.id !== sessionId) return;
+      if ("workspaceID" in info) {
+        const invalid =
+          (asString(info.workspaceID)?.trim() || null) !== this.workspaceId;
+        if (invalid !== this.invalidWorkspace) {
+          this.invalidWorkspace = invalid;
+          this.inventoryVersion++;
+          if (invalid) this.projectMcp?.workspaceTools(Promise.resolve([]));
+          this.refreshInventory("tools");
+          this.refreshInventory("skills");
+        }
+      }
+      const model = sdkSessionModel(info.model);
+      if (model && !this.manualModel && model !== this.sessionModel) {
+        this.sessionModel = model;
+        this.models = {
+          currentModelId: model,
+          availableModels: this.models?.availableModels ?? [],
+        };
+        this.publish({});
+      }
       this.emit({
         type: "session_info_update",
         sessionId,
@@ -877,21 +1058,13 @@ export class SdkSession implements SessionPort {
     )
       turn.isActive = true;
     this.messages?.handle(type, props);
-    if (info?.role === "assistant" && turn) {
+    if (info && turn && isMainReply(info)) {
       if (info.error) return this.sessionError(info.error);
-      const tokens = asRecord(info.tokens);
-      const inputTokens = asNumber(tokens?.input);
-      const outputTokens = asNumber(tokens?.output);
-      if (inputTokens !== null && outputTokens !== null) {
-        turn.usage = {
-          inputTokens,
-          outputTokens,
-          totalTokens: asNumber(tokens?.total) ?? inputTokens + outputTokens,
-          cachedReadTokens:
-            asNumber(asRecord(tokens?.cache)?.read) ?? undefined,
-        };
-      }
-      turn.modelId = asString(info.modelID) ?? undefined;
+      if (
+        (!info.sessionID || info.sessionID === this.sessionId) &&
+        (!info.finish || info.finish === "stop" || info.finish === "length")
+      )
+        turn.modelId = sdkReplyModel(info) ?? turn.modelId;
     }
   }
   private reconnect() {
@@ -915,12 +1088,17 @@ export class SdkSession implements SessionPort {
   }
 
   private async retryBind() {
+    this.projectMcp?.disconnected();
     let lastFailure: unknown;
     for (const delay of [0, 250, 1000]) {
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       this.checkOpen();
       try {
         await this.bind(true);
+        void this.refreshModels(this.directory).catch(() => {});
+        this.refreshInventory("tools");
+        this.refreshInventory("skills");
+        this.projectMcp?.recovered();
         return;
       } catch (error) {
         if (this.isClosed || !this.sessionId) break;
@@ -952,6 +1130,7 @@ export class SdkSession implements SessionPort {
     let isBuffering = replay;
     let isDisconnected = false;
     const changes: typeof queue = [];
+    const bufferedUsage = new Map<string, Data>();
     let bufferedError: unknown;
     const stop = await this.transport.subscribe(directory, (event) => {
       if (!current() || isDisconnected) return;
@@ -1008,6 +1187,8 @@ export class SdkSession implements SessionPort {
         type === "session.compacted"
       ) {
         const info = asRecord(props.info);
+        if (type === "message.updated" || type === "message.created")
+          bufferUsage(bufferedUsage, sessionID, info);
         if (
           info?.role === "assistant" &&
           info.error &&
@@ -1073,10 +1254,20 @@ export class SdkSession implements SessionPort {
           changes.length = 0;
       }
       if (changes.length) throw new Error(recoveryError);
+      if (!this.sessionModel && !this.turn) {
+        this.sessionModel = historyModel(messages.entries) ?? null;
+        if (this.sessionModel)
+          this.models = {
+            availableModels: this.models?.availableModels ?? [],
+            currentModelId: this.sessionModel,
+          };
+      }
       this.messages?.history(
         messages.entries,
         this.edit === "revert" ? "revert" : "replay",
+        bufferedUsage,
       );
+      bufferedUsage.clear();
       for (const id of bufferedIds) this.remember(id);
       bufferedIds.clear();
       const state = asRecord(asRecord(status)?.[sessionID])?.type;
@@ -1101,6 +1292,8 @@ export class SdkSession implements SessionPort {
           (info) =>
             info?.role === "assistant" && info.parentID === turn?.messageID,
         );
+      if (turn && last && !last.error && isMainReply(last))
+        turn.modelId = sdkReplyModel(last) ?? turn.modelId;
       if (isActiveStatus(state)) {
         if (turn) turn.isActive = true;
         else this.isBusy = true;

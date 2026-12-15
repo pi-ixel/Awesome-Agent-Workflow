@@ -90,6 +90,8 @@ export interface LoadSessionResult {
 export interface SessionInfo {
   readonly sessionId: string;
   readonly cwd: string;
+  /** 已核验父子关系的原生子会话，可能是后台任务或用户分支。 */
+  readonly children?: readonly SessionInfo[];
   readonly additionalDirectories?: readonly string[];
   readonly title?: string | null;
   /** ISO 8601 时间戳。 */
@@ -111,6 +113,21 @@ export interface PromptUsage {
   readonly outputTokens: number;
   readonly totalTokens: number;
   readonly cachedReadTokens?: number;
+}
+
+/** 一条有明确归属的计量记录。仅经运行方核实的整轮才可参与统计。 */
+export interface MessageUsage {
+  readonly scope: "message" | "step" | "session" | "turn";
+  readonly messageId: string;
+  readonly stepId?: string;
+  readonly modelId?: string;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly cachedReadTokens?: number;
+  readonly cachedWriteTokens?: number;
+  readonly totalTokens?: number;
+  readonly startedAt?: number;
+  readonly endedAt?: number;
 }
 
 export interface PromptResult {

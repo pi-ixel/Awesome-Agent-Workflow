@@ -2,6 +2,7 @@ import { createSteering } from "./steering.ts";
 import { beginPerformance } from "./sessionPerformance.ts";
 import { parseTurnUsage, sessionUsageDelta, type TurnUsage } from "./turnUsage.ts";
 import { recordUsage, type UsageStart } from "../usage/service.ts";
+import { recordMessageUsage } from "./messageUsage.ts";
 import {
   decodeAnnotationMessage,
   mergePromptText,
@@ -22,7 +23,7 @@ import type {
   ContentBlock,
   PromptResult,
 } from "../../../contracts/agent/session.ts";
-import { SessionClosedError, SessionError } from "../../agentRuntime/service.ts";
+import { RuntimeDispatchError, SessionClosedError, SessionError } from "../../agentRuntime/service.ts";
 import {
   identifyQueuedPrompt,
   isSteerOutboxEntry,
@@ -527,7 +528,7 @@ export function createSessionActions(
           : `请查看图片。\n[AAW 图片请求 ${crypto.randomUUID()}]`
         : undefined;
       set({ lastError: null });
-      const statistics = context.replaying
+      const statistics: UsageStart | undefined = context.replaying
         ? context.interruptedPrompt?.statistics
         : binding.usageScope
           ? {
@@ -538,7 +539,7 @@ export function createSessionActions(
           : undefined;
       let startsAtZero = false;
       const readUsage = (value: unknown) => {
-        const usage = binding.promptUsageBasis === "prompt-total"
+        const usage = !statistics?.userMessageId && binding.promptUsageBasis === "prompt-total"
           ? parseTurnUsage(value)
           : undefined;
         return usage && startsAtZero
@@ -651,6 +652,25 @@ export function createSessionActions(
         if (!usage || usageScope?.accounting !== "turn-delta") return usage;
         return sessionUsageDelta(usage, previousUsage) ?? undefined;
       };
+      const saveUsage = (
+        status: "completed" | "cancelled" | "failed",
+        usage: TurnUsage | undefined, actualModel?: string,
+      ) => {
+        if (!statistics || !usageScope) return;
+        if (statistics.userMessageId) {
+          const user = get().items.find(
+            item => item.kind === "user" && item.messageId === statistics.userMessageId,
+          );
+          if (user?.kind === "user")
+            recordMessageUsage(usageScope, user, status, statistics, actualModel);
+          return;
+        }
+        recordUsage(usageScope, statistics, {
+          status, usage: usageForStatistics(usage),
+          cumulativeTotal: usageScope.accounting === "turn-delta" ? usage?.totalTokens : undefined,
+          actualModel,
+        });
+      };
       beginTurn(trimmed, options);
       if (delivery)
         set({
@@ -715,16 +735,25 @@ export function createSessionActions(
           return;
         }
         context.interruptedPrompt = null;
+        if (failure instanceof RuntimeDispatchError && failure.requiresModelSelection &&
+            !buffered && !delivery && !context.replaying) {
+          // 保留拒绝的这条输入及附件，用户可能已经开始写下一条，不能覆盖它。
+          const queued = identifyQueuedPrompt({
+            text: trimmed,
+            attachments,
+            skillReferences: options.skillReferences,
+            display: options.display,
+            waitsForModel: true,
+          });
+          set({ queuePaused: true, modelSelectionError: message,
+            queuedPrompts: [queued, ...get().queuedPrompts] });
+        }
         if (!buffered && !delivery) settleAnnotation(trimmed, true);
         const data = failure?.data && typeof failure.data === "object"
           ? failure.data as Record<string, unknown> : undefined;
         const usage = readUsage(data?.usage);
-        if (statistics && usageScope) recordUsage(usageScope, statistics, {
-          status: context.cancelledByUser ? "cancelled" : "failed",
-          usage: usageForStatistics(usage),
-          cumulativeTotal: usageScope.accounting === "turn-delta" ? usage?.totalTokens : undefined,
-          actualModel: typeof data?.modelId === "string" ? data.modelId : undefined,
-        });
+        saveUsage(context.cancelledByUser ? "cancelled" : "failed", usage,
+          typeof data?.modelId === "string" ? data.modelId : undefined);
         endTurn({ stopReason: null, errorMessage: message, quietFailure, usage, outputTokens: usageForStatistics(usage)?.outputTokens });
       };
       try {
@@ -760,12 +789,7 @@ export function createSessionActions(
           context.interruptedPrompt = null;
           settleAnnotation(trimmed, false);
           const usage = readUsage(result.usage);
-          if (statistics && usageScope) recordUsage(usageScope, statistics, {
-            status: result.stopReason === "cancelled" ? "cancelled" : "completed",
-            usage: usageForStatistics(usage),
-            cumulativeTotal: usageScope.accounting === "turn-delta" ? usage?.totalTokens : undefined,
-            actualModel: result.modelId,
-          });
+          saveUsage(result.stopReason === "cancelled" ? "cancelled" : "completed", usage, result.modelId);
           get().flushStreamingChunks();
           steering.settleDelivery(delivery, result.stopReason);
           endTurn({ stopReason: result.stopReason, usage, outputTokens: usageForStatistics(usage)?.outputTokens });

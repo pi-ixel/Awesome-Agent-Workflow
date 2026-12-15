@@ -1,6 +1,29 @@
 import { expect, test } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
 
+test("V19–20 展开同名子会话并核对分支，按 ID 打开且不重复创建", async ({ page }) => {
+  await page.goto("/tests/visual/treeMotionFixture.html?sessions&fork&fork-review");
+  const tree = page.getByRole("main", { name: "项目与会话" });
+  const review = tree.getByRole("button", { name: /分支待核对/ });
+  const branch = tree.getByRole("button", { name: /打开 相同标题 branch-01/ });
+  const task = tree.getByRole("button", { name: /打开 相同标题 task-02/ });
+  await expect(review).toHaveAttribute("aria-expanded", "false");
+  await review.click();
+  await expect(branch).toBeVisible();
+  await expect(task).toBeVisible();
+  await task.click();
+  await expect(task).toHaveAttribute("aria-current", "page");
+  await expect(review).toBeVisible();
+  await branch.click();
+  await expect(branch).toHaveAttribute("aria-current", "page");
+  await tree.getByRole("button", { name: "确认是分支" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(branch).toHaveCount(0);
+  await expect(tree.getByRole("button", { name: /子会话.*1/ })).toBeVisible();
+  await expect(tree.getByText("相同标题", { exact: true })).toHaveCount(2);
+  await expect(page.locator("html")).not.toHaveAttribute("data-forked-from");
+});
+
 test("回复分支在复制和用量之间，两个入口均需确认", async ({ page }) => {
   await page.goto(
     "/tests/visual/treeMotionFixture.html?sessions&fork&fork-progress",

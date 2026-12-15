@@ -4,8 +4,10 @@ import {
   MessagePageError,
   partSource,
   readMessagePage,
+  rows,
 } from "./messagePage.ts";
 import type { SdkTransport } from "./transport.ts";
+import { MessageMeasurements, supplementUsage } from "./messageUsage.ts";
 
 type Data = Readonly<Record<string, unknown>>;
 type Part =
@@ -13,13 +15,13 @@ type Part =
       kind:
         "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk";
       text: string;
+      /** 订阅接在流中间时，先显示增量。首次快照补齐 ID 后沿用已展示的键。 */
+      deltaOnly?: boolean;
+      displayId?: string;
     }
   | { kind: "tool"; id: string; snapshot: string };
 
-export function rows(value: unknown): Data[] {
-  if (!Array.isArray(value)) throw new Error("CodeAgent 返回的列表格式无效");
-  return value.map(asRecord).filter((row): row is Data => row !== null);
-}
+export { rows };
 
 export function updatedAt(info: Data) {
   const time = asRecord(info.time);
@@ -49,7 +51,11 @@ export async function readHistory(
     // 页内按时间正序。较新的页先入表，重叠消息保留新版本。
     for (let i = page.data.length - 1; i >= 0; i--) {
       const entry = page.data[i]!;
-      if (!messages.has(entry.info.id)) messages.set(entry.info.id, entry);
+      const newer = messages.get(entry.info.id);
+      messages.set(
+        entry.info.id,
+        newer ? supplementUsage(newer, entry) : entry,
+      );
     }
     if (page.previous === null)
       return { entries: Array.from(messages.values()).reverse() };
@@ -73,6 +79,15 @@ export async function readHistory(
   throw new MessagePageError("会话已切换");
 }
 
+// 1.2616.01 的 SSE 增量用 block_N，快照和历史用 prt_N。只在同源消息、同类型内匹配。
+function snapshotId(id: string) {
+  const index = /^block_(\d+)$/.exec(id)?.[1];
+  return index === undefined ? undefined : "prt_" + index;
+}
+function thoughtField(field: unknown) {
+  return field === "thinking" || field === "reasoning";
+}
+
 /** 核对读取期间到达的文字。完整片段可以覆盖旧值，增量必须在本次新增文本中出现。 */
 export function coversStream(
   before: Data[],
@@ -83,6 +98,8 @@ export function coversStream(
     string,
     { message: string; part: string; full?: string; delta: string }
   >();
+  // 一次回读中，同一块可能积压数千个增量。每个块只查一次归属。
+  const aliases = new Map<string, string>();
   const findEntry = (entries: Data[], id: string, partId?: string) => {
     const matches = (entry: Data) => {
       const owner = asRecord(entry.info)?.id;
@@ -115,8 +132,32 @@ export function coversStream(
     const message = asString(
       part?.messageID ?? props.messageID ?? props.assistantMessageID,
     );
-    const id = asString(part?.id ?? props.partID ?? props.reasoningID);
+    let id = asString(part?.id ?? props.partID ?? props.reasoningID);
     if (!message || !id) return false;
+    if (type === "message.part.delta") {
+      const alias = snapshotId(id);
+      if (alias) {
+        const kind = thoughtField(props.field) ? "reasoning" : "text";
+        const key = JSON.stringify([message, id, kind]);
+        const cached = aliases.get(key);
+        if (cached) id = cached;
+        else {
+          const entry = findEntry(after, message, alias);
+          if (
+            entry &&
+            rows(entry.parts).some(
+              (candidate) =>
+                (candidate.messageID ?? asRecord(entry.info)?.id) === message &&
+                candidate.id === alias &&
+                candidate.type === kind,
+            ) &&
+            !findEntry(after, message, id)
+          )
+            id = alias;
+          aliases.set(key, id);
+        }
+      }
+    }
     const key = JSON.stringify([message, id]);
     const value = asString(part?.text ?? props.delta ?? props.text);
     if (value === null) return false;
@@ -163,6 +204,7 @@ export function coversStream(
 
 /** 消息与片段在同一会话内有稳定 ID。增量和完整快照共用一份投影状态。 */
 export class SessionMessages {
+  private readonly usage: MessageMeasurements;
   private readonly users = new Set<string>();
   private readonly parts = new Map<string, Map<string, Part>>();
   private readonly tasks = new Map<
@@ -173,13 +215,19 @@ export class SessionMessages {
   constructor(
     private readonly sessionId: string,
     private readonly emit: (event: SessionEvent) => void,
-  ) {}
+  ) {
+    this.usage = new MessageMeasurements(sessionId, emit);
+  }
 
   rememberUser(messageId: string) {
     this.users.add(messageId);
   }
 
-  history(entries: Data[], mode: "append" | "replay" | "revert" = "append") {
+  history(
+    entries: Data[],
+    mode: "append" | "replay" | "revert" = "append",
+    buffered?: ReadonlyMap<string, Data>,
+  ) {
     if (mode !== "append") {
       // 主动回退可能清空会话，断线重连时的意外空页不能删除原投影。
       if (mode === "replay" && !entries.length && this.parts.size)
@@ -203,24 +251,48 @@ export class SessionMessages {
       }
       return ids;
     };
+    let historyUser: string | undefined;
     for (const entry of entries) {
       const info = asRecord(entry.info);
       if (!info || info.sessionID !== this.sessionId) continue;
       const messageId = asString(info.id);
       if (!messageId) continue;
-      if (info.role === "user") this.rememberUser(messageId);
+      if (info.role === "user") {
+        this.rememberUser(messageId);
+        historyUser = messageId;
+      }
       remember(messageId);
       let replyId = messageId;
+      const sources = new Set([messageId]);
       for (const part of rows(entry.parts)) {
         const source = partSource(part, messageId, this.sessionId);
         if (!source || (mode === "append" && source !== messageId)) continue;
+        sources.add(source);
         if (info.role === "user") this.rememberUser(source);
         if (part.type === "text" && !part.ignored && !part.synthetic)
           replyId = source;
         this.update({ ...part, messageID: source });
         if (typeof part.id === "string") remember(source).add(part.id);
       }
-      this.info(info, replyId);
+      const extra = buffered?.get(messageId);
+      const snapshot = extra
+        ? (asRecord(supplementUsage(entry, extra).info) ?? info)
+        : info;
+      this.info(snapshot, replyId, historyUser, sources);
+      // 合并行可能只保留最后一条的用量。其余来源必须已经通过本页片段归属校验。
+      if (buffered?.size && info.role === "assistant") {
+        for (const source of sources) {
+          if (source === messageId) continue;
+          const prior = asRecord(buffered.get(source)?.info);
+          if (
+            prior &&
+            (!info.parentID ||
+              !prior.parentID ||
+              prior.parentID === info.parentID)
+          )
+            this.usage.info(prior, source, historyUser);
+        }
+      }
     }
     for (const [messageID, ids] of present) {
       for (const id of this.parts.get(messageID)?.keys() ?? [])
@@ -228,11 +300,17 @@ export class SessionMessages {
     }
   }
 
-  private info(info: Data, replyId?: string) {
+  private info(
+    info: Data,
+    replyId?: string,
+    historyUser?: string,
+    sources?: ReadonlySet<string>,
+  ) {
     if (info.sessionID && info.sessionID !== this.sessionId) return;
     const messageId = asString(info.id);
     if (!messageId) return;
     if (info.role === "user") this.rememberUser(messageId);
+    this.usage.info(info, replyId ?? messageId, historyUser, sources);
     if (
       info.role === "assistant" &&
       (asNumber(asRecord(info.time)?.completed) !== null || info.finish)
@@ -261,6 +339,7 @@ export class SessionMessages {
             this.remove(messageId, id);
           this.parts.delete(messageId);
           this.users.delete(messageId);
+          this.usage.remove(messageId);
         }
         break;
       case "message.part.removed":
@@ -273,13 +352,13 @@ export class SessionMessages {
         if (
           messageId &&
           partId &&
-          (props.field === "text" || props.field === "reasoning")
+          (props.field === "text" || thoughtField(props.field))
         ) {
           this.text(
             messageId,
             partId,
             asString(props.delta) ?? "",
-            props.field === "reasoning",
+            thoughtField(props.field),
             true,
           );
         }
@@ -389,7 +468,7 @@ export class SessionMessages {
         type: part.kind,
         sessionId: this.sessionId,
         messageId,
-        partId,
+        partId: part.displayId ?? partId,
         text: "",
         removed: true,
       });
@@ -405,23 +484,47 @@ export class SessionMessages {
     content?: unknown,
   ) {
     const parts = this.message(messageId);
-    const previous = parts.get(partId);
+    let previous = parts.get(partId);
     const type = this.users.has(messageId)
       ? "user_message_chunk"
       : isReasoning || (isDelta && previous?.kind === "agent_thought_chunk")
         ? "agent_thought_chunk"
         : "agent_message_chunk";
+    // 真实同名 ID 优先。既不按正文去重，也不把两个已有快照合为一个。
+    if (!previous && type !== "user_message_chunk" && !content) {
+      if (isDelta) {
+        const alias = snapshotId(partId);
+        if (alias && parts.get(alias)?.kind === type) {
+          partId = alias;
+          previous = parts.get(alias);
+        }
+      } else if (/^prt_\d+$/.test(partId)) {
+        const block = "block_" + partId.slice(4);
+        const streamed = parts.get(block);
+        if (streamed?.kind === type && streamed.deltaOnly) {
+          parts.delete(block);
+          previous = { ...streamed, displayId: block };
+        }
+      }
+    }
     if (previous && previous.kind !== type) this.remove(messageId, partId);
     const before = previous?.kind === type ? previous.text : "";
     const after = isDelta ? before + value : value;
-    parts.set(partId, { kind: type, text: after });
+    const displayId = previous?.kind === type ? previous.displayId : undefined;
+    parts.set(partId, {
+      kind: type,
+      text: after,
+      displayId,
+      deltaOnly:
+        isDelta && (!previous || previous.kind !== type || previous.deltaOnly),
+    });
     if (after === before && !content) return;
     const replace = !isDelta && !after.startsWith(before);
     this.emit({
       type,
       sessionId: this.sessionId,
       messageId,
-      partId,
+      partId: displayId ?? partId,
       text: replace ? after : isDelta ? value : after.slice(before.length),
       ...(replace && { replace }),
       ...(content ? { content } : {}),
@@ -435,6 +538,9 @@ export class SessionMessages {
     if (!messageId || !partId) return;
     if (part.ignored || part.synthetic) return this.remove(messageId, partId);
     switch (part.type) {
+      case "step-finish":
+        this.usage.step(part, messageId, partId);
+        break;
       case "text":
       case "reasoning":
         this.text(

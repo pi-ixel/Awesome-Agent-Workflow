@@ -174,6 +174,14 @@ export function apply(ctx: Context): void {
             project.conversation.foreground.session,
             (state) => (state.isBound ? state.activeSessionId : null),
           );
+          const workspacePath = useStore(
+            project.projects.workspace,
+            (state) => state.activePath,
+          );
+          const owner = useStore(
+            project.conversation.foreground.session,
+            (state) => state.agentKey,
+          );
           const adapter = agents.resolve(configuration.activeAgentId);
           if (page === "optimization" && OptimizationPage)
             return <OptimizationPage />;
@@ -271,7 +279,7 @@ export function apply(ctx: Context): void {
                 sessionId &&
                 project.sessions.readSessionCatalog && (
                   <SessionInventory
-                    key={sessionId}
+                    key={JSON.stringify([workspacePath, owner, sessionId])}
                     kind="skills"
                     sessionId={sessionId}
                     read={project.sessions.readSessionCatalog}

@@ -31,7 +31,8 @@ async function setup(
     "session.messages": () => sdkMessagePage(),
     "session.promptAsync": () => undefined,
     "session.abort": () => true,
-    "provider.list": () => ({ all: [], connected: [], default: {} }),
+    "config.get": () => ({}),
+    "config.providers": () => ({ providers: [] }),
     "command.list": () => [],
     "permission.list": () => [],
     "question.list": () => [],
@@ -544,8 +545,8 @@ describe("CodeAgent SDK 会话", () => {
           { id: "s", directory: "/other", title: "其他项目" },
           { id: "sub", directory: "/p", parentID: "s" },
         ],
-        "provider.list": () => ({
-          all: [{ id: "provider", models: { model: { name: "模型" } } }],
+        "config.providers": () => ({
+          providers: [{ id: "provider", models: { model: { name: "模型" } } }],
         }),
       },
     );
@@ -555,7 +556,7 @@ describe("CodeAgent SDK 会话", () => {
     expect(await f.session.refreshModels("/p")).toMatchObject({
       availableModels: [{ modelId: "provider/model", name: "模型" }],
     });
-    expect(f.calls("provider.list")).toEqual([{ directory: "/p" }]);
+    expect(f.calls("config.providers")).toEqual([{ directory: "/p" }]);
     expect(f.calls("session.create")).toHaveLength(0);
     await f.session.closeSession();
   });
@@ -564,8 +565,8 @@ describe("CodeAgent SDK 会话", () => {
     const f = await ready(
       {},
       {
-        "provider.list": () => ({
-          all: [{ id: "provider", models: { model: { name: "模型" } } }],
+        "config.providers": () => ({
+          providers: [{ id: "provider", models: { model: { name: "模型" } } }],
         }),
         "command.list": () => [{ name: "summary", hints: [] }],
         "session.command": () => ({
@@ -607,6 +608,8 @@ describe("CodeAgent SDK 会话", () => {
       {},
       {
         "session.fork": () => ({ id: "fork", parentID: "s", directory: "/p" }),
+        "session.messages": () =>
+          sdkMessagePage([mergedReply("s", "m", "答复")]),
       },
     );
     const beforeDispatch = vi.fn();
@@ -1302,7 +1305,7 @@ it("草稿首条斜杠命令只等命令目录，模型目录未返回也能正�
         await delayed;
         return [{ name: "summary", hints: [] }];
       },
-      "provider.list": () =>
+      "config.providers": () =>
         new Promise((resolve) => {
           providers = resolve;
         }),
@@ -1325,7 +1328,7 @@ it("草稿首条斜杠命令只等命令目录，模型目录未返回也能正�
   ]);
   expect(f.calls("session.promptAsync")).toHaveLength(0);
   await f.session.closeSession();
-  providers({ all: [{ id: "p", models: { m: { name: "旧模型" } } }] });
+  providers({ providers: [{ id: "p", models: { m: { name: "旧模型" } } }] });
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(onModels).not.toHaveBeenCalled();
 });
@@ -1337,7 +1340,7 @@ it("目录失败与空清单分开，禁止把待确认的命令改作普通提�
       "command.list": () => {
         throw new Error("offline");
       },
-      "provider.list": () => {
+      "config.providers": () => {
         throw new Error("offline");
       },
     },
@@ -1364,21 +1367,21 @@ it("模型刷新失败保留有效选项，旧响应不能覆盖新目录", asyn
   const f = await setup(
     {},
     {
-      "provider.list": () => {
+      "config.providers": () => {
         calls++;
         if (calls === 2)
           return new Promise((resolve) => {
             older = resolve;
           });
         if (calls === 4) throw new Error("offline");
-        return { all: [{ id: "p", models: { new: {} } }] };
+        return { providers: [{ id: "p", models: { new: {} } }] };
       },
     },
   );
   await f.session.newSession("/p");
   const pending = f.session.refreshModels("/p");
   await f.session.refreshModels("/p");
-  older({ all: [{ id: "p", models: { old: {} } }] });
+  older({ providers: [{ id: "p", models: { old: {} } }] });
   await pending;
   expect(f.session.models?.availableModels[0]?.modelId).toBe("p/new");
   await expect(f.session.refreshModels("/p")).rejects.toThrow();

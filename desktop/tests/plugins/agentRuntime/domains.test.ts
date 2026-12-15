@@ -208,13 +208,23 @@ it.each([1, 2, 4])(
         Array.from({ length: count }, () => openFixture(definition)),
       );
       try {
+        let entered = 0;
+        const provider: number[] = [];
+        for (const session of sessions) {
+          const send = session.raw.prompt.getMockImplementation()!;
+          session.raw.prompt.mockImplementation(() => {
+            provider.push(performance.now() - entered);
+            return send();
+          });
+        }
         const run = async (direct: boolean) => {
           const start = performance.now();
-          const promises = sessions.map(({ port, api }) =>
-            direct
+          const promises = sessions.map(({ port, api }) => {
+            entered = performance.now();
+            return direct
               ? port.prompt("配对负载")
-              : api.conversation.send("配对负载"),
-          );
+              : api.conversation.send("配对负载");
+          });
           const elapsed = performance.now() - start;
           await Promise.all(promises);
           return elapsed;
@@ -222,14 +232,28 @@ it.each([1, 2, 4])(
         await run(true);
         await run(false);
         const differences: number[] = [];
+        const toProvider: number[] = [];
         for (let i = 0; i < 40; i++) {
+          provider.length = 0;
           const first = await run(i % 2 === 0);
           const second = await run(i % 2 !== 0);
           differences.push(i % 2 === 0 ? second - first : first - second);
+          expect(provider).toHaveLength(2 * count);
+          toProvider.push(
+            ...(i % 2 === 0 ? provider.slice(count) : provider.slice(0, count)),
+          );
         }
-        const p95 = differences.sort((a, b) => a - b)[37]!;
-        console.info(name, count, "路派发，40 对 P95 增量（ms）", p95);
-        expect(p95).toBeLessThanOrEqual(2);
+        const paired = quantiles(differences);
+        console.info(
+          name,
+          count,
+          "路派发，毫秒",
+          JSON.stringify({
+            paired,
+            toProvider: quantiles(toProvider),
+          }),
+        );
+        expect(paired.p95).toBeLessThanOrEqual(2);
         for (const session of sessions)
           expect(session.raw.prompt).toHaveBeenCalledTimes(82);
       } finally {
@@ -238,6 +262,16 @@ it.each([1, 2, 4])(
     }
   },
 );
+
+function quantiles(samples: number[]) {
+  const count = samples.length;
+  samples.sort((a, b) => a - b);
+  return {
+    count,
+    p50: samples[Math.ceil(count * 0.5) - 1]!,
+    p95: samples[Math.ceil(count * 0.95) - 1]!,
+  };
+}
 
 it("同一会话并发关闭只释放一次，释放开始后不能再次投递", async () => {
   const f = await openFixture(acp);

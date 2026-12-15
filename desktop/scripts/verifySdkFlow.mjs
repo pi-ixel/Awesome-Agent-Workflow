@@ -1,0 +1,168 @@
+// Windows 原生回归。只接受测试器新建的隔离配置目录与随仓库提供的本机模拟 CLI。
+import assert from "node:assert/strict";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export async function prepareSdkFlow(home) {
+  // Windows 只会返回隔离用户目录中已存在的系统文件夹。
+  for (const name of ["Local", "Roaming"])
+    await mkdir(join(home, "AppData", name), { recursive: true });
+  const config = join(home, ".cac");
+  await copyFile(process.execPath, join(home, "codeagentcli.exe"));
+  for (const file of [
+    "./mock-codeagent-sdk.mjs",
+    "../tests/fixtures/codeagent-1.2616.01.json",
+  ]) {
+    await copyFile(
+      new URL(file, import.meta.url),
+      join(config, file.split("/").at(-1)),
+    );
+  }
+  await writeFile(join(config, "serve"), "import('./mock-codeagent-sdk.mjs')", {
+    flag: "wx",
+  });
+}
+
+function stats(label, values) {
+  if (!values.length) return;
+  values.sort((a, b) => a - b);
+  const rank = (p) => values[Math.ceil(values.length * p) - 1];
+  console.log(label, {
+    n: values.length,
+    p50: rank(0.5),
+    p95: rank(0.95),
+    max: values.at(-1),
+  });
+}
+
+export async function verifySdkFlow({
+  evaluate,
+  invoke,
+  waitFor,
+  receiptPath,
+}) {
+  const n = Number(
+    process.argv.find((a) => a.startsWith("--samples="))?.slice(10) ?? 1,
+  );
+  assert.ok(Number.isSafeInteger(n) && n > 0 && n <= 100);
+  await evaluate(invoke("browser_set_agent_control", { enabled: false }));
+  const click = (selector) =>
+    evaluate(`(() => {
+    const el=document.querySelector('${selector}');
+    el?.click(); return !!el;
+  })()`);
+  await waitFor(
+    "工作台就绪",
+    () => click('button[aria-label="新建会话"]'),
+    60000,
+  );
+  await waitFor("隔离项目", () =>
+    click('[aria-label="选择项目开始新会话"] button'),
+  );
+  const input = 'textarea[aria-label="消息输入框"]';
+  const send = 'button[aria-label="发送"]:not(:disabled)';
+  const model = 'button[aria-label="模型选择"]';
+  await waitFor(
+    "新会话模型",
+    () =>
+      evaluate(
+        `document.querySelector('${model}')?.getAttribute("data-hint")?.includes("mock/test")`,
+      ),
+    30000,
+  );
+  const rows = async () =>
+    (await readFile(receiptPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((s) => JSON.parse(s));
+  const count = (entries) =>
+    entries.filter((row) => row.method === "POST" && row.path === "/session")
+      .length;
+  assert.equal(count(await rows()), 0, "查询模型不能创建会话");
+  await evaluate(`(() => {
+    const send=window.fetch;
+    window.__sdkProbe={sent:[],acks:[]};
+    window.fetch=function(url, options,...rest) {
+      if(typeof url!=="string"||!url.endsWith("/codeagent_sdk_request")||
+        typeof options?.body!=="string"||!options.body.includes('"session.promptAsync"'))
+        return send.call(this,url,options,...rest);
+      const {started,sent,acks}=window.__sdkProbe;
+      sent.push(performance.now()-started);
+      const pending=send.call(this,url,options,...rest);
+      pending.then(()=>acks.push(performance.now()-started),()=>{});
+      return pending;
+    };
+  })()`);
+  const ipc = { Enter: [], 按钮: [] },
+    server = { Enter: [], 按钮: [] };
+  for (let i = 0; i <= 2 * n; i++) {
+    const entry = i % 2 ? "Enter" : "按钮";
+    await waitFor("输入框就绪", () =>
+      evaluate(`!!document.querySelector('${input}:not(:disabled)')`),
+    );
+    await evaluate(`(() => {
+      const el=document.querySelector('${input}');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,"隔离回归 ${i + 1}");
+      el.dispatchEvent(new Event("input",{bubbles:true}));
+    })()`);
+    await waitFor("发送按钮", () =>
+      evaluate(`!!document.querySelector('${send}')`),
+    );
+    await evaluate(`(() => {
+      const el=document.querySelector('${input}');
+      const btn=document.querySelector('${send}');
+      window.__sdkProbe.started=performance.now();
+      ${entry === "Enter" ? 'el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));' : "btn.click();"}
+    })()`);
+    await waitFor(
+      "SDK 回复与思考完成",
+      () =>
+        evaluate(`(() => {
+      const state=window.__aawSessionStore.getState();
+      return !state.isAgentRunning && state.items.filter(item=>item.kind==="assistant").length>=${i + 1};
+    })()`),
+      20000,
+    );
+    await waitFor(
+      "派发回执",
+      () => evaluate(`window.__sdkProbe.acks.length>=${i + 1}`),
+      2000,
+    );
+    const result = await evaluate(`(() => {
+      const state=window.__aawSessionStore.getState();
+      const matches=(kind,value)=>state.items.filter(item=>item.kind===kind&&item.text===value).length;
+      return {text:matches("assistant","中文回复"),thought:matches("thought","模拟思考"),...window.__sdkProbe};
+    })()`);
+    assert.equal(result.text, i + 1, "正文重复或缺失");
+    assert.equal(result.thought, i + 1, "思考重复或缺失");
+    assert.equal(result.sent.length, i + 1, "每轮应只派发一次");
+    const received = (await rows()).filter((row) =>
+      row.path?.endsWith("/prompt_async"),
+    );
+    assert.equal(received.length, i + 1, "每轮只应有一次 HTTP 请求");
+    // 同一 WebView 单调时钟。响应回到 JS 时服务已接收请求，只作为派发耗时的上界。
+    const ms = result.acks[i];
+    if (i) {
+      ipc[entry].push(result.sent[i]);
+      server[entry].push(ms);
+    } else console.log("首次发送耗时（ms）", { ipc: result.sent[i], http: ms });
+    if (i === 1)
+      await waitFor("两轮正文各展示一次", () =>
+        evaluate('document.body.innerText.split("中文回复").length===3'),
+      );
+  }
+  const events = await rows();
+  assert.equal(count(events), 1);
+  assert.equal(events.filter((row) => row.ready).length, 1);
+  assert.ok(events.some((row) => row.path === "/config/providers"));
+  assert.ok(!events.some((row) => row.path === "/provider"));
+  for (const entry of ["按钮", "Enter"]) {
+    stats(entry + " 至 SDK IPC（ms）", ipc[entry]);
+    stats(entry + " 至 HTTP 回执返回（ms）", server[entry]);
+  }
+  console.log(
+    "通过，原生窗口完成",
+    2 * n + 1,
+    "轮，单次派发，回复与思考各一份。",
+  );
+}

@@ -1,4 +1,5 @@
 import type { Context } from "cordis";
+import type { ProjectMcpHost } from "../../../contracts/mcp/runtime.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
 import { isAbsolutePath, pathKey } from "../../../shared/panelPaths.ts";
 
@@ -6,6 +7,7 @@ type Listener = (event: Record<string, unknown>) => void;
 type Stop = () => Promise<void>;
 
 export interface SdkTransport {
+  readonly projectMcp?: ProjectMcpHost;
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   subscribe(directory: string, listener: Listener): Promise<() => void>;
 }
@@ -146,6 +148,7 @@ export async function openTransport(
   }
 
   return {
+    projectMcp: host.mcp?.project,
     get version() {
       return connection.version;
     },
@@ -161,7 +164,12 @@ export async function openTransport(
           "session.get",
           "session.messages",
           "session.status",
-          "provider.list",
+          "mcp.status",
+          "config.providers",
+          "config.get",
+          "workspaces.skills",
+          "workspaces.tools",
+          "skill.list",
           "permission.list",
           "question.list",
           "command.list",

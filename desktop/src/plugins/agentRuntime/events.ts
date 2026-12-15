@@ -1,5 +1,6 @@
 import type { MessageDisplay } from "../../shared/messageDisplay.ts";
 import type {
+  MessageUsage,
   PlanEntry,
   StopReason,
   ToolCallStatus,
@@ -72,6 +73,13 @@ export type SessionEvent =
       readonly entries: readonly PlanEntry[];
     }
   | {
+      /** 按用户消息归属的计量分项，和上下文占用、账户额度分别处理。 */
+      readonly type: "message_usage";
+      readonly sessionId: string;
+      readonly userMessageId: string;
+      readonly usage: MessageUsage;
+    }
+  | {
       readonly type: "usage_update";
       readonly sessionId: string;
       readonly contextSize: number | null;
@@ -130,6 +138,7 @@ export type SessionEvent =
        */
       readonly type: "turn_started";
       readonly sessionId: string;
+      readonly userMessageId?: string;
     }
   | {
       /**

@@ -119,6 +119,12 @@ impl Fixture {
             .unwrap()
             .join("scripts/mock-codeagent-sdk.mjs");
         fs::copy(script, dir.join("mock-codeagent-sdk.mjs")).unwrap();
+        fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../tests/fixtures/codeagent-1.2616.01.json"),
+            dir.join("codeagent-1.2616.01.json"),
+        )
+        .unwrap();
         let args = if invalid_token {
             "process.argv.push('--invalid-token');"
         } else {
