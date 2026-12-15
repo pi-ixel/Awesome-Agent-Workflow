@@ -202,7 +202,9 @@ impl Launch {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        if let Some(dir)=&self.plugin_dir {cmd.arg("--plugin-dir").arg(dir);}
+        if let Some(dir) = &self.plugin_dir {
+            cmd.arg("--plugin-dir").arg(dir);
+        }
         let mut running = self.spawn(cmd, None)?;
         let pid = running.child.id();
         let stdout = running

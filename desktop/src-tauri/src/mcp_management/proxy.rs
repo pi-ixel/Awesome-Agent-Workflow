@@ -41,7 +41,8 @@ pub fn run_managed_stdio() -> Result<()> {
         binding,
     )?;
     let endpoint = Endpoint {
-        revoked:false.into(),writable:true.into(),
+        revoked: false.into(),
+        writable: true.into(),
         generation: String::new(),
         root,
         agent: "codeagent".into(),
@@ -115,7 +116,7 @@ struct Endpoint {
     agent: String,
     binding: String,
     revoked: std::sync::atomic::AtomicBool,
-    writable:std::sync::atomic::AtomicBool,
+    writable: std::sync::atomic::AtomicBool,
     upstream: HttpConfig,
     session: Mutex<Session>,
 }
@@ -226,7 +227,9 @@ impl ProxyHost {
                     generation: generation.clone(),
                     root: root.clone(),
                     agent: agent.clone(),
-                    revoked: false.into(),writable:(!binding.starts_with("sdk:")).into(),binding,
+                    revoked: false.into(),
+                    writable: (!binding.starts_with("sdk:")).into(),
+                    binding,
                     upstream: endpoint,
                     session: Mutex::new(Session::default()),
                 }),
@@ -235,9 +238,17 @@ impl ProxyHost {
         Ok(())
     }
 
-    pub(super) fn enable_generation(&self,generation:&str)->Result<()>{
-        for endpoint in self.endpoints.read().map_err(|_|"无法核对会话权限")?.values().filter(|e|e.generation==generation){
-            endpoint.writable.store(true,std::sync::atomic::Ordering::Release);
+    pub(super) fn enable_generation(&self, generation: &str) -> Result<()> {
+        for endpoint in self
+            .endpoints
+            .read()
+            .map_err(|_| "无法核对会话权限")?
+            .values()
+            .filter(|e| e.generation == generation)
+        {
+            endpoint
+                .writable
+                .store(true, std::sync::atomic::Ordering::Release);
         }
         Ok(())
     }
@@ -246,7 +257,12 @@ impl ProxyHost {
         let removed = if let Ok(mut endpoints) = self.endpoints.write() {
             endpoints
                 .extract_if(|_, endpoint| generation.is_none_or(|id| endpoint.generation == id))
-                .map(|(_, endpoint)| { endpoint.revoked.store(true,std::sync::atomic::Ordering::Release); endpoint })
+                .map(|(_, endpoint)| {
+                    endpoint
+                        .revoked
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    endpoint
+                })
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -377,9 +393,16 @@ async fn relay(
     })
     .await
     .map_err(|_| "无法读取 MCP 工具权限")??;
-    if endpoint.revoked.load(std::sync::atomic::Ordering::Acquire) {return Err("会话授权已撤销".into())}
-    if !endpoint.writable.load(std::sync::atomic::Ordering::Acquire) && !matches!(method,"initialize"|"notifications/initialized"|"tools/list"|"ping"){
-        return Err("会话尚未获得工具调用权限".into())
+    if endpoint.revoked.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("会话授权已撤销".into());
+    }
+    if !endpoint.writable.load(std::sync::atomic::Ordering::Acquire)
+        && !matches!(
+            method,
+            "initialize" | "notifications/initialized" | "tools/list" | "ping"
+        )
+    {
+        return Err("会话尚未获得工具调用权限".into());
     }
     if method == "tools/call" {
         check_tool(&policy, &message)?;
@@ -777,7 +800,8 @@ async fn proxy_checks_live_permissions_before_forwarding_cached_tool_calls() {
     // V14、V15 同一套模拟服务通过 stdio 接入，已禁工具即使绕过清单也不能派发。
     let mut resolved = managed::resolve(root.path(), "chrys", &[]).unwrap();
     let stdio = Endpoint {
-        revoked:false.into(),writable:true.into(),
+        revoked: false.into(),
+        writable: true.into(),
         generation: String::new(),
         root: root.path().to_owned(),
         agent: "chrys".into(),

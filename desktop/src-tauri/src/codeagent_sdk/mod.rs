@@ -63,9 +63,9 @@ struct Service {
     discovery: Discovery,
     client: Client,
     requests: Semaphore,
-    created:std::sync::atomic::AtomicBool,
-    connecting:tokio::sync::Mutex<()>,
-    attempted:Mutex<std::collections::HashSet<String>>,
+    created: std::sync::atomic::AtomicBool,
+    connecting: tokio::sync::Mutex<()>,
+    attempted: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Service {
@@ -82,7 +82,9 @@ impl Service {
             discovery,
             client,
             requests: Semaphore::new(32),
-            created:false.into(),connecting:Default::default(),attempted:Default::default(),
+            created: false.into(),
+            connecting: Default::default(),
+            attempted: Default::default(),
         }))
     }
 
@@ -142,7 +144,11 @@ impl Service {
         };
         let mut response = self.send(req.timeout(timeout), authenticated).await?;
         if response.status() == 204 {
-            return Ok(if method=="session.delete"{Value::Bool(true)}else{Value::Null});
+            return Ok(if method == "session.delete" {
+                Value::Bool(true)
+            } else {
+                Value::Null
+            });
         }
         if response
             .content_length()
@@ -259,7 +265,7 @@ fn redact(value: &mut Value, token: &str, sensitive: bool) {
 }
 
 struct Lease {
-    session:Option<Arc<scope::Session>>,
+    session: Option<Arc<scope::Session>>,
     _private: Option<tempfile::TempDir>,
     service: Arc<Service>,
     cancel: CancellationToken,
@@ -277,13 +283,18 @@ struct Registry {
     generation: u64,
     managed: Vec<(Arc<Service>, Running)>,
     handles: HashMap<String, Lease>,
-    writers: HashMap<(String,String),String>,
+    writers: HashMap<(String, String), String>,
 }
 
 impl Registry {
-    fn claim(&mut self, identity:(String,String),handle:&str)->Result<()>{
-        let holder=self.writers.entry(identity).or_insert_with(||handle.to_owned());
-        if holder!=handle{return Err(invalid("该会话已有写入连接，请先关闭原连接"))}
+    fn claim(&mut self, identity: (String, String), handle: &str) -> Result<()> {
+        let holder = self
+            .writers
+            .entry(identity)
+            .or_insert_with(|| handle.to_owned());
+        if holder != handle {
+            return Err(invalid("该会话已有写入连接，请先关闭原连接"));
+        }
         Ok(())
     }
 
@@ -325,7 +336,7 @@ pub(crate) struct CodeAgentHost {
 
 #[derive(Serialize)]
 pub(crate) struct Connection {
-    plugins:Vec<String>,
+    plugins: Vec<String>,
     handle: String,
     version: String,
 }
@@ -411,20 +422,25 @@ impl CodeAgentHost {
         registry.handles.insert(
             handle.clone(),
             Lease {
-                session:None,_private:None,
+                session: None,
+                _private: None,
                 service,
                 cancel: CancellationToken::new(),
                 streams: HashMap::new(),
             },
         );
         registry.release_idle();
-        Ok(Connection { handle, version,plugins:Vec::new() })
+        Ok(Connection {
+            handle,
+            version,
+            plugins: Vec::new(),
+        })
     }
 
     fn close(&self, handle: &str) {
         let mut registry = lock(&self.registry);
         registry.handles.remove(handle);
-        registry.writers.retain(|_,owner|owner!=handle);
+        registry.writers.retain(|_, owner| owner != handle);
         registry.release_idle();
     }
 
@@ -440,10 +456,18 @@ impl CodeAgentHost {
                 .handles
                 .get(handle)
                 .ok_or_else(|| disconnected("SDK 连接已释放"))?;
-            let request=(lease.service.clone(), lease.cancel.clone(),lease.session.clone());
-            if let Some(session)=&request.2 && scope::writes_session(method){
-                let id=session.write_id(method).ok_or_else(||invalid("会话尚未完成校验"))?;
-                registry.claim((request.0.discovery.config_directory(),id),handle)?;
+            let request = (
+                lease.service.clone(),
+                lease.cancel.clone(),
+                lease.session.clone(),
+            );
+            if let Some(session) = &request.2
+                && scope::writes_session(method)
+            {
+                let id = session
+                    .write_id(method)
+                    .ok_or_else(|| invalid("会话尚未完成校验"))?;
+                registry.claim((request.0.discovery.config_directory(), id), handle)?;
             }
             request
         };
@@ -480,7 +504,13 @@ impl CodeAgentHost {
                 .handles
                 .get_mut(&handle)
                 .ok_or_else(|| disconnected("SDK 连接已释放"))?;
-            if lease.session.as_ref().is_some_and(|s|!s.directory(&directory)||s.id().is_none()){return Err(invalid("会话订阅目录与连接不符"))}
+            if lease
+                .session
+                .as_ref()
+                .is_some_and(|s| !s.directory(&directory) || s.id().is_none())
+            {
+                return Err(invalid("会话订阅目录与连接不符"));
+            }
             if subscription.is_empty()
                 || subscription.len() > 256
                 || lease.streams.contains_key(&subscription)
@@ -497,7 +527,8 @@ impl CodeAgentHost {
                     handle,
                     subscription,
                     cancel,
-                },lease.session.clone(),
+                },
+                lease.session.clone(),
             )
         };
         let response = tokio::select! {
@@ -522,7 +553,9 @@ impl CodeAgentHost {
                         if guard.cancel.is_cancelled() {
                             return Err(());
                         }
-                        if session.as_ref().is_some_and(|s|!s.event(&event)){return Ok(())}
+                        if session.as_ref().is_some_and(|s| !s.event(&event)) {
+                            return Ok(());
+                        }
                         redact(&mut event, &service.discovery.token, false);
                         channel.send(event).map_err(|_| ())
                     })
@@ -565,37 +598,70 @@ pub(crate) async fn codeagent_sdk_open(
     webview: Webview,
     host: State<'_, CodeAgentHost>,
     binary_path: String,
-    scope:Option<scope::Scope>,
+    scope: Option<scope::Scope>,
 ) -> Result<Connection> {
     use tauri::Manager;
     main_only(&webview)?;
-    let Some(mut scope)=scope else{return host.connect(binary_path, None).await};
+    let Some(mut scope) = scope else {
+        return host.connect(binary_path, None).await;
+    };
     scope.check()?;
-    let app=webview.app_handle();
-    let mut plugins=if scope.deleting(){crate::mcp_management::empty_plugins()}else{crate::mcp_management::sdk_plugins(app,&scope.project).await?};
+    let app = webview.app_handle();
+    let mut plugins = if scope.deleting() {
+        crate::mcp_management::empty_plugins()
+    } else {
+        crate::mcp_management::sdk_plugins(app, &scope.project).await?
+    };
     for server in std::mem::take(&mut scope.servers) {
-        let id=server["name"].as_str().and_then(|s|s.strip_prefix("aaw-browser-")).ok_or_else(||invalid("不支持未经核验的会话工具"))?;
-        let browser=app.state::<crate::browser::host::BrowserHost>();
-        let registry=lock(&browser.mcp);
-        let endpoint=registry.endpoints.get(id).filter(|e|!e.revoked&&e.session_id.is_none()&&server["url"]==e.url&&server["headers"][0]["value"]==format!("Bearer {}",e.token))
-          .ok_or_else(||invalid("浏览器端点已失效"))?;
+        let id = server["name"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("aaw-browser-"))
+            .ok_or_else(|| invalid("不支持未经核验的会话工具"))?;
+        let browser = app.state::<crate::browser::host::BrowserHost>();
+        let registry = lock(&browser.mcp);
+        let endpoint = registry
+            .endpoints
+            .get(id)
+            .filter(|e| {
+                !e.revoked
+                    && e.session_id.is_none()
+                    && server["url"] == e.url
+                    && server["headers"][0]["value"] == format!("Bearer {}", e.token)
+            })
+            .ok_or_else(|| invalid("浏览器端点已失效"))?;
         plugins.servers.insert("browser".into(),json!({"type":"http","url":endpoint.url,"headers":{"Authorization":format!("Bearer {}",endpoint.token)}}));
     }
-    let private=if plugins.servers.is_empty(){None}else{Some(scope::plugin_files(&plugins.servers)?)};
-    let path=private.as_ref().map(|d|d.path().to_owned());
-    let session=Arc::new(scope::Session::new(scope,plugins,crate::storage_location::data_dir(app)?));
-    let mut result=host.prepare(move||{
-        let mut src=launcher::configured(binary_path,None)?;
-        if path.is_some(){
-            match &mut src {Source::Launch(spec) if spec.native=>spec.plugin_dir=path,_=>return Err(invalid("当前服务不支持专属会话插件"))}
-        }
-        Ok(src)
-    }).await?;
-    let mut registry=lock(&host.registry);
-    let lease=registry.handles.get_mut(&result.handle).ok_or_else(||disconnected("会话连接已释放"))?;
-    result.plugins=session.names();
-    lease.session=Some(session);
-    lease._private=private;
+    let private = if plugins.servers.is_empty() {
+        None
+    } else {
+        Some(scope::plugin_files(&plugins.servers)?)
+    };
+    let path = private.as_ref().map(|d| d.path().to_owned());
+    let session = Arc::new(scope::Session::new(
+        scope,
+        plugins,
+        crate::storage_location::data_dir(app)?,
+    ));
+    let mut result = host
+        .prepare(move || {
+            let mut src = launcher::configured(binary_path, None)?;
+            if path.is_some() {
+                match &mut src {
+                    Source::Launch(spec) if spec.native => spec.plugin_dir = path,
+                    _ => return Err(invalid("当前服务不支持专属会话插件")),
+                }
+            }
+            Ok(src)
+        })
+        .await?;
+    let mut registry = lock(&host.registry);
+    let lease = registry
+        .handles
+        .get_mut(&result.handle)
+        .ok_or_else(|| disconnected("会话连接已释放"))?;
+    result.plugins = session.names();
+    lease.session = Some(session);
+    lease._private = private;
     Ok(result)
 }
 
@@ -608,8 +674,13 @@ pub(crate) async fn codeagent_sdk_request(
     params: Map<String, Value>,
 ) -> Result<Value> {
     main_only(&webview)?;
-    if !scope::catalog_read(&method) && lock(&host.registry).handles.get(&handle).is_none_or(|lease|lease.session.is_none()){
-        return Err(invalid("目录查询连接不允许执行该操作"))
+    if !scope::catalog_read(&method)
+        && lock(&host.registry)
+            .handles
+            .get(&handle)
+            .is_none_or(|lease| lease.session.is_none())
+    {
+        return Err(invalid("目录查询连接不允许执行该操作"));
     }
     host.request(&handle, &method, params).await
 }
@@ -625,8 +696,12 @@ pub(crate) async fn codeagent_sdk_subscribe(
     channel: Channel<Value>,
 ) -> Result<()> {
     main_only(&webview)?;
-    if lock(&host.registry).handles.get(&handle).is_none_or(|l|l.session.as_ref().is_none_or(|s|!s.can_subscribe(workspace.as_deref()))){
-        return Err(invalid("订阅需要经过核验的会话连接"))
+    if lock(&host.registry).handles.get(&handle).is_none_or(|l| {
+        l.session
+            .as_ref()
+            .is_none_or(|s| !s.can_subscribe(workspace.as_deref()))
+    }) {
+        return Err(invalid("订阅需要经过核验的会话连接"));
     }
     host.subscribe(handle, directory, workspace, subscription, channel)
         .await

@@ -108,6 +108,7 @@ fn local_servers(config: &Map<String, Value>, directory: &str) -> Result<Map<Str
     )
 }
 
+#[cfg(test)]
 fn set_local(
     config: &mut Map<String, Value>,
     directory: &str,
@@ -194,10 +195,7 @@ pub(in crate::mcp_management) fn relay_config(
         .iter()
         .find(|e| e.is_global_for(AGENT) && e.definition.name == name)
         .ok_or(CHANGED)?;
-    if !entry.enabled
-        || !entry.allows(key)
-        || definition_binding(&entry.definition)? != binding
-    {
+    if !entry.enabled || !entry.allows(key) || definition_binding(&entry.definition)? != binding {
         return Err(CHANGED.into());
     }
     let expected = local_value(entry, key)?;
@@ -335,44 +333,95 @@ fn receipt_revision(receipts: &Receipts) -> Result<String> {
 }
 
 // SDK 只读取原生设置，不在 ~/.cac.json 或项目内写入托管项。
-pub fn inventory(root:&Path,home:&Path,directory:&str,sources:BTreeMap<String,String>,only:Option<&str>)->Result<Sync>{
-    let key=project_key(directory)?;
-    let config=codeagent::config(read(&home.join(".cac.json"))?.as_deref())?;
-    let local=local_servers(&config,&local_key(&config,directory,&key)?)?;
-    let shared=codeagent::config(read(&Path::new(directory).join(".mcp.json"))?.as_deref())?;
-    let (raw,document)=read_document(root)?;
-    let mut scope=Project{local,project:codeagent::servers(&shared)?.cloned().unwrap_or_default(),
-      user:codeagent::servers(&config)?.cloned().unwrap_or_default(),receipts:Receipts::new(),sources,key};
-    let names:BTreeSet<String>=scope.sources.keys().chain(scope.local.keys()).chain(scope.user.keys()).chain(scope.project.keys()).cloned().collect();
-    let mut entries=Vec::new();
-    for entry in document.entries.iter().filter(|e|e.is_global_for(AGENT)){
-        let name=&entry.definition.name;
-        if names.contains(name){continue}
-        let enabled=entry.allows(&scope.key);
-        if enabled{
-            let id=format!("plugin:aaw:{name}");
-            if !names.contains(&id) && only.is_none_or(|filter| filter==id || filter==name){
-                entries.push(Status{name:id,source:"dynamic".into(),configuration:"saved",ownership:"managed",pending_reload:false,issue:Some("当前服务尚未加载项目插件，等待更新".into())});
-            }
-            continue
+pub fn inventory(
+    root: &Path,
+    home: &Path,
+    directory: &str,
+    sources: BTreeMap<String, String>,
+    only: Option<&str>,
+) -> Result<Sync> {
+    let key = project_key(directory)?;
+    let config = codeagent::config(read(&home.join(".cac.json"))?.as_deref())?;
+    let local = local_servers(&config, &local_key(&config, directory, &key)?)?;
+    let shared = codeagent::config(read(&Path::new(directory).join(".mcp.json"))?.as_deref())?;
+    let (raw, document) = read_document(root)?;
+    let mut scope = Project {
+        local,
+        project: codeagent::servers(&shared)?.cloned().unwrap_or_default(),
+        user: codeagent::servers(&config)?.cloned().unwrap_or_default(),
+        receipts: Receipts::new(),
+        sources,
+        key,
+    };
+    let names: BTreeSet<String> = scope
+        .sources
+        .keys()
+        .chain(scope.local.keys())
+        .chain(scope.user.keys())
+        .chain(scope.project.keys())
+        .cloned()
+        .collect();
+    let mut entries = Vec::new();
+    for entry in document.entries.iter().filter(|e| e.is_global_for(AGENT)) {
+        let name = &entry.definition.name;
+        if names.contains(name) {
+            continue;
         }
-        if only.is_none_or(|id|id==name){
-            entries.push(Status{name:name.clone(),source:"dynamic".into(),configuration:"disabled",ownership:"elsewhere",pending_reload:false,issue:Some("当前项目未启用，请在 MCP 设置中确认".into())});
+        let enabled = entry.allows(&scope.key);
+        if enabled {
+            let id = format!("plugin:aaw:{name}");
+            if !names.contains(&id) && only.is_none_or(|filter| filter == id || filter == name) {
+                entries.push(Status {
+                    name: id,
+                    source: "dynamic".into(),
+                    configuration: "saved",
+                    ownership: "managed",
+                    pending_reload: false,
+                    issue: Some("当前服务尚未加载项目插件，等待更新".into()),
+                });
+            }
+            continue;
+        }
+        if only.is_none_or(|id| id == name) {
+            entries.push(Status {
+                name: name.clone(),
+                source: "dynamic".into(),
+                configuration: "disabled",
+                ownership: "elsewhere",
+                pending_reload: false,
+                issue: Some("当前项目未启用，请在 MCP 设置中确认".into()),
+            });
         }
     }
-    for name in names.iter().filter(|name|only.is_none_or(|id|id==name.as_str())){
-        let mut row=scope.reconcile(name,None);
-        if row.source=="dynamic" && name.starts_with("plugin:aaw:"){ row.ownership="managed"; row.configuration="saved"; }
+    for name in names
+        .iter()
+        .filter(|name| only.is_none_or(|id| id == name.as_str()))
+    {
+        let mut row = scope.reconcile(name, None);
+        if row.source == "dynamic" && name.starts_with("plugin:aaw:") {
+            row.ownership = "managed";
+            row.configuration = "saved";
+        }
         entries.push(row);
     }
-    Ok(Sync{revision:revision(raw.as_deref().unwrap_or_default()), entries})
+    Ok(Sync {
+        revision: revision(raw.as_deref().unwrap_or_default()),
+        entries,
+    })
 }
-pub(in crate::mcp_management) fn native_names(home:&Path,directory:&str)->Result<Vec<String>>{
-    let key=project_key(directory)?;
-    let config=codeagent::config(read(&home.join(".cac.json"))?.as_deref())?;
-    let shared=codeagent::config(read(&Path::new(directory).join(".mcp.json"))?.as_deref())?;
-    let mut names:Vec<String>=local_servers(&config,&local_key(&config,directory,&key)?)?.into_iter().map(|(n,_)|n).collect();
-    for source in [&config,&shared]{if let Some(servers)=codeagent::servers(source)?{names.extend(servers.keys().cloned())}}
+pub(in crate::mcp_management) fn native_names(home: &Path, directory: &str) -> Result<Vec<String>> {
+    let key = project_key(directory)?;
+    let config = codeagent::config(read(&home.join(".cac.json"))?.as_deref())?;
+    let shared = codeagent::config(read(&Path::new(directory).join(".mcp.json"))?.as_deref())?;
+    let mut names: Vec<String> = local_servers(&config, &local_key(&config, directory, &key)?)?
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    for source in [&config, &shared] {
+        if let Some(servers) = codeagent::servers(source)? {
+            names.extend(servers.keys().cloned())
+        }
+    }
     Ok(names)
 }
 

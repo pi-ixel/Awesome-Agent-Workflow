@@ -10,7 +10,7 @@ const FILE: &str = "usage.sqlite";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
-    runtime_id:Option<String>,
+    runtime_id: Option<String>,
     workspace: String,
     agent: String,
     agent_key: String,
@@ -342,38 +342,66 @@ fn query(
     })
 }
 
-fn runtime_statistics(root:&Path,mode:&str)->Result<std::path::PathBuf,String>{
-    if !matches!(mode,"acp"|"sdk"){return Err("未知用量来源".into())}
-    Ok(root.parent().ok_or("统计路径无效")?.join("agents/codeagent/runtimes").join(mode).join("statistics"))
+fn runtime_statistics(root: &Path, mode: &str) -> Result<std::path::PathBuf, String> {
+    if !matches!(mode, "acp" | "sdk" | "unknown") {
+        return Err("未知用量来源".into());
+    }
+    Ok(root
+        .parent()
+        .ok_or("统计路径无效")?
+        .join("agents/codeagent/runtimes")
+        .join(mode)
+        .join("statistics"))
 }
 
 // 用连接级临时视图跨库对齐同一轮。先核算整条原生会话，再做来源、日期和模型过滤。
-fn join_runtimes(db:&Connection,root:&Path,filter:Option<&str>)->Result<(),String>{
-    let mut sources="SELECT rowid AS n, *, 'unknown' AS runtime FROM main.usage_turn".to_owned();
-    for mode in ["acp","sdk"]{
-        let path=runtime_statistics(root,mode)?.join(FILE);
-        if !path.try_exists().map_err(|e|e.to_string())? {continue}
-        db.execute(&format!("ATTACH DATABASE ?1 AS {mode}"),[path.to_str().ok_or("统计路径编码无效")?]).map_err(sql_error)?;
-        sources.push_str(&format!(" UNION ALL SELECT rowid AS n, *, '{mode}' AS runtime FROM {mode}.usage_turn"));
+fn join_runtimes(db: &Connection, root: &Path, filter: Option<&str>) -> Result<(), String> {
+    let mut sources = "SELECT rowid AS n, *, 'unknown' AS runtime FROM main.usage_turn".to_owned();
+    let mut attached = false;
+    for mode in ["acp", "sdk", "unknown"] {
+        let path = runtime_statistics(root, mode)?.join(FILE);
+        if !path.try_exists().map_err(|e| e.to_string())? {
+            continue;
+        }
+        db.execute(
+            &format!("ATTACH DATABASE ?1 AS {mode}"),
+            [path.to_str().ok_or("统计路径编码无效")?],
+        )
+        .map_err(sql_error)?;
+        attached = true;
+        sources.push_str(&format!(
+            " UNION ALL SELECT rowid AS n, *, '{mode}' AS runtime FROM {mode}.usage_turn"
+        ));
     }
-    let restrict=match filter {
-       Some("acp")=>"WHERE runtime='acp'",Some("sdk")=>"WHERE runtime='sdk'",
-       Some("unknown")=>"WHERE runtime='unknown'",None=>"",_=>return Err("未知用量来源".into())
+    if !attached && filter.is_none() {
+        return Ok(());
+    }
+    let restrict = match filter {
+        Some("acp") => "WHERE runtime='acp'",
+        Some("sdk") => "WHERE runtime='sdk'",
+        Some("unknown") => "WHERE runtime='unknown'",
+        None => "",
+        _ => return Err("未知用量来源".into()),
     };
     db.execute_batch(&format!("CREATE TEMP VIEW usage_turn AS
       WITH combined AS ({sources}),
       ranked AS (SELECT *,row_number() OVER(PARTITION BY workspace,agent,agent_key,session,turn ORDER BY runtime='unknown', total IS NULL,ended_at DESC) AS copy FROM combined),
-      observed AS (SELECT *, count(cumulative_total) OVER w AS segment FROM ranked WHERE copy=1
+      observed AS (SELECT *, count(cumulative_total) OVER w AS segment,
+           max(runtime!='unknown') OVER(PARTITION BY workspace,agent,agent_key,session) AS classified FROM ranked WHERE copy=1
         WINDOW w AS (PARTITION BY workspace,agent,agent_key,session ORDER BY ended_at,n,runtime ROWS UNBOUNDED PRECEDING)),
       ranges AS (SELECT workspace,agent,agent_key,session,segment,max(cumulative_total) AS snapshot,
           sum(CASE WHEN cumulative_total IS NULL THEN coalesce(total,0) ELSE 0 END) AS individual
         FROM observed GROUP BY workspace,agent,agent_key,session,segment),
-      counted AS (SELECT o.*,CASE WHEN o.runtime='unknown' OR o.cumulative_total IS NULL THEN o.total
-           WHEN o.cumulative_total<coalesce(r.snapshot,0) THEN o.cumulative_total
+      counted AS (SELECT o.*,CASE WHEN o.classified=0 OR o.cumulative_total IS NULL THEN o.total
+           WHEN o.cumulative_total<coalesce(r.snapshot,0) THEN CASE WHEN o.total=o.cumulative_total THEN o.total END
+           WHEN r.individual>0 AND (r.snapshot IS NULL OR o.total IS NULL OR
+             o.cumulative_total-r.snapshot<r.individual OR
+             o.cumulative_total-r.snapshot NOT IN (o.total,o.total+r.individual)) THEN NULL
+           WHEN o.total IS NULL AND r.snapshot IS NULL THEN NULL
            ELSE max(0,o.cumulative_total-coalesce(r.snapshot,0)-coalesce(r.individual,0)) END AS counted_total
         FROM observed o LEFT JOIN ranges r ON r.workspace=o.workspace AND r.agent=o.agent AND r.agent_key=o.agent_key AND r.session=o.session AND r.segment=o.segment-1)
       SELECT n AS rowid,workspace,agent,agent_key,session,turn,ended_at,day,model,model_source,status,input,output,accounting,
-        counted_total AS total,CASE WHEN runtime='unknown' THEN cumulative_total END AS cumulative_total
+        counted_total AS total,CASE WHEN classified=0 THEN cumulative_total END AS cumulative_total
       FROM counted {restrict}")).map_err(sql_error)
 }
 
@@ -428,11 +456,15 @@ fn write_context_usage(
     .map_err(sql_error)
 }
 
-fn context_directory(app:&AppHandle,agent:&str,runtime:Option<&str>)->Result<std::path::PathBuf,String>{
-    let root=directory(app)?;
-    match (agent,runtime) {
-        ("codeagent",Some(mode))=>runtime_statistics(&root,mode),
-        _=>Ok(root)
+fn context_directory(
+    app: &AppHandle,
+    agent: &str,
+    runtime: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+    let root = directory(app)?;
+    match (agent, runtime) {
+        ("codeagent", Some(mode)) => runtime_statistics(&root, mode),
+        _ => Ok(root),
     }
 }
 
@@ -442,9 +474,9 @@ pub async fn usage_context_read(
     workspace: String,
     agent: String,
     session: String,
-    runtime_id:Option<String>,
+    runtime_id: Option<String>,
 ) -> Result<Option<ContextUsage>, String> {
-    let directory = context_directory(&app,&agent,runtime_id.as_deref())?;
+    let directory = context_directory(&app, &agent, runtime_id.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || {
         if !directory
             .join(FILE)
@@ -466,9 +498,9 @@ pub async fn usage_context_write(
     agent: String,
     session: String,
     usage: ContextUsage,
-    runtime_id:Option<String>,
+    runtime_id: Option<String>,
 ) -> Result<(), String> {
-    let directory = context_directory(&app,&agent,runtime_id.as_deref())?;
+    let directory = context_directory(&app, &agent, runtime_id.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || {
         write_context_usage(
             &open_schema(&directory)?,
@@ -562,8 +594,10 @@ pub async fn usage_record(
     turn: Turn,
 ) -> Result<(), String> {
     let mut directory = directory(&app)?;
-    if turn.agent=="codeagent" && let Some(mode)=turn.runtime_id.as_deref(){
-        directory=runtime_statistics(&directory,mode)?;
+    if turn.agent == "codeagent"
+        && let Some(mode) = turn.runtime_id.as_deref()
+    {
+        directory = runtime_statistics(&directory, mode)?;
     }
     tauri::async_runtime::spawn_blocking(move || {
         let (db, zone, enabled_at) = open(&directory, &zone, enabled_at)?;
@@ -581,12 +615,12 @@ pub async fn usage_query(
     workspace: Option<String>,
     agent: Option<String>,
     days: u32,
-    runtime_id:Option<String>,
+    runtime_id: Option<String>,
 ) -> Result<Snapshot, String> {
     let directory = directory(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let (mut db, zone, enabled_at) = open(&directory, &zone, enabled_at)?;
-        join_runtimes(&db,&directory,runtime_id.as_deref())?;
+        join_runtimes(&db, &directory, runtime_id.as_deref())?;
         let read = db.transaction().map_err(sql_error)?;
         query(&read, zone, enabled_at, Utc::now(), workspace, agent, days)
     })
@@ -597,8 +631,10 @@ pub async fn usage_query(
 #[tauri::command]
 pub fn usage_storage_bytes(app: AppHandle) -> Result<u64, String> {
     let directory = directory(&app)?;
-    let mut total=storage_bytes(&directory)?;
-    for mode in ["acp","sdk"]{total+=storage_bytes(&runtime_statistics(&directory,mode)?)?;}
+    let mut total = storage_bytes(&directory)?;
+    for mode in ["acp", "sdk", "unknown"] {
+        total += storage_bytes(&runtime_statistics(&directory, mode)?)?;
+    }
     Ok(total)
 }
 
@@ -630,7 +666,7 @@ mod tests {
     fn turn(id: &str, end: &str, input: Option<i64>, output: Option<i64>) -> Turn {
         let ended_at = end.parse::<DateTime<Utc>>().unwrap().timestamp_millis();
         Turn {
-            runtime_id:None,
+            runtime_id: None,
             workspace: "p1".into(),
             agent: "chrys".into(),
             agent_key: "agent".into(),

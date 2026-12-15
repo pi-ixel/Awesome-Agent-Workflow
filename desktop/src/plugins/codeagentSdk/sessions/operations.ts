@@ -54,8 +54,8 @@ export const declarations = {
   },
   tools: {
     catalog: "conditional",
-    bind: "conditional",
-    unbind: "conditional",
+    bind: "unsupported",
+    unbind: "unsupported",
     refresh: "conditional",
     additionalDirectories: "conditional",
     browser: "conditional",

@@ -385,11 +385,11 @@ it("冷恢复的临时插件 pending 不算就绪，也不会通过新建会话�
   const name = "plugin:aaw:metrics";
   const row = entry(name, { source: "dynamic", ownership: "managed" });
   const f = fixture({ [name]: { scope: "dynamic", status: "pending" } }, [row]);
-  f.request.mockImplementation(async (method) => {
+  f.request.mockImplementation((method) => {
     if (method === "mcp.status")
-      return { [name]: { scope: "dynamic", status: "pending" } };
-    if (method === "mcp.connect") return { status: "pending" };
-    throw new Error(method);
+      return Promise.resolve({ [name]: { scope: "dynamic", status: "pending" } });
+    if (method === "mcp.connect") return Promise.resolve({ status: "pending" });
+    return Promise.reject(new Error(method));
   });
   const mcp = new SessionMcp(
     directory,
@@ -418,9 +418,7 @@ it("动态服务的握手、工作区可见和实际调用分开核实，生成�
     entry(name, { source: "dynamic", ownership: "managed" }),
   ]);
   let idle = false;
-  const reloadPlugins = vi.fn(async () => {
-    throw new Error("候选未激活");
-  });
+  const reloadPlugins = vi.fn(() => Promise.reject(new Error("候选未激活")));
   const mcp = new SessionMcp(
     directory,
     { ...f.transport, plugins: [name], reloadPlugins },

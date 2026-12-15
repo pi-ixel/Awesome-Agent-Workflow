@@ -41,10 +41,10 @@ struct Entry {
     // 只限制 SDK 的项目本机接入。已有全局配置及 ACP 注入的适用范围保持不变。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sdk_project: Option<String>,
-    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sdk_projects: Vec<String>,
-    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
-    sdk_epochs:BTreeMap<String,String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sdk_epochs: BTreeMap<String, String>,
     enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     disabled_tools: Vec<String>,
@@ -186,10 +186,17 @@ fn validate(definition: &Definition) -> Result<()> {
     Ok(())
 }
 
-pub fn snapshot(root: &Path, agent: &str) -> Result<Snapshot> {snapshot_for_project(root,agent,None)}
+#[cfg(test)]
+pub fn snapshot(root: &Path, agent: &str) -> Result<Snapshot> {
+    snapshot_for_project(root, agent, None)
+}
 
-pub(super) fn snapshot_for_project(root:&Path, agent:&str, workspace:Option<&str>)->Result<Snapshot>{
-    let project=project::selection(agent,workspace)?;
+pub(super) fn snapshot_for_project(
+    root: &Path,
+    agent: &str,
+    workspace: Option<&str>,
+) -> Result<Snapshot> {
+    let project = project::selection(agent, workspace)?;
     let (raw, data) = read_document(root)?;
     Ok(Snapshot {
         revision: revision(raw.as_deref().unwrap_or_default()),
@@ -198,7 +205,9 @@ pub(super) fn snapshot_for_project(root:&Path, agent:&str, workspace:Option<&str
             .into_iter()
             .filter(|entry| entry.is_global_for(agent))
             .map(|mut entry| {
-                if let Some(key)=project.as_ref(){entry.enabled=entry.allows(key)}
+                if let Some(key) = project.as_ref() {
+                    entry.enabled = entry.allows(key)
+                }
                 Ok(SnapshotEntry {
                     connection_revision: definition_binding(&entry.definition)?,
                     entry,
@@ -263,14 +272,17 @@ pub(super) fn change_for_project(
             }
             if let Some(index) = index {
                 data.entries[index].definition = draft;
-                for epoch in data.entries[index].sdk_epochs.values_mut(){*epoch=uuid::Uuid::new_v4().to_string();}
+                for epoch in data.entries[index].sdk_epochs.values_mut() {
+                    *epoch = uuid::Uuid::new_v4().to_string();
+                }
             } else {
                 data.entries.push(Entry {
                     agent_id: agent.into(),
                     legacy_project: None,
                     enabled: sdk_project.is_none(),
                     sdk_project,
-                    sdk_projects: Vec::new(),sdk_epochs:BTreeMap::new(),
+                    sdk_projects: Vec::new(),
+                    sdk_epochs: BTreeMap::new(),
                     disabled_tools: Vec::new(),
                     definition: draft,
                 });
@@ -285,10 +297,16 @@ pub(super) fn change_for_project(
                 }
                 entry.sdk_projects.retain(|id| id != &key);
                 if enabled {
-                    entry.sdk_epochs.insert(key.clone(),uuid::Uuid::new_v4().to_string());
+                    entry
+                        .sdk_epochs
+                        .insert(key.clone(), uuid::Uuid::new_v4().to_string());
                     entry.sdk_projects.push(key);
-                } else {entry.sdk_epochs.remove(&key);}
-            } else { entry.enabled = enabled; }
+                } else {
+                    entry.sdk_epochs.remove(&key);
+                }
+            } else {
+                entry.enabled = enabled;
+            }
         }
         Change::Remove { name } => {
             let index = locate(&name)?;
@@ -417,7 +435,8 @@ pub(super) fn commit_install_with_state(
             agent_id: agent_id.clone(),
             legacy_project: None,
             sdk_project: sdk_project.clone().filter(|_| enabled),
-            sdk_projects: Vec::new(),sdk_epochs:BTreeMap::new(),
+            sdk_projects: Vec::new(),
+            sdk_epochs: BTreeMap::new(),
             enabled: enabled && sdk_project.is_none(),
             disabled_tools: Vec::new(),
             definition,
@@ -572,15 +591,26 @@ pub fn resolve(root: &Path, agent: &str, excluded: &[String]) -> Result<Resolved
     Ok(result)
 }
 
-pub(super) fn sdk_resolve(root:&Path, directory:&str, excluded:&[String])->Result<Resolved>{
-    let key=project::selection("codeagent",Some(directory))?.ok_or(CHANGED)?;
-    let (_,data)=read_document(root)?;
-    let mut result=Resolved{revision:String::new(),servers:Vec::new(),skipped:Vec::new(),bindings:BTreeMap::new()};
-    for entry in data.entries.iter().filter(|e|e.is_global_for("codeagent")&&e.allows(&key)){
-        let name=&entry.definition.name;
-        if reserved(name)||excluded.contains(name){continue}
-        if let Ok(config)=connection(&entry.definition){
-            result.bindings.insert(name.clone(),entry.grant(&key)?);
+pub(super) fn sdk_resolve(root: &Path, directory: &str, excluded: &[String]) -> Result<Resolved> {
+    let key = project::selection("codeagent", Some(directory))?.ok_or(CHANGED)?;
+    let (_, data) = read_document(root)?;
+    let mut result = Resolved {
+        revision: String::new(),
+        servers: Vec::new(),
+        skipped: Vec::new(),
+        bindings: BTreeMap::new(),
+    };
+    for entry in data
+        .entries
+        .iter()
+        .filter(|e| e.is_global_for("codeagent") && e.allows(&key))
+    {
+        let name = &entry.definition.name;
+        if reserved(name) || excluded.contains(name) {
+            continue;
+        }
+        if let Ok(config) = connection(&entry.definition) {
+            result.bindings.insert(name.clone(), entry.grant(&key)?);
             result.servers.push(config);
         }
     }
@@ -588,11 +618,14 @@ pub(super) fn sdk_resolve(root:&Path, directory:&str, excluded:&[String])->Resul
 }
 
 impl Entry {
-    fn allows(&self,key:&str)->bool{
-        self.sdk_project.as_deref()==Some(key)||self.sdk_projects.iter().any(|p|p==key)
+    fn allows(&self, key: &str) -> bool {
+        self.sdk_project.as_deref() == Some(key) || self.sdk_projects.iter().any(|p| p == key)
     }
-    fn grant(&self,key:&str)->Result<String>{
-        let hash=revision(&serde_json::to_vec(&(&self.definition,self.sdk_epochs.get(key))).map_err(|_|CHANGED)?);
+    fn grant(&self, key: &str) -> Result<String> {
+        let hash = revision(
+            &serde_json::to_vec(&(&self.definition, self.sdk_epochs.get(key)))
+                .map_err(|_| CHANGED)?,
+        );
         Ok(format!("sdk:{key}:{hash}"))
     }
 }
@@ -604,10 +637,12 @@ pub fn live_policy(root: &Path, agent: &str, name: &str, binding: &str) -> Resul
         .iter()
         .find(|entry| entry.is_global_for(agent) && entry.definition.name == name)
         .ok_or("MCP 服务已删除或改名")?;
-    let valid=if let Some(("sdk",rest))=binding.split_once(':') {
-        let (key,_)=rest.split_once(':').ok_or(CHANGED)?;
-        entry.allows(key)&&entry.grant(key)?==binding
-    }else{entry.enabled && definition_binding(&entry.definition)?==binding};
+    let valid = if let Some(("sdk", rest)) = binding.split_once(':') {
+        let (key, _) = rest.split_once(':').ok_or(CHANGED)?;
+        entry.allows(key) && entry.grant(key)? == binding
+    } else {
+        entry.enabled && definition_binding(&entry.definition)? == binding
+    };
     if !valid {
         return Err("MCP 服务已停用或配置已更改".into());
     }

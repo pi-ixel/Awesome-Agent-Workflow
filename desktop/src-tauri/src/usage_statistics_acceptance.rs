@@ -94,7 +94,7 @@ fn stamp(value: &str) -> i64 {
 
 fn row(workspace: &str, agent: &str, id: &str, when: &str, tokens: Option<i64>) -> Turn {
     Turn {
-        runtime_id:None,
+        runtime_id: None,
         workspace: workspace.into(),
         agent: agent.into(),
         agent_key: "profile".into(),
@@ -508,21 +508,83 @@ fn s06_process_exit_without_commit_leaves_only_committed_turns() {
 }
 
 #[test]
-fn merged_runtime_snapshots_count_intervening_turn_once(){
-    let temp=tempfile::tempdir().unwrap();
-    let base=temp.path().join("statistics");
-    let now=DateTime::parse_from_rfc3339("2026-12-16T12:00:00Z").unwrap().with_timezone(&Utc);
-    for (mode,id,time,total,snapshot) in [("acp","1","2026-12-16T09:00:00Z",1000,Some(1000)),("sdk","2","2026-12-16T10:00:00Z",200,None),("acp","3","2026-12-16T11:00:00Z",300,Some(1300))]{
-       let (db,tz,start)=open(&runtime_statistics(&base,mode).unwrap(),"UTC",1).unwrap();
-       for _ in 0..2{
-        let mut t=row("a","codeagent",id,time,Some(total));t.cumulative_total=snapshot;insert(&db,tz,start,t).unwrap();
-       }
+fn merged_runtime_snapshots_count_intervening_turn_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("statistics");
+    let now = DateTime::parse_from_rfc3339("2026-12-16T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    for (mode, id, time, total, snapshot) in [
+        ("acp", "1", "2026-12-16T09:00:00Z", 1000, Some(1000)),
+        ("sdk", "2", "2026-12-16T10:00:00Z", 200, None),
+        ("acp", "3", "2026-12-16T11:00:00Z", 300, Some(1300)),
+    ] {
+        let (db, tz, start) = open(&runtime_statistics(&base, mode).unwrap(), "UTC", 1).unwrap();
+        for _ in 0..2 {
+            let mut t = row("a", "codeagent", id, time, Some(total));
+            t.cumulative_total = snapshot;
+            insert(&db, tz, start, t).unwrap();
+        }
     }
-    for (mode,total) in [(None,"1300"),(Some("acp"),"1100"),(Some("sdk"),"200"),(Some("unknown"),"0")]{
-        let (db,tz,start)=open(&base,"UTC",1).unwrap();
-        join_runtimes(&db,&base,mode).unwrap();
-        let snap=query(&db,tz,start,now,None,None,7).unwrap();
-        assert_eq!(snap.total,total);
-        assert_eq!(snap.days.iter().map(|r|r.1.parse::<u64>().unwrap()).sum::<u64>().to_string(),total);
+    for (mode, total) in [
+        (None, "1300"),
+        (Some("acp"), "1100"),
+        (Some("sdk"), "200"),
+        (Some("unknown"), "0"),
+    ] {
+        let (db, tz, start) = open(&base, "UTC", 1).unwrap();
+        join_runtimes(&db, &base, mode).unwrap();
+        let snap = query(&db, tz, start, now, None, None, 7).unwrap();
+        assert_eq!(snap.total, total);
+        assert_eq!(
+            snap.days
+                .iter()
+                .map(|r| r.1.parse::<u64>().unwrap())
+                .sum::<u64>()
+                .to_string(),
+            total
+        );
+    }
+}
+
+#[test]
+fn mixed_unknown_coverage_does_not_fabricate_a_delta_or_attribute_replay_to_reader() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("statistics");
+    let now = DateTime::parse_from_rfc3339("2026-12-16T12:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    for (mode, id, time, total, snapshot) in [
+        ("acp", "first", 8, Some(1000), Some(1000)),
+        ("sdk", "second", 9, Some(200), None),
+        ("unknown", "second", 9, Some(200), None),
+        ("acp", "unknown-interval", 10, None, Some(1700)),
+        ("acp", "reset", 11, None, Some(100)),
+        ("unknown", "historic", 12, Some(50), None),
+    ] {
+        let (db, tz, start) = open(&runtime_statistics(&base, mode).unwrap(), "UTC", 1).unwrap();
+        let mut t = row(
+            "a",
+            "codeagent",
+            id,
+            &format!("2026-12-16T{time:02}:00:00Z"),
+            total,
+        );
+        t.cumulative_total = snapshot;
+        insert(&db, tz, start, t).unwrap();
+    }
+    for (mode, total) in [
+        (None, "1250"),
+        (Some("acp"), "1000"),
+        (Some("sdk"), "200"),
+        (Some("unknown"), "50"),
+    ] {
+        let (db, tz, start) = open(&base, "UTC", 1).unwrap();
+        join_runtimes(&db, &base, mode).unwrap();
+        let snap = query(&db, tz, start, now, None, None, 7).unwrap();
+        assert_eq!(snap.total, total);
+        if mode.is_none() {
+            assert_eq!(snap.days[0].2, 2);
+        }
     }
 }

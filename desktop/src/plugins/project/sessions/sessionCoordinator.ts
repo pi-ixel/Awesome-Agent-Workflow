@@ -3766,8 +3766,8 @@ export function createSessionCoordinator({
         if (phase !== "local") {
           const sourceStarted = performance.now();
           const protocol=getProtocol();
-          const adapter=getAgents().resolve(ownerId);
           if(protocol.selectedRuntime?.(ownerId)==="sdk"){
+            const adapter=getAgents().resolve(ownerId);
             if(!adapter||!protocol.deleteHistory||isRemoteProjectPath(target.workspacePath))throw new Error("当前运行方式无法核实原生会话删除");
             await protocol.deleteHistory(adapter,{
               project:target.workspacePath,

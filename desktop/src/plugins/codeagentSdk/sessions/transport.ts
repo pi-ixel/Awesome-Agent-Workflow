@@ -166,7 +166,7 @@ export async function openTransport(
     if (!scope || closing || !current()) throw new Error("会话繁忙");
     const previous = connection;
     const { directory } = scope;
-    const candidate = await sdk!.open(binaryPath, {
+    const candidate = await sdk.open(binaryPath, {
       ...scope,
       operation: "session.get",
       source: id,

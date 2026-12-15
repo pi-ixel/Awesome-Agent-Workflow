@@ -1,10 +1,10 @@
-mod codeagent;
-mod stdio_probe;
 mod builtin_probe;
+mod codeagent;
 pub(crate) mod inspection;
 mod managed;
 mod native;
 mod proxy;
+mod stdio_probe;
 pub use proxy::ProxyHost;
 pub use proxy::run_managed_stdio;
 #[cfg(test)]
@@ -113,7 +113,12 @@ fn write(path: &Path, before: Option<&[u8]>, bytes: &[u8]) -> Result<()> {
     write_with_backup(path, before, bytes, None)
 }
 
-fn write_with_backup(path: &Path, before: Option<&[u8]>, bytes: &[u8], backup: Option<&Path>) -> Result<()> {
+fn write_with_backup(
+    path: &Path,
+    before: Option<&[u8]>,
+    bytes: &[u8],
+    backup: Option<&Path>,
+) -> Result<()> {
     if bytes.len() as u64 > MAX_CONFIG_BYTES {
         return Err("MCP 配置超过大小上限".into());
     }
@@ -137,12 +142,26 @@ fn write_with_backup(path: &Path, before: Option<&[u8]>, bytes: &[u8], backup: O
             use std::os::windows::ffi::OsStrExt;
             use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
             let _ = (before, old_backup);
-            let wide = |p: &Path| p.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+            let wide = |p: &Path| {
+                p.as_os_str()
+                    .encode_wide()
+                    .chain(Some(0))
+                    .collect::<Vec<_>>()
+            };
             let target = wide(path);
             let backup_name = wide(backup);
             let tmp = tmp.into_temp_path();
             let replacement = wide(&tmp);
-            let success = unsafe { ReplaceFileW(target.as_ptr(), replacement.as_ptr(), backup_name.as_ptr(), 0, std::ptr::null_mut(), std::ptr::null_mut()) };
+            let success = unsafe {
+                ReplaceFileW(
+                    target.as_ptr(),
+                    replacement.as_ptr(),
+                    backup_name.as_ptr(),
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
             if success == 0 {
                 let error = io::Error::last_os_error();
                 if matches!(error.raw_os_error(), Some(1177)) && !path.exists() {
@@ -155,7 +174,9 @@ fn write_with_backup(path: &Path, before: Option<&[u8]>, bytes: &[u8], backup: O
         #[cfg(not(windows))]
         {
             write(backup, old_backup.as_deref(), before)?;
-            if read(path)?.as_deref() != Some(before) { return Err(CHANGED.into()); }
+            if read(path)?.as_deref() != Some(before) {
+                return Err(CHANGED.into());
+            }
         }
     }
     if before.is_none() {
@@ -277,7 +298,10 @@ pub async fn mcp_native_read(
     main_only(&webview)?;
     if matches!(provider, NativeProvider::Codeagent) {
         let home = codeagent_home(&app)?;
-        return blocking(move || codeagent::read_local(&home, workspace.as_deref()).map(|local| Some(local.snapshot))).await;
+        return blocking(move || {
+            codeagent::read_local(&home, workspace.as_deref()).map(|local| Some(local.snapshot))
+        })
+        .await;
     }
     blocking(move || native::read_snapshot(&provider.directory("agents")?, &profile)).await
 }
@@ -293,7 +317,8 @@ pub async fn mcp_native_read_local(
     main_only(&webview)?;
     if matches!(provider, NativeProvider::Codeagent) {
         let home = codeagent_home(&app)?;
-        return blocking(move || codeagent::read_local(&home, workspace.as_deref()).map(Some)).await;
+        return blocking(move || codeagent::read_local(&home, workspace.as_deref()).map(Some))
+            .await;
     }
     blocking(move || native::read_local(&provider.directory("agents")?, &selector)).await
 }
@@ -317,7 +342,9 @@ pub async fn mcp_native_change(
 }
 
 fn codeagent_home(app: &AppHandle) -> Result<PathBuf> {
-    app.path().home_dir().map_err(|_| "无法定位 CodeAgent 用户目录".into())
+    app.path()
+        .home_dir()
+        .map_err(|_| "无法定位 CodeAgent 用户目录".into())
 }
 
 #[derive(Clone)]
@@ -426,11 +453,11 @@ pub async fn mcp_managed_read(
     app: AppHandle,
     webview: Webview,
     agent_id: String,
-    workspace:Option<String>,
+    workspace: Option<String>,
 ) -> Result<managed::Snapshot> {
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
-    blocking(move || managed::snapshot_for_project(&root, &agent_id,workspace.as_deref())).await
+    blocking(move || managed::snapshot_for_project(&root, &agent_id, workspace.as_deref())).await
 }
 
 #[tauri::command]
@@ -444,7 +471,10 @@ pub async fn mcp_managed_change(
 ) -> Result<String> {
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
-    blocking(move || managed::change_for_project(&root, &agent_id, &revision, change, workspace.as_deref())).await
+    blocking(move || {
+        managed::change_for_project(&root, &agent_id, &revision, change, workspace.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -470,36 +500,60 @@ pub async fn mcp_install_commit(
 ) -> Result<managed::InstallResult> {
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
-    blocking(move || managed::commit_install_with_state(&root, plan, &excluded, true, workspace.as_deref())).await
+    blocking(move || {
+        managed::commit_install_with_state(&root, plan, &excluded, true, workspace.as_deref())
+    })
+    .await
 }
 
 pub(crate) struct SessionPlugins {
-    generation:String,
+    generation: String,
     proxy: ProxyHost,
-    pub servers:serde_json::Map<String,serde_json::Value>,
+    pub servers: serde_json::Map<String, serde_json::Value>,
 }
 
-impl SessionPlugins{
-    pub(crate) fn enable(&self)->Result<()>{self.proxy.enable_generation(&self.generation)}
+impl SessionPlugins {
+    pub(crate) fn enable(&self) -> Result<()> {
+        self.proxy.enable_generation(&self.generation)
+    }
 }
 impl Drop for SessionPlugins {
-    fn drop(&mut self){self.proxy.retire(Some(&self.generation))}
+    fn drop(&mut self) {
+        self.proxy.retire(Some(&self.generation))
+    }
 }
 
-pub(crate) async fn sdk_plugins(app:&AppHandle,directory:&str)->Result<SessionPlugins>{
-    let root=crate::storage_location::data_dir(app)?;
-    let home=codeagent_home(app)?;
-    let mut resolved=blocking({
-        let directory=directory.to_owned();let root=root.clone();
-        move||{
-            let excluded=managed::project::native_names(&home,&directory)?;
-            managed::sdk_resolve(&root,&directory,&excluded)
+pub(crate) async fn sdk_plugins(app: &AppHandle, directory: &str) -> Result<SessionPlugins> {
+    let root = crate::storage_location::data_dir(app)?;
+    let home = codeagent_home(app)?;
+    let mut resolved = blocking({
+        let directory = directory.to_owned();
+        let root = root.clone();
+        move || {
+            let excluded = managed::project::native_names(&home, &directory)?;
+            managed::sdk_resolve(&root, &directory, &excluded)
         }
-    }).await?;
-    let mut plugins=SessionPlugins{generation:uuid::Uuid::new_v4().to_string(),proxy:app.state::<ProxyHost>().inner().clone(),servers:Default::default()};
-    plugins.proxy.provision(root,"codeagent".into(),plugins.generation.clone(),&mut resolved).await?;
+    })
+    .await?;
+    let mut plugins = SessionPlugins {
+        generation: uuid::Uuid::new_v4().to_string(),
+        proxy: app.state::<ProxyHost>().inner().clone(),
+        servers: Default::default(),
+    };
+    plugins
+        .proxy
+        .provision(
+            root,
+            "codeagent".into(),
+            plugins.generation.clone(),
+            &mut resolved,
+        )
+        .await?;
     for server in resolved.servers {
-        plugins.servers.insert(server.name,serde_json::json!({"type":"http","url":server.url,"headers":server.headers}));
+        plugins.servers.insert(
+            server.name,
+            serde_json::json!({"type":"http","url":server.url,"headers":server.headers}),
+        );
     }
     Ok(plugins)
 }
@@ -515,7 +569,10 @@ pub async fn mcp_project_sync(
     main_only(&webview)?;
     let root = crate::storage_location::data_dir(&app)?;
     let home = codeagent_home(&app)?;
-    blocking(move || managed::project::inventory(&root, &home, &directory, sources, only.as_deref())).await
+    blocking(move || {
+        managed::project::inventory(&root, &home, &directory, sources, only.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -580,12 +637,32 @@ pub async fn mcp_native_inspect(
     target: native::Draft,
 ) -> Result<inspection::Inspection> {
     main_only(&webview)?;
-    if !matches!(provider, NativeProvider::Codeagent) { return Err("此 Agent 暂未提供 Desktop 连接检测".into()); }
+    if !matches!(provider, NativeProvider::Codeagent) {
+        return Err("此 Agent 暂未提供 Desktop 连接检测".into());
+    }
     let home = codeagent_home(&app)?;
     let started = std::time::Instant::now();
-    let result = match blocking(move || codeagent::probe_config(&home, workspace.as_deref(), &program, entry_id.as_deref(), entry_revision.as_deref(), &revision, target)).await {
-        Ok(codeagent::ProbeConfig::Http(config)) => tokio::time::timeout(std::time::Duration::from_secs(20), proxy::inspect(config)).await
-            .map_err(|_| "MCP 检测超时".into()).and_then(|result| result.map_err(|_| "Streamable HTTP MCP 握手或工具列表读取失败".into())),
+    let result = match blocking(move || {
+        codeagent::probe_config(
+            &home,
+            workspace.as_deref(),
+            &program,
+            entry_id.as_deref(),
+            entry_revision.as_deref(),
+            &revision,
+            target,
+        )
+    })
+    .await
+    {
+        Ok(codeagent::ProbeConfig::Http(config)) => {
+            tokio::time::timeout(std::time::Duration::from_secs(20), proxy::inspect(config))
+                .await
+                .map_err(|_| "MCP 检测超时".into())
+                .and_then(|result| {
+                    result.map_err(|_| "Streamable HTTP MCP 握手或工具列表读取失败".into())
+                })
+        }
         Ok(codeagent::ProbeConfig::Stdio(config)) => stdio_probe::inspect(config).await,
         Err(error) => Err(error),
     };
@@ -634,7 +711,10 @@ pub async fn mcp_builtin_inspect(
 ) -> Result<inspection::Inspection> {
     main_only(&webview)?;
     let started = std::time::Instant::now();
-    Ok(inspection_result(started, builtin_probe::inspect(app, target).await))
+    Ok(inspection_result(
+        started,
+        builtin_probe::inspect(app, target).await,
+    ))
 }
 
 #[tauri::command]
@@ -724,6 +804,10 @@ pub async fn mcp_test_config(
     .await
 }
 
-pub(crate) fn empty_plugins()->SessionPlugins{
-    SessionPlugins{generation:uuid::Uuid::new_v4().to_string(),proxy:ProxyHost::default(),servers:Default::default()}
+pub(crate) fn empty_plugins() -> SessionPlugins {
+    SessionPlugins {
+        generation: uuid::Uuid::new_v4().to_string(),
+        proxy: ProxyHost::default(),
+        servers: Default::default(),
+    }
 }
