@@ -698,6 +698,22 @@
           !eastAsianScript.test(c) && !complexScript.test(c))) names.add(fontLabel(latin));
       return names.size === 1 ? [...names][0] : "";
     }
+    // 查找和文字颜色预览都使用文稿文字偏移，不计入项目符号。
+    function renderedTextRange(line, from, to) {
+      const range = document.createRange();
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      let offset = 0;
+      for (let node; (node = walker.nextNode());) {
+        if (node.parentElement.closest(".paragraph-marker")) continue;
+        const end = offset + node.length;
+        if (offset <= from && from < end) range.setStart(node, from - offset);
+        if (to <= end) {
+          range.setEnd(node, to - offset);
+          return range;
+        }
+        offset = end;
+      }
+    }
     function fontSegments(target) {
       let offset = 0;
       const result = [];
@@ -1263,21 +1279,10 @@
           line = label?.querySelector(":scope > div") ? label.children[hit.paragraph] : label;
         }
         if (!line) return;
-        const range = document.createRange();
-        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-        let offset = 0;
-        for (let node; (node = walker.nextNode());) {
-          if (node.parentElement.closest(".paragraph-marker")) continue;
-          const end = offset + node.length;
-          if (offset <= hit.start && hit.start < end) range.setStart(node, hit.start - offset);
-          if (hit.end <= end) {
-            range.setEnd(node, hit.end - offset);
-            CSS.highlights.set("pptx-find", new Highlight(range));
-            if (scroll) node.parentElement.scrollIntoView({ block: "nearest", inline: "nearest" });
-            return;
-          }
-          offset = end;
-        }
+        const range = renderedTextRange(line, hit.start, hit.end);
+        if (!range) return;
+        CSS.highlights.set("pptx-find", new Highlight(range));
+        if (scroll) range.endContainer.parentElement.scrollIntoView({ block: "nearest", inline: "nearest" });
       }
       function locate(position) {
         index = hits.length ? (position + hits.length) % hits.length : 0;
@@ -1511,16 +1516,21 @@
         for (const reset of restore) reset();
         restore = [];
       }
-      function preview(family) {
-        clearPreview();
-        const target = homeTextTarget();
-        if (!target || agentEditing) return;
+      function* previewRuns(target) {
         const object = $("canvas").querySelector(`[data-object-id="${CSS.escape(target.shape.id)}"]`);
         if (!object) return;
         for (const { run, pi, ri, start, end } of fontSegments(target)) {
           const node = object.querySelector(target.shape.paragraphs
             ? `[data-editable-run][data-paragraph="${pi}"][data-run="${ri}"]` : "[data-font-preview-run]");
           if (!node || node.textContent !== run.text || node.isContentEditable) continue;
+          yield { node, run, start, end };
+        }
+      }
+      function preview(family) {
+        clearPreview();
+        const target = homeTextTarget();
+        if (!target || agentEditing) return;
+        for (const { node, run, start, end } of previewRuns(target)) {
           const original = [...node.childNodes];
           const [ea, cs] = run.script_fonts ?? [];
           const parts = [run.text.slice(0, start), run.text.slice(start, end), run.text.slice(end)];
@@ -1727,7 +1737,28 @@
           recent.unshift(color);
           recent.length = Math.min(10, recent.length);
         }
-        return apply({ [property]: color });
+        const target = homeTextTarget();
+        if (!target || agentEditing || handingOff) return;
+        if (!CSS.highlights || typeof Highlight !== "function") return apply({ [property]: color });
+        // 只绘制临时色层，版本、撤销和持久化仍由同一条格式命令确认。
+        const name = "pptx-pending-" + property;
+        const preview = new Highlight();
+        if (color !== "none" && !wholeCellText(target)) {
+          for (const { node, start, end } of previewRuns(target)) {
+            const range = renderedTextRange(node, start, end);
+            if (range) preview.add(range);
+          }
+        }
+        if (preview.size) {
+          $("canvas").style.setProperty("--" + name, color);
+          CSS.highlights.set(name, preview);
+        }
+        return action(() => format(target, { [property]: color }))().finally(() => {
+          if (CSS.highlights.get(name) === preview) {
+            CSS.highlights.delete(name);
+            $("canvas").style.removeProperty("--" + name);
+          }
+        });
       }
       function tintColor(color, lift) {
         const hex = color.slice(1);

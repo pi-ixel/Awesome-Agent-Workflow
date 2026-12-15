@@ -30,35 +30,73 @@ it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => 
   const root = "prototypes/presentation/";
   const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");
   expect(runner).toContain("tests::build_history_perf_fixtures");
+  expect(runner).not.toContain('execFileSync(env.AAW_SLIDES_EXE, ["--help"]');
+  expect(readFileSync("scripts/build-presentation.mjs", "utf8")).not.toContain(
+    "spawnSync(executable",
+  );
+  expect(rust).not.toMatch(/Get-FileHash[^\n]*Fonts/);
   expect(runner).toMatch(/83: \{ pages: 3, minBytes: 2_300_000/);
   expect(runner).toMatch(/286: \{ pages: 1, minBytes: 7_500_000/);
   expect(runner).toContain("state.history.length !== count");
   expect(runner).toContain("getComputedStyle(el)[prop]");
   expect(runner).toContain("checkPerformance(metrics);");
+  expect(runner).toContain("throw new AggregateError(failures");
+  const panel = readFileSync("src/plugins/office/ui/PresentationEditor.tsx", "utf8");
+  expect(panel).toContain("useState(isActive)");
+  expect(panel).toMatch(/useLayoutEffect\(\(\) => \{\s*if \(!hasOpened\) return;[^]*?host\.open\(path\)/);
+  expect(runner).toContain("item?.checkVisibility(");
+  expect(runner).toContain("item.click()");
+  expect(runner).toContain("#homeColor:enabled");
+  expect(runner).toContain("#homeHighlight:enabled");
+  expect(runner).toContain("CSS.highlights.get(name)");
+  expect(runner).toContain("CSS.highlights.has(name)");
+  expect(runner).toContain("saved.history.length");
+  expect(runner).toContain("当前页缩略图丢失或重复");
+  expect(runner).toContain("回归测试拒绝改色");
+  expect(runner).toContain("window.fetch = originalFetch");
   expect(runner).toContain(
     'await require("./verify-zoom.cjs").verifyZoom(frame)',
   );
   for (const host of ["desktop-editor", "native-presentation"]) {
     const harness = readFileSync(root + "verify-" + host + ".cjs", "utf8");
+    expect(harness).toContain(
+      host === "desktop-editor"
+        ? "performance.now() - serviceStartedAt"
+        : "serviceMs: cold.mountedMs",
+    );
+    expect(harness).toContain("addInitScript(historyPerf.observeOpening)");
+    expect(harness).toContain("historyPerf.openingTimes(frame)");
+    if (host === "native-presentation") {
+      expect(harness).toContain("timestamp - clickedAt");
+    } else {
+      expect(harness).toContain('prepared.locator("#open").click()');
+      expect(harness).toContain("window.clickedAt");
+      expect(harness).toContain("firstPaintAt - startedAt");
+      expect(harness).toContain("editorReadyAt - startedAt");
+    }
     expect(harness).toContain("prepareHistory(");
     expect(harness).toContain("verifyHistory(");
   }
 });
 
-it("首屏、可编辑、色板、文字高亮和字体色任一超限或缺测均阻断", () => {
+it("点击到首屏可编辑上限为 1000 ms，色板和改色任一超限或缺测均阻断", () => {
   const normal = {
-    serviceMs: 500,
-    firstPaintMs: 1000,
-    editorReadyMs: 900,
+    serviceMs: 20,
+    firstPaintMs: 1_000,
+    editorReadyMs: 1_000,
     homeHighlight: Array<number>(7).fill(65),
     homeColor: Array<number>(7).fill(70),
     menu: Array<number>(14).fill(33),
   };
   expect(() => checkPerformance(normal)).not.toThrow();
   for (const regression of [
-    { serviceMs: 1801 },
-    { firstPaintMs: 3001 },
-    { editorReadyMs: 3001 },
+    { serviceMs: 1_001 },
+    { serviceMs: NaN },
+    { firstPaintMs: 1_001, editorReadyMs: 1_010 },
+    { editorReadyMs: 1_000.1 },
+    { firstPaintMs: 10 },
+    { editorReadyMs: NaN },
+    { homeColor: [401, ...normal.homeColor.slice(1)] },
     { menu: Array<number>(14).fill(86) },
     { homeColor: Array<number>(7).fill(136) },
     { homeHighlight: Array<number>(7).fill(136) },
@@ -68,6 +106,31 @@ it("首屏、可编辑、色板、文字高亮和字体色任一超限或缺测�
   ]) {
     expect(() => checkPerformance({ ...normal, ...regression })).toThrow();
   }
+});
+
+it("文稿加载与脚本解析并行，首次绘制完成后再绘制可见缩略图", () => {
+  const editor = readFileSync(
+    "prototypes/presentation/src/editor.html",
+    "utf8",
+  );
+  expect(editor).toMatch(
+    /openingRead = cmd\(\{ op: "get", editorLease \}\);[^]*?<style>/,
+  );
+  expect(editor).toContain("firstRead ?? cmd(");
+  expect(editor).toContain("<main inert>");
+  expect(editor).toContain("main[inert]:not([data-mounted])");
+  // 首屏的新增按钮复用页签字重，避免 Windows 冷启动时为单个按钮另查中英文字体。
+  expect(editor).toMatch(/#addSlide\s*\{[^}]*font-weight: 600;/);
+  expect(editor).toMatch(
+    /\$\("canvas"\)\.replaceChildren\(el\);[^]*?editorRoot\.dataset\.mounted = "";[^]*?updateCanvasZoom\(\)/,
+  );
+  expect(editor).toMatch(
+    /receive\(s\);\s*render\(\);[^]*?editorRoot\.inert = false/,
+  );
+  expect(editor).toContain("!deferPreviews && index === page");
+  expect(editor).toContain(
+    'addEventListener("aaw:first-slide", observeVisiblePages',
+  );
 });
 
 it("缩放使用文稿原始尺寸，不得在拖动结束后重新排版", () => {

@@ -5,6 +5,28 @@
     content="width=device-width,initial-scale=1"
   />
   <title>演示文稿 · AAW</title>
+  <script>
+    // 下载和编译编辑器脚本时提前发出同一条首屏读取，首轮轮询直接消费结果。
+    const token = location.hash.slice(1);
+    const headers = {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    };
+    const editorLease = new URLSearchParams(location.search).get("editor");
+    async function cmd(data, signal) {
+      const r = await fetch("/cmd", {
+        method: "POST",
+        headers,
+        signal,
+        body: JSON.stringify(data),
+      });
+      const v = await r.json();
+      if (!r.ok) throw Error(v.error || "请求失败");
+      return v;
+    }
+    let openingRead = cmd({ op: "get", editorLease });
+    openingRead.catch(() => {}); // 报错由下方 poll 统一呈现。
+  </script>
   <style>
     :root {
       color-scheme: light;
@@ -46,6 +68,10 @@
         14px "Segoe UI",
         "Microsoft YaHei",
         sans-serif;
+    }
+    /* 脚本到达前先不排版旧工具栏和属性页，避免整棵编辑器在挂载时重复布局。 */
+    main[inert]:not([data-mounted]) {
+      display: none;
     }
     main {
       height: 100dvh;
@@ -1955,6 +1981,8 @@
     #homeFindDialog svg, main[data-read-only] #homeFind svg { width: 16px; height: 16px; display: block; }
     #homeFindCount { color: var(--editor-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
     #homeFindStatus:empty { display: none; }
+    ::highlight(pptx-pending-color) { color: var(--pptx-pending-color); }
+    ::highlight(pptx-pending-highlight) { background-color: var(--pptx-pending-highlight); }
     ::highlight(pptx-find) { background-color: #ffdb62; color: #161616; }
     .home-print-pages { position: fixed; left: -10000px; top: 0; width: 960px; }
     @page { size: landscape; margin: 10mm; }
@@ -3104,7 +3132,8 @@
       padding: 0;
       border-radius: var(--editor-radius-control);
       font-size: 12.25px;
-      font-weight: 500;
+      /* 与当前页签共用字重，避免首屏只为这个按钮同步匹配两套新字体。 */
+      font-weight: 600;
     }
     #pages {
       padding: 7px 14px;
@@ -3528,7 +3557,8 @@
       <button type="button" id="foldRibbon" data-home-icon="tableFold" aria-expanded="true" aria-label="收起功能区" data-hint="收起功能区"></button>
     </div>
   </template>
-  <main>
+  <div id="openingError" role="alert" hidden></div>
+  <main inert>
     <header>
       <strong id="file">演示文稿</strong><span id="info"></span
       ><button id="compare" aria-pressed="false" hidden>并排对照</button
@@ -5146,6 +5176,7 @@
     </div>
   </main>
   <script>
+    performance.mark("slides:script");
     /* AAW_EMBED_SSF */
     /* AAW_EMBED_PATTERNS */
     /* AAW_EMBED_SHAPE_PRESETS */
@@ -5159,8 +5190,7 @@
     const readOnly = /* AAW_READ_ONLY */ false;
     const desktopEditing = desktopOrigin !== null && !readOnly;
     let reportedDirty;
-    const $ = (id) => document.getElementById(id),
-      token = location.hash.slice(1);
+    const $ = (id) => document.getElementById(id);
     const editorRoot = document.querySelector("main");
     if (desktopOrigin !== null) {
       editorRoot.setAttribute("data-desktop-editor", "");
@@ -5209,10 +5239,6 @@
       editorRoot.setAttribute("data-read-only", "");
       $("speakerNotes").readOnly = true;
     }
-    const headers = {
-      Authorization: "Bearer " + token,
-      "Content-Type": "application/json",
-    };
     const inputs = new Map();
     const runInputs = new Map();
     const noteInputs = new Map();
@@ -5851,7 +5877,6 @@
       referenceUrl = "",
       pending = 0,
       lastAgentStatus = "";
-    const editorLease = new URLSearchParams(location.search).get("editor");
     let agentEditing = false;
     let handingOff = false;
     let composing = false;
@@ -5898,17 +5923,6 @@
           event.preventDefault();
       }
     }, true);
-    async function cmd(data, signal) {
-      const r = await fetch("/cmd", {
-        method: "POST",
-        headers,
-        signal,
-        body: JSON.stringify(data),
-      });
-      const v = await r.json();
-      if (!r.ok) throw Error(v.error || "请求失败");
-      return v;
-    }
     function action(fn) {
       return async () => {
         try {
@@ -28582,6 +28596,10 @@
         stopMedia();
       const el = sheet(slide, !readOnly);
       $("canvas").replaceChildren(el);
+      if (editorRoot.inert) {
+        performance.mark("slides:content");
+        editorRoot.dataset.mounted = "";
+      }
       requestSlideRasterLayout();
       syncDocumentFind();
       tableMoveFrame();
@@ -33623,6 +33641,8 @@
       const keepFocus = rail.contains(document.activeElement);
       pictureObserver.disconnect();
       thumbnailObserver.disconnect();
+      // 初次打开只预留缩略图的尺寸和页码。主画布可编辑后再按可见性绘制，避免首张幻灯片同步排版两遍。
+      const deferPreviews = desktopEditing && !previous;
       const thumbnails = deck.slides.map((slide, index) => {
         const button = document.createElement("button");
         button.className = "thumb";
@@ -33634,16 +33654,22 @@
         const badge = document.createElement("span");
         badge.className = "page-number";
         badge.textContent = String(index + 1);
-        if (index === page) button.append(sheet(slide, false));
+        if (!deferPreviews && index === page) button.append(sheet(slide, false));
         button.append(badge);
         button.onclick = () => showPage(index);
         return button;
       });
       rail.replaceChildren(...thumbnails);
       if (keepFocus) thumbnails[page].focus({ preventScroll: true });
-      thumbnails.forEach((thumbnail, index) => {
-        if (index !== page) thumbnailObserver.observe(thumbnail);
-      });
+      const observeVisiblePages = () => {
+        for (const thumbnail of thumbnails) {
+          if (thumbnail.isConnected && !thumbnail.querySelector(":scope > .sheet"))
+            thumbnailObserver.observe(thumbnail);
+        }
+      };
+      if (deferPreviews)
+        window.addEventListener("aaw:first-slide", observeVisiblePages, { once: true });
+      else observeVisiblePages();
     }
     $("pages").onkeydown = (event) => {
       if (!event.target.closest(".thumb")) return;
@@ -33785,6 +33811,7 @@
       }
       editorRoot.querySelector(":scope > header").hidden = true;
       layout.before(slideToolbar);
+      performance.mark("slides:ribbon");
       installHomeRibbon();
       const fold = $("foldRibbon");
       fold.onclick = () => {
@@ -33795,6 +33822,7 @@
       };
       installSelectionTools();
       installInspector();
+      performance.mark("slides:controls");
     }
     if (desktopOrigin !== null) {
       if (readOnly) {
@@ -36871,12 +36899,14 @@
       try {
         // 属性回包已携带修改结果，避免轮询抢先拉取整份文稿。
         if (shapeWrites) return;
-        const s = await cmd({
+        const firstRead = openingRead;
+        openingRead = null;
+        const s = await (firstRead ?? cmd({
           op: "get",
           since: state?.rev,
           dirty: state?.dirty,
           editorLease,
-        });
+        }));
         if (s.editHandoff) {
           if (composing) return;
           handingOff = true;
@@ -36906,8 +36936,12 @@
           );
           const local = $("edit").value;
           const first = !state;
+          if (first) performance.mark("slides:render");
           receive(s);
           render();
+          if (first) performance.mark("slides:layout");
+          $("openingError").hidden = true;
+          editorRoot.inert = false;
           if (first && desktopEditing)
             requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new Event("aaw:first-slide"))));
           const next = objects(state.deck.slides[page]).find(
@@ -36935,7 +36969,12 @@
           $("notice").textContent = s.agentStatus;
         }
       } catch (e) {
-        $("notice").textContent = e.message;
+        if (editorRoot.inert) {
+          $("openingError").textContent = "无法打开演示文稿：" + e.message;
+          $("openingError").hidden = false;
+        } else {
+          $("notice").textContent = e.message;
+        }
       } finally {
         if (!readOnly) setTimeout(poll, agentEditing ? 250 : 800);
       }

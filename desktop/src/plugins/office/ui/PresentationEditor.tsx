@@ -55,7 +55,7 @@ export function PresentationEditor({
   const iframe = useRef<HTMLIFrameElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   const dirtySource = useRef(Symbol());
-  const [hasOpened, setOpened] = useState(false);
+  const [hasOpened, setOpened] = useState(isActive);
   const [handle, setHandle] = useState<PresentationHandle>();
   const [error, setError] = useState<string>();
   const syncPaneResize = useCallback(() => {
@@ -98,7 +98,8 @@ export function PresentationEditor({
     );
   }, [handle]);
   if (isActive && !hasOpened) setOpened(true);
-  useEffect(() => {
+  // 首次激活时立即请求独立进程，与宿主绘制并行。后台标签不会提前打开文稿。
+  useLayoutEffect(() => {
     if (!hasOpened) return;
     let disposed = false;
     const launch = host.open(path).catch((error: unknown) => {

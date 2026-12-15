@@ -39,6 +39,77 @@ function prepareHistory(fixture, sample, profile) {
   return { count, bytes, checkpoint };
 }
 
+// 在页面脚本执行前监听。首张幻灯片绘制两帧后核验真实对象和编辑状态，
+// 记录页面时间戳，避免把自动化协议的轮询时间计入，也不能拿空白容器充当首屏。
+function observeOpening() {
+  const tasks = [];
+  const observer = new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) tasks.push([e.startTime, e.duration]);
+  });
+  observer.observe({ type: "longtask" });
+  window.addEventListener(
+    "aaw:first-slide",
+    () => {
+      const sheet = document.querySelector("#canvas > .sheet");
+      const item = [...(sheet?.querySelectorAll(".shape") ?? [])].find((node) =>
+        node.textContent.includes("汇报指标 0"),
+      );
+      if (
+        !item?.checkVisibility({
+          visibilityProperty: true,
+          opacityProperty: true,
+        })
+      )
+        return;
+      const rect = item.getBoundingClientRect();
+      if (
+        rect.width <= 0 ||
+        rect.height <= 0 ||
+        rect.right <= 0 ||
+        rect.bottom <= 0 ||
+        rect.left >= innerWidth ||
+        rect.top >= innerHeight
+      )
+        return;
+      const firstPaintAt = performance.timeOrigin + performance.now();
+      if (
+        !document.querySelector("#addSlide:enabled") ||
+        !state.deck.slides[0].shapes.some(
+          (shape) => shape.editable && shape.text === "汇报指标 0",
+        )
+      )
+        return;
+      // 实际点选文字，验证编辑命令可用。禁用按钮或只读页面都不能通过。
+      item.click();
+      if (
+        !item.classList.contains("selected") ||
+        !document.querySelector("#homeColor:enabled") ||
+        !document.querySelector("#homeHighlight:enabled")
+      )
+        return;
+      observer.disconnect();
+      window.presentationOpening = {
+        tasks,
+        firstPaintAt,
+        editorReadyAt: performance.timeOrigin + performance.now(),
+      };
+    },
+    { once: true },
+  );
+}
+
+async function openingTimes(frame) {
+  return frame.locator("#canvas .sheet").evaluate(async () => {
+    const deadline = performance.now() + 3000;
+    while (!window.presentationOpening) {
+      if (performance.now() > deadline)
+        throw Error("未检测到可见且可编辑的首页");
+      await new Promise(requestAnimationFrame);
+    }
+    return window.presentationOpening;
+  });
+}
+
 // 在编辑器自己的时钟上测到连续两帧，排除自动化协议的等待和轮询时间。
 async function measureColors(frame, count) {
   return frame.locator("#canvas").evaluate(
@@ -91,9 +162,22 @@ async function measureColors(frame, count) {
           );
           const start = now();
           item.click();
+          const name =
+            id === "homeColor"
+              ? "pptx-pending-color"
+              : "pptx-pending-highlight";
+          const preview = CSS.highlights.get(name);
+          if (
+            !preview ||
+            [...preview].map((range) => range.toString()).join("") !==
+              "汇报指标 0" ||
+            canvas.style.getPropertyValue("--" + name).toUpperCase() !== color
+          )
+            throw Error(id + " 未立即在所选文字上预览颜色");
           while (state.rev === rev && now() - start < 2500) await tick();
           if (
             state.rev !== rev + 1 ||
+            CSS.highlights.has(name) ||
             button.style
               .getPropertyValue("--paint-preview")
               .trim()
@@ -121,6 +205,70 @@ async function measureColors(frame, count) {
           times[id].push(now() - start);
         }
       }
+      // 人为阻塞一次提交，检查预览确实跨帧可见，并且拒绝写入后能回退。
+      const rev = state.rev;
+      const originalFetch = window.fetch;
+      const key = "pptx-pending-color";
+      const notice = document.getElementById("notice");
+      const originalText = notice.textContent;
+      let release;
+      try {
+        window.fetch = (url, init) => {
+          if (
+            url === "/cmd" &&
+            ["formatRange", "setRun"].includes(JSON.parse(init.body).op)
+          ) {
+            return new Promise((resolve) => {
+              release = () =>
+                resolve(
+                  Response.json({ error: "回归测试拒绝改色" }, { status: 409 }),
+                );
+            });
+          }
+          return originalFetch(url, init);
+        };
+        const button = document.getElementById("homeColor");
+        if (!button.getClientRects().length) {
+          document.querySelector('[popovertarget="homeFontMenu"]').click();
+          await tick();
+        }
+        button.click();
+        await tick();
+        document
+          .querySelector(
+            '#homeColorMenu [aria-label="标准色"] button[aria-label="#0070C0"]',
+          )
+          .click();
+        await tick();
+        await tick();
+        const range = CSS.highlights.get(key)?.values().next().value;
+        if (
+          !release ||
+          !range ||
+          state.rev !== rev ||
+          getComputedStyle(
+            range.startContainer.parentElement,
+            "::highlight(" + key + ")",
+          ).color !== "rgb(0, 112, 192)"
+        )
+          throw Error("待提交字体颜色缺少真实预览");
+        release();
+        await tick();
+        if (
+          CSS.highlights.has(key) ||
+          state.rev !== rev ||
+          !notice.textContent.includes("回归测试拒绝改色") ||
+          button.style
+            .getPropertyValue("--paint-preview")
+            .trim()
+            .toUpperCase() !== "#C00000"
+        )
+          throw Error("改色失败后未保留原颜色与版本");
+      } finally {
+        release?.();
+        window.fetch = originalFetch;
+        notice.textContent = originalText;
+      }
       return times;
     },
     { count, pages: cases[count].pages },
@@ -134,9 +282,15 @@ function checkPerformance(metrics) {
       name + " 实测 " + value + " ms，上限 " + max + " ms",
     );
   }
-  limit("服务启动", metrics.serviceMs, 1800);
-  limit("首屏", metrics.firstPaintMs, 3000);
-  limit("可编辑", metrics.editorReadyMs, 3000);
+  const openingBudgetMs = 1_000;
+  limit("点击到可编辑", metrics.editorReadyMs, openingBudgetMs);
+  limit("首屏", metrics.firstPaintMs, openingBudgetMs);
+  limit("服务启动", metrics.serviceMs, openingBudgetMs);
+  assert.ok(
+    metrics.firstPaintMs >= metrics.serviceMs &&
+      metrics.editorReadyMs >= metrics.firstPaintMs,
+    "首屏与可编辑时间必须包含启动耗时",
+  );
   for (const key of ["homeHighlight", "homeColor", "menu"]) {
     const samples = metrics[key];
     assert.equal(samples.length, key === "menu" ? 14 : 7);
@@ -153,16 +307,62 @@ function checkPerformance(metrics) {
 async function verifyHistory(frame, info, timings) {
   const { count, bytes, checkpoint } = info;
   const measurements = await measureColors(frame, count);
+  const thumb = frame.locator('#pages .thumb[aria-current="true"]');
+  if (await thumb.isVisible()) {
+    await thumb
+      .locator(":scope > .sheet .shape")
+      .first()
+      .waitFor({ state: "attached", timeout: 1500 });
+    assert.equal(
+      await thumb.locator(":scope > .sheet").count(),
+      1,
+      "当前页缩略图丢失或重复",
+    );
+  }
+  // 判断首张幻灯片的真实字体是否把不同汉字都绘制成同一个缺字方框。
+  const distinctGlyphs = await frame.locator("#canvas .sheet").first().evaluate((sheet) => {
+    const target = [...sheet.querySelectorAll(".shape")].find((el) => el.textContent.includes("汇报指标 0"));
+    if (!target) return false;
+    const style = getComputedStyle(target.querySelector("[data-font-preview-run]") ?? target);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 48;
+    const ctx = canvas.getContext("2d");
+    ctx.font = "32px " + style.fontFamily;
+    const glyph = (char) => {
+      ctx.clearRect(0, 0, 48, 48);
+      ctx.fillText(char, 2, 36);
+      return canvas.toDataURL();
+    };
+    return new Set([..."汇报指标"].map(glyph)).size === 4;
+  });
+  assert.ok(distinctGlyphs, "首页中文缺字，请检查运行器的中文字体");
   const saved = JSON.parse(fs.readFileSync(checkpoint, "utf8"));
+  assert.equal(saved.rev, count + 14, "改色版本必须连续");
   assert.equal(saved.history.length, count + 14, "每次选色必须完成草稿落盘");
-  const metrics = { count, bytes, ...timings, ...measurements };
+  const phases = await frame.locator("#canvas").evaluate(() => {
+    const nav = performance.getEntriesByType("navigation")[0];
+    const read = performance.getEntriesByType("resource").find((r) => r.name.endsWith("/cmd"));
+    return {
+      marks: Object.fromEntries(performance.getEntriesByType("mark")
+        .filter((e) => e.name.startsWith("slides:"))
+        .map((e) => [e.name.slice(7), e.startTime])),
+      tasks: window.presentationOpening.tasks,
+      navigationMs: nav.responseStart,
+      htmlMs: nav.responseEnd,
+      readMs: read?.responseEnd,
+      domReadyMs: nav.domContentLoadedEventEnd,
+      framePaintMs: window.presentationOpening.firstPaintAt - performance.timeOrigin,
+    };
+  });
+  const metrics = { count, bytes, ...timings, phases, ...measurements };
   console.log(
     JSON.stringify(metrics, (_, v) =>
       typeof v === "number" ? Math.round(v) : v,
     ),
   );
-  checkPerformance(metrics);
+  // 首屏超限也要保留本轮缩放和改色的测量结果。
   await require("./verify-zoom.cjs").verifyZoom(frame);
+  checkPerformance(metrics);
 }
 
 function run() {
@@ -197,44 +397,52 @@ function run() {
         "debug",
         "aaw-slides.exe",
       );
-      execFileSync(env.AAW_SLIDES_EXE, ["--help"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
     }
+    const failures = [];
     for (const count of Object.keys(cases)) {
-      const fixture = path.join(dir, count, "sample.pptx");
-      assert.ok(fs.existsSync(fixture), "缺少性能样本 " + count);
-      if (native.length) {
-        const [exe, identifier, origin] = native;
-        run(process.execPath, [
-          "verify-native-presentation.cjs",
-          exe,
-          fixture,
-          identifier,
-          origin,
-          "--history-perf",
-        ]);
-      } else {
-        const edge = path.join(
-          process.env["ProgramFiles(x86)"],
-          "Microsoft",
-          "Edge",
-          "Application",
-          "msedge.exe",
-        );
-        run(process.execPath, [
-          "verify-desktop-editor.cjs",
-          fixture,
-          edge,
-          "--history-perf",
-        ]);
+      try {
+        const fixture = path.join(dir, count, "sample.pptx");
+        assert.ok(fs.existsSync(fixture), "缺少性能样本 " + count);
+        if (native.length) {
+          const [exe, identifier, origin] = native;
+          run(process.execPath, [
+            "verify-native-presentation.cjs",
+            exe,
+            fixture,
+            identifier,
+            origin,
+            "--history-perf",
+          ]);
+        } else {
+          const edge = path.join(
+            process.env["ProgramFiles(x86)"],
+            "Microsoft",
+            "Edge",
+            "Application",
+            "msedge.exe",
+          );
+          run(process.execPath, [
+            "verify-desktop-editor.cjs",
+            fixture,
+            edge,
+            "--history-perf",
+          ]);
+        }
+      } catch (error) {
+        failures.push(error);
       }
     }
+    if (failures.length) throw new AggregateError(failures, "演示文稿性能门禁未通过");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
-module.exports = { prepareHistory, verifyHistory, checkPerformance };
+module.exports = {
+  prepareHistory,
+  verifyHistory,
+  checkPerformance,
+  observeOpening,
+  openingTimes,
+};
 if (require.main === module) run();
