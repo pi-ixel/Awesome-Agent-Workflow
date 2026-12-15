@@ -82,17 +82,7 @@ async function main() {
   const viewport = { width: 1350, height: 890 };
   const prepared = historyPerf ? await browser.newPage({ viewport }) : null;
   let startedAt;
-  let trace;
-  const slow = [];
   if (prepared) {
-    trace = await prepared.context().newCDPSession(prepared);
-    trace.on("Tracing.dataCollected", ({value}) => {
-      for (const {name, dur} of value) {
-        if (dur > 4000 && /font|layout|style|text|sync|wait|shape|measure|parse|glyph/i.test(name))
-          slow.push([name, Math.round(dur / 1000)]);
-      }
-    });
-    await trace.send("Tracing.start", {categories: "devtools.timeline,blink,fonts,ipc,base,mojom,disabled-by-default-fonts"});
     await prepared.addInitScript(historyPerf.observeOpening);
     await prepared.goto(origin);
     await prepared.evaluate(() => document.fonts.ready);
@@ -154,10 +144,6 @@ async function main() {
       const {firstPaintAt, editorReadyAt} = await historyPerf.openingTimes(frame);
       const firstPaintMs = firstPaintAt - startedAt;
       const editorReadyMs = editorReadyAt - startedAt;
-      const traced = once(trace, "Tracing.tracingComplete");
-      await trace.send("Tracing.end");
-      await traced;
-      console.log("Opening tasks", JSON.stringify(slow.slice(0, 60)));
       await historyPerf.verifyHistory(frame, history, {serviceMs, firstPaintMs, editorReadyMs});
       assert.equal(digest(), initial);
       return;

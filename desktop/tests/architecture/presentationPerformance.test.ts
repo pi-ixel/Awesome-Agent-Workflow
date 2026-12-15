@@ -110,6 +110,8 @@ it("文稿加载与脚本解析并行，首次绘制完成后再绘制可见缩�
   expect(editor).toContain("firstRead ?? cmd(");
   expect(editor).toContain("<main inert>");
   expect(editor).toContain("main[inert]:not([data-mounted])");
+  // 首屏的新增按钮复用页签字重，避免 Windows 冷启动时为单个按钮另查中英文字体。
+  expect(editor).toMatch(/#addSlide\s*\{[^}]*font-weight: 600;/);
   expect(editor).toMatch(
     /\$\("canvas"\)\.replaceChildren\(el\);[^]*?editorRoot\.dataset\.mounted = "";[^]*?updateCanvasZoom\(\)/,
   );
