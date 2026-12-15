@@ -109,6 +109,7 @@ export async function apply(
       workspace: workspace.store,
       forms,
       annotationDrafts: annotationDrafts.service,
+      flushDraftImages: () => composer.imageDrafts.flushForUpdate(),
       messageImages,
       foreground,
       getProtocol: () => protocol,

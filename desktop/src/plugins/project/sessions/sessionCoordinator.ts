@@ -133,6 +133,7 @@ export type RealWorkspaceOpenResult = NonNullable<OpenSessionResult>;
 export interface ProjectSessionDependencies {
   readonly workspace: ReadonlySnapshot<WorkspaceStoreState>;
   readonly annotationDrafts: AnnotationDraftService;
+  readonly flushDraftImages?: () => Promise<void>;
   readonly messageImages: ReturnType<typeof createMessageImageHistory>;
   readonly foreground: Pick<
     ReturnType<typeof createProjectForeground>,
@@ -171,6 +172,7 @@ export function createSessionCoordinator({
   indexes,
   forms,
   annotationDrafts,
+  flushDraftImages,
   messageImages,
   foreground,
   getProtocol,
@@ -1116,6 +1118,7 @@ export function createSessionCoordinator({
       report({ type: "stopRequested", count: old.length });
       projectFactory.invalidatePreparations(() => false);
       report({ type: "stage", stage: "commit" });
+      const afterCommit: Array<() => void> = [];
       if(targetRuntime && target?.runtimeStores?.includes(targetRuntime.runtimeId)){
         for(const runtime of old){
           if(runtime.disposed || runtime.adapter.id!==agentId || runtime.listOnly) continue;
@@ -1123,14 +1126,22 @@ export function createSessionCoordinator({
           if(id && handoff?.id!==id)continue;
           const previous=runtime.session.runtimeId??"acp";
           if(previous===targetRuntime.runtimeId) continue;
-          await activateRuntimeStore(runtime,id,targetRuntime.runtimeId);
-          revertStorage.push(()=>activateRuntimeStore(runtime,id,previous));
+          const undo = await activateRuntimeStore(runtime, id, targetRuntime.runtimeId, false, {
+            chooseDraft: targetRuntime.chooseDraft,
+            checkCurrent: assertCurrent,
+            flushImages: flushDraftImages,
+            afterCommit,
+          });
+          revertStorage.push(async () => {
+            await activateRuntimeStore(runtime, id, previous, false, undefined, undo);
+          });
         }
         assertCurrent();
       }
       handoff?.verifyBeforeCommit();
       await protocol.commitSwitch(revision, targetRuntime?.commit);
       revision = undefined;
+      for (const applyDraft of afterCommit) applyDraft();
       if (handoff) projectFactory.addSession(handoff.runtime);
       report({ type: "stage", stage: "dispose" });
       // 目标已提交，即使旧租约释放失败也必须完成新入口和项目目录的绑定。

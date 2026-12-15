@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionInventory } from "../../../src/shared/ui/SessionInventory.tsx";
@@ -29,6 +30,7 @@ it("V17 重载时重新查询，失败保留上次清单并标记过期，退出
   render(<SessionInventory kind="tools" sessionId="a" read={read} />);
   fireEvent.click(screen.getByRole("button", { name: "会话工具" }));
   expect(await screen.findByText("demo")).toBeVisible();
+  await waitFor(() => expect(reload).toBeTypeOf("function"));
   act(() => reload());
   expect(await screen.findByText(/已过期/)).toBeVisible();
   expect(screen.getByText("demo")).toBeVisible();

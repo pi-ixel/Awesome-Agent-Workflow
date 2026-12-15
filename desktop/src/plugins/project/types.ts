@@ -1,8 +1,19 @@
 import type { RuntimePreparationEvent } from "../agentRuntime/types.ts";
 
+export interface DraftConflict {
+  readonly project: string;
+  readonly sessionId: string | null;
+  readonly current: string;
+  readonly target: string;
+}
+export type ChooseDraft = (
+  conflict: DraftConflict,
+) => Promise<"current" | "target" | "cancel">;
+
 /** 同一 Agent 可显式切换运行方式，目标连接提交成功时同步保存选择。 */
 export interface AgentRuntimeSwitch {
   readonly runtimeId: string;
+  readonly chooseDraft?: ChooseDraft;
   readonly isCurrent?: () => boolean;
   readonly commit: () => void;
 }

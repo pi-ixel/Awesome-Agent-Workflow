@@ -430,6 +430,7 @@ export interface HostManagedStorage {
   migrated(key: string): boolean;
   isManagedKey(key: string): boolean;
   conversationKeys(): string[];
+  adoptConversationDraft?(values: Readonly<Record<string, string | null>>): void;
   configurationBytes(): number | undefined;
   configurationError(): string;
   conversationError(): string;
