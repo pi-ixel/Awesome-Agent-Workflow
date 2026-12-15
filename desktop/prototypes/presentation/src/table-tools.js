@@ -220,14 +220,21 @@ function tableColorControl(context, label, input, purpose) {
   menu.className = "toolbar-menu home-tone-menu";
   menu.popover = "auto";
   const b = tableButton(context, "", null, "palette");
-  b.ariaLabel = b.dataset.hint = label;
+  b.ariaLabel = b.dataset.hint = purpose === "border" ? "选择边框颜色" : label;
   b.disabled ||= input.disabled;
   b.popoverTargetElement = menu;
-  const paint = () => b.style.setProperty("--table-color", input.value);
+  const paint = () => box.style.setProperty("--table-color", input.value);
   input.addEventListener("input", paint);
   input.addEventListener("table-color-sync", paint);
   paint();
   input.hidden = true;
+  if (purpose === "border") {
+    box.classList.add("table-pen-color");
+    const apply = tableButton(context, "", () => input.dispatchEvent(new Event("input")));
+    apply.ariaLabel = label;
+    apply.dataset.hint = "应用边框颜色";
+    box.append(apply);
+  }
   box.append(input, b, menu);
   installRibbonPopover(menu,b);
   installTableColors(menu, () => input.value, value => {
@@ -249,7 +256,7 @@ function applyTableBorders(context, tool, range) {
   borderTool = null;
   syncBorderPen(context);
   closeRibbonMenus();
-  return context.apply(borderRequest(tool, context.area, range));
+  return context.apply({ ...borderRequest(tool, context.area, range), mode: "range" });
 }
 function tablePaintControls(context, parent, tool, floating) {
   const prefix = floating ? "float" : "table";
@@ -281,10 +288,10 @@ function tablePaintControls(context, parent, tool, floating) {
       tool.color.dispatchEvent(new Event("input"));
       return;
     };
-    const paint = tableButton(context,"",isFill ? () => applyColor(tablePaint.fill) : null,isFill?"cellFill":"penLine");
-    if (!isFill) paint.popoverTargetElement = menu;
+    const paint = tableButton(context, "", () => applyColor(isFill ? tablePaint.fill : tool.color.value),
+      isFill ? "cellFill" : "penLine");
     paint.ariaLabel = label;
-    paint.dataset.hint = isFill ? label : "设置画笔颜色";
+    paint.dataset.hint = isFill ? label : "应用边框颜色";
     const showColor = () => {
       const color = isFill ? tablePaint.fill : tool.color.value;
       paint.style.setProperty("--table-color", color === "none" ? "linear-gradient(155deg,transparent 45%,red 45% 55%,transparent 55%)" : color);
@@ -536,7 +543,7 @@ function syncBorderPen(context) {
     if (button.dataset.borderKind) {
       button.setAttribute("aria-pressed", String(button.dataset.borderKind === range));
     } else {
-      button.replaceChildren(tableBorderIcon(range), button.dataset.compact ? "" : name);
+      button.replaceChildren(tableBorderIcon(range), button.dataset.compact ? "" : "边框线");
       button.dataset.hint = "应用" + name;
     }
   }
@@ -669,7 +676,7 @@ function tableDesign(context, design) {
   mode.trigger.className = "table-caret";
   mode.trigger.append(ribbonIcon("draw"));
   mode.menu.append(draw,erase);
-  const pen = tableStack(tool.dash, tool.width);
+  const pen = tableStack(strokePicker(context, tool.dash), strokePicker(context, tool.width));
   pen.classList.add("table-strokes");
   tableRibbon(design, [
     ["历史和格式刷",[[tableHistory()],[brush]]],
@@ -1391,6 +1398,16 @@ function borderPointer(event, table) {
   return true;
 }
 const tablePen = { color: null, width: "0.75", dash: "solid" };
+// 保留 select 的键盘和预览行为，只有右端箭头打开选项。
+function strokePicker(context, input) {
+  const box = document.createElement("span");
+  box.className = "table-stroke-split";
+  const apply = tableButton(context, "", () => input.dispatchEvent(new Event("input")));
+  apply.ariaLabel = apply.dataset.hint = input.classList.contains("table-dash-picker")
+    ? "应用边框线型" : "应用边框粗细";
+  box.append(input, apply);
+  return box;
+}
 function tablePenControls(context) {
   const color = document.createElement("input");
   Object.assign(color, { type: "color", ariaLabel: "画笔颜色" });
@@ -1427,18 +1444,23 @@ function tablePenControls(context) {
   for (const [key, input] of Object.entries(tool)) {
     input.value = tablePen[key] ?? state.deck.themes[state.deck.slides[page].theme]?.colors?.dk1 ?? "#000000";
     input.disabled = tableLocked(context.table);
-    input.oninput = () => {
+    input.oninput = action(() => {
       if (!input.validity.valid || tableFocus !== context || tableLocked(context.table)) return;
       tablePen[key] = input.value;
       if (tablePaint.range === "none") tablePaint.range = "all";
-      borderTool = {id: context.table.id, erase:false, color, width, dash};
+      borderTool = null;
       for (const other of context.pens)
         if (other !== tool) {
           other[key].value = input.value;
           if (key === "color") other[key].dispatchEvent(new Event("table-color-sync"));
         }
       syncBorderPen(context);
-    };
+      const { row, col, rows, cols } = context.area;
+      const change = key === "width" ? { widthPt: Number(input.value) } : { [key]: input.value };
+      return context.apply({
+        kind: "setBorders", mode: key, range: "all", area: [row, col, rows, cols], ...change,
+      });
+    });
   }
   return tool;
 }
@@ -1499,7 +1521,7 @@ function tableBorderPen(context, quick) {
   color.append("颜色", desktopEditing ? tableColorControl(context, "边框颜色", tool.color, "border") : tool.color);
   const row = document.createElement("div");
   row.className = "table-pen";
-  row.append("粗细", tool.width, tool.dash);
+  row.append("粗细", strokePicker(context, tool.width), strokePicker(context, tool.dash));
   quick.append(color, row);
   const values = context.items.flatMap((c) =>
     tableSides.map((side) => [

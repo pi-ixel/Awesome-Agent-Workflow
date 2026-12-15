@@ -232,21 +232,30 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   assert.equal(await rev(),firstRev + 12);
   await press(at(1,1));
   await tab("tableDesignTools");
+  await bar.locator('[role="group"][aria-label="边框"]').screenshot({path:path.join(work,"border-controls.png")});
   const penWeight = bar.getByLabel("画笔粗细（磅）",{exact:true});
   const paintCell = at(1,1);
   const point = { x: 22, y: 2 };
-  await penWeight.selectOption("3");
-  await commit(() => paintCell.click({position:point}));
+  await commit(() => penWeight.selectOption("3"));
   assert.equal((await table()).rows[0][0].cell.border_strokes.top.width,4);
-  await penWeight.selectOption("1.5");
-  await commit(() => paintCell.click({position:point}));
+  await undo();
+  await press(paintCell);
+  await tab("tableDesignTools");
+  await commit(() => click(bar, "应用边框粗细"));
+  assert.equal((await table()).rows[0][0].cell.border_strokes.top.width,4);
+  assert.equal(await frame.locator("#canvas[data-border-pen]").count(),0);
+  await commit(() => penWeight.selectOption("1.5"));
   assert.equal((await table()).rows[0][0].cell.border_strokes.top.width,2);
+  await bar.locator('[popovertarget="tablePenMenu"]').click();
+  await click(bar.locator("#tablePenMenu"), "绘制边框");
+  await commit(() => paintCell.click({position:point}));
   await commit(() => paintCell.click({position:point,modifiers:["Shift"]}));
   assert.equal((await table()).rows[0][0].cell.border_colors?.top,undefined);
   assert.equal(await frame.locator("#canvas[data-border-pen]").count(),1);
-  await penWeight.selectOption("0.75");
   await page.keyboard.press("Escape");
-  for(let i=0;i<3;i++) await undo();
+  await commit(() => penWeight.selectOption("0.75"));
+  assert.equal((await table()).rows[0][0].cell.border_colors?.top,undefined);
+  for(let i=0;i<5;i++) await undo();
   await press(paintCell);
   await commit(() => click(edgeMap,"斜下框线"));
   assert.ok((await table()).rows[0][0].cell.border_colors.diagonalDown);
@@ -270,7 +279,7 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   assert.equal(rows[1][1].cell.padding[3], 10.8);
   assert.equal(await selected(), 4);
   assert.equal(await edgeMap.locator("button:disabled").count(), 0);
-  const ink = await body.evaluate(() => state.deck.themes[state.deck.slides[0].theme]?.colors?.dk1 ?? "#000000");
+  const ink = "#FFFFFF"; // 修改范围保留原有白色线。
   await commit(() => click(edgeMap, "上框线"));
   assert.equal((await table()).rows[0][0].cell.border_colors.top[0].toUpperCase(), ink.toUpperCase());
   await undo();
@@ -409,16 +418,37 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
     const preview = await picker.locator("selectedcontent svg").boundingBox();
     assert.ok(preview?.width >= min, "收起的边框画笔应显示线段");
   }
-  await dash.selectOption("lgDash");
-  assert.equal(await frame.locator("#canvas[data-border-pen]").count(),1);
-  assert.match(await bar.locator(".table-pen-preview").textContent(), /所有框线/);
-  await page.keyboard.press("Escape");
+  await commit(() => dash.selectOption("lgDash"));
+  await undo();
+  await press(at(1,1));
+  await tab("tableDesignTools");
+  await commit(() => click(bar, "应用边框线型"));
   assert.equal(await frame.locator("#canvas[data-border-pen]").count(),0);
-  await weight.selectOption("2.25");
+  assert.match(await bar.locator(".table-pen-preview").textContent(), /所有框线/);
+  await commit(() => weight.selectOption("2.25"));
   await click(shortcuts, "选择边框颜色");
-  await frame.locator('#floatLineMenu [aria-label="#FFC000"]').first().click();
-  assert.equal(await rev(), penRev);
-  assert.equal(await frame.locator("#canvas[data-border-pen]").count(),1);
+  assert.equal(await rev(), penRev + 4);
+  await commit(() => frame.locator('#floatLineMenu [aria-label="#FFC000"]').first().click());
+  assert.equal(await frame.locator("#canvas[data-border-pen]").count(),0);
+  const colored = (await table()).rows[0][0].cell;
+  assert.equal(colored.border_colors.right[0].toUpperCase(), "#FFC000");
+  assert.equal(colored.border_strokes.right.dash, "lgDash");
+  assert.equal(colored.border_strokes.right.width, 3);
+  await undo();
+  await press(at(1,1));
+  await tab("tableDesignTools");
+  await commit(() => bar.getByRole("button", {name:"边框颜色",exact:true}).click({position:{x:10,y:21}}));
+  assert.equal(await bar.locator("#tableLineMenu:popover-open").count(), 0);
+  assert.equal((await table()).rows[0][0].cell.border_colors.right[0].toUpperCase(), "#FFC000");
+  await click(bar, "边框范围");
+  await commit(() => bar.locator('[data-border-kind="none"]').click());
+  const emptyRev = await rev();
+  await click(bar, "边框颜色");
+  await body.evaluate(() => pendingHistory);
+  assert.equal(await rev(),emptyRev);
+  assert.equal(await frame.locator("#notice").textContent(),"");
+  assert.equal((await table()).rows[0][0].cell.border_colors?.right,undefined);
+  assert.equal(await bar.getByRole("button",{name:"边框线",exact:true}).textContent(), "边框线");
   await click(bar, "边框范围");
   await bar.locator("#tableBordersMenu").screenshot({path:path.join(work,"border-menu.png")});
   const buttons = bar.locator("#tableBordersMenu [data-border-kind]");
@@ -441,6 +471,8 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
       mergedRows[row][2].cell.border_colors.left[0].toUpperCase(),
       "#FFC000",
     );
+  await click(bar, "边框范围");
+  await commit(() => bar.locator('[data-border-kind="all"]').click());
   await tab("tableLayoutTools");
   assert.equal(
     await shortcuts.locator('[data-table-shortcut="split"]').count(),
@@ -548,6 +580,11 @@ module.exports = async ({ frame, page, work, digest, initial, cli }) => {
   assert.equal(after.rows[2][1].cell.border_strokes.bottom.width, 4);
   assert.equal(after.rows[2][1].cell.border_strokes.bottom.dash, "dashDot");
   assert.deepEqual(after.rows[2][2].cell.border_colors, before.rows[2][2].cell.border_colors);
+  await cli("table-edit", target, "--expect-version", String(after.structure_version),
+    "--edit", JSON.stringify({kind:"setBorders",mode:"color",area:[3,1,1,1],range:"bottom",color:"#0088FF"}));
+  const tinted = await cli("get",target);
+  assert.equal(tinted.rows[2][0].cell.border_colors.bottom[0],"#0088FF");
+  assert.deepEqual(tinted.rows[2][0].cell.border_strokes.bottom,after.rows[2][0].cell.border_strokes.bottom);
   const saved = digest();
   await assert.rejects(change());
   assert.equal(digest(), saved);

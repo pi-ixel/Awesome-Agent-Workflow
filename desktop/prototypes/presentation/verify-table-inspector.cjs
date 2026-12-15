@@ -119,15 +119,22 @@ module.exports = async ({ frame, page, work, digest, initial }) => {
   assert.deepEqual(await fills(), before);
   await range();
   await commit(() => panel.locator('[data-border-kind="all"]').click());
-  await panel.getByRole("button", { name: "边框颜色", exact: true }).click();
+  await panel
+    .getByRole("button", { name: "选择边框颜色", exact: true })
+    .click();
   const borderSwatch = panel
     .locator(".home-tone-menu:popover-open .home-color-grid button")
     .nth(5);
   const borderColor = await borderSwatch.getAttribute("aria-label");
-  const penRev = await rev();
-  await borderSwatch.click();
-  assert.equal(await rev(), penRev);
-  await commit(() => panel.locator('[data-border-kind="all"]').click());
+  await commit(() => borderSwatch.click());
+  const appliedColor = await panel
+    .getByRole("button", { name: "边框颜色", exact: true })
+    .evaluate((b) => getComputedStyle(b).backgroundColor);
+  const rgb = borderColor
+    .slice(1)
+    .match(/../g)
+    .map((pair) => parseInt(pair, 16));
+  assert.equal(appliedColor, "rgb(" + rgb.join(", ") + ")");
   const rows = (await table()).rows;
   for (const [r, c] of [
     [0, 0],

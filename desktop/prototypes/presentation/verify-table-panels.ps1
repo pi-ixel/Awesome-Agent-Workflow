@@ -42,7 +42,7 @@ foreach ($scenario in 'grid', 'merged', 'stress') {
         if ($table.Rows.Count -ne 3 -or $table.Columns.Count -ne 3 -or
             $text.TextRange.Text -ne "R1-C1`rR1-C2`rR2-C1`rR2-C2" -or $text.TextRange.Font.Bold -ne -1 -or
             [Math]::Abs($text.MarginLeft - 8.1) -gt 0.01 -or [Math]::Abs($text.MarginTop - 7.2) -gt 0.01 -or
-            $cell.Borders.Item(1).ForeColor.RGB -ne $doc.SlideMaster.Theme.ThemeColorScheme.Colors(1).RGB -or
+            $cell.Borders.Item(1).ForeColor.RGB -ne 0x00C0FF -or
             $cell.Borders.Item(4).ForeColor.RGB -ne 0x00C0FF -or
             [Math]::Abs($cell.Borders.Item(4).Weight - 2.25) -gt 0.01 -or
             $table.Cell(3,2).Borders.Item(3).ForeColor.RGB -ne 0x965A21 -or

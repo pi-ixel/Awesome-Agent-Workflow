@@ -2697,6 +2697,23 @@
       background:var(--editor-table-outline); color:white;
     }
     .table-section .table-history { width:26px; }
+    .table-stroke-split, .table-pen-color { position:relative; display:grid; min-width:0; }
+    .table-section .table-stroke-split { width:88px; }
+    .table-pen .table-stroke-split { flex:1; }
+    main :is(#inspector,.table-section) .table-stroke-split > button {
+      position:absolute; inset:0 18px 0 0; z-index:1; min-width:0; width:auto; height:auto;
+      padding:0; margin:0; background:transparent; border:0; border-radius:var(--editor-radius-control);
+    }
+    #inspector .table-palette.table-pen-color { display:grid; grid-template-columns:minmax(0,1fr) 28px; }
+    #inspector .table-pen-color > button:first-child {
+      background:var(--table-color); border-radius:var(--editor-radius-control) 0 0 var(--editor-radius-control);
+    }
+    #inspector .table-pen-color > button:last-of-type {
+      width:28px; min-width:0; background:var(--editor-panel); border-left:0;
+      border-radius:0 var(--editor-radius-control) var(--editor-radius-control) 0;
+    }
+    main :is(#inspector,.table-section) .table-stroke-split > button:hover:enabled,
+    main #inspector .table-pen-color > button:first-child:hover:enabled { box-shadow:inset 0 0 0 1px var(--editor-control-line); }
     .table-section .table-strokes select {
       width:88px; height:24px; padding-inline:5px; font-size:12px;
       border:1px solid var(--editor-line); border-radius:var(--editor-radius-control);
@@ -2730,6 +2747,7 @@
     .table-palette > button svg { width:16px; height:16px; margin-inline:6px; }
     #inspector .table-palette > input[hidden] { display:none; }
     .table-split { gap:0; }
+    .table-section .table-split > button:first-child { flex:1; justify-content:start; }
     .table-split button:first-child { position:relative; }
     .table-split:not(.table-edge-split) button:first-child::after {
       content:""; position:absolute; width:16px; height:3px; bottom:1px; left:3px;
@@ -2830,7 +2848,7 @@
     #tableEditor .table-paint-option { margin:6px 6px 0 0; padding:2px 6px; font-size:12px; color:var(--editor-muted); }
     #tableEditor .table-paint-option[aria-pressed=true] { color:var(--editor-ink); background:var(--editor-selected); }
     #tableEditor .table-pen { gap:6px; margin:8px 0; }
-    #tableEditor .table-pen select { flex:1; min-width:0; width:0; }
+    #tableEditor .table-pen select { min-width:0; width:100%; }
     #tableEditor p { margin:5px 0; font-size:12px; }
     #tableMarginsMenu { --menu-width:min(290px,var(--editor-viewport-width) - 16px); padding:10px; }
     :is(#tableBordersMenu,#floatBordersMenu) { --menu-width:min(230px,var(--editor-viewport-width) - 16px); }
