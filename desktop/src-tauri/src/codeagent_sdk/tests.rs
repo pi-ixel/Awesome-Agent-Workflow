@@ -7,6 +7,8 @@ use tokio::{
 };
 
 const SECRET: &str = "local-test-secret";
+mod gateway;
+mod workspace;
 const HEALTH: &str = r#"{"healthy":true,"version":"1.0.0"}"#;
 
 fn map(params: Value) -> Map<String, Value> {
@@ -79,6 +81,15 @@ fn rejects_untrusted_routes_scope_and_parameters_before_dispatch() {
             json!({"directory":"relative","sessionID":"s"}),
         ),
         ("session.get", json!({"directory":dir,"sessionID":".."})),
+        (
+            "session.get",
+            json!({"directory":dir,"sessionID":"s","workspace":"default"}),
+        ),
+        (
+            "session.create",
+            json!({"directory":dir,"workspaceID":"default"}),
+        ),
+        ("workspaces.get", json!({"workspaceId":"default"})),
         (
             "session.delete",
             json!({"directory":dir,"sessionID":"%2e%2e"}),
@@ -194,6 +205,10 @@ async fn fixture() -> (TcpListener, tempfile::NamedTempFile) {
 }
 
 async fn receive(listener: &TcpListener, method: &str) -> TcpStream {
+    receive_request(listener, method).await.0
+}
+
+async fn receive_request(listener: &TcpListener, method: &str) -> (TcpStream, String) {
     let (mut socket, _) = tokio::time::timeout(CONNECT, listener.accept())
         .await
         .unwrap()
@@ -205,14 +220,33 @@ async fn receive(listener: &TcpListener, method: &str) -> TcpStream {
         assert!(n > 0);
         request.extend_from_slice(&bytes[..n]);
     }
+    let end = request.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let length = std::str::from_utf8(&request[..end])
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length: "))
+        .map_or(0, |value| value.parse::<usize>().unwrap());
+    if end + length > request.len() {
+        let start = request.len();
+        request.resize(end + length, 0);
+        socket.read_exact(&mut request[start..]).await.unwrap();
+    }
     let request = String::from_utf8(request).unwrap();
-    assert!(request.starts_with(method));
+    assert!(
+        request.starts_with(method),
+        "expected {method}, got {:?}",
+        request.lines().next()
+    );
     assert!(request.contains(&format!("authorization: Bearer {SECRET}\r\n")));
-    socket
+    (socket, request)
 }
 
 async fn respond(listener: &TcpListener, method: &str, status: &str, body: &str) {
-    let mut socket = receive(listener, method).await;
+    let socket = receive(listener, method).await;
+    reply(socket, status, body).await;
+}
+
+async fn reply(mut socket: TcpStream, status: &str, body: &str) {
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()

@@ -20,7 +20,7 @@ function deferred() {
   return { ready, resolve, reject };
 }
 
-async function setup() {
+async function setup(sessionLeases = false) {
   const host = new DesktopHost();
   hosts.push(host);
   const close = vi
@@ -47,10 +47,47 @@ async function setup() {
     subscribe,
     close,
   } satisfies CodeAgentSdkConnection);
-  const target = Object.assign(host, { codeagentSdk: { open } });
+  const target = Object.assign(host, { codeagentSdk: { open, sessionLeases } });
   const transport = await openTransport(target, "agent.exe");
   return { transport, open, request, subscribe, close, receive, stops, ready };
 }
+
+it.each([
+  ["default", null],
+  ["", null],
+  ["ws_12", "ws_12"],
+])(
+  "工作区快照 %s 在事件订阅中保留真实身份，项目清单 ID 不覆盖旧会话",
+  async (workspaceID, expected) => {
+    const { transport, request, subscribe } = await setup(true);
+    const directory = "D:/A";
+    const session = await transport.forSession!({
+      directory,
+      project: directory,
+      roots: [],
+      source: "old",
+      operation: "session.get",
+      servers: [],
+    });
+    request.mockResolvedValueOnce({
+      id: "old",
+      directory,
+      projectID: "default",
+      workspaceID,
+      projectWorkspaceID: "ws_12",
+    });
+    await session.request("session.get", { directory, sessionID: "old" });
+    const off = await session.subscribe(directory, vi.fn());
+    expect(subscribe).toHaveBeenCalledWith(
+      directory,
+      expected,
+      expect.any(Function),
+    );
+    off();
+    await session.release!();
+    await transport.close();
+  },
+);
 
 it("非原生环境显式报告 SDK 不可用", async () => {
   const host = new DesktopHost();

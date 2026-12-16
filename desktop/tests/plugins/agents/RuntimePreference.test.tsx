@@ -87,6 +87,7 @@ describe("Agent 接入方式", () => {
       "留空时自动查找本机 CodeAgent",
     );
     expect(sdk.getByText(/自动连接或启动本机服务/)).toBeVisible();
+    expect(sdk.getByText(/多目录.*工作区.*MCP.*会话.*SSH/)).toBeVisible();
     expect(sdk.queryByRole("button", { name: "重新检测路径" })).toBeNull();
     await userEvent.click(selectSdk);
     expect(probe).toHaveBeenCalledTimes(2);

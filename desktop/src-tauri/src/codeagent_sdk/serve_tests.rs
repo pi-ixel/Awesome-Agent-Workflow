@@ -68,14 +68,14 @@ fn rejects_nonlocal_or_invalid_ready_without_echoing_credentials() {
 }
 
 // Node 把 serve 视为入口文件。临时目录模拟安装布局，实际调用生产的启动、PID 和端口校验。
-struct Fixture {
+pub(super) struct Fixture {
     _root: tempfile::TempDir,
     binary: PathBuf,
     config: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let bin = root.path().join("versions/1.2616.01/bin");
         fs::create_dir_all(&bin).unwrap();
@@ -111,7 +111,7 @@ impl Fixture {
         }
     }
 
-    fn setup(&self, name: &str, invalid_token: bool) -> launcher::Launch {
+    pub(super) fn setup(&self, name: &str, invalid_token: bool) -> launcher::Launch {
         let dir = self.config.join(name);
         fs::create_dir_all(&dir).unwrap();
         let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -132,7 +132,7 @@ impl Fixture {
         };
         fs::write(
             dir.join("serve"),
-            format!("{args}import('./mock-codeagent-sdk.mjs')"),
+            format!("{args}require('node:fs').writeFileSync('args.json',JSON.stringify(process.argv));import('./mock-codeagent-sdk.mjs')"),
         )
         .unwrap();
         launcher::Launch::automatic(self.binary.to_str().unwrap(), dir.to_str()).unwrap()
@@ -182,6 +182,48 @@ async fn serve_ignores_inherited_config_and_shares_the_user_root() {
         .unwrap();
     assert!(status.success());
     assert_eq!(fs::read_dir(other).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn shared_serve_registers_one_process_gateway_before_any_session() {
+    let fixture = Fixture::new();
+    let host = CodeAgentHost::default();
+    let spec = fixture.setup("shared", false);
+    let first = host
+        .prepare(move || Ok(Source::Launch(spec)))
+        .await
+        .unwrap();
+    let args: Vec<String> =
+        serde_json::from_slice(&fs::read(fixture.config.join("shared/args.json")).unwrap())
+            .unwrap();
+    let path = PathBuf::from(
+        &args[args
+            .iter()
+            .position(|arg| arg == "--plugin-dir")
+            .expect("missing process gateway")
+            + 1],
+    );
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(path.join(".mcp.json")).unwrap()).unwrap();
+    let servers = manifest["mcpServers"].as_object().unwrap();
+    assert_eq!(servers.len(), 1);
+    assert!(
+        servers["session"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("http://127.0.0.1:")
+    );
+    let spec = fixture.setup("shared", false);
+    let second = host
+        .prepare(move || Ok(Source::Launch(spec)))
+        .await
+        .unwrap();
+    host.close(&first.handle);
+    assert!(path.exists());
+    assert_eq!(lock(&host.registry).managed.len(), 1);
+    host.close(&second.handle);
+    host.retire();
+    assert!(!path.exists());
 }
 
 #[tokio::test]

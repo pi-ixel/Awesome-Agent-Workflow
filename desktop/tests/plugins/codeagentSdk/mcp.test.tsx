@@ -229,6 +229,45 @@ it("V13 已保存但重载失败后保留回执，重试只核对目标并确认
   });
 });
 
+it("共享入口只确认实际调用的服务和工具，查询清单不会让整组服务变成可用", async () => {
+  const gateway = "plugin:aaw:session";
+  const metrics = "plugin:aaw:metrics";
+  const issue = "当前服务尚未加载项目插件，等待更新";
+  const f = fixture({ [gateway]: { status: "connected", scope: "dynamic" } }, [
+    entry(gateway, { source: "dynamic", ownership: "managed" }),
+    entry(metrics, { source: "dynamic", ownership: "managed", issue }),
+  ]);
+  Object.assign(f.transport, { plugins: [gateway] });
+  await f.start();
+  const observe = (operation: string) =>
+    f.mcp.observe({
+      type: "tool_call",
+      sessionId: "a",
+      toolCallId: operation,
+      toolName: "mcp__plugin_aaw_session__" + operation,
+      rawInput: { server: "metrics", tool: "read", arguments: {} },
+      status: "completed",
+    });
+  observe("list");
+  expect(f.mcp.getState().entries.some((e) => e.invocation)).toBe(false);
+  observe("call");
+  const [common, row] = f.mcp.getState().entries;
+  expect(common).toMatchObject({ name: gateway });
+  expect(common?.invocation).toBeUndefined();
+  expect(row).toMatchObject({
+    invocation: "succeeded",
+    invokedTool: "read",
+    connection: "connected",
+  });
+  expect(row?.issue).toBeUndefined();
+  await f.mcp.refresh();
+  expect(f.mcp.getState().entries[1]).toMatchObject({
+    name: metrics,
+    invocation: "succeeded",
+    issue: undefined,
+  });
+});
+
 it("V14 连接、授权、调用有各自证据，服务检测不会替用户执行业务工具", async () => {
   const f = fixture({ example: { status: "connected", scope: "local" } }, [
     entry("example"),
@@ -239,7 +278,9 @@ it("V14 连接、授权、调用有各自证据，服务检测不会替用户执
   );
   const page = render(show());
   expect(
-    screen.getByText(/配置已保存.*已连接.*会话权限未确认.*尚无调用证据/),
+    screen.getByText(
+      /配置已保存.*已连接，当前会话可用性待核实.*会话权限未确认.*尚无调用证据/,
+    ),
   ).toBeInTheDocument();
   f.mcp.workspaceTools(Promise.resolve(["mcp__example__read"]));
   await Promise.resolve();
@@ -267,6 +308,7 @@ it("V14 连接、授权、调用有各自证据，服务检测不会替用户执
     status: "completed",
   });
   page.rerender(show());
+  expect(screen.queryByText(/可用性待核实/)).toBeNull();
   expect(screen.getByText(/本会话曾可用.*上次调用成功/)).toBeInTheDocument();
   expect(screen.getByText(/托管服务须按项目启用/)).toBeInTheDocument();
   expect(f.request.mock.calls.map(([method]) => method)).toEqual([
@@ -446,4 +488,44 @@ it("动态服务的握手、工作区可见和实际调用分开核实，生成�
   expect(mcp.getState().issue).toContain("待更新");
   expect(f.calls("server.reload")).toEqual([]);
   stop();
+});
+
+it("恢复旧会话按租约激活内置 MCP，不依赖管理页或工作区，也不发空消息", async () => {
+  const f = fixture({}, []);
+  const gateway = "plugin:aaw:session";
+  const responses: Record<string, unknown> = {
+    "session.get": { directory, id: "restored", workspaceID: "default" },
+    "session.status": { restored: { type: "idle" } },
+    "session.messages": sdkMessagePage(),
+    "permission.list": [],
+    "question.list": [],
+    "config.get": {},
+    "config.providers": { providers: [] },
+    "command.list": [],
+    "mcp.connect": { status: "connected", scope: "dynamic" },
+  };
+  f.request.mockImplementation((method) => Promise.resolve(responses[method]));
+  const session = new SdkSession({ ...f.transport, plugins: [gateway] });
+  try {
+    await session.loadSession("restored", directory);
+    expect(f.calls("mcp.connect")).toEqual([{ directory, name: gateway }]);
+    expect(f.calls("session.create")).toHaveLength(0);
+    expect(f.calls("session.promptAsync")).toHaveLength(0);
+    const pending = session.prompt("查可用工具").catch(() => {});
+    await vi.waitFor(() =>
+      expect(f.calls("session.promptAsync")).toHaveLength(1),
+    );
+    expect(f.calls("session.promptAsync")[0]?.system).toContain(
+      "mcp__plugin_aaw_session__list",
+    );
+    expect(f.calls("session.promptAsync")[0]).toMatchObject({
+      sessionID: "restored",
+      permission_mode: "default",
+      parts: [{ type: "text", text: "查可用工具" }],
+    });
+    await session.closeSession();
+    await pending;
+  } finally {
+    await session.closeSession();
+  }
 });

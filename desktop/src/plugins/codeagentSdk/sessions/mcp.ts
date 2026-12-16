@@ -13,6 +13,25 @@ import {
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { SdkTransport } from "./transport.ts";
 
+const gatewayName = "plugin:aaw:session";
+const gatewayHelp =
+  "AAW 的内置和项目工具通过 mcp__plugin_aaw_session__list 列出服务，传 server 查看工具，再用 mcp__plugin_aaw_session__call 传 server、tool 和 arguments 调用。浏览器服务为 browser，任务看板为 aaw-task-board，可视化为 aaw-visual。仅使用当前会话实际列出的工具。";
+
+export function gatewayContext(transport: SdkTransport) {
+  return transport.plugins?.includes(gatewayName)
+    ? { system: gatewayHelp }
+    : {};
+}
+
+// 原生宿主只向绑定了工具的会话返回此入口。项目清单和切换候选不执行连接。
+export async function activateSessionTools(
+  transport: SdkTransport,
+  directory: string,
+) {
+  if (!transport.plugins?.includes(gatewayName)) return;
+  await transport.request("mcp.connect", { directory, name: gatewayName });
+}
+
 interface Status {
   source: string;
   connection: RuntimeMcpEntry["connection"];
@@ -147,7 +166,35 @@ function shouldConnect(entry: ProjectMcpEntry, current?: Status) {
   );
 }
 
-type Evidence = Pick<RuntimeMcpEntry, "permissionDecision" | "invocation">;
+type Evidence = Pick<
+  RuntimeMcpEntry,
+  "permissionDecision" | "invocation" | "invokedTool"
+>;
+const sharedEntry = "plugin:aaw:session";
+
+function withEvidence(
+  item: RuntimeMcpEntry,
+  evidence?: Evidence,
+): RuntimeMcpEntry {
+  if (
+    evidence?.invokedTool &&
+    item.ownership === "managed" &&
+    item.configuration === "saved" &&
+    !item.pendingReload &&
+    item.connection === "unknown"
+  ) {
+    return {
+      ...item,
+      ...evidence,
+      connection: evidence.invocation === "succeeded" ? "connected" : "unknown",
+      issue:
+        evidence.invocation === "succeeded"
+          ? undefined
+          : "当前会话工具调用失败",
+    };
+  }
+  return { ...item, ...evidence };
+}
 type Reason = "native" | "managed";
 
 function serverName(tool?: string) {
@@ -276,9 +323,23 @@ export class SessionMcp implements RuntimeMcp {
       event.removed
     )
       return;
-    const name = serverName(event.toolName);
+    let name = serverName(event.toolName);
     if (!name) return;
+    let invokedTool: string | undefined;
+    if (name === sharedEntry) {
+      const input = asRecord(event.rawInput);
+      const server = asString(input?.server);
+      invokedTool = asString(input?.tool) ?? undefined;
+      if (
+        event.toolName !== "mcp__plugin_aaw_session__call" ||
+        !server ||
+        !invokedTool
+      )
+        return;
+      name = "plugin:aaw:" + server;
+    }
     const evidence: Evidence = {
+      invokedTool,
       permissionDecision: this.permissions.get(event.toolCallId),
       invocation:
         event.status === "completed" &&
@@ -290,7 +351,7 @@ export class SessionMcp implements RuntimeMcp {
     this.evidence.set(name, evidence);
     this.publish({
       entries: this.state.entries.map((item) =>
-        item.name === name ? { ...item, ...evidence } : item,
+        item.name === name ? withEvidence(item, evidence) : item,
       ),
     });
   }
@@ -470,15 +531,17 @@ export class SessionMcp implements RuntimeMcp {
               : status?.connection === "failed" && !item.pendingReload
                 ? status.issue
                 : (errors.get(item.name) ?? status?.issue));
-          return {
-            ...item,
-            ...this.evidence.get(item.name),
-            isWorkspaceVisible: this.visible.has(item.name),
-            source: scopes.get(item.source ?? "") ?? "来源未确认",
-            connection: status?.connection ?? "unknown",
-            issue,
-            pendingReload: item.pendingReload && errors.has(item.name),
-          };
+          return withEvidence(
+            {
+              ...item,
+              isWorkspaceVisible: this.visible.has(item.name),
+              source: scopes.get(item.source ?? "") ?? "来源未确认",
+              connection: status?.connection ?? "unknown",
+              issue,
+              pendingReload: item.pendingReload && errors.has(item.name),
+            },
+            this.evidence.get(item.name),
+          );
         });
         if (this.pendingManifest)
           errors.set(

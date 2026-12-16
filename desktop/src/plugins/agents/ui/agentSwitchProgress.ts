@@ -17,6 +17,7 @@ export const stageNames: Record<Stage, string> = {
   current: "准备当前 Agent 连接",
   target: "启动目标 Agent 并建立连接",
   openQueue: "等待已有会话操作结束",
+  idle: "等待当前回复和审批结束",
   history: "核对并恢复当前会话",
   commit: "切换到目标 Agent",
   dispose: "清理旧会话",
@@ -66,6 +67,7 @@ export function createAgentSwitchProgress(
   let revision = 0;
   let retrySuccess: (() => void) | undefined;
   let retryRuntime: AgentRuntimeSwitch | undefined;
+  let waitController: AbortController | undefined;
   let waiting:
     | { id: number; resolve: (value: Awaited<ReturnType<ChooseDraft>>) => void }
     | undefined;
@@ -144,6 +146,8 @@ export function createAgentSwitchProgress(
   ): Promise<void> {
     if (waiting) choose(waiting.id, "cancel");
     const id = ++revision;
+    const pending = runtime ? new AbortController() : undefined;
+    waitController = pending;
     const previous = store.getState().current;
     const guard = getGuard?.();
     if (!isRetry) {
@@ -188,6 +192,7 @@ export function createAgentSwitchProgress(
       if (runtime) {
         await sessions.switchAgent(targetId, report, {
           ...runtime,
+          waitSignal: pending?.signal,
           chooseDraft: (drafts) => {
             if (revision !== id) return Promise.resolve("cancel");
             return new Promise((resolve) => {
@@ -209,6 +214,10 @@ export function createAgentSwitchProgress(
         ),
       }));
     } catch (error) {
+      if (pending?.signal.aborted && id === revision) {
+        store.setState({ current: null });
+        return;
+      }
       const endedAt = Date.now();
       const message = redactText(
         error instanceof Error ? error.message : String(error),
@@ -242,6 +251,15 @@ export function createAgentSwitchProgress(
     store,
     start,
     choose,
+    cancelWait(id: number) {
+      const current = store.getState().current;
+      if (
+        current?.id === id &&
+        current.status === "running" &&
+        current.steps.at(-1)?.stage === "idle"
+      )
+        waitController?.abort();
+    },
     retry() {
       const current = store.getState().current;
       if (current?.status === "failed")

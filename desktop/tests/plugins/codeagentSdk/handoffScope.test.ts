@@ -1,8 +1,10 @@
+import fixture from "../../fixtures/codeagent-1.2616.01.json";
 import { expect, it, vi } from "vitest";
 import { verifyTranscript } from "../../../src/plugins/project/sessions/switchTranscript.ts";
 import type { SessionItem } from "../../../src/plugins/project/conversation/types.ts";
 import { resolveAutoPermission } from "../../../src/plugins/project/interactions/permissionPolicy.ts";
 import { verifyWorkspace } from "../../../src/plugins/codeagentSdk/sessions/workspace.ts";
+import { sessionChildren } from "../../../src/plugins/codeagentSdk/sessions/forks.ts";
 import { historyModel } from "../../../src/plugins/codeagentSdk/sessions/sessionCatalog.ts";
 import { modelDisplay } from "../../../src/plugins/project/conversation/modelDisplay.ts";
 
@@ -97,8 +99,21 @@ it("自动审批只限有完整目标的已知 SDK 操作，不继承永久授�
       sdkPermission: { ...permission, ...patch },
     });
   expect(auto({})).toEqual({ outcome: "selected", optionId: "o" });
+  expect(auto({ callId: undefined })).toEqual({
+    outcome: "selected",
+    optionId: "o",
+  });
+  expect(
+    auto({
+      operation: "mcp__plugin_aaw_session__list",
+      targets: ["aaw-visual"],
+    }),
+  ).toEqual({ outcome: "selected", optionId: "o" });
   for (const bad of [
+    { operation: "mcp__unknown__call" },
     { operation: "novel" },
+    { callId: null },
+    { requestId: "  " },
     { operation: undefined },
     { targets: [] },
     { targets: ["*"] },
@@ -121,6 +136,23 @@ it("自动审批只限有完整目标的已知 SDK 操作，不继承永久授�
   });
 });
 
+it("与 Rust 共用旧会话和工作区样本，真实实体不能把损坏的目录清单当成空数组", async () => {
+  const { single, entity } = fixture.workspaceBindings;
+  const request = vi.fn().mockResolvedValue(entity);
+  const api = { request, subscribe: () => Promise.resolve(() => {}) };
+  await expect(
+    verifyWorkspace(api, single.directory, [], single.workspaceID),
+  ).resolves.toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+  await expect(
+    verifyWorkspace(api, single.directory, entity.additional_roots, entity.id),
+  ).resolves.toBe(entity.id);
+  request.mockResolvedValueOnce({ ...entity, additional_roots: null });
+  await expect(
+    verifyWorkspace(api, single.directory, [], entity.id),
+  ).rejects.toThrow("工作区目录");
+});
+
 it("单目录兼容旧记录，多目录核对完整根集合并拒绝重复、缺失、替换和错误身份", async () => {
   const request = vi.fn().mockResolvedValue({
     id: "w",
@@ -128,7 +160,7 @@ it("单目录兼容旧记录，多目录核对完整根集合并拒绝重复、�
     additional_roots: ["D:/B", "D:/C"],
   });
   const api = { request, subscribe: () => Promise.resolve(() => {}) };
-  for (const id of [null, undefined, ""]) {
+  for (const id of [null, undefined, "", "default"]) {
     await expect(verifyWorkspace(api, "D:/A", [], id)).resolves.toBeUndefined();
     await expect(verifyWorkspace(api, "D:/A", ["D:/B"], id)).rejects.toThrow();
   }
@@ -141,12 +173,34 @@ it("单目录兼容旧记录，多目录核对完整根集合并拒绝重复、�
   await expect(
     verifyWorkspace(api, "D:/A", ["D:/B", "D:/C"], "wrong"),
   ).rejects.toThrow();
-  await verifyWorkspace(api, "D:/A", ["D:/B", "D:/C"], null, true);
-  expect(request).toHaveBeenLastCalledWith("workspaces.create", {
+  request.mockResolvedValueOnce({
+    id: "w",
     cwd: "D:/A",
-    additional_roots: ["D:/B", "D:/C"],
-    permission_policy: { mode: "default" },
+    directory: "D:/other",
   });
+  await expect(verifyWorkspace(api, "D:/A", [], "w")).rejects.toThrow();
+  expect(
+    request.mock.calls.every(([method]) => method === "workspaces.get"),
+  ).toBe(true);
+});
+
+it("Fork 父子核对把旧 default 和空快照视为未绑定，不能跨真实工作区认领", () => {
+  const children = ["default", "", undefined, "ws_a", "ws_b"].map(
+    (workspaceID, index) => ({
+      id: "s" + index,
+      parentID: "parent",
+      directory: "D:/A",
+      workspaceID,
+    }),
+  );
+  for (const id of ["default", null]) {
+    expect(sessionChildren(children, "parent", "D:/A", id)).toEqual(
+      children.slice(0, 3),
+    );
+  }
+  expect(sessionChildren(children, "parent", "D:/A", "ws_a")).toEqual([
+    children[3],
+  ]);
 });
 
 it("end_turn 保留最后一次成功主回复的完整模型，工具、子任务和失败不覆盖", () => {

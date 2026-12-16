@@ -348,7 +348,7 @@ function AgentListCard({
       <div className="border-b border-line px-0 py-3">
         <p className="text-ui-base font-medium text-ink">会话 Agent</p>
         <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">
-          切换运行方式前请先结束当前任务。所有 CodeAgent
+          当前回复和审批结束后自动切换。所有 CodeAgent
           会话都使用选中的运行方式。
         </p>
         {workspacePath === null ? (
@@ -626,7 +626,8 @@ function AgentListCard({
                 {isSdk && (
                   <p className="text-ui-caption leading-relaxed text-ink-faint @min-[560px]/settings:col-span-3">
                     检测或切换时会自动连接或启动本机服务。也可填写 .bat、.exe
-                    路径或安装目录。SDK 暂不支持远程项目、关联目录和会话级 MCP。
+                    路径或安装目录。多目录项目需核对工作区。MCP
+                    工具按会话验证权限，暂不支持 SSH 项目。
                   </p>
                 )}
                 <label

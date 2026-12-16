@@ -61,6 +61,7 @@ export async function readMessagePage(
   transport: SdkTransport,
   params: {
     directory: string;
+    workspace?: string;
     sessionID: string;
     limit: number;
     before?: string;

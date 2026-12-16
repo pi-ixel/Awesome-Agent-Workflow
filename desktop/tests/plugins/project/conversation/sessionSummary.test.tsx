@@ -185,6 +185,7 @@ it("切换期间不显示迟到内容，扩展读取失败不触发恢复或写�
             "session.messages",
             "config.providers",
             "config.get",
+            "global.config.get",
             "command.list",
             "session.context",
             "session.diff",

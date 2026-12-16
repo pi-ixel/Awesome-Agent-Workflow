@@ -35,6 +35,20 @@
       "chunks": ["中文", "回复"]
     }
   ],
+  "workspaceBindings": {
+    "single": {
+      "id": "old",
+      "directory": "D:/A",
+      "workspaceID": "default",
+      "permission_mode": "default"
+    },
+    "entity": {
+      "id": "ws_a",
+      "cwd": "D:/A",
+      "directory": "D:/A",
+      "additional_roots": ["D:/B"]
+    }
+  },
   "workspacePageExample": {
     "data": [{ "name": "demo" }],
     "next_cursor": null

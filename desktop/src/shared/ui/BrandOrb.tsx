@@ -223,10 +223,11 @@ export function BrandOrb({
           canvas.getBoundingClientRect().width * (window.devicePixelRatio || 1),
         ),
       );
-      if (canvas.width === pixels) return false;
+      // 暂停或恢复会重建绘制缓存，复用同尺寸画布时也要恢复像素比例。
+      scale = pixels / VIEW;
+      if (canvas.width === pixels && canvas.height === pixels) return false;
       canvas.width = pixels;
       canvas.height = pixels;
-      scale = pixels / VIEW;
       pages = [];
       return true;
     };

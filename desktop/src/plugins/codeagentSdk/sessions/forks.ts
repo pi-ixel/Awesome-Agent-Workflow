@@ -3,6 +3,7 @@ import { pathKey } from "../../../shared/panelPaths.ts";
 import { asNumber, asRecord, asString } from "../../../shared/valueGuards.ts";
 import { readHistory, rows, updatedAt } from "./sessionMessages.ts";
 import type { SdkTransport } from "./transport.ts";
+import { nativeWorkspaceId } from "./workspace.ts";
 
 type Data = Readonly<Record<string, unknown>>;
 
@@ -60,7 +61,7 @@ export function sessionChildren(
       id !== sessionID &&
       entry.parentID === sessionID &&
       sameDirectory(entry, directory) &&
-      (!workspaceId || entry.workspaceID === workspaceId)
+      nativeWorkspaceId(entry.workspaceID) === nativeWorkspaceId(workspaceId)
     )
       result.set(id, entry);
   }
@@ -85,7 +86,8 @@ export async function projectHistory(
     if (
       previous &&
       ((previous.parentID ?? null) !== (entry.parentID ?? null) ||
-        (previous.workspaceID ?? null) !== (entry.workspaceID ?? null))
+        nativeWorkspaceId(previous.workspaceID) !==
+          nativeWorkspaceId(entry.workspaceID))
     ) {
       incomplete = true;
       conflicts.add(id);
@@ -131,7 +133,8 @@ export async function projectHistory(
       entry.parentID != null &&
       (!parent ||
         sessionId === parentId ||
-        (parent.workspaceID && entry.workspaceID !== parent.workspaceID))
+        nativeWorkspaceId(parent.workspaceID) !==
+          nativeWorkspaceId(entry.workspaceID))
     )
       continue;
     const list = parentId ? (children.get(parentId) ?? []) : sessions;

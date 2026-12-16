@@ -743,6 +743,83 @@ it.each(["目录错误", "会话不存在", "消息串线", "旧数组", "游标
   },
 );
 
+it("切换时读取原会话已生效的关联目录，不能用当前项目或待应用目录覆盖后仅按主目录续聊", async () => {
+  const { runtime } = start("acp");
+  try {
+    const { agents, project } = await runtime.ready;
+    const { sessions } = project;
+    const path = "D:/original-directories";
+    const peer = standardAcpPeer();
+    vi.spyOn(agents, "openTransport").mockResolvedValue(peer.client);
+    await sessions.openSession(path, { forceNew: true });
+    const owner = sessions.catalog.getState().agentKey!;
+    const { saveRelatedProjects, readRelatedProjects } =
+      await import("../../../src/plugins/project/sessions/relatedProjects.ts");
+    const saved = { paths: ["D:/B"], pending: [], historyPaths: ["D:/C"] };
+    await saveRelatedProjects(path, owner, "same-session", saved);
+    const commit = vi.fn();
+    await expect(
+      sessions.switchAgent("codeagent", undefined, {
+        runtimeId: "sdk",
+        commit,
+      }),
+    ).rejects.toThrow(/关联目录/);
+    expect(commit).not.toHaveBeenCalled();
+    expect(peer.client.isClosed).toBe(false);
+    expect(readRelatedProjects(path, owner, "same-session")).toEqual(saved);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+it("切换时不能用当前的项目目录替代缺失的会话目录记录", async () => {
+  const { runtime, request } = start("acp");
+  try {
+    const { agents, project } = await runtime.ready;
+    const { sessions } = project;
+    const path = project.projects.registerProject("D:/missing-session-scope", {
+      name: "主目录",
+      relatedPaths: ["D:/B"],
+    });
+    const peer = standardAcpPeer();
+    vi.spyOn(agents, "openTransport").mockResolvedValue(peer.client);
+    peer.handlers.set("initialize", () => ({
+      protocolVersion: 1,
+      agentInfo: { name: "fixture", version: "1" },
+      agentCapabilities: {
+        loadSession: true,
+        sessionCapabilities: { additionalDirectories: {} },
+      },
+    }));
+    expect(await sessions.openSession(path, { forceNew: true })).toMatchObject({
+      sessionId: "same-session",
+    });
+    const { readRelatedProjects } =
+      await import("../../../src/plugins/project/sessions/relatedProjects.ts");
+    const owner = sessions.catalog.getState().agentKey!;
+    expect(readRelatedProjects(path, owner, "same-session")?.paths).toEqual([
+      "D:/B",
+    ]);
+    for (const key of Object.keys(localStorage))
+      if (key.includes("session-projects/")) localStorage.removeItem(key);
+    expect(readRelatedProjects(path, owner, "same-session")).toBeUndefined();
+    const commit = vi.fn();
+    await expect(
+      sessions.switchAgent("codeagent", undefined, {
+        runtimeId: "sdk",
+        commit,
+      }),
+    ).rejects.toThrow("缺少原会话关联目录");
+    expect(commit).not.toHaveBeenCalled();
+    expect(peer.client.isClosed).toBe(false);
+    expect(request.mock.calls.some(([op]) => op === "session.create")).toBe(
+      false,
+    );
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
 it("SDK 切回 ACP 不支持恢复时不清空当前 SDK 会话", async () => {
   const { runtime, close } = start("sdk");
   try {

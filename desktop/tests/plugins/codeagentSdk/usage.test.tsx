@@ -168,7 +168,10 @@ it.each([0, undefined])(
       );
       fireEvent.focus(screen.getByRole("button", { name: /用量/ }));
       const card = screen.getByRole("tooltip");
-      expect(card).toHaveTextContent("本轮用量未知");
+      expect(card).toHaveTextContent("本轮用量待核实");
+      expect(card).toHaveTextContent("缓存命中率待核实");
+      expect(card).not.toHaveTextContent("仅此消息");
+      fireEvent.click(screen.getByRole("button", { name: /用量/ }));
       expect(card).toHaveTextContent("仅此消息");
       expect(card).not.toHaveTextContent("other/m");
       expect(card).toHaveTextContent("本轮总量待核实");
@@ -176,7 +179,7 @@ it.each([0, undefined])(
       expect(card).toHaveTextContent("输出64 tok");
       expect(card).toHaveTextContent("缓存读取31,232 tok");
       expect(card).toHaveTextContent(
-        cachedWrite === undefined ? "缓存写入未知" : "缓存写入0 tok",
+        cachedWrite === undefined ? "缓存写入待核实" : "缓存写入0 tok",
       );
       expect(card).not.toHaveTextContent("%");
       expect(f.status.getState().usage?.totalSessionTokens).toBeFalsy();
@@ -462,7 +465,7 @@ it("V07 · 内部已核验整轮的对照不根据缓存反推，且不沿用上
     fireEvent.focus(screen.getByRole("button", { name: "用量 30 tok" }));
     const card = screen.getByRole("tooltip");
     expect(card).toHaveTextContent("本轮用量30 tok");
-    expect(card).toHaveTextContent("缓存读取未知");
+    expect(card).toHaveTextContent("缓存读取待核实");
     expect(card).not.toHaveTextContent("%");
   } finally {
     await f.close();
@@ -551,6 +554,8 @@ it.each(["停止", "失败", "压缩"] as const)(
       );
       const button = screen.getByRole("button", { name: /用量/ });
       fireEvent.focus(button);
+      expect(screen.getByRole("tooltip")).toHaveTextContent("本轮用量待核实");
+      fireEvent.click(button);
       expect(screen.getByRole("tooltip")).toHaveTextContent("输出8 tok");
       fireEvent.click(button);
       expect(screen.getByRole("tooltip")).toHaveTextContent("输入18 tok");
@@ -751,12 +756,44 @@ it("#747 七条不完整记录能逐条查看，真实零值保留，整轮与�
   const button = screen.getByRole("button");
   fireEvent.mouseEnter(button);
   expect(screen.getByText(/已收到 7 条用量记录/)).toBeInTheDocument();
+  expect(button).toHaveTextContent("用量 待核实");
+  expect(screen.queryByText("6 tok")).toBeNull();
+  fireEvent.click(button);
   expect(screen.getByText("GLM-5.3-CodeAgent")).toBeInTheDocument();
   expect(screen.queryByText("openai/GLM-5.3-CodeAgent")).toBeNull();
-  expect(screen.getByText("口径待核实")).toBeInTheDocument();
+  expect(screen.getByRole("tooltip")).toHaveTextContent("缓存命中率待核实");
   for (let i = 6; i >= 0; i--) {
     expect(screen.getByText(i + " tok")).toBeInTheDocument();
     fireEvent.click(button);
   }
   expect(screen.queryByText("21 tok")).toBeNull();
+});
+
+it("整轮确认后仍能查看消息分项，不混用消息和整轮分母", () => {
+  render(
+    <TurnUsageBadge
+      usage={{
+        samples: [
+          {
+            scope: "turn",
+            messageId: "turn",
+            totalTokens: 27,
+            inputTokens: 24,
+            outputTokens: 3,
+            cachedReadTokens: 6,
+          },
+          { scope: "message", messageId: "a", inputTokens: 14 },
+        ],
+      }}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "用量 27 tok" });
+  fireEvent.focus(button);
+  const card = screen.getByRole("tooltip");
+  expect(card).toHaveTextContent("本轮用量27 tok");
+  expect(card).toHaveTextContent("缓存命中率待核实");
+  expect(card).toHaveTextContent("输入24 tok");
+  fireEvent.click(button);
+  expect(card).toHaveTextContent("输入14 tok");
+  expect(card).toHaveTextContent("本轮用量27 tok");
 });

@@ -76,6 +76,15 @@ struct Inner {
 #[derive(Default)]
 pub struct TaskBoardToolsHost(Arc<Inner>);
 
+impl TaskBoardToolsHost {
+    pub(crate) async fn registered_url(&self, token: &str) -> Option<String> {
+        if !self.0.tokens.lock().await.contains_key(token) {
+            return None;
+        }
+        self.0.url.lock().await.clone()
+    }
+}
+
 /// 为一个会话领取令牌（首次调用时启动本机端点）。
 #[tauri::command]
 pub async fn task_board_tools_bind(

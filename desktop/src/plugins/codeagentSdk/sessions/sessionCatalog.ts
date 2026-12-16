@@ -62,7 +62,13 @@ export function sdkModels(
     for (const [key, description] of Object.entries(models)) {
       const data = asRecord(description);
       if (!data || !key.trim()) return null;
+      const limit = data.max_context_tokens;
       availableModels.push({
+        ...(typeof limit === "number" &&
+        Number.isSafeInteger(limit) &&
+        limit > 0
+          ? { maxContextTokens: limit }
+          : {}),
         modelId: id + "/" + key,
         name:
           asString(data.display_name)?.trim() ||
@@ -92,16 +98,33 @@ export function sdkModels(
 export async function readProjectModels(
   transport: SdkTransport,
   directory: string,
+  remembered?: string | null,
 ) {
   const [raw, configured] = await Promise.all([
     transport.request("config.providers", { directory }),
     transport
       .request("config.get", { directory })
-      .then((config) => asString(asRecord(config)?.model)?.trim())
+      .catch(() => null)
+      .then(async (project) => {
+        const name = (config: unknown) => {
+          const model = asRecord(config)?.model;
+          return asString(model)?.trim() || sdkSessionModel(model);
+        };
+        return (
+          name(project) ||
+          name(await transport.request("global.config.get", {}))
+        );
+      })
       .catch(() => null),
   ]);
   const models = sdkModels(raw, null, configured);
   if (!models) throw new Error("模型清单格式无效");
+  if (
+    !models.currentModelId &&
+    remembered &&
+    models.availableModels.some((m) => m.modelId === remembered)
+  )
+    models.currentModelId = remembered;
   return models;
 }
 

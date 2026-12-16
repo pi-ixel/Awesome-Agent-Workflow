@@ -60,14 +60,19 @@ export function resolveAutoPermission(
         "webfetch",
         "websearch",
         "task",
-      ].includes(p.operation) ||
+        "mcp__plugin_aaw_session__list",
+        "mcp__plugin_aaw_session__call",
+      ].includes(p.operation.trim().toLowerCase()) ||
       !("sessionId" in p) ||
-      !p.sessionId ||
+      typeof p.sessionId !== "string" ||
+      !p.sessionId.trim() ||
       !("requestId" in p) ||
-      !p.requestId ||
-      !("callId" in p) ||
-      typeof p.callId !== "string" ||
-      !p.callId.trim() ||
+      typeof p.requestId !== "string" ||
+      !p.requestId.trim() ||
+      // permission.asked 的 tool 是可选字段。回复以当前会话的请求 ID 为准。
+      ("callId" in p &&
+        p.callId !== undefined &&
+        (typeof p.callId !== "string" || !p.callId.trim())) ||
       !("targets" in p) ||
       !Array.isArray(p.targets) ||
       !p.targets.length ||

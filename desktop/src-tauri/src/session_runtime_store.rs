@@ -85,7 +85,10 @@ fn publish_file(source: &Path, dest: &Path, expected: &str) -> Result<()> {
     }
     let parent = dest.parent().ok_or("会话文件无父目录")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    // Windows 的临时文件和替换目标都要使用带长路径前缀的物理目录。
+    let physical = parent.canonicalize().map_err(|e| e.to_string())?;
+    let dest = physical.join(dest.file_name().ok_or("缺少会话文件名")?);
+    let mut staged = tempfile::NamedTempFile::new_in(&physical).map_err(|e| e.to_string())?;
     let mut file = fs::File::open(source).map_err(|e| e.to_string())?;
     io::copy(&mut file, &mut staged).map_err(|e| e.to_string())?;
     staged.as_file().sync_all().map_err(|e| e.to_string())?;
@@ -369,6 +372,21 @@ pub(crate) async fn session_runtime_activate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_app_data_path_preserves_the_draft_across_runtime_handoffs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("profile".repeat(18)).join("aaw-desktop");
+        let owner = SessionIdentity::new("codeagent", "D:/A", None).unwrap();
+        let original = owner.ensure(&data).unwrap();
+        fs::write(original.join("composer.json"), "draft").unwrap();
+        for mode in [Mode::Sdk, Mode::Acp] {
+            activate(&data, &owner, mode).unwrap();
+            let path = owner.directory(&data).join("composer.json");
+            assert!(path.as_os_str().len() > 260);
+            assert_eq!(fs::read(path).unwrap(), b"draft");
+        }
+    }
+
     #[test]
     fn switch_preserves_user_state_without_copying_transcript_and_cleans_both() {
         let tmp = tempfile::tempdir().unwrap();

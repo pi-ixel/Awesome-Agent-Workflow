@@ -19,13 +19,16 @@ import { ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import { SessionRunningIndicator } from "../../ui/SessionRunningIndicator.tsx";
 import { formatWorkDuration } from "./clock.ts";
 
-/** 回合工作段时长：起点取用户消息落笔，终点取答案落笔（无答案则取最晚
- * 的工作条目时刻）；运行中按 now 实时计。无终点信号或亚秒跨度返回 null
- * （回落静态文案；回放夹具与瞬时回合不显示误导性时长）。 */
+/** 本机轮次使用发送到结轮的完整耗时。旧历史没有完整计时时仅按已有时间回放。 */
 function turnWorkDurationMs(
   turn: ConversationTurn,
   now: number,
 ): number | null {
+  const timing = turn.user?.performance;
+  if (timing && (turn.running || timing.endedAt != null)) {
+    const elapsed = (turn.running ? now : timing.endedAt!) - timing.startedAt;
+    return elapsed >= 0 ? elapsed : null;
+  }
   const starts: number[] = [];
   const ends: number[] = [];
   for (const item of turn.history) {
@@ -128,7 +131,7 @@ function ConversationTurnViewBase({
   const status = turn.stopped
     ? "已停止"
     : workMs !== null
-      ? `${turn.running ? "工作中" : "已工作"} ${formatWorkDuration(workMs)}`
+      ? `${turn.running ? "工作中" : "已工作"} ${workMs < 1000 ? "不足 1 秒" : formatWorkDuration(workMs)}`
       : turn.running
         ? "工作中"
         : "已处理";
@@ -164,7 +167,10 @@ function ConversationTurnViewBase({
       {turn.user && (
         <div data-query-id={turn.user.id}>{renderItem(turn.user)}</div>
       )}
-      {(units.length > 0 || turn.running || turn.stopped) && (
+      {(units.length > 0 ||
+        turn.running ||
+        turn.stopped ||
+        (turn.user && turn.answer)) && (
         <div>
           {canCollapse ? (
             <NavigationRow

@@ -377,7 +377,9 @@ pub fn inventory(
                     configuration: "saved",
                     ownership: "managed",
                     pending_reload: false,
-                    issue: Some("当前服务尚未加载项目插件，等待更新".into()),
+                    issue: (scope.sources.get("plugin:aaw:session").map(String::as_str)
+                        != Some("dynamic"))
+                    .then(|| "当前服务尚未加载项目插件，等待更新".into()),
                 });
             }
             continue;

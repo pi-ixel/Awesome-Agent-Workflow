@@ -65,6 +65,7 @@ export interface SessionModeState {
 }
 
 export interface ModelInfo {
+  readonly maxContextTokens?: number;
   readonly modelId: string;
   readonly name: string;
   readonly description?: string | null;
