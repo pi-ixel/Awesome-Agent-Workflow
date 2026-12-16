@@ -36,7 +36,8 @@
     "resources": {
       "../workflow-engine-rs/dist/": "workflow-engine/",
       "../prototypes/presentation/dist/": "presentation/",
-      "../ops-sidecar/dist/": "ops-sidecar/"
+      "../ops-sidecar/dist/": "ops-sidecar/",
+      "../agent-browser/dist/": "agent-browser/"
     },
     "windows": {
       "nsis": {

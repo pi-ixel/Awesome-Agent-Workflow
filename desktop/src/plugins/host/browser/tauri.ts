@@ -171,6 +171,16 @@ export function createBrowserHost(
       nativeInvoke<string[]>("browser_cancel_work", { sessionId }),
     closeSession: (sessionId) =>
       nativeInvoke<string[]>("browser_close_session", { sessionId }),
+    adoptSession: (fromSessionId, toSessionId) =>
+      nativeInvoke<boolean>("browser_adopt_session", {
+        fromSessionId,
+        toSessionId,
+      }),
+    onMcpStatus: (receive) =>
+      listenBrowserEvent<{ sessionId: string; status: BrowserMcpStatus }>(
+        "aaw://browser-mcp-status",
+        (event) => receive(event.payload),
+      ),
     createSpace: (windowId, workspaceId, sessionId) =>
       nativeInvoke<BrowserSpace>("browser_create_space", {
         windowId,

@@ -1,11 +1,45 @@
 //! 工作台网页和 W3 共用站点配置；主窗口继续使用 Tauri 默认配置。
 use super::evidence::call_cdp;
 use serde_json::json;
+use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use tauri::{AppHandle, Manager, Webview};
 
 // 发布后保持标识不变，WebView2 用它的十六进制形式保存站点数据。
 pub(crate) const ID: uuid::Uuid = uuid::uuid!("fb576a4a-4cd2-4ea2-a20e-c5a9d15367c2");
+
+static CDP_PORT: OnceLock<u16> = OnceLock::new();
+
+/// 为共用 `sites-v1` 的内嵌浏览器 WebView2 进程组分配唯一的本地 CDP 调试端口。
+/// 仅作用于内嵌浏览器目录，不暴露 AAW 主窗口。
+pub(crate) fn cdp_port() -> u16 {
+    *CDP_PORT.get_or_init(|| {
+        if let Ok(raw) = std::env::var("AAW_BROWSER_CDP_PORT")
+            && let Ok(port) = raw.trim().parse::<u16>()
+            && port > 0
+        {
+            return port;
+        }
+        TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .map(|addr| addr.port())
+            .unwrap_or(0)
+    })
+}
+
+/// 同一 WebView2 `UserDataFolder` 下的所有窗口必须传入完全一致的 `additional_browser_args`，
+/// 同时保留 wry 默认禁用的特性，避免初始化参数冲突。
+pub(crate) fn browser_args() -> String {
+    let port = cdp_port();
+    if port > 0 {
+        format!(
+            "--remote-debugging-port={port} --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+        )
+    } else {
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection".to_owned()
+    }
+}
 
 pub(super) fn name() -> String {
     ID.simple().to_string()

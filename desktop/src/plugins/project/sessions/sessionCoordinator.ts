@@ -116,9 +116,6 @@ import {
 } from "../composer/draftPromotion.ts";
 import { resolveAutoPermission } from "../interactions/permissionPolicy.ts";
 import { attachBrowserApprovals } from "../interactions/browserApprovalBridge.ts";
-import { browserObservationUrl } from "../../../shared/urlPrivacy.ts";
-import { browserPageContextPrefix } from "../../../shared/browser/promptContext.ts";
-import { browserToolsUnavailable } from "../../../shared/browser/toolAvailability.ts";
 import { asRecord } from "../../../shared/valueGuards.ts";
 import {
   isRelatedScopeBlocked,
@@ -3027,75 +3024,27 @@ export function createSessionCoordinator({
             await browser.revokeMcpEndpoint(browserEndpoint.endpointId);
           }
         },
-        // 本地且没有浏览器端点的已就绪会话没有异步上下文，直接派发。
-        onPromptContext: !browserEndpoint && !isRemoteProjectPath(workspacePath)
+        // 本地会话无需每轮注入浏览器上下文（#752），仅远程项目按需补充远程 MCP 路径映射。
+        onPromptContext: !isRemoteProjectPath(workspacePath)
           ? undefined
-          : async (sessionId: string) => {
+          : async (_sessionId: string) => {
               const paths = viewStore.getState().relatedProjects?.paths ?? [];
-              const projectContext =
-                isRemoteProjectPath(workspacePath) && paths.length
-                  ? [
-                      {
-                        type: "text" as const,
-                        text:
-                          "本会话的远程项目与 MCP 工具对应关系：\n" +
-                          [workspacePath, ...paths]
-                            .map(
-                              (path, index) =>
-                                `${index === 0 ? "aaw-remote-project" : `aaw-remote-project-${index + 1}`} → ${parseRemoteProjectPath(path)?.remotePath ?? path}`,
-                            )
-                            .join("\n") +
-                          "\n远端路径的文件和命令操作请使用对应项目的 MCP 工具。",
-                      },
-                    ]
-                  : [];
-              if (!browser.isAvailable() || !browserEndpoint) return projectContext;
-              if (emptyBrowserSession === sessionId) {
-                emptyBrowserSession = undefined;
-                if (browserFailures.delete("读取浏览器页面"))
-                  statusStore.getState().setBrowserError([...browserFailures.values()].at(-1) ?? null);
-                return projectContext;
-              }
-              return [
-                ...projectContext,
-                ...((await browserOperation(
-                  "读取浏览器页面",
-                  async () => {
-                    const enabled = await browser.agentControlEnabled();
-                    const mcpStatus = await browser.mcpStatus(sessionId);
-                    const registration =
-                      mcpStatus === "active"
-                        ? await browser.mcpRegistration(sessionId)
-                        : null;
-                    const status = statusStore.getState();
-                    const unavailable = browserToolsUnavailable({
-                      enabled,
-                      mcpStatus,
-                      runtimeKnown: status.lastSessionId === sessionId,
-                      toolInventoryKnown: status.runtime.toolInventoryKnown,
-                      hasEnabledTools: registration?.hasEnabledTools,
-                      toolNames: status.runtime.toolNames,
-                    });
-                    if (unavailable) return [];
-                    const space = await browser.snapshot(sessionId);
-                    const tab = space.tabs
-                      .filter((entry) => entry.lifecycle === "ready")
-                      .at(-1);
-                    if (!tab) return [];
-                    const url = browserObservationUrl(
-                      tab.committedUrl ?? "about:blank",
-                    );
-                    return [
-                      {
-                        type: "text" as const,
-                        text: `${browserPageContextPrefix}：URL=${url}；状态=${tab.lifecycle}。同一查询链优先用 browser_list_tabs 确认可用任务标签，再用 browser_navigate 继续。需要保留原页、并排比较或用户要求新开时使用 browser_open。`,
-                      },
-                    ];
-                  },
-                  sessionId,
-                  ["SESSION_NOT_FOUND"],
-                )) ?? []),
-              ];
+              return paths.length
+                ? [
+                    {
+                      type: "text" as const,
+                      text:
+                        "本会话的远程项目与 MCP 工具对应关系：\n" +
+                        [workspacePath, ...paths]
+                          .map(
+                            (path, index) =>
+                              `${index === 0 ? "aaw-remote-project" : `aaw-remote-project-${index + 1}`} → ${parseRemoteProjectPath(path)?.remotePath ?? path}`,
+                          )
+                          .join("\n") +
+                        "\n远端路径的文件和命令操作请使用对应项目的 MCP 工具。",
+                    },
+                  ]
+                : [];
             },
         project: { id: pathKey(workspacePath), path: workspacePath },
         onElicitation: (form, signal, scopeMethod) => {

@@ -778,13 +778,16 @@ fn td_06_i04_global_control_switch_is_fail_closed_and_does_not_restore_bindings(
     )
     .unwrap();
     host.set_agent_control(false).unwrap();
+    assert!(!host.agent_control_enabled());
     assert_eq!(
         host.runtime.lock().unwrap().requests["request-a"].status,
         RequestStatus::Cancelled
     );
-    assert!(host.mcp.lock().unwrap().endpoints[&endpoint.endpoint_id].revoked);
+    // 软开关：关闭控制期间拒绝工具调用，但不再永久吊销端点，重开后原会话立即可恢复。
+    assert!(!host.mcp.lock().unwrap().endpoints[&endpoint.endpoint_id].revoked);
     host.set_agent_control(true).unwrap();
-    assert!(host.mcp.lock().unwrap().endpoints[&endpoint.endpoint_id].revoked);
+    assert!(host.agent_control_enabled());
+    assert!(!host.mcp.lock().unwrap().endpoints[&endpoint.endpoint_id].revoked);
 }
 
 #[test]
@@ -997,15 +1000,21 @@ fn td_026_u01_element_picker_exposes_complete_selection_mode_contract() {
 }
 
 #[test]
-fn td_06_u06_browser_pages_restore_native_script_dialogs() {
-    let capture = super::native_dialog::capture_script();
-    let restore = super::native_dialog::restore_script();
-    assert!(capture.contains("alert:window.alert"));
-    assert!(capture.contains("confirm:window.confirm"));
-    assert!(capture.contains("prompt:window.prompt"));
-    assert!(restore.contains("window.alert=window.__aawNativeDialogs.alert"));
-    assert!(restore.contains("window.confirm=window.__aawNativeDialogs.confirm"));
-    assert!(restore.contains("window.prompt=window.__aawNativeDialogs.prompt"));
+fn td_06_u06_agent_browser_selector_and_session_key_normalization() {
+    assert_eq!(super::agent_browser::normalize_selector("@e2"), "@e2");
+    assert_eq!(super::agent_browser::normalize_selector("e2"), "@e2");
+    assert_eq!(super::agent_browser::normalize_selector("ref:3"), "@e3");
+    assert_eq!(super::agent_browser::normalize_selector("ref:e4"), "@e4");
+    assert_eq!(super::agent_browser::normalize_selector("css:button:first-child"), "button:first-child");
+    assert_eq!(super::agent_browser::normalize_selector("button:first-child"), "button:first-child");
+    assert_eq!(super::agent_browser::session_key("sess:abc/123"), "s-sess_abc_123");
+    assert_eq!(super::agent_browser::wrap_eval_script("document.title"), "document.title");
+    assert!(super::agent_browser::wrap_eval_script("const x = 1; return x;").starts_with("(async () => {"));
+    assert!(super::agent_browser::wrap_eval_script("await new Promise(r => setTimeout(r, 10));").starts_with("(async () => {"));
+    assert_eq!(
+        super::agent_browser::wrap_eval_script("(async () => { return 1; })()"),
+        "(async () => { return 1; })()"
+    );
 }
 
 #[test]
@@ -1024,10 +1033,6 @@ fn td_02_u11_viewport_budget_is_enforced() {
 #[test]
 fn td_03_u11_restricted_script_rejects_privilege_bypass() {
     assert!(super::security::validate_restricted_script("document.title").is_ok());
-    let lockdown = super::native_dialog::ipc_lockdown_script();
-    assert!(lockdown.contains("HOST_COMMAND_DENIED"));
-    assert!(lockdown.contains("'postMessage'"));
-    assert!(lockdown.contains("'invoke'"));
     for script in [
         "process.exit()",
         "require('fs')",
@@ -1457,92 +1462,7 @@ fn td_04_i08_session_cancellation_covers_main_and_children_only_in_target_sessio
     );
 }
 
-#[test]
-fn td_05_u01_locator_strategies_are_explicit_and_bounded() {
-    for (input, strategy) in [
-        ("#target", "css"),
-        ("role:button", "role"),
-        ("text:保存", "text"),
-        ("label:账号", "label"),
-        ("placeholder:输入", "placeholder"),
-        ("test-id:submit", "test-id"),
-        ("ref:0", "ref"),
-    ] {
-        let locator = super::action::parse_locator(input).unwrap();
-        assert_eq!(locator.strategy, strategy);
-        assert!(!super::action::locator_query(&locator).unwrap().is_empty());
-    }
-    for input in ["role:", "unknown:value", "ref:old"] {
-        assert_eq!(
-            super::action::parse_locator(input).unwrap_err(),
-            "INVALID_LOCATOR"
-        );
-    }
-}
-
-#[test]
-fn td_05_u02_text_normalization_is_whitespace_only() {
-    assert_eq!(
-        super::action::normalize_text("  Hello\n\t世界  "),
-        "Hello 世界"
-    );
-    assert_eq!(super::action::normalize_text("Aa"), "Aa");
-}
-
-#[test]
-fn td_05_u03_semantic_roles_prefer_explicit_values() {
-    assert_eq!(
-        super::action::infer_role("input", None, Some("checkbox")),
-        "checkbox"
-    );
-    assert_eq!(super::action::infer_role("a", None, None), "link");
-    assert_eq!(
-        super::action::infer_role("button", Some("menuitem"), None),
-        "menuitem"
-    );
-}
-
-#[test]
-fn td_05_u04_u05_target_checks_use_current_facts() {
-    assert!(super::action::validate_action_target(true, false).is_ok());
-    assert_eq!(
-        super::action::validate_action_target(false, false).unwrap_err(),
-        "NOT_VISIBLE"
-    );
-    assert_eq!(
-        super::action::validate_action_target(true, true).unwrap_err(),
-        "ELEMENT_DISABLED"
-    );
-    assert!(super::action::stable_position(
-        &[(10.0, 20.0), (10.5, 20.5)],
-        0.6
-    ));
-    assert!(!super::action::stable_position(
-        &[(10.0, 20.0), (12.0, 20.0)],
-        0.6
-    ));
-    assert!(!super::action::stable_position(&[(10.0, 20.0)], 0.6));
-}
-
-#[test]
-fn td_05_u09_action_result_does_not_equate_execution_with_business_success() {
-    assert_eq!(
-        super::action::classify_action_result("satisfied")["status"],
-        "completed"
-    );
-    assert_eq!(
-        super::action::classify_action_result("executed")["status"],
-        "unconfirmed"
-    );
-    assert_eq!(
-        super::action::classify_action_result("executed")["sideEffect"],
-        "confirmed"
-    );
-    assert_eq!(
-        super::action::classify_action_result("cancelled")["sideEffect"],
-        "unknown"
-    );
-}
+// 旧自研 action.rs 定位器与裁判测试已随迁移至 agent-browser（原生 CDP）移除。
 
 #[test]
 fn td_015_a01_turn_cancellation_preserves_user_approvals() {
@@ -1975,4 +1895,67 @@ fn td_040_u05_wait_rejects_missing_approval() {
         std::time::Duration::from_millis(10),
     ));
     assert_eq!(result.unwrap_err(), "APPROVAL_NOT_FOUND");
+}
+
+#[test]
+fn adopt_session_migrates_draft_tabs_and_cdp_targets() {
+    let host = super::host::BrowserHost::default();
+    host.runtime
+        .lock()
+        .unwrap()
+        .create_space("main", "workspace", "manual:proj-a")
+        .unwrap();
+    let tab = host
+        .runtime
+        .lock()
+        .unwrap()
+        .create_tab("manual:proj-a", "https://example.com")
+        .unwrap();
+    host.labels
+        .lock()
+        .unwrap()
+        .insert(format!("manual:proj-a::{}", tab.tab_id), "browser-tab-1".into());
+    host.set_cdp_target_id("manual:proj-a", &tab.tab_id, "TARGET_ABC".into());
+
+    let migrated = super::host::adopt_session_impl(&host, "manual:proj-a", "sess-real-1").unwrap();
+    assert!(migrated.is_some());
+    assert!(host.runtime.lock().unwrap().spaces.get("manual:proj-a").is_none());
+    let real_space = host.runtime.lock().unwrap().spaces.get("sess-real-1").cloned().unwrap();
+    assert_eq!(real_space.tabs[&tab.tab_id].session_id, "sess-real-1");
+    assert_eq!(
+        host.labels.lock().unwrap().get(&format!("sess-real-1::{}", tab.tab_id)).map(String::as_str),
+        Some("browser-tab-1")
+    );
+    assert_eq!(
+        host.cdp_target_id("sess-real-1", &tab.tab_id).as_deref(),
+        Some("TARGET_ABC")
+    );
+    // 再次调用应幂等返回 None
+    assert!(super::host::adopt_session_impl(&host, "manual:proj-a", "sess-real-1").unwrap().is_none());
+}
+
+#[test]
+fn select_frame_and_get_text_tool_contracts_are_valid() {
+    assert!(super::tool::validate_tool_arguments(
+        "browser_select",
+        &serde_json::json!({"tabId": "tab-1", "selector": "#dropdown", "value": "Option 2"})
+    ).is_ok());
+    assert!(super::tool::validate_tool_arguments(
+        "browser_frame",
+        &serde_json::json!({"tabId": "tab-1", "selector": "main"})
+    ).is_ok());
+    assert!(super::tool::validate_tool_arguments(
+        "browser_get_text",
+        &serde_json::json!({"tabId": "tab-1"})
+    ).is_ok());
+    assert!(super::tool::validate_tool_arguments(
+        "browser_get_text",
+        &serde_json::json!({"tabId": "tab-1", "selector": ".todo-list", "maxChars": 4000})
+    ).is_ok());
+    let defs = super::tool::tool_definitions();
+    let tools = defs["tools"].as_array().unwrap();
+    let get_text = tools.iter().find(|t| t["name"] == "browser_get_text").unwrap();
+    assert_eq!(get_text["annotations"]["readOnlyHint"], serde_json::json!(true));
+    assert!(tools.iter().any(|t| t["name"] == "browser_select"));
+    assert!(tools.iter().any(|t| t["name"] == "browser_frame"));
 }

@@ -46,17 +46,47 @@ const fn boolean(name: &'static str, required: bool) -> Field {
 
 fn fields(name: &str) -> Option<&'static [Field]> {
     const TAB: &[Field] = &[string("tabId", true), object("expect", false), number("timeoutMs")];
+    const SNAPSHOT: &[Field] = &[
+        string("tabId", true),
+        string("selector", false),
+        number("depth"),
+        number("maxChars"),
+    ];
+    const SCREENSHOT: &[Field] = &[
+        string("tabId", true),
+        boolean("includeImage", false),
+        number("quality"),
+    ];
     const NONE: &[Field] = &[];
     const OPEN: &[Field] = &[string("url", false), string("approvalId", false), object("expect", false), number("timeoutMs")];
     const NAVIGATE: &[Field] = &[string("tabId", true), string("url", true), string("approvalId", false), object("expect", false), number("timeoutMs")];
-    const CLICK: &[Field] = &[string("tabId", true), string("selector", true), object("expect", false), number("timeoutMs")];
+    const SELECT: &[Field] = &[
+        string("tabId", true),
+        string("selector", true),
+        string("value", true),
+    ];
+    const FRAME: &[Field] = &[
+        string("tabId", true),
+        string("selector", true),
+    ];
+    const GET_TEXT: &[Field] = &[
+        string("tabId", true),
+        string("selector", false),
+        number("maxChars"),
+    ];
+    const CLICK: &[Field] = &[
+        string("tabId", true),
+        string("selector", true),
+        boolean("observe", false),
+        object("expect", false),
+        number("timeoutMs"),
+    ];
     const FILL: &[Field] = &[
         string("tabId", true),
         string("selector", true),
         string("value", true),
         object("expect", false),
         number("timeoutMs"),
-        object("expect", false),
     ];
     const SCROLL: &[Field] = &[string("tabId", true), number("deltaX"), number("deltaY"), object("expect", false), number("timeoutMs")];
     const PRESS: &[Field] = &[string("tabId", true), string("key", true), object("expect", false), number("timeoutMs")];
@@ -66,7 +96,6 @@ fn fields(name: &str) -> Option<&'static [Field]> {
         string("approvalId", false),
         object("expect", false),
         number("timeoutMs"),
-        object("expect", false),
     ];
     const VISIBILITY: &[Field] = &[boolean("visible", true)];
     const SCRIPT: &[Field] = &[
@@ -75,7 +104,6 @@ fn fields(name: &str) -> Option<&'static [Field]> {
         string("approvalId", false),
         object("expect", false),
         number("timeoutMs"),
-        object("expect", false),
     ];
     const UPLOAD: &[Field] = &[
         string("tabId", true),
@@ -84,7 +112,6 @@ fn fields(name: &str) -> Option<&'static [Field]> {
         string("approvalId", false),
         object("expect", false),
         number("timeoutMs"),
-        object("expect", false),
     ];
     const DIALOG: &[Field] = &[
         string("tabId", true),
@@ -93,7 +120,6 @@ fn fields(name: &str) -> Option<&'static [Field]> {
         string("promptText", false),
         object("expect", false),
         number("timeoutMs"),
-        object("expect", false),
     ];
     const WAIT: &[Field] = &[
         string("tabId", true),
@@ -104,9 +130,9 @@ fn fields(name: &str) -> Option<&'static [Field]> {
     Some(match name {
         "browser_open" => OPEN,
         "browser_request_control" => TAB,
-        "browser_handoff" | "browser_snapshot" | "browser_screenshot" | "browser_diagnostics" => {
-            TAB
-        }
+        "browser_handoff" | "browser_diagnostics" => TAB,
+        "browser_snapshot" => SNAPSHOT,
+        "browser_screenshot" => SCREENSHOT,
         "browser_list_tabs" | "browser_dialogs" | "browser_capabilities" => NONE,
         "browser_handle_dialog" => DIALOG,
         "browser_wait" => WAIT,
@@ -116,6 +142,9 @@ fn fields(name: &str) -> Option<&'static [Field]> {
         | "browser_reload" | "browser_stop" => TAB,
         "browser_click" => CLICK,
         "browser_fill" => FILL,
+        "browser_select" => SELECT,
+        "browser_frame" => FRAME,
+        "browser_get_text" => GET_TEXT,
         "browser_scroll" => SCROLL,
         "browser_press" => PRESS,
         "browser_submit" => SUBMIT,
@@ -168,6 +197,9 @@ const PUBLISHED_TOOLS: &[&str] = &[
     "browser_navigate",
     "browser_click",
     "browser_fill",
+    "browser_select",
+    "browser_frame",
+    "browser_get_text",
     "browser_scroll",
     "browser_press",
     "browser_submit",
@@ -197,15 +229,18 @@ fn description(name: &str) -> &'static str {
         "browser_list_tabs" => "列出当前会话的标签与页面状态",
         "browser_dialogs" => "查看当前会话中等待处理的网页对话框",
         "browser_handle_dialog" => "确认或取消指定的网页对话框",
-        "browser_snapshot" => "读取页面结构与可交互元素",
+        "browser_snapshot" => "读取页面紧凑可访问性语义树及交互引用（如 @e1、@e2）。大页面请传 selector（局部区域）或 depth/maxChars 控量，避免重复拉全页",
         "browser_navigate" => {
             "在当前会话打开目标地址。普通网页优先复用指定标签，本机 HTML 在受限预览标签打开。"
         }
-        "browser_click" => "点击指定页面元素",
-        "browser_fill" => "为页面输入控件填写内容",
+        "browser_click" => "点击指定页面元素（支持 @e1 引用或 CSS 选择器）；传 observe=true 可在点击后自动等待异步请求并附带增量变化",
+        "browser_fill" => "为页面输入控件填写内容（支持 @e1 引用或 CSS 选择器，原生 CDP 输入兼容 React/Vue）",
+        "browser_select" => "选择原生 <select> 下拉框选项（按可见文本或 option value 匹配）",
+        "browser_frame" => "切换后续操作的 iframe 上下文（传 CSS 选择器切入 iframe，传 \"main\" 切回主文档）",
+        "browser_get_text" => "只读获取页面或指定元素的纯文本内容（免审批、极轻量，适合读取正文/报错文案/表格内容/核对结果）",
         "browser_scroll" => "滚动指定标签的页面视口",
         "browser_press" => "向指定标签发送按键",
-        "browser_screenshot" => "截取指定标签的页面视口",
+        "browser_screenshot" => "截取指定标签视口（默认 JPEG 压缩控体积；仅在需要视觉检查时使用，读页面状态优先用 browser_snapshot 或 browser_execute_script）",
         "browser_set_visibility" => "切换浏览器面板的可见状态",
         "browser_diagnostics" => "读取指定标签的浏览器诊断信息",
         "browser_capabilities" => "读取当前实例有效工具、限制和恢复文档",
@@ -224,9 +259,30 @@ fn description(name: &str) -> &'static str {
         "browser_forward" => "前进到下一页",
         "browser_reload" => "刷新当前页面",
         "browser_stop" => "停止当前页面加载",
-        "browser_wait" => "在有界时间内等待元素或固定时长",
+        "browser_wait" => "在有界时间内等待异步渲染元素（传 selector）或固定时长（传 timeoutMs），点击触发异步菜单/弹窗后优先用 selector 等待挂载",
         "browser_locate" => "严格定位唯一且可操作的页面元素",
         _ => "",
+    }
+}
+
+fn field_description(tool: &str, field: &str) -> Option<&'static str> {
+    match (tool, field) {
+        ("browser_snapshot", "selector") => Some("可选 CSS 选择器，仅抓取指定区域（如 [role='dialog'] 弹窗/下拉菜单），极大减少上下文体积"),
+        ("browser_snapshot", "depth") => Some("可选树深度限制（1-20）"),
+        ("browser_snapshot", "maxChars") => Some("最大返回字符数（默认 12000）"),
+        ("browser_click", "selector") => Some("目标元素：优先使用 browser_snapshot 返回的 @e1 引用，或标准 CSS 选择器"),
+        ("browser_click", "observe") => Some("为 true 时在点击后等待异步网络请求并返回增量页面变化"),
+        ("browser_fill", "selector") => Some("输入框：优先使用 @e1 引用或 CSS 选择器"),
+        ("browser_select", "selector") => Some("原生 <select> 元素：支持 @e1 引用或 CSS 选择器"),
+        ("browser_select", "value") => Some("要选中的选项可见文本或 value 值"),
+        ("browser_frame", "selector") => Some("目标 iframe 的 CSS 选择器（如 #mce_0_ifr），传 \"main\" 切回主页面"),
+        ("browser_get_text", "selector") => Some("可选 CSS 选择器或 @e1 引用；省略时读取整个 body 文本"),
+        ("browser_get_text", "maxChars") => Some("最大返回字符数（默认 8000）"),
+        ("browser_wait", "selector") => Some("等待该 CSS 选择器或 @ref 元素出现（异步下拉/弹窗推荐用此参数）"),
+        ("browser_wait", "timeoutMs") => Some("无 selector 时等待的固定毫秒数（0-30000）"),
+        ("browser_screenshot", "includeImage") => Some("是否把截图以 base64 内联返回（默认 true，JPEG 压缩）；仅落盘不读图可设 false"),
+        ("browser_screenshot", "quality") => Some("JPEG 压缩质量（20-95，默认 70）"),
+        _ => None,
     }
 }
 
@@ -243,13 +299,17 @@ pub fn tool_definitions() -> Value {
                     FieldKind::Boolean => "boolean",
                     FieldKind::Object => "object",
                 };
-                properties.insert(field.name.into(), json!({"type":kind}));
+                let mut schema = json!({"type":kind});
+                if let Some(desc) = field_description(name, field.name) {
+                    schema["description"] = json!(desc);
+                }
+                properties.insert(field.name.into(), schema);
                 if field.required {
                     required.push(json!(field.name));
                 }
             }
             let read_only = matches!(*name, "browser_list_tabs" | "browser_dialogs" | "browser_snapshot"
-                | "browser_screenshot" | "browser_diagnostics" | "browser_capabilities" | "browser_wait" | "browser_locate");
+                | "browser_screenshot" | "browser_diagnostics" | "browser_capabilities" | "browser_wait" | "browser_locate" | "browser_get_text");
             json!({"name":name,"description":description(name),"annotations":{"readOnlyHint":read_only},"inputSchema":{
                 "type":"object","properties":properties,"required":required,"additionalProperties":false
             }})

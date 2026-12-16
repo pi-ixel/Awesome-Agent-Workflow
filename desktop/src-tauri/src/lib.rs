@@ -203,7 +203,7 @@ pub fn run() {
         )
         .plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("aawBrowserDialogBridge")
-                .js_init_script(browser::native_dialog::capture_script())
+                .js_init_script("")
                 .build(),
         )
         // 工作区目录选择（@tauri-apps/plugin-dialog）
@@ -245,6 +245,7 @@ pub fn run() {
             browser::host::browser_cancel_requests,
             browser::host::browser_cancel_work,
             browser::host::browser_close_session,
+            browser::host::browser_adopt_session,
             browser::security::browser_permission_snapshot,
             browser::security::browser_permission_decide,
             browser::security::browser_permission_revoke,

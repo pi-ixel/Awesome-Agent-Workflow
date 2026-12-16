@@ -75,6 +75,7 @@ if (!isWarmup || !hasWorkflow)
   tasks.push(run(process.execPath, workflowArgs, { env: workflowEnv }));
 if (!isWarmup || !hasSlides) tasks.push(prepareSlides());
 if (!isWarmup || !hasOps) tasks.push(run(process.execPath, opsArgs));
+tasks.push(run(process.execPath, ["scripts/fetch-agent-browser.mjs"]));
 if (!isWarmup) {
   tasks.push(
     ciRelease

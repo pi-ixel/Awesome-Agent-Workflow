@@ -1,5 +1,5 @@
 import type { Context } from "cordis";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { createStore, useStore } from "zustand";
 import { DatabaseIcon, GlobeIcon } from "../../../shared/ui/icons.tsx";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
@@ -190,7 +190,18 @@ export function apply(ctx: Context): void {
                 ? state.runtime.mcpFailures
                 : undefined,
           );
-          const sessionId = activeSessionId ?? `manual:${project}`;
+          const manualSessionId = `manual:${project}`;
+          const sessionId = activeSessionId ?? manualSessionId;
+          const prevSessionIdRef = useRef<string | null>(null);
+          useEffect(() => {
+            const prev = prevSessionIdRef.current;
+            prevSessionIdRef.current = sessionId;
+            if (prev === manualSessionId && sessionId !== manualSessionId) {
+              void ctx.host.browser
+                .adoptSession?.(manualSessionId, sessionId)
+                .catch(() => {});
+            }
+          }, [manualSessionId, sessionId]);
           const publishSettingsSession = useCallback(
             (state: BrowserSettingsSession | null) => {
               sessions.setState((current) => {

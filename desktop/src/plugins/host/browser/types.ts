@@ -85,6 +85,10 @@ export interface BrowserHost {
   cancelRequests(sessionId: string): Promise<string[]>;
   cancelWork(sessionId: string): Promise<string[]>;
   closeSession(sessionId: string): Promise<string[]>;
+  adoptSession?(fromSessionId: string, toSessionId: string): Promise<boolean>;
+  onMcpStatus?(
+    receive: (event: { sessionId: string; status: BrowserMcpStatus }) => void,
+  ): Promise<() => void>;
   createSpace(
     windowId: string,
     workspaceId: string,

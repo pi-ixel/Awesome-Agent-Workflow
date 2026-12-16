@@ -167,18 +167,7 @@ it.each<Failure>([
     );
   }
   const browserError = foreground.runtime.getState().browserError;
-  if (
-    [
-      "create",
-      "bind",
-      "capabilities",
-      "begin",
-      "enabled",
-      "status",
-      "registration",
-      "snapshot",
-    ].includes(failure)
-  ) {
+  if (["create", "bind", "capabilities", "begin"].includes(failure)) {
     expect(browserError).toContain("失败");
   } else {
     expect(browserError).toBeNull();
@@ -249,23 +238,14 @@ it("浏览器异常仅显示在面板现有提示区，恢复后消失", async (
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("页面读取恢复后正常附加页面事实并清除本地异常", async () => {
-  const { project, peers, host } = await fixture("snapshot");
+it("存在就绪浏览器标签页时，普通消息不再自动附加浏览器上下文提示词（#752）", async () => {
+  const { project, peers, host } = await fixture("empty");
   await project.sessions.openSession("/browser-isolation", { forceNew: true });
   const foreground = mutableProjectForeground(project);
   const { agentKey, activeSessionId: sessionId } =
     foreground.session.getState();
   if (!agentKey || !sessionId) throw new Error("ACP session is not active");
   const target = { workspacePath: "/browser-isolation", agentKey, sessionId };
-  project.conversation.send(target, "先检查");
-  await vi.waitFor(() =>
-    expect(foreground.runtime.getState().browserError).toContain(
-      "读取浏览器页面失败",
-    ),
-  );
-  await vi.waitFor(() =>
-    expect(foreground.session.getState().isAgentRunning).toBe(false),
-  );
   vi.spyOn(host, "snapshot").mockResolvedValue({
     browserId: "browser-test",
     windowId: "main",
@@ -291,15 +271,14 @@ it("页面读取恢复后正常附加页面事实并清除本地异常", async (
   });
   project.conversation.send(target, "再检查页面");
   await vi.waitFor(() =>
-    expect(foreground.runtime.getState().browserError).toBeNull(),
+    expect(foreground.session.getState().isAgentRunning).toBe(false),
   );
+  expect(foreground.runtime.getState().browserError).toBeNull();
   const prompt = peers
     .flatMap((peer) => peer.received)
     .filter((wire) => wire.method === "session/prompt")
     .at(-1)?.params?.prompt;
-  expect(prompt).toHaveLength(2);
-  expect(prompt).toContainEqual({ type: "text", text: "再检查页面" });
-  expect(JSON.stringify(prompt)).toContain("URL=https://local.test/page");
+  expect(prompt).toEqual([{ type: "text", text: "再检查页面" }]);
 });
 
 it("新轮次确认没有浏览器空间后，不串行查询页面和工具状态；下一轮重新确认", async () => {
