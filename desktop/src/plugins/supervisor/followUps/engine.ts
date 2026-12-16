@@ -283,6 +283,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
               pendingLook: undefined,
               advice: undefined,
               suggestedReply: undefined,
+              adviceCategory: undefined,
             }
           : {};
       return items.map((other) =>
@@ -1296,7 +1297,12 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     {
       failure,
       suggestedReply,
-    }: { readonly failure?: string; readonly suggestedReply?: string } = {},
+      category,
+    }: {
+      readonly failure?: string;
+      readonly suggestedReply?: string;
+      readonly category?: string;
+    } = {},
   ): Promise<void> {
     let isHanded = false;
     const said = clip(plain(advice), noteLimit);
@@ -1320,6 +1326,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             advice: said || undefined,
             suggestedReply:
               (item.isAsking && said && suggestedReply?.trim()) || undefined,
+            adviceCategory: (said && category?.trim()) || undefined,
           },
           ...(said
             ? [entry("supervisor", `Supervisor 看过：${said}`)]

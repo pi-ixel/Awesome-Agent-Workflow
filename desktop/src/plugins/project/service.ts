@@ -297,6 +297,8 @@ export interface LiveSessionSnapshot {
   readonly connectionFailure: string | null;
   readonly turnError: string | null;
   readonly agentCrashed: string | null;
+  /** 会话现在用的模型；Agent 没有报告时为 null。 */
+  readonly model: { readonly id: string; readonly name: string } | null;
 }
 
 export interface EmbeddedSessionProps {

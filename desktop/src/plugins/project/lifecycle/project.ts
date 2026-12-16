@@ -344,6 +344,14 @@ export class DesktopProject {
             connectionFailure: state.connectionFailure,
             turnError: state.turnError?.message ?? null,
             agentCrashed: state.agentCrashed?.reason ?? null,
+            model: state.currentModelId
+              ? {
+                  id: state.currentModelId,
+                  name:
+                    state.availableModels.find(({ modelId }) => modelId === state.currentModelId)?.name ??
+                    state.currentModelId,
+                }
+              : null,
           };
         },
         foregroundSessionSource: (project) => this.operations.foregroundSessionSource?.(project),

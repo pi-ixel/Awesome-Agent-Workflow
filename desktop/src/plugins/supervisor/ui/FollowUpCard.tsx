@@ -5,6 +5,7 @@ import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { groupOf, type FollowUp } from "../followUps/state.ts";
 import { useSummary, useSupervisor } from "./supervisorHooks.ts";
 import { ReplyForm, useIsReplying } from "./ReplyForm.tsx";
+import { RuleLink } from "./RuleLink.tsx";
 import {
   ArrangementPicker,
   BusyNote,
@@ -139,6 +140,9 @@ export function FollowUpCard({ item }: { readonly item: FollowUp }) {
           </Line>
         )}
       </dl>
+      {item.adviceCategory && !isCompact && (
+        <RuleLink item={item} category={item.adviceCategory} isAsk={false} />
+      )}
       {isReplying ? (
         <div className="mt-1">
           <ReplyForm key={item.note} item={item} />

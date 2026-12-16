@@ -251,6 +251,8 @@ export function apply(ctx: Context) {
   void ledger.load();
   const recorder = createRecorder({
     ledger,
+    environmentOf: (followUpId) =>
+      oversight.overseer?.environmentOf(followUpId)?.label,
     sessions: project.sessions,
     tasks: () => taskBoard.store.getState().tasks,
     followUps: () => store.getState().items,
@@ -390,6 +392,19 @@ export function apply(ctx: Context) {
   const overseer = createOverseer({
     followUps,
     engine,
+    ledger,
+    environmentOf: ({ session }) => {
+      if (!session) return { key: "workflow", label: "工作流" };
+      const agent =
+        agents.resolve(session.agentId)?.displayName ?? session.agentId;
+      const model = project.sessions.readLiveSession?.(session)?.model;
+      return model
+        ? {
+            key: `${session.agentId}/${model.id}`,
+            label: `${agent} · ${model.name}`,
+          }
+        : { key: session.agentId, label: agent };
+    },
     run: (request) => taskBoard.runConversation(request),
     cancel: (session) => {
       try {

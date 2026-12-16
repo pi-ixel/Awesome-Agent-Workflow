@@ -108,6 +108,8 @@ export function createRecorder(deps: {
     }
   >;
   readonly agentId: () => string;
+  /** 正在看的跟进项在哪个执行环境里做，记替人做的决定时写上。 */
+  readonly environmentOf?: (followUpId: string) => string | undefined;
 }) {
   const { ledger } = deps;
 
@@ -221,6 +223,24 @@ export function createRecorder(deps: {
     target: ConversationTarget,
     run: (started?: LedgerRecord) => Promise<string>,
   ): Promise<string> {
+    function decisionOf(
+      args: Readonly<Record<string, unknown>>,
+      target: ConversationTarget,
+    ): Pick<LedgerRecord, "basis" | "category" | "environment"> {
+      const said = (value: unknown) =>
+        typeof value === "string" && value.trim()
+          ? clip(value.trim(), 400)
+          : undefined;
+      const basis = said(args.basis);
+      const category = said(args.category);
+      const followUpId = triggerOf(target)?.followUpId;
+      const environment = followUpId && deps.environmentOf?.(followUpId);
+      return {
+        ...(basis ? { basis } : {}),
+        ...(category && args.decision !== "wait" ? { category } : {}),
+        ...(environment ? { environment } : {}),
+      };
+    }
     const { name, args } = call;
     if (attendedTools.has(name) && isUnattended(target))
       throw new Error(
@@ -232,9 +252,7 @@ export function createRecorder(deps: {
       title: titleOf(name, args),
       trigger: triggerOf(target),
       input: clip(JSON.stringify(args), 2000),
-      ...(name === "follow_up_decide" && typeof args.basis === "string"
-        ? { basis: clip(args.basis, 400) }
-        : {}),
+      ...(name === "follow_up_decide" ? decisionOf(args, target) : {}),
     };
     if (!changingTools.has(name)) {
       const keep = (status: "done" | "failed", output: string) =>

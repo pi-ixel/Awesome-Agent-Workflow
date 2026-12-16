@@ -210,6 +210,7 @@ if (params.has("overseen")) {
     look: look("l-fail"),
   });
   patch("ask", {
+    adviceCategory: "折扣比例",
     advice:
       "目标里没写折扣。按黄金 9 折、白银 95 折的间隔看，85 折更顺，建议选 85 折。",
     suggestedReply: "打 85 折",
@@ -469,25 +470,6 @@ const engine = createFollowUpEngine({
   agentId: () => "chrys",
   isExiting: () => false,
 });
-const overseer = createOverseer({
-  followUps,
-  engine,
-  run: () => new Promise(() => {}),
-  cancel: () => {},
-  agentId: () => "chrys",
-  isExiting: () => false,
-  read: () =>
-    params.has("overseen")
-      ? JSON.stringify({
-          isOn: true,
-          stance: "routine",
-          dailyLimit: 30,
-          day: new Date().toDateString(),
-          used: 3,
-        })
-      : null,
-  write: () => {},
-});
 const consultant = createConsultant({
   project,
   readTurns: () =>
@@ -581,6 +563,21 @@ const ledgerLines = [
     ...trigger("c", "测试现在过不过？"),
   },
 ].map((entry) => JSON.stringify(entry));
+const environments = [
+  { key: "opencode/gpt-5", label: "OpenCode · GPT-5" },
+  { key: "chrys/glm-4.6", label: "Chrys · GLM-4.6" },
+];
+const stancePermission = (id: string, index: number, stance: string) => ({
+  id,
+  action: stance,
+  scope: "stance",
+  environment: environments[index],
+  stance,
+  project: null,
+  reason: "",
+  status: "allowed",
+  askedAt: at,
+});
 const ledger = createLedger({
   append: () =>
     params.has("unsaved")
@@ -592,39 +589,97 @@ const ledger = createLedger({
       hasMore: false,
     }),
   readPermissions: () =>
-    params.has("ledger") && !params.has("empty")
+    params.has("overseen") && !params.has("ledger")
       ? JSON.stringify({
           version: 1,
-          permissions: [
-            {
-              id: "p1",
-              action: "把 supervisor/iteration-2 分支推送到公司仓库",
-              project: web,
-              reason: "周报里要附上分支链接，推送后同事才能打开",
-              status: "pending",
-              askedAt: at,
-            },
-            {
-              id: "p2",
-              action: "运行测试",
-              project: web,
-              reason: "",
-              status: "allowed",
-              askedAt: at,
-            },
-            {
-              id: "p3",
-              action: "清空回收站里的旧安装包",
-              project: null,
-              reason: "",
-              status: "allowed",
-              isOnce: true,
-              askedAt: at,
-            },
-          ],
+          environments,
+          permissions: [stancePermission("p-routine", 0, "routine")],
+        })
+      : params.has("ledger") && !params.has("empty")
+        ? JSON.stringify({
+            version: 1,
+            environments,
+            permissions: [
+              stancePermission("p-routine", 0, "routine"),
+              {
+                id: "p-rule-request",
+                action: "测试全过即可验收的改动",
+                scope: "decision",
+                project: null,
+                reason: "最近 12 次这类验收你都直接通过了",
+                status: "pending",
+                askedAt: at,
+              },
+              {
+                id: "p-rule-allow",
+                action: "变量命名",
+                scope: "decision",
+                project: null,
+                reason: "来自「会员折扣」",
+                status: "allowed",
+                askedAt: at,
+                decidedAt: at,
+              },
+              {
+                id: "p-rule-ask",
+                action: "改动数据库结构",
+                scope: "decision",
+                isAsk: true,
+                project: null,
+                reason: "",
+                status: "allowed",
+                askedAt: at,
+                decidedAt: at - 1,
+              },
+              {
+                id: "p1",
+                action: "把 supervisor/iteration-2 分支推送到公司仓库",
+                project: web,
+                reason: "周报里要附上分支链接，推送后同事才能打开",
+                status: "pending",
+                askedAt: at,
+              },
+              {
+                id: "p2",
+                action: "运行测试",
+                project: web,
+                reason: "",
+                status: "allowed",
+                askedAt: at,
+              },
+              {
+                id: "p3",
+                action: "清空回收站里的旧安装包",
+                project: null,
+                reason: "",
+                status: "allowed",
+                isOnce: true,
+                askedAt: at,
+              },
+            ],
+          })
+        : null,
+  writePermissions: () => Promise.resolve(),
+});
+const overseer = createOverseer({
+  followUps,
+  engine,
+  run: () => new Promise(() => {}),
+  cancel: () => {},
+  agentId: () => "chrys",
+  isExiting: () => false,
+  ledger,
+  environmentOf: () => environments[0]!,
+  read: () =>
+    params.has("overseen")
+      ? JSON.stringify({
+          isOn: true,
+          dailyLimit: 30,
+          day: new Date().toDateString(),
+          used: 3,
         })
       : null,
-  writePermissions: () => Promise.resolve(),
+  write: () => {},
 });
 void ledger.load();
 followUps.store.setState({ page: params.has("brief") ? "brief" : "followUps" });

@@ -260,9 +260,20 @@ test("保存失败时撤回并说明原因", async ({ page }) => {
 });
 
 test("账本：申请在两页都看得到，能决定、添加和撤回许可", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
   for (const theme of ["warm", "dark"]) {
     await page.goto(url(`ledger&theme=${theme}`));
     await expect(page.getByRole("region", { name: "账本" })).toBeVisible();
+    await expect(
+      page
+        .getByRole("group", { name: "OpenCode · GPT-5 替你定多少" })
+        .getByRole("button", { name: "常规的自己定" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page
+        .getByRole("group", { name: "Chrys · GLM-4.6 替你定多少" })
+        .getByRole("button", { name: "都问我" }),
+    ).toHaveAttribute("aria-pressed", "true");
     await page.getByText("修改任务「修登录页报错」").click();
     await page.getByText("删除文件：docs/old.png").click();
     await expect(page.getByText("没有登记")).toHaveCount(1);
@@ -271,11 +282,37 @@ test("账本：申请在两页都看得到，能决定、添加和撤回许可",
   const nav = page.getByRole("navigation", { name: "筛选跟进项" });
   await nav.getByRole("button", { name: "简报" }).click();
   const pending = page.getByRole("list", { name: "等你决定的申请" });
-  await expect(pending).toBeVisible();
+  await expect(pending.getByRole("listitem")).toHaveCount(2);
+  const request = pending
+    .getByRole("listitem")
+    .filter({ hasText: "这类事你自己定：测试全过即可验收的改动" });
+  await expect(request.getByRole("button", { name: "允许一次" })).toHaveCount(
+    0,
+  );
+  await request.getByRole("button", { name: "批准" }).click();
   await pending.getByRole("button", { name: "允许一次" }).click();
   await expect(pending).toHaveCount(0);
   await nav.getByRole("button", { name: "账本" }).click();
-  const allowed = page.getByRole("region", { name: "已允许" });
+  const rules = page.getByRole("region", { name: "按类别" });
+  await expect(rules.getByRole("listitem")).toHaveCount(3);
+  await rules.getByRole("button", { name: "添加类别" }).click();
+  await rules.getByRole("button", { name: "问我" }).click();
+  await rules.getByRole("textbox", { name: "哪类事" }).fill("对外发版");
+  await shoot(page, "ledger-rule-add");
+  await rules.getByRole("button", { name: "添加", exact: true }).click();
+  await expect(
+    rules.getByRole("listitem").filter({ hasText: "对外发版" }),
+  ).toContainText("问我");
+  await page
+    .getByRole("group", { name: "Chrys · GLM-4.6 替你定多少" })
+    .getByRole("button", { name: "尽量别找我" })
+    .click();
+  await expect(
+    page
+      .getByRole("group", { name: "Chrys · GLM-4.6 替你定多少" })
+      .getByRole("button", { name: "尽量别找我" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const allowed = page.getByRole("region", { name: "允许做的事" });
   await expect(allowed.getByRole("listitem")).toHaveCount(3);
   await allowed.getByRole("button", { name: "添加许可" }).click();
   await allowed.getByRole("textbox", { name: "允许做什么" }).fill("更新依赖");
@@ -389,9 +426,6 @@ test("主动跟进：开关和次数，看过的说明写在卡片上，接手�
     await page.getByRole("button", { name: "主动跟进设置" }).click();
     const settings = page.getByRole("group", { name: "主动跟进设置" });
     await expect(settings.getByText("今天 4 次")).toBeVisible();
-    await expect(
-      settings.getByRole("button", { name: "常规的自己定" }),
-    ).toHaveAttribute("aria-pressed", "true");
     await shoot(page, `oversight-settings-${theme}`);
     await settings.getByRole("button", { name: "10", exact: true }).click();
     await page.keyboard.press("Escape");
@@ -491,6 +525,39 @@ test("简报：需要你的写全，替你定的能撤回和纠正，进行中�
   await expect(reopened).toHaveAttribute("data-status", "review");
   await expect(reopened.getByRole("textbox", { name: "回复" })).toBeFocused();
   await shoot(page, "brief-withdrawn");
+
+  // 在结果上授权：带出它写的类别，改一句后确认。
+  await answer.getByRole("button", { name: "这类以后问我" }).click();
+  await expect(
+    answer.getByRole("textbox", { name: "这类以后问我" }),
+  ).toHaveValue("变量命名");
+  await answer.getByRole("button", { name: "确认" }).click();
+  await expect(
+    answer.getByRole("button", { name: "这类以后问我" }),
+  ).toHaveCount(0);
+  const ask = page
+    .getByRole("region", { name: "需要你" })
+    .locator('[data-follow-up="ask"]');
+  await ask.getByRole("button", { name: "这类以后你定" }).click();
+  const rule = ask.getByRole("textbox", { name: "这类以后你定" });
+  await rule.fill("会员折扣比例");
+  await shoot(page, "brief-rule");
+  await rule.press("Enter");
+  await expect(ask.getByRole("button", { name: "这类以后你定" })).toHaveCount(
+    0,
+  );
+  await page
+    .getByRole("navigation", { name: "筛选跟进项" })
+    .getByRole("button", { name: "账本" })
+    .click();
+  const rules = page.getByRole("region", { name: "按类别" });
+  await expect(rules.getByRole("listitem")).toHaveCount(2);
+  await expect(rules.getByText("会员折扣比例")).toBeVisible();
+  await expect(rules.getByText("变量命名")).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "筛选跟进项" })
+    .getByRole("button", { name: "简报" })
+    .click();
 
   await page.getByRole("button", { name: /件在进行/ }).click();
   await expect(page.getByRole("region", { name: "进行中" })).toBeVisible();

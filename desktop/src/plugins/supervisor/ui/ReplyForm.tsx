@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useStore } from "zustand";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { hintTooltipProps } from "../../../shared/ui/controls/HintTooltip.tsx";
-import { ArrowUpIcon, XIcon } from "../../../shared/ui/icons.tsx";
+import { ArrowUpIcon, CheckIcon, XIcon } from "../../../shared/ui/icons.tsx";
 import { composerFieldClass } from "../../../shared/ui/inputStyles.ts";
 import { canReply, type FollowUp } from "../followUps/state.ts";
 import { useRun, useSupervisor } from "./supervisorHooks.ts";
@@ -47,6 +47,7 @@ export function MessageForm({
   onSend,
   onSent,
   onClose,
+  submit,
 }: {
   /** 草稿按它保存。 */
   readonly draft: string;
@@ -57,6 +58,8 @@ export function MessageForm({
   readonly onSend: (text: string) => Promise<unknown>;
   readonly onSent: () => void;
   readonly onClose: () => void;
+  /** 不是发给会话时，确认按钮写什么。 */
+  readonly submit?: string;
 }) {
   const run = useRun();
   const [typed, setTyped] = useState(() => drafts.get(draft));
@@ -118,13 +121,17 @@ export function MessageForm({
       <IconButton
         iconSize="compact"
         type="button"
-        aria-label="发送"
-        {...hintTooltipProps("发给会话，接着做")}
+        aria-label={submit ?? "发送"}
+        {...hintTooltipProps(submit ?? "发给会话，接着做")}
         disabled={!text.trim() || isSending}
         onClick={send}
         className="shrink-0 rounded-control bg-brand text-foreground-inverse hover:opacity-90 disabled:opacity-40"
       >
-        <ArrowUpIcon className="ui-icon-14" />
+        {submit ? (
+          <CheckIcon className="ui-icon-14" />
+        ) : (
+          <ArrowUpIcon className="ui-icon-14" />
+        )}
       </IconButton>
     </div>
   );

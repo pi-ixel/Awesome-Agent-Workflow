@@ -35,6 +35,14 @@ import type {
 } from "../../../src/plugins/workflow/types.ts";
 import { createWorkflowSource } from "../../../src/plugins/supervisor/workflows/source.ts";
 import { createOverseer } from "../../../src/plugins/supervisor/oversight/overseer.ts";
+import {
+  createLedger,
+  type Permission,
+  type Stance,
+} from "../../../src/plugins/supervisor/ledger/ledger.ts";
+
+/** 测试里跟进项都在这个执行环境里做。 */
+export const environment = { key: "agent/m1", label: "Agent · M1" };
 import type { ConversationRequest } from "../../../src/plugins/taskBoard/types.ts";
 import { createFollowUpEngine } from "../../../src/plugins/supervisor/followUps/engine.ts";
 import {
@@ -175,6 +183,10 @@ export function createHarness(
     readonly hasWorkflows?: boolean;
     /** 主动跟进的设置；不给时没有开。 */
     readonly oversight?: string;
+    /** 这个执行环境的默认处理；不给时是都问我。 */
+    readonly stance?: Stance;
+    /** 账本里已有的许可。 */
+    readonly permissions?: readonly Permission[];
     readonly lookTimeoutMs?: number;
     readonly now?: () => number;
   } = {},
@@ -378,9 +390,41 @@ export function createHarness(
   }[] = [];
   const lookCancelled: string[] = [];
   let savedOversight = options.oversight ?? null;
+  let savedPermissions = JSON.stringify({
+    version: 1,
+    permissions: [
+      ...(options.stance
+        ? [
+            {
+              id: "p-stance",
+              action: options.stance,
+              scope: "stance",
+              environment,
+              stance: options.stance,
+              project: null,
+              reason: "",
+              status: "allowed",
+              askedAt: 0,
+            },
+          ]
+        : []),
+      ...(options.permissions ?? []),
+    ],
+  });
+  const ledger = createLedger({
+    append: () => Promise.resolve(),
+    read: () => Promise.resolve({ lines: [], hasMore: false }),
+    readPermissions: () => savedPermissions,
+    writePermissions: (raw) => {
+      savedPermissions = raw;
+      return Promise.resolve();
+    },
+  });
   oversight.overseer = createOverseer({
     followUps,
     engine,
+    ledger,
+    environmentOf: () => environment,
     run: (request) =>
       new Promise((resolve, reject) => {
         const index = looks.push({
@@ -456,6 +500,7 @@ export function createHarness(
   return {
     engine,
     overseer,
+    ledger,
     looks,
     lookCancelled,
     savedOversight: () => savedOversight,

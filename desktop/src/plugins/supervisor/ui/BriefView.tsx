@@ -26,6 +26,7 @@ import {
   endedAt,
 } from "./FollowUpCard.tsx";
 import { MessageForm } from "./ReplyForm.tsx";
+import { RuleLink } from "./RuleLink.tsx";
 import {
   timeText,
   useIsReadonly,
@@ -240,6 +241,9 @@ function DecisionRow({
       <p className="line-clamp-2 text-ui-sm text-ink-mute [overflow-wrap:anywhere]">
         依据：{decision.basis}
       </p>
+      {decision.category && (
+        <RuleLink item={item} category={decision.category} isAsk />
+      )}
       {isCorrecting && (
         <div className="mt-1">
           <MessageForm

@@ -602,8 +602,9 @@ fn follow_up_tools() -> Vec<Value> {
                     "id": {"type": "string", "description": "跟进项 ID"},
                     "decision": {"type": "string", "enum": ["continue", "complete", "ask_user", "wait"], "description": "continue 让会话在已确认的目标内接着做，也用来替用户回答提问；complete 对照完成标准有证据，结束这件事；ask_user 交给用户；wait 会话只是在等，继续等"},
                     "text": {"type": "string", "description": "continue 时是发给会话的话；complete 时是结论和证据；ask_user 时是给用户看的情况和建议；wait 时写在等什么"},
-                    "basis": {"type": "string", "description": "依据：用户的原话、目标或完成标准里的那句，或「默认处理」。wait 以外都写"},
+                    "basis": {"type": "string", "description": "依据：用户授权的许可、用户的原话、目标或完成标准里的那句，或「默认处理」。wait 以外都写"},
                     "category": {"type": "string", "description": "几个字说这类事是什么，例如「变量命名」。wait 以外都写"},
+                    "permissionId": {"type": "string", "description": "依据是用户授权你自己定的那一类时，填那条许可的 ID"},
                     "reply": {"type": "string", "description": "只在会话提问、decision 为 ask_user 且你有倾向时写：照你的建议，用户可以直接发给会话的回答"},
                 },
                 "required": ["id", "decision", "text"],
@@ -659,15 +660,18 @@ fn ledger_tools() -> Vec<Value> {
         }),
         json!({
             "name": "ledger_request_permission",
-            "description": "申请做一件还没允许过的事。用户会在界面上选允许一次、一直允许或拒绝；申请后停下等回复。",
+            "description": "向用户申请：做一件还没允许过的事、一类事以后由你自己定或要问用户、调整某个执行环境的默认处理。用户批准后才生效；申请做事后停下等回复。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "description": "要做什么，一句话写到能看出范围，例如「运行 npm test」「删除 dist 目录」"},
+                    "kind": {"type": "string", "enum": ["action", "decision", "ask", "stance"], "description": "action 做一件事（默认）；decision 这类事以后你自己定；ask 这类事以后要问用户；stance 调整一个执行环境的默认处理"},
+                    "action": {"type": "string", "description": "action 时写要做什么，一句话写到能看出范围，例如「运行 npm test」「删除 dist 目录」；decision、ask 时写哪类事，例如「变量命名」；stance 时不填"},
+                    "environment": {"type": "string", "description": "stance 时填执行环境的 key，来自 ledger_list"},
+                    "stance": {"type": "string", "enum": ["ask", "routine", "free"], "description": "stance 时填改成哪一档：ask 都问我、routine 常规的自己定、free 尽量别找我"},
                     "reason": {"type": "string", "description": "为什么要做，一句话"},
                     "project": {"type": "string", "description": "限于哪个项目：路径或名称；和项目无关时留空"},
                 },
-                "required": ["action", "reason"],
+                "required": ["reason"],
             },
         }),
         json!({

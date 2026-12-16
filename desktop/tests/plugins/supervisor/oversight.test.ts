@@ -10,7 +10,14 @@ import {
   parseOversight,
   usedToday,
 } from "../../../src/plugins/supervisor/oversight/overseer.ts";
-import { api, createHarness, ended, settle, web } from "./harness.ts";
+import {
+  api,
+  createHarness,
+  ended,
+  environment,
+  settle,
+  web,
+} from "./harness.ts";
 
 const on = (extra: object = {}) =>
   JSON.stringify({ isOn: true, dailyLimit: 30, day: "", used: 0, ...extra });
@@ -88,7 +95,13 @@ describe("什么时候看", () => {
     const { note } = test.looks[0]!.request;
     for (const part of ["铂金 85 折", "测试通过", "网络断开", "出错", id])
       expect(note).toContain(part);
-    const judgment = { stance: "ask", setbacks: [] } as const;
+    const judgment = {
+      environment,
+      stance: "ask",
+      allowed: [],
+      asks: [],
+      setbacks: [],
+    } as const;
     expect(
       lookNote({ ...test.item(id), rounds: 2 }, "failed", judgment),
     ).not.toContain("- continue");
@@ -379,14 +392,11 @@ describe("替你定（迭代 4）", () => {
     await expect(
       test.decide("continue", "补测试", undefined, { basis: "" }),
     ).rejects.toThrow("basis");
-    expect(parseOversight(on()).stance).toBe("ask");
-    expect(parseOversight(on({ stance: "free" })).stance).toBe("free");
-    expect(parseOversight(on({ stance: "all" })).stance).toBe("ask");
   });
 
   it("常规的自己定：有证据时结束、不叫人；人撤回后回到待验收，同类事下次先问", async () => {
     const { test, id } = await stopped({
-      oversight: on({ stance: "routine" }),
+      stance: "routine",
     });
     expect(test.looks[0]!.request.note).toContain("- complete");
     await test.decide("complete", "折扣做完了：测试全过", undefined, {
@@ -447,7 +457,7 @@ describe("替你定（迭代 4）", () => {
   });
 
   it("替人回答记成决定；人纠正时会话在做，就等这一轮停下再发", async () => {
-    const test = createHarness({ oversight: on({ stance: "routine" }) });
+    const test = createHarness({ oversight: on(), stance: "routine" });
     const id = await test.begin("加折扣");
     await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
     test.emit("s-1", ended("completed"));
@@ -489,7 +499,7 @@ describe("替你定（迭代 4）", () => {
   });
 
   it("纠正时会话停着就马上发", async () => {
-    const test = createHarness({ oversight: on({ stance: "routine" }) });
+    const test = createHarness({ oversight: on(), stance: "routine" });
     const id = await test.begin("加折扣");
     await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
     test.emit("s-1", ended("completed"));
@@ -512,5 +522,93 @@ describe("替你定（迭代 4）", () => {
       text: "纠正 Supervisor 的回答：叫 rate",
       isIntervention: true,
     });
+  });
+});
+
+describe("授权（迭代 4）", () => {
+  const rule = (id: string, action: string, isAsk = false) => ({
+    id,
+    action,
+    scope: "decision" as const,
+    ...(isAsk ? { isAsk: true as const } : {}),
+    project: null,
+    reason: "",
+    status: "allowed" as const,
+    askedAt: 0,
+  });
+
+  it("都问我时，属于人授权的那类才能自己结束，要写许可 ID", async () => {
+    const { test, id } = await stopped({
+      permissions: [rule("p-ok", "测试全过即可验收的改动")],
+    });
+    const { note } = test.looks[0]!.request;
+    expect(note).toContain("「Agent · M1」");
+    expect(note).toContain("[p-ok] 测试全过即可验收的改动");
+    expect(note).toContain("- complete");
+    await expect(test.decide("complete", "做完了")).rejects.toThrow("都问我");
+    await expect(
+      test.decide("complete", "做完了", undefined, { permissionId: "nope" }),
+    ).rejects.toThrow("没有这条授权");
+    await test.decide("complete", "做完了：测试全过", undefined, {
+      permissionId: "p-ok",
+      basis: "许可：测试全过即可验收的改动",
+      category: "测试全过即可验收的改动",
+    });
+    expect(test.item(id)).toMatchObject({
+      status: "done",
+      outcome: "completed",
+    });
+  });
+
+  it("要问我的那类，档位再高也交给人；交给人时记下类别，状态一变就作废", async () => {
+    const { test, id } = await stopped({
+      stance: "free",
+      permissions: [rule("p-ask", "改动数据库结构", true)],
+    });
+    expect(test.looks[0]!.request.note).toContain(
+      "一律交给用户：\n- [p-ask] 改动数据库结构",
+    );
+    await expect(
+      test.decide("continue", "加一列", undefined, {
+        category: "改动数据库结构。",
+      }),
+    ).rejects.toThrow("用户要你问他这类事");
+    await expect(
+      test.decide("ask_user", "建议加一列", undefined, { category: "" }),
+    ).rejects.toThrow("category");
+    await test.decide("ask_user", "建议加一列", undefined, {
+      category: "改动数据库结构",
+    });
+    test.looks[0]!.finish("好");
+    await settle();
+    expect(test.item(id)).toMatchObject({
+      advice: "建议加一列",
+      adviceCategory: "改动数据库结构",
+    });
+    await test.engine.reply(id, "加吧");
+    expect(test.item(id).adviceCategory).toBeUndefined();
+  });
+
+  it("换了执行环境就按那个环境的默认处理，没设过的是都问我", async () => {
+    const { test } = await stopped({
+      permissions: [
+        {
+          id: "p-other",
+          action: "free",
+          scope: "stance",
+          environment: { key: "other/m2", label: "Other · M2" },
+          stance: "free",
+          project: null,
+          reason: "",
+          status: "allowed",
+          askedAt: 0,
+        },
+      ],
+    });
+    expect(test.looks[0]!.request.note).toContain("默认处理是「都问我」");
+    expect(test.looks[0]!.request.note).not.toContain("- complete");
+    expect(test.ledger.store.getState().environments).toContainEqual(
+      environment,
+    );
   });
 });

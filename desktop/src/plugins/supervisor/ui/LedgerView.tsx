@@ -1,4 +1,4 @@
-/** 账本：人允许过的事，和 Supervisor 做过的事。 */
+/** 账本：各执行环境替你定多少、按类别的授权、允许做的事，和 Supervisor 做过的事。 */
 import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Callout } from "../../../shared/ui/Callout.tsx";
@@ -17,9 +17,14 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import {
+  decisionRules,
   isUsable,
+  permissionText,
+  stanceOf,
+  stances,
   type LedgerChange,
   type LedgerRecord,
+  type Permission,
 } from "../ledger/ledger.ts";
 import { ProjectTag } from "./followUpParts.tsx";
 import {
@@ -49,20 +54,24 @@ export function PendingPermissions() {
           className="flex flex-col gap-2 rounded-popover border border-warn-line bg-warn-bg/30 px-3.5 py-3"
         >
           <div className="text-ui-base leading-snug font-semibold text-ink [overflow-wrap:anywhere]">
-            {item.action}
+            {permissionText(item)}
           </div>
           <div className="text-ui-caption text-ink-soft [overflow-wrap:anywhere]">
             {item.reason}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Scope project={item.project} />
+            {!item.scope && <Scope project={item.project} />}
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              {(
-                [
-                  ["deny", "拒绝", "ghost"],
-                  ["always", "一直允许", "secondary"],
-                  ["once", "允许一次", "primary"],
-                ] as const
+              {(item.scope
+                ? ([
+                    ["deny", "拒绝", "ghost"],
+                    ["always", "批准", "primary"],
+                  ] as const)
+                : ([
+                    ["deny", "拒绝", "ghost"],
+                    ["always", "一直允许", "secondary"],
+                    ["once", "允许一次", "primary"],
+                  ] as const)
               ).map(([choice, label, tone]) => (
                 <ActionButton
                   key={choice}
@@ -146,6 +155,8 @@ export function LedgerView({ actions }: { readonly actions: ReactNode }) {
       )}
       <PendingPermissions />
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+        <Stances />
+        <Rules />
         <Permissions />
         <div className="mt-6 mb-2 flex min-h-8 items-center justify-between gap-2">
           <h3 className="text-ui-caption font-medium text-ink-soft">
@@ -204,7 +215,7 @@ function Permissions() {
   const [action, setAction] = useState("");
   const [project, setProject] = useState("");
   const [confirming, setConfirming] = useState("");
-  const usable = permissions.filter(isUsable);
+  const usable = permissions.filter((item) => !item.scope && isUsable(item));
   const add = () => {
     if (!action.trim()) return;
     void run(
@@ -216,10 +227,10 @@ function Permissions() {
     });
   };
   return (
-    <section aria-label="已允许">
+    <section aria-label="允许做的事" className="mt-6">
       <div className="mb-1 flex min-h-8 items-center justify-between">
         <h3 className="text-ui-caption font-medium text-ink-soft">
-          已允许
+          允许做的事
           <span className="ml-1.5 font-normal text-ink-mute tabular-nums">
             {usable.length}
           </span>
@@ -297,6 +308,205 @@ function Permissions() {
         !isAdding && <p className="text-ui-caption text-ink-mute">无</p>
       )}
     </section>
+  );
+}
+
+const sectionTitle = (label: string, count?: number, hint?: string) => (
+  <h3 className="text-ui-caption font-medium text-ink-soft" data-hint={hint}>
+    {label}
+    {count !== undefined && (
+      <span className="ml-1.5 font-normal text-ink-mute tabular-nums">
+        {count}
+      </span>
+    )}
+  </h3>
+);
+
+/** 每个执行环境替你定多少；新环境从都问我起步。 */
+function Stances() {
+  const { ledger } = useSupervisor();
+  const { permissions, environments } = useStore(ledger.store);
+  const run = useRun();
+  return (
+    <section aria-label="替你定多少">
+      <div className="mb-1 flex min-h-8 items-center">
+        {sectionTitle(
+          "替你定多少",
+          undefined,
+          "会话提问、做完停下时，Supervisor 能替你回答和结束到什么程度，按 Agent 和模型分别设。删除、推送、对外发送和超出目标的事总是问你",
+        )}
+      </div>
+      {environments.length ? (
+        <ul className="divide-y divide-line rounded-popover border border-line bg-surface">
+          {environments.map((environment) => (
+            <li
+              key={environment.key}
+              className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-1.5"
+            >
+              <span className="min-w-0 flex-1 text-ui-caption text-ink [overflow-wrap:anywhere]">
+                {environment.label}
+              </span>
+              <SegmentedControl
+                groupLabel={`${environment.label} 替你定多少`}
+                value={stanceOf(permissions, environment.key)}
+                onChange={(stance) =>
+                  void run(
+                    ledger.allow({
+                      scope: "stance",
+                      environment,
+                      stance,
+                      action: stances.find(({ value }) => value === stance)!
+                        .label,
+                      project: null,
+                    }),
+                  )
+                }
+                options={stances}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-ui-caption text-ink-mute">都问我</p>
+      )}
+    </section>
+  );
+}
+
+/** 按类别的授权：这类事它自己定，或要问你。 */
+function Rules() {
+  const { ledger } = useSupervisor();
+  const permissions = useStore(ledger.store, (state) => state.permissions);
+  const run = useRun();
+  const [isAdding, setAdding] = useState(false);
+  const [action, setAction] = useState("");
+  const [isAsk, setAsk] = useState(false);
+  const [confirming, setConfirming] = useState("");
+  const { allowed, asks } = decisionRules(permissions);
+  const rules = [...allowed, ...asks].sort(
+    (a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0),
+  );
+  const add = () => {
+    if (!action.trim()) return;
+    void run(
+      ledger.allow({
+        scope: "decision",
+        ...(isAsk ? { isAsk: true as const } : {}),
+        action: action.trim(),
+        project: null,
+      }),
+    ).then((isSaved) => {
+      if (!isSaved) return;
+      setAction("");
+      setAdding(false);
+    });
+  };
+  return (
+    <section aria-label="按类别" className="mt-6">
+      <div className="mb-1 flex min-h-8 items-center justify-between">
+        {sectionTitle(
+          "按类别",
+          rules.length,
+          "哪类事它自己定、哪类事要问你，比替你定多少优先",
+        )}
+        <IconButton
+          iconSize="compact"
+          type="button"
+          aria-label="添加类别"
+          data-hint="添加类别"
+          aria-expanded={isAdding}
+          className="rounded-control text-ink-soft hover:bg-surface-hover hover:text-ink"
+          onClick={() => setAdding(!isAdding)}
+        >
+          <PlusIcon className="ui-icon-14" />
+        </IconButton>
+      </div>
+      {isAdding && (
+        <form
+          className="mb-2 flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            add();
+          }}
+        >
+          <SegmentedControl
+            groupLabel="谁来定"
+            value={isAsk ? "ask" : "allow"}
+            onChange={(value) => setAsk(value === "ask")}
+            options={[
+              { value: "allow", label: "它定" },
+              { value: "ask", label: "问我" },
+            ]}
+          />
+          <input
+            autoFocus
+            aria-label="哪类事"
+            placeholder="例如：变量命名"
+            value={action}
+            onChange={(event) => setAction(event.target.value)}
+            className={`${fieldSurfaceClass} min-h-8 min-w-48 flex-1 px-2.5 text-ui-caption`}
+          />
+          <ActionButton
+            type="submit"
+            tone="primary"
+            size="compact"
+            disabled={!action.trim()}
+          >
+            添加
+          </ActionButton>
+        </form>
+      )}
+      {rules.length ? (
+        <ul className="divide-y divide-line rounded-popover border border-line bg-surface">
+          {rules.map((item) => (
+            <RuleRow
+              key={item.id}
+              item={item}
+              confirming={confirming === item.id}
+              setConfirming={(value) => setConfirming(value ? item.id : "")}
+              onRevoke={() => void run(ledger.revoke(item.id))}
+            />
+          ))}
+        </ul>
+      ) : (
+        !isAdding && <p className="text-ui-caption text-ink-mute">无</p>
+      )}
+    </section>
+  );
+}
+
+function RuleRow({
+  item,
+  confirming,
+  setConfirming,
+  onRevoke,
+}: {
+  readonly item: Permission;
+  readonly confirming: boolean;
+  readonly setConfirming: (value: boolean) => void;
+  readonly onRevoke: () => void;
+}) {
+  return (
+    <li className="group flex min-h-10 items-center gap-2 px-3.5 py-1.5">
+      <span className="flex shrink-0">
+        <Badge compact tone="neutral">
+          {item.isAsk ? "问我" : "它定"}
+        </Badge>
+      </span>
+      <span
+        className="min-w-0 flex-1 text-ui-caption text-ink [overflow-wrap:anywhere]"
+        data-hint={item.reason || undefined}
+      >
+        {item.action}
+      </span>
+      <ConfirmIconAction
+        label="撤回"
+        icon={<BanIcon className="ui-icon-14" />}
+        confirming={confirming}
+        setConfirming={setConfirming}
+        onConfirm={onRevoke}
+      />
+    </li>
   );
 }
 
@@ -378,6 +588,10 @@ function RecordRow({
           {new Date(record.at).toLocaleString("zh-CN", { hour12: false })}
         </Detail>
         {record.basis && <Detail label="依据">{record.basis}</Detail>}
+        {record.category && <Detail label="类别">{record.category}</Detail>}
+        {record.environment && (
+          <Detail label="环境">{record.environment}</Detail>
+        )}
         {record.project && (
           <Detail label="项目">
             <ProjectTag path={record.project} />

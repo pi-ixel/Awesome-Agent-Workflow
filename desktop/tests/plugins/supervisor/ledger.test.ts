@@ -5,8 +5,10 @@ import { createLedgerTools } from "../../../src/plugins/supervisor/agent/ledgerT
 import { webviewStorage } from "../../../src/plugins/host/storage/storage.ts";
 import {
   createLedger,
+  decisionRules,
   parseLines,
   permissionsKey,
+  stanceOf,
 } from "../../../src/plugins/supervisor/ledger/ledger.ts";
 import { createRecorder } from "../../../src/plugins/supervisor/ledger/recorder.ts";
 import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
@@ -185,7 +187,7 @@ describe("许可", () => {
       trigger: { text: "写日报", isScheduled: true, id: "run:run-1" },
     });
     await test.ledger.decide(pending.id, "once");
-    expect(await test.scheduled("ledger_list")).toContain("还没有另外允许过");
+    expect(await test.scheduled("ledger_list")).toContain("还没有另外允许你做");
     await expect(
       test.scheduled("ledger_record", { ...action, permissionId: pending.id }),
     ).rejects.toThrow("用户在场时");
@@ -413,6 +415,143 @@ describe("记录", () => {
     expect(output).not.toContain("查看任务看板");
     expect(await test.tool("ledger_list", { includeReads: true })).toContain(
       "查看任务看板",
+    );
+  });
+});
+
+describe("授权（迭代 4）", () => {
+  const environment = { key: "opencode/gpt-5", label: "OpenCode · GPT-5" };
+
+  it("默认处理按环境存在账本里，新设的替掉旧的；用过的环境记下来", async () => {
+    const test = setup();
+    expect(stanceOf(test.permissions(), environment.key)).toBe("ask");
+    await test.ledger.noteEnvironment(environment);
+    await test.ledger.noteEnvironment(environment);
+    const setTo = (stance: "routine" | "free") =>
+      test.ledger.allow({
+        scope: "stance",
+        environment,
+        stance,
+        action: stance,
+        project: null,
+      });
+    await setTo("routine");
+    await setTo("free");
+    expect(stanceOf(test.permissions(), environment.key)).toBe("free");
+    expect(stanceOf(test.permissions(), "other")).toBe("ask");
+    expect(
+      test.permissions().filter(({ status }) => status === "allowed"),
+    ).toHaveLength(1);
+    expect(test.records()[0]!.title).toBe(
+      "设定：OpenCode · GPT-5 默认处理：尽量别找我",
+    );
+    const reopened = test.open().store.getState();
+    expect(reopened.environments).toEqual([environment]);
+    expect(stanceOf(reopened.permissions, environment.key)).toBe("free");
+  });
+
+  it("它能申请一类事自己定、要问人、调整默认处理；人批准后才生效，不能只允许一次", async () => {
+    const test = setup();
+    await test.ledger.noteEnvironment(environment);
+    await expect(
+      test.tool("ledger_request_permission", {
+        kind: "stance",
+        environment: "nope",
+        stance: "free",
+        reason: "验收都直接通过",
+      }),
+    ).rejects.toThrow("执行环境");
+    expect(
+      await test.tool("ledger_request_permission", {
+        kind: "stance",
+        environment: environment.key,
+        stance: "routine",
+        reason: "最近 12 次验收都直接通过",
+      }),
+    ).toContain("批准后才生效");
+    await test.tool("ledger_request_permission", {
+      kind: "decision",
+      action: "变量命名",
+      reason: "你每次都照我的建议",
+    });
+    await test.tool("ledger_request_permission", {
+      kind: "ask",
+      action: "改动数据库结构",
+      reason: "上周被撤回两次",
+    });
+    expect(
+      await test.tool("ledger_request_permission", {
+        kind: "decision",
+        action: "变量命名",
+        reason: "再申请一次",
+      }),
+    ).toContain("还在等");
+    expect(stanceOf(test.permissions(), environment.key)).toBe("ask");
+    const [ask, decision, stance] = test.permissions();
+    await expect(test.ledger.decide(stance!.id, "once")).rejects.toThrow(
+      "不能只允许一次",
+    );
+    for (const item of [ask, decision, stance])
+      await test.ledger.decide(item!.id, "always");
+    expect(stanceOf(test.permissions(), environment.key)).toBe("routine");
+    const rules = decisionRules(test.permissions());
+    expect(rules.allowed.map(({ action }) => action)).toEqual(["变量命名"]);
+    expect(rules.asks.map(({ action }) => action)).toEqual(["改动数据库结构"]);
+    // 决定类授权不能当作动手做事的许可。
+    await expect(
+      test.tool("ledger_record", {
+        action: "改文件",
+        permissionId: decision!.id,
+      }),
+    ).rejects.toThrow("不是允许你动手");
+
+    const listed = await test.tool("ledger_list");
+    expect(listed).toContain("[opencode/gpt-5] OpenCode · GPT-5：常规的自己定");
+    expect(listed).toContain("这几类事你自己定：");
+    expect(listed).toContain("这几类事要问用户：");
+    expect(listed).toContain("用户还没有另外允许你做什么");
+  });
+
+  it("替人做的决定记下类别和环境，列出后来怎样了", async () => {
+    const test = setup();
+    const recorder = createRecorder({
+      ledger: test.ledger,
+      sessions: { readLiveSession: () => undefined },
+      tasks: () => [],
+      followUps: () => [],
+      schedules: () => new Map(),
+      agentId: () => "any",
+      environmentOf: () => environment.label,
+    });
+    const look = {
+      ...target,
+      origin: { id: "look-1", title: "加折扣", followUpId: "f1" },
+    };
+    for (const id of ["a", "b"])
+      await recorder.record(
+        {
+          name: "follow_up_decide",
+          args: {
+            decision: "complete",
+            basis: "完成标准",
+            category: `类别${id}`,
+          },
+        },
+        look,
+        () => Promise.resolve("已经结束"),
+      );
+    expect(test.records()[0]).toMatchObject({
+      title: "结束跟进项",
+      category: "类别b",
+      environment: environment.label,
+    });
+    await test.ledger.markOutcome(test.records()[0]!.id, "withdrawn");
+    const listed = await test.tool("ledger_list");
+    expect(listed).toContain(
+      "类别：类别b；环境：OpenCode · GPT-5；后来：用户撤回了",
+    );
+    expect(listed).toContain(
+      "类别：类别a；环境：OpenCode · GPT-5；后来：没有异议",
     );
   });
 });

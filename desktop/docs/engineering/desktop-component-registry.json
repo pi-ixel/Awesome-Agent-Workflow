@@ -1250,17 +1250,26 @@
       "布局与操纵": [
         "PendingPermissions",
         "LedgerView",
+        "Stances",
+        "Rules",
+        "RuleRow",
         "Permissions",
         "GroupCard",
         "RecordRow"
       ],
-      "内容与专用绘制": ["Scope", "Input", "Detail", "Change"]
+      "内容与专用绘制": ["Scope", "sectionTitle", "Input", "Detail", "Change"]
     },
     "targets": []
   },
   "plugins/supervisor/ui/OversightControl.tsx": {
     "definitions": {
       "布局与操纵": ["OversightControl", "Settings"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/RuleLink.tsx": {
+    "definitions": {
+      "编辑输入": ["RuleLink"]
     },
     "targets": []
   },

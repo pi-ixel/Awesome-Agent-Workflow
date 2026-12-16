@@ -1,7 +1,17 @@
-/** 账本工具：查许可和记录、申请许可、登记自己动手做的事。给出许可只能由人来。 */
+/** 账本工具：查许可、默认处理和记录，申请许可，登记自己动手做的事。给出许可只能由人来。 */
 import type { ConversationTarget } from "../../taskBoard/types.ts";
 import { sameProject } from "../followUps/state.ts";
-import { isUsable, type Ledger, type Permission } from "../ledger/ledger.ts";
+import {
+  decisionRules,
+  isUsable,
+  permissionText,
+  stanceLabel,
+  stanceOf,
+  stances,
+  type Ledger,
+  type LedgerRecord,
+  type Permission,
+} from "../ledger/ledger.ts";
 import type { Recorder } from "../ledger/recorder.ts";
 
 const text = (value: unknown) =>
@@ -27,6 +37,12 @@ const statusLabel = {
 } as const;
 /** 太短的原话（“好”“可以”）说明不了允许了什么。 */
 const minQuote = 4;
+const outcomeText = ({ outcome }: LedgerRecord) =>
+  outcome === "withdrawn"
+    ? "用户撤回了"
+    : outcome === "corrected"
+      ? "用户纠正了"
+      : "没有异议";
 
 export function createLedgerTools(deps: {
   readonly ledger: Ledger;
@@ -41,7 +57,7 @@ export function createLedgerTools(deps: {
 }) {
   const { ledger, recorder } = deps;
   const line = (item: Permission) =>
-    `- [${item.id}] ${item.action}（${item.project === null ? "不限项目" : deps.projectName(item.project)}${item.isOnce ? " · 只有一次" : ""}）`;
+    `- [${item.id}] ${permissionText(item)}${item.scope ? "" : `（${item.project === null ? "不限项目" : deps.projectName(item.project)}${item.isOnce ? " · 只有一次" : ""}）`}`;
 
   /** 允许一次的要用户在场才用；没人在场时只认长期许可。 */
   const isUsableIn = (permission: Permission, target: ConversationTarget) =>
@@ -52,13 +68,17 @@ export function createLedgerTools(deps: {
     args: Readonly<Record<string, unknown>>,
     target: ConversationTarget,
   ): string {
-    const { permissions, records, error } = ledger.store.getState();
+    const { permissions, environments, records, error } =
+      ledger.store.getState();
+    const { allowed, asks } = decisionRules(permissions);
     const query = text(args.query).toLowerCase();
     const limit = Math.min(
       Math.max(typeof args.limit === "number" ? args.limit : 20, 1),
       100,
     );
-    const usable = permissions.filter((item) => isUsableIn(item, target));
+    const usable = permissions.filter(
+      (item) => !item.scope && isUsableIn(item, target),
+    );
     const pending = permissions.filter(({ status }) => status === "pending");
     const denied = permissions
       .filter(({ status }) => status === "denied")
@@ -77,9 +97,25 @@ export function createLedgerTools(deps: {
     const shown = matched.slice(0, limit);
     return [
       ...(error ? [error] : []),
+      `各执行环境的默认处理（[key] 名称：档位；没列出的从都问我起步）：\n${
+        environments.length
+          ? environments
+              .map(
+                ({ key, label }) =>
+                  `- [${key}] ${label}：${stanceLabel(stanceOf(permissions, key))}`,
+              )
+              .join("\n")
+          : "- 还没有"
+      }`,
+      ...(allowed.length
+        ? [`这几类事你自己定：\n${allowed.map(line).join("\n")}`]
+        : []),
+      ...(asks.length
+        ? [`这几类事要问用户：\n${asks.map(line).join("\n")}`]
+        : []),
       usable.length
         ? `用户允许你做的：\n${usable.map(line).join("\n")}`
-        : "用户还没有另外允许过什么。",
+        : "用户还没有另外允许你做什么。",
       ...(pending.length
         ? [`等用户决定的申请：\n${pending.map(line).join("\n")}`]
         : []),
@@ -91,6 +127,11 @@ export function createLedgerTools(deps: {
             .map((item) =>
               [
                 `- ${clock(item.at)} ${item.by === "user" ? "用户" : "你"} ${item.title}（${statusLabel[item.status]}）${item.source === "self" ? ` [${item.id}]` : ""}`,
+                ...(item.category
+                  ? [
+                      `  类别：${item.category}${item.environment ? `；环境：${item.environment}` : ""}；后来：${outcomeText(item)}`,
+                    ]
+                  : []),
                 ...(item.changes ?? []).map(
                   (change) =>
                     `  「${change.title}」${change.isNew ? "新建" : change.fields.map((field) => `${field.name}：${field.before || "空"} → ${field.after || "空"}`).join("；")}`,
@@ -112,8 +153,65 @@ export function createLedgerTools(deps: {
     args: Readonly<Record<string, unknown>>,
     target: ConversationTarget,
   ): Promise<string> {
-    const action = text(args.action);
+    const kind = text(args.kind) || "action";
     const reason = text(args.reason);
+    if (kind === "stance" || kind === "decision" || kind === "ask") {
+      if (!reason) throw new Error("请写明为什么");
+      const { permissions, environments } = ledger.store.getState();
+      let entry: Parameters<Ledger["request"]>[0];
+      if (kind === "stance") {
+        const environment = environments.find(
+          ({ key }) => key === text(args.environment),
+        );
+        if (!environment)
+          throw new Error("没有这个执行环境：用 ledger_list 查到 key 填进来");
+        const stance = stances.find(
+          ({ value }) => value === text(args.stance),
+        )?.value;
+        if (!stance) throw new Error("stance 应为 ask / routine / free");
+        if (stanceOf(permissions, environment.key) === stance)
+          return "这个环境已经是这一档了";
+        entry = {
+          scope: "stance",
+          environment,
+          stance,
+          action: stanceLabel(stance),
+          project: null,
+          reason,
+        };
+      } else {
+        const action = text(args.action);
+        if (!action) throw new Error("请在 action 写明哪类事");
+        entry = {
+          scope: "decision",
+          ...(kind === "ask" ? { isAsk: true as const } : {}),
+          action,
+          project: null,
+          reason,
+        };
+      }
+      const same = permissions.find(
+        (item) =>
+          (item.status === "pending" || item.status === "allowed") &&
+          item.scope === entry.scope &&
+          (entry.scope === "stance"
+            ? item.environment?.key === entry.environment?.key &&
+              item.stance === entry.stance
+            : Boolean(item.isAsk) === Boolean(entry.isAsk) &&
+              item.action === entry.action),
+      );
+      if (same)
+        return same.status === "pending"
+          ? "同样的申请还在等用户决定"
+          : "用户已经这样定了";
+      const permission = await ledger.request(
+        entry,
+        recorder.triggerOf(target),
+      );
+      deps.onRequested?.(permission);
+      return "已经向用户申请，用户批准后才生效，在那之前照现在的来";
+    }
+    const action = text(args.action);
     if (!action) throw new Error("请写明要做什么");
     if (!reason) throw new Error("请写明为什么要做");
     const project = deps.resolveProject(text(args.project));
@@ -121,6 +219,7 @@ export function createLedgerTools(deps: {
       .getState()
       .permissions.find(
         (item) =>
+          !item.scope &&
           item.action === action &&
           (item.project === null || sameProject(item.project, project)) &&
           (item.status === "pending" || isUsableIn(item, target)),
@@ -147,6 +246,8 @@ export function createLedgerTools(deps: {
     const quote = text(args.userSaid);
     if (permissionId) {
       const permission = ledger.permission(permissionId);
+      if (permission.scope)
+        throw new Error("这条管的是替用户做决定，不是允许你动手做事的许可");
       if (!isUsable(permission))
         throw new Error(
           permission.status === "pending"
