@@ -970,3 +970,31 @@ fn lists_runs_across_projects_with_their_project() {
     drop(db);
     std::fs::remove_file(file).unwrap();
 }
+
+#[test]
+fn folder_spelling_differences_find_the_same_runs_and_restore_the_owner_path() {
+    let file = path();
+    let mut db = Journal::open(&file).unwrap();
+    let stored = r"D:\Dev\MyApp";
+    let flow = workflow("test".into(), false);
+    let snapshot = RunSnapshot {
+        // 早先的版本存的是只用于比较的小写写法。
+        desktop_owner: Some(DesktopRunOwner { project: "d:/dev/myapp".into(), agent_id: "agent".into() }),
+        execution_hash: None,
+    };
+    db.create_with_snapshot("a", stored, &flow, &snapshot).unwrap();
+    db.create("b", "d:/dev/myapp", &flow).unwrap();
+    db.create("other", r"D:\Dev\Other", &flow).unwrap();
+    for folder in [stored, "d:/dev/myapp", "D:/Dev/MyApp/"] {
+        let mut runs: Vec<_> = db.list_runs_in_folder(folder).unwrap().into_iter().map(|(id, project, _)| (id, project)).collect();
+        runs.sort();
+        assert_eq!(runs, [("a".into(), stored.into()), ("b".into(), "d:/dev/myapp".into())]);
+    }
+    assert_eq!(db.desktop_owner("a", stored).unwrap().unwrap().project, stored);
+    // 同一个 Agent、同一个项目的不同写法不算换了归属；换 Agent 仍拒绝。
+    let owner = |project: &str, agent: &str| DesktopRunOwner { project: project.into(), agent_id: agent.into() };
+    db.assign_desktop_owner("a", stored, owner(stored, "agent")).unwrap();
+    assert!(db.assign_desktop_owner("a", stored, owner(stored, "another")).is_err());
+    drop(db);
+    std::fs::remove_file(file).unwrap();
+}

@@ -1,4 +1,5 @@
 mod background_effect;
+pub(crate) mod object_effects;
 pub(crate) mod chart;
 mod create;
 pub(crate) mod drawing_color;
@@ -42,7 +43,7 @@ pub(crate) mod show_animation;
 pub(crate) mod show_settings;
 mod table;
 pub(crate) use table::{
-    NativeTable, TableOp, TableSpec, cell_picture_relation, edit_table, new_table, plan_table,
+    NativeTable, TableOp, TableSpec, style_gallery, cell_picture_relation, edit_table, new_table, plan_table,
     read_new_table, reflow_table, reposition_table, restore_table, translate_table,
 };
 mod table_theme;
@@ -70,6 +71,7 @@ pub(crate) fn font_families(bytes: &[u8]) -> Result<Vec<String>> {
         part.read_to_string(&mut xml)?;
         let Ok(document) = Document::parse(&xml) else { continue };
         names.extend(document.descendants().filter(|node| node.is_element())
+            .filter(|node| !node.has_tag_name((geometry::A, "font")) || !node.has_attribute("script"))
             .filter_map(|node| node.attribute("typeface"))
             .map(str::trim)
             .filter(|value| !value.is_empty() && !value.starts_with('+'))
@@ -605,6 +607,8 @@ fn read_scene(
                 && (show_hover_action.is_some() || !show_action::has_link(sp, Trigger::Hover));
             let mut shape = Shape {
                 covered_content: false,
+                effects: object_effects::Effects::load(sp,&theme),
+                effects_version: 0,
                 id: shape_id,
                 show_action,
                 can_edit_show_action,
@@ -2390,10 +2394,12 @@ pub fn save(
         for (range, text) in spans.into_iter().rev() {
             xml.replace_range(range, &text)
         }
-        if let Some(layout) = edits.get(&format!("{path}#group-layout")) {
-            group::write(&mut xml, serde_json::from_str(layout)?)?;
+        let layout = edits.get(&format!("{path}#group-layout")).map(|s| serde_json::from_str::<Grouping>(s)).transpose()?;
+        if let Some(layout) = &layout {
+            group::write(&mut xml, layout.clone())?;
             applied += 1;
         }
+        applied += object_effects::write(&mut xml, &path, edits, layout.as_ref())?;
         if let Some(number) = slide_number {
             rich_text::update_slide_numbers(&mut xml, number)?;
         }

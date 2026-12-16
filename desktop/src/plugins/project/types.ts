@@ -1,14 +1,32 @@
-import type { AcpConnectionPreparationEvent } from "../acpRuntime/types.ts";
+import type { RuntimePreparationEvent } from "../agentRuntime/types.ts";
+
+export interface DraftConflict {
+  readonly project: string;
+  readonly sessionId: string | null;
+  readonly current: string;
+  readonly target: string;
+}
+export type ChooseDraft = (
+  conflict: DraftConflict,
+) => Promise<"current" | "target" | "cancel">;
+
+/** 同一 Agent 可显式切换运行方式，目标连接提交成功时同步保存选择。 */
+export interface AgentRuntimeSwitch {
+  readonly runtimeId: string;
+  readonly chooseDraft?: ChooseDraft;
+  readonly isCurrent?: () => boolean;
+  readonly commit: () => void;
+}
 
 /** Observable switch boundaries; listeners never control the switch. */
 export type AgentSwitchProgressEvent =
   | {
       readonly type: "stage";
       readonly stage:
-        | "queued" | "current" | "target" | "openQueue"
+        | "queued" | "current" | "target" | "openQueue" | "history"
         | "commit" | "dispose" | "select" | "rollback";
     }
-  | { readonly type: "connection"; readonly event: AcpConnectionPreparationEvent }
+  | { readonly type: "connection"; readonly event: RuntimePreparationEvent }
   | { readonly type: "stopRequested"; readonly count: number }
   | { readonly type: "failure"; readonly error: string };
 

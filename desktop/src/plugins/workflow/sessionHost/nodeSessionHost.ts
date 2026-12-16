@@ -26,7 +26,7 @@
  */
 import { pluginMessage, type MessageDisplay } from "../../../shared/messageDisplay.ts";
 import { createLogger, type Logger } from "../../../shared/logging/logger.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { PluginSessionOptions, SessionTarget, SessionTurnEvent } from "../../project/service.ts";
 import type {
   HostRequestFrame,
@@ -53,7 +53,7 @@ export interface NodeSessionPort {
   cancel(target: SessionTarget): void;
   isRunning(target: SessionTarget): boolean;
   watchTurns(target: SessionTarget, listener: (event: SessionTurnEvent) => void): () => void;
-  watchEvents(target: SessionTarget, listener: (event: AcpSessionEvent) => void): () => void;
+  watchEvents(target: SessionTarget, listener: (event: SessionEvent) => void): () => void;
 }
 
 /** 报给引擎的会话状态（引擎 session_host.rs `SessionState` 的线格式）。 */

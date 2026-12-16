@@ -31,7 +31,7 @@ import { useRegisteredSnapshot } from "../../../../shared/state/useRegisteredSna
 import { useWindowDisplayed } from "../../../workbench/service.ts";
 import type { ProjectService, ProjectWorkspace } from "../../service.ts";
 import { useSessionCommands } from "./useSessionCommands.ts";
-import type { ContentBlock } from "../../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import { ElicitationDock } from "../../interactions/ui/ElicitationModal.tsx";
 import { ArchiveNotice } from "../../ui/ArchiveNotice.tsx";
 import { ReconnectButton } from "./ReconnectButton.tsx";

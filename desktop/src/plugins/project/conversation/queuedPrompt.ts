@@ -1,5 +1,5 @@
 import type { ConversationViewState, QueuedPrompt } from "./types.ts";
-import type { ContentBlock } from "../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../contracts/agent/session.ts";
 
 export function isSteerOutboxEntry(prompt: QueuedPrompt): prompt is Exclude<QueuedPrompt, string> & { steerDelivery: "pending" | "unknown" } {
   return typeof prompt !== "string" && prompt.steerDelivery !== undefined;

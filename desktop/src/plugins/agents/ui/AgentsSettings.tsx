@@ -1,4 +1,5 @@
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import { redactText } from "../../../shared/logging/logPrivacy.ts";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import type { AgentSwitchGuard, AgentSwitchWork } from "../service.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
@@ -22,14 +23,26 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentProbeResult } from "../probe/types.ts";
 import { useStore } from "zustand";
 import type { ProjectService } from "../../project/service.ts";
+import type { AgentRuntimeSwitch } from "../../project/types.ts";
 import {
   deriveProtocolChecks,
   probeSummary,
   type CheckStatus,
 } from "./protocolChecks.ts";
 import type { AgentsService } from "../service.ts";
-import type { ConnectionTestResult } from "../types.ts";
-import { ActionButton, Badge, btnSecondary, RadioDot, Spinner, ToggleSwitch } from "../../../shared/ui/controls";
+import type {
+  AgentExecutableConfiguration,
+  AgentRuntimeMode,
+  ConnectionTestResult,
+} from "../types.ts";
+import {
+  ActionButton,
+  Badge,
+  btnSecondary,
+  RadioDot,
+  Spinner,
+  ToggleSwitch,
+} from "../../../shared/ui/controls";
 
 /** 路径 / 命令类输入（与设置页共用视觉）。 */
 const textInputClass = `${settingsInputClass} font-mono`;
@@ -68,14 +81,17 @@ function ProbeSummaryBadge({ result }: { readonly result: AgentProbeResult }) {
 
 /** 列表行数据（三来源统一形状）。 */
 interface AgentRow {
+  /** 只有界面状态按行区分。会话、草稿、历史仍使用原 Agent 身份。 */
   readonly key: string;
+  readonly agentId: string;
+  readonly mode?: AgentRuntimeMode;
+  readonly configuration?: AgentExecutableConfiguration;
   readonly name: string;
   readonly source: "内置" | "本机发现" | "自定义";
   readonly tone: "ok" | "info" | "neutral";
   readonly command: string;
   readonly removable: boolean;
 }
-
 
 /** 会话 Agent 列表卡：切换 + 自检 + 自定义管理 + 本机扫描。 */
 interface AgentsSettingsProps {
@@ -84,6 +100,7 @@ interface AgentsSettingsProps {
   readonly switchAgent: (
     agentId: string,
     onRetrySuccess?: () => void,
+    runtime?: AgentRuntimeSwitch,
   ) => Promise<void>;
   /** 切换前要先停下进行中工作的插件给的闸（未装配时没有）。 */
   readonly switchGuard?: AgentSwitchGuard;
@@ -115,7 +132,9 @@ function AgentListCard({
   );
   // 切换闸：弹窗打开时才查（引擎真相，含其他项目）；查询失败按无运行处理，
   // 不因探查故障堵死切换。
-  const [activeWork, setActiveWork] = useState<readonly AgentSwitchWork[] | null>(null);
+  const [activeWork, setActiveWork] = useState<
+    readonly AgentSwitchWork[] | null
+  >(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [commandDraft, setCommandDraft] = useState("");
@@ -129,6 +148,7 @@ function AgentListCard({
   >({});
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testStep, setTestStep] = useState("");
+  const testRequest = useRef(0);
 
   const phase = useStore(service.probeState, (state) => state.phase);
   const isDiagnosticBusy = useStore(
@@ -147,21 +167,40 @@ function AgentListCard({
 
   useEffect(() => {
     void service.scan();
+    return () => {
+      testRequest.current++;
+    };
   }, [service]);
 
   const rows: readonly AgentRow[] = useMemo(
     () => [
-      ...builtins.map((adapter) => ({
-        key: adapter.id,
-        name: adapter.displayName,
-        source: "内置" as const,
-        tone: "ok" as const,
-        command: service.buildLaunch(adapter, toolPaths, null)
-          .command.join(" "),
-        removable: false,
-      })),
+      ...builtins.flatMap((adapter): AgentRow[] => {
+        const agentId = adapter.id;
+        const configuration = service.executableConfiguration(agentId);
+        const row: AgentRow = {
+          key: agentId,
+          agentId,
+          name: adapter.displayName,
+          source: "内置",
+          tone: "ok",
+          command: service
+            .buildLaunch(adapter, toolPaths, null)
+            .command.join(" "),
+          configuration,
+          removable: false,
+        };
+        if (!configuration?.runtime) return [row];
+        return (["acp", "sdk"] as const).map((mode) => ({
+          ...row,
+          key: `${agentId}:${mode}`,
+          mode,
+          name: `${adapter.displayName} · ${mode.toUpperCase()}`,
+          configuration: service.executableConfiguration(agentId, mode),
+        }));
+      }),
       ...settings.discoveredAgents.map((item) => ({
         key: item.id,
+        agentId: item.id,
         name: item.name,
         source: "本机发现" as const,
         tone: "info" as const,
@@ -173,6 +212,7 @@ function AgentListCard({
       })),
       ...settings.agents.map((item) => ({
         key: item.id,
+        agentId: item.id,
         name: item.name,
         source: "自定义" as const,
         tone: "neutral" as const,
@@ -204,7 +244,12 @@ function AgentListCard({
     const error =
       editingId === null
         ? service.addCustomAgent(nameDraft, commandText, supportsCustomAnswers)
-        : service.updateCustomAgent(editingId, nameDraft, commandText, supportsCustomAnswers);
+        : service.updateCustomAgent(
+            editingId,
+            nameDraft,
+            commandText,
+            supportsCustomAnswers,
+          );
     setAddError(error);
     if (error === null) {
       if (editingId !== null) {
@@ -222,28 +267,77 @@ function AgentListCard({
     }
   };
 
-  const testConnection = async (agentId: string): Promise<void> => {
-    setTestingId(agentId);
+  const testConnection = async (row: AgentRow): Promise<boolean> => {
+    const { agentId, key, mode, configuration } = row;
+    const request = ++testRequest.current;
+    setTestingId(key);
+    setTestStep(mode === "sdk" ? "检测 SDK" : "测试连接");
     setConnectionResults((previous) => {
       const next = { ...previous };
-      delete next[agentId];
+      delete next[key];
       return next;
     });
+    let result: ConnectionTestResult;
     try {
-      const result = await service.testConnection(
-        agentId,
-        toolPaths,
-        setTestStep,
-      );
-      setConnectionResults((previous) => ({ ...previous, [agentId]: result }));
+      const adapter = service.resolve(agentId, mode);
+      if (!adapter || !service.probeRuntime)
+        throw new Error("当前环境没有可用的探测服务");
+      const report =
+        mode === "sdk"
+          ? await service.probeRuntime(adapter, toolPaths, mode)
+          : await service.probeRuntime(
+              adapter,
+              toolPaths,
+              mode ?? "acp",
+              setTestStep,
+            );
+      result =
+        typeof report === "string"
+          ? {
+              ok: true,
+              message: `SDK 本机服务与认证通过${report ? " · " + redactText(report) : ""}，未验证模型调用`,
+              stderr: "",
+            }
+          : report;
     } catch (error) {
-      setConnectionResults((previous) => ({
-        ...previous,
-        [agentId]: { ok: false, message: String(error), stderr: "" },
-      }));
+      result = {
+        ok: false,
+        message: redactText(
+          error instanceof Error ? error.message : String(error),
+        ),
+        stderr: "",
+      };
     } finally {
-      setTestingId(null);
+      if (request === testRequest.current) setTestingId(null);
     }
+    if (request !== testRequest.current) return false;
+    const current = service.executableConfiguration(agentId, mode);
+    if (
+      current?.value !== configuration?.value ||
+      current?.runtime?.value !== configuration?.runtime?.value
+    )
+      return false;
+    setConnectionResults((previous) => ({ ...previous, [key]: result }));
+    return result.ok;
+  };
+
+  const requestSwitch = async (row: AgentRow) => {
+    const { mode, configuration } = row;
+    const needsTest =
+      mode === "sdk" ||
+      (mode === "acp" &&
+        (configuration?.runtime?.value !== mode ||
+          configuration.appliedValue !== configuration.value));
+    setSwitchError(null);
+    if (needsTest && !(await testConnection(row))) return;
+    setRemoveAfterSwitch(null);
+    setSwitchTarget(row);
+    setActiveWork(null);
+    if (switchGuard)
+      void switchGuard
+        .activeWork()
+        .then(setActiveWork)
+        .catch(() => setActiveWork([]));
   };
 
   return (
@@ -254,8 +348,8 @@ function AgentListCard({
       <div className="border-b border-line px-0 py-3">
         <p className="text-ui-base font-medium text-ink">会话 Agent</p>
         <p className="mt-0.5 text-xs leading-relaxed text-ink-faint">
-          切换 Agent 将停止当前任务并暂停消息队列。测试连接只检查启动和 ACP
-          握手，不发送对话。
+          切换运行方式前请先结束当前任务。所有 CodeAgent
+          会话都使用选中的运行方式。
         </p>
         {workspacePath === null ? (
           <p role="alert" className="mt-1 text-xs text-warn-ink">
@@ -285,16 +379,29 @@ function AgentListCard({
           onConfirm={() => {
             const request = ++switchRequest.current;
             const removeId = removeAfterSwitch;
-            const target = switchTarget.key;
+            const { agentId: target, mode, configuration } = switchTarget;
+            const preference = configuration?.runtime;
+            const runtime: AgentRuntimeSwitch | undefined =
+              mode && preference
+                ? {
+                    runtimeId: mode,
+                    isCurrent: () =>
+                      service.executableConfiguration(target, mode)?.value ===
+                      configuration.value,
+                    commit: () => preference.save(mode),
+                  }
+                : undefined;
             setSwitchBusy(true);
             setSwitchError(null);
             setSwitchTarget(null);
             setRemoveAfterSwitch(null);
             setActiveWork(null);
             // 该回调只用于失败后的重试，首次成功在下面处理。
-            void (removeId
-              ? switchAgent(target, () => service.removeCustomAgent(removeId))
-              : switchAgent(target))
+            void (
+              removeId
+                ? switchAgent(target, () => service.removeCustomAgent(removeId))
+                : switchAgent(target, undefined, runtime)
+            )
               .then(() => {
                 if (request !== switchRequest.current) return;
                 if (removeId) service.removeCustomAgent(removeId);
@@ -302,7 +409,9 @@ function AgentListCard({
               .catch((error: unknown) => {
                 if (request === switchRequest.current)
                   setSwitchError(
-                    error instanceof Error ? error.message : String(error),
+                    redactText(
+                      error instanceof Error ? error.message : String(error),
+                    ),
                   );
               })
               .finally(() => {
@@ -311,7 +420,9 @@ function AgentListCard({
           }}
         >
           <p>
-            当前任务将停止，消息队列将暂停。已保存的历史会话会保留，未完成消息不会自动重发。
+            {switchTarget.mode
+              ? "将核验已有会话。运行中的任务会阻止切换，未完成消息不会自动重发。"
+              : "当前任务将停止，消息队列将暂停。已保存的历史会话会保留，未完成消息不会自动重发。"}
           </p>
           {switchGuard && activeWork !== null && activeWork.length > 0 ? (
             <p>{switchGuard.describe(activeWork)}</p>
@@ -324,10 +435,16 @@ function AgentListCard({
         </ConfirmationDialog>
       ) : null}
       {rows.map((row) => {
-        const configuration = service.executableConfiguration(row.key);
-        const isSelected = activeAgentId === row.key;
-        const isProbingThis = phase === "probing" && probingAgentId === row.key;
-        const probeResult = resultsByAgent[row.key];
+        const { agentId, mode, configuration } = row;
+        const isSdk = mode === "sdk";
+        const isSelected =
+          activeAgentId === agentId &&
+          (!mode || configuration?.runtime?.value === mode);
+        const isProbingThis = phase === "probing" && probingAgentId === agentId;
+        const probeResult = resultsByAgent[agentId];
+        const hasPendingPath =
+          configuration?.appliedValue !== undefined &&
+          configuration.appliedValue !== configuration.value;
         return (
           <div
             key={row.key}
@@ -338,17 +455,11 @@ function AgentListCard({
               layout="compound"
               type="button"
               aria-pressed={isSelected}
-              onClick={() => {
-                setRemoveAfterSwitch(null);
-                setSwitchError(null);
-                setSwitchTarget(row);
-                setActiveWork(null);
-                if (switchGuard)
-                  void switchGuard
-                    .activeWork()
-                    .then(setActiveWork)
-                    .catch(() => setActiveWork([]));
-              }}
+              disabled={
+                testingId !== null ||
+                (!!mode && (isDiagnosticBusy || phase === "probing"))
+              }
+              onClick={() => void requestSwitch(row)}
               className={`flex min-h-9 min-w-0 flex-1 basis-44 flex-wrap items-center gap-2.5 rounded-control px-1.5 py-1 text-left transition-colors hover:bg-raised/60`}
             >
               <RadioDot checked={isSelected} appearance="neutral" />
@@ -357,9 +468,10 @@ function AgentListCard({
               </span>
               <Badge tone={row.tone}>{row.source}</Badge>
               {isSelected ? <Badge tone="ok">当前使用</Badge> : null}
+              {hasPendingPath && <Badge tone="neutral">路径待应用</Badge>}
             </NavigationRow>
             <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-              {isProbingThis ? (
+              {isSdk ? null : isProbingThis ? (
                 <span className="flex shrink-0 items-center gap-1.5 text-xs text-ink-faint">
                   <Spinner className="ui-icon-12" />
                   {step ?? "进行中"}
@@ -376,61 +488,70 @@ function AgentListCard({
                   testingId !== null || isDiagnosticBusy || phase === "probing"
                 }
                 onClick={() => {
-                  void testConnection(row.key);
+                  void testConnection(row);
                 }}
                 className="shrink-0 px-3 py-1.5 text-sm"
               >
-                {testingId === row.key ? `${testStep}…` : "测试连接"}
+                {testingId === row.key
+                  ? `${testStep}…`
+                  : isSdk
+                    ? "检测 SDK"
+                    : "测试连接"}
               </ActionButton>
-              <ActionButton
-                tone="secondary"
-                type="button"
-                disabled={
-                  phase === "probing" ||
-                  isDiagnosticBusy ||
-                  testingId !== null ||
-                  workspacePath === null
-                }
-                onClick={() => {
-                  if (workspacePath !== null)
-                    probeAgent(
-                      service,
-                      row.key,
-                      "safe",
-                      workspacePath,
-                      toolPaths,
-                    );
-                }}
-                className="shrink-0 px-3 py-1.5 text-sm"
-              >
-                协议自检
-              </ActionButton>
-              <ActionButton
-                tone="secondary"
-                type="button"
-                disabled={
-                  phase === "probing" ||
-                  isDiagnosticBusy ||
-                  testingId !== null ||
-                  workspacePath === null
-                }
-                data-hint="两轮真实对话（轮 1 轻量回复；轮 2 列目录 + 跑命令，触发思考/工具/计划/审批）——消耗两次模型调用"
-                onClick={() => {
-                  if (workspacePath !== null)
-                    probeAgent(
-                      service,
-                      row.key,
-                      "deep",
-                      workspacePath,
-                      toolPaths,
-                    );
-                }}
-                className="shrink-0 px-3 py-1.5 text-sm"
-              >
-                深度探查
-              </ActionButton>
+              {!isSdk && (
+                <>
+                  <ActionButton
+                    tone="secondary"
+                    type="button"
+                    disabled={
+                      phase === "probing" ||
+                      isDiagnosticBusy ||
+                      testingId !== null ||
+                      workspacePath === null
+                    }
+                    onClick={() => {
+                      if (workspacePath !== null)
+                        probeAgent(
+                          service,
+                          agentId,
+                          "safe",
+                          workspacePath,
+                          toolPaths,
+                        );
+                    }}
+                    className="shrink-0 px-3 py-1.5 text-sm"
+                  >
+                    协议自检
+                  </ActionButton>
+                  <ActionButton
+                    tone="secondary"
+                    type="button"
+                    disabled={
+                      phase === "probing" ||
+                      isDiagnosticBusy ||
+                      testingId !== null ||
+                      workspacePath === null
+                    }
+                    data-hint="两轮真实对话（轮 1 轻量回复；轮 2 列目录 + 跑命令，触发思考/工具/计划/审批）——消耗两次模型调用"
+                    onClick={() => {
+                      if (workspacePath !== null)
+                        probeAgent(
+                          service,
+                          agentId,
+                          "deep",
+                          workspacePath,
+                          toolPaths,
+                        );
+                    }}
+                    className="shrink-0 px-3 py-1.5 text-sm"
+                  >
+                    深度探查
+                  </ActionButton>
+                </>
+              )}
               {!row.removable && (
-                <IconButton iconSize="dialog"
+                <IconButton
+                  iconSize="dialog"
                   type="button"
                   aria-label={`编辑 ${row.name}`}
                   data-hint="编辑"
@@ -447,18 +568,23 @@ function AgentListCard({
               )}
               {row.removable ? (
                 <>
-                  <IconButton iconSize="dialog"
+                  <IconButton
+                    iconSize="dialog"
                     type="button"
                     aria-label={`编辑 ${row.name}`}
                     data-hint="编辑"
                     disabled={testingId === row.key}
                     onClick={() => {
-                      const entry = settings.agents.find((item) => item.id === row.key);
+                      const entry = settings.agents.find(
+                        (item) => item.id === row.key,
+                      );
                       if (!entry) return;
                       setEditingId(entry.id);
                       setNameDraft(entry.name);
                       setCommandDraft(entry.command[0] ?? "");
-                      setSupportsCustomAnswers(entry.supportsCustomAnswers === true);
+                      setSupportsCustomAnswers(
+                        entry.supportsCustomAnswers === true,
+                      );
                       setArgsDraft(
                         entry.command
                           .slice(1)
@@ -480,7 +606,7 @@ function AgentListCard({
                         setSwitchError(null);
                         setSwitchTarget(
                           rows.find(
-                            (item) => item.key === builtins[0]?.id,
+                            (item) => item.agentId === builtins[0]?.id,
                           ) ?? null,
                         );
                       } else service.removeCustomAgent(row.key);
@@ -497,6 +623,12 @@ function AgentListCard({
                 hidden={expandedAgent !== row.key}
                 className="grid w-full grid-cols-1 items-center gap-2 rounded-control bg-raised/40 p-3 @min-[560px]/settings:grid-cols-[auto_minmax(0,1fr)_auto]"
               >
+                {isSdk && (
+                  <p className="text-ui-caption leading-relaxed text-ink-faint @min-[560px]/settings:col-span-3">
+                    检测或切换时会自动连接或启动本机服务。也可填写 .bat、.exe
+                    路径或安装目录。SDK 暂不支持远程项目、关联目录和会话级 MCP。
+                  </p>
+                )}
                 <label
                   htmlFor={`agent-path-${row.key}`}
                   className="shrink-0 text-xs text-ink-faint"
@@ -506,8 +638,12 @@ function AgentListCard({
                 <input
                   id={`agent-path-${row.key}`}
                   value={configuration.value}
-                  disabled={testingId === row.key}
+                  disabled={switchBusy || (!mode && testingId === row.key)}
                   onChange={(event) => {
+                    if (testingId === row.key) {
+                      testRequest.current++;
+                      setTestingId(null);
+                    }
                     configuration.setValue(event.currentTarget.value);
                     setConnectionResults((previous) => {
                       const next = { ...previous };
@@ -518,22 +654,28 @@ function AgentListCard({
                   placeholder={configuration.placeholder}
                   className={textInputClass}
                 />
-                <ActionButton
-                  tone="secondary"
-                  type="button"
-                  disabled={configuration.probing || testingId === row.key}
-                  onClick={() => {
-                    setConnectionResults((previous) => {
-                      const next = { ...previous };
-                      delete next[row.key];
-                      return next;
-                    });
-                    void configuration.probe();
-                  }}
-                  className="shrink-0 px-3 py-1.5 text-sm"
-                >
-                  {configuration.probing ? "检测中…" : "重新检测路径"}
-                </ActionButton>
+                {!isSdk && (
+                  <ActionButton
+                    tone="secondary"
+                    type="button"
+                    disabled={
+                      switchBusy ||
+                      configuration.probing ||
+                      testingId === row.key
+                    }
+                    onClick={() => {
+                      setConnectionResults((previous) => {
+                        const next = { ...previous };
+                        delete next[row.key];
+                        return next;
+                      });
+                      void configuration.probe();
+                    }}
+                    className="shrink-0 px-3 py-1.5 text-sm"
+                  >
+                    {configuration.probing ? "检测中…" : "重新检测路径"}
+                  </ActionButton>
+                )}
                 {configuration.detectedPath ? (
                   <div className="flex min-w-0 items-center gap-2 @min-[560px]/settings:col-span-3">
                     <p
@@ -548,7 +690,9 @@ function AgentListCard({
                         tone="secondary"
                         type="button"
                         disabled={
-                          testingId === row.key || configuration.probing
+                          switchBusy ||
+                          testingId === row.key ||
+                          configuration.probing
                         }
                         className="shrink-0 px-3 py-1.5 text-sm"
                         onClick={() => {
@@ -573,18 +717,22 @@ function AgentListCard({
                     {configuration.error}
                   </p>
                 ) : null}
-                {isSelected ? (
+                {isSelected || mode ? (
                   <ActionButton
                     tone="secondary"
                     type="button"
-                    className="px-3 py-1.5 text-sm"
-                    onClick={() => {
-                      setRemoveAfterSwitch(null);
-                      setSwitchError(null);
-                      setSwitchTarget(row);
-                    }}
+                    disabled={
+                      switchBusy ||
+                      testingId !== null ||
+                      isDiagnosticBusy ||
+                      phase === "probing"
+                    }
+                    className="justify-self-start px-3 py-1.5 text-sm @min-[560px]/settings:col-span-3"
+                    onClick={() => void requestSwitch(row)}
                   >
-                    应用到当前连接
+                    {isSelected
+                      ? "应用到当前连接"
+                      : `切换到 ${mode?.toUpperCase()}`}
                   </ActionButton>
                 ) : null}
               </div>

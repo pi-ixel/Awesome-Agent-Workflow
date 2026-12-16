@@ -68,7 +68,22 @@ async function fixture(failure: Failure) {
       vi.spyOn(host, "snapshot").mockRejectedValue(
         new Error("SESSION_NOT_FOUND"),
       );
-      vi.spyOn(host, "beginWork").mockResolvedValue(null);
+      vi.spyOn(host, "beginWork").mockImplementation((sessionId) =>
+        Promise.resolve(
+          failure === "empty"
+            ? null
+            : {
+                browserId: "browser-test",
+                windowId: "main",
+                workspaceId: "/browser-isolation",
+                sessionId,
+                generation: 1,
+                agentActive: true,
+                manualTakeover: false,
+                tabs: [],
+              },
+        ),
+      );
       vi.spyOn(host, "cancelWork").mockResolvedValue([]);
       vi.spyOn(host, "closeSession").mockResolvedValue([]);
       const error = new Error(`browser-${failure}-failed`);
@@ -264,4 +279,41 @@ it("存在就绪浏览器标签页时，普通消息不再自动附加浏览器�
     .filter((wire) => wire.method === "session/prompt")
     .at(-1)?.params?.prompt;
   expect(prompt).toEqual([{ type: "text", text: "再检查页面" }]);
+});
+
+it("新轮次确认没有浏览器空间后，不串行查询页面和工具状态；下一轮重新确认", async () => {
+  const { project, host } = await fixture("empty");
+  const path = "/browser-isolation";
+  await project.sessions.openSession(path, { forceNew: true });
+  const store = mutableProjectForeground(project).session;
+  const { agentKey, activeSessionId: sessionId } = store.getState();
+  if (!agentKey || !sessionId) throw new Error("会话未打开");
+  const target = { workspacePath: path, agentKey, sessionId };
+  const start = vi.spyOn(host, "beginWork");
+  const snapshot = vi.spyOn(host, "snapshot");
+  const registration = vi.spyOn(host, "mcpRegistration");
+  const reads = [
+    vi.spyOn(host, "agentControlEnabled"),
+    vi.spyOn(host, "mcpStatus"),
+    registration,
+    snapshot,
+  ];
+  for (const read of reads) read.mockClear();
+  expect(project.conversation.send(target, "没有页面")).toBe(true);
+  await vi.waitFor(() => expect(store.getState().isAgentRunning).toBe(false));
+  expect(start).toHaveBeenCalledWith(sessionId);
+  for (const read of reads) expect(read).not.toHaveBeenCalled();
+  start.mockResolvedValue({
+    browserId: "browser-test",
+    windowId: "main",
+    workspaceId: path,
+    sessionId,
+    generation: 1,
+    agentActive: true,
+    manualTakeover: false,
+    tabs: [],
+  });
+  expect(project.conversation.send(target, "新开浏览器")).toBe(true);
+  await vi.waitFor(() => expect(snapshot).toHaveBeenCalledWith(sessionId));
+  expect(registration).toHaveBeenCalledWith(sessionId);
 });

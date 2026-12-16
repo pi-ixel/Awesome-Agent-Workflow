@@ -372,7 +372,7 @@ describe("项目树 → 项目总览", () => {
     const primary = "D:/dev/new-project";
     const library = "D:/dev/shared-library";
     const docs = "D:/dev/docs";
-    const single = services.project.projects.registerProject(primary, {
+    const single = services.project.projects.registerProject("D:/dev/separate", {
       name: "独立项目",
       relatedPaths: [],
     });

@@ -66,11 +66,20 @@ fn desktop_presentation_routes_share_the_agent_persistence_transaction() {
         .skip_while(|arm| !arm.contains("path.starts_with(\"/media/insert/\")"))
         .filter_map(|arm| {
             let (_, handler) = arm.split_once("let result = ")?;
-            let (handler, _) = handler.split_once("reply(result)?")?;
-            Some(handler)
+            // 普通响应与直接序列化的文稿响应都必须先走同一写入事务。
+            let end = handler.find("reply(result)?")
+                .or_else(|| handler.find("match result {"))?;
+            Some(&handler[..end])
         })
         .collect::<Vec<_>>();
     assert!(writes.len() >= 8);
+    assert!(writes.iter().any(|handler| handler.contains("dispatch_with_state(draft, v, human, state_metadata)")));
+    let storage = include_str!("draft.rs");
+    let checkpoint = storage.split_once("pub fn checkpoint(").unwrap().1;
+    let (_, buffered) = checkpoint.split_once("serde_json::to_writer(&mut writer, &data)?").unwrap();
+    let (_, flushed) = buffered.split_once("writer.flush()?").unwrap();
+    let (_, synced) = flushed.split_once("tmp.as_file().sync_all()?;").unwrap();
+    assert!(synced.trim_start().starts_with("tmp.persist(path)?"));
     assert!(
         writes
             .iter()
@@ -78,6 +87,24 @@ fn desktop_presentation_routes_share_the_agent_persistence_transaction() {
         "all draft command and binary upload handlers must use the same persistence boundary"
     );
     assert!(!service.contains(".checkpoint(&checkpoint)"));
+}
+
+#[test]
+fn only_static_editor_can_load_before_recovery() {
+    let service = include_str!("main.rs").split_once("fn serve(").unwrap().1;
+    let (shell, after_recovery) = service.split_once("worker.join()").unwrap();
+    assert!(shell.contains(".try_lock()"));
+    let load = shell.split_once("let load = move ||").unwrap().1;
+    assert!(load.contains("Draft::open(&target)?"));
+    assert!(load.contains("draft.path == target"));
+    assert!(load.contains(".spawn(load)?"));
+    assert!(shell.contains("conflicts.recover_on_open(&mut draft)?"));
+    assert!(shell.contains("editor_page(read_only"));
+    assert!(!shell.contains("apply_draft_write("));
+    assert!(!shell.contains("dispatch("));
+    let (guard, _) = after_recovery.split_once("editing.retain_live_turns").unwrap();
+    assert!(guard.contains("草稿恢复失败"));
+    assert!(guard.contains("continue;"));
 }
 
 #[test]

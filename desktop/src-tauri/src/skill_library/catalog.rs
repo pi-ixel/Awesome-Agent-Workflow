@@ -31,9 +31,14 @@ fn directories(projects: &[PathBuf]) -> impl Iterator<Item = &Path> {
         .filter(|p| p.is_absolute() && p.is_dir())
 }
 fn codeagent(loc: &Locations, query: &Query, result: &mut Catalog) -> Result<()> {
+    let config = loc.codeagent.as_deref().map_err(error)?;
     for base in std::iter::once(None).chain(directories(&query.projects).map(Some)) {
         for dir in [".cac", ".agents", ".claude"] {
-            let path = base.unwrap_or(&loc.home).join(dir).join("skills");
+            let path = if base.is_none() && dir == ".cac" {
+                config.join("skills")
+            } else {
+                base.unwrap_or(&loc.home).join(dir).join("skills")
+            };
             result.sources.push(source(
                 path,
                 dir,
@@ -63,7 +68,7 @@ fn codeagent(loc: &Locations, query: &Query, result: &mut Catalog) -> Result<()>
         }
         Ok(())
     }
-    packages(&loc.home.join(".cac/plugins/cache"), 0, &mut result.sources)
+    packages(&config.join("plugins/cache"), 0, &mut result.sources)
 }
 
 fn icode(loc: &Locations, query: &Query, result: &mut Catalog) -> Result<()> {

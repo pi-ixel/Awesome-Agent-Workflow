@@ -41,8 +41,8 @@ import type {
   AgentQuestionResult,
   PermissionOption,
   PermissionOptionKind,
-} from "../../acpRuntime/types.ts";
-import type { RequestPermissionOutcome } from "../../../contracts/acp/protocol.ts";
+} from "../../agentRuntime/types.ts";
+import type { RequestPermissionOutcome } from "../../../contracts/agent/session.ts";
 
 
 /**

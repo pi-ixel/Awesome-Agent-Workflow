@@ -5,6 +5,28 @@
     content="width=device-width,initial-scale=1"
   />
   <title>演示文稿 · AAW</title>
+  <script>
+    // 下载和编译编辑器脚本时提前发出同一条首屏读取，首轮轮询直接消费结果。
+    const token = location.hash.slice(1);
+    const headers = {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    };
+    const editorLease = new URLSearchParams(location.search).get("editor");
+    async function cmd(data, signal) {
+      const r = await fetch("/cmd", {
+        method: "POST",
+        headers,
+        signal,
+        body: JSON.stringify(data),
+      });
+      const v = await r.json();
+      if (!r.ok) throw Error(v.error || "请求失败");
+      return v;
+    }
+    let openingRead = cmd({ op: "get", editorLease });
+    openingRead.catch(() => {}); // 报错由下方 poll 统一呈现。
+  </script>
   <style>
     :root {
       color-scheme: light;
@@ -22,6 +44,8 @@
       --editor-control-line: #ccc;
       --editor-hover: #f2f2f2;
       --editor-selected: #e7edf7;
+      --editor-table-outline: #3788f6;
+      --editor-table-selection: color-mix(in srgb, var(--editor-table-outline) 38%, transparent);
       --editor-focus: #416b9b;
       --editor-danger: #8b2f22;
       --editor-radius-control: 8px;
@@ -44,6 +68,10 @@
         14px "Segoe UI",
         "Microsoft YaHei",
         sans-serif;
+    }
+    /* 脚本到达前先不排版旧工具栏和属性页，避免整棵编辑器在挂载时重复布局。 */
+    main[inert]:not([data-mounted]) {
+      display: none;
     }
     main {
       height: 100dvh;
@@ -730,7 +758,7 @@
     #inspectorBody > :not(section) { margin-inline: 12px; }
     #inspectorSections :is(fieldset, input, select) { min-width: 0; max-width: 100%; }
     #inspectorSections fieldset { margin: 6px 0; }
-    #paintEditor { --paint-control-width: min(118px, 50%); }
+    #paintEditor, .object-effects, #tableEditor { --paint-control-width: min(118px, 50%); }
     .inspector-paint-section + .inspector-paint-section { margin-top: 18px; }
     .inspector-paint-section > summary { padding: 3px 0 6px; cursor: pointer; }
     details > summary::marker { content: ""; }
@@ -742,6 +770,35 @@
       border: 0;
       padding: 0;
     }
+    .object-effects { grid-template-columns: minmax(0,1fr); width: 100%; display: grid; gap: 6px; min-width: 0; }
+    .object-effects details { min-width: 0; padding-block: 4px; }
+    .object-effects summary { display: flex; align-items: center; line-height: 28px; cursor: pointer; }
+    #inspectorSections .object-effects button { margin: 0; }
+    .object-effects .effect-dial {
+      width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--editor-control-line);
+      display: grid; place-items: center; touch-action: none; justify-self: end; cursor: crosshair;
+    }
+    .effect-dial::before {
+      content: ""; width: 6px; height: 6px; background: var(--editor-ink);
+      border-radius: 50%; transform: rotate(var(--dial-angle)) translateX(9px);
+    }
+    #inspectorSections .object-effects summary .effect-reset { margin-inline-start: auto; min-height: 24px; color: var(--editor-muted); }
+    .object-effects .effect-reset { background: transparent; border-color: transparent; }
+    .object-effects .effect-reset:hover { background: var(--editor-hover); }
+    .object-effects .effect-gallery { display: flex; gap: 4px; padding-block: 5px; }
+    .object-effects .effect-gallery button {
+      display: grid; place-items: center; flex: 1; min-width: 0; height: 34px; padding: 0;
+      border: 1px solid var(--editor-line); overflow: hidden; container-type: inline-size;
+    }
+    .effect-gallery .effect-sample { width: 46%; height: 14px; background: var(--editor-focus); }
+    .object-effects .inspector-swatch[data-empty]::after {
+      content: attr(data-empty); position: absolute; inset: 1px 28px 1px 1px; pointer-events: none;
+      background: var(--editor-panel); text-align: center; line-height: 26px;
+    }
+    #inspectorSections .object-effects .inspector-transparency {
+      grid-template-columns: auto minmax(18px, 1fr) minmax(78px, 31%);
+    }
+    #inspectorSections .object-effects input[type=checkbox] { width: 16px; justify-self: end; accent-color: var(--editor-focus); }
     .inspector-paint-type { display: grid; gap: 2px; margin-bottom: 2px; }
     #inspectorSections .inspector-paint-type label {
       display: flex;
@@ -925,8 +982,42 @@
       .format-sample.line { width: clamp(48px, 12vw, 112px); height: 18px; color: var(--editor-ink); }
       main .format-picker .shape-gallery-icon { width: 22px; height: 22px; }
     }
-    .inspector-dimensions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .inspector-dimensions input { width: 100%; }
+    #inspectorFrame .frame-options details { padding-block: 8px 14px; }
+    #inspectorFrame .frame-options summary { line-height: 28px; cursor: pointer; font-weight: 500; margin-block-end: 8px; }
+    #inspectorFrame .frame-size, #inspectorFrame .frame-position {
+      display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px 16px;
+    }
+    #inspectorFrame .frame-options label { display:flex; flex-direction:column; align-items:center; gap:5px; min-width:0; margin:0; }
+    #inspectorFrame .frame-options label:has(input[type=checkbox]) { flex-direction:row; margin-top:14px; gap:8px; }
+    #inspectorFrame .frame-options input[type=checkbox] { width:15px; height:15px; margin:0; accent-color:var(--editor-focus); }
+    #inspectorFrame .frame-position { align-items:end; margin:10px 0 16px; }
+    #inspectorFrame .frame-position label { flex-direction:column-reverse; align-items:start; color:var(--editor-muted); gap:8px; }
+    #inspectorFrame .frame-number { position:relative; width:100%; display:block; }
+    #inspectorFrame .frame-number::after {
+      content:attr(data-unit); position:absolute; inset-inline-end:22px; top:50%; transform:translateY(-50%);
+      color:var(--editor-muted); font-size:11px; pointer-events:none;
+    }
+    #inspectorFrame .frame-options :is(input[type=number],select) {
+      width:100%; height:28px; box-sizing:border-box; min-width:0; padding:3px 2px 3px 6px;
+      border:1px solid var(--editor-control-line); border-radius:var(--editor-radius-control);
+      color:var(--editor-ink); background:var(--editor-panel); text-align:left; font-size:12px;
+    }
+    #inspectorFrame .frame-number:focus-within::after { visibility:hidden; }
+    #inspectorFrame .frame-options input[type=number]::-webkit-inner-spin-button {opacity:1;}
+    #inspectorFrame .frame-options .frame-rotation { flex-direction:row; justify-content:start; gap:12px; }
+    #inspectorFrame .frame-rotation .frame-number { width:82px; }
+    #inspectorFrame button.frame-angle {
+      position:relative; height:28px; width:28px; border:1px solid var(--editor-control-line);
+      border-radius:50%; background:var(--editor-panel); transform:rotate(var(--rotation)); padding:0; touch-action:none;
+    }
+    .frame-angle::before { content:""; position:absolute; inset:calc(50% - 3px) 2px auto auto;
+      height:6px; width:6px; border-radius:50%; background:currentColor; }
+    #selectionTools .table-split[data-mixed] button:first-child::after {
+      background:repeating-linear-gradient(125deg,var(--editor-muted) 0 2px,transparent 2px 4px);
+    }
+    #selectionTools { max-width:calc(100vw - 16px); flex-wrap:wrap; }
+    #selectionTools #selectionAnnotate, #selectionTools #selectionProperties { padding:2px 5px; min-height:24px; }
+    #selectionTools .selection-dropdown::after { margin-left:2px; }
     .inspector h3 {
       font-size: 14px;
       margin: 16px 0 6px;
@@ -1206,6 +1297,18 @@
       padding-inline: 8px;
       border-top: 1px solid var(--editor-line);
     }
+    .toolbar-save :is(#homeFind,#foldRibbon) { display:grid; place-items:center; padding:4px; width:30px; height:30px; background:transparent; border:none; }
+    .toolbar-save :is(#homeFind,#foldRibbon):hover { background:var(--editor-hover); }
+    .toolbar-save svg { width:calc(16 * var(--editor-icon-unit)); height:calc(16 * var(--editor-icon-unit)); }
+    .toolbar-save #save { margin-inline-start:5px; }
+    main[data-desktop-editor]:not([data-read-only]) > nav[data-collapsed] > .toolbar-row { display:none; }
+    main[data-desktop-editor]:not([data-read-only]) nav[data-collapsed] .toolbar-tabs {
+      max-width:100%; overflow-x:auto; scrollbar-width:none; translate:none;
+    }
+    nav[data-collapsed] .toolbar-tabs button { flex-shrink:0; }
+    nav[data-collapsed] #foldRibbon svg { transform:rotate(180deg); }
+    nav[data-collapsed] .toolbar-save { grid-area:1/2; border:none; }
+    main[data-desktop-editor]:not([data-read-only]) > nav[data-collapsed] .toolbar-categories { grid-column:1; }
     .toolbar-save #info {
       margin-inline-end: 6px;
       white-space: nowrap;
@@ -1357,6 +1460,10 @@
       width: max-content;
     }
     #notice:empty { display: none; }
+    .layout:has(> #inspector:not([hidden])) > #notice {
+      right: min(var(--inspector-width), 50%);
+      max-width: min(360px, 50% - 38px);
+    }
     #selectionTools button, .toolbar-menu > button,
     .toolbar-menu :is(.ribbon-menu-item, .tool-group > button) {
       display: flex;
@@ -1611,7 +1718,7 @@
     }
     .home-history button { min-width: 28px; min-height: 25px; }
     .home-history button svg { width: 16px; height: 16px; vertical-align: middle; }
-    .home-utilities { --home-wide: 90; margin-inline-start: auto; border-inline-end: 0; }
+    .home-utilities { --home-wide: 54; margin-inline-start: auto; border-inline-end: 0; }
     .home-font-fields {
       flex: 1;
       min-width: 0;
@@ -1658,6 +1765,9 @@
       color: var(--editor-focus);
     }
     #homeFontChoices { --menu-width: min(258px, var(--editor-viewport-width) - 16px); }
+    #homeFontChoices .font-group { padding: 6px 8px; font-weight: 600; }
+    #homeFontChoices .ribbon-menu-item { display: flex; justify-content: space-between; gap: 6px; height: 32px; line-height: 1.2; overflow: hidden; white-space: nowrap; }
+    #homeFontChoices small { font-family: system-ui; opacity: .75; }
     #homeSizeChoices { --menu-width: min(96px, var(--editor-viewport-width) - 16px); }
     #homeSpacingMenu { --menu-width: min(152px, var(--editor-viewport-width) - 16px); }
     #homeSpacingDialog label, #homeCustomColorDialog label { display: block; margin-block: 8px; }
@@ -1843,8 +1953,37 @@
       margin-block: 5px;
     }
     .toolbar-menu label input { max-width: 90px; }
-    #homeFindResults { display: grid; max-height: 48vh; overflow: auto; }
-    #homeFindResults button { text-align: start; white-space: normal; }
+    #homeFindDialog {
+      position: fixed;
+      inset: var(--find-top, 48px) 10px auto auto;
+      margin: 0;
+      width: min(350px, 100vw - 20px);
+      max-height: calc(100vh - var(--find-top, 48px) - 10px);
+      box-sizing: border-box;
+      padding: 10px;
+      font-size: 12px;
+    }
+    #homeFindDialog:popover-open { display: grid; gap: 8px; }
+    #homeFindDialog .find-row { display: flex; align-items: center; gap: 4px; }
+    #homeFindDialog .find-options { flex-wrap: wrap; gap: 6px 12px; }
+    #homeFindDialog label { display: inline-flex; align-items: center; gap: 4px; }
+    #homeFindDialog input[type=checkbox] { margin: 0; accent-color: var(--editor-focus); }
+    #homeFindDialog input:not([type=checkbox]) {
+      flex: 1; min-width: 0; height: 28px; box-sizing: border-box;
+      padding: 4px 7px; font: inherit; color: inherit;
+      background: var(--editor-base); border: 1px solid var(--editor-field-line);
+      border-radius: var(--editor-radius-control);
+    }
+    #homeFindDialog button { padding: 4px 7px; min-height: 28px; white-space: nowrap; }
+    #homeFindDialog button[aria-label] {
+      display: grid; place-items: center; padding: 4px; width: 26px; border-color: transparent;
+    }
+    #homeFindDialog svg, main[data-read-only] #homeFind svg { width: 16px; height: 16px; display: block; }
+    #homeFindCount { color: var(--editor-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #homeFindStatus:empty { display: none; }
+    ::highlight(pptx-pending-color) { color: var(--pptx-pending-color); }
+    ::highlight(pptx-pending-highlight) { background-color: var(--pptx-pending-highlight); }
+    ::highlight(pptx-find) { background-color: #ffdb62; color: #161616; }
     .home-print-pages { position: fixed; left: -10000px; top: 0; width: 960px; }
     @page { size: landscape; margin: 10mm; }
     @media print {
@@ -2187,18 +2326,53 @@
       container-type: inline-size;
       isolation: isolate;
     }
-    #canvas[data-live-resize] {
+    /* 排版只使用文稿尺寸。容器决定显示倍率，不能让倍率参与断行。 */
+    @property --view-scale {
+      syntax: "<number>";
+      inherits: true;
+      initial-value: 1;
+    }
+    #canvas, .thumb {
+      container-type: inline-size;
+    }
+    #canvas {
       position: relative;
       aspect-ratio: var(--canvas-slide-ratio);
       overflow: clip;
       overflow-clip-margin: 12px;
     }
-    #canvas[data-live-resize] > .sheet {
+    :is(#canvas, .thumb) > .sheet {
       position: absolute;
       inset: 0 auto auto 0;
-      width: var(--resize-sheet-width);
+      width: var(--page-width);
+      /* 先在页面上求值，避免子元素的 cqw 改用页面自身作为参照。 */
+      --view-scale: tan(atan2(100cqw, var(--page-width)));
+      scale: var(--view-scale);
       transform-origin: top left;
-      will-change: scale;
+    }
+    #canvas:is([data-live-resize], [data-zooming]) > .sheet {
+      will-change: transform;
+    }
+    #canvas .sheet {
+      --screen-px: calc(1px / max(.001, var(--view-scale)));
+    }
+    #canvas :is(.grip, .connector-handle, .custom-point-handle) {
+      transform-origin: top left;
+      scale: calc(1 / max(.001, var(--view-scale)));
+    }
+    #canvas .transform-controls .rotate { top: calc(-26 * var(--screen-px)); }
+    #canvas [data-table-frame] :is([data-grip], .table-insert-handle) {
+      scale: calc(1 / max(.001, var(--view-scale)));
+    }
+    /* outline-width 会先取整为设备像素，放大后选框容易粗到遮挡内容。 */
+    #canvas .transform-controls {
+      outline: none;
+      box-shadow: 0 0 0 var(--screen-px) #598ad3;
+    }
+    #canvas .transform-controls.cropping { box-shadow: 0 0 0 var(--screen-px) #292929; }
+    #canvas [data-table-frame][data-whole] {
+      outline: none;
+      box-shadow: 0 0 0 calc(2 * var(--screen-px)) currentColor;
     }
     #slideshow[open] {
       position: fixed;
@@ -2221,6 +2395,7 @@
     }
     #slideshowStage {
       display: grid;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
       place-items: center;
       overflow: hidden;
       container-type: size;
@@ -2228,8 +2403,9 @@
     #slideshowFrame {
       position: relative;
       overflow: hidden;
-      width: min(100cqw, calc(100cqh * var(--slide-ratio)));
+      width: var(--page-width);
       aspect-ratio: var(--slide-ratio);
+      scale: tan(atan2(min(100cqw, 100cqh * var(--slide-ratio)), var(--page-width)));
       background: #000;
     }
     #slideshowFrame > .sheet {
@@ -2589,9 +2765,222 @@
       border-color: #13785a;
       background: #c5eddf;
     }
+    .toolbar-menu.table-style-gallery:popover-open {
+      --menu-width: min(554px, var(--editor-viewport-width) - 16px);
+      display:grid; grid-template-columns: repeat(7,minmax(0,1fr));
+      gap:4px; padding:10px; max-height:min(610px,70vh); overflow:auto;
+    }
+    .table-style-gallery > div {grid-column:1/-1; padding:4px 2px; font-weight:500;}
+    .table-style-gallery .table-gallery-reset {
+      grid-column:1/-1; position:sticky; bottom:-10px;
+      border-top:1px solid var(--editor-line); background:var(--editor-panel); padding:7px;
+    }
+    .table-stack { display:grid; grid-template-rows:repeat(2, minmax(0, 1fr)); grid-auto-flow:column; align-items:center; gap:2px 5px; font-size:12px; }
+    .table-stack label { display:flex; align-items:center; gap:4px; white-space:nowrap; }
+    .table-stack :is(button,input,select) { min-height:0; height:24px; padding:1px 5px; font:inherit; white-space:nowrap; }
+    .table-stack input[type=number] { width:5em; }
+    .table-section { gap:5px; padding-inline:8px; }
+    .table-section .table-stack button, .table-float, .table-split, .table-caret {
+      display:inline-flex; align-items:center; justify-content:center; gap:4px;
+    }
+    .table-section .table-stack button, .table-section button[aria-label="更多表格操作"] {
+      min-height:0; background:transparent; border-color:transparent; padding-inline:3px; font-size:12px;
+    }
+    .table-section .table-stack button:hover:enabled, .table-section .table-stack button:has(+ :popover-open) { background:var(--editor-hover); }
+    .table-section .table-stack svg, .table-brush-slot svg { width:16px; height:16px; flex:none; }
+    .table-section .table-flags { gap:2px; }
+    .table-section .table-flags button { justify-content:start; gap:5px; }
+    .table-section .table-flags button[aria-pressed=true]:not(:hover) { background:transparent; }
+    .table-flags button::before {
+      content:""; display:inline-grid; place-items:center; width:14px; height:14px; box-sizing:border-box;
+      border:1px solid var(--editor-control-line); background:var(--editor-panel);
+    }
+    .table-flags button[aria-pressed=true]::before {
+      content:"✓"; font: bold 11px/1 "Segoe UI Symbol", sans-serif; border-color:var(--editor-table-outline);
+      background:var(--editor-table-outline); color:white;
+    }
+    .table-section .table-history { width:26px; }
+    .table-stroke-split, .table-pen-color { position:relative; display:grid; min-width:0; }
+    .table-section .table-stroke-split { width:88px; }
+    .table-pen .table-stroke-split { flex:1; }
+    main :is(#inspector,.table-section) .table-stroke-split > button {
+      position:absolute; inset:0 18px 0 0; z-index:1; min-width:0; width:auto; height:auto;
+      padding:0; margin:0; background:transparent; border:0; border-radius:var(--editor-radius-control);
+    }
+    #inspector .table-palette.table-pen-color { display:grid; grid-template-columns:minmax(0,1fr) 28px; }
+    #inspector .table-pen-color > button:first-child {
+      background:var(--table-color); border-radius:var(--editor-radius-control) 0 0 var(--editor-radius-control);
+    }
+    #inspector .table-pen-color > button:last-of-type {
+      width:28px; min-width:0; background:var(--editor-panel); border-left:0;
+      border-radius:0 var(--editor-radius-control) var(--editor-radius-control) 0;
+    }
+    main :is(#inspector,.table-section) .table-stroke-split > button:hover:enabled,
+    main #inspector .table-pen-color > button:first-child:hover:enabled { box-shadow:inset 0 0 0 1px var(--editor-control-line); }
+    .table-section .table-strokes select {
+      width:88px; height:24px; padding-inline:5px; font-size:12px;
+      border:1px solid var(--editor-line); border-radius:var(--editor-radius-control);
+    }
+    main .table-stroke-weight.format-picker :is(option, selectedcontent) .format-option-label {
+      position:static; clip-path:none; width:auto; height:auto; flex:none;
+      white-space:nowrap; margin-right:5px;
+    }
+    main .table-strokes select.format-picker > button,
+    main #tableEditor .table-pen select.format-picker > button {
+      display:flex; min-width:0; flex:1; padding:0; width:100%;
+    }
+    main :is(.table-stroke-weight,.table-dash-picker).format-picker selectedcontent .line {
+      flex:1; min-width:12px; width:100%; height:14px;
+    }
+    main .table-stroke-weight.format-picker option .format-option-label { width:40px; }
+    main :is(.table-stroke-weight,.table-dash-picker).format-picker option::checkmark { display:none; }
+    main :is(.table-stroke-weight,.table-dash-picker).format-picker option .line {
+      flex:1; min-width:100px; height:16px;
+    }
+    main .table-dash-picker.format-picker option .line { min-width:130px; }
+    main :is(.table-stroke-weight,.table-dash-picker).format-picker::picker(select) {
+      min-width:175px; padding:6px;
+    }
+    .table-palette { display:block; min-width:0; }
+    #inspector .table-palette > button {
+      display:flex; width:100%; height:28px; padding:0; align-items:center; justify-content:end;
+      border:1px solid var(--editor-control-line); overflow:hidden;
+      background:linear-gradient(to right,var(--table-color) calc(100% - 28px),var(--editor-panel) 0);
+    }
+    .table-palette > button svg { width:16px; height:16px; margin-inline:6px; }
+    #inspector .table-palette > input[hidden] { display:none; }
+    .table-split { gap:0; }
+    .table-section .table-split > button:first-child { flex:1; justify-content:start; }
+    .table-split button:first-child { position:relative; }
+    .table-split:not(.table-edge-split) button:first-child::after {
+      content:""; position:absolute; width:16px; height:3px; bottom:1px; left:3px;
+      background:var(--table-color); box-shadow:inset 0 0 0 1px rgb(0 0 0 / 10%);
+    }
+    .table-split:not(.table-edge-split) button:first-child svg { margin-block-end:3px; }
+    .selection-dropdown::after, .table-caret::after { content:""; border:3px solid transparent; border-top-color:currentColor; border-bottom:0; }
+    .table-float { gap:2px; border-inline-start:1px solid var(--editor-line); padding-inline-start:5px; }
+    #selectionTools .table-float button { min-width:22px; min-height:24px; padding:2px 3px; gap:3px; }
+    #selectionTools .table-split .table-caret, .table-section .table-split .table-caret { min-width:14px; width:14px; padding:0; }
+    .table-measure-box {
+      display:grid; grid-template-columns:minmax(0,1fr) auto 16px; grid-template-rows:1fr 1fr;
+      align-items:center; width:98px; height:24px; overflow:hidden; box-sizing:border-box;
+      border:1px solid var(--editor-line); border-radius:var(--editor-radius-control); background:var(--editor-panel);
+    }
+    .table-measure-box:focus-within { outline:1px solid var(--editor-focus); }
+    .table-measure-box > :is(input,span) { grid-row:1/3; font-size:12px; }
+    .table-measure-box > span { grid-column:2; margin-inline-end:4px; }
+    :is(#inspector,.table-section) .table-measure-box input[type=number] {
+      grid-column:1; width:100%; min-width:0; height:100%; min-height:0; padding:0 2px; margin:0;
+      border:none; outline:none; box-shadow:none; background:transparent; text-align:end;
+    }
+    .table-measure-box input::-webkit-inner-spin-button { appearance:none; }
+    :is(#inspector,.table-section) .table-measure-box > button {
+      display:grid; place-items:center; grid-column:3; height:100%; width:100%; min-height:0; min-width:0; margin:0;
+      border:0; border-inline-start:1px solid var(--editor-line); border-radius:0; padding:0; color:var(--editor-muted);
+    }
+    .table-measure-box > button::after { content:""; border:3px solid transparent; border-bottom-color:currentColor; border-top:none; }
+    .table-measure-box > button:last-child::after { transform:rotate(180deg); }
+    #inspector .table-measure-box { width:100%; height:28px; }
+    .table-section button[data-reverse] svg, #selectionTools button[data-reverse] svg {transform:rotate(180deg)}
+    .table-font-slot { width:310px; display:flex; }
+    .table-paragraph-slot { width:238px; }
+    .table-brush-slot button { display:grid; place-items:center; gap:6px; min-height:52px; }
+    .table-brush-slot button::after { content:"格式刷"; white-space:nowrap; }
+    .table-stack input[type=color], .table-pen input[type=color] { padding:1px; width:44px; }
+    .table-gallery-strip { display:flex; width:370px; overflow:hidden; padding:3px 0; }
+    .table-gallery-strip button[data-style-id] { flex:0 0 70px; margin:0 2px; }
+    :is(.table-gallery-strip,.table-style-gallery) button[data-style-id] {
+      min-width:0; height:40px; padding:1px; border:1px solid var(--editor-line);
+      border-radius:3px; background:var(--editor-panel); justify-content:center;
+    }
+    :is(.table-gallery-strip,.table-style-gallery) button[data-style-id] canvas {
+      display:block; width:100%; max-width:66px; height:auto; pointer-events:none;
+    }
+    :is(.table-gallery-strip,.table-style-gallery) button[data-style-id]:is(:hover,:focus-visible,[aria-pressed=true]) {
+      outline:2px solid var(--editor-focus); outline-offset:-1px;
+    }
+    .table-section button.table-gallery-more {
+      min-width:20px; width:20px; height:40px; padding:0; justify-content:center;
+    }
+    .table-section button.table-gallery-more::after {
+      content:""; display:block; width:6px; height:6px; margin:-2px auto 0;
+      border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
+    }
+    .secondary-overflow .table-gallery-strip { display:none; }
+    .table-margins { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; margin:8px 0; }
+    .table-border-choices { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:2px; }
+    .table-pen-preview {
+      display:flex; align-items:center; gap:10px; min-height:30px; padding:2px 6px;
+      color:var(--editor-muted); font-size:12px; white-space:nowrap;
+    }
+    .table-pen-preview svg { width:48px; height:14px; flex:none; }
+    .toolbar-menu .table-pen-preview { border-bottom:1px solid var(--editor-line); margin-bottom:4px; }
+    .toolbar-menu .table-border-choices { grid-template-columns:1fr; gap:0; }
+    :is(#tableBordersMenu,#floatBordersMenu) .table-border-choices button:nth-child(4n+1):not(:first-child) {
+      margin-top:5px; border-top:1px solid var(--editor-line);
+    }
+    :is(#tableBordersMenu,#floatBordersMenu) .table-border-choices button[data-border-kind] {
+      justify-content:flex-start; gap:10px; padding:5px 10px; min-height:29px; white-space:nowrap;
+    }
+    #canvas[data-border-pen] .table-cell {
+      cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M2 21l1-6L17 1l5 5L8 20z' fill='white' stroke='white' stroke-width='3'/%3E%3Cpath d='M2 21l1-6L17 1l5 5L8 20zM3 15l5 5M14 4l5 5' fill='white' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") 2 21,crosshair !important;
+    }
+    #canvas[data-border-pen][data-erase] .table-cell {
+      cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M2 15L15 2l7 7L10 21H8z' fill='white' stroke='white' stroke-width='3'/%3E%3Cpath d='M2 15L15 2l7 7L10 21H8zM8 9l7 7M9 21h13' fill='white' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") 8 21,crosshair !important;
+    }
+    #canvas[data-border-pen] [data-table-frame] * { pointer-events:none !important; }
+    :is(.toolbar-menu, #tableEditor) .table-border-choices button {
+      display:flex; align-items:center; justify-content:center; padding:6px 0;
+      min-width:0; margin:0; border-color:transparent; background:transparent;
+    }
+    :is(.toolbar-menu, #tableEditor) .table-border-choices button:is([aria-pressed=true],:enabled:hover) {
+      background:var(--editor-selected);
+    }
+    .table-border-choices svg { width:18px; height:18px; flex:none; }
+    .table-pen, .table-margins label, #tableLayoutMenu > label { display:flex; align-items:center; gap:4px; font-size:12px; white-space:nowrap; }
+    .table-pen { margin:6px 0; }
+    .table-margins input { width:5em; padding-inline:3px; min-width:0; }
+    #tableEditor > details { padding:6px 0 10px; border-block-end:1px solid var(--editor-line); }
+    #tableEditor summary { cursor:pointer; font-weight:500; line-height:28px; }
+    #tableEditor .table-border-choices { margin:4px 0 10px; }
+    #tableEditor .table-border-choices button { justify-content:center; padding:5px 0; margin:0; }
+    #tableEditor .table-border-choices svg { width:19px; height:19px; }
+    #tableEditor .table-paint-option { margin:6px 6px 0 0; padding:2px 6px; font-size:12px; color:var(--editor-muted); }
+    #tableEditor .table-paint-option[aria-pressed=true] { color:var(--editor-ink); background:var(--editor-selected); }
+    #tableEditor .table-pen { gap:6px; margin:8px 0; }
+    #tableEditor .table-pen select { min-width:0; width:100%; }
+    #tableEditor p { margin:5px 0; font-size:12px; }
+    #tableMarginsMenu { --menu-width:min(290px,var(--editor-viewport-width) - 16px); padding:10px; }
+    :is(#tableBordersMenu,#floatBordersMenu) { --menu-width:min(230px,var(--editor-viewport-width) - 16px); }
+    #tableLayoutMenu > label, #tableRangeTextTools label { display:flex; align-items:center; justify-content:space-between; margin:6px 0; }
+    #inspectorText:has(#tableRangeTextTools) > :not(#tableRangeTextTools, #selection, #textConflicts) { display:none; }
+    #selectionTools:has([data-table-shortcut]) { max-width:calc(100vw - 16px); flex-wrap:wrap; }
+    #selectionTools [data-table-shortcut] { min-width:24px; padding-inline:4px; }
+    .table-section .home-tile {white-space:nowrap;min-width:max-content;}
+    [data-table-frame] { color: var(--editor-table-outline); }
+    [data-table-frame][data-whole] { outline: 2px solid currentColor; outline-offset: 2px; }
+    [data-table-frame] [data-grip] {position:absolute;translate:-50% -50%;width:9px;height:9px;border:1px solid currentColor;border-radius:50%;background:var(--editor-panel);pointer-events:auto;}
+    [data-table-frame] .table-insert-handle {position:absolute;pointer-events:auto;translate:-50% -50%;opacity:0;min-width:0;min-height:0;width:17px;height:17px;padding:0;line-height:14px;background:var(--editor-panel);border:1px solid currentColor;border-radius:50%;color:var(--editor-focus);}
+    [data-table-frame] .table-insert-handle:is(:hover,:focus-visible){opacity:1;}
+    .table-insert-handle:hover::after {content:"";position:absolute;background:currentColor;pointer-events:none;}
+    .table-insert-handle[aria-label="插入列"]:hover::after {top:24px;left:50%;height:var(--table-insert-span);width:1px;}
+    .table-insert-handle[aria-label="插入行"]:hover::after {left:24px;top:50%;width:var(--table-insert-span);height:1px;}
+    main[data-desktop-editor]:not([data-read-only]) #canvas .table-cell {
+      user-select: none;
+      touch-action: none;
+    }
     .shape.table-cell.selected {
-      outline: 2px solid #598ad3;
-      outline-offset: -2px;
+      border-color: transparent;
+      outline: none;
+    }
+    [data-table-selection] {
+      position: absolute;
+      pointer-events: none;
+      /* 与单元格同层，插在边线之前，保留所有线型和颜色。 */
+      background: var(--editor-table-selection);
+    }
+    .table-cell:has([data-inline-text]) ~ [data-table-selection]:not([data-dragging]) {
+      display: none;
     }
     .table-borders {
       position: absolute;
@@ -2642,7 +3031,7 @@
       position: absolute;
       z-index: 1;
       pointer-events: none;
-      border: 1px solid #8ba4ff;
+      outline: 1px solid #598ad3;
     }
     .shape.selected:not(:has(.custom-point-handle)) + .transform-controls {
       display: block;
@@ -2655,7 +3044,9 @@
       pointer-events: none;
     }
     .transform-controls .grip {
-      display: none;
+      display: grid;
+      place-items: center;
+      pointer-events: auto;
       position: absolute;
       width: 14px;
       height: 14px;
@@ -2665,37 +3056,47 @@
       transform: translate(-50%, -50%);
       touch-action: none;
     }
-    .transform-controls .grip {
-      display: grid;
-      place-items: center;
-      pointer-events: auto;
-    }
     .transform-controls .grip::after {
       content: "";
-      width: 5px;
-      height: 5px;
+      width: 8px;
+      height: 8px;
       box-sizing: border-box;
-      border: 1px solid #8ba4ff;
-      border-radius: 1px;
+      border: 1px solid #598ad3;
       background: white;
+    }
+    .transform-controls .shape-adjustment {
+      cursor: crosshair;
+    }
+    .transform-controls .shape-adjustment::after {
+      width: 9px;
+      height: 9px;
+      border-color: #a16f14;
+      background: #ffd462;
+      transform: rotate(45deg);
     }
     .transform-controls .rotate {
       cursor: grab;
+      width: 20px;
+      height: 20px;
+      top: -26px;
     }
     .transform-controls .rotate::before {
       content: "";
       position: absolute;
-      height: 6px;
+      height: 17px;
       width: 1px;
-      background: #8ba4ff;
-      bottom: calc(50% + 2px);
+      background: #598ad3;
+      top: calc(50% + 6px);
+      pointer-events: none;
     }
     .transform-controls .rotate::after {
+      width: 18px;
+      height: 18px;
       border-radius: 50%;
-      background: #c3cfff;
+      background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%2327589a' stroke-width='1.5' d='M13 8a5 5 0 1 1-1-3M12 1v4H8'/%3E%3C/svg%3E") center / 14px no-repeat;
     }
     .transform-controls.cropping {
-      border-color: #292929;
+      outline-color: #292929;
     }
     .transform-controls.cropping .grip::after {
       border-color: white;
@@ -2731,7 +3132,8 @@
       padding: 0;
       border-radius: var(--editor-radius-control);
       font-size: 12.25px;
-      font-weight: 500;
+      /* 与当前页签共用字重，避免首屏只为这个按钮同步匹配两套新字体。 */
+      font-weight: 600;
     }
     #pages {
       padding: 7px 14px;
@@ -2771,15 +3173,9 @@
     }
     .thumb .sheet {
       position: absolute;
-      inset: 0;
-      height: 100%;
-      width: 100%;
       pointer-events: none;
       margin: 0;
       box-shadow: none;
-    }
-    .thumb .shape {
-      border: 0;
     }
     .reference {
       display: block;
@@ -2835,6 +3231,13 @@
         --inspector-width: 205px;
       }
       #inspectorSections .inspector-categories button { padding-inline: 4px; font-size: 12px; }
+      /* 窄栏把单位跟在标签后，给负号、三位小数和微调按钮留足空间。 */
+      #inspectorFrame .frame-number::after { display:none; }
+      #inspectorFrame label > [data-unit]:not(.frame-number)::after {
+        content:" (" attr(data-unit) ")"; font-size:11px; color:var(--editor-muted);
+      }
+      #inspectorFrame .frame-position, #inspectorFrame .frame-size { column-gap:8px; }
+      #inspectorFrame .frame-options label { font-size:12px; white-space:nowrap; }
       #inspectorBody > section { padding-inline: 10px; }
       #canvases {
         flex-direction: column;
@@ -2974,7 +3377,11 @@
       <button type="button" data-tools="startTools" aria-pressed="true" aria-controls="startTools">开始</button>
       <button type="button" data-tools="insertTools" aria-pressed="false" tabindex="-1" aria-controls="insertTools">插入</button>
       <button type="button" data-tools="viewTools" aria-pressed="false" tabindex="-1" aria-controls="viewTools">视图</button>
+      <button type="button" data-table-tab hidden data-tools="tableDesignTools" aria-pressed="false" tabindex="-1" aria-controls="tableDesignTools">表格样式</button>
+      <button type="button" data-table-tab hidden data-tools="tableLayoutTools" aria-pressed="false" tabindex="-1" aria-controls="tableLayoutTools">表格布局</button>
     </div>
+    <div class="tool-group" id="tableDesignTools" role="group" aria-label="表格设计"></div>
+    <div class="tool-group" id="tableLayoutTools" role="group" aria-label="表格布局"></div>
     <div class="tool-group home-ribbon" id="startTools" data-current-tool-group role="group" aria-label="常用命令">
       <div class="home-group home-history" role="group" aria-label="历史和剪贴板">
         <button type="button" id="homeFormatBrush" data-hint="格式刷" aria-label="格式刷" data-home-icon="brush" aria-pressed="false"></button>
@@ -3031,7 +3438,6 @@
       </div>
       <div class="home-group home-utilities">
         <button type="button" class="home-tile" data-home-icon="more" popovertarget="homeMoreMenu">更多</button>
-        <button type="button" class="home-tile home-find" id="homeFind" data-home-icon="search" aria-label="查找" data-hint="查找"></button>
       </div>
     </div>
     <div class="home-surfaces">
@@ -3051,6 +3457,7 @@
         <button type="button" data-textbox-direction="vertical">竖排文本框</button>
       </div>
       <div id="insertTableMenu" class="toolbar-menu" popover>
+        <button type="button" id="drawTable">绘制表格</button>
         <div id="insertTableSize" aria-live="polite">插入表格</div>
         <div id="insertTableGrid" role="group" aria-label="选择表格行列"></div>
         <button type="button" data-home-command="insertTable">自定义行列数</button>
@@ -3124,13 +3531,6 @@
         <button type="button" popovertarget="designToolsMenu">设计</button>
         <button type="button" popovertarget="objectToolsMenu">对象</button>
       </div>
-      <dialog id="homeFindDialog" aria-labelledby="homeFindTitle">
-        <h3 id="homeFindTitle">查找演示文稿</h3>
-        <input type="search" id="homeQuery" aria-label="查找文字" placeholder="搜索幻灯片文字…" autofocus />
-        <p id="homeFindCount" aria-live="polite"></p>
-        <div id="homeFindResults"></div>
-        <button type="button" data-home-close>关闭</button>
-      </dialog>
       <dialog id="homePrintDialog" aria-labelledby="homePrintTitle">
         <h3 id="homePrintTitle">打印幻灯片</h3>
         <form id="homePrintForm">
@@ -3152,9 +3552,13 @@
       </dialog>
     </div>
     <div class="tool-group" id="viewTools" role="group" aria-label="视图命令"></div>
-    <div class="toolbar-save"></div>
+    <div class="toolbar-save">
+      <button type="button" id="homeFind" data-home-icon="search" aria-label="查找和替换" data-hint="查找和替换 (Ctrl+F)"></button>
+      <button type="button" id="foldRibbon" data-home-icon="tableFold" aria-expanded="true" aria-label="收起功能区" data-hint="收起功能区"></button>
+    </div>
   </template>
-  <main>
+  <div id="openingError" role="alert" hidden></div>
+  <main inert>
     <header>
       <strong id="file">演示文稿</strong><span id="info"></span
       ><button id="compare" aria-pressed="false" hidden>并排对照</button
@@ -3165,6 +3569,26 @@
       ><button id="redo" aria-label="重做" data-hint="重做" disabled>↷</button
       ><button id="save" class="primary">保存</button>
     </header>
+    <div id="homeFindDialog" popover="manual" role="dialog" aria-label="查找演示文稿">
+      <div class="find-row">
+        <input type="search" id="homeQuery" aria-label="查找文字" placeholder="查找" autocomplete="off" />
+        <span id="homeFindCount" aria-live="polite"></span>
+        <button type="button" id="homeFindPrevious" aria-label="上一处" data-hint="上一处 (Shift+Enter)"></button>
+        <button type="button" id="homeFindNext" aria-label="下一处" data-hint="下一处 (Enter)"></button>
+        <button type="button" id="homeFindClose" aria-label="关闭查找" data-hint="关闭查找 (Esc)"></button>
+      </div>
+      <div class="find-row" id="homeReplaceRow" hidden>
+        <input type="text" id="homeReplacement" aria-label="替换为" placeholder="替换为" autocomplete="off" />
+        <button type="button" id="homeReplace">替换</button>
+        <button type="button" id="homeReplaceAll">全部替换</button>
+      </div>
+      <div class="find-row find-options">
+        <label><input type="checkbox" id="homeFindCase" />区分大小写</label>
+        <label><input type="checkbox" id="homeFindWord" />全词匹配</label>
+        <label><input type="checkbox" id="homeFindNotes" />包含备注</label>
+      </div>
+      <span id="homeFindStatus" role="status"></span>
+    </div>
     <dialog id="slideNameDialog" aria-labelledby="slideNameTitle">
       <form id="slideNameForm">
         <h3 id="slideNameTitle">重命名幻灯片</h3>
@@ -4752,9 +5176,11 @@
     </div>
   </main>
   <script>
+    performance.mark("slides:script");
     /* AAW_EMBED_SSF */
     /* AAW_EMBED_PATTERNS */
     /* AAW_EMBED_SHAPE_PRESETS */
+    /* AAW_EMBED_SHAPE_HANDLES */
     const manualShapeOptions = new Set(Array.from(document.getElementById("insertShape").options, (option) => option.value));
     document.getElementById("nativeShapeOptions").append(
       ...Object.entries(shapePresets).filter(([kind]) => !manualShapeOptions.has(kind))
@@ -4764,8 +5190,7 @@
     const readOnly = /* AAW_READ_ONLY */ false;
     const desktopEditing = desktopOrigin !== null && !readOnly;
     let reportedDirty;
-    const $ = (id) => document.getElementById(id),
-      token = location.hash.slice(1);
+    const $ = (id) => document.getElementById(id);
     const editorRoot = document.querySelector("main");
     if (desktopOrigin !== null) {
       editorRoot.setAttribute("data-desktop-editor", "");
@@ -4814,10 +5239,6 @@
       editorRoot.setAttribute("data-read-only", "");
       $("speakerNotes").readOnly = true;
     }
-    const headers = {
-      Authorization: "Bearer " + token,
-      "Content-Type": "application/json",
-    };
     const inputs = new Map();
     const runInputs = new Map();
     const noteInputs = new Map();
@@ -5456,7 +5877,6 @@
       referenceUrl = "",
       pending = 0,
       lastAgentStatus = "";
-    const editorLease = new URLSearchParams(location.search).get("editor");
     let agentEditing = false;
     let handingOff = false;
     let composing = false;
@@ -5474,22 +5894,26 @@
           ? ""
           : "本机草稿";
     }
+    function refreshHistoryControls() {
+      updateSaveButton();
+      $("info").textContent = saveStatus();
+      $("undo").disabled = agentEditing || !state.history.some((batch) => !batch.undone);
+      $("redo").disabled = agentEditing || state.redoTarget == null;
+    }
     function syncEditingAvailability() {
       if (!state) return;
       if (agentEditing && objectPlacement) {
         objectPlacement = null;
         $("canvas").querySelector(".object-placement")?.remove();
       }
-      updateSaveButton();
+      refreshHistoryControls();
       $("saveCopy").disabled = agentEditing;
-      $("undo").disabled = agentEditing || !state.history.some((batch) => !batch.undone);
-      $("redo").disabled = agentEditing || state.redoTarget == null;
       $("addSlide").disabled = agentEditing;
       $("copySlide").disabled = agentEditing || pageHasEditRestrictions();
       for (const id of ["inspector", "speakerNotesPanel", "insertTools", "pageTools", "designTools", "objectTools"])
         $(id).inert = agentEditing;
       $("info").hidden = desktopEditing && !agentEditing;
-      $("info").textContent = saveStatus();
+      syncDocumentFind();
       refreshHomeRibbon();
     }
     document.addEventListener("beforeinput", (event) => {
@@ -5499,17 +5923,6 @@
           event.preventDefault();
       }
     }, true);
-    async function cmd(data, signal) {
-      const r = await fetch("/cmd", {
-        method: "POST",
-        headers,
-        signal,
-        body: JSON.stringify(data),
-      });
-      const v = await r.json();
-      if (!r.ok) throw Error(v.error || "请求失败");
-      return v;
-    }
     function action(fn) {
       return async () => {
         try {
@@ -12730,7 +13143,8 @@
         !includeUnchanged && Math.abs(values[index] - initial[index]) < 1e-8 ? [] : [{
           object: shape.id,
           property,
-          version: index === 4 ? shape.rotation_version : shape.geometry_versions[index],
+          version: shape.placeholder?.frame_version ?? (shape.endpoints ? shape.endpoints_version :
+              index === 4 ? shape.rotation_version : shape.geometry_versions[index]),
           text: String(values[index]),
         }]);
     }
@@ -12771,6 +13185,66 @@
         }
       }
       return best;
+    }
+    function resolveHandleGuides(geometry, route, w, h) {
+      const { kind, presetScale } = geometry;
+      if (circularArrowKinds.has(kind)) return circularArrowLayout({ kind, route }, w, h, true);
+      const definition = shapePresets[kind] ?? shapeHandlePresets[kind];
+      // 星形等预设的 hf、vf 属于尺寸系数，不写入调整点。
+      return resolveNativeGuides(definition, route, w, h, presetScale);
+    }
+    function dragShapeHandle(model, [x, y, axes]) {
+      const { geometry, w, h } = model;
+      const resolve = route => resolveHandleGuides(geometry, route, w, h);
+      const initial = resolve(geometry.route);
+      const origin = [initial(x), initial(y)];
+      const angle = ([x, y]) => Math.atan2(y - h / 2, x - w / 2);
+      return (dx, dy) => {
+        const target = [origin[0] + (geometry.flipH ? -dx : dx), origin[1] + (geometry.flipV ? -dy : dy)];
+        const route = geometry.route.slice();
+        for (const [axis, index, min, max] of axes) {
+          const value = axes.length === 1 ? initial : resolve(route);
+          let lo = Math.ceil(value(min)), hi = Math.floor(value(max));
+          if (!Number.isFinite(lo + hi)) continue;
+          if (hi < lo) lo = hi;
+          if (axis === "Ang" && geometry.kind !== "mathNotEqual") {
+            if (Math.hypot(target[0] - w / 2, target[1] - h / 2) < 1e-6) continue;
+            const delta = (angle(target) - angle(origin)) * 10800000 / Math.PI;
+            const offset = circularArrowKinds.has(geometry.kind) && index === 1;
+            const start = Math.max(lo, Math.min(hi, geometry.route[index] * 100000));
+            const next = offset
+              ? start + (delta + 32400000) % 21600000 - 10800000
+              : (Math.round(start + delta) + 43200000) % 21600000;
+            route[index] = Math.max(lo, Math.min(hi, Math.round(next))) / 100000;
+            continue;
+          }
+          // 直角坐标和径向手柄的映射单调。先按端点插值，曲线则在原生整数范围内二分。
+          const project = (x, y) => axis === "R" ? Math.hypot(x - w / 2, y - h / 2) : axis === "Y" ? y : x;
+          const measure = units => {
+            route[index] = units / 100000;
+            const at = resolve(route);
+            return project(at(x), at(y));
+          };
+          const from = measure(lo), to = measure(hi), goal = project(...target);
+          if (!Number.isFinite(from + to) || from === to) {
+            route[index] = lo === hi ? lo / 100000 : geometry.route[index];
+            continue;
+          }
+          const ratio = (goal - from) / (to - from);
+          let guess = Math.round(lo + (hi - lo) * Math.max(0, Math.min(1, ratio)));
+          const tolerance = Math.abs(to - from) / (hi - lo) / 2 + 1e-6;
+          if (ratio > 0 && ratio < 1 && Math.abs(measure(guess) - goal) > tolerance) {
+            while (hi - lo > 1) {
+              const mid = Math.floor((hi + lo) / 2);
+              if ((measure(mid) < goal) === (from < to)) lo = mid;
+              else hi = mid;
+            }
+            guess = Math.abs(measure(lo) - goal) < Math.abs(measure(hi) - goal) ? lo : hi;
+          }
+          route[index] = guess / 100000;
+        }
+        return route;
+      };
     }
     function attachTransform(shape, sheet, model, preview, groupEdit, spacingTargets) {
       const cropping = !groupEdit && cropTarget === model.id;
@@ -12817,12 +13291,44 @@
         shape.before(context);
       }
       const deck = state.deck;
-      function start(event, kind, horizontal = 0, vertical = 0) {
+      const adjustments = !cropping && !groupEdit && model.geometry?.route?.length
+        ? shapeHandlePresets[model.geometry.kind]?.handles : null;
+      const handles = [];
+      function positionHandles(w, h, route) {
+        if (!adjustments) return;
+        const at = resolveHandleGuides(model.geometry, route, w, h);
+        const positions = adjustments.map(([x, y], index) => {
+          const grip = handles[index];
+          const left = model.geometry.flipH ? 1 - at(x) / w : at(x) / w;
+          const top = model.geometry.flipV ? 1 - at(y) / h : at(y) / h;
+          grip.style.left = 100 * left + "%";
+          grip.style.top = 100 * top + "%";
+          return [left, top];
+        });
+        // 弧线端点、三角形顶点等恰好落在缩放点上时，将白方点沿边挪开。
+        edges.forEach(([, , horizontal, vertical], index) => {
+          const overlap = positions.some(([left, top]) =>
+            Math.hypot((left - (horizontal + 1) / 2) * w, (top - (vertical + 1) / 2) * h) < 8);
+          controls.children[index].style.translate = overlap
+            ? vertical ? (horizontal === 1 ? "-14px" : "14px") : "0 14px"
+            : "";
+        });
+      }
+      // 侧栏预览与拖动共用重绘及手柄，不能只拉伸最外层 DOM。
+      shape.previewFrame = values => {
+        const style = shapeBox(values, values[4], deck);
+        Object.assign(shape.style, style);
+        Object.assign(controls.style, style);
+        positionHandles(values[2], values[3], model.geometry?.route);
+        if (imageWindow) clipPicture(imageWindow, model.picture.mask, values[2], values[3]);
+        preview(values);
+      };
+      function start(event, kind, horizontal = 0, vertical = 0, adjustment) {
         if (
           !event.isPrimary ||
           event.button !== 0 ||
           regionMode ||
-          event.ctrlKey ||
+          (event.ctrlKey && (cropping || kind === "move")) ||
           event.metaKey ||
           (cropTarget && !cropping) ||
           canvasTextTarget === model.id ||
@@ -12855,8 +13361,9 @@
           cos = Math.cos(rad),
           sin = Math.sin(rad);
         const initial = [model.x, model.y, model.w, model.h, model.rotation];
+        const adjust = adjustment && dragShapeHandle(model, adjustment);
         const peers = kind === "move" && !cropping && !groupEdit && model.rotation === 0
-          ? spacingTargets?.filter((peer) => peer.id !== model.id)
+          ? spacingTargets?.().filter((peer) => peer.id !== model.id)
           : null;
         const ordered = peers && [peers.slice().sort((a, b) => a.x - b.x), peers.sort((a, b) => a.y - b.y)];
         let guide;
@@ -12890,6 +13397,12 @@
           )
             return { values, crop };
           dragged = true;
+          if (adjust) {
+            const route = adjust(dx * cos + dy * sin, -dx * sin + dy * cos);
+            positionHandles(model.w, model.h, route);
+            preview(values, route);
+            return { values, route };
+          }
           if (crop) {
             const inset = model.picture.stretch_inset;
             const [left, right] = cropAxis(
@@ -12937,20 +13450,30 @@
               if (showGuides) drawSpacing(matches);
             }
           } else if (kind === "rotate") {
-            values[4] =
-              model.rotation + ((direction(x, y) - startAngle) * 180) / Math.PI;
+            const degrees = model.rotation + ((direction(x, y) - startAngle) * 180) / Math.PI;
+            values[4] = wrapAngle(e.shiftKey ? Math.round(degrees / 15) * 15 : degrees);
           } else {
-            const dw = horizontal
-              ? Math.max(Math.min(1, model.w) - model.w, horizontal * (dx * cos + dy * sin))
-              : 0;
-            const dh = vertical
-              ? Math.max(Math.min(1, model.h) - model.h, vertical * (-dx * sin + dy * cos))
-              : 0;
+            const isCentered = e.ctrlKey && !cropping;
+            const factor = isCentered ? 2 : 1;
+            const minW = Math.min(1, model.w) - model.w, minH = Math.min(1, model.h) - model.h;
+            let dw = horizontal * (dx * cos + dy * sin) * factor;
+            let dh = vertical * (-dx * sin + dy * cos) * factor;
+            if ((e.shiftKey || (desktopEditing && selectionTools.locked(model.id))) && !cropping) {
+              // 投影到原始对角线，边中点则只按拖动轴计算比例。
+              const scale = Math.max(minW / model.w, minH / model.h,
+                (dw * model.w + dh * model.h) / ((horizontal * model.w) ** 2 + (vertical * model.h) ** 2));
+              dw = model.w * scale;
+              dh = model.h * scale;
+            } else {
+              dw = Math.max(minW, dw);
+              dh = Math.max(minH, dh);
+            }
             values[2] += dw;
             values[3] += dh;
-            // Keep the opposite handle fixed in slide coordinates even when rotated.
-            values[0] += (horizontal * dw * cos - vertical * dh * sin - dw) / 2;
-            values[1] += (horizontal * dw * sin + vertical * dh * cos - dh) / 2;
+            // 旋转后仍固定对侧手柄，按 Ctrl 则固定中心。
+            values[0] += ((isCentered ? 0 : horizontal * dw * cos - vertical * dh * sin) - dw) / 2;
+            values[1] += ((isCentered ? 0 : horizontal * dw * sin + vertical * dh * cos) - dh) / 2;
+            positionHandles(values[2], values[3], model.geometry?.route);
             if (tiledCrop) {
               const anchors = tileAnchor(tiledCrop.alignment);
               const directions = [horizontal, vertical];
@@ -12969,10 +13492,12 @@
           Object.assign(shape.style, style);
           Object.assign(controls.style, style);
           preview(values);
+          if (desktopEditing && showGuides) $("inspectorFrameForm")?.showFrame(values);
           return { values, crop, tileOffset };
         }
         const finish = () => {
           guide?.remove();
+          window.removeEventListener("keydown", cancelDrag, true);
           capture.onpointermove =
             capture.onpointerup =
             capture.onpointercancel =
@@ -12984,13 +13509,21 @@
         };
         capture.onpointercancel = capture.onlostpointercapture = () => {
           finish();
+          if (desktopEditing) $("inspectorFrameForm")?.showFrame(initial);
           paintCanvas();
         };
+        function cancelDrag(e) {
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          e.stopPropagation();
+          capture.onpointercancel();
+        }
+        window.addEventListener("keydown", cancelDrag, true);
         capture.onpointerup = (e) => {
           if (e.pointerId !== event.pointerId) return;
           finish();
           if (cropping && cropTarget !== model.id) return;
-          const { values, crop, tileOffset } = update(e, false);
+          const { values, crop, tileOffset, route } = update(e, false);
           const properties = ["x", "y", "width", "height", "rotation"];
           if (groupEdit) {
             const geometry = Object.fromEntries(
@@ -13015,6 +13548,13 @@
           if (tiledCrop && (!tileOffset || values.every((value, i) => value === initial[i])))
             return;
           const changes = shapeFrameEdits(model, values, initial, !!crop);
+          if (route && route.some((value, i) => value !== model.geometry.route[i]))
+            changes.push({
+              object: model.id,
+              property: "route",
+              version: model.route_version,
+              text: JSON.stringify(route),
+            });
           if (crop)
             changes.push({
               object: model.id,
@@ -13049,9 +13589,8 @@
         grip.dataset.hint =
           key === "rotate" ? "旋转" : label + (cropping ? "裁切" : "缩放");
         grip.style.left = (h + 1) * 50 + "%";
-        grip.style.top =
-          key === "rotate" ? "calc(100% + 11px)" : (v + 1) * 50 + "%";
         if (key !== "rotate") {
+          grip.style.top = (v + 1) * 50 + "%";
           const direction = Math.round(
             (Math.atan2(v, h) * 4) / Math.PI + model.rotation / 45,
           );
@@ -13066,6 +13605,16 @@
         grip.onclick = grip.ondblclick = (e) => e.stopPropagation();
         controls.append(grip);
       }
+      adjustments?.forEach((adjustment, index) => {
+        const grip = document.createElement("span");
+        grip.className = "grip shape-adjustment";
+        grip.dataset.hint = "调整形状 " + (index + 1);
+        grip.onpointerdown = e => start(e, "adjust", 0, 0, adjustment);
+        grip.onclick = grip.ondblclick = e => e.stopPropagation();
+        controls.append(grip);
+        handles.push(grip);
+      });
+      positionHandles(model.w, model.h, model.geometry?.route);
       return move;
     }
     function positionConnector(target, [x1, y1, x2, y2], deck) {
@@ -13503,7 +14052,7 @@
         }),
       ];
     }
-    function previewLinkedConnectors(model, next, bindings, paints) {
+    function previewLinkedConnectors(model, next, bindings, paints, updated = model) {
       const links = bindings.get(model.id);
       if (!links?.length) return;
       const before = [model.x, model.y, model.w, model.h, model.rotation];
@@ -13512,7 +14061,7 @@
         const previousPort = portPosition(model, link.site, before);
         const nextPort = model.endpoints
           ? next.slice(link.site * 2, link.site * 2 + 2)
-          : portPosition(model, link.site, next);
+          : portPosition(updated, link.site, next);
         return { ...link, delta: nextPort.map((value, axis) => value - previousPort[axis]) };
       });
       const visited = new Set();
@@ -13698,6 +14247,10 @@
           handle.style.top = (100 * positions[i][1]) / deck.height + "%";
         });
       }
+      shape.previewFrame = ([x,y,w,h]) => {
+        const [x1,y1,x2,y2] = initial;
+        draw([x1 > x2 ? x+w : x, y1 > y2 ? y+h : y, x1 > x2 ? x : x+w, y1 > y2 ? y : y+h]);
+      };
       const commitConnector = (property, values, focus, bindings) =>
         action(async () => {
           try {
@@ -13761,7 +14314,7 @@
         const originX = event.clientX;
         const originY = event.clientY;
         const ports = control === 0 || control === 1
-          ? connectorSnap(sheet, deck, targets.filter(target => target.id !== model.id)) : null;
+          ? connectorSnap(sheet, deck, targets().filter(target => target.id !== model.id)) : null;
         const snapped = points => ports.snap(points, control * 2);
         const next = (e) => {
           const dx = ((e.clientX - originX) * deck.width) / width;
@@ -13774,6 +14327,7 @@
           );
         };
         const finish = () => {
+          if (desktopEditing) $("inspectorFrameForm")?.showFrame([model.x,model.y,model.w,model.h,0]);
           ports?.clear();
           target.onpointermove =
             target.onpointerup =
@@ -13785,6 +14339,10 @@
         target.onpointermove = (e) => {
           if (e.pointerId !== event.pointerId) return;
           const value = next(e);
+          if (desktopEditing && control < 2) {
+            const [x,y,u,v] = value;
+            $("inspectorFrameForm")?.showFrame([Math.min(x,u),Math.min(y,v),Math.abs(x-u),Math.abs(y-v),0]);
+          }
           if (control >= 2) draw(initial, value);
           else {
             if (control !== null)
@@ -15365,7 +15923,7 @@
         ],
       };
     }
-    function circularArrowLayout({ kind, route }, w, h) {
+    function circularArrowLayout({ kind, route }, w, h, handlesOnly = false) {
       const short = Math.min(w, h);
       const head = short * Math.min(0.25, Math.max(0, route[4]));
       const halfShaft = Math.min(head, (short * Math.max(0, route[0])) / 2);
@@ -15414,6 +15972,18 @@
         );
       };
       const outerWing = intersection(outer, 1);
+      if (handlesOnly) {
+        const [bx, by] = shift(base, axis, -head);
+        const [ex, ey] = radial(outer, start);
+        const values = {
+          xA: w / 2 + tip[0], yA: h / 2 + tip[1],
+          xB: w / 2 + bx, yB: h / 2 + by,
+          xE: w / 2 + ex, yE: h / 2 + ey,
+          xF: w / 2 + outerWing[0], yF: h / 2 + outerWing[1],
+          maxAdj1: 200000 * head / short, maxAng: limit * 21600000 / turn, minAng: -limit * 21600000 / turn,
+        };
+        return name => values[name] ?? Number(name);
+      }
       const innerWing = intersection(inner, -1);
       const wide =
         Math.hypot(outerWing[0] - innerWing[0], outerWing[1] - innerWing[1]) >
@@ -16630,7 +17200,7 @@
       const outset = Math.max(0, ...points.map(([x]) => Math.max(-x, x - w)));
       return { points, textCorners, ports, outset };
     }
-    function resolveNativeGuides(definition, route, w, h) {
+    function resolveNativeGuides(definition, route, w, h, presetScale) {
       const values = new Map(Object.entries({
         l: 0, t: 0, r: w, b: h, w, h, hc: w / 2, vc: h / 2, wd2: w / 2,
         hd2: h / 2, hd3: h / 3, hd4: h / 4, wd8: w / 8, wd32: w / 32, ss: Math.min(w,h), ls: Math.max(w,h),
@@ -16646,6 +17216,10 @@
       };
       definition.adjustments?.forEach(([name, initial], index) =>
         values.set(name, route?.[index] === undefined ? initial : route[index] * 100000));
+      if (presetScale) {
+        values.set("hf", presetScale[0] * 100000);
+        values.set("vf", presetScale[1] * 100000);
+      }
       const operators = {
         val: a => a,
         "*/": (a,b,c) => a*b/c,
@@ -17127,6 +17701,21 @@
         centerShapeTextBlocks();
       });
     }
+    // DOMRect 包含外层视图变换，scrollHeight、字体和画布绘制使用排版坐标。
+    // 仅在排版内容时同步测量，缩放期间不重排文字或重建描边位图。
+    function measurePageContent(nodes, measure) {
+      const pages = new Set();
+      for (const node of nodes) {
+        const page = node.closest("#slideshowFrame, #canvas > .sheet, .thumb > .sheet");
+        if (page) pages.add(page);
+      }
+      for (const page of pages) page.style.scale = "none";
+      try {
+        measure();
+      } finally {
+        for (const page of pages) page.style.removeProperty("scale");
+      }
+    }
     function measureUntransformedText(frames, measure) {
       const transforms = new Map();
       for (const [frame] of frames) {
@@ -17142,7 +17731,7 @@
         }
       }
       try {
-        measure();
+        measurePageContent(frames.map(([frame]) => frame), measure);
       } finally {
         for (const [node, settings] of transforms)
           for (const [property, value, priority] of settings) node.style.setProperty(property, value, priority);
@@ -17632,7 +18221,38 @@
         queueTextAnchorCenter(frame, label);
       }
     }
-    function paintNativeShape(ctx, layout, shape, pad) {
+    function paintGroupFill(ctx, path, shape, gradient, pattern, fullResolution) {
+      const frame = shape.fillFrame;
+      if (!frame || (!gradient && !pattern)) return false;
+      const [x, y, w, h] = frame.bounds.map(value => value / emuPerPixel);
+      if (!(w > 0 && h > 0)) return false;
+      const placement = (x, y, w, h, rotation, flipH, flipV) =>
+        new DOMMatrix().translate(x + w / 2, y + h / 2).rotate(rotation)
+          .scale(flipH ? -1 : 1, flipV ? -1 : 1).translate(-w / 2, -h / 2);
+      const member = placement(shape.x, shape.y, shape.w, shape.h, shape.rotation,
+        shape.geometry.flipH, shape.geometry.flipV);
+      const rotation = frame.rotation / unitsPerDegree;
+      const group = placement(x, y, w, h, rotation, frame.flip_h, frame.flip_v);
+      const matrix = member.inverse().multiply(group);
+      const groupShape = { w, h, rotation, geometry: { flipH: frame.flip_h, flipV: frame.flip_v } };
+      // 先沿成员轮廓裁剪，再在组合坐标系绘制同一条色带。
+      ctx.save();
+      ctx.clip(path);
+      ctx.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
+      if (gradient?.path || gradient?.tile) {
+        const bitmap = gradient.path
+          ? gradientBitmap(gradient, groupShape)
+          : linearTileBitmap(gradient, groupShape, fullResolution ? 2048 : 256);
+        ctx.drawImage(bitmap, 0, 0, w, h);
+      } else {
+        ctx.fillStyle = gradient ? canvasGradient(ctx, gradient, groupShape)
+          : ctx.createPattern(drawPatternTile(pattern), "repeat");
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.restore();
+      return true;
+    }
+    function paintNativeShape(ctx, layout, shape, pad, fullResolution) {
       const {fill, fillGradient, fillPattern, fillOpacity, line, lineGradient, lineWidth} = shape.geometry;
       const filled = new Path2D(layout.nativePath);
       const modifiers = {lighten:0.4,lightenLess:0.2,darken:-0.4,darkenLess:-0.2};
@@ -17660,6 +18280,10 @@
           ctx.globalAlpha = fillOpacity;
           if (tint || gradient?.path) ctx.clip(path);
           if (tint) ctx.globalCompositeOperation = "copy";
+          if (paintGroupFill(ctx, path, shape, gradient, pattern, fullResolution)) {
+            ctx.restore();
+            continue;
+          }
           if (gradient?.path)
             ctx.drawImage(gradientBitmap(gradient, shape), 0, 0, shape.w, shape.h);
           else {
@@ -17715,7 +18339,7 @@
       const { w, h } = shape;
       graphic.className = "shape-geometry";
       graphic.style.filter = "";
-      if (outerShadow) {
+      if (outerShadow && !shape.effects?.shape?.shadow && !shape.effects_version) {
         const fixed = outerShadow.rotateWithShape === false;
         const angle = ((outerShadow.angle - (fixed ? shape.rotation : 0)) * Math.PI) / 180;
         const x = Math.cos(angle) * outerShadow.distance * (!fixed && flipH ? -1 : 1);
@@ -17755,7 +18379,7 @@
       ctx.translate(pad + (flipH ? w : 0), pad + (flipV ? h : 0));
       ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
       if (layout?.layers) {
-        paintNativeShape(ctx, layout, shape, pad);
+        paintNativeShape(ctx, layout, shape, pad, fullResolution);
         return graphic;
       }
       const path = new Path2D();
@@ -17799,7 +18423,9 @@
           path.closePath();
         }
       }
-      if (fillGradient?.path || fillGradient?.tile) {
+      const painted = shape.fillFrame &&
+        paintGroupFill(ctx, path, shape, fillGradient, fillPattern, fullResolution);
+      if (!painted && (fillGradient?.path || fillGradient?.tile)) {
         ctx.save();
         ctx.clip(path);
         const bitmap = fillGradient.path
@@ -17807,7 +18433,7 @@
           : linearTileBitmap(fillGradient, shape, fullResolution ? 2048 : 256);
         ctx.drawImage(bitmap, 0, 0, w, h);
         ctx.restore();
-      } else if (fill || fillGradient || fillPattern) {
+      } else if (!painted && (fill || fillGradient || fillPattern)) {
         ctx.fillStyle = fillPattern
           ? ctx.createPattern(drawPatternTile(fillPattern), "repeat")
           : fillGradient
@@ -18107,6 +18733,7 @@
       const d = state.deck,
         el = document.createElement("div");
       el.className = "sheet";
+      el.style.setProperty("--page-width", d.width + "px");
       el.style.aspectRatio = d.width + "/" + d.height;
       const shadow = slide.background_outer_shadow;
       const glow = slide.background_glow;
@@ -18982,9 +19609,10 @@
       fullResolution = interactive,
       viewMode = "editor",
       textFitTargets,
+      replacement,
     ) {
       const d = state.deck;
-      for (const object of slide.unavailable ?? []) {
+      for (const object of replacement ? [] : slide.unavailable ?? []) {
         const placeholder = document.createElement("div");
         placeholder.className = "unavailable-object";
         placeholder.textContent = object.reason;
@@ -18997,6 +19625,11 @@
       const animationTargets = slideshow || viewMode === "animationPreview";
       const scene = groupScene(slide);
       const placement = scene.projector();
+      const projectPaint = (shape, owner, project) => {
+        const view = projectShape(shape, project(owner));
+        const fillGroup = scene.groups.get(view.geometry?.fillGroup);
+        return fillGroup ? { ...view, fillFrame: project(fillGroup)?.transform } : view;
+      };
       const focus = interactive && scene.groups.get(selectedGroup);
       let moveGroup;
       const containers = new Map();
@@ -19009,15 +19642,17 @@
           node.className = "object-group";
           node.dataset.group = group.id;
           container(scene.groups.get(group.parent)).append(node);
+          objectEffects.mount(node, null, group, { w:d.width, h:d.height }, d.width);
           containers.set(group.id, node);
         }
         return containers.get(group.id);
       };
-      const spacingTargets = interactive ? slide.shapes.filter((shape) =>
+      // 其他对象可能已经原位更新过，按下鼠标时读取最新吸附目标。
+      const spacingTargets = () => state.deck.slides[page].shapes.filter((shape) =>
         !shape.cell && !shape.endpoints && !scene.parent(shape) && shape.rotation === 0 &&
-        shape.w > 0 && shape.h > 0) : [];
+        shape.w > 0 && shape.h > 0);
       const targets = interactive ? connectionTargets(slide) : [];
-      const snapTargets = targets.map((shape) =>
+      const snapTargets = () => connectionTargets(state.deck.slides[page]).map((shape) =>
         projectShape(shape, placement(scene.parent(shape))),
       );
       const byNumber = new Map(
@@ -19054,9 +19689,10 @@
         tableEnds.set(last.id, table);
       }
       for (const s of objects(slide)) {
+        if (replacement && s !== replacement.shape) continue;
         if (textFitTargets && !textFitTargets.has(s.id)) continue;
         const owner = scene.parent(s);
-        const view = projectShape(s, placement(owner));
+        const view = projectPaint(s, owner, placement);
         const x = document.createElement("div");
         x.className = "shape";
         if (!s.cell && !animationTargets && desktopEditing) x.dataset.animShape = objectNumber(s.id);
@@ -19241,6 +19877,7 @@
           x.append(paint);
         }
         const label = document.createElement("span");
+        if (interactive || readOnly) label.dataset.findObject = s.id;
         let plainText = label;
         if (s.chart) {
           x.classList.add("chart-object");
@@ -19393,6 +20030,7 @@
               if (layout) text.style.lineHeight = "1px";
               label.replaceChildren(text);
             }
+            if (interactive) text.dataset.fontPreviewRun = "";
             plainText = text;
             renderRunText(text, text.textContent, run);
             paintRunTypography(text, run, s.size, d.width);
@@ -19462,6 +20100,7 @@
         x.append(textFrame || label);
         if (interactive && figure && selected === s.id && selectedCustomPoint?.id === s.id && selectedCustomPoint.active)
           drawCustomPointHandle(x, figure, s, view, d.width);
+        if (interactive) label.dataset.selectionText = "";
         if (interactive && canvasTextTarget === s.id) {
           label.dataset.canvasTextRange = "";
           label.tabIndex = 0;
@@ -19490,12 +20129,31 @@
               );
           }
           host = groupedTables.get(tableId) ?? host;
+          if (s === table.rows[0][0] && table.style_background) {
+            const [left, top, width, height] = table.bounds;
+            const fill = table.style_background;
+            const background = fill.gradient
+              ? drawBackgroundGradient(fill.gradient, { width, height }, fullResolution)
+              : document.createElement("div");
+            background.dataset.tableBackground = table.id;
+            Object.assign(background.style, shapeBox([left, top, width, height], 0, d), {
+              position: "absolute", pointerEvents: "none", opacity: fill.opacity,
+              backgroundColor: fill.color || "transparent",
+            });
+            host.append(background);
+          }
         }
-        host.append(x);
+        if (replacement) {
+          if (interactive) replacement.node.nextElementSibling.remove();
+          replacement.node.replaceWith(x);
+        } else host.append(x);
+        if (!s.cell && !s.chart && !s.media)
+          objectEffects.mount(x, s.picture ? null : label, s, view, d.width);
         const table = tableEnds.get(s.id);
         if (table) {
           const frame = projectTable(table, placement(owner));
           const borders = tableBorders(table, d, fullResolution, frame.rotation);
+          for(const part of borders.layer.children) part.dataset.tableLines=table.id;
           host.append(borders.layer);
           if (focus && [...scene.ancestors(s)].includes(focus)) {
             groupPaints.push(project => borders.updateRotation(projectTable(table, project(owner)).rotation));
@@ -19506,7 +20164,7 @@
           if (focus && !s.cell && groups.includes(focus)) {
             let last = view;
             groupPaints.push((project) => {
-              const next = projectShape(s, project(owner));
+              const next = projectPaint(s, owner, project);
               if (paintConnector) {
                 paintConnector(next.endpoints, s.geometry.route, next.rotation);
                 return;
@@ -19521,7 +20179,8 @@
                 last.geometry?.flipV !== next.geometry?.flipV;
               if (
                 figure &&
-                (sizeChanged || flipped || (rotationChanged && hasFixedShapePaint(shapeWithPlaceholderFill(next, placeholderFill))))
+                (sizeChanged || flipped || next.fillFrame !== last.fillFrame ||
+                  (rotationChanged && hasFixedShapePaint(shapeWithPlaceholderFill(next, placeholderFill))))
               ) {
                 drawShape(shapeWithPlaceholderFill(next, placeholderFill), d.width, true, figure);
                 if (picturePaint) {
@@ -19539,6 +20198,7 @@
           }
           x.tabIndex = 0;
         x.dataset.objectId = s.id;
+          if (s.cell && !scene.parent(s)) tablePointer(x,s);
           const editableRun = (node) => node.closest("[data-editable-run]")
             ?? node.closest("[data-text-paragraph]")?.querySelector("[data-editable-run]");
           const isTextClick = (event) =>
@@ -19557,7 +20217,7 @@
               : s.text || (s.placeholder ? s.name : "空文本框"),
           );
           x.onclick = (e) => {
-            if (canvasTextTarget === s.id || x.querySelector("input,[data-inline-text]")) return;
+            if ((s.cell && borderTool) || canvasTextTarget === s.id || x.querySelector("input,[data-inline-text]")) return;
             if (regionMode) return;
             if (e.shiftKey && selectTableRange(s)) return;
             if (e.ctrlKey || e.metaKey) {
@@ -19574,6 +20234,7 @@
               if (multi.has(s.id)) multi.delete(s.id);
               else multi.add(s.id);
               selected = null;
+              tableTabs(null);
               setCropTarget(null);
               range = null;
               $("selection").textContent = "已选择 " + multi.size + " 个对象";
@@ -19593,7 +20254,7 @@
                   true;
               paintCanvas();
               $("canvas").focus({ preventScroll: true });
-            } else if (isTextClick(e)) {
+            } else if (isTextClick(e) || (desktopEditing && s.cell && !e.altKey)) {
               return editHere(e, false);
             } else if (groups.length) {
               if (e.detail > 1) return editHere(e);
@@ -19681,7 +20342,7 @@
             field.oninput = () => {
               edited = true;
               if (source) {
-                stageRunText(s.id, paragraph, run, source.text, version, field.textContent);
+                stageRunText(s.id, paragraph, run, source.text, runInputs.get(key)?.version ?? version, field.textContent);
                 const sidebar = [...$("runEditor").querySelectorAll("[data-run-key]")]
                   .find((node) => node.dataset.runKey === key);
                 if (sidebar) sidebar.value = field.textContent;
@@ -19693,6 +20354,8 @@
             field.onkeydown = (event) => {
               event.stopPropagation();
               if (event.isComposing) return;
+              if (s.cell && !edited && historyShortcut(event, field)) return;
+              if (s.cell && navigateCell(event,s)) return;
               const shortcut = textStyleShortcut(event);
               if (shortcut) {
                 event.preventDefault();
@@ -19714,6 +20377,7 @@
                   field.oninput();
                 }
                 field.blur();
+                if (s.cell) $("canvas").focus({ preventScroll: true });
               }
               if (event.key === "Enter") {
                 event.preventDefault();
@@ -19722,7 +20386,9 @@
                 if (entry) action(() => commit([entry]))();
               }
             };
-            field.onblur = () => {
+            field.onblur = event => {
+              if (document.activeElement === field || (zoomSelection?.field === field &&
+                  (event?.relatedTarget === zoomRange || zoomPicker.contains(event?.relatedTarget)))) return;
               field.oninput = field.onkeydown = field.onblur = field.onpaste = null;
               for (const attr of ["contenteditable", "spellcheck", "role", "aria-label", "data-inline-text"])
                 field.removeAttribute(attr);
@@ -19749,6 +20415,7 @@
           x.addEventListener("aaw:edit-slide-text", (event) => editHere(event, false, event.detail));
           if (!groups.length) x.ondblclick = editHere;
           x.onkeydown = (e) => {
+            if (s.cell && navigateCell(e,s)) return;
             if (e.key === "Enter" || e.key === "F2") {
               e.preventDefault();
               if (e.shiftKey && selectTableRange(s)) return;
@@ -19770,14 +20437,15 @@
               );
             else if (scene.frame(s) === null) {
               let frame = [s.w, s.h, s.rotation];
-              attachTransform(x, el, s, (next) => {
+              attachTransform(x, el, s, (next, route) => {
                 const [, , w, h, rotation] = next;
-                const resizedFrame = w !== frame[0] || h !== frame[1];
+                const resizedFrame = !!route || w !== frame[0] || h !== frame[1];
                 const rotationChanged = rotation !== frame[2];
+                const updated = route ? { ...s, geometry: { ...s.geometry, route } } : s;
                 const repaint = resizedFrame || (figure && rotationChanged && hasFixedShapePaint(shapeWithPlaceholderFill(s, placeholderFill)));
                 const reflow = resizedFrame || (shapeTextBody(s)?.upright && rotationChanged);
                 if (repaint || reflow || (rotationChanged && pictureFill)) {
-                  const resized = { ...s, w, h, rotation };
+                  const resized = { ...updated, w, h, rotation };
                   if (figure && repaint) {
                     drawShape(shapeWithPlaceholderFill(resized, placeholderFill), d.width, true, figure);
                     if (picturePaint) {
@@ -19790,7 +20458,7 @@
                     positionShapeText(textFrame, label, resized, d.width);
                   frame = [w, h, rotation];
                 }
-                previewLinkedConnectors(s, next, bindings, paints);
+                previewLinkedConnectors(s, next, bindings, paints, updated);
               }, undefined, spacingTargets);
             }
           }
@@ -19839,28 +20507,12 @@
         const [x, y, w, h] = world;
         const rotation = shown.rotation / unitsPerDegree;
         const parent = placement(scene.groups.get(focus.parent));
-        const [a, b, c, d2] = parent?.matrix ?? [1, 0, 0, 1];
-        const determinant = a * d2 - b * c;
         const options = focus.transform;
-        const [lx, ly, lw, lh] = options.bounds.map(
-          (value) => value / emuPerPixel,
-        );
-        const reverseRotation =
-          parent?.transform.flip_h !== parent?.transform.flip_v;
-        function localGeometry([left, top, width, height, angle]) {
-          const dx = left + width / 2 - x - w / 2;
-          const dy = top + height / 2 - y - h / 2;
-          const nextW = lw + (width - w) / Math.hypot(a, b);
-          const nextH = lh + (height - h) / Math.hypot(c, d2);
-          return {
-            x: lx + (d2 * dx - c * dy) / determinant + (lw - nextW) / 2,
-            y: ly + (a * dy - b * dx) / determinant + (lh - nextH) / 2,
-            width: nextW,
-            height: nextH,
-            rotation:
-              options.rotation / unitsPerDegree +
-              (reverseRotation ? -1 : 1) * (angle - rotation),
-          };
+        const local = [...options.bounds.map(v => v / emuPerPixel), options.rotation / unitsPerDegree];
+        const values = [...world, rotation];
+        function localGeometry(next) {
+          const [x, y, width, height, rotation] = selectionTools.localFrame(next, values, local, parent);
+          return { x, y, width, height, rotation };
         }
         const shape = document.createElement("div");
         shape.className = "shape selected group-selection";
@@ -19868,11 +20520,7 @@
         Object.assign(shape.style, shapeBox(world, rotation, d));
         const wrapper = container(focus);
         wrapper.after(shape);
-        moveGroup = attachTransform(
-          shape,
-          el,
-          { x, y, w, h, rotation },
-          (values) => {
+        const preview = (values) => {
             const { x, y, width, height, rotation } = localGeometry(values);
             const project = scene.projector(focus.id, {
               ...options,
@@ -19883,24 +20531,17 @@
             });
             groupPaints.forEach((paint) => paint(project));
             previewGroupConnections(slide.shapes, scene, focus, placement, project, byNumber, paints);
-          },
-          {
-            save: (next, version) =>
-              change({
-                op: "groupGeometry",
-                path: `/slide[${page + 1}]`,
-                group: focus.id,
-                version,
-                geometry: localGeometry([
-                  next.x ?? x,
-                  next.y ?? y,
-                  next.width ?? w,
-                  next.height ?? h,
-                  next.rotation ?? rotation,
-                ]),
-              }),
-          },
-        );
+        };
+        const id = slide.id + "#" + focus.id;
+        const path = "/slide[" + (page + 1) + "]";
+        const save = (next, version) => change({
+          op: "groupGeometry", path, group: focus.id, version, geometry: localGeometry(next),
+        });
+        shape.frameAdapter = { id, values, preview: next => shape.previewFrame(next), save };
+        moveGroup = attachTransform(shape, el, { id, x, y, w, h, rotation }, preview, {
+          save: (next, version) => save([next.x ?? x, next.y ?? y, next.width ?? w, next.height ?? h,
+            next.rotation ?? rotation], version),
+        });
       }
     }
     function guideInputs(group, geometry, w, h, connector = false) {
@@ -20535,11 +21176,16 @@
       const geometry = shape.geometry;
       const focus = desktopEditing && editor.contains(document.activeElement)
         ? document.activeElement.getAttribute("aria-label") : null;
+      // 同种形状的连续编辑复用图库，避免每次改色都重建所有预设的 SVG。
+      const picker = editor.querySelector("select[data-shape-preset]");
       editor.hidden = !geometry;
       editor.replaceChildren();
       if (!geometry) return;
       if (!shape.placeholder && !shape.picture && !shape.endpoints && editableShapePresets.has(geometry.kind)) {
-        const select = shapePresetPicker(geometry.kind, !shape.editable);
+        const select = picker?.dataset.shapePreset === geometry.kind
+          ? picker : shapePresetPicker(geometry.kind, !shape.editable);
+        select.dataset.shapePreset = select.value = geometry.kind;
+        select.disabled = !shape.editable;
         select.onchange = action(async () => {
           try {
             await change({ op: "set", changes: [{
@@ -20615,12 +21261,14 @@
       apply,
       target = "shape",
       preview,
+      tableContext,
     ) {
       const backgroundGradient = target === "background";
       const textOutline = target === "textOutline";
       const tableBorder = target === "tableBorder";
       const tableFill = target === "tableFill";
-      const inspectorPaint = desktopEditing && editor.id === "paintEditor";
+      const tableInspector = desktopEditing && tableFill;
+      const inspectorPaint = desktopEditing && (editor.id === "paintEditor" || tableFill);
       const geometry = shape.geometry;
       for (const [property, title, color, opacity] of [
         ...(shape.endpoints || geometry.pictureFill
@@ -20639,7 +21287,7 @@
       ]) {
         const group = document.createElement("fieldset");
         group.className = "arrow-controls paint-controls";
-        group.disabled = !shape.editable;
+        group.disabled = !shape.editable || (property === "fill" && geometry.inheritsFill);
         const sectionTitle = inspectorPaint && property === "stroke" ? "边框" : title;
         if (inspectorPaint) {
           group.classList.add("inspector-paint-controls");
@@ -20649,15 +21297,25 @@
           legend.textContent = title;
           group.append(legend);
         }
+        if (property === "fill" && geometry.inheritsFill) {
+          const label = document.createElement("span");
+          label.textContent = "继承组合填充";
+          group.append(label);
+          editor.append(group);
+          continue;
+        }
         const edit = (key, value, more = {}) =>
           apply(property, { [key]: value, ...more });
         const append = (label, control, handler) => {
-          const field = document.createElement("label");
+          const isTableColor = tableInspector && control.type === "color";
+          const field = document.createElement(isTableColor ? "div" : "label");
           field.textContent = inspectorPaint && label === "线条粗细 (pt)" ? "线条粗细" : label;
           control.setAttribute("aria-label", sectionTitle + label);
           control.onchange = action(handler);
           if (inspectorPaint) field.className = "inspector-paint-row";
-          if (inspectorPaint && control.type === "color") {
+          if (isTableColor) {
+            field.append(tableColorControl(tableContext, label === "颜色" ? "填充颜色" : label, control, label === "颜色" ? "fill" : "stop"));
+          } else if (inspectorPaint && control.type === "color") {
             const swatch = document.createElement("span");
             swatch.className = "inspector-swatch";
             swatch.append(control, ribbonIcon("palette"));
@@ -20666,25 +21324,45 @@
           group.append(field);
           return field;
         };
+        let patternButton;
         const select = (label, choices, current, apply, visual) => {
-          if (target === "shape" && desktopEditing && label === "类型") {
+          if ((target === "shape" || tableFill) && desktopEditing && label === "类型") {
             const options = document.createElement("div");
             options.className = "inspector-paint-type";
             const gradient = !["solid", "none", "picture", "pattern"].includes(current);
             const primary = { none: "无" + sectionTitle, solid: "纯色" + sectionTitle, gradient: "渐变" + sectionTitle };
-            if (Object.hasOwn(choices, "picture")) primary.picture = "图片填充";
-            if (Object.hasOwn(choices, "pattern")) primary.pattern = "图案填充";
+            if (tableInspector) Object.assign(primary, {
+              none: "无填充", solid: "纯色填充", gradient: "渐变填充", picture: "图片填充",
+            });
+            else if (Object.hasOwn(choices, "picture")) primary.picture = "图片填充";
+            if (Object.hasOwn(choices, "pattern") && !tableInspector)
+              primary.pattern = "图案填充";
             for (const [value, caption] of Object.entries(primary)) {
               const label = document.createElement("label");
               const radio = document.createElement("input");
               radio.type = "radio";
-              radio.name = property + "-paint";
-              radio.checked = gradient ? value === "gradient" : value === current;
-              radio.onchange = action(() => apply(value));
+              radio.name = tableInspector ? "table-fill-paint" : property + "-paint";
+              radio.checked = !geometry.mixed && (gradient ? value === "gradient" : value === current);
+              if (tableInspector && value === "picture") {
+                radio.onclick = (event) => {
+                  event.preventDefault();
+                  editor.querySelector('input[type="file"]').click();
+                };
+              } else radio.onchange = action(() => apply(value));
               label.append(radio, caption);
               options.append(label);
             }
             group.append(options);
+            if (tableInspector) {
+              const pattern = document.createElement("button");
+              pattern.type = "button";
+              pattern.className = "table-paint-option";
+              pattern.textContent = "图案填充";
+              pattern.disabled = group.disabled;
+              pattern.setAttribute("aria-pressed", String(current === "pattern"));
+              pattern.onclick = action(() => { if (current !== "pattern") return apply("pattern"); });
+              patternButton = pattern;
+            }
             if (!gradient) return;
             const row = document.createElement("div");
             row.className = "inspector-paint-row";
@@ -21237,7 +21915,7 @@
               (value) => edit("alignment", value),
             );
         }
-        if (inspectorPaint) {
+        if (inspectorPaint && !tableInspector) {
           const section = document.createElement("details");
           section.className = "inspector-paint-section";
           section.open = editor.dataset[property] !== "closed";
@@ -21247,6 +21925,7 @@
           section.append(heading, group);
           editor.append(section);
         } else editor.append(group);
+        if (patternButton) editor.append(patternButton);
       }
     }
     function editConnections(shape) {
@@ -21410,33 +22089,21 @@
       return (
         cell?.cell &&
         state.deck.slides[page].tables.find((table) =>
-          table.rows.some((row) => row.some((item) => item.id === cell.id)),
+          tableGrid(table).positions.has(cell.id),
         )
       );
     }
     function cellPosition(table, cell) {
-      const row = table.rows.findIndex((cells) =>
-        cells.some((item) => item.id === cell.id),
-      );
-      return [row, table.rows[row].findIndex((item) => item.id === cell.id)];
+      const [row, col] = tableGrid(table).positions.get(cell.id);
+      return [row, col];
     }
     function selectTableRange(cell) {
       const table = cellTable(cell);
       if (!table?.can_edit_structure || !selected) return false;
-      const anchor = table.rows.flat().find((item) => item.id === selected);
+      const grid = tableGrid(table);
+      const anchor = grid.positions.get(selected)?.[2];
       if (!anchor) return false;
-      const [row, col] = cellPosition(table, cell);
-      const [fromRow, fromCol] = cellPosition(table, anchor);
-      const minRow = Math.min(row, fromRow);
-      const minCol = Math.min(col, fromCol);
-      const maxRow = Math.max(
-        row + cell.cell.row_span,
-        fromRow + anchor.cell.row_span,
-      );
-      const maxCol = Math.max(
-        col + cell.cell.col_span,
-        fromCol + anchor.cell.col_span,
-      );
+      const { minRow, minCol, maxRow, maxCol } = tableRange(table, anchor, cell);
       if ((maxRow - minRow) * (maxCol - minCol) === 1) return false;
       multi.clear();
       for (const cells of table.rows.slice(minRow, maxRow)) {
@@ -21452,117 +22119,202 @@
         rows: maxRow - minRow,
         cols: maxCol - minCol,
       });
-      paintCanvas();
+      if (tableFocus) tableFocus.end=cell;
+      if (desktopEditing) refreshHomeRibbon();
+      // 调整选区无需重建整页，保留单元格节点和焦点。
+      for (const node of $("canvas").querySelectorAll(".table-cell"))
+        node.classList.toggle("selected", multi.has(node.dataset.objectId));
+      scheduleSelectionTools();
       return true;
     }
+    // 只临时替换正在看的框线层。保存状态、撤销和版本始终等正式命令返回后才更新。
+    async function previewTableBorders(context, payload) {
+      const {table} = context;
+      const sheet = $("canvas").firstElementChild;
+      const lines = [...sheet.querySelectorAll('[data-table-lines="' + CSS.escape(table.id) + '"]')];
+      if (!lines.length || lines[0].closest(".grouped-table")) return;
+      const {borders} = await cmd({...payload, op: "previewTableBorders"});
+      if (!lines[0].isConnected || tableFocus !== context) return;
+      const {layer} = tableBorders({...table, borders}, state.deck, true, 0);
+      const preview = replaceTableLines(table, lines, layer);
+      return () => {
+        if (!preview[0].isConnected) return;
+        preview[0].before(...lines);
+        preview.forEach(node => node.remove());
+      };
+    }
+    // 同一表格只在连续的样式和边线写入之间传递版本，撤销、删除或结构变化自动断开。
+    const tableFormatTargets = new WeakMap();
     function editTable(cell, selection) {
       const editor = $("tableEditor");
       editor.replaceChildren();
+      $("tableFrameControls")?.remove();
       const table = cellTable(cell);
       editor.hidden = !table?.can_resize_grid;
+      if (editor.hidden) tableTabs(null);
       if (editor.hidden) return;
       const [row, col] = cellPosition(table, cell);
-      const group = document.createElement("fieldset");
-      group.className = "arrow-controls";
-      const legend = document.createElement("legend");
-      legend.textContent = "表格";
-      group.append(legend);
-      const commitTableEdits = () => commit(
-          pendingEdits().filter((entry) =>
-            table.rows.some((row) =>
-              row.some((cell) => cell.id === entry.object),
-            ),
-          ),
+      const commitTableEdits = (deferRender = false) => commit(
+        pendingEdits().filter(entry => tableGrid(table).positions.has(entry.object)), deferRender,
       );
-      const apply = async (edit, offset) => {
-        await commitTableEdits();
-        await change({
-          op: "tableLayout",
-          object: table.id,
-          version: table.structure_version,
-          edit,
-        });
-        const updated = state.deck.slides[page].tables.find(
-          (item) => item.id === table.id,
-        );
-        const cells =
-          updated.rows[Math.min(row + offset[0], updated.rows.length - 1)];
-        const target = cells[Math.min(col + offset[1], cells.length - 1)];
-        if (!target.cell.covered) select(target);
-      };
-      const addButton = (label, edit, offset, enabled = true) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.textContent = label;
-        button.dataset.tableCommand = label;
-        button.disabled = !enabled;
-        button.onclick = action(() => apply(edit, offset));
-        group.append(button);
-      };
-      if (selection) {
-        addButton("合并所选单元格", { kind: "merge", ...selection }, [
-          selection.row - 1 - row,
-          selection.col - 1 - col,
-        ]);
-        editor.append(group);
-        return;
-      }
-      const heightLabel = document.createElement("label");
-      heightLabel.textContent = "行高（pt）";
-      const height = document.createElement("input");
-      height.type = "number";
-      height.min = "0.01";
-      height.step = "any";
-      height.required = true;
-      const bottom = table.rows[row + 1]?.[0].y ?? table.bounds[1] + table.bounds[3];
-      height.value = String(Number(((bottom - cell.y) * 0.75).toFixed(2)));
-      height.onchange = action(async () => {
-        if (height.reportValidity())
-          await apply({ kind: "resizeRow", row: row + 1, height: Math.round(height.valueAsNumber * 12700) }, [0, 0]);
+      const transaction = (request, offset = [0,0], keep = true, send = cmd, target = null) => queueHistory(async () => {
+        // 已确定边线坐标或整表样式的命令按点击时的表格执行，其他操作仍须保持选区。
+        let current = tableFocus;
+        if (current?.selectionToken !== context.selectionToken) {
+          const original = target && state.deck.slides.find(s => s.id === target.slide)?.tables.find(t => t.id === table.id);
+          if (!original || original.structure_version !== target.version)
+            throw new Error("选区已改变，请重新选择单元格");
+          current = {table: original};
+        }
+        current.clearStylePreview?.();
+        if (tableLocked(current.table)) throw new Error("当前表格只读");
+        const prior = state;
+        await commitTableEdits(true);
+        if (!target && current !== tableFocus) throw new Error("选区已改变，请重新选择单元格");
+        const payload = request(current);
+        if (!payload) return;
+        const bordersOnly = desktopEditing && current === tableFocus && payload.op === "tableLayout" &&
+          payload.edit.kind === "setBorders" && prior === state && !inputs.size && !runInputs.size;
+        const restore = bordersOnly && await previewTableBorders(current, payload);
+        let result;
+        try {
+          if (tableLocked(current.table)) throw new Error("当前表格只读");
+          result = await send(payload);
+        } finally {
+          // 样式预览会暂时移走框线层，写入被拒绝时也要先让原节点归位。
+          tableFocus?.clearStylePreview?.();
+          if (restore) restore();
+        }
+        const focused = tableFocus;
+        const isFormatting = payload.op === "tableLayout" && result.rev === state.rev + 1 &&
+          (payload.edit.edits ?? [payload.edit]).every(edit =>
+            ["setBorders", "style", "clearStyleOverrides", "styleFlags", "setCellFill",
+             "setBorderPaint", "setBorderStroke", "setBorderGradient", "margins"].includes(edit.kind));
+        const field = document.activeElement;
+        const caret = isFormatting && field?.hasAttribute("data-inline-text")
+          ? { id: selected, paragraph: field.dataset.paragraph, run: field.dataset.run, ...inlineRange(field) }
+          : null;
+        receive(result, isFormatting ? payload.object : null);
+        if (target && result === state) {
+          const changed = state.deck.slides.find(s => s.id === target.slide)?.tables.find(t => t.id === table.id);
+          if (changed) {
+            target.version = changed.structure_version;
+            tableFormatTargets.set(changed, target);
+          }
+        }
+        // 请求在途时用户可以换格。只刷新当前选区，不能抢回已离开的表格。
+        if (!focused) { render(); restoreTableCaret(caret); return; }
+        const updated = state.deck.slides[page].tables.find(item => item.id === focused.table.id);
+        if (!updated) { clearSelection(); render(); return; }
+        if (bordersOnly && focused.table.id === payload.object && focused === tableFocus &&
+            prior.deck === thumbnailDeck && result === state && result.rev === prior.rev + 1 &&
+            !focused.cell.paragraphs &&
+            refreshTableLines(focused, updated)) {
+          thumbnailDeck = state.deck;
+          expected = inputs.get(focused.cell.id)?.version ?? focused.cell.version;
+          syncEditingAvailability();
+          return;
+        }
+        const [y,x] = cellPosition(focused.table, focused.cell);
+        const [dy,dx] = focused === current ? offset : [0,0];
+        const anchor = tableGrid(updated).owners[Math.min(y + dy, updated.rows.length - 1)]
+          [Math.min(x + dx, updated.rows[0].length - 1)];
+        select(anchor,false);
+        if (keep && focused.selection && focused.end) {
+          const [r,c] = cellPosition(focused.table, focused.end);
+          if (updated.rows[r]?.[c]) selectTableRange(updated.rows[r][c]);
+          if (focused.whole && tableFocus) {
+            tableFocus.whole = true;
+            tableTabs(tableFocus);
+          }
+        }
+        render();
+        restoreTableCaret(caret);
+        if (keep && tableFocus) tableFocus.selectionToken = focused.selectionToken;
       });
-      heightLabel.append(height);
-      group.append(heightLabel);
-      for (const [label, kind, at, offset, enabled] of [
-        ["上方插入行", "insertRow", row + 1, [1, 0], true],
-        ["下方插入行", "insertRow", row + 2, [0, 0], true],
-        ["删除行", "deleteRow", row + 1, [0, 0], table.rows.length > 1],
-        ["左侧插入列", "insertColumn", col + 1, [0, 1], true],
-        ["右侧插入列", "insertColumn", col + 2, [0, 0], true],
-        ["删除列", "deleteColumn", col + 1, [0, 0], table.rows[0].length > 1],
-      ]) {
-        addButton(label, { kind, at }, offset, enabled);
+      const apply = (edit,offset) => {
+        const edits = edit.edits ?? [edit];
+        let target;
+        if (tableFocus === context && edits.every(e => ["style","clearStyleOverrides","setBorders"].includes(e.kind))) {
+          target = tableFormatTargets.get(table) ?? {slide: state.deck.slides[page].id, version: table.structure_version};
+          tableFormatTargets.set(table, target);
+        }
+        return transaction(current => {
+          const op = typeof edit === "function" ? edit(current) : edit;
+          return op && {op: "tableLayout", object: table.id, version: current.table.structure_version, edit: op};
+        },offset,!edits.some(e=>/^(insert|delete|divide|merge|split)/.test(e.kind)),cmd,target);
+      };
+      const area = selection ?? { row:row+1,col:col+1,rows:cell.cell.row_span,cols:cell.cell.col_span };
+      const context = {
+        table,cell,apply,selection,area,selectionToken: Symbol(),
+        styleSamples: () => cmd({op:"tableStyleGallery",object:table.id}),
+        previewStyle: (style, signal) => cmd({
+          op:"previewTableStyle",object:table.id,version:table.structure_version,style,
+        }, signal),
+        formatCells: build => transaction(current => {
+          const changes = build(current.items);
+          return changes.length ? {op:"set",changes} : null;
+        }),
+        formatText: options => transaction(()=>({
+          op:"formatTableText",object:table.id,version:state.rev,
+          area:[area.row,area.col,area.rows,area.cols],
+          ...(typeof options === "function" ? options() : options),
+        })),
+        reorder: zorder => transaction(()=>({
+          op:"reorderObjects",objects:[objectNumber(table.id)],version:state.rev,path:`/slide[${page+1}]`,zorder,
+        })),
+      };
+      context.items = tableItems(context);
+      context.commands = tableCommands(context);
+      context.remove = context.commands.get("deleteTable").run;
+      tableTabs(context);
+      if (desktopEditing) tableFrameControls(context);
+      if (!desktopEditing) {
+        const group = document.createElement("fieldset");
+        group.className = "arrow-controls";
+        for (const {key,disabled} of context.commands.values())
+          if (!disabled) group.append(tableCommandButton(context,key));
+        editor.append(group);
       }
-      if (
-        table.can_edit_structure &&
-        (cell.cell.row_span > 1 || cell.cell.col_span > 1)
-      )
-        addButton(
-          "拆分单元格",
-          { kind: "split", row: row + 1, col: col + 1 },
-          [0, 0],
-        );
-      editor.append(group);
       if (!table.can_edit_structure || cell.cell.covered) return;
-      const fill = cell.cell.fill_style;
+      const items = context.items;
+      const selectedCells = new Set(items);
+      const fill = tableCommon(items,c=>c.cell.fill_style ?? null);
+      const mixed = fill === undefined || tableCommon(items,c=>c.cell.fill_picture ?? null) === undefined;
+      const selectionInfo = document.createElement("strong");
+      selectionInfo.textContent = tableSelectionName(context) + " · " + area.rows + " 行 × " + area.cols + " 列";
+      if (!desktopEditing) editor.append(selectionInfo);
       const fillDetails = document.createElement("details");
-      fillDetails.open = editor.dataset.fillCell === cell.id;
+      fillDetails.open = desktopEditing ? editor.dataset.fill !== "false" : editor.dataset.fillCell === cell.id;
       fillDetails.addEventListener("toggle", () => {
-        if (fillDetails.open) editor.dataset.fillCell = cell.id;
-        else if (editor.dataset.fillCell === cell.id) delete editor.dataset.fillCell;
+        if (!fillDetails.isConnected) return;
+        if (desktopEditing) editor.dataset.fill = String(fillDetails.open);
+        else if (fillDetails.open) editor.dataset.fillCell = cell.id;
+        else delete editor.dataset.fillCell;
       });
       const fillSummary = document.createElement("summary");
-      fillSummary.textContent = "单元格填充";
+      fillSummary.textContent = desktopEditing ? "填充" : "单元格填充";
       fillDetails.append(fillSummary);
-      const setFill = fill => apply({kind: "setCellFill", row: row + 1, col: col + 1, fill}, [0, 0]);
-      paintStyleControls(fillDetails, {editable: true, geometry: {
+      const setFill = value => tableFill(context,value);
+      if (mixed) {
+        const note = document.createElement("p");
+        note.textContent = "所选单元格填充混合";
+        fillDetails.append(note);
+      }
+      paintStyleControls(fillDetails, {editable: !tableLocked(table), geometry: {
+        mixed,
         fill: fill?.color, fillOpacity: fill?.opacity ?? 1, fillGradient: fill?.gradient,
-        fillPattern: fill?.preset ? fill : null, fillPicture: !!cell.cell.fill_picture,
+        fillPattern: fill?.preset ? fill : null, fillPicture: !mixed && !!cell.cell.fill_picture,
       }}, (_, patch) => {
         if (patch.pattern) return setFill(patch.pattern);
         if (patch.gradient) return setFill({gradient: patch.gradient, opacity: 1});
-        return setFill({color: Object.hasOwn(patch, "color") ? patch.color : fill.color,
-          opacity: patch.opacity ?? fill?.opacity ?? 1,
-          ...(!Object.hasOwn(patch, "color") && fill?.binding ? {binding: fill.binding} : {})});
+        return setFill(item => {
+          const base = item.cell.fill_style;
+          const recolor = Object.hasOwn(patch, "color");
+          return {color: recolor ? patch.color : base?.color,
+            opacity: patch.opacity ?? base?.opacity ?? 1,
+            ...(!recolor && base?.binding ? {binding: base.binding} : {})};
+        });
       }, "tableFill", (_, gradient) => {
         const slide = state.deck.slides[page];
         if (!gradient) return paintCanvas();
@@ -21570,18 +22322,28 @@
           ...slide,
           tables: slide.tables.map((item) => item.id === table.id ? {
             ...item,
-            rows: item.rows.map((cells) => cells.map((entry) => entry.id === cell.id ? {
+            rows: item.rows.map((cells) => cells.map((entry) => selectedCells.has(entry) ? {
               ...entry,
-              cell: { ...entry.cell, fill_style: { gradient, opacity: 1 } },
+              cell: { ...entry.cell, fill_picture: null, fill_style: { gradient, opacity: 1 } },
             } : entry)),
           } : item),
         });
-      });
-      if (cell.cell.direct_fill) {
+      }, context);
+      if (mixed && !desktopEditing) {
+        const type = fillDetails.querySelector("select");
+        if (type) {
+          const option = new Option("混合", "", true, true);
+          option.disabled = true;
+          type.prepend(option);
+          type.value = "";
+        }
+      }
+      if (items.some(c => c.cell.direct_fill)) {
         const restore = document.createElement("button");
         restore.type = "button";
         restore.textContent = "恢复继承的填充";
-        restore.disabled = false;
+        restore.disabled = tableLocked(table);
+        if (desktopEditing) restore.className = "table-paint-option";
         restore.onclick = action(() => setFill(null));
         fillDetails.append(restore);
       }
@@ -21593,23 +22355,22 @@
       const choose = document.createElement("button");
       choose.type = "button";
       choose.textContent = cell.cell.fill_picture ? "替换填充图片" : "选择填充图片";
-      choose.disabled = false;
+      choose.hidden = desktopEditing && (mixed || !cell.cell.fill_picture);
+      choose.disabled = tableLocked(table);
       choose.onclick = () => pictureFile.click();
       pictureFile.onchange = action(async () => {
         const file = pictureFile.files[0];
         pictureFile.value = "";
         if (!file) return;
-        await commitTableEdits();
-        receive(await uploadPictureWithSettings("/cell/picture", file, {
-          object: table.id, version: table.structure_version, row: row + 1, col: col + 1,
-        }, "单元格图片填充失败"));
-        render();
-        const active = objects(state.deck.slides[page]).find(shape => shape.id === selected);
-        if (active) select(active);
+        await transaction(
+          current => ({ object: table.id, version: current.table.structure_version, ...area }),
+          [0, 0], true,
+          settings => uploadPictureWithSettings("/cell/picture", file, settings, "单元格图片填充失败"),
+        );
       });
       fillDetails.append(choose, pictureFile);
       const picture = cell.cell.fill_picture;
-      if (picture) {
+      if (picture && items.length === 1) {
         const layout = document.createElement("fieldset");
         layout.className = "arrow-controls paint-controls";
         layout.disabled = false;
@@ -21675,6 +22436,29 @@
         fillDetails.append(appearance);
       }
       editor.append(fillDetails);
+      if (!desktopEditing) {
+        const marginDetails = document.createElement("details");
+        const marginTitle = document.createElement("summary");
+        marginTitle.textContent = "单元格边距";
+        marginDetails.open = editor.dataset.margins === "true";
+        marginDetails.ontoggle = () => {
+          if (marginDetails.isConnected) editor.dataset.margins = String(marginDetails.open);
+        };
+        marginDetails.append(marginTitle);
+        tableMargins(context,marginDetails);
+        editor.append(marginDetails);
+      }
+      const quick = document.createElement("details");
+      const quickTitle = document.createElement("summary");
+      quickTitle.textContent = desktopEditing ? "边框" : "单元格边框";
+      quick.open = editor.dataset.borders !== "false";
+      quick.ontoggle = () => {
+        if (quick.isConnected) editor.dataset.borders = String(quick.open);
+      };
+      quick.append(quickTitle);
+      tableBorderPen(context,quick);
+      editor.append(quick);
+      if (items.length !== 1) return;
       const gradients = cell.cell.border_gradients ?? {};
       const colors = cell.cell.border_colors ?? {};
       const details = document.createElement("details");
@@ -21696,17 +22480,20 @@
       sides.value = (details.open && editor.dataset.gradientSide) ||
         Object.keys(gradients)[0] || Object.keys(colors)[0] || "top";
       const fields = document.createElement("div");
-      const setGradient = gradient => apply({
-        kind: "setBorderGradient", row: row + 1, col: col + 1, side: sides.value, gradient,
-      }, [0, 0]);
-      const setPaint = paint => apply({
-        kind: "setBorderPaint", row: row + 1, col: col + 1, side: sides.value, paint,
-      }, [0, 0]);
+      const boundaries = () => desktopEditing && tableSides.includes(sides.value)
+        ? tableEdges(context,sides.value)
+        : [{row:row+1,col:col+1,side:sides.value}];
+      const setGradient = gradient => tableBatch(context,boundaries().map(edge => ({
+        kind:"setBorderGradient",...edge,gradient,
+      })));
+      const setPaint = paint => tableBatch(context,boundaries().filter(edge =>
+        paint !== null || table.rows[edge.row-1][edge.col-1].cell.direct_borders?.includes(edge.side)
+      ).map(edge => ({kind:"setBorderPaint",...edge,paint})));
       const refreshBorder = () => {
         editor.dataset.gradientSide = sides.value;
         fields.replaceChildren();
-        const gradient = gradients[sides.value];
-        const existing = colors[sides.value];
+        const gradient = cell.cell.border_gradients?.[sides.value];
+        const existing = cell.cell.border_colors?.[sides.value];
         const first = gradient?.stops[0];
         const [color, opacity] = existing ?? [first?.color ?? "#B7C6D8", first?.opacity ?? 1];
         const solid = document.createElement("fieldset");
@@ -21779,9 +22566,9 @@
             if (cap.value !== stroke.cap) next.cap = cap.value;
             if (compound.value !== stroke.compound) next.compound = compound.value;
             if (!Object.keys(next).length) return;
-            return apply({
-              kind: "setBorderStroke", row: row + 1, col: col + 1, side: sides.value, stroke: next,
-            }, [0, 0]);
+            return tableBatch(context,boundaries().filter(edge =>
+              table.rows[edge.row-1][edge.col-1].cell.border_strokes?.[edge.side]
+            ).map(edge=>({kind:"setBorderStroke",...edge,stroke:next})));
           });
         }
         fields.append(solid);
@@ -21800,9 +22587,10 @@
           fields.append(create);
         }
       };
+      context.refreshBorderFields = refreshBorder;
       sides.onchange = refreshBorder;
       details.append(summary, sides, fields);
-      editor.append(details);
+      quick.append(details);
       refreshBorder();
     }
     function editChart(shape, editor = $("chartEditor"), submitChange = change, canEditStructure = true) {
@@ -26044,8 +26832,8 @@
     }
     const slideRasterResize = new ResizeObserver(() => {
       if (radarTickLayouts.length || chartLabelLayouts.length ||
-          document.querySelector("canvas.text-outline, [data-chart-pattern]"))
-        requestSlideRasterLayout();
+          document.querySelector("[data-chart-pattern]"))
+        requestChartLayout();
     });
     for (const id of [
       "canvas",
@@ -26354,8 +27142,10 @@
       // 测量字形在本地坐标系的位置。位图随后与父元素一起旋转。
       for (const node of transforms.keys()) node.style.transform = "none";
       try {
-        for (const [i, canvas] of canvases.entries())
-          drawTextOutline(canvas, textOutlines.get(canvas), rotations[i]);
+        measurePageContent(canvases, () => {
+          for (const [i, canvas] of canvases.entries())
+            drawTextOutline(canvas, textOutlines.get(canvas), rotations[i]);
+        });
       } finally {
         for (const [node, [value]] of transforms) node.style.transform = value;
       }
@@ -26545,7 +27335,7 @@
       summary.textContent = title;
       const fields = document.createElement("div");
       fields.className = "run-style-fields";
-      const presets = runs.map((run) => runStyleValues(shape, run));
+      const presets = runs.map((run) => ({ ...runStyleValues(shape, run), font: runFontLabel(shape, run) }));
       const controls = new Map();
       for (const [key, title, type, limits, choices] of [
         ["font", "字体", "text"],
@@ -26786,7 +27576,9 @@
           style.highlight = color;
         }
         if (!Object.keys(style).length) return;
+        if (style.font) style.font = familyOf(style.font)?.name ?? style.font;
         await commit(style);
+        if (style.font) await recordFont(style.font);
       });
       details.append(summary, fields, gradientFields, patternFields, apply);
       return details;
@@ -26938,6 +27730,16 @@
       }
       await change({ op: "formatRange", ...request, style });
       return offset + end;
+    }
+    function restoreTableCaret(caret) {
+      if (!caret || selected !== caret.id) return;
+      const shape = $("canvas").querySelector('[data-object-id="' + CSS.escape(caret.id) + '"]');
+      const target = caret.run == null ? shape : shape?.querySelector(
+        '[data-editable-run][data-paragraph="' + caret.paragraph + '"][data-run="' + caret.run + '"]',
+      );
+      target?.dispatchEvent(new CustomEvent("aaw:edit-slide-text", { bubbles: true, detail: caret.start }));
+      const field = document.activeElement;
+      if (field?.hasAttribute("data-inline-text")) selectInlineText(field, caret.start, caret.end);
     }
     function restoreInlineCaret(id, paragraph, offset) {
       const shape = $("canvas").querySelector(`[data-object-id="${CSS.escape(id)}"]`);
@@ -27161,26 +27963,16 @@
       width ??= $("canvas").firstElementChild?.getBoundingClientRect().width;
       return width && state ? Math.round(width / state.deck.width * 100) : 100;
     }
-    // 侧栏使用实时宽度。幻灯片保留自己的排版坐标，通过单个图层同步缩放。
-    let liveSheetWidth = 0;
     function setLivePaneResize(active) {
+      $("canvas").toggleAttribute("data-live-resize", active);
+    }
+    let zoomEnd;
+    function markCanvasZoom() {
       const canvas = $("canvas");
-      if (active) {
-        if (liveSheetWidth || !canvas.firstElementChild) return;
-        liveSheetWidth = canvas.getBoundingClientRect().width;
-        if (!liveSheetWidth) return;
-        canvas.style.setProperty("--resize-sheet-width", liveSheetWidth + "px");
-        canvas.setAttribute("data-live-resize", "");
-      } else {
-        if (!liveSheetWidth) return;
-        liveSheetWidth = 0;
-        canvas.removeAttribute("data-live-resize");
-        canvas.style.removeProperty("--resize-sheet-width");
-        if (canvas.firstElementChild) canvas.firstElementChild.style.removeProperty("scale");
-      }
-      refreshCanvasZoomControls();
-      paintRulers();
-      requestSlideRasterLayout();
+      canvas.toggleAttribute("data-zooming", true);
+      clearTimeout(zoomEnd);
+      // 连续操作时复用合成图层，停下后以最终倍率清晰绘制。
+      zoomEnd = setTimeout(() => canvas.removeAttribute("data-zooming"), 160);
     }
     let lastZoom;
     let lastFit;
@@ -27214,13 +28006,13 @@
       }
       refreshCanvasZoomControls();
       requestRulers();
-      requestSlideRasterLayout();
     }
     function setCanvasZoom(next, { clientX, clientY } = {}) {
       const workspace = $("canvases");
       const sheet = $("canvas").firstElementChild;
       const old = sheet?.getBoundingClientRect();
       const view = workspace.getBoundingClientRect();
+      markCanvasZoom();
       manualCanvasZoom = next === null ? null : clampCanvasZoom(next);
       updateCanvasZoom();
       if (next === null) {
@@ -27234,6 +28026,38 @@
           bounds.top + (anchorY - old.top) * bounds.height / old.height - anchorY,
         );
       }
+      rememberViewport();
+    }
+    // 记住视口中心在页面中的位置。滚动条消失时浏览器会提前钳制滚动量，
+    // 因此不能在 resize 回调中从已经改变的 scrollLeft 推算旧中心。
+    let viewport;
+    function rememberViewport() {
+      if (manualCanvasZoom === null) {
+        viewport = undefined;
+        return;
+      }
+      const area = $("canvases");
+      const box = $("canvas").getBoundingClientRect();
+      const origin = area.getBoundingClientRect();
+      viewport = {
+        width: area.clientWidth, height: area.clientHeight,
+        left: area.scrollLeft, top: area.scrollTop,
+        x: origin.left + area.clientWidth / 2 - box.left,
+        y: origin.top + area.clientHeight / 2 - box.top,
+      };
+    }
+    function preserveViewport() {
+      const area = $("canvases");
+      if (!viewport || manualCanvasZoom === null ||
+          (viewport.width === area.clientWidth && viewport.height === area.clientHeight)) return;
+      const before = viewport;
+      rememberViewport();
+      area.scrollBy(before.x - viewport.x, before.y - viewport.y);
+      // 保留小数中心，避免每次只拖动一个像素时，滚动取整误差逐帧累加。
+      viewport.x = before.x;
+      viewport.y = before.y;
+      viewport.left = area.scrollLeft;
+      viewport.top = area.scrollTop;
     }
     $("canvases").addEventListener("wheel", (event) => {
       if (!event.ctrlKey && !event.metaKey) return;
@@ -27296,6 +28120,25 @@
       });
     }
     $("toggleRulers").onclick = () => toggleRulers(!$("canvasWorkspace").hasAttribute("data-rulers"));
+    let zoomSelection;
+    const canvasTextField = "[data-inline-text], [data-canvas-text-range]";
+    function rememberZoomSelection() {
+      const field = document.activeElement;
+      if (!field.matches(canvasTextField)) return;
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
+      zoomSelection = { field, anchorNode, anchorOffset, focusNode, focusOffset };
+    }
+    document.addEventListener("mousedown", event => {
+      if (event.button !== 0 || !document.activeElement.matches(canvasTextField) ||
+          !event.target.closest(".canvas-zoom-controls, #toggleThumbnails, #footerInspector, #toggleInspector, #closeInspector, #selectionProperties")) return;
+      // 滑块需要原生的按下和拖动行为，普通按钮则无需转移文字焦点。
+      if (event.target === zoomRange) rememberZoomSelection();
+      else event.preventDefault();
+    });
+    for (const type of ["pointerup", "pointercancel"])
+      window.addEventListener(type, () => {
+        if (zoomSelection && document.activeElement === zoomRange) restoreZoomSelection();
+      });
     zoomRange.oninput = () => {
       updateRangeProgress(zoomRange);
       setCanvasZoom(zoomRange.valueAsNumber);
@@ -27304,12 +28147,31 @@
     $("footerFitCanvas").onclick = () => setCanvasZoom(null);
     $("zoomIn").onclick = () => setCanvasZoom(shownCanvasZoom() + 10);
     zoomPicker.addEventListener("beforetoggle", (event) => {
-      if (event.newState === "open") zoomInput.value = clampCanvasZoom(shownCanvasZoom());
+      if (event.newState !== "open") return;
+      zoomInput.value = clampCanvasZoom(shownCanvasZoom());
+      rememberZoomSelection();
     });
+    zoomPicker.addEventListener("toggle", event => {
+      if (event.newState === "closed") restoreZoomSelection();
+    });
+    function restoreZoomSelection() {
+      if (!zoomSelection) return;
+      const { field, anchorNode, anchorOffset, focusNode, focusOffset } = zoomSelection;
+      zoomSelection = undefined;
+      if (!field.isConnected || !field.matches(canvasTextField)) return;
+      const active = document.activeElement;
+      if (active !== document.body && active !== zoomOptions && active !== zoomRange && active !== field && !zoomPicker.contains(active)) {
+        field.onblur?.();
+        return;
+      }
+      field.focus({ preventScroll: true });
+      if (field.contains(anchorNode) && field.contains(focusNode))
+        getSelection().setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+    }
     function selectCanvasZoom(value) {
       setCanvasZoom(value);
       zoomPicker.hidePopover();
-      zoomOptions.focus({ preventScroll: true });
+      if (!zoomSelection) zoomOptions.focus({ preventScroll: true });
     }
     $("applyZoom").onclick = () => {
       if (zoomInput.reportValidity()) selectCanvasZoom(zoomInput.valueAsNumber);
@@ -27324,17 +28186,18 @@
       preset.onclick = () => selectCanvasZoom(Number(preset.dataset.zoomPreset));
     }
     $("canvases").addEventListener("scroll", () => {
+      if (viewport?.width === panWorkspace.clientWidth && viewport.height === panWorkspace.clientHeight &&
+          (viewport.left !== panWorkspace.scrollLeft || viewport.top !== panWorkspace.scrollTop))
+        rememberViewport();
       requestRulers();
       if ($("canvas").querySelector("[data-chart-pattern]"))
         requestChartLayout();
     }, { passive: true });
     const rulerResize = new ResizeObserver(() => {
+      preserveViewport();
       const canvas = $("canvas");
       const sheet = canvas.firstElementChild;
-      // 拖动时 canvas 与缩放后的幻灯片同宽、同高。先量实际布局，再写入图层缩放，
-      // 避免为计算标尺读回刚写入的 transform。
-      const liveBounds = liveSheetWidth && sheet ? canvas.getBoundingClientRect() : null;
-      const slideBounds = liveBounds ?? sheet?.getBoundingClientRect();
+      const slideBounds = sheet?.getBoundingClientRect();
       // ResizeObserver runs after layout and before paint. Deferring the rulers
       // to the next frame shows the previous origin beside the resized slide.
       if (rulerFrame !== undefined) {
@@ -27343,11 +28206,8 @@
       }
       paintRulers(slideBounds);
       refreshCanvasZoomControls(shownCanvasZoom(slideBounds?.width));
-      if (liveBounds?.width) {
-        const scale = String(liveBounds.width / liveSheetWidth);
-        if (sheet.style.scale !== scale) sheet.style.scale = scale;
-      }
     });
+    rulerResize.observe(panWorkspace);
     rulerResize.observe($("canvasWorkspace"));
     rulerResize.observe($("canvas"));
     toggleRulers(!readOnly);
@@ -27736,8 +28596,14 @@
         stopMedia();
       const el = sheet(slide, !readOnly);
       $("canvas").replaceChildren(el);
+      if (editorRoot.inert) {
+        performance.mark("slides:content");
+        editorRoot.dataset.mounted = "";
+      }
+      requestSlideRasterLayout();
+      syncDocumentFind();
+      tableMoveFrame();
       updateAnimationAddSelection();
-      if (liveSheetWidth) updateLivePaneScale($("canvas").getBoundingClientRect().width);
       updateCanvasZoom();
       paintFreeform(el, slide);
       paintObjectPlacement(el);
@@ -27783,6 +28649,8 @@
           h: Math.abs(from[1] - to[1]),
         };
         selected = null;
+        selectedGroup = null;
+        tableTabs(null);
         multi.clear();
         range = null;
         $("edit").disabled = $("commit").disabled = true;
@@ -27822,6 +28690,7 @@
       syncInspectorVisibility();
     }
     function syncInspectorVisibility() {
+      objectEffects.refresh();
       const open = !readOnly && inspectorOpen;
       if (!desktopEditing) $("inspector").hidden = !open;
       $("toggleInspector").setAttribute("aria-expanded", String(open));
@@ -28116,11 +28985,15 @@
     });
     $("arrangeObjects").onchange = action(async () => {
       const input = $("arrangeObjects");
-      const commands = input.selectedOptions[0].parentElement.id;
-      const isStacking = commands === "stackCommands";
-      const mode = input.value;
+      const option = input.selectedOptions[0];
       input.value = "";
-      if (!mode || input.disabled) return;
+      if (!input.disabled) await arrangeSelection(option);
+    });
+    async function arrangeSelection(option) {
+      if (!option.value || option.disabled) return;
+      const commands = option.parentElement.id;
+      const isStacking = commands === "stackCommands";
+      const mode = option.value;
       const id = state.deck.slides[page].id;
       const groupId = selectedGroup;
       const selectedIds = isStacking
@@ -28162,7 +29035,7 @@
         objects: selectedIds,
         [isStacking ? "zorder" : operation]: mode,
       });
-    });
+    }
     $("removeObject").onclick = action(async () => {
       const object = selected;
       if (!object) return;
@@ -28231,6 +29104,44 @@
       }));
       return true;
     }
+    // 快捷键可能早于表格命令响应。轮到撤销时才读取最新批次，失败时不误撤上一条。
+    let pendingHistory = null;
+    function queueHistory(run) {
+      const task = (pendingHistory ?? Promise.resolve()).then(run);
+      pendingHistory = task;
+      updateSaveButton();
+      const release = () => {
+        if (pendingHistory !== task) return;
+        pendingHistory = null;
+        updateSaveButton();
+      };
+      task.then(release, release);
+      return task;
+    }
+    function moveHistory(command) {
+      return queueHistory(async () => {
+        if (agentEditing || handingOff || readOnly) return;
+        const id = command === "undo"
+          ? state.history.findLast((b) => !b.undone)?.id
+          : state.redoTarget;
+        if (id != null) await change({ op: command, id });
+      });
+    }
+    function historyShortcut(event, field) {
+      if (event.defaultPrevented || event.isComposing || event.altKey ||
+          !(event.ctrlKey || event.metaKey) || editorRoot.hasAttribute("data-read-only") ||
+          document.querySelector("dialog[open]")) return false;
+      const key = event.key.toLowerCase();
+      const command = key === "z" ? (event.shiftKey ? "redo" : "undo")
+        : key === "y" && !event.shiftKey ? "redo" : null;
+      if (!command) return false;
+      event.preventDefault();
+      if (!event.repeat && (pendingHistory || !$(command).disabled)) {
+        field?.blur();
+        action(() => moveHistory(command))();
+      }
+      return true;
+    }
     document.addEventListener("keydown", (event) => {
       if (zoomPicker.matches(":popover-open")) return;
       if (objectPlacement && event.key === "Escape") {
@@ -28239,19 +29150,14 @@
         paintCanvas();
         return;
       }
-      if (!event.defaultPrevented && !event.isComposing && !event.altKey &&
-          (event.ctrlKey || event.metaKey) && !editorRoot.hasAttribute("data-read-only") &&
-          !event.target.closest?.("input, textarea, select, [contenteditable]") &&
-          !document.querySelector("dialog[open]")) {
-        const key = event.key.toLowerCase();
-        const command = key === "z" ? (event.shiftKey ? "redo" : "undo")
-          : key === "y" && !event.shiftKey ? "redo" : null;
-        if (command) {
-          event.preventDefault();
-          if (!event.repeat) $(command).click();
-          return;
-        }
+      if (!event.target.closest?.("input, textarea, select, [contenteditable]") &&
+          historyShortcut(event)) return;
+      if (event.key==="Escape" && borderTool) {
+        borderTool=null;
+        tableTabs(tableFocus);
+        return;
       }
+      if (tableKeys(event)) return;
       if (nudgeCanvasObjects(event)) return;
       if (
         event.key === "Delete" &&
@@ -28325,6 +29231,7 @@
       }),
     );
     function clearSelection() {
+      tableTabs(null);
       if (desktopEditing) updateInspectorSelection(null);
       $("color").disabled = true;
       selected = null;
@@ -28391,7 +29298,7 @@
     }
     function updateSaveButton() {
       const dirty = state.dirty || pendingEdits().length > 0 || pendingNotes().length > 0;
-      $("save").disabled = agentEditing || (!dirty && !draftConflicts.length);
+      $("save").disabled = agentEditing || (!pendingHistory && !dirty && !draftConflicts.length);
       if (desktopEditing) $("discardDraft").disabled = agentEditing || !dirty;
       if (desktopEditing && reportedDirty !== dirty) {
         reportedDirty = dirty;
@@ -30847,6 +31754,7 @@
       showIndex = index;
       showPrevious = -1;
       showReturnFocus = trigger;
+      $("slideshowFrame").style.setProperty("--page-width", deck.width + "px");
       $("slideshowFrame").style.setProperty("--slide-ratio", deck.width / deck.height);
       $("slideshow").showModal();
       $("slideshowStage").focus({ preventScroll: true });
@@ -32733,6 +33641,8 @@
       const keepFocus = rail.contains(document.activeElement);
       pictureObserver.disconnect();
       thumbnailObserver.disconnect();
+      // 初次打开只预留缩略图的尺寸和页码。主画布可编辑后再按可见性绘制，避免首张幻灯片同步排版两遍。
+      const deferPreviews = desktopEditing && !previous;
       const thumbnails = deck.slides.map((slide, index) => {
         const button = document.createElement("button");
         button.className = "thumb";
@@ -32744,16 +33654,22 @@
         const badge = document.createElement("span");
         badge.className = "page-number";
         badge.textContent = String(index + 1);
-        if (index === page) button.append(sheet(slide, false));
+        if (!deferPreviews && index === page) button.append(sheet(slide, false));
         button.append(badge);
         button.onclick = () => showPage(index);
         return button;
       });
       rail.replaceChildren(...thumbnails);
       if (keepFocus) thumbnails[page].focus({ preventScroll: true });
-      thumbnails.forEach((thumbnail, index) => {
-        if (index !== page) thumbnailObserver.observe(thumbnail);
-      });
+      const observeVisiblePages = () => {
+        for (const thumbnail of thumbnails) {
+          if (thumbnail.isConnected && !thumbnail.querySelector(":scope > .sheet"))
+            thumbnailObserver.observe(thumbnail);
+        }
+      };
+      if (deferPreviews)
+        window.addEventListener("aaw:first-slide", observeVisiblePages, { once: true });
+      else observeVisiblePages();
     }
     $("pages").onkeydown = (event) => {
       if (!event.target.closest(".thumb")) return;
@@ -32769,6 +33685,8 @@
       showPage(next);
       $("pages").children[next].focus();
     };
+    /* AAW_EMBED_OBJECT_EFFECTS */
+    /* AAW_EMBED_TABLE_TOOLS */
     /* AAW_EMBED_HOME_RIBBON */
     installPresentationOverlays();
     function updateFooterToggle(button, expanded, closeLabel, openLabel) {
@@ -32893,9 +33811,28 @@
       }
       editorRoot.querySelector(":scope > header").hidden = true;
       layout.before(slideToolbar);
+      performance.mark("slides:ribbon");
       installHomeRibbon();
+      const fold = $("foldRibbon");
+      fold.onclick = () => {
+        closeRibbonMenus();
+        const collapsed = slideToolbar.toggleAttribute("data-collapsed");
+        fold.setAttribute("aria-expanded", String(!collapsed));
+        fold.ariaLabel = fold.dataset.hint = collapsed ? "展开功能区" : "收起功能区";
+      };
       installSelectionTools();
       installInspector();
+      performance.mark("slides:controls");
+    }
+    if (desktopOrigin !== null) {
+      if (readOnly) {
+        const button = $("desktopToolbar").content.querySelector("#homeFind").cloneNode(false);
+        button.setAttribute("aria-label", "查找");
+        button.dataset.hint = "查找 (Ctrl+F)";
+        button.append(ribbonIcon("search"));
+        $("startSlideshow").before(button);
+      }
+      installDocumentFind();
     }
     const toolCategories = [...slideToolbar.querySelectorAll("[data-tools]")];
     const toolbarTabs = slideToolbar.querySelector(".toolbar-tabs");
@@ -32906,7 +33843,7 @@
       $("previousTools").disabled = row.scrollLeft < 1;
       $("nextTools").disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
     }
-    for (const [index, button] of toolCategories.entries()) {
+    for (const button of toolCategories) {
       button.onclick = () => {
         for (const category of toolCategories) {
           const active = category === button;
@@ -32914,13 +33851,18 @@
           category.tabIndex = active ? 0 : -1;
           $(category.dataset.tools).toggleAttribute("data-current-tool-group", active);
         }
-        if (desktopEditing) moveSelectionMarker(toolbarTabs, true);
+        if (desktopEditing) {
+          placeTableHistory();
+          moveSelectionMarker(toolbarTabs, true);
+        }
         selectedToolRow().scrollLeft = 0;
         updateToolScroll();
       };
       button.onkeydown = (event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        const last = toolCategories.length - 1;
+        const visibleTabs = toolCategories.filter(tab => !tab.hidden);
+        const index = visibleTabs.indexOf(button);
+        const last = visibleTabs.length - 1;
         const next = {
           ArrowLeft: index === 0 ? last : index - 1,
           ArrowRight: index === last ? 0 : index + 1,
@@ -32929,8 +33871,8 @@
         }[event.key];
         if (next === undefined) return;
         event.preventDefault();
-        toolCategories[next].focus();
-        toolCategories[next].click();
+        visibleTabs[next].focus();
+        visibleTabs[next].click();
       };
     }
     for (const [id, direction] of [["previousTools", -1], ["nextTools", 1]]) {
@@ -32972,7 +33914,7 @@
         (state.referenceName || "独立渲染") + " · 参考图";
       $("file").textContent = state.file;
       $("file").dataset.hint = state.file;
-      $("info").textContent = saveStatus();
+      refreshHistoryControls();
       const status = $("status");
       if (desktopOrigin === null) {
         status.textContent = presentationStatus();
@@ -33110,7 +34052,6 @@
           return group;
         }),
       );
-      updateSaveButton();
       $("addSlide").disabled = agentEditing;
       $("copySlide").disabled = agentEditing || pageHasEditRestrictions();
       $("insertPicture").disabled = pageHasEditRestrictions();
@@ -33130,13 +34071,33 @@
       $("toggleSlideVisibility").setAttribute("aria-pressed", String(d.slides[page].hidden_in_show));
       $("earlier").disabled = page === 0;
       $("later").disabled = page + 1 === d.slides.length;
-      $("undo").disabled = agentEditing || !state.history.some((b) => !b.undone);
-      $("redo").disabled = agentEditing || state.redoTarget == null;
       renderThumbnails(d);
       paintCanvas();
     }
-    function retainTableDrafts(next) {
-      if (!state || !inputs.size) return false;
+    // 本地格式命令会一起递增单元格与文字版本。只有同一格、同一原文才可续写。
+    function retainTableDrafts(next, formattedTableId) {
+      if (!state || (!inputs.size && !runInputs.size)) return false;
+      const retained = new Set();
+      if (formattedTableId) {
+        const find = snapshot => snapshot.deck.slides.flatMap(slide => slide.tables)
+          .find(table => table.id === formattedTableId);
+        const before = find(state), after = find(next);
+        if (before && after) {
+          for (const entry of [...inputs.values(), ...runInputs.values()]) {
+            const pos = tableGrid(before).positions.get(entry.object);
+            if (!pos) continue;
+            const [y, x, oldCell] = pos;
+            const cell = after.rows[y]?.[x];
+            if (cell?.id !== oldCell.id || cell.cell.covered) continue;
+            const part = entry.property?.runText;
+            const value = item => part ? item.paragraphs?.[part.paragraph]?.runs[part.run] : item;
+            const old = value(oldCell), current = value(cell);
+            if (!old || !current || old.version !== entry.version || old.text !== current.text) continue;
+            entry.version = current.version;
+            retained.add(entry);
+          }
+        }
+      }
       let retarget = false;
       const versions = new Map(
         next.deck.slides.flatMap((slide) =>
@@ -33156,7 +34117,7 @@
       );
       for (const [id, entry] of inputs) {
         const split = id.indexOf("/cell[");
-        if (split < 0 || !moved.has(id.slice(0, split))) continue;
+        if (retained.has(entry) || split < 0 || !moved.has(id.slice(0, split))) continue;
         const text = document.createElement("textarea");
         text.readOnly = true;
         text.value = entry.text;
@@ -33169,14 +34130,14 @@
       }
       return retarget;
     }
-    function receive(next) {
+    function receive(next, formattedTableId = null) {
       if (state && next.rev < state.rev) return;
       if (next.draftConflicts) {
         draftConflicts = next.draftConflicts;
         $("draftConflictBanner").hidden = !draftConflicts.length;
       }
       const id = state?.deck.slides[page].id;
-      const retarget = retainTableDrafts(next);
+      const retarget = retainTableDrafts(next, formattedTableId);
       state = next;
       if (id) {
         const index = next.deck.slides.findIndex((s) => s.id === id);
@@ -33512,6 +34473,15 @@
         }
         paste.closest(".toolbar-menu")?.hidePopover();
       });
+      $("canvasWorkspace").addEventListener("pointerdown", (event) => {
+        if (!tableFocus || event.button || !event.target.matches("#canvas, .sheet, #canvasWorkspace")) return;
+        clearSelection();
+        for (const cell of $("canvas").querySelectorAll(".table-cell.selected"))
+          cell.classList.remove("selected");
+        scheduleSelectionTools();
+        refreshHomeRibbon();
+      });
+      for (const type of ["copy", "cut", "paste"]) $("canvas").addEventListener(type, tableClipboard, true);
       $("canvas").addEventListener("paste", (event) => {
         if (event.defaultPrevented || event.target !== $("canvas") || $("insertTextBox").disabled) return;
         const text = event.clipboardData.getData("text/plain");
@@ -35145,16 +36115,27 @@
     }
     $("cancelTemplate").onclick = () => $("templateDialog").close();
     $("closeTemplateChart").onclick = () => $("templateChartDialog").close();
+    let splitContext = null;
     let tableTarget = null;
     $("tableDialog").onclose = () => {
+      if (splitContext) {
+        splitContext=null;
+        $("tableDialogTitle").textContent="插入表格";
+        $("confirmTable").textContent="插入";
+        $("tableForm").reset();
+      }
       tableTarget = null;
     };
+    if (desktopEditing) $("drawTable").onclick = action(() => {
+      $("insertTableMenu").hidePopover();
+      return placeTable(1,1);
+    });
     $("insertTable").onclick = () => {
       tableTarget = null;
       $("tableDialog").showModal();
     };
     $("cancelTable").onclick = () => $("tableDialog").close();
-    async function insertTable(rows, cols, target, frame) {
+    async function insertTable(rows, cols, target, frame, clipboard) {
         const slideId = state.deck.slides[page].id;
         await commit(pendingEdits());
         if (state.deck.slides[page].id !== slideId) return;
@@ -35163,6 +36144,8 @@
           path: target?.path ?? "/slide[" + (page + 1) + "]",
           version: target?.version ?? state.orderVersion,
           table: {
+            styleId: desktopEditing ? "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}" : undefined,
+            ...clipboard,
             rows,
             cols,
             x: frame?.[0],
@@ -35188,6 +36171,12 @@
     }
     $("tableForm").onsubmit = (event) => {
       event.preventDefault();
+      if (splitContext) {
+        const {area:{row,col},apply}=splitContext;
+        const rows=$("newTableRows").valueAsNumber,cols=$("newTableCols").valueAsNumber;
+        $("tableDialog").close();
+        return action(()=>apply({kind:"divide",row,col,rows,cols},[0,0]))();
+      }
       action(() => placeTable($("newTableRows").valueAsNumber, $("newTableCols").valueAsNumber, tableTarget))();
     };
     function chartRequest(kind) {
@@ -35292,11 +36281,74 @@
       uploadObject($("pictureFile"), false),
     );
     $("mediaFile").onchange = action(() => uploadObject($("mediaFile"), true));
+    // 只替换独立对象和它的控制点。组合和关联连线需要一起重算。
+    function refreshShape(before, slide, shape) {
+      if (selected !== shape.id || selectedGroup !== null || multi.size || tableFocus ||
+          cropTarget || rect || regionMode || objectPlacement || thumbnailDeck !== before.deck ||
+          state.deck.slides[page] !== slide || shape.picture || shape.media || shape.chart ||
+          shape.endpoints || shape.placeholder || groupScene(slide).parent(shape) ||
+          slide.shapes.some(line => line.connections?.some(c => c?.target === objectNumber(shape.id))))
+        return false;
+      const canvas = $("canvas").querySelector(":scope > .sheet");
+      const thumb = $("pages").children[page]?.querySelector(":scope > .sheet");
+      const selector = ':scope > .shape[data-anim-shape="' + objectNumber(shape.id) + '"]';
+      const node = canvas?.querySelector(selector);
+      const preview = thumb?.querySelector(selector);
+      if (!node?.nextElementSibling?.matches(".transform-controls") || (thumb && !preview))
+        return false;
+      paintSheetObjects(canvas, slide, true, true, "editor", null, { node, shape });
+      if (preview) paintSheetObjects(thumb, slide, false, false, "editor", null, { node: preview, shape });
+      thumbnailDeck = state.deck;
+      select(shape, false);
+      refreshHistoryControls();
+      syncDocumentFind();
+      return true;
+    }
+
+    let shapeWrites = 0;
     async function change(op) {
-      receive(await cmd(op));
+      const before = state;
+      const current = before.deck.slides[page];
+      const target = desktopEditing && selected &&
+        ["set", "formatRange", "setRun", "setParagraphBatch"].includes(op.op) &&
+        current.shapes.some(s => s.id === selected) ? selected : null;
+      let result;
+      if (target) shapeWrites++;
+      try {
+        result = await cmd(target ? { ...op, shapeSince: before.rev, shapeTarget: target } : op);
+      } finally {
+        if (target) shapeWrites--;
+      }
+      const shape = result.shapePatch;
+      let updated;
+      if (shape) {
+        updated = { ...current, shapes: current.shapes.map(item => item.id === shape.id ? shape : item) };
+        result.deck = { ...before.deck, slides: before.deck.slides.map(s => s === current ? updated : s) };
+      }
+      if (result.rev < state.rev) return result;
+      const inSync = state === before;
+      receive(result);
+      if (shape && inSync && refreshShape(before, updated, shape)) return result;
       render();
       const s = objects(state.deck.slides[page]).find((x) => x.id === selected);
-      if (s) select(s);
+      const previous = tableFocus;
+      if (s) select(s, !target && !s.cell);
+      if ((op.op === "undo" || op.op === "redo") && previous?.end && tableFocus?.table.id === previous.table.id) {
+        // 格式和尺寸的撤销保留多格选区，不能把下一次操作缩小到首格。
+        const next = tableFocus.table;
+        const sameGrid = next.rows.length === previous.table.rows.length &&
+          next.rows[0].length === previous.table.rows[0].length &&
+          previous.items.every(item => {
+            const cell = tableGrid(next).positions.get(item.id)?.[2].cell;
+            return cell && !cell.covered && cell.row_span === item.cell.row_span && cell.col_span === item.cell.col_span;
+          });
+        const end = sameGrid && tableGrid(next).positions.get(previous.end.id)?.[2];
+        if (end && selectTableRange(end)) {
+          if (previous.whole) tableFocus.whole = true;
+          tableTabs(tableFocus);
+        }
+      }
+      return result;
     }
     $("compare").hidden = !(/* AAW_HAS_REFERENCE */ false);
     $("compare").onclick = action(async () => {
@@ -35456,17 +36508,21 @@
         ),
       ),
     );
-    async function commit(entries) {
+    async function commit(entries, deferRender = false) {
       if (!entries.length) return;
-      receive(await cmd({ op: "set", changes: entries }));
-      entries.forEach((e) => {
-        if (e.property?.runText) {
-          const { paragraph, run } = e.property.runText;
-          runInputs.delete(runKey(e.object, paragraph, run));
-        } else {
-          inputs.delete(e.object);
-        }
-      });
+      const result = await cmd({ op: "set", changes: entries });
+      // 只消费实际送出的输入。等待提交期间继续键入的内容基于刚确认的文字版本。
+      for (const entry of entries) {
+        const part = entry.property?.runText;
+        const drafts = part ? runInputs : inputs;
+        const key = part ? runKey(entry.object, part.paragraph, part.run) : entry.object;
+        const pending = drafts.get(key);
+        if (pending === entry) drafts.delete(key);
+        else if (pending && pending.version === entry.version) pending.version = result.rev;
+        if (!part && selected === entry.object && expected === entry.version) expected = result.rev;
+      }
+      receive(result);
+      if (deferRender) return;
       render();
       const s = objects(state.deck.slides[page]).find((o) => o.id === selected);
       if (s) select(s);
@@ -35572,10 +36628,16 @@
         restoreConflict.disabled = conflictSelect.disabled = false;
       }
     };
+    // 保存也占用同一队列，前一条编辑失败时不写出部分结果。
+    function saveDocument(request) {
+      return queueHistory(async () => {
+        await commitNotes(pendingNotes());
+        await commit(pendingEdits());
+        await change({ ...request, ...await measureAutoFitForSave() });
+      });
+    }
     const savePresentation = action(async () => {
-      await commitNotes(pendingNotes());
-      await commit(pendingEdits());
-      await change({ op: "save", ...await measureAutoFitForSave() });
+      await saveDocument({ op: "save" });
       if (state.draftConflictNotice) $("notice").textContent = state.draftConflictNotice;
     });
     $("save").onclick = () => {
@@ -35593,22 +36655,15 @@
         try {
           const result = await requestDesktop("save-copy-path", {}, "无法选择另存路径", null);
           if (typeof result.destination !== "string") return;
-          await commitNotes(pendingNotes());
-          await commit(pendingEdits());
-          await change({ op: "saveCopy", path: result.destination, ...await measureAutoFitForSave() });
+          await saveDocument({ op: "saveCopy", path: result.destination });
           $("notice").textContent = "已另存副本";
         } finally {
           saveCopy.disabled = false;
         }
       });
     }
-    $("undo").onclick = action(() =>
-      change({
-        op: "undo",
-        id: state.history.filter((b) => !b.undone).at(-1).id,
-      }),
-    );
-    $("redo").onclick = action(() => change({ op: "redo", id: state.redoTarget }));
+    $("undo").onclick = action(() => moveHistory("undo"));
+    $("redo").onclick = action(() => moveHistory("redo"));
     $("commit").onclick = action(() =>
       commit(pendingEdits().filter((e) => e.object === selected)),
     );
@@ -35774,12 +36829,7 @@
         );
       });
     }
-    $("append").onclick = action(async () => {
-      if (
-        (!selected && selectedGroup === null && !multi.size && !rect) ||
-        !$("note").value.trim()
-      )
-        throw Error("请先选择文本框或区域并填写批注");
+    function selectionAnnotationTarget() {
       const slide = state.deck.slides[page];
       const shapes = objects(slide);
       const groups = groupScene(slide);
@@ -35788,35 +36838,31 @@
         ? shapes.filter((o) =>
             intersectsRegion(o, rect, state.deck, placement(groups.parent(o))),
           )
-        : shapes.filter(
-            (o) =>
-              o.id === selected ||
-              multi.has(o.id) ||
-              [...groups.ancestors(o)].some(
-                (group) => group.id === selectedGroup,
-              ),
-          );
+        : tableFocus ? tableFocus.items : selectionTools.members(slide);
+      const part = selectionTools.textRange() ?? range;
+      const area = tableFocus?.area;
       const anchor =
         (rect ? "区域（页面百分比）" + JSON.stringify(rect) + "，" : "") +
-        targets.map((o) => o.id + " 原文「" + o.text + "」").join("、") +
-        (range
+        (area ? tableFocus.table.id + " 第" + area.row + "至" + (area.row + area.rows - 1) +
+          "行，第" + area.col + "至" + (area.col + area.cols - 1) + "列，" : "") +
+        (selectedGroup !== null ? "组合 " + slide.id + "#" + selectedGroup + "，" : "") +
+        targets.map((o) => o.id + " 原文「" + (inputs.get(o.id)?.text ?? o.text) + "」").join("、") +
+        (part
           ? "，选中文字「" +
-            range.quote +
+            part.quote +
             "」[" +
-            range.start +
+            part.start +
             "," +
-            range.end +
+            part.end +
             ")"
           : "");
+      return state.file + " 第 " + (page + 1) + " 页，" + anchor + "。";
+    }
+    $("append").onclick = action(async () => {
       const note = $("note").value;
-      const annotation =
-        state.file +
-        " 第 " +
-        (page + 1) +
-        " 页，" +
-        anchor +
-        "。" +
-        note.trim();
+      if ((!selected && selectedGroup === null && !multi.size && !rect) || !note.trim())
+        throw Error("请先选择文本框或区域并填写批注");
+      const annotation = ($("selectionNote").annotationTarget ?? selectionAnnotationTarget()) + note.trim();
       if (desktopOrigin !== null) {
         $("append").disabled = true;
         try {
@@ -35851,12 +36897,16 @@
       sessionStorage.setItem(token, $("message").value);
     async function poll() {
       try {
-        const s = await cmd({
+        // 属性回包已携带修改结果，避免轮询抢先拉取整份文稿。
+        if (shapeWrites) return;
+        const firstRead = openingRead;
+        openingRead = null;
+        const s = await (firstRead ?? cmd({
           op: "get",
           since: state?.rev,
           dirty: state?.dirty,
           editorLease,
-        });
+        }));
         if (s.editHandoff) {
           if (composing) return;
           handingOff = true;
@@ -35877,16 +36927,23 @@
           syncEditingAvailability();
         }
         if (
-          !s.unchanged &&
-          (!state || s.rev !== state.rev || s.dirty !== state.dirty)
+          !shapeWrites && !pendingHistory && !s.unchanged &&
+          (!state || s.rev > state.rev || (s.rev === state.rev && s.dirty !== state.dirty))
         ) {
           if (document.activeElement?.hasAttribute("data-inline-text")) return;
           const prior = objects(state?.deck.slides[page]).find(
             (o) => o.id === selected,
           );
           const local = $("edit").value;
+          const first = !state;
+          if (first) performance.mark("slides:render");
           receive(s);
           render();
+          if (first) performance.mark("slides:layout");
+          $("openingError").hidden = true;
+          editorRoot.inert = false;
+          if (first && desktopEditing)
+            requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new Event("aaw:first-slide"))));
           const next = objects(state.deck.slides[page]).find(
             (o) => o.id === selected,
           );
@@ -35912,7 +36969,12 @@
           $("notice").textContent = s.agentStatus;
         }
       } catch (e) {
-        $("notice").textContent = e.message;
+        if (editorRoot.inert) {
+          $("openingError").textContent = "无法打开演示文稿：" + e.message;
+          $("openingError").hidden = false;
+        } else {
+          $("notice").textContent = e.message;
+        }
       } finally {
         if (!readOnly) setTimeout(poll, agentEditing ? 250 : 800);
       }

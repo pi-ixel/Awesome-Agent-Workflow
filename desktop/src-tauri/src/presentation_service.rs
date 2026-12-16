@@ -74,6 +74,15 @@ impl Editor {
     }
 }
 
+fn dev_directory(root: &Path) -> Result<PathBuf, String> {
+    match std::fs::read_to_string(root.join("current")) {
+        Ok(id) if id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()) => Ok(root.join(id)),
+        Ok(_) => Err("PPTX 开发构建标识无效，请重新构建".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(root.to_owned()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn executable(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let name = if cfg!(windows) {
         "aaw-slides.exe"
@@ -81,7 +90,9 @@ fn executable(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         "aaw-slides"
     };
     let dir = if cfg!(debug_assertions) {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../prototypes/presentation/target/desktop-dist")
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../prototypes/presentation/target/desktop-dist");
+        dev_directory(&root)?
     } else {
         app.path()
             .resource_dir()
@@ -249,18 +260,6 @@ async fn open_editor(
             (path, Some(filename), false)
         }
     };
-    let executable = if cfg!(debug_assertions) {
-        // Windows 会锁住运行中的程序，开发构建继续写入暂存副本。
-        let running = session
-            .path()
-            .join(executable.file_name().ok_or("PPTX 编辑器文件名无效")?);
-        tokio::fs::copy(&executable, &running)
-            .await
-            .map_err(|e| e.to_string())?;
-        running
-    } else {
-        executable
-    };
     let stderr =
         std::fs::File::create(session.path().join("editor.log")).map_err(|e| e.to_string())?;
     let mut command = Command::new(&executable);
@@ -349,4 +348,30 @@ pub async fn presentation_release(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dev_build_reuses_one_directory_until_the_next_publication() {
+        let stage = tempfile::tempdir().unwrap();
+        let root = stage.path();
+        let pointer = root.join("current");
+        assert_eq!(dev_directory(root).unwrap(), root);
+        let first = "a".repeat(64);
+        std::fs::write(&pointer, &first).unwrap();
+        let active = dev_directory(root).unwrap();
+        assert_eq!(active, root.join(&first));
+        assert_eq!(dev_directory(root).unwrap(), active);
+        let next = "b".repeat(64);
+        std::fs::write(&pointer, &next).unwrap();
+        assert_eq!(dev_directory(root).unwrap(), root.join(next));
+        assert_eq!(active, root.join(first));
+        for invalid in ["", "../old", &"g".repeat(64)] {
+            std::fs::write(&pointer, invalid).unwrap();
+            assert!(dev_directory(root).is_err());
+        }
+    }
 }

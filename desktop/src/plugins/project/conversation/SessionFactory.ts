@@ -1,3 +1,4 @@
+import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { SessionToolsResolution } from "../sessions/sessionTools.ts";
 import type { HistoryEvidence } from "../../host/types.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
@@ -9,10 +10,11 @@ import {
 } from "./historyCompaction.ts";
 import type { PerformanceTotals } from "./sessionPerformance.ts";
 import { readPersistedSessionLog } from "./sessionStore.ts";
+import { backfillMessageUsage, mergeMessageUsage, wholeTurnUsage } from "./messageUsage.ts";
 import type { AssistantMessageItem, SessionItem } from "./types.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
-import { AcpClosedError } from "../../acpRuntime/service.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
+import { SessionClosedError } from "../../agentRuntime/service.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { AgentsService } from "../../agents/service.ts";
 import { createLogger, type Logger } from "../../../shared/logging/logger.ts";
@@ -50,12 +52,12 @@ export class SessionFactory {
   >();
   private readonly registering = new WeakMap<
     SessionRuntime,
-    { session: AcpSessionPort; sessionId: string; resolution: SessionToolsResolution }
+    { session: SessionPort; sessionId: string; resolution: SessionToolsResolution }
   >();
   ensureCreated(runtime: SessionRuntime): Promise<{ sessionId: string }> {
     const session = runtime.session;
     if (runtime.disposed || runtime.recovering)
-      return Promise.reject(new AcpClosedError("会话已关闭或正在恢复"));
+      return Promise.reject(new SessionClosedError("会话已关闭或正在恢复"));
     const existing = this.creating.get(runtime);
     if (existing) return existing;
     const pending = this.registering.get(runtime);
@@ -70,12 +72,13 @@ export class SessionFactory {
           this.registering.delete(runtime);
           return { sessionId: pending.sessionId };
         }
-        if (session.refreshForNewSession) await session.refreshForNewSession();
+        const { refreshForNewSession } = sessionDomains(session).connection;
+        if (refreshForNewSession) await refreshForNewSession();
         this.assertCurrent(runtime, session);
         let resolution = await this.tools(runtime, null);
-        while (session.refreshForNewSession) {
+        while (refreshForNewSession) {
           try {
-            if (!(await session.refreshForNewSession())) break;
+            if (!(await refreshForNewSession())) break;
           } catch (error) {
             await resolution.dispose?.();
             throw error;
@@ -92,7 +95,7 @@ export class SessionFactory {
         } = resolution;
         try {
           this.assertCurrent(runtime, session);
-          const result = await session.newSession(
+          const result = await sessionDomains(session).session.create(
             runtime.cwd ?? runtime.workspacePath,
             mcpServers.length || additionalDirectories !== undefined
               ? { mcpServers, additionalDirectories }
@@ -122,10 +125,10 @@ export class SessionFactory {
   }
   private assertCurrent(
     runtime: SessionRuntime,
-    session: AcpSessionPort,
+    session: SessionPort,
   ): void {
     if (runtime.disposed || runtime.recovering || runtime.session !== session)
-      throw new AcpClosedError("旧连接已失效，保留新会话草稿");
+      throw new SessionClosedError("旧连接已失效，保留新会话草稿");
   }
   private readonly loading = new WeakMap<SessionRuntime, object>();
   private readonly loads = new WeakMap<SessionRuntime, Promise<void>>();
@@ -137,7 +140,11 @@ export class SessionFactory {
     runtime: SessionRuntime,
     sessionId: string,
   ): Promise<HistoryEvidence | null> {
-    if (!runtime.adapter.readHistoryEvidence) return null;
+    if (
+      !runtime.adapter.readHistoryEvidence ||
+      !sessionDomains(runtime.session).session.readsArchive
+    )
+      return null;
     try {
       const result = await withDeadline(
         this.readEvidence(
@@ -206,7 +213,7 @@ export class SessionFactory {
     fork?: { readonly imageScope: string; readonly tools: SessionToolsResolution },
   ): Promise<void> {
     const { session, workspacePath, adapter, store: viewStore } = runtime;
-    if (this.loading.has(runtime)) throw new AcpClosedError("历史加载正在进行");
+    if (this.loading.has(runtime)) throw new SessionClosedError("历史加载正在进行");
     const token = {};
     this.loading.set(runtime, token);
     const current = () =>
@@ -215,7 +222,7 @@ export class SessionFactory {
       !runtime.recovering &&
       runtime.session === session;
     const check = () => {
-      if (!current()) throw new AcpClosedError("历史加载已失效");
+      if (!current()) throw new SessionClosedError("历史加载已失效");
     };
     const store = viewStore.getState();
     const scope = `${pathKey(workspacePath)}#${sessionId}`;
@@ -239,16 +246,17 @@ export class SessionFactory {
         this.evidence(runtime, sessionId),
       ]);
       check();
-      let archive: AcpSessionEvent[] = [];
+      let archive: SessionEvent[] = [];
       let archiveError: string | null = null;
       try {
-        archive = await this.readArchive(adapter, sessionId, runtime.cwd ?? workspacePath);
+        if (sessionDomains(session).session.readsArchive)
+          archive = await this.readArchive(adapter, sessionId, runtime.cwd ?? workspacePath);
       } catch (error) {
         archiveError = error instanceof Error ? error.message : String(error);
       }
       check();
       const replay = createReplayEvidence(sessionId);
-      unsubscribe = session.onEvent((event) => {
+      unsubscribe = sessionDomains(session).conversation.subscribe((event) => {
         if (current()) replay.receive(event);
       });
       if (!preview.items.length)
@@ -268,7 +276,7 @@ export class SessionFactory {
       } = fork?.tools ?? (await this.tools(runtime, sessionId));
       try {
         check();
-        await session.loadSession(
+        await sessionDomains(session).session.load(
           sessionId,
           runtime.cwd ?? workspacePath,
           fork || mcpServers.length || additionalDirectories !== undefined
@@ -354,6 +362,11 @@ export class SessionFactory {
       check();
       if (viewStore.getState().items !== original) return;
       viewStore.setState({ performanceTotals, items: restored });
+      if (!fork && restored.some(item => item.kind === "user" && wholeTurnUsage(item))) {
+        const usageScope = runtime.usageScope();
+        if (usageScope?.sessionId() === sessionId)
+          backfillMessageUsage(usageScope, restored, savedItems);
+      }
       if (archiveError)
         store.pushNotice(
           "warn",
@@ -462,17 +475,45 @@ export function restoreStoppedTurns(
   const sameSequence =
     users.length === saved.length &&
     users.every((item, i) => item.text === saved[i]?.text);
+  type User = (typeof saved)[number];
+  const byId = new Map<string, User | null>();
+  const byReply = new Map<string, User | null>();
+  const byQuestion = new Map<string, User | null>();
+  const counts = new Map<string, number>();
+  const byResponse = new Map<User, User | null>();
+  const remember = <K>(index: Map<K, User | null>, key: K, value: User) => {
+    index.set(key, index.has(key) && index.get(key) !== value ? null : value);
+  };
+  for (const item of saved) {
+    remember(byQuestion, item.text, item);
+    if (!item.messageId) continue;
+    remember(byId, item.messageId, item);
+    for (const usage of item.messageUsage ?? [])
+      remember(byReply, usage.messageId, item);
+  }
+  // 对端可能只回放助手消息 ID。此时只用稳定的回复归属恢复分项。
+  let owner: User | undefined;
+  for (const item of items) {
+    if (item.kind === "user") {
+      owner = item;
+      counts.set(item.text, (counts.get(item.text) ?? 0) + 1);
+    } else if (item.kind === "compaction") owner = undefined;
+    else if (owner && !owner.messageId && item.kind === "assistant" && item.messageId) {
+      const source = byReply.get(item.messageId);
+      if (source) remember(byResponse, owner, source);
+    }
+  }
   let index = 0;
   return items.map((item) => {
     if (item.kind !== "user") return item;
     const ordinal = index++;
-    const matches = saved.filter((entry) => entry.text === item.text);
-    const match = sameSequence
+    const byText = sameSequence
       ? saved[ordinal]
-      : matches.length === 1 &&
-          users.filter((entry) => entry.text === item.text).length === 1
-        ? matches[0]
+      : counts.get(item.text) === 1
+        ? byQuestion.get(item.text)
         : undefined;
+    const identified = item.messageId ? byId.get(item.messageId) : byResponse.get(item);
+    const match = identified ?? (item.messageId && byText?.messageId ? undefined : byText);
     return match
       ? {
           ...item,
@@ -483,7 +524,11 @@ export function restoreStoppedTurns(
           ...(match.skillReferences
             ? { skillReferences: match.skillReferences }
             : {}),
-          ...(match.turnUsage ? { turnUsage: match.turnUsage } : {}),
+          ...(match.turnUsage && !item.turnUsage ? { turnUsage: match.turnUsage } : {}),
+          ...(identified?.messageUsage && {
+            messageId: identified.messageId,
+            messageUsage: mergeMessageUsage(item.messageUsage, identified.messageUsage),
+          }),
           ...(match.performance ? { performance: match.performance } : {}),
         }
       : item;

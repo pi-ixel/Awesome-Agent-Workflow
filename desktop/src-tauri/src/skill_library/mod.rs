@@ -35,6 +35,7 @@ pub struct Query {
 }
 
 struct Locations {
+    codeagent: std::result::Result<PathBuf, &'static str>,
     home: PathBuf,
     chrys: PathBuf,
     trash: PathBuf,
@@ -50,6 +51,7 @@ impl Locations {
         .unwrap()
         .to_owned();
         Ok(Self {
+            codeagent: crate::codeagent_config::root(&home),
             home,
             chrys,
             trash: crate::storage_location::data_dir(app)?
@@ -173,7 +175,9 @@ pub(crate) fn marketplace_skill_name(source: &Path) -> Result<String> {
         || name.len() > 64
         || name.split('-').any(|part| {
             part.is_empty()
-                || !part.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                || !part
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         })
         || metadata["description"]
             .as_str()
@@ -185,15 +189,15 @@ pub(crate) fn marketplace_skill_name(source: &Path) -> Result<String> {
 }
 
 pub(crate) fn marketplace_skill_target(home: &Path, name: &str) -> Result<PathBuf> {
-    let dir = home.join(".cac");
+    let dir = crate::codeagent_config::root(home).map_err(error)?;
     let target = dir.join("skills");
     for path in [&dir, &target] {
         if present(path)? && (files::is_link_metadata(path) || !path.is_dir()) {
             return Err(error("CodeAgent 用户技能路径不是普通目录"));
         }
     }
-    for source in [".cac", ".agents", ".claude"] {
-        if present(&home.join(source).join("skills").join(name))? {
+    for source in [dir, home.join(".agents"), home.join(".claude")] {
+        if present(&source.join("skills").join(name))? {
             return Err(error("CodeAgent 用户技能库存在同名条目"));
         }
     }

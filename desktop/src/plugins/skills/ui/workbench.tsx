@@ -1,5 +1,6 @@
 import type { Context } from "cordis";
 import type { ComponentType } from "react";
+import { SessionInventory } from "../../../shared/ui/SessionInventory.tsx";
 import { SkillLibrary } from "./SkillLibrary.tsx";
 import { createStore, useStore } from "zustand";
 import { PlugIcon, PuzzleIcon, SkillIcon } from "../../../shared/ui/icons.tsx";
@@ -169,6 +170,18 @@ export function apply(ctx: Context): void {
           const { page, McpPage, OptimizationPage, MarketPage, markets } =
             useStore(navigation);
           const configuration = useStore(agents.configuration);
+          const sessionId = useStore(
+            project.conversation.foreground.session,
+            (state) => (state.isBound ? state.activeSessionId : null),
+          );
+          const workspacePath = useStore(
+            project.projects.workspace,
+            (state) => state.activePath,
+          );
+          const owner = useStore(
+            project.conversation.foreground.session,
+            (state) => state.agentKey,
+          );
           const adapter = agents.resolve(configuration.activeAgentId);
           if (page === "optimization" && OptimizationPage)
             return <OptimizationPage />;
@@ -262,6 +275,17 @@ export function apply(ctx: Context): void {
           return (
             <SkillLibrary
               library={host.skills.library}
+              sessionCatalog={
+                sessionId &&
+                project.sessions.readSessionCatalog && (
+                  <SessionInventory
+                    key={JSON.stringify([workspacePath, owner, sessionId])}
+                    kind="skills"
+                    sessionId={sessionId}
+                    read={project.sessions.readSessionCatalog}
+                  />
+                )
+              }
               marketplace={marketplace}
               marketplaceSelection={filter?.name}
               key={`${configuration.activeAgentId}:${filter?.revision ?? 0}`}

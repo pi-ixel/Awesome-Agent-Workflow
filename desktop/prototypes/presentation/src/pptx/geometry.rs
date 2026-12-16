@@ -854,22 +854,9 @@ pub(super) fn read(
     let parsed_direct_shadow = effects
         .filter(|_| !connector)
         .and_then(|list| single_outer_shadow(list, theme, effect_ref));
-    // A zero-size, unblurred shadow paints no pixels. Keep its source XML
-    // intact when saving unrelated edits.
-    let empty_shadow = parsed_direct_shadow.as_ref().is_some_and(|style| {
-        style.scale == [0., 0.] && style.skew == [0., 0.] && style.shadow.blur_radius == 0.
-    });
+    // Complex effects live in Shape.effects. Keep the legacy offset shadow
+    // for surfaces that have no object-effect inspector.
     let direct_shadow = parsed_direct_shadow.filter(is_offset_shadow);
-    ensure!(
-        props.children().all(|n| match n.tag_name().name() {
-            "effectDag" | "scene3d" | "sp3d" => false,
-            "effectLst" =>
-                n.first_element_child().is_none()
-                    || (Some(n) == effects && (direct_shadow.is_some() || empty_shadow)),
-            _ => true,
-        }),
-        "暂未支持图形特效"
-    );
     let outer_shadow = if effects.is_some() || connector {
         direct_shadow
     } else {
@@ -879,16 +866,37 @@ pub(super) fn read(
             .and_then(|style| style.children().find(|n| n.has_tag_name((A, "effectLst"))))
             .and_then(|list| offset_outer_shadow(list, theme, effect_ref))
     };
-    let fill_reference = reference("fillRef");
+    let mut fill_reference = reference("fillRef");
     let line_reference = reference("lnRef");
     let direct_fill = paint_node(props);
-    let fill_node = if kind.is_connector() {
+    let mut fill_node = if kind.is_connector() {
         None
     } else if let Some(node) = direct_fill {
         Some(node)
     } else {
         matrix_style(matrix, fill_reference, "fillStyleLst")?
     };
+    let mut fill_group = None;
+    let inherits_fill = fill_node.is_some_and(|node| node.has_tag_name((A, "grpFill")));
+    if inherits_fill {
+        fill_reference = None;
+        let inherited = sp
+            .ancestors()
+            .filter(|node| node.has_tag_name((insert::P, "grpSp")))
+            .filter_map(|group| {
+                let props = group.children().find(|node| node.has_tag_name((insert::P, "grpSpPr")))?;
+                paint_node(props).map(|node| (group, node))
+            })
+            .find(|(_, node)| !node.has_tag_name((A, "grpFill")));
+        fill_node = inherited.map(|(_, node)| node);
+        if let Some((group, node)) = inherited {
+            ensure!(!node.has_tag_name((A, "blipFill")), "暂未支持组合图片填充");
+            if matches!(node.tag_name().name(), "gradFill" | "pattFill") {
+                ensure!(super::group::transform_element(group).is_some(), "缺少组合填充坐标");
+                fill_group = Some(super::group::number(group).context("缺少组合填充 ID")?);
+            }
+        }
+    }
     let picture_fill = fill_node
         .filter(|node| node.has_tag_name((A, "blipFill")))
         .map(|node| {
@@ -962,6 +970,8 @@ pub(super) fn read(
         fill_binding: fill.binding,
         fill_gradient: fill.gradient,
         fill_pattern,
+        inherits_fill,
+        fill_group,
         picture_fill,
         line: line.paint.color,
         line_opacity: line.paint.opacity,
@@ -1069,12 +1079,12 @@ fn reads_direct_offset_shadow_on_shape() -> Result<()> {
     assert_eq!(shadow.shadow.angle, 45.);
     assert_eq!(shadow.shadow.distance, 10.);
     assert_eq!(shadow.shadow.blur_radius, 4.);
-    assert!(read_model(&xml.replace("dist=", "sx=\"50000\" dist=")).is_err());
+    assert!(read_model(&xml.replace("dist=", "sx=\"50000\" dist="))?.outer_shadow.is_none());
     let empty = xml
         .replace("blurRad=\"38100\"", "blurRad=\"0\"")
         .replace("dist=", "sx=\"0\" sy=\"0\" dist=");
     assert!(read_model(&empty)?.outer_shadow.is_none());
-    assert!(read_model(&empty.replace("blurRad=\"0\"", "blurRad=\"38100\"")).is_err());
+    assert!(read_model(&empty.replace("blurRad=\"0\"", "blurRad=\"38100\""))?.outer_shadow.is_none());
     Ok(())
 }
 
@@ -1115,13 +1125,12 @@ fn resolves_theme_offset_shadow_unless_shape_overrides_effects() -> Result<()> {
 }
 
 fn read_preset_guide(guide: Node<'_, '_>) -> Result<f64> {
-    Ok(f64::from(
-        guide
-            .attribute("fmla")
-            .and_then(|s| s.strip_prefix("val "))
-            .context("暂未支持此调整点公式")?
-            .parse::<i32>()?,
-    ) / 100000.)
+    let raw = guide
+        .attribute("fmla")
+        .and_then(|s| s.strip_prefix("val "))
+        .context("暂未支持此调整点公式")?
+        .parse::<i64>()?;
+    Ok(raw as f64 / 100000.)
 }
 
 pub(super) fn text_body_node<'a, 'i>(shape: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
@@ -1429,14 +1438,14 @@ pub(super) fn encode_route(kind: GeometryKind, route: &[f64], scale: Option<[f64
             format!(
                 r#"<a:gd name="{}" fmla="val {}"/>"#,
                 kind.guide_name(i).expect("已校验预设调整点"),
-                (value * 100000.).round() as i32
+                (value * 100000.).round() as i64
             )
         })
         .collect();
     if let Some(scale) = scale {
         for name in ["hf", "vf"] {
             if let Some(axis) = kind.preset_scale_axis(Some(name)) {
-                let value = (scale[axis] * 100000.).round() as i32;
+                let value = (scale[axis] * 100000.).round() as i64;
                 guides.push_str(&format!(r#"<a:gd name="{name}" fmla="val {value}"/>"#));
             }
         }
@@ -1498,6 +1507,20 @@ pub(super) fn patch_route(
 #[cfg(test)]
 mod route_tests {
     use super::*;
+
+    #[test]
+    fn large_elbow_guides_round_trip_without_saturation() -> Result<()> {
+        for raw in [-22_860_000_000_i64, -7_620_000_000, 22_860_000_000] {
+            let xml = format!(r#"<prstGeom prst="bentConnector3"><avLst><gd name="adj1" fmla="val {raw}"/></avLst></prstGeom>"#);
+            let doc = Document::parse(&xml)?;
+            let kind = GeometryKind::Elbow3;
+            let outline = preset_outline(doc.root_element(), kind)?;
+            let route = outline.route.unwrap();
+            assert_eq!(route, [raw as f64 / 100000.]);
+            assert!(encode_route(kind, &route, None).contains(&format!("val {raw}\"")));
+        }
+        Ok(())
+    }
 
     #[test]
     fn edited_presets_write_implicit_scales_and_preserve_explicit_scales() -> Result<()> {
@@ -1697,6 +1720,10 @@ pub(super) fn patch_paint(
     let drawing = "http://schemas.openxmlformats.org/drawingml/2006/main";
     if let Some(fill) = edits.fill {
         let current = paint_node(props);
+        ensure!(
+            !current.is_some_and(|node| node.has_tag_name((A, "grpFill"))),
+            "此图形继承组合填充"
+        );
         if !patch_path_tile_insets(current, &fill, xml, spans)? {
             let paint = fill_xml(&fill, &format!(r#" xmlns:a="{drawing}""#));
             let at = outline.map_or(insertion, |node| node.range().start);

@@ -544,12 +544,11 @@ fn read_trace(root: &Path, r: Request) -> Result<Value, String> {
 }
 #[tauri::command]
 pub async fn codeagent_trace(app: tauri::AppHandle, request: Request) -> Result<Value, String> {
-    let root = app
+    let home = app
         .path()
         .home_dir()
-        .map_err(|_| "用户目录不可用")?
-        .join(".cac")
-        .join("projects");
+        .map_err(|_| "用户目录不可用")?;
+    let root = crate::codeagent_config::root(&home)?.join("projects");
     tauri::async_runtime::spawn_blocking(move || read_trace(&root, request))
         .await
         .map_err(|_| "轨迹读取中断".to_owned())?

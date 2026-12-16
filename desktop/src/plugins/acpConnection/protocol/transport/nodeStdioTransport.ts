@@ -2,8 +2,6 @@
 /**
  * ACP transport 的 Node stdio 子进程实现。
  *
- * 职责（对照 Python 参考实现 session.py 的 start / _read_stdout /
- * _drain_stderr / _terminate_process_tree / close）：
  * - `spawn` 拉起 agent（如 `chrys acp`），stdin/stdout/stderr 三管道；
  * - stdout 用 LineDecoder 行分帧（含半包拼接），stderr 旁路透传；
  * - Windows 强杀走 `taskkill /PID <pid> /T /F` 杀整棵进程树——单杀父
@@ -99,7 +97,7 @@ export class NodeStdioTransport implements AcpTransport {
       env,
       stdio: ["pipe", "pipe", "pipe"],
       // Windows 上 shell:false 直接 CreateProcess；chrys 是控制台程序，
-      // 不需要 shell。POSIX 保持默认（不脱离进程组，与 Python 参考一致）。
+      // 不需要 shell。POSIX 保持默认，不脱离进程组。
       shell: false,
     };
     if (process.platform === "win32") {
@@ -296,7 +294,7 @@ export class NodeStdioTransport implements AcpTransport {
 
   /**
    * 进程树终止。Windows：`taskkill /PID <pid> /T /F`；POSIX：SIGTERM，
-   * 5s 后仍存活则 SIGKILL。对齐 Python 参考的 _terminate_process_tree。
+   * 5s 后仍存活则 SIGKILL。
    */
   private async terminateTree(): Promise<TransportExit> {
     const child = this.child;

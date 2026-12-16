@@ -1,6 +1,7 @@
 import {
   appendFileSync,
   writeFileSync,
+  mkdirSync,
   readFileSync,
   existsSync,
 } from "node:fs";
@@ -57,8 +58,81 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (
         match &&
         readFileSync(join(cwd, match[1]), "utf8") === "我发送前刚改的内容"
-      )
-        writeFileSync(join(cwd, match[1]), "Agent 本轮修改");
+      ) {
+        const sid = params.sessionId;
+        const toolCallId = randomUUID();
+        const parent = randomUUID();
+        const output = "Agent 本轮修改";
+        const directory = join(
+          fileURLToPath(new URL(".", import.meta.url)),
+          "agent-fixture",
+          ".cac",
+          "projects",
+          cwd.replace(/[^\p{L}\p{N}]/gu, "-"),
+        );
+        mkdirSync(directory, { recursive: true });
+        const file = join(directory, sid + ".jsonl");
+        const originalFile = readFileSync(join(cwd, match[1]), "utf8");
+        const rows = [
+          { type: "system", subtype: "init", cwd, sessionId: sid },
+          {
+            type: "user",
+            isUserPrompt: true,
+            uuid: parent,
+            promptId: parent,
+            message: { content: match[0] },
+          },
+          {
+            type: "assistant",
+            parentUuid: parent,
+            message: {
+              content: [
+                {
+                  type: "tool_use",
+                  name: "Write",
+                  id: toolCallId,
+                  input: { file_path: match[1], content: output },
+                },
+              ],
+            },
+          },
+          {
+            type: "user",
+            message: {
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: toolCallId,
+                  is_error: false,
+                },
+              ],
+            },
+            toolUseResult: { type: "update", originalFile },
+          },
+        ];
+        writeFileSync(join(cwd, match[1]), output);
+        appendFileSync(
+          file,
+          rows.map((row) => JSON.stringify(row) + "\n").join(""),
+        );
+        process.stdout.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId,
+                title: "Write",
+                kind: "edit",
+                status: "completed",
+                locations: [{ path: join(cwd, match[1]) }],
+              },
+            },
+          }) + "\n",
+        );
+      }
       result = { stopReason: "end_turn" };
       break;
     }

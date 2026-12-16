@@ -97,13 +97,11 @@ it("项目侧栏和信息流通过同一运行指示器选择加载图形", () =
   expect(indicator).toContain(
     '<Spinner className="ui-icon-16 shrink-0 text-ink-mute" />',
   );
-  // 信息流用品牌点阵球：20 单位、品牌色
+  // 信息流用品牌点阵球：画布使用两倍界面字号，外层跟随画布，避免两份固定尺寸
   expect(indicator).toContain(
-    '<BrandOrb paused={paused} className="ui-icon-20" />',
+    '<BrandOrb paused={paused} className="ui-icon-28" />',
   );
-  expect(indicator).toContain(
-    "ui-icon-20 shrink-0 items-center justify-center text-brand",
-  );
+  expect(indicator).toContain("flex w-fit shrink-0 text-brand");
 });
 
 it("点阵球只在当前会话的消息流里播放", () => {

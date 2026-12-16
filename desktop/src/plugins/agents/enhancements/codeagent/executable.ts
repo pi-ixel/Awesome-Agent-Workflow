@@ -14,7 +14,7 @@ export async function prepareCodeAgentLaunch(
   return { ...launch, command: [program, ...launch.command.slice(1)] };
 }
 
-/** 显式 Windows 路径不接受无扩展名脚本；只在同目录查找可启动入口。 */
+/** ACP 显式 Windows 路径不接受无扩展名脚本，只在同目录查找可启动入口。 */
 export async function resolveCodeAgentExecutable(
   value: string,
   host: HostCommands,

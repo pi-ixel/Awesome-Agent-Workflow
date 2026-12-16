@@ -292,9 +292,7 @@ pub(super) fn record(
     boundary: &Boundary,
     request: &Request,
 ) -> Result<Vec<Record>, String> {
-    let logs = std::env::home_dir()
-        .ok_or("missing-home")?
-        .join(".cac/projects");
+    let logs = crate::codeagent_config::root(&std::env::home_dir().ok_or("missing-home")?)?.join("projects");
     record_from(&logs, root, directory, boundary, request)
 }
 
@@ -306,10 +304,7 @@ fn record_from(
     request: &Request,
 ) -> Result<Vec<Record>, String> {
     let sid = &request.session_id;
-    if sid.is_empty()
-        || sid.len() > 128
-        || !sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
+    if !crate::codeagent_history::valid_session_id(sid) {
         return Err("invalid-session-id".into());
     }
     let user = request.user_id.clone().ok_or("missing-user")?;

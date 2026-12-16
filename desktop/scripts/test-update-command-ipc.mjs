@@ -17,7 +17,9 @@ const layoutRestore = process.argv[2] === "--isolated-layout-restore";
 const workbenchResume = process.argv[2] === "--isolated-workbench-resume";
 const handoff = process.argv[2] === "--isolated-handoff" || workbenchResume;
 const diagnostics = process.argv[2] === "--isolated-diagnostics";
+const sdkFlow = process.argv[2] === "--isolated-sdk-flow";
 const promptLatency = process.argv[2] === "--isolated-prompt-latency";
+const isolatedAgent = promptLatency || sdkFlow;
 const sessionAbsent = process.argv[2] === "--isolated-session-absent";
 const crashRecovery = process.argv[2] === "--isolated-migration-crash";
 const lifecycle = process.argv[2] === "--isolated-migration-lifecycle";
@@ -30,7 +32,7 @@ const isolated =
   workspaceSwitch ||
   handoff ||
   diagnostics ||
-  promptLatency ||
+  isolatedAgent ||
   sessionRecovery ||
   lifecycle ||
   process.argv[2] === "--isolated-window";
@@ -344,6 +346,12 @@ try {
       waitFor,
       workspace: fixture.removalProjects[0],
       absent: sessionAbsent,
+    });
+  } else if (sdkFlow) {
+    const { verifySdkFlow } = await import("./verifySdkFlow.mjs");
+    await verifySdkFlow({
+      evaluate, invoke, waitFor,
+      receiptPath: fixture.receiptPath,
     });
   } else if (promptLatency) {
     const { verifyPromptLatency } = await import("./verifyPromptLatency.mjs");
@@ -794,9 +802,25 @@ async function prepareIsolatedWindow(handoff) {
     name: "Native smoke ACP peer",
     command: [process.execPath, peer],
   };
+  // 撤销只接受能核对本轮工具 ID 的变更日志。使用隔离的模拟 CodeAgent，
+  // 连同日志目录一起绑定到本次测试，避免启动本机安装的 Agent。
+  const journalAgent = path.join(dataDirectory, "codeagent.cmd");
+  const agentHome = path.join(dataDirectory, "agent-fixture");
   const preferences = JSON.stringify({
     agents: [agent],
-    activeAgentId: lifecycle ? "codeagent" : agent.id,
+    activeAgentId: lifecycle || isolatedAgent ? "codeagent" : agent.id,
+    ...(sdkFlow && {
+      codeagentRuntime: "sdk",
+      agentSettings: {
+        codeagent: {
+          executablePath: journalAgent,
+          sdkExecutablePath: path.join(agentHome, "codeagentcli.exe"),
+        },
+      },
+    }),
+    ...(promptLatency && {
+      agentSettings: { codeagent: { executablePath: journalAgent } },
+    }),
   });
   const workspaces = JSON.stringify({
     version: 1,
@@ -864,14 +888,17 @@ async function prepareIsolatedWindow(handoff) {
       await fs.rm(actual, {
         recursive: true,
         force: true,
-        maxRetries: 10,
+        maxRetries: sdkFlow ? 1 : 10,
         retryDelay: 100,
+      }).catch(error => {
+        if (!sdkFlow || !["EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code)) throw error;
+        console.warn("系统仍占用隔离测试目录中的文件，保留被占用项", error.code);
       });
     }
   };
   try {
     if (
-      (layoutRestore || workspaceSwitch || promptLatency || sessionRecovery || lifecycle || workbenchResume) &&
+      (layoutRestore || workspaceSwitch || isolatedAgent || sessionRecovery || lifecycle || workbenchResume) &&
       !process.env.AAW_CORDIS_SMOKE_DEV_ORIGIN
     ) {
       const { createServer } = await import("vite");
@@ -1014,6 +1041,22 @@ async function prepareIsolatedWindow(handoff) {
       },
     );
     const environment = { AAW_CORDIS_SMOKE_IDENTIFIER: identifier };
+    if (isolatedAgent) {
+      await fs.mkdir(path.join(agentHome, ".cac"), { recursive: true });
+      await fs.writeFile(
+        journalAgent,
+        `@echo off\r\n"${process.execPath}" "%~dp0acp-peer.mjs"\r\n`,
+      );
+      environment.HOME = agentHome;
+      environment.USERPROFILE = agentHome;
+      environment.PATH = dataDirectory + path.delimiter + process.env.PATH;
+      if (sdkFlow) {
+        const { prepareSdkFlow } = await import("./verifySdkFlow.mjs");
+        await prepareSdkFlow(agentHome);
+        environment.AAW_DEV_INSTANCE_DIR = dataDirectory;
+        environment.AAW_CODEAGENT_MOCK_LOG = path.join(dataDirectory, "prompt-receipts.jsonl");
+      }
+    }
     const executable = path.resolve(
       targetDir, "debug/examples/cordis_native_smoke.exe",
     );

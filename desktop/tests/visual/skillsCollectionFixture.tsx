@@ -1,4 +1,5 @@
 import { Context } from "cordis";
+import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
 import type {
   SkillQuery,
   SkillRemovalAction,
@@ -160,13 +161,13 @@ export async function createSkillsCollection(isPreview = false) {
   ctx.provide("workbench", workbench);
   ctx.provide("skills", skills);
   ctx.provide("project", {
+    conversation: { foreground: createProjectForeground().snapshot },
     projects: {
-      workspace: {
-        getState: () => ({
-          pinnedPaths: [],
-          recentWorkspaces: [{ path: project, lastOpenedAt: null }],
-        }),
-      },
+      workspace: createStore(() => ({
+        activePath: project,
+        pinnedPaths: [],
+        recentWorkspaces: [{ path: project, lastOpenedAt: null }],
+      })),
     },
   } as unknown as Context["project"]);
   ctx.provide("agents", {

@@ -177,8 +177,18 @@ const usageEntry = createUsageSettingsEntry([
   { id: "chrys", displayName: "iCode" },
   { id: "codeagent", displayName: "CodeAgent" },
 ]);
+const runtimeTab = params.has("agent-runtime")
+  ? await (async () => {
+      const { createDesktopRuntime } = await import("../../src/bootstrap/bootstrap.ts");
+      const { installDesktopWorkbench } = await import("../../src/bootstrap/installDesktopWorkbench.ts");
+      const runtime = createDesktopRuntime(undefined, undefined, undefined, installDesktopWorkbench);
+      const { workbench } = await runtime.ready;
+      return workbench.getSnapshot().settings.find((entry) => entry.id === "agents");
+    })()
+  : undefined;
 const fixture = {
   settings: [
+    ...(runtimeTab ? [runtimeTab] : []),
     ...(updateTab ? [updateTab] : []),
     ...(agentSwitch ? [{ id: "agents", label: "Agent", Icon: () => null, View: agentSwitch.View }] : []),
     ...(sessionSettings ? [sessionSettings] : []),

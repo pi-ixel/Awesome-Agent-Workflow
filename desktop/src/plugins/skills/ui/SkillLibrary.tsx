@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   PageFilterListbox,
   PageFilterSearch,
@@ -37,6 +38,7 @@ const buttonSize =
 type Props = {
   marketplace?: CapabilityPageTabs;
   marketplaceSelection?: string;
+  sessionCatalog?: ReactNode;
   optimize?: (skill: NativeSkill, query: SkillQuery) => void;
   library?: NativeSkillLibrary;
   provider: SkillProvider;
@@ -399,6 +401,7 @@ function LibraryPage(
       }
       actions={
         <>
+          {props.sessionCatalog}
           <ActionButton
             tone="secondary"
             size="compact"

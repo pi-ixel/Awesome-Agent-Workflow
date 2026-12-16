@@ -60,3 +60,57 @@ it("publishes only the established attempt using the assigned session ID", async
   await established.establish("duplicate");
   expect(notify.mock.calls).toEqual([["new-id"]]);
 });
+
+it.each(["missing", "failed", "partial"])(
+  "本机远程 MCP 绑定异常时阻断派发并释放已分配工具 %s",
+  async (mode) => {
+    const tools = createSessionTools({ warn: vi.fn() } as never);
+    const workspacePath = "//aaw-remote/my-server/repo";
+    const release = vi.fn(() => Promise.resolve());
+    const unbind = vi.fn(() => Promise.resolve());
+    const notify = vi.fn();
+    tools.register(({ onDispose }) => {
+      onDispose?.(release);
+      return [tool("unrelated")];
+    });
+    if (mode !== "missing")
+      tools.register(({ onDispose, onRemoteScopeBound }) => {
+        onDispose?.(unbind);
+        onRemoteScopeBound?.();
+        if (mode === "failed") throw new Error("连接失败");
+        return [tool("primary")];
+      });
+    await expect(
+      tools.resolve({
+        ...context,
+        workspacePath,
+        relatedProjects:
+          mode === "partial" ? ["//aaw-remote/another/repo"] : [],
+        onRemoteScopeBound: notify,
+      }),
+    ).rejects.toThrow("本机 MCP");
+    expect(notify).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    expect(unbind).toHaveBeenCalledTimes(mode === "missing" ? 0 : 1);
+  },
+);
+
+it("单根远程项目的本机 MCP 绑定成功后才允许新建会话", async () => {
+  const tools = createSessionTools({ warn: vi.fn() } as never);
+  const notify = vi.fn();
+  const unbind = vi.fn(() => Promise.resolve());
+  tools.register(({ onDispose, onRemoteScopeBound }) => {
+    onDispose?.(unbind);
+    onRemoteScopeBound?.();
+    return [tool("remote")];
+  });
+  const result = await tools.resolve({
+    ...context,
+    workspacePath: "//aaw-remote/host/repo",
+    onRemoteScopeBound: notify,
+  });
+  expect(notify).toHaveBeenCalledOnce();
+  expect(result.servers).toEqual([tool("remote")]);
+  await result.dispose?.();
+  expect(unbind).toHaveBeenCalledOnce();
+});

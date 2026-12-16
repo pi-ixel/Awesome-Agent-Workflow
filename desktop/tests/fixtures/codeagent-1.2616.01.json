@@ -1,0 +1,42 @@
+{
+  "tokens": {
+    "input_tokens": 87815,
+    "output_tokens": 64,
+    "cache_read_input_tokens": 31232,
+    "cache_creation_input_tokens": 0
+  },
+  "catalog": {
+    "providers": [
+      {
+        "id": "w3",
+        "name": "W3",
+        "models": {
+          "deepseek-v4.1-flash-1017": {
+            "display_name": "DeepSeek-V4.1-Flash-1017"
+          }
+        }
+      }
+    ]
+  },
+  "legacyProvider": { "status": 404, "message": "Route not found" },
+  "streamBlocks": [
+    {
+      "id": "prt_0",
+      "type": "reasoning",
+      "partID": "block_0",
+      "field": "thinking",
+      "chunks": ["模拟", "思考"]
+    },
+    {
+      "id": "prt_1",
+      "type": "text",
+      "partID": "block_1",
+      "field": "text",
+      "chunks": ["中文", "回复"]
+    }
+  ],
+  "workspacePageExample": {
+    "data": [{ "name": "demo" }],
+    "next_cursor": null
+  }
+}

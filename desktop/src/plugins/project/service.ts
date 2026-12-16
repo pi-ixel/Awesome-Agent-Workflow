@@ -1,8 +1,10 @@
+import type { Inventory } from "../agentRuntime/service.ts";
 import type { PromptSkills } from "./composer/promptSkills.ts";
+import type { RuntimeMcp } from "../../contracts/mcp/runtime.ts";
 import type { ProjectFolders, ProjectFolderSave } from "./workspace/types.ts";
 import type { ComponentType, ReactNode } from "react";
 import type { SessionHandoff, SessionItem } from "./conversation/types.ts";
-import type { AcpSessionEvent } from "../acpRuntime/events.ts";
+import type { SessionEvent } from "../agentRuntime/events.ts";
 import type {
   PluginSessionOptions,
   SessionForkProgress,
@@ -30,7 +32,7 @@ import type { ProjectComposer } from "./composer/types.ts";
 import type {
   FormResponse,
   FormValues,
-} from "../../contracts/acp/elicitation.ts";
+} from "../../contracts/agent/elicitation.ts";
 import type { FormViewState } from "./interactions/form.ts";
 import type { QuestionDraft } from "./interactions/types.ts";
 import type {
@@ -69,7 +71,7 @@ export type {
   SessionToolProvider,
 } from "./sessions/sessionTools.ts";
 import type { ExitReason } from "../workbench/types.ts";
-import type { ContentBlock } from "../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../contracts/agent/session.ts";
 import type { DocumentAnnotation } from "../documents/types.ts";
 import type {
   BackgroundPrompt,
@@ -80,6 +82,7 @@ import type {
 } from "./sessions/types.ts";
 import type {
   AnnotationDraftTarget,
+  AgentRuntimeSwitch,
   AgentSwitchProgressListener,
   ProjectCloseParticipant,
   ProjectPreferences,
@@ -203,6 +206,8 @@ export interface ProjectSessions extends Pick<
     replyId?: string,
     progress?: SessionForkProgress,
   ): Promise<void>;
+  /** 核对候选分支。未选中候选时仅结束待核对记录，绝不重新创建。 */
+  reviewFork?(target: SessionTarget, childId?: string): Promise<void>;
   /**
    * 登记会话附加工具（ADR 037）：会话新建、打开或重连时，应用问各登记方这个
    * 会话要额外装哪些 MCP 工具（如工作流的交结果工具）。返回的函数撤销登记。
@@ -233,7 +238,7 @@ export interface ProjectSessions extends Pick<
   watchEvents(
     this: void,
     target: SessionTarget,
-    listener: (event: AcpSessionEvent) => void,
+    listener: (event: SessionEvent) => void,
   ): () => void;
   deliverToSession(
     path: string,
@@ -263,12 +268,15 @@ export interface ProjectSessions extends Pick<
   switchAgent(
     agentId: string,
     onProgress?: AgentSwitchProgressListener,
+    runtime?: AgentRuntimeSwitch,
   ): Promise<void>;
   subscribeSessionActivity(listener: ForegroundSessionListener): () => void;
   hasRunningSessions(includePending?: boolean): boolean;
   busySessionIds(agentKey?: string, path?: string): ReadonlySet<string>;
   /** 只读读取当前窗口已打开会话的内存消息与卡点状态；未打开时返回 undefined。 */
   readLiveSession?(target: SessionTarget): LiveSessionSnapshot | undefined;
+  getSessionMcp?(this: void, workspace: string): RuntimeMcp | undefined;
+  readSessionCatalog?(this: void, sessionId: string, kind: "tools" | "skills"): Promise<Inventory>;
   runtimeDebugSnapshot(): readonly ProjectRuntimeDebugEntry[];
 }
 

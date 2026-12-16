@@ -1,8 +1,16 @@
+export type AgentRuntimeMode = "acp" | "sdk";
+
 /** Optional executable editor supplied by an adapter. */
 export interface AgentExecutableConfiguration {
+  readonly runtime?: {
+    readonly value: AgentRuntimeMode;
+    readonly save: (mode: AgentRuntimeMode) => void;
+  };
   readonly label: string;
   readonly placeholder: string;
   readonly value: string;
+  /** 支持独立测试时，value 是可编辑路径，此项保留最近一次应用的路径。 */
+  readonly appliedValue?: string;
   readonly probing: boolean;
   readonly detectedPath?: string;
   readonly error?: string;
@@ -39,6 +47,7 @@ export interface DiscoveredAgent {
 }
 
 export interface AgentPreferences {
+  readonly codeagentRuntime?: AgentRuntimeMode;
   readonly agentSettings: AgentSettingsMap;
   readonly agents: readonly CustomAgentEntry[];
   readonly activeAgentId: string;
@@ -46,13 +55,21 @@ export interface AgentPreferences {
 
 export interface AgentConfigurationState
   extends AgentPreferences, AgentSettingsAccess {
+  readonly setCodeagentRuntime: (
+    mode: AgentRuntimeMode,
+    settings?: AgentSettingsMap,
+  ) => void;
   readonly agentSettingsState: AgentSettingsMap;
   readonly discoveredAgents: readonly DiscoveredAgent[];
   readonly isScanningAgents: boolean;
   /** 切换新会话使用的 agent；非法 id 忽略并记日志。 */
   setActiveAgentId: (agentId: string) => void;
   /** 添加自定义 agent（名称 + 命令行）；校验失败返回错误文案，成功返回 null。 */
-  addCustomAgent: (name: string, commandText: string, supportsCustomAnswers?: boolean) => string | null;
+  addCustomAgent: (
+    name: string,
+    commandText: string,
+    supportsCustomAnswers?: boolean,
+  ) => string | null;
   updateCustomAgent: (
     id: string,
     name: string,

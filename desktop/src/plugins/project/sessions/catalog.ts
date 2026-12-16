@@ -14,9 +14,10 @@ import {
   type SessionStoreState,
   type SessionSummary,
 } from "../conversation/sessionStore.ts";
-import type { SessionInfo } from "../../../contracts/acp/protocol.ts";
+import type { SessionInfo } from "../../../contracts/agent/session.ts";
 import type { SessionTarget } from "./types.ts";
 import type { SessionRecords } from "./sessionMetadata.ts";
+import type { createSessionForks } from "./sessionForks.ts";
 
 export interface CatalogOwner {
   readonly workspacePath: string;
@@ -158,6 +159,7 @@ export function createSessionCatalog(
   retainedSessions: (agent: string) => { project: string; sessionId: string }[] = () => [],
   localRecords: () => Iterable<SessionRecords["records"][number]> = () => [],
   hasCrossProjectIdentity: (project: string, agent: string) => boolean = () => false,
+  forks?: ReturnType<typeof createSessionForks>,
 ) {
   const store = createStore<SessionCatalogState>()(() => emptyCatalog);
   const catalogCache = new Map<string, SessionCatalogState>();
@@ -179,12 +181,17 @@ export function createSessionCatalog(
     const ids = new Set(entries.map((entry) => entry.id));
     const missing = retainedSessions(agent)
       .filter((owner) => pathKey(owner.project) === pathKey(path) && !ids.has(owner.sessionId))
-      .map(({ sessionId }) => ({ id: sessionId, title: "会话", updatedAt: null }));
-    return [...entries, ...missing].filter(
-      (entry) =>
-        !isExternal({ agentKey: agent, workspacePath: path, sessionId: entry.id }) &&
-        !hidden({ agentKey: agent, workspacePath: path, sessionId: entry.id }),
-    );
+      .map(({ sessionId }) => ({
+        id: sessionId,
+        title: displayTitleOf(sessionId, "会话", agent, path),
+        nativeTitle: "会话",
+        updatedAt: null,
+      }));
+    const visible = (sessionId: string) =>
+      !isExternal({ agentKey: agent, workspacePath: path, sessionId }) &&
+      !hidden({ agentKey: agent, workspacePath: path, sessionId });
+    const rows = [...entries, ...missing].filter((entry) => visible(entry.id));
+    return forks?.project({ agentKey: agent, workspacePath: path }, rows, visible) ?? rows;
   };
 
   function excludeSessions(sessions: readonly SessionTarget[], isScheduled = false): void {
@@ -252,6 +259,9 @@ export function createSessionCatalog(
         }
       }
       const paths = new Set(Object.keys(byPath).map(pathKey));
+      for (const path of forks?.projects(agentKey) ?? []) {
+        if (!paths.has(path)) byPath[path] = [];
+      }
       for (const { project } of retainedSessions(agentKey)) {
         const path = pathKey(project);
         if (!paths.has(path)) byPath[path] = [];

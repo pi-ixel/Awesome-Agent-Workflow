@@ -1,16 +1,24 @@
 import { createStore } from "zustand/vanilla";
+import { redactText } from "../../../shared/logging/logPrivacy.ts";
 import type { AgentsService, AgentSwitchGuard } from "../service.ts";
-import type { AgentSwitchProgressEvent } from "../../project/types.ts";
+import type {
+  AgentRuntimeSwitch,
+  AgentSwitchProgressEvent,
+  DraftConflict,
+  ChooseDraft,
+} from "../../project/types.ts";
 import type { ProjectSessions } from "../../project/service.ts";
 
-type Stage = Extract<AgentSwitchProgressEvent, { type: "stage" }>["stage"] | "guard";
+type Stage =
+  Extract<AgentSwitchProgressEvent, { type: "stage" }>["stage"] | "guard";
 export const stageNames: Record<Stage, string> = {
   guard: "检查并停止进行中的工作",
   queued: "等待切换队列",
   current: "准备当前 Agent 连接",
   target: "启动目标 Agent 并建立连接",
   openQueue: "等待已有会话操作结束",
-  commit: "停止旧连接并切换连接池",
+  history: "核对并恢复当前会话",
+  commit: "切换到目标 Agent",
   dispose: "清理旧会话",
   select: "更新当前 Agent",
   rollback: "清理未完成的切换",
@@ -27,11 +35,13 @@ export interface SwitchProgress {
   readonly id: number;
   readonly targetId: string;
   readonly targetName: string;
+  readonly runtimeId?: string;
   readonly startedAt: number;
   readonly endedAt?: number;
   readonly status: "running" | "success" | "failed";
   readonly replacedPrevious: boolean;
   readonly steps: readonly SwitchStep[];
+  readonly shared?: boolean;
   readonly startedConnections: number;
   readonly handshakes: number;
   readonly readyConnections: number;
@@ -42,6 +52,7 @@ export interface SwitchProgress {
   readonly failedStage?: Stage;
   readonly selectedAgent?: string;
   readonly stopRequested?: number;
+  readonly drafts?: DraftConflict;
 }
 
 export function createAgentSwitchProgress(
@@ -54,6 +65,16 @@ export function createAgentSwitchProgress(
   }));
   let revision = 0;
   let retrySuccess: (() => void) | undefined;
+  let retryRuntime: AgentRuntimeSwitch | undefined;
+  let waiting:
+    | { id: number; resolve: (value: Awaited<ReturnType<ChooseDraft>>) => void }
+    | undefined;
+  function choose(id: number, side: Awaited<ReturnType<ChooseDraft>>) {
+    if (!waiting || waiting.id !== id) return;
+    waiting.resolve(side);
+    waiting = undefined;
+    update(id, (p) => ({ ...p, drafts: undefined }));
+  }
   const label = (id: string) => agents.resolve(id)?.displayName ?? id;
 
   function update(
@@ -86,7 +107,7 @@ export function createAgentSwitchProgress(
       if (value.type === "failure")
         return {
           ...current,
-          error: value.error,
+          error: redactText(value.error),
           failedStage: current.steps.at(-1)?.stage,
           steps: current.steps.map((step, index) =>
             index === current.steps.length - 1
@@ -98,6 +119,7 @@ export function createAgentSwitchProgress(
         case "starting":
           return {
             ...current,
+            shared: value.event.shared,
             startedConnections: current.startedConnections + 1,
           };
         case "handshake":
@@ -108,7 +130,7 @@ export function createAgentSwitchProgress(
           return {
             ...current,
             failedConnections: current.failedConnections + 1,
-            connectionError: value.event.error,
+            connectionError: redactText(value.event.error),
           };
       }
     });
@@ -117,18 +139,26 @@ export function createAgentSwitchProgress(
   async function start(
     targetId: string,
     onRetrySuccess?: () => void,
+    runtime?: AgentRuntimeSwitch,
     isRetry = false,
   ): Promise<void> {
+    if (waiting) choose(waiting.id, "cancel");
     const id = ++revision;
     const previous = store.getState().current;
     const guard = getGuard?.();
-    if (!isRetry) retrySuccess = onRetrySuccess;
+    if (!isRetry) {
+      retrySuccess = onRetrySuccess;
+      retryRuntime = runtime;
+    }
     const now = Date.now();
     store.setState({
       current: {
         id,
         targetId,
-        targetName: label(targetId),
+        runtimeId: runtime?.runtimeId,
+        targetName: runtime
+          ? `${label(targetId)} · ${runtime.runtimeId.toUpperCase()}`
+          : label(targetId),
         startedAt: now,
         status: "running",
         replacedPrevious: previous?.status === "running",
@@ -140,13 +170,33 @@ export function createAgentSwitchProgress(
       },
     });
     try {
+      if (runtime?.isCurrent?.() === false)
+        throw new Error("程序路径已变更，请重新检测并确认切换");
       if (guard) {
-        const work = await guard.activeWork().catch(() => []);
+        const work = runtime
+          ? await guard.activeWork()
+          : await guard.activeWork().catch(() => []);
         if (id !== revision) throw new Error("切换已被后续确认替代");
+        if (runtime && work.length > 0)
+          throw new Error(
+            "请等待任务结束或主动停止后切换运行方式。" + guard.describe(work),
+          );
         if (work.length > 0) await guard.stopAll(work);
         if (id !== revision) throw new Error("切换已被后续确认替代");
       }
-      await sessions.switchAgent(targetId, (next) => event(id, next));
+      const report = (next: AgentSwitchProgressEvent) => event(id, next);
+      if (runtime) {
+        await sessions.switchAgent(targetId, report, {
+          ...runtime,
+          chooseDraft: (drafts) => {
+            if (revision !== id) return Promise.resolve("cancel");
+            return new Promise((resolve) => {
+              waiting = { id, resolve };
+              update(id, (p) => ({ ...p, drafts }));
+            });
+          },
+        });
+      } else await sessions.switchAgent(targetId, report);
       if (id !== revision) throw new Error("切换已被后续确认替代");
       if (isRetry) retrySuccess?.();
       const endedAt = Date.now();
@@ -160,7 +210,9 @@ export function createAgentSwitchProgress(
       }));
     } catch (error) {
       const endedAt = Date.now();
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactText(
+        error instanceof Error ? error.message : String(error),
+      );
       update(id, (current) => ({
         ...current,
         status: "failed",
@@ -189,10 +241,11 @@ export function createAgentSwitchProgress(
   return {
     store,
     start,
+    choose,
     retry() {
       const current = store.getState().current;
       if (current?.status === "failed")
-        return start(current.targetId, retrySuccess, true);
+        return start(current.targetId, retrySuccess, retryRuntime, true);
       return Promise.resolve();
     },
     dismiss(id: number) {

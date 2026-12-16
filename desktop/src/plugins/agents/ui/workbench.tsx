@@ -12,9 +12,14 @@ export const agentSettings = {
   apply(ctx: Context) {
     const { agents, workbench, project } = ctx;
     let switchGuard: AgentSwitchGuard | undefined;
-    const progress = createAgentSwitchProgress({
-      switchAgent: (id, onProgress) => project.sessions.switchAgent(id, onProgress),
-    }, agents, () => switchGuard);
+    const progress = createAgentSwitchProgress(
+      {
+        switchAgent: (id, onProgress, runtime) =>
+          project.sessions.switchAgent(id, onProgress, runtime),
+      },
+      agents,
+      () => switchGuard,
+    );
     ctx.effect(() =>
       workbench.register("overlays", {
         id: "agent-switch-progress",
@@ -40,7 +45,7 @@ export const agentSettings = {
           <AgentsSettingsSection
             agents={agents}
             workspace={project.projects.workspace}
-            switchAgent={(id, onRetrySuccess) => progress.start(id, onRetrySuccess)}
+            switchAgent={progress.start}
             switchGuard={switchGuard}
           />
         ),
@@ -60,7 +65,9 @@ export function apply(ctx: Context): void {
       label: "agent",
       Value: function ActiveAgent() {
         const configuration = useStore(agents.configuration);
-        return <>{agents.resolve()?.displayName ?? configuration.activeAgentId}</>;
+        return (
+          <>{agents.resolve()?.displayName ?? configuration.activeAgentId}</>
+        );
       },
     }),
   );

@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::HashSet;
 
+pub(super) mod project;
+
 const STORE: &str = "configuration/mcp-servers.json";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -33,9 +35,16 @@ pub struct Definition {
 #[serde(rename_all = "camelCase")]
 struct Entry {
     agent_id: String,
-    // Retain rows from development builds without enabling them globally.
+    // 保留开发版项目条目，不把它们视为全局启用。
     #[serde(rename = "project", default, skip_serializing_if = "Option::is_none")]
     legacy_project: Option<String>,
+    // 只限制 SDK 的项目本机接入。已有全局配置及 ACP 注入的适用范围保持不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sdk_project: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sdk_projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sdk_epochs: BTreeMap<String, String>,
     enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     disabled_tools: Vec<String>,
@@ -177,7 +186,17 @@ fn validate(definition: &Definition) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn snapshot(root: &Path, agent: &str) -> Result<Snapshot> {
+    snapshot_for_project(root, agent, None)
+}
+
+pub(super) fn snapshot_for_project(
+    root: &Path,
+    agent: &str,
+    workspace: Option<&str>,
+) -> Result<Snapshot> {
+    let project = project::selection(agent, workspace)?;
     let (raw, data) = read_document(root)?;
     Ok(Snapshot {
         revision: revision(raw.as_deref().unwrap_or_default()),
@@ -185,7 +204,10 @@ pub fn snapshot(root: &Path, agent: &str) -> Result<Snapshot> {
             .entries
             .into_iter()
             .filter(|entry| entry.is_global_for(agent))
-            .map(|entry| {
+            .map(|mut entry| {
+                if let Some(key) = project.as_ref() {
+                    entry.enabled = entry.allows(key)
+                }
                 Ok(SnapshotEntry {
                     connection_revision: definition_binding(&entry.definition)?,
                     entry,
@@ -203,8 +225,25 @@ pub(super) fn has_global_name(root: &Path, agent: &str, name: &str) -> Result<bo
         .any(|entry| entry.is_global_for(agent) && entry.definition.name == name))
 }
 
-pub fn change(root: &Path, agent: &str, expected: &str, action: Change<Definition>) -> Result<String> {
+#[cfg(test)]
+pub fn change(
+    root: &Path,
+    agent: &str,
+    expected: &str,
+    action: Change<Definition>,
+) -> Result<String> {
+    change_for_project(root, agent, expected, action, None)
+}
+
+pub(super) fn change_for_project(
+    root: &Path,
+    agent: &str,
+    expected: &str,
+    action: Change<Definition>,
+    workspace: Option<&str>,
+) -> Result<String> {
     validate_agent(agent)?;
+    let sdk_project = project::selection(agent, workspace)?;
     let target = root.join(STORE);
     let _lock = lock(target.parent().ok_or("配置目录无效")?, ".mcp-servers.lock")?;
     let (raw, mut data) = read_document(root)?;
@@ -233,11 +272,17 @@ pub fn change(root: &Path, agent: &str, expected: &str, action: Change<Definitio
             }
             if let Some(index) = index {
                 data.entries[index].definition = draft;
+                for epoch in data.entries[index].sdk_epochs.values_mut() {
+                    *epoch = uuid::Uuid::new_v4().to_string();
+                }
             } else {
                 data.entries.push(Entry {
                     agent_id: agent.into(),
                     legacy_project: None,
-                    enabled: true,
+                    enabled: sdk_project.is_none(),
+                    sdk_project,
+                    sdk_projects: Vec::new(),
+                    sdk_epochs: BTreeMap::new(),
                     disabled_tools: Vec::new(),
                     definition: draft,
                 });
@@ -245,7 +290,23 @@ pub fn change(root: &Path, agent: &str, expected: &str, action: Change<Definitio
         }
         Change::Toggle { name, enabled } => {
             let index = locate(&name)?;
-            data.entries[index].enabled = enabled;
+            let entry = &mut data.entries[index];
+            if let Some(key) = sdk_project {
+                if let Some(previous) = entry.sdk_project.take() {
+                    entry.sdk_projects.push(previous);
+                }
+                entry.sdk_projects.retain(|id| id != &key);
+                if enabled {
+                    entry
+                        .sdk_epochs
+                        .insert(key.clone(), uuid::Uuid::new_v4().to_string());
+                    entry.sdk_projects.push(key);
+                } else {
+                    entry.sdk_epochs.remove(&key);
+                }
+            } else {
+                entry.enabled = enabled;
+            }
         }
         Change::Remove { name } => {
             let index = locate(&name)?;
@@ -327,8 +388,9 @@ pub fn preview_install(
     })
 }
 
+#[cfg(test)]
 pub fn commit_install(root: &Path, plan: ImportPlan, excluded: &[String]) -> Result<InstallResult> {
-    commit_install_with_state(root, plan, excluded, true)
+    commit_install_with_state(root, plan, excluded, true, None)
 }
 
 pub(super) fn commit_install_with_state(
@@ -336,6 +398,7 @@ pub(super) fn commit_install_with_state(
     plan: ImportPlan,
     excluded: &[String],
     enabled: bool,
+    workspace: Option<&str>,
 ) -> Result<InstallResult> {
     let ImportPlan {
         agent_id,
@@ -345,6 +408,7 @@ pub(super) fn commit_install_with_state(
         ..
     } = plan;
     validate_import(&agent_id, &definitions)?;
+    let sdk_project = project::selection(&agent_id, workspace)?;
     let target = root.join(STORE);
     let _lock = lock(target.parent().ok_or("配置目录无效")?, ".mcp-servers.lock")?;
     let (raw, mut data) = read_document(root)?;
@@ -370,7 +434,10 @@ pub(super) fn commit_install_with_state(
         data.entries.push(Entry {
             agent_id: agent_id.clone(),
             legacy_project: None,
-            enabled,
+            sdk_project: sdk_project.clone().filter(|_| enabled),
+            sdk_projects: Vec::new(),
+            sdk_epochs: BTreeMap::new(),
+            enabled: enabled && sdk_project.is_none(),
             disabled_tools: Vec::new(),
             definition,
         });
@@ -452,8 +519,7 @@ pub(super) fn optional_system_credential(reference: &str) -> Result<Option<Strin
 
 #[cfg(windows)]
 pub(super) fn system_credential(reference: &str) -> Result<String> {
-    optional_system_credential(reference)?
-        .ok_or_else(|| "找不到指定的 Windows 通用凭据".into())
+    optional_system_credential(reference)?.ok_or_else(|| "找不到指定的 Windows 通用凭据".into())
 }
 
 #[cfg(not(windows))]
@@ -525,6 +591,45 @@ pub fn resolve(root: &Path, agent: &str, excluded: &[String]) -> Result<Resolved
     Ok(result)
 }
 
+pub(super) fn sdk_resolve(root: &Path, directory: &str, excluded: &[String]) -> Result<Resolved> {
+    let key = project::selection("codeagent", Some(directory))?.ok_or(CHANGED)?;
+    let (_, data) = read_document(root)?;
+    let mut result = Resolved {
+        revision: String::new(),
+        servers: Vec::new(),
+        skipped: Vec::new(),
+        bindings: BTreeMap::new(),
+    };
+    for entry in data
+        .entries
+        .iter()
+        .filter(|e| e.is_global_for("codeagent") && e.allows(&key))
+    {
+        let name = &entry.definition.name;
+        if reserved(name) || excluded.contains(name) {
+            continue;
+        }
+        if let Ok(config) = connection(&entry.definition) {
+            result.bindings.insert(name.clone(), entry.grant(&key)?);
+            result.servers.push(config);
+        }
+    }
+    Ok(result)
+}
+
+impl Entry {
+    fn allows(&self, key: &str) -> bool {
+        self.sdk_project.as_deref() == Some(key) || self.sdk_projects.iter().any(|p| p == key)
+    }
+    fn grant(&self, key: &str) -> Result<String> {
+        let hash = revision(
+            &serde_json::to_vec(&(&self.definition, self.sdk_epochs.get(key)))
+                .map_err(|_| CHANGED)?,
+        );
+        Ok(format!("sdk:{key}:{hash}"))
+    }
+}
+
 pub fn live_policy(root: &Path, agent: &str, name: &str, binding: &str) -> Result<Vec<String>> {
     let (_, data) = read_document(root)?;
     let entry = data
@@ -532,7 +637,13 @@ pub fn live_policy(root: &Path, agent: &str, name: &str, binding: &str) -> Resul
         .iter()
         .find(|entry| entry.is_global_for(agent) && entry.definition.name == name)
         .ok_or("MCP 服务已删除或改名")?;
-    if !entry.enabled || definition_binding(&entry.definition)? != binding {
+    let valid = if let Some(("sdk", rest)) = binding.split_once(':') {
+        let (key, _) = rest.split_once(':').ok_or(CHANGED)?;
+        entry.allows(key) && entry.grant(key)? == binding
+    } else {
+        entry.enabled && definition_binding(&entry.definition)? == binding
+    };
+    if !valid {
         return Err("MCP 服务已停用或配置已更改".into());
     }
     Ok(entry.disabled_tools.clone())

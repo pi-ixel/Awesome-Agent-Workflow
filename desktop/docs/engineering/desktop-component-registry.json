@@ -398,6 +398,12 @@
     },
     "targets": []
   },
+  "plugins/mcp/ui/ProjectMcpStatus.tsx": {
+    "definitions": {
+      "状态与统计": ["ProjectMcpStatus"]
+    },
+    "targets": []
+  },
   "plugins/mcp/ui/workbench.tsx": {
     "definitions": {
       "布局与操纵": ["McpView", "McpWorkbench"]
@@ -886,6 +892,12 @@
   "plugins/project/ui/ProjectWelcomeArt.tsx": {
     "definitions": {
       "内容与专用绘制": ["ProjectWelcomeArt"]
+    },
+    "targets": []
+  },
+  "plugins/project/ui/SessionChildren.tsx": {
+    "definitions": {
+      "导航与列表": ["SessionChildren"]
     },
     "targets": []
   },
@@ -1413,7 +1425,7 @@
   "plugins/updates/ui/DesktopUpdate.tsx": {
     "definitions": {
       "命令按钮": ["UpdateButton"],
-      "布局与操纵": ["UpdateController", "UpdateSettings"]
+      "布局与操纵": ["DownloadSummary", "UpdateController", "UpdateSettings"]
     },
     "targets": []
   },
@@ -2063,6 +2075,12 @@
   "shared/ui/PageVisibility.ts": {
     "definitions": {
       "布局与操纵": ["PageVisibility"]
+    },
+    "targets": []
+  },
+  "shared/ui/SessionInventory.tsx": {
+    "definitions": {
+      "状态与统计": ["SessionInventory"]
     },
     "targets": []
   },

@@ -90,6 +90,15 @@ export function pathKey(path: string): string {
     ? normalized.toLowerCase()
     : normalized;
 }
+/**
+ * 同一目录有几种写法时选真实路径。`pathKey` 的小写结果只用于比较，曾被误存成路径；
+ * 排在前面的优先，只有全都是小写写法时才用它。
+ */
+export function preferredPath(first: string, ...others: readonly string[]): string {
+  const key = pathKey(first);
+  const same = [first, ...others.filter((path) => pathKey(path) === key)];
+  return same.find((path) => path !== key) ?? first;
+}
 export function isAbsolutePath(path: string): boolean {
   return /^(?:[a-z]:[\\/]|[\\/])/i.test(path);
 }

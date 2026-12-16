@@ -3,13 +3,17 @@ import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts
 export interface SessionSummary {
   readonly id: string;
   readonly title: string;
+  readonly children?: readonly SessionSummary[];
+  /** 有 ID 时只能重试打开，没有 ID 时需要用户核对候选项。 */
+  readonly pendingFork?: { readonly sessionId?: string };
   /** Original Agent title, before any local rename. */
   readonly nativeTitle?: string;
   readonly updatedAt: string | null;
 }
 
 export type SessionListStatus =
-  | { state: "loading" | "ready" | "unsupported" }
+  | { state: "loading" | "unsupported" }
+  | { state: "ready"; incomplete?: boolean }
   | { state: "error"; message: string };
 
 export interface SessionCatalogState {

@@ -8,6 +8,7 @@ import { createSessionGroups } from "./sessionGroups.ts";
 import type { HostStorage } from "../../host/types.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 import { createSessionCatalog } from "./catalog.ts";
+import { createSessionForks } from "./sessionForks.ts";
 import { createSessionActivityStore, sessionActivityKey } from "./sessionActivityStore.ts";
 import type { DeleteSessionTarget } from "./sessionDeletion.ts";
 import { createSessionArchiveStore } from "./sessionArchiveStore.ts";
@@ -30,6 +31,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
   const metadata = initial && createSessionMetadata(storage, initial);
   bindNativeSessionTitles(metadata);
   const deletions = createSessionDeletions(storage);
+  const forks = createSessionForks(storage);
   const modelProbeStorageKey = "aaw-desktop/model-probe-sessions.v1";
   const modelProbes = new Set<string>();
   const ownerKey = (project: string, agent: string, id: string) =>
@@ -72,6 +74,12 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
     logger?.warn("读取会话工作目录失败", { error: String(error) });
   }
   const ownersKey = "aaw-desktop/session-project-owners.v1";
+  // 没有原生元数据服务时也与项目归属一起提交，旧版字符串记录仍表示 ACP。
+  const browserRuntimes = new Map<string, string>();
+  const serializeOwners = (entries: Readonly<Record<string, string>>, sources = browserRuntimes) =>
+    JSON.stringify(Object.fromEntries(Object.entries(entries).map(([key, project]) => [
+      key, sources.has(key) ? { project, runtimeId: sources.get(key) } : project,
+    ])));
   let owners: Readonly<Record<string, string>> = {};
   const ownershipConflicts = new Set(initial?.conflicts.map((key) => JSON.stringify(key)));
   const isOwnershipUncertain = (project: string, agent: string, id: string) =>
@@ -82,9 +90,18 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
           [ownerKey(record.project, record.agentId, record.sessionId), record.project]))
       : JSON.parse(storage.getItem(ownersKey) ?? "{}");
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
-      owners = Object.fromEntries(Object.entries(saved).filter(
-        (entry): entry is [string, string] => !!readOwnerKey(entry[0]) && typeof entry[1] === "string" && isAbsolutePath(entry[1]),
-      ));
+      const entries: Record<string, string> = {};
+      for (const [key, value] of Object.entries(saved) as [string, unknown][]) {
+        if (!readOwnerKey(key)) continue;
+        if (typeof value === "string" && isAbsolutePath(value)) entries[key] = value;
+        else if (value && typeof value === "object" && "project" in value &&
+          typeof value.project === "string" && isAbsolutePath(value.project) &&
+          "runtimeId" in value && typeof value.runtimeId === "string") {
+          entries[key] = value.project;
+          browserRuntimes.set(key, value.runtimeId);
+        }
+      }
+      owners = entries;
     }
   } catch (error) {
     logger?.warn("读取会话项目归属失败", { error: String(error) });
@@ -126,6 +143,12 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
     return owners[key] ?? legacyOwners.get(key) ??
       retainedSessions(agent).find((entry) => ownerKey(entry.project, agent, entry.sessionId) === key)?.project;
   };
+  function runtimeOf(project: string, agent: string, id: string): string | undefined {
+    const record = metadata?.get(project, agent, id);
+    if (record) return record.metadata.runtimeId ?? "acp";
+    return browserRuntimes.get(ownerKey(project, agent, id)) ??
+      (ownerOf(project, agent, id) ? "acp" : undefined);
+  }
   const catalog = createSessionCatalog(
     scope.signal,
     (target) => {
@@ -137,14 +160,19 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
     retainedSessions,
     metadata?.list,
     requiresListingRegistration,
+    forks,
   );
   let writes = Promise.resolve();
-  function claimSessionProject(project: string, agentKey: string, sessionId: string, cwd?: string): Promise<void> {
+  function claimSessionProject(project: string, agentKey: string, sessionId: string, cwd?: string, source?: string): Promise<void> {
     const operation = writes.then(async () => {
       const owner = ownerOf(project, agentKey, sessionId);
       if (isOwnershipUncertain(project, agentKey, sessionId) ||
           (owner && pathKey(owner) !== pathKey(project)))
         throw new Error("该会话属于其他项目");
+      const previous = runtimeOf(project, agentKey, sessionId);
+      const runtimeId = source ?? previous ?? "acp";
+      if (previous !== undefined && previous !== runtimeId)
+        throw new Error("会话来源与当前运行方式不一致，已保留原会话");
       if (metadata) {
         await storage.managed!.flushConfiguration?.();
         const failure = storage.managed!.configurationError?.();
@@ -153,7 +181,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
           metadata.get(project, agentKey, sessionId)?.metadata.cwd !== cwd
           ? { kind: "cwd" as const, value: cwd }
           : undefined;
-        await metadata.write(project, agentKey, sessionId, value);
+        await metadata.write(project, agentKey, sessionId, value, runtimeId);
         owners = { ...owners, [ownerKey(project, agentKey, sessionId)]: project };
         rememberOwner(project, agentKey, sessionId);
         catalog.refreshVisibility();
@@ -162,10 +190,13 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
       const key = ownerKey(project, agentKey, sessionId);
       if (owners[key]) return;
       const next = { ...owners, [key]: project };
-      const value = JSON.stringify(next);
+      const sources = new Map(browserRuntimes);
+      if (runtimeId !== "acp") sources.set(key, runtimeId);
+      const value = serializeOwners(next, sources);
       if (storage.setConfigurationItem) await storage.setConfigurationItem(ownersKey, value);
       else storage.setItem(ownersKey, value);
       owners = next;
+      if (runtimeId !== "acp") browserRuntimes.set(key, runtimeId);
       rememberOwner(project, agentKey, sessionId);
       catalog.refreshVisibility();
     });
@@ -194,16 +225,26 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
   }));
   return {
     catalog,
+    forks,
+    runtimeOf,
     requiresListingRegistration,
-    async saveListings(project: string, agentKey: string, sessions: readonly StoredListing[]) {
-      if (!metadata || !sessions.length) return;
-      const registerUnseen = requiresListingRegistration(project, agentKey);
-      const eligible = registerUnseen ? sessions.filter(({ sessionId }) => {
+    async saveListings(project: string, agentKey: string, sessions: readonly StoredListing[], runtimeId = "acp") {
+      if (!sessions.length) return;
+      const registerUnseen = runtimeId !== "acp" || requiresListingRegistration(project, agentKey);
+      const eligible = sessions.filter(({ sessionId }) => {
+        const previous = runtimeOf(project, agentKey, sessionId);
+        if (previous !== undefined && previous !== runtimeId) return false;
+        if (!registerUnseen) return true;
         const owner = ownerOf(project, agentKey, sessionId);
         return !isOwnershipUncertain(project, agentKey, sessionId)
           && (!owner || pathKey(owner) === pathKey(project));
-      }) : sessions;
-      const saved = await metadata.saveListings(project, agentKey, eligible, registerUnseen);
+      });
+      if (!metadata) {
+        if (registerUnseen) for (const { sessionId } of eligible)
+          await claimSessionProject(project, agentKey, sessionId, undefined, runtimeId);
+        return;
+      }
+      const saved = await metadata.saveListings(project, agentKey, eligible, registerUnseen, runtimeId);
       if (scope.signal.aborted || !saved.length) return;
       owners = {
         ...owners,
@@ -249,6 +290,11 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
             const [agentId, , sessionId] = identity;
             const migratedKey = ownerKey(to, agentId, sessionId);
             nextOwners[migratedKey] ??= to;
+            const source = browserRuntimes.get(rawKey);
+            if (source) {
+              browserRuntimes.set(migratedKey, source);
+              browserRuntimes.delete(rawKey);
+            }
             if (crossProjectOwners.get(crossProjectKey(agentId, sessionId)) !== null) {
               rememberOwner(to, agentId, sessionId);
             }
@@ -260,7 +306,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
         if (ownersChanged) {
           owners = nextOwners;
           if (!metadata) {
-            const serialized = JSON.stringify(nextOwners);
+            const serialized = serializeOwners(nextOwners);
             if (storage.setConfigurationItem)
               await storage.setConfigurationItem(ownersKey, serialized);
             else storage.setItem(ownersKey, serialized);
@@ -352,6 +398,7 @@ export function createProjectSessionIndexes(storage: HostStorage, logger?: Logge
           archive.setState({ archivedSessions: nextArchived, metadata: nextArchMeta });
         }
 
+        await forks.relocate(from, to);
         catalog.relocateCatalogProject(from, to);
         catalog.refreshVisibility();
       });

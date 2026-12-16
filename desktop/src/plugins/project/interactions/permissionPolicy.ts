@@ -15,8 +15,11 @@
  * 内审批徽标显示的 manual / auto / bypass 是 chrys 侧的会话模式，两者
  * 相互独立（设置页 hint 已说明）。
  */
-import type { PermissionOption, PermissionOptionKind } from "../../acpRuntime/types.ts";
-import type { RequestPermissionOutcome } from "../../../contracts/acp/protocol.ts";
+import type {
+  PermissionOption,
+  PermissionOptionKind,
+} from "../../agentRuntime/types.ts";
+import type { RequestPermissionOutcome } from "../../../contracts/agent/session.ts";
 import type { ApprovalMode } from "../types.ts";
 
 /** 各模式自动应答时依次尝试的选项 kind 白名单。 */
@@ -34,9 +37,47 @@ const AUTO_KINDS: Readonly<
 export function resolveAutoPermission(
   mode: ApprovalMode,
   options: readonly PermissionOption[],
+  tool?: Readonly<Record<string, unknown>>,
 ): RequestPermissionOutcome | null {
   if (mode === "ask") {
     return null;
+  }
+  if (tool && "sdkPermission" in tool) {
+    const p = tool.sdkPermission;
+    if (
+      !p ||
+      typeof p !== "object" ||
+      !("operation" in p) ||
+      typeof p.operation !== "string" ||
+      ![
+        "read",
+        "edit",
+        "write",
+        "bash",
+        "glob",
+        "grep",
+        "list",
+        "webfetch",
+        "websearch",
+        "task",
+      ].includes(p.operation) ||
+      !("sessionId" in p) ||
+      !p.sessionId ||
+      !("requestId" in p) ||
+      !p.requestId ||
+      !("callId" in p) ||
+      typeof p.callId !== "string" ||
+      !p.callId.trim() ||
+      !("targets" in p) ||
+      !Array.isArray(p.targets) ||
+      !p.targets.length ||
+      !p.targets.every(
+        (v: unknown) => typeof v === "string" && !!v.trim() && v.trim() !== "*",
+      )
+    )
+      return null;
+    const once = options.find((o) => o.kind === "allow_once");
+    return once ? { outcome: "selected", optionId: once.optionId } : null;
   }
   for (const kind of AUTO_KINDS[mode]) {
     const hit = options.find((option) => option.kind === kind);

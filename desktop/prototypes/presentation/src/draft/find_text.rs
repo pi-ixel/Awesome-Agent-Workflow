@@ -7,6 +7,10 @@ use std::collections::VecDeque;
 
 pub(crate) enum FindScope {
     Deck,
+    Editor {
+        query: EditorFind,
+        target: Option<FindHit>,
+    },
     Slide(String),
     Notes(String),
     Table(String),
@@ -16,15 +20,149 @@ pub(crate) enum FindScope {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EditorFind {
+    pub find: String,
+    case_sensitive: bool,
+    whole_word: bool,
+    notes: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct FindHit {
+    page: usize,
+    id: String,
+    notes: bool,
+    paragraph: usize,
+    start: usize,
+    end: usize,
+    editable: bool,
+}
+
+// 只检查匹配区间外侧的 Unicode 字符，允许 C++、.NET 等带标点的词。
+fn literal_pattern(find: &str, whole_word: bool, case_sensitive: bool) -> Result<regex::Regex> {
+    ensure!(!find.is_empty(), "查找内容不能为空");
+    let literal = regex::escape(find);
+    let pattern = if whole_word {
+        format!(r"\b{{start-half}}{literal}\b{{end-half}}")
+    } else {
+        literal
+    };
+    Ok(regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!case_sensitive)
+        .build()?)
+}
+
+impl EditorFind {
+    fn pattern(&self) -> Result<regex::Regex> {
+        literal_pattern(&self.find, self.whole_word, self.case_sensitive)
+    }
+}
+
+// 正则匹配返回 UTF-8 字节位置，画布 Range 使用 UTF-16 码元。顺序换算避免对长段落反复扫描。
+fn editor_matches<'a>(
+    pattern: &'a regex::Regex,
+    text: &'a str,
+    paragraph: &'a TextParagraph,
+) -> impl Iterator<Item = (regex::Captures<'a>, usize, usize, bool)> {
+    let (mut byte, mut units) = (0, 0);
+    let mut run_start = 0;
+    let mut runs = paragraph.runs.iter().peekable();
+    nonempty_matches(pattern, text).map(move |matched| {
+        let value = matched.get(0).unwrap();
+        let start = units + text[byte..value.start()].encode_utf16().count();
+        byte = value.end();
+        units = start + value.as_str().encode_utf16().count();
+        let mut editable = true;
+        while let Some(run) = runs.peek() {
+            let end = run_start + run.text.len();
+            if end > value.start() && !run.text.is_empty() {
+                editable &= run.editable;
+            }
+            if end >= byte {
+                break;
+            }
+            run_start = end;
+            runs.next();
+        }
+        (matched, start, units, editable)
+    })
+}
+
+impl FindScope {
+    fn matches<'a>(
+        &'a self,
+        pattern: &'a regex::Regex,
+        text: &'a str,
+        id: &str,
+        index: usize,
+        paragraph: &'a TextParagraph,
+    ) -> Box<dyn Iterator<Item = regex::Captures<'a>> + 'a> {
+        let Self::Editor { target, .. } = self else {
+            return Box::new(nonempty_matches(pattern, text));
+        };
+        if target
+            .as_ref()
+            .is_some_and(|hit| hit.id != id || hit.paragraph != index)
+        {
+            return Box::new(std::iter::empty());
+        }
+        Box::new(editor_matches(pattern, text, paragraph).filter_map(
+            |(matched, start, end, editable)| {
+                (editable
+                    && target
+                        .as_ref()
+                        .is_none_or(|hit| hit.start == start && hit.end == end))
+                .then_some(matched)
+            },
+        ))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct FindEdit {
     pub find: String,
     pub regex: bool,
+    #[serde(default)]
+    pub whole_word: bool,
     pub replace: Option<String>,
     pub style: RunStyle,
 }
 
 impl Draft {
+    pub(crate) fn find_text(&self, query: EditorFind) -> Result<Vec<FindHit>> {
+        let pattern = query.pattern()?;
+        let mut hits = Vec::new();
+        for (page, slide) in self.deck.slides.iter().enumerate() {
+            let mut scan = |id: &str, paragraphs: &[TextParagraph], notes: bool, editable: bool| {
+                for (paragraph, p) in paragraphs.iter().enumerate() {
+                    let text: String = p.runs.iter().map(|r| r.text.as_str()).collect();
+                    for (_, start, end, can_edit) in editor_matches(&pattern, &text, p) {
+                        hits.push(FindHit {
+                            page,
+                            id: id.into(),
+                            notes,
+                            paragraph,
+                            start,
+                            end,
+                            editable: editable && can_edit,
+                        });
+                    }
+                }
+            };
+            for shape in slide.objects() {
+                if shape.picture.is_none() && shape.media.is_none() && shape.chart.is_none() {
+                    scan(&shape.id, &shape.flow_paragraphs(), false, shape.editable);
+                }
+            }
+            if query.notes {
+                scan(&slide.id, &slide.notes.paragraphs, true, true);
+            }
+        }
+        Ok(hits)
+    }
+
     pub(crate) fn find_edit(
         &mut self,
         scope: FindScope,
@@ -38,15 +176,38 @@ impl Draft {
             edit.replace.is_some() || edit.style != RunStyle::default(),
             "请指定替换文字或样式"
         );
-        let pattern = regex::Regex::new(&if edit.regex {
-            edit.find.clone()
+        let pattern = if let FindScope::Editor { query, .. } = &scope {
+            query.pattern()?
+        } else if edit.regex {
+            ensure!(!edit.whole_word, "全字匹配不能与正则表达式同时使用");
+            regex::Regex::new(&edit.find).context("无效的正则表达式")?
         } else {
-            regex::escape(&edit.find)
-        })
-        .context("无效的正则表达式")?;
+            literal_pattern(&edit.find, edit.whole_word, true)?
+        };
         let mut shapes = Vec::new();
         let mut notes = Vec::new();
         match &scope {
+            FindScope::Editor { query, target } => {
+                for (page, slide) in self.deck.slides.iter().enumerate() {
+                    if target.as_ref().is_some_and(|hit| hit.page != page) {
+                        continue;
+                    }
+                    for shape in slide.objects() {
+                        if shape.picture.is_none()
+                            && shape.media.is_none()
+                            && shape.chart.is_none()
+                            && target
+                                .as_ref()
+                                .is_none_or(|hit| !hit.notes && hit.id == shape.id)
+                        {
+                            shapes.push((shape, target.as_ref().map(|hit| hit.paragraph)));
+                        }
+                    }
+                    if query.notes && target.as_ref().is_none_or(|hit| hit.notes) {
+                        notes.push((slide.id.as_str(), &slide.notes));
+                    }
+                }
+            }
             FindScope::Deck | FindScope::Slide(_) | FindScope::Notes(_) => {
                 for page in &self.deck.slides {
                     match &scope {
@@ -104,7 +265,9 @@ impl Draft {
                     continue;
                 }
                 let original: String = p.runs.iter().map(|r| r.text.as_str()).collect();
-                let mut matches = nonempty_matches(&pattern, &original).peekable();
+                let mut matches = scope
+                    .matches(&pattern, &original, &shape.id, index, p)
+                    .peekable();
                 if matches.peek().is_none() {
                     after.push(p.clone());
                     continue;
@@ -135,9 +298,11 @@ impl Draft {
             let mut paints = None;
             let mut after = Vec::with_capacity(note.paragraphs.len());
             let mut changed = false;
-            for paragraph in &note.paragraphs {
+            for (index, paragraph) in note.paragraphs.iter().enumerate() {
                 let original: String = paragraph.runs.iter().map(|run| run.text.as_str()).collect();
-                let mut matches = nonempty_matches(&pattern, &original).peekable();
+                let mut matches = scope
+                    .matches(&pattern, &original, id, index, paragraph)
+                    .peekable();
                 if matches.peek().is_none() {
                     after.push(paragraph.clone());
                     continue;
@@ -160,6 +325,15 @@ impl Draft {
                     after: crate::pptx::notes::patch(&self.source, slide, note, after)?,
                 });
             }
+        }
+        if matches!(
+            scope,
+            FindScope::Editor {
+                target: Some(_),
+                ..
+            }
+        ) {
+            ensure!(count == 1, "该处文字已更改，请重新查找");
         }
         let bounds = self.table_reflow_bounds(&values)?;
         if !bounds.is_empty() {

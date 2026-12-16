@@ -7,6 +7,7 @@ const configurationKeys = new Set([
   "aaw-desktop.settings.v1",
   "aaw-desktop/session-deletions.v1",
   "aaw-desktop/model-probe-sessions.v1",
+  "aaw-desktop/session-forks.v1",
   "aaw-desktop.auth.v1",
   "aaw-desktop.personal-tools.v1",
   "aaw-desktop/workspace/v1",
@@ -171,6 +172,10 @@ function createNativeRecords(
       inFlight.set(key, value);
       void flush();
     },
+    adopt(values: Readonly<Record<string, string | null>>) {
+      // Rust 已在交接锁内验证并保存，不触发二次写入。
+      if (persisted) Object.assign(persisted, values);
+    },
     migrated(key: string) {
       return !!persisted && Object.hasOwn(persisted, key);
     },
@@ -218,6 +223,7 @@ export const desktopManagedStorage: HostManagedStorage = {
   isManagedKey: (key) =>
     isNativeConfigurationKey(key) || isConversationTextKey(key),
   conversationKeys: () => conversation.keys(),
+  adoptConversationDraft: (values) => conversation.adopt(values),
   configurationBytes: () => configuration.bytes(),
   configurationError: () => nativeConfigurationStatus.getState().error,
   conversationError: () => nativeConversationTextStatus.getState().error,

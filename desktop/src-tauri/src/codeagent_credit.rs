@@ -315,7 +315,7 @@ mod windows {
         {
             return Ok(token);
         }
-        let raw = tokio::fs::read(home.join(".cac").join(".credentials.json"))
+        let raw = tokio::fs::read(crate::codeagent_config::root(home).map_err(|_| QuotaResult::Unavailable)?.join(".credentials.json"))
             .await
             .map_err(|error| {
                 if error.kind() == std::io::ErrorKind::NotFound {

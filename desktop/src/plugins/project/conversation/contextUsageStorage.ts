@@ -7,6 +7,7 @@ export interface ContextUsage {
 }
 
 interface ContextUsageKey {
+  readonly runtimeId?: string;
   readonly workspace: string;
   readonly agent: string;
   readonly session: string;
@@ -17,6 +18,7 @@ const pendingWrites = new Map<string, Promise<void>>();
 function args(key: ContextUsageKey) {
   return {
     workspace: pathKey(key.workspace),
+    ...(key.runtimeId && { runtimeId: key.runtimeId }),
     agent: key.agent,
     session: key.session,
   };

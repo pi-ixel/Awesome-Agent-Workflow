@@ -1,6 +1,6 @@
 import { Disclosure } from "../../../../shared/ui/Disclosure.tsx";
 import type { ToolCallItem } from "../types.ts";
-import type { SubagentToolPresentation } from "../../../acpRuntime/types.ts";
+import type { SubagentToolPresentation } from "../../../agentRuntime/types.ts";
 import { toolInputSummary } from "../sessionStore.ts";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ThoughtBlock } from "./ThoughtBlock.tsx";

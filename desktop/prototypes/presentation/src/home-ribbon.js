@@ -1,10 +1,33 @@
-    /* global beginFreeform, inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
+    /* global canvasTextField, selectionAnnotationTarget, selectionTools, objectEffects, tableFocus, cellTable, tableSelectionName, tableRangeText, clearTableContents, beginFreeform, inlineRange, replaceInlineText, selectInlineText, showFormatInspector, $, action, agentEditing, canvasTextOffset, change, commit, commitNotes, desktopEditing, document, editorRoot,
       getComputedStyle, inputs, NodeFilter, objects, page, pendingEdits, pendingNotes, requestAnimationFrame,
-      MutationObserver, rect, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
-      textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd, shapeFrameEdits, groupScene,
+      MutationObserver, ResizeObserver, runInputs, selectedGroup, runStyleValues, select, selected, selectedTextRuns, sheet, showPage, state,
+      textRangeRequest, toggledTextStyle, window, openInsertFile, placeTable, insertTextBox, setInspectorOpen, shapeLayout, shapeOutline, shapeGalleryPresets, connectorCorners, routePath, cmd,
       desktopOrigin, readOnly, multi, selectedGroup, clearSelection, paintCanvas, showPage, requestDesktop, parent, innerWidth, CSS, KeyboardEvent,
-      formatListNumber, paragraphMarkerOptions, shapeTextBody, editableTextAnchor, Option */
+      eastAsianScript, complexScript, renderRunText, formatListNumber, paragraphMarkerOptions, shapeTextBody, editableTextAnchor, Option */
+    /* global tableBody, tableCommon, handingOff, Highlight, renderSpeakerNotes */
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由同一编辑器脚本中的表格工具调用。
+    let hostTableTypography, installTableColors;
     const homeIcons = {
+      tableFold: "m5 9 7 7 7-7",
+      frameSize: "M4 3h16v13H4zM4 21h16M4 19v3m16-3v3",
+      cellFill: "m4 12 8-8 8 8-8 8zM6 2l6 7m8 6c2 2 3 5 0 5s-2-3 0-5",
+      penLine: "M3 19l1-5L16 2l5 5L9 19H3zm10-14 5 5",
+      cellMargins: "M3 4h18v16H3zM7 4v16m10 0V4M7 8h10M7 16h10",
+      cellDirection: "M3 16 8 3l5 13M5 12h6m7-9v18m-3-4 3 4 3-4",
+      objectAlign: "M3 3v18M6 5h15v5H6zM6 14h10v5H6z",
+      layerUp: "M4 15h16v5H4zM7 12h10M12 2v7M9 5l3-3 3 3",
+      layerDown: "M4 4h16v5H4zM7 12h10M12 15v7m-3-3 3 3 3-3",
+      evenRows: "M7 3h14v18H7zM7 9h14M7 15h14M3 3v18m-2-3 2 3 2-3M1 6l2-3 2 3",
+      evenCols: "M3 7h18v14H3zM9 7v14m6 0V7M3 3h18M6 1 3 3l3 2M18 1l3 2-3 2",
+      deleteRow:"M3 4h18v16H3zM3 9h18M3 15h18M10 10l4 4m0-4-4 4",
+      deleteColumn:"M3 4h18v16H3zM8 4v16M16 4v16M10 10l4 4m0-4-4 4",
+      clear:"M3 14 14 3l7 7L10 21H8zM8 9l7 7M10 21h12",
+      deleteTable:"M3 4h18v16H3zM3 9h18M9 4v16M13 12l5 5m0-5-5 5",
+      insertRow:"M3 3h18v9H3zM9 3v9m6-9v9M12 15v7m-4-3h8",
+      insertColumn:"M3 3h10v18H3zM3 9h10M3 15h10m3-3h6m-3-3v6",
+      mergeCells:"M3 3h18v18H3zM3 9h18M3 15h18M12 3v6m0 6v6",
+      splitCells:"M3 3h18v18H3zM3 9h18M3 15h18M9 9v6m6-6v6",
+      tableSize:"M3 3h18v18H3zM6 18 18 6M10 6h8v8M6 11v7h7",
       undo: "M9 10H4l4-4M4 10h10a5 5 0 0 1 0 10h-3",
       redo: "M15 10h5l-4-4m4 4H10a5 5 0 0 0 0 10h3",
       paste: "M9 5H6v16h12V5h-3M9 3h6v5H9z",
@@ -36,6 +59,9 @@
       print: "M7 8V3h10v5M7 17H3V8h18v9h-4m-10-4h10v8H7zm10-2h1",
       more: "M4 12h1m6 0h1m6 0h1",
       search: "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-2 4 6 6",
+      findPrevious: "m5 15 7-7 7 7",
+      findNext: "m5 9 7 7 7-7",
+      findClose: "m6 6 12 12M18 6 6 18",
       picture: "M3 4h18v16H3zM3 17l6-6 4 5 3-3 5 5M16 8h.1",
       audio: "M10 18V5l10-2v13M10 18a3 2 0 1 1-6 0 3 2 0 0 1 6 0m10-2a3 2 0 1 1-6 0 3 2 0 0 1 6 0",
       video: "M3 4h18v16H3zM10 8l6 4-6 4z",
@@ -193,6 +219,10 @@
               else input?.select();
             }, { shortcut: "Ctrl+A" }),
           ];
+        } else if (event.target.closest("[data-table-frame]") && tableFocus) {
+          label="表格菜单";
+          entries=Array.from(tableFocus.commands.values(), ({key,label,run,disabled}) =>
+            item(key,label,run,{disabled,danger:key.startsWith("delete")}));
         } else if (thumbnail) {
           showPage(Number(thumbnail.dataset.page));
           label = "幻灯片菜单";
@@ -220,6 +250,18 @@
             option.parentElement.id !== "groupTransformCommands");
           const stack = [...$("stackCommands").children];
           entries = [];
+          if (shape?.cell && tableFocus?.table.id === cellTable(shape)?.id && many) {
+            const context=tableFocus;
+            label=tableSelectionName(context)+"菜单";
+            entries.push({id:"copyTable",label:"复制"+tableSelectionName(context),clipboardText:tableRangeText(context),shortcut:"Ctrl+C"});
+            if (!editorLocked) {
+              entries.push(item("clearCells","清除内容",()=>clearTableContents(context),{shortcut:"Delete"}));
+              for (const {key,label,run,disabled} of context.commands.values())
+                entries.push(item(key,label,run,{disabled,danger:key.startsWith("delete")}));
+            }
+          }
+          if (object?.cell && !many && !editorLocked && tableFocus)
+            entries.push(item("deleteTable","删除表格",tableFocus.commands.get("deleteTable").run,{danger:true}));
           if (object?.text) entries.push({ id: "copyText", label: "复制文字", clipboardText: object.text });
           if (!editorLocked && !object?.cell && stack.some((option) => !option.disabled)) {
             if (entries.length) entries.push(separator);
@@ -239,15 +281,11 @@
                   ?.dispatchEvent(new KeyboardEvent("keydown", { key: "F2" })), { shortcut: "F2" }));
             }
             if (!object.cell) entries.push(button("editAnimations", "编辑动画"));
-            if (object.cell) {
-              const tableCommands = [...$("tableEditor").querySelectorAll("[data-table-command]")];
-              if (tableCommands.length) entries.push({
-                id: "tableStructure", label: "行与列",
-                children: tableCommands.map((control) =>
-                  item(control.dataset.tableCommand, control.textContent, () => control.click(),
-                    { disabled: control.disabled })),
-              });
-            }
+            if (object.cell && tableFocus) entries.push({
+              id:"tableStructure",label:"行与列",
+              children:[...tableFocus.commands.values()].filter(c=>c.key!=="deleteTable")
+                .map(({key,label,run,disabled})=>item(key,label,run,{disabled,danger:key.startsWith("delete")})),
+            });
             if ($("insertSlideLink") && !$("insertSlideLink").disabled && !object.cell)
               entries.push(button("insertSlideLink", "插入链接"));
           }
@@ -384,8 +422,13 @@
       if (!desktopEditing || selectionFrame) return;
       selectionFrame = requestAnimationFrame(() => {
         selectionFrame = 0;
+        if (selectionTools.dragging) return;
+        selectionTools.refresh();
         const canvas = $("canvas");
-        const targets = [...canvas.querySelectorAll("[data-region-selection], .shape.selected")];
+        const frame = canvas.querySelector("[data-table-frame]");
+        const targets = frame && canvas.querySelector(".table-cell.selected") ?
+          [canvas.querySelector("[data-table-selection]") ?? frame] :
+          [...canvas.querySelectorAll("[data-region-selection], .shape.selected, .shape.selected + .transform-controls .grip")];
         const tools = $("selectionTools");
         const note = $("selectionNote");
         const clip = $("canvasWorkspace").getBoundingClientRect();
@@ -396,14 +439,17 @@
           if (note.matches(":popover-open")) note.hidePopover();
           return;
         }
-        const topEdge = Math.min(...bounds.map((box) => box.top));
-        const bottomEdge = Math.max(...bounds.map((box) => box.bottom));
+        // 水平随单元格选区移动，垂直放在整表之外，避免挡住相邻行。
+        const tableBounds = frame?.getBoundingClientRect();
+        const topEdge = tableBounds?.top ?? Math.min(...bounds.map((box) => box.top));
+        const bottomEdge = tableBounds?.bottom ?? Math.max(...bounds.map((box) => box.bottom));
         const center = (Math.min(...bounds.map((box) => box.left)) + Math.max(...bounds.map((box) => box.right))) / 2;
         for (const surface of [tools, note]) {
           if (surface === note && !note.matches(":popover-open")) continue;
           const { width, height } = surface.getBoundingClientRect();
-          const top = topEdge - height - 8 >= clip.top ? topEdge - height - 8 :
-            Math.max(clip.top, Math.min(bottomEdge + 8, clip.bottom - height));
+          const gap = frame ? 28 : 8;
+          const top = topEdge - height - gap >= clip.top ? topEdge - height - gap :
+            Math.max(clip.top, Math.min(bottomEdge + gap, clip.bottom - height));
           const left = Math.max(clip.left + 4, Math.min(center - width / 2, clip.right - width - 4));
           surface.style.setProperty("--selection-left", left + "px");
           surface.style.setProperty("--selection-top", top + "px");
@@ -423,15 +469,16 @@
       const properties = $("selectionProperties");
       properties.append(ribbonIcon("properties"));
       properties.onclick = () => {
-        if ($("inspector").hidden) $("toggleInspector").click();
-        $("inspector").focus();
+        showFormatInspector();
+        if (!document.activeElement.matches(canvasTextField)) $("inspector").focus();
       };
       let draftAnchor;
       const drafts = new Map();
-      const anchorKey = () => JSON.stringify([page, selected, selectedGroup, rect,
-        ...Array.from($("canvas").querySelectorAll(".shape.selected[data-object-id]"), (item) => item.dataset.objectId)]);
+      const anchorKey = selectionTools.anchor;
       note.addEventListener("beforetoggle", (event) => {
         if (event.newState !== "open") return;
+        // 在焦点转移到批注框之前固定文本、对象和单元格范围。
+        note.annotationTarget = selectionAnnotationTarget();
         draftAnchor = anchorKey();
         field.value = drafts.get(draftAnchor) ?? "";
         $("selectionNoteError").textContent = "";
@@ -490,7 +537,7 @@
       return svg;
     }
 
-    function installSecondaryRibbon(id, sections) {
+    function installSecondaryRibbon(id, sections, readyGroups) {
       const ribbon = $(id);
       const row = ribbon.parentElement;
       ribbon.classList.add("home-ribbon");
@@ -509,7 +556,7 @@
         const command = event.target.closest("button:not([popovertarget])");
         if (command && overflow.matches(":popover-open")) overflow.hidePopover();
       });
-      const groups = sections.map((commands) => {
+      const groups = readyGroups ?? sections.map((commands) => {
         const group = document.createElement("div");
         group.className = "home-group secondary-ribbon-group";
         for (const [command, icon] of commands) {
@@ -549,6 +596,21 @@
           return measured;
         });
         let width = sizes.reduce((sum, size) => sum + size, 0);
+        // 先逐个收起样式缩略图，再复用其余页签的整组折叠。
+        const index = groups.findIndex(group=>group.querySelector(".table-gallery-strip"));
+        if (index !== -1) {
+          const strip = groups[index].querySelector(".table-gallery-strip");
+          const step = 74;
+          const shrink = Math.min(2, Math.max(0, Math.ceil((width - available) / step)));
+          strip.style.width = (5 - shrink) * step + "px";
+          const buttons = Array.from(strip.children);
+          const active = buttons.findIndex(button => button.getAttribute("aria-pressed") === "true");
+          const first = Math.max(0, active - (5 - shrink) + 1);
+          buttons.forEach((button, i) => { button.hidden = i < first || i >= first + 5 - shrink; });
+          sizes[index] -= shrink * step;
+          width -= shrink * step;
+          overflow.style.setProperty("--menu-width","min(355px, var(--editor-viewport-width) - 16px)");
+        }
         let count = groups.length;
         if (width > available) {
           while (count > 0 && width + 58 > available) width -= sizes[--count];
@@ -562,8 +624,14 @@
         if (more.hidden && overflow.matches(":popover-open")) overflow.hidePopover();
       }
       more.hidden = true;
-      new ResizeObserver(layout).observe(row);
-      new MutationObserver(layout).observe(ribbon, { attributes: true, attributeFilter: ["data-current-tool-group"] });
+      const resize=new ResizeObserver(layout);
+      const mutation=new MutationObserver(layout);
+      resize.observe(row);
+      mutation.observe(ribbon, { attributes: true, attributeFilter: ["data-current-tool-group"] });
+      if(readyGroups) {
+        layout();
+        return ()=>{resize.disconnect();mutation.disconnect();overflow.remove();};
+      }
     }
 
     function homeTextTarget() {
@@ -595,6 +663,10 @@
     }
 
     function commonParagraphValue(target, read) {
+      if (target?.shape.cell && tableFocus?.selection) {
+        const all = tableFocus.items.flatMap(c=>c.paragraphs ?? [c.plainFlow]).filter(Boolean);
+        if (all.length) return tableCommon(all,read);
+      }
       const values = target?.indexes.map((index) => read(target.paragraphs[index])) ?? [];
       return values.every((value) => value === values[0]) ? values[0] : undefined;
     }
@@ -606,16 +678,87 @@
       return marker.scheme;
     }
 
+    const fontAliases = new Map();
+    let recentFonts = [];
+    async function recordFont(name) {
+      const family = familyOf(name);
+      if (!family) return;
+      recentFonts = [family.name, ...recentFonts.filter((n) => n !== family.name)].slice(0, 10);
+      await cmd({ op: "rememberFont", name: family.name });
+    }
+    const familyOf = (name) => fontAliases.get(name?.trim().toLowerCase());
+    const fontLabel = (name) => familyOf(name)?.display ?? name ?? "";
+    function runFontLabel(shape, run, text = run.text) {
+      const latin = run.font ?? shape.font;
+      const [ea, cs] = run.script_fonts ?? [];
+      const names = new Set();
+      if (eastAsianScript.test(text)) names.add(fontLabel(ea || latin));
+      if (complexScript.test(text)) names.add(fontLabel(cs || latin));
+      if (!names.size || [...text].some((c) => /[\p{L}\p{N}]/u.test(c) &&
+          !eastAsianScript.test(c) && !complexScript.test(c))) names.add(fontLabel(latin));
+      return names.size === 1 ? [...names][0] : "";
+    }
+    // 查找和文字颜色预览都使用文稿文字偏移，不计入项目符号。
+    function renderedTextRange(line, from, to) {
+      const range = document.createRange();
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      let offset = 0;
+      for (let node; (node = walker.nextNode());) {
+        if (node.parentElement.closest(".paragraph-marker")) continue;
+        const end = offset + node.length;
+        if (offset <= from && from < end) range.setStart(node, from - offset);
+        if (to <= end) {
+          range.setEnd(node, to - offset);
+          return range;
+        }
+        offset = end;
+      }
+    }
+    function fontSegments(target) {
+      let offset = 0;
+      const result = [];
+      target.paragraphs.forEach((paragraph, pi) => {
+        paragraph.runs.forEach((run, ri) => {
+          const start = Math.max(0, target.start - offset);
+          const end = Math.min(run.text.length, target.end - offset);
+          if (run.editable && start < end) result.push({ run, pi, ri, start, end });
+          offset += run.text.length;
+        });
+        offset++;
+      });
+      return result;
+    }
+    function wholeCellText(target) {
+      return target?.shape.cell && tableFocus && (tableFocus.selection ||
+        homeTextRange?.id !== target.shape.id && !document.activeElement?.closest("[data-inline-text]"));
+    }
+    function tableRunStyles(target) {
+      if (!target?.shape.cell || !tableFocus?.selection) return null;
+      const values = tableFocus.items.flatMap(c=>(c.paragraphs ?? [c.plainFlow]).flatMap(p=>
+        p?.runs.filter(run=>run.editable).map(run=>({ ...runStyleValues(c,run), font:runFontLabel(c,run) })) ?? []));
+      return values.length ? values : null;
+    }
+    function selectionFont(target) {
+      if (!target) return "";
+      const styles = tableRunStyles(target);
+      if (styles) return tableCommon(styles,s=>s.font) ?? "";
+      const values = fontSegments(target).map(({ run, start, end }) =>
+        runFontLabel(target.shape, run, run.text.slice(start, end)));
+      return values.length ? (values.every((v) => v === values[0]) ? values[0] : "") :
+        fontLabel(target.paragraphs[0]?.runs[0]?.font ?? target.shape.font);
+    }
     function refreshHomeRibbon() {
       if (!desktopEditing) return;
       const target = agentEditing ? null : homeTextTarget();
       const sample = target?.runs[0] ?? target?.paragraphs[0]?.runs[0];
-      const style = sample ? runStyleValues(target.shape, sample) : null;
+      const styles = tableRunStyles(target);
+      const style = styles ? Object.fromEntries(Object.keys(styles[0]).map(key =>
+        [key,tableCommon(styles,s=>s[key])])) : sample ? runStyleValues(target.shape, sample) : null;
       for (const input of editorRoot.querySelectorAll("[data-home-style]")) {
         input.disabled = !style;
-        const value = style?.[input.dataset.homeStyle];
+        const value = input.dataset.homeStyle === "font" ? selectionFont(target) : style?.[input.dataset.homeStyle];
         if (value !== undefined && input !== document.activeElement) input.value = value;
-        else if (!style && input.type !== "color") input.value = "";
+        else if ((!style || styles && value === undefined) && input.type !== "color") input.value = "";
       }
       for (const button of editorRoot.querySelectorAll("[data-home-toggle],[data-home-size],[data-home-baseline],[data-home-paragraph],[data-home-marker],#homeClearFormat"))
         button.disabled = !style;
@@ -655,7 +798,7 @@
       for (const button of editorRoot.querySelectorAll("[data-home-toggle]")) {
         const property = button.dataset.homeToggle;
         const value = style?.[property];
-        button.setAttribute("aria-pressed", String(property === "underline_style" ? !!value && value !== "none" :
+        button.setAttribute("aria-pressed", styles && value === undefined ? "mixed" : String(property === "underline_style" ? !!value && value !== "none" :
           property === "strike" ? !!value && value !== "noStrike" : !!value));
       }
       $("homeFormatBrush").disabled = agentEditing || (!style && !homeBrush);
@@ -667,6 +810,7 @@
       async function apply(field, value) {
         let target = homeParagraphTarget();
         if (!target?.indexes.length || agentEditing) return;
+        if (wholeCellText(target) && (tableFocus.selection || !target.range && homeParagraphCaret?.id !== target.shape.id)) return tableFocus.formatText({field,value});
         const original = target;
         const edits = pendingEdits().filter((edit) => edit.object === original.shape.id);
         if (edits.length) {
@@ -816,6 +960,7 @@
       const columns = $("homeTextColumnsMenu");
       const anchor = $("homeTextAnchorMenu");
       const applyBody = (shape, property, version, text) =>
+        shape.cell && tableFocus?.selection ? tableBody(tableFocus,property,text) :
         change({ op: "set", changes: [{ object: shape.id, property, version, text }] });
       columns.addEventListener("beforetoggle", (event) => {
         if (event.newState !== "open") return;
@@ -831,7 +976,7 @@
         if (event.newState !== "open") return;
         const { shape } = homeParagraphTarget() ?? {};
         if (!shape) return;
-        const current = editableTextAnchor(shape);
+        const current = shape.cell && tableFocus?.selection ? tableCommon(tableFocus.items,editableTextAnchor) : editableTextAnchor(shape);
         const choices = [["t", "顶端对齐"], ["ctr", "垂直居中"], ["b", "底端对齐"]];
         if (shape.placeholder?.can_edit_text_anchor) choices.push(["inherit", "跟随版式"]);
         anchor.replaceChildren(...choices.map(([value, label]) =>
@@ -890,7 +1035,7 @@
       const fontMenu = $("homeFontMenu");
       const active = new Map(groups.map((group) => [group.dataset.homeSection, "wide"]));
       const widthOf = (key, mode) => mode === "hidden" ? 0 : widths.get(key)[mode === "compact" ? 1 : 0];
-      let width = 182 + [...active].reduce((sum, [key, mode]) => sum + widthOf(key, mode), 0);
+      let width = 146 + [...active].reduce((sum, [key, mode]) => sum + widthOf(key, mode), 0);
       const breakpoints = [{ width, active: new Map(active) }];
       for (const [key, mode] of [
         ["paragraph", "compact"], ["font", "compact"], ["insert", "compact"], ["print", "hidden"], ["page", "hidden"],
@@ -901,7 +1046,29 @@
         active.set(key, mode);
         breakpoints.push({ width, active: new Map(active) });
       }
-      let current;
+      let current, tableHosts;
+      const design = $("tableDesignTools");
+      const brush = $("homeFormatBrush");
+      const history = brush.parentElement;
+      // 同一组真实控件跟随页签移动，字体搜索、格式刷状态和快捷键只安装一次。
+      function placeTypography() {
+        if (!current) return;
+        const hosts = design.hasAttribute("data-current-tool-group") && tableHosts;
+        const brushHost = hosts?.brush ?? history;
+        if (brush.parentElement !== brushHost) brushHost.prepend(brush);
+        const fontHost = hosts?.font ?? (current.active.get("font") === "wide" ? fontGroup : fontMenu);
+        if (fontFields.parentElement !== fontHost) {
+          if (fontMenu.matches(":popover-open")) fontMenu.hidePopover();
+          fontHost.append(fontFields);
+        }
+        const paragraphHost = hosts?.paragraph ?? (current.active.get("paragraph") === "wide" ? paragraphGroup : paragraphMenu);
+        if (paragraphControls.parentElement !== paragraphHost) {
+          if (paragraphMenu.matches(":popover-open")) paragraphMenu.hidePopover();
+          paragraphHost.append(paragraphControls);
+        }
+      }
+      hostTableTypography = hosts => { tableHosts = hosts; placeTypography(); };
+      new MutationObserver(placeTypography).observe(design,{attributes:true,attributeFilter:["data-current-tool-group"]});
       function layoutHome(available) {
         if (!available) return;
         const next = breakpoints.find((band) => available >= band.width) ?? breakpoints.at(-1);
@@ -912,16 +1079,7 @@
           group.hidden = mode === "hidden";
           group.toggleAttribute("data-compact", mode === "compact");
         }
-        const fontHost = current.active.get("font") === "wide" ? fontGroup : fontMenu;
-        if (fontFields.parentElement !== fontHost) {
-          if (fontHost === fontGroup && fontMenu.matches(":popover-open")) fontMenu.hidePopover();
-          fontHost.append(fontFields);
-        }
-        const paragraphHost = current.active.get("paragraph") === "wide" ? paragraphGroup : paragraphMenu;
-        if (paragraphControls.parentElement !== paragraphHost) {
-          if (paragraphHost === paragraphGroup && paragraphMenu.matches(":popover-open")) paragraphMenu.hidePopover();
-          paragraphHost.append(paragraphControls);
-        }
+        placeTypography();
         overflow.replaceChildren(...[...current.active]
           .filter(([, mode]) => mode === "hidden")
           .map(([section]) => overflowButtons.get(section)));
@@ -939,7 +1097,7 @@
 
       document.addEventListener("selectionchange", () => {
         const selection = window.getSelection();
-        const label = $("canvas").querySelector("[data-canvas-text-range]");
+        const label = $("canvas").querySelector("[data-canvas-text-range], .shape.selected [data-selection-text]:has([data-inline-text]), .shape.selected [data-selection-text][data-inline-text]");
         const target = homeTextTarget();
         if (!label || !target || !selection.rangeCount ||
           !label.contains(selection.anchorNode) || !label.contains(selection.focusNode)) return;
@@ -948,6 +1106,7 @@
         const end = canvasTextOffset(label, range.endContainer, range.endOffset);
         homeParagraphCaret = selection.isCollapsed ? { id: target.shape.id, offset: start } : null;
         homeTextRange = selection.isCollapsed ? null : { id: target.shape.id, version: target.shape.version, start, end };
+        scheduleSelectionTools();
         refreshHomeRibbon();
       });
       $("canvas").addEventListener("pointerdown", () => { homeTextRange = undefined; homeParagraphCaret = undefined; }, true);
@@ -972,9 +1131,10 @@
       const currentRun = ({ runs, paragraphs }) => runs[0] ?? paragraphs[0]?.runs[0];
       function restoreTextRange(id, start, end) {
         const shape = objects(state.deck.slides[page]).find((object) => object.id === id);
-        const label = $("canvas").querySelector("[data-canvas-text-range]");
+        const label = $("canvas").querySelector("[data-canvas-text-range], .shape.selected [data-selection-text]");
         if (!shape || !label || selected !== id) return;
         homeTextRange = { id, version: shape.version, start, end };
+        scheduleSelectionTools();
         const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         let offset = 0, priorParagraph, hasStart = false;
@@ -1002,6 +1162,7 @@
       async function format(target, style) {
         if (!target) return;
         const { shape, start, end } = target;
+        if (wholeCellText(target)) return tableFocus.formatText({style});
         if (inputs.has(shape.id) || [...runInputs.values()].some((edit) => edit.object === shape.id))
           throw Error("请先应用尚未提交的文字");
         if (start < end) {
@@ -1019,8 +1180,9 @@
         input.addEventListener("keydown", (event) => {
           if (event.key !== "Enter" || event.isComposing) return;
           event.preventDefault();
-          input.blur();
+          if (input.dataset.homeStyle !== "font") input.blur();
         });
+        if (input.dataset.homeStyle === "font") continue;
         input.onchange = action(async () => {
           if (!input.reportValidity() || !input.value) return;
           const key = input.dataset.homeStyle;
@@ -1034,12 +1196,19 @@
         button.onclick = action(async () => {
           const target = homeTextTarget();
           if (!target || !currentRun(target)) return;
-          const style = runStyleValues(target.shape, currentRun(target));
-          const toggle = button.dataset.homeToggle;
-          await format(target, toggle === "strike" ? { strike: style.strike === "noStrike" ? "sngStrike" : "noStrike" } :
-            toggle ? toggledTextStyle(target.shape, target.runs.length ? target.runs : [currentRun(target)], toggle) :
-            button.dataset.homeSize ? { size: Math.min(4000, Math.max(1, style.size + Number(button.dataset.homeSize))) } :
-            { baseline: style.baseline === Number(button.dataset.homeBaseline) ? 0 : Number(button.dataset.homeBaseline) });
+          const nextStyle = current => {
+            const style = runStyleValues(current.shape, currentRun(current));
+            const toggle = button.dataset.homeToggle;
+            const styles = toggle && tableRunStyles(current);
+            if (styles && tableCommon(styles, s => s[toggle]) === undefined)
+              return {[toggle]: toggle === "underline_style" ? "sng" : toggle === "strike" ? "sngStrike" : true};
+            if (toggle === "strike") return {strike: style.strike === "noStrike" ? "sngStrike" : "noStrike"};
+            if (toggle) return toggledTextStyle(current.shape, current.runs.length ? current.runs : [currentRun(current)], toggle);
+            if (button.dataset.homeSize) return {size: Math.min(4000, Math.max(1, style.size + Number(button.dataset.homeSize)))};
+            return {baseline: style.baseline === Number(button.dataset.homeBaseline) ? 0 : Number(button.dataset.homeBaseline)};
+          };
+          if (wholeCellText(target)) return tableFocus.formatText(() => ({style:nextStyle(homeTextTarget())}));
+          await format(target, nextStyle(target));
         });
       }
       $("homeClearFormat").onclick = action(() => format(homeTextTarget(),
@@ -1073,37 +1242,194 @@
       installHomeDocumentCommands();
     }
 
-    function installHomeDocumentCommands() {
-      const find = $("homeFindDialog");
-      const query = $("homeQuery");
-      const results = $("homeFindResults");
-      function search() {
-        const term = query.value.trim().toLocaleLowerCase();
-        const matches = term ? state.deck.slides.flatMap((slide, index) =>
-          objects(slide).filter((shape) => shape.text?.toLocaleLowerCase().includes(term))
-            .map((shape) => ({ index, id: shape.id, text: shape.text }))) : [];
-        $("homeFindCount").textContent = term ? `找到 ${matches.length} 个对象` : "";
-        results.replaceChildren(...matches.slice(0, 200).map(({ index, id, text }) => {
-          const button = document.createElement("button");
-          button.textContent = `第 ${index + 1} 页 · ${text.slice(0, 120)}`;
-          button.onclick = () => {
-            find.close();
-            showPage(index);
-            const shape = objects(state.deck.slides[page]).find((object) => object.id === id);
-            if (shape) select(shape);
-          };
-          return button;
-        }));
-      }
-      query.oninput = () => search();
-      query.onkeydown = (event) => { if (event.key === "Enter") results.firstElementChild?.click(); };
-      $("homeFind").onclick = () => { if (state) { search(); find.showModal(); } };
-      document.addEventListener("keydown", (event) => {
-        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== "f" ||
-            !state || editorRoot.querySelector("dialog[open]")) return;
-        event.preventDefault();
-        $("homeFind").click();
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 编辑器在重绘画布或移交编辑权时调用。
+    let syncDocumentFind = () => {};
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 只读预览与编辑器共用入口。
+    function installDocumentFind() {
+      const panel = $("homeFindDialog"), query = $("homeQuery"), replacement = $("homeReplacement");
+      const previous = $("homeFindPrevious"), next = $("homeFindNext"), close = $("homeFindClose");
+      const one = $("homeReplace"), all = $("homeReplaceAll"), status = $("homeFindStatus");
+      const isOpen = () => panel.matches(":popover-open");
+      const locked = () => readOnly || agentEditing || handingOff;
+      const options = () => ({
+        find: query.value, caseSensitive: $("homeFindCase").checked,
+        wholeWord: $("homeFindWord").checked, notes: $("homeFindNotes").checked,
       });
+      let hits = [], index = 0, revision, request = 0, timer, writing = false, openedNotes = false;
+      previous.append(ribbonIcon("findPrevious"));
+      next.append(ribbonIcon("findNext"));
+      close.append(ribbonIcon("findClose"));
+      function controls() {
+        $("homeReplaceRow").hidden = locked();
+        $("homeFindCount").textContent = hits.length ? `${index + 1} / ${hits.length}` :
+          query.value && revision === state.rev ? "无结果" : "";
+        previous.disabled = next.disabled = writing || !hits.length;
+        one.disabled = locked() || writing || !hits[index]?.editable;
+        all.disabled = locked() || writing || !hits.some(hit => hit.editable);
+      }
+      function highlight(scroll) {
+        CSS.highlights.delete("pptx-find");
+        const hit = hits[index];
+        if (!hit || hit.page !== page || !isOpen()) return;
+        let line;
+        if (hit.notes) {
+          line = $("speakerNotesPreview").children[hit.paragraph];
+        } else {
+          const label = $("canvas").querySelector(`[data-find-object="${CSS.escape(hit.id)}"]`);
+          line = label?.querySelector(":scope > div") ? label.children[hit.paragraph] : label;
+        }
+        if (!line) return;
+        const range = renderedTextRange(line, hit.start, hit.end);
+        if (!range) return;
+        CSS.highlights.set("pptx-find", new Highlight(range));
+        if (scroll) range.endContainer.parentElement.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      function locate(position) {
+        index = hits.length ? (position + hits.length) % hits.length : 0;
+        const hit = hits[index];
+        controls();
+        if (!hit) return;
+        status.textContent = hit.editable || locked() ? "" : "此处文字只读";
+        if (hit.page !== page) showPage(hit.page);
+        if (hit.notes && $("speakerNotesPanel").hidden) {
+          openedNotes = true;
+          $("toggleSpeakerNotes").setAttribute("aria-expanded", "true");
+          renderSpeakerNotes();
+        } else if (!hit.notes) {
+          restoreNotes();
+        }
+        highlight(true);
+      }
+      function reset() {
+        request++;
+        clearTimeout(timer);
+        CSS.highlights.delete("pptx-find");
+        status.textContent = "";
+        hits = [];
+        revision = undefined;
+        controls();
+      }
+      async function search(position = 0, after) {
+        reset();
+        if (!query.value || !isOpen()) return;
+        const current = request;
+        try {
+          if (!locked()) {
+            await commitNotes(pendingNotes());
+            await commit(pendingEdits());
+          }
+          if (current !== request) return;
+          const result = await cmd({ op: "findText", query: options() });
+          if (current !== request) return;
+          if (result.rev !== state.rev) {
+            schedule();
+            return;
+          }
+          revision = result.rev;
+          hits = result.hits;
+          // 跳过替换文本自身产生的匹配，避免反复替换同一处。
+          if (after) {
+            while (hits[position]?.id === after.id && hits[position].paragraph === after.paragraph &&
+                   hits[position].start < after.start) position++;
+          }
+          locate(position);
+        } catch (error) {
+          if (current === request) status.textContent = error.message;
+        }
+      }
+      function schedule() {
+        reset();
+        timer = setTimeout(() => search(), 90);
+      }
+      syncDocumentFind = () => {
+        if (!isOpen()) return;
+        controls();
+        if (writing || revision === undefined) return;
+        if (revision !== state.rev) schedule();
+        else highlight(false);
+      };
+      function move(step) {
+        if (writing) return;
+        if (revision !== state.rev || pendingEdits().length || pendingNotes().length)
+          return search(step < 0 ? -1 : 0);
+        if (hits.length) locate(index + step);
+      }
+      async function replace(every) {
+        if (writing || locked() || !hits.length) return;
+        if (revision !== state.rev || pendingEdits().length || pendingNotes().length) {
+          await search();
+          status.textContent = "内容已更改，请确认后再替换";
+          return;
+        }
+        const target = hits[index], text = replacement.value, current = request;
+        writing = true;
+        controls();
+        try {
+          const { matches } = await change({
+            op: "replaceText", version: revision, query: options(), replace: text, all: every, target,
+          });
+          if (request !== current) return;
+          await search(every ? 0 : index, every ? null : { ...target, start: target.start + text.length });
+          if (every && !status.textContent) status.textContent = `已替换 ${matches} 处`;
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          writing = false;
+          controls();
+          if (isOpen() && revision !== undefined && revision !== state.rev) schedule();
+        }
+      }
+      function restoreNotes() {
+        if (!openedNotes) return;
+        openedNotes = false;
+        $("toggleSpeakerNotes").setAttribute("aria-expanded", "false");
+        renderSpeakerNotes();
+      }
+      for (const id of ["toggleSpeakerNotes", "footerNotes"])
+        $(id).addEventListener("click", () => { openedNotes = false; });
+      function hide() {
+        reset();
+        restoreNotes();
+        panel.hidePopover();
+        $("homeFind").focus({ preventScroll: true });
+      }
+      one.onclick = () => replace(false);
+      all.onclick = () => replace(true);
+      previous.onclick = () => move(-1);
+      next.onclick = () => move(1);
+      close.onclick = hide;
+      query.oninput = schedule;
+      for (const check of panel.querySelectorAll("input[type=checkbox]")) check.onchange = () => search();
+      panel.onkeydown = event => {
+        if (event.isComposing || event.key !== "Enter" || event.target.closest("button")) return;
+        event.preventDefault();
+        move(event.shiftKey ? -1 : 1);
+      };
+      $("homeFind").onclick = () => {
+        if (!state) return;
+        const top = $("homeFind").closest("header,nav").getBoundingClientRect().bottom + 6;
+        panel.style.setProperty("--find-top", top + "px");
+        if (!isOpen()) {
+          panel.showPopover();
+          void search();
+        }
+        query.focus();
+        query.select();
+      };
+      document.addEventListener("keydown", (event) => {
+        if (!state || event.isComposing || editorRoot.querySelector("dialog[open]")) return;
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f") {
+          event.preventDefault();
+          $("homeFind").click();
+        } else if (event.key === "Escape" && isOpen()) {
+          event.preventDefault();
+          event.stopPropagation();
+          hide();
+        }
+      }, true);
+    }
+
+    function installHomeDocumentCommands() {
       const print = $("homePrintDialog");
       $("homePrint").onclick = () => {
         if (!state) return;
@@ -1178,58 +1504,186 @@
       };
       const fontMenu = $("homeFontChoices");
       const font = $("homeFont");
-      let documentFonts;
-      function displayFonts(query = "") {
-        const names = new Map();
-        const remember = (name) => {
-          const key = name?.trim().toLocaleLowerCase();
-          if (key && !key.startsWith("+") && !names.has(key)) names.set(key, name.trim());
-        };
-        for (const name of documentFonts ?? []) remember(name);
-        for (const theme of Object.values(state.deck.themes)) {
-          for (const name of Object.values(theme.fonts ?? {})) remember(name);
-        }
-        for (const slide of state.deck.slides) {
-          for (const shape of objects(slide)) {
-            remember(shape.font);
-            for (const paragraph of shape.paragraphs ?? (shape.plainFlow ? [shape.plainFlow] : [])) {
-              for (const run of paragraph.runs) {
-                remember(run.font);
-                for (const name of run.script_fonts ?? []) remember(name);
-              }
-            }
-          }
-        }
-        for (const common of ["Microsoft YaHei", "宋体", "Arial", "Calibri", "Aptos"]) remember(common);
-        const current = style()?.font?.toLocaleLowerCase();
-        const matches = [...names].filter(([key]) => key.includes(query.toLocaleLowerCase()))
-          .sort(([, left], [, right]) => left.localeCompare(right, "zh-CN"));
-        const buttons = matches.map(([key, name]) => {
-          const button = mark(ribbonChoice(name, () => apply({ font: name })), key === current);
-          button.style.fontFamily = JSON.stringify(name);
-          return button;
-        });
-        if (!buttons.length) {
-          const empty = document.createElement("p");
-          empty.textContent = "未找到匹配字体";
-          buttons.push(empty);
-        }
-        fontMenu.replaceChildren(...buttons);
+      let catalog = [], referenced = [], query = "";
+      const collator = new Intl.Collator("zh-CN-u-co-pinyin");
+      const boundaries = [..."阿八嚓哒妸发旮哈击喀垃妈拿噢啪期然撒塌挖昔压匝"];
+      const initials = (name) => [...name].map((char) => {
+        if (!/\p{Script=Han}/u.test(char)) return char.toLowerCase();
+        return "abcdefghjklmnopqrstwxyz"[boundaries.findLastIndex((v) => collator.compare(char, v) >= 0)] ?? "";
+      }).join("");
+      let restore = [];
+      function clearPreview() {
+        for (const reset of restore) reset();
+        restore = [];
       }
+      function* previewRuns(target) {
+        const object = $("canvas").querySelector(`[data-object-id="${CSS.escape(target.shape.id)}"]`);
+        if (!object) return;
+        for (const { run, pi, ri, start, end } of fontSegments(target)) {
+          const node = object.querySelector(target.shape.paragraphs
+            ? `[data-editable-run][data-paragraph="${pi}"][data-run="${ri}"]` : "[data-font-preview-run]");
+          if (!node || node.textContent !== run.text || node.isContentEditable) continue;
+          yield { node, run, start, end };
+        }
+      }
+      function preview(family) {
+        clearPreview();
+        const target = homeTextTarget();
+        if (!target || agentEditing) return;
+        for (const { node, run, start, end } of previewRuns(target)) {
+          const original = [...node.childNodes];
+          const [ea, cs] = run.script_fonts ?? [];
+          const parts = [run.text.slice(0, start), run.text.slice(start, end), run.text.slice(end)];
+          node.replaceChildren(...parts.map((part, i) => {
+            const span = document.createElement("span");
+            if (i === 1) span.style.fontFamily = JSON.stringify(family.name);
+            renderRunText(span, part, i !== 1 ? run : { script_fonts: [
+              family.east ? family.name : ea,
+              family.complex || (family.arabic && /[\u0600-\u06ff]/u.test(part)) ||
+                (family.hebrew && /[\u0590-\u05ff]/u.test(part)) ? family.name : cs,
+            ] });
+            return span;
+          }));
+          restore.push(() => node.replaceChildren(...original));
+        }
+      }
+      function chooseFont(name) {
+        clearPreview();
+        const family = familyOf(name);
+        query = "";
+        font.blur();
+        void action(async () => {
+          const target = homeTextTarget();
+          if (!target) return;
+          await format(target, { font: family?.name ?? name });
+          if (family) await recordFont(family.name);
+          refreshHomeRibbon();
+        })();
+      }
+      // 先用界面字体排出完整列表。WebView2 首次解析本机字体开销较高，每帧只处理少数可见行。
+      const visibleFonts = new Set();
+      let previewFrame;
+      function paintVisibleFonts() {
+        previewFrame = null;
+        const deadline = window.performance.now() + 4;
+        let remaining = 2;
+        for (const row of visibleFonts) {
+          visibleFonts.delete(row);
+          if (!row.isConnected) continue;
+          row.style.fontFamily = JSON.stringify(row.dataset.family);
+          fontObserver.unobserve(row);
+          if (!--remaining || window.performance.now() >= deadline) break;
+        }
+        if (visibleFonts.size) previewFrame = requestAnimationFrame(paintVisibleFonts);
+      }
+      const fontObserver = new window.IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+          if (isIntersecting && fontMenu.contains(target) && fontMenu.matches(":popover-open"))
+            visibleFonts.add(target);
+          else visibleFonts.delete(target);
+        }
+        if (visibleFonts.size && !previewFrame) previewFrame = requestAnimationFrame(paintVisibleFonts);
+      }, {root: fontMenu});
+      function stopFontPreviews() {
+        fontObserver.disconnect();
+        visibleFonts.clear();
+        window.cancelAnimationFrame(previewFrame);
+        previewFrame = null;
+        clearPreview();
+      }
+      function displayFonts() {
+        stopFontPreviews();
+        const current = selectionFont(homeTextTarget());
+        const list = document.createDocumentFragment();
+        const filter = query.trim().toLowerCase();
+        const group = (title, entries) => {
+          let heading;
+          for (const [name, note] of entries) {
+            if (!name || name.startsWith("+")) continue;
+            const family = familyOf(name);
+            const label = fontLabel(name);
+            if (filter && !(family?.search ?? name.toLowerCase()).includes(filter)) continue;
+            if (!heading) {
+              heading = document.createElement("div");
+              heading.className = "font-group";
+              heading.textContent = title;
+              list.append(heading);
+            }
+            const button = mark(ribbonChoice(label, () => chooseFont(name)), label === current);
+            button.dataset.family = family?.name ?? name;
+            if (family) fontObserver.observe(button);
+            if (note) {
+              const hint = document.createElement("small");
+              hint.textContent = note;
+              button.append(hint);
+            }
+            if (family) {
+              button.onpointerenter = () => preview(family);
+              button.onpointerleave = clearPreview;
+              button.onfocus = () => preview(family);
+              button.onblur = clearPreview;
+            }
+            list.append(button);
+          }
+        };
+        const themes = state.deck.themes;
+        const theme = (themes[state.deck.slides[page].theme] ?? Object.values(themes)[0])?.fonts ?? {};
+        if (!filter) {
+          group("主题字体", [[theme.headingFont, "标题"], [theme["headingFont.ea"], "中文标题"],
+            [theme.bodyFont, "正文"], [theme["bodyFont.ea"], "中文正文"]]);
+          group("最近使用的字体", recentFonts.filter(familyOf).map((n) => [n]));
+        }
+        group("所有字体", catalog.map((f) => [f.name]));
+        group("文稿引用的字体", referenced.filter((n) => !familyOf(n)).map((n) => [n, catalog.length ? "未安装" : ""]));
+        if (!list.childElementCount) {
+          const empty = document.createElement("p");
+          empty.textContent = filter ? "未找到匹配字体" : "正在读取字体…";
+          list.append(empty);
+        }
+        fontMenu.replaceChildren(list);
+        fontMenu.scrollTop = 0;
+      }
+      // 首屏先取文稿，字体枚举不占用文稿读取的请求队列。
+      window.addEventListener("aaw:first-slide", () => {
+        void cmd({ op: "fontFamilies" }).then(({ fonts, installed, recent }) => {
+          referenced = fonts;
+          recentFonts = recent;
+          for (const family of installed) {
+            family.search = [family.name, family.display, initials(family.display)].join(" ").toLowerCase();
+            for (const alias of [family.display, family.name]) fontAliases.set(alias.toLowerCase(), family);
+          }
+          catalog = [...new Map(installed.map((f) => [f.display, f])).values()]
+            .sort((a, b) => collator.compare(a.display, b.display));
+          if (state) refreshHomeRibbon();
+          if (fontMenu.matches(":popover-open")) displayFonts();
+        }).catch(() => { $("notice").textContent = "无法读取字体列表"; });
+      }, { once: true });
       fontMenu.addEventListener("beforetoggle", (event) => {
-        if (event.newState !== "open") return;
-        displayFonts();
-        if (!documentFonts) {
-          void cmd({ op: "fontFamilies" }).then(({ fonts }) => {
-            documentFonts = fonts;
-            if (fontMenu.matches(":popover-open")) displayFonts();
-          }).catch(() => {
-            if (fontMenu.matches(":popover-open")) $("notice").textContent = "暂时无法读取全部文稿字体";
-          });
+        if (event.newState === "open") displayFonts();
+        else { stopFontPreviews(); query = ""; }
+      });
+      font.addEventListener("input", (event) => {
+        if (event.isComposing) return;
+        query = font.value;
+        if (fontMenu.matches(":popover-open")) displayFonts();
+        else fontMenu.showPopover({ source: font.parentElement.querySelector("button") });
+      });
+      font.addEventListener("keydown", (event) => {
+        if (event.isComposing) return;
+        if (event.key === "Enter" && font.value.trim()) {
+          const match = familyOf(font.value.trim());
+          const first = fontMenu.querySelector("button");
+          if (!match && query && first) first.click();
+          else { closeRibbonMenus(); chooseFont(font.value.trim()); }
+        } else if (event.key === "Escape") {
+          closeRibbonMenus();
+          font.value = selectionFont(homeTextTarget());
         }
       });
-      font.addEventListener("input", () => {
-        if (fontMenu.matches(":popover-open")) displayFonts(font.value);
+      font.addEventListener("blur", () => {
+        if (!query) return;
+        font.value = selectionFont(homeTextTarget());
+        query = "";
       });
       for (const [field, id] of [[font, "homeFontChoices"], [$("homeFontSize"), "homeSizeChoices"]]) {
         field.addEventListener("keydown", (event) => {
@@ -1273,7 +1727,7 @@
       const custom = $("homeCustomColorDialog");
       const customHex = $("homeCustomColorHex");
       const customSwatch = $("homeCustomColorSwatch");
-      let customProperty;
+      let applyCustom;
       const recent = [];
       function chooseColor(property, color) {
         if (color !== "none") {
@@ -1283,7 +1737,28 @@
           recent.unshift(color);
           recent.length = Math.min(10, recent.length);
         }
-        void apply({ [property]: color });
+        const target = homeTextTarget();
+        if (!target || agentEditing || handingOff) return;
+        if (!CSS.highlights || typeof Highlight !== "function") return apply({ [property]: color });
+        // 只绘制临时色层，版本、撤销和持久化仍由同一条格式命令确认。
+        const name = "pptx-pending-" + property;
+        const preview = new Highlight();
+        if (color !== "none" && !wholeCellText(target)) {
+          for (const { node, start, end } of previewRuns(target)) {
+            const range = renderedTextRange(node, start, end);
+            if (range) preview.add(range);
+          }
+        }
+        if (preview.size) {
+          $("canvas").style.setProperty("--" + name, color);
+          CSS.highlights.set(name, preview);
+        }
+        return action(() => format(target, { [property]: color }))().finally(() => {
+          if (CSS.highlights.get(name) === preview) {
+            CSS.highlights.delete(name);
+            $("canvas").style.removeProperty("--" + name);
+          }
+        });
       }
       function tintColor(color, lift) {
         const hex = color.slice(1);
@@ -1293,13 +1768,10 @@
           return Math.round(channel + (target - channel) * Math.abs(lift)).toString(16).padStart(2, "0");
         }).join("").toUpperCase();
       }
-      for (const [property, id] of [["highlight", "homeHighlightMenu"], ["color", "homeColorMenu"]]) {
-        const menu = $(id);
+      function installColors(menu, readCurrent, choose, empty) {
         menu.addEventListener("beforetoggle", (event) => {
           if (event.newState !== "open") return;
-          const currentStyle = style();
-          const current = (property === "color" ? currentStyle?.color :
-            currentStyle?.highlight_on ? currentStyle.highlight_color : "none")?.toUpperCase();
+          const current = readCurrent()?.toUpperCase();
           const theme = state.deck.themes[state.deck.slides[page].theme]?.colors;
           const fallback = ["#FFFFFF", "#000000", "#E7E6E6", "#44546A", "#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47"];
           const themeColors = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6"]
@@ -1317,7 +1789,7 @@
             grid.setAttribute("aria-label", label);
             colors.forEach((color) => {
               if (!color) return grid.append(document.createElement("span"));
-              const button = mark(ribbonChoice("", () => chooseColor(property, color)), current === color);
+              const button = mark(ribbonChoice("", () => choose(color)), current === color);
               button.style.setProperty("--swatch", color);
               button.setAttribute("aria-label", color);
               button.dataset.hint = color;
@@ -1326,20 +1798,28 @@
             menu.append(heading, grid);
           }
           menu.replaceChildren();
-          if (property === "highlight")
-            menu.append(mark(ribbonChoice("无颜色", () => chooseColor(property, "none")), current === "NONE"));
+          if (empty)
+            menu.append(mark(ribbonChoice(empty, () => choose("none")), current === "NONE"));
           addGroup("主题颜色", [0, 0.8, 0.6, 0.4, -0.25, -0.5].flatMap((lift, row) => themeColors.map(
             (color, col) => tintColor(color, col === 0 ? [0, -0.05, -0.15, -0.25, -0.35, -0.5][row] : lift),
           )));
           addGroup("标准色", standardTextColors);
           addGroup("最近使用", Array.from({ length: 10 }, (_, index) => recent[index]));
           menu.append(ribbonChoice("更多颜色", () => {
-            customProperty = property;
+            applyCustom = choose;
             customHex.value = customSwatch.value = current?.startsWith("#") ? current : "#000000";
             custom.showModal();
           }));
         });
       }
+      installTableColors = (menu, read, choose, empty = "无填充") =>
+        installColors(menu,read,value => action(()=>choose(value))(),empty);
+      for (const [property,id] of [["highlight","homeHighlightMenu"],["color","homeColorMenu"]])
+        installColors($(id),()=> {
+          const current = style();
+          return property === "color" ? current?.color : current?.highlight_on ? current.highlight_color : "none";
+        },color=>chooseColor(property,color), property === "highlight" ? "无颜色" : null);
+      selectionTools.install(chooseColor);
       customSwatch.oninput = () => { customHex.value = customSwatch.value.toUpperCase(); };
       customHex.oninput = () => {
         if (/^#[\da-f]{6}$/i.test(customHex.value)) customSwatch.value = customHex.value;
@@ -1347,7 +1827,7 @@
       $("homeCustomColorForm").onsubmit = (event) => {
         event.preventDefault();
         custom.close();
-        chooseColor(customProperty, customHex.value.toUpperCase());
+        applyCustom(customHex.value.toUpperCase());
       };
     }
 
@@ -1762,6 +2242,7 @@
         button.setAttribute("aria-pressed", String(button.dataset.inspectorPanel === section));
       for (const group of sections.querySelectorAll(".inspector-tabs, .inspector-categories"))
         moveSelectionMarker(group, true);
+      objectEffects.refresh();
     }
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器调用。
@@ -1777,6 +2258,7 @@
         $("inspectorFrame").append($(id));
       $("closeInspector").onclick = () => {
         setInspectorOpen(false);
+        if (document.activeElement.matches(canvasTextField)) return;
         const trigger = [$("selectionProperties"), $("toggleInspector"), $("canvas")]
           .find((node) => node.getClientRects().length);
         trigger?.focus({ preventScroll: true });
@@ -1803,49 +2285,24 @@
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- 由编辑器调用。
     function updateInspectorSelection(shape) {
+      const sections = $("inspectorSections");
+      const isTable = !!shape?.cell;
+      if (!isTable) $("tableFrameControls")?.remove();
+      if (!$("inspector").hasAttribute("data-animation-pane"))
+        $("inspectorHeader").querySelector("h2").textContent = "设置形状格式";
+      if (sections.hasAttribute("data-table-inspector") !== isTable) {
+        sections.toggleAttribute("data-table-inspector",isTable);
+        sections.querySelector('[data-inspector-panel="effects"]').hidden = isTable;
+        setInspectorSection("paint");
+      }
       $("inspectorPaint").querySelector("#inspectorPaintEmpty")?.remove();
-      $("inspectorEffects").querySelector("#inspectorEffectSummary")?.remove();
+      objectEffects.refresh();
       $("inspectorFrame").querySelector("#inspectorFrameForm")?.remove();
-      const summary = document.createElement("p");
-      summary.id = "inspectorEffectSummary";
-      summary.textContent = shape?.geometry?.outerShadow ? "当前对象带有外阴影" : "当前对象无外阴影";
-      $("inspectorEffects").prepend(summary);
       if (!shape?.geometry && !shape?.table && !shape?.cell && !shape?.chart) {
         const empty = document.createElement("p");
         empty.id = "inspectorPaintEmpty";
         empty.textContent = shape ? "此对象的外观随文稿样式。可在「文本」中调整文字。" : "请选择幻灯片上的对象";
         $("inspectorPaint").prepend(empty);
       }
-      if (!shape || shape.cell || shape.endpoints || groupScene(state.deck.slides[page]).frame(shape) !== null) return;
-      const form = document.createElement("form");
-      form.className = "inspector-dimensions";
-      form.id = "inspectorFrameForm";
-      const initial = [shape.x, shape.y, shape.w, shape.h, shape.rotation];
-      const fields = ["X 位置", "Y 位置", "宽度", "高度", "旋转"].map((name, index) => {
-        const label = document.createElement("label");
-        const input = document.createElement("input");
-        input.type = "number";
-        input.required = true;
-        input.step = "any";
-        if (index === 2 || index === 3) input.min = "0.001";
-        input.value = String(Number((index < 4 ? initial[index] * 2.54 / 96 : initial[index]).toFixed(3)));
-        input.disabled = !shape.editable || agentEditing;
-        label.append(name + (index < 4 ? "（cm）" : "（°）"), input);
-        form.append(label);
-        return input;
-      });
-      const apply = document.createElement("button");
-      apply.className = "primary";
-      apply.textContent = "应用";
-      apply.disabled = fields[0].disabled;
-      form.append(apply);
-      form.onsubmit = (event) => {
-        event.preventDefault();
-        const values = fields.map((input, index) => input.value === input.defaultValue ? initial[index] :
-          index < 4 ? input.valueAsNumber * 96 / 2.54 : input.valueAsNumber);
-        const changes = shapeFrameEdits(shape, values, initial);
-        if (changes.length) action(() => change({ op: "set", changes }))();
-      };
-      for (const input of fields) input.defaultValue = input.value;
-      $("inspectorFrame").prepend(form);
+      scheduleSelectionTools();
     }

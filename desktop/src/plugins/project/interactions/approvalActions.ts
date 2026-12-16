@@ -1,7 +1,7 @@
 import type { PendingPermission, PendingQuestions } from "./types.ts";
 import type { buildAnswers as buildApprovalAnswers, summarizeRawInput as summarizeApprovalInput, ApprovalStoreState } from "./approvalStore.ts";
-import type { AgentQuestion, AgentQuestionResult, PermissionOptionKind } from "../../acpRuntime/types.ts";
-import type { RequestPermissionOutcome } from "../../../contracts/acp/protocol.ts";
+import type { AgentQuestion, AgentQuestionResult, PermissionOptionKind } from "../../agentRuntime/types.ts";
+import type { RequestPermissionOutcome } from "../../../contracts/agent/session.ts";
 import { parseEditPayload } from "../conversation/editPayload.ts";
 import type { StoreApi } from "zustand";
 import type { Logger } from "../../../shared/logging/logger.ts";

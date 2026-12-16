@@ -22,8 +22,10 @@ function humanFixtureSession(handle) {
   return file;
 }
 
-async function openPerformance(main, browser, iframe, filename, desktopPid) {
+async function openPerformance(main, browser, iframe, filename, desktopPid, history) {
   const frame = iframe.contentFrame();
+  const historyPerf = history && require("./verify-history-perf.cjs");
+  if (historyPerf) await main.context().addInitScript(historyPerf.observeOpening);
   const menu = main.getByRole("menuitem", { name: "在演示文稿编辑器打开" });
   const treeitem = main.getByRole("treeitem", { name: filename, exact: true });
   const tabs = main.getByRole("tablist", { name: "内容标签" });
@@ -61,10 +63,11 @@ async function openPerformance(main, browser, iframe, filename, desktopPid) {
       }, { capture: true, once: true });
     }, filename);
     const canvas = frame.locator("#canvas .sheet");
-    const painted = canvas.evaluate(() => new Promise((resolve) =>
+    const opening = historyPerf && historyPerf.openingTimes(frame);
+    const painted = opening ? opening.then(t => t.firstPaintAt) : canvas.evaluate(() => new Promise((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.timeOrigin + performance.now()))),
     ));
-    const editable = frame.locator("#addSlide:not([disabled])").evaluate(() => performance.timeOrigin + performance.now());
+    const editable = opening ? opening.then(t => t.editorReadyAt) : frame.locator("#addSlide:not([disabled])").evaluate(() => performance.timeOrigin + performance.now());
     const decoded = (async () => {
       await canvas.waitFor();
       await canvas.locator("img[data-asset]:not([src])").first().waitFor({ state: "detached" });
@@ -77,7 +80,7 @@ async function openPerformance(main, browser, iframe, filename, desktopPid) {
       iframe.getAttribute("src"), painted, editable, decoded, menu.click(),
     ]);
     const { clickedAt, mountedAt } = await main.evaluate(() => globalThis.presentationOpenTrace);
-    const elapsed = (timestamp) => Math.round(timestamp - clickedAt);
+    const elapsed = (timestamp) => timestamp - clickedAt;
     const mountedMs = elapsed(mountedAt);
     const firstPaintMs = elapsed(firstPaintAt);
     const editorReadyMs = elapsed(editorReadyAt);
@@ -107,6 +110,12 @@ async function openPerformance(main, browser, iframe, filename, desktopPid) {
   }
   try {
     const cold = await open();
+    if (history) {
+      await require("./verify-history-perf.cjs").verifyHistory(frame, history, {
+        serviceMs: cold.mountedMs, firstPaintMs: cold.firstPaintMs, editorReadyMs: cold.editorReadyMs,
+      });
+      return { cold };
+    }
     await tabs.getByRole("tab", { name: filename }).getByRole("button", { name: "关闭 " + filename }).click();
     await expect(iframe).toHaveCount(0);
     await expect.poll(async () =>
@@ -261,6 +270,8 @@ async function run() {
   }
   const digest = () => createHash("sha256").update(fs.readFileSync(sample)).digest("hex");
   const initial = digest();
+  const history = mode === "--history-perf" &&
+    require("./verify-history-perf.cjs").prepareHistory(fixture, sample, path.join(work, "local"));
 
   const portProbe = net.createServer();
   portProbe.listen(0, "127.0.0.1");
@@ -350,8 +361,8 @@ async function run() {
       panels.getState().openTab(project, { id: "files", kind: "files" });
     }, project);
     const iframe = main.locator(`iframe[aria-label="${filename}"]`);
-    if (mode === "--open-perf") {
-      const measurements = await openPerformance(main, browser, iframe, filename, child.pid);
+    if (mode === "--open-perf" || history) {
+      const measurements = await openPerformance(main, browser, iframe, filename, child.pid, history);
       assert.equal(digest(), initial);
       assert.deepEqual(runtimeErrors, []);
       console.log(JSON.stringify({ ...measurements, bytes: fs.statSync(sample).size, sha256: initial }));

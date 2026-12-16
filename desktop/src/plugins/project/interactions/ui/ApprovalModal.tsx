@@ -17,7 +17,7 @@ import { useSessionCommands } from "../../conversation/ui/useSessionCommands.ts"
  * 组件消费 Store 的成品数据，通过 acp Service 向所属 SessionRuntime 提交决策。
  * 请求校验、日志和 Promise 回传暂由会话持有的 approvalStore 执行。
  */
-import type { PermissionOptionKind } from "../../../acpRuntime/types.ts";
+import type { PermissionOptionKind } from "../../../agentRuntime/types.ts";
 import { PERMISSION_KIND_LABELS } from "../approvalStore.ts";
 import { DangerButton, btnPrimary, btnSecondary } from "../../../../shared/ui/controls.tsx";
 import { EditDiffView } from "../../conversation/ui/EditDiffView.tsx";

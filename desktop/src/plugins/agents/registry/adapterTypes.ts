@@ -4,10 +4,20 @@ import type { AcpDiagnosticPrivacy } from "../../../contracts/acp/diagnosticPriv
 import type { SkillProvider } from "../../host/types.ts";
 import type { AcpDialect, AgentDialectHooks } from "../../acpRuntime/types.ts";
 import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
-import type { AgentSettingsData } from "../configuration/types.ts";
-import type { AgentExecutableConfiguration } from "../configuration/types.ts";
-import type { SkillInstallation, SkillPackageManager } from "../../skills/types.ts";
-import type { AcpProxyPolicy, HostAgentCommands, HostCommands } from "../../host/types.ts";
+import type {
+  AgentExecutableConfiguration,
+  AgentRuntimeMode,
+  AgentSettingsData,
+} from "../configuration/types.ts";
+import type {
+  SkillInstallation,
+  SkillPackageManager,
+} from "../../skills/types.ts";
+import type {
+  AcpProxyPolicy,
+  HostAgentCommands,
+  HostCommands,
+} from "../../host/types.ts";
 import type { HostArchiveFiles } from "../../host/types.ts";
 import type { LoggerFactory } from "../../../shared/logging/logger.ts";
 import type { IsolatedConfiguration } from "../../../contracts/optimization/types.ts";
@@ -15,7 +25,15 @@ import type { IsolatedConfiguration } from "../../../contracts/optimization/type
 export interface AgentSkillIsolation {
   readonly provider: string;
   launch(base: AgentLaunch, configuration: IsolatedConfiguration): AgentLaunch;
-  verify(request: (method: string, params: Record<string, unknown>) => Promise<unknown>, sessionId: string, expected: { name: string; path: string } | null, modelId: string): Promise<void>;
+  verify(
+    request: (
+      method: string,
+      params: Record<string, unknown>,
+    ) => Promise<unknown>,
+    sessionId: string,
+    expected: { name: string; path: string } | null,
+    modelId: string,
+  ): Promise<void>;
 }
 
 /** 一次 agent 启动的完整描述（transport 工厂的入参形状）。 */
@@ -45,6 +63,8 @@ export interface AgentConfigurationContext {
 
 export interface AgentAdapter {
   readonly skillIsolation?: AgentSkillIsolation;
+  /** 同一原生会话可以在多个运行方式之间交接，AAW 的存储按来源分开。 */
+  readonly runtimeStores?: readonly string[];
   readonly journalDiff?: boolean;
   readonly diagnosticPrivacy?: AcpDiagnosticPrivacy;
   readonly mcpManagement?: AgentMcpManagement;
@@ -58,7 +78,11 @@ export interface AgentAdapter {
   readonly matchesImageReplaySuffix?: (suffix: string) => boolean;
   /** Opt-in cancel-and-follow-up interaction, never a native ACP steer claim. */
   readonly supportsSteer?: boolean;
-  readonly readHistoryEvidence?: (host: HostArchiveFiles, sessionId: string, cwd: string) => Promise<HistoryEvidence | null>;
+  readonly readHistoryEvidence?: (
+    host: HostArchiveFiles,
+    sessionId: string,
+    cwd: string,
+  ) => Promise<HistoryEvidence | null>;
   /** Canonical identity for reporting only; never changes ACP model IDs. */
   readonly usageModelId?: (model: string) => string;
   /** Whether prompt-result totals define the displayed context usage. */
@@ -88,6 +112,7 @@ export interface AgentAdapter {
   readonly executableConfiguration?: (
     settings: object,
     context: AgentConfigurationContext,
+    mode?: AgentRuntimeMode,
   ) => AgentExecutableConfiguration;
   readonly configuredExecutable?: (
     settings: object,

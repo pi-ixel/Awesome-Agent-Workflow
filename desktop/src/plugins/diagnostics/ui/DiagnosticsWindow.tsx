@@ -625,6 +625,16 @@ export function DiagnosticsWindow({
                   : undefined
               }
             >
+              {snapshot?.data.agentRuntimes?.map((entry) => (
+                <section key={entry.provider} className="rounded-popover border border-line bg-surface px-4 py-3 text-ui-sm">
+                  <h2 className="font-semibold">{entry.provider.toUpperCase()} 运行状态</h2>
+                  <p className="mt-1 text-ink-mute">
+                    会话通道 {entry.sessions} · 运行中 {entry.running} · 订阅 {entry.subscriptions} · 已派发 {entry.dispatched} · 未识别事件 {entry.unknownEvents}
+                  </p>
+                  {entry.lastDispatchMs !== undefined && <p>最近一次调用同步耗时 {entry.lastDispatchMs.toFixed(2)} ms</p>}
+                  {entry.lastError && <p>最近一次失败 · {({not_sent:"未发送",unknown:"结果待核实",unsupported:"不支持",rejected:"已拒绝"})[entry.lastError]}</p>}
+                </section>
+              ))}
               <ConnectionReport
                 runtime={snapshot?.data.runtime ?? []}
                 connections={snapshot?.data.connections ?? []}

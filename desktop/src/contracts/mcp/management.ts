@@ -1,4 +1,5 @@
-import type { McpServerHttp } from "../acp/protocol.ts";
+import type { McpServerHttp } from "../agent/session.ts";
+import type { ProjectMcpHost } from "./runtime.ts";
 
 export type BuiltinMcpProbeTarget =
   | McpServerHttp
@@ -171,12 +172,14 @@ export interface NativeMcpHost {
 }
 
 export interface McpManagementHost {
+  readonly project?: ProjectMcpHost;
   native(provider: string): NativeMcpHost;
-  managedRead(agentId: string): Promise<ManagedMcpSnapshot>;
+  managedRead(agentId: string, workspace?: string): Promise<ManagedMcpSnapshot>;
   managedChange(
     agentId: string,
     revision: string,
     change: McpChange<ManagedMcpDefinition>,
+    workspace?: string,
   ): Promise<string>;
   previewInstall(
     agentId: string,
@@ -186,6 +189,7 @@ export interface McpManagementHost {
   commitInstall(
     plan: McpImportPlan,
     excluded: readonly string[],
+    workspace?: string,
   ): Promise<McpInstallResult>;
   managedResolve(
     agentId: string,

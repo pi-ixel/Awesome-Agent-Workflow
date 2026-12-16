@@ -3,6 +3,7 @@ mod architecture_tests;
 mod date_field;
 mod document;
 mod draft;
+mod fonts;
 mod playback;
 mod pptx;
 mod preset_shapes;
@@ -36,7 +37,22 @@ fn state(d: &Draft) -> Value {
             }
             deck
         });
-    json!({"file":d.path.file_name().unwrap_or_default().to_string_lossy(),"deck":deck,"rev":d.rev,"orderVersion":d.order_version,"referenceOrder":d.reference_order,"dirty":d.dirty(),"redoTarget":d.redo_target(),"history":d.human_undo_history().map(draft::Batch::response).collect::<Vec<_>>()})
+    let mut value = state_metadata(d);
+    value["deck"] = deck;
+    value
+}
+
+fn state_metadata(d: &Draft) -> Value {
+    state_with_history(d, d.human_undo_history().map(draft::Batch::response).collect())
+}
+
+fn editor_metadata(d: &Draft) -> Value {
+    state_with_history(d, d.human_undo_history()
+        .map(|b| json!({"id":b.id, "undone":b.undone})).collect())
+}
+
+fn state_with_history(d: &Draft, history: Vec<Value>) -> Value {
+    json!({"file":d.path.file_name().unwrap_or_default().to_string_lossy(),"rev":d.rev,"orderVersion":d.order_version,"referenceOrder":d.reference_order,"dirty":d.dirty(),"redoTarget":d.redo_target(),"history":history})
 }
 fn indexed(part: &str, kind: &str) -> Result<usize> {
     part.strip_prefix(kind)
@@ -767,6 +783,8 @@ fn get_deck_path(d: &Draft, deck: &document::Deck, path: &str) -> Result<Value> 
         .context("找不到组合")?;
         if member.is_empty() {
             let mut value = serde_json::to_value(group)?;
+            value["effects_version"] = json!(slide.grouping_version);
+            value["object"] = json!(format!("{}#{}", slide.id, group.id));
             value["zorder"] = json!(layout.zorder(group.id));
             value["version"] = json!(d.rev);
             if let Some(transform) = group.transform {
@@ -1473,7 +1491,25 @@ fn animation_slide(d: &Draft, v: &Value) -> Result<String> {
 }
 
 fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
+    dispatch_with_state(d, v, human, state)
+}
+
+fn dispatch_with_state(d: &mut Draft, v: Value, human: bool, finish: fn(&Draft) -> Value) -> Result<Value> {
     match v["op"].as_str() {
+        Some("previewTableStyle" | "previewTableBorders" | "tableStyleGallery") => {
+            ensure!(human, "仅编辑器可以预览表格样式");
+            let table = d.table(v["object"].as_str().context("缺少表格标识")?)?;
+            if v["op"] == "tableStyleGallery" {
+                return table.style_thumbnails();
+            }
+            ensure!(v["version"].as_u64() == Some(table.structure_version), "表格结构已改变");
+            if v["op"] == "previewTableBorders" {
+                let borders = table.preview_borders(serde_json::from_value(v["edit"].clone())?)?;
+                return Ok(json!({ "borders": borders }));
+            }
+            let style = v["style"].as_str().context("缺少样式标识")?;
+            return Ok(serde_json::to_value(d.preview_table_style(table, style.to_owned())?)?);
+        }
         Some("previewAddedAnimations") => {
             ensure!(human, "仅编辑器可以预览动画");
             let slide = animation_slide(d, &v)?;
@@ -2743,6 +2779,19 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
             }
             if let Some(path) = v["path"].as_str() {
                 let node = get_path(d, path)?;
+                if node["id"].is_u64() && let Some(id) = node["object"].as_str()
+                    && path.rsplit('/').next().is_some_and(|s| s.starts_with("group["))
+                {
+                    for edit in &mut edits {
+                        ensure!(edit.property == document::Field::Effects, "此路径仅支持修改组合效果");
+                        ensure!(if edit.object.is_empty() {
+                            d.order_version == v["orderVersion"].as_u64().unwrap_or(0)
+                        } else { edit.object == id }, "组合已改变，请重新读取");
+                        edit.object = id.into();
+                    }
+                    d.set(if human { "用户" } else { "Agent" }, &edits)?;
+                    return Ok(state(d));
+                }
                 let id = node
                     .get("id")
                     .and_then(Value::as_str)
@@ -2789,12 +2838,37 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
             }
             d.set(if human { "用户" } else { "Agent" }, &edits)?;
         }
-        Some("findEdit") => {
-            let scope = find_scope(d, v["path"].as_str(), v["object"].as_str())?;
+        Some("findText") => {
+            let hits = d.find_text(serde_json::from_value(v["query"].clone())?)?;
+            return Ok(json!({"rev":d.rev, "hits":hits}));
+        }
+        Some("findEdit" | "replaceText") => {
+            let (scope, edit) = if v["op"] == "replaceText" {
+                ensure!(human, "仅编辑器可以按查找位置替换");
+                let query: draft::EditorFind = serde_json::from_value(v["query"].clone())?;
+                let target = if v["all"] == true {
+                    None
+                } else {
+                    Some(serde_json::from_value(v["target"].clone())?)
+                };
+                let edit = FindEdit {
+                    find: query.find.clone(),
+                    whole_word: false,
+                    regex: false,
+                    replace: Some(v["replace"].as_str().context("缺少替换文字")?.into()),
+                    style: Default::default(),
+                };
+                (FindScope::Editor { query, target }, edit)
+            } else {
+                (
+                    find_scope(d, v["path"].as_str(), v["object"].as_str())?,
+                    serde_json::from_value(v["edit"].clone())?,
+                )
+            };
             let count = d.find_edit(
                 scope,
                 v["version"].as_u64().context("缺少草稿版本")?,
-                serde_json::from_value(v["edit"].clone())?,
+                edit,
                 if human { "用户" } else { "Agent" },
             )?;
             let mut current = state(d);
@@ -2910,12 +2984,11 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
                 d.set_paragraph_format(&id, index, version, None, Some(rtl), actor)?;
             }
         }
-        Some("setParagraphBatch") => {
+        Some(op @ ("setParagraphBatch" | "formatTableText")) => {
             ensure!(human, "仅编辑器可以批量设置段落");
             let id = v["object"].as_str().context("缺少对象")?;
-            let targets = serde_json::from_value::<Vec<(usize, u64)>>(v["paragraphs"].clone())?;
-            let value = v["value"].as_str().context("缺少段落格式")?;
-            let edit = match v["field"].as_str() {
+            let value = v["value"].as_str().unwrap_or_default();
+            let parse_paragraph = || -> Result<ParagraphEdit> { Ok(match v["field"].as_str() {
                 Some("marker") => ParagraphEdit::Marker(document::MarkerChoice::parse(value)?),
                 Some("align") => ParagraphEdit::Format(Some(document::ParagraphAlign::parse(value)?), None),
                 Some("spacing") => ParagraphEdit::Spacing(document::ParagraphSpacing::parse(value)?),
@@ -2926,8 +2999,18 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
                     _ => bail!("缩进操作无效"),
                 }),
                 _ => bail!("未知的段落格式"),
-            };
-            d.edit_paragraphs(id, &targets, edit, "用户", false)?;
+            }) };
+            if op == "formatTableText" {
+                d.format_table_text(
+                    id, v["version"].as_u64().context("缺少文稿版本")?,
+                    serde_json::from_value(v["area"].clone())?,
+                    serde_json::from_value(v["style"].clone())?,
+                    if v["field"].is_null() { None } else { Some(parse_paragraph()?) },
+                )?;
+            } else {
+                let targets = serde_json::from_value::<Vec<(usize, u64)>>(v["paragraphs"].clone())?;
+                d.edit_paragraphs(id, &targets, parse_paragraph()?, "用户", false)?;
+            }
         }
         Some(op @ ("replace" | "insertRun" | "formatRange")) => {
             let node = get_path(d, v["path"].as_str().context("缺少形状或段落路径")?)?;
@@ -3012,7 +3095,7 @@ fn dispatch(d: &mut Draft, v: Value, human: bool) -> Result<Value> {
         }
         _ => bail!("未知操作"),
     }
-    Ok(state(d))
+    Ok(finish(d))
 }
 
 fn with_media_duration(draft: &Draft, mut value: Value) -> Value {
@@ -3092,6 +3175,8 @@ struct CellPictureUpload {
     version: u64,
     row: usize,
     col: usize,
+    rows: Option<usize>,
+    cols: Option<usize>,
 }
 
 fn table_target(draft: &Draft, path: Option<&str>, object: Option<&str>) -> Result<String> {
@@ -3857,9 +3942,10 @@ fn parse_find_edit(args: &[String]) -> Result<Option<FindEdit>> {
         }
     }
     let regex_flag = args.iter().any(|arg| arg == "--regex");
+    let whole_word = args.iter().any(|arg| arg == "--whole-word");
     let Some(find) = find else {
         ensure!(
-            replace.is_none() && regex.is_none() && !regex_flag,
+            replace.is_none() && regex.is_none() && !regex_flag && !whole_word,
             "需要先指定查找文字"
         );
         return Ok(None);
@@ -3870,6 +3956,7 @@ fn parse_find_edit(args: &[String]) -> Result<Option<FindEdit>> {
     Ok(Some(FindEdit {
         find: find.into(),
         regex: regex.unwrap_or(regex_flag),
+        whole_word,
         replace: replace.map(str::to_owned),
         style: serde_json::from_value(Value::Object(style))?,
     }))
@@ -4270,6 +4357,27 @@ fn desktop_editor_origin(origin: &str) -> bool {
         })
 }
 
+fn recent_fonts(root: &Path) -> Vec<String> {
+    std::fs::read(root.join("recent-fonts.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn remember_font(root: &Path, name: &str) -> anyhow::Result<()> {
+    let Some(family) = fonts::find(name) else {
+        return Ok(());
+    };
+    let mut list = recent_fonts(root);
+    list.retain(|n| n != &family.name);
+    list.insert(0, family.name.clone());
+    list.truncate(10);
+    let file = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(file.as_file(), &list)?;
+    file.persist(root.join("recent-fonts.json"))?;
+    Ok(())
+}
+
 fn draft_directory(profile: PathBuf, read_only: bool) -> Result<PathBuf> {
     let directory = profile.join("AAW-Presentation-Lab").join("drafts");
     if read_only {
@@ -4320,6 +4428,73 @@ fn bind_editor_server() -> Result<Server> {
     anyhow::bail!("未能分配浏览器可用的本地端口")
 }
 
+fn editor_page(read_only: bool, desktop_origin_js: &str, has_reference: bool) -> Vec<u8> {
+    let shapes = format!(
+        "const shapePresets = {}; const editableShapePresets = new Set({}); const shapeGalleryPresets = {};",
+        preset_shapes::DATA,
+        json!(
+            document::PresetOutline::editable_kinds()
+                .map(document::GeometryKind::preset)
+                .collect::<Vec<_>>()
+        ),
+        json!(
+            document::GeometryKind::closed_presets()
+                .chain([document::GeometryKind::Line])
+                .chain(document::GeometryKind::ROUTED_CONNECTORS)
+                .flat_map(|kind| {
+                    let name = json!(kind);
+                    let model = json!([kind, kind.default_guides(), kind.is_connector(), kind.preset_scale()]);
+                    [(kind.preset().to_owned(), model.clone()),
+                     (name.as_str().unwrap().to_owned(), model)]
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        )
+    );
+    let effects = include_str!("object-effects.js").replacen(
+        "/* AAW_EFFECT_DEFAULTS */ {}", &pptx::object_effects::editor_defaults(), 1,
+    );
+    let tables = include_str!("table-tools.js").replacen(
+        "/* AAW_TABLE_STYLES */ []", pptx::style_gallery(), 1,
+    );
+    let patterns = format!("const patternPresets = {};", document::PATTERN_PRESETS);
+
+    // 按模板顺序一次拼接，避免每嵌入一个模块就扫描并复制整份编辑器。
+    let mut rest = include_str!("editor.html");
+    let parts: [(&str, &str); 11] = [
+        ("/* AAW_EMBED_SSF */", include_str!("../vendor/ssf-0.11.3/ssf.js")),
+        ("/* AAW_EMBED_PATTERNS */", &patterns),
+        ("/* AAW_EMBED_SHAPE_PRESETS */", &shapes),
+        ("/* AAW_EMBED_SHAPE_HANDLES */", include_str!("shape-handles.js")),
+        ("/* AAW_DESKTOP_ORIGIN */ null", desktop_origin_js),
+        ("/* AAW_READ_ONLY */ false", if read_only { "true" } else { "false" }),
+        ("/* AAW_MOTION_PRESETS */ []", pptx::show_animation::MOTION_PRESETS_JSON),
+        ("/* AAW_EMBED_OBJECT_EFFECTS */", &effects),
+        ("/* AAW_EMBED_TABLE_TOOLS */", &tables),
+        ("/* AAW_EMBED_HOME_RIBBON */", concat!(include_str!("home-ribbon.js"), "\n", include_str!("selection-tools.js"))),
+        ("/* AAW_HAS_REFERENCE */ false", if has_reference { "true" } else { "false" }),
+    ];
+    let mut html = String::with_capacity(rest.len() + parts.iter().map(|(_, s)| s.len()).sum::<usize>());
+    for (marker, value) in parts {
+        let (prefix, tail) = rest.split_once(marker).expect("编辑器模板缺少标记或顺序错误");
+        html.push_str(prefix);
+        html.push_str(value);
+        rest = tail;
+    }
+    html.push_str(rest);
+    html.into_bytes()
+}
+
+#[test]
+fn editor_page_includes_all_modules_and_session_flags() {
+    for enabled in [true, false] {
+        let html = String::from_utf8(editor_page(enabled, "null", !enabled)).unwrap();
+        assert!(!html.contains("/* AAW_"));
+        assert!(html.contains("const desktopOrigin = null;"));
+        assert!(html.contains(&format!("const readOnly = {enabled};")));
+        assert!(html.contains(&format!(r#"$("compare").hidden = !({});"#, !enabled)));
+    }
+}
+
 fn serve(args: &[String], new: bool) -> Result<()> {
     let read_only = args.iter().any(|arg| arg == "--read-only");
     let display_name = if read_only {
@@ -4335,10 +4510,10 @@ fn serve(args: &[String], new: bool) -> Result<()> {
     );
     let desktop_origin_js = serde_json::to_string(&desktop_origin)?;
     let path = Path::new(args.first().context("需要文件路径")?);
-    let mut draft = if new {
-        Draft::create(path)?
-    } else {
-        Draft::open(path)?
+    let created = new.then(|| Draft::create(path)).transpose()?;
+    let target = match &created {
+        Some(draft) => draft.path.clone(),
+        None => path.canonicalize()?,
     };
     let descriptor = PathBuf::from(opt(args, "--session").context("需要 --session 会话描述文件")?);
     let draft_root = draft_directory(
@@ -4350,7 +4525,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
     use sha2::{Digest, Sha256};
     let key = format!(
         "{:x}",
-        Sha256::digest(draft.path.as_os_str().as_encoded_bytes())
+        Sha256::digest(target.as_os_str().as_encoded_bytes())
     );
     let checkpoint = draft_root.join(format!("{key}.json"));
     let conflicts = draft::DraftConflicts::new(&checkpoint);
@@ -4365,11 +4540,37 @@ fn serve(args: &[String], new: bool) -> Result<()> {
         owner
             .try_lock()
             .context("此文档已经有一个草稿窗口，请使用已打开的会话")?;
-        conflicts.recover_on_open(&mut draft)?;
         Some(owner)
+    };
+    // 点击后，静态页面和原件解析并行。任何文稿操作都必须等同一路径的加锁与恢复成功。
+    let file = checkpoint.clone();
+    let load = move || -> Result<Draft> {
+        let mut draft = match created {
+            Some(draft) => draft,
+            None => Draft::open(&target)?,
+        };
+        ensure!(draft.path == target, "打开时文件路径发生变化，请重新打开");
+        if !read_only {
+            let conflicts = draft::DraftConflicts::new(&file);
+            conflicts.recover_on_open(&mut draft)?;
+            draft.prepare_file_fingerprint();
+        }
+        Ok(draft)
+    };
+    let mut opening = None;
+    let mut ready = if desktop_origin.is_some() && !read_only && !new {
+        opening = Some(std::thread::Builder::new()
+            .name("presentation-recovery".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(load)?);
+        None
+    } else {
+        Some(Ok(load()?))
     };
     let reference = opt(args, "--reference-dir").map(PathBuf::from);
     let reference_name = opt(args, "--reference-name").unwrap_or("PowerPoint");
+    // 首屏排版与 GDI+ 枚举会争用 Windows 字体服务。等编辑器首次请求再启动枚举。
+    let mut first_font_query = true;
     let mut agent: Option<std::process::Child> = None;
     let mut agent_status = String::new();
     let server = bind_editor_server()?;
@@ -4389,9 +4590,6 @@ fn serve(args: &[String], new: bool) -> Result<()> {
     }
     println!("{origin}/#{ui}");
     std::io::stdout().flush()?;
-    if !read_only {
-        draft.prepare_file_fingerprint();
-    }
     let closing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     if desktop_origin.is_some() {
         let closing = closing.clone();
@@ -4433,6 +4631,11 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             .filter(|(path, _)| *path == "/")
             .map_or(req.url(), |(path, _)| path)
             .to_owned();
+        if valid_host && permitted_origin && req.method() == &Method::Get && path == "/" {
+            let html = editor_page(read_only, &desktop_origin_js, reference.is_some());
+            send_editor_response(req, &path, desktop_origin, 200, "text/html; charset=utf-8", html);
+            continue;
+        }
         let auth = h("Authorization")
             .unwrap_or("")
             .strip_prefix("Bearer ")
@@ -4452,6 +4655,21 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             } else {
                 auth == cli
             };
+        if let Some(worker) = opening.take() {
+            ready = Some(worker.join().map_err(|_| anyhow!("草稿恢复线程异常退出"))?);
+        }
+        let draft = match ready.as_mut().expect("草稿恢复已结束") {
+            Ok(draft) => draft,
+            Err(error) => {
+                let (status, mime, body) = if valid_host && permitted_origin && authorized {
+                    json_response(Err(anyhow!("草稿恢复失败：{error:#}")))?
+                } else {
+                    (403, "text/plain", vec![])
+                };
+                send_editor_response(req, &path, desktop_origin, status, mime, body);
+                continue;
+            }
+        };
         if valid_host && permitted_origin && authorized && req.method() == &Method::Post {
             editing.retain_live_turns(&valid_turn);
         }
@@ -4486,65 +4704,6 @@ fn serve(args: &[String], new: bool) -> Result<()> {
         let agent_writes_file = managed && !human;
         let (status, mime, data) = if !valid_host || !permitted_origin {
             (403, "text/plain", vec![])
-        } else if req.method() == &Method::Get && path == "/" {
-            (
-                200,
-                "text/html; charset=utf-8",
-                include_str!("editor.html")
-                    .replacen(
-                        "/* AAW_READ_ONLY */ false",
-                        if read_only { "true" } else { "false" },
-                        1,
-                    )
-                    .replacen("/* AAW_DESKTOP_ORIGIN */ null", &desktop_origin_js, 1)
-                    .replacen("/* AAW_MOTION_PRESETS */ []", pptx::show_animation::MOTION_PRESETS_JSON, 1)
-                    .replacen(
-                        "/* AAW_EMBED_HOME_RIBBON */",
-                        include_str!("home-ribbon.js"),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_HAS_REFERENCE */ false",
-                        if reference.is_some() { "true" } else { "false" },
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_EMBED_SSF */",
-                        include_str!("../vendor/ssf-0.11.3/ssf.js"),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_EMBED_PATTERNS */",
-                        &format!("const patternPresets = {};", document::PATTERN_PRESETS),
-                        1,
-                    )
-                    .replacen(
-                        "/* AAW_EMBED_SHAPE_PRESETS */",
-                        &format!(
-                            "const shapePresets = {}; const editableShapePresets = new Set({}); const shapeGalleryPresets = {};",
-                            preset_shapes::DATA,
-                            json!(
-                                document::PresetOutline::editable_kinds()
-                                    .map(document::GeometryKind::preset)
-                                    .collect::<Vec<_>>()
-                            ),
-                            json!(
-                                document::GeometryKind::closed_presets()
-                                    .chain([document::GeometryKind::Line])
-                                    .chain(document::GeometryKind::ROUTED_CONNECTORS)
-                                    .flat_map(|kind| {
-                                        let name = json!(kind);
-                                        let model = json!([kind, kind.default_guides(), kind.is_connector(), kind.preset_scale()]);
-                                        [(kind.preset().to_owned(), model.clone()),
-                                         (name.as_str().unwrap().to_owned(), model)]
-                                    })
-                                    .collect::<std::collections::BTreeMap<_, _>>()
-                            )
-                        ),
-                        1,
-                    )
-                    .into_bytes(),
-            )
         } else if req.method() == &Method::Get && path == "/chevron-down.svg" {
             (200, "image/svg+xml", include_bytes!("chevron-down.svg").to_vec())
         } else if req.method() == &Method::Get && path == "/licenses/sheetjs-ssf" {
@@ -4620,7 +4779,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             reply(Err(error))?
         } else if authorized && req.method() == &Method::Post && path.starts_with("/media/insert/")
         {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (page, version) = path["/media/insert/".len()..]
                     .split_once('/')
                     .context("缺少媒体插入页号或版本")?;
@@ -4665,7 +4824,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/transition/sound" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (settings, body) = read_upload(req.as_reader(), pptx::MAX_INSERT_MEDIA)?;
                 dispatch_transition(draft, settings, human, Some(body))?;
 
@@ -4675,11 +4834,11 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/media/replace" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (upload, body): (MediaReplacement, _) =
                     read_upload(req.as_reader(), pptx::MAX_INSERT_MEDIA)?;
                 let id = if let Some(path) = upload.path {
-                    let target = get_path(&draft, &path)?;
+                    let target = get_path(draft, &path)?;
                     let id = target["id"].as_str().context("路径必须指向具体媒体")?;
                     if let Some(expected) = upload.object {
                         ensure!(id == expected, "路径对应的对象已改变");
@@ -4708,11 +4867,11 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/picture-bullet" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (upload, bytes): (BulletImageUpload, _) =
                     read_upload(req.as_reader(), pptx::MAX_INSERT_IMAGE)?;
                 let (id, paragraph) = if let Some(path) = upload.path {
-                    let node = get_path(&draft, &path)?;
+                    let node = get_path(draft, &path)?;
                     ensure!(node["runIndex"].is_null(), "请选择段落");
                     let id = node["id"].as_str().context("缺少对象")?;
                     if let Some(expected) = upload.object.as_deref() {
@@ -4744,7 +4903,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/template/picture" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (upload, bytes): (TemplatePictureUpload, _) =
                     read_upload(req.as_reader(), pptx::MAX_INSERT_IMAGE)?;
                 let part = if let Some(index) = slide_background_index(&upload.target) {
@@ -4780,14 +4939,14 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/cell/picture" {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let (upload, bytes): (CellPictureUpload, _) =
                     read_upload(req.as_reader(), pptx::MAX_INSERT_IMAGE)?;
                 let id = table_target(draft, upload.path.as_deref(), upload.object.as_deref())?;
                 draft.set_cell_picture(
                     &id,
                     upload.version,
-                    [upload.row, upload.col],
+                    [upload.row, upload.col, upload.rows.unwrap_or(1), upload.cols.unwrap_or(1)],
                     bytes,
                     if human { "用户" } else { "Agent" },
                 )?;
@@ -4796,7 +4955,7 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             });
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path.starts_with("/picture/") {
-            let result = apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
+            let result = apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
                 let mut parts = path["/picture/".len()..].split('/');
                 let page = parts
                     .next()
@@ -4837,12 +4996,14 @@ fn serve(args: &[String], new: bool) -> Result<()> {
             reply(result)?
         } else if authorized && req.method() == &Method::Post && path == "/cmd" {
             let auth = auth.to_owned();
+            let mut stream_deck = false;
+            let mut query_fonts = false;
             let result = (|| -> Result<Value> {
                 let mut b = vec![];
                 req.as_reader().take(1024 * 1024 + 1).read_to_end(&mut b)?;
                 ensure!(b.len() <= 1024 * 1024, "请求过大");
                 let v: Value = serde_json::from_slice(&b)?;
-                ensure!(!read_only || v["op"] == "get", "此演示文稿只读");
+                ensure!(!read_only || matches!(v["op"].as_str(), Some("get" | "findText")), "此演示文稿只读");
                 let editor = v["editorLease"]
                     .as_str()
                     .filter(|lease| human && valid_turn(lease))
@@ -4931,7 +5092,13 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     json!({"unchanged":true})
                 } else if op == "fontFamilies" {
                     ensure!(human, "仅编辑器可以读取当前文稿字体");
-                    return Ok(json!({ "fonts": draft.font_families()? }));
+                    query_fonts = true;
+                    return Ok(json!({ "fonts": draft.font_families()?,
+                        "recent": recent_fonts(draft_root.parent().unwrap()) }));
+                } else if op == "rememberFont" {
+                    ensure!(human && !read_only, "仅编辑器可以记录字体");
+                    remember_font(draft_root.parent().unwrap(), v["name"].as_str().context("缺少字体")?)?;
+                    return Ok(json!({}));
                 } else if matches!(op.as_str(), "draftConflictDetails" | "restoreDraftConflict") {
                     ensure!(human, "仅用户可以查看和恢复旧草稿");
                     let id = Uuid::parse_str(v["id"].as_str().context("缺少旧草稿标识")?)?;
@@ -4944,9 +5111,12 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                 } else if v["op"] == "discardDraft" {
                     ensure!(human, "仅用户可以放弃人工草稿");
                     draft.discard(&checkpoint)?;
-                    state(&draft)
+                    state(draft)
+                } else if human && op == "get" && v["path"].is_null() && v["object"].is_null() {
+                    stream_deck = true;
+                    editor_metadata(draft)
                 } else if command_reads_draft(&v) {
-                    dispatch(&mut draft, v, human)?
+                    dispatch(draft, v, human)?
                 } else {
                     ensure!(
                         !agent_writes_file
@@ -4959,8 +5129,27 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                     if human && op == "save" && !draft.dirty() {
                         draft.verify_current_source()?;
                     }
-                    apply_draft_write(&mut draft, agent_writes_file, &checkpoint, |draft| {
-                        dispatch(draft, v, human)
+                    apply_draft_write(draft, agent_writes_file, &checkpoint, |draft| {
+                        let formatting = human && matches!(op.as_str(),
+                            "set" | "setRun" | "formatRange" | "setParagraphBatch");
+                        if formatting && let Some(since) = v["shapeSince"].as_u64()
+                            && since == draft.rev && let Some(target) = v["shapeTarget"].as_str()
+                        {
+                            let target = target.to_owned();
+                            let mut result = dispatch_with_state(draft, v, human, editor_metadata)?;
+                            if let Some(shape) = draft.single_shape_update(since, &target) {
+                                result["shapePatch"] = json!(shape);
+                            } else {
+                                stream_deck = true;
+                            }
+                            return Ok(result);
+                        }
+                        stream_deck = formatting || human && matches!(op.as_str(), "tableLayout" | "undo" | "redo");
+                        if stream_deck {
+                            dispatch_with_state(draft, v, human, state_metadata)
+                        } else {
+                            dispatch(draft, v, human)
+                        }
                     })?
                 };
                 if human {
@@ -4991,46 +5180,90 @@ fn serve(args: &[String], new: bool) -> Result<()> {
                 }
                 Ok(result)
             })();
-            reply(result)?
+            // 直接序列化文稿，避免为每个单元格构造额外的 JSON 树。
+            match result {
+                Ok(mut meta) if query_fonts => {
+                    // 只移交已授权的字体快照，避免冷枚举阻塞后续改色和撤销命令。
+                    if first_font_query {
+                        first_font_query = false;
+                        std::thread::spawn(move || {
+                            meta["installed"] = json!(fonts::installed());
+                            if let Ok((code, mime, data)) = json_response(Ok(meta)) {
+                                send_editor_response(req, "/cmd", None, code, mime, data);
+                            }
+                        });
+                        continue;
+                    }
+                    meta["installed"] = json!(fonts::installed());
+                    reply(Ok(meta))?
+                }
+                Ok(mut meta) if stream_deck => {
+                    #[derive(serde::Serialize)]
+                    struct EditorState<'a> {
+                        #[serde(flatten)]
+                        meta: &'a Value,
+                        deck: &'a document::Deck,
+                    }
+                    match draft.with_display_deck(|deck| serde_json::to_vec(&EditorState { meta: &meta, deck })) {
+                        Ok(bytes) => (200, "application/json", bytes?),
+                        Err(_) => {
+                            meta["deck"] = state(draft)["deck"].take();
+                            reply(Ok(meta))?
+                        }
+                    }
+                }
+                other => reply(other)?,
+            }
         } else {
             (403, "text/plain", vec![])
         };
-        let density = if path.starts_with("/media/") {
-            pptx::picture_density(mime, &data)
-        } else {
-            None
-        };
-        let desktop_frame = desktop_origin.filter(|_| status == 200 && path == "/");
-        let csp = if mime == "image/svg+xml" {
-            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:".to_owned()
-        } else {
-            let ancestor = desktop_frame.unwrap_or("'none'");
-            format!(
-                "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-ancestors {ancestor}; base-uri 'none'; form-action 'none'"
-            )
-        };
-        let mut resp = Response::from_data(data)
-            .with_status_code(status)
-            .with_header(header(b"Content-Type", mime.as_bytes()))
-            .with_header(header(b"Cache-Control", b"no-store"))
-            .with_header(header(b"Referrer-Policy", b"no-referrer"))
-            .with_header(header(b"Content-Security-Policy", csp.as_bytes()));
-        if desktop_frame.is_none() {
-            resp = resp.with_header(header(b"X-Frame-Options", b"DENY"));
-        }
-        if let Some([x, y]) = density {
-            let value = format!("{x},{y}");
-            resp = resp.with_header(header(b"X-AAW-Image-Density", value.as_bytes()));
-        }
-        let _ = req.respond(resp);
+        send_editor_response(req, &path, desktop_origin, status, mime, data);
+    }
+    if let Some(worker) = opening {
+        let _ = worker.join();
     }
     Ok(())
+}
+
+fn send_editor_response(
+    req: tiny_http::Request, path: &str, desktop_origin: Option<&str>,
+    status: u16, mime: &str, data: Vec<u8>,
+) {
+    let density = if path.starts_with("/media/") {
+        pptx::picture_density(mime, &data)
+    } else {
+        None
+    };
+    let desktop_frame = desktop_origin.filter(|_| status == 200 && path == "/");
+    let csp = if mime == "image/svg+xml" {
+        "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:".to_owned()
+    } else {
+        let ancestor = desktop_frame.unwrap_or("'none'");
+        format!(
+            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-ancestors {ancestor}; base-uri 'none'; form-action 'none'"
+        )
+    };
+    let mut resp = Response::from_data(data)
+        .with_status_code(status)
+        .with_header(header(b"Content-Type", mime.as_bytes()))
+        .with_header(header(b"Cache-Control", b"no-store"))
+        .with_header(header(b"Referrer-Policy", b"no-referrer"))
+        .with_header(header(b"Content-Security-Policy", csp.as_bytes()));
+    if desktop_frame.is_none() {
+        resp = resp.with_header(header(b"X-Frame-Options", b"DENY"));
+    }
+    if let Some([x, y]) = density {
+        let value = format!("{x},{y}");
+        resp = resp.with_header(header(b"X-AAW-Image-Density", value.as_bytes()));
+    }
+    let _ = req.respond(resp);
 }
 fn command_reads_draft(command: &Value) -> bool {
     matches!(
         command["op"].as_str(),
         Some(
             "get"
+                | "findText"
                 | "query"
                 | "dateFormats"
                 | "dateSettings"
@@ -5038,6 +5271,9 @@ fn command_reads_draft(command: &Value) -> bool {
                 | "draftConflictDetails"
                 | "fontFamilies"
                 | "previewAddedAnimations"
+                | "previewTableStyle"
+                | "previewTableBorders"
+                | "tableStyleGallery"
         )
     )
 }
@@ -6064,6 +6300,12 @@ fn main() -> Result<()> {
                     json!(opt(&args, "--text").context("缺少 --text，删除选区请传空字符串")?);
             }
             client(&args, payload)
+        }
+        Some("table-edit") => {
+            let edit: Value = serde_json::from_str(opt(&args, "--edit").context("缺少 --edit JSON")?)?;
+            client(&args, json!({"op":"tableLayout","path":args.get(1).context("需要表格路径")?,
+                "object":opt(&args,"--object"),"edit":edit,
+                "version":opt(&args,"--expect-version").context("缺少表格结构版本")?.parse::<u64>()?}))
         }
         Some("set") => {
             let version: u64 = opt(&args, "--expect-version")
@@ -7538,7 +7780,7 @@ fn main() -> Result<()> {
                     .rsplit('/')
                     .next()
                     .is_some_and(|part| part.starts_with("group["))
-            }) {
+            }) && !args.windows(2).any(|pair| pair[0] == "--prop" && pair[1].starts_with("effects=")) {
                 if let Some(name) = args
                     .windows(2)
                     .filter(|pair| pair[0] == "--prop")
@@ -7873,7 +8115,9 @@ fn main() -> Result<()> {
                     );
                     continue;
                 }
-                if pptx::chart::style::cli_property(&mut chart_style, k, v)? {
+                // 折线图与形状的线条属性同名。显式形状路径必须走描边解析器。
+                let shape_path = path.is_some_and(|p| p.rsplit('/').next().is_some_and(|s| s.starts_with("shape[")));
+                if !shape_path && pptx::chart::style::cli_property(&mut chart_style, k, v)? {
                     continue;
                 }
                 if chart.property(k, v)? {
@@ -7904,7 +8148,7 @@ fn main() -> Result<()> {
                     "placeholderFill" => serde_json::to_string(&placeholder_fill_property(v)?)?,
                     "x" | "y" | "width" | "height" => length_px(v)?.to_string(),
                     "text" | "color" | "headEnd" | "tailEnd" | "textAnchor" | "textOrientation"
-                    | "shapePreset" | "objectName" => v.into(),
+                    | "shapePreset" | "objectName" | "effects" => v.into(),
                     "rotation" => v.trim_end_matches("deg").into(),
                     "textRotation" => {
                         let degrees = v.trim_end_matches("deg").parse::<f64>()?;
@@ -8022,6 +8266,7 @@ fn main() -> Result<()> {
             client(&args, json!({"op":"set","changes":changes}))
         }
         None | Some("help" | "--help" | "-h") => {
+            println!("aaw-slides set /slide[N]/shape[M] --prop effects=<JSON> --expect-version effects_version --session 描述文件（shape 或 text 下的 shadow、reflection、glow、softEdge、format3d、rotation3d 和文字 fill、outline，长度 pt，角度 °，百分数 0–100，null 清除）");
             println!(
                 "aaw-slides get /theme 或 /slide[N]/theme --session 描述文件\naaw-slides set /theme --prop accent1=CC4422 --expect-version 主题版本 --session 描述文件"
             );
@@ -8182,7 +8427,7 @@ fn main() -> Result<()> {
                 "aaw-slides format 形状、单元格或段落路径 --start 起点 --end 终点 --prop 样式=值 --expect-version 文字版本 --session 描述文件（以 UTF-16 计，从 0 开始，右边界不计入）"
             );
             println!(
-                "aaw-slides set 范围 --find 文字 [--regex] [--replace 新文字] [--prop 样式=值] --expect-version 草稿版本 --session 描述文件"
+                "aaw-slides set 范围 --find 文字 [--regex | --whole-word] [--replace 新文字] [--prop 样式=值] --expect-version 草稿版本 --session 描述文件"
             );
             println!(
                 "aaw-slides add /slide[N]/shape[M][/paragraph[K]] --type run --after find:文字 --prop text=内容 --expect-version 文字版本 --session 描述文件（可用 --before 或 --prop regex=true）"
@@ -8258,7 +8503,7 @@ fn main() -> Result<()> {
                 "aaw-slides query 'slide[2] > table[1] > cell[text~=交付]' --session 描述文件\naaw-slides query 'slide[2] > chart[1] > series[name=计划]' --session 描述文件"
             );
             println!(
-                "aaw-slides create 新文件.pptx [--session 描述文件（打开新建草稿，保存时写入）]\naaw-slides inspect 文件\naaw-slides serve 文件 --session 描述文件 [--reference-dir 参考图目录]\naaw-slides query 选择器 --session 描述文件（slide、shape、textbox、table；例：slide[2] > shape[name~=Box][width>=1in]）\naaw-slides get [路径] --session 描述文件 [--object 对象标识]\n文字字号 size 以 px 返回，18 pt = 24 px。使用当前 paragraphs[].runs，未分段时使用 plainFlow.runs。\n路径示例：/slide[2]/shape[@name=TextBox 2]、/slide[1]/table[1]/cell[2,3]\naaw-slides set [对象路径] --session 描述文件 [--object 稳定标识] --expect-version 属性版本 --prop 属性=值（可重复）\n属性：text、color、x、y、width、height、rotation（单位为度，版本为 rotation_version）。长度支持 cm、mm、in、pt、px、emu，裸数字为 EMU。\naaw-slides apply --session 描述文件 --changes 批次.json"
+                "aaw-slides create 新文件.pptx [--session 描述文件（打开新建草稿，保存时写入）]\naaw-slides inspect 文件\naaw-slides serve 文件 --session 描述文件 [--reference-dir 参考图目录]\naaw-slides query 选择器 --session 描述文件（slide、shape、textbox、table；例：slide[2] > shape[name~=Box][width>=1in]）\naaw-slides get [路径] --session 描述文件 [--object 对象标识]\n文字字号 size 以 px 返回，18 pt = 24 px。使用当前 paragraphs[].runs，未分段时使用 plainFlow.runs。\n路径示例：/slide[2]/shape[@name=TextBox 2]、/slide[1]/table[1]/cell[2,3]\naaw-slides set [对象路径] --session 描述文件 [--object 稳定标识] --expect-version 属性版本 --prop 属性=值（可重复）\n属性：text、color、x、y、width、height、rotation（单位为度，版本为 rotation_version）。长度支持 cm、mm、in、pt、px、emu，裸数字为 EMU。\naaw-slides table-edit /slide[1]/table[1] --edit JSON --expect-version 表格结构版本 --session 描述文件（支持 batch、paste、divide、resizeColumn、resizeRow、move、themeRows、styleFlags、setBorders。setBorders 使用 area:[起始行,起始列,行数,列数]，从 1 起算；range:all/inside/horizontal/vertical/outside/top/right/bottom/left/diagonalDown/diagonalUp/none，可指定 color、widthPt、dash。mode 默认 paint 完整绘制，range 保留已有颜色并补线，color/width/dash 分别只改可见线的颜色/粗细/线型。例：--edit {{\"kind\":\"setBorders\",\"area\":[1,1,1,2],\"range\":\"all\",\"mode\":\"width\",\"widthPt\":2.25}}）\naaw-slides apply --session 描述文件 --changes 批次.json"
             );
             Ok(())
         }

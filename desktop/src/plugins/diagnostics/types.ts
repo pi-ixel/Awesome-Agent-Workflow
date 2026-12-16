@@ -1,5 +1,27 @@
-import type { AcpConnectionDiagnostic } from "../acpConnection/types.ts";
+import type { AgentRuntimeService } from "../agentRuntime/service.ts";
 import type { CaptureHealth } from "./capture/captureHealth.ts";
+
+/** 主窗口采集并交给独立诊断窗口的只读连接快照。 */
+export interface AcpConnectionDiagnostic {
+  readonly id: string;
+  readonly state: "initializing" | "ready" | "failed" | "closing";
+  readonly processHandle?: number;
+  readonly sessions: readonly {
+    readonly id: string;
+    readonly running: boolean;
+    readonly state: "ready" | "loading";
+    readonly project?: { readonly id: string; readonly path: string };
+  }[];
+  readonly probe: AcpProbeResult | null;
+}
+
+export interface AcpProbeResult {
+  readonly at: number;
+  readonly status:
+    "success" | "busy" | "unsupported" | "no-project" | "unavailable" | "error";
+  readonly durationMs?: number;
+  readonly message?: string;
+}
 
 export interface DiagnosticsStatus {
   now: number;
@@ -34,6 +56,9 @@ export interface DiagnosticsSnapshot {
   at: number;
   data: {
     connections?: readonly AcpConnectionDiagnostic[];
+    agentRuntimes?: ReturnType<
+      AgentRuntimeService["diagnostics"]
+    >;
     runtime: {
       diagnosticScope?: string;
       sessionId?: string | null;

@@ -23,9 +23,90 @@ use uuid::Uuid;
 const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 const PROTOCOL: &str = "2025-06-18";
 
-#[derive(Default)]
+// 受限的常规 MCP 以 stdio 启动，复用同一转发、权限和清单过滤逻辑。项目文件不保存代理令牌。
+pub fn run_managed_stdio() -> Result<()> {
+    let args = std::env::args().skip(2).collect::<Vec<_>>();
+    let [key, name, binding] = args.as_slice() else {
+        return Err(CHANGED.into());
+    };
+    let root = crate::storage_location::managed_mcp_data_dir()?;
+    let home = dirs::home_dir().ok_or("无法定位用户目录")?;
+    let directory = std::env::current_dir().map_err(io_error)?;
+    let upstream = managed::project::relay_config(
+        &root,
+        &home,
+        directory.to_str().ok_or(CHANGED)?,
+        key,
+        name,
+        binding,
+    )?;
+    let endpoint = Endpoint {
+        revoked: false.into(),
+        writable: true.into(),
+        generation: String::new(),
+        root,
+        agent: "codeagent".into(),
+        binding: binding.clone(),
+        upstream,
+        session: Mutex::new(Session::default()),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(io_error)?;
+    runtime.block_on(async {
+        let client = client(is_loopback(&endpoint.upstream.url))?;
+        let result = stdio_loop(&client, &endpoint, io::stdin().lock(), io::stdout().lock()).await;
+        let session = endpoint.session.lock().await;
+        if session.id.is_some() {
+            close_upstream(&client, &endpoint.upstream, &session).await;
+        }
+        result
+    })
+}
+
+async fn stdio_loop(
+    client: &reqwest::Client,
+    endpoint: &Endpoint,
+    mut input: impl io::BufRead,
+    mut output: impl Write,
+) -> Result<()> {
+    use io::BufRead;
+    loop {
+        let mut bytes = Vec::new();
+        let size = input
+            .by_ref()
+            .take((MAX_MESSAGE + 1) as u64)
+            .read_until(b'\n', &mut bytes)
+            .map_err(io_error)?;
+        if size == 0 {
+            return Ok(());
+        }
+        if size > MAX_MESSAGE {
+            return Err("MCP 请求超过大小上限".into());
+        }
+        let message: Value = serde_json::from_slice(&bytes).map_err(|_| "MCP 请求无效")?;
+        if message["jsonrpc"] != "2.0" || !message["method"].is_string() {
+            return Err("MCP 请求无效".into());
+        }
+        let id = message.get("id").cloned();
+        let reply = relay(client, endpoint, message).await;
+        if id.is_none() {
+            continue;
+        }
+        let response = match reply {
+            Ok(Some(value)) => value,
+            Ok(None) => rpc_error(id, "MCP 服务未返回响应"),
+            Err(error) => rpc_error(id, &error),
+        };
+        writeln!(output, "{response}").map_err(io_error)?;
+        output.flush().map_err(io_error)?;
+    }
+}
+
+#[derive(Default, Clone)]
 pub struct ProxyHost {
-    port: OnceCell<u16>,
+    port: Arc<OnceCell<u16>>,
     endpoints: Arc<RwLock<HashMap<String, Arc<Endpoint>>>>,
 }
 
@@ -34,6 +115,8 @@ struct Endpoint {
     root: PathBuf,
     agent: String,
     binding: String,
+    revoked: std::sync::atomic::AtomicBool,
+    writable: std::sync::atomic::AtomicBool,
     upstream: HttpConfig,
     session: Mutex<Session>,
 }
@@ -144,6 +227,8 @@ impl ProxyHost {
                     generation: generation.clone(),
                     root: root.clone(),
                     agent: agent.clone(),
+                    revoked: false.into(),
+                    writable: (!binding.starts_with("sdk:")).into(),
                     binding,
                     upstream: endpoint,
                     session: Mutex::new(Session::default()),
@@ -153,11 +238,31 @@ impl ProxyHost {
         Ok(())
     }
 
+    pub(super) fn enable_generation(&self, generation: &str) -> Result<()> {
+        for endpoint in self
+            .endpoints
+            .read()
+            .map_err(|_| "无法核对会话权限")?
+            .values()
+            .filter(|e| e.generation == generation)
+        {
+            endpoint
+                .writable
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        Ok(())
+    }
+
     pub fn retire(&self, generation: Option<&str>) {
         let removed = if let Ok(mut endpoints) = self.endpoints.write() {
             endpoints
                 .extract_if(|_, endpoint| generation.is_none_or(|id| endpoint.generation == id))
-                .map(|(_, endpoint)| endpoint)
+                .map(|(_, endpoint)| {
+                    endpoint
+                        .revoked
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    endpoint
+                })
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -288,6 +393,17 @@ async fn relay(
     })
     .await
     .map_err(|_| "无法读取 MCP 工具权限")??;
+    if endpoint.revoked.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("会话授权已撤销".into());
+    }
+    if !endpoint.writable.load(std::sync::atomic::Ordering::Acquire)
+        && !matches!(
+            method,
+            "initialize" | "notifications/initialized" | "tools/list" | "ping"
+        )
+    {
+        return Err("会话尚未获得工具调用权限".into());
+    }
     if method == "tools/call" {
         check_tool(&policy, &message)?;
     }
@@ -681,5 +797,36 @@ async fn proxy_checks_live_permissions_before_forwarding_cached_tool_calls() {
         request(call()).await.unwrap().status(),
         StatusCode::UNAUTHORIZED
     );
+    // V14、V15 同一套模拟服务通过 stdio 接入，已禁工具即使绕过清单也不能派发。
+    let mut resolved = managed::resolve(root.path(), "chrys", &[]).unwrap();
+    let stdio = Endpoint {
+        revoked: false.into(),
+        writable: true.into(),
+        generation: String::new(),
+        root: root.path().to_owned(),
+        agent: "chrys".into(),
+        binding: resolved.bindings.remove("tools").unwrap(),
+        upstream: resolved.servers.remove(0),
+        session: Mutex::new(Session::default()),
+    };
+    let messages = br#"{"jsonrpc":"2.0","id":1,"method":"initialize"}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write"}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read"}}
+"#;
+    let mut output = Vec::new();
+    stdio_loop(&client, &stdio, &messages[..], &mut output)
+        .await
+        .unwrap();
+    let replies = serde_json::Deserializer::from_slice(&output)
+        .into_iter::<Value>()
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(replies.len(), 4);
+    assert_eq!(replies[1]["result"]["tools"], json!([{"name":"read"}]));
+    assert!(replies[2].get("error").is_some());
+    assert!(replies[3].get("result").is_some());
+    assert_eq!(received.load(Ordering::SeqCst), 2);
     server.abort();
 }
