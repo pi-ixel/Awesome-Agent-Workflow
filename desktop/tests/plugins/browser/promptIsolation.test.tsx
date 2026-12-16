@@ -281,7 +281,7 @@ it("存在就绪浏览器标签页时，普通消息不再自动附加浏览器�
   expect(prompt).toEqual([{ type: "text", text: "再检查页面" }]);
 });
 
-it("新轮次确认没有浏览器空间后，不串行查询页面和工具状态；下一轮重新确认", async () => {
+it("新轮次无论是否已有浏览器空间，都不再串行查询页面和工具状态（#752）", async () => {
   const { project, host } = await fixture("empty");
   const path = "/browser-isolation";
   await project.sessions.openSession(path, { forceNew: true });
@@ -314,6 +314,7 @@ it("新轮次确认没有浏览器空间后，不串行查询页面和工具状�
     tabs: [],
   });
   expect(project.conversation.send(target, "新开浏览器")).toBe(true);
-  await vi.waitFor(() => expect(snapshot).toHaveBeenCalledWith(sessionId));
-  expect(registration).toHaveBeenCalledWith(sessionId);
+  await vi.waitFor(() => expect(store.getState().isAgentRunning).toBe(false));
+  expect(start).toHaveBeenCalledTimes(2);
+  for (const read of reads) expect(read).not.toHaveBeenCalled();
 });
