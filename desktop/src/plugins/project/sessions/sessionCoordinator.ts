@@ -2858,7 +2858,6 @@ export function createSessionCoordinator({
     let releaseBrowserApprovals = () => {};
     let isBrowserEndpointDisposed = false;
     const browserFailures = new Map<string, string>();
-    let emptyBrowserSession: string | undefined;
     async function browserOperation<T>(
       operation: string,
       perform: () => Promise<T>,
@@ -2996,14 +2995,11 @@ export function createSessionCoordinator({
               onCancel: (sessionId: string) =>
                 browser.cancelWork(sessionId).then(() => {}),
               onPromptStart: async (sessionId: string) => {
-                emptyBrowserSession = undefined;
-                const space = await browserOperation(
+                await browserOperation(
                   "准备浏览器轮次",
                   () => browser.beginWork(sessionId),
                   sessionId,
                 );
-                // 宿主明确返回空值说明本轮没有浏览器空间。失败返回 undefined，仍按原流程核验。
-                if (space === null) emptyBrowserSession = sessionId;
               },
               onPromptSettled: (sessionId: string) =>
                 browser.cancelWork(sessionId).then(() => {}),
@@ -3027,24 +3023,26 @@ export function createSessionCoordinator({
         // 本地会话无需每轮注入浏览器上下文（#752），仅远程项目按需补充远程 MCP 路径映射。
         onPromptContext: !isRemoteProjectPath(workspacePath)
           ? undefined
-          : async (_sessionId: string) => {
+          : () => {
               const paths = viewStore.getState().relatedProjects?.paths ?? [];
-              return paths.length
-                ? [
-                    {
-                      type: "text" as const,
-                      text:
-                        "本会话的远程项目与 MCP 工具对应关系：\n" +
-                        [workspacePath, ...paths]
-                          .map(
-                            (path, index) =>
-                              `${index === 0 ? "aaw-remote-project" : `aaw-remote-project-${index + 1}`} → ${parseRemoteProjectPath(path)?.remotePath ?? path}`,
-                          )
-                          .join("\n") +
-                        "\n远端路径的文件和命令操作请使用对应项目的 MCP 工具。",
-                    },
-                  ]
-                : [];
+              return Promise.resolve(
+                paths.length
+                  ? [
+                      {
+                        type: "text" as const,
+                        text:
+                          "本会话的远程项目与 MCP 工具对应关系：\n" +
+                          [workspacePath, ...paths]
+                            .map(
+                              (path, index) =>
+                                `${index === 0 ? "aaw-remote-project" : `aaw-remote-project-${index + 1}`} → ${parseRemoteProjectPath(path)?.remotePath ?? path}`,
+                            )
+                            .join("\n") +
+                          "\n远端路径的文件和命令操作请使用对应项目的 MCP 工具。",
+                      },
+                    ]
+                  : [],
+              );
             },
         project: { id: pathKey(workspacePath), path: workspacePath },
         onElicitation: (form, signal, scopeMethod) => {

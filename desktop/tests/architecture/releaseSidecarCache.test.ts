@@ -25,7 +25,11 @@ it("预热按命中情况构建 sidecar，校验缓存文件且不运行前端",
       join(root, "scripts/prepare-release-assets.mjs"),
     );
     // 用独立脚本记录真实子进程的参数和环境，不下载依赖或调用编译器。
-    for (const script of ["build-workflow-service", "fetch-ops-sidecar"]) {
+    for (const script of [
+      "build-workflow-service",
+      "fetch-ops-sidecar",
+      "fetch-agent-browser",
+    ]) {
       writeFileSync(
         join(root, `scripts/${script}.mjs`),
         `console.log("${script}", process.argv.slice(2).join(" "), process.env.CARGO_PROFILE_RELEASE_OPT_LEVEL);`,

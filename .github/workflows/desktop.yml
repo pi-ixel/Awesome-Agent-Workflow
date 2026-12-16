@@ -633,13 +633,14 @@ jobs:
           $stem = "AAW-Desktop-$env:DESKTOP_VERSION-windows-x64"
           Copy-Item -LiteralPath $installers[0].FullName -Destination "$output/$stem-setup.exe"
           $portable = Join-Path $env:RUNNER_TEMP 'aaw-desktop-portable'
-          New-Item -ItemType Directory -Path "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation" -Force | Out-Null
+          New-Item -ItemType Directory -Path "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation", "$portable/agent-browser" -Force | Out-Null
           Copy-Item -LiteralPath "$release/desktop.exe" -Destination "$portable/desktop.exe"
           Get-ChildItem -LiteralPath 'workflow-engine-rs/dist' | Copy-Item -Destination "$portable/workflow-engine" -Recurse
           Copy-Item -LiteralPath 'ops-sidecar/dist/ops-sidecar.exe' -Destination "$portable/ops-sidecar/ops-sidecar.exe"
           Copy-Item -LiteralPath 'prototypes/presentation/dist/aaw-slides.exe' -Destination "$portable/presentation/aaw-slides.exe"
+          Copy-Item -LiteralPath 'agent-browser/dist/agent-browser.exe' -Destination "$portable/agent-browser/agent-browser.exe"
           "NSIS installer: $($installers[0].Length) bytes" >> $env:GITHUB_STEP_SUMMARY
-          Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation" -DestinationPath "$output/$stem-portable.zip"
+          Compress-Archive -LiteralPath "$portable/desktop.exe", "$portable/workflow-engine", "$portable/ops-sidecar", "$portable/presentation", "$portable/agent-browser" -DestinationPath "$output/$stem-portable.zip"
           ./scripts/test-package-contents.ps1 -Installer "$output/$stem-setup.exe" -Portable "$output/$stem-portable.zip" -Frontend dist -OpsSidecar ops-sidecar/dist/ops-sidecar.exe -SlidesBinary prototypes/presentation/dist/aaw-slides.exe
           $checksums = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
