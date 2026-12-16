@@ -2327,6 +2327,12 @@
       isolation: isolate;
     }
     /* 排版只使用文稿尺寸。容器决定显示倍率，不能让倍率参与断行。 */
+    /* 旧版 WebView2 在 atan2 中会把 100cqw 当成 100px。先解析为实际长度。 */
+    @property --view-width {
+      syntax: "<length>";
+      inherits: false;
+      initial-value: 0px;
+    }
     @property --view-scale {
       syntax: "<number>";
       inherits: true;
@@ -2346,7 +2352,8 @@
       inset: 0 auto auto 0;
       width: var(--page-width);
       /* 先在页面上求值，避免子元素的 cqw 改用页面自身作为参照。 */
-      --view-scale: tan(atan2(100cqw, var(--page-width)));
+      --view-width: 100cqw;
+      --view-scale: tan(atan2(var(--view-width), var(--page-width)));
       scale: var(--view-scale);
       transform-origin: top left;
     }
@@ -2405,7 +2412,8 @@
       overflow: hidden;
       width: var(--page-width);
       aspect-ratio: var(--slide-ratio);
-      scale: tan(atan2(min(100cqw, 100cqh * var(--slide-ratio)), var(--page-width)));
+      --view-width: min(100cqw, 100cqh * var(--slide-ratio));
+      scale: tan(atan2(var(--view-width), var(--page-width)));
       background: #000;
     }
     #slideshowFrame > .sheet {

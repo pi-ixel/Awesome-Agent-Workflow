@@ -142,6 +142,13 @@ it("缩放使用文稿原始尺寸，不得在拖动结束后重新排版", () =
   expect(editor).toMatch(
     /#slideshowFrame\s*\{[^}]*width: var\(--page-width\);[^}]*scale:/,
   );
+  // Chromium 131 直接在 atan2 中使用容器单位会把 100cqw 误算成 100px。
+  expect(editor).toMatch(/@property --view-width\s*\{[^}]*syntax: "<length>"/);
+  for (const selector of [":is(#canvas, .thumb) > .sheet", "#slideshowFrame"]) {
+    const rule = editor.split(selector + " {")[1]?.split("}")[0];
+    expect(rule).toMatch(/--view-width:[^;]*100cqw/);
+    expect(rule).toContain("atan2(var(--view-width), var(--page-width))");
+  }
   const resize = editor
     .split("function setLivePaneResize(active) {")[1]
     ?.split("}")[0];
@@ -151,6 +158,9 @@ it("缩放使用文稿原始尺寸，不得在拖动结束后重新排版", () =
   for (const required of [
     "getPointAtLength",
     "range.getBoundingClientRect",
+    "checkCanvasFit();",
+    "缩略图实际宽度",
+    "放映适应窗口",
     "startShow(",
     "setLivePaneResize(true)",
     "setLivePaneResize(false)",
