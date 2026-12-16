@@ -32,7 +32,6 @@ export type ColumnResizerProps = Sizing & {
   readonly readBounds?: () => SizeBounds;
   readonly paneRef?: RefObject<HTMLElement | null>;
   readonly onCommitWidth?: (width: number) => void;
-  readonly previewMode?: "guide";
   readonly onDraggingChange?: (dragging: boolean) => void;
   readonly onReset?: () => void;
   readonly cancelBehavior?: "commit" | "revert";
@@ -90,7 +89,6 @@ export function ColumnResizer(props: ColumnResizerProps) {
   } = props;
   const vertical = axis === "y";
   const divider = useRef<HTMLDivElement>(null);
-  const guide = useRef<HTMLSpanElement>(null);
   const current = useRef(props);
   const stopDrag = useRef<(() => void) | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -127,21 +125,16 @@ export function ColumnResizer(props: ColumnResizerProps) {
     const offset = (event: PointerEvent) =>
       vertical ? event.clientY : event.clientX;
     const origin = offset(event.nativeEvent);
-    const initial = readWidth(props);
-    const movingGuide = props.previewMode === "guide" ? guide.current : null;
+    const range = bounds(props);
+    const initial = clampWidth(readWidth(props), range.min, range.max);
     const direction = growDirection === "end" ? 1 : -1;
     let width = initial;
     let resized = false;
     // 拦截拖动产生的选区，避免切换整个文档的 user-select 样式。
     const preventSelection = (event: Event) => event.preventDefault();
-    const apply = (next: number, preview = false) => {
-      if (movingGuide && preview) {
-        const delta = (next - initial) * direction;
-        movingGuide.style.transform = `translate${vertical ? "Y" : "X"}(${delta}px)`;
-      } else {
-        previewWidth(current.current, next);
-      }
-      syncRange(handle, current.current, next);
+    const apply = (next: number) => {
+      previewWidth(current.current, next);
+      handle.setAttribute("aria-valuenow", String(next));
     };
     const measure = (event: PointerEvent) => {
       const { min, max } = bounds(current.current);
@@ -154,7 +147,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
       if (next === width) return;
       width = next;
       resized = true;
-      frame.schedule(() => apply(width, true));
+      frame.schedule(() => apply(width));
     };
     const detach = () => {
       window.removeEventListener("pointermove", move);
@@ -164,7 +157,6 @@ export function ColumnResizer(props: ColumnResizerProps) {
       handle.removeEventListener("lostpointercapture", lost);
       document.removeEventListener("selectstart", preventSelection, true);
       frame.cancel();
-      if (movingGuide) movingGuide.style.transform = "";
       stopDrag.current = null;
     };
     const finish = () => {
@@ -191,10 +183,7 @@ export function ColumnResizer(props: ColumnResizerProps) {
         return;
       }
       detach();
-      if (resized) {
-        if (movingGuide) syncRange(handle, current.current, initial);
-        else apply(initial);
-      }
+      if (resized) apply(initial);
       setDragging(false);
       current.current.onDraggingChange?.(false);
     };
@@ -242,7 +231,10 @@ export function ColumnResizer(props: ColumnResizerProps) {
       data-hint={hint}
       data-resizing={dragging || undefined}
       onPointerDown={start}
-      onDoubleClick={props.onReset ?? (() => commit(props.defaultWidthPx))}
+      onDoubleClick={props.onReset ?? (() => {
+        const { min, max } = bounds(props);
+        commit(clampWidth(props.defaultWidthPx, min, max));
+      })}
       onKeyDown={(event) => {
         const decrease = vertical ? "ArrowUp" : "ArrowLeft";
         const increase = vertical ? "ArrowDown" : "ArrowRight";
@@ -267,7 +259,6 @@ export function ColumnResizer(props: ColumnResizerProps) {
       className={`group flex shrink-0 touch-none items-stretch outline-none ${position} ${vertical ? "cursor-ns-resize" : "cursor-ew-resize"}`}
     >
       <span
-        ref={guide}
         aria-hidden={true}
         className={`pointer-events-none absolute rounded-pill bg-focus-ring opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100 group-data-[resizing=true]:opacity-100 ${indicator}`}
       />

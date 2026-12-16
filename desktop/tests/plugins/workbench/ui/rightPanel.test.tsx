@@ -150,20 +150,15 @@ describe("项目右栏", () => {
       fireEvent.pointerDown(divider, { button: 0, clientX: 900 });
       fireEvent.pointerMove(divider, { clientX: 1100 });
       await waitFor(() => expect(divider).toHaveAttribute("aria-valuenow", "340"));
-      expect(divider.querySelector("[aria-hidden]")).toHaveStyle({
-        transform: "translateX(200px)",
-      });
-      expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
-        width: "540px",
-      });
+      const workspace = divider.closest("[data-panel-dragging]");
+      expect(workspace).toHaveStyle({ gridTemplateColumns: "minmax(0, 1fr) 340px" });
+      expect(workspace).toHaveAttribute("data-right-dragging", "true");
       fireEvent.pointerUp(divider, { clientX: 1100 });
       expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
         width: "340px",
       });
-      expect(divider.querySelector("[aria-hidden]")).not.toHaveAttribute(
-        "style",
-        expect.stringContaining("translateX"),
-      );
+      expect(workspace).not.toHaveAttribute("data-right-dragging");
+      expect(workspace).not.toHaveStyle({ gridTemplateColumns: "minmax(0, 1fr) 340px" });
       act(() => useRightPanelStore.getState().tool("D:/a", "files"));
       expect(screen.getByLabelText("项目右侧工具栏")).toHaveStyle({
         width: "340px",

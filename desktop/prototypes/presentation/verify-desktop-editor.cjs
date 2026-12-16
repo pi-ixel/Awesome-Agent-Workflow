@@ -1563,9 +1563,12 @@ async function main() {
         }
       },offscreenText);
       assert.equal(await last.locator(".sheet, canvas").count(),0);
+      await neighbor.waitFor({ state: "detached" });
       assert.ok(await first.evaluate((node) => node === globalThis.previousFirstThumbnail));
       await last.scrollIntoViewIfNeeded();
       await last.locator(":scope > canvas").waitFor();
+      assert.ok(await neighbor.evaluate((node) => node === globalThis.previousNeighbor),
+        "重新进入视口的未修改页应直接复用离屏位图");
       await last.click();
       await last.getByText(offscreenText, { exact: true }).waitFor();
       assert.notEqual(digest(), initial);

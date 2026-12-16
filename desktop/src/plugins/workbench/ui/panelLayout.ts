@@ -12,3 +12,8 @@ export function resolvePanelLayout(
   );
   return { width, maximum, overlay: available < PANEL_MIN_PX + CHAT_MIN_PX };
 }
+
+/** 主区保持双栏时，只有聊天和工具栏都到最小宽度，才限制左栏。 */
+export function sidebarDragMaximum(maximum: number, current: number, workspace: number) {
+  return Math.min(maximum, Math.max(current, Math.floor(current + workspace - PANEL_MIN_PX - CHAT_MIN_PX)));
+}

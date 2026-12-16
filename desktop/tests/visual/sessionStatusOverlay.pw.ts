@@ -517,7 +517,7 @@ test("浅色消息编辑区有稳定的白底细边，聚焦时不出现额外�
   }
 });
 
-test("拖动只移动右栏分隔线，提交宽度后保留长会话的阅读点和贴底状态", async ({ page }) => {
+test("拖动右栏实时重排，保留长会话的阅读点和贴底状态", async ({ page }) => {
   await page.setViewportSize({ width: 1740, height: 920 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&long-navigation");
@@ -525,7 +525,6 @@ test("拖动只移动右栏分隔线，提交宽度后保留长会话的阅读�
   const messages = page.getByRole("log", { name: "消息流" });
   const divider = page.getByRole("separator", { name: "调整右栏宽度" });
   const panel = page.getByRole("complementary", { name: "项目右侧工具栏" });
-  const guide = divider.locator("[aria-hidden]");
   const backToBottom = page.getByRole("button", { name: "回到底部" });
   await expect(messages.locator("[data-item-id]")).toHaveCount(150);
   await messages.hover({ position: { x: 120, y: 150 } });
@@ -551,11 +550,12 @@ test("拖动只移动右栏分隔线，提交宽度后保留长会话的阅读�
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x - 160, y, { steps: 8 });
-  await expect(guide).toHaveCSS("transform", "matrix(1, 0, 0, 1, -160, 0)");
-  expect(await layout()).toEqual(original);
-  expect(await panel.evaluate((pane) => pane.clientWidth)).toBe(paneWidth);
+  await expect.poll(() => panel.evaluate((pane) => pane.clientWidth)).toBe(paneWidth + 160);
+  const held = await layout();
+  expect(held.width).toBe(original.width - 160);
+  expect(held.id).toBe(original.id);
   await page.mouse.up();
-  await expect(guide).toHaveCSS("transform", "none");
+  await expect.poll(layout).toEqual(held);
   await expect.poll(() => panel.evaluate((pane) => pane.clientWidth)).toBe(paneWidth + 160);
   await expect.poll(async () => (await layout()).id).toBe(original.id);
   expect(Math.abs((await layout()).offset - original.offset)).toBeLessThan(2);

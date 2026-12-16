@@ -30,7 +30,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/prompt": {
       let reply = text;
       if (process.argv.includes("--resize-feed")) {
-        reply = Array.from({ length: 30 }, (_, i) =>
+        reply = Array.from({ length: process.argv.includes("multi") ? 5 : 30 }, (_, i) =>
           `### 验收步骤 ${i + 1}\n\n检查演示文稿在宽窄布局中的缩略图、属性面板与工具栏，以及信息流滚动位置。\n\n- 比对保存后的字号与页面尺寸\n- 核对文件路径与稳定对象标识\n\n\`\`\`text\nrequestResize --width ${600 + i * 10}\n\`\`\``,
         ).join("\n\n") + "\n\n验收信息流完成";
       }
@@ -64,6 +64,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } },
         },
       });
+      if (process.argv.includes("--resize-feed") && process.argv.includes("stream")) {
+        let chunk = 0;
+        const timer = setInterval(() => {
+          send({ method: "session/update", params: { sessionId: params.sessionId, update: {
+            sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n\n正在生成第 " + ++chunk + " 段验收记录。" },
+          } } });
+          if (chunk === 120) {
+            clearInterval(timer);
+            send({ id, result: { stopReason: "end_turn" } });
+          }
+        }, 250);
+        timer.unref();
+        break;
+      }
       send({ id, result: { stopReason: "end_turn" } });
       break;
     }

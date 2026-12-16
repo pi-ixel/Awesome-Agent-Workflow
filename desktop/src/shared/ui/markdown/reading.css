@@ -70,6 +70,18 @@
   border: 1px solid var(--color-line);
 }
 
+/* 长回复只跳过远离视口的标题和短列表，正文仍随栏宽换行。
+   auto 记住已显示块的实际高度，保留列表标记和标题锚点的绘制空间。 */
+.conversation-scroll .markdown-reading > div > :is(h1, h2, h3, h4, h5, h6),
+.conversation-scroll .markdown-reading > div > :is(ul, ol):not(:has(ul, ol, li:nth-child(5), pre, table, img)) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1lh;
+  overflow-clip-margin: 1em;
+}
+.conversation-scroll .markdown-reading > div > :is(ul, ol) {
+  contain-intrinsic-block-size: auto 2lh;
+}
+
 /* 文件标记整体随字号缩放，和正文共用行高空间。 */
 .markdown-reading .markdown-reply-file {
   display: inline-flex;

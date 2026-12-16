@@ -30,7 +30,7 @@
   <style>
     :root {
       color-scheme: light;
-      container: editor-pane / inline-size;
+      /* 编辑器有独立视口。整窗断点只在越过阈值时更新，避免每帧重算根容器的后代。 */
       --editor-viewport-width: 100vw;
       --editor-base: #f5f5f6;
       --editor-panel: #fff;
@@ -2094,8 +2094,8 @@
       background: transparent;
     }
     main[data-desktop-editor] #zoomOptions:hover { background: var(--editor-hover); }
-    main[data-desktop-editor] #canvasZoom { width: clamp(42px, 8cqw, 92px); min-width: 36px; }
-    @container editor-pane (max-width: 400px) {
+    main[data-desktop-editor] #canvasZoom { width: clamp(42px, 8vw, 92px); min-width: 36px; }
+    @media (max-width: 400px) {
       main[data-desktop-editor] > .editor-footer { gap: 4px; padding-inline: 4px; }
       .editor-footer :is(.footer-pages, .footer-view):not([hidden]) { gap: 2px; }
       .footer-pages { flex: 0 1 auto; }
@@ -2285,7 +2285,7 @@
     #fitCanvas {
       grid-column: 1 / -1;
     }
-    @container (max-width: 320px) {
+    @media (max-width: 320px) {
       #canvasZoom {
         display: none;
       }
@@ -2330,9 +2330,10 @@
       inherits: false;
       initial-value: 0px;
     }
+    /* 普通页面只改变合成倍率，避免每帧把新倍率传给每个图文节点。 */
     @property --view-scale {
       syntax: "<number>";
-      inherits: true;
+      inherits: false;
       initial-value: 1;
     }
     #canvas, .thumb:has(> .sheet) {
@@ -2357,16 +2358,17 @@
     #canvas:is([data-live-resize], [data-zooming]) > .sheet {
       will-change: transform;
     }
-    #canvas .sheet {
-      --screen-px: calc(1px / max(.001, var(--view-scale)));
+    #canvas .sheet:has(.shape.selected, [data-connector]:not([hidden]), .custom-point-handle, [data-table-frame]) {
+      --control-scale: max(.001, var(--view-scale));
+      --screen-px: calc(1px / var(--control-scale));
     }
     #canvas :is(.grip, .connector-handle, .custom-point-handle) {
       transform-origin: top left;
-      scale: calc(1 / max(.001, var(--view-scale)));
+      scale: calc(1 / var(--control-scale));
     }
     #canvas .transform-controls .rotate { top: calc(-26 * var(--screen-px)); }
     #canvas [data-table-frame] :is([data-grip], .table-insert-handle) {
-      scale: calc(1 / max(.001, var(--view-scale)));
+      scale: calc(1 / var(--control-scale));
     }
     /* outline-width 会先取整为设备像素，放大后选框容易粗到遮挡内容。 */
     #canvas .transform-controls {
@@ -3141,10 +3143,14 @@
       font-weight: 600;
     }
     #pages {
-      padding: 7px 14px;
+      /* 窄栏也给缩略图留出可读的宽度，避免左右留白挤掉一半画面。 */
+      padding: 7px min(14px, 8%);
     }
     .thumb {
       position: relative;
+      /* 按钮的宽高已由栏宽和文稿比例决定，页码和预览不参与外层尺寸计算。 */
+      contain: strict;
+      content-visibility: auto;
       width: 100%;
       display: block;
       overflow: hidden;
@@ -3237,7 +3243,7 @@
         calc(90px + (var(--editor-viewport-width) - 900px) * 0.5211)
       ), 288px);
     }
-    @container editor-pane (max-width: 900px) {
+    @media (max-width: 900px) {
       .layout {
         --slide-list-width: 90px;
         --inspector-width: 205px;
@@ -3261,7 +3267,7 @@
         );
       }
     }
-    @container editor-pane (max-width: 630px) {
+    @media (max-width: 630px) {
       .layout {
         grid-template-columns: var(--collapsed-slide-list-width, 68px) minmax(0, 1fr);
         overflow: auto;
@@ -27909,10 +27915,10 @@
         const line = mark(marks.lines, lineCount++, "line");
         const value = Number(((index / divisions) * step).toFixed(1));
         if (line.dataset.rulerValue !== String(value)) line.dataset.rulerValue = String(value);
-        line.x1.baseVal.value = horizontal ? position : start;
-        line.x2.baseVal.value = horizontal ? position : edge;
-        line.y1.baseVal.value = horizontal ? start : position;
-        line.y2.baseVal.value = horizontal ? edge : position;
+        line.setAttribute("x1", horizontal ? position : start);
+        line.setAttribute("x2", horizontal ? position : edge);
+        line.setAttribute("y1", horizontal ? start : position);
+        line.setAttribute("y2", horizontal ? edge : position);
         const text = String(Math.abs(value));
         if (horizontal ? position + 3 + text.length * 6 > length : position + 5 > length) continue;
         const label = mark(marks.labels, labelCount++, "text");
@@ -27974,21 +27980,25 @@
     function refreshCanvasZoomControls(zoom = shownCanvasZoom()) {
       const fit = manualCanvasZoom === null;
       if (zoom === lastZoom && fit === lastFit) return;
+      const fitChanged = lastFit !== fit;
       lastZoom = zoom;
       lastFit = fit;
       zoomRange.value = clampCanvasZoom(zoom);
       updateRangeProgress(zoomRange);
       zoomRange.setAttribute("aria-valuetext", fit ? `适合窗口，${zoom}%` : `${zoom}%`);
       zoomOptions.textContent = `${zoom}%`;
-      zoomOptions.toggleAttribute("data-fit", fit);
       zoomOptions.setAttribute("aria-label", `缩放选项，${zoom}%`);
-      $("fitCanvas").setAttribute("aria-pressed", String(fit));
-      $("footerFitCanvas").setAttribute("aria-pressed", String(fit));
-      for (const preset of zoomPresets) {
-        preset.setAttribute("aria-pressed", String(!fit && zoom === Number(preset.dataset.zoomPreset)));
+      if (fitChanged) {
+        zoomOptions.toggleAttribute("data-fit", fit);
+        $("fitCanvas").setAttribute("aria-pressed", String(fit));
+        $("footerFitCanvas").setAttribute("aria-pressed", String(fit));
       }
-      $("zoomOut").disabled = zoom <= minCanvasZoom;
-      $("zoomIn").disabled = zoom >= maxCanvasZoom;
+      if (fitChanged || !fit) {
+        for (const preset of zoomPresets)
+          preset.setAttribute("aria-pressed", String(!fit && zoom === Number(preset.dataset.zoomPreset)));
+      }
+      if ($("zoomOut").disabled !== (zoom <= minCanvasZoom)) $("zoomOut").disabled = zoom <= minCanvasZoom;
+      if ($("zoomIn").disabled !== (zoom >= maxCanvasZoom)) $("zoomIn").disabled = zoom >= maxCanvasZoom;
     }
     function updateCanvasZoom() {
       const workspace = $("canvases");
@@ -33836,8 +33846,10 @@
       .querySelector("[data-current-tool-group]").closest(".toolbar-row");
     function updateToolScroll() {
       const row = selectedToolRow();
-      $("previousTools").disabled = row.scrollLeft < 1;
-      $("nextTools").disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
+      const atStart = row.scrollLeft < 1;
+      const atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
+      if ($("previousTools").disabled !== atStart) $("previousTools").disabled = atStart;
+      if ($("nextTools").disabled !== atEnd) $("nextTools").disabled = atEnd;
     }
     for (const button of toolCategories) {
       button.onclick = () => {
