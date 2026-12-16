@@ -2,6 +2,47 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { PresentationEditor } from "../../../src/plugins/office/ui/PresentationEditor.tsx";
 
+it("轻拖与松手只同步拖动状态，保留同一个文稿视口", async () => {
+  const origin = "http://127.0.0.1:8134";
+  const host = {
+    open: vi
+      .fn()
+      .mockResolvedValue({ url: origin, lease: "drag", readOnly: false }),
+    release: vi.fn().mockResolvedValue(undefined),
+    readClipboardText: vi.fn(),
+    chooseCopyPath: vi.fn(),
+  };
+  const { container, unmount } = render(
+    <div data-panel-dragging="false">
+      <PresentationEditor
+        host={host}
+        path="drag.pptx"
+        isActive
+        append={() => false}
+      />
+    </div>,
+  );
+  const workspace = container.firstElementChild!;
+  const frame = await screen.findByLabelText<HTMLIFrameElement>("drag.pptx");
+  const post = vi
+    .spyOn(frame.contentWindow!, "postMessage")
+    .mockImplementation(() => {});
+  for (const active of [true, false, true, false]) {
+    workspace.setAttribute("data-panel-dragging", String(active));
+    await waitFor(() =>
+      expect(post).toHaveBeenLastCalledWith(
+        { kind: "aaw:presentation:pane-resize", active },
+        origin,
+      ),
+    );
+    expect(frame.style.width).toBe("");
+    expect(screen.getByLabelText("drag.pptx")).toBe(frame);
+  }
+  expect(host.open).toHaveBeenCalledOnce();
+  expect(host.release).not.toHaveBeenCalled();
+  unmount();
+});
+
 it("首次加载与宿主换肤都向同一只读预览发送主题", async () => {
   const root = document.documentElement;
   const origin = "http://127.0.0.1:8123";

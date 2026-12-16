@@ -6,6 +6,40 @@ const { checkPerformance } = createRequire(import.meta.url)(
   "../../prototypes/presentation/verify-history-perf.cjs",
 ) as { checkPerformance: (metrics: Record<string, number | number[]>) => void };
 
+it("拖动直接改变编辑器视口，跨进程合成帧必须通过位置门禁", () => {
+  const root = "prototypes/presentation/";
+  const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");
+  const panel = readFileSync("src/plugins/office/ui/PresentationEditor.tsx", "utf8");
+  const editor = readFileSync(root + "src/editor.html", "utf8");
+  const harness = readFileSync(root + "verify-divider-stability.cjs", "utf8");
+  const drag = readFileSync(root + "verify-divider.cjs", "utf8");
+  expect(panel).not.toMatch(/pinnedWidth|\.style\.width\s*=/);
+  expect(editor).not.toMatch(/--pane-width|root\.style\.width\s*=\s*data\.width/);
+  expect(editor).toContain("setLivePaneResize(data.active)");
+  expect(drag).toContain("iframe.style.width");
+  expect(drag).not.toContain("clipPath");
+  expect(runner).toContain('"--divider-stability"');
+  expect(readFileSync(root + "verify-native-presentation.cjs", "utf8")).toContain(
+    'require("./verify-divider-stability.cjs").checkRail(main, iframe)',
+  );
+  for (const step of [
+    "调整右栏宽度", "Emulation.setCPUThrottlingRate", "Page.screencastFrame",
+    "page.mouse.down()", "page.mouse.up()", "checkPositions(positions, left, right);",
+  ]) expect(harness).toContain(step);
+
+  const { checkPositions } = createRequire(import.meta.url)(
+    "../../prototypes/presentation/verify-divider-stability.cjs",
+  ) as { checkPositions: (samples: number[], left: number, right: number) => void };
+  const ok = [704, 703, 704, 702, 704, 701, 704, 704];
+  expect(() => checkPositions(ok, 701, 704)).not.toThrow();
+  for (const samples of [[], [704], Array<number>(12).fill(704)]) {
+    expect(() => checkPositions(samples, 701, 704)).toThrow();
+  }
+  for (const bad of [-1, NaN, 699, 706, 1094]) {
+    expect(() => checkPositions([...ok, bad, ...ok], 701, 704)).toThrow();
+  }
+});
+
 it("分隔栏门禁覆盖短稿、长稿和浏览全稿后，两侧必须持续重排", () => {
   const root = "prototypes/presentation/";
   const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");

@@ -70,13 +70,20 @@ async function main() {
         });
       </script>`);
   });
-  host.listen(0, "127.0.0.1");
-  await once(host, "listening");
-  const origin = `http://127.0.0.1:${host.address().port}`;
+  const stability = mode === "--divider-stability";
+  const vite = stability ? await require("./verify-divider-stability.cjs").startHost(work) : null;
+  if (!vite) {
+    host.listen(0, "127.0.0.1");
+    await once(host, "listening");
+  }
+  const origin = vite
+    ? `http://localhost:${vite.httpServer.address().port}`
+    : `http://127.0.0.1:${host.address().port}`;
   const session = path.join(work, "session.json");
   // 与 Desktop 一致，先加载宿主。点击前不启动文稿服务、不加载编辑器。
   const launchBrowser = () => chromium.launch({
     headless: true,
+    ...(stability ? { args: ["--site-per-process", "--host-resolver-rules=MAP localhost 127.0.0.1"] } : {}),
     ...(executablePath ? { executablePath } : {}),
   });
   let browser = historyPerf ? await launchBrowser() : null;
@@ -124,6 +131,11 @@ async function main() {
     const serviceMs = Math.round(performance.now() - serviceStartedAt);
     browser ??= await launchBrowser();
     const page = prepared ?? await browser.newPage({ viewport });
+    if (stability) {
+      await require("./verify-divider-stability.cjs").verifyStability(page, origin, editorUrl);
+      assert.equal(digest(), initial);
+      return;
+    }
     const requestedMedia = new Set();
     const openingCommands = [];
     if (mode === "--open-perf") {
@@ -1734,8 +1746,9 @@ async function main() {
   } finally {
     await browser?.close();
     child.kill();
-    host.close();
-    if (historyPerf || mode === "--divider-perf") {
+    if (host.listening) host.close();
+    await vite?.close();
+    if (historyPerf || mode === "--divider-perf" || stability) {
       if (child.exitCode === null && child.signalCode === null) await once(child, "exit");
       fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 });
     }

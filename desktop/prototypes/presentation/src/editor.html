@@ -31,9 +31,7 @@
     :root {
       color-scheme: light;
       container: editor-pane / inline-size;
-      margin-inline-start: auto;
       --editor-viewport-width: 100vw;
-      --editor-viewport-start: calc(100vw - var(--editor-viewport-width));
       --editor-base: #f5f5f6;
       --editor-panel: #fff;
       --editor-sidebar: #fafafa;
@@ -58,10 +56,6 @@
     }
     * {
       box-sizing: border-box;
-    }
-    /* 拖动时只改根元素的实际宽度，避免每帧改继承变量使整棵文稿失效。 */
-    :root[data-pane-resize] {
-      --editor-viewport-width: 100cqw;
     }
     body {
       margin: 0;
@@ -1512,7 +1506,7 @@
     #selectionNoteError { color: var(--editor-danger); margin: 4px 0; }
     .toolbar-menu {
       position: fixed;
-      inset: var(--menu-top, auto) auto var(--menu-bottom, auto) clamp(calc(var(--editor-viewport-start) + 8px), var(--menu-left), 100vw - var(--menu-width) - 8px);
+      inset: var(--menu-top, auto) auto var(--menu-bottom, auto) clamp(8px, var(--menu-left), 100vw - var(--menu-width) - 8px);
       margin: 0;
       --menu-width: min(280px, var(--editor-viewport-width) - 16px);
       width: var(--menu-width);
@@ -5215,17 +5209,8 @@
       window.addEventListener("message", (event) => {
         const data = event.data;
         if (event.source !== parent || event.origin !== desktopOrigin) return;
-        if (data?.kind === "aaw:presentation:pane-resize" && Number.isFinite(data.width) &&
-            data.width >= 0 && data.width <= innerWidth) {
-          const root = document.documentElement;
-          root.toggleAttribute("data-pane-resize", data.width > 0);
-          if (data.width > 0) {
-            setLivePaneResize(true);
-            root.style.width = data.width + "px";
-          } else {
-            root.style.removeProperty("width");
-            setLivePaneResize(false);
-          }
+        if (data?.kind === "aaw:presentation:pane-resize" && typeof data.active === "boolean") {
+          setLivePaneResize(data.active);
           return;
         }
         if (data?.kind !== "aaw:presentation:appearance" ||

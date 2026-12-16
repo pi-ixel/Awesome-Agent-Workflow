@@ -41,15 +41,14 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
   } while (types.size !== previousSize);
   const ids = [...types.keys()];
   const command = `
-    $processes = foreach ($processId in ${ids.join(",")}) {
-      try { [Diagnostics.Process]::GetProcessById($processId) } catch {}
-    }
+    $ids = @(${ids.join(",")})
     while ($true) {
-      $values = foreach ($process in $processes) {
+      # 使用同一份进程快照，避免逐个 Refresh 在高负载下反复枚举系统进程。
+      $values = foreach ($process in [Diagnostics.Process]::GetProcesses()) {
         try {
-          $process.Refresh()
+          if ($process.Id -notin $ids) { continue }
           "$($process.Id),$($process.TotalProcessorTime.TotalMilliseconds),$($process.PrivateMemorySize64)"
-        } catch {}
+        } catch {} finally { $process.Dispose() }
       }
       [Console]::WriteLine(([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString() + "|" + ($values -join "|")))
       [Threading.Thread]::Sleep(75)
@@ -101,8 +100,7 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
         const sample = { frames: [], active: true, minWidth: Infinity, maxWidth: 0 };
         window.dragPerf = sample;
         sample.observer = new ResizeObserver(([entry]) => {
-          // 外层视口固定时，行程按编辑器已应用的面板宽度记录。
-          if (!document.documentElement.style.getPropertyValue("--pane-width")) return;
+          // 编辑器根元素与真实面板同宽，直接测量视口行程。
           const { width } = entry.contentRect;
           sample.minWidth = Math.min(sample.minWidth, width);
           sample.maxWidth = Math.max(sample.maxWidth, width);
