@@ -148,7 +148,7 @@ export function lookNote(
     `这件事在「${environment.label}」里做，用户给这个环境定的默认处理是「${stanceLabel(stance)}」：${stanceRules[stance]}`,
     ...(allowed.length
       ? [
-          `用户授权你自己定的几类事，属于这些的可以自己定，basis 写「许可：」加那一类，并把 ID 填进 permissionId：\n${allowed.map(ruleLine).join("\n")}`,
+          `用户授权你自己定的几类事，属于这些的可以自己定：permissionId 填那条的 ID，category 照抄那一类，basis 写「许可：」加那一类。只管写明的那类事：回答某类提问的授权不能拿来结束整件事。\n${allowed.map(ruleLine).join("\n")}`,
         ]
       : []),
     ...(asks.length
@@ -435,6 +435,11 @@ export function createOverseer(deps: {
     if (permissionId && !permission)
       throw new Error(
         "没有这条授权，或它不是让你自己定的那几类；照默认处理来，或选 ask_user",
+      );
+    // 引了授权就是那一类事，换个说法套用别的事不算。
+    if (permission && !sameCategory(permission.action, decision.category))
+      throw new Error(
+        `用这条授权时 category 要照抄「${permission.action}」；这次的事不属于这一类就照默认处理来，或选 ask_user`,
       );
     if (args.decision === "continue" || args.decision === "complete") {
       const asked = rules.asks.find(({ action }) =>

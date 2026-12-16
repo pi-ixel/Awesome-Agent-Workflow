@@ -549,6 +549,13 @@ describe("授权（迭代 4）", () => {
     await expect(
       test.decide("complete", "做完了", undefined, { permissionId: "nope" }),
     ).rejects.toThrow("没有这条授权");
+    // 换个说法套用授权不行。
+    await expect(
+      test.decide("complete", "做完了", undefined, {
+        permissionId: "p-ok",
+        category: "测试全过即可验收的功能",
+      }),
+    ).rejects.toThrow("照抄");
     await test.decide("complete", "做完了：测试全过", undefined, {
       permissionId: "p-ok",
       basis: "许可：测试全过即可验收的改动",
