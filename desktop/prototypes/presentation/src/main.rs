@@ -4460,7 +4460,7 @@ fn editor_page(read_only: bool, desktop_origin_js: &str, has_reference: bool) ->
 
     // 按模板顺序一次拼接，避免每嵌入一个模块就扫描并复制整份编辑器。
     let mut rest = include_str!("editor.html");
-    let parts: [(&str, &str); 11] = [
+    let parts: [(&str, &str); 12] = [
         ("/* AAW_EMBED_SSF */", include_str!("../vendor/ssf-0.11.3/ssf.js")),
         ("/* AAW_EMBED_PATTERNS */", &patterns),
         ("/* AAW_EMBED_SHAPE_PRESETS */", &shapes),
@@ -4470,6 +4470,7 @@ fn editor_page(read_only: bool, desktop_origin_js: &str, has_reference: bool) ->
         ("/* AAW_MOTION_PRESETS */ []", pptx::show_animation::MOTION_PRESETS_JSON),
         ("/* AAW_EMBED_OBJECT_EFFECTS */", &effects),
         ("/* AAW_EMBED_TABLE_TOOLS */", &tables),
+        ("/* AAW_EMBED_THUMBNAILS */", include_str!("thumbnails.js")),
         ("/* AAW_EMBED_HOME_RIBBON */", concat!(include_str!("home-ribbon.js"), "\n", include_str!("selection-tools.js"))),
         ("/* AAW_HAS_REFERENCE */ false", if has_reference { "true" } else { "false" }),
     ];

@@ -399,6 +399,7 @@ function run() {
       );
     }
     const failures = [];
+    const edge = path.join(process.env["ProgramFiles(x86)"] ?? "", "Microsoft", "Edge", "Application", "msedge.exe");
     for (const count of Object.keys(cases)) {
       try {
         const fixture = path.join(dir, count, "sample.pptx");
@@ -414,13 +415,6 @@ function run() {
             "--history-perf",
           ]);
         } else {
-          const edge = path.join(
-            process.env["ProgramFiles(x86)"],
-            "Microsoft",
-            "Edge",
-            "Application",
-            "msedge.exe",
-          );
           run(process.execPath, [
             "verify-desktop-editor.cjs",
             fixture,
@@ -430,6 +424,18 @@ function run() {
         }
       } catch (error) {
         failures.push(error);
+      }
+    }
+    if (!native.length) {
+      for (const pages of [3, 30, 100]) {
+        try {
+          const fixture = path.join(dir, `divider-${pages}.pptx`);
+          run(process.execPath, ["verify-desktop-editor.cjs", fixture, edge, "--divider-perf"]);
+          if (pages === 30)
+            run(process.execPath, ["verify-desktop-editor.cjs", fixture, edge, "--thumbnails"]);
+        } catch (error) {
+          failures.push(error);
+        }
       }
     }
     if (failures.length) throw new AggregateError(failures, "演示文稿性能门禁未通过");

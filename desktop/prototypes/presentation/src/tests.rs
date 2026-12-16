@@ -9885,6 +9885,26 @@ fn real_roundtrip() -> Result<()> {
 #[ignore = "由 test:presentation-perf 指定独立样本目录"]
 fn build_history_perf_fixtures() -> Result<()> {
     let root = PathBuf::from(std::env::var_os("AAW_SLIDES_PERF_DIR").context("缺少性能测试目录")?);
+    // 保持每页复杂度和当前画布一致，单独测量分隔栏拖动随总页数增长的开销。
+    let divider = root.join("divider.pptx");
+    let mut sample = Draft::create(&divider)?;
+    for i in 0..20 {
+        sample.insert_text_box_with_frame(
+            0, sample.order_version, None, format!("交付进度 {i}"),
+            ([Some(32. + 215. * (i % 4) as f64), Some(40. + 80. * (i / 4) as f64),
+              Some(180.), Some(48.)], false), "用户",
+        )?;
+    }
+    sample.insert_shape(0, sample.order_version, None, document::GeometryKind::Triangle.into(), "用户")?;
+    sample.save()?;
+    for pages in [3, 30, 100] {
+        let mut deck = Draft::open(&divider)?;
+        for i in deck.deck.slides.len()..pages {
+            deck.insert_slide(0, i, false, deck.order_version, "用户")?;
+        }
+        deck.save()?;
+        fs::copy(&divider, root.join(format!("divider-{pages}.pptx")))?;
+    }
     for (count, pages) in [(83, 3), (286, 1)] {
         let dir = root.join(count.to_string());
         fs::create_dir(&dir)?;
