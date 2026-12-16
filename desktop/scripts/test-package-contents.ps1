@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][string]$Portable,
     [Parameter(Mandatory)][string]$Frontend,
@@ -9,8 +9,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $setup = Get-Item -LiteralPath $Installer
-if ($setup.Length -gt 20MB) {
-    throw "Installer is $($setup.Length) bytes. Limit: 20971520 bytes."
+# 内置 agent-browser.exe（压缩后约 7.2 MiB）使 NSIS 安装包增至约 26.8 MiB，上限由 20 MiB 调整为 30 MiB。
+if ($setup.Length -gt 30MB) {
+    throw "Installer is $($setup.Length) bytes. Limit: 31457280 bytes."
 }
 
 function Assert-CleanPaths([string]$Source, [string[]]$Paths) {
