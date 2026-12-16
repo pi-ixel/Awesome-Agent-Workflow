@@ -32,6 +32,15 @@ async function verifyZoom(frame) {
     };
     const near = (a, b, label, limit = 0.5) =>
       check(Math.abs(a - b) <= limit, label + " " + a + " / " + b);
+    // 相对坐标不能发现整页一起缩到左上角，需独立核对实际绘制区域。
+    const checkCanvasFit = () => {
+      const page = sheet.getBoundingClientRect();
+      const box = root.getBoundingClientRect();
+      near(page.width, box.width, "画布实际宽度");
+      near(page.height, box.height, "画布实际高度");
+      near(page.left, box.left, "画布水平位置");
+      near(page.top, box.top, "画布垂直位置");
+    };
     const snapshot = (node) => {
       const box = node.getBoundingClientRect();
       check(box.width > 0, "页面不可见");
@@ -79,6 +88,8 @@ async function verifyZoom(frame) {
       return { points, breaks: breaks.join(",") };
     };
     await document.fonts.ready;
+    await settle();
+    checkCanvasFit();
     setCanvasZoom(100);
     await settle();
     const ref = snapshot(sheet);
@@ -98,6 +109,7 @@ async function verifyZoom(frame) {
     for (const value of [40, 75, 150, 200, 400, 100, null]) {
       setCanvasZoom(value);
       await settle();
+      checkCanvasFit();
       if (value)
         near(
           sheet.getBoundingClientRect().width,
@@ -107,10 +119,38 @@ async function verifyZoom(frame) {
       compare(String(value));
       near(handle.getBoundingClientRect().width, size, "缩放控制点");
     }
-    compare("缩略图", get("pages").firstElementChild.querySelector(".sheet"));
+    const thumb = get("pages").firstElementChild;
+    const preview = thumb.querySelector(".sheet");
+    near(
+      preview.getBoundingClientRect().width,
+      thumb.clientWidth,
+      "缩略图实际宽度",
+      1,
+    );
+    compare("缩略图", preview);
     startShow(state.deck, state.deck.slides, 0, get("footerSlideshow"), true);
     await settle();
-    compare("放映", get("slideshowFrame").firstElementChild);
+    const stage = get("slideshowStage");
+    const frame = get("slideshowFrame");
+    // 避免舞台恰好等于文稿原始尺寸，令没有缩放的放映也能通过。
+    for (const size of ["65%", ""]) {
+      stage.style.width = size;
+      await settle();
+      const view = stage.getBoundingClientRect();
+      const slide = frame.getBoundingClientRect();
+      near(
+        slide.width,
+        Math.min(view.width, (view.height * width) / height),
+        "放映适应窗口",
+      );
+      near(slide.x + slide.width / 2, view.x + view.width / 2, "放映水平居中");
+      near(
+        slide.y + slide.height / 2,
+        view.y + view.height / 2,
+        "放映垂直居中",
+      );
+      compare("放映", frame.firstElementChild);
+    }
     get("slideshow").close();
     await settle();
     const center = () => {
@@ -130,6 +170,7 @@ async function verifyZoom(frame) {
       area.style.width =
         Math.floor(Math.min(before, area.clientWidth) * 0.72) + "px";
       await settle();
+      checkCanvasFit();
       compare("拖动侧栏");
       const live = sheet.getBoundingClientRect().width;
       if (value) {
