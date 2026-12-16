@@ -484,7 +484,7 @@ test("在卡片上回会话：带出拟好的回答，详情里接着写，验�
   await expect(review).toHaveAttribute("data-status", "running");
 });
 
-test("简报：需要你的写全，替你定的能撤回和纠正，进行中只写数量", async ({
+test("简报：需要你的写全，替你定的能撤回和纠正，在进行的一条一行", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1100 });
@@ -503,7 +503,9 @@ test("简报：需要你的写全，替你定的能撤回和纠正，进行中�
         .getByRole("region", { name: "做完了" })
         .locator('[data-follow-up="done"]'),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: /件在进行/ })).toBeVisible();
+    const active = page.getByRole("region", { name: "在进行" });
+    await expect(active.locator('[data-follow-up="run"]')).toBeVisible();
+    await expect(active.locator('[data-follow-up="queue"]')).toBeVisible();
     await shoot(page, `brief-${theme}`);
   }
 
@@ -559,8 +561,11 @@ test("简报：需要你的写全，替你定的能撤回和纠正，进行中�
     .getByRole("button", { name: "简报" })
     .click();
 
-  await page.getByRole("button", { name: /件在进行/ }).click();
-  await expect(page.getByRole("region", { name: "进行中" })).toBeVisible();
+  await page
+    .getByRole("region", { name: "在进行" })
+    .getByRole("button", { name: "整理接口文档" })
+    .click();
+  await expect(page.getByRole("dialog", { name: "跟进项详情" })).toBeVisible();
 });
 
 test("简报：没有要处理的事、窄窗口不横向溢出", async ({ page }) => {

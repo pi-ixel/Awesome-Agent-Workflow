@@ -40,6 +40,41 @@ it("A1 Supervisor 整理出等你确认的跟进项，不新建会话，也没�
   ).rejects.toThrow("未知工具");
 });
 
+it("A1b 用户说了直接开始的，整理好就开始，过程里记明", async () => {
+  const test = createHarness();
+  const message = await test.tools.runChatTool("follow_up_propose", {
+    title: "修登录页报错",
+    goal: "登录页点提交时报 500",
+    criteria: "登录测试通过",
+    project: "web",
+    request: "把登录页的报错修了，直接开始",
+    start: true,
+  });
+  const [item] = test.store.getState().items;
+  expect(message).toContain("已开始");
+  await settle();
+  expect(test.item(item!.id).status).toBe("running");
+  expect(test.item(item!.id).approved?.goal).toBe("登录页点提交时报 500");
+  expect(test.item(item!.id).trace.map(({ text }) => text)).toContain(
+    "你说了直接开始，整理好就开始",
+  );
+  expect(test.opened).toHaveLength(1);
+
+  // 没有项目时开始不了，仍等人确认。
+  const pending = await test.tools.runChatTool("follow_up_propose", {
+    title: "整理文档",
+    goal: "整理文档",
+    criteria: "",
+    request: "整理文档，直接开始",
+    start: true,
+  });
+  expect(pending).toContain("还没有项目");
+  expect(
+    test.store.getState().items.find(({ title }) => title === "整理文档")
+      ?.status,
+  ).toBe("proposed");
+});
+
 it("A2 开始后只新建一个会话，发出目标和完成标准", async () => {
   const test = createHarness();
   const id = await test.engine.create(

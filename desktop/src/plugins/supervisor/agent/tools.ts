@@ -1,7 +1,7 @@
 /**
  * 跟进项工具。
  *
- * - Supervisor 的对话：查看、建立、修改跟进项，查会话。没有派发工具，开始由人点；
+ * - Supervisor 的对话：查看、建立、修改跟进项，查会话。开始由人点，用户交代时说了直接开始的才替他开始；
  * - 派发出去的会话：汇报进展和结果。
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
@@ -305,6 +305,17 @@ export function createFollowUpTools(deps: {
         for (const asked of consultant.assign(id))
           await engine.noteAsked(id, asked);
         deps.onProposed?.(id);
+        if (args.start === true && project) {
+          const failure = await engine.start(id, false, true).then(
+            () => "",
+            (error: unknown) =>
+              `：${error instanceof Error ? error.message : String(error)}`,
+          );
+          const started = find(id);
+          return started.status === "proposed"
+            ? `「${text(args.title)}」没能开始${failure}。请告诉用户原因，等用户在跟进项上点「开始」。\n跟进项 ID：${id}`
+            : `「${text(args.title)}」已开始${started.status === "queued" ? "排队，项目空出来就做" : "执行"}。\n跟进项 ID：${id}`;
+        }
         return `「${text(args.title)}」等用户确认。${project ? "" : "还没有项目，请问用户放在哪个项目，或让用户在跟进项上选择。"}\n跟进项 ID：${id}`;
       }
       case "follow_up_update": {

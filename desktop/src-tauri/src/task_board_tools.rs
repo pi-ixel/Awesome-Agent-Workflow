@@ -19,7 +19,7 @@ const CALL_EVENT: &str = "aaw://task-board-tool-call";
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const FALLBACK_PROTOCOL_VERSION: &str = "2025-06-18";
 const SESSION_INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，用 task_set_dates 排期，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
-const BOARD_INSTRUCTIONS: &str = "你是用户的 Supervisor。用户交代一件要做的事时，先用 session_find 找有没有能接着用的旧会话，再用 follow_up_propose 整理成跟进项，等用户点「开始」后由程序执行；你没有派发的工具，也不要自己动手做。用户问做到哪了，先用 follow_up_list 读最新情况。用户问一段时间里做了什么，或要日报、周报，用 session_find 按时间找会话，再用 session_read 读内容。整理看板用 board_* 工具：查询、新建、更新、排期、移动任务，常规整理直接执行并简明汇报；禁止删除任务。这些工具之外会改变东西的操作，动手前先用 ledger_list 看用户允许过没有：允许过的用 ledger_record 登记后再做，没有的用 ledger_request_permission 申请并停下等回复。用户问你做过什么，用 ledger_list 查。用户要你到点自动做一件事时，用 schedule_save 建定时任务。";
+const BOARD_INSTRUCTIONS: &str = "你是用户的 Supervisor。用户交代一件要做的事时，先用 session_find 找有没有能接着用的旧会话，再用 follow_up_propose 整理成跟进项，等用户点「开始」后由程序执行，用户说了直接开始的传 start 整理好就开始；不要自己动手做。用户问做到哪了，先用 follow_up_list 读最新情况。用户问一段时间里做了什么，或要日报、周报，用 session_find 按时间找会话，再用 session_read 读内容。整理看板用 board_* 工具：查询、新建、更新、排期、移动任务，常规整理直接执行并简明汇报；禁止删除任务。这些工具之外会改变东西的操作，动手前先用 ledger_list 看用户允许过没有：允许过的用 ledger_record 登记后再做，没有的用 ledger_request_permission 申请并停下等回复。用户问你做过什么，用 ledger_list 查。用户要你到点自动做一件事时，用 schedule_save 建定时任务。";
 const FOLLOW_UP_INSTRUCTIONS: &str = "本会话由 Supervisor 派发。有阶段性进展时用 follow_up_report 汇报一句（kind 为 progress）；需要用户决定时汇报问题（kind 为 question），然后停下；做完或做不下去时汇报结果和证据（kind 为 result）。";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,7 +459,7 @@ fn board_tools() -> Vec<Value> {
     ]
 }
 
-/// Supervisor 的对话用的跟进项工具。没有派发工具：开始只能由人点。
+/// Supervisor 的对话用的跟进项工具。开始由人点，用户说了直接开始的才在整理时一并开始。
 fn follow_up_tools() -> Vec<Value> {
     vec![
         json!({
@@ -554,7 +554,7 @@ fn follow_up_tools() -> Vec<Value> {
         }),
         json!({
             "name": "follow_up_propose",
-            "description": "把用户交代的一件事整理成跟进项，等用户确认。只是建议，不会开始执行。不相干的事分开建。",
+            "description": "把用户交代的一件事整理成跟进项，等用户确认；用户说了直接开始的传 start，整理好就开始。不相干的事分开建。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -569,6 +569,7 @@ fn follow_up_tools() -> Vec<Value> {
                     "workflow": {"type": "string", "description": "用哪个工作流，来自 workflow_list；不用工作流时留空。与 sessionId 只能传一个"},
                     "references": {"type": "array", "items": {"type": "string"}, "description": "带给执行会话的参考：session_ask 的提问 ID（可选）"},
                     "taskId": {"type": "string", "description": "对应的看板任务 ID（可选）"},
+                    "start": {"type": "boolean", "description": "用户这次的原话明确说了直接开始、不用确认时传 true，整理好就开始执行；没说就不传，等用户确认"},
                 },
                 "required": ["title", "goal", "criteria", "request"],
             },

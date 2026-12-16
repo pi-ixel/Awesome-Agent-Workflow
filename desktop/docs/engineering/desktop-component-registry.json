@@ -1318,7 +1318,7 @@
   },
   "plugins/supervisor/ui/BriefView.tsx": {
     "definitions": {
-      "布局与操纵": ["BriefView", "Group", "DecisionRow"],
+      "布局与操纵": ["BriefView", "Group", "ActiveRow", "DecisionRow"],
       "命令按钮": ["DecisionRow/action"]
     },
     "targets": []

@@ -3,14 +3,13 @@
  *
  * - 需要你：一直在，处理完离开；
  * - 替你定了、做完了：上次看简报之后的；替你定的能撤回或纠正；
- * - 进行中只写数量，全部跟进项另有一页。
+ * - 在进行：一条一行，只写标题、项目和跑了多久，细节点开看。
  */
 import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
-import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { ActionButton, Badge } from "../../../shared/ui/controls.tsx";
 import { CheckIcon, PlusIcon } from "../../../shared/ui/icons.tsx";
 import {
@@ -25,6 +24,7 @@ import {
   byUrgency,
   endedAt,
 } from "./FollowUpCard.tsx";
+import { BusyNote, ProjectTag, StatusMark } from "./followUpParts.tsx";
 import { MessageForm } from "./ReplyForm.tsx";
 import { RuleLink } from "./RuleLink.tsx";
 import {
@@ -70,10 +70,11 @@ export function BriefView({
     )
     .sort((a, b) => endedAt(b) - endedAt(a))
     .slice(0, listLimit);
-  const active = items.filter((item) => groupOf(item) === "active").length;
-  const isEmpty = !need.length && !decided.length && !done.length;
-  const showAll = () =>
-    store.setState({ page: "followUps", filter: { kind: "all" } });
+  const active = items
+    .filter((item) => groupOf(item) === "active")
+    .sort(byUrgency);
+  const isEmpty =
+    !need.length && !decided.length && !done.length && !active.length;
   return (
     <section
       aria-label="简报"
@@ -90,13 +91,7 @@ export function BriefView({
           <EmptyState
             icon={<CheckIcon />}
             title="没有要你处理的事"
-            description={
-              active ? (
-                <TextLink onClick={showAll}>{active} 件在进行</TextLink>
-              ) : (
-                "在对话里说一件要做的事，或自己新建"
-              )
-            }
+            description="在对话里说一件要做的事，或自己新建"
             className="pt-20"
             action={
               <ActionButton
@@ -116,6 +111,11 @@ export function BriefView({
             <FollowUpCard key={item.id} item={item} />
           ))}
         </Group>
+        <Group label="在进行" count={active.length}>
+          {active.map((item) => (
+            <ActiveRow key={item.id} item={item} />
+          ))}
+        </Group>
         <Group label="替你定了" count={decided.length}>
           {decided.map(({ item, decision }) => (
             <DecisionRow key={decision.id} item={item} decision={decision} />
@@ -126,11 +126,6 @@ export function BriefView({
             <FollowUpCard key={item.id} item={item} />
           ))}
         </Group>
-        {active > 0 && !isEmpty && (
-          <p className="mt-5 text-ui-caption text-ink-soft">
-            <TextLink onClick={showAll}>{active} 件在进行</TextLink>
-          </p>
-        )}
       </div>
     </section>
   );
@@ -153,6 +148,28 @@ function Group({
       </div>
       <ul className="flex flex-col gap-2">{children}</ul>
     </section>
+  );
+}
+
+/** 在进行的一件：状态、标题、项目、跑了多久；点开看详情。 */
+function ActiveRow({ item }: { readonly item: FollowUp }) {
+  const { store } = useSupervisor();
+  return (
+    <li
+      data-follow-up={item.id}
+      className="flex min-h-9 items-center gap-2 rounded-popover border border-line bg-surface px-3.5 py-1 transition-[border-color] hover:border-line-strong"
+    >
+      <StatusMark item={item} />
+      <NavigationRow
+        layout="compound"
+        onClick={() => store.setState({ detail: item.id })}
+        className="min-w-0 flex-1 !py-1 text-ui-base leading-snug text-ink"
+      >
+        <span className="truncate">{item.title}</span>
+      </NavigationRow>
+      {item.project && <ProjectTag path={item.project} />}
+      <BusyNote item={item} />
+    </li>
   );
 }
 
