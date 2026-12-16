@@ -1,11 +1,15 @@
 /** 拖动开始时批量测一次。只隔离离屏回复，提问刻度和正在阅读的正文始终参加排版。 */
 export function containOffscreenReplies(scroll: HTMLElement) {
   const viewport = scroll.getBoundingClientRect();
-  const replies = Array.from(scroll.querySelectorAll<HTMLElement>('[data-item-kind="assistant"]'));
+  const replies = Array.from(
+    scroll.querySelectorAll<HTMLElement>('[data-item-kind="assistant"]'),
+  );
   const hidden = replies.flatMap((reply) => {
     const box = reply.getBoundingClientRect();
     // 短回复的换行成本低。反复切换很多短块的尺寸占位会累积亚像素误差，松手时改变阅读点。
-    return box.height >= viewport.height && box.height > 0 && (box.bottom < viewport.top || box.top > viewport.bottom)
+    return box.height >= viewport.height &&
+      box.height > 0 &&
+      (box.bottom < viewport.top || box.top > viewport.bottom)
       ? [{ reply, height: box.height }]
       : [];
   });
@@ -32,7 +36,10 @@ export function readVisibleMessageAnchor(scroll: HTMLElement) {
     if (offset > 24 && rect.bottom > top + 12) {
       const doc = scroll.ownerDocument;
       const caret = doc.caretPositionFromPoint?.(rect.left + 12, top + 12);
-      if (caret?.offsetNode instanceof Text && item.contains(caret.offsetNode)) {
+      if (
+        caret?.offsetNode instanceof Text &&
+        item.contains(caret.offsetNode)
+      ) {
         const line = doc.createRange();
         line.setStart(caret.offsetNode, caret.offset);
         line.collapse(true);
@@ -46,9 +53,16 @@ export function readVisibleMessageAnchor(scroll: HTMLElement) {
   return null;
 }
 
-export function readingAdjustment(scroll: HTMLElement, anchor: NonNullable<ReturnType<typeof readVisibleMessageAnchor>>) {
+export function readingAdjustment(
+  scroll: HTMLElement,
+  anchor: NonNullable<ReturnType<typeof readVisibleMessageAnchor>>,
+) {
   const top = scroll.getBoundingClientRect().top;
-  if (anchor.line && anchor.line.startContainer instanceof Text && anchor.item.contains(anchor.line.startContainer)) {
+  if (
+    anchor.line &&
+    anchor.line.startContainer instanceof Text &&
+    anchor.item.contains(anchor.line.startContainer)
+  ) {
     const box = anchor.line.getBoundingClientRect();
     if (box.height) return box.top - top - anchor.lineTop;
   }

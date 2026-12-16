@@ -173,6 +173,7 @@ test("新标签页入口在窄栏换肤时保留焦点和完整标签，仍可�
       .locator("svg")
       .evaluate((el) => parseFloat(getComputedStyle(el).width));
     expect(icon).toBeCloseTo((24 * px) / 14, 1);
+    expect(await panel.evaluate((el) => el.clientWidth)).toBeGreaterThan(0);
     for (const locator of [file, title, description, panel])
       expect(
         await locator.evaluate((el) => el.scrollWidth <= el.clientWidth),

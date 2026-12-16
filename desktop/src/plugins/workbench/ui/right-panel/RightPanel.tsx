@@ -93,7 +93,8 @@ export function PanelWorkspace({
   const preferred = resolvePanelLayout(basis, panel.sizeRatio).width;
   const fitted = layout.overlay ? layout.width : Math.min(preferred, layout.maximum);
   const width = drag?.project === project ? drag.width : fitted;
-  const dockLimit = `calc(100% - ${CHAT_MIN_PX}px)`;
+  // 后台窗口首次测量前也遵循 resolvePanelLayout 的宽度下限，避免窄窗把面板压到零宽。
+  const dockLimit = `max(${PANEL_MIN_PX}px, 100% - ${CHAT_MIN_PX}px)`;
   const maxWidth = layout.maximum;
   // 拖动结束后再切布局，避免中途卸载捕获指针的分隔条而丢失宽度。
   const overlay = drag?.project === project ? false : layout.overlay;
