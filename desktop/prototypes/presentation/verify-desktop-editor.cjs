@@ -1,3 +1,4 @@
+/* global state */
 const assert = require("node:assert/strict");
 const { spawn, execFile, execFileSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
@@ -140,6 +141,11 @@ async function main() {
       await page.goto(origin, { waitUntil: "domcontentloaded" });
     }
     const frame = page.frameLocator("iframe");
+    if (mode === "--divider-perf") {
+      await require("./verify-divider.cjs").verifyDivider(page, frame, editorUrl, path.basename(sample));
+      assert.equal(digest(), initial);
+      return;
+    }
     if (historyPerf) {
       const {firstPaintAt, editorReadyAt} = await historyPerf.openingTimes(frame);
       const firstPaintMs = firstPaintAt - startedAt;
@@ -1509,16 +1515,17 @@ async function main() {
       const last = thumbnails.last();
       assert.equal(await last.locator(".sheet").count(), 0);
       await last.scrollIntoViewIfNeeded();
-      await last.locator(".sheet").waitFor();
+      await last.locator(":scope > canvas").waitFor();
       await last.click();
       await frame
         .locator("#pageTitle")
         .getByText(`幻灯片 ${pages} / ${pages}`)
         .waitFor({ state: "attached" });
       assert.equal(await last.getAttribute("aria-current"), "true");
-      assert.equal(await thumbnails.first().locator(".sheet").count(), 1);
+      await thumbnails.first().locator(".sheet").waitFor({state:"detached"});
       const first = thumbnails.first().locator(".sheet");
-      await first.evaluate((node) => { globalThis.previousFirstThumbnail = node; });
+      const neighbor = thumbnails.nth(pages-2).locator(":scope > canvas");
+      await neighbor.evaluate((node) => { globalThis.previousNeighbor = node; });
       const offset = await last.evaluate((node) => node.closest(".slide-list").scrollTop);
       assert.ok(offset > 0, "回归样本应把缩略图栏滚动到首屏之外");
       const target = (await cli("get")).deck.slides.at(-1).shapes.find((shape) => shape.editable && shape.text);
@@ -1526,17 +1533,29 @@ async function main() {
       const text = "末页缩略图更新";
       await cli("set", "--object", target.id, "--expect-version", String(target.version), "--prop", `text=${text}`);
       await last.getByText(text, { exact: true }).waitFor();
-      assert.equal(await first.count(), 1, "其他页面应保留已绘制的缩略图");
-      assert.ok(await first.evaluate((node) => node === globalThis.previousFirstThumbnail),
+      assert.equal(await first.count(), 0, "离屏页不应重新排版");
+      assert.ok(await neighbor.evaluate((node) => node === globalThis.previousNeighbor),
         "其他页面应保留已绘制的缩略图");
       assert.equal(await last.evaluate((node) => node.closest(".slide-list").scrollTop), offset);
       await last.press("Home");
+      await first.evaluate((node) => { globalThis.previousFirstThumbnail = node; });
       assert.equal(await thumbnails.first().getAttribute("aria-current"), "true");
       const updated = await cli("get", "--object", target.id);
       const offscreenText = "后台更新末页缩略图";
       await cli("set", "--object", target.id, "--expect-version", String(updated.version), "--prop", `text=${offscreenText}`);
-      await last.getByText(offscreenText, { exact: true }).waitFor({ state: "attached" });
+      await first.evaluate(async (node, text) => {
+        const until = performance.now()+5000;
+        while (!state.deck.slides.at(-1).shapes.some(shape=>shape.text===text)) {
+          if (performance.now()>until) throw Error("未收到离屏页更新");
+          await new Promise(requestAnimationFrame);
+        }
+      },offscreenText);
+      assert.equal(await last.locator(".sheet, canvas").count(),0);
       assert.ok(await first.evaluate((node) => node === globalThis.previousFirstThumbnail));
+      await last.scrollIntoViewIfNeeded();
+      await last.locator(":scope > canvas").waitFor();
+      await last.click();
+      await last.getByText(offscreenText, { exact: true }).waitFor();
       assert.notEqual(digest(), initial);
       return;
     }
@@ -1716,7 +1735,7 @@ async function main() {
     await browser?.close();
     child.kill();
     host.close();
-    if (historyPerf) {
+    if (historyPerf || mode === "--divider-perf") {
       if (child.exitCode === null && child.signalCode === null) await once(child, "exit");
       fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 });
     }

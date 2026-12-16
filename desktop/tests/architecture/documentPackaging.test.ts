@@ -362,6 +362,7 @@ it("形状与文字特效复用 Rust 默认值和版本事务，预览不提交�
   expect(editor).toContain("dragShapeHandle(");
   expect(main).toContain('include_str!("shape-handles.js")');
   const complete = editor.replace("/* AAW_EMBED_OBJECT_EFFECTS */", fx)
+    .replace("/* AAW_EMBED_THUMBNAILS */", () => source("thumbnails.js"))
     .replace("/* AAW_EMBED_HOME_RIBBON */", () => [source("home-ribbon.js"), source("selection-tools.js")].join("\n"))
     .replace("/* AAW_EMBED_TABLE_TOOLS */", () => source("table-tools.js"))
     .replace("/* AAW_EMBED_SHAPE_HANDLES */", () => source("shape-handles.js"));

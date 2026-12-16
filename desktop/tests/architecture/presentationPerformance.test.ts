@@ -6,6 +6,36 @@ const { checkPerformance } = createRequire(import.meta.url)(
   "../../prototypes/presentation/verify-history-perf.cjs",
 ) as { checkPerformance: (metrics: Record<string, number | number[]>) => void };
 
+it("分隔栏门禁覆盖短稿、长稿和浏览全稿后，两侧必须持续重排", () => {
+  const root = "prototypes/presentation/";
+  const runner = readFileSync(root + "verify-history-perf.cjs", "utf8");
+  const harness = readFileSync(root + "verify-desktop-editor.cjs", "utf8");
+  const divider = readFileSync(root + "verify-divider.cjs", "utf8");
+  const thumbnails = readFileSync(root + "src/thumbnails.js", "utf8");
+  const editor = readFileSync(root + "src/editor.html", "utf8");
+  expect(runner).toMatch(/for \(const pages of \[3, 30, 100\]\)[^]*?"--divider-perf"/);
+  expect(runner).toContain('"--thumbnails"');
+  expect(harness).toContain('require("./verify-divider.cjs").verifyDivider');
+  expect(divider).toContain("aaw:presentation:pane-resize");
+  expect(divider).toContain("scrollIntoView");
+  expect(divider).toContain("checkDivider(result)");
+  expect(editor).toContain("thumbnails.reset()");
+  expect(thumbnails).toContain("new IntersectionObserver");
+  expect(thumbnails).toMatch(/cache.size\s*>\s*32/);
+  expect(thumbnails).toContain("preview.parentNode !== button");
+  const { checkDivider } = createRequire(import.meta.url)(
+    "../../prototypes/presentation/verify-divider.cjs",
+  ) as { checkDivider: (result: Record<string, number>) => void };
+  const ok = { frames: 72, widths: 13, chatHeights: 13, live: 1, bitmaps: 4, p95: 33.4, max: 50 };
+  expect(() => checkDivider(ok)).not.toThrow();
+  for (const regression of [
+    { frames: 71 }, { widths: 1 }, { chatHeights: 1 }, { live: 30 },
+    { bitmaps: 0 }, { bitmaps: 100 }, { p95: NaN }, { p95: 51, max: 60 }, { max: 201 },
+  ]) {
+    expect(() => checkDivider({ ...ok, ...regression })).toThrow();
+  }
+});
+
 it("Windows 的 Slides 必过任务实际运行带历史的性能检查", () => {
   const workflow = readFileSync("../.github/workflows/desktop.yml", "utf8");
   const rust =

@@ -31,9 +31,8 @@
     :root {
       color-scheme: light;
       container: editor-pane / inline-size;
-      width: var(--pane-width, auto);
       margin-inline-start: auto;
-      --editor-viewport-width: var(--pane-width, 100vw);
+      --editor-viewport-width: 100vw;
       --editor-viewport-start: calc(100vw - var(--editor-viewport-width));
       --editor-base: #f5f5f6;
       --editor-panel: #fff;
@@ -59,6 +58,10 @@
     }
     * {
       box-sizing: border-box;
+    }
+    /* 拖动时只改根元素的实际宽度，避免每帧改继承变量使整棵文稿失效。 */
+    :root[data-pane-resize] {
+      --editor-viewport-width: 100cqw;
     }
     body {
       margin: 0;
@@ -2338,7 +2341,7 @@
       inherits: true;
       initial-value: 1;
     }
-    #canvas, .thumb {
+    #canvas, .thumb:has(> .sheet) {
       container-type: inline-size;
     }
     #canvas {
@@ -3184,6 +3187,13 @@
       pointer-events: none;
       margin: 0;
       box-shadow: none;
+    }
+    .thumb > canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
     }
     .reference {
       display: block;
@@ -5208,11 +5218,12 @@
         if (data?.kind === "aaw:presentation:pane-resize" && Number.isFinite(data.width) &&
             data.width >= 0 && data.width <= innerWidth) {
           const root = document.documentElement;
+          root.toggleAttribute("data-pane-resize", data.width > 0);
           if (data.width > 0) {
             setLivePaneResize(true);
-            root.style.setProperty("--pane-width", data.width + "px");
+            root.style.width = data.width + "px";
           } else {
-            root.style.removeProperty("--pane-width");
+            root.style.removeProperty("width");
             setLivePaneResize(false);
           }
           return;
@@ -5290,15 +5301,6 @@
       }
     });
     let thumbnailDeck;
-    const thumbnailObserver = new IntersectionObserver((entries) => {
-      for (const { target, isIntersecting } of entries) {
-        if (!isIntersecting || !target.isConnected) continue;
-        thumbnailObserver.unobserve(target);
-        target.prepend(
-          sheet(state.deck.slides[Number(target.dataset.page)], false),
-        );
-      }
-    });
     function populatePicture(frame, picture, interactive, size, fullResolution) {
       frame.className = "picture-window";
       frame.style.transform = `scale(${picture.flip_h ? -1 : 1},${picture.flip_v ? -1 : 1})`;
@@ -33630,6 +33632,10 @@
         const active = rail.children[page];
         active.setAttribute("aria-current", "true");
         active.tabIndex = 0;
+        if (prior !== active) {
+          if (prior) thumbnails.refresh(prior);
+          thumbnails.refresh(active);
+        }
         if (sameSlides) return;
         const inheritedChanged = ["layouts", "masters", "themes"].some(
           (part) => JSON.stringify(previous[part]) !== JSON.stringify(deck[part]),
@@ -33639,19 +33645,17 @@
           const oldSlide = previous.slides[index];
           if (slide.name !== oldSlide.name || slide.hidden_in_show !== oldSlide.hidden_in_show)
             describeThumbnail(thumbnail, slide, index);
-          const preview = thumbnail.querySelector(":scope > .sheet");
-          if (!preview || (!inheritedChanged && JSON.stringify(slide) === JSON.stringify(oldSlide))) return;
-          for (const image of preview.querySelectorAll("img")) pictureObserver.unobserve(image);
-          preview.replaceWith(sheet(slide, false));
+          if (inheritedChanged || (thumbnails.has(thumbnail) && JSON.stringify(slide) !== JSON.stringify(oldSlide)))
+            thumbnails.refresh(thumbnail);
         });
         return;
       }
       const keepFocus = rail.contains(document.activeElement);
       pictureObserver.disconnect();
-      thumbnailObserver.disconnect();
+      thumbnails.reset();
       // 初次打开只预留缩略图的尺寸和页码。主画布可编辑后再按可见性绘制，避免首张幻灯片同步排版两遍。
       const deferPreviews = desktopEditing && !previous;
-      const thumbnails = deck.slides.map((slide, index) => {
+      const buttons = deck.slides.map((slide, index) => {
         const button = document.createElement("button");
         button.className = "thumb";
         button.dataset.page = String(index);
@@ -33667,13 +33671,11 @@
         button.onclick = () => showPage(index);
         return button;
       });
-      rail.replaceChildren(...thumbnails);
-      if (keepFocus) thumbnails[page].focus({ preventScroll: true });
+      rail.replaceChildren(...buttons);
+      if (keepFocus) buttons[page].focus({ preventScroll: true });
       const observeVisiblePages = () => {
-        for (const thumbnail of thumbnails) {
-          if (thumbnail.isConnected && !thumbnail.querySelector(":scope > .sheet"))
-            thumbnailObserver.observe(thumbnail);
-        }
+        for (const button of buttons)
+          if (button.isConnected) thumbnails.observe(button);
       };
       if (deferPreviews)
         window.addEventListener("aaw:first-slide", observeVisiblePages, { once: true });
@@ -33695,6 +33697,7 @@
     };
     /* AAW_EMBED_OBJECT_EFFECTS */
     /* AAW_EMBED_TABLE_TOOLS */
+    /* AAW_EMBED_THUMBNAILS */
     /* AAW_EMBED_HOME_RIBBON */
     installPresentationOverlays();
     function updateFooterToggle(button, expanded, closeLabel, openLabel) {
