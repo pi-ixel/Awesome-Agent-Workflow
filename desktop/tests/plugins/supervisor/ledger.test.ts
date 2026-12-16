@@ -12,6 +12,10 @@ import {
 } from "../../../src/plugins/supervisor/ledger/ledger.ts";
 import { createRecorder } from "../../../src/plugins/supervisor/ledger/recorder.ts";
 import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
+import {
+  reviewKey,
+  seedReview,
+} from "../../../src/plugins/supervisor/schedules/review.ts";
 import { api, settle, web } from "./harness.ts";
 
 const target = { workspacePath: web, agentKey: "any", sessionId: "s" };
@@ -553,5 +557,152 @@ describe("授权（迭代 4）", () => {
     expect(listed).toContain(
       "类别：类别a；环境：OpenCode · GPT-5；后来：没有异议",
     );
+  });
+});
+
+describe("复盘（迭代 4）", () => {
+  const environment = { key: "opencode/gpt-5", label: "OpenCode · GPT-5" };
+
+  it("按环境和类别数好决定和人的反应，往回读到够早为止", async () => {
+    const now = Date.now();
+    const lines: string[] = [];
+    const decision = (
+      id: string,
+      kind: "continue" | "complete" | "ask_user",
+      category: string,
+      outcome?: string,
+      at = now - 3_600_000,
+    ) =>
+      lines.push(
+        JSON.stringify({
+          id,
+          at,
+          by: "supervisor",
+          source: "tool",
+          title: "决定",
+          status: "done",
+          decision: kind,
+          category,
+          environment: environment.label,
+          ...(outcome ? { outcome } : {}),
+        }),
+      );
+    decision(
+      "old",
+      "complete",
+      "测试全过即可验收的改动",
+      undefined,
+      now - 9 * 86_400_000,
+    );
+    decision("a1", "ask_user", "测试全过即可验收的改动", "accepted");
+    decision("a2", "ask_user", "测试全过即可验收的改动", "accepted");
+    decision("a3", "ask_user", "测试全过即可验收的改动");
+    decision("f1", "ask_user", "折扣比例", "followed");
+    decision("o1", "ask_user", "折扣比例", "overridden");
+    decision("c1", "continue", "变量命名");
+    decision("c2", "continue", "变量命名", "corrected");
+    decision("w1", "complete", "改动 README", "withdrawn");
+    // 后面一大串查看，第一页读不到前面的决定。
+    for (let index = 0; index < 500; index += 1)
+      lines.push(
+        JSON.stringify({
+          id: `read-${index}`,
+          at: now - 1000,
+          by: "supervisor",
+          source: "tool",
+          title: "查看",
+          status: "done",
+        }),
+      );
+    const reads: number[] = [];
+    const ledger = createLedger({
+      append: () => Promise.resolve(),
+      read: (limit) => {
+        reads.push(limit);
+        return Promise.resolve({
+          lines: lines.slice(-limit),
+          hasMore: limit < lines.length,
+        });
+      },
+      readPermissions: () =>
+        JSON.stringify({
+          version: 1,
+          environments: [environment],
+          permissions: [
+            {
+              id: "p-no",
+              action: "改动 README",
+              scope: "decision",
+              project: null,
+              reason: "都直接通过了",
+              status: "denied",
+              askedAt: 0,
+            },
+          ],
+        }),
+      writePermissions: () => Promise.resolve(),
+    });
+    const run = createLedgerTools({
+      ledger,
+      recorder: {
+        triggerOf: () => undefined,
+        userMessages: () => [],
+        isUnattended: () => true,
+      },
+      resolveProject: () => null,
+      projectName: (path) => path,
+    });
+    const report = await run("ledger_review", {}, target);
+    expect(reads).toEqual([400, 800]);
+    expect(report).toContain(
+      "## OpenCode · GPT-5（替你定多少：都问我，key opencode/gpt-5）",
+    );
+    expect(report).toContain(
+      "- 测试全过即可验收的改动：交给用户 3（直接通过 2、还没处理 1）",
+    );
+    expect(report).toContain(
+      "- 折扣比例：交给用户 2（照你的建议回 1、另有安排 1）",
+    );
+    expect(report).toContain("- 变量命名：自己定 2（被纠正 1、没有异议 1）");
+    expect(report).toContain("- 改动 README：自己定 1（被撤回 1）");
+    expect(report).toContain(
+      "合计：自己定 3（被撤回 1、被纠正 1、没有异议 1）；交给用户 5（直接通过 2、照你的建议回 1、另有安排 1、还没处理 1）",
+    );
+    expect(report).toContain("当时的理由：都直接通过了");
+  });
+
+  it("每周复盘只建一次，周五 18:00；人删掉后不再建", async () => {
+    const saved: unknown[] = [];
+    let flag: string | null = null;
+    const deps = {
+      scheduledTasks: {
+        store: { getState: () => ({ error: "" }) },
+        save: (input: unknown) => {
+          saved.push(input);
+          return Promise.resolve("t-review");
+        },
+      } as unknown as Parameters<typeof seedReview>[0]["scheduledTasks"],
+      read: () => flag,
+      write: (raw: string) => {
+        flag = raw;
+      },
+    };
+    await seedReview(deps);
+    await seedReview(deps);
+    expect(saved).toEqual([
+      expect.objectContaining({
+        name: "每周复盘",
+        executor: "supervisor",
+        schedule: {
+          kind: "weekly",
+          time: "18:00",
+          timeZone: "local",
+          weekdays: [5],
+        },
+      }),
+    ]);
+    expect(JSON.parse(flag!)).toEqual({ taskId: "t-review" });
+    await webviewStorage.setConfigurationItems!({ [reviewKey]: "{}" });
+    localStorage.removeItem(reviewKey);
   });
 });

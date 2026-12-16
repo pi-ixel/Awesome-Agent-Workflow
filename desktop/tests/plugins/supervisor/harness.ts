@@ -198,6 +198,8 @@ export function createHarness(
   const sent: { readonly sessionId: string; readonly text: string }[] = [];
   const cancelled: string[] = [];
   const needsUser: string[] = [];
+  /** 人处理 Supervisor 交来的事后标的结果。 */
+  const handled: (readonly [string, string])[] = [];
   const readSessions: string[] = [];
   const listeners = new Map<string, Set<(event: SessionTurnEvent) => void>>();
   const pulseListeners = new Map<string, Set<() => void>>();
@@ -379,6 +381,7 @@ export function createHarness(
     agentId: () => "agent",
     isExiting: () => flags.isExiting,
     onNeedsUser: (item) => needsUser.push(item.id),
+    onHandled: (recordId, outcome) => handled.push([recordId, outcome]),
     wantsLook: (item) => oversight.overseer?.wants(item) ?? false,
     settleMs: 5,
   });
@@ -501,6 +504,7 @@ export function createHarness(
     engine,
     overseer,
     ledger,
+    handled,
     looks,
     lookCancelled,
     savedOversight: () => savedOversight,

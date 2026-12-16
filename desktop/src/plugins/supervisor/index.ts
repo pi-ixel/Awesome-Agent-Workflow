@@ -55,6 +55,7 @@ import {
 } from "./followUps/state.ts";
 import type { SupervisorService } from "./service.ts";
 import { createWorkflowSource } from "./workflows/source.ts";
+import { reviewKey, seedReview } from "./schedules/review.ts";
 import { SupervisorSidebar } from "./ui/SupervisorSidebar.tsx";
 import { SupervisorWorkspace } from "./ui/SupervisorWorkspace.tsx";
 import {
@@ -337,6 +338,8 @@ export function apply(ctx: Context) {
 
   const oversight: { overseer?: Overseer } = {};
   const engine = createFollowUpEngine({
+    onHandled: (recordId, outcome) =>
+      void ledger.markOutcome(recordId, outcome),
     wantsLook: (item) => oversight.overseer?.wants(item) ?? false,
     followUps,
     project,
@@ -598,6 +601,11 @@ export function apply(ctx: Context) {
       }),
     "supervisor:task-board",
   );
+  void seedReview({
+    scheduledTasks,
+    read: () => host.storage.getItem(reviewKey),
+    write: (raw) => host.storage.setItem(reviewKey, raw),
+  }).catch(() => {});
   ctx.effect(
     () =>
       scheduledTasks.registerExecutor(

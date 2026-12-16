@@ -108,6 +108,8 @@ export interface FollowUpEngineDeps {
     decision: Decision,
     outcome: NonNullable<Decision["outcome"]>,
   ) => void;
+  /** 人处理了 Supervisor 交来的事；recordId 是账本里交给人的那次决定。 */
+  readonly onHandled?: (recordId: string, outcome: HandledOutcome) => void;
   /** 要人看一眼：停下等验收，或出错。 */
   readonly onNeedsUser?: (item: FollowUp) => void;
   /** 先让 Supervisor 看一眼，而不是直接叫人。 */
@@ -232,6 +234,9 @@ const marked = (
 ) =>
   decisions.map((other) => (other.id === id ? { ...other, outcome } : other));
 
+/** 人怎么处理 Supervisor 交来的事：直接通过、照它拟的回答发出、另有安排。 */
+export type HandledOutcome = "accepted" | "followed" | "overridden";
+
 export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   const { followUps, project } = deps;
   const { store, now, get } = followUps;
@@ -284,6 +289,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
               advice: undefined,
               suggestedReply: undefined,
               adviceCategory: undefined,
+              adviceRecord: undefined,
             }
           : {};
       return items.map((other) =>
@@ -1086,11 +1092,18 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   }
 
   /** 会话停着时回它一句，接着做；不算接手，Supervisor 照常跟进。 */
+  /** 人处理了 Supervisor 交来的事：记下照没照它的建议。 */
+  function noteHandled(item: FollowUp, outcome: HandledOutcome) {
+    if (item.adviceRecord) deps.onHandled?.(item.adviceRecord, outcome);
+  }
+
   async function reply(id: string, input: string): Promise<void> {
     const text = input.trim();
     if (!text) throw new Error("请先写内容");
+    let handled: FollowUp | undefined;
     await dispatchIfRunning(id, (item, items) => {
       if (!canReply(item)) throw new Error("会话已经在执行，这句没有发出");
+      handled = item;
       nudges.set(id, { text, by: "user" });
       const [patch] = admit(item, items, true, "继续");
       return [
@@ -1100,6 +1113,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
           : entry("user", `要求继续改：${text}`, true),
       ];
     });
+    if (handled)
+      noteHandled(
+        handled,
+        handled.suggestedReply?.trim() === text ? "followed" : "overridden",
+      );
   }
 
   function stopSession(item: FollowUp | undefined) {
@@ -1168,16 +1186,19 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       }),
     );
     if (!completed) return;
+    noteHandled(completed, "accepted");
     markRead(completed);
     await deps.onCompleted?.(completed);
   }
 
   async function drop(id: string): Promise<void> {
     let wasWorking = false;
+    let handled: FollowUp | undefined;
     await followUps.change(
       onItem(id, (item) => {
         if (item.status === "done") return null;
         wasWorking = isWorking(item);
+        handled = item;
         return [
           {
             status: "done",
@@ -1200,6 +1221,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         ];
       }),
     );
+    if (handled) noteHandled(handled, "overridden");
     const dropped = get(id);
     if (wasWorking) stopSession(dropped);
     if (dropped) markRead(dropped);
@@ -1298,10 +1320,13 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       failure,
       suggestedReply,
       category,
+      recordId,
     }: {
       readonly failure?: string;
       readonly suggestedReply?: string;
       readonly category?: string;
+      /** 账本里记这次决定的那条。 */
+      readonly recordId?: string;
     } = {},
   ): Promise<void> {
     let isHanded = false;
@@ -1327,6 +1352,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             suggestedReply:
               (item.isAsking && said && suggestedReply?.trim()) || undefined,
             adviceCategory: (said && category?.trim()) || undefined,
+            adviceRecord: (said && recordId) || undefined,
           },
           ...(said
             ? [entry("supervisor", `Supervisor 看过：${said}`)]

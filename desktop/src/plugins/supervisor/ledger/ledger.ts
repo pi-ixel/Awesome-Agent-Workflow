@@ -53,13 +53,25 @@ export interface LedgerRecord {
   readonly permissionId?: string;
   /** 凭什么可以做：许可的内容，或用户的原话。 */
   readonly basis?: string;
-  /** 替人做的决定后来被人撤回或纠正了。 */
-  readonly outcome?: "withdrawn" | "corrected";
+  /** 决定后来怎样了：它定的被人撤回或纠正；交给人的，人直接通过、照它的建议回了或另有安排。 */
+  readonly outcome?: Outcome;
+  /** 主动跟进交出的哪种决定。 */
+  readonly decision?: "continue" | "complete" | "ask_user";
   /** 替人做的决定属于哪类事。 */
   readonly category?: string;
   /** 替人做决定时，跟进项是在哪个执行环境里做的。 */
   readonly environment?: string;
 }
+
+export type Outcome =
+  "withdrawn" | "corrected" | "accepted" | "followed" | "overridden";
+export const outcomeLabels: Readonly<Record<Outcome, string>> = {
+  withdrawn: "你撤回了",
+  corrected: "你纠正了",
+  accepted: "你直接通过",
+  followed: "你照建议回了",
+  overridden: "你另有安排",
+};
 
 /** 没登记的决定怎么处理：都问人、常规的自己定、尽量不找人。 */
 export type Stance = "ask" | "routine" | "free";
@@ -172,6 +184,8 @@ const pageSize = 400;
 /** 决定过、已经不能再用的许可留最近这些；全过程在记录里。 */
 const closedPermissionLimit = 50;
 const environmentLimit = 30;
+/** 复盘时最多往回读这么多行。 */
+const maxScan = 25_600;
 
 const reasonOf = (cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause);
@@ -307,11 +321,18 @@ export function createLedger(deps: LedgerDeps) {
       return next;
     });
 
+  /** 这段时间以来的记录，新的在前；不动界面上显示的那些。 */
+  const recordsSince = async (at: number): Promise<readonly LedgerRecord[]> => {
+    for (let count = pageSize; ; count *= 2) {
+      const { lines, hasMore } = await deps.read(count);
+      const records = parseLines(lines);
+      if (!hasMore || (records.at(-1)?.at ?? 0) < at || count >= maxScan)
+        return records.filter((record) => record.at >= at);
+    }
+  };
+
   /** 标上决定后来怎样了；记录不在已读出的范围里时不补。 */
-  const markOutcome = (
-    id: string,
-    outcome: NonNullable<LedgerRecord["outcome"]>,
-  ) =>
+  const markOutcome = (id: string, outcome: Outcome) =>
     enqueue(async () => {
       const found = store.getState().records.find((item) => item.id === id);
       if (!found) return;
@@ -422,6 +443,7 @@ export function createLedger(deps: LedgerDeps) {
     },
     create,
     finish,
+    recordsSince,
     markOutcome,
     permission,
     request: (

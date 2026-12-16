@@ -9,7 +9,9 @@ import {
   stanceOf,
   stances,
   type Ledger,
+  outcomeLabels,
   type LedgerRecord,
+  type Outcome,
   type Permission,
 } from "../ledger/ledger.ts";
 import type { Recorder } from "../ledger/recorder.ts";
@@ -37,12 +39,58 @@ const statusLabel = {
 } as const;
 /** 太短的原话（“好”“可以”）说明不了允许了什么。 */
 const minQuote = 4;
-const outcomeText = ({ outcome }: LedgerRecord) =>
-  outcome === "withdrawn"
-    ? "用户撤回了"
-    : outcome === "corrected"
-      ? "用户纠正了"
+const outcomeText = ({ outcome, decision }: LedgerRecord) =>
+  outcome
+    ? outcomeLabels[outcome].replace("你", "用户")
+    : decision === "ask_user"
+      ? "用户还没处理"
       : "没有异议";
+const day = (at: number) =>
+  new Date(at).toLocaleDateString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+  });
+
+/** 一类事在一段时间里的决定和用户的反应。 */
+interface Tally {
+  decided: number;
+  handed: number;
+  readonly outcomes: Partial<Record<Outcome | "none", number>>;
+}
+
+function tallyText({ decided, handed, outcomes }: Tally): string {
+  const count = (key: Outcome | "none") => outcomes[key] ?? 0;
+  const parts = (pairs: readonly (readonly [string, number])[]) =>
+    pairs
+      .filter(([, value]) => value)
+      .map(([label, value]) => `${label} ${value}`)
+      .join("、");
+  return [
+    decided
+      ? `自己定 ${decided}（${parts([
+          ["被撤回", count("withdrawn")],
+          ["被纠正", count("corrected")],
+          ["没有异议", decided - count("withdrawn") - count("corrected")],
+        ])}）`
+      : "",
+    handed
+      ? `交给用户 ${handed}（${parts([
+          ["直接通过", count("accepted")],
+          ["照你的建议回", count("followed")],
+          ["另有安排", count("overridden")],
+          [
+            "还没处理",
+            handed -
+              count("accepted") -
+              count("followed") -
+              count("overridden"),
+          ],
+        ])}）`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("；");
+}
 
 export function createLedgerTools(deps: {
   readonly ledger: Ledger;
@@ -141,6 +189,85 @@ export function createLedgerTools(deps: {
             )
             .join("\n")}`
         : "没有找到做过的事。",
+    ].join("\n\n");
+  }
+
+  /** 复盘用：按执行环境和类别数好，数字由程序算。 */
+  async function review(args: Readonly<Record<string, unknown>>) {
+    const days = Math.min(
+      Math.max(typeof args.days === "number" ? Math.round(args.days) : 7, 1),
+      31,
+    );
+    const to = Date.now();
+    const from = to - days * 86_400_000;
+    const records = await ledger.recordsSince(from);
+    const { permissions, environments } = ledger.store.getState();
+    const decisions = records.filter(
+      (item) => item.decision && item.status === "done",
+    );
+    const byEnvironment = new Map<string, Map<string, Tally>>();
+    const total: Tally = { decided: 0, handed: 0, outcomes: {} };
+    for (const item of decisions) {
+      const environment = item.environment || "没记下环境";
+      const categories =
+        byEnvironment.get(environment) ?? new Map<string, Tally>();
+      byEnvironment.set(environment, categories);
+      const category = item.category || "没写类别";
+      const tally = categories.get(category) ?? {
+        decided: 0,
+        handed: 0,
+        outcomes: {},
+      };
+      categories.set(category, tally);
+      for (const target of [tally, total]) {
+        if (item.decision === "ask_user") target.handed += 1;
+        else target.decided += 1;
+        const key = item.outcome ?? "none";
+        target.outcomes[key] = (target.outcomes[key] ?? 0) + 1;
+      }
+    }
+    const stanceText = (label: string) => {
+      const found = environments.find((item) => item.label === label);
+      return found
+        ? `（替你定多少：${stanceLabel(stanceOf(permissions, found.key))}，key ${found.key}）`
+        : "";
+    };
+    const { allowed, asks } = decisionRules(permissions);
+    const pending = permissions.filter(
+      ({ status, scope }) => status === "pending" && scope,
+    );
+    const denied = permissions.filter(
+      ({ status, scope }) => status === "denied" && scope,
+    );
+    return [
+      `${day(from)} 到 ${day(to)}（${days} 天），主动跟进交出的决定：`,
+      decisions.length
+        ? [...byEnvironment]
+            .map(([environment, categories]) =>
+              [
+                `## ${environment}${stanceText(environment)}`,
+                ...[...categories].map(
+                  ([category, tally]) => `- ${category}：${tallyText(tally)}`,
+                ),
+              ].join("\n"),
+            )
+            .join("\n")
+        : "没有决定。",
+      ...(decisions.length ? [`合计：${tallyText(total)}`] : []),
+      `用户授权你自己定的：${allowed.length ? allowed.map(({ action }) => action).join("；") : "无"}`,
+      `用户要你问他的：${asks.length ? asks.map(({ action }) => action).join("；") : "无"}`,
+      ...(pending.length
+        ? [
+            `还在等用户决定的申请，不要重复提：\n${pending.map(line).join("\n")}`,
+          ]
+        : []),
+      ...(denied.length
+        ? [
+            `用户拒绝过的申请，没有新的依据不要再提：\n${denied
+              .map((item) => `${line(item)}（当时的理由：${item.reason}）`)
+              .join("\n")}`,
+          ]
+        : []),
     ].join("\n\n");
   }
 
@@ -336,6 +463,8 @@ export function createLedgerTools(deps: {
         return Promise.resolve(list(args, target));
       case "ledger_request_permission":
         return request(args, target);
+      case "ledger_review":
+        return review(args);
       case "ledger_record":
         return record(args, target);
       default:

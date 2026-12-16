@@ -659,6 +659,17 @@ fn ledger_tools() -> Vec<Value> {
             "annotations": {"readOnlyHint": true},
         }),
         json!({
+            "name": "ledger_review",
+            "description": "复盘用：按执行环境和类别，数好一段时间里主动跟进交出的决定和用户的反应（自己定的被撤回、纠正几次，交给用户的直接通过、照你的建议回了几次），以及现在的授权、等决定和被拒绝过的申请。数字照它给的写。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer", "description": "看最近几天，默认 7，最多 31"},
+                },
+            },
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
             "name": "ledger_request_permission",
             "description": "向用户申请：做一件还没允许过的事、一类事以后由你自己定或要问用户、调整某个执行环境的默认处理。用户批准后才生效；申请做事后停下等回复。",
             "inputSchema": {
@@ -806,6 +817,7 @@ mod tests {
                 "schedule_list",
                 "schedule_save",
                 "ledger_list",
+                "ledger_review",
                 "ledger_request_permission",
                 "ledger_record",
             ]

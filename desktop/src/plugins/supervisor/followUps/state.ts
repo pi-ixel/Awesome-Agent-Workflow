@@ -172,6 +172,8 @@ export interface FollowUp {
   readonly suggestedReply?: string;
   /** 交给人时要人定的是哪类事，人可以一键授权以后它自己定。和 advice 一起作废。 */
   readonly adviceCategory?: string;
+  /** 交给人的那次决定在账本里的 ID：人处理后标上结果。和 advice 一起作废。 */
+  readonly adviceRecord?: string;
   /** Supervisor 已经连续让会话接着做了几次。 */
   readonly rounds?: number;
   /** 人在会话里接手了：Supervisor 不再插手，直到人交还。 */
@@ -509,6 +511,9 @@ function parseItem(value: unknown, index: number): FollowUp {
     ...(text(value.adviceCategory)
       ? { adviceCategory: text(value.adviceCategory) }
       : {}),
+    ...(text(value.adviceRecord)
+      ? { adviceRecord: text(value.adviceRecord) }
+      : {}),
     ...(time(value.rounds) ? { rounds: time(value.rounds) } : {}),
     ...(value.isTakenOver === true ? { isTakenOver: true } : {}),
     ...(look && lookId ? { look: { ...look, id: lookId } } : {}),
@@ -565,6 +570,7 @@ function interrupt(item: FollowUp, at: number): FollowUp {
     advice: undefined,
     suggestedReply: undefined,
     adviceCategory: undefined,
+    adviceRecord: undefined,
     isInterrupted: true,
     // 内容还没发出时，记着的只是启动过程。
     note: item.isSent ? item.note : "",

@@ -19,6 +19,7 @@ import { fieldSurfaceClass } from "../../../shared/ui/inputStyles.ts";
 import {
   decisionRules,
   isUsable,
+  outcomeLabels,
   permissionText,
   stanceOf,
   stances,
@@ -571,9 +572,7 @@ function RecordRow({
           )}
           {record.status === "started" && <Badge compact>没有结果</Badge>}
           {record.outcome && (
-            <Badge compact>
-              {record.outcome === "withdrawn" ? "你撤回了" : "你纠正了"}
-            </Badge>
+            <Badge compact>{outcomeLabels[record.outcome]}</Badge>
           )}
           {changesFiles(record) && !isRegistered && (
             <Badge compact tone="warn" title="改了文件，但没有在账本里写明依据">

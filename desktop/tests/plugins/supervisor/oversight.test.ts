@@ -619,3 +619,35 @@ describe("授权（迭代 4）", () => {
     );
   });
 });
+
+describe("复盘的数据（迭代 4）", () => {
+  it("人处理交来的事后记下：直接通过、照建议回、另有安排", async () => {
+    const { test, id } = await stopped();
+    await test.decide("ask_user", "可以验收", undefined, {
+      category: "测试全过即可验收的改动",
+    });
+    test.looks[0]!.finish("好");
+    await settle();
+    const record = test.item(id).adviceRecord;
+    expect(record).toBeTruthy();
+    await test.engine.complete(id);
+    expect(test.handled).toEqual([[record, "accepted"]]);
+    expect(test.item(id).adviceRecord).toBeUndefined();
+
+    const asking = createHarness({ oversight: on() });
+    const other = await asking.begin("加折扣");
+    await asking.engine.report(other, { kind: "question", text: "打几折？" });
+    asking.emit("s-1", ended("completed"));
+    await settle();
+    await asking.decide("ask_user", "建议 85 折", "打 85 折", {
+      category: "折扣比例",
+    });
+    asking.looks[0]!.finish("好");
+    await settle();
+    await asking.engine.reply(other, "打 85 折");
+    expect(asking.handled.map(([, outcome]) => outcome)).toEqual(["followed"]);
+    // 自己定的不算交来的事。
+    await asking.engine.drop(other);
+    expect(asking.handled).toHaveLength(1);
+  });
+});

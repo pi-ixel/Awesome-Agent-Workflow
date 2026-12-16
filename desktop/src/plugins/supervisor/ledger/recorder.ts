@@ -226,7 +226,7 @@ export function createRecorder(deps: {
     function decisionOf(
       args: Readonly<Record<string, unknown>>,
       target: ConversationTarget,
-    ): Pick<LedgerRecord, "basis" | "category" | "environment"> {
+    ): Pick<LedgerRecord, "basis" | "category" | "environment" | "decision"> {
       const said = (value: unknown) =>
         typeof value === "string" && value.trim()
           ? clip(value.trim(), 400)
@@ -235,7 +235,11 @@ export function createRecorder(deps: {
       const category = said(args.category);
       const followUpId = triggerOf(target)?.followUpId;
       const environment = followUpId && deps.environmentOf?.(followUpId);
+      const decision = (["continue", "complete", "ask_user"] as const).find(
+        (value) => value === args.decision,
+      );
       return {
+        ...(decision ? { decision } : {}),
         ...(basis ? { basis } : {}),
         ...(category && args.decision !== "wait" ? { category } : {}),
         ...(environment ? { environment } : {}),

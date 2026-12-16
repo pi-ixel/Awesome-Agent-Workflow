@@ -478,6 +478,7 @@ export function createOverseer(deps: {
           await engine.handOver(current.itemId, message, {
             suggestedReply: textOf(args.reply),
             category: decision.category,
+            recordId,
           });
           return "已经交给用户";
         default:
