@@ -6,23 +6,24 @@
     transition: width 200ms ease-out;
   }
 }
-[data-panel-dragging="true"] {
+[data-right-dragging="true"] {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
 }
 
-[data-panel-dragging="true"] > [data-workbench-conversation] {
+[data-right-dragging="true"] > [data-workbench-conversation] {
   grid-area: 1 / 1;
   contain: inline-size;
 }
 
-[data-panel-dragging="true"] > .workbench-right-reservation,
-[data-panel-dragging="true"] > [data-edge-drawer="right"] {
+[data-right-dragging="true"] > .workbench-right-reservation,
+[data-right-dragging="true"] > [data-edge-drawer="right"] {
   grid-area: 1 / 2;
   width: auto !important;
+  max-width: none !important;
 }
 
-[data-panel-dragging="true"] > [data-edge-drawer="right"] {
+[data-right-dragging="true"] > [data-edge-drawer="right"] {
   left: 0;
 }
 

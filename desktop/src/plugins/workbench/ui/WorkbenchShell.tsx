@@ -15,6 +15,7 @@ import { SidebarToggle } from "./SidebarToggle.tsx";
 import { SidebarFooter } from "./SidebarFooter.tsx";
 import { HeaderIndicators } from "./HeaderIndicators.tsx";
 import { ActivityRail } from "./ActivityRail.tsx";
+import { sidebarDragMaximum } from "./panelLayout.ts";
 import { ColumnResizeContext } from "./columnResizeContext.ts";
 import {
   LEFT_WIDTH_VAR,
@@ -106,6 +107,20 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
     };
   }, []);
   const sidebarMaximum = Math.max(LEFT_MIN_PX, viewportWidth * 0.5);
+  const shell = useRef<HTMLDivElement>(null);
+  const dragMaximum = useRef<number | null>(null);
+  const readSidebarWidth = () => {
+    const tracks = shell.current && getComputedStyle(shell.current).gridTemplateColumns;
+    return Number.parseFloat(tracks?.split(" ")[1] ?? "") || LEFT_DEFAULT_PX;
+  };
+  const readBounds = () => {
+    if (dragMaximum.current !== null) return { min: LEFT_MIN_PX, max: dragMaximum.current };
+    const dock = shell.current?.querySelector<HTMLElement>("[data-panel-docked]");
+    const max = dock
+      ? sidebarDragMaximum(sidebarMaximum, readSidebarWidth(), dock.getBoundingClientRect().width)
+      : sidebarMaximum;
+    return { min: LEFT_MIN_PX, max };
+  };
   const sidebarCollapsed = useWorkbenchUiValue(
     (state) => state.sidebarCollapsed,
   );
@@ -121,6 +136,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
   const sidebarWidth = `min(var(${LEFT_WIDTH_VAR}, ${LEFT_DEFAULT_PX}px), ${sidebarMaximum}px)`;
   return (
     <div
+      ref={shell}
       data-layout-moving={moving && !resizing || undefined}
       className="grid h-full min-h-0 data-[layout-moving=true]:motion-safe:transition-[grid-template-columns] data-[layout-moving=true]:duration-200 data-[layout-moving=true]:ease-out"
       style={{
@@ -147,7 +163,7 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
           visible={!hideSidebar || moving}
           sliding={moving}
           aria-label={sidebar?.panelLabel ?? sidebar?.label ?? "侧边栏"}
-          style={{ width: `calc(${activityRailWidth} + ${sidebarWidth})` }}
+          style={{ width: hideSidebar || moving ? `calc(${activityRailWidth} + ${sidebarWidth})` : "100%" }}
           className="h-full min-h-0 flex-col overflow-hidden bg-sidebar"
         >
           <div
@@ -182,9 +198,23 @@ export function WorkbenchShell({ children }: { readonly children: ReactNode }) {
       </div>
       <div hidden={hideSidebar} className="col-start-3 row-start-1 h-full">
         <ColumnResizer
-          cssVarName={LEFT_WIDTH_VAR}
-          onCommitWidth={saveWidth}
-          onDraggingChange={setResizing}
+          readWidth={readSidebarWidth}
+          readBounds={readBounds}
+          onPreviewWidth={(width) => {
+            // 逐帧只修改这一行网格，避免根节点的主题订阅和继承变量全树失效。
+            if (shell.current && dragMaximum.current !== null)
+              shell.current.style.gridTemplateColumns = `${activityRailWidth} ${width}px 4px minmax(0, 1fr)`;
+          }}
+          onCommitWidth={(width) => {
+            document.documentElement.style.setProperty(LEFT_WIDTH_VAR, `${width}px`);
+            saveWidth?.(width);
+          }}
+          onDraggingChange={(active) => {
+            dragMaximum.current = active ? readBounds().max : null;
+            if (!active && shell.current && !hideSidebar)
+              shell.current.style.gridTemplateColumns = `${activityRailWidth} ${sidebarWidth} 4px minmax(0, 1fr)`;
+            setResizing(active);
+          }}
           cancelBehavior="revert"
           defaultWidthPx={LEFT_DEFAULT_PX}
           minPx={LEFT_MIN_PX}

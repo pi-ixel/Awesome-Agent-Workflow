@@ -15,6 +15,7 @@ const thumbnails = (() => {
     for (const img of node.querySelectorAll("img"))
       pictureObserver.unobserve(img);
     node.remove();
+    return node;
   }
 
   // 复用已排好版的页面和绘图样式，不再实现一套图文排版。图片和画布须内嵌，
@@ -23,7 +24,9 @@ const thumbnails = (() => {
     const { width, height } = state.deck;
     const copy = preview.cloneNode(true);
     const canvas = document.createElement("canvas");
-    const factor = Math.min(512 / width, 512 / height);
+    // 缩略栏最宽 288 CSS 像素，按屏幕密度留足像素，不随分隔线逐帧重新分配位图。
+    const pixels = Math.min(512, Math.ceil(288 * globalThis.devicePixelRatio));
+    const factor = Math.min(pixels / width, 512 / height);
     canvas.width = Math.max(1, Math.round(width * factor));
     canvas.height = Math.max(1, Math.round(height * factor));
     const media = preview.querySelectorAll("img,canvas");
@@ -99,15 +102,16 @@ const thumbnails = (() => {
         pending.delete(button);
         const preview = button.querySelector(":scope > .sheet");
         if (!preview) continue;
-        await document.fonts.ready;
-        await tick();
+        // 新进入视口的页已经过上面的帧调度。仅等待字体时需要再等一次排版。
+        if (document.fonts.status === "loading") {
+          await document.fonts.ready;
+          await tick();
+        }
         if (preview.parentNode !== button) continue;
         const canvas = await bitmap(preview).catch(() => null);
         if (!canvas || !button.isConnected || preview.parentNode !== button)
           continue;
         detach(button);
-        cache.set(button, canvas);
-        if (cache.size > 32) cache.delete(cache.keys().next().value);
         button.prepend(canvas);
       }
     } finally {
@@ -119,7 +123,6 @@ const thumbnails = (() => {
     const saved = cache.get(button);
     if (saved && !active) {
       cache.delete(button);
-      cache.set(button, saved);
       button.prepend(saved);
       return;
     }
@@ -143,7 +146,13 @@ const thumbnails = (() => {
         } else {
           mounted.delete(target);
           pending.delete(target);
-          detach(target);
+          // 在屏位图由按钮持有，只有离屏后才占用缓存。窄栏来回拖动时，
+          // 新进视口的页不能把仍在屏上的旧页挤出缓存，导致下一轮重新栅格化。
+          const tile = detach(target);
+          if (tile?.tagName === "CANVAS") {
+            cache.set(target, tile);
+            if (cache.size > 32) cache.delete(cache.keys().next().value);
+          }
         }
       }
     },

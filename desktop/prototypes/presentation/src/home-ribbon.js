@@ -423,7 +423,6 @@
       selectionFrame = requestAnimationFrame(() => {
         selectionFrame = 0;
         if (selectionTools.dragging) return;
-        selectionTools.refresh();
         const canvas = $("canvas");
         const frame = canvas.querySelector("[data-table-frame]");
         const targets = frame && canvas.querySelector(".table-cell.selected") ?
@@ -431,6 +430,9 @@
           [...canvas.querySelectorAll("[data-region-selection], .shape.selected, .shape.selected + .transform-controls .grip")];
         const tools = $("selectionTools");
         const note = $("selectionNote");
+        // 未选中对象时，滚动和分隔栏拖动无需刷新控件或同步读取画布布局。
+        if (!targets.length && tools.hidden && !note.matches(":popover-open")) return;
+        selectionTools.refresh();
         const clip = $("canvasWorkspace").getBoundingClientRect();
         const bounds = targets.map((target) => target.getBoundingClientRect()).filter((box) =>
           box.bottom >= clip.top && box.top <= clip.bottom && box.right >= clip.left && box.left <= clip.right);

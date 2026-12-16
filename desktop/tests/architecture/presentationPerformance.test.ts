@@ -50,12 +50,18 @@ it("分隔栏门禁覆盖短稿、长稿和浏览全稿后，两侧必须持续�
   expect(runner).toMatch(/for \(const pages of \[3, 30, 100\]\)[^]*?"--divider-perf"/);
   expect(runner).toContain('"--thumbnails"');
   expect(harness).toContain('require("./verify-divider.cjs").verifyDivider');
+  expect(harness).toContain("重新进入视口的未修改页应直接复用离屏位图");
+  expect(editor).not.toMatch(/:root\s*\{[^}]*container:\s*editor-pane/);
+  for (const width of [400, 630, 900]) expect(editor).toContain(`@media (max-width: ${width}px)`);
   expect(divider).toContain("aaw:presentation:pane-resize");
   expect(divider).toContain("scrollIntoView");
   expect(divider).toContain("checkDivider(result)");
   expect(editor).toContain("thumbnails.reset()");
   expect(thumbnails).toContain("new IntersectionObserver");
   expect(thumbnails).toMatch(/cache.size\s*>\s*32/);
+  // 缓存只持有已离屏的快照。重新进屏时应转交给页面，避免和新快照争用容量。
+  expect(thumbnails).toMatch(/const tile = detach\(target\)[^]*?cache.set\(target, tile\)/);
+  expect(thumbnails).toMatch(/cache.delete\(button\);\s*button.prepend\(saved\)/);
   expect(thumbnails).toContain("preview.parentNode !== button");
   const { checkDivider } = createRequire(import.meta.url)(
     "../../prototypes/presentation/verify-divider.cjs",
@@ -250,4 +256,38 @@ it("连续缩放样本缺失、持续掉帧或发生长停顿时阻断", () => {
   ]) {
     expect(() => checkZoomFrames(times)).toThrow();
   }
+});
+
+it("左右分隔栏统一逐帧提交真实宽度，按下和松手才切换拖动态", () => {
+  const workbench = "src/plugins/workbench/ui/";
+  const panel = readFileSync(workbench + "right-panel/RightPanel.tsx", "utf8");
+  const shell = readFileSync(workbench + "WorkbenchShell.tsx", "utf8");
+  const divider = readFileSync("src/shared/ui/controls/ColumnResizer.tsx", "utf8");
+  expect(panel + divider).not.toMatch(/previewMode|movingGuide|isPresentationActive/);
+  expect(panel).toContain("widthHold.publish(sliding)");
+  expect(panel).toContain("data-panel-dragging={resizingLeft || !!drag}");
+  expect(divider).toContain("frame.schedule(() => apply(width))");
+  expect(shell).toContain("sidebarDragMaximum(");
+  for (const source of [panel, shell]) {
+    expect(source).toContain("onPreviewWidth=");
+    expect(source).toContain(".style.gridTemplateColumns =");
+  }
+});
+
+it("原生拖动必须同时量两栏行程、正文换行、进程树私有内存与帧耗时", () => {
+  const root = "prototypes/presentation/";
+  const runner = readFileSync(root + "verify-native-presentation.cjs", "utf8");
+  const probe = readFileSync(root + "verify-pane-resize.cjs", "utf8");
+  expect(runner).toContain("AAW_RESIZE_PANE");
+  expect(runner).toContain("AAW_RESIZE_FEED");
+  expect(runner).toContain("result.rounds.every(r => r.live)");
+  expect(runner).toContain("budget.frames && budget.cpu && budget.privateMemory");
+  for (const check of [
+    "ParentProcessId", "PrivateMemorySize64", "left.heights >= 2", "left.widths >= 10",
+    "Math.abs(left.widthTravel - widthTravel)", "cpuDeltaPoints < 5",
+    "box.bottom > viewport.top", "box.top < viewport.bottom",
+    "peakPrivateMiB", "endPrivateDeltaMiB", "afterPrivateDeltaMiB",
+    "peakPrivateDeltaMiB <= 10", "pane.within20Percent >= 95", "pane.maxMs < 50",
+  ]) expect(probe).toContain(check);
+  expect(probe).not.toMatch(/collectGarbage|HeapProfiler|globalThis\.gc\(/);
 });

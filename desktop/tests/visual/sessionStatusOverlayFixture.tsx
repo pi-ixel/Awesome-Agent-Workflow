@@ -76,7 +76,12 @@ for (let i = 0; i < queryCount; i++) {
     id: `assistant-${i}`,
     text: isPetPreview
       ? "可以。点顶部按钮预览八种姿态，或选「自动跟随」后在输入框里打字。"
-      : "这段会话正文用于检查悬浮状态卡切换时，消息是否保持原来的换行和阅读位置。".repeat(7),
+      : (params.has("long-reply") && i === queryCount - 1
+          ? "### 检查历史段落\n\n- 检查标题和短列表\n- 检查正文\n\n".repeat(30)
+          : "") +
+        "这段会话正文用于检查悬浮状态卡切换时，消息是否保持原来的换行和阅读位置。".repeat(
+          params.has("long-reply") && (i === 0 || i === queryCount - 1) ? 250 : 7,
+        ),
     isStreaming: false,
     createdAt: "",
   });

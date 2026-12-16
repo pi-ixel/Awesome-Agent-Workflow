@@ -419,7 +419,10 @@ async function run() {
       await expect.poll(() => browser.contexts().flatMap((context) => context.pages())
         .some((tab) => tab !== main && tab.url() === browserUrl)).toBe(true);
     }
-    await openFromTree();
+    const resizing = mode === "--resize-performance" || mode === "--resize-performance-with-feed";
+    const pane = resizing ? process.env.AAW_RESIZE_PANE ?? "presentation" : "presentation";
+    assert.ok(["presentation", "files", "left"].includes(pane));
+    if (pane === "presentation") await openFromTree();
     const editor = iframe.contentFrame();
     if (mode === "--divider-stability") {
       await main.setViewportSize({ width: 1450, height: 800 });
@@ -914,10 +917,12 @@ async function run() {
       console.log(JSON.stringify({ work, object: line.id, before: line.endpoints, after: result.endpoints }));
       return;
     }
-    if (mode === "--resize-performance" || mode === "--resize-performance-with-feed") {
+    if (resizing) {
+      const feed = process.env.AAW_RESIZE_FEED ?? "single";
+      assert.ok(["single", "multi", "stream"].includes(feed));
       if (mode.endsWith("-with-feed")) {
         const peer = path.join(__dirname, "verify-presentation-acp-peer.cjs");
-        const command = [process.execPath, peer, filename, "--resize-feed"].map((arg) => `"${arg}"`).join(" ");
+        const command = [process.execPath, peer, filename, "--resize-feed", feed].map((arg) => `"${arg}"`).join(" ");
         const started = await main.evaluate(async ({ command, workspace }) => {
           const { agents, project } = globalThis.optimizationFixture;
           const name = "PPTX 拖动验收";
@@ -929,17 +934,21 @@ async function run() {
           return project.sessions.startNewSession(workspace);
         }, { command, workspace: project });
         assert.ok(started.ok, started.reason);
-        await main.getByRole("textbox", { name: "消息输入框" }).fill("生成验收用进度和变更记录");
-        await main.getByRole("button", { name: "发送", exact: true }).click();
-        await expect(main.locator('[data-item-kind="assistant"]').getByText("验收信息流完成")).toBeVisible();
-        if (!(await iframe.isVisible())) {
+        const turns = feed === "multi" ? 6 : 1;
+        for (let turn = 1; turn <= turns; turn++) {
+          await main.getByRole("textbox", { name: "消息输入框" }).fill("生成验收用进度和变更记录 " + turn);
+          await main.getByRole("button", { name: "发送", exact: true }).click();
+          await expect(main.locator('[data-item-kind="assistant"]').getByText("验收信息流完成")).toHaveCount(turn);
+        }
+        if (pane === "presentation" && !(await iframe.isVisible())) {
           await main.getByRole("tab", { name: filename, exact: true }).click();
         }
       }
       const { verifyPaneResize } = require("./verify-pane-resize.cjs");
-      const result = await verifyPaneResize({ main, browser, iframe, editor, project, desktopPid: child.pid });
+      const result = await verifyPaneResize({ main, browser, iframe, editor, project, desktopPid: child.pid, pane, withFeed: mode.endsWith("-with-feed") });
       assert.equal(digest(), initial);
-      console.log(JSON.stringify({ work, ...result }));
+      console.log(JSON.stringify({ work, pane, feed, ...result }));
+      assert.ok(result.rounds.every(r => r.live), "两栏必须实时重排，消息正文必须实际变宽和换行");
       assert.ok(result.rounds.every(({ budget }) =>
         budget.frames && budget.cpu && budget.privateMemory), "拖动性能未达到验收门槛");
       return;
