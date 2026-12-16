@@ -542,7 +542,7 @@ it("发布前核对安装包与便携包都携带唯一的 PPTX 编辑器", () =
   expect(workflow).toContain(
     "-SlidesBinary prototypes/presentation/dist/aaw-slides.exe",
   );
-  expect(verifier).toContain("$setup.Length -gt 20MB");
+  expect(verifier).toContain("$setup.Length -gt 30MB");
   expect(verifier).toContain("$editors.Count -ne 1");
   expect(verifier).toContain(
     "(Get-ArchiveEntrySHA256 $archive.FullName $editors[0]) -cne $builtSlidesHash",
