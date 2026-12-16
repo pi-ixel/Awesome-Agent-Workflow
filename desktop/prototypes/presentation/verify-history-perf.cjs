@@ -427,6 +427,11 @@ function run() {
       }
     }
     if (!native.length) {
+      try {
+        run(process.execPath, ["verify-desktop-editor.cjs", path.join(dir, "divider-3.pptx"), edge, "--divider-stability"]);
+      } catch (error) {
+        failures.push(error);
+      }
       for (const pages of [3, 30, 100]) {
         try {
           const fixture = path.join(dir, `divider-${pages}.pptx`);

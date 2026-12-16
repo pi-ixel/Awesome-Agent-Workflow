@@ -1,7 +1,7 @@
 /* global state */
 const assert = require("node:assert/strict");
 
-// 模拟 Desktop 固定 iframe 宽度、裁剪右栏并逐帧通知编辑器的协议。
+// 与 Desktop 一样直接调整 iframe 视口，跨进程只通知拖动开始和结束。
 // 左侧用相同长度的中文信息流，避免右栏只测到空白宿主。
 function checkDivider(result) {
   assert.equal(result.frames, 72);
@@ -56,9 +56,9 @@ async function verifyDivider(host, frame, url, fixture) {
       const iframe = document.querySelector("iframe");
       const chat = document.querySelector("article");
       const tick = () => new Promise(requestAnimationFrame);
-      const send = (width) =>
+      const send = (active) =>
         iframe.contentWindow.postMessage(
-          { kind: "aaw:presentation:pane-resize", width },
+          { kind: "aaw:presentation:pane-resize", active },
           origin,
         );
       const times = [];
@@ -67,18 +67,18 @@ async function verifyDivider(host, frame, url, fixture) {
         heights.add(entries[0].contentRect.height),
       );
       observer.observe(chat);
+      send(true);
       let last = await tick();
       for (let i = 0; i < 72; i++) {
         const width = Math.round(1040 + 230 * Math.cos((i * Math.PI) / 12));
         chat.style.width = innerWidth - width + "px";
-        iframe.style.clipPath = "inset(0 0 0 " + (1280 - width) + "px)";
-        send(width);
+        iframe.style.width = width + "px";
         const now = await tick();
         times.push(now - last);
         last = now;
       }
-      send(0);
-      iframe.style.clipPath = "";
+      send(false);
+      iframe.style.width = "";
       chat.style.width = "70px";
       await tick();
       await tick();

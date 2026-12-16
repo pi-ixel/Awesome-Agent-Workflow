@@ -1,4 +1,6 @@
 import { createRoot } from "react-dom/client";
+import { PresentationEditor } from "../../src/plugins/office/ui/PresentationEditor.tsx";
+import type { PresentationHost } from "../../src/plugins/host/service.ts";
 import sdkSample from "../fixtures/codeagent-1.2616.01.json";
 import { sdkModels } from "../../src/plugins/codeagentSdk/sessions/sessionCatalog.ts";
 import { SessionMessages } from "../../src/plugins/codeagentSdk/sessions/sessionMessages.ts";
@@ -476,6 +478,34 @@ export function RightPanelFixture() {
     for (const header of projectHeaders) workbench.register("headers", header);
   }
   workbench.panels.getState().tool(path, "files");
+  // 性能门禁用真实文稿服务，只替换 Desktop 原生打开入口。
+  const editorUrl = (window as Window & { dividerEditorUrl?: string })
+    .dividerEditorUrl;
+  if (editorUrl && params.has("presentation")) {
+    const host: PresentationHost = {
+      open: () =>
+        Promise.resolve({
+          url: editorUrl,
+          lease: new URL(editorUrl).searchParams.get("editor")!,
+          readOnly: false,
+        }),
+      release: () => Promise.resolve(),
+      readClipboardText: () => Promise.resolve(""),
+      chooseCopyPath: () => Promise.resolve(null),
+    };
+    workbench.register("panels", {
+      id: "presentation",
+      View: () => (
+        <PresentationEditor
+          host={host}
+          path="divider.pptx"
+          isActive
+          append={() => false}
+        />
+      ),
+    });
+    workbench.panels.getState().resize(path, 0.65);
+  }
   if (params.has("presentation"))
     workbench.panels.getState().openTab(path, { id: "presentation-fixture", kind: "presentation" });
   const isPeekPanel = params.has("peek-panel");

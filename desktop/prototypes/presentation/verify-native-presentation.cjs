@@ -421,6 +421,15 @@ async function run() {
     }
     await openFromTree();
     const editor = iframe.contentFrame();
+    if (mode === "--divider-stability") {
+      await main.setViewportSize({ width: 1450, height: 800 });
+      await main.evaluate(project => globalThis.optimizationFixture.workbench.panels.getState()
+        .resize(project, 0.65), project);
+      await require("./verify-divider-stability.cjs").checkRail(main, iframe);
+      assert.equal(digest(), initial);
+      assert.deepEqual(runtimeErrors, []);
+      return;
+    }
     if (mode === "--draw-connectors") {
       await main.setViewportSize({ width: 1800, height: 950 });
       await main.evaluate(project => globalThis.optimizationFixture.workbench.panels.getState()
