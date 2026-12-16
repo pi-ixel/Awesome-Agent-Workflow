@@ -8,7 +8,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 
 // 独立 serve 测试将同一份脱敏样本随脚本一起拷贝到隔离目录。
@@ -34,6 +34,7 @@ const { values } = parseArgs({
     host: { type: "string" },
     port: { type: "string" },
     "config-dir": { type: "string" },
+    "plugin-dir": { type: "string" },
     "invalid-token": { type: "boolean" },
   },
 });
@@ -71,6 +72,9 @@ function record(entry) {
     );
 }
 
+// #748 的重启场景。只读旧会话没有完成 MCP 首次初始化，连接前须建立零消息会话。
+const activation = { created: 0, removed: 0, messages: 0, connected: 0 };
+let temporary;
 function scopeFor(directory, workspace) {
   const id = JSON.stringify([directory, workspace]);
   if (!scopes.has(id)) {
@@ -149,7 +153,9 @@ function create(scope, body, parent) {
   const info = {
     id,
     directory: scope.directory,
-    workspaceID: scope.workspace || undefined,
+    projectID: "default",
+    workspaceID: scope.workspace || "default",
+    permission_mode: body.permission_mode ?? parent?.info.permission_mode,
     parentID: parent?.info.id || body.parentID,
     title: body.title || "模拟会话",
     model: { providerID: "mock", id: "test" },
@@ -168,6 +174,60 @@ function create(scope, body, parent) {
   scope.sessions.set(id, { info, messages, status: { type: "idle" } });
   emit(scope, "session.created", { sessionID: id, info });
   return info;
+}
+
+// 使用隔离原生窗口的真实 MCP 入口。仅模拟 SDK 回传调用身份，不记录令牌、参数或工具返回内容。
+async function checkDesktopTools(scope, session) {
+  const config = JSON.parse(
+    readFileSync(join(values["plugin-dir"], ".mcp.json"), "utf8"),
+  );
+  const { url, headers } = config.mcpServers.session;
+  if (!url.startsWith("http://127.0.0.1:")) throw new Error("仅允许本机工具");
+  const sessionID = session.info.id;
+  async function call(name, input) {
+    const callID = randomUUID();
+    const part = {
+      id: randomUUID(),
+      type: "tool",
+      sessionID,
+      messageID: "msg_" + randomUUID(),
+      tool: "mcp__plugin_aaw_session__" + name,
+      callID,
+      state: { status: "running", input, time: { start: Date.now() } },
+    };
+    emit(scope, "message.part.updated", { sessionID, part });
+    const body = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: input, _meta: { sessionID, callID } },
+    };
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    const result = (await response.json()).result;
+    const ok = !!result && !result.isError;
+    part.state.status = ok ? "completed" : "error";
+    part.state.time.end = Date.now();
+    emit(scope, "message.part.updated", { sessionID, part });
+    if (!ok) throw new Error("工具未成功");
+    return result.content[0].text;
+  }
+  const services = JSON.parse(await call("list", {}));
+  const guide = await call("call", {
+    server: "aaw-visual",
+    tool: "visual_demo",
+    arguments: {},
+  });
+  record({
+    tools:
+      services.includes("aaw-visual") && services.includes("aaw-task-board"),
+    visual: guide.includes("visual"),
+  });
 }
 
 function finish(scope, session, text = "中文回复", merged = false) {
@@ -311,6 +371,10 @@ async function serve(request, response) {
   if (resource === "workspaces") {
     const page = (data) => ({ data, next_cursor: null });
     if (!id && method === "POST") {
+      const existing = [...workspaces.values()].find(
+        (item) => item.cwd === body.cwd,
+      );
+      if (existing) return reply(existing);
       const item = { id: "ws_" + randomUUID(), ...body };
       workspaces.set(item.id, item);
       return reply(item);
@@ -402,7 +466,28 @@ async function serve(request, response) {
     return reply(true);
   }
   if (resource === "mcp") {
-    if (!id && method === "GET") return reply(Object.fromEntries(scope.mcp));
+    if (!id && method === "GET")
+      return reply({
+        ...Object.fromEntries(scope.mcp),
+        "plugin:aaw:session": {
+          status: activation.connected ? "connected" : "pending",
+          scope: "dynamic",
+          activation,
+        },
+      });
+    if (
+      id === "plugin:aaw:session" &&
+      method === "POST" &&
+      action === "connect"
+    ) {
+      if (
+        !scope.sessions.size &&
+        (activation.created !== 1 || activation.removed !== 1)
+      )
+        return reply(false, 409);
+      activation.connected++;
+      return reply(true);
+    }
     if (!id && method === "POST") {
       const name = body.name || body.mcpId;
       const isExist = scope.mcp.has(name);
@@ -450,8 +535,29 @@ async function serve(request, response) {
         .filter((s) => !s.parentID || url.searchParams.get("roots") !== "true")
         .slice(0, Number(url.searchParams.get("limit") || 1000)),
     );
-  if (method === "POST" && path === "/session")
-    return reply(create(scope, body));
+  if (method === "POST" && path === "/session") {
+    if (body.title?.startsWith("AAW-MCP-")) {
+      if (
+        body.permission_mode !== "default" ||
+        scope.sessions.size ||
+        workspace ||
+        body.workspaceID
+      )
+        return reply(false, 409);
+      const info = create(scope, body);
+      activation.created++;
+      temporary = info.id;
+      return reply(info);
+    }
+    if (body.workspaceID && workspaces.get(body.workspaceID)?.cwd !== directory)
+      return reply(false, 404);
+    return reply(
+      create(
+        body.workspaceID ? scopeFor(directory, body.workspaceID) : scope,
+        body,
+      ),
+    );
+  }
 
   if (
     method === "POST" &&
@@ -481,7 +587,18 @@ async function serve(request, response) {
       requestID: id,
       ...body,
     });
-    if (resource === "permission" && body.reply !== "reject")
+    if (session.checkTools) {
+      session.checkTools = false;
+      record({ permissionOnce: body.reply === "once" });
+      if (body.reply === "once") {
+        try {
+          await checkDesktopTools(scope, session);
+        } catch {
+          record({ tools: false });
+        }
+      }
+      finish(scope, session);
+    } else if (resource === "permission" && body.reply !== "reject")
       ask(scope, session, "question");
     else
       finish(
@@ -500,6 +617,10 @@ async function serve(request, response) {
     return reply(session.info);
   }
   if (method === "DELETE" && !action) {
+    if (id === temporary) {
+      activation.removed++;
+      activation.messages += session.messages.length;
+    }
     scope.sessions.delete(id);
     emit(scope, "session.deleted", { sessionID: id, info: session.info });
     return reply(true);
@@ -592,7 +713,15 @@ async function serve(request, response) {
     status(scope, session, "busy");
     emit(scope, "message.updated", { sessionID: id, info });
     if (action === "command") return reply(finish(scope, session, text));
-    if (text === "[approval]") ask(scope, session, "permission");
+    if (log && isServe && text === "隔离回归 3") {
+      record({
+        gatewayHint:
+          body.system?.includes("mcp__plugin_aaw_session__list") === true,
+        connected: activation.connected,
+      });
+      session.checkTools = true;
+      ask(scope, session, "permission");
+    } else if (text === "[approval]") ask(scope, session, "permission");
     else if (text === "[disconnect]" || text === "[drop-accept]") {
       for (const stream of scope.streams) stream.end();
       scope.streams.clear();

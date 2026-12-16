@@ -1,10 +1,11 @@
+import fixture from "../fixtures/codeagent-1.2616.01.json";
 import { sdkMessagePage } from "./sdkMessagePage.ts";
 import { vi } from "vitest";
 import { createDesktopRuntime } from "../../src/bootstrap/bootstrap.ts";
 import { desktopSettingsKey } from "../../src/plugins/configuration/config.ts";
 import type { CodeAgentSdkConnection } from "../../src/plugins/host/service.ts";
 
-export function startSdkRuntime(mode: "sdk" | "acp") {
+export function startSdkRuntime(mode: "sdk" | "acp", sessionLeases = false) {
   localStorage.setItem(
     desktopSettingsKey,
     JSON.stringify({
@@ -18,11 +19,13 @@ export function startSdkRuntime(mode: "sdk" | "acp") {
   const request = vi.fn<CodeAgentSdkConnection["request"]>((method, params) => {
     if (method === "session.create")
       return Promise.resolve({
+        ...fixture.workspaceBindings.single,
         id: "sdk-" + ++serial,
         directory: params.directory,
       });
     if (method === "session.get")
       return Promise.resolve({
+        ...fixture.workspaceBindings.single,
         id: params.sessionID,
         directory: params.directory,
       });
@@ -72,7 +75,7 @@ export function startSdkRuntime(mode: "sdk" | "acp") {
     undefined,
     undefined,
     (ctx) => {
-      Object.assign(ctx.host, { codeagentSdk: { open } });
+      Object.assign(ctx.host, { codeagentSdk: { open, sessionLeases } });
     },
   );
   const emitSdk = (type: string, properties: Record<string, unknown>) =>

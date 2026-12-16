@@ -1,5 +1,6 @@
 //! 本机 CodeAgent SDK 宿主。多个句柄可以共用 HTTP 连接，订阅及取消始终属于各自句柄。
 mod discovery;
+mod gateway;
 mod install;
 mod launcher;
 mod routes;
@@ -64,7 +65,9 @@ struct Service {
     client: Client,
     requests: Semaphore,
     created: std::sync::atomic::AtomicBool,
+    activating: tokio::sync::OnceCell<Result<()>>,
     connecting: tokio::sync::Mutex<()>,
+    workspaces: tokio::sync::Mutex<()>,
     attempted: Mutex<std::collections::HashSet<String>>,
 }
 
@@ -83,7 +86,9 @@ impl Service {
             client,
             requests: Semaphore::new(32),
             created: false.into(),
+            activating: Default::default(),
             connecting: Default::default(),
+            workspaces: Default::default(),
             attempted: Default::default(),
         }))
     }
@@ -92,6 +97,7 @@ impl Service {
         self: &Arc<Self>,
         builder: RequestBuilder,
         authenticated: bool,
+        method: &str,
     ) -> Result<Response> {
         let service = self.clone();
         tokio::task::spawn_blocking(move || service.discovery.check_listener())
@@ -112,6 +118,10 @@ impl Service {
         let status = response.status();
         if !status.is_success() {
             // 错误正文可能含凭据或用户输入，禁止进入 IPC 和诊断日志。
+            if status.as_u16() == 404 {
+                // 仅报告已核准的方法名，区分会话、工作区、消息和事件流。
+                return Err(format!("SDK_REJECTED CodeAgent HTTP 404（{method}）"));
+            }
             let code = if status.is_client_error() && status.as_u16() != 408 {
                 "SDK_REJECTED"
             } else {
@@ -142,7 +152,9 @@ impl Service {
         } else {
             TIMEOUT
         };
-        let mut response = self.send(req.timeout(timeout), authenticated).await?;
+        let mut response = self
+            .send(req.timeout(timeout), authenticated, method)
+            .await?;
         if response.status() == 204 {
             return Ok(if method == "session.delete" {
                 Value::Bool(true)
@@ -204,7 +216,7 @@ impl Service {
     ) -> Result<Response> {
         let req = routes::stream(&self.client, &self.discovery.base, directory, workspace)?
             .header(ACCEPT, "text/event-stream");
-        let response = tokio::time::timeout(CONNECT, self.send(req, true))
+        let response = tokio::time::timeout(CONNECT, self.send(req, true, "event.subscribe"))
             .await
             .map_err(|_| invalid("CodeAgent 事件流连接超时"))??;
         if !response
@@ -266,7 +278,6 @@ fn redact(value: &mut Value, token: &str, sensitive: bool) {
 
 struct Lease {
     session: Option<Arc<scope::Session>>,
-    _private: Option<tempfile::TempDir>,
     service: Arc<Service>,
     cancel: CancellationToken,
     streams: HashMap<String, Arc<CancellationToken>>,
@@ -318,8 +329,8 @@ impl Registry {
             return;
         };
         let latest = latest.clone();
-        self.managed.retain(|(service, process)| {
-            (process.spec.plugin_dir.is_none() && Arc::ptr_eq(service, &latest))
+        self.managed.retain(|(service, _)| {
+            Arc::ptr_eq(service, &latest)
                 || self
                     .handles
                     .values()
@@ -397,9 +408,15 @@ impl CodeAgentHost {
                 if let Some(service) = existing {
                     service
                 } else {
-                    let (running, discovery) = tokio::task::spawn_blocking(move || spec.start())
-                        .await
-                        .map_err(|_| invalid("受管 CodeAgent 启动失败"))??;
+                    let gateway = if spec.native {
+                        Some(gateway::Gateway::start(Arc::downgrade(&self.registry)).await?)
+                    } else {
+                        None
+                    };
+                    let (running, discovery) =
+                        tokio::task::spawn_blocking(move || spec.start(gateway))
+                            .await
+                            .map_err(|_| invalid("受管 CodeAgent 启动失败"))??;
                     let service = Service::new(discovery)?;
                     started = Some(running);
                     service
@@ -423,7 +440,6 @@ impl CodeAgentHost {
             handle.clone(),
             Lease {
                 session: None,
-                _private: None,
                 service,
                 cancel: CancellationToken::new(),
                 streams: HashMap::new(),
@@ -593,6 +609,39 @@ impl Drop for StreamGuard {
     }
 }
 
+// 不使用前端提供的地址建立连接。每种工具必须先在本机宿主登记，且只复制核验过的凭据。
+async fn validated_builtin(
+    app: &tauri::AppHandle,
+    scope: &scope::Scope,
+    server: &Value,
+) -> Result<(&'static str, Value)> {
+    use tauri::Manager;
+    let denied = || invalid("会话工具未登记或授权已失效");
+    let header = &server["headers"][0];
+    let token = header["value"].as_str().and_then(|s| s.strip_prefix("Bearer "))
+        .filter(|s| !s.is_empty()).ok_or_else(denied)?;
+    if server["type"] != "http" || header["name"] != "Authorization" {
+        return Err(denied());
+    }
+    let (name, url) = match server["name"].as_str().ok_or_else(denied)? {
+        "aaw-visual" => ("aaw-visual", app.state::<crate::visual_guide::VisualGuideHost>()
+            .registered_url(token).await),
+        "aaw-task-board" => ("aaw-task-board", app.state::<crate::task_board_tools::TaskBoardToolsHost>()
+            .registered_url(token).await),
+        name => {
+            let id = name.strip_prefix("aaw-browser-").ok_or_else(denied)?;
+            let browser = app.state::<crate::browser::host::BrowserHost>();
+            let registry = lock(&browser.mcp);
+            let url = registry.endpoints.get(id).filter(|e| {
+                !e.revoked && scope.allows_endpoint(e.session_id.as_deref()) && e.token == token
+            }).map(|e| e.url.clone());
+            ("browser", url)
+        }
+    };
+    let url = url.filter(|u| server["url"] == *u).ok_or_else(denied)?;
+    Ok((name, json!({"type":"http","url":url,"headers":{"Authorization":format!("Bearer {token}")}})))
+}
+
 #[tauri::command]
 pub(crate) async fn codeagent_sdk_open(
     webview: Webview,
@@ -613,30 +662,12 @@ pub(crate) async fn codeagent_sdk_open(
         crate::mcp_management::sdk_plugins(app, &scope.project).await?
     };
     for server in std::mem::take(&mut scope.servers) {
-        let id = server["name"]
-            .as_str()
-            .and_then(|s| s.strip_prefix("aaw-browser-"))
-            .ok_or_else(|| invalid("不支持未经核验的会话工具"))?;
-        let browser = app.state::<crate::browser::host::BrowserHost>();
-        let registry = lock(&browser.mcp);
-        let endpoint = registry
-            .endpoints
-            .get(id)
-            .filter(|e| {
-                !e.revoked
-                    && e.session_id.is_none()
-                    && server["url"] == e.url
-                    && server["headers"][0]["value"] == format!("Bearer {}", e.token)
-            })
-            .ok_or_else(|| invalid("浏览器端点已失效"))?;
-        plugins.servers.insert("browser".into(),json!({"type":"http","url":endpoint.url,"headers":{"Authorization":format!("Bearer {}",endpoint.token)}}));
+        let (name, entry) = validated_builtin(app, &scope, &server).await?;
+        if plugins.servers.insert(name.into(), entry).is_some() {
+            return Err(invalid("会话工具与项目配置重名，请检查 MCP 设置"));
+        }
     }
-    let private = if plugins.servers.is_empty() {
-        None
-    } else {
-        Some(scope::plugin_files(&plugins.servers)?)
-    };
-    let path = private.as_ref().map(|d| d.path().to_owned());
+    let has_plugins = !plugins.servers.is_empty();
     let session = Arc::new(scope::Session::new(
         scope,
         plugins,
@@ -644,12 +675,9 @@ pub(crate) async fn codeagent_sdk_open(
     ));
     let mut result = host
         .prepare(move || {
-            let mut src = launcher::configured(binary_path, None)?;
-            if path.is_some() {
-                match &mut src {
-                    Source::Launch(spec) if spec.native => spec.plugin_dir = path,
-                    _ => return Err(invalid("当前服务不支持专属会话插件")),
-                }
+            let src = launcher::configured(binary_path, None)?;
+            if has_plugins && !matches!(&src, Source::Launch(spec) if spec.native) {
+                return Err(invalid("当前外部服务不支持共享会话工具"));
             }
             Ok(src)
         })
@@ -661,7 +689,6 @@ pub(crate) async fn codeagent_sdk_open(
         .ok_or_else(|| disconnected("会话连接已释放"))?;
     result.plugins = session.names();
     lease.session = Some(session);
-    lease._private = private;
     Ok(result)
 }
 
@@ -674,6 +701,15 @@ pub(crate) async fn codeagent_sdk_request(
     params: Map<String, Value>,
 ) -> Result<Value> {
     main_only(&webview)?;
+    client_request(&host, handle, method, params).await
+}
+
+async fn client_request(
+    host: &CodeAgentHost,
+    handle: String,
+    method: String,
+    params: Map<String, Value>,
+) -> Result<Value> {
     if !scope::catalog_read(&method)
         && lock(&host.registry)
             .handles
@@ -682,7 +718,18 @@ pub(crate) async fn codeagent_sdk_request(
     {
         return Err(invalid("目录查询连接不允许执行该操作"));
     }
-    host.request(&handle, &method, params).await
+    let value = host.request(&handle, &method, params).await?;
+    // 项目和全局配置可能包含凭据。输入框只需要模型标识。
+    if matches!(method.as_str(), "config.get" | "global.config.get") {
+        let model = &value["model"];
+        let name = model.as_str().map(str::to_string).or_else(|| {
+            let provider = model.get("providerID")?.as_str()?;
+            let id = model.get("id").or_else(|| model.get("modelID"))?.as_str()?;
+            Some(format!("{provider}/{id}"))
+        });
+        return Ok(serde_json::json!({ "model": name }));
+    }
+    Ok(value)
 }
 
 #[tauri::command]

@@ -1,6 +1,7 @@
-import { asRecord, asString } from "../../../shared/valueGuards.ts";
+import { asRecord } from "../../../shared/valueGuards.ts";
 import { readHistory } from "./sessionMessages.ts";
 import { workspaceNames } from "./inventory.ts";
+import { nativeWorkspaceId } from "./workspace.ts";
 import type { SessionLeaseScope } from "../../host/service.ts";
 import type { Context } from "cordis";
 import type { ProjectMcpHost } from "../../../contracts/mcp/runtime.ts";
@@ -16,6 +17,10 @@ export interface SdkTransport {
   release?(): Promise<void>;
   reloadPlugins?(id: string, current: () => boolean): Promise<void>;
   readonly projectMcp?: ProjectMcpHost;
+  readonly modelPreferences?: Pick<
+    Context["host"]["storage"],
+    "getItem" | "setItem"
+  >;
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   subscribe(directory: string, listener: Listener): Promise<() => void>;
 }
@@ -185,10 +190,7 @@ export async function openTransport(
     try {
       assertCurrent();
       const info = asRecord(await candidate.request("session.get", params));
-      if (
-        info?.id !== id ||
-        (asString(info.workspaceID)?.trim() || null) !== workspace
-      )
+      if (info?.id !== id || nativeWorkspaceId(info.workspaceID) !== workspace)
         throw new Error("候选工作区不一致");
       const plugins = candidate.plugins ?? [];
       if (plugins.length) {
@@ -270,6 +272,7 @@ export async function openTransport(
       return scope ? connection.plugins : undefined;
     },
     projectMcp: host.mcp?.project,
+    modelPreferences: host.storage,
     get version() {
       return connection.version;
     },
@@ -278,8 +281,10 @@ export async function openTransport(
       const previous = connection;
       try {
         const value = await previous.request(method, params);
-        if (scope && (method === scope.operation || method === "session.get"))
-          workspace = asString(asRecord(value)?.workspaceID)?.trim() || null;
+        if (scope && (method === scope.operation || method === "session.get")) {
+          const info = asRecord(value);
+          workspace = nativeWorkspaceId(info?.workspaceID);
+        }
         return value;
       } catch (error) {
         if (scope || !stale(error) || closing) throw error;
@@ -291,6 +296,7 @@ export async function openTransport(
           "mcp.status",
           "config.providers",
           "config.get",
+          "global.config.get",
           "workspaces.skills",
           "workspaces.tools",
           "skill.list",

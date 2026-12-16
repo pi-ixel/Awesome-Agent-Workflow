@@ -320,11 +320,29 @@ export function createSessionCoordinator({
     );
   }
 
+  // 切换时先使用来源模式的已生效记录，项目默认值和待应用的目录不能替代原会话。
+  function restoredDirectories(path: string, saved: RelatedProjects | undefined) {
+    const configured = projectScope(path);
+    if (!saved) {
+      if (configured.length)
+        throw new Error("缺少原会话关联目录记录，已保留原会话和草稿");
+      return [];
+    }
+    const keys = new Set(configured.map(pathKey));
+    if (
+      keys.size !== configured.length ||
+      saved.paths.some((root) => !keys.delete(pathKey(root))) ||
+      keys.size
+    )
+      throw new Error("原会话关联目录与项目不一致，已保留原会话和草稿");
+    return saved.paths;
+  }
+
   function initializeRelatedScope(
     runtime: SessionRuntime,
     sessionId: string | null,
   ): void {
-    const requested = projectScope(runtime.workspacePath);
+    let requested = projectScope(runtime.workspacePath);
     let scope: RelatedProjects = { paths: requested };
     try {
       const saved =
@@ -335,6 +353,12 @@ export function createSessionCoordinator({
               runtime.agentKey,
               sessionId,
             );
+      if (
+        sessionId !== null &&
+        (switchCandidates.has(runtime) || runtime.session.runtimeId === "sdk")
+      ) {
+        requested = restoredDirectories(runtime.workspacePath, saved);
+      }
       if (saved) {
         scope = {
           paths: requested,
@@ -486,6 +510,7 @@ export function createSessionCoordinator({
       isRelatedScopeBlocked(scope)
     )
       throw new Error(scope?.error ?? "关联目录尚未生效");
+    if (session.runtimeId === "sdk" && scope?.error) throw new Error(scope.error);
     const related = desired ?? (scope?.error ? [] : scope?.paths) ?? [];
     validateProjectScope(runtime, related);
     if (related.length && !canUseRelatedDirectories(runtime, session))
@@ -500,6 +525,7 @@ export function createSessionCoordinator({
     const resolved: SessionToolsResolution = !sessionDomains(session).tools.acceptsSessionTools
       ? { servers: [], establish: () => {} }
       : await sessionTools.resolve({
+          runtimeId: session.runtimeId,
           workspacePath: runtime.workspacePath,
           cwd: runtime.cwd,
           agentKey: runtime.agentKey,
@@ -791,6 +817,7 @@ export function createSessionCoordinator({
   }
   let switchingAgent = false;
   let agentSwitchRevision = 0;
+  let resumeSwitch: (() => void) | undefined;
   const previousSwitchState = new WeakMap<
     SessionRuntime,
     {
@@ -854,6 +881,7 @@ export function createSessionCoordinator({
   ): Promise<void> {
     if (closing) return Promise.reject(new Error("应用正在退出"));
     const request = ++agentSwitchRevision;
+    resumeSwitch?.();
     const report = (event: AgentSwitchProgressEvent) => {
       if (request !== agentSwitchRevision) return;
       try {
@@ -965,7 +993,7 @@ export function createSessionCoordinator({
       try {
         await protocol.checkHistory(revision, {
           cwd: await directoryOf(path, entry.id), sessionId: entry.id,
-          additionalDirectories: projectScope(path),
+          additionalDirectories: restoredDirectories(path, readRelatedProjects(path, owner, entry.id)),
         });
       } catch {
         logger.warn("项目代表会话未通过切换预检，保留原记录，打开时重新核验");
@@ -1081,21 +1109,51 @@ export function createSessionCoordinator({
         if (!runtime.scheduled && !old.includes(runtime)) old.push(runtime);
       }
       if (targetRuntime) {
+        const hasPendingTurn = (item: SessionRuntime) =>
+          !item.disposed &&
+          !item.scheduled &&
+          (item.store.getState().isAgentRunning ||
+            item.approval.getState().pending.some((entry) => !entry.stale) ||
+            forms.store
+              .getState()
+              .pending.some(
+                (entry) => entry.owner === item.approval && !entry.stale,
+              ));
+        // 只等当前轮，不取消生成或重发消息。新请求或退出时唤醒排队的切换。
+        if (old.some(hasPendingTurn)) {
+          const signal = targetRuntime.waitSignal;
+          report({ type: "stage", stage: "idle" });
+          await new Promise<void>((resolve) => {
+            const check = () => {
+              if (
+                !signal?.aborted &&
+                !closing &&
+                request === agentSwitchRevision &&
+                old.some(hasPendingTurn)
+              ) return;
+              signal?.removeEventListener("abort", check);
+              for (const stop of stops) stop();
+              resumeSwitch = undefined;
+              resolve();
+            };
+            const stops = [
+              forms.store.subscribe(check),
+              ...old.flatMap((item) => [
+                item.store.subscribe(check),
+                item.approval.subscribe(check),
+              ]),
+            ];
+            resumeSwitch = check;
+            signal?.addEventListener("abort", check);
+            check();
+          });
+          if (signal?.aborted) throw new Error("已取消等待切换");
+        }
         const checkIdle = () => {
           assertCurrent();
           for (const item of projectFactory.sessions()) {
             if (item.disposed) continue;
-            if (
-              item.store.getState().isAgentRunning ||
-              item.recovering ||
-              item.approval.getState().pending.some((entry) => !entry.stale) ||
-              forms.store
-                .getState()
-                .pending.some(
-                  (entry) => entry.owner === item.approval && !entry.stale,
-                ) ||
-              (item.scheduled && item.adapter.id === agentId)
-            )
+            if (hasPendingTurn(item) || item.recovering || (item.scheduled && item.adapter.id === agentId))
               throw new Error("仍有任务或会话在运行，请等待结束或停止后再切换");
           }
         };
@@ -3403,6 +3461,7 @@ export function createSessionCoordinator({
   function closeRealRuntime(options: { force?: boolean } = {}): Promise<void> {
     if (closeTask) return closeTask;
     closing = true;
+    resumeSwitch?.();
     for (const timer of recoveryTimers) clearTimeout(timer);
     recoveryTimers.clear();
     exitForce = options.force === true;
@@ -3730,7 +3789,7 @@ export function createSessionCoordinator({
             await protocol.deleteHistory(adapter,{
               project:target.workspacePath,
               directory:indexes.workingDirectory(target.workspacePath,target.agentKey,target.sessionId)??projectFolderPath(target.workspacePath),
-              roots:projectScope(target.workspacePath),
+              roots:restoredDirectories(target.workspacePath, readRelatedProjects(target.workspacePath, target.agentKey, target.sessionId)),
               sessionId:target.sessionId,
             });
           }else{

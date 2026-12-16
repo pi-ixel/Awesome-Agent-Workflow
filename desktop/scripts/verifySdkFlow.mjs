@@ -68,7 +68,11 @@ export async function verifySdkFlow({
       evaluate(
         `document.querySelector('${model}')?.getAttribute("data-hint")?.includes("mock/test")`,
       ),
-    30000,
+    15000,
+  );
+  await waitFor("审批模式", () => click('button[aria-label="审批默认模式"]'));
+  await waitFor("启用自动放行", () =>
+    click('[role="menuitemradio"][aria-label="自动放行"]'),
   );
   const rows = async () =>
     (await readFile(receiptPath, "utf8"))
@@ -155,6 +159,23 @@ export async function verifySdkFlow({
   assert.equal(count(events), 1);
   assert.equal(events.filter((row) => row.ready).length, 1);
   assert.ok(events.some((row) => row.path === "/config/providers"));
+  assert.ok(
+    events.some((row) => row.path?.endsWith("/context")),
+    "没有读取上下文",
+  );
+  assert.equal(
+    events.filter((row) => row.permissionOnce).length,
+    1,
+    "审批应只放行本次",
+  );
+  assert.ok(
+    events.some((row) => row.gatewayHint && row.connected === 1),
+    "共享工具入口未就绪",
+  );
+  assert.ok(
+    events.some((row) => row.tools && row.visual),
+    "任务看板清单或可视化 MCP 调用未通过",
+  );
   assert.ok(!events.some((row) => row.path === "/provider"));
   for (const entry of ["按钮", "Enter"]) {
     stats(entry + " 至 SDK IPC（ms）", ipc[entry]);

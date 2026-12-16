@@ -11,7 +11,10 @@ import { mutableProjectForeground } from "../../helpers/foreground.ts";
 import { createTestProjectWorkbench } from "../../helpers/projectWorkbench.tsx";
 import { startSdkRuntime } from "../../helpers/sdkRuntime.ts";
 import sample from "../../fixtures/codeagent-1.2616.01.json";
-import { ModelTag } from "../../../src/plugins/project/conversation/ui/InputStatusBar.tsx";
+import {
+  ContextRing,
+  ModelTag,
+} from "../../../src/plugins/project/conversation/ui/InputStatusBar.tsx";
 import { SessionInventory } from "../../../src/shared/ui/SessionInventory.tsx";
 
 const modelID = "deepseek-v4.1-flash-1017";
@@ -21,7 +24,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function fixture(draft = false, configured = modelID) {
+async function fixture(
+  draft = false,
+  configured = modelID,
+  catalog: unknown = sample.catalog,
+) {
   const { request, runtime, emitSdk } = startSdkRuntime("sdk");
   const original = request.getMockImplementation()!;
   const settings = { catalog: "ok", failure: "", model: configured };
@@ -29,7 +36,7 @@ async function fixture(draft = false, configured = modelID) {
     if (method === "config.get") return { model: settings.model };
     if (method === "config.providers") {
       if (settings.catalog === "failed") throw new Error("timeout");
-      return settings.catalog === "empty" ? { providers: [] } : sample.catalog;
+      return settings.catalog === "empty" ? { providers: [] } : catalog;
     }
     if (method === "session.create")
       return { id: "sdk-1", directory: p.directory, workspaceID: "ws" };
@@ -221,6 +228,148 @@ it("V05 读取失败仍可带原模型发送，清单真实为空时展示空状
     await f.refresh();
     expect(f.state().modelCatalogState).toBe("ready");
     expect(f.state().refreshedModels).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it("新会话无明确配置先显示选择模型，手选发送后同项目下次沿用", async () => {
+  const f = await fixture(true, "");
+  try {
+    const ui = render(<ModelTag />, { wrapper: f.Wrapper });
+    await vi.waitFor(() =>
+      expect(f.state().availableModels.length).toBeGreaterThan(0),
+    );
+    expect(ui.container).toHaveTextContent("选择模型");
+    expect(ui.container).not.toHaveTextContent("服务默认");
+    await act(async () => {
+      f.state().switchModel("w3/" + modelID);
+      expect(f.state().sendPrompt("使用此模型")).toBe(true);
+      await vi.waitFor(() => expect(f.sent()).toHaveLength(1));
+      await vi.waitFor(() => expect(f.state().isAgentRunning).toBe(false));
+      await f.project.sessions.openSession(workspacePath, {
+        createFromDraft: true,
+        forceNew: true,
+      });
+    });
+    await vi.waitFor(() =>
+      expect(f.state().currentModelId).toBe("w3/" + modelID),
+    );
+    expect(ui.container).toHaveTextContent("DeepSeek");
+  } finally {
+    await f.close();
+  }
+});
+
+it("共享 SDK 的内置 HTTP 工具只随新会话租约下发，绑定真实 ID，关闭释放", async () => {
+  const { runtime, open } = startSdkRuntime("sdk", true);
+  const bound = vi.fn();
+  const release = vi.fn(async () => {});
+  const server = {
+    name: "aaw-visual",
+    type: "http",
+    url: "http://127.0.0.1:4011/mcp",
+    headers: [{ name: "Authorization", value: "Bearer temporary" }],
+  } as const;
+  try {
+    const { project } = await runtime.ready;
+    project.projects.registerProject(workspacePath);
+    project.sessions.registerSessionTools((context) => {
+      const caps = context.agent?.agentCapabilities.mcpCapabilities;
+      if (!(caps as { http?: boolean })?.http) return [];
+      context.onEstablished?.(bound);
+      context.onDispose?.(release);
+      return [{ ...server, headers: [...server.headers] }];
+    });
+    await project.sessions.openSession(workspacePath, { forceNew: true });
+    expect(open.mock.calls.filter((call) => call.length > 1)).toEqual([
+      [
+        expect.any(String),
+        expect.objectContaining({
+          servers: [server],
+          operation: "session.create",
+        }),
+      ],
+    ]);
+    expect(bound).toHaveBeenCalledWith("sdk-1");
+  } finally {
+    await runtime.shutdown();
+  }
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
+it("草稿的上下文圆环显示已选模型的真实容量，切换后不用旧模型上限", async () => {
+  const f = await fixture(true, modelID, {
+    providers: [
+      {
+        id: "w3",
+        models: {
+          [modelID]: { max_context_tokens: 128000 },
+          smaller: { max_context_tokens: 16000 },
+        },
+      },
+    ],
+  });
+  try {
+    await vi.waitFor(() =>
+      expect(f.state().currentModelId).toBe("w3/" + modelID),
+    );
+    const ui = render(<ContextRing />, { wrapper: f.Wrapper });
+    fireEvent.mouseEnter(ui.getByRole("button", { name: /上下文用量/ }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("128k");
+    act(() => {
+      f.state().switchModel("w3/smaller");
+    });
+    expect(screen.getByRole("dialog")).toHaveTextContent("16k");
+  } finally {
+    await f.close();
+  }
+});
+
+it("SDK 真实审批入口按请求 ID 放行一次，缺少可选工具调用 ID 不反复询问", async () => {
+  const f = await fixture();
+  try {
+    f.project.preferences.setApprovalMode("auto-allow");
+    const original = f.request.getMockImplementation()!;
+    f.request.mockImplementation(async (method, params) =>
+      method === "permission.reply" ? true : original(method, params),
+    );
+    const request = {
+      sessionID: "sdk-1",
+      id: "per_1",
+      permission: "read",
+      patterns: ["fixture.txt"],
+      metadata: {},
+      always: [],
+    };
+    const replies = () =>
+      f.request.mock.calls
+        .filter(([op]) => op === "permission.reply")
+        .map(([, params]) => params);
+    f.emitSdk("permission.asked", { ...request, sessionID: "sdk-2" });
+    f.emitSdk("permission.asked", request);
+    f.emitSdk("permission.updated", request);
+    await vi.waitFor(() =>
+      expect(replies()).toEqual([
+        { directory: workspacePath, requestID: "per_1", reply: "once" },
+      ]),
+    );
+    f.emitSdk("permission.asked", {
+      ...request,
+      id: "per_2",
+      permission: "Bash",
+      patterns: ["pwd"],
+    });
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    f.emitSdk("permission.asked", {
+      ...request,
+      id: "per_3",
+      permission: "unknown",
+    });
+    f.project.preferences.setApprovalMode("ask");
+    f.emitSdk("permission.asked", { ...request, id: "per_4" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(replies().map((p) => p.reply)).toEqual(["once", "once"]);
   } finally {
     await f.close();
   }

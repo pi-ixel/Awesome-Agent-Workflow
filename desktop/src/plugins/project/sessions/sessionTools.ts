@@ -18,6 +18,7 @@ import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import type { Logger } from "../../../shared/logging/logger.ts";
 
 export interface SessionToolContext {
+  readonly runtimeId?: string;
   readonly workspacePath: string;
   readonly cwd?: string;
   readonly agentKey: string;

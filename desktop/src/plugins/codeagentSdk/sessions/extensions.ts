@@ -40,14 +40,25 @@ export function dispatchError(error: unknown): RuntimeDispatchError {
   return new RuntimeDispatchError("unknown", recoveryError);
 }
 
-export function readContext(sessionID: string, raw: unknown): SessionContext {
+export function readContext(
+  sessionID: string,
+  raw: unknown,
+  modelLimit?: number,
+): SessionContext {
   const info = asRecord(raw);
   if (!info || (info.session_id && info.session_id !== sessionID))
     throw new Error("CodeAgent 返回的上下文与当前会话不匹配");
   const budget = asRecord(info.token_budget);
+  const used = asNumber(budget?.used);
+  const available = asNumber(budget?.available);
   return {
-    used: asNumber(budget?.used),
-    capacity: asNumber(budget?.available),
+    used,
+    capacity:
+      available && available > 0
+        ? available
+        : modelLimit && modelLimit >= (used ?? 0)
+          ? modelLimit
+          : null,
     percentage: asNumber(budget?.percentage),
     canSummarize: asBoolean(asRecord(info.compact)?.available),
     summary: asString(info.summary),
@@ -95,6 +106,7 @@ type Scope = {
   directory: string;
   sessionID: string;
   workspaceId: string | null;
+  modelCapacity?: () => number | undefined;
   assertCurrent: () => void;
   allowsCommand: (name: string) => boolean;
   runCommand: SessionExtensions["command"];
@@ -129,6 +141,7 @@ export function sessionExtensions(
       readContext(
         sessionID,
         await read("session.context", { directory, sessionID }),
+        scope.modelCapacity?.(),
       ),
     // #704 中 diff 仅接收会话和消息标识，不能携带 directory。
     diff: async (messageID) =>

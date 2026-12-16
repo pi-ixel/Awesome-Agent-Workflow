@@ -95,7 +95,14 @@ export function ContextRing(): React.JSX.Element {
   const cachedContext = useRuntimeValue((state) => state.cachedContext);
   const hasReportedCapacity =
     reportedCapacity !== null && Number.isFinite(reportedCapacity) && reportedCapacity > 0;
-  const maxContextTokens = hasReportedCapacity ? reportedCapacity : cachedContext?.capacity ?? null;
+  const modelCapacity = useSessionValue((state) => {
+    const id = state.pendingModelId ?? state.currentModelId;
+    return id ? (state.refreshedModels ?? state.availableModels)
+      .find((model) => model.modelId === id)?.maxContextTokens : undefined;
+  });
+  const maxContextTokens = hasReportedCapacity
+    ? reportedCapacity
+    : cachedContext?.capacity ?? modelCapacity ?? null;
   const [open, setOpen] = useState(false);
   const [cardPos, setCardPos] = useState<{
     readonly left: number;
@@ -347,7 +354,7 @@ export function ModelTag(): React.JSX.Element {
           ?.name ??
         selectedModelId)
       : null) ??
-    (catalogState ? "服务默认" : null) ??
+    (catalogState ? "选择模型" : null) ??
     runtime.modelName ??
     runtime.modelProfileId ??
     sessionModelLabel;

@@ -1,4 +1,4 @@
-import { verifyWorkspace } from "./workspace.ts";
+import { nativeWorkspaceId } from "./workspace.ts";
 import {
   isRemoteProjectPath,
   pathKey,
@@ -45,7 +45,7 @@ import {
   updatedAt,
 } from "./sessionMessages.ts";
 import { SessionInteractions } from "./sessionInteractions.ts";
-import { SessionMcp } from "./mcp.ts";
+import { SessionMcp, activateSessionTools, gatewayContext } from "./mcp.ts";
 
 type Data = Readonly<Record<string, unknown>>;
 type Result = Awaited<ReturnType<SessionPort["prompt"]>>;
@@ -74,7 +74,9 @@ function isActiveStatus(status: unknown) {
 
 export class SdkSession implements SessionPort {
   readonly runtimeId = "sdk";
-  readonly acceptsSessionTools = false;
+  get acceptsSessionTools() {
+    return !!(this.transport.forSession || this.transport.release);
+  }
   readonly selectsModelOnSend = true;
   readonly configOptions = [];
   readonly modes = null;
@@ -222,6 +224,16 @@ export class SdkSession implements SessionPort {
       throw new Error("当前会话仍在运行或连接已中断，请重试");
     publish?.();
     this.isCandidate = false;
+    this.connectTools();
+  }
+
+  private connectTools() {
+    if (this.isCandidate) return;
+    const id = this.sessionId;
+    void activateSessionTools(this.transport, this.directory).catch(() => {
+      if (!this.isClosed && this.sessionId === id)
+        this.warn("当前会话的 AAW 工具尚未连接，可在 MCP 设置中重试。");
+    });
   }
 
   get diagnosticScope() {
@@ -243,6 +255,9 @@ export class SdkSession implements SessionPort {
     if (!this.agentInfo) {
       const agentCapabilities = {
         loadSession: true,
+        ...(this.acceptsSessionTools
+          ? { mcpCapabilities: { http: true } }
+          : {}),
         sessionCapabilities: { list: {}, fork: {}, additionalDirectories: {} },
         promptCapabilities: { image: true },
       };
@@ -331,11 +346,35 @@ export class SdkSession implements SessionPort {
     return { sessions };
   }
 
-  private readCatalog(directory: string, onModels?: ModelsReady) {
+  private projectModel(directory: string, choice?: string) {
+    const root = projectFolderPath(this.options.project?.path ?? directory);
+    if (!root) return null;
+    const key =
+      "aaw-desktop/codeagent/sdk/last-model/v1/" +
+      encodeURIComponent(pathKey(root));
+    try {
+      const store = this.transport.modelPreferences;
+      if (choice) store?.setItem(key, choice);
+      return store?.getItem(key);
+    } catch {
+      // 偏好存储不可用不影响当前会话手选。
+      return null;
+    }
+  }
+
+  private readCatalog(
+    directory: string,
+    onModels?: ModelsReady,
+    fresh = !!onModels,
+  ) {
     return {
       directory,
       onModels,
-      providers: readProjectModels(this.transport, directory).catch(() => null),
+      providers: readProjectModels(
+        this.transport,
+        directory,
+        fresh ? this.projectModel(directory) : null,
+      ).catch(() => null),
       commands: this.transport
         .request("command.list", { directory })
         .then(sdkCommands)
@@ -407,6 +446,8 @@ export class SdkSession implements SessionPort {
       throw new Error("CodeAgent 会话正在使用");
     const directory = this.localDirectory(cwd);
     const roots = options.additionalDirectories ?? [];
+    if (roots.length && !this.transport.forSession && !this.transport.release)
+      throw new Error("当前宿主无法核验关联的工作区目录");
     const servers = [
       ...(this.options.mcpServers ?? []),
       ...(options.mcpServers ?? []),
@@ -437,10 +478,6 @@ export class SdkSession implements SessionPort {
         }
         this.transport = scoped;
       }
-      const workspaceID =
-        method === "session.create" && roots.length
-          ? await verifyWorkspace(this.transport, directory, roots, null, true)
-          : undefined;
       const cursorId =
         method === "session.fork" && source && options.cursorId !== undefined
           ? await forkCursor(
@@ -457,7 +494,6 @@ export class SdkSession implements SessionPort {
         await this.requestSession(method, {
           directory,
           ...(method === "session.create" && { permission_mode: "default" }),
-          ...(workspaceID && { workspaceID }),
           ...(source && { sessionID: source }),
           ...(cursorId && { messageID: cursorId }),
         }),
@@ -476,15 +512,8 @@ export class SdkSession implements SessionPort {
         (parent && (id === parent || info?.parentID !== parent))
       )
         throw new Error("CodeAgent 返回的会话身份、父会话或目录不匹配");
-      if (workspaceID && workspaceID !== info?.workspaceID)
-        throw new Error("CodeAgent 返回的工作区与新建项目不一致");
-      if (!workspaceID && roots.length)
-        await verifyWorkspace(
-          this.transport,
-          directory,
-          roots,
-          info?.workspaceID,
-        );
+      if (!info || (roots.length && !nativeWorkspaceId(info.workspaceID)))
+        throw new Error("CodeAgent 未返回关联目录所属的工作区");
       if (method === "session.fork") {
         this.forkParentId = source;
         await options.onForkCreated?.(id);
@@ -493,7 +522,7 @@ export class SdkSession implements SessionPort {
       this.detach();
       this.directory = directory;
       this.sessionId = id;
-      this.workspaceId = asString(info?.workspaceID)?.trim() || null;
+      this.workspaceId = nativeWorkspaceId(info.workspaceID);
       this.invalidWorkspace = false;
       this.messages = new SessionMessages(id, this.emit);
       this.interactions = new SessionInteractions(
@@ -525,7 +554,9 @@ export class SdkSession implements SessionPort {
             ? this.draftCatalog
             : undefined;
         this.draftCatalog = undefined;
-        const catalog = draft ?? this.readCatalog(directory);
+        const catalog =
+          draft ??
+          this.readCatalog(directory, undefined, method === "session.create");
         this.commands = [];
         const messages = this.messages;
         const modelRequest = ++this.modelRevision;
@@ -574,6 +605,10 @@ export class SdkSession implements SessionPort {
             directory,
             sessionID: id,
             workspaceId: this.workspaceId,
+            modelCapacity: () =>
+              this.models?.availableModels.find(
+                (model) => model.modelId === this.models?.currentModelId,
+              )?.maxContextTokens,
             assertCurrent: () => {
               if (this.boundExtensions !== extensions || this.isClosed)
                 throw new RuntimeDispatchError("not_sent", "该会话已失效");
@@ -589,6 +624,7 @@ export class SdkSession implements SessionPort {
         this.publish({});
         await this.options.onSessionReady?.(id);
         this.checkOpen();
+        this.connectTools();
         return { sessionId: id, models: this.models };
       } catch (error) {
         this.detach();
@@ -607,7 +643,11 @@ export class SdkSession implements SessionPort {
     const request = ++this.modelRevision;
     this.publish({ models: "pending" });
     try {
-      const providers = readProjectModels(this.transport, directory);
+      const providers = readProjectModels(
+        this.transport,
+        directory,
+        this.sessionId ? null : this.projectModel(directory),
+      );
       if (this.draftCatalog?.directory === directory)
         this.draftCatalog.providers = providers.catch(() => null);
       const raw = await providers;
@@ -643,6 +683,10 @@ export class SdkSession implements SessionPort {
       return Promise.reject(new Error("当前项目未提供该模型"));
     this.sessionModel = modelId;
     this.manualModel = true;
+    this.projectModel(
+      this.directory || this.draftCatalog?.directory || "",
+      modelId,
+    );
     this.removedModel = undefined;
     this.models = { ...this.models, currentModelId: modelId };
     return Promise.resolve();
@@ -888,6 +932,7 @@ export class SdkSession implements SessionPort {
       await this.transport.request("session.promptAsync", {
         ...scope,
         permission_mode: "default",
+        ...gatewayContext(this.transport),
         parts,
         ...(model && {
           model: {
@@ -1041,7 +1086,7 @@ export class SdkSession implements SessionPort {
       if (info.id !== sessionId) return;
       if ("workspaceID" in info) {
         const invalid =
-          (asString(info.workspaceID)?.trim() || null) !== this.workspaceId;
+          nativeWorkspaceId(info.workspaceID) !== this.workspaceId;
         if (invalid !== this.invalidWorkspace) {
           this.invalidWorkspace = invalid;
           this.inventoryVersion++;
@@ -1211,8 +1256,7 @@ export class SdkSession implements SessionPort {
         return;
       if (
         event.workspace &&
-        this.workspaceId &&
-        event.workspace !== this.workspaceId
+        nativeWorkspaceId(event.workspace) !== this.workspaceId
       )
         return;
       if (

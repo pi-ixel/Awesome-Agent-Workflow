@@ -22,8 +22,6 @@ pub(super) struct Launch {
     config_dir: String,
     #[serde(skip)]
     pub(super) native: bool,
-    #[serde(skip)]
-    pub(super) plugin_dir: Option<std::path::PathBuf>,
 }
 
 pub(super) enum Source {
@@ -85,7 +83,6 @@ impl Launch {
             config_dir: crate::panel_files::display_path(&dir),
             args: vec![],
             native: true,
-            plugin_dir: None,
         })
     }
 
@@ -110,9 +107,9 @@ impl Launch {
         Ok(spec)
     }
 
-    pub fn start(self) -> Result<(Running, Discovery)> {
+    pub fn start(self, gateway: Option<super::gateway::Gateway>) -> Result<(Running, Discovery)> {
         if self.native {
-            return self.start_serve();
+            return self.start_serve(gateway.ok_or_else(|| invalid("缺少共享工具入口"))?);
         }
         let private = tempfile::Builder::new()
             .prefix("aaw-sdk-")
@@ -180,11 +177,12 @@ impl Launch {
             job: crate::acp_process::assign_kill_on_close_job(child.id()),
             child,
             spec: self,
+            gateway: None,
             private,
         })
     }
 
-    fn start_serve(self) -> Result<(Running, Discovery)> {
+    fn start_serve(self, gateway: super::gateway::Gateway) -> Result<(Running, Discovery)> {
         // 端口和凭据由服务生成，不把密钥放进参数或文件。
         let mut cmd = Command::new(&self.binary_path);
         cmd.current_dir(&self.config_dir)
@@ -202,10 +200,9 @@ impl Launch {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        if let Some(dir) = &self.plugin_dir {
-            cmd.arg("--plugin-dir").arg(dir);
-        }
+        cmd.arg("--plugin-dir").arg(gateway.plugin.path());
         let mut running = self.spawn(cmd, None)?;
+        running.gateway = Some(gateway);
         let pid = running.child.id();
         let stdout = running
             .child
@@ -265,6 +262,7 @@ pub(super) fn await_ready(
 pub(super) struct Running {
     child: Child,
     pub spec: Launch,
+    pub(super) gateway: Option<super::gateway::Gateway>,
     private: Option<tempfile::TempDir>,
     #[cfg(windows)]
     job: Option<usize>,

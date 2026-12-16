@@ -118,6 +118,7 @@ fn check_reply(reply: &str, previous: Option<&String>) {
 }
 
 async fn exercise(binary: &Path, acp_binary: &Path, config: &str, project: &str, first_acp: bool) {
+    let data = tempfile::tempdir().unwrap();
     let mut markers = Vec::new();
     let mut session = String::new();
     for step in 0..3 {
@@ -163,25 +164,10 @@ async fn exercise(binary: &Path, acp_binary: &Path, config: &str, project: &str,
                 handle: &connection.handle,
                 directory: project,
             };
-            let mut rx = probe.subscribe().await;
-            event(&mut rx, None, "server.connected").await;
-            if step == 0 {
-                let created = probe
-                    .call("session.create", json!({"title":"AAW 跨方式验收"}))
-                    .await;
-                session = created["id"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .unwrap()
-                    .to_owned();
-            }
-            let info = probe
-                .call("session.get", json!({"sessionID":session}))
+            let (id, mut rx) = probe
+                .open_session(data.path(), (step > 0).then_some(session.as_str()))
                 .await;
-            assert!(
-                info["id"] == session && info["directory"] == project,
-                "SDK 原会话身份或目录不一致"
-            );
+            session = id;
             if step > 0 {
                 let history = probe.check_pagination(&session).await;
                 let user_text = history
@@ -222,6 +208,155 @@ fn matches_original_history_exactly_once() {
     for broken in ["first", "first first second"] {
         assert!(std::panic::catch_unwind(|| require_markers(broken, &markers)).is_err());
     }
+}
+
+// 仅对本次生成的 A+B 执行。通过正式工作区接口取得 ID，关闭旧服务后再操作隔离样本。
+#[tokio::test]
+#[ignore = "由 test-agent-runtime.ps1 -RealCodeAgent -MultiDirectory 显式运行，产生三次模型请求"]
+async fn isolated_multi_roundtrip() {
+    assert_eq!(
+        std::env::var("AAW_RUNTIME_CHECK").as_deref(),
+        Ok("isolated")
+    );
+    for key in ["AAW_CODEAGENT_DISCOVERY", "AAW_CODEAGENT_LAUNCH"] {
+        assert!(std::env::var_os(key).is_none());
+    }
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join(".cac");
+    let project = root.path().join("A");
+    let additional = root.path().join("B");
+    let data = root.path().join("aaw");
+    for dir in [&config, &project, &additional, &data] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    let config = config.to_str().unwrap();
+    let cwd = project.to_str().unwrap();
+    let binary = std::env::var("AAW_CODEAGENT_BINARY").unwrap();
+    let acp = std::env::var("AAW_RUNTIME_CHECK_ACP").unwrap();
+    let (exe, _) = install::resolve(&binary, Some(config)).expect("无法定位 CodeAgent");
+    let (acp_exe, _) = install::resolve(&acp, Some(config)).expect("无法定位 CodeAgent ACP");
+    let mut first = Acp::start(&acp_exe, config, cwd).await;
+    let (created, _) = first
+        .call(
+            "session/new",
+            json!({"cwd":cwd,"additionalDirectories":[additional],"mcpServers":[]}),
+        )
+        .await;
+    let sid = created["sessionId"].as_str().unwrap();
+    let marker = || uuid::Uuid::new_v4().simple().to_string();
+    let markers = [marker(), marker(), marker()];
+    let (turn,reply)=first.call("session/prompt",json!({"sessionId":sid,"prompt":[{"type":"text","text":marker_prompt(&markers[0],true)}]})).await;
+    assert!(turn["stopReason"] == "end_turn");
+    check_reply(&reply, None);
+    first.finish().await;
+    let host = CodeAgentHost::default();
+    let connect = || host.connect(exe.to_str().unwrap().into(), Some(config.into()));
+    let before = connect().await.unwrap();
+    let probe = Probe {
+        host: &host,
+        handle: &before.handle,
+        directory: cwd,
+    };
+    let info = probe.call("session.get", json!({"sessionID":sid})).await;
+    assert!(
+        info["id"] == sid && info["directory"] == cwd && info["workspaceID"] == "default",
+        "非目标旧会话，停止隔离补绑"
+    );
+    let history = probe.check_pagination(sid).await;
+    assert!(!history.is_empty());
+    let spec:scope::Scope=serde_json::from_value(json!({"directory":cwd,"project":cwd,"source":sid,"operation":"session.get","servers":[],"roots":[additional]})).unwrap();
+    spec.check().unwrap();
+    let session = scope::Session::new(spec, crate::mcp_management::empty_plugins(), data.clone());
+    let service = lock(&host.registry).handles[&before.handle].service.clone();
+    let binding = session
+        .project_binding(&service)
+        .await
+        .expect("关联目录未核实");
+    let (path, record) = session.identity_record(
+        &service.discovery.config_directory(),
+        sid,
+        Some(&binding),
+        info["parentID"].as_str(),
+    );
+    host.close(&before.handle);
+    host.retire();
+    let target = binding::Target {
+        root: &root,
+        project: &project,
+        sid,
+        identity: &path,
+    };
+    target
+        .stage(&binding, None, &record)
+        .expect("隔离样本补绑失败");
+    let second = connect().await.unwrap();
+    let probe = Probe {
+        host: &host,
+        handle: &second.handle,
+        directory: cwd,
+    };
+    let (restored, mut rx) = probe
+        .open_with_roots(&data, Some(sid), &[&additional])
+        .await;
+    if restored != sid || probe.check_pagination(sid).await != history {
+        host.retire();
+        target.recover().expect("隔离样本需要保留外部追加");
+        panic!("身份或目录不一致");
+    }
+    target.commit().expect("重开后原件或身份发生变化");
+    let secret = marker();
+    let file = additional.join("sample.txt");
+    std::fs::write(&file, &secret).unwrap();
+    let text = format!(
+        "本次验收标记 {}。只读取关联目录中本次生成的纯文本文件 {}，回复该文件内容和上一条用户消息中的验收标记，不执行其他操作。",
+        markers[1],
+        file.display()
+    );
+    let reply = probe.send_verified(sid, &mut rx, &text).await;
+    check_reply(&reply, Some(&markers[0]));
+    assert!(reply.contains(&secret), "未读到关联目录短串");
+    let messages = probe.check_pagination(sid).await;
+    assert!(
+        messages
+            .iter()
+            .skip(history.len())
+            .flat_map(|m| m["parts"].as_array().into_iter().flatten())
+            .any(|p| p["type"] == "tool"
+                && p["state"]["status"] == "completed"
+                && p["state"]["output"].to_string().contains(&secret)),
+        "缺少关联目录工具回执"
+    );
+    host.retire();
+    let mut back = Acp::start(&acp_exe, config, cwd).await;
+    let (_, history) = back
+        .call(
+            "session/load",
+            json!({"sessionId":sid,"cwd":cwd,"additionalDirectories":[additional],"mcpServers":[]}),
+        )
+        .await;
+    require_markers(&history, &markers[..2]);
+    let (turn,reply)=back.call("session/prompt",json!({"sessionId":sid,"prompt":[{"type":"text","text":marker_prompt(&markers[2],false)}]})).await;
+    assert!(turn["stopReason"] == "end_turn");
+    check_reply(&reply, Some(&markers[1]));
+    back.finish().await;
+    let last = connect().await.unwrap();
+    let probe = Probe {
+        host: &host,
+        handle: &last.handle,
+        directory: cwd,
+    };
+    probe
+        .open_with_roots(&data, Some(sid), &[&additional])
+        .await;
+    let rows = probe.check_pagination(sid).await;
+    let users = rows
+        .iter()
+        .filter(|r| r["info"]["role"] == "user")
+        .flat_map(|r| r["parts"].as_array().into_iter().flatten())
+        .filter_map(|part| part["text"].as_str())
+        .collect::<String>();
+    require_markers(&users, &markers);
+    host.retire();
 }
 
 #[tokio::test]

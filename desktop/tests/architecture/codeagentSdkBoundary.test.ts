@@ -1,6 +1,6 @@
 import { minimalOperations } from "../helpers/limitedRuntime.ts";
 import { readFileSync, readdirSync } from "node:fs";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createRuntime } from "../../src/plugins/agentRuntime/core/registry.ts";
 import type { RuntimeService } from "../../src/plugins/agentRuntime/service.ts";
 import type { AgentAdapter } from "../../src/plugins/agents/types.ts";
@@ -188,6 +188,60 @@ it("抽查、分页和重连共用合并消息归属规则，分页 ID 与流式
   await expect(load()).rejects.toThrow("消息片段");
 });
 
+it("SDK 仅由 Rust 会话宿主按项目目录取得工作区，前端不能创建或指定原生绑定", () => {
+  const root = "src/plugins/codeagentSdk";
+  const illegal = readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((name) => /\.tsx?$/.test(name))
+    .filter((name) =>
+      /\bworkspaces\.create\b|\bworkspaceID\s*:/.test(
+        readFileSync(root + "/" + name, "utf8"),
+      ),
+    );
+  expect(illegal).toEqual([]);
+  const scope = readFileSync("src-tauri/src/codeagent_sdk/scope.rs", "utf8");
+  expect(scope).toContain('p.contains_key("workspaceID")');
+  expect(scope).toContain('("cwd".into(), json!(self.spec.directory))');
+  expect(scope).toContain("self.spec.check_roots(&result)?");
+  expect(scope).toMatch(
+    /method == "session.create" && !self\.spec\.roots\.is_empty\(\)[\s\S]*?self\.project_binding\(service\)/,
+  );
+  expect(scope).toMatch(
+    /"workspaces.list"[\s\S]*?"workspaces.create"[\s\S]*?self\.verify_workspace/,
+  );
+  expect(scope).not.toContain("project_workspace");
+  expect(
+    readFileSync("src-tauri/src/codeagent_sdk/routes.rs", "utf8"),
+  ).toContain('key == "workspaceId" && id.trim() == "default"');
+});
+
+it("旧会话补绑仅在隔离验收中试写，正式适配层不能直接操作 CodeAgent 的工作区文件", () => {
+  const rust = "src-tauri/src/codeagent_sdk";
+  const source = (path: string) => readFileSync(path, "utf8");
+  expect(source(rust + "/mod.rs")).toMatch(
+    /#\[cfg\(test\)\]\s*mod verification;/,
+  );
+  for (const root of [rust, "src/plugins/codeagentSdk"]) {
+    const owners = readdirSync(root, { recursive: true, encoding: "utf8" })
+      .map((file) => file.replaceAll("\\", "/"))
+      .filter((file) => /\.(?:rs|tsx?)$/.test(file))
+      .filter((file) =>
+        /codeagent-server\.jsonl|\.cac\/projects/.test(
+          source(root + "/" + file),
+        ),
+      );
+    expect(owners).toEqual(root === rust ? ["verification/binding.rs"] : []);
+  }
+  const binding = source(rust + "/verification/binding.rs");
+  const stage = binding.slice(
+    binding.indexOf("pub fn stage("),
+    binding.indexOf("pub fn recover("),
+  );
+  expect(stage).toMatch(
+    /check_persisted\([\s\S]*?held\(&path\)[\s\S]*?write\(&backup[\s\S]*?write\(&path, &updated\)/,
+  );
+  expect(stage).not.toMatch(/\.replace(?:n|_all)?\(/);
+});
+
 it("V23/V25 模型、工作区分页与双 ID 流只由 SDK 解析，业务和共享视图不读原始字段", () => {
   const protocol =
     /\b(?:config\.providers|workspaces\.(?:tools|skills)|display_name|next_cursor|message\.part\.(?:delta|updated))\b/;
@@ -233,10 +287,14 @@ it("SDK 草稿预读仅允许查询模型与命令，不得建立会话或派发
     },
   });
   session.prepareDraft("D:/draft", () => {});
+  await vi.waitFor(() =>
+    expect(session.catalogState.models).not.toBe("pending"),
+  );
   expect(calls.sort()).toEqual([
     "command.list",
     "config.get",
     "config.providers",
+    "global.config.get",
   ]);
   expect(session.sessionId).toBeNull();
   await session.closeSession();
@@ -252,7 +310,7 @@ it("SDK 会话写入和临时插件必须通过 Rust 归属与激活检查", () 
     /!scope::catalog_read\(&method\)[\s\S]*?host\.request\(/,
   );
   expect(host).toMatch(
-    /scope\.check\(\)\?[\s\S]*?sdk_plugins\([\s\S]*?scope::plugin_files/,
+    /scope\.check\(\)\?[\s\S]*?sdk_plugins\([\s\S]*?scope::Session::new\(/,
   );
   expect(host).toMatch(
     /scope::writes_session\(method\)[\s\S]*?\.claim\([\s\S]*?session\.request\(/,
@@ -263,6 +321,23 @@ it("SDK 会话写入和临时插件必须通过 Rust 归属与激活检查", () 
   expect(scope).toMatch(
     /self\.created\.load\([\s\S]*?\.request\("mcp.connect"/,
   );
+  const gateway = rust("codeagent_sdk/gateway");
+  expect(host).toMatch(
+    /\.reuse\(&spec\)[\s\S]*?gateway::Gateway::start[\s\S]*?spec\.start\(gateway\)/,
+  );
+  expect(host).not.toMatch(
+    /scope::plugin_files|spec\.plugin_dir|lease\._private/,
+  );
+  expect(launch.slice(0, launch.indexOf("enum Source"))).not.toMatch(
+    /plugin_dir|session_id|token/,
+  );
+  expect(gateway).toMatch(
+    /scope::plugin_files[\s\S]*?127\.0\.0\.1|127\.0\.0\.1[\s\S]*?scope::plugin_files/,
+  );
+  expect(gateway).toMatch(
+    /\.writers[\s\S]*?Arc::ptr_eq[\s\S]*?\.take_call\([\s\S]*?cancel\.cancelled\([\s\S]*?\.forward\(/,
+  );
+  expect(gateway).not.toMatch(/active_window|active_session|Mcp-Session-Id/i);
   expect(launch).toContain('"--plugin-dir"');
   expect(launch).not.toContain("--mcp-config");
   const management = rust("mcp_management/mod");
@@ -291,4 +366,34 @@ it("草稿选择由 Rust 核对两侧版本，只有会话切换提交后才能�
   expect(coordinator).toMatch(
     /await protocol\.commitSwitch[\s\S]*?for \(const applyDraft of afterCommit\)/,
   );
+});
+
+it("会话上下文与变更须经过绑定检查，项目清单不能查询会话用量或执行工具", () => {
+  const read = (name: string) =>
+    readFileSync("src-tauri/src/codeagent_sdk/" + name + ".rs", "utf8");
+  const scope = read("scope");
+  const catalog = scope.slice(
+    scope.indexOf("fn catalog_read"),
+    scope.indexOf("impl Session {"),
+  );
+  for (const read of ["session.context", "session.diff"]) {
+    expect(catalog).not.toContain(read);
+    expect(scope.slice(scope.indexOf("fn check(&self, method"))).toContain(
+      '"' + read + '"',
+    );
+  }
+  expect(catalog).not.toContain("mcp.connect");
+  const activate = scope.slice(
+    scope.indexOf("fn initialize_plugins"),
+    scope.indexOf("fn connect_plugin"),
+  );
+  expect(activate).toMatch(
+    /tempdir\(\)[\s\S]*"session.create"[\s\S]*"session.delete"[\s\S]*"session.list"/,
+  );
+  expect(activate).not.toMatch(/session\.(?:prompt|command)|\.remember\(/);
+  const rust = read("mod");
+  expect(rust).toContain("VisualGuideHost");
+  expect(rust).toContain("TaskBoardToolsHost");
+  expect(rust).toContain("BrowserHost");
+  expect(rust).toContain("validated_builtin");
 });

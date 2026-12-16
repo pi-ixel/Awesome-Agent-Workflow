@@ -1,5 +1,6 @@
 //! 独立验收脚本和常规回归都调用生产宿主，使用真实回环套接字与 Tauri Channel。
 //! 不把发现记录、原始报文、用户会话或模型输出写到测试日志。
+mod binding;
 mod continuity;
 mod message_pages;
 use super::*;
@@ -31,6 +32,9 @@ impl Probe<'_> {
             .unwrap_or_else(|e| panic!("{method} {e}"))
     }
     async fn subscribe(&self) -> UnboundedReceiver<Value> {
+        self.subscribe_workspace(None).await
+    }
+    async fn subscribe_workspace(&self, workspace: Option<String>) -> UnboundedReceiver<Value> {
         let (tx, rx) = unbounded_channel();
         let channel = Channel::new(move |body| {
             if let tauri::ipc::InvokeResponseBody::Json(raw) = body {
@@ -42,7 +46,7 @@ impl Probe<'_> {
             .subscribe(
                 self.handle.into(),
                 self.directory.into(),
-                None,
+                workspace,
                 "probe".into(),
                 channel,
             )
@@ -55,13 +59,13 @@ impl Probe<'_> {
         let value = self
             .call(
                 "session.promptAsync",
-                json!({"sessionID":id,"messageID":message,"parts":[{"type":"text","text":text}]}),
+                json!({"sessionID":id,"messageID":message,"permission_mode":"default","parts":[{"type":"text","text":text}]}),
             )
             .await;
         assert!(value.is_null(), "预期 promptAsync 返回 204");
     }
 
-    async fn mock_flow(&self) {
+    async fn mock_flow(&self) -> String {
         let started = Instant::now();
         let mut rx = self.subscribe().await;
         event(&mut rx, None, "server.connected").await;
@@ -204,6 +208,7 @@ impl Probe<'_> {
             "通过　回执丢失时保留未知结果，未自动重发　全链路 {} ms",
             started.elapsed().as_millis()
         );
+        id.to_owned()
     }
 
     // 仅由脚本的 -Mock 分支及自动创建的临时服务调用，管理类写入只影响内存。
@@ -329,7 +334,10 @@ impl Probe<'_> {
             if matches!(method, "workspaces.skills" | "workspaces.tools") {
                 let mut next = key.clone();
                 next["cursor"] = page["next_cursor"].clone();
-                assert_eq!(self.server(method, next).await, sdk_sample()["workspacePageExample"]);
+                assert_eq!(
+                    self.server(method, next).await,
+                    sdk_sample()["workspacePageExample"]
+                );
             }
         }
         assert!(self.call("find.files", json!({"query":"fixture"})).await[0] == "fixture.txt");
@@ -391,6 +399,57 @@ impl Probe<'_> {
         println!("通过　工作区、模型、配置隔离、MCP、技能和重载。拒绝未经独占确认的销毁操作");
     }
 
+    // 验收和 Desktop 走相同的会话请求校验。绑定记录只落在验收临时目录。
+    async fn open_session(
+        &self,
+        data: &std::path::Path,
+        source: Option<&str>,
+    ) -> (String, UnboundedReceiver<Value>) {
+        self.open_with_roots(data, source, &[]).await
+    }
+
+    async fn open_with_roots(
+        &self,
+        data: &std::path::Path,
+        source: Option<&str>,
+        roots: &[&std::path::Path],
+    ) -> (String, UnboundedReceiver<Value>) {
+        let operation = if source.is_some() {
+            "session.get"
+        } else {
+            "session.create"
+        };
+        let spec: scope::Scope = serde_json::from_value(json!({
+            "project":self.directory, "directory":self.directory, "roots":roots,
+            "servers":[], "operation":operation, "source":source
+        }))
+        .unwrap();
+        spec.check().unwrap();
+        let session = Arc::new(scope::Session::new(
+            spec,
+            crate::mcp_management::empty_plugins(),
+            data.to_owned(),
+        ));
+        lock(&self.host.registry)
+            .handles
+            .get_mut(self.handle)
+            .unwrap()
+            .session = Some(session.clone());
+        let params = match source {
+            Some(id) => json!({"sessionID":id}),
+            None => json!({"title":"AAW SDK 验收","permission_mode":"default"}),
+        };
+        let info = self.call(operation, params).await;
+        let id = info["id"].as_str().unwrap();
+        let native = scope::workspace_id(&info, "workspaceID");
+        assert!(session.can_subscribe(native));
+        assert_eq!(info["directory"], self.directory);
+        let mut rx = self.subscribe_workspace(native.map(str::to_owned)).await;
+        event(&mut rx, None, "server.connected").await;
+        println!("通过　按验收项目目录核验工作区、原会话身份和事件订阅");
+        (id.into(), rx)
+    }
+
     async fn real_flow(&self, exercise: bool) {
         let mut rx = self.subscribe().await;
         event(&mut rx, None, "server.connected").await;
@@ -401,13 +460,15 @@ impl Probe<'_> {
             println!("未测　真实会话写入，需显式指定 -ExerciseSession");
             return;
         }
-        let created = self
-            .call("session.create", json!({"title":"AAW SDK 验收"}))
-            .await;
-        let id = created["id"].as_str().unwrap();
-        assert!(created["directory"] == self.directory);
-        self.send_verified(id, &mut rx, "仅回复 OK。请勿调用工具或读取、修改任何文件。")
-            .await;
+        self.host.unsubscribe(self.handle, "probe");
+        let data = tempfile::tempdir().unwrap();
+        let (id, mut rx) = self.open_session(data.path(), None).await;
+        self.send_verified(
+            &id,
+            &mut rx,
+            "仅回复 OK。请勿调用工具或读取、修改任何文件。",
+        )
+        .await;
     }
 
     async fn send_verified(
@@ -516,7 +577,40 @@ async fn verify(
     println!("通过　项目会话列表 {} ms", first.elapsed().as_millis());
     if mock {
         assert!(connection.version == "1.0.0-aaw-mock" && list == json!([]));
-        probe.mock_flow().await;
+        let original = probe.mock_flow().await;
+        // 前面的增删测试已移除 test，给恢复后的目录清单准备独立样本。
+        assert_eq!(
+            probe.server("skills.add", json!({"id":"resume"})).await["success"],
+            true
+        );
+        host.unsubscribe(&connection.handle, "probe");
+        assert!(scope::catalog_read("global.config.get"));
+        assert_eq!(
+            super::client_request(&host, connection.handle.clone(), "global.config.get".into(), Map::new()).await.unwrap(),
+            json!({"model":"mock/test"})
+        );
+        let data = tempfile::tempdir().unwrap();
+        let (id, _rx) = probe.open_session(data.path(), Some(&original)).await;
+        assert_eq!(id, original);
+        let info = probe.call("session.get", json!({"sessionID":id})).await;
+        assert!(info["workspaceID"] == "default" && info["projectID"] == "default");
+        assert_eq!(
+            probe.call("skill.list", json!({})).await[0]["name"],
+            "resume"
+        );
+        assert!(!probe.message_page(&id, 10, None).await.data.is_empty());
+        // 绑定真实会话后必须能读取上下文和变更，未绑定和越权请求仍被拒绝。
+        let context = probe.call("session.context", json!({"sessionID":id})).await;
+        assert_eq!(context["session_id"], id);
+        assert_eq!(context["token_budget"]["available"], 4096);
+        assert_eq!(probe.server("session.diff", json!({"sessionID":id})).await[0]["status"], "modified");
+        for method in ["session.context", "session.diff"] {
+            assert!(host.request(&connection.handle, method, Map::from_iter([
+                ("sessionID".into(), json!("different-session"))
+            ])).await.is_err());
+            assert!(!scope::catalog_read(method));
+        }
+        println!("通过　旧会话按原 ID 恢复历史、上下文和文件变更，单目录按实际路径查询技能");
     } else {
         probe.real_flow(exercise).await;
     }
@@ -599,6 +693,16 @@ async fn managed_mock_shares_service_and_releases_only_its_own_child() {
     let discovery = discovery::load(&manifest, &binary, config.path().to_str()).unwrap();
     host.close(&a.handle);
     verify(&host, &b, project.path().to_str().unwrap(), true, false).await;
+    let service = lock(&host.registry).handles[&b.handle].service.clone();
+    let dir = project.path().to_str().unwrap();
+    let params = Map::from_iter([("directory".into(), json!(dir)), ("scope".into(), json!("project"))]);
+    let before = service.request("session.list", params.clone()).await.unwrap();
+    assert!(!before.as_array().unwrap().is_empty());
+    let connect = || service.connect_plugin(dir, None, "plugin:aaw:session");
+    let (a, second) = tokio::join!(connect(), connect());
+    assert_eq!(a.unwrap()["status"], "connected");
+    assert_eq!(second.unwrap()["activation"], json!({"created":1, "removed":1, "messages":0, "connected":1}));
+    assert_eq!(service.request("session.list", params).await.unwrap(), before);
     host.close(&b.handle);
     discovery.check_listener().unwrap();
     host.retire();

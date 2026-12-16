@@ -414,6 +414,19 @@ fn scoped_plugins_never_modify_native_settings_or_reuse_revoked_grants() {
     // SDK 项目授权不会顺带开启 ACP 的全局转发。
     assert!(!snapshot(root, AGENT).unwrap().entries[0].entry.enabled);
     assert!(!sdk_resolve(root, f.a(), &[]).unwrap().servers.is_empty());
+    // 共享入口已注册时，单个服务不再有独立的原生插件名。其连接仍需逐项确认。
+    let shared = inventory(
+        root,
+        f.home.path(),
+        f.a(),
+        BTreeMap::from([("plugin:aaw:session".into(), "dynamic".into())]),
+        Some("plugin:aaw:metrics"),
+    )
+    .unwrap();
+    assert_eq!(shared.entries.len(), 1);
+    assert_eq!(shared.entries[0].name, "plugin:aaw:metrics");
+    assert!(shared.entries[0].issue.is_none());
+    assert!(!shared.entries[0].pending_reload);
     let missing = inventory(root, f.home.path(), f.a(), BTreeMap::new(), None).unwrap();
     assert!(
         missing.entries[0]

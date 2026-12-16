@@ -68,8 +68,12 @@ export function ProjectMcpStatus({
                   {entry.ownership !== "elsewhere" && (
                     <p className="text-ui-caption text-ink-mute">
                       {configuration[entry.configuration]} ·{" "}
-                      {connection[entry.connection]} ·{" "}
-                      {entry.isWorkspaceVisible && "工作区可见 · "}
+                      {entry.connection === "connected" &&
+                      !entry.isWorkspaceVisible &&
+                      entry.invocation !== "succeeded"
+                        ? "已连接，当前会话可用性待核实"
+                        : connection[entry.connection]}{" "}
+                      · {entry.isWorkspaceVisible && "工作区可见 · "}
                       {entry.permissionDecision === "approved"
                         ? "本次已授权"
                         : entry.permissionDecision === "denied"
@@ -77,7 +81,7 @@ export function ProjectMcpStatus({
                           : entry.invocation === "succeeded"
                             ? "本会话曾可用"
                             : "会话权限未确认"}{" "}
-                      ·{" "}
+                      · {entry.invokedTool && `${entry.invokedTool} · `}
                       {entry.invocation === "succeeded"
                         ? "上次调用成功"
                         : entry.invocation === "failed"

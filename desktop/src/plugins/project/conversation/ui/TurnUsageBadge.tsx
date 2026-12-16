@@ -46,14 +46,17 @@ export function TurnUsageBadge({
       window.removeEventListener("resize", close);
     };
   }, [position]);
-  const tokens = (value?: number) =>
-    value === undefined ? "未知" : `${value.toLocaleString("en-US")} tok`;
   const samples = usage && "samples" in usage ? usage.samples : undefined;
+  const missing = samples ? "待核实" : "未知";
+  const tokens = (value?: number) =>
+    value === undefined ? missing : `${value.toLocaleString("en-US")} tok`;
   const reported = usage && "inputTokens" in usage ? usage : undefined;
   const whole = samples?.find((sample) => sample.scope === "turn");
-  const count = samples?.length ?? 0;
-  const index = count ? count - 1 - (offset % count) : 0;
-  const sample = whole ?? samples?.[index];
+  // 整轮和消息始终分开。首屏只展示整轮数据，点击后按原始记录逐条查看。
+  const records = samples?.filter((entry) => entry.scope !== "turn");
+  const count = records?.length ?? 0;
+  const index = count - offset;
+  const sample = offset && index >= 0 ? records?.[index] : whole;
   const scope =
     sample?.scope === "message"
       ? "仅此消息"
@@ -85,11 +88,17 @@ export function TurnUsageBadge({
         type="button"
         aria-describedby={position ? id : undefined}
         onMouseEnter={open}
-        onMouseLeave={() => setPosition(null)}
+        onMouseLeave={() => {
+          setOffset(0);
+          setPosition(null);
+        }}
         onFocus={open}
-        onBlur={() => setPosition(null)}
+        onBlur={() => {
+          setOffset(0);
+          setPosition(null);
+        }}
         onClick={() => {
-          if (position && scope && count > 1) setOffset((value) => value + 1);
+          if (count) setOffset((value) => (value + 1) % (count + 1));
           open();
         }}
         onKeyDown={(event) => {
@@ -99,8 +108,7 @@ export function TurnUsageBadge({
       >
         <DatabaseIcon className="ui-icon-15 shrink-0" />
         用量{" "}
-        {scope ??
-          (total === undefined ? "未知" : `${compactTokens.format(total)} tok`)}
+        {total === undefined ? missing : `${compactTokens.format(total)} tok`}
       </ActionButton>
       {createPortal(
         <HintSurface
@@ -119,17 +127,20 @@ export function TurnUsageBadge({
               <HintNumber value={tokens(total)} />
             </span>
           </div>
-          {!!scope && count > 0 && (
-            <div>已收到 {count} 条用量记录 · 本轮总量待核实</div>
+          {count > 0 && (
+            <div>
+              已收到 {count} 条用量记录
+              {total === undefined ? " · 本轮总量待核实" : ""}
+              {!scope && " · 点击查看详情"}
+            </div>
           )}
           {scope && (
             <div className="flex justify-between gap-2 text-ink-soft">
               <span>{scope}</span>
-              {count > 1 && (
-                <span>
-                  {index + 1} / {count} · 点击切换
-                </span>
-              )}
+              <span>
+                {index + 1} / {count} ·{" "}
+                {index === 0 ? "点击返回本轮" : "点击切换"}
+              </span>
             </div>
           )}
           {sample?.modelId && (
@@ -138,14 +149,10 @@ export function TurnUsageBadge({
             </div>
           )}
           <dl className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2">
-            {(!sample || scope) && (
-              <>
-                <dt>缓存命中率</dt>
-                <dd className="text-right tabular-nums">
-                  <HintNumber value={sample ? "口径待核实" : cacheHit} />
-                </dd>
-              </>
-            )}
+            <dt>缓存命中率</dt>
+            <dd className="text-right tabular-nums">
+              <HintNumber value={reported ? cacheHit : missing} />
+            </dd>
             <dt>输入</dt>
             <dd className="text-right tabular-nums">
               <HintNumber value={tokens(counts?.inputTokens)} />
@@ -154,14 +161,14 @@ export function TurnUsageBadge({
             <dd className="text-right tabular-nums">
               <HintNumber value={tokens(cacheRead)} />
             </dd>
-            {sample && (
+            {sample?.cachedWriteTokens !== undefined || scope ? (
               <>
                 <dt>缓存写入</dt>
                 <dd className="text-right tabular-nums">
-                  <HintNumber value={tokens(sample.cachedWriteTokens)} />
+                  <HintNumber value={tokens(sample?.cachedWriteTokens)} />
                 </dd>
               </>
-            )}
+            ) : null}
             <dt>输出</dt>
             <dd className="text-right tabular-nums">
               <HintNumber value={tokens(counts?.outputTokens)} />

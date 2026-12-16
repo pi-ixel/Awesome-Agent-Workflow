@@ -315,15 +315,18 @@ export function createSdkProvider(
         pathKey(asString(info.directory) ?? "") !== pathKey(directory)
       )
         throw new Error("原会话身份或目录不一致");
-      if (additionalDirectories?.length)
-        await verifyWorkspace(
-          transport,
-          directory,
-          additionalDirectories,
-          info.workspaceID,
-        );
+      const workspace = await verifyWorkspace(
+        transport,
+        directory,
+        additionalDirectories ?? [],
+        info.workspaceID,
+      );
       // 仅读取末页，不能在探测时派发审批、订阅前台事件或创建记录。
-      await readMessagePage(transport, { ...params, limit: 10 });
+      await readMessagePage(transport, {
+        ...params,
+        ...(workspace && { workspace }),
+        limit: 10,
+      });
       if (!pending.isCurrent()) throw new Error("切换已失效");
     },
     supports: (id) => id === "codeagent",

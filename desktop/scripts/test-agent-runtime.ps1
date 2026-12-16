@@ -9,14 +9,18 @@
 默认仅用模拟服务。指定 -RealCodeAgent 才调用本机 CodeAgent，两条独立会话共六次
 短请求，可能消耗模型额度。使用空白临时配置和工作目录，不复制账户密钥或历史。
 如果本机登录不能用于隔离目录，真实验收将失败，不回退到用户数据目录。
+-RealCodeAgent -MultiDirectory 仅跑三次多目录模型请求，在本次临时目录内补写
+新生成的 ACP 会话头、读取随机短串并重开原会话。不改变 Desktop 的版本放行状态。
 #>
 [CmdletBinding()]
 param(
     [switch]$RealCodeAgent,
+    [switch]$MultiDirectory,
     [string]$BinaryPath,
     [string]$ReportDirectory = (Join-Path $PSScriptRoot '..\src-tauri\target\runtime-reports')
 )
 
+if ($MultiDirectory -and !$RealCodeAgent) { throw '多目录实测需同时指定 -RealCodeAgent。' }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $report = [ordered]@{
@@ -78,7 +82,11 @@ try {
     & (Join-Path $PSScriptRoot 'verify-codeagent-sdk.ps1') -Mock *> $null
     $report.nativeMock = '通过'
     if ($RealCodeAgent) {
-        Write-Host '即将使用本机 CodeAgent，最多六次模型请求，使用独立临时项目和配置。'
+        if ($MultiDirectory) {
+            Write-Host '隔离 A+B 验收，三次模型请求。补写范围仅限本次创建的临时会话。'
+        } else {
+            Write-Host '即将使用本机 CodeAgent，最多六次模型请求，使用独立临时项目和配置。'
+        }
         if ($BinaryPath) {
             $paths = @{ acp = $BinaryPath; sdk = $BinaryPath }
         } else {
@@ -91,7 +99,7 @@ try {
         $env:AAW_CODEAGENT_LAUNCH = $null
         $env:AAW_RUNTIME_CHECK = 'isolated'
         $report.realCodeAgent = '失败'
-        $test = 'codeagent_sdk::verification::continuity::real_roundtrip'
+        $test = if ($MultiDirectory) { 'codeagent_sdk::verification::continuity::isolated_multi_roundtrip' } else { 'codeagent_sdk::verification::continuity::real_roundtrip' }
         $lines = @(& cargo test --locked --manifest-path src-tauri/Cargo.toml --lib $test -- --ignored --exact --nocapture 2>&1)
         if ($LASTEXITCODE -ne 0 -or !($lines -match '^test result: ok\. 1 passed;')) {
             $reason = '请确认安装、隔离环境登录和模型权限'
@@ -101,11 +109,17 @@ try {
             elseif ($lines -match '历史标记丢失或重复') { $reason = '原会话没有完整回放或历史重复' }
             elseif ($lines -match '续聊未能回忆上一轮标记') { $reason = '切换后回复未包含上一轮随机标记' }
             elseif ($lines -match '身份或目录不一致') { $reason = '原会话身份或目录不一致' }
+            elseif ($lines -match '非目标旧会话|隔离样本补绑失败|关联目录未核实|重开后原件') { $reason = '隔离样本未通过会话头、目录或身份复核' }
+            elseif ($lines -match '关联目录短串|关联目录工具回执') { $reason = '未核实关联目录的真实读取或工具回执' }
             elseif ($lines -match '无法定位 CodeAgent') { $reason = '未找到程序，请用 -BinaryPath 指定' }
             $report.realCodeAgent = $reason
             throw "双向续聊未通过。$reason"
         }
-        $report.realCodeAgent = 'ACP → SDK → ACP 与 SDK → ACP → SDK 均通过，原 ID、分页游标、历史和跨协议上下文已核验'
+        $report.realCodeAgent = if ($MultiDirectory) {
+            '隔离 A+B 样本通过原 ID、补绑重开、B 读取和双向续聊。仍需 Desktop 验收和无 B 对照。'
+        } else {
+            'ACP → SDK → ACP 与 SDK → ACP → SDK 均通过，原 ID、分页游标、历史和跨协议上下文已核验'
+        }
     }
 } finally {
     foreach ($name in $names) {

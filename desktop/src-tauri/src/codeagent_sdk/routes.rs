@@ -244,8 +244,9 @@ fn valid(method: &str, field: &str, v: &Value) -> bool {
     let config = matches!(method, "global.config.update" | "config.update");
     match field {
         "directory" | "cwd" => nonempty(v) && Path::new(s).is_absolute(),
-        "workspace" | "parentID" | "workspaceID" | "messageID" | "partID" | "providerID"
-        | "modelID" | "id" | "mcpId" | "name" | "service" | "before" => nonempty(v),
+        "workspace" | "workspaceID" => nonempty(v) && s.trim() != "default",
+        "parentID" | "messageID" | "partID" | "providerID" | "modelID" | "id" | "mcpId"
+        | "name" | "service" | "before" => nonempty(v),
         "limit" => v.as_u64().is_some_and(|n| (1..=1000).contains(&n)),
         "start" => v.is_u64(),
         "roots" => v.is_boolean() || matches!(s, "true" | "false"),
@@ -359,6 +360,7 @@ fn build(
                     || matches!(id, "." | "..")
                     || id.contains(['/', '\\', '%', '#', '?'])
                     || id.chars().any(char::is_control)
+                    || (key == "workspaceId" && id.trim() == "default")
                     || (key == "sessionID" && id == "status")
                 {
                     return Err(invalid("SDK 路径参数无效"));

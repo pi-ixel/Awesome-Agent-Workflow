@@ -329,7 +329,10 @@ it("清单读取失败不会被较早请求的迟到空清单覆盖", async () =
   expect(f.api.capabilities.snapshot()["tools.catalog"].state).toBe(
     "available",
   );
+  Object.assign(f.raw, { acceptsSessionTools: false });
   expect(f.api.capabilities.snapshot()["tools.bind"].state).toBe("unsupported");
+  Object.assign(f.raw, { acceptsSessionTools: true });
+  expect(f.api.capabilities.snapshot()["tools.bind"].state).toBe("available");
 });
 
 it("已取得的扩展在换会话或释放后不能继续向旧连接派发", async () => {

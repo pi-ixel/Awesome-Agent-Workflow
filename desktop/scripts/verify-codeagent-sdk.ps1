@@ -135,6 +135,11 @@ try {
         $http = @($requests | Where-Object { $_.PSObject.Properties['path'] })
         $creates = @($http | Where-Object { $_.method -eq 'POST' -and $_.path -eq '/session' })
         $prompts = @($http | Where-Object { $_.path -like '*/prompt_async' })
+        # mock_flow 的工作区协议探测创建一次，后续原 ID 恢复不应再建工作区。
+        $workspaceCreates = @($http | Where-Object { $_.method -eq 'POST' -and $_.path -eq '/workspaces' })
+        if ($workspaceCreates.Count -ne 1 -or @($http | Where-Object { $_.path -like '/workspaces/default*' }).Count) {
+            throw '单目录恢复出现了额外的工作区创建或 default 实体查询。'
+        }
         $processes = @($requests | Select-Object -ExpandProperty pid -Unique)
         if ($processes.Count -ne 1 -or $creates.Count -ne 1 -or $prompts.Count -ne 6 -or $http[0].path -ne '/global/health' -or $http[1].method -ne 'GET' -or $http[1].path -ne '/session') {
             throw '模拟服务的进程数、预热或派发次数与预期不符。'

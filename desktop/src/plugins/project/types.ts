@@ -14,6 +14,8 @@ export type ChooseDraft = (
 export interface AgentRuntimeSwitch {
   readonly runtimeId: string;
   readonly chooseDraft?: ChooseDraft;
+  /** 仅可取消等待当前轮结束，不中断会话或已开始的提交。 */
+  readonly waitSignal?: AbortSignal;
   readonly isCurrent?: () => boolean;
   readonly commit: () => void;
 }
@@ -23,7 +25,7 @@ export type AgentSwitchProgressEvent =
   | {
       readonly type: "stage";
       readonly stage:
-        | "queued" | "current" | "target" | "openQueue" | "history"
+        | "queued" | "current" | "target" | "openQueue" | "idle" | "history"
         | "commit" | "dispose" | "select" | "rollback";
     }
   | { readonly type: "connection"; readonly event: RuntimePreparationEvent }

@@ -72,7 +72,19 @@ function Fixture() {
 
 const root = createRoot(document.getElementById("root")!);
 const params = new URLSearchParams(location.search);
-if (params.has("project-form")) {
+if (params.has("orb")) {
+  const { SessionRunningIndicator } = await import("../../src/plugins/project/ui/SessionRunningIndicator.tsx");
+  function OrbTurns() {
+    const [paused, pause] = useState(false);
+    const [turn, next] = useState(1);
+    return <>
+      <button onClick={() => pause(!paused)}>{paused ? "继续" : "暂停"}</button>
+      <button onClick={() => next(turn + 1)}>下一轮</button>
+      <SessionRunningIndicator key={turn} surface="conversation" paused={paused} />
+    </>;
+  }
+  root.render(<OrbTurns />);
+} else if (params.has("project-form")) {
   const { ProjectFolderFields } = await import("../../src/plugins/remoteProject/ui/ProjectFolderFields.tsx");
   root.render(
     <ProjectFolderFields name="" folders={[]} device={<span>此电脑</span>} isEditing={false}

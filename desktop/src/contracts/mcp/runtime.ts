@@ -33,6 +33,7 @@ export interface RuntimeMcpEntry extends ProjectMcpEntry {
   readonly connection:
     "connected" | "disabled" | "login" | "failed" | "unknown";
   readonly permissionDecision?: "approved" | "denied";
+  readonly invokedTool?: string;
   readonly invocation?: "succeeded" | "failed";
 }
 

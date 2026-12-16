@@ -317,6 +317,29 @@ test("项目树在切换外观时保留展开、当前会话和行内操作的�
 for (const deviceScaleFactor of [1, 1.25, 1.5, 2]) {
   test.describe(`点阵球在 ${deviceScaleFactor * 100}% 显示缩放下`, () => {
     test.use({ deviceScaleFactor });
+    test("连续两轮暂停和恢复后球心、点阵外径保持稳定", async ({ page }) => {
+      await page.goto("/tests/visual/treeMotionFixture.html?orb");
+      const canvas = page.getByRole("status", { name: "工作中" }).locator("canvas");
+      for (const action of ["", "暂停", "继续", "下一轮", "暂停", "继续"]) {
+        if (action) await page.getByRole("button", { name: action }).click();
+        const [left, right] = await canvas.evaluate(async (node: HTMLCanvasElement) => {
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          const { width, height } = node;
+          const pixels = node.getContext("2d")!.getImageData(0, 0, width, height).data;
+          let min = width;
+          let max = 0;
+          for (let i = 0; i < pixels.length / 4; i++) {
+            if (pixels[i * 4 + 3]! < 10) continue;
+            min = Math.min(min, i % width);
+            max = Math.max(max, i % width + 1);
+          }
+          return [min / width, max / width] as const;
+        });
+        expect(right - left).toBeGreaterThan(0.72);
+        expect(Math.abs((right + left) / 2 - 0.5)).toBeLessThan(0.08);
+      }
+    });
     test("切换窗口宽度时保持两倍字号，画布按像素比绘制", async ({ page }) => {
       await page.goto("/tests/visual/treeMotionFixture.html?sessions&running");
       const feed = page.getByRole("status", { name: "工作中" });

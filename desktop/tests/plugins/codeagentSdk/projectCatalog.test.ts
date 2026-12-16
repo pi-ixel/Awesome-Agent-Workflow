@@ -151,6 +151,36 @@ it("V04 用户已明确选择，迟到的模型目录和实际回复不能重置
   expect(session.models?.currentModelId).toBe("one/b");
   await session.closeSession();
 });
+it("旧 ACP 会话按实际目录读技能，无真实工作区也能继续发送", async () => {
+  const legacy = {
+    ...meta,
+    workspaceID: "default",
+    projectWorkspaceID: "ws_project",
+  };
+  const { session, calls, emit, prompt } = setup({
+    "session.get": () => legacy,
+    "skill.list": () => [{ name: "demo" }],
+  });
+  await session.loadSession("s", meta.directory);
+  emit("session.updated", { info: { ...meta, workspaceID: "default" } });
+  expect(session.runtimeCatalog.scope).toBe("directory");
+  expect(await session.runtimeCatalog.skills()).toEqual(["demo"]);
+  expect(calls("skill.list")).toEqual([{ directory: meta.directory }]);
+  await expect(session.runtimeCatalog.tools()).rejects.toThrow("工作区");
+  for (const kind of ["get", "skills", "tools", "create"])
+    expect(calls("workspaces." + kind)).toEqual([]);
+  await prompt();
+  expect(calls("session.promptAsync")[0]).toMatchObject({
+    directory: meta.directory,
+    sessionID: "s",
+    permission_mode: "default",
+  });
+  expect(calls("session.create")).toHaveLength(0);
+  emit("session.updated", { info: { ...meta, workspaceID: "other" } });
+  await expect(session.runtimeCatalog.tools()).rejects.toThrow("工作区");
+  await session.closeSession();
+});
+
 it("V16 两个工作区入口均按 data 分页，跨页去重，游标循环不能伪造完整清单", async () => {
   let loop = false;
   const page = (p: Row) =>
@@ -245,3 +275,50 @@ it.each(["skills", "tools"] as const)(
     await session.closeSession();
   },
 );
+
+it("草稿项目未指定模型时采用全局配置，容量缺失时只使用所选模型的上限", async () => {
+  const budget: { used: number; available?: number } = { used: 73 };
+  const { session, calls } = setup({
+    "config.get": () => ({}),
+    "global.config.get": () => ({ model: key }),
+    "config.providers": () => ({
+      providers: [
+        {
+          id: "w3",
+          models: {
+            [model]: { max_context_tokens: 128000 },
+            other: { max_context_tokens: 1024 },
+          },
+        },
+      ],
+    }),
+    "session.context": () => ({ session_id: "s", token_budget: budget }),
+  });
+  session.prepareDraft(meta.directory, () => {});
+  await vi.waitFor(() => expect(session.models?.currentModelId).toBe(key));
+  expect(calls("global.config.get")).toEqual([{}]);
+  await session.newSession(meta.directory);
+  expect(await session.extensions!.context()).toMatchObject({
+    used: 73,
+    capacity: 128000,
+  });
+  budget.available = 65536;
+  expect(await session.extensions!.context()).toMatchObject({
+    used: 73,
+    capacity: 65536,
+  });
+  await session.closeSession();
+});
+
+it("新会话项目配置接口不可用时仍核对全局模型", async () => {
+  const { session, calls } = setup({
+    "config.get": () => {
+      throw new Error("项目配置暂不可读");
+    },
+    "global.config.get": () => ({ model: key }),
+  });
+  session.prepareDraft(meta.directory, () => {});
+  await vi.waitFor(() => expect(session.models?.currentModelId).toBe(key));
+  expect(calls("global.config.get")).toEqual([{}]);
+  await session.closeSession();
+});

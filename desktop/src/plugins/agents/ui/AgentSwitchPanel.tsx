@@ -279,6 +279,21 @@ export function AgentSwitchPanel({
             </div>
           )}
         </div>
+        {progress.status === "running" && currentStep?.stage === "idle" && (
+          <div className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3">
+            <p className="mr-auto text-ui-sm text-ink-soft">
+              取消切换后，可回到原会话处理审批。当前回复会继续。
+            </p>
+            <ActionButton
+              tone="secondary"
+              type="button"
+              className="shrink-0"
+              onClick={() => controller.cancelWait(progress.id)}
+            >
+              取消切换
+            </ActionButton>
+          </div>
+        )}
         {progress.status === "failed" && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-4 py-3">
             <CopyButton

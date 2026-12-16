@@ -1,0 +1,363 @@
+use super::*;
+use std::path::Path;
+
+fn binding_sample(name: &str, dir: &Path) -> Value {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/codeagent-1.2616.01.json");
+    let sample: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut entry = sample["workspaceBindings"][name].clone();
+    entry["directory"] = json!(dir);
+    if entry.get("cwd").is_some() {
+        entry["cwd"] = json!(dir);
+    }
+    entry
+}
+
+fn scoped(dir: &Path, roots: &[&Path], operation: &str) -> scope::Session {
+    let spec: scope::Scope = serde_json::from_value(json!({
+        "directory": dir, "project": dir, "roots": roots, "servers": [],
+        "operation": operation, "source": (operation != "session.create").then_some("old")
+    }))
+    .unwrap();
+    spec.check().unwrap();
+    scope::Session::new(spec, crate::mcp_management::empty_plugins(), dir.to_owned())
+}
+
+async fn post(listener: &TcpListener, method: &str, expected: Value, result: Value) -> Url {
+    let (socket, request) = receive_request(listener, method).await;
+    let (header, data) = request.split_once("\r\n\r\n").unwrap();
+    assert_eq!(serde_json::from_str::<Value>(data).unwrap(), expected);
+    reply(socket, "200 OK", &result.to_string()).await;
+    Url::parse("http://localhost")
+        .unwrap()
+        .join(header.split_whitespace().nth(1).unwrap())
+        .unwrap()
+}
+
+fn workspace(dir: &Path, roots: &[&Path]) -> Value {
+    json!({"cwd":dir,"additional_roots":roots,"permission_policy":{"mode":"default"}})
+}
+
+#[tokio::test]
+async fn single_root_first_send_creates_only_a_session_under_actual_directory() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let session = scoped(dir, &[], "session.create");
+    let (created, url) = tokio::join!(
+        session.request(
+            &service,
+            "session.create",
+            map(json!({"directory":dir,"permission_mode":"default"}))
+        ),
+        post(
+            &listener,
+            "POST /api/v1/session?",
+            json!({"permission_mode":"default"}),
+            json!({"id":"new","directory":dir,"projectID":"default","workspaceID":"default","permission_mode":"default"})
+        )
+    );
+    assert_eq!(created.unwrap()["id"], "new");
+    assert_eq!(
+        url.query_pairs().find(|(k, _)| k == "directory").unwrap().1,
+        dir.to_string_lossy()
+    );
+    assert!(session.can_subscribe(None));
+    let (sent, url) = tokio::join!(
+        session.request(&service,"session.promptAsync",map(json!({"directory":dir,"sessionID":"new","permission_mode":"default","parts":[{"type":"text","text":"你好"}]}))),
+        post(&listener,"POST /api/v1/session/new/prompt_async?",json!({"permission_mode":"default","parts":[{"type":"text","text":"你好"}]}),json!({}))
+    );
+    sent.unwrap();
+    assert!(
+        url.query_pairs()
+            .all(|(k, v)| k == "directory" && v == dir.to_string_lossy())
+    );
+}
+
+#[tokio::test]
+async fn multi_root_create_uses_the_returned_workspace_in_the_session_body() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let roots = vec![other.path()];
+    let project = tempfile::tempdir().unwrap();
+    for exists in [false, true] {
+        let dir = project.path();
+        let session = scoped(dir, &roots, "session.create");
+        let (created, ()) = tokio::join!(
+            session.request(
+                &service,
+                "session.create",
+                map(json!({"directory":dir,"permission_mode":"default"}))
+            ),
+            async {
+                let mut entity = binding_sample("entity", dir);
+                entity["additional_roots"] = json!(roots);
+                let rows = if exists { json!([entity]) } else { json!([]) };
+                respond(
+                    &listener,
+                    "GET /api/v1/workspaces?cwd=",
+                    "200 OK",
+                    &json!({"data":rows,"next_cursor":null}).to_string(),
+                )
+                .await;
+                if !exists {
+                    post(
+                        &listener,
+                        "POST /api/v1/workspaces ",
+                        workspace(dir, &roots),
+                        entity.clone(),
+                    )
+                    .await;
+                }
+                respond(
+                    &listener,
+                    "GET /api/v1/workspaces/ws_a ",
+                    "200 OK",
+                    &entity.to_string(),
+                )
+                .await;
+                let url = post(&listener,"POST /api/v1/session?",
+                    json!({"workspaceID":"ws_a","permission_mode":"default"}),
+                    json!({"id":"new","directory":dir,"projectID":"default","workspaceID":"ws_a","permission_mode":"default"})).await;
+                assert_eq!(
+                    url.query_pairs().find(|(k, _)| k == "directory").unwrap().1,
+                    dir.to_string_lossy()
+                );
+            }
+        );
+        assert_eq!(created.unwrap()["workspaceID"], "ws_a");
+        assert!(session.can_subscribe(Some("ws_a")));
+        let (history, ()) = tokio::join!(
+            session.request(
+                &service,
+                routes::MESSAGE_PAGE,
+                map(json!({"directory":dir,"sessionID":"new"}))
+            ),
+            async {
+                let (socket, request) =
+                    receive_request(&listener, "GET /api/v1/session/new/message?").await;
+                assert!(request.lines().next().unwrap().contains("workspace=ws_a"));
+                reply(socket, "200 OK", r#"{"messages":[]}"#).await;
+            }
+        );
+        history.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn acp_default_resumes_history_and_sends_without_any_workspace_request() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let session = scoped(dir, &[], "session.get");
+    let (opened, ()) = tokio::join!(
+        async {
+            let info = session
+                .request(
+                    &service,
+                    "session.get",
+                    map(json!({"directory":dir,"sessionID":"old"})),
+                )
+                .await?;
+            assert_eq!(info["workspaceID"], "default");
+            session
+                .request(
+                    &service,
+                    routes::MESSAGE_PAGE,
+                    map(json!({"directory":dir,"sessionID":"old"})),
+                )
+                .await
+        },
+        async {
+            respond(
+                &listener,
+                "GET /api/v1/session/old?",
+                "200 OK",
+                &binding_sample("single", dir).to_string(),
+            )
+            .await;
+            // 实机的 default 没有对应实体，任何额外查询或创建都会破坏恢复。
+            let (socket, request) =
+                receive_request(&listener, "GET /api/v1/session/old/message?").await;
+            assert!(!request.lines().next().unwrap().contains("workspace="));
+            reply(socket, "200 OK", r#"{"data":[{"info":{"id":"m1","sessionID":"old","role":"user"},"parts":[{"type":"text","text":"第一轮"}]}],"cursor":null}"#).await;
+        }
+    );
+    assert_eq!(opened.unwrap()["data"][0]["parts"][0]["text"], "第一轮");
+    assert_eq!(session.id().as_deref(), Some("old"));
+    assert!(session.can_subscribe(None));
+    assert!(!session.can_subscribe(Some("default")));
+    assert!(session.event(
+        &json!({"type":"message.updated","workspace":"default","properties":{"sessionID":"old"}})
+    ));
+    assert!(!session.event(
+        &json!({"type":"message.updated","workspace":"ws_b","properties":{"sessionID":"old"}})
+    ));
+    let parts = json!([{"type":"text","text":"继续"}]);
+    let (sent, url) = tokio::join!(
+        session.request(
+            &service,
+            "session.promptAsync",
+            map(
+                json!({"directory":dir,"sessionID":"old","parts":parts,"permission_mode":"default"})
+            )
+        ),
+        post(
+            &listener,
+            "POST /api/v1/session/old/prompt_async?",
+            json!({"parts":parts,"permission_mode":"default"}),
+            json!({})
+        )
+    );
+    sent.unwrap();
+    assert!(
+        url.query_pairs()
+            .all(|(k, v)| k == "directory" && v == dir.to_string_lossy())
+    );
+}
+
+#[tokio::test]
+async fn fork_uses_parent_workspace_and_rejects_a_different_child_snapshot() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    for child in ["ws_a", "ws_other"] {
+        let session = scoped(dir, &[], "session.fork");
+        let (forked, url) = tokio::join!(
+            session.request(
+                &service,
+                "session.fork",
+                map(json!({"directory":dir,"sessionID":"old","messageID":"anchor"}))
+            ),
+            async {
+                respond(&listener, "GET /api/v1/session/old?", "200 OK",
+                    &json!({"id":"old","directory":dir,"workspaceID":"ws_a","permission_mode":"default"}).to_string()).await;
+                respond(
+                    &listener,
+                    "GET /api/v1/workspaces/ws_a ",
+                    "200 OK",
+                    &json!({"id":"ws_a","cwd":dir}).to_string(),
+                )
+                .await;
+                post(&listener, "POST /api/v1/session/old/fork?", json!({"messageID":"anchor"}),
+                    json!({"id":"child","directory":dir,"parentID":"old","workspaceID":child,"permission_mode":"default"})).await
+            }
+        );
+        assert!(
+            url.query_pairs()
+                .any(|(k, v)| k == "workspace" && v == "ws_a")
+        );
+        assert_eq!(forked.is_ok(), child == "ws_a");
+        assert_eq!(session.can_subscribe(Some("ws_a")), child == "ws_a");
+    }
+}
+
+#[tokio::test]
+async fn incorrect_project_or_placeholder_cannot_create_a_session() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let other = tempfile::tempdir().unwrap();
+    for result in [
+        json!({"id":"default","cwd":dir}),
+        json!({"id":"ws_b","cwd":other.path()}),
+        json!({"id":"ws_a","cwd":dir,"directory":other.path()}),
+        json!({"id":"ws_a","cwd":dir,"additional_roots":[dir]}),
+    ] {
+        let session = scoped(dir, &[other.path()], "session.create");
+        let (created, _) = tokio::join!(
+            session.request(
+                &service,
+                "session.create",
+                map(json!({"directory":dir,"permission_mode":"default"}))
+            ),
+            async {
+                respond(
+                    &listener,
+                    "GET /api/v1/workspaces?cwd=",
+                    "200 OK",
+                    r#"{"data":[],"next_cursor":null}"#,
+                )
+                .await;
+                post(
+                    &listener,
+                    "POST /api/v1/workspaces ",
+                    workspace(dir, &[other.path()]),
+                    result,
+                )
+                .await
+            }
+        );
+        assert!(created.unwrap_err().contains("目录"));
+        assert!(session.id().is_none());
+    }
+}
+
+#[tokio::test]
+async fn legacy_multi_resume_preserves_original_and_identifies_missing_binding() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let session = scoped(dir, &[other.path()], "session.get");
+    let original = json!({"id":"old","directory":dir,"workspaceID":"default"}).to_string();
+    let (opened, ()) = tokio::join!(
+        session.request(
+            &service,
+            "session.get",
+            map(json!({"directory":dir,"sessionID":"old"}))
+        ),
+        respond(&listener, "GET /api/v1/session/old?", "200 OK", &original)
+    );
+    assert!(opened.unwrap_err().contains("原会话未绑定关联目录"));
+    assert!(session.id().is_none());
+    assert!(std::fs::read_dir(dir).unwrap().next().is_none());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(40), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn missing_real_workspace_and_session_have_distinct_redacted_404s() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    for method in ["session.get", "workspaces.get"] {
+        let session = scoped(dir, &[], "session.get");
+        let (opened, ()) = tokio::join!(
+            session.request(
+                &service,
+                "session.get",
+                map(json!({"directory":dir,"sessionID":"old"}))
+            ),
+            async {
+                let mut target = "GET /api/v1/session/old?";
+                if method == "workspaces.get" {
+                    respond(
+                        &listener,
+                        target,
+                        "200 OK",
+                        &json!({"id":"old","directory":dir,"workspaceID":"ws_missing"}).to_string(),
+                    )
+                    .await;
+                    target = "GET /api/v1/workspaces/ws_missing ";
+                }
+                respond(&listener, target, "404 Not Found", SECRET).await;
+            }
+        );
+        assert_eq!(
+            opened.unwrap_err(),
+            format!("SDK_REJECTED CodeAgent HTTP 404（{method}）")
+        );
+        assert!(session.id().is_none());
+    }
+}

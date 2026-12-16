@@ -159,6 +159,8 @@ export function createMcpManagement(
   }
 
   const sessionTools: SessionToolProvider = async (context) => {
+    // SDK 由原生租约按项目取清单，不重复注入 ACP 配置或全局代理。
+    if (context.runtimeId === "sdk") return [];
     const {
       agentId,
       agentKey,
