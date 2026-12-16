@@ -12,9 +12,15 @@ export interface BrowserToolAvailability {
 const AAW_BROWSER_MCP_PREFIX = "mcp__aaw-browser-";
 
 export function isBrowserToolName(name: string): boolean {
+  if (name.startsWith("browser_")) return true;
+  if (name.startsWith(AAW_BROWSER_MCP_PREFIX) && name.includes("__browser_")) {
+    return true;
+  }
   return (
-    name.startsWith("browser_") ||
-    (name.startsWith(AAW_BROWSER_MCP_PREFIX) && name.includes("__browser_"))
+    name.includes("aaw-browser-") &&
+    (name.includes("__browser_") ||
+      name.includes("/browser_") ||
+      name.includes(":browser_"))
   );
 }
 

@@ -34,6 +34,7 @@ const results = await Promise.allSettled([
   run(process.execPath, workflowArgs, { env: sidecarEnv }),
   run(process.execPath, ["scripts/build-presentation.mjs"], { env: sidecarEnv }),
   run("npm run ops:fetch", [], { shell: true }),
+  run("npm run agent-browser:fetch", [], { shell: true }),
   ciRelease
     ? run(process.execPath, ["node_modules/vite/bin/vite.js", "build"])
     : run("npm run build", [], { shell: true }),
