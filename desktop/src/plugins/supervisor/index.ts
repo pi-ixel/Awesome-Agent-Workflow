@@ -760,30 +760,6 @@ export function apply(ctx: Context) {
       "supervisor:session-action",
     );
 
-  // ---- 派发出去的会话 ----
-
-  const bind = taskBoard.bindFollowUpTools;
-  if (bind) {
-    ctx.effect(
-      () =>
-        project.sessions.registerSessionTools(tools.createReportProvider(bind)),
-      "supervisor:session-tools",
-    );
-    ctx.inject(["mcp"], (scoped) => {
-      scoped.effect(
-        () =>
-          scoped.mcp.registerBuiltin({
-            id: "aaw-supervisor",
-            name: "Supervisor",
-            description: "派发出去的会话用它汇报进展、结果和证据。",
-            scope: "Supervisor 派发的会话",
-            probe: { transport: "http", acquire: tools.probe(bind) },
-          }),
-        "supervisor:mcp-catalog",
-      );
-    });
-  }
-
   const { create, edit, start, pause, resume, retry, complete, drop } = engine;
   ctx.provide("supervisor", {
     store,

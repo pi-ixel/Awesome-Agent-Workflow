@@ -50,7 +50,7 @@ test("要人处理的排在前面，去处理直达会话", async ({ page }) => 
     "attention",
     "attention",
     "attention",
-    "attention",
+    "review",
     "review",
     "review",
     "proposed",
@@ -448,35 +448,35 @@ test("主动跟进：开关和次数，看过的说明写在卡片上，接手�
   );
 });
 
-test("在卡片上回会话：带出拟好的回答，详情里接着写，验收不满意能要求继续改", async ({
+test("在卡片上回会话：带出拟好的回答，详情里接着写，验收不满意能再说一句", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(url("overseen&theme=dark"));
   const ask = page.locator('[data-follow-up="ask"]');
-  await ask.getByRole("button", { name: "回答" }).click();
-  const answer = page.getByRole("textbox", { name: "回答", exact: true });
+  await ask.getByRole("button", { name: "回复" }).click();
+  const answer = page.getByRole("textbox", { name: "回复", exact: true });
   await expect(answer).toBeFocused();
   await expect(answer).toHaveValue("打 85 折");
   await shoot(page, "reply-card");
   await answer.fill("打 88 折");
   await ask.getByRole("button", { name: "加铂金会员折扣" }).click();
   const detail = page.getByRole("dialog", { name: "跟进项详情" });
-  const inDetail = detail.getByRole("textbox", { name: "回答", exact: true });
+  const inDetail = detail.getByRole("textbox", { name: "回复", exact: true });
   await expect(inDetail).toHaveValue("打 88 折");
   await shoot(page, "reply-detail");
   // Esc 只收起输入框。
   await inDetail.press("Escape");
   await expect(inDetail).toHaveCount(0);
   await expect(detail).toBeVisible();
-  await detail.getByRole("button", { name: "回答" }).click();
+  await detail.getByRole("button", { name: "回复" }).click();
   await inDetail.press("Enter");
   await expect(ask).toHaveAttribute("data-status", "running");
-  await expect(detail.getByText("回答：打 88 折")).toBeVisible();
+  await expect(detail.getByText("回复：打 88 折")).toBeVisible();
   await detail.getByRole("button", { name: "关闭" }).click();
 
   const review = page.locator('[data-follow-up="review"]');
-  await review.getByRole("button", { name: "继续改" }).click();
+  await review.getByRole("button", { name: "回复" }).click();
   const more = review.getByRole("textbox", { name: "回复" });
   await expect(review.getByRole("button", { name: "发送" })).toBeDisabled();
   await more.fill("卸载后的残留目录也要测");

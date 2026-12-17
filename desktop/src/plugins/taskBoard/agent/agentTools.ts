@@ -78,7 +78,7 @@ export function createAgentTools(
   const tokens = new Map<string, BoundToken>();
 
   async function bindTools(
-    scope: "board" | "followUp",
+    scope: "board",
     run: ToolRunner,
   ): Promise<BoundTools> {
     const endpoint = await host.bind(scope);
@@ -99,7 +99,6 @@ export function createAgentTools(
 
   /** Supervisor 的对话用的全局看板工具。 */
   const bindBoardTools = (run: ToolRunner) => bindTools("board", run);
-  const bindFollowUpTools = (run: ToolRunner) => bindTools("followUp", run);
 
   const provider: SessionToolProvider = async (context) => {
     if (ownsSession(context)) return [];
@@ -245,7 +244,6 @@ export function createAgentTools(
     listen,
     run,
     bindBoardTools,
-    bindFollowUpTools,
     probeServer,
   };
 }

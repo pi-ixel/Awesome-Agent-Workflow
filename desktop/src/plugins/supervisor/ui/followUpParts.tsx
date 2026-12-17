@@ -68,7 +68,7 @@ export function StatusMark({ item }: { readonly item: FollowUp }) {
     item.status === "proposed"
       ? "info"
       : item.status === "review"
-        ? item.result?.isReported
+        ? item.result?.text
           ? "ok"
           : "warn"
         : item.status === "attention"
@@ -227,22 +227,19 @@ export function PrimaryActions({
       );
     }
     case "review": {
-      const isReported = item.result?.isReported === true;
+      const hasResult = Boolean(item.result?.text);
       const complete = button(
         "完成",
         () => engine.complete(item.id),
-        isReported ? "primary" : "secondary",
+        hasResult ? "primary" : "secondary",
       );
-      // 没汇报就停下的，多半要再说一句；汇报了的多半可以验收。
+      // 什么都没说就停下的，多半要再说一句；说了结果的多半可以验收。
       return (
         <>
           {handBack()}
-          {!isReported && complete}
-          {canReply(item) &&
-            (isReported
-              ? reply("继续改", "secondary")
-              : reply("回复", "primary"))}
-          {isReported && complete}
+          {!hasResult && complete}
+          {canReply(item) && reply("回复", hasResult ? "secondary" : "primary")}
+          {hasResult && complete}
         </>
       );
     }

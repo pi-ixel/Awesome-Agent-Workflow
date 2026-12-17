@@ -1,16 +1,10 @@
 /**
  * 跟进项工具。
  *
- * - Supervisor 的对话：查看、建立、修改跟进项，查会话。开始由人点，用户交代时说了直接开始的才替他开始；
- * - 派发出去的会话：汇报进展和结果。
+ * Supervisor 的对话用：查看、建立、修改跟进项，查会话。开始由人点，用户交代时说了直接开始的才替他开始。
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
-import type {
-  McpServer,
-  McpServerHttp,
-} from "../../../contracts/agent/session.ts";
-import type { SessionToolProvider } from "../../project/service.ts";
-import type { BoundTools, ToolRunner } from "../../taskBoard/types.ts";
+import type { ToolRunner } from "../../taskBoard/types.ts";
 import type { FollowUpEngine, FollowUpPatch } from "../followUps/engine.ts";
 import { toReference, type Consultant } from "../sessions/consult.ts";
 import { toArranged, type SessionFinder } from "../sessions/finder.ts";
@@ -90,15 +84,13 @@ export function createFollowUpTools(deps: {
       ? `等待「${engine.blockerOf(item)?.title ?? "前面的工作"}」`
       : item.result
         ? `结果：${item.result.text}`
-        : item.isAsking
-          ? `在问用户：${item.note}`
-          : item.attention === "failed" || item.attention === "unsent"
-            ? `原因：${item.note}`
-            : engine.progressOf(item)
-              ? `进展：${engine.progressOf(item)}`
-              : item.status === "running"
-                ? "还没有汇报进展"
-                : "";
+        : item.attention === "failed" || item.attention === "unsent"
+          ? `原因：${item.note}`
+          : engine.progressOf(item)
+            ? `进展：${engine.progressOf(item)}`
+            : item.status === "running"
+              ? "还没有进展"
+              : "";
 
   function list(args: Readonly<Record<string, unknown>>): string {
     const group = text(args.group) || "open";
@@ -360,64 +352,5 @@ export function createFollowUpTools(deps: {
     }
   };
 
-  /** 派发出去的会话：汇报落到它自己的那条跟进项上。 */
-  function createReportProvider(
-    bind: (run: ToolRunner) => Promise<BoundTools>,
-  ): SessionToolProvider {
-    return async (context): Promise<readonly McpServer[]> => {
-      const { workspacePath, agentKey } = context;
-      if (!engine.isDispatched(context)) return [];
-      const mcp = context.agent?.agentCapabilities.mcpCapabilities;
-      if (
-        typeof mcp === "object" &&
-        mcp !== null &&
-        "http" in mcp &&
-        mcp.http === false
-      )
-        return [];
-      let { sessionId } = context;
-      const bound = await bind(async (name, args) => {
-        if (name !== "follow_up_report") throw new Error(`未知工具：${name}`);
-        const item =
-          sessionId &&
-          engine.reporterOf({ workspacePath, agentKey, sessionId });
-        if (!item)
-          throw new Error(
-            "这个工具只给正在执行跟进项的会话用，这里不用汇报，直接回复用户",
-          );
-        const kind =
-          args.kind === "result" || args.kind === "question"
-            ? args.kind
-            : "progress";
-        const content = text(args.text);
-        if (!content) throw new Error("请写明汇报内容");
-        await engine.report(item.id, {
-          kind,
-          text: content,
-          evidence: text(args.evidence),
-        });
-        return {
-          result: "结果已记下，等用户验收",
-          question: "问题已转给用户，请停下等回复",
-          progress: "进展已记下",
-        }[kind];
-      });
-      context.onEstablished?.((established) => {
-        sessionId = established;
-      });
-      context.onDispose?.(bound.release);
-      return [bound.server];
-    };
-  }
-
-  /** MCP 页面检测用：临时领一个令牌列出工具，调用不会落到任何跟进项。 */
-  const probe =
-    (bind: (run: ToolRunner) => Promise<BoundTools>) =>
-    (): Promise<{
-      readonly server: McpServerHttp;
-      readonly release: () => Promise<void>;
-    }> =>
-      bind(() => Promise.reject(new Error("本会话没有关联跟进项")));
-
-  return { runChatTool, createReportProvider, probe };
+  return { runChatTool };
 }

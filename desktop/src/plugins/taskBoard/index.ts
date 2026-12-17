@@ -204,7 +204,6 @@ export function apply(ctx: Context) {
     ...operations,
     dispatch,
     openSession,
-    bindFollowUpTools: tools?.bindFollowUpTools,
     tellSupervisor: assistant.tell,
     runConversation: assistant.run,
     attachSupervisor(next) {

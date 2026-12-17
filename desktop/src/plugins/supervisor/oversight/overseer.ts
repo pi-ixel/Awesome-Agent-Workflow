@@ -76,7 +76,6 @@ export function parseOversight(raw: string | null): OversightState {
 
 const reasonText: Readonly<Record<LookReason, string>> = {
   stopped: "会话停下了",
-  asking: "会话在提问",
   failed: "会话出错了",
   stalled: "会话很久没有动静",
 };
@@ -136,13 +135,11 @@ export function lookNote(
     ...(item.session ? [`会话 ID：${item.session.sessionId}`] : []),
     ...(item.result
       ? [
-          `${item.result.isReported ? "会话汇报的结果" : "会话最后说的"}：${item.result.text}`,
+          `${item.result.isReported ? "工作流交出的结果" : "会话最后说的"}：${item.result.text}`,
         ]
       : []),
     ...(item.result?.evidence ? [`证据：${item.result.evidence}`] : []),
-    ...(item.note
-      ? [`${reason === "asking" ? "问题" : "情况"}：${item.note}`]
-      : []),
+    ...(item.note ? [`情况：${item.note}`] : []),
     `已经让它接着做过 ${rounds} 次，最多 ${maxRounds} 次。`,
     "",
     `这件事在「${environment.label}」里做，用户给这个环境定的默认处理是「${stanceLabel(stance)}」：${stanceRules[stance]}`,
@@ -184,9 +181,9 @@ export function lookNote(
           `- ask_user：交给用户。要在方案里选、目标要变、需要授权或账号、重试也没用时都选它${canComplete ? "" : "；做完了要验收也选它"}。`,
         ]),
     "- ask_user 的 text 显示在卡片的「建议」里，纯文字，最多两句、80 字以内：第一句直接说建议怎么办，第二句说依据，或核对了什么、什么没核对。要用户选方案时给出你倾向哪个。问题和结果卡片上已经有，不要复述，也不解释你为什么没有替他决定。例如：「可以验收：折扣表和三个用例都看过；测试没有重新跑，只看了会话的输出。」",
-    ...(reason === "asking"
+    ...(reason === "stopped"
       ? [
-          "- 交给用户、而你有倾向时，再用 reply 写好照你的建议可以直接发给会话的那句回答，例如「打 85 折」。用户看过、改过后才会发出。没有倾向就不写。",
+          "- 会话停下是在提问、交给用户而你有倾向时，再用 reply 写好照你的建议可以直接发给会话的那句回答，例如「打 85 折」。用户看过、改过后才会发出。没有倾向就不写。",
         ]
       : []),
     ...(reason === "stalled"

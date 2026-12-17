@@ -168,7 +168,7 @@ describe("什么时候看", () => {
 });
 
 describe("在跟进项上回会话", () => {
-  it("要求继续改：发到原会话，算介入，之后照常由 Supervisor 跟进", async () => {
+  it("回复：发到原会话，之后照常由 Supervisor 跟进", async () => {
     const { test, id } = await stopped();
     await test.decide("ask_user", "可以验收");
     test.looks[0]!.finish("好");
@@ -184,8 +184,7 @@ describe("在跟进项上回会话", () => {
     expect(item.rounds).toBeUndefined();
     expect(item.trace.at(-1)).toMatchObject({
       kind: "user",
-      text: "要求继续改：卸载也要测",
-      isIntervention: true,
+      text: "回复：卸载也要测",
     });
     await expect(test.engine.reply(id, "再改")).rejects.toThrow("没有发出");
     test.emit("s-1", ended("completed"));
@@ -193,10 +192,10 @@ describe("在跟进项上回会话", () => {
     expect(test.looks).toHaveLength(2);
   });
 
-  it("回答问题不算介入；拟好的回答只在提问时留下，回答后清掉", async () => {
+  it("回复不算介入；拟好的回答留到人回复后清掉", async () => {
     const test = createHarness({ oversight: on() });
     const id = await test.begin("加折扣");
-    await test.engine.report(id, { kind: "question", text: "打几折？" });
+    test.setItems("s-1", [{ kind: "assistant", text: "打几折？" }]);
     test.emit("s-1", ended("completed"));
     await settle();
     await test.decide("ask_user", "建议 85 折", "打 85 折");
@@ -208,12 +207,8 @@ describe("在跟进项上回会话", () => {
     await settle();
     const item = test.item(id);
     expect(item.suggestedReply).toBeUndefined();
-    expect(item.trace.at(-1)).toMatchObject({ text: "回答：打 88 折" });
+    expect(item.trace.at(-1)).toMatchObject({ text: "回复：打 88 折" });
     expect(item.trace.at(-1)!.isIntervention).toBeUndefined();
-
-    const done = await stopped();
-    await done.test.decide("ask_user", "可以验收", "好的");
-    expect(done.test.item(done.id).suggestedReply).toBeUndefined();
   });
 });
 
@@ -478,7 +473,7 @@ describe("替你定（迭代 4）", () => {
   it("替人回答记成决定；人纠正时会话在做，就等这一轮停下再发", async () => {
     const test = createHarness({ oversight: on(), stance: "routine" });
     const id = await test.begin("加折扣");
-    await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
+    test.setItems("s-1", [{ kind: "assistant", text: "变量叫什么？" }]);
     test.emit("s-1", ended("completed"));
     await settle();
     await test.decide("continue", "叫 discountRate", undefined, {
@@ -520,7 +515,7 @@ describe("替你定（迭代 4）", () => {
   it("纠正时会话停着就马上发", async () => {
     const test = createHarness({ oversight: on(), stance: "routine" });
     const id = await test.begin("加折扣");
-    await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
+    test.setItems("s-1", [{ kind: "assistant", text: "变量叫什么？" }]);
     test.emit("s-1", ended("completed"));
     await settle();
     await test.decide("continue", "叫 discountRate", undefined, {
@@ -546,7 +541,7 @@ describe("替你定（迭代 4）", () => {
   it("做完了又纠正回答：接着做，待办跟着回到进行中", async () => {
     const test = createHarness({ oversight: on(), stance: "routine" });
     const id = await test.begin("加折扣");
-    await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
+    test.setItems("s-1", [{ kind: "assistant", text: "变量叫什么？" }]);
     test.emit("s-1", ended("completed"));
     await settle();
     await test.decide("continue", "叫 discountRate", undefined, {
@@ -681,7 +676,7 @@ describe("复盘的数据（迭代 4）", () => {
 
     const asking = createHarness({ oversight: on() });
     const other = await asking.begin("加折扣");
-    await asking.engine.report(other, { kind: "question", text: "打几折？" });
+    asking.setItems("s-1", [{ kind: "assistant", text: "打几折？" }]);
     asking.emit("s-1", ended("completed"));
     await settle();
     await asking.decide("ask_user", "建议 85 折", "打 85 折", {

@@ -136,10 +136,11 @@ const items: FollowUp[] = params.has("empty")
       }),
       item("ask", "加铂金会员折扣", {
         project: "D:/dev/price",
-        status: "attention",
-        attention: "waiting",
-        isAsking: true,
-        note: "铂金会员打几折？现在黄金 9 折、白银 95 折，可选 85 折或 88 折",
+        status: "review",
+        result: {
+          text: "铂金会员打几折？现在黄金 9 折、白银 95 折，可选 85 折或 88 折",
+          isReported: false,
+        },
         session: session("s-ask", "D:/dev/price"),
       }),
       item("stopped", "清理旧脚本", {
@@ -160,9 +161,8 @@ const items: FollowUp[] = params.has("empty")
         status: "review",
         criteria: "新增用例全部通过",
         result: {
-          text: "补了 6 个用例，覆盖安装、升级和卸载",
-          evidence: "npm test 142 个全部通过",
-          isReported: true,
+          text: "补了 6 个用例，覆盖安装、升级和卸载；npm test 142 个全部通过",
+          isReported: false,
         },
         session: session("s-review", "D:/dev/skills"),
         trace: [
@@ -174,11 +174,6 @@ const items: FollowUp[] = params.has("empty")
             kind: "user",
             text: "在会话里发消息：卸载也要测",
             isIntervention: true,
-          },
-          {
-            at: at + 3500,
-            kind: "session",
-            text: "汇报结果：补了 6 个用例，覆盖安装、升级和卸载；npm test 142 个全部通过",
           },
           { at: at + 4000, kind: "session", text: "会话停下，等待验收" },
         ],

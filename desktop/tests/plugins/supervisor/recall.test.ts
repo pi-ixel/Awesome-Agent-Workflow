@@ -248,7 +248,7 @@ describe("召回", () => {
     expect(harness.sent[0]?.text).toContain("abc1234");
   });
 
-  it("做过别的事的会话，汇报只记到正在做的那件", async () => {
+  it("做过别的事的会话，回复只算到正在做的那件", async () => {
     const harness = createHarness({ sessions: [oldSession("a")] });
     const first = await recall(harness, "a", "第一件");
     harness.emit("a", ended("completed"));
@@ -256,33 +256,14 @@ describe("召回", () => {
     await harness.engine.complete(first);
     const before = harness.item(first);
     const second = await recall(harness, "a", "第二件");
-    const report = await harness.reportTool("a");
-    await report("follow_up_report", { kind: "progress", text: "已定位" });
-    expect(harness.item(second).note).toBe("已定位");
-    expect(harness.item(first)).toEqual(before);
-  });
-
-  it("同目录的会话共用工具时，汇报只认正在执行的那个", async () => {
-    const harness = createHarness({ sessions: [oldSession("a")] });
-    const first = await recall(harness, "a", "第一件");
-    const report = await harness.reportTool("a");
+    harness.setItems("a", [
+      { kind: "user", text: "第二件" },
+      { kind: "assistant", text: "已定位" },
+    ]);
+    expect(harness.engine.progressOf(harness.item(second))).toBe("已定位");
     harness.emit("a", ended("completed"));
     await settle();
-    const before = harness.item(first);
-    // 已经停下：此时的调用来自别处，例如同目录里的 Supervisor 对话。
-    await expect(
-      report("follow_up_report", { kind: "question", text: "要不要先提交？" }),
-    ).rejects.toThrow("这里不用汇报");
-    expect(harness.item(first)).toEqual(before);
-    // 另一个会话在执行时，记到它那条上。
-    const second = await harness.engine.create(
-      { title: "第二件", project: web },
-      "user",
-    );
-    await harness.engine.start(second, true);
-    await settle();
-    await report("follow_up_report", { kind: "progress", text: "已定位" });
-    expect(harness.item(second).note).toBe("已定位");
+    expect(harness.item(second).result?.text).toBe("已定位");
     expect(harness.item(first)).toEqual(before);
   });
 
@@ -386,9 +367,11 @@ describe("分出一个", () => {
     expect(harness.item(id).trace.map(({ text }) => text)).toContain(
       "开始，从「旧会话 a」分出新会话",
     );
-    const report = await harness.reportTool("f-1");
-    await report("follow_up_report", { kind: "progress", text: "已定位" });
-    expect(harness.item(id).note).toBe("已定位");
+    harness.setItems("f-1", [
+      { kind: "user", text: "换个写法试试" },
+      { kind: "assistant", text: "已定位" },
+    ]);
+    expect(harness.engine.progressOf(harness.item(id))).toBe("已定位");
   });
 
   it("同一个会话能分给几件事，也不妨碍别人接着用它", async () => {

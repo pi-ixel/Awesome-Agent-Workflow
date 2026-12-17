@@ -103,7 +103,6 @@ const WORKFLOW_MCP_TOOLS: readonly {
   { pattern: /follow_up_propose/i, label: "整理成跟进项", runningLabel: "正在整理成跟进项" },
   { pattern: /follow_up_update/i, label: "修改跟进项", runningLabel: "正在修改跟进项" },
   { pattern: /follow_up_decide/i, label: "决定下一步", runningLabel: "正在决定下一步" },
-  { pattern: /follow_up_report/i, label: "向 Supervisor 汇报", runningLabel: "正在向 Supervisor 汇报" },
   { pattern: /schedule_list/i, label: "查看定时任务", runningLabel: "正在查看定时任务" },
   { pattern: /schedule_save/i, label: "设定时任务", runningLabel: "正在设定时任务" },
   { pattern: /ledger_list/i, label: "查账本", runningLabel: "正在查账本" },

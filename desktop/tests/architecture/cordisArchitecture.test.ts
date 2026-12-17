@@ -329,7 +329,6 @@ it("keeps plugin names and dependency relations aligned with their production ow
         "browser",
         "remoteProject",
         "taskBoard",
-        "supervisor",
         "visual",
         "workflow",
       ] as const

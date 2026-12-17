@@ -173,7 +173,7 @@ export function useProjects() {
   }, [workspace]);
 }
 
-/** 会话还在跑、又没有汇报进展时，跟着会话的最新内容更新。 */
+/** 会话还在跑时，跟着会话的最新内容更新。 */
 function useLiveProgress(item: FollowUp) {
   const { project } = useSupervisor();
   const [, refresh] = useReducer((count: number) => count + 1, 0);
@@ -219,17 +219,15 @@ export function useSummary(item: FollowUp): {
         text: engine.progressOf(item) || engine.doingOf(item) || "正在执行",
       };
     case "attention":
-      return item.isAsking
-        ? { label: "问题", text: item.note }
-        : item.attention === "waiting"
-          ? {
-              label: "等待",
-              text: item.run ? item.note : "会话在等你授权或回答",
-            }
-          : {
-              label: item.attention === "stalled" ? "情况" : "原因",
-              text: item.note,
-            };
+      return item.attention === "waiting"
+        ? {
+            label: "等待",
+            text: item.run ? item.note : "会话在等你授权或回答",
+          }
+        : {
+            label: item.attention === "stalled" ? "情况" : "原因",
+            text: item.note,
+          };
     case "review":
       return {
         label: item.result?.isReported ? "结果" : "最后说",

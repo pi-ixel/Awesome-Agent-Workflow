@@ -271,9 +271,7 @@ it("F3 看板上的 Supervisor 按钮打开 Supervisor 页面", async () => {
   await withRuntime(async ({ ctx }) => {
     const board = show(ctx, "task-board");
     try {
-      await userEvent.click(
-        screen.getByRole("button", { name: "Supervisor" }),
-      );
+      await userEvent.click(screen.getByRole("button", { name: "Supervisor" }));
       expect(ctx.workbench.navigation.getState().sidebarId).toBe("supervisor");
     } finally {
       board.unmount();

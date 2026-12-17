@@ -67,9 +67,9 @@ it("进入页面打开上次那段，记下正在看的，离开时还回去", a
   expect(test.openSessionFromEntry).toHaveBeenCalledWith(home, "h1", "agent");
   expect(test.startNewSession).not.toHaveBeenCalled();
   await test.chat.startNew();
-  expect(JSON.parse(test.storage.get("aaw-desktop/supervisor-chat.v1")!)).toEqual(
-    { sessionId: "new", agentKey: "agent" },
-  );
+  expect(
+    JSON.parse(test.storage.get("aaw-desktop/supervisor-chat.v1")!),
+  ).toEqual({ sessionId: "new", agentKey: "agent" });
   leave();
   expect(test.giveBack).toHaveBeenCalledTimes(1);
 });

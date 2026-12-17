@@ -101,26 +101,24 @@ it("A2 开始后只新建一个会话，发出目标和完成标准", async () =
   expect(test.item(id).trace.some((entry) => entry.isIntervention)).toBe(false);
 });
 
-it("A3 会话汇报进展和结果，停下后待你验收，不自动完成", async () => {
+it("A3 会话在对话里回复，停下后待你查看，不自动完成", async () => {
   const test = createHarness();
   const id = await test.begin("修登录页报错");
-  const report = await test.reportTool("s-1");
-  await report("follow_up_report", { kind: "progress", text: "找到原因了" });
-  await report("follow_up_report", { kind: "progress", text: "找到原因了" });
-  expect(test.item(id).note).toBe("找到原因了");
-  expect(traceOf(test.item(id)).match(/找到原因了/g)).toHaveLength(1);
-  await report("follow_up_report", {
-    kind: "result",
-    text: "已修复",
-    evidence: "12 个登录测试通过",
-  });
+  // 派发的内容不再要求用工具汇报，也不说用户不看会话。
+  const [first] = test.sent;
+  expect(JSON.stringify(first)).not.toMatch(/follow_up_report|用户不看会话/);
+  test.setItems("s-1", [
+    { kind: "user", text: "修登录页报错" },
+    { kind: "assistant", text: "已修复，12 个登录测试通过。" },
+  ]);
   expect(test.item(id).status).toBe("running");
   test.emit("s-1", ended("completed"));
   await settle();
   expect(test.item(id)).toMatchObject({
     status: "review",
-    result: { text: "已修复", evidence: "12 个登录测试通过" },
+    result: { text: "已修复，12 个登录测试通过。", isReported: false },
   });
+  expect(statusText(test.item(id))).toBe("待你查看");
   expect(test.needsUser).toEqual([id]);
 });
 
@@ -321,25 +319,13 @@ it("C4 连续点两次开始只派发一次", async () => {
   expect(test.sent).toHaveLength(1);
 });
 
-it("C5 没有汇报就结束时，用最后一条回复当结果", async () => {
+it("C5 什么都没说就停下时，显示已停下", async () => {
   const test = createHarness();
   const id = await test.begin("升级依赖");
-  test.setItems("s-1", [
-    { kind: "user", text: "升级依赖" },
-    { kind: "assistant", text: "都升到最新了。" },
-  ]);
   test.emit("s-1", ended("completed"));
   await settle();
-  expect(test.item(id)).toMatchObject({
-    status: "review",
-    result: { text: "都升到最新了。", isReported: false },
-  });
-});
-
-it("汇报工具只给跟进项派发的会话", async () => {
-  const test = createHarness();
-  await test.begin("升级依赖");
-  await expect(test.reportTool("别的会话")).rejects.toThrow("没有汇报工具");
+  expect(test.item(id)).toMatchObject({ status: "review" });
+  expect(statusText(test.item(id))).toBe("已停下");
 });
 
 // ---- 排队 ----
@@ -487,7 +473,7 @@ it("Supervisor 查到的状态和跟进项一致", async () => {
   );
 });
 
-it("没汇报时用会话最后说的一句当进展，停下后保留", async () => {
+it("用会话最后说的一句当进展，停下后保留", async () => {
   const test = createHarness();
   const id = await test.begin("升级依赖");
   // 内容已经发出，「正在启动会话」就不再成立。
@@ -531,38 +517,52 @@ it("没有进展可说时显示正在做的一步；验收后会话不再标未�
   expect(test.readSessions).toEqual(["s-1"]);
 });
 
-it("会话提问后停下：等你回答而不是待验收，回复后继续", async () => {
+it("会话提问后停下：问题就是它最后说的，回复后继续", async () => {
   const test = createHarness();
   const id = await test.begin("加铂金会员");
-  const report = await test.reportTool("s-1");
-  await report("follow_up_report", {
-    kind: "question",
-    text: "铂金打几折：85 折还是 88 折？",
-  });
+  test.setItems("s-1", [
+    { kind: "user", text: "加铂金会员" },
+    { kind: "assistant", text: "铂金打几折：85 折还是 88 折？" },
+  ]);
   test.emit("s-1", ended("completed"));
-  // 轮次刚结束时会话活动可能还没更新，不能被当成已经处理。
-  test.setActivity("s-1", "running");
   await settle();
   expect(test.item(id)).toMatchObject({
-    status: "attention",
-    attention: "waiting",
-    note: "铂金打几折：85 折还是 88 折？",
+    status: "review",
+    result: { text: "铂金打几折：85 折还是 88 折？" },
   });
-  expect(statusText(test.item(id))).toBe("等你回答");
   expect(test.needsUser).toEqual([id]);
-  expect(await test.tools.runChatTool("follow_up_list", {})).toContain(
-    "在问用户：铂金打几折",
-  );
-  // 重启后问题还在，不算中断。
-  const reopened = createHarness({ saved: test.saved() });
-  expect(statusText(reopened.item(id))).toBe("等你回答");
-
-  test.emit("s-1", { type: "started" });
+  await test.engine.reply(id, "85 折");
   await settle();
   expect(test.item(id).status).toBe("running");
-  expect(test.item(id).isAsking).toBeUndefined();
-  await report("follow_up_report", { kind: "result", text: "加好了" });
-  test.emit("s-1", ended("completed"));
-  await settle();
-  expect(statusText(test.item(id))).toBe("待你验收");
+  expect(test.item(id).trace.at(-1)).toMatchObject({
+    kind: "user",
+    text: "回复：85 折",
+  });
+  expect(test.item(id).trace.at(-1)!.isIntervention).toBeUndefined();
+});
+
+it("以前记成等你回答的，读出来按停下处理", async () => {
+  const test = createHarness();
+  const id = await test.begin("加铂金会员");
+  const saved = JSON.parse(test.saved() ?? "null") as {
+    items: Record<string, unknown>[];
+  };
+  saved.items = saved.items.map((item) =>
+    item.id === id
+      ? {
+          ...item,
+          status: "attention",
+          attention: "waiting",
+          isAsking: true,
+          note: "打几折？",
+          pendingLook: "asking",
+        }
+      : item,
+  );
+  const reopened = createHarness({ saved: JSON.stringify(saved) });
+  expect(reopened.item(id)).toMatchObject({
+    status: "review",
+    result: { text: "打几折？", isReported: false },
+    pendingLook: "stopped",
+  });
 });

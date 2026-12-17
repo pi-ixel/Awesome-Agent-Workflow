@@ -20,37 +20,30 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const FALLBACK_PROTOCOL_VERSION: &str = "2025-06-18";
 const SESSION_INSTRUCTIONS: &str = "本会话可以使用用户的任务看板。会话关联了任务时，用 task_view 查看任务，用 task_update_notes 记下进展或结论，用 task_set_dates 排期，做完时用 task_complete 写完成说明。用户让你记一件待办时用 task_create。";
 const BOARD_INSTRUCTIONS: &str = "你是用户的 Supervisor。用户交代一件要做的事时，先用 session_find 找有没有能接着用的旧会话，再用 follow_up_propose 整理成跟进项，等用户点「开始」后由程序执行，用户说了直接开始的传 start 整理好就开始；不要自己动手做。用户问做到哪了，先用 follow_up_list 读最新情况。用户问一段时间里做了什么，或要日报、周报，用 session_find 按时间找会话，再用 session_read 读内容。整理看板用 board_* 工具：查询、新建、更新、排期、移动任务，常规整理直接执行并简明汇报；禁止删除任务。这些工具之外会改变东西的操作，动手前先用 ledger_list 看用户允许过没有：允许过的用 ledger_record 登记后再做，没有的用 ledger_request_permission 申请并停下等回复。用户问你做过什么，用 ledger_list 查。用户要你到点自动做一件事时，用 schedule_save 建定时任务。";
-const FOLLOW_UP_INSTRUCTIONS: &str = "本会话由 Supervisor 派发。有阶段性进展时用 follow_up_report 汇报一句（kind 为 progress）；需要用户决定时汇报问题（kind 为 question），然后停下；做完或做不下去时汇报结果和证据（kind 为 result）。";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ToolScope {
     Session,
     Board,
-    FollowUp,
 }
 
 impl ToolScope {
     fn from_arg(scope: Option<&str>) -> Self {
         match scope {
             Some("board") => Self::Board,
-            Some("followUp") => Self::FollowUp,
             _ => Self::Session,
         }
     }
 
-    /// 会话里看到的 MCP 服务名；同一会话可以同时拿到看板和汇报工具，名字要分开。
+    /// 会话里看到的 MCP 服务名。
     fn server_name(self) -> &'static str {
-        match self {
-            Self::Session | Self::Board => "aaw-task-board",
-            Self::FollowUp => "aaw-supervisor",
-        }
+        "aaw-task-board"
     }
 
     fn instructions(self) -> &'static str {
         match self {
             Self::Session => SESSION_INSTRUCTIONS,
             Self::Board => BOARD_INSTRUCTIONS,
-            Self::FollowUp => FOLLOW_UP_INSTRUCTIONS,
         }
     }
 }
@@ -307,7 +300,6 @@ fn tools(scope: ToolScope) -> Vec<Value> {
             ledger_tools(),
         ]
         .concat(),
-        ToolScope::FollowUp => vec![report_tool()],
     }
 }
 
@@ -714,23 +706,6 @@ fn ledger_tools() -> Vec<Value> {
     ]
 }
 
-/// 派发出去的会话用它汇报。
-fn report_tool() -> Value {
-    json!({
-        "name": "follow_up_report",
-        "description": "向用户汇报这件事的进展或结果。用户不打开会话也能看到，所以写清楚做了什么、结论是什么。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "kind": {"type": "string", "enum": ["progress", "question", "result"], "description": "progress 阶段进展；question 要用户决定或补充才能继续，汇报后停下等回复；result 做完了，或做不下去了"},
-                "text": {"type": "string", "description": "进展和结果写一句话，不写文件名和命令；提问时写清问题和选项"},
-                "evidence": {"type": "string", "description": "结果的依据，一两句话，例如跑了哪些测试、结果如何（可选）"},
-            },
-            "required": ["kind", "text"],
-        },
-    })
-}
-
 fn tool_result(id: Value, text: &str, is_error: bool) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": {
         "content": [{"type": "text", "text": text}],
@@ -832,22 +807,6 @@ mod tests {
                 "ledger_record",
             ]
         );
-    }
-
-    #[test]
-    fn dispatched_sessions_can_only_report() {
-        let listed = reply(
-            json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
-            ToolScope::from_arg(Some("followUp")),
-        );
-        let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0]["name"], "follow_up_report");
-        let started = reply(
-            json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}),
-            ToolScope::FollowUp,
-        );
-        assert_eq!(started["result"]["serverInfo"]["name"], "aaw-supervisor");
     }
 
     #[test]

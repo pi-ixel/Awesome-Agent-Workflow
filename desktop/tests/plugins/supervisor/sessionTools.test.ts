@@ -99,7 +99,7 @@ describe("按时间找会话", () => {
     expect(next).not.toContain("还有");
   });
 
-  it("跟进项待验收时标明；项目不在列表里的不能接着用", async () => {
+  it("跟进项待查看时标明；项目不在列表里的不能接着用", async () => {
     const harness = createHarness({
       sessions: [
         oldSession("s-1"),
@@ -107,15 +107,17 @@ describe("按时间找会话", () => {
       ],
     });
     const id = await harness.begin("修登录页");
-    const report = await harness.reportTool("s-1");
-    await report("follow_up_report", { kind: "result", text: "修好了" });
+    harness.setItems("s-1", [
+      { kind: "user", text: "修登录页" },
+      { kind: "assistant", text: "修好了" },
+    ]);
     harness.emit("s-1", ended("completed"));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(harness.item(id).status).toBe("review");
     const output = await harness.tools.runChatTool("session_find", {
       from: "2026-12-01",
     });
-    expect(output).toContain("跟进项「修登录页」：待你验收");
+    expect(output).toContain("跟进项「修登录页」：待你查看");
     expect((await harness.finder.get("other"))?.blocked).toBe(
       "它的项目不在项目列表里",
     );

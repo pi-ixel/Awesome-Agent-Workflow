@@ -1,10 +1,5 @@
 import type { Board, TaskSessionLink } from "./board/state.ts";
-import type {
-  BoundTools,
-  ConversationRequest,
-  TaskSupervisor,
-  ToolRunner,
-} from "./types.ts";
+import type { ConversationRequest, TaskSupervisor } from "./types.ts";
 
 import type {} from "cordis";
 
@@ -24,8 +19,6 @@ export interface TaskBoardService extends Omit<Board, "dispose"> {
   openSession(
     link: Pick<TaskSessionLink, "workspacePath" | "agentKey" | "sessionId">,
   ): Promise<void>;
-  /** 借用本机工具服务，给派发出去的会话下发汇报工具；桌面端外没有。 */
-  bindFollowUpTools?: (run: ToolRunner) => Promise<BoundTools>;
   /**
    * 替人在 Supervisor 的一段对话里说一句，不指定时是 Supervisor 页面上正看着的那段；
    * 没有开着时不发，返回 false。

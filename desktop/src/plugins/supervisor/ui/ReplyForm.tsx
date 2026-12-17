@@ -10,8 +10,7 @@ import { useRun, useSupervisor } from "./supervisorHooks.ts";
 
 /** 写到一半的内容：卡片换了分组、打开详情时接着写。会话换了问题就不再沿用。 */
 const drafts = new Map<string, string>();
-const draftKey = (item: FollowUp) =>
-  `${item.id}\n${item.isAsking ? item.note : (item.result?.text ?? "")}`;
+const draftKey = (item: FollowUp) => `${item.id}\n${item.result?.text ?? ""}`;
 
 export function useIsReplying(item: FollowUp): boolean {
   const { store } = useSupervisor();
@@ -27,8 +26,8 @@ export function ReplyForm({ item }: { readonly item: FollowUp }) {
     <MessageForm
       draft={draftKey(item)}
       suggested={item.suggestedReply}
-      label={item.isAsking ? "回答" : "回复"}
-      placeholder={item.isAsking ? "写下你的决定" : "还差什么，要怎么改"}
+      label="回复"
+      placeholder="回答它的问题，或说还差什么"
       onSend={(text) => engine.reply(item.id, text)}
       onSent={() => {
         if (store.getState().replying === item.id) close();

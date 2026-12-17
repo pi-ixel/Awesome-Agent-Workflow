@@ -557,7 +557,7 @@ export interface TaskBoardToolCall {
   readonly arguments: Readonly<Record<string, unknown>>;
 }
 
-export type TaskBoardToolScope = "session" | "board" | "followUp";
+export type TaskBoardToolScope = "session" | "board";
 
 export interface SessionRecordTurn {
   readonly turn: number;

@@ -29,7 +29,7 @@ export type Attention =
   | "stalled";
 
 /** Supervisor 为什么要看一眼。 */
-export type LookReason = "stopped" | "asking" | "failed" | "stalled";
+export type LookReason = "stopped" | "failed" | "stalled";
 
 /** 人自己新建、没有别的来由时写的。 */
 export const manualOrigin = "手动新建";
@@ -94,7 +94,7 @@ export interface Reference {
 export interface FollowUpResult {
   readonly text: string;
   readonly evidence?: string;
-  /** 会话用工具汇报的；否则取自最后一条回复。 */
+  /** 工作流交出的结果；会话的取自它最后一条回复。 */
   readonly isReported: boolean;
 }
 
@@ -113,7 +113,7 @@ export interface Decision {
   readonly outcome?: "withdrawn" | "corrected";
 }
 
-/** 过程里记下的一次结果汇报。 */
+/** 过程里记下的工作流结果。 */
 export const resultText = ({
   text,
   evidence,
@@ -139,14 +139,12 @@ export interface FollowUp {
   readonly taskId: string | null;
   readonly status: FollowUpStatus;
   readonly attention?: Attention;
-  /** 会话问了要你决定的事，内容在 note；它停下后等你回复。 */
-  readonly isAsking?: true;
   /** 应用退出时中断：继续或放弃之前仍占着项目。 */
   readonly isInterrupted?: true;
   /** 工作流停在说不清做没做完的一步：要到运行里处理，重试没有用。 */
   readonly isStuck?: true;
   readonly outcome?: "completed" | "dropped";
-  /** 会话汇报的进展、工作流做到哪一步，或出错、没发出、没能照安排开始的原因。 */
+  /** 工作流做到哪一步，或出错、没发出、没能照安排开始的原因。 */
   readonly note: string;
   readonly result?: FollowUpResult;
   /** 授权依据：人点「开始」时确认的内容。 */
@@ -216,16 +214,19 @@ export function statusText(item: FollowUp): string {
       return "运行中";
     case "attention":
       return item.attention === "waiting"
-        ? item.isAsking
-          ? "等你回答"
-          : "等你处理"
+        ? "等你处理"
         : item.attention === "stalled"
           ? "没有动静"
           : item.attention === "failed"
             ? "出错"
             : "未发出";
     case "review":
-      return item.result?.isReported ? "待你验收" : "已停下";
+      // 工作流交出的是结果；会话停下时说的可能是结果，也可能是在问你。
+      return item.result?.isReported
+        ? "待你验收"
+        : item.result?.text
+          ? "待你查看"
+          : "已停下";
     case "paused":
       return item.isInterrupted ? "已中断" : "已暂停";
     case "done":
@@ -292,10 +293,7 @@ export const isStarted = (item: Pick<FollowUp, "session" | "run">) =>
 
 /** 会话停着等人说话：不用打开会话就能回它。 */
 export const canReply = (item: FollowUp) =>
-  item.session !== undefined &&
-  !item.run &&
-  (item.status === "review" ||
-    (item.status === "attention" && item.isAsking === true));
+  item.session !== undefined && !item.run && item.status === "review";
 
 /** 待办关联的跟进项：先取没结束的，再取最近的。 */
 export function followUpOfTask(
@@ -419,21 +417,27 @@ function parseItem(value: unknown, index: number): FollowUp {
   if (!isRecord(value)) return broken("格式不对");
   const id = text(value.id) || broken("缺少 id");
   const title = text(value.title) || broken("缺少名称");
-  const status = oneOf(value.status, statuses) ?? broken("缺少状态");
+  // 以前的记录里，会话提了问停下时记为“等你回答”：现在和别的停下一样，问题就是它最后说的。
+  const wasAsking = value.isAsking === true && value.status === "attention";
+  const status = wasAsking
+    ? "review"
+    : (oneOf(value.status, statuses) ?? broken("缺少状态"));
   if (!Array.isArray(value.trace)) return broken("缺少过程记录");
-  const { result, approved } = value;
+  const { approved } = value;
+  const result = wasAsking
+    ? { text: value.note, isReported: false }
+    : value.result;
   const session = parseSession(value.session);
   const arrangement = parseArrangement(value.arrangement);
   const workflow = parseWorkflow(value.workflow);
   const run = parseRun(value.run);
   const look = parseSession(value.look);
   const lookId = isRecord(value.look) ? text(value.look.id) : "";
-  const pendingLook = oneOf(value.pendingLook, [
-    "stopped",
-    "asking",
-    "failed",
-    "stalled",
-  ] as const);
+  // 以前因为会话提问要看的，现在算停下。
+  const pendingLook = oneOf(
+    value.pendingLook === "asking" ? "stopped" : value.pendingLook,
+    ["stopped", "failed", "stalled"] as const,
+  );
   const references = Array.isArray(value.references)
     ? value.references.flatMap(parseReference)
     : [];
@@ -463,7 +467,6 @@ function parseItem(value: unknown, index: number): FollowUp {
             ] as const) ?? "failed",
         }
       : {}),
-    ...(value.isAsking === true ? { isAsking: true } : {}),
     ...(status === "attention" && value.isStuck === true
       ? { isStuck: true }
       : {}),
@@ -550,14 +553,13 @@ export function parseFollowUps(raw: string | null): readonly FollowUp[] {
   return items;
 }
 
-/** 上次退出时还在运行的（已经停下等你回答的不算）：会话已经中断，等人决定继续还是放弃，不自动重新派发。 */
+/** 上次退出时还在运行的（已经停下的不算）：会话已经中断，等人决定继续还是放弃，不自动重新派发。 */
 function interrupt(item: FollowUp, at: number, cause: string): FollowUp {
   if (
     item.status !== "running" &&
     !(
       item.status === "attention" &&
-      (item.attention === "stalled" ||
-        (item.attention === "waiting" && !item.isAsking))
+      (item.attention === "stalled" || item.attention === "waiting")
     )
   )
     return item;
@@ -565,7 +567,6 @@ function interrupt(item: FollowUp, at: number, cause: string): FollowUp {
     ...item,
     status: "paused",
     attention: undefined,
-    isAsking: undefined,
     pendingLook: undefined,
     advice: undefined,
     suggestedReply: undefined,
