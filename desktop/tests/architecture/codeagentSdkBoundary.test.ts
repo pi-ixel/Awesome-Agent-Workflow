@@ -232,15 +232,32 @@ it("SDK 仅由 Rust 会话宿主按项目目录取得工作区，前端不能创
   expect(illegal).toEqual([]);
   const scope = readFileSync("src-tauri/src/codeagent_sdk/scope.rs", "utf8");
   expect(scope).toContain('p.contains_key("workspaceID")');
-  expect(scope).toContain('("cwd".into(), json!(self.spec.directory))');
-  expect(scope).toContain("self.spec.check_roots(&result)?");
-  expect(scope).toMatch(
-    /method == "session.create" && !self\.spec\.roots\.is_empty\(\)[\s\S]*?self\.resolve_project_binding\(service\)/,
+  const sdk = "src-tauri/src/codeagent_sdk";
+  // 创建和查询绑定只能由项目层发起。路由表和目录查询白名单只声明能力。
+  const owners = readdirSync(sdk, { recursive: true, encoding: "utf8" })
+    .map((name) => name.replaceAll("\\", "/"))
+    .filter(
+      (name) =>
+        name.endsWith(".rs") &&
+        !/(^|\/)(tests|verification)(\/|\.rs)|_tests\.rs/.test(name),
+    )
+    .filter((name) =>
+      /\.request\(\s*"workspaces\.(?:create|list|get)"/.test(
+        readFileSync(sdk + "/" + name, "utf8"),
+      ),
+    );
+  expect(owners).toEqual(["project_workspace.rs"]);
+  const project = readFileSync(sdk + "/project_workspace.rs", "utf8");
+  expect(project).toContain("additional_roots");
+  expect(project).toContain("workspaces.create");
+  expect(project).toContain("indexed_sessions(");
+  expect(scope).not.toMatch(
+    /saved_roots|composer\.json|indexed_sessions\(|\.workspace_info\(/,
   );
-  expect(scope).toMatch(
-    /"workspaces.list"[\s\S]*?"workspaces.create"[\s\S]*?self\.verify_workspace/,
-  );
-  expect(scope).not.toContain("project_workspace");
+  expect(
+    readFileSync("src/plugins/project/sessions/sessionCoordinator.ts", "utf8"),
+  ).not.toContain("restoredDirectories(");
+  expect(scope).not.toContain('request("workspaces.');
   expect(
     readFileSync("src-tauri/src/codeagent_sdk/routes.rs", "utf8"),
   ).toContain('key == "workspaceId" && id.trim() == "default"');
@@ -275,7 +292,8 @@ it("所有多目录项目按记录补绑，不限定样本名称和目录数量�
   const binding = source(rust + "/binding.rs");
   const scope = source(rust + "/scope.rs");
   const repair = source(rust + "/workspace_recovery.rs");
-  const production = binding + scope + repair;
+  const production =
+    binding + scope + repair + source(rust + "/project_workspace.rs");
   expect(production).not.toMatch(
     /AAW-748-|AgentSpace|binding::trial|std::env::temp_dir\(|let \[other\] = roots/,
   );
@@ -286,8 +304,12 @@ it("所有多目录项目按记录补绑，不限定样本名称和目录数量�
     /running\.spec\.native[\s\S]*?drop\(running\)[\s\S]*?WorkspaceUpdate::append[\s\S]*?self\.launch\([\s\S]*?verify_workspace[\s\S]*?update\.commit\(/,
   );
   expect(scope).toMatch(
-    /Pending::begin[\s\S]*?self\.saved_roots[\s\S]*?project_binding[\s\S]*?\.stage\(/,
+    /Pending::begin[\s\S]*?resolve_project_binding[\s\S]*?\.stage\(/,
   );
+  expect(scope).toMatch(
+    /\.commit\(\)[\s\S]*?state\.pending = None;[\s\S]*?\.migrate\(/,
+  );
+  expect(binding).not.toContain('== "1.2616.01"');
   expect(scope).toMatch(/state\.pending\.is_some\(\) && writes_session/);
   expect(binding).toMatch(/impl Drop for Pending[\s\S]*?recover\(/);
   const sdk = "src/plugins/codeagentSdk/sessions/";

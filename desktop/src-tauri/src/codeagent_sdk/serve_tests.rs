@@ -493,7 +493,22 @@ async fn workspace_collision(operation: &str, busy: bool) {
             );
         } else {
             assert_ne!(info["id"], "old");
-            assert_eq!(fs::read_to_string(&history).unwrap(), original);
+            // 新会话也会触发项目补绑。等事务提交后再检查原文，避免在独占写入时读取。
+            let mappings = data.join("agents/codeagent/runtimes/sdk/workspaces");
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !fs::read_dir(&mappings).unwrap().flatten().any(|f| {
+                    f.path().extension().is_some_and(|ext| ext == "migrated")
+                        && fs::read_to_string(f.path()).ok().as_deref() == Some(id)
+                }) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("新会话应为同项目旧会话完成补绑");
+            assert_eq!(
+                fs::read_to_string(&history).unwrap(),
+                original.replacen("ws_8", id, 1)
+            );
         }
     }
     assert_eq!(posts("/session"), usize::from(!restore || busy));

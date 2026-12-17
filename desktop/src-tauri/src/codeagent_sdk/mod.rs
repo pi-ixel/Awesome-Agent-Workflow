@@ -4,6 +4,7 @@ mod discovery;
 mod gateway;
 mod install;
 mod launcher;
+mod project_workspace;
 mod routes;
 mod scope;
 #[cfg(test)]
@@ -70,6 +71,8 @@ struct Service {
     activating: tokio::sync::OnceCell<Result<()>>,
     connecting: tokio::sync::Mutex<()>,
     workspaces: tokio::sync::Mutex<()>,
+    projects: Mutex<HashMap<std::path::PathBuf, project_workspace::Slot>>,
+    migrations: Mutex<std::collections::HashSet<String>>,
     attempted: Mutex<std::collections::HashSet<String>>,
 }
 
@@ -91,6 +94,8 @@ impl Service {
             activating: Default::default(),
             connecting: Default::default(),
             workspaces: Default::default(),
+            projects: Default::default(),
+            migrations: Default::default(),
             attempted: Default::default(),
         }))
     }

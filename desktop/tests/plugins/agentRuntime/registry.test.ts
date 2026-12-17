@@ -757,7 +757,7 @@ it.each([
   }
 });
 
-it("切换时读取原会话已生效的关联目录，不能用当前项目或待应用目录覆盖后仅按主目录续聊", async () => {
+it("切换按当前项目范围续聊，不把旧缓存、待应用或历史目录授权给 SDK", async () => {
   const { runtime } = start("acp");
   try {
     const { agents, project } = await runtime.ready;
@@ -767,26 +767,30 @@ it("切换时读取原会话已生效的关联目录，不能用当前项目或�
     vi.spyOn(agents, "openTransport").mockResolvedValue(peer.client);
     await sessions.openSession(path, { forceNew: true });
     const owner = sessions.catalog.getState().agentKey!;
-    const { saveRelatedProjects, readRelatedProjects } =
+    const { saveRelatedProjects } =
       await import("../../../src/plugins/project/sessions/relatedProjects.ts");
-    const saved = { paths: ["D:/B"], pending: [], historyPaths: ["D:/C"] };
+    const saved = {
+      paths: ["D:/B"],
+      pending: ["D:/pending"],
+      historyPaths: ["D:/C"],
+    };
     await saveRelatedProjects(path, owner, "same-session", saved);
     const commit = vi.fn();
-    await expect(
-      sessions.switchAgent("codeagent", undefined, {
-        runtimeId: "sdk",
-        commit,
-      }),
-    ).rejects.toThrow(/关联目录/);
-    expect(commit).not.toHaveBeenCalled();
-    expect(peer.client.isClosed).toBe(false);
-    expect(readRelatedProjects(path, owner, "same-session")).toEqual(saved);
+    await sessions.switchAgent("codeagent", undefined, {
+      runtimeId: "sdk",
+      commit,
+    });
+    expect(commit).toHaveBeenCalledOnce();
+    expect(mutableProjectForeground(project).session.getState()).toMatchObject({
+      activeSessionId: "same-session",
+      relatedProjects: { paths: [], historyPaths: ["D:/C", "D:/B"] },
+    });
   } finally {
     await runtime.shutdown();
   }
 });
 
-it("切换时不能用当前的项目目录替代缺失的会话目录记录", async () => {
+it("没有会话目录缓存仍要求宿主支持完整项目范围，不能降级到单目录", async () => {
   const { runtime, request } = start("acp");
   try {
     const { agents, project } = await runtime.ready;
@@ -823,7 +827,7 @@ it("切换时不能用当前的项目目录替代缺失的会话目录记录", a
         runtimeId: "sdk",
         commit,
       }),
-    ).rejects.toThrow("缺少原会话关联目录");
+    ).rejects.toThrow("当前宿主无法核验关联的工作区目录");
     expect(commit).not.toHaveBeenCalled();
     expect(peer.client.isClosed).toBe(false);
     expect(request.mock.calls.some(([op]) => op === "session.create")).toBe(
