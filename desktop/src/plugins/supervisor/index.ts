@@ -2,7 +2,7 @@
  * Supervisor：人把事情交代给它，整理成跟进项，人确认后新建会话执行。
  *
  * - 跟进项应用级保存，与看板待办分开，互相只存关联；
- * - 派发由人点「开始」触发；用户交代时说了直接开始的，Agent 整理好就替他开始；
+ * - 派发一律由人点「开始」触发；
  * - 工作流插件可有可无：有可用的工作流时，跟进项可以交给它做；
  * - Supervisor 有自己的工作目录（私有工作区），对话都开在那里，用应用的主会话显示在本页面上；
  *   看板插件给这些对话看板工具，这里接上跟进项工具；
@@ -354,13 +354,8 @@ export function apply(ctx: Context) {
   const saveCopies = () =>
     host.storage.setItem(copiesKey, JSON.stringify([...copies.values()]));
   const finder = createSessionFinder({
-    copies: () => [
-      ...copies.keys(),
-      // 自动运行的对话是它自己的，不算人做过的事。
-      ...scheduleRuns().flatMap(({ session }) =>
-        session ? [session.sessionId] : [],
-      ),
-    ],
+    copies: () => [...copies.keys()],
+    home: () => chat.state.getState().home,
     taskTitles: ({ workspacePath, sessionId }) =>
       taskBoard.store
         .getState()

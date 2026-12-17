@@ -131,6 +131,11 @@ export function FollowUpCard({ item }: { readonly item: FollowUp }) {
             <Criteria text={item.criteria} limit={4} />
           </Line>
         )}
+        {isProposed && item.basis && (
+          <Line label="依据" lines={6}>
+            <span className="whitespace-pre-line">{item.basis}</span>
+          </Line>
+        )}
         {item.status === "review" && !isCompact && item.result?.evidence && (
           <Line label="证据">{item.result.evidence}</Line>
         )}

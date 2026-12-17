@@ -1,8 +1,7 @@
 /**
  * 跟进项的派发、排队和状态跟踪。人在界面上的操作和 Supervisor 的工具都走这里。
  *
- * - start / resume / retry 由人点；Supervisor 的工具只能建立和修改建议，
- *   用户交代时说了直接开始的，整理好就替他开始，记在跟进项上；
+ * - start / resume / retry 由人点；Supervisor 的工具只能建立和修改建议；
  * - 先保存、建立会话并关联，再发送内容；发送失败保留会话，重试不新建；
  * - 安排了旧会话时打开它接着做，或从它分出新会话，先告诉它这期间的变化；
  *   打不开、分不出来就回到等人确认，不自动新建；
@@ -52,6 +51,7 @@ export interface FollowUpDraft {
   readonly criteria?: string;
   readonly project?: string | null;
   readonly reason?: string;
+  readonly basis?: string;
   readonly origin?: string;
   readonly taskId?: string | null;
   readonly arrangement?: ArrangedSession | null;
@@ -61,7 +61,7 @@ export interface FollowUpDraft {
 }
 
 export type FollowUpPatch = Partial<
-  Pick<FollowUp, "title" | "goal" | "criteria" | "project" | "reason">
+  Pick<FollowUp, "title" | "goal" | "criteria" | "project" | "reason" | "basis">
 > & {
   /** 用哪个旧会话；null 改成新建，也不再用工作流。 */
   readonly arrangement?: ArrangedSession | null;
@@ -790,6 +790,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       ...(workflow ? { workflow } : {}),
       ...(draft.references?.length ? { references: draft.references } : {}),
       reason: draft.reason?.trim() ?? "",
+      ...(draft.basis?.trim() ? { basis: draft.basis.trim() } : {}),
       origin: draft.origin?.trim() || manualOrigin,
       taskId: draft.taskId ?? null,
       status: "proposed",
@@ -811,6 +812,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     criteria: "完成标准",
     project: "项目",
     reason: "安排理由",
+    basis: "依据",
   } as const;
 
   /** 开始之前都能改；已确认的只有人能改，改完以新内容为准。 */
@@ -936,12 +938,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       );
   }
 
-  /** asked：用户交代时说了直接开始，由 Supervisor 照办，不再等人点。 */
-  function start(
-    id: string,
-    isImmediate = false,
-    asked = false,
-  ): Promise<void> {
+  function start(id: string, isImmediate = false): Promise<void> {
     return dispatchIfRunning(id, (item, items) => {
       if (!item.project) return null;
       if (item.status === "proposed") {
@@ -956,13 +953,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
               criteria: item.criteria,
             },
           },
-          asked
-            ? entry("supervisor", "你说了直接开始，整理好就开始")
-            : entry("user", "确认开始"),
+          entry("user", "确认开始"),
           system,
         ];
       }
-      if (item.status !== "queued" || !isImmediate || asked) return null;
+      if (item.status !== "queued" || !isImmediate) return null;
       const [patch, system] = admit(item, items, true, "开始");
       return [patch, entry("user", "不再等待，立即开始"), system];
     });

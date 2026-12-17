@@ -1,7 +1,7 @@
 /**
  * 跟进项工具。
  *
- * Supervisor 的对话用：查看、建立、修改跟进项，查会话。开始由人点，用户交代时说了直接开始的才替他开始。
+ * Supervisor 的对话用：查看、建立、修改跟进项，查会话。开始一律由人点。
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
 import type { ToolRunner } from "../../taskBoard/types.ts";
@@ -129,6 +129,7 @@ export function createFollowUpTools(deps: {
       `项目：${projectName(item.project)}`,
       `安排：${planText(item)}`,
       `安排理由：${item.reason || "（无）"}`,
+      `依据：${item.basis || "（未写）"}`,
       ...(item.references ?? []).map(
         ({ session, question, answer }) =>
           `参考（来自「${session.title}」）：问：${question}；答：${answer}`,
@@ -277,6 +278,9 @@ export function createFollowUpTools(deps: {
           throw new Error(
             `「${arrangement.title}」属于项目「${projectName(arrangement.workspacePath)}」，不能用来做别的项目的事`,
           );
+        const basis = text(args.basis);
+        if (!basis)
+          throw new Error("请写 basis：依据了哪几个会话，各自提供了什么");
         const references = referencesOf(args.references);
         const request = text(args.request);
         const id = await engine.create(
@@ -289,6 +293,7 @@ export function createFollowUpTools(deps: {
             workflow,
             references,
             reason: text(args.reason),
+            basis,
             origin: request ? `你说：${request}` : "Supervisor 建议",
             taskId,
           },
@@ -297,17 +302,6 @@ export function createFollowUpTools(deps: {
         for (const asked of consultant.assign(id))
           await engine.noteAsked(id, asked);
         deps.onProposed?.(id);
-        if (args.start === true && project) {
-          const failure = await engine.start(id, false, true).then(
-            () => "",
-            (error: unknown) =>
-              `：${error instanceof Error ? error.message : String(error)}`,
-          );
-          const started = find(id);
-          return started.status === "proposed"
-            ? `「${text(args.title)}」没能开始${failure}。请告诉用户原因，等用户在跟进项上点「开始」。\n跟进项 ID：${id}`
-            : `「${text(args.title)}」已开始${started.status === "queued" ? "排队，项目空出来就做" : "执行"}。\n跟进项 ID：${id}`;
-        }
         return `「${text(args.title)}」等用户确认。${project ? "" : "还没有项目，请问用户放在哪个项目，或让用户在跟进项上选择。"}\n跟进项 ID：${id}`;
       }
       case "follow_up_update": {
@@ -315,7 +309,13 @@ export function createFollowUpTools(deps: {
         const patch: {
           -readonly [Key in keyof FollowUpPatch]: FollowUpPatch[Key];
         } = {};
-        for (const key of ["title", "goal", "criteria", "reason"] as const)
+        for (const key of [
+          "title",
+          "goal",
+          "criteria",
+          "reason",
+          "basis",
+        ] as const)
           if (args[key] !== undefined) patch[key] = text(args[key]);
         if (args.project !== undefined)
           patch.project = resolveProject(text(args.project), deps.projects());

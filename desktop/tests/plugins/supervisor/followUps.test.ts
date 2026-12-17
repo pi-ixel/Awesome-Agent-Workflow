@@ -16,6 +16,7 @@ const traceOf = (item: {
 it("A1 Supervisor 整理出等你确认的跟进项，不新建会话，也没有派发工具", async () => {
   const test = createHarness();
   const message = await test.tools.runChatTool("follow_up_propose", {
+    basis: "读过的相关会话",
     title: "修登录页报错",
     goal: "登录页点提交时报 500",
     criteria: "登录测试通过",
@@ -40,7 +41,7 @@ it("A1 Supervisor 整理出等你确认的跟进项，不新建会话，也没�
   ).rejects.toThrow("未知工具");
 });
 
-it("A1b 用户说了直接开始的，整理好就开始，过程里记明", async () => {
+it("A1b 用户说了直接开始也只整理，等人点开始；依据显示给人核对", async () => {
   const test = createHarness();
   const message = await test.tools.runChatTool("follow_up_propose", {
     title: "修登录页报错",
@@ -48,31 +49,30 @@ it("A1b 用户说了直接开始的，整理好就开始，过程里记明", asy
     criteria: "登录测试通过",
     project: "web",
     request: "把登录页的报错修了，直接开始",
+    basis: "修登录页：报错出在提交接口\n还没找到：后端那边的改动",
     start: true,
   });
   const [item] = test.store.getState().items;
-  expect(message).toContain("已开始");
+  expect(message).toContain("等用户确认");
   await settle();
-  expect(test.item(item!.id).status).toBe("running");
-  expect(test.item(item!.id).approved?.goal).toBe("登录页点提交时报 500");
-  expect(test.item(item!.id).trace.map(({ text }) => text)).toContain(
-    "你说了直接开始，整理好就开始",
-  );
-  expect(test.opened).toHaveLength(1);
-
-  // 没有项目时开始不了，仍等人确认。
-  const pending = await test.tools.runChatTool("follow_up_propose", {
-    title: "整理文档",
-    goal: "整理文档",
-    criteria: "",
-    request: "整理文档，直接开始",
-    start: true,
+  expect(item).toMatchObject({
+    status: "proposed",
+    basis: "修登录页：报错出在提交接口\n还没找到：后端那边的改动",
   });
-  expect(pending).toContain("还没有项目");
+  expect(test.opened).toEqual([]);
   expect(
-    test.store.getState().items.find(({ title }) => title === "整理文档")
-      ?.status,
-  ).toBe("proposed");
+    await test.tools.runChatTool("follow_up_get", { id: item!.id }),
+  ).toContain("依据：修登录页：报错出在提交接口");
+
+  // 不写依据的不收。
+  await expect(
+    test.tools.runChatTool("follow_up_propose", {
+      title: "整理文档",
+      goal: "整理文档",
+      criteria: "",
+      request: "整理文档",
+    }),
+  ).rejects.toThrow("basis");
 });
 
 it("A2 开始后只新建一个会话，发出目标和完成标准", async () => {
@@ -138,6 +138,7 @@ it("A4 完成后进入已结束，过程从建议到结束都在", async () => {
 it("A5 没选项目时不能开始，选好后可以", async () => {
   const test = createHarness();
   const message = await test.tools.runChatTool("follow_up_propose", {
+    basis: "读过的相关会话",
     title: "整理文档",
     goal: "整理文档",
     criteria: "",

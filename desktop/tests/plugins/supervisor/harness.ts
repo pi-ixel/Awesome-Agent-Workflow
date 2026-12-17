@@ -50,6 +50,8 @@ import {
 
 export const web = "D:/work/web";
 export const api = "D:/work/api";
+/** Supervisor 自己的工作目录。 */
+export const home = "C:/data/supervisor";
 
 export const ended = (
   outcome: "completed" | "failed" | "cancelled",
@@ -343,6 +345,7 @@ export function createHarness(
         (hit) =>
           (!request.projects || request.projects.includes(hit.project)) &&
           (!request.sessionIds || request.sessionIds.includes(hit.sessionId)) &&
+          !request.excluded?.includes(hit.sessionId) &&
           (!request.query ||
             `${hit.title}${hit.snippet ?? ""}`.includes(request.query)),
       );
@@ -353,6 +356,7 @@ export function createHarness(
       });
     },
     project,
+    home: () => home,
     projects: () => [{ path: web }, { path: api }],
     items: () => followUps.store.getState().items,
     agent: (id) =>

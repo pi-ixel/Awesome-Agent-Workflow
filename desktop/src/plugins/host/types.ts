@@ -627,6 +627,8 @@ export interface SessionSearchHit {
   readonly updatedAt: string | null;
   readonly cwd: string | null;
   readonly totalTurns: number;
+  /** Supervisor 自己的对话。 */
+  readonly isSupervisor?: boolean;
   readonly snippet: string | null;
   readonly turn: number | null;
   /** 给了时间段时只算那段时间的。 */

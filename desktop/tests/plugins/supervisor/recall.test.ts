@@ -73,6 +73,7 @@ describe("查找", () => {
     });
     await expect(
       harness.tools.runChatTool("follow_up_propose", {
+        basis: "读过的相关会话",
         title: "再修登录页",
         sessionId: "a",
       }),
@@ -86,6 +87,7 @@ describe("查找", () => {
     expect((await harness.finder.find()).total).toBe(1);
     await expect(
       harness.tools.runChatTool("follow_up_propose", {
+        basis: "读过的相关会话",
         title: "再修登录页",
         project: "web",
         sessionId: "b",
@@ -128,6 +130,7 @@ describe("安排", () => {
   it("没写项目时用会话所在的项目；人能改成新建，过程里记下前后", async () => {
     const harness = createHarness({ sessions: [oldSession("a")] });
     await harness.tools.runChatTool("follow_up_propose", {
+      basis: "读过的相关会话",
       title: "再修登录页",
       sessionId: "a",
     });
@@ -437,6 +440,7 @@ describe("分出一个", () => {
   it("Supervisor 能安排分出，也能改回接着用；重启后还在", async () => {
     const harness = createHarness({ sessions: [oldSession("a")] });
     await harness.tools.runChatTool("follow_up_propose", {
+      basis: "读过的相关会话",
       title: "换个写法试试",
       sessionId: "a",
       fork: true,

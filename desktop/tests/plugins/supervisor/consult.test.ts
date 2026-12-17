@@ -43,6 +43,7 @@ describe("咨询", () => {
     const asked = await ask(harness);
     expect(await result(harness, asked)).toContain("因为网关会重试");
     await harness.tools.runChatTool("follow_up_propose", {
+      basis: "读过的相关会话",
       title: "给退款接口去重",
       goal: "重复提交只退一次",
       project: "web",
@@ -98,6 +99,7 @@ describe("咨询", () => {
     expect(await result(harness, asked)).toContain("没有得到回答");
     await expect(
       harness.tools.runChatTool("follow_up_propose", {
+        basis: "读过的相关会话",
         title: "去重",
         references: [asked],
       }),
@@ -128,6 +130,7 @@ describe("咨询", () => {
     await ask(harness);
     await settle();
     await harness.tools.runChatTool("follow_up_propose", {
+      basis: "读过的相关会话",
       title: "去重",
       project: "web",
     });
@@ -221,6 +224,7 @@ describe("咨询", () => {
     await result(harness, asked);
     const propose = (extra: Record<string, unknown>) =>
       harness.tools.runChatTool("follow_up_propose", {
+        basis: "读过的相关会话",
         title: "去重",
         project: "web",
         references: [asked],
@@ -241,6 +245,7 @@ describe("咨询", () => {
     const first = await ask(harness);
     await result(harness, first);
     await harness.tools.runChatTool("follow_up_propose", {
+      basis: "读过的相关会话",
       title: "去重",
       references: [first],
     });

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRecordTurn } from "../../../src/plugins/host/types.ts";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
-import { createHarness, ended, oldSession, web } from "./harness.ts";
+import { createHarness, ended, home, oldSession, web } from "./harness.ts";
 
 const local = (...parts: [number, number, number, number?, number?]) =>
   new Date(
@@ -136,6 +136,36 @@ describe("按时间找会话", () => {
     expect(output).toContain("找到 2 个会话");
     expect(output).toContain("有新回复没看");
     expect(output).not.toContain("旧会话 idle");
+  });
+});
+
+describe("自己的对话", () => {
+  it("标明是自己的，只能参考；正在进行的这段不列", async () => {
+    const own = { project: pathKey(home), isSupervisor: true };
+    const harness = createHarness({
+      sessions: [
+        oldSession("past", { ...own, title: "坦克大战接着做" }),
+        oldSession("now", { ...own, title: "坦克大战接着做完吧" }),
+      ],
+    });
+    harness.setActivity("now", "running", home);
+    const output = await harness.tools.runChatTool("session_find", {
+      query: "坦克大战",
+    });
+    expect(output).toContain("找到 1 个会话");
+    expect(output).toContain("[past] 坦克大战接着做\n  你自己和用户的对话");
+    expect(output).toContain("只能参考，不能接着用或分出");
+    expect(output).not.toContain("[now]");
+    await expect(
+      harness.tools.runChatTool("follow_up_propose", {
+        title: "做完坦克大战",
+        goal: "做完",
+        criteria: "能玩",
+        request: "接着做完",
+        basis: "坦克大战接着做：之前的进度",
+        sessionId: "past",
+      }),
+    ).rejects.toThrow("这是 Supervisor 自己的对话，只能参考");
   });
 });
 

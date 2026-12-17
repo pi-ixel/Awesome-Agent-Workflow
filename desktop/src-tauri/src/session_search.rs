@@ -4,7 +4,7 @@
 //! - 匹配标题、人说的话、Agent 的回复和改过的文件，命中的词越多越靠前，同分时新的在前；
 //! - 给了时间段时，只看那段时间里的轮次；
 //! - 没有消息记录的会话只按标题匹配；已删除的不出现；
-//! - Supervisor 自己的对话不算：里面总有用户刚说的那句话。
+//! - Supervisor 自己的对话也在内，标明是它自己的：它过去和用户说过什么，只记在那里。
 use crate::{
     session_inspect::{
         RawTurn, TimeRange, is_supervisor_chat, parse_turns, single_line_preview, truncate_chars,
@@ -86,6 +86,8 @@ pub struct SessionSearchHit {
     edited_files: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     span: Option<SessionActivitySpan>,
+    /// Supervisor 自己的对话。
+    is_supervisor: bool,
 }
 
 fn terms_of(query: &str) -> Vec<String> {
@@ -215,9 +217,7 @@ pub(crate) fn search_in_dir(
         .map_err(|error| error.to_string())?;
         // 单个会话读不出来时只按标题找它，不影响其他会话。
         let raw = read_snapshot_raw(data, &scope).ok().flatten();
-        if raw.as_deref().is_some_and(is_supervisor_chat) {
-            continue;
-        }
+        let is_supervisor = raw.as_deref().is_some_and(is_supervisor_chat);
         let turns = raw.as_deref().map(parse_turns).unwrap_or_default();
         let title = title_of(&record, &turns);
         let last_spoken = turns
@@ -290,6 +290,7 @@ pub(crate) fn search_in_dir(
                 turn,
                 edited_files: edited_files.into_iter().collect(),
                 span,
+                is_supervisor,
             },
         ));
     }
@@ -395,7 +396,7 @@ mod tests {
         );
         save(
             data,
-            "d:/web",
+            "d:/supervisor",
             "chat",
             listed("对话", "2026-12-09T10:00:00Z"),
             Some(json!([
@@ -406,11 +407,12 @@ mod tests {
     }
 
     #[test]
-    fn finds_by_content_title_and_file_and_skips_own_chat() {
+    fn finds_by_content_title_and_file() {
         let dir = fixture();
         let hits = search(dir.path(), "token", &["d:/web"]);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].session_id, "login");
+        assert!(!hits[0].is_supervisor);
         assert_eq!(hits[0].turn, Some(1));
         assert!(hits[0].snippet.as_ref().unwrap().contains("Token 过期"));
         assert_eq!(hits[0].edited_files, vec!["src/Auth.ts"]);
@@ -424,6 +426,16 @@ mod tests {
             "title-only"
         );
         assert!(search(dir.path(), "不存在的词", &["d:/web"]).is_empty());
+    }
+
+    #[test]
+    fn own_chats_are_found_and_marked() {
+        let dir = fixture();
+        let hits = search(dir.path(), "token", &["d:/supervisor"]);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].session_id, "chat");
+        assert!(hits[0].is_supervisor);
+        assert_eq!(hits[0].snippet.as_deref(), Some("token 又过期了"));
     }
 
     #[test]

@@ -235,6 +235,7 @@ export function FollowUpDetail({
                   {arrangement && <ArrangedFacts session={arrangement} />}
                 </ArrangementField>
               )}
+              {item?.basis && <Basis text={item.basis} />}
               {item && !isStarted(item) && <Arrangement item={item} />}
               <References
                 value={item ? (item.references ?? []) : references}
@@ -264,6 +265,7 @@ export function FollowUpDetail({
                     </ReadText>
                   </Field>
                 )}
+                {item.basis && <Basis text={item.basis} />}
                 <References value={item.references ?? []} />
               </>
             )
@@ -341,6 +343,13 @@ function Situation({ item }: { readonly item: FollowUp }) {
     </>
   );
 }
+
+/** Supervisor 依据了哪些会话、各自提供了什么：确认时核对它有没有理解对、漏看。 */
+const Basis = ({ text }: { readonly text: string }) => (
+  <Field label="依据">
+    <ReadText>{text}</ReadText>
+  </Field>
+);
 
 /** 开始前：用哪个会话或工作流、为什么，以及它现在的情况。 */
 function Arrangement({ item }: { readonly item: FollowUp }) {

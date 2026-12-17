@@ -128,6 +128,8 @@ export interface FollowUp {
   readonly project: string | null;
   /** 为什么这么安排。 */
   readonly reason: string;
+  /** Supervisor 整理时依据了哪些会话、各自提供了什么，给人确认时核对。 */
+  readonly basis?: string;
   /** 用哪个旧会话；没有旧会话也没有工作流时新建会话。 */
   readonly arrangement?: ArrangedSession;
   /** 用哪个工作流；与 arrangement 只有一个。 */
@@ -452,6 +454,7 @@ function parseItem(value: unknown, index: number): FollowUp {
     criteria: text(value.criteria),
     project: text(value.project) || null,
     reason: text(value.reason),
+    ...(text(value.basis) ? { basis: text(value.basis) } : {}),
     origin: text(value.origin),
     taskId: text(value.taskId) || null,
     note: text(value.note),
