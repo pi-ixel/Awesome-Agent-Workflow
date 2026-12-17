@@ -1723,7 +1723,7 @@ export function SessionView({
                     state={project?.conversation.expansion}
                   >
                     <ol
-                      className={`mx-auto flex list-none flex-col gap-5 p-0 ${widthClass}`}
+                      className={`conversation-turns mx-auto flow-root list-none space-y-5 p-0 ${widthClass}`}
                     >
                       {mountedTurns.map((turn) => (
                         <li key={turn.id}>

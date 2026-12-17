@@ -274,6 +274,16 @@ it("左右分隔栏统一逐帧提交真实宽度，按下和松手才切换拖�
   }
 });
 
+it("贴底对齐只作用于整列消息，在正常排版时完成，不对每一轮消息重新测量或变换", () => {
+  const view = readFileSync("src/plugins/project/conversation/ui/SessionView.tsx", "utf8");
+  const css = readFileSync("src/shared/styles/index.css", "utf8");
+  expect(view).toMatch(/<ol\s+className=\{`conversation-turns\s/);
+  const rule = css.match(/\.conversation-turns\s*\{([^}]+)\}/)?.[1] ?? "";
+  expect(rule).toContain("block-size: calc-size(auto, round(up, size, 4px))");
+  expect(rule).toContain("align-content: end");
+  expect(rule).not.toMatch(/transform|will-change|transition|line-height/);
+});
+
 it("原生拖动必须同时量两栏行程、正文换行、进程树私有内存与帧耗时", () => {
   const root = "prototypes/presentation/";
   const runner = readFileSync(root + "verify-native-presentation.cjs", "utf8");

@@ -229,3 +229,76 @@ test("长回复中途阅读时左右拉动保持同一行，后续内容不会�
   await expect(history.getByText("检查标题和短列表").first()).toBeInViewport();
   await expect(heading).toBeInViewport();
 });
+
+for (const scale of [1, 1.25]) {
+  test.describe(`右栏拖动，显示缩放 ${scale * 100}%`, () => {
+    test.use({ deviceScaleFactor: scale, reducedMotion: "reduce" });
+
+    test("上方历史换行时，底部短句坐标和实际像素保持不变", async ({ page }) => {
+      await page.setViewportSize({ width: 1390, height: 1000 });
+      await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench&short-lines");
+      await page.getByTestId("side-pane-toggle").click();
+      const divider = page.getByRole("separator", { name: "调整右栏宽度" });
+      const line = page.getByText("正在生成第 115 段验收记录。", { exact: true });
+      await expect(line).toBeInViewport();
+      await page.evaluate(() => document.fonts.ready);
+      const tracked = await line.evaluateHandle((node) => {
+        const log = node.closest<HTMLElement>("[data-session-messages]")!;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const positions = new Set<string>();
+        const widths = new Set<number>();
+        const sample = () => {
+          const { x, y, width, height } = range.getBoundingClientRect();
+          widths.add(log.clientWidth);
+          positions.add(`${x},${y}`);
+          return { x, y, width, height, total: log.scrollHeight, gap: log.scrollHeight - log.scrollTop - log.clientHeight };
+        };
+        const observer = new ResizeObserver(sample);
+        observer.observe(log);
+        return { sample, observer, positions, widths };
+      });
+      const measure = () => tracked.evaluate(async ({ sample }) => {
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        return sample();
+      });
+      const first = await measure();
+      const clip = {
+        x: Math.floor(first.x) - 1, y: Math.floor(first.y) - 2,
+        width: Math.ceil(first.width) + 3, height: Math.ceil(first.height) + 5,
+      };
+      const pixels = await page.screenshot({ clip });
+      const totals = new Set<number>();
+      const box = (await divider.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      const check = async () => {
+        const current = await measure();
+        totals.add(current.total);
+        expect(current.gap).toBe(0);
+        expect(current.y).toBe(first.y);
+        expect(current.x).toBe(first.x);
+        expect((await page.screenshot({ clip })).equals(pixels)).toBe(true);
+      };
+      try {
+        for (const delta of [-60, -120, -150, -180, -90, 0]) {
+          await page.mouse.move(x + delta, y, { steps: 5 });
+          await check();
+        }
+      } finally {
+        await page.mouse.up();
+      }
+      await check();
+      const frames = await tracked.evaluate(({ observer, positions, widths }) => {
+        observer.disconnect();
+        return { positions: [...positions], widths: widths.size };
+      });
+      await tracked.dispose();
+      expect(frames.widths).toBeGreaterThan(10);
+      expect(frames.positions).toEqual([`${first.x},${first.y}`]);
+      expect(totals.size).toBeGreaterThan(2);
+    });
+  });
+}
