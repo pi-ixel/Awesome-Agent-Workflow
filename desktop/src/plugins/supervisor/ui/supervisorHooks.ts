@@ -11,7 +11,13 @@ import type { StoreApi } from "zustand/vanilla";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
-import type { ProjectService } from "../../project/service.ts";
+import type {
+  ProjectConversationViewProps,
+  ProjectService,
+} from "../../project/service.ts";
+import type { ComponentType } from "react";
+import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
+import type { HomeChat } from "../chat/homeChat.ts";
 import type {
   ScheduledTasksService,
   TaskRun,
@@ -59,7 +65,13 @@ export interface SupervisorUi {
   readonly consultant: Consultant;
   readonly workflows: WorkflowSource;
   readonly project: ProjectService;
-  readonly taskBoard: Pick<TaskBoardService, "store" | "SupervisorChat">;
+  readonly taskBoard: Pick<TaskBoardService, "store">;
+  /** 页面上的对话。 */
+  readonly chat: HomeChat;
+  /** 应用的主会话视图；项目界面没装配时为空。 */
+  readonly conversationView: ReadonlySnapshot<{
+    readonly View?: ComponentType<ProjectConversationViewProps>;
+  }>;
   readonly openSession: (session: FollowUpSession) => Promise<void>;
   /** 打开安排好、还没开始用的旧会话。 */
   readonly openArranged: (

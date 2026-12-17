@@ -1028,10 +1028,13 @@
         "apply/Sidebar",
         "apply/exitDetails/\"project-approvals\"/View",
         "apply/renderAddProjectForm",
-        "apply/renderEditProjectForm"
+        "apply/renderEditProjectForm",
+        "apply/ConversationPage",
+        "apply/ConversationView"
       ]
     },
     "targets": [
+      "apply/ConversationView → plugins/project/ui/workbench.ts#apply/ConversationView",
       "apply/collapsedHeaderActions/\"new-session\"/View → withProjectView(NewSessionHeaderAction, projectView)",
       "apply/exitDetails/\"project-approvals\"/View → (inline)",
       "apply/headers/header.id/Banner → header.Banner && withProjectView(header.Banner, projectView)",
@@ -1053,7 +1056,9 @@
       "状态与统计": ["ProjectExitDetails"],
       "布局与操纵": [
         "createProjectPages/OverviewPage",
-        "createProjectPages/SessionPage"
+        "createProjectPages/SessionPage",
+        "createConversationPage/SessionPage",
+        "createProjectPages/ConversationPage"
       ],
       "导航与列表": ["createProjectSidebar/ProjectSidebar"]
     },
@@ -1181,27 +1186,14 @@
     "definitions": {
       "布局与操纵": [
         "apply/sidebar/section/View",
-        "apply/sidebar/section/WorkArea",
-        "apply/SupervisorChat"
+        "apply/sidebar/section/WorkArea"
       ]
     },
     "targets": [
-      "apply/SupervisorChat → (inline)",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#KanbanIcon",
       "apply/sidebar/section/View → (inline)",
       "apply/sidebar/section/WorkArea → (inline)"
     ]
-  },
-  "plugins/taskBoard/assistant/AssistantPane.tsx": {
-    "definitions": {
-      "布局与操纵": [
-        "AssistantPane",
-        "QuickActionsManager",
-        "TaskScopePicker",
-        "TaskScopePicker/scopeButton"
-      ]
-    },
-    "targets": []
   },
   "plugins/taskBoard/ui/BoardViews.tsx": {
     "definitions": {
@@ -1259,6 +1251,8 @@
     },
     "targets": [
       "apply/\"supervisor\"/Icon → shared/ui/icons.tsx#BotIcon",
+      "apply/View → plugins/project/service.ts#ConversationView",
+      "apply/View → undefined",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#BotIcon",
       "apply/sidebar/section/View → (inline)",
       "apply/sidebar/section/WorkArea → (inline)"
@@ -1350,9 +1344,22 @@
       "SupervisorSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
     ]
   },
+  "plugins/supervisor/ui/QuickActionsManager.tsx": {
+    "definitions": { "布局与操纵": ["QuickActionsManager"] },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SupervisorChat.tsx": {
+    "definitions": { "布局与操纵": ["SupervisorChat"] },
+    "targets": []
+  },
   "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
     "definitions": {
-      "布局与操纵": ["SupervisorWorkspace", "Notices", "FollowUpList"]
+      "布局与操纵": [
+        "SupervisorWorkspace",
+        "Notices",
+        "FollowUpList",
+        "SidePanel"
+      ]
     },
     "targets": []
   },

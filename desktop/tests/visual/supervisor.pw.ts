@@ -352,11 +352,12 @@ test("定时任务：规则和结果，能展开、打开对话、新建和停�
     .locator("[data-run=run-late]")
     .getByRole("button", { name: "打开对话" })
     .click();
-  const chat = page.getByRole("complementary", { name: "Supervisor" });
-  await expect(chat.getByRole("heading", { name: "写日报" })).toBeVisible();
-  await shoot(page, "schedules-chat");
-  await chat.getByRole("button", { name: "返回对话" }).click();
+  const chat = page.getByRole("region", { name: "Supervisor 对话" });
   await expect(chat.getByRole("heading", { name: "对话" })).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => window.supervisorFixture.opened))
+    .toContain("run-late");
+  await shoot(page, "schedules-chat");
 
   const rules = page.getByRole("list", { name: "已安排" });
   const daily = rules.getByRole("listitem").filter({ hasText: "写日报" });

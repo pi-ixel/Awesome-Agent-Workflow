@@ -48,7 +48,7 @@ test("没打开 Supervisor 时看板不显示它的对话和交给它的入口",
   page,
 }) => {
   await page.goto(
-    "/tests/visual/taskBoardFixture.html?no-supervisor&assistant=1",
+    "/tests/visual/taskBoardFixture.html?no-supervisor",
   );
   await expect(page.getByRole("region", { name: "进行中" })).toBeVisible();
   await expect(
@@ -431,82 +431,10 @@ test("详情里开始、截止并排，先选开始日也行；右键推迟一�
   ]);
 });
 
-for (const theme of ["warm", "dark"]) {
-  test(`${theme}：Supervisor 抽屉空态、快捷指令发送、内嵌对话撑满高度与批次撤销`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1280, height: 760 });
-    await page.goto(`/tests/visual/taskBoardFixture.html?theme=${theme}`);
-    const toggle = page.getByRole("button", {
-      name: "Supervisor",
-      exact: true,
-    });
-    await expect(toggle).toHaveAttribute("aria-pressed", "false");
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
-    const drawer = page.getByRole("complementary", { name: "Supervisor" });
-    await expect(drawer).toBeVisible();
-    await shoot(page, `assistant-empty-${theme}`);
-
-    // 点击快捷指令发出首条消息，切换到 EmbeddedView 且撑满抽屉高度
-    await drawer.getByRole("button", { name: "梳理今日待办" }).click();
-    await expect(drawer.getByText("查看看板任务")).toBeVisible();
-    await expect(drawer.getByText("今天优先处理这 3 件事")).toBeVisible();
-    await expect(drawer.getByText("Supervisor 已更新 1 项任务")).toBeVisible();
-
-    // 验证内嵌对话占满抽屉（底部输入框贴底，没有高度塌陷）
-    const box = await drawer.boundingBox();
-    const composerBox = await drawer
-      .getByPlaceholder("说一件要做的事…")
-      .boundingBox();
-    expect(box).not.toBeNull();
-    expect(composerBox).not.toBeNull();
-    expect(composerBox!.y + composerBox!.height).toBeGreaterThan(
-      box!.y + box!.height - 100,
-    );
-    await shoot(page, `assistant-active-${theme}`);
-
-    // 撤销批次改动后，新建的任务被回滚
-    await expect(
-      page.getByRole("region", { name: "待办" }).getByText("补齐发布检查清单"),
-    ).toBeVisible();
-    await drawer.getByRole("button", { name: "撤销" }).click();
-    await expect(
-      page.getByRole("region", { name: "待办" }).getByText("补齐发布检查清单"),
-    ).toHaveCount(0);
-    await expect(drawer.getByText("Supervisor 已更新")).toHaveCount(0);
-
-    // 打开「选择关联任务」独立子视图，演示跨项目累积选择：先在 aaw-desktop 选进行中，再切 company-site 补选
-    await drawer.getByRole("button", { name: "指定任务" }).click();
-    const picker = drawer.getByRole("region", { name: "指定相关任务" });
-    await expect(picker).toBeVisible();
-    await picker.getByRole("button", { name: /^aaw-desktop/ }).click();
-    await picker.getByRole("button", { name: "进行中", exact: true }).click();
-    await expect(
-      picker.getByRole("button", { name: "确定（已选 3 项）" }),
-    ).toBeVisible();
-    await picker.getByRole("button", { name: /^company-site/ }).click();
-    await picker.getByText("首页改版").click();
-    await expect(
-      picker.getByRole("button", { name: "确定（已选 4 项）" }),
-    ).toBeVisible();
-    await picker.getByRole("button", { name: "已选 4", exact: true }).click();
-    await expect(picker.getByRole("checkbox")).toHaveCount(4);
-    await shoot(page, `assistant-picker-${theme}`);
-    await picker.getByRole("button", { name: "确定（已选 4 项）" }).click();
-    await expect(drawer.getByText("仅限 4 项指定任务")).toBeVisible();
-
-    // 打开「自定义快捷指令」管理并新建一条自定义日报
-    await drawer.getByRole("button", { name: "自定义快捷指令" }).click();
-    await expect(
-      drawer.getByRole("button", { name: "新建快捷指令" }),
-    ).toBeVisible();
-    await shoot(page, `assistant-manager-${theme}`);
-    await drawer.getByRole("button", { name: "新建快捷指令" }).click();
-    await drawer.getByLabel("名称").fill("研发日报");
-    await drawer.getByLabel("提示词").fill("按项目输出 3 条核心研发进展。");
-    await drawer.getByRole("button", { name: "保存" }).click();
-    await expect(drawer.getByText("研发日报")).toBeVisible();
-    await drawer.getByRole("button", { name: "返回对话" }).click();
-  });
-}
+test("看板上的 Supervisor 按钮去 Supervisor 页面", async ({ page }) => {
+  await page.goto("/tests/visual/taskBoardFixture.html");
+  await page.getByRole("button", { name: "Supervisor", exact: true }).click();
+  const sent = await page.evaluate(() => window.taskBoardFixture.sent);
+  expect(sent).toContainEqual({ page: "supervisor" });
+  await expect(page.getByRole("complementary", { name: "Supervisor" })).toHaveCount(0);
+});

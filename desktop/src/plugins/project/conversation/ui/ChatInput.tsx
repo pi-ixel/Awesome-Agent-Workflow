@@ -758,6 +758,8 @@ export function ChatInput({
   // Project 的预填通道：外部送来的文本落进草稿并聚焦
   useEffect(() => {
     return composer?.subscribePrefill((text, attachments, options) => {
+      // 被别的页面盖住（隐藏）的输入框不接，归正在显示的那个
+      if (textareaRef.current?.closest("[hidden]")) return false;
       const attachmentScope = draftKeyRef.current ?? "unbound";
       const target = options?.target
         ? extensionEntriesRef.current?.find((entry) => entry.id === options.target && entry.submit)

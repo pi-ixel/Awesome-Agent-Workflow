@@ -45,7 +45,6 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import type { ProjectService } from "../../project/service.ts";
 import {
-  assistantWidthBounds,
   columnTasks,
   columnWidth,
   draftProject,
@@ -58,8 +57,6 @@ import {
   type TaskColumn,
   type TaskSessionLink,
 } from "../board/state.ts";
-import { AssistantPane } from "../assistant/AssistantPane.tsx";
-import type { AssistantController } from "../assistant/session.ts";
 import type { DateKey } from "../board/dates.ts";
 import { taskStatus, type ActivityLookup } from "../board/sessionStatus.ts";
 import {
@@ -219,14 +216,12 @@ export function BoardWorkspace({
   project,
   dispatch,
   openSession,
-  assistant: chat,
   supervisor: actions,
 }: {
   readonly board: Board;
   readonly project: ProjectService;
   readonly dispatch: Dispatch;
   readonly openSession: OpenSession;
-  readonly assistant?: AssistantController;
   readonly supervisor?: TaskSupervisorActions;
 }) {
   const {
@@ -240,14 +235,11 @@ export function BoardWorkspace({
     view,
     calendarMode,
     timelineScale,
-    assistantOpen,
-    assistantWidth,
     highlightedIds,
     followUps,
     hasSupervisor,
   } = useStore(board.store);
-  // Supervisor 没打开时，它的对话和「交给 Supervisor」都不显示。
-  const assistant = hasSupervisor ? chat : undefined;
+  // Supervisor 没打开时，它的入口和「交给 Supervisor」都不显示。
   const supervisor = hasSupervisor ? actions : undefined;
   const projects = useProjects(project);
   const lookup = useActivity(project);
@@ -296,15 +288,13 @@ export function BoardWorkspace({
                 options={viewOptions}
                 onChange={(next) => board.store.setState({ view: next })}
               />
-              {assistant && (
+              {supervisor && (
                 <ActionButton
-                  tone={assistantOpen ? "primary" : "secondary"}
+                  tone="secondary"
                   size="compact"
                   leadingIcon={<BotIcon className="ui-icon-14" />}
-                  aria-pressed={assistantOpen}
-                  onClick={() =>
-                    board.store.setState({ assistantOpen: !assistantOpen })
-                  }
+                  data-hint="去 Supervisor 页面和它对话"
+                  onClick={supervisor.openPage}
                 >
                   Supervisor
                 </ActionButton>
@@ -406,18 +396,6 @@ export function BoardWorkspace({
           />
         )}
       </section>
-      {assistant && assistantOpen && (
-        <AssistantPane
-          board={board}
-          assistant={assistant}
-          project={project}
-          width={assistantWidth ?? assistantWidthBounds.default}
-          onWidthChange={(next) =>
-            board.store.setState({ assistantWidth: next })
-          }
-          onClose={() => board.store.setState({ assistantOpen: false })}
-        />
-      )}
     </div>
   );
 }

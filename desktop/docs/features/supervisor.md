@@ -2,13 +2,25 @@
 
 活动栏「Supervisor」接收你交代的事情，整理成跟进项，你确认后交给会话执行，可以接着用旧会话、新建会话，也可以用工作流；不打开会话也能看到做到哪了。插件为 `src/plugins/supervisor/`，设计和验收用例见 [迭代 1](../super-agent/iteration-1-design.md)、[迭代 2](../super-agent/iteration-2-design.md)、[迭代 3](../super-agent/iteration-3-design.md) 和[迭代 4 设计](../super-agent/iteration-4-design.md)。
 
-这是实验性功能，默认关闭，在设置 → 基础设置 → 实验性功能里打开，马上生效。关闭后活动栏入口、看板里的 Supervisor 对话和「交给 Supervisor」都不显示，交给它的定时任务不显示也不运行；跟进项、账本这些记录留着，再打开接着用。开关存在配置键 `aaw-desktop/experiments.v1`，插件为 `src/plugins/experiments/`，按开关装上或卸载在 `src/bootstrap/experiments.ts`。
+这是实验性功能，默认关闭，在设置 → 基础设置 → 实验性功能里打开，马上生效。关闭后活动栏入口、看板上的 Supervisor 按钮和「交给 Supervisor」都不显示，交给它的定时任务不显示也不运行；跟进项、账本这些记录留着，再打开接着用。开关存在配置键 `aaw-desktop/experiments.v1`，插件为 `src/plugins/experiments/`，按开关装上或卸载在 `src/bootstrap/experiments.ts`。
 
 Supervisor 的每段对话都带着同一段准则和红线（`taskBoard/assistant/session.ts` 的工作说明开头），各场景只补自己的任务说明。
 
+## 对话
+
+Supervisor 页中间是和它的对话，和项目会话一样，用的就是主会话的消息流：问题、授权、工具调用和折叠的工作说明都和平常一样显示，能停止、排队、回看。简报、跟进项、定时任务和账本在右侧面板，从侧栏点开，可以调宽、收起；展开和宽度存在配置键 `aaw-desktop/supervisor-view.v1`。
+
+- **自己的目录**：对话开在应用数据目录下 Supervisor 自己的工作目录里（`supervisor_home`），不挂在任何项目下，也不出现在项目列表。定时任务和主动跟进的对话也开在这里，都是普通会话。
+- **借用前台**：进 Supervisor 页时把前台借给这段对话，离开时还给原来的项目和会话。再进来接着上次的对话，上次的会话记在配置键 `aaw-desktop/supervisor-chat.v1`。
+- **工作说明**：新会话第一条消息前自动带上准则和红线，折叠成「Supervisor 工作说明」。由会话前言（`registerPreamble`）加上，只对这个目录里的会话生效。
+- **快捷指令**：没说话时摆在输入框下，点一下填进输入框，改完再发；说过话后从顶栏「快捷指令」打开。可以新增、编辑、删除和恢复默认，保存在配置键 `aaw-desktop/task-board-assistant.v1`。
+- **看板高亮**：它改了任务时，看板上的卡片短暂描边。改动在看板上照常可改，不另设撤销。
+
+会话视图由 Project 插件的 `projectViews.ConversationView` 提供，Supervisor 可选注入；借用前台是 `sessions.lendForeground`。
+
 ## 简报
 
-Supervisor 页打开先是简报，由程序按记录拼出（`ui/BriefView.tsx`）：
+右侧面板默认是简报，由程序按记录拼出（`ui/BriefView.tsx`）：
 
 - **需要你**：要你动手的跟进项，写全问题、结果和建议，处理完离开。Supervisor 交给你的带着「这类以后你定」。
 - **在进行**：已经开始、还没停下的，一条一行写状态、标题、项目和跑了多久，点开看详情。
@@ -104,7 +116,7 @@ Supervisor 页打开先是简报，由程序按记录拼出（`ui/BriefView.tsx`
 
 - **分工**：计时、保存、补跑、运行记录和通知由定时任务插件负责。Supervisor 用 `scheduledTasks.registerExecutor` 登记成执行者（`src/plugins/supervisor/schedules/executor.ts`），依赖方向是 Supervisor 到定时任务。
 - **结果**：取那段对话最后的回复，随运行记录保存，每个任务留最近 30 次，更早的在对话里看。新结果计入 Supervisor 的角标，展开后算看过。
-- **接着说**：点「打开对话」在右侧显示那段对话，返回后仍是原来的对话。对话不看时关掉，再打开时按会话记录恢复；Agent 不支持恢复时只能看结果。
+- **接着说**：点「打开对话」在中间显示那段对话。对话不看时关掉，再打开时按会话记录恢复；Agent 不支持恢复时只能看结果。
 - **错过**：应用没开或电脑睡眠时错过的，打开后补最近一次，标「补跑」，内容按原定时间写。上一次没跑完时等它结束。重新运行沿用那一次的原定时间。
 - **没有人在场**：可以查看、写结果和提跟进项；改看板和定时任务会被程序拒绝。要亲自动手时只认长期许可，没有就申请后结束；允许后自动打开那次对话接着做。规则里的要求不能当作用户的原话。人在那段对话里说过话后照常。
 - **中断**：切换 Agent 或退出应用时没跑完的记为没做成或中断，可以重新运行。
@@ -193,4 +205,4 @@ Supervisor 页打开先是简报，由程序按记录拼出（`ui/BriefView.tsx`
 
 ## 与看板的关系
 
-Supervisor 依赖看板，看板不依赖 Supervisor。对话由看板插件实现（快捷指令、指定任务和撤销都是看板能力），经 `TaskBoardService.SupervisorChat` 提供给 Supervisor 页面，所以两处是同一段对话。定时任务的运行经 `runConversation` 另开一段；各段对话共用一份工具，按哪一段正在执行这个工具来区分调用来源，因为有的 Agent 会让同一目录的会话共用连接。Supervisor 经 `attachSupervisor` 把跟进项状态、交出待办和跟进项工具接到看板上。
+Supervisor 依赖看板，看板不依赖 Supervisor。看板工作区右上角的「Supervisor」按钮直接去 Supervisor 页面。Supervisor 工作目录里的会话由看板插件发放看板工具和跟进项工具，定时任务的运行经 `runConversation` 在这个目录另开一段；各段对话共用一份工具，按哪一段正在执行这个工具来区分调用来源，因为有的 Agent 会让同一目录的会话共用连接。Supervisor 经 `attachSupervisor` 把跟进项状态、交出待办和跟进项工具接到看板上。

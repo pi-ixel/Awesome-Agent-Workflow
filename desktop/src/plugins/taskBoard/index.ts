@@ -15,7 +15,6 @@ import {
 import { KanbanIcon } from "../../shared/ui/icons.tsx";
 import activeTaskBoardIcon from "../../shared/assets/activity-rail/task-board.webp";
 import {
-  assistantWidthBounds,
   createBoard,
   parseView,
   sameLink,
@@ -33,8 +32,7 @@ import { createAgentTools } from "./agent/agentTools.ts";
 import { createBoardCapabilities } from "./assistant/capabilities.ts";
 import { createAssistantController } from "./assistant/session.ts";
 import type { TaskBoardService } from "./service.ts";
-import type { SupervisorChatProps, TaskSupervisor } from "./types.ts";
-import { AssistantPane } from "./assistant/AssistantPane.tsx";
+import type { TaskSupervisor } from "./types.ts";
 import type { SessionTurnEvent } from "../project/service.ts";
 import { BoardSidebar, BoardWorkspace } from "./ui/BoardViews.tsx";
 
@@ -43,7 +41,6 @@ export const inject = ["host", "project", "agents", "workbench"];
 
 const storageKey = "aaw-desktop/task-board.v1";
 const viewKey = "aaw-desktop/task-board-view.v2";
-const assistantStorageKey = "aaw-desktop/task-board-assistant.v1";
 const section = "task-board";
 
 export function apply(ctx: Context) {
@@ -74,8 +71,6 @@ export function apply(ctx: Context) {
     view: state.view,
     calendarMode: state.calendarMode,
     timelineScale: state.timelineScale,
-    assistantOpen: state.assistantOpen,
-    assistantWidth: state.assistantWidth,
   });
   ctx.effect(
     () =>
@@ -173,6 +168,7 @@ export function apply(ctx: Context) {
     handOver: async (taskId: string, path?: string) =>
       connected().handOver(taskId, path),
     openFollowUp: (id: string) => connected().openFollowUp(id),
+    openPage: () => connected().openPage(),
   };
   const capabilities = createBoardCapabilities({
     board,
@@ -185,7 +181,9 @@ export function apply(ctx: Context) {
     ? createAgentTools(
         board,
         toolsHost,
-        (session) => supervisor?.ownsSession(session) ?? false,
+        (session) =>
+          assistant.isSupervisorSession(session) ||
+          (supervisor?.ownsSession(session) ?? false),
       )
     : undefined;
   const assistant = createAssistantController({
@@ -198,14 +196,7 @@ export function apply(ctx: Context) {
         ? supervisor.ledger.run({ name, args }, target, execute)
         : execute();
     },
-    onSessionScope: tools?.setAssistantScope,
     onEvent: (event, target) => supervisor?.ledger.observe(event, target),
-    onUndone: (count, target) => supervisor?.ledger.noteUndone(count, target),
-    readQuickActions: () => host.storage.getItem(assistantStorageKey),
-    writeQuickActions: (raw) => {
-      host.storage.setItem(assistantStorageKey, raw);
-      void flushNativeConfiguration();
-    },
   });
 
   const { dispose: disposeBoard, ...operations } = board;
@@ -214,27 +205,12 @@ export function apply(ctx: Context) {
     dispatch,
     openSession,
     bindFollowUpTools: tools?.bindFollowUpTools,
-    SupervisorChat: ({
-      title,
-      width,
-      onWidthChange,
-      onClose,
-    }: SupervisorChatProps) =>
-      createElement(AssistantPane, {
-        board,
-        assistant,
-        project,
-        title,
-        width: width ?? assistantWidthBounds.default,
-        onWidthChange,
-        onClose,
-      }),
     tellSupervisor: assistant.tell,
     runConversation: assistant.run,
-    openConversation: assistant.open,
     attachSupervisor(next) {
       if (supervisor) throw new Error("看板已经接上 Supervisor");
       supervisor = next;
+      const detach = next.home ? assistant.attach(next.home) : undefined;
       board.store.setState({ hasSupervisor: true });
       const sync = () =>
         board.store.setState({ followUps: next.followUps.getState() });
@@ -242,12 +218,18 @@ export function apply(ctx: Context) {
       sync();
       return () => {
         stop();
+        detach?.();
         supervisor = undefined;
         board.store.setState({ followUps: {}, hasSupervisor: false });
       };
     },
   } satisfies TaskBoardService);
 
+  // Supervisor 目录里的会话拿整个看板的工具（没有本机工具服务时只记账）。
+  ctx.effect(
+    () => project.sessions.registerSessionTools(assistant.provider),
+    "taskBoard:supervisor-tools",
+  );
   if (tools) {
     ctx.effect(
       () => project.sessions.registerSessionTools(tools.provider),
@@ -302,7 +284,6 @@ export function apply(ctx: Context) {
           project,
           dispatch,
           openSession,
-          assistant,
           supervisor: supervisorActions,
         }),
       unread: {
@@ -319,12 +300,6 @@ export function apply(ctx: Context) {
         },
       },
     }),
-  );
-
-  // 切换 Agent 会收掉对话所在的会话：重新开始，下一句话在新 Agent 上接着说。
-  ctx.effect(
-    () => agents.subscribeSelection(() => void assistant.restart()),
-    "taskBoard:agent-selection",
   );
 
   // 关联会话开始一轮时，待办任务进入进行中；已完成的不因接着聊而退回。

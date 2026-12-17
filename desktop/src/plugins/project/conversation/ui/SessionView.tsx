@@ -338,21 +338,32 @@ const NO_EXTENSION_ENTRIES: readonly ProjectSlashEntry[] = [];
 /** 空态常用入口 chips：渲染在居中输入区下方（ZCode 式空态的呈现顺序：
  * 问候 → 输入框 → chips）。文字类 chip 预填输入框，过目可改，再自己发送；
  * 扩展给的快捷动作直接执行（如工作流：有进行中的运行时去看它，否则去启动）。 */
+export interface DraftPrompt {
+  readonly label: string;
+  readonly text: string;
+}
+
+const projectDraftPrompts: readonly DraftPrompt[] = [
+  { label: "介绍这个项目", text: "请介绍当前项目的结构与主要功能。" },
+  {
+    label: "梳理可继续的事项",
+    text: "请根据当前项目状态，梳理可以继续推进的事项。",
+  },
+];
+
 function DraftPromptChips({
   quickAction,
+  draftPrompts = projectDraftPrompts,
   widthClass,
 }: {
   readonly quickAction: { readonly label: string; readonly run: () => void } | null;
+  readonly draftPrompts?: readonly DraftPrompt[];
   readonly widthClass: string;
 }) {
   const composer = useProjectComposer();
   const prompts: readonly { label: string; text?: string; run?: () => void }[] = [
     ...(quickAction ? [{ label: quickAction.label, run: quickAction.run }] : []),
-    { label: "介绍这个项目", text: "请介绍当前项目的结构与主要功能。" },
-    {
-      label: "梳理可继续的事项",
-      text: "请根据当前项目状态，梳理可以继续推进的事项。",
-    },
+    ...draftPrompts,
   ];
   return (
     <div
@@ -390,6 +401,7 @@ export function SessionView({
   openArchiveSettings,
   showComposerPet = true,
   composerPetPose,
+  draftPrompts,
 }: {
   readonly fileCandidates?: ConversationDocumentView["fileCandidates"];
   readonly ownsFindShortcut?: ConversationDocumentView["ownsFindShortcut"];
@@ -403,6 +415,8 @@ export function SessionView({
   readonly openArchiveSettings?: () => void;
   readonly showComposerPet?: boolean;
   readonly composerPetPose?: ComposerPetPose;
+  /** 空会话下方的建议，点了填进输入框；不给时用项目会话的默认建议。 */
+  readonly draftPrompts?: readonly DraftPrompt[];
 }) {
   const navigation = useProjectNavigation();
   const page = useProjectPage();
@@ -610,6 +624,8 @@ export function SessionView({
   useEffect(() => {
     function handleFindKeys(event: KeyboardEvent): void {
       if (ownsFindShortcut?.(event)) return;
+      // 被别的页面盖住（隐藏）的会话视图不接快捷键，归正在显示的那个
+      if (scrollRef.current?.closest("[hidden]")) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
         event.stopPropagation();
@@ -1528,6 +1544,7 @@ export function SessionView({
                     <div className="mt-3 px-4">
                       <DraftPromptChips
                         quickAction={quickAction}
+                        draftPrompts={draftPrompts}
                         widthClass={widthClass}
                       />
                     </div>

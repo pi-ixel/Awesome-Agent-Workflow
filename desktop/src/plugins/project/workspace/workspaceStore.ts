@@ -592,7 +592,7 @@ export function createWorkspaceStore(
       const opened = registeredPath(get().recentWorkspaces, target);
       set((state) =>
         isPrivateWorkspace(state, opened)
-          ? { activePath: opened, selectedPath: opened }
+          ? { activePath: opened }
           : {
               activePath: opened,
               selectedPath: opened,

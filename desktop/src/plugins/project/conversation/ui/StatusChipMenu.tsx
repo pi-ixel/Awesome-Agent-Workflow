@@ -33,9 +33,11 @@ export function StatusChipMenu({
     trigger: HTMLButtonElement;
   } | null>(null);
   return (
-    <div className="relative shrink-0">
+    // 输入框窄时跟着收窄，文字截断，不伸出去压住旁边的按钮。
+    <div className="relative min-w-0 max-w-full">
       <ActionButton
         tone="ghost"
+        labelOverflow="truncate"
         aria-haspopup={search ? "dialog" : "menu"}
         aria-expanded={menu !== null}
         aria-label={menuLabel}
@@ -51,7 +53,7 @@ export function StatusChipMenu({
             trigger: event.currentTarget,
           });
         }}
-        className={`flex min-h-7 items-center gap-1 rounded-control px-1.5 py-1 text-ui-base font-normal ${
+        className={`flex min-h-7 max-w-full items-center gap-1 rounded-control px-1.5 py-1 text-ui-base font-normal ${
           warning ? "text-warn-ink! hover:text-warn-ink!" : "text-ink"
         }`}
         leadingIcon={leadingIcon}

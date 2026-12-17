@@ -57,11 +57,9 @@ Rust 端 `src-tauri/src/task_board_tools.rs` 只做传输：应用内一个本�
 
 ## Supervisor 的对话
 
-看板工作区右上角的「Supervisor」在右侧展开可调宽的对话抽屉（默认收起，状态与宽度记在 `aaw-desktop/task-board-view.v2`）。它和 [Supervisor 页面](supervisor.md)里的是同一段对话，既能交代事情，也能整理看板：
+看板工作区右上角的「Supervisor」去 [Supervisor 页面](supervisor.md#对话)，在那里交代事情、整理看板。那段对话开在 Supervisor 自己的工作目录里，看板插件给这个目录的会话：
 
-- 复用 `ephemeral` 插件会话与 `EmbeddedView`，不污染业务项目侧栏；首次发消息或点快捷指令时懒启动，支持「新对话」重置，切换 Agent 时自动重新开始；
-- 支持在抽屉内**自定义快捷指令**（自由新增、编辑日报/周报等提示词、删除或恢复默认，保存在 `aaw-desktop/task-board-assistant.v1`），并支持在抽屉顶部**指定相关任务**（搜索、按列快选或逐条勾选，排除无需纳入汇报的杂事，发送时仅针对已指定任务处理）；
 - 通过 `aaw-task-board` MCP 的 `board` 作用域领取全局看板工具：
   - 看板读写：`board_list_tasks`、`board_get_task`、`board_list_projects`、`board_create_task`、`board_update_task`、`board_move_task`、`board_dispatch_task`（生成等用户确认的跟进项，不直接派发；不开放删除工具）；
-- Supervisor 改动任务时，左侧卡片短暂高亮描边，并在抽屉底部提供单轮「撤销」条，一键回滚该轮全部增改；
+- Supervisor 改动任务时，卡片短暂高亮描边；
 - 跟进项（`follow_up_*`）、会话（`session_*`）和工作流工具由 Supervisor 插件经 `TaskBoardService.attachSupervisor` 接入，见 [Supervisor](supervisor.md#工具)。

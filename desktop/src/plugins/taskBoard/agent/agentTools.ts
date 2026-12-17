@@ -76,18 +76,6 @@ export function createAgentTools(
   ownsSession: TaskSupervisor["ownsSession"] = () => false,
 ) {
   const tokens = new Map<string, BoundToken>();
-  const assistantSessionIds = new Set<string>();
-  let openingAssistant = 0;
-
-  /** 标记 Supervisor 的对话（打开中或已建立），避免普通 session provider 重复下发单任务 MCP。 */
-  const setAssistantScope = (active: boolean, sessionId?: string) => {
-    if (sessionId) {
-      if (active) assistantSessionIds.add(sessionId);
-      else assistantSessionIds.delete(sessionId);
-      return;
-    }
-    openingAssistant = Math.max(0, openingAssistant + (active ? 1 : -1));
-  };
 
   async function bindTools(
     scope: "board" | "followUp",
@@ -114,12 +102,7 @@ export function createAgentTools(
   const bindFollowUpTools = (run: ToolRunner) => bindTools("followUp", run);
 
   const provider: SessionToolProvider = async (context) => {
-    if (
-      openingAssistant > 0 ||
-      (context.sessionId && assistantSessionIds.has(context.sessionId)) ||
-      ownsSession(context)
-    )
-      return [];
+    if (ownsSession(context)) return [];
     // 与内置浏览器工具同一规则：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给
     // （不少 Agent 支持 HTTP 却不声明，如 OpenCode）。
     const mcp = context.agent?.agentCapabilities.mcpCapabilities;
@@ -263,7 +246,6 @@ export function createAgentTools(
     run,
     bindBoardTools,
     bindFollowUpTools,
-    setAssistantScope,
     probeServer,
   };
 }

@@ -1,22 +1,21 @@
 /**
- * Supervisor 的对话与领域规则（Layer 2）：
+ * Supervisor 的对话（Layer 2）：
  *
- * - 复用 ADR 037 ephemeral 插件会话，不污染业务项目侧栏；
- * - 支持用户自定义快捷指令（日报/周报/自定义提示词）与指定任务范围；
- * - 维护单轮批次撤销快照与卡片短暂高亮；
- * - 看板抽屉和 Supervisor 页面共用同一个；对话可以随时丢，跟进项另外保存；
- * - 除了人平时用的这段，定时任务每次运行另开一段；界面一次显示其中一段。
+ * - Supervisor 有自己的工作目录（私有工作区），那里的会话都是它的：人在 Supervisor 页面上用的、
+ *   定时任务和主动跟进每次另开的，都在这个目录里，都是普通会话；
+ * - 这些会话统一拿整个看板的工具，第一句话带上工作说明（会话前言）；
+ * - 工具调用按发起它的会话记账；看板上被改动的卡片短暂高亮。
  */
-import { createStore } from "zustand/vanilla";
 import {
   pluginMessage,
   type MessageDisplay,
 } from "../../../shared/messageDisplay.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
-import { basenameOf } from "../../../shared/workspaceText.ts";
 import type {
   ProjectService,
+  SessionPreamble,
   SessionTarget,
+  SessionToolProvider,
   SessionTurnEvent,
 } from "../../project/service.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
@@ -25,24 +24,10 @@ import type {
   ConversationOrigin,
   ConversationRequest,
   ConversationTarget,
-  SavedConversation,
   ToolRunner,
 } from "../types.ts";
-import { dateRangeText, toDateKey } from "../board/dates.ts";
-import type {
-  Board,
-  BoardFilter,
-  BoardTask,
-  TaskColumn,
-} from "../board/state.ts";
-import {
-  DEFAULT_QUICK_ACTIONS,
-  parseQuickActions,
-  serializeQuickActions,
-  type AssistantQuickAction,
-} from "./quickActions.ts";
-
-export { DEFAULT_QUICK_ACTIONS, type AssistantQuickAction };
+import { toDateKey } from "../board/dates.ts";
+import type { Board } from "../board/state.ts";
 
 const weekdayNames = [
   "周日",
@@ -54,72 +39,12 @@ const weekdayNames = [
   "周六",
 ] as const;
 
-const columnLabel: Readonly<Record<TaskColumn, string>> = {
-  todo: "待办",
-  doing: "进行中",
-  done: "已完成",
-};
-
-export interface UndoBatch {
-  readonly snapshot: readonly BoardTask[];
-  readonly count: number;
-}
-
-/** 一段对话的状态。 */
-interface ConversationState {
-  readonly target: (SessionTarget & { readonly sessionId: string }) | null;
-  readonly starting: boolean;
-  readonly running: boolean;
-  readonly error: string;
-  readonly undoBatch: UndoBatch | null;
-}
-
-/** 界面上显示的那一段，加上各段共用的设置。 */
-export interface AssistantState extends ConversationState {
-  /** 正在看的是哪次自动运行；为空时是人平时用的那段。 */
-  readonly origin: ConversationOrigin | null;
-  readonly quickActions: readonly AssistantQuickAction[];
-  /** 用户明确勾选的任务 ID；为空表示不限（按当前看板筛选范围）。 */
-  readonly selectedTaskIds: readonly string[];
-}
-
-function formatSelectedTasksBlock(
-  selectedTasks: readonly BoardTask[],
-  projectName: (path: string) => string,
-  today: string,
-): string {
-  if (!selectedTasks.length) return "";
-  const lines = selectedTasks.map((task) => {
-    const projectText = task.project ? projectName(task.project) : "不挂项目";
-    const dateText = task.dueDate ? dateRangeText(task, today) : "未排期";
-    return `- [${task.id}] ${task.title}（${columnLabel[task.column]} · ${projectText} · ${dateText}）`;
-  });
-  return [
-    `【本次仅针对以下 ${selectedTasks.length} 项指定任务处理，请勿将其余看板任务纳入结果】`,
-    ...lines,
-  ].join("\n");
-}
-
-/** Supervisor 的首轮折叠指令（领域规则 + 当前上下文 + 可选指定任务范围）。 */
-export function buildAssistantFirstMessage(
-  request: string,
-  filter: BoardFilter,
-  projectName: (path: string) => string,
-  selectedTasks: readonly BoardTask[] = [],
-  now = new Date(),
-  note = "",
-): { readonly text: string; readonly display: MessageDisplay } {
+/** Supervisor 的工作说明：它的会话第一句话前面带上，折叠显示。 */
+export function assistantRules(now = new Date()): string {
   const today = toDateKey(now);
   const weekday = weekdayNames[now.getDay()] ?? "";
-  const scopeText =
-    filter.kind === "all"
-      ? "全部项目"
-      : filter.kind === "none"
-        ? "不挂项目的任务"
-        : `项目「${projectName(filter.path)}」（${filter.path}）`;
-
   const rules = [
-    `你是用户的 Supervisor：用户把事情交代给你，你整理成跟进项，用户确认后由程序交给会话执行。你也帮用户整理任务看板。今天是 ${today}（${weekday}），用户当前看板筛选范围：${scopeText}。`,
+    `你是用户的 Supervisor：用户把事情交代给你，你整理成跟进项，用户确认后由程序交给会话执行。你也帮用户整理任务看板。今天是 ${today}（${weekday}）。`,
     "",
     "你做事的准则：",
     "- 对结果负责：汇报做成了没有、凭什么这么说，不汇报做了多少。",
@@ -183,58 +108,33 @@ export function buildAssistantFirstMessage(
     "- 直接高效、克制简洁：用户要你查就给清晰清单，要你建/改/排期/移列就直接调用 board_* 工具完成，再简明汇报结果；不要长篇说教。",
     "- 行动前先用 board_list_tasks / board_list_projects / session_find 查清现状，不要凭空猜测任务 ID、会话 ID 或项目路径。",
     "- 要了解任务的真实进展或卡点，用 session_read 读它关联的会话，先看大概，信息不够再按轮次或关键词细读。",
-    "- 若用户指定了任务列表，严格只基于这些指定任务及其关联会话生成汇报、梳理或批量操作（用 board_get_task 看备注，用 session_read 看会话进展），忽略看板上的其他任务。",
-    "- 速记拆解：用户粘贴纪要或想法时，提炼简短标题与必要备注，尽量匹配已有项目（当前在单个项目筛选下时默认归入该项目），无法确定项目时留空（不挂项目）并说明。",
+    "- 速记拆解：用户粘贴纪要或想法时，提炼简短标题与必要备注，尽量匹配已有项目，无法确定项目时留空（不挂项目）并说明。",
     "- 今日梳理：优先突出 ① 关联会话待处理/出错/已完成未查看（结合会话实际内容说明卡点或产出） ② 逾期与今天到期 ③ 进行中的任务。",
     "- 日期规则：日期一律用 YYYY-MM-DD；开始日必须早于截止日且必须同时提供截止日；批量顺延有开始日的任务时，起止一起平移保持天数不变。",
     "- 安全边界：不要删除任务（看板不提供删除工具，如需删除请建议用户在看板手动确认）；看板任务要交给 Agent 做时用 board_dispatch_task，它只生成等用户确认的跟进项。",
   ].join("\n");
-
-  const selectionBlock = formatSelectedTasksBlock(
-    selectedTasks,
-    projectName,
-    today,
-  );
-  const folded = [rules, selectionBlock, note].filter(Boolean).join("\n\n");
-
-  return pluginMessage({
-    source: "taskBoard",
-    foldLabel: selectedTasks.length
-      ? `Supervisor 说明 · 已指定 ${selectedTasks.length} 项任务`
-      : "Supervisor 工作说明",
-    folded,
-    visible: request.trim(),
-  });
+  return rules;
 }
 
-function buildScopedFollowupMessage(
+const foldLabel = "Supervisor 工作说明";
+
+/** 人在 Supervisor 页面上开的会话：第一句话带上的前言。 */
+export function assistantPreamble(now = new Date()): SessionPreamble {
+  return { source: "taskBoard", foldLabel, folded: assistantRules(now) };
+}
+
+/** 自动运行的第一句话：工作说明 + 只给 Agent 看的附注 + 要求。 */
+export function buildAssistantFirstMessage(
   request: string,
-  selectedTasks: readonly BoardTask[],
-  projectName: (path: string) => string,
   now = new Date(),
+  note = "",
 ): { readonly text: string; readonly display: MessageDisplay } {
-  const today = toDateKey(now);
   return pluginMessage({
     source: "taskBoard",
-    foldLabel: `已指定 ${selectedTasks.length} 项任务`,
-    folded: formatSelectedTasksBlock(selectedTasks, projectName, today),
+    foldLabel,
+    folded: [assistantRules(now), note].filter(Boolean).join("\n\n"),
     visible: request.trim(),
   });
-}
-
-function resolveAssistantWorkspace(
-  project: ProjectService,
-  filter: BoardFilter,
-): string | null {
-  if (filter.kind === "project") return filter.path;
-  const workspace = project.projects.workspace.getState();
-  return (
-    workspace.activePath ??
-    workspace.selectedPath ??
-    workspace.pinnedPaths[0] ??
-    workspace.recentWorkspaces[0]?.path ??
-    null
-  );
 }
 
 export interface AssistantSessionDeps {
@@ -248,108 +148,96 @@ export interface AssistantSessionDeps {
     target: ConversationTarget | null,
     onMutated: (ids: readonly string[]) => void,
   ) => Promise<string>;
-  readonly onSessionScope?: (active: boolean, sessionId?: string) => void;
   /** 对话里发生的每件事，供记账。 */
-  readonly onEvent?: (
-    event: SessionEvent,
-    target: ConversationTarget,
-  ) => void;
-  readonly onUndone?: (count: number, target: ConversationTarget) => void;
-  readonly readQuickActions?: () => string | null;
-  readonly writeQuickActions?: (raw: string) => void;
+  readonly onEvent?: (event: SessionEvent, target: ConversationTarget) => void;
   readonly highlightMs?: number;
 }
 
-const idle: ConversationState = {
-  target: null,
-  starting: false,
-  running: false,
-  error: "",
-  undoBatch: null,
-};
+type Ended = Extract<SessionTurnEvent, { type: "ended" }>;
 
+/** Supervisor 目录里一个开着的会话。 */
 interface Conversation {
-  readonly origin?: ConversationOrigin;
-  readonly agentId?: string;
-  state: ConversationState;
-  stopWatch: (() => void) | null;
-  turnSnapshot: readonly BoardTask[] | null;
-  turnTouched: Set<string>;
+  readonly target: SessionTarget & { readonly sessionId: string };
+  /** 自动运行的来历；人用的会话没有。 */
+  origin?: ConversationOrigin;
+  running: boolean;
   /** 正在执行的工具，用来认出一次调用是哪段对话发起的。 */
   readonly calls: Map<string, string>;
+  readonly stop: () => void;
   /** 自动运行等着这一轮的结果。 */
-  onEnded?: (event: Extract<SessionTurnEvent, { type: "ended" }>) => void;
+  onEnded?: (event: Ended) => void;
 }
 
-const createConversation = (
-  from: Pick<Conversation, "origin" | "agentId"> = {},
-): Conversation => ({
-  ...from,
-  state: idle,
-  stopWatch: null,
-  turnSnapshot: null,
-  turnTouched: new Set(),
-  calls: new Map(),
-});
-
-const targetOf = ({ state, origin }: Conversation): ConversationTarget | null =>
-  state.target && (origin ? { ...state.target, origin } : state.target);
+const targetOf = ({ target, origin }: Conversation): ConversationTarget =>
+  origin ? { ...target, origin } : target;
 
 export function createAssistantController(deps: AssistantSessionDeps) {
-  const initialActions = parseQuickActions(deps.readQuickActions?.() ?? null);
-  const store = createStore<AssistantState>(() => ({
-    ...idle,
-    origin: null,
-    quickActions: initialActions,
-    selectedTaskIds: [],
-  }));
-
-  /** 人平时用的那段。 */
-  const main = createConversation();
-  let shown = main;
-  const conversations = new Set([main]);
+  let home: string | null = null;
+  const conversations = new Map<string, Conversation>();
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
-  function update(
-    conversation: Conversation,
-    patch: Partial<ConversationState>,
-  ) {
-    conversation.state = { ...conversation.state, ...patch };
-    if (conversation === shown) store.setState(patch);
-  }
+  const isHome = (path: string) =>
+    home !== null && pathKey(path) === pathKey(home);
 
-  function show(conversation: Conversation) {
-    const previous = shown;
-    shown = conversation;
-    store.setState({
-      ...conversation.state,
-      origin: conversation.origin ?? null,
+  function track(
+    target: SessionTarget & { readonly sessionId: string },
+  ): Conversation {
+    const existing = conversations.get(target.sessionId);
+    if (existing) return existing;
+    const conversation: Conversation = {
+      target,
+      running: false,
+      calls: new Map(),
+      stop: () => {
+        stopEvents();
+        stopTurns();
+      },
+    };
+    const stopEvents = deps.project.sessions.watchEvents(target, (event) => {
+      if (event.type === "tool_call" || event.type === "tool_call_update") {
+        const title = [event.toolName, event.title].filter(Boolean).join(" ");
+        if (event.status === "completed" || event.status === "failed")
+          conversation.calls.delete(event.toolCallId);
+        else if (title) conversation.calls.set(event.toolCallId, title);
+      }
+      deps.onEvent?.(event, targetOf(conversation));
     });
-    if (previous !== conversation) release(previous);
+    const stopTurns = deps.project.sessions.watchTurns(target, (event) => {
+      if (event.type === "started") {
+        conversation.running = true;
+        return;
+      }
+      conversation.running = false;
+      conversation.calls.clear();
+      conversation.onEnded?.(event);
+    });
+    conversations.set(target.sessionId, conversation);
+    return conversation;
   }
 
-  /** 看完的自动运行不留在内存里，再打开时按会话记录恢复。 */
-  function release(conversation: Conversation) {
-    if (
-      conversation !== main &&
-      conversation !== shown &&
-      !conversation.onEnded &&
-      !conversation.state.running &&
-      !conversation.state.starting
-    )
-      void close(conversation);
+  function untrack(sessionId: string) {
+    const conversation = conversations.get(sessionId);
+    if (!conversation) return;
+    conversations.delete(sessionId);
+    conversation.stop();
+    conversation.onEnded?.({
+      type: "ended",
+      outcome: "failed",
+      stopReason: null,
+      error: "会话已关闭",
+    });
   }
 
   /** 把一次工具调用记到发起它的那段对话上。 */
   function callerOf(name: string): Conversation | undefined {
-    const open = [...conversations].filter(({ state }) => state.target);
+    const open = [...conversations.values()];
     if (open.length <= 1) return open[0];
     const calling = open.filter(({ calls }) =>
       [...calls.values()].some((title) => title.includes(name)),
     );
     if (calling.length === 1) return calling[0];
-    const running = open.filter(({ state }) => state.running);
+    const running = open.filter(({ running }) => running);
     return running.length === 1 ? running[0] : undefined;
   }
 
@@ -362,18 +250,15 @@ export function createAssistantController(deps: AssistantSessionDeps) {
     if (!caller) {
       // 调用可能比会话里的消息先到，稍等再认一次。
       await new Promise((resolve) => setTimeout(resolve, 200));
+      const open = [...conversations.values()];
       caller =
         callerOf(name) ??
         // 仍分不清时按管得更严的算。
-        [...conversations].find(
-          ({ state, origin }) => origin && state.running,
-        ) ??
-        main;
+        open.find(({ origin, running }) => origin && running) ??
+        open.find(({ running }) => running) ??
+        open[0];
     }
-    const conversation = caller;
-    return deps.runTool(name, args, targetOf(conversation), (ids) =>
-      recordMutation(conversation, ids),
-    );
+    return deps.runTool(name, args, caller ? targetOf(caller) : null, flash);
   }
 
   let tools: Promise<BoundTools> | null = null;
@@ -386,87 +271,40 @@ export function createAssistantController(deps: AssistantSessionDeps) {
     return tools;
   }
 
-  const projectName = (path: string) =>
-    deps.project.projects.workspace.getState().projectFolders?.[pathKey(path)]
-      ?.name || basenameOf(path);
-
-  function persistActions(next: readonly AssistantQuickAction[]) {
-    store.setState({ quickActions: next });
-    deps.writeQuickActions?.(serializeQuickActions(next));
-  }
-
-  function saveQuickAction(input: {
-    readonly id?: string;
-    readonly label: string;
-    readonly prompt: string;
-    readonly fillOnly?: boolean;
-  }) {
-    const label = input.label.trim();
-    const prompt = input.prompt;
-    if (!label || !prompt.trim()) return;
-    const current = store.getState().quickActions;
-    const id =
-      input.id ??
-      `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const entry: AssistantQuickAction = {
-      id,
-      label,
-      prompt,
-      ...(input.fillOnly ? { fillOnly: true } : {}),
+  /** Supervisor 目录里的会话：记下来，给整个看板的工具。 */
+  const provider: SessionToolProvider = async (context) => {
+    if (!isHome(context.workspacePath)) return [];
+    let sessionId = context.sessionId;
+    const own = (id: string) => {
+      if (sessionId && sessionId !== id) untrack(sessionId);
+      sessionId = id;
+      track({
+        workspacePath: context.workspacePath,
+        agentKey: context.agentKey,
+        sessionId: id,
+      });
     };
-    const exists = current.some((item) => item.id === id);
-    persistActions(
-      exists
-        ? current.map((item) => (item.id === id ? entry : item))
-        : [...current, entry],
-    );
-  }
+    if (sessionId) own(sessionId);
+    context.onEstablished?.(own);
+    context.onDispose?.(() => {
+      if (sessionId) untrack(sessionId);
+      return Promise.resolve();
+    });
+    // 与内置浏览器工具同一规则：只有 Agent 明确声明不支持 HTTP MCP 时不给。
+    const mcp = context.agent?.agentCapabilities.mcpCapabilities;
+    if (
+      typeof mcp === "object" &&
+      mcp !== null &&
+      "http" in mcp &&
+      mcp.http === false
+    )
+      return [];
+    const bound = await sharedTools();
+    return bound ? [bound.server] : [];
+  };
 
-  function removeQuickAction(id: string) {
-    persistActions(
-      store.getState().quickActions.filter((item) => item.id !== id),
-    );
-  }
-
-  function resetQuickActions() {
-    persistActions(DEFAULT_QUICK_ACTIONS);
-  }
-
-  function setSelectedTaskIds(ids: readonly string[]) {
-    const validIds = new Set(
-      deps.board.store.getState().tasks.map((t) => t.id),
-    );
-    const unique = Array.from(new Set(ids.filter((id) => validIds.has(id))));
-    store.setState({ selectedTaskIds: unique });
-  }
-
-  function toggleSelectedTask(id: string) {
-    const current = store.getState().selectedTaskIds;
-    setSelectedTaskIds(
-      current.includes(id)
-        ? current.filter((item) => item !== id)
-        : [...current, id],
-    );
-  }
-
-  function clearSelectedTasks() {
-    if (store.getState().selectedTaskIds.length > 0)
-      store.setState({ selectedTaskIds: [] });
-  }
-
-  function resolveSelectedTasks(): readonly BoardTask[] {
-    const ids = store.getState().selectedTaskIds;
-    if (!ids.length) return [];
-    const byId = new Map(
-      deps.board.store.getState().tasks.map((task) => [task.id, task]),
-    );
-    return ids
-      .map((id) => byId.get(id))
-      .filter((task): task is BoardTask => task !== undefined);
-  }
-
-  function flashHighlight(ids: readonly string[]) {
-    if (!ids.length) return;
+  function flash(ids: readonly string[]) {
+    if (disposed || !ids.length) return;
     const merged = Array.from(
       new Set([...deps.board.store.getState().highlightedIds, ...ids]),
     );
@@ -478,176 +316,22 @@ export function createAssistantController(deps: AssistantSessionDeps) {
     }, deps.highlightMs ?? 2400);
   }
 
-  /** 写操作完成后：记录批次撤销与短暂高亮。 */
-  function recordMutation(conversation: Conversation, ids: readonly string[]) {
-    if (disposed || !ids.length) return;
-    flashHighlight(ids);
-    if (!conversation.turnSnapshot) return;
-    for (const id of ids) conversation.turnTouched.add(id);
-    update(conversation, {
-      undoBatch: {
-        snapshot: conversation.turnSnapshot,
-        count: conversation.turnTouched.size,
-      },
-    });
+  /** 人在 Supervisor 页面上正看着的那段。 */
+  function shownTarget(): SessionTarget | null {
+    const path = deps.project.projects.workspace.getState().activePath;
+    const { activeSessionId, agentKey } =
+      deps.project.conversation.foreground.session.getState();
+    if (!path || !isHome(path) || !activeSessionId || !agentKey) return null;
+    return { workspacePath: path, agentKey, sessionId: activeSessionId };
   }
 
-  async function close(conversation: Conversation) {
-    conversation.stopWatch?.();
-    conversation.stopWatch = null;
-    conversation.turnSnapshot = null;
-    conversation.turnTouched = new Set();
-    conversation.calls.clear();
-    if (conversation !== main) conversations.delete(conversation);
-    const current = conversation.state.target;
-    update(conversation, {
-      target: null,
-      running: false,
-      error: "",
-      undoBatch: null,
-    });
-    if (!current) return;
-    deps.onSessionScope?.(false, current.sessionId);
-    if (deps.project.sessions.closePluginSession)
-      await deps.project.sessions.closePluginSession(current).catch(() => {});
-    else deps.project.conversation.cancel(current);
-  }
-
-  function watch(
-    conversation: Conversation,
-    target: SessionTarget & { readonly sessionId: string },
-  ) {
-    const recorded = { ...target, origin: conversation.origin };
-    const stopEvents = deps.project.sessions.watchEvents(target, (event) => {
-      if (event.type === "tool_call" || event.type === "tool_call_update") {
-        const title = [event.toolName, event.title].filter(Boolean).join(" ");
-        if (event.status === "completed" || event.status === "failed")
-          conversation.calls.delete(event.toolCallId);
-        else if (title) conversation.calls.set(event.toolCallId, title);
-      }
-      deps.onEvent?.(event, recorded);
-    });
-    const stopTurns = deps.project.sessions.watchTurns(target, (event) => {
-      if (event.type === "started") {
-        conversation.turnSnapshot = deps.board.store.getState().tasks;
-        conversation.turnTouched = new Set();
-        update(conversation, { running: true, error: "" });
-        return;
-      }
-      conversation.calls.clear();
-      update(conversation, { running: false });
-      if (conversation.turnTouched.size === 0) conversation.turnSnapshot = null;
-      if (conversation.onEnded) conversation.onEnded(event);
-      else release(conversation);
-    });
-    conversation.stopWatch = () => {
-      stopEvents();
-      stopTurns();
-    };
-  }
-
-  async function connect(
-    conversation: Conversation,
-    saved?: SavedConversation,
-  ): Promise<SessionTarget & { readonly sessionId: string }> {
-    const existing = conversation.state.target;
-    if (existing) return existing;
-    const workspacePath =
-      saved?.workspacePath ??
-      resolveAssistantWorkspace(
-        deps.project,
-        conversation === main
-          ? deps.board.store.getState().filter
-          : { kind: "all" },
-      );
-    if (!workspacePath) throw new Error("请先打开至少一个项目");
-
-    update(conversation, { starting: true, error: "" });
-    deps.onSessionScope?.(true);
-    try {
-      const bound = await sharedTools();
-      const opened = await deps.project.sessions.openPluginSession({
-        workspacePath,
-        cwd: workspacePath,
-        title: "Supervisor",
-        ephemeral: true,
-        ...(conversation.agentId ? { agentId: conversation.agentId } : {}),
-        ...(saved ? { resumeSessionId: saved.sessionId } : {}),
-        tools: (agent) => {
-          const mcp = agent?.agentCapabilities.mcpCapabilities;
-          if (
-            typeof mcp === "object" &&
-            mcp !== null &&
-            "http" in mcp &&
-            mcp.http === false
-          )
-            return [];
-          return bound ? [bound.server] : [];
-        },
-      });
-      const sessionId = opened.sessionId;
-      if (!sessionId) throw new Error("没有建立 Supervisor 的对话");
-      const target = { ...opened, sessionId };
-      deps.onSessionScope?.(true, sessionId);
-      watch(conversation, target);
-      update(conversation, { target, starting: false });
-      return target;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      update(conversation, { starting: false, error: message });
-      throw error;
-    } finally {
-      deps.onSessionScope?.(false);
-    }
-  }
-
-  function post(
-    conversation: Conversation,
-    target: SessionTarget,
-    text: string,
-    display?: MessageDisplay,
-  ) {
-    // 捕获发送前快照，避免首个工具调用早于 started 事件到达。
-    conversation.turnSnapshot = deps.board.store.getState().tasks;
-    conversation.turnTouched = new Set();
-    const isSent = display
-      ? deps.project.conversation.send(target, text, undefined, { display })
-      : deps.project.conversation.send(target, text);
-    if (!isSent) throw new Error("消息没有发出，请重试");
-  }
-
-  async function sendTo(
-    conversation: Conversation,
-    text: string,
-  ): Promise<void> {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const isFirst = conversation === main && !conversation.state.target;
-    const selectedTasks = conversation === main ? resolveSelectedTasks() : [];
-    const target = await connect(conversation);
-    const message = isFirst
-      ? buildAssistantFirstMessage(
-          trimmed,
-          deps.board.store.getState().filter,
-          projectName,
-          selectedTasks,
-        )
-      : selectedTasks.length > 0
-        ? buildScopedFollowupMessage(trimmed, selectedTasks, projectName)
-        : { text: trimmed, display: undefined };
-    post(conversation, target, message.text, message.display);
-  }
-
-  const findOpen = (sessionId: string) =>
-    [...conversations].find(
-      ({ state }) => state.target?.sessionId === sessionId,
-    );
-
-  async function tell(text: string, sessionId?: string): Promise<boolean> {
-    const conversation = sessionId ? findOpen(sessionId) : main;
-    if (!conversation?.state.target) return false;
-    await sendTo(conversation, text);
-    return true;
+  /** 替人在一段对话里说一句；不指定时是页面上正看着的那段。没有开着时不发，返回 false。 */
+  function tell(text: string, sessionId?: string): Promise<boolean> {
+    const target = sessionId
+      ? conversations.get(sessionId)?.target
+      : shownTarget();
+    if (!target || !text.trim()) return Promise.resolve(false);
+    return Promise.resolve(deps.project.conversation.send(target, text));
   }
 
   function lastReply(target: SessionTarget): string {
@@ -662,10 +346,20 @@ export function createAssistantController(deps: AssistantSessionDeps) {
     return last?.kind === "assistant" ? last.text.trim() : "";
   }
 
-  /** 另开一段对话做完一件事，返回最后的回复。 */
+  /** 在 Supervisor 的目录里另开一段对话做完一件事，返回最后的回复。 */
   async function run(request: ConversationRequest): Promise<string> {
-    const conversation = createConversation(request);
-    conversations.add(conversation);
+    if (!home) throw new Error("Supervisor 当前不可用");
+    const opened = await deps.project.sessions.openPluginSession({
+      workspacePath: home,
+      cwd: home,
+      title: request.origin.title,
+      agentId: request.agentId,
+    });
+    const { sessionId } = opened;
+    if (!sessionId) throw new Error("没有建立 Supervisor 的对话");
+    const target = { ...opened, sessionId };
+    const conversation = track(target);
+    conversation.origin = request.origin;
     try {
       const ended = new Promise<string>((resolve) => {
         conversation.onEnded = (event) =>
@@ -677,17 +371,19 @@ export function createAssistantController(deps: AssistantSessionDeps) {
                 : event.error || "Agent 没有做完",
           );
       });
-      const target = await connect(conversation);
       await request.onOpened(target);
+      await deps.project.sessions.pluginSessionReady(target);
       const message = buildAssistantFirstMessage(
         request.text,
-        { kind: "all" },
-        projectName,
-        [],
         new Date(),
         request.note,
       );
-      post(conversation, target, message.text, message.display);
+      if (
+        !deps.project.conversation.send(target, message.text, undefined, {
+          display: message.display,
+        })
+      )
+        throw new Error("消息没有发出，请重试");
       const failure = await ended;
       if (failure) throw new Error(failure);
       const reply = lastReply(target);
@@ -695,75 +391,32 @@ export function createAssistantController(deps: AssistantSessionDeps) {
       return reply;
     } finally {
       conversation.onEnded = undefined;
-      release(conversation);
     }
-  }
-
-  /** 在对话区打开一次自动运行；已经关掉的按会话记录恢复。 */
-  async function open(saved: SavedConversation): Promise<void> {
-    const existing = findOpen(saved.sessionId);
-    if (existing) return show(existing);
-    const conversation = createConversation(saved);
-    conversations.add(conversation);
-    show(conversation);
-    await connect(conversation, saved);
-    release(conversation);
-  }
-
-  /** 换了 Agent：它的会话都断了，人的对话重新开始，没跑完的自动运行记为没做成。 */
-  async function restart() {
-    show(main);
-    for (const conversation of [...conversations]) {
-      const { target } = conversation.state;
-      if (conversation === main || !target) continue;
-      if (deps.project.sessions.readLiveSession?.(target)?.isAgentRunning)
-        continue;
-      conversation.onEnded?.({
-        type: "ended",
-        outcome: "failed",
-        stopReason: null,
-        error: "切换 Agent 时中断",
-      });
-      update(conversation, { running: false });
-      release(conversation);
-    }
-    await close(main);
-  }
-
-  async function undoLastBatch(): Promise<void> {
-    const conversation = shown;
-    const batch = conversation.state.undoBatch;
-    if (!batch) return;
-    await deps.board.restore(batch.snapshot);
-    const target = targetOf(conversation);
-    if (target) deps.onUndone?.(batch.count, target);
-    conversation.turnSnapshot = null;
-    conversation.turnTouched = new Set();
-    update(conversation, { undoBatch: null });
   }
 
   return {
-    store,
-    send: (text: string) => sendTo(shown, text),
+    provider,
+    /** 这个会话在 Supervisor 的目录里（看板不再给它单任务工具）。 */
+    isSupervisorSession: (session: { readonly workspacePath: string }) =>
+      isHome(session.workspacePath),
+    /** 接上 Supervisor 的工作目录；返回断开函数。 */
+    attach(path: string): () => void {
+      home = path;
+      const stopPreamble = deps.project.sessions.registerPreamble((target) =>
+        isHome(target.workspacePath) ? assistantPreamble() : undefined,
+      );
+      return () => {
+        stopPreamble();
+        if (home === path) home = null;
+        for (const sessionId of [...conversations.keys()]) untrack(sessionId);
+      };
+    },
     tell,
     run,
-    open,
-    /** 从自动运行回到人平时用的那段。 */
-    back: () => show(main),
-    /** 开始一段新对话。 */
-    reset: () => close(main),
-    restart,
-    undoLastBatch,
-    saveQuickAction,
-    removeQuickAction,
-    resetQuickActions,
-    setSelectedTaskIds,
-    toggleSelectedTask,
-    clearSelectedTasks,
     dispose: () => {
       disposed = true;
       if (highlightTimer) clearTimeout(highlightTimer);
-      for (const conversation of [...conversations]) void close(conversation);
+      for (const sessionId of [...conversations.keys()]) untrack(sessionId);
       void tools?.then(({ release: free }) => free()).catch(() => {});
     },
   };

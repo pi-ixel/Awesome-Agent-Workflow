@@ -608,27 +608,28 @@ export interface FollowUpState {
   readonly highlighted: string | null;
   /** 正在写回复的那一条；卡片换了分组或打开详情时接着写。 */
   readonly replying: string | null;
-  readonly isChatOpen: boolean;
-  readonly chatWidth?: number;
+  /** 右侧面板（简报、跟进项、定时任务、账本）开着没有，和它的宽度。 */
+  readonly isPanelOpen: boolean;
+  readonly panelWidth?: number;
   /** 上次开始看简报的时间，保存下来。 */
   readonly seenAt?: number;
   /** 这次看简报从什么时候算起：只列这之后替人定的和做完的。 */
   readonly since: number;
 }
 
-/** 读出对话面板的展开和宽度；没有或读不懂时用默认。 */
+/** 读出右侧面板的展开和宽度；没有或读不懂时用默认。 */
 export function parseSupervisorView(
   raw: string | null,
-): Partial<Pick<FollowUpState, "isChatOpen" | "chatWidth" | "seenAt">> {
+): Partial<Pick<FollowUpState, "isPanelOpen" | "panelWidth" | "seenAt">> {
   try {
     const value: unknown = raw ? JSON.parse(raw) : null;
     if (!isRecord(value)) return {};
     return {
-      ...(typeof value.isChatOpen === "boolean"
-        ? { isChatOpen: value.isChatOpen }
+      ...(typeof value.isPanelOpen === "boolean"
+        ? { isPanelOpen: value.isPanelOpen }
         : {}),
-      ...(time(value.chatWidth) > 0
-        ? { chatWidth: time(value.chatWidth) }
+      ...(time(value.panelWidth) > 0
+        ? { panelWidth: time(value.panelWidth) }
         : {}),
       ...(time(value.seenAt) > 0 ? { seenAt: time(value.seenAt) } : {}),
     };
@@ -677,7 +678,7 @@ export function createFollowUpStore(deps: FollowUpStoreDeps) {
     loadError,
     highlighted: null,
     replying: null,
-    isChatOpen: true,
+    isPanelOpen: true,
     since: 0,
   }));
   let queue: Promise<unknown> = Promise.resolve();

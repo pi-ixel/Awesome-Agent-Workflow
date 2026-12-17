@@ -359,23 +359,9 @@ export function createRecorder(deps: {
     if (status !== "started") watching.delete(key);
   }
 
-  /** 人撤销了 Supervisor 这一轮对看板的改动。 */
-  const noteUndone = (count: number, target: ConversationTarget) =>
-    void ledger
-      .create({
-        by: "user",
-        source: "tool",
-        title: `撤销 ${count} 项任务的改动`,
-        status: "done",
-        isAction: true,
-        trigger: triggerOf(target),
-      })
-      .catch(() => undefined);
-
   return {
     record,
     observe,
-    noteUndone,
     triggerOf,
     userMessages,
     isUnattended,

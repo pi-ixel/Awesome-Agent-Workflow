@@ -54,6 +54,8 @@ function setupChat() {
     },
     sessions: {
       openPluginSession: opened,
+      pluginSessionReady: () => Promise.resolve(),
+      registerPreamble: () => () => {},
       closePluginSession: ({ sessionId }: { sessionId: string }) => {
         closed.push(sessionId);
         return Promise.resolve();
@@ -102,10 +104,28 @@ function setupChat() {
       return Promise.resolve("");
     },
   });
+  assistant.attach(web);
   return {
     assistant,
     opened,
     closed,
+    /** Supervisor 目录里打开了一段会话；返回关掉它的函数。 */
+    own: async (sessionId: string) => {
+      if (!live.has(sessionId))
+        live.set(sessionId, { items: [], isAgentRunning: false });
+      let dispose: () => Promise<void> = () => Promise.resolve();
+      await assistant.provider({
+        workspacePath: web,
+        agentKey: "any",
+        agentId: "any",
+        sessionId,
+        agent: null,
+        onDispose: (listener) => {
+          dispose = () => listener();
+        },
+      });
+      return () => dispose();
+    },
     callers,
     call: (name: string) => call(name, {}),
     said: (id: string) => live.get(id)!.items,
@@ -133,24 +153,22 @@ function setupChat() {
 }
 
 describe("对话", () => {
-  it("自动运行另开一段，收回最后的回复后关掉，人的对话不受影响", async () => {
+  it("自动运行在 Supervisor 的目录里另开一段，收回最后的回复，人的对话不受影响", async () => {
     const test = setupChat();
-    await test.assistant.send("在忙什么");
+    await test.own("h");
     const result = test.run();
     await settle();
-    expect(test.opened).toHaveBeenCalledTimes(2);
-    expect(test.said("s-2")[0]!.text).toContain("用户现在不在");
-    expect(test.assistant.store.getState()).toMatchObject({
-      origin: null,
-      target: { sessionId: "s-1" },
-    });
-    test.reply("s-2", "### 今日进展");
+    expect(test.opened).toHaveBeenCalledTimes(1);
+    expect(test.opened).toHaveBeenCalledWith(
+      expect.objectContaining({ workspacePath: web, title: "写日报" }),
+    );
+    expect(test.said("s-1")[0]!.text).toContain("用户现在不在");
+    test.reply("s-1", "### 今日进展");
     expect(await result).toBe("### 今日进展");
-    expect(test.closed).toEqual(["s-2"]);
-    expect(test.said("s-1")).toHaveLength(1);
+    expect(test.said("h")).toHaveLength(0);
   });
 
-  it("出错、被停止、没写结果和换 Agent 都说明原因", async () => {
+  it("出错、被停止、没写结果和会话被关都说明原因", async () => {
     const test = setupChat();
     const failed = test.run();
     await settle();
@@ -164,45 +182,20 @@ describe("对话", () => {
     await settle();
     test.end("s-3", ended("completed"));
     await expect(empty).rejects.toThrow("没有写出结果");
-    const switched = test.run();
+    const closed = test.run();
     await settle();
-    test.die("s-4");
-    await test.assistant.restart();
-    await expect(switched).rejects.toThrow("切换 Agent");
-  });
-
-  it("打开某次运行接着说，返回后回到自己的对话", async () => {
-    const test = setupChat();
-    await test.assistant.send("在忙什么");
-    test.reply("s-1", "没什么");
-    const saved = {
-      workspacePath: web,
-      agentKey: "any",
-      sessionId: "s-9",
-      agentId: "any",
-      origin,
-    };
-    await test.assistant.open(saved);
-    expect(test.opened).toHaveBeenLastCalledWith(
-      expect.objectContaining({ resumeSessionId: "s-9", agentId: "any" }),
-    );
-    expect(test.assistant.store.getState().origin?.title).toBe("写日报");
-    await test.assistant.send("精简一点");
-    expect(test.said("s-9")[0]!.text).toBe("精简一点");
-    // 还在回复时返回，等它说完再关。
-    test.assistant.back();
-    expect(test.assistant.store.getState().target?.sessionId).toBe("s-1");
-    expect(test.closed).toEqual([]);
-    test.reply("s-9", "好");
-    expect(test.closed).toEqual(["s-9"]);
+    const dispose = await test.own("s-4");
+    await dispose();
+    await expect(closed).rejects.toThrow("会话已关闭");
   });
 
   it("共用连接的 Agent：按正在执行工具的那段对话记，不看是谁的连接", async () => {
     const test = setupChat();
-    await test.assistant.send("在忙什么");
+    await test.own("h");
+    await test.assistant.tell("在忙什么", "h");
     void test.run().catch(() => {});
     await settle();
-    test.emit("s-1", {
+    test.emit("h", {
       type: "tool_call",
       toolCallId: "1",
       title: "aaw-task-board_board_move_task",
@@ -211,9 +204,9 @@ describe("对话", () => {
     await test.call("board_move_task");
     // 两段都在跑又认不出时，按没人在场的那段算。
     await test.call("session_find");
-    test.reply("s-1", "好");
+    test.reply("h", "好");
     await test.call("session_find");
-    expect(test.callers).toEqual(["s-1", "写日报", "写日报"]);
+    expect(test.callers).toEqual(["h", "写日报", "写日报"]);
   });
 });
 

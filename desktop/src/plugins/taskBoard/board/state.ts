@@ -73,9 +73,6 @@ export interface BoardState {
   readonly view: BoardViewMode;
   readonly calendarMode: CalendarMode;
   readonly timelineScale: TimelineScale;
-  /** Supervisor 对话抽屉是否展开及宽度（像素）。 */
-  readonly assistantOpen: boolean;
-  readonly assistantWidth?: number;
   /** Supervisor 最近修改的任务 ID（短暂高亮提示，不落盘）。 */
   readonly highlightedIds: readonly string[];
   /** 待办关联的跟进项（由 Supervisor 提供，不落盘）。 */
@@ -88,7 +85,7 @@ export type BoardViewMode = "board" | "calendar" | "timeline";
 export type CalendarMode = "month" | "week";
 export type TimelineScale = "day" | "week";
 
-/** 看板外观偏好：收起的列、列宽、视图与对话抽屉状态。 */
+/** 看板外观偏好：收起的列、列宽与视图。 */
 export type BoardView = Pick<
   BoardState,
   | "collapsed"
@@ -96,15 +93,7 @@ export type BoardView = Pick<
   | "view"
   | "calendarMode"
   | "timelineScale"
-  | "assistantOpen"
-  | "assistantWidth"
 >;
-
-export const assistantWidthBounds = {
-  default: 380,
-  min: 300,
-  max: 640,
-} as const;
 
 export const defaultView: BoardView = {
   collapsed: [],
@@ -112,8 +101,6 @@ export const defaultView: BoardView = {
   view: "board",
   calendarMode: "month",
   timelineScale: "day",
-  assistantOpen: false,
-  assistantWidth: undefined,
 };
 
 /** 列宽范围；卡片宽度另有上限，列拉宽时多排几张卡片而不是把卡片拉宽。 */
@@ -198,18 +185,6 @@ export function parseView(raw: string | null): BoardView {
             : [];
         }),
       ),
-      assistantOpen: value.assistantOpen === true,
-      assistantWidth:
-        typeof value.assistantWidth === "number" &&
-        Number.isFinite(value.assistantWidth)
-          ? Math.min(
-              assistantWidthBounds.max,
-              Math.max(
-                assistantWidthBounds.min,
-                Math.round(value.assistantWidth),
-              ),
-            )
-          : undefined,
     };
   } catch {
     return empty;
