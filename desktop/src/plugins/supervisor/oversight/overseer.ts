@@ -316,7 +316,12 @@ export function createOverseer(deps: {
     job = current;
     const at = followUps.now();
     save({ day: dayOf(at), used: usedToday(store.getState(), at) + 1 });
-    const timer = setTimeout(current.abort, timeoutMs);
+    // 到时间没看完：交给人，看的这段对话随之停下。
+    const timer = setTimeout(() => {
+      void engine
+        .handOver(item.id, "", { failure: "没能及时看完" })
+        .finally(current.abort);
+    }, timeoutMs);
     const isOpen = () =>
       !disposed &&
       !deps.isExiting() &&
@@ -362,6 +367,9 @@ export function createOverseer(deps: {
           (a, b) => (a.trace.at(-1)?.at ?? 0) - (b.trace.at(-1)?.at ?? 0),
         )[0];
         if (!next?.pendingLook) return;
+        // 开始看了就按这一次自己的时限算，不再用排队时的。
+        clearTimeout(deadlines.get(next.id));
+        deadlines.delete(next.id);
         await look(next, next.pendingLook);
       }
     } finally {
@@ -383,12 +391,13 @@ export function createOverseer(deps: {
       job.abort();
     for (const id of waiting) {
       if (!isOn) void engine.handOver(id, "");
-      else if (!deadlines.has(id))
+      // 正在看的有自己的时限；排着队的要等前面的一个个看完，按排在第几个给时间。
+      else if (!deadlines.has(id) && id !== job?.itemId)
         deadlines.set(
           id,
           setTimeout(
             () => void engine.handOver(id, "", { failure: "没能及时看完" }),
-            timeoutMs,
+            timeoutMs * (waiting.size + 1),
           ),
         );
     }

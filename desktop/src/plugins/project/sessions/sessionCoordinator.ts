@@ -3717,6 +3717,9 @@ export function createSessionCoordinator({
     };
   }
 
+  /** Agent 自己守得住的只读模式；没有就不分副本去问，免得改到项目里的文件。 */
+  const readOnlyModes: readonly string[] = ["plan", "read-only"];
+
   /** 副本里只放行读取类的工具；种类不明的也不放行。 */
   const copyToolKinds: ReadonlySet<string> = new Set([
     "read",
@@ -3803,9 +3806,18 @@ export function createSessionCoordinator({
         directory.excludeSessions([copy], true);
         onCopied?.(copy);
         if (!current()) throw new Error("已停止提问");
-        // 有只读模式时先切过去，让 Agent 自己也守住。
-        if (session.modes?.availableModes.some(({ id }) => id === "plan"))
-          await session.setMode("plan", { timeoutMs: 10_000 }).catch(() => {});
+        // 先切到 Agent 自己的只读模式：自动放行的改动在事件到达前就可能落盘，事后拦不住。
+        const readOnly = readOnlyModes.find((mode) =>
+          session.modes?.availableModes.some(({ id }) => id === mode),
+        );
+        if (!readOnly) throw new Error("当前 Agent 没有只读模式，不能向副本提问");
+        await session
+          .setMode(readOnly, { timeoutMs: 10_000 })
+          .catch((error: unknown) => {
+            throw new Error("没能切到只读模式，不能向副本提问", {
+              cause: error,
+            });
+          });
         let reply = "";
         const stopEvents = session.onEvent((event) => {
           if (event.type === "agent_message_chunk") reply += event.text;

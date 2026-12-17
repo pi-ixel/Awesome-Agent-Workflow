@@ -297,6 +297,25 @@ describe("不吵、不乱花", () => {
     await expect(test.decide("continue", "晚了")).rejects.toThrow("不用你决定");
   });
 
+  it("排着队的从开始看算时限，不会还没看完就被交出去", async () => {
+    const test = createHarness({ oversight: on(), lookTimeoutMs: 200 });
+    const first = await test.begin("甲");
+    const second = await test.begin("乙", api);
+    test.emit("s-1", ended("completed"));
+    test.emit("s-2", ended("completed"));
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    test.looks[0]!.finish("甲可以验收");
+    await settle();
+    expect(test.looks).toHaveLength(2);
+    // 乙从排队起已过了 200ms，看乙的这一次仍在。
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(test.needsUser).not.toContain(second);
+    expect(test.lookCancelled).not.toContain("look-2");
+    expect(test.item(second).pendingLook).toBe("stopped");
+    expect(test.item(first).status).toBe("review");
+  });
+
   it("一次只看一条，其余排队", async () => {
     const test = createHarness({ oversight: on() });
     await test.begin("甲");
@@ -522,6 +541,32 @@ describe("替你定（迭代 4）", () => {
       text: "纠正 Supervisor 的回答：叫 rate",
       isIntervention: true,
     });
+  });
+
+  it("做完了又纠正回答：接着做，待办跟着回到进行中", async () => {
+    const test = createHarness({ oversight: on(), stance: "routine" });
+    const id = await test.begin("加折扣");
+    await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
+    test.emit("s-1", ended("completed"));
+    await settle();
+    await test.decide("continue", "叫 discountRate", undefined, {
+      category: "变量命名",
+    });
+    test.looks[0]!.finish("好");
+    await settle();
+    test.emit("s-1", ended("completed"));
+    await settle();
+    await test.decide("ask_user", "可以验收");
+    test.looks[1]!.finish("好");
+    await settle();
+    await test.engine.complete(id);
+    await settle();
+    expect(test.item(id).status).toBe("done");
+    const [decision] = test.item(id).decisions!;
+    await test.engine.correct(id, decision!.id, "叫 rate");
+    await settle();
+    expect(test.item(id).status).toBe("running");
+    expect(test.reopened).toEqual([id]);
   });
 });
 

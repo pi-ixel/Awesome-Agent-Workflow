@@ -167,6 +167,8 @@ export function fakeWorkflows() {
 export function createHarness(
   options: {
     readonly saved?: string | null;
+    /** 同一次运行里重新装上，见 createFollowUpStore。 */
+    readonly reloaded?: { readonly isLive: (item: FollowUp) => boolean };
     readonly write?: (raw: string) => Promise<void>;
     readonly sessions?: readonly SessionSearchHit[];
     readonly hasUsage?: boolean;
@@ -198,6 +200,7 @@ export function createHarness(
   const sent: { readonly sessionId: string; readonly text: string }[] = [];
   const cancelled: string[] = [];
   const needsUser: string[] = [];
+  const reopened: string[] = [];
   /** 人处理 Supervisor 交来的事后标的结果。 */
   const handled: (readonly [string, string])[] = [];
   const readSessions: string[] = [];
@@ -327,6 +330,7 @@ export function createHarness(
 
   const followUps = createFollowUpStore({
     read: () => saved,
+    ...(options.reloaded ? { reloaded: options.reloaded } : {}),
     ...(options.now ? { now: options.now } : {}),
     write: async (data) => {
       const raw = JSON.stringify(data);
@@ -381,6 +385,10 @@ export function createHarness(
     agentId: () => "agent",
     isExiting: () => flags.isExiting,
     onNeedsUser: (item) => needsUser.push(item.id),
+    onReopened: (item) => {
+      reopened.push(item.id);
+      return Promise.resolve();
+    },
     onHandled: (recordId, outcome) => handled.push([recordId, outcome]),
     wantsLook: (item) => oversight.overseer?.wants(item) ?? false,
     settleMs: 5,
@@ -553,6 +561,7 @@ export function createHarness(
     sent,
     cancelled,
     needsUser,
+    reopened,
     readSessions,
     flags,
     emit,

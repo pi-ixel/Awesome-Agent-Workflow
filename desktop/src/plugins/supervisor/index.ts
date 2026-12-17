@@ -80,6 +80,9 @@ const viewKey = "aaw-desktop/supervisor-view.v1";
 const section = "supervisor";
 const highlightMs = 2400;
 
+/** 本次运行里装过 Supervisor 的宿主。 */
+const loadedHosts = new WeakSet<object>();
+
 const recordPages = 5;
 const recordPageTurns = 10;
 
@@ -125,9 +128,29 @@ export function apply(ctx: Context) {
     const { error } = nativeConfigurationStatus.getState();
     if (error) throw new Error(error);
   };
+  // 同一个宿主上第二次装上，是在设置里关掉又打开了：会话没有跟着停。
+  const reloaded = loadedHosts.has(host)
+    ? {
+        isLive: (item: FollowUp) => {
+          if (item.run) return true;
+          const session = item.session;
+          if (!session) return false;
+          return Object.values(
+            project.sessions.activity.getState().entries,
+          ).some(
+            (entry) =>
+              entry.sessionId === session.sessionId &&
+              entry.agentKey === session.agentKey &&
+              (entry.status === "running" || entry.status === "waiting"),
+          );
+        },
+      }
+    : undefined;
+  loadedHosts.add(host);
   const followUps = createFollowUpStore({
     read: () => readSaved(storageKey),
     write: (data) => save(storageKey, JSON.stringify(data)),
+    reloaded,
   });
   const { store } = followUps;
 

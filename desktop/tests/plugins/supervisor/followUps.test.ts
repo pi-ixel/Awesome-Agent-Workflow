@@ -396,6 +396,29 @@ it("D3 不同项目互不等待", async () => {
 
 // ---- 保存与恢复 ----
 
+it("E1b 设置里关掉又打开：还在跑的接着跟，停下了的标成中断", async () => {
+  const before = createHarness();
+  const live = await before.begin("还在跑");
+  const gone = await before.begin("已停下", api);
+  before.engine.dispose();
+
+  const after = createHarness({
+    saved: before.saved(),
+    reloaded: { isLive: (item) => item.id === live },
+  });
+  await settle();
+  expect(after.item(live).status).toBe("running");
+  expect(after.item(gone)).toMatchObject({
+    status: "paused",
+    isInterrupted: true,
+  });
+  expect(traceOf(after.item(gone))).toContain("Supervisor 关闭期间");
+  // 接着跟：这一轮结束就转成待验收。
+  after.emit("s-1", ended("completed"));
+  await settle();
+  expect(after.item(live).status).toBe("review");
+});
+
 it("E1 运行中退出再打开：已中断，不自动派发，排队的也不开始", async () => {
   const before = createHarness();
   const first = await before.begin("第一件");

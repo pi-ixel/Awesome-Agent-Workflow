@@ -1072,6 +1072,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     const text = input.trim();
     if (!text) throw new Error("请先写内容");
     let decision: Decision | undefined;
+    let wasDone = false;
     await dispatchIfRunning(id, (item, items) => {
       const found = item.decisions?.find((other) => other.id === decisionId);
       if (found?.kind !== "answer" || found.outcome)
@@ -1083,6 +1084,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       const said = entry("user", `纠正 Supervisor 的回答：${text}`, true);
       if (!canReply(item) && item.status !== "done")
         return [{ ...handedBack, decisions, pendingReply: text }, said];
+      wasDone = item.status === "done";
       nudges.set(id, { text, by: "user" });
       const [patch] = admit(item, items, true, "继续");
       return [
@@ -1097,6 +1099,9 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       ];
     });
     if (decision) deps.onRevisited?.(decision, "corrected");
+    // 做完了又接着改：待办跟着回到进行中，和撤回一样。
+    const reopened = wasDone ? get(id) : undefined;
+    if (reopened) await deps.onReopened?.(reopened).catch(() => {});
   }
 
   /** 会话停着时回它一句，接着做；不算接手，Supervisor 照常跟进。 */

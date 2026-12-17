@@ -20,6 +20,8 @@ const configurationKeys = new Set([
   "aaw-desktop/supervisor-permissions.v1",
   "aaw-desktop/supervisor-oversight.v1",
   "aaw-desktop/supervisor-review.v1",
+  "aaw-desktop/supervisor-copies.v1",
+  "aaw-desktop/supervisor-view.v1",
   "aaw-desktop/experiments.v1",
   "aaw-desktop/skill-packages.v1",
   // 工坊的两项设置（自定义项目根目录 + 每个工具项目最后用的那条会话）。

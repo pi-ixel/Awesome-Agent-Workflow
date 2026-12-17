@@ -551,7 +551,7 @@ export function parseFollowUps(raw: string | null): readonly FollowUp[] {
 }
 
 /** 上次退出时还在运行的（已经停下等你回答的不算）：会话已经中断，等人决定继续还是放弃，不自动重新派发。 */
-function interrupt(item: FollowUp, at: number): FollowUp {
+function interrupt(item: FollowUp, at: number, cause: string): FollowUp {
   if (
     item.status !== "running" &&
     !(
@@ -579,7 +579,7 @@ function interrupt(item: FollowUp, at: number): FollowUp {
       {
         at,
         kind: "system",
-        text: `应用退出，${item.run ? "工作流" : "会话"}中断`,
+        text: `${cause}，${item.run ? "工作流" : "会话"}中断`,
       },
     ],
   };
@@ -641,6 +641,11 @@ export interface FollowUpStoreDeps {
   readonly read: () => string | null;
   readonly write: (data: FollowUpData) => Promise<void>;
   readonly now?: () => number;
+  /**
+   * 同一次运行里重新装上（在设置里关掉又打开）：还在跑的不算中断，接着跟；
+   * 不传时按应用刚启动处理。
+   */
+  readonly reloaded?: { readonly isLive: (item: FollowUp) => boolean };
 }
 
 type Change = (items: readonly FollowUp[]) => readonly FollowUp[];
@@ -652,7 +657,12 @@ export function createFollowUpStore(deps: FollowUpStoreDeps) {
   let hasInterrupted = false;
   try {
     const saved = parseFollowUps(deps.read());
-    items = saved.map((item) => interrupt(item, now()));
+    const { reloaded } = deps;
+    items = saved.map((item) =>
+      reloaded?.isLive(item)
+        ? item
+        : interrupt(item, now(), reloaded ? "Supervisor 关闭期间" : "应用退出"),
+    );
     hasInterrupted = items.some((item, index) => item !== saved[index]);
   } catch (error) {
     loadError = error instanceof Error ? error.message : String(error);

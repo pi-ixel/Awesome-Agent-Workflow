@@ -898,7 +898,17 @@ describe("插件从会话分出新会话", () => {
           sessionCapabilities: { fork: {}, close: {} },
         },
       }));
-      peer.handlers.set("session/fork", () => ({ sessionId: "child" }));
+      peer.handlers.set("session/fork", () => ({
+        sessionId: "child",
+        modes: {
+          currentModeId: "build",
+          availableModes: [
+            { id: "build", name: "Build" },
+            { id: "plan", name: "Plan" },
+          ],
+        },
+      }));
+      peer.handlers.set("session/set_mode", () => ({}));
       if (load)
         peer.handlers.set("session/load", ({ params }) =>
           params?.sessionId === "child" ? load() : {},
@@ -1013,6 +1023,27 @@ describe("插件从会话分出新会话", () => {
       ).toEqual([]);
       expect(wasSeenRunning).toBe(false);
       expect([...projectFactory.sessions()]).toEqual([]);
+      // 先切到只读模式再问。
+      const sent = methods("child");
+      const switched = sent.findIndex((method) =>
+        /mode|config/.test(method ?? ""),
+      );
+      expect(switched).toBeGreaterThanOrEqual(0);
+      expect(switched).toBeLessThan(sent.indexOf("session/prompt"));
+    });
+
+    it("Agent 没有只读模式时不问，副本照样关掉", async () => {
+      onPrompt(() => ({ stopReason: "end_turn" }));
+      const create = vi.mocked(createAgentTransport).getMockImplementation()!;
+      vi.mocked(createAgentTransport).mockImplementation(async (...args) => {
+        const client = await create(...args);
+        const peer = peers.find((item) => item.client === client)!;
+        peer.handlers.set("session/fork", () => ({ sessionId: "child" }));
+        return client;
+      });
+      await expect(ask().answer).rejects.toThrow("没有只读模式");
+      expect(methods("child")).not.toContain("session/prompt");
+      expect(methods("child")).toContain("session/close");
     });
 
     it.each(["execute", "edit", "other"])(
