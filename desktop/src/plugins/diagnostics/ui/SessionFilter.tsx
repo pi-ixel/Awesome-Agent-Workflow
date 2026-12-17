@@ -14,7 +14,7 @@ export function SessionDot({ id }: { id: SessionSelection }) {
   return (
     <span
       aria-hidden
-      className="inline-block size-2 shrink-0 rounded-full bg-ink-mute"
+      className="inline-block size-2 shrink-0 rounded-pill bg-ink-mute"
       style={id ? { backgroundColor: `hsl(${hash % 360} 58% 49%)` } : undefined}
     />
   );
@@ -78,12 +78,12 @@ export function SessionFilter({
     <>
       <ActionButton
         tone="secondary"
-        className="gap-2 px-3 py-1.5 text-ui-sm"
+        className="max-w-48 truncate px-3 py-1.5 text-ui-sm"
         aria-haspopup="menu"
         aria-expanded={!!trigger}
         onClick={(e) => setTrigger(trigger ? null : e.currentTarget)}
       >
-        <span className="max-w-40 truncate">{label(selected)}</span>⌄
+        {label(selected)} ⌄
       </ActionButton>
       <ActionButton
         tone="secondary"
