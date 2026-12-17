@@ -932,7 +932,7 @@ describe("ProjectTree 工具项目归入普通「项目」分区与升级兼容/
     // 不抢占用户当前选中的项目焦点
     expect(useWorkspaceStore.getState().selectedPath).toBe("D:/dev/repo-1");
     expect(useWorkspaceStore.getState().activePath).toBe("D:/dev/repo-1");
-    // 8 个普通项目 + 2 个迁移工具项目共 10 个，谁也没被 RECENT_LIMIT=8 挤掉
+    // 8 个普通项目 + 2 个迁移工具项目共 10 个，谁也没被挤掉
     expect(useWorkspaceStore.getState().recentWorkspaces).toHaveLength(10);
 
     render(<ProjectTree />, { wrapper: fixture.Wrapper });

@@ -48,9 +48,6 @@ import type {
 } from "./types.ts";
 
 
-/** 最近打开列表上限。 */
-const RECENT_LIMIT = 8;
-
 /** localStorage 持久化键（带版本号，形状变更时升版本）。 */
 const STORAGE_KEY = "aaw-desktop/workspace/v1";
 
@@ -246,11 +243,13 @@ function registeredPath(recent: readonly WorkspaceEntry[], path: string): string
   return entry ? preferredPath(entry.path, path) : path;
 }
 
-/** 已有项目原位更新时间；只有新增项目置顶，避免切换时侧栏跳动。 */
+/**
+ * 已有项目原位更新时间；只有新增项目置顶，避免切换时侧栏跳动。
+ * 这份列表就是项目列表，不设上限：项目只在用户移除时消失。
+ */
 function withRecentEntry(
   recent: readonly WorkspaceEntry[],
   path: string,
-  configured?: WorkspaceSnapshot["projectFolders"],
   lastOpenedAt = new Date().toISOString(),
 ): readonly WorkspaceEntry[] {
   const key = pathKey(path);
@@ -261,9 +260,7 @@ function withRecentEntry(
         : entry,
     );
   }
-  return [{ path, lastOpenedAt }, ...recent].filter(
-    (entry, index) => index < RECENT_LIMIT || configured?.[pathKey(entry.path)],
-  );
+  return [{ path, lastOpenedAt }, ...recent];
 }
 
 function assertPrimaryAvailable(state: WorkspaceSnapshot, path: string, except?: string) {
@@ -291,7 +288,7 @@ function prepareRegistration(state: WorkspaceSnapshot, path: string, folders?: P
     apply: (current: WorkspaceSnapshot) => ({
       selectedPath: target,
       removedProjects: current.removedProjects.filter((entry) => pathKey(entry.path) !== pathKey(target)),
-      recentWorkspaces: withRecentEntry(current.recentWorkspaces, target, current.projectFolders, openedAt),
+      recentWorkspaces: withRecentEntry(current.recentWorkspaces, target, openedAt),
       ...(config && { projectFolders: { ...current.projectFolders, [pathKey(target)]: config } }),
     }),
   };
@@ -550,7 +547,6 @@ export function createWorkspaceStore(
         recentWorkspaces: withRecentEntry(
           state.recentWorkspaces,
           trimmed,
-          state.projectFolders,
         ),
       }));
       persistWorkspace();
@@ -576,7 +572,6 @@ export function createWorkspaceStore(
         recentWorkspaces: withRecentEntry(
           state.recentWorkspaces,
           opened,
-          state.projectFolders,
         ),
       }));
       persistWorkspace();
@@ -657,7 +652,7 @@ export function createWorkspaceStore(
         assertPrimaryAvailable(state,path,path);
         return {
           removedProjects: state.removedProjects.filter((entry) => pathKey(entry.path) !== key),
-          recentWorkspaces: withRecentEntry(state.recentWorkspaces, path, state.projectFolders, openedAt),
+          recentWorkspaces: withRecentEntry(state.recentWorkspaces, path, openedAt),
         };
       }, binding);
     },
