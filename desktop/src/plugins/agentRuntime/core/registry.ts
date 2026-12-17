@@ -181,14 +181,6 @@ export function createRuntime(): AgentRuntimeService {
       switches.set(++nextRevision, { provider, target, revision });
       return nextRevision;
     },
-    async checkHistory(id, sample) {
-      const candidate = switches.get(id);
-      if (!candidate) throw new Error("切换已失效");
-      if (!candidate.provider.checkHistory)
-        throw new Error("候选连接不支持历史核验");
-      await candidate.provider.checkHistory(candidate.revision, sample);
-      if (switches.get(id) !== candidate) throw new Error("切换已失效");
-    },
     async openCandidate(id, options) {
       const candidate = switches.get(id);
       if (!candidate?.target.openCandidate)

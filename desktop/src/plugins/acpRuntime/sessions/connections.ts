@@ -1,5 +1,3 @@
-import type { HistoryCheck } from "../../agentRuntime/types.ts";
-import { supportsRelatedDirectories } from "../../agentRuntime/service.ts";
 import type { AcpSessionPort } from "../types.ts";
 import type {
   AcpConnectionPort,
@@ -268,30 +266,6 @@ export class RuntimeConnections implements AcpProtocolResources {
     candidate.session = session;
     this.sessions.set(session, candidate.pool);
     return session;
-  }
-
-  /** 其他项目的代表会话仅用于抽查，核对后立即归还租约。 */
-  async checkHistory(revision: number, sample: HistoryCheck) {
-    const candidate = this.candidate;
-    if (candidate?.revision !== revision) throw new Error("切换已失效");
-    const session = await candidate.pool.acquireSession(this.sessionOptions(candidate.adapter, {
-      background: true,
-      requestTimeoutMs: 15_000,
-      onQuestion: () => Promise.resolve(null),
-      onPermissionRequest: () => Promise.resolve({ outcome: "cancelled" }),
-    }));
-    try {
-      await session.initialize({ timeoutMs: 15_000 });
-      if (!session.agentInfo?.agentCapabilities.loadSession)
-        throw new Error("该版本未声明恢复会话能力");
-      if (sample.additionalDirectories?.length && !supportsRelatedDirectories(session))
-        throw new Error("当前运行方式不支持隔离的关联目录");
-      await session.loadSession(sample.sessionId, sample.cwd);
-      if (session.sessionId !== sample.sessionId)
-        throw new Error("原会话身份不一致");
-    } finally {
-      await candidate.pool.release(session);
-    }
   }
 
   private async discardOrdinary(only?: AcpSessionPool) {

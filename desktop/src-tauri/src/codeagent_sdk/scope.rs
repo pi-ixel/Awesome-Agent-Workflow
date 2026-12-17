@@ -1014,6 +1014,33 @@ mod tests {
         );
     }
     #[test]
+    fn restored_workspace_requires_the_same_primary_and_exact_additional_roots() {
+        let primary = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let c = tempfile::tempdir().unwrap();
+        let mut s = session(primary.path());
+        let cwd = primary.path();
+        let (b, c) = (b.path(), c.path());
+        let valid = json!({"cwd":cwd,"additional_roots":[c,b]});
+        let broken = json!({"cwd":cwd,"additional_roots":null});
+        assert!(s.spec.check_roots(&broken).is_err());
+        s.spec.roots = vec![b.display().to_string(), c.display().to_string()];
+        s.spec.check().unwrap();
+        s.spec.check_roots(&valid).unwrap();
+        for invalid in [
+            json!({"cwd":b,"additional_roots":[b,c]}),
+            json!({"cwd":cwd,"directory":b,"additional_roots":[b,c]}),
+            json!({"cwd":cwd}),
+            json!({"cwd":cwd,"additional_roots":[b]}),
+            json!({"cwd":cwd,"additional_roots":[b,c,c]}),
+            json!({"cwd":cwd,"additional_roots":[b,cwd]}),
+        ] {
+            assert!(s.spec.check_roots(&invalid).is_err());
+        }
+        s.spec.roots[1] = b.display().to_string();
+        assert!(s.spec.check().is_err());
+    }
+    #[test]
     fn old_single_root_is_readable_but_known_workspace_cannot_disappear() {
         let root = tempfile::tempdir().unwrap();
         let mut s = session(root.path());

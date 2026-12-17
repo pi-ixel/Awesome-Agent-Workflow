@@ -22,6 +22,7 @@ import { withDeadline } from "../../../shared/asyncDeadline.ts";
 import {
   isRemoteProjectPath,
   parseRemoteProjectPath,
+  pathName,
   projectFolderPath,
 } from "../../../shared/panelPaths.ts";
 import type {
@@ -948,12 +949,13 @@ export function createSessionCoordinator({
     });
   }
 
-  async function checkSwitchHistory(
+  async function restoreCurrentSessionForSwitch(
     protocol: RuntimeResources,
     revision: number,
     adapter: AgentAdapter,
     runtimeId: string,
     assertCurrent: () => void,
+    report: AgentSwitchProgressListener,
   ) {
     const agentId = adapter.id;
     if (getAgents().selectedId !== agentId) return;
@@ -961,44 +963,6 @@ export function createSessionCoordinator({
     const current = activeRuntime;
     const currentId =
       current?.session.sessionId ?? current?.store.getState().activeSessionId;
-    const directoryOf = async (path: string, id: string, runtime?: SessionRuntime) => {
-      assertCurrent();
-      if (!isProjectSession(path, owner, id))
-        throw new Error("原会话归属待确认");
-      const cwd =
-        runtime?.cwd ??
-        sessionWorkingDirectory(path, owner, id) ??
-        (await resolveSessionCwd(path));
-      if (isRemoteProjectPath(path)) throw new Error("需要先核验远程工具授权");
-      return cwd;
-    };
-    const catalog = catalogStore.getState();
-    const samples = catalog.agentKey === owner ? Object.entries(catalog.sessionsByPath) : [];
-    for (const [path, entries] of samples) {
-      if (!protocol.checkHistory) break;
-      if (current && currentId && pathKey(current.workspacePath) === pathKey(path)) continue;
-      const entry = entries
-        .filter(
-          ({ id }) =>
-            !indexes.archive
-              .getState()
-              .archivedSessions.has(sessionArchiveKey(path, id, owner)),
-        )
-        .sort(
-          (a, b) =>
-            (Date.parse(b.updatedAt ?? "") || 0) -
-            (Date.parse(a.updatedAt ?? "") || 0),
-        )[0];
-      if (!entry) continue;
-      try {
-        await protocol.checkHistory(revision, {
-          cwd: await directoryOf(path, entry.id), sessionId: entry.id,
-          additionalDirectories: restoredDirectories(path, readRelatedProjects(path, owner, entry.id)),
-        });
-      } catch {
-        logger.warn("项目代表会话未通过切换预检，保留原记录，打开时重新核验");
-      }
-    }
     const checkFocus = () => {
       assertCurrent();
       if (activeRuntime !== current || current?.disposed ||
@@ -1009,7 +973,23 @@ export function createSessionCoordinator({
     if (!current || !currentId || current.agentKey !== owner) return;
     let prepared: SessionRuntime | null = null;
     try {
-      const cwd = await directoryOf(current.workspacePath, currentId, current);
+      const path = current.workspacePath;
+      const project = workspaceStore.getState().projectFolders?.[pathKey(path)];
+      const from = (current.session.runtimeId ?? "acp").toUpperCase();
+      const name = project?.name || pathName(path);
+      const scopeLabel = project?.relatedPaths.length ? "多目录" : "单目录";
+      report({
+        type: "stage",
+        stage: "history",
+        localContext: `${from} → ${runtimeId.toUpperCase()} · 项目 ${name}（${scopeLabel}） · 会话 …${currentId.slice(-8)}`,
+      });
+      if (!isProjectSession(path, owner, currentId))
+        throw new Error("原会话归属待确认");
+      if (isRemoteProjectPath(path)) throw new Error("需要先核验远程工具授权");
+      const cwd =
+        current.cwd ??
+        sessionWorkingDirectory(path, owner, currentId) ??
+        (await resolveSessionCwd(path));
       prepared = await prepareRuntime(current.workspacePath, owner, () => false, undefined, undefined, {
         cwd, historyId: currentId, handoff: { revision, runtimeId, adapter },
       });
@@ -1018,16 +998,26 @@ export function createSessionCoordinator({
       initializeRelatedScope(prepared, currentId);
       const scope = prepared.store.getState().relatedProjects;
       if (scope?.error) throw new Error(scope.error);
-      const verifyBeforeCommit=await restoreForSwitch(sessionFactory, current, prepared, currentId);
-      checkFocus();
-      const state = prepared.store.getState();
-      if (state.connectionFailure || state.agentCrashed || !protocol.has(prepared.session))
-        throw new Error("候选连接已中断");
-      return { runtime: prepared, id: currentId, verifyBeforeCommit };
+      // CodeAgent 管理原生历史。只需防止已有消息的会话被空回放替代。
+      const hadHistory = current.store.getState().items.some(
+        (item) => item.kind === "user" || item.kind === "assistant" || item.kind === "tool",
+      );
+      const candidate = prepared;
+      const verifyIdentity = await restoreForSwitch(sessionFactory, candidate, currentId, hadHistory);
+      const verifyBeforeCommit = () => {
+        checkFocus();
+        verifyIdentity();
+        const state = candidate.store.getState();
+        if (state.connectionFailure || state.agentCrashed || !protocol.has(candidate.session))
+          throw new Error("候选连接已中断");
+      };
+      verifyBeforeCommit();
+      return { runtime: candidate, id: currentId, verifyBeforeCommit };
     } catch (cause) {
       if (prepared) await discardSwitchSession(prepared);
       throw new Error(
-        "当前会话无法通过目标运行方式恢复，已保留原连接。" + String(cause),
+        "当前会话无法通过目标运行方式恢复，已保留原连接。" +
+          (cause instanceof Error ? cause.message : String(cause)),
         { cause },
       );
     }
@@ -1073,7 +1063,7 @@ export function createSessionCoordinator({
         queuePaused: true,
       });
     let revision: number | undefined;
-    let handoff: Awaited<ReturnType<typeof checkSwitchHistory>>;
+    let handoff: Awaited<ReturnType<typeof restoreCurrentSessionForSwitch>>;
     const revertStorage: Array<()=>Promise<void>>=[];
     try {
       // 明确指定运行方式时只准备目标，原方式尚未启动或已离线也能切换。
@@ -1159,8 +1149,9 @@ export function createSessionCoordinator({
         };
         checkIdle();
         if (protocol.selectedRuntime?.(agentId) !== targetRuntime.runtimeId) {
-          report({ type: "stage", stage: "history" });
-          handoff = await checkSwitchHistory(protocol, revision, target, targetRuntime.runtimeId, checkIdle);
+          handoff = await restoreCurrentSessionForSwitch(
+            protocol, revision, target, targetRuntime.runtimeId, checkIdle, report,
+          );
         }
         checkIdle();
       } else {

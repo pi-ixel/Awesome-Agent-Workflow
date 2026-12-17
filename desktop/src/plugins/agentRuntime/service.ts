@@ -24,7 +24,6 @@ import type {
   ConnectionTestResult,
 } from "../agents/types.ts";
 import type {
-  HistoryCheck,
   RuntimeResources,
   RuntimeSessionOptions,
   SessionPort,
@@ -65,7 +64,6 @@ export interface RuntimeProvider {
   readonly declarations: Declarations;
   readonly isDefault?: boolean;
   defaultFor?(agentId: string): boolean;
-  checkHistory?(revision: number, sample: HistoryCheck): Promise<void>;
   retireAgent?(agentId: string): Promise<void>;
   id: string;
   service: RuntimeService;

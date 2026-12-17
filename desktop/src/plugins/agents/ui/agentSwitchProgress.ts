@@ -51,6 +51,7 @@ export interface SwitchProgress {
   readonly error?: string;
   readonly cleanupError?: string;
   readonly failedStage?: Stage;
+  readonly localContext?: string;
   readonly selectedAgent?: string;
   readonly stopRequested?: number;
   readonly drafts?: DraftConflict;
@@ -97,6 +98,7 @@ export function createAgentSwitchProgress(
         if (previous?.stage === value.stage) return current;
         return {
           ...current,
+          localContext: value.localContext ?? current.localContext,
           steps: [
             ...current.steps.slice(0, -1),
             ...(previous ? [{ ...previous, endedAt: now }] : []),

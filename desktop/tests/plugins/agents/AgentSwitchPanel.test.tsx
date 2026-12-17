@@ -159,6 +159,12 @@ describe("Agent 切换进度", () => {
       switching = controller.start("new", afterRetry).catch(() => {});
     });
     act(() => {
+      calls[0]!.report?.({
+        type: "stage",
+        stage: "history",
+        localContext:
+          "ACP → SDK · 项目 private-project（多目录） · 会话 …11223344",
+      });
       calls[0]!.report?.({ type: "stage", stage: "commit" });
       calls[0]!.report?.({ type: "stopRequested", count: 2 });
       calls[0]!.report?.({ type: "failure", error: "token=secret-value" });
@@ -169,11 +175,15 @@ describe("Agent 切换进度", () => {
       await switching;
     });
     expect(screen.getByText("失败步骤：切换到目标 Agent")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "ACP → SDK · 项目 private-project（多目录） · 会话 …11223344",
+    );
     expect(screen.getByText(/已向 2 个会话发出停止请求/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "复制诊断信息" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
     expect(writeText.mock.calls[0]![0]).toContain("token=[已隐藏]");
     expect(writeText.mock.calls[0]![0]).not.toContain("secret-value");
+    expect(writeText.mock.calls[0]![0]).not.toMatch(/private-project|11223344/);
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     const confirm = screen.getByRole("dialog", { name: "重试切换 Agent 确认" });
     expect(calls).toHaveLength(1);

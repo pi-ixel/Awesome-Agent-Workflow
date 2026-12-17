@@ -32,7 +32,6 @@ export function apply(ctx: Context): void {
           "acp",
         probe: (adapter, paths, onStep) =>
           agents.testConnection(adapter.id, paths, onStep),
-        checkHistory: runtime.checkHistory,
         service: runtime.service,
         retireAgent: runtime.retireAgent,
       }),
