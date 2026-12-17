@@ -1582,8 +1582,10 @@ export function createSessionCoordinator({
       } else if (queuedPrompts > 0) {
         busyReason = `有排队消息（${queuedPrompts}）`;
       }
+      const sessionId = runtime.session.sessionId ?? state.activeSessionId;
       return {
-        sessionId: runtime.session.sessionId ?? state.activeSessionId,
+        sessionId,
+        sessionTitle: state.sessions.find((entry) => entry.id === sessionId)?.title,
         diagnosticScope: runtime.session.diagnosticScope,
         workspacePath: runtime.workspacePath,
         agentKey: state.agentKey,
