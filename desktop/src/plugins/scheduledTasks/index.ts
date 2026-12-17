@@ -119,8 +119,12 @@ export async function apply(ctx: Context) {
     registerExecutor(executor) {
       if (executors.has(executor.id)) throw new Error(`执行者重复登记：${executor.id}`);
       executors.set(executor.id, executor);
+      scheduler.store.setState({ executors: [...executors.keys()] });
       void scheduler.tick().catch(() => {});
-      return () => { executors.delete(executor.id); };
+      return () => {
+        executors.delete(executor.id);
+        scheduler.store.setState({ executors: [...executors.keys()] });
+      };
     },
     scheduleText,
     nextAt: (task) => task.enabled && !task.deleted

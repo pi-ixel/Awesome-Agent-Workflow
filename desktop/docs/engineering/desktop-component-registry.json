@@ -321,6 +321,21 @@
       "registerDocumentPaths/pathResolvers/\"documents-html-source\"/Icon → shared/ui/icons.tsx#FileIcon"
     ]
   },
+  "plugins/experiments/index.ts": {
+    "definitions": {
+      "布局与操纵": ["apply/settings/\"experiments\"/View"]
+    },
+    "targets": [
+      "apply/settings/\"experiments\"/Icon → shared/ui/icons.tsx#SparklesIcon",
+      "apply/settings/\"experiments\"/View → (inline)"
+    ]
+  },
+  "plugins/experiments/ui/ExperimentsSettings.tsx": {
+    "definitions": {
+      "布局与操纵": ["ExperimentsSettings"]
+    },
+    "targets": []
+  },
   "plugins/git/ui/GitDiffView.tsx": {
     "definitions": {
       "内容与专用绘制": ["GitDiffView"]

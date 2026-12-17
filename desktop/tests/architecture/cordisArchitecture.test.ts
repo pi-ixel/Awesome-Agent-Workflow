@@ -32,6 +32,7 @@ const plugins = [
   "remoteProject",
   "scheduledTasks",
   "taskBoard",
+  "experiments",
   "supervisor",
   "visual",
 ] as const;
@@ -593,6 +594,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
         (item) =>
           item !== "scheduledTasks" &&
           item !== "taskBoard" &&
+          item !== "experiments" &&
           item !== "supervisor",
       ))
         expect(context.get(name), name).toBeDefined();
@@ -674,6 +676,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "archive",
       "browser",
       "browser-data",
+      "experiments",
       "general",
       "remote-hosts",
       "scheduled-tasks",

@@ -44,6 +44,28 @@ for (const theme of ["warm", "dark"]) {
   });
 }
 
+test("没打开 Supervisor 时看板不显示它的对话和交给它的入口", async ({
+  page,
+}) => {
+  await page.goto(
+    "/tests/visual/taskBoardFixture.html?no-supervisor&assistant=1",
+  );
+  await expect(page.getByRole("region", { name: "进行中" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Supervisor", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByPlaceholder(/说一件要做的事/)).toHaveCount(0);
+  await page
+    .getByRole("region", { name: "进行中" })
+    .locator("[data-task-card]")
+    .first()
+    .click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "打开详情" })).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "交给 Supervisor" }),
+  ).toHaveCount(0);
+});
+
 test("拖动卡片换列并落在指定位置，键盘 Alt+方向键换列", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 760 });
   await page.goto("/tests/visual/taskBoardFixture.html");

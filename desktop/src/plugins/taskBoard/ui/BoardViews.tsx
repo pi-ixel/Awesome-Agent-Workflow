@@ -219,8 +219,8 @@ export function BoardWorkspace({
   project,
   dispatch,
   openSession,
-  assistant,
-  supervisor,
+  assistant: chat,
+  supervisor: actions,
 }: {
   readonly board: Board;
   readonly project: ProjectService;
@@ -244,7 +244,11 @@ export function BoardWorkspace({
     assistantWidth,
     highlightedIds,
     followUps,
+    hasSupervisor,
   } = useStore(board.store);
+  // Supervisor 没打开时，它的对话和「交给 Supervisor」都不显示。
+  const assistant = hasSupervisor ? chat : undefined;
+  const supervisor = hasSupervisor ? actions : undefined;
   const projects = useProjects(project);
   const lookup = useActivity(project);
   const today = useToday();

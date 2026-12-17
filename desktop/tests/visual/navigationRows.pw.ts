@@ -877,6 +877,7 @@ for (const deviceScaleFactor of [1, 1.25]) {
       await restore.evaluate(element => element.blur());
       for (const name of [
         ...switchCoverage["plugins/scheduledTasks/index.ts"].flat(),
+        ...switchCoverage["plugins/experiments/ui/ExperimentsSettings.tsx"].flat(),
         ...switchCoverage["plugins/browser/ui/settings.tsx"].flat(),
       ]) {
         await expectSameInk(name);

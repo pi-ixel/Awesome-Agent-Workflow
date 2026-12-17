@@ -25,6 +25,7 @@ flowchart TB
     remoteProject["remoteProject<br/>远程项目（SSH）"]
     scheduledTasks["scheduledTasks<br/>定时任务"]
     taskBoard["taskBoard<br/>任务看板"]
+    experiments["experiments<br/>实验性功能"]
     supervisor["supervisor<br/>Supervisor"]
     visual["visual<br/>讲解图"]
   end
@@ -41,6 +42,8 @@ flowchart TB
   taskBoard --> project
   taskBoard --> agents
   taskBoard --> workbench
+  experiments --> host
+  experiments --> workbench
   supervisor --> host
   supervisor --> project
   supervisor --> agents
@@ -187,5 +190,5 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agents,acpConnection,acpRuntime runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,supervisor,visual product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,visual product
   class rust external

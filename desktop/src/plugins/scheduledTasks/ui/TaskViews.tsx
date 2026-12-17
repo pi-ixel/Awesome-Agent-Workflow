@@ -16,7 +16,7 @@ import type { AgentsService } from "../../agents/service.ts";
 import type { ProjectService } from "../../project/service.ts";
 import { nextOccurrence, scheduleText, type TaskSchedule } from "../scheduler/schedule.ts";
 import type { TaskEditorProps, TaskExecutor } from "../service.ts";
-import type { Scheduler, TaskInput, TaskRun } from "../scheduler/state.ts";
+import type { ScheduledTask, Scheduler, TaskInput, TaskRun } from "../scheduler/state.ts";
 
 const timing = { once: "一次", daily: "每天", weekly: "每周" };
 const status = {
@@ -29,9 +29,13 @@ function formatDate(at: number) {
   return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(at);
 }
 
+/** 交给执行者的任务，执行者不在时不显示（例如实验性功能关闭了）。 */
+const isShown = (task: ScheduledTask, executors: readonly string[]) =>
+  !task.executor || executors.includes(task.executor);
+
 export function TaskSidebar({ scheduler }: { readonly scheduler: Scheduler }) {
-  const { tasks, selected } = useStore(scheduler.store);
-  const visible = tasks.filter((task) => !task.deleted);
+  const { tasks, selected, executors } = useStore(scheduler.store);
+  const visible = tasks.filter((task) => !task.deleted && isShown(task, executors));
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-2 px-2 py-2" aria-label="定时任务列表">
       <SidebarCreateButton label="新建任务" Icon={PlusIcon} onClick={() => scheduler.store.setState({ editing: null })} />
@@ -63,10 +67,10 @@ export function TaskWorkspace({ scheduler, project, agents, openRun, executors }
   readonly agents: AgentsService;
   readonly openRun: (run: TaskRun) => Promise<void>;
 }) {
-  const { tasks, runs, error, selected, openedRun, editing, clock } = useStore(scheduler.store);
+  const { tasks, runs, error, selected, openedRun, editing, clock, executors: available } = useStore(scheduler.store);
   const [viewError, setViewError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState("");
-  const task = tasks.find((item) => item.id === selected);
+  const task = tasks.find((item) => item.id === selected && isShown(item, available));
   const next = task?.enabled && !task.deleted ? nextOccurrence(task.schedule, Math.max(clock, task.cursor)) : null;
   const history = runs.filter((run) => selected === "deleted" ? tasks.some((item) => item.id === run.taskId && item.deleted) : run.taskId === selected);
   const invoke = (promise: Promise<void>) => {

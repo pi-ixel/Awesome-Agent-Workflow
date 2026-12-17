@@ -324,6 +324,8 @@ const assistant = createAssistantController({
     return "";
   },
 });
+// 默认是打开了 Supervisor 的样子；no-supervisor 看关闭时。
+board.store.setState({ hasSupervisor: !params.has("no-supervisor") });
 const view = params.get("view");
 if (view === "calendar" || view === "timeline") board.store.setState({ view });
 if (params.get("calendar") === "week")

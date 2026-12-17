@@ -108,6 +108,8 @@ export function createScheduler(deps: SchedulerDeps) {
     openedRun: null as string | null,
     editing: undefined as string | null | undefined,
     clock: now(),
+    /** 登记了的执行者；交给没登记的执行者的任务不显示，也不运行。 */
+    executors: [] as readonly string[],
   }));
   let queue: Promise<unknown> = Promise.resolve();
   let pendingBegins = 0;

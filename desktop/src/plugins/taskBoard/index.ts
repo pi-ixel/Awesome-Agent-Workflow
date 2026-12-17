@@ -235,6 +235,7 @@ export function apply(ctx: Context) {
     attachSupervisor(next) {
       if (supervisor) throw new Error("看板已经接上 Supervisor");
       supervisor = next;
+      board.store.setState({ hasSupervisor: true });
       const sync = () =>
         board.store.setState({ followUps: next.followUps.getState() });
       const stop = next.followUps.subscribe(sync);
@@ -242,7 +243,7 @@ export function apply(ctx: Context) {
       return () => {
         stop();
         supervisor = undefined;
-        board.store.setState({ followUps: {} });
+        board.store.setState({ followUps: {}, hasSupervisor: false });
       };
     },
   } satisfies TaskBoardService);

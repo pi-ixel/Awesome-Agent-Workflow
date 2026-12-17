@@ -2,6 +2,8 @@ import { createStore } from "zustand";
 import type { ComponentType } from "react";
 import { BrowserAgentControlSettings } from "../../src/plugins/browser/service.ts";
 import { apply as applyScheduledTasks } from "../../src/plugins/scheduledTasks/index.ts";
+import type { Experiments } from "../../src/plugins/experiments/types.ts";
+import { ExperimentsSettings } from "../../src/plugins/experiments/ui/ExperimentsSettings.tsx";
 import type { UpdateState } from "../../src/plugins/updates/types.ts";
 import { UpdateButton, UpdateSettings } from "../../src/plugins/updates/ui/DesktopUpdate.tsx";
 import { createTestBrowserHost } from "../helpers/browserHost.ts";
@@ -94,10 +96,12 @@ export function UpdateSettingsFixture() {
 export function SwitchSettingsFixture() {
   return <>
     {TraySettings && <TraySettings />}
+    <ExperimentsSettings store={experiments} change={(id, isOn) => Promise.resolve(experiments.setState({ [id]: isOn }))} />
     <BrowserAgentControlSettings host={browser} />
   </>;
 }
 
+const experiments = createStore<Experiments>(() => ({ supervisor: true }));
 let TraySettings: ComponentType | undefined;
 if (new URLSearchParams(window.location.search).has("switch-settings")) {
   await applyScheduledTasks({

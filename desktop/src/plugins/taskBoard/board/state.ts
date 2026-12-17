@@ -80,6 +80,8 @@ export interface BoardState {
   readonly highlightedIds: readonly string[];
   /** 待办关联的跟进项（由 Supervisor 提供，不落盘）。 */
   readonly followUps: Readonly<Record<string, TaskFollowUp>>;
+  /** Supervisor 接上了没有；没接上时它的对话和入口都不显示（不落盘）。 */
+  readonly hasSupervisor: boolean;
 }
 
 export type BoardViewMode = "board" | "calendar" | "timeline";
@@ -341,6 +343,7 @@ export function createBoard(deps: BoardDeps) {
     sending: [],
     highlightedIds: [],
     followUps: {},
+    hasSupervisor: false,
     ...defaultView,
   }));
   let writing: Promise<unknown> = Promise.resolve();

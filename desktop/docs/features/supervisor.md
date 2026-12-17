@@ -2,6 +2,8 @@
 
 活动栏「Supervisor」接收你交代的事情，整理成跟进项，你确认后交给会话执行，可以接着用旧会话、新建会话，也可以用工作流；不打开会话也能看到做到哪了。插件为 `src/plugins/supervisor/`，设计和验收用例见 [迭代 1](../super-agent/iteration-1-design.md)、[迭代 2](../super-agent/iteration-2-design.md)、[迭代 3](../super-agent/iteration-3-design.md) 和[迭代 4 设计](../super-agent/iteration-4-design.md)。
 
+这是实验性功能，默认关闭，在设置 → 基础设置 → 实验性功能里打开，马上生效。关闭后活动栏入口、看板里的 Supervisor 对话和「交给 Supervisor」都不显示，交给它的定时任务不显示也不运行；跟进项、账本这些记录留着，再打开接着用。开关存在配置键 `aaw-desktop/experiments.v1`，插件为 `src/plugins/experiments/`，按开关装上或卸载在 `src/bootstrap/experiments.ts`。
+
 Supervisor 的每段对话都带着同一段准则和红线（`taskBoard/assistant/session.ts` 的工作说明开头），各场景只补自己的任务说明。
 
 ## 简报

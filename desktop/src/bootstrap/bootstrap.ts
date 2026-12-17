@@ -29,6 +29,8 @@ import * as remoteProjectPlugin from "../plugins/remoteProject/index.ts";
 import * as scheduledTasksPlugin from "../plugins/scheduledTasks/index.ts";
 import * as taskBoardPlugin from "../plugins/taskBoard/index.ts";
 import * as supervisorPlugin from "../plugins/supervisor/index.ts";
+import * as experimentsPlugin from "../plugins/experiments/index.ts";
+import { bindExperiments } from "./experiments.ts";
 import * as visualPlugin from "../plugins/visual/index.ts";
 import { desktopPanelLayouts } from "./panelLayouts.ts";
 import { bindWorkbenchResume } from "./workbenchResume.ts";
@@ -113,7 +115,9 @@ export function createDesktopRuntime(
       await contribute?.(context);
       await context.plugin(scheduledTasksPlugin);
       await context.plugin(taskBoardPlugin);
-      await context.plugin(supervisorPlugin);
+      // 实验性功能默认关闭，在设置里打开后才装上。
+      await context.plugin(experimentsPlugin);
+      await bindExperiments(context, { supervisor: supervisorPlugin });
       context.project.sessions.resumePendingDeletions?.();
       if (options.observeWindowClose)
         context.effect(
