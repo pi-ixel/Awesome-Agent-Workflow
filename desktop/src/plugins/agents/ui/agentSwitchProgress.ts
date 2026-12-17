@@ -177,7 +177,7 @@ export function createAgentSwitchProgress(
     });
     try {
       if (runtime?.isCurrent?.() === false)
-        throw new Error("程序路径已变更，请重新检测并确认切换");
+        throw new Error("程序路径已变更，请重新确认切换");
       if (guard) {
         const work = runtime
           ? await guard.activeWork()

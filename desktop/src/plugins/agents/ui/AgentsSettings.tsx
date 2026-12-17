@@ -267,7 +267,7 @@ function AgentListCard({
     }
   };
 
-  const testConnection = async (row: AgentRow): Promise<boolean> => {
+  const testConnection = async (row: AgentRow): Promise<void> => {
     const { agentId, key, mode, configuration } = row;
     const request = ++testRequest.current;
     setTestingId(key);
@@ -310,26 +310,19 @@ function AgentListCard({
     } finally {
       if (request === testRequest.current) setTestingId(null);
     }
-    if (request !== testRequest.current) return false;
+    if (request !== testRequest.current) return;
     const current = service.executableConfiguration(agentId, mode);
     if (
       current?.value !== configuration?.value ||
       current?.runtime?.value !== configuration?.runtime?.value
     )
-      return false;
+      return;
     setConnectionResults((previous) => ({ ...previous, [key]: result }));
-    return result.ok;
   };
 
-  const requestSwitch = async (row: AgentRow) => {
-    const { mode, configuration } = row;
-    const needsTest =
-      mode === "sdk" ||
-      (mode === "acp" &&
-        (configuration?.runtime?.value !== mode ||
-          configuration.appliedValue !== configuration.value));
+  // 手动检测只由检测按钮触发。确认后由正式连接完成握手。
+  const requestSwitch = (row: AgentRow) => {
     setSwitchError(null);
-    if (needsTest && !(await testConnection(row))) return;
     setRemoveAfterSwitch(null);
     setSwitchTarget(row);
     setActiveWork(null);
@@ -421,7 +414,7 @@ function AgentListCard({
         >
           <p>
             {switchTarget.mode
-              ? "将核验已有会话。运行中的任务会阻止切换，未完成消息不会自动重发。"
+              ? "确认后连接并恢复当前会话。运行中的任务会阻止切换，未完成的消息不会自动重发。"
               : "当前任务将停止，消息队列将暂停。已保存的历史会话会保留，未完成消息不会自动重发。"}
           </p>
           {switchGuard && activeWork !== null && activeWork.length > 0 ? (
@@ -459,7 +452,7 @@ function AgentListCard({
                 testingId !== null ||
                 (!!mode && (isDiagnosticBusy || phase === "probing"))
               }
-              onClick={() => void requestSwitch(row)}
+              onClick={() => requestSwitch(row)}
               className={`flex min-h-9 min-w-0 flex-1 basis-44 flex-wrap items-center gap-2.5 rounded-control px-1.5 py-1 text-left transition-colors hover:bg-raised/60`}
             >
               <RadioDot checked={isSelected} appearance="neutral" />
@@ -729,7 +722,7 @@ function AgentListCard({
                       phase === "probing"
                     }
                     className="justify-self-start px-3 py-1.5 text-sm @min-[560px]/settings:col-span-3"
-                    onClick={() => void requestSwitch(row)}
+                    onClick={() => requestSwitch(row)}
                   >
                     {isSelected
                       ? "应用到当前连接"

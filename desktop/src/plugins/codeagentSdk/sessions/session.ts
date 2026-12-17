@@ -483,15 +483,18 @@ export class SdkSession implements SessionPort {
       await this.initialize();
       this.checkOpen();
       if (this.transport.forSession) {
-        const scoped = await this.transport.forSession({
-          directory,
-          roots,
-          operation: method,
-          source,
-          servers,
-          project: projectFolderPath(this.options.project?.path ?? directory),
-          parent: this.options.expectedParentId,
-        });
+        const scoped = await this.transport.forSession(
+          {
+            directory,
+            roots,
+            operation: method,
+            source,
+            servers,
+            project: projectFolderPath(this.options.project?.path ?? directory),
+            parent: this.options.expectedParentId,
+          },
+          this.isCandidate,
+        );
         if (this.isClosed) {
           await scoped.release?.();
           this.checkOpen();

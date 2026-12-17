@@ -2,7 +2,10 @@ import { asRecord } from "../../../shared/valueGuards.ts";
 import { readHistory } from "./sessionMessages.ts";
 import { workspaceNames } from "./inventory.ts";
 import { nativeWorkspaceId } from "./workspace.ts";
-import type { SessionLeaseScope } from "../../host/service.ts";
+import type {
+  CodeAgentSdkConnection,
+  SessionLeaseScope,
+} from "../../host/service.ts";
 import type { Context } from "cordis";
 import type { ProjectMcpHost } from "../../../contracts/mcp/runtime.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
@@ -13,7 +16,10 @@ type Stop = () => Promise<void>;
 
 export interface SdkTransport {
   readonly plugins?: readonly string[];
-  forSession?(scope: SessionLeaseScope): Promise<SdkTransport>;
+  forSession?(
+    scope: SessionLeaseScope,
+    forSwitch?: boolean,
+  ): Promise<SdkTransport>;
   release?(): Promise<void>;
   reloadPlugins?(id: string, current: () => boolean): Promise<void>;
   readonly projectMcp?: ProjectMcpHost;
@@ -38,12 +44,13 @@ export async function openTransport(
   host: Context["host"],
   binaryPath: string,
   scope?: SessionLeaseScope,
+  prepared?: CodeAgentSdkConnection,
 ): Promise<SdkTransport & { version: string; close(): Promise<void> }> {
   if (!host.codeagentSdk)
     throw new Error("SDK_UNSUPPORTED 当前宿主不支持 CodeAgent SDK");
   const sdk = host.codeagentSdk;
   let connection = await (scope
-    ? sdk.open(binaryPath, scope)
+    ? (prepared?.leaseForSwitch?.(scope) ?? sdk.open(binaryPath, scope))
     : sdk.open(binaryPath));
   let workspace: string | null = null;
   let reopening: Promise<void> | undefined;
@@ -264,8 +271,15 @@ export async function openTransport(
         }
       : sdk.sessionLeases
         ? {
-            forSession: (next: SessionLeaseScope) =>
-              openTransport(host, binaryPath, next),
+            forSession: (next: SessionLeaseScope, forSwitch = false) => {
+              assertOpen();
+              return openTransport(
+                host,
+                binaryPath,
+                next,
+                forSwitch ? connection : undefined,
+              );
+            },
           }
         : {}),
     get plugins() {

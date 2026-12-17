@@ -35,6 +35,68 @@ function stats(label, values) {
   });
 }
 
+// 在隔离的 WebView2 中记录点击到确认框首次可布局的帧。两个方向都先取消再确认。
+async function verifySwitchConfirmation(evaluate, waitFor, samples) {
+  const click = (selector) =>
+    evaluate(`(() => {
+    const button = document.querySelector('${selector}');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  await waitFor("设置入口", () => click('button[aria-label="设置"]'), 60000);
+  await waitFor("Agent 页签", () => click("#settings-tab-agents"));
+  const dialog = '[role="dialog"][aria-label="切换 Agent 确认"]';
+  for (const target of ["ACP", "SDK"]) {
+    const row = `[aria-label="agent-CodeAgent · ${target}"] button[aria-pressed]`;
+    const layout = [];
+    const frames = [];
+    for (let i = 0; i <= samples; i++) {
+      await waitFor("可选择 " + target, () =>
+        evaluate(
+          `!!document.querySelector('${row}[aria-pressed="false"]:not(:disabled)')`,
+        ),
+      );
+      const elapsed = await evaluate(`(async () => {
+        // 先让设置页或取消后的列表实际显示，再从用户可以点击的这一帧计时。
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const button = document.querySelector('${row}');
+        if (!button?.getBoundingClientRect().width || button.disabled) return null;
+        const started = performance.now();
+        button.click();
+        await Promise.resolve();
+        const box = document.querySelector('${dialog}');
+        const ready = box?.getBoundingClientRect().width ? performance.now() - started : null;
+        await new Promise(requestAnimationFrame);
+        if (!document.querySelector('${dialog}')?.getBoundingClientRect().width) return null;
+        return { ready, frame: performance.now() - started };
+      })()`);
+      assert.ok(elapsed, target + " 点击后的第一帧没有显示确认框");
+      assert.notEqual(elapsed.ready, null, target + " 点击后未立即布局确认框");
+      layout.push(elapsed.ready);
+      frames.push(elapsed.frame);
+      const label = i === samples ? "确认切换" : "取消";
+      await evaluate(
+        `[...document.querySelectorAll('${dialog} button')].find(b=>b.textContent.trim()==='${label}').click()`,
+      );
+      await waitFor("关闭确认框", () =>
+        evaluate(`!document.querySelector('${dialog}')`),
+      );
+    }
+    stats("点击到确认框布局 " + target + "（ms）", layout);
+    stats("点击到确认框首帧 " + target + "（ms）", frames);
+    await waitFor(
+      "应用 " + target,
+      () =>
+        evaluate(
+          `!!document.querySelector('${row}[aria-pressed="true"]') && !document.querySelector('[aria-label="Agent 切换进度"]')`,
+        ),
+      30000,
+    );
+  }
+}
+
 export async function verifySdkFlow({
   evaluate,
   invoke,
@@ -46,6 +108,9 @@ export async function verifySdkFlow({
   );
   assert.ok(Number.isSafeInteger(n) && n > 0 && n <= 100);
   await evaluate(invoke("browser_set_agent_control", { enabled: false }));
+  if (process.argv.includes("--switch-confirmation")) {
+    return verifySwitchConfirmation(evaluate, waitFor, n);
+  }
   const click = (selector) =>
     evaluate(`(() => {
     const el=document.querySelector('${selector}');
