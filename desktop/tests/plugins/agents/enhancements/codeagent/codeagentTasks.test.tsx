@@ -1,3 +1,4 @@
+import issue778 from "../../../../fixtures/codeagent-acp-issue778.json";
 import { act, render, screen } from "@testing-library/react";
 import { createProjectForeground } from "../../../../../src/plugins/project/conversation/foreground.ts";
 import { SessionStatusOverlay } from "../../../../../src/plugins/project/conversation/ui/SessionStatusOverlay.tsx";
@@ -10,6 +11,7 @@ import {
 } from "../../../../helpers/ownedSession.ts";
 import { standardAcpPeer } from "../../../../helpers/standardAcpPeer.ts";
 import { createCodeAgentDialect } from "../../../../../src/plugins/agents/enhancements/codeagent/dialect.ts";
+import { taskChange } from "../../../../../src/plugins/agents/enhancements/codeagent/taskTools.ts";
 import {
   attachSession,
   createSessionStore,
@@ -299,6 +301,42 @@ it("原连接重载和断线恢复只接收已知调用之后的同会话更新�
   expect(store.getState().taskSnapshot?.standard).toEqual(entries);
 });
 
+it("执行结果决定任务标题和实际状态，输入只补缺失字段，不能跨任务更新", () => {
+  const content = (output: object) => [
+    {
+      type: "content",
+      content: { type: "text", text: JSON.stringify(output) },
+    },
+  ];
+  const created = content({ task: { id: "1", subject: "实际标题" } });
+  expect(
+    taskChange(
+      "TaskCreate",
+      { subject: "原始标题", description: "补充说明" },
+      created,
+    ),
+  ).toEqual({
+    kind: "create",
+    task: {
+      id: "1",
+      subject: "实际标题",
+      description: "补充说明",
+      status: "pending",
+    },
+  });
+  const updated = content({
+    success: true,
+    taskId: "1",
+    statusChange: { to: "completed" },
+  });
+  const done = { kind: "update", id: "1", fields: { status: "completed" } };
+  expect(taskChange("TaskUpdate", undefined, updated)).toEqual(done);
+  expect(
+    taskChange("TaskUpdate", { taskId: "1", status: "in_progress" }, updated),
+  ).toEqual(done);
+  expect(taskChange("TaskUpdate", { taskId: "2" }, updated)).toBeUndefined();
+});
+
 it("忽略未完成、损坏、失败、只读及非原生任务工具的输出", () => {
   const dialect = createCodeAgentDialect();
   const receive = (
@@ -340,7 +378,7 @@ it("忽略未完成、损坏、失败、只读及非原生任务工具的输出"
   expect(receive("Read", "completed", valid)).toEqual([]);
 });
 
-it("ACP 会话的原生进度经前台投影进入状态卡，清空后不重新显示旧清单", async ({
+it("#778 原始报文驱动任务进度，清空后不重新显示旧清单", async ({
   onTestFinished,
 }) => {
   const workspace = createTestWorkspace();
@@ -352,6 +390,8 @@ it("ACP 会话的原生进度经前台投影进入状态卡，清空后不重新
     conversation: { foreground: foreground.snapshot },
   });
   const peer = standardAcpPeer();
+  const sessionId = issue778[0]!.message.params.sessionId;
+  peer.handlers.set("session/new", () => ({ sessionId }));
   const port = createOwnedSession(peer.client, {
     dialect: createCodeAgentDialect(),
   });
@@ -375,27 +415,67 @@ it("ACP 会话的原生进度经前台投影进入状态卡，清空后不重新
   });
   async function send(toolCallId: string, tasks: unknown[]) {
     await act(async () => {
-      peer.update({
-        sessionUpdate: "tool_call_update",
-        toolCallId,
-        status: "completed",
-        rawInput: {},
-        _meta: { codeAgentCLI: { toolName: "TaskList" } },
-        content: [
-          {
-            type: "content",
-            content: { type: "text", text: JSON.stringify({ tasks }) },
-          },
-        ],
-      });
+      peer.update(
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId,
+          status: "completed",
+          rawInput: {},
+          _meta: { codeAgentCLI: { toolName: "TaskList" } },
+          content: [
+            {
+              type: "content",
+              content: { type: "text", text: JSON.stringify({ tasks }) },
+            },
+          ],
+        },
+        sessionId,
+      );
       await vi.waitFor(() =>
         expect(store.getState().taskSnapshot?.lastCallId).toBe(toolCallId),
       );
     });
   }
-  await send("one", [{ ...a, status: "in_progress" }, b]);
-  expect(screen.getByLabelText("展开会话状态：分析 · 0/2")).toBeInTheDocument();
-  expect(screen.getByText("验证")).toBeInTheDocument();
+  // 按采集时间重放，保留并发调用交错的顺序和原始的空入参。
+  expect(issue778).toHaveLength(16);
+  const progress: string[] = [];
+  for (const { message } of issue778) {
+    const { update } = message.params;
+    await act(async () => {
+      peer.send(message);
+      if (update.status === "completed") {
+        await vi.waitFor(() =>
+          expect(store.getState().taskSnapshot?.lastCallId).toBe(
+            update.toolCallId,
+          ),
+        );
+      }
+    });
+    if (update.status === "completed") {
+      progress.push(
+        screen.getByLabelText(/^展开会话状态/).getAttribute("aria-label")!,
+      );
+    }
+  }
+  expect(progress).toEqual([
+    "展开会话状态：等待继续 · 0/1",
+    "展开会话状态：等待继续 · 0/2",
+    "展开会话状态：等待继续 · 0/3",
+    "展开会话状态：确认 PowerShell 外网连通性 · 0/3",
+    "展开会话状态：2 个任务进行中 · 0/3",
+    "展开会话状态：查询新加坡天气 · 1/3",
+    "展开会话状态：等待继续 · 2/3",
+    "展开会话状态：任务已完成 · 3/3",
+  ]);
+  expect(screen.getByText("3/3")).toHaveClass("text-ok-ink");
+  expect(store.getState().taskSnapshot?.tasks).toEqual([
+    { id: "1", subject: "确认 PowerShell 外网连通性", status: "completed" },
+    { id: "2", subject: "查询新加坡天气", status: "completed" },
+    { id: "3", subject: "查询北京天气", status: "completed" },
+  ]);
+  expect(
+    store.getState().items.filter((item) => item.kind === "tool"),
+  ).toHaveLength(8);
   expect(store.getState().items.some((item) => item.kind === "plan")).toBe(
     false,
   );
