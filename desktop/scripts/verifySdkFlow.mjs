@@ -135,10 +135,13 @@ export async function verifySdkFlow({
       ),
     15000,
   );
-  await waitFor("审批模式", () => click('button[aria-label="审批默认模式"]'));
-  await waitFor("启用自动放行", () =>
-    click('[role="menuitemradio"][aria-label="自动放行"]'),
-  );
+  async function selectApprovalMode(label) {
+    await waitFor("审批模式", () => click('button[aria-label="审批默认模式"]'));
+    await waitFor("启用" + label, () =>
+      click(`[role="menuitemradio"][aria-label="${label}"]`),
+    );
+  }
+  await selectApprovalMode("自动放行");
   const rows = async () =>
     (await readFile(receiptPath, "utf8"))
       .trim()
@@ -162,16 +165,13 @@ export async function verifySdkFlow({
       return pending;
     };
   })()`);
-  const ipc = { Enter: [], 按钮: [] },
-    server = { Enter: [], 按钮: [] };
-  for (let i = 0; i <= 2 * n; i++) {
-    const entry = i % 2 ? "Enter" : "按钮";
+  async function submit(text, entry) {
     await waitFor("输入框就绪", () =>
       evaluate(`!!document.querySelector('${input}:not(:disabled)')`),
     );
     await evaluate(`(() => {
       const el=document.querySelector('${input}');
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,"隔离回归 ${i + 1}");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,${JSON.stringify(text)});
       el.dispatchEvent(new Event("input",{bubbles:true}));
     })()`);
     await waitFor("发送按钮", () =>
@@ -183,6 +183,12 @@ export async function verifySdkFlow({
       window.__sdkProbe.started=performance.now();
       ${entry === "Enter" ? 'el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));' : "btn.click();"}
     })()`);
+  }
+  const ipc = { Enter: [], 按钮: [] },
+    server = { Enter: [], 按钮: [] };
+  for (let i = 0; i <= 2 * n; i++) {
+    const entry = i % 2 ? "Enter" : "按钮";
+    await submit("隔离回归 " + (i + 1), entry);
     await waitFor(
       "SDK 回复与思考完成",
       () =>
@@ -220,7 +226,86 @@ export async function verifySdkFlow({
         evaluate('document.body.innerText.split("中文回复").length===3'),
       );
   }
+  // #766 手动审批独立于耗时采样。先让 SDK 对账两次，再允许。下一轮用 Esc 拒绝。
+  await selectApprovalMode("每次询问");
+  const dialog = '[role="dialog"][aria-label="权限审批"]';
+  const isReply = (row) =>
+    row.method === "POST" && row.path.startsWith("/permission/");
+  for (const decision of ["once", "reject"]) {
+    const offset = (await rows()).length;
+    await submit("隔离 Bash 审批", "按钮");
+    await waitFor("显示 Bash 完整命令", () =>
+      evaluate(`(() => {
+        const box = document.querySelector('${dialog}');
+        return !!box?.getBoundingClientRect().width &&
+          box.querySelector("pre")?.textContent === "powershell -Command Get-Location";
+      })()`),
+    );
+    if (decision === "once") {
+      const started = Date.now();
+      await waitFor(
+        "同一审批静置至两次清单核对",
+        async () => {
+          const phase = (await rows()).slice(offset);
+          assert.ok(!phase.some(isReply), "用户决定前不应发送审批答复");
+          const id = phase.find((row) => row.bashRequest)?.bashRequest;
+          return (
+            id && phase.filter((row) => row.pendingBash === id).length >= 2
+          );
+        },
+        30000,
+      );
+      if (process.argv.includes("--hold-approval")) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.max(0, 60_000 - (Date.now() - started))),
+        );
+        const phase = (await rows()).slice(offset);
+        assert.ok(!phase.some(isReply), "静置一分钟内不应发送任何审批答复");
+        console.log("人工审批静置通过（毫秒）", Date.now() - started);
+      }
+    }
+    assert.ok(
+      await evaluate(`(async () => {
+        await new Promise(requestAnimationFrame);
+        const box = document.querySelector('${dialog}');
+        if (!box?.getBoundingClientRect().width) return false;
+        if (${decision === "reject"}) {
+          return !box.dispatchEvent(new KeyboardEvent("keydown", {
+            key: "Escape", code: "Escape", bubbles: true, cancelable: true,
+          }));
+        }
+        const allow = [...box.querySelectorAll("button:not(:disabled)")]
+          .find(button => button.textContent.trim() === "允许");
+        allow?.click();
+        return !!allow;
+      })()`),
+      "审批提前消失或无法操作",
+    );
+    const result = decision === "once" ? "已确认" : "已拒绝";
+    await waitFor("Bash 审批" + result, () =>
+      evaluate(`(() => {
+        const state = window.__aawSessionStore.getState();
+        return !document.querySelector('${dialog}') && !state.isAgentRunning &&
+          state.items.some(item => item.kind === "assistant" && item.text === "${result}");
+      })()`),
+    );
+  }
   const events = await rows();
+  const approvals = events.filter((row) => row.bashRequest);
+  assert.equal(approvals.length, 3, "Bash 审批请求数不符");
+  assert.deepEqual(
+    events.filter(isReply).map((row) => [row.path, row.approvalReply]),
+    approvals.map((row, i) => [
+      `/permission/${row.bashRequest}/reply`,
+      i === 2 ? "reject" : "once",
+    ]),
+    "Bash 自动放行、手动允许和 Esc 拒绝均应只答复原请求一次",
+  );
+  assert.ok(
+    !events.some((row) => row.path?.endsWith("/abort")),
+    "Esc 拒绝审批不应取消整轮",
+  );
+  console.log("通过 Bash 自动放行、两次清单核对后手动允许及 Esc 拒绝");
   assert.equal(count(events), 1);
   if (process.argv.includes("--multi-root")) {
     assert.equal(
@@ -235,10 +320,6 @@ export async function verifySdkFlow({
     assert.ok(
       events.some((row) => row.silentReply),
       "没有执行事件静默样本",
-    );
-    assert.ok(
-      !events.some((row) => row.path?.endsWith("/abort")),
-      "禁止取消后补发",
     );
     console.log(
       "多目录真实路径和工作区 ID 分离，事件静默的第二轮从历史恢复一次",
@@ -271,6 +352,6 @@ export async function verifySdkFlow({
   console.log(
     "通过，原生窗口完成",
     2 * n + 1,
-    "轮，单次派发，回复与思考各一份。",
+    "轮采样，单次派发，回复与思考各一份。另完成两轮手动审批。",
   );
 }

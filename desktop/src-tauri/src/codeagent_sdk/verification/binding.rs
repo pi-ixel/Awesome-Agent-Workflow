@@ -2,7 +2,7 @@ use super::*;
 use std::{fs, path::Path};
 use tempfile::TempDir;
 
-// 模拟 CLI 接口落盘的独立样本，Desktop 不负责分配工作区 ID。
+// 模拟 CLI 工作区接口的持久化记录。
 fn state_sample(root: &TempDir, project: &Path, roots: &Value, id: &str) -> PathBuf {
     let file = root.path().join(".cac/state/codeagent-server.jsonl");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -15,6 +15,56 @@ fn state_sample(root: &TempDir, project: &Path, roots: &Value, id: &str) -> Path
     )
     .unwrap();
     file
+}
+
+#[test]
+fn empty_workspace_fallback_appends_only_and_rolls_back_unverified_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("开发项目");
+    let cwd = project.to_str().unwrap();
+    let roots = vec![root.path().join("参考").to_str().unwrap().to_owned()];
+    let config = root.path().join(".cac");
+    let file = state_sample(&root, &project, &json!([]), "ws_17");
+    let original = format!(
+        "\u{feff}{}{}\r\n",
+        fs::read_to_string(&file).unwrap(),
+        json!({"id":"ws_90","cwd":root.path(),"additional_roots":[],"env":{"key":"keep"}})
+    );
+    fs::write(&file, &original).unwrap();
+    let begin = || WorkspaceUpdate::append(&config, cwd, &roots, "ws_17");
+    {
+        let update = begin().unwrap();
+        assert_eq!(update.id, "ws_91");
+        let data = fs::read_to_string(&file).unwrap();
+        let row: Value = serde_json::from_str(data.strip_prefix(&original).unwrap()).unwrap();
+        assert_eq!(row["additional_roots"], json!(roots));
+        assert_eq!(row["permission_policy"], json!({"mode":"default"}));
+        assert_eq!(row["env"], json!({}));
+        assert!(begin().is_err(), "不重复追加");
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    let mut update = begin().unwrap();
+    update.commit().unwrap();
+    drop(update);
+    assert!(fs::read_to_string(&file).unwrap().starts_with(&original));
+    assert!(begin().is_err());
+    for row in [
+        json!({"id":"ws_17","cwd":project,"additional_roots":[root.path()]}),
+        json!({"id":"ws_17","cwd":root.path(),"additional_roots":[]}),
+        json!({"id":"ws_17","cwd":project}),
+        json!({"id":"ws_17","cwd":project,"directory":root.path(),"additional_roots":[]}),
+    ] {
+        let text = format!("{row}\n");
+        fs::write(&file, &text).unwrap();
+        assert!(begin().is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+    fs::write(&file, &original).unwrap();
+    let mut update = begin().unwrap();
+    fs::write(&file, b"external change").unwrap();
+    assert!(update.commit().is_err());
+    drop(update);
+    assert_eq!(fs::read(&file).unwrap(), b"external change");
 }
 
 #[test]

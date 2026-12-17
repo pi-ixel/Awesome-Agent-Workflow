@@ -59,6 +59,7 @@ export function resolveAutoPermission(
     if (
       !p ||
       typeof p !== "object" ||
+      ("requiresConfirmation" in p && p.requiresConfirmation !== false) ||
       !("operation" in p) ||
       typeof p.operation !== "string" ||
       ![

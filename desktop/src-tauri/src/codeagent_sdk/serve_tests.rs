@@ -305,3 +305,199 @@ async fn dead_serve_is_replaced_and_the_old_handle_never_retargets() {
     assert_eq!(lock(&host.registry).managed.len(), 1);
     host.retire();
 }
+
+// 复现同一 cwd 的 POST 始终返回首个工作区。工作区只在启动时加载，会话在打开时读取。
+fn workspace_serve(fixture: &Fixture, history: &std::path::Path) -> launcher::Launch {
+    let launch = fixture.setup(".cac", false);
+    let config = fixture.config.join(".cac");
+    fs::write(
+        config.join("serve"),
+        format!(
+            "process.env.AAW_CODEAGENT_MOCK_LOG='requests.jsonl';process.argv.push('--fixture-history',{});import('./mock-codeagent-sdk.mjs')",
+            json!(history)
+        ),
+    )
+    .unwrap();
+    launch
+}
+
+#[tokio::test]
+async fn managed_serve_reopens_old_session_after_workspace_collision() {
+    workspace_collision("session.get", false).await;
+}
+
+#[tokio::test]
+async fn managed_serve_creates_new_session_after_workspace_collision() {
+    workspace_collision("session.create", false).await;
+}
+
+#[tokio::test]
+async fn managed_serve_keeps_other_session_alive_on_workspace_collision() {
+    workspace_collision("session.get", true).await;
+}
+
+async fn workspace_collision(operation: &str, busy: bool) {
+    use crate::session_layout::SessionIdentity;
+    let fixture = Fixture::new();
+    let config = fixture.config.join(".cac");
+    let data = fixture.config.join("AAW");
+    let cwd = fixture.config.join("项目 A");
+    let b = fixture.config.join("关联 B");
+    let state = config.join("state/codeagent-server.jsonl");
+    let history = config
+        .join("projects")
+        .join(crate::codeagent_history::project_slug(
+            cwd.to_str().unwrap(),
+        ))
+        .join("old.jsonl");
+    for dir in [
+        cwd.as_path(),
+        b.as_path(),
+        state.parent().unwrap(),
+        history.parent().unwrap(),
+    ] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let empty = json!({"id":"ws_8","cwd":cwd,"directory":cwd,"additional_roots":[],"env":{},"permission_policy":{"mode":"default"},"created_at":"2026-12-16T04:30:00Z","updated_at":"2026-12-16T04:30:00Z"});
+    let before = format!("{empty}\n");
+    fs::write(&state, &before).unwrap();
+    let init =
+        json!({"type":"system","subtype":"init","sessionId":"old","cwd":cwd,"workspaceID":"ws_8"});
+    let user = json!({"info":{"id":"u","role":"user","sessionID":"old"},"parts":[{"type":"text","text":"保留 ws_8"}]});
+    let original = format!("{init}\n{user}\n");
+    fs::write(&history, &original).unwrap();
+    let owner = SessionIdentity::new("codeagent", cwd.to_str().unwrap(), Some("old")).unwrap();
+    let key = format!(
+        "aaw-desktop/session-projects/v3/codeagent/{}/old",
+        percent_encoding::utf8_percent_encode(&owner.project, percent_encoding::NON_ALPHANUMERIC)
+    );
+    crate::storage_preferences::write_record(
+        &owner.ensure(&data).unwrap().join("composer.json"),
+        &json!({key:json!({"paths":[b]}).to_string()}),
+    )
+    .unwrap();
+
+    let spec = workspace_serve(&fixture, &history);
+    let host = CodeAgentHost::default();
+    let catalog = host
+        .prepare(move || Ok(Source::Launch(spec)))
+        .await
+        .unwrap();
+    assert_eq!(catalog.version, "1.2616.01");
+    let grant = |method: &str, roots: Value| {
+        let scope: scope::Scope = serde_json::from_value(json!({
+            "directory":cwd, "project":cwd, "roots":roots, "servers":[],
+            "operation":method, "source":(method == "session.get").then_some("old")
+        }))
+        .unwrap();
+        scope.check().unwrap();
+        let session = Arc::new(scope::Session::new(
+            scope,
+            crate::mcp_management::empty_plugins(),
+            data.clone(),
+        ));
+        let mut registry = lock(&host.registry);
+        let service = registry.handles[&catalog.handle].service.clone();
+        registry.grant(service, None, Some(session)).unwrap().handle
+    };
+    let create = || {
+        Map::from_iter([
+            ("directory".into(), json!(cwd)),
+            ("permission_mode".into(), json!("default")),
+        ])
+    };
+    let load = |id: &str| {
+        Map::from_iter([
+            ("directory".into(), json!(cwd)),
+            ("sessionID".into(), json!(id)),
+        ])
+    };
+    let existing = if busy {
+        let handle = grant("session.create", json!([]));
+        let session = host
+            .request(&handle, "session.create", create())
+            .await
+            .unwrap();
+        Some((handle, session))
+    } else {
+        None
+    };
+    let handle = grant(operation, json!([b]));
+    let restore = operation == "session.get";
+    let opened = host
+        .request(
+            &handle,
+            operation,
+            if restore { load("old") } else { create() },
+        )
+        .await;
+    let log = fs::read_to_string(config.join("requests.jsonl")).unwrap();
+    let requests: Vec<Value> = log
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    let posts = |path: &str| {
+        requests
+            .iter()
+            .filter(|r| r["method"] == "POST" && r["path"] == path)
+            .count()
+    };
+    if let Some((other, session)) = existing {
+        assert!(opened.is_err());
+        assert_eq!(fs::read_to_string(&state).unwrap(), before);
+        assert_eq!(fs::read_to_string(&history).unwrap(), original);
+        let id = session["id"].as_str().unwrap();
+        assert_eq!(
+            host.request(&other, "session.get", load(id)).await.unwrap()["id"],
+            id
+        );
+    } else {
+        assert_eq!(posts("/workspaces"), 1, "同一目录的创建冲突只处理一次");
+        let info = opened.unwrap();
+        let id = info["workspaceID"].as_str().unwrap();
+        assert!(id.starts_with("ws_") && id != "ws_8");
+        // 恢复后原目录查询句柄仍应命中新进程，旧实体和新实体均可回读。
+        let saved = fs::read_to_string(&state).unwrap();
+        assert!(saved.starts_with(&before));
+        let rows: Vec<Value> = saved
+            .lines()
+            .map(|row| serde_json::from_str(row).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1]["id"], id);
+        assert_eq!(rows[1]["cwd"], json!(cwd));
+        assert_eq!(rows[1]["additional_roots"], json!([b]));
+        for row in rows {
+            let params = Map::from_iter([("workspaceId".into(), row["id"].clone())]);
+            let found = host
+                .request(&catalog.handle, "workspaces.get", params)
+                .await
+                .unwrap();
+            assert_eq!(found["id"], row["id"]);
+            assert_eq!(found["additional_roots"], row["additional_roots"]);
+        }
+        if restore {
+            assert_eq!(info["id"], "old");
+            assert_eq!(info["bindingPending"], true);
+            let history_page = host
+                .request(&handle, routes::MESSAGE_PAGE, load("old"))
+                .await
+                .unwrap();
+            assert_eq!(history_page["data"], json!([user]));
+            host.request(&handle, "session.confirmBinding", load("old"))
+                .await
+                .unwrap();
+            assert_eq!(
+                fs::read_to_string(&history).unwrap(),
+                original.replacen("ws_8", id, 1)
+            );
+        } else {
+            assert_ne!(info["id"], "old");
+            assert_eq!(fs::read_to_string(&history).unwrap(), original);
+        }
+    }
+    assert_eq!(posts("/session"), usize::from(!restore || busy));
+    let starts = requests.iter().filter(|r| r["ready"] == true).count();
+    assert_eq!(starts, if busy { 1 } else { 2 });
+    host.retire();
+}

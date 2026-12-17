@@ -1,5 +1,30 @@
 import { expect, it, vi } from "vitest";
-import { createSessionTools } from "../../../../src/plugins/project/sessions/sessionTools.ts";
+import {
+  createSessionTools,
+  restoreSetup,
+} from "../../../../src/plugins/project/sessions/sessionTools.ts";
+
+it("多目录在恢复提交前建立一次本地记录，过期恢复不能确认，普通打开无额外回调", async () => {
+  let current = true;
+  const establish = vi.fn(() => Promise.resolve());
+  const plain = restoreSetup("other", { servers: [], establish }, () => true);
+  expect(plain.options).toEqual({});
+  const staged = restoreSetup(
+    "original",
+    {
+      servers: [],
+      additionalDirectories: ["/work/related", "/notes"],
+      establish,
+    },
+    () => current,
+  );
+  await staged.options.beforeRestoreCommit?.();
+  expect(establish).toHaveBeenCalledWith("original");
+  await staged.establish();
+  expect(establish).toHaveBeenCalledOnce();
+  current = false;
+  await expect(staged.establish()).rejects.toThrow("恢复已失效");
+});
 
 const context = {
   workspacePath: "D:/p",

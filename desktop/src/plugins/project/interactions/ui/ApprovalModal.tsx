@@ -63,7 +63,11 @@ export function ApprovalModal({ item }: { readonly item: PendingPermission }) {
     <ModalShell
       label="权限审批"
       dismissOnBackdrop={false}
-      onDismiss={() => cancelPermission(item.id)}
+      onDismiss={() => {
+        if (item.dismissOptionId && !item.stale)
+          decidePermission(item.id, item.dismissOptionId);
+        else cancelPermission(item.id);
+      }}
     >
       <div className="flex flex-col gap-4 p-5">
         <header className="space-y-1.5">

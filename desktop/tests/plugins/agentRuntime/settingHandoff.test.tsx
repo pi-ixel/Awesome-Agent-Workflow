@@ -15,7 +15,7 @@ import { mergedReply, sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
 import { startSdkRuntime } from "../../helpers/sdkRuntime.ts";
 import { standardAcpPeer } from "../../helpers/standardAcpPeer.ts";
 
-it.each(["空闲", "回复中", "等待时取消"])(
+it.each(["空闲", "回复中", "等待时取消", "多目录旧会话"])(
   "#737 从设置确认切换同一旧会话，SDK 续聊后切回 ACP 可见新回复和未发送草稿 · %s",
   async (stage) => {
     let finish!: () => void;
@@ -27,13 +27,22 @@ it.each(["空闲", "回复中", "等待时取消"])(
       true,
     );
     const sessionID = "same-session";
-    const path = "D:/settings-handoff";
+    const directory = "D:/settings-handoff";
+    const related =
+      stage === "多目录旧会话" ? ["E:/参考", "D:/workspace/lib"] : [];
+    const busy = stage === "回复中" || stage === "等待时取消";
     const first = "旧回复";
     const next = "刚刚在 SDK 中增加的回复";
     const prompts: string[] = [];
     try {
       const { agents, project, agentRuntime } = await runtime.ready;
       const { sessions } = project;
+      const path = project.projects.registerProject(
+        directory,
+        related.length
+          ? { name: "多目录项目", relatedPaths: related }
+          : undefined,
+      );
       const progress = createAgentSwitchProgress(sessions, agents);
       const loads = vi.fn();
       const probe = vi.spyOn(agents, "probeRuntime");
@@ -46,6 +55,15 @@ it.each(["空闲", "回复中", "等待时取消"])(
       }));
       const acp = vi.spyOn(agents, "openTransport").mockImplementation(() => {
         const peer = standardAcpPeer();
+        if (related.length)
+          peer.handlers.set("initialize", () => ({
+            protocolVersion: 1,
+            agentInfo: { name: "standard-local-peer" },
+            agentCapabilities: {
+              loadSession: true,
+              sessionCapabilities: { additionalDirectories: {} },
+            },
+          }));
         const say = (text: string, sessionUpdate = "agent_message_chunk") =>
           peer.update(
             { sessionUpdate, content: { type: "text", text } },
@@ -54,11 +72,15 @@ it.each(["空闲", "回复中", "等待时取消"])(
         peer.handlers.set("session/prompt", async () => {
           prompts.push("acp");
           say(first);
-          if (stage !== "空闲") await pending;
+          if (busy) await pending;
           return { stopReason: "end_turn" };
         });
         peer.handlers.set("session/load", (frame) => {
           loads(frame.params?.sessionId);
+          if (related.length) {
+            expect(frame.params?.cwd).toBe(directory);
+            expect(frame.params?.additionalDirectories).toEqual(related);
+          }
           say("旧问题", "user_message_chunk");
           say(first);
           if (prompts.includes("sdk")) {
@@ -76,8 +98,10 @@ it.each(["空闲", "回复中", "等待时取消"])(
             id: params.sessionID,
             directory: params.directory,
             projectID: "default",
-            workspaceID: "default",
+            workspaceID: related.length ? "ws_241" : "default",
+            bindingPending: !!related.length,
           });
+        if (method === "session.confirmBinding") return Promise.resolve(null);
         if (method === "session.messages") {
           const firstUser = {
             info: { sessionID, id: "user", role: "user" },
@@ -101,7 +125,6 @@ it.each(["空闲", "回复中", "等待时取消"])(
         }
         return original(method, params);
       });
-      project.projects.registerProject(path);
       await sessions.openSession(path, { forceNew: true });
       const state = () => mutableProjectForeground(project).session.getState();
       const scope = draftScopeKey(
@@ -114,8 +137,7 @@ it.each(["空闲", "回复中", "等待时取消"])(
           item.kind === "assistant" ? [item.text] : [],
         );
       expect(state().sendPrompt("旧问题")).toBe(true);
-      if (stage !== "空闲")
-        await vi.waitFor(() => expect(prompts).toEqual(["acp"]));
+      if (busy) await vi.waitFor(() => expect(prompts).toEqual(["acp"]));
       else await vi.waitFor(() => expect(replies()).toEqual([first]));
       expect(writeDraft(scope, "未发送内容")).toBe(true);
       const ui = render(
@@ -141,7 +163,7 @@ it.each(["空闲", "回复中", "等待时取消"])(
         await userEvent.click(
           await screen.findByRole("button", { name: "确认切换" }),
         );
-        if (mode === "SDK" && stage !== "空闲") {
+        if (mode === "SDK" && busy) {
           await waitFor(() =>
             expect(progress.store.getState().current?.steps.at(-1)?.stage).toBe(
               "idle",
@@ -194,13 +216,26 @@ it.each(["空闲", "回复中", "等待时取消"])(
       expect(open).toHaveBeenCalledOnce();
       expect(leaseForSwitch).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
-          directory: path,
-          project: path,
+          directory,
+          project: directory,
+          roots: related,
           source: sessionID,
           operation: "session.get",
         }),
       );
-      expect(subscribe).toHaveBeenCalledWith(path, null, expect.any(Function));
+      expect(subscribe).toHaveBeenCalledWith(
+        directory,
+        related.length ? "ws_241" : null,
+        expect.any(Function),
+      );
+      const commits = request.mock.calls.filter(
+        ([name]) => name === "session.confirmBinding",
+      );
+      expect(commits).toEqual(
+        related.length
+          ? [["session.confirmBinding", { directory, sessionID }]]
+          : [],
+      );
       expect(
         request.mock.calls.some(([method]) => method === "session.create"),
       ).toBe(false);

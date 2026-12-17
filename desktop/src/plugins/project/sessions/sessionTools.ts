@@ -53,6 +53,27 @@ export interface SessionToolsResolution {
   readonly dispose?: () => Promise<void>;
 }
 
+/** 同一个恢复操作只建立一次本地记录。需要提交原生变更的运行时会先调用此步骤。 */
+export function restoreSetup(
+  sessionId: string,
+  tools: SessionToolsResolution,
+  current: () => boolean,
+) {
+  let completion: Promise<void> | undefined;
+  const establish = async () => {
+    if (!current()) throw new Error("会话恢复已失效");
+    completion ??= Promise.resolve(tools.establish(sessionId));
+    await completion;
+    if (!current()) throw new Error("会话恢复已失效");
+  };
+  return {
+    establish,
+    options: tools.additionalDirectories?.length
+      ? { beforeRestoreCommit: establish }
+      : {},
+  };
+}
+
 export function createSessionTools(logger: Logger) {
   const providers = new Set<SessionToolProvider>();
   return {

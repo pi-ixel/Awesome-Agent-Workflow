@@ -8,7 +8,9 @@ import type { AgentQuestion, EditPayload, PermissionOption } from "../../agentRu
 export interface PendingPermission {
   readonly kind: "permission";
   readonly stale?: boolean;
-  /** 内部管理 id（`permission:` + toolCallId）。 */
+  /** 请求标识可与工具调用标识不同。 */
+  readonly requestId?: string;
+  readonly dismissOptionId?: string;
   readonly id: string;
   readonly sessionId: string;
   readonly toolCallId: string;

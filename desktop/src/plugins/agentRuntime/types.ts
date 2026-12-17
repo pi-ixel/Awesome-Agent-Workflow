@@ -34,11 +34,19 @@ export interface PermissionOption {
 // 回调接口（反向请求）
 // ---------------------------------------------------------------------------
 
+/** 支持按请求撤回的审批；撤回不会替用户作出决定。 */
+export interface PermissionRequest {
+  readonly requestId: string;
+  readonly signal: AbortSignal;
+  readonly dismissOptionId?: string;
+}
+
 /** 权限审批回调：返回决策。 */
 export type PermissionResponder = (
   sessionId: string,
   toolCall: Readonly<Record<string, unknown>>,
   options: readonly PermissionOption[],
+  request?: PermissionRequest,
 ) => Promise<RequestPermissionOutcome>;
 
 export type QuestionResponder = (
@@ -46,6 +54,7 @@ export type QuestionResponder = (
   requestId: string,
   questions: readonly AgentQuestion[],
   callerName: string | null,
+  signal?: AbortSignal,
 ) => Promise<AgentQuestionResult | null>;
 
 /** 运行时向方言提供的交互回调。 */
@@ -129,6 +138,8 @@ export type SessionSetupOptions = SessionRequestOptions & {
 
 export type SessionLoadOptions = SessionSetupOptions & {
   readonly replayForkHistory?: boolean;
+  /** 需要两阶段恢复的实现，在提交原生关联前先建立本地会话。 */
+  readonly beforeRestoreCommit?: () => Promise<void>;
 };
 
 /** One normalized session. The runtime owns the underlying channel. */
@@ -216,6 +227,7 @@ export interface SessionPort {
 }
 
 export interface RuntimeRestoreOptions {
+  readonly beforeRestoreCommit?: () => Promise<void>;
   readonly scopeReload?: boolean;
   readonly sessionId: string;
   readonly workspacePath: string;
