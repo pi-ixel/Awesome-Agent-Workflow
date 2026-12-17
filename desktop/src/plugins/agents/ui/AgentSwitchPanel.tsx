@@ -258,6 +258,7 @@ export function AgentSwitchPanel({
               {progress.failedStage && (
                 <p>失败步骤：{stageNames[progress.failedStage]}</p>
               )}
+              {progress.localContext && <p>{progress.localContext}</p>}
               <p>{progress.error}</p>
               {progress.cleanupError && (
                 <p>清理错误：{progress.cleanupError}</p>

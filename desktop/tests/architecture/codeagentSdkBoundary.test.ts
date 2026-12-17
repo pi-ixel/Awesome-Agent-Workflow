@@ -135,7 +135,39 @@ it("仅消息页使用 data 与 cursor，审批、问答和会话列表仍要求
   );
 });
 
-it("抽查、分页和重连共用合并消息归属规则，分页 ID 与流式片段 ID 分开", async () => {
+it("切换只恢复当前会话，运行接口不提供跨项目历史抽查或跨协议逐条比对", () => {
+  for (const group of [
+    "agentRuntime",
+    "acpRuntime",
+    "codeagentSdk",
+    "project/sessions",
+  ]) {
+    const root = "src/plugins/" + group;
+    const offenders = readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/.test(file))
+      .filter((file) =>
+        /\b(?:checkHistory|HistoryCheck|verifyTranscript|switchTranscript)\b/.test(
+          readFileSync(root + "/" + file, "utf8"),
+        ),
+      );
+    expect(offenders, group).toEqual([]);
+  }
+  const sessions = "src/plugins/project/sessions/";
+  const coordinator = readFileSync(sessions + "sessionCoordinator.ts", "utf8");
+  const restore = coordinator.slice(
+    coordinator.indexOf("async function restoreCurrentSessionForSwitch("),
+    coordinator.indexOf("function discardSwitchSession("),
+  );
+  expect(restore).toContain("isProjectSession(");
+  expect(restore).toContain("initializeRelatedScope(");
+  expect(restore).not.toMatch(/sessionsByPath|catalogStore|preloadSessionList/);
+  const replay = readFileSync(sessions + "restoreForSwitch.ts", "utf8");
+  expect(replay).toContain("hadHistory: boolean");
+  expect(replay).not.toMatch(/\.items\b|\bSessionItem\b|JSON\.stringify/);
+  expect(replay).toContain("candidate.session.sessionId !== sessionId");
+});
+
+it("分页和重连共用合并消息归属规则，分页 ID 与流式片段 ID 分开", async () => {
   const { readMessagePage } =
     await import("../../src/plugins/codeagentSdk/sessions/messagePage.ts");
   const { readHistory, SessionMessages, coversStream } =

@@ -24,6 +24,8 @@ export interface AgentRuntimeSwitch {
 export type AgentSwitchProgressEvent =
   | {
       readonly type: "stage";
+      /** 仅在本机说明受影响的项目和会话，不写入复制的诊断信息。 */
+      readonly localContext?: string;
       readonly stage:
         | "queued" | "current" | "target" | "openQueue" | "idle" | "history"
         | "commit" | "dispose" | "select" | "rollback";
