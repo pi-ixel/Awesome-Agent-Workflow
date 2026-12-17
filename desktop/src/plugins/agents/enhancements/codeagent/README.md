@@ -59,4 +59,6 @@
 
 仅在 CodeAgent ACP 方言中，按 `_meta.codeAgentCLI.toolName` 识别合并完成的 TaskCreate、TaskUpdate、TaskList、TaskDelete。解析 content 中的文本 JSON，派发独立的 task_change 事件。创建必须有返回的任务 ID，更新和删除必须确认 success 为 true。只读 TaskGet 不改变清单。拒绝损坏或含重复 ID 的列表，合法空列表表示清空。子代理工具不参与主任务统计，晚到的归属信息可撤回近期操作。
 
-状态卡规则见[会话状态卡](../../../../docs/features/session-status-card.md)。#773 提供了创建、开始执行和列表的实测样本。独立删除、删除状态和中断状态按保守契约处理，尚需实际 CLI 报文确认。
+以 #778 实测报文为准。初始 rawInput 可以为空，完成通知也可省略入参。创建从结果的 task.id 和 task.subject 读取编号与标题，更新从 taskId 和 statusChange.to 读取编号和实际状态。兼容 #773 的带参报文，结果未返回的字段才从入参补充。输入和结果的任务编号冲突时忽略该操作。
+
+状态卡规则见[会话状态卡](../../../../docs/features/session-status-card.md)。独立删除、删除状态和中断状态按保守契约处理，尚需实际 CLI 报文确认。

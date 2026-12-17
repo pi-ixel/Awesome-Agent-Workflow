@@ -73,7 +73,6 @@ export function taskChange(
   const output = result(content);
   if (!output || (output.success !== undefined && output.success !== true))
     return;
-  const input = asRecord(rawInput);
   if (name === "TaskList") {
     if (
       !Array.isArray(output.tasks) ||
@@ -92,21 +91,25 @@ export function taskChange(
     }
     return { kind: "list", tasks };
   }
-  if (!input) return;
+  // #778 的初始入参为空，完成通知只含结果。仅用入参补充结果未返回的字段。
+  const input = asRecord(rawInput) ?? {};
   if (name === "TaskCreate") {
+    const created = asRecord(output.task);
+    if (!created) return;
     const task = taskFrom({
       ...input,
-      id: asRecord(output.task)?.id,
-      status: "pending",
+      ...created,
+      id: created.id,
+      status: created.status ?? "pending",
     });
     if (task) return { kind: "create", task };
     return;
   }
-  const id = text(input.taskId);
+  const id = text(output.taskId ?? input.taskId);
   if (
     !id ||
     output.success !== true ||
-    (output.taskId !== undefined && output.taskId !== id)
+    (input.taskId !== undefined && text(input.taskId) !== id)
   )
     return;
   if (name === "TaskDelete") return { kind: "delete", id };
@@ -114,11 +117,9 @@ export function taskChange(
   const includes = (field: string) =>
     updated === undefined ||
     (Array.isArray(updated) && updated.includes(field));
-  const actual = asRecord(output.statusChange)?.to;
-  if (actual !== undefined && actual !== input.status) return;
-  if (includes("status") && input.status === "deleted")
-    return { kind: "delete", id };
-  const state = includes("status") && status(input.status);
+  const next = asRecord(output.statusChange)?.to ?? input.status;
+  if (includes("status") && next === "deleted") return { kind: "delete", id };
+  const state = includes("status") && status(next);
   const subject = includes("subject") && text(input.subject);
   const description = includes("description") && asString(input.description);
   const fields = {
