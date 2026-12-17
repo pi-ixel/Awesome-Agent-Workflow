@@ -13,6 +13,7 @@ mod sse;
 mod tests;
 #[cfg(test)]
 mod verification;
+mod workspace_recovery;
 
 use discovery::Discovery;
 use launcher::{Running, Source};
@@ -469,16 +470,7 @@ impl CodeAgentHost {
                 if let Some(service) = existing {
                     service
                 } else {
-                    let gateway = if spec.native {
-                        Some(gateway::Gateway::start(Arc::downgrade(&self.registry)).await?)
-                    } else {
-                        None
-                    };
-                    let (running, discovery) =
-                        tokio::task::spawn_blocking(move || spec.start(gateway))
-                            .await
-                            .map_err(|_| invalid("受管 CodeAgent 启动失败"))??;
-                    let service = Service::new(discovery)?;
+                    let (service, running) = self.launch(spec).await?;
                     started = Some(running);
                     service
                 }
@@ -490,6 +482,18 @@ impl CodeAgentHost {
             return Err(invalid("SDK 所属页面已关闭"));
         }
         registry.grant(service, started, None)
+    }
+
+    async fn launch(&self, spec: launcher::Launch) -> Result<(Arc<Service>, Running)> {
+        let gateway = if spec.native {
+            Some(gateway::Gateway::start(Arc::downgrade(&self.registry)).await?)
+        } else {
+            None
+        };
+        let (running, discovery) = tokio::task::spawn_blocking(move || spec.start(gateway))
+            .await
+            .map_err(|_| invalid("受管 CodeAgent 启动失败"))??;
+        Ok((Service::new(discovery)?, running))
     }
 
     fn close(&self, handle: &str) {
@@ -531,7 +535,7 @@ impl CodeAgentHost {
             _=cancel.cancelled()=> Err(unknown()),
             result=async {
                 if let Some(session)=session {
-                    session.request(&service,method,params).await
+                    session.request_with_host(&service,method,params,Some((self, handle))).await
                 }else{ service.request(method,params).await }
             }=>if cancel.is_cancelled(){Err(unknown())}else{result},
         }

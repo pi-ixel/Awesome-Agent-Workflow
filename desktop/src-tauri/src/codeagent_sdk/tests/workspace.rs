@@ -222,6 +222,160 @@ async fn multi_root_create_uses_the_returned_workspace_in_the_session_body() {
 }
 
 #[tokio::test]
+async fn multi_root_create_finds_an_exact_workspace_beyond_the_first_page() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let dir = project.path();
+    let session = scoped(dir, &[b.path(), c.path()], "session.create");
+    let (created, ()) = tokio::join!(
+        session.request(
+            &service,
+            "session.create",
+            map(json!({"directory":dir,"permission_mode":"default"}))
+        ),
+        async {
+            respond(
+                &listener,
+                "GET /api/v1/workspaces?cwd=",
+                "200 OK",
+                &json!({"data":[
+                    {"id":"ws_8","cwd":dir,"additional_roots":[]},
+                    {"id":"ws_9","cwd":dir,"additional_roots":[b.path()]}
+                ],"next_cursor":"next"})
+                .to_string(),
+            )
+            .await;
+            let (socket, request) = receive_request(&listener, "GET /api/v1/workspaces?").await;
+            assert!(request.lines().next().unwrap().contains("cursor=next"));
+            let exact = json!({"id":"ws_10","cwd":dir,"additional_roots":[c.path(),b.path()]});
+            reply(socket, "200 OK", &json!({"data":[exact]}).to_string()).await;
+            respond(
+                &listener,
+                "GET /api/v1/workspaces/ws_10 ",
+                "200 OK",
+                &exact.to_string(),
+            )
+            .await;
+            post(
+                &listener,
+                "POST /api/v1/session?",
+                json!({"workspaceID":"ws_10","permission_mode":"default"}),
+                json!({"id":"new","directory":dir,"workspaceID":"ws_10","permission_mode":"default"}),
+            ).await;
+        }
+    );
+    assert_eq!(created.unwrap()["workspaceID"], "ws_10");
+}
+
+#[tokio::test]
+async fn multi_root_create_checks_summary_details_before_selecting_a_workspace() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let session = scoped(dir, &[b.path()], "session.create");
+    let (selected, ()) = tokio::join!(session.project_binding(&service), async {
+        respond(
+            &listener,
+            "GET /api/v1/workspaces?cwd=",
+            "200 OK",
+            &json!({"data":[
+                {"id":"ws_8","cwd":dir},
+                {"id":"ws_9","cwd":dir,"additional_roots":[b.path(),dir]},
+                {"id":"ws_10"}
+            ]})
+            .to_string(),
+        )
+        .await;
+        for (id, roots) in [("ws_8", json!([])), ("ws_10", json!([b.path()]))] {
+            respond(
+                &listener,
+                &format!("GET /api/v1/workspaces/{id} "),
+                "200 OK",
+                &json!({"id":id,"cwd":dir,"additional_roots":roots}).to_string(),
+            )
+            .await;
+        }
+    });
+    assert_eq!(selected.unwrap(), "ws_10");
+}
+
+#[tokio::test]
+async fn multi_root_create_distinguishes_confirmed_empty_workspace_from_other_conflicts() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let (b, c) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let dir = project.path();
+    let session = scoped(dir, &[b.path()], "session.create");
+    let empty = json!({"id":"ws_8","cwd":dir,"additional_roots":[]});
+    let other = json!({"id":"ws_8","cwd":dir,"additional_roots":[c.path()]});
+    for (created, detail, confirmed) in [
+        (&empty, Some(&empty), true),
+        (&empty, Some(&other), false),
+        (&other, None, false),
+    ] {
+        let (picked, ()) = tokio::join!(session.resolve_project_binding(&service), async {
+            respond(
+                &listener,
+                "GET /api/v1/workspaces?cwd=",
+                "200 OK",
+                &json!({"data":[created]}).to_string(),
+            )
+            .await;
+            post(
+                &listener,
+                "POST /api/v1/workspaces ",
+                workspace(dir, &[b.path()]),
+                created.clone(),
+            )
+            .await;
+            if let Some(detail) = detail {
+                respond(
+                    &listener,
+                    "GET /api/v1/workspaces/ws_8 ",
+                    "200 OK",
+                    &detail.to_string(),
+                )
+                .await;
+            }
+        });
+        if confirmed {
+            assert!(matches!(picked, Ok(scope::ProjectBinding::Empty(id)) if id == "ws_8"));
+        } else {
+            assert!(picked.is_err());
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_an_explicit_empty_workspace_under_the_same_directory_can_be_rebound() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let session = scoped(dir, &[other.path()], "session.get");
+    for info in [
+        json!({"id":"ws_8","cwd":dir}),
+        json!({"id":"ws_8","cwd":dir,"additional_roots":null}),
+        json!({"id":"ws_8","cwd":dir,"additional_roots":[other.path()]}),
+        json!({"id":"ws_8","cwd":other.path(),"additional_roots":[]}),
+        json!({"id":"ws_8","cwd":dir,"directory":other.path(),"additional_roots":[]}),
+    ] {
+        let body = info.to_string();
+        let (empty, ()) = tokio::join!(
+            session.empty_binding(&service, "ws_8"),
+            respond(&listener, "GET /api/v1/workspaces/ws_8 ", "200 OK", &body)
+        );
+        assert!(!empty.unwrap());
+    }
+}
+
+#[tokio::test]
 async fn acp_default_resumes_history_and_sends_without_any_workspace_request() {
     let (listener, file) = fixture().await;
     let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
@@ -435,18 +589,27 @@ async fn missing_real_workspace_and_session_have_distinct_redacted_404s() {
 }
 
 #[tokio::test]
-async fn legacy_multi_root_trial_is_committed_only_after_history_replay() {
+async fn legacy_multi_root_projects_are_committed_only_after_history_replay() {
+    for count in [1, 3] {
+        for previous in ["default", "ws_8"] {
+            recover_project(count, previous).await;
+        }
+    }
+}
+
+async fn recover_project(count: usize, previous: &str) {
     use crate::session_layout::SessionIdentity;
     use std::fs;
-    let root = tempfile::Builder::new()
-        .prefix("AAW-748-")
-        .rand_bytes(32)
-        .tempdir()
-        .unwrap();
-    let cwd = root.path().join("A");
-    let b = root.path().join("B");
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root
+        .path()
+        .join(format!("普通项目 {}", uuid::Uuid::new_v4()));
+    let related: Vec<_> = (0..count)
+        .map(|i| root.path().join(format!("关联目录 {i}")))
+        .collect();
+    let roots: Vec<_> = related.iter().map(|v| v.as_path()).collect();
     let home = root.path().join(".cac");
-    for p in [&cwd, &b, &home] {
+    for p in [&cwd, &home].into_iter().chain(&related) {
         fs::create_dir(p).unwrap();
     }
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -454,11 +617,12 @@ async fn legacy_multi_root_trial_is_committed_only_after_history_replay() {
     let discovery = home.join("server.json");
     fs::write(&discovery,json!({"baseUrl":url,"configDir":home,"pid":std::process::id(),"version":"1.2616.01","token":SECRET}).to_string()).unwrap();
     let service = Service::new(identify(discovery).unwrap()).unwrap();
-    let entity = json!({"id":"ws_42","cwd":cwd,"directory":cwd,"additional_roots":[b]});
+    let entity = json!({"id":"ws_42","cwd":cwd,"directory":cwd,"additional_roots":roots});
+    let empty = json!({"id":"ws_8","cwd":cwd,"directory":cwd,"additional_roots":[]});
     fs::create_dir(home.join("state")).unwrap();
     fs::write(
         home.join("state").join("codeagent-server.jsonl"),
-        entity.to_string(),
+        format!("{empty}\n{entity}\n"),
     )
     .unwrap();
     let path = home
@@ -470,8 +634,8 @@ async fn legacy_multi_root_trial_is_committed_only_after_history_replay() {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let original = format!(
         "{}\n{}\n",
-        json!({"type":"system","subtype":"init","sessionId":"old","cwd":cwd,"workspaceID":"default"}),
-        json!({"type":"user","text":"default"})
+        json!({"type":"system","subtype":"init","sessionId":"old","cwd":cwd,"workspaceID":previous}),
+        json!({"type":"user","text":previous})
     );
     fs::write(&path, &original).unwrap();
     // Desktop 为多目录项目生成独立引用，AAW 存储按引用索引，原生会话按真实路径索引。
@@ -490,15 +654,24 @@ async fn legacy_multi_root_trial_is_committed_only_after_history_replay() {
     );
     crate::storage_preferences::write_record(
         &owner.directory(&cwd).join("composer.json"),
-        &json!({key:json!({"paths":[b]}).to_string()}),
+        &json!({key:json!({"paths":roots}).to_string()}),
     )
     .unwrap();
     for commit in [false, true] {
-        let session = scoped(&cwd, &[&b], "session.get");
+        let session = scoped(&cwd, &roots, "session.get");
         let params = map(json!({"directory":cwd,"sessionID":"old"}));
         let (result, ()) = tokio::join!(
             session.request(&service, "session.get", params.clone()),
             async {
+                if previous != "default" {
+                    respond(
+                        &listener,
+                        "GET /api/v1/workspaces/ws_8 ",
+                        "200 OK",
+                        &empty.to_string(),
+                    )
+                    .await;
+                }
                 let (socket, query) = receive_request(&listener, "GET ").await;
                 assert!(
                     query.starts_with("GET /api/v1/workspaces?cwd="),
@@ -515,7 +688,7 @@ async fn legacy_multi_root_trial_is_committed_only_after_history_replay() {
                 let socket = receive(&listener, "GET /api/v1/session/old?").await;
                 assert_eq!(
                     fs::read_to_string(&path).unwrap(),
-                    original.replacen("default", "ws_42", 1)
+                    original.replacen(previous, "ws_42", 1)
                 );
                 reply(
                     socket,
@@ -534,7 +707,7 @@ async fn legacy_multi_root_trial_is_committed_only_after_history_replay() {
         }
         drop(session);
         let after = if commit {
-            original.replacen("default", "ws_42", 1)
+            original.replacen(previous, "ws_42", 1)
         } else {
             original.clone()
         };

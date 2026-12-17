@@ -1,5 +1,5 @@
 import { sessionDomains } from "../../agentRuntime/service.ts";
-import type { SessionToolsResolution } from "../sessions/sessionTools.ts";
+import { restoreSetup, type SessionToolsResolution } from "../sessions/sessionTools.ts";
 import type { HistoryEvidence } from "../../host/types.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 import {
@@ -268,12 +268,9 @@ export class SessionFactory {
         store.handleEvent(event);
       }
       store.sealStreamingItems();
-      const {
-        servers: mcpServers,
-        additionalDirectories,
-        establish,
-        dispose,
-      } = fork?.tools ?? (await this.tools(runtime, sessionId));
+      const tools = fork?.tools ?? (await this.tools(runtime, sessionId));
+      const { servers: mcpServers, additionalDirectories, dispose } = tools;
+      const restore = restoreSetup(sessionId, tools, current);
       try {
         check();
         await sessionDomains(session).session.load(
@@ -283,12 +280,13 @@ export class SessionFactory {
             ? {
                 mcpServers,
                 additionalDirectories,
+                ...restore.options,
                 ...(fork && { replayForkHistory: true }),
               }
             : undefined,
         );
         check();
-        await establish(sessionId);
+        await restore.establish();
       } catch (error) {
         await dispose?.();
         throw error;

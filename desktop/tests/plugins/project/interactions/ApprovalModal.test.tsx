@@ -5,7 +5,7 @@ import { chrysAgentAdapter } from "../../../../src/plugins/agents/enhancements/i
  * src/ui/ApprovalModal 测试：渲染关键信息、按 kind 渲染选项、
  * 决策/取消（含 Esc）经真实 store 生效。
  */
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalModal } from "../../../../src/plugins/project/interactions/ui/ApprovalModal";
@@ -120,6 +120,37 @@ describe("ApprovalModal", () => {
     await Promise.resolve();
     expect(outcome).toBe("cancelled");
     expect(useApprovalStore.getState().pending).toHaveLength(0);
+  });
+
+  it("SDK 审批按 Esc 明确选择拒绝，同一工具的下一条审批仍可独立决定", async () => {
+    const user = userEvent.setup();
+    const offer = (requestId: string) =>
+      useApprovalStore.getState().offerPermission({
+        sessionId: "s",
+        toolCall: TOOL_CALL,
+        options: CHRYS_OPTIONS,
+        request: {
+          requestId,
+          signal: new AbortController().signal,
+          dismissOptionId: "reject",
+        },
+      });
+    const first = offer("one");
+    const second = offer("two");
+    const [item, other] = useApprovalStore.getState().pending;
+    if (item?.kind !== "permission") throw new Error("应挂起审批项");
+    render(<ApprovalModal item={item} />);
+    await user.keyboard("{Escape}");
+    await expect(first).resolves.toEqual({
+      outcome: "selected",
+      optionId: "reject",
+    });
+    expect(useApprovalStore.getState().pending).toHaveLength(1);
+    act(() => useApprovalStore.getState().decidePermission(other!.id, "allow"));
+    await expect(second).resolves.toEqual({
+      outcome: "selected",
+      optionId: "allow",
+    });
   });
 
   it("协议预留 allow_always 出现时渲染「本会话总是允许」", () => {

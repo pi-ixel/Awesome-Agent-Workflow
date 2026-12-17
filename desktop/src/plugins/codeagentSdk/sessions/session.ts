@@ -21,6 +21,7 @@ import {
 import type {
   SessionPort,
   RuntimeSessionOptions,
+  SessionLoadOptions,
   SessionSetupOptions,
 } from "../../agentRuntime/types.ts";
 import type { SdkTransport } from "./transport.ts";
@@ -160,6 +161,7 @@ export class SdkSession implements SessionPort {
   private commandsReady?: Promise<void>;
   private messages?: SessionMessages;
   private interactions?: SessionInteractions;
+  private interactionRevision = 0;
   private projectMcp?: SessionMcp;
 
   get mcp() {
@@ -435,7 +437,7 @@ export class SdkSession implements SessionPort {
     return this.open(cwd, options ?? {}, "session.create");
   }
 
-  loadSession(sessionId: string, cwd: string, options?: SessionSetupOptions) {
+  loadSession(sessionId: string, cwd: string, options?: SessionLoadOptions) {
     return this.open(cwd, options ?? {}, "session.get", sessionId);
   }
 
@@ -453,7 +455,7 @@ export class SdkSession implements SessionPort {
 
   private async open(
     cwd: string,
-    options: SessionSetupOptions & {
+    options: SessionLoadOptions & {
       cursorId?: string;
       onForkCreated?: (sessionId: string) => Promise<void>;
       beforeDispatch?: () => void;
@@ -649,12 +651,16 @@ export class SdkSession implements SessionPort {
         this.publish({});
         await this.options.onSessionReady?.(id);
         this.checkOpen();
-        if (!this.isCandidate && this.bindingPending)
+        if (!this.isCandidate && this.bindingPending) {
+          this.checkHandoff();
+          await options.beforeRestoreCommit?.();
           await this.confirmBinding();
+        }
         this.connectTools();
         return { sessionId: id, models: this.models };
       } catch (error) {
-        this.detach();
+        if (this.bindingPending) await this.closeSession();
+        else this.detach();
         throw error;
       }
     } finally {
@@ -738,7 +744,7 @@ export class SdkSession implements SessionPort {
     this.revision++;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
-    this.interactions?.dispose();
+    this.interactions?.stop();
     this.interactions = undefined;
     this.messages = undefined;
     this.sessionId = null;
@@ -929,6 +935,7 @@ export class SdkSession implements SessionPort {
     if (this.turn !== turn) return;
     this.messages?.rememberUser(turn.messageID);
     turn.hasDispatched = true;
+    this.interactions?.start();
     this.emit({
       type: "turn_started",
       sessionId,
@@ -1024,11 +1031,13 @@ export class SdkSession implements SessionPort {
         const state = asRecord(status[sessionID])?.type;
         if (isActiveStatus(state)) {
           // 审批事件也可能丢失，保留手动审批和自动放行的同一条处理路径。
+          const interactionRevision = this.interactionRevision;
           const [permissions, questions] = await Promise.all([
             this.transport.request("permission.list", { directory }),
             this.transport.request("question.list", { directory }),
           ]);
-          if (unchanged()) {
+          // 读取期间到达的交互事件可能比列表更新，留给下一次静默核对。
+          if (unchanged() && interactionRevision === this.interactionRevision) {
             if (Array.isArray(permissions))
               this.interactions?.reconcile("permission", rows(permissions));
             if (Array.isArray(questions))
@@ -1087,6 +1096,7 @@ export class SdkSession implements SessionPort {
     const sessionID = this.sessionId;
     if (!turn || !sessionID || turn.isCancelling) return;
     turn.isCancelling = true;
+    this.interactions?.stop();
     clearTimeout(turn.check);
     void Promise.resolve(this.options.onCancel?.(sessionID)).catch(() =>
       this.warn("取消附加工具失败"),
@@ -1113,6 +1123,7 @@ export class SdkSession implements SessionPort {
     const sessionId = this.sessionId;
     if (!turn || !sessionId) return;
     this.turn = undefined;
+    if (turn.hasDispatched && stopReason) this.interactions?.stop();
     this.projectMcp?.idle();
     clearTimeout(turn.timer);
     clearTimeout(turn.check);
@@ -1292,6 +1303,7 @@ export class SdkSession implements SessionPort {
       return;
     }
     if (type.startsWith("permission.") || type.startsWith("question.")) {
+      this.interactionRevision++;
       this.interactions?.handle(type, props);
       return;
     }
@@ -1421,7 +1433,7 @@ export class SdkSession implements SessionPort {
       if (!ids.length || ids.some((id) => id !== sessionID)) return;
       const props: Data = { ...payload, sessionID };
       if (
-        this.isCandidate &&
+        (this.isCandidate || this.bindingPending) &&
         (type === "permission.asked" ||
           type === "permission.updated" ||
           type === "question.asked")
@@ -1541,7 +1553,7 @@ export class SdkSession implements SessionPort {
       const pendingPermissions = rows(permissions);
       const pendingQuestions = rows(questions);
       if (
-        this.isCandidate &&
+        (this.isCandidate || this.bindingPending) &&
         (isActiveStatus(state) ||
           pendingPermissions.some((item) => item.sessionID === sessionID) ||
           pendingQuestions.some((item) => item.sessionID === sessionID))
@@ -1549,8 +1561,8 @@ export class SdkSession implements SessionPort {
         throw new Error(
           "当前会话仍在运行或有待处理的审批、提问，请处理后再切换",
         );
-      this.interactions?.reconcile("permission", pendingPermissions);
-      this.interactions?.reconcile("question", pendingQuestions);
+      this.interactions?.reconcile("permission", pendingPermissions, queue);
+      this.interactions?.reconcile("question", pendingQuestions, queue);
       const turn = this.turn;
       const last = messages.entries
         .map((entry) => asRecord(entry.info))

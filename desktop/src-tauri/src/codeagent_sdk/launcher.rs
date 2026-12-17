@@ -14,7 +14,7 @@ use super::{
     install, invalid,
 };
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Launch {
     binary_path: String,

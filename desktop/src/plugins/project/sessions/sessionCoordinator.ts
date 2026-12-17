@@ -5,6 +5,7 @@ import type { SessionEvent } from "../../agentRuntime/events.ts";
 import { createProjectTurnChangesSession } from "../conversation/changes/service.ts";
 import {
   createSessionTools,
+  restoreSetup,
   type SessionToolProvider,
   type SessionToolsResolution,
 } from "./sessionTools.ts";
@@ -1369,14 +1370,16 @@ export function createSessionCoordinator({
         : recoverSessionResources,
       restore: async (session, options) => {
         const resolved = await toolsFor(runtime, options.sessionId, session);
+        const setup = restoreSetup(options.sessionId, resolved, options.isCurrent);
         try {
           await resourceDomains(getProtocol()).session.restore(session, {
             ...options,
+            ...setup.options,
             ...(graceful ? { scopeReload: true } : {}),
             mcpServers: resolved.servers,
             additionalDirectories: resolved.additionalDirectories,
           });
-          if (options.isCurrent()) await resolved.establish(options.sessionId);
+          if (options.isCurrent()) await setup.establish();
           else await resolved.dispose?.();
         } catch (error) {
           await resolved.dispose?.();
@@ -2250,13 +2253,15 @@ export function createSessionCoordinator({
     return runtime.reload({
       restore: async (session, restoreOptions) => {
         const resolved = await toolsFor(runtime, restoreOptions.sessionId, session);
+        const setup = restoreSetup(restoreOptions.sessionId, resolved, restoreOptions.isCurrent);
         try {
           await resourceDomains(getProtocol()).session.restore(session, {
             ...restoreOptions,
+            ...setup.options,
             mcpServers: resolved.servers,
             additionalDirectories: resolved.additionalDirectories,
           });
-          await resolved.establish(restoreOptions.sessionId);
+          await setup.establish();
         } catch (error) {
           await resolved.dispose?.();
           throw error;
@@ -3165,7 +3170,7 @@ export function createSessionCoordinator({
             return;
           viewStore.setState({ connectionFailure: reason });
         },
-        onQuestion: (sessionId, requestId, questions, callerName) => {
+        onQuestion: (sessionId, requestId, questions, callerName, signal) => {
           if (plugin?.onRefused) {
             plugin.onRefused();
             return Promise.resolve(null);
@@ -3175,6 +3180,7 @@ export function createSessionCoordinator({
           viewStore.getState().sealStreamingItems();
           return approval.offerQuestions({
             sessionId,
+            signal,
             requestId,
             questions,
             callerName,
@@ -3183,7 +3189,7 @@ export function createSessionCoordinator({
         // 审批请求的默认应答按设置的「审批默认模式」分派：ask 走人工弹窗，
         // auto-allow 按 kind 白名单自动应答（见 permissionPolicy），
         // 白名单落空一律回退弹窗（安全默认，绝不静默取消）
-        onPermissionRequest: (sessionId, toolCall, options) => {
+        onPermissionRequest: (sessionId, toolCall, options, request) => {
           if (plugin?.onRefused) {
             plugin.onRefused();
             return Promise.resolve(rejectPermission(options));
@@ -3204,6 +3210,7 @@ export function createSessionCoordinator({
           viewStore.getState().sealStreamingItems();
           return approval.offerPermission({
             sessionId,
+            request,
             toolCall: adapter.normalizePermission?.(toolCall) ?? toolCall,
             options,
           });

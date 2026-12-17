@@ -8,7 +8,7 @@ use std::{collections::HashSet, path::Path, sync::atomic::Ordering};
 pub(crate) struct Scope {
     pub(super) directory: String,
     pub(super) project: String,
-    roots: Vec<String>,
+    pub(super) roots: Vec<String>,
     source: Option<String>,
     parent: Option<String>,
     operation: String,
@@ -495,11 +495,22 @@ impl Session {
         }
         Ok(opening)
     }
+    #[cfg(test)]
     pub async fn request(
         &self,
         service: &Arc<Service>,
         method: &str,
+        p: Map<String, Value>,
+    ) -> Result<Value> {
+        self.request_with_host(service, method, p, None).await
+    }
+
+    pub(super) async fn request_with_host(
+        &self,
+        service: &Arc<Service>,
+        method: &str,
         mut p: Map<String, Value>,
+        owner: Option<(&CodeAgentHost, &str)>,
     ) -> Result<Value> {
         let opening = self.check(method, &p)?;
         if method == "session.confirmBinding" {
@@ -546,19 +557,20 @@ impl Session {
         }
         let mut expected = None;
         let mut pending = None;
+        let mut active = service.clone();
         if opening
             && method == "session.get"
-            && binding::trial(
+            && !self.spec.roots.is_empty()
+            && binding::supported(
                 &service.discovery.version,
-                &self.spec.directory,
-                &self.spec.roots,
+                Path::new(&service.discovery.config_directory()),
             )
         {
             let sid = self.spec.source.as_deref().ok_or_else(wrong)?;
             let config = service.discovery.config_directory();
             let parent = self.spec.parent.as_deref();
-            let (path, mut record) = self.identity_record(&config, sid, None, parent);
-            if let Some(mut transaction) = binding::Pending::begin(
+            let (path, _) = self.identity_record(&config, sid, None, parent);
+            if let Some(transaction) = binding::Pending::begin(
                 Path::new(&config),
                 Path::new(&self.spec.directory),
                 sid,
@@ -566,21 +578,55 @@ impl Session {
             )
             .map_err(|_| invalid("旧会话文件被占用或记录不完整，已保留原连接，请空闲后重试"))?
             {
-                self.saved_roots(sid)?;
-                let id = self.project_binding(service).await?;
-                record["workspace"] = json!(id);
+                if transaction.previous != "default" {
+                    let info = self.workspace_info(service, &transaction.previous).await?;
+                    if !self.is_empty_binding(&info) {
+                        self.spec.check_roots(&info)?;
+                        expected = Some(Some(transaction.previous.clone()));
+                    }
+                }
+                if expected.is_none() {
+                    self.saved_roots(sid)?;
+                    if let Some((host, handle)) = owner {
+                        let mut registry = lock(&host.registry);
+                        if !registry.handles.contains_key(handle) {
+                            return Err(disconnected("会话连接已释放"));
+                        }
+                        registry.claim((config, sid.to_owned()), handle)?;
+                    }
+                    pending = Some(transaction);
+                }
+            }
+        }
+        if pending.is_some() || (method == "session.create" && !self.spec.roots.is_empty()) {
+            let id = match self.resolve_project_binding(service).await? {
+                ProjectBinding::Matched(id) => id,
+                ProjectBinding::Empty(empty) => {
+                    let (host, handle) = owner.ok_or_else(wrong)?;
+                    let (fresh, id) = host
+                        .complete_workspace(handle, service, self, &empty)
+                        .await?;
+                    active = fresh;
+                    id
+                }
+            };
+            if let Some(transaction) = pending.as_mut() {
+                let sid = self.spec.source.as_deref().ok_or_else(wrong)?;
+                let (_, record) = self.identity_record(
+                    &active.discovery.config_directory(),
+                    sid,
+                    Some(&id),
+                    self.spec.parent.as_deref(),
+                );
                 transaction
                     .stage(&id, &record)
                     .map_err(|_| invalid("无法核对工作区持久记录或原会话头，未提交补绑"))?;
-                pending = Some(transaction);
-                expected = Some(Some(id));
+            } else {
+                p.insert("workspaceID".into(), json!(id));
             }
+            expected = Some(Some(id));
         }
-        if method == "session.create" && !self.spec.roots.is_empty() {
-            let workspace = self.project_binding(service).await?;
-            p.insert("workspaceID".into(), json!(workspace));
-            expected = Some(Some(workspace));
-        }
+        let service = &active;
         if matches!(
             method,
             "session.fork" | "session.command" | "session.summarize"
@@ -692,8 +738,7 @@ impl Session {
         self.verify_workspace(service, native).await
     }
 
-    async fn verify_workspace(&self, service: &Arc<Service>, native: Option<&str>) -> Result<()> {
-        let Some(id) = native else { return Ok(()) };
+    async fn workspace_info(&self, service: &Arc<Service>, id: &str) -> Result<Value> {
         let result = service
             .request(
                 "workspaces.get",
@@ -703,8 +748,34 @@ impl Session {
         if workspace_id(&result, "id") != Some(id) {
             return Err(wrong());
         }
+        Ok(result)
+    }
+
+    pub(super) async fn verify_workspace(
+        &self,
+        service: &Arc<Service>,
+        native: Option<&str>,
+    ) -> Result<()> {
+        let Some(id) = native else { return Ok(()) };
+        let result = self.workspace_info(service, id).await?;
         self.spec.check_roots(&result)?;
         Ok(())
+    }
+
+    // 只有服务明确返回同一主目录和空数组，才可判为旧单目录绑定。
+    fn is_empty_binding(&self, info: &Value) -> bool {
+        field(info, "cwd").is_some_and(|cwd| self.directory(cwd))
+            && info
+                .get("directory")
+                .is_none_or(|d| d.as_str().is_some_and(|s| self.directory(s)))
+            && info["additional_roots"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+    }
+
+    pub(super) async fn empty_binding(&self, service: &Arc<Service>, id: &str) -> Result<bool> {
+        let info = self.workspace_info(service, id).await?;
+        Ok(self.is_empty_binding(&info))
     }
 
     // 多目录项目按 //aaw-project/… 索引。以会话 ID 和实际主目录定位原记录。
@@ -747,19 +818,39 @@ impl Session {
             .ok_or_else(|| invalid("缺少原会话已生效的关联目录，已保留原连接"))
     }
 
-    // 同一服务并发新建会话时，后一条复用前一条的绑定。
+    #[cfg(test)]
     pub(super) async fn project_binding(&self, service: &Arc<Service>) -> Result<String> {
+        match self.resolve_project_binding(service).await? {
+            ProjectBinding::Matched(id) => Ok(id),
+            ProjectBinding::Empty(_) => Err(wrong()),
+        }
+    }
+
+    // 同一服务并发新建会话时，后一条复用前一条的绑定。
+    pub(super) async fn resolve_project_binding(
+        &self,
+        service: &Arc<Service>,
+    ) -> Result<ProjectBinding> {
         let _guard = service.workspaces.lock().await;
         let mut params = Map::from_iter([("cwd".into(), json!(self.spec.directory))]);
         let mut cursors = HashSet::new();
         let id = loop {
             let page = service.request("workspaces.list", params.clone()).await?;
             let entries = page["data"].as_array().ok_or_else(wrong)?;
-            if let Some(row) = entries
-                .iter()
-                .find(|v| field(v, "cwd").is_some_and(|cwd| self.directory(cwd)))
-            {
-                break workspace_id(row, "id").ok_or_else(wrong)?.to_owned();
+            for row in entries {
+                // 列表可能只有摘要。跳过已知不符的目录，候选工作区都按 ID 回读一次。
+                if field(row, "cwd").is_some_and(|cwd| !self.directory(cwd))
+                    || (row.get("cwd").is_some()
+                        && row.get("additional_roots").is_some()
+                        && self.spec.check_roots(row).is_err())
+                {
+                    continue;
+                }
+                let id = workspace_id(row, "id").ok_or_else(wrong)?;
+                let info = self.workspace_info(service, id).await?;
+                if self.spec.check_roots(&info).is_ok() {
+                    return Ok(ProjectBinding::Matched(id.to_owned()));
+                }
             }
             if !page["next_cursor"].is_null() {
                 let cursor = field(&page, "next_cursor").ok_or_else(wrong)?;
@@ -780,12 +871,21 @@ impl Session {
                     ]),
                 )
                 .await?;
+            let id = workspace_id(&created, "id").ok_or_else(wrong)?;
+            if self.is_empty_binding(&created) && self.empty_binding(service, id).await? {
+                return Ok(ProjectBinding::Empty(id.to_owned()));
+            }
             self.spec.check_roots(&created)?;
-            break workspace_id(&created, "id").ok_or_else(wrong)?.to_owned();
+            break id.to_owned();
         };
         self.verify_workspace(service, Some(&id)).await?;
-        Ok(id)
+        Ok(ProjectBinding::Matched(id))
     }
+}
+
+pub(super) enum ProjectBinding {
+    Matched(String),
+    Empty(String),
 }
 
 impl Service {

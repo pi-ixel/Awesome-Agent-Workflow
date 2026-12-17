@@ -4,6 +4,8 @@ import { SessionError } from "../../../src/plugins/agentRuntime/service.ts";
 import type { SessionEvent } from "../../../src/plugins/agentRuntime/events.ts";
 import type { RuntimeSessionOptions } from "../../../src/plugins/agentRuntime/types.ts";
 import { SdkSession } from "../../../src/plugins/codeagentSdk/sessions/session.ts";
+import { SessionInteractions } from "../../../src/plugins/codeagentSdk/sessions/sessionInteractions.ts";
+import { createApprovalStore } from "../../../src/plugins/project/interactions/approvalStore.ts";
 
 type Data = Record<string, unknown>;
 type Reply = (params: Data) => unknown;
@@ -12,6 +14,7 @@ type Reply = (params: Data) => unknown;
 async function setup(
   options: RuntimeSessionOptions = {},
   overrides: Record<string, Reply> = {},
+  release?: () => Promise<void>,
 ) {
   const info = {
     id: "s",
@@ -56,7 +59,7 @@ async function setup(
       return Promise.resolve(unsubscribe);
     },
   );
-  const session = new SdkSession({ request, subscribe }, options);
+  const session = new SdkSession({ request, subscribe, release }, options);
   const events: SessionEvent[] = [];
   session.onEvent((event) => events.push(event));
   let serial = 0;
@@ -83,6 +86,7 @@ async function setup(
     raw: (event: Data) => listener?.(event),
     request,
     subscribe,
+    release,
     unsubscribe,
     calls,
     ended,
@@ -96,6 +100,25 @@ async function ready(...args: Parameters<typeof setup>) {
   const fixture = await setup(...args);
   await fixture.session.newSession("/p");
   return fixture;
+}
+
+function approvals() {
+  const store = createApprovalStore();
+  const hooks: RuntimeSessionOptions = {
+    onPermissionRequest: (sessionId, toolCall, options, request) =>
+      store
+        .getState()
+        .offerPermission({ sessionId, toolCall, options, request }),
+    onQuestion: (sessionId, requestId, questions, callerName, signal) =>
+      store.getState().offerQuestions({
+        sessionId,
+        requestId,
+        questions,
+        callerName,
+        signal,
+      }),
+  };
+  return { store, hooks };
 }
 
 describe("CodeAgent SDK 会话", () => {
@@ -406,9 +429,249 @@ describe("CodeAgent SDK 会话", () => {
     });
     expect(onPermissionRequest).toHaveBeenCalledTimes(1);
     expect(onQuestion).toHaveBeenCalledTimes(1);
-    expect(onQuestion).toHaveBeenCalledWith("s", "r", question.questions, null);
+    expect(onQuestion).toHaveBeenCalledWith(
+      "s",
+      "r",
+      question.questions,
+      null,
+      expect.any(AbortSignal),
+    );
     f.idle();
     await result;
+    await f.session.closeSession();
+  });
+
+  it.each([undefined, "call"])(
+    "人工审批静置一分钟，事件与列表中的调用标识 %s 及规则形状不同仍只需决定一次",
+    async (callID) => {
+      vi.useFakeTimers();
+      const { store: approval, hooks } = approvals();
+      const item = {
+        sessionID: "s",
+        id: "p",
+        permission: "Bash",
+        metadata: { command: "pwd" },
+      };
+      const f = await ready(hooks, {
+        "session.status": () => ({ s: { type: "requires_action" } }),
+        "permission.list": () => [
+          {
+            ...item,
+            callID: "call",
+            patterns: [{ type: "addRules", rules: [] }],
+          },
+        ],
+      });
+      const result = f.session.prompt("查看目录");
+      try {
+        await vi.advanceTimersByTimeAsync(1);
+        f.busy();
+        f.emit("permission.asked", {
+          ...item,
+          ...(callID && { tool: { callID } }),
+          patterns: [],
+        });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(f.calls("permission.list").length).toBeGreaterThan(1);
+        expect(f.calls("permission.reply")).toEqual([]);
+        expect(approval.getState().pending).toHaveLength(1);
+        approval
+          .getState()
+          .decidePermission(approval.getState().activeId!, "once");
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(f.calls("permission.reply")).toEqual([
+          { directory: "/p", requestID: "p", reply: "once" },
+        ]);
+        expect(approval.getState().pending).toHaveLength(0);
+      } finally {
+        f.idle();
+        await result;
+        await f.session.closeSession();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["事件", "列表"])(
+    "%s 先到后只补充 MCP 调用标识，不把人工审批切成自动放行",
+    async (first) => {
+      const { store, hooks } = approvals();
+      const report = vi.fn();
+      const request = vi.fn(() => Promise.resolve(true));
+      let auto = false;
+      const interactions = new SessionInteractions(
+        "s",
+        "/p",
+        { request, subscribe: () => Promise.resolve(() => {}) },
+        {
+          onPermissionRequest: (...args) =>
+            auto
+              ? Promise.resolve({ outcome: "selected", optionId: "once" })
+              : hooks.onPermissionRequest!(...args),
+        },
+        vi.fn(),
+        null,
+        report,
+      );
+      const item = { sessionID: "s", id: "p", permission: "read" };
+      const event = () =>
+        interactions.handle("permission.asked", {
+          ...item,
+          patterns: ["path"],
+        });
+      const list = () =>
+        interactions.reconcile("permission", [{ ...item, callID: "call" }]);
+      const [start, repeat] =
+        first === "事件" ? ([event, list] as const) : ([list, event] as const);
+      start();
+      auto = true;
+      repeat();
+      interactions.handle("permission.updated", {
+        ...item,
+        patterns: ["path"],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(request).not.toHaveBeenCalled();
+      expect(report).not.toHaveBeenCalled();
+      store.getState().decidePermission(store.getState().activeId!, "always");
+      await vi.waitFor(() =>
+        expect(request).toHaveBeenCalledWith("permission.reply", {
+          directory: "/p",
+          requestID: "p",
+          reply: "always",
+        }),
+      );
+      expect(report).toHaveBeenCalledWith("call", true);
+    },
+  );
+
+  it.each(["轮询", "恢复"])(
+    "%s 读到旧空列表也不能撤回刚收到的审批",
+    async (mode) => {
+      vi.useFakeTimers();
+      const { store, hooks } = approvals();
+      const item = { id: "r", permission: "read" };
+      const f = await ready(hooks, {
+        "session.status": () => ({ s: { type: "requires_action" } }),
+        "permission.list": () => {
+          f.emit("permission.asked", item);
+          return [];
+        },
+      });
+      const result = f.session.prompt("等待确认");
+      try {
+        await vi.advanceTimersByTimeAsync(1);
+        f.busy();
+        if (mode === "恢复") {
+          f.emit("permission.asked", item);
+          await f.session.recover();
+        } else await vi.advanceTimersByTimeAsync(3000);
+        expect(f.calls("permission.list")).toHaveLength(1);
+        expect(store.getState().pending).toHaveLength(1);
+        store.getState().decidePermission(store.getState().activeId!, "once");
+        await vi.advanceTimersByTimeAsync(1);
+        expect(f.calls("permission.reply")).toEqual([
+          { directory: "/p", requestID: "r", reply: "once" },
+        ]);
+      } finally {
+        f.idle();
+        await result;
+        await f.session.closeSession();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    "已答复",
+    "停止",
+    "服务终止",
+    "会话关闭",
+    "挂起",
+    "清空",
+    "列表移除",
+  ])("%s 后收回本会话的审批和提问，旧操作不再发往服务", async (action) => {
+    const { store, hooks } = approvals();
+    const f = await ready(hooks, {
+      "session.status": () => ({ s: { type: "requires_action" } }),
+    });
+    const result = f.session.prompt("确认").catch(() => undefined);
+    await f.sent();
+    f.busy();
+    f.emit("permission.asked", { id: "r", permission: "read" });
+    f.emit("question.asked", { id: "r", questions: [] });
+    const [first, second] = store.getState().pending;
+    expect(first).toMatchObject({
+      kind: "permission",
+      dismissOptionId: "reject",
+    });
+    expect(second).toMatchObject({ kind: "questions" });
+    if (action === "已答复") {
+      f.emit("permission.replied", { requestID: "r" });
+      expect(store.getState().pending).toEqual([second]);
+      f.emit("question.replied", { requestID: "r" });
+    } else if (action === "停止") {
+      f.session.cancel();
+      f.emit("permission.updated", { id: "late", permission: "read" });
+      expect(f.calls("session.abort")).toHaveLength(1);
+    } else if (action === "服务终止") {
+      f.emit("session.error", { error: { name: "MessageAbortedError" } });
+    } else if (action === "会话关闭") await f.session.closeSession();
+    else if (action === "列表移除") await f.session.recover();
+    else if (action === "挂起") store.getState().suspend();
+    else store.getState().clear();
+    expect(store.getState().pending).toHaveLength(0);
+    store.getState().decidePermission(first!.id, "once");
+    store.getState().cancelQuestions(second!.id);
+    f.idle();
+    await result;
+    expect(f.calls("permission.reply")).toEqual([]);
+    expect(f.calls("question.reply")).toEqual([]);
+    expect(f.calls("question.reject")).toEqual([]);
+    await f.session.closeSession();
+  });
+
+  it("内部取消不会替用户拒绝，恢复后可再次确认同一审批", async () => {
+    const item = { sessionID: "s", id: "p", permission: "read" };
+    let isSuspended = true;
+    const f = await ready(
+      {
+        onPermissionRequest: () =>
+          Promise.resolve(
+            isSuspended
+              ? { outcome: "cancelled" }
+              : { outcome: "selected", optionId: "reject" },
+          ),
+      },
+      { "permission.list": () => [item] },
+    );
+    f.emit("permission.asked", item);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f.calls("permission.reply")).toEqual([]);
+    isSuspended = false;
+    await f.session.recover();
+    expect(f.calls("permission.reply")).toEqual([
+      { directory: "/p", requestID: "p", reply: "reject" },
+    ]);
+    await f.session.closeSession();
+  });
+
+  it("审批恢复后重新生成按钮，旧卡的迟到决策不能答复同名请求", async () => {
+    const { store, hooks } = approvals();
+    const item = { sessionID: "s", id: "p", permission: "read" };
+    const f = await ready(hooks, { "permission.list": () => [item] });
+    f.emit("permission.asked", item);
+    const old = store.getState().activeId!;
+    store.getState().suspend();
+    await f.session.recover();
+    store.getState().decidePermission(old, "once");
+    expect(store.getState().pending).toHaveLength(1);
+    store.getState().decidePermission(store.getState().activeId!, "reject");
+    await vi.waitFor(() =>
+      expect(f.calls("permission.reply")).toEqual([
+        { directory: "/p", requestID: "p", reply: "reject" },
+      ]),
+    );
     await f.session.closeSession();
   });
 
@@ -1568,6 +1831,66 @@ it.each([true, false])(
     );
   },
 );
+
+it("旧多目录建立本地记录失败时，释放未确认的补绑", async () => {
+  const f = await setup(
+    {},
+    {
+      "session.get": () => ({
+        id: "s",
+        directory: "/p",
+        workspaceID: "ws_12",
+        bindingPending: true,
+      }),
+      "session.messages": () => sdkMessagePage(),
+      "session.confirmBinding": () => null,
+    },
+    vi.fn(() => Promise.resolve()),
+  );
+  await expect(
+    f.session.loadSession("s", "/p", {
+      additionalDirectories: ["/r"],
+      beforeRestoreCommit: () => Promise.reject(new Error("无法建立会话记录")),
+    }),
+  ).rejects.toThrow("无法建立会话记录");
+  expect(f.calls("session.confirmBinding")).toEqual([]);
+  expect(f.release).toHaveBeenCalledOnce();
+  expect(f.session.sessionId).toBeNull();
+});
+
+it("旧多目录补绑时服务先发来审批，不代替原连接答复也不提交", async () => {
+  const onPermissionRequest = vi.fn();
+  const f = await setup(
+    { onPermissionRequest },
+    {
+      "session.get": () => ({
+        id: "s",
+        directory: "/p",
+        workspaceID: "ws_18",
+        bindingPending: true,
+      }),
+      "session.messages": () => {
+        f.emit("permission.asked", {
+          id: "unresolved",
+          permission: "Bash",
+          metadata: { command: "pwd" },
+          patterns: [],
+        });
+        return sdkMessagePage();
+      },
+    },
+    vi.fn(() => Promise.resolve()),
+  );
+  await expect(
+    f.session.loadSession("s", "/p", {
+      additionalDirectories: ["/other"],
+    }),
+  ).rejects.toThrow();
+  expect(onPermissionRequest).not.toHaveBeenCalled();
+  expect(f.calls("permission.reply")).toEqual([]);
+  expect(f.calls("session.confirmBinding")).toEqual([]);
+  expect(f.release).toHaveBeenCalledOnce();
+});
 
 it("静默检查不能拿上一轮结束本轮，取消后停查且不插入迟到的正文", async () => {
   vi.useFakeTimers();

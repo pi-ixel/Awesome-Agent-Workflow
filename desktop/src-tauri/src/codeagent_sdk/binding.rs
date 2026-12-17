@@ -1,4 +1,4 @@
-//! CodeAgent 旧多目录会话的补绑事务。只接受经过核对的独立验收项目。
+//! CodeAgent 旧多目录会话的补绑事务。只修改正在恢复的会话。
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -21,7 +21,7 @@ pub(super) struct Target<'a> {
 }
 fn check(ok: bool) -> io::Result<()> {
     ok.then_some(())
-        .ok_or_else(|| io::Error::other("隔离样本、身份或文件版本不一致"))
+        .ok_or_else(|| io::Error::other("工作区、会话身份或文件版本不一致"))
 }
 fn hash(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
@@ -176,7 +176,26 @@ impl Target<'_> {
         }
         check(matched)
     }
+    fn validate_header(&self, header: &Header<'_>) -> io::Result<()> {
+        check(
+            header.kind == "system"
+                && header.subtype == "init"
+                && crate::codeagent_history::path_key(&header.cwd)
+                    == crate::codeagent_history::path_key(self.project.to_str().unwrap())
+                && header.id == self.sid,
+        )
+    }
+    #[cfg(test)]
     pub fn stage(&self, workspace: &str, before: Option<&[u8]>, after: &Value) -> io::Result<()> {
+        self.stage_from("default", workspace, before, after)
+    }
+    fn stage_from(
+        &self,
+        previous: &str,
+        workspace: &str,
+        before: Option<&[u8]>,
+        after: &Value,
+    ) -> io::Result<()> {
         self.check_persisted(workspace, after)?;
         let (path, dir) = self.files()?;
         check(
@@ -193,15 +212,8 @@ impl Target<'_> {
         let mut lines = content.split_inclusive(|b| *b == b'\n');
         let header: Header =
             serde_json::from_slice(lines.next().ok_or(io::ErrorKind::InvalidData)?)?;
-        check(
-            header.kind == "system"
-                && header.subtype == "init"
-                && crate::codeagent_history::path_key(&header.cwd)
-                    == crate::codeagent_history::path_key(self.project.to_str().unwrap())
-                && header.id == self.sid
-                && header.workspace == "default"
-                && data.ends_with(b"\n"),
-        )?;
+        self.validate_header(&header)?;
+        check(header.workspace == previous && previous != workspace && data.ends_with(b"\n"))?;
         for line in lines {
             let row: Value = serde_json::from_slice(line)?;
             check(row.is_object() && !(row["type"] == "system" && row["subtype"] == "init"))?;
@@ -283,49 +295,143 @@ impl Target<'_> {
     pub fn commit(&self) -> io::Result<()> {
         let (path, dir) = self.files()?;
         let journal: Value = serde_json::from_slice(&fs::read(dir.join("progress"))?)?;
-        check(
-            journal["new"] == hash(&held(&path)?.1)
-                && journal["newRecord"] == hash(&held(self.identity)?.1),
+        let record = held(self.identity)?.1;
+        check(journal["new"] == hash(&held(&path)?.1) && journal["newRecord"] == hash(&record))?;
+        let current: Value = serde_json::from_slice(&record)?;
+        self.check_persisted(
+            current["workspace"]
+                .as_str()
+                .ok_or(io::ErrorKind::InvalidData)?,
+            &current,
         )?;
         write(&dir.join("committed"), b"ok")?;
         self.recover()
     }
 }
 
-// 真机正向和故障验收通过前，只允许验证包创建的临时 A+B 项目。
-// 目录来自宿主与已落盘的会话记录，不接受前端传来的配置文件路径或开关。
-pub(super) fn trial(version: &str, cwd: &str, roots: &[String]) -> bool {
-    let [other] = roots else { return false };
-    let Some(base) = Path::new(cwd).parent() else {
-        return false;
-    };
-    let Some(name) = base.file_name().and_then(|x| x.to_str()) else {
-        return false;
-    };
-    let Some(nonce) = name.strip_prefix("AAW-748-") else {
-        return false;
-    };
-    let same = |a: &Path, b: &Path| {
-        a.canonicalize()
-            .is_ok_and(|p| b.canonicalize().is_ok_and(|q| p == q))
-    };
+// 只有已知的原生文件格式允许补绑。项目范围由宿主核对 AAW 的会话记录。
+pub(super) fn supported(version: &str, config: &Path) -> bool {
     version.trim_start_matches('v') == "1.2616.01"
-        && nonce.len() == 32
-        && nonce.bytes().all(|b| b.is_ascii_alphanumeric())
-        && same(&std::env::temp_dir().join(name), base)
-        && same(Path::new(cwd), &base.join("A"))
-        && same(Path::new(other), &base.join("B"))
-        && [base, Path::new(cwd), Path::new(other)].iter().all(|p| {
-            p.canonicalize().is_ok_and(|resolved| {
-                resolved.parent()
-                    == p.parent()
-                        .and_then(|parent| parent.canonicalize().ok())
-                        .as_deref()
-            })
+        && config.file_name().is_some_and(|n| n == ".cac")
+}
+
+// 同 cwd 的创建接口可能始终返回旧单目录工作区。仅在受管服务退出后追加
+// 新实体，不能原地扩大其他会话的权限。重启核验前的失败会回滚本次追加。
+pub(super) struct WorkspaceUpdate {
+    pub(super) id: String,
+    file: PathBuf,
+    backup: Option<tempfile::TempDir>,
+    written: String,
+}
+
+impl WorkspaceUpdate {
+    pub(super) fn append(
+        config: &Path,
+        directory: &str,
+        roots: &[String],
+        empty: &str,
+    ) -> io::Result<Self> {
+        use crate::codeagent_history::path_key;
+        let parent = config.join("state");
+        let file = parent.join("codeagent-server.jsonl");
+        for path in [config, &parent, &file] {
+            let meta = fs::symlink_metadata(path)?;
+            check(!meta.is_symlink())?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                check(meta.file_attributes() & 0x400 == 0)?;
+            }
+        }
+        let (_guard, mut data) = held(&file)?;
+        let mut ids = std::collections::HashSet::new();
+        let mut found = false;
+        let mut highest = 0;
+        let cwd = path_key(directory);
+        check(!roots.is_empty())?;
+        for line in std::str::from_utf8(&data)
+            .map_err(io::Error::other)?
+            .trim_start_matches('\u{feff}')
+            .lines()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let item: Value = serde_json::from_str(line)?;
+            let id = item["id"].as_str().ok_or(io::ErrorKind::InvalidData)?;
+            let number = id
+                .strip_prefix("ws_")
+                .and_then(|n| n.parse::<u64>().ok())
+                .ok_or(io::ErrorKind::InvalidData)?;
+            check(ids.insert(number))?;
+            highest = highest.max(number);
+            if id == empty || item["cwd"].as_str().is_some_and(|dir| path_key(dir) == cwd) {
+                check(
+                    id == empty
+                        && item["cwd"].as_str().is_some_and(|dir| path_key(dir) == cwd)
+                        && item
+                            .get("directory")
+                            .is_none_or(|d| d.as_str().is_some_and(|dir| path_key(dir) == cwd))
+                        && item["additional_roots"] == json!([]),
+                )?;
+                found = true;
+            }
+        }
+        check(found)?;
+        let id = format!(
+            "ws_{}",
+            highest.checked_add(1).ok_or(io::ErrorKind::InvalidData)?
+        );
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let entry = json!({
+            "id":id,"cwd":directory,"directory":directory,"additional_roots":roots,
+            "env":{},"permission_policy":{"mode":"default"},"created_at":now,"updated_at":now,
+        });
+        let backup = tempfile::Builder::new()
+            .prefix(".aaw-binding-")
+            .tempdir_in(parent)?;
+        let original = backup.path().join("original");
+        write(&original, &data)?;
+        check(fs::read(&original)? == data)?;
+        if !data.ends_with(b"\n") {
+            data.push(b'\n');
+        }
+        serde_json::to_writer(&mut data, &entry)?;
+        data.push(b'\n');
+        let written = hash(&data);
+        write(&file, &data)?;
+        Ok(Self {
+            id,
+            file,
+            backup: Some(backup),
+            written,
         })
+    }
+
+    pub(super) fn commit(&mut self) -> io::Result<()> {
+        check(hash(&held(&self.file)?.1) == self.written)?;
+        self.backup = None;
+        Ok(())
+    }
+
+    fn restore(&self, backup: &Path) -> io::Result<()> {
+        let (_guard, data) = held(&self.file)?;
+        check(hash(&data) == self.written)?;
+        write(&self.file, &fs::read(backup.join("original"))?)
+    }
+}
+
+impl Drop for WorkspaceUpdate {
+    fn drop(&mut self) {
+        if let Some(backup) = self.backup.take()
+            && self.restore(backup.path()).is_err()
+        {
+            let _ = backup.keep();
+            eprintln!("工作区记录已变化，保留本次备份和外部修改");
+        }
+    }
 }
 
 pub(super) struct Pending {
+    pub(super) previous: String,
     home: PathBuf,
     project: PathBuf,
     sid: String,
@@ -361,7 +467,8 @@ impl Pending {
             .write(true)
             .open(identity.with_extension("lock"))?;
         guard.try_lock().map_err(io::Error::from)?;
-        let pending = Self {
+        let mut pending = Self {
+            previous: String::new(),
             home,
             project: project.to_owned(),
             sid: sid.into(),
@@ -380,9 +487,21 @@ impl Pending {
         io::BufReader::new(fs::File::open(path)?)
             .take(16 * 1024)
             .read_until(b'\n', &mut line)?;
-        let header: Value =
-            serde_json::from_slice(line.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&line))?;
-        Ok((header["workspaceID"] == "default").then_some(pending))
+        let raw = line.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&line);
+        let Ok(header) = serde_json::from_slice::<Header<'_>>(raw) else {
+            return Ok(None);
+        };
+        target.validate_header(&header)?;
+        let id = header.workspace;
+        if id != "default"
+            && !(id.starts_with("ws_")
+                && id.len() > 3
+                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        {
+            return Ok(None);
+        }
+        pending.previous = id.to_owned();
+        Ok(Some(pending))
     }
     pub fn stage(&mut self, workspace: &str, record: &Value) -> io::Result<()> {
         let prior = self
@@ -395,8 +514,12 @@ impl Pending {
             check(
                 previous["workspace"].is_null()
                     || previous["workspace"] == "default"
+                    || previous["workspace"] == self.previous
                     || previous["workspace"] == workspace,
             )?;
+            if previous["workspace"] != workspace && previous["roots"] == json!([]) {
+                previous["roots"] = record["roots"].clone();
+            }
             previous["workspace"] = json!(workspace);
             previous
                 .as_object_mut()
@@ -405,7 +528,8 @@ impl Pending {
             check(&previous == record)?;
         }
         self.armed = true;
-        self.target().stage(workspace, prior.as_deref(), record)
+        self.target()
+            .stage_from(&self.previous, workspace, prior.as_deref(), record)
     }
     pub fn commit(&mut self) -> io::Result<()> {
         self.target().commit()?;

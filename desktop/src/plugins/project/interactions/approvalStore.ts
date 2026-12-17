@@ -41,6 +41,7 @@ import type {
   AgentQuestionResult,
   PermissionOption,
   PermissionOptionKind,
+  PermissionRequest,
 } from "../../agentRuntime/types.ts";
 import type { RequestPermissionOutcome } from "../../../contracts/agent/session.ts";
 
@@ -74,6 +75,7 @@ export interface ApprovalStoreState extends ApprovalViewState {
    */
   offerPermission: (input: {
     readonly sessionId: string;
+    readonly request?: PermissionRequest;
     readonly toolCall: Readonly<Record<string, unknown>>;
     readonly options: readonly PermissionOption[];
   }) => Promise<RequestPermissionOutcome>;
@@ -87,6 +89,7 @@ export interface ApprovalStoreState extends ApprovalViewState {
    */
   offerQuestions: (input: {
     readonly sessionId: string;
+    readonly signal?: AbortSignal;
     readonly requestId: string;
     readonly questions: readonly AgentQuestion[];
     readonly callerName: string | null;

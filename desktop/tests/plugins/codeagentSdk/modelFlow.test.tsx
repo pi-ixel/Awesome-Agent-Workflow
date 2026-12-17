@@ -16,6 +16,7 @@ import {
   ModelTag,
 } from "../../../src/plugins/project/conversation/ui/InputStatusBar.tsx";
 import { SessionInventory } from "../../../src/shared/ui/SessionInventory.tsx";
+import { projectOverlay } from "../../../src/plugins/project/ui/workbenchViews.tsx";
 
 const modelID = "deepseek-v4.1-flash-1017";
 const workspacePath = "D:/project-sdk";
@@ -321,6 +322,66 @@ it("草稿的上下文圆环显示已选模型的真实容量，切换后不用�
       f.state().switchModel("w3/smaller");
     });
     expect(screen.getByRole("dialog")).toHaveTextContent("16k");
+  } finally {
+    await f.close();
+  }
+});
+
+it("SDK Bash 在事件中用命令标明目标，空 patterns 也只放行本次", async () => {
+  const f = await fixture();
+  try {
+    f.project.preferences.setApprovalMode("auto-allow");
+    const original = f.request.getMockImplementation()!;
+    f.request.mockImplementation(async (method, params) =>
+      method === "permission.reply" ? true : original(method, params),
+    );
+    f.emitSdk("permission.asked", {
+      sessionID: "sdk-1",
+      id: "perm_bash",
+      permission: "Bash",
+      patterns: [],
+      permissionSuggestions: [{ type: "addRules", rules: [] }],
+      metadata: { command: "powershell -Command Get-Location" },
+    });
+    await vi.waitFor(() =>
+      expect(
+        f.request.mock.calls.filter(([op]) => op === "permission.reply"),
+      ).toEqual([
+        [
+          "permission.reply",
+          { directory: workspacePath, requestID: "perm_bash", reply: "once" },
+        ],
+      ]),
+    );
+    expect(
+      f.project.conversation.foreground.approval.getState().pending,
+    ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+it("SDK Bash 在手动审批时完整预览多行命令，保留标题和原始空白", async () => {
+  const f = await fixture();
+  try {
+    f.project.preferences.setApprovalMode("ask");
+    const command =
+      'powershell -Command "Write-Output  ' +
+      "x".repeat(150) +
+      '\nGet-Location"';
+    f.emitSdk("permission.asked", {
+      sessionID: "sdk-1",
+      id: "perm_manual",
+      permission: "Bash",
+      title: "检查工作目录",
+      patterns: [],
+      metadata: { command },
+    });
+    render(<projectOverlay.View />, { wrapper: f.Wrapper });
+    const dialog = await screen.findByRole("dialog", { name: "权限审批" });
+    expect(dialog).toHaveTextContent("检查工作目录");
+    expect(dialog).toHaveTextContent("将执行的命令");
+    expect(dialog.querySelector("pre")?.textContent).toBe(command);
   } finally {
     await f.close();
   }

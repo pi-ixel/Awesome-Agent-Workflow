@@ -235,7 +235,7 @@ it("SDK 仅由 Rust 会话宿主按项目目录取得工作区，前端不能创
   expect(scope).toContain('("cwd".into(), json!(self.spec.directory))');
   expect(scope).toContain("self.spec.check_roots(&result)?");
   expect(scope).toMatch(
-    /method == "session.create" && !self\.spec\.roots\.is_empty\(\)[\s\S]*?self\.project_binding\(service\)/,
+    /method == "session.create" && !self\.spec\.roots\.is_empty\(\)[\s\S]*?self\.resolve_project_binding\(service\)/,
   );
   expect(scope).toMatch(
     /"workspaces.list"[\s\S]*?"workspaces.create"[\s\S]*?self\.verify_workspace/,
@@ -246,7 +246,7 @@ it("SDK 仅由 Rust 会话宿主按项目目录取得工作区，前端不能创
   ).toContain('key == "workspaceId" && id.trim() == "default"');
 });
 
-it("旧会话补绑限隔离验收目录，原生工作区只读，待历史恢复后提交", () => {
+it("所有多目录项目按记录补绑，不限定样本名称和目录数量，待历史恢复后提交", () => {
   const rust = "src-tauri/src/codeagent_sdk";
   const source = (path: string) => readFileSync(path, "utf8");
   expect(source(rust + "/mod.rs")).toMatch(
@@ -263,17 +263,30 @@ it("旧会话补绑限隔离验收目录，原生工作区只读，待历史恢�
       );
     expect(owners).toEqual(
       root === rust
-        ? ["binding.rs", "tests/workspace.rs", "verification/binding.rs"]
+        ? [
+            "binding.rs",
+            "serve_tests.rs",
+            "tests/workspace.rs",
+            "verification/binding.rs",
+          ]
         : [],
     );
   }
   const binding = source(rust + "/binding.rs");
-  expect(binding).toMatch(
-    /fn trial[\s\S]*?1\.2616\.01[\s\S]*?std::env::temp_dir/,
-  );
   const scope = source(rust + "/scope.rs");
+  const repair = source(rust + "/workspace_recovery.rs");
+  const production = binding + scope + repair;
+  expect(production).not.toMatch(
+    /AAW-748-|AgentSpace|binding::trial|std::env::temp_dir\(|let \[other\] = roots/,
+  );
+  expect(source(rust + "/mod.rs")).toMatch(
+    /#\[cfg\(test\)\]\s*mod serve_tests;/,
+  );
+  expect(repair.replace(/\s+/g, "")).toMatch(
+    /running\.spec\.native[\s\S]*?drop\(running\)[\s\S]*?WorkspaceUpdate::append[\s\S]*?self\.launch\([\s\S]*?verify_workspace[\s\S]*?update\.commit\(/,
+  );
   expect(scope).toMatch(
-    /binding::trial[\s\S]*?Pending::begin[\s\S]*?self\.saved_roots[\s\S]*?self\.project_binding[\s\S]*?\.stage\(/,
+    /Pending::begin[\s\S]*?self\.saved_roots[\s\S]*?project_binding[\s\S]*?\.stage\(/,
   );
   expect(scope).toMatch(/state\.pending\.is_some\(\) && writes_session/);
   expect(binding).toMatch(/impl Drop for Pending[\s\S]*?recover\(/);
@@ -285,7 +298,7 @@ it("旧会话补绑限隔离验收目录，原生工作区只读，待历史恢�
     /await candidate\.session\.confirmBinding[\s\S]*?finishHandoff\(publish/,
   );
   const stage = binding.slice(
-    binding.indexOf("pub fn stage("),
+    binding.indexOf("fn stage_from("),
     binding.indexOf("pub fn recover("),
   );
   expect(stage).toMatch(
@@ -352,6 +365,27 @@ it("SDK 草稿预读仅允许查询模型与命令，不得建立会话或派发
   await session.closeSession();
 });
 
+it("SDK 流事件和轮询使用同一审批入口，UI 撤回不能替用户发送拒绝", () => {
+  const root = "src/plugins/codeagentSdk/sessions";
+  const owners = (pattern: RegExp) =>
+    readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts"))
+      .filter((file) => pattern.test(readFileSync(root + "/" + file, "utf8")));
+  expect(owners(/["']permission\.reply["']/)).toEqual([
+    "sessionInteractions.ts",
+  ]);
+  expect(owners(/\bsdkPermission\s*:/)).toEqual(["permission.ts"]);
+  const lifecycle = readFileSync(root + "/sessionInteractions.ts", "utf8");
+  expect(lifecycle).toMatch(/handle\([\s\S]*?this\.ask\(kind, props\)/);
+  expect(lifecycle).toMatch(/reconcile\([\s\S]*?this\.ask\(kind, item\)/);
+  expect(lifecycle).not.toMatch(/JSON\.stringify\((?:props|previous)\)/);
+  expect(lifecycle).toMatch(/outcome === "cancelled"\) return null/);
+  const session = readFileSync(root + "/session.ts", "utf8");
+  expect(session).toMatch(
+    /beforeRestoreCommit\?\.\(\)[\s\S]*?await this\.confirmBinding\(\)/,
+  );
+});
+
 it("SDK 会话写入和临时插件必须通过 Rust 归属与激活检查", () => {
   const rust = (file: string) =>
     readFileSync("src-tauri/src/" + file + ".rs", "utf8");
@@ -365,7 +399,7 @@ it("SDK 会话写入和临时插件必须通过 Rust 归属与激活检查", () 
     /scope\.check\(\)\?[\s\S]*?sdk_plugins\([\s\S]*?scope::Session::new\(/,
   );
   expect(host).toMatch(
-    /scope::writes_session\(method\)[\s\S]*?\.claim\([\s\S]*?session\.request\(/,
+    /scope::writes_session\(method\)[\s\S]*?\.claim\([\s\S]*?session\.request_with_host\(/,
   );
   expect(scope).toMatch(
     /self\.check\(method,\s*&p\)\?[\s\S]*?self\.plugins\.enable\(\)\?/,

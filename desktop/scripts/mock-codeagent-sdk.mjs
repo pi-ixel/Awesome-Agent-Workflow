@@ -36,6 +36,7 @@ const { values } = parseArgs({
     "config-dir": { type: "string" },
     "plugin-dir": { type: "string" },
     "invalid-token": { type: "boolean" },
+    "fixture-history": { type: "string" },
   },
 });
 const configDir = isServe
@@ -56,12 +57,24 @@ if (isServe) {
   throw new Error("模拟服务需要私有发现路径");
 }
 const token = randomBytes(32).toString("hex");
-const version = "1.0.0-aaw-mock";
+const fixtureHistory = values["fixture-history"];
+const version = fixtureHistory ? "1.2616.01" : "1.0.0-aaw-mock";
 const prefix = isServe ? "/api/v2" : "/api/v1";
 const scopes = new Map();
 const globalStreams = new Set();
 const globalConfig = { model: "mock/test" };
 const workspaces = new Map();
+// 仅 Rust 进程测试传入临时目录中的 JSONL。工作区随进程加载，历史随打开加载。
+if (fixtureHistory) {
+  const state = readFileSync(
+    join(configDir, "state", "codeagent-server.jsonl"),
+    "utf8",
+  );
+  for (const line of state.trim().split(/\r?\n/)) {
+    const row = JSON.parse(line);
+    workspaces.set(row.id, row);
+  }
+}
 const skills = new Map();
 
 function record(entry) {
@@ -317,6 +330,31 @@ function ask(scope, session, kind) {
   emit(scope, kind + ".asked", item);
 }
 
+// #766 同一条 Bash 审批在事件里给出命令，在清单中把建议规则放入 patterns。
+// 命令仅作预览样本，模拟服务不执行它。
+function askBash(scope, session) {
+  const request = {
+    id: "perm_" + randomUUID(),
+    sessionID: session.info.id,
+    permission: "Bash",
+    metadata: { command: "powershell -Command Get-Location" },
+  };
+  const suggestions = [{ type: "addRules", rules: [{ toolName: "Bash" }] }];
+  scope.permissions.set(request.id, {
+    ...request,
+    callID: "call_" + randomUUID(),
+    messageID: session.userID,
+    patterns: suggestions,
+  });
+  record({ bashRequest: request.id });
+  status(scope, session, "requires_action");
+  emit(scope, "permission.asked", {
+    ...request,
+    patterns: [],
+    permissionSuggestions: suggestions,
+  });
+}
+
 async function serve(request, response) {
   const reply = (value, code = 200) => {
     response.writeHead(code, { "Content-Type": "application/json" });
@@ -354,6 +392,8 @@ async function serve(request, response) {
   record({
     method,
     path,
+    ...(method === "POST" &&
+      path.startsWith("/permission/") && { approvalReply: body.reply }),
     ...(workspace && { workspaceRoute: true }),
     ...(body.workspaceID && {
       boundRoots: workspaces.get(body.workspaceID)?.additional_roots?.length,
@@ -365,6 +405,27 @@ async function serve(request, response) {
   if (method === "GET" && path === "/global/event")
     return subscribe(globalStreams, response);
   const [, resource, id, action] = path.split("/").map(decodeURIComponent);
+  if (
+    fixtureHistory &&
+    method === "GET" &&
+    resource === "session" &&
+    id &&
+    !action
+  ) {
+    const [init, ...messages] = readFileSync(fixtureHistory, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line));
+    if (init.sessionId === id && !scope.sessions.has(id)) {
+      const info = {
+        id,
+        directory: init.cwd,
+        workspaceID: init.workspaceID,
+        permission_mode: "default",
+      };
+      scope.sessions.set(id, { info, messages, status: { type: "idle" } });
+    }
+  }
   // 管理接口只改动本进程内存，模拟安装时不会下载或执行用户指定的配置。
   if (path === "/global/config") {
     if (method === "PATCH") Object.assign(globalConfig, body);
@@ -524,8 +585,12 @@ async function serve(request, response) {
     return reply(sample.legacyProvider.message, sample.legacyProvider.status);
   if (method === "GET" && path === "/command")
     return reply([{ name: "echo", hints: ["内容"] }]);
-  if (method === "GET" && path === "/permission")
+  if (method === "GET" && path === "/permission") {
+    for (const request of scope.permissions.values()) {
+      if (request.permission === "Bash") record({ pendingBash: request.id });
+    }
     return reply([...scope.permissions.values()]);
+  }
   if (method === "GET" && path === "/question")
     return reply([...scope.questions.values()]);
   if (method === "GET" && path === "/session/status")
@@ -597,7 +662,9 @@ async function serve(request, response) {
         }
       }
       finish(scope, session);
-    } else if (resource === "permission" && body.reply !== "reject")
+    } else if (item.permission === "Bash")
+      finish(scope, session, body.reply === "reject" ? "已拒绝" : "已确认");
+    else if (resource === "permission" && body.reply !== "reject")
       ask(scope, session, "question");
     else
       finish(
@@ -739,7 +806,9 @@ async function serve(request, response) {
         connected: activation.connected,
       });
       session.checkTools = true;
-      ask(scope, session, "permission");
+      askBash(scope, session);
+    } else if (log && isServe && text === "隔离 Bash 审批") {
+      askBash(scope, session);
     } else if (text === "[approval]") ask(scope, session, "permission");
     else if (text === "[disconnect]" || text === "[drop-accept]") {
       for (const stream of scope.streams) stream.end();
