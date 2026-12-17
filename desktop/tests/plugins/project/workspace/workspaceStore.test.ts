@@ -42,6 +42,18 @@ describe("useWorkspaceStore", () => {
     expect(paths).toEqual(["D:/dev/b", "D:/dev/a"]);
   });
 
+  it("项目再多也不挤掉旧项目，重启后仍然都在", () => {
+    useWorkspaceStore.setState({ recentWorkspaces: [] });
+    const paths = Array.from({ length: 12 }, (_, index) => `D:/dev/p${index}`);
+    for (const path of paths) useWorkspaceStore.getState().openWorkspace(path);
+    const listed = () =>
+      useWorkspaceStore.getState().recentWorkspaces.map((entry) => entry.path);
+    expect(listed()).toEqual([...paths].reverse());
+    useWorkspaceStore.setState({ recentWorkspaces: [] });
+    useWorkspaceStore.getState().hydrateFromStorage();
+    expect(listed()).toEqual([...paths].reverse());
+  });
+
   it("交替选择和打开已有项目不重排，更新时间并持久化原顺序", () => {
     const paths = ["D:/dev/b", "D:/dev/a"];
     useWorkspaceStore.setState({
@@ -71,17 +83,6 @@ describe("useWorkspaceStore", () => {
     expect(
       useWorkspaceStore.getState().recentWorkspaces.map((entry) => entry.path),
     ).toEqual(paths);
-  });
-
-  it("最近打开列表有上限（8 条）", () => {
-    const { selectWorkspace } = useWorkspaceStore.getState();
-    for (let i = 0; i < 12; i += 1) {
-      selectWorkspace(`D:/dev/ws-${i}`);
-    }
-    expect(useWorkspaceStore.getState().recentWorkspaces).toHaveLength(8);
-    expect(useWorkspaceStore.getState().recentWorkspaces[0]?.path).toBe(
-      "D:/dev/ws-11",
-    );
   });
 
   it("主目录配置与项目列表一并保存，关联目录不进入最近项目", () => {
