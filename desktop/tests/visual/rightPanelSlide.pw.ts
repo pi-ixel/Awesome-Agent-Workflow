@@ -84,11 +84,10 @@ for (const motion of ["no-preference", "reduce"] as const) {
   });
 }
 
-for (const side of ["右", "左"] as const) {
-  test(`拖动${side}栏时实时换行，底部和阅读位置保持稳定`, async ({ page }) => {
+for (const [side, presentation] of [["右", "&presentation"], ["右", ""], ["左", ""]] as const) {
+  test(`拖动${presentation ? "PPTX" : "工作区"}${side}栏时实时换行，底部和阅读位置保持稳定`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1840, height: 800 });
-    const presentation = side === "右" ? "&presentation" : "";
     await page.goto(`/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench${presentation}`);
     await page.getByTestId("side-pane-toggle").click();
     const log = page.getByRole("log", { name: "消息流" });
@@ -130,6 +129,7 @@ for (const side of ["右", "左"] as const) {
           await page.mouse.move(center.x + delta, center.y);
           const current = await sample(anchor);
           widths.add(current.width);
+          expect(current.width).toBe(original.width + (side === "左" ? -delta : delta));
           expect(Math.abs(current.inset - previous.inset)).toBeLessThanOrEqual(
             Math.abs(current.width - previous.width) + 1,
           );
@@ -142,5 +142,163 @@ for (const side of ["右", "左"] as const) {
       }
       expect(widths.size).toBeGreaterThan(6);
     }
+  });
+}
+
+test("拖左栏先取聊天空间，再压右栏，松手不跳且拉回时恢复右栏宽度", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1140, height: 800 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench");
+  await page.getByTestId("side-pane-toggle").click();
+  const left = page.getByRole("separator", { name: "调整左栏宽度" });
+  const right = page.getByRole("separator", { name: "调整右栏宽度" });
+  await expect(right).toBeVisible();
+  await right.press("ArrowLeft");
+  const widths = () => page.evaluate(() => ({
+    chat: document.querySelector("[data-workbench-conversation]")!.clientWidth,
+    panel: document.querySelector('[data-edge-drawer="right"]')!.clientWidth,
+  }));
+  const before = await widths();
+  const box = (await left.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y);
+  await expect.poll(widths).toEqual({ chat: before.chat - 40, panel: before.panel });
+  await page.mouse.move(x + 360, y);
+  await expect.poll(widths).toEqual({ chat: 320, panel: 300 });
+  await page.mouse.up();
+  await expect(right).toBeVisible();
+  expect(await widths()).toEqual({ chat: 320, panel: 300 });
+  await left.press("Home");
+  await expect.poll(widths).toEqual(before);
+});
+
+test("长回复中途阅读时左右拉动保持同一行，后续内容不会把视口带回底部", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1500, height: 800 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench&long-reply&stream-playback");
+  await page.getByTestId("side-pane-toggle").click();
+  const log = page.getByRole("log", { name: "消息流" });
+  const divider = page.getByRole("separator", { name: "调整右栏宽度" });
+  await expect(divider).toBeVisible();
+  await log.hover();
+  await page.mouse.wheel(0, -1000);
+  await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+  const anchor = await log.evaluateHandle((scroll) => {
+    const item = scroll.querySelector('[data-item-id="assistant-11"]')!;
+    const line = document.caretRangeFromPoint(item.getBoundingClientRect().left + 12, scroll.getBoundingClientRect().top + 12)!;
+    return { line, y: line.getBoundingClientRect().top };
+  });
+  const drift = () => anchor.evaluate(({ line, y }) => Math.abs(line.getBoundingClientRect().top - y));
+  const oldReply = log.locator('[data-item-id="assistant-0"]');
+  const history = log.locator('[data-item-id="assistant-11"]');
+  const box = (await divider.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(oldReply).toHaveCSS("content-visibility", "auto");
+  await expect(log.locator('[data-item-id="assistant-1"]')).toHaveCSS("content-visibility", "visible");
+  await expect(history).toHaveCSS("content-visibility", "visible");
+  for (const delta of [-100, -160, 50]) {
+    await page.mouse.move(x + delta, y, { steps: 4 });
+    await page.evaluate((n) => dispatchEvent(new CustomEvent("fixture-stream-chunk", {
+      detail: "\n\n后续消息" + n,
+    })), delta);
+    await expect(log).not.toContainText("后续消息" + delta);
+    await expect.poll(drift).toBeLessThanOrEqual(2);
+  }
+  await page.mouse.up();
+  await expect(oldReply).toHaveCSS("content-visibility", "visible");
+  await expect.poll(drift).toBeLessThanOrEqual(2);
+  await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+  await page.getByRole("button", { name: "回到底部" }).click();
+  await expect(log).toContainText("后续消息50");
+  // 回看拖动期间离屏的内容，标题和列表应按最终栏宽完整显示。
+  const heading = history.getByRole("heading", { name: "检查历史段落" }).first();
+  await log.hover();
+  const delta = await heading.evaluate((node) => {
+    const view = node.closest('[role="log"]')!.getBoundingClientRect();
+    return node.getBoundingClientRect().top - view.top - view.height / 2;
+  });
+  await page.mouse.wheel(0, delta);
+  await expect(page.getByRole("button", { name: "回到底部" })).toBeVisible();
+  await expect(heading).toBeInViewport();
+  await expect(history.getByText("检查标题和短列表").first()).toBeInViewport();
+  await expect(heading).toBeInViewport();
+});
+
+for (const scale of [1, 1.25]) {
+  test.describe(`右栏拖动，显示缩放 ${scale * 100}%`, () => {
+    test.use({ deviceScaleFactor: scale, reducedMotion: "reduce" });
+
+    test("上方历史换行时，底部短句坐标和实际像素保持不变", async ({ page }) => {
+      await page.setViewportSize({ width: 1390, height: 1000 });
+      await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&workbench&short-lines");
+      await page.getByTestId("side-pane-toggle").click();
+      const divider = page.getByRole("separator", { name: "调整右栏宽度" });
+      const line = page.getByText("正在生成第 115 段验收记录。", { exact: true });
+      await expect(line).toBeInViewport();
+      await page.evaluate(() => document.fonts.ready);
+      const tracked = await line.evaluateHandle((node) => {
+        const log = node.closest<HTMLElement>("[data-session-messages]")!;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const positions = new Set<string>();
+        const widths = new Set<number>();
+        const sample = () => {
+          const { x, y, width, height } = range.getBoundingClientRect();
+          widths.add(log.clientWidth);
+          positions.add(`${x},${y}`);
+          return { x, y, width, height, total: log.scrollHeight, gap: log.scrollHeight - log.scrollTop - log.clientHeight };
+        };
+        const observer = new ResizeObserver(sample);
+        observer.observe(log);
+        return { sample, observer, positions, widths };
+      });
+      const measure = () => tracked.evaluate(async ({ sample }) => {
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        return sample();
+      });
+      const first = await measure();
+      const clip = {
+        x: Math.floor(first.x) - 1, y: Math.floor(first.y) - 2,
+        width: Math.ceil(first.width) + 3, height: Math.ceil(first.height) + 5,
+      };
+      const pixels = await page.screenshot({ clip });
+      const totals = new Set<number>();
+      const box = (await divider.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      const check = async () => {
+        const current = await measure();
+        totals.add(current.total);
+        expect(current.gap).toBe(0);
+        expect(current.y).toBe(first.y);
+        expect(current.x).toBe(first.x);
+        expect((await page.screenshot({ clip })).equals(pixels)).toBe(true);
+      };
+      try {
+        for (const delta of [-60, -120, -150, -180, -90, 0]) {
+          await page.mouse.move(x + delta, y, { steps: 5 });
+          await check();
+        }
+      } finally {
+        await page.mouse.up();
+      }
+      await check();
+      const frames = await tracked.evaluate(({ observer, positions, widths }) => {
+        observer.disconnect();
+        return { positions: [...positions], widths: widths.size };
+      });
+      await tracked.dispose();
+      expect(frames.widths).toBeGreaterThan(10);
+      expect(frames.positions).toEqual([`${first.x},${first.y}`]);
+      expect(totals.size).toBeGreaterThan(2);
+    });
   });
 }

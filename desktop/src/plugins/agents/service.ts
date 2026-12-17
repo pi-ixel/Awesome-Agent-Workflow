@@ -1,3 +1,4 @@
+import type { AcpConnectionService } from "../acpConnection/service.ts";
 import type { HistoryEvidence } from "../host/types.ts";
 import type { AgentExtensionClient } from "../../contracts/mcp/management.ts";
 import type { AcpTransport } from "../host/types.ts";
@@ -15,6 +16,7 @@ import type {
   AgentAdapter,
   AgentConfigurationSnapshot,
   AgentExecutableConfiguration,
+  AgentRuntimeMode,
   AgentLaunch,
   AgentProtocolCheckOptions,
   AgentProbeSessionFactory,
@@ -52,6 +54,7 @@ export interface AgentSwitchGuard {
 }
 
 export interface AgentsService {
+  probeRuntime?(adapter: AgentAdapter, toolPaths: object, mode: string, onStep?: (step: string) => void): Promise<string | ConnectionTestResult>;
   registerInitialized?(listener: AgentInitialized): () => void;
   afterInitialize?: AgentInitialized;
   readonly configuration: ReadonlySnapshot<AgentConfigurationSnapshot>;
@@ -61,13 +64,17 @@ export interface AgentsService {
   subscribeSelection(listener: () => void): () => void;
   subscribeLaunchConfiguration(listener: () => void): () => void;
   listBuiltins(): readonly AgentAdapter[];
-  resolve(id?: string): AgentAdapter | null;
+  /** 显式指定运行方式时使用候选路径，仅用于检测与准备切换。 */
+  resolve(id?: string, runtimeId?: string): AgentAdapter | null;
   select(id: string): void;
   addCustomAgent(name: string, commandText: string, supportsCustomAnswers?: boolean): string | null;
   updateCustomAgent(id: string, name: string, commandText: string, supportsCustomAnswers?: boolean): string | null;
   removeCustomAgent(id: string): void;
   resetPreferences(): void;
-  executableConfiguration(id: string): AgentExecutableConfiguration | undefined;
+  executableConfiguration(
+    id: string,
+    mode?: AgentRuntimeMode,
+  ): AgentExecutableConfiguration | undefined;
   buildLaunch(
     adapter: AgentAdapter,
     toolPaths: object,
@@ -87,7 +94,7 @@ export interface AgentsService {
     sessionId: string,
   ): Promise<void>;
   scan(): Promise<void>;
-  registerProbeSessions(factory: AgentProbeSessionFactory): () => Promise<void>;
+  registerProbeSessions(factory: AgentProbeSessionFactory, createTransport: AcpConnectionService["createTransport"]): () => Promise<void>;
   runMcpExtension<T>(
     id: string,
     toolPaths: object,

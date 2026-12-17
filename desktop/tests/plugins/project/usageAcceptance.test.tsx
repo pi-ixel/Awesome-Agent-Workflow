@@ -457,7 +457,7 @@ it("shows one 100% model when historical CodeAgent IDs are aliases", async () =>
   expect(within(panel).getAllByRole("listitem")).toHaveLength(1);
   expect(within(panel).getByRole("listitem")).toHaveTextContent("GLM-5.3-Auto");
   expect(within(panel).getByRole("listitem")).toHaveTextContent("100.0%");
-  expect(within(panel).queryByRole("img", { name: "模型 ID" })).toBeNull();
+  expect(within(panel).getByRole("img", { name: "模型 ID" })).toHaveAttribute("data-hint","w3/GLM-5.3-Auto");
 });
 
 it("canonicalizes CodeAgent model IDs when recording actual or selected usage", async () => {

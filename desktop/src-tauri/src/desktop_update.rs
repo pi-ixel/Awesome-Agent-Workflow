@@ -70,6 +70,8 @@ pub struct Snapshot {
     ready: Option<Manifest>,
     available: Option<Manifest>,
     progress: u8,
+    downloaded_bytes: u64,
+    bytes_per_second: u64,
     error: Option<String>,
     upload_error: Option<String>,
     source_messages: Vec<String>,
@@ -94,6 +96,8 @@ impl Updates {
                 ready: None,
                 available: None,
                 progress: 0,
+                downloaded_bytes: 0,
+                bytes_per_second: 0,
                 error: None,
                 upload_error: None,
                 source_messages: Vec::new(),
@@ -372,7 +376,7 @@ async fn download_file(
     url: &str,
     data: &Manifest,
     path: &Path,
-    report: impl Fn(u8),
+    report: impl Fn((u8, u64, u64)),
 ) -> Result<(), String> {
     let mut response = http
         .get(url)
@@ -386,7 +390,9 @@ async fn download_file(
         .await
         .map_err(|e| e.to_string())?;
     let mut count = 0;
-    let mut progress = 0;
+    let mut sample = std::time::Instant::now();
+    let mut sampled_bytes = 0;
+    report((0, 0, 0));
     while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
         count += chunk.len() as u64;
         if count > data.size {
@@ -394,9 +400,12 @@ async fn download_file(
         }
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
         let next = (count * 100 / data.size) as u8;
-        if next > progress {
-            progress = next;
-            report(next);
+        let elapsed = sample.elapsed();
+        if elapsed >= Duration::from_millis(200) || count == data.size {
+            let rate = ((count - sampled_bytes) as f64 / elapsed.as_secs_f64().max(0.001)) as u64;
+            report((next, count, rate));
+            sample = std::time::Instant::now();
+            sampled_bytes = count;
         }
     }
     file.flush().await.map_err(|e| e.to_string())?;
@@ -410,8 +419,12 @@ async fn download(
     data: &Manifest,
     path: &Path,
 ) -> Result<(), String> {
-    download_file(http, url, data, path, |progress| {
-        change(app, |s| s.progress = progress)
+    download_file(http, url, data, path, |(progress, bytes, rate)| {
+        change(app, |s| {
+            s.progress = progress;
+            s.downloaded_bytes = bytes;
+            s.bytes_per_second = rate;
+        })
     })
     .await
 }
@@ -587,13 +600,15 @@ async fn check(app: &AppHandle, download_requested: bool) -> Result<(), String> 
         });
         return Ok(());
     }
-    let dir = folder(app)?;
-    let path = dir.join(format!("{}.exe", data.sha256));
-    let temporary = dir.join("download.part");
     change(app, |s| {
         s.phase = "downloading".into();
         s.progress = 0;
+        s.downloaded_bytes = 0;
+        s.bytes_per_second = 0;
     });
+    let dir = folder(app)?;
+    let path = dir.join(format!("{}.exe", data.sha256));
+    let temporary = dir.join("download.part");
     if verify_file(&path, &data).await.is_err() {
         let server_has = candidates
             .iter()
@@ -666,7 +681,13 @@ async fn run_check(app: &AppHandle, download_requested: bool) {
     if let Err(error) = check(app, download_requested).await {
         change(app, |s| {
             s.error = Some(error);
-            s.phase = if s.ready.is_some() { "ready" } else { "error" }.into();
+            s.phase = if s.phase == "downloading" {
+                "download-error"
+            } else if s.ready.is_some() {
+                "ready"
+            } else {
+                "error"
+            }.into();
         });
     }
     // A previous upload failure is retried even when both metadata sources are offline.
@@ -1355,11 +1376,15 @@ mod tests {
         let data = verify(&env, &key).unwrap();
         let http = client().unwrap();
         let path = std::env::temp_dir().join(format!("aaw-download-test-{}", std::process::id()));
-        assert!(
-            download_file(&http, &serve(b"abc").await, &data, &path, |_| {})
-                .await
-                .is_ok()
-        );
+        let samples = Mutex::new(Vec::new());
+        let report = |sample| samples.lock().unwrap().push(sample);
+        assert!(download_file(&http, &serve(b"bad").await, &data, &path, report).await.is_err());
+        assert!(download_file(&http, &serve(b"abc").await, &data, &path, report).await.is_ok());
+        let samples = samples.into_inner().unwrap();
+        assert_eq!(samples.iter().filter(|&&s| s == (0, 0, 0)).count(), 2);
+        let &(percent, bytes, rate) = samples.last().unwrap();
+        assert_eq!((percent, bytes), (100, 3));
+        assert!(rate > 0);
         assert!(
             download_file(&http, &serve(b"tampered").await, &data, &path, |_| {})
                 .await

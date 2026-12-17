@@ -1,4 +1,4 @@
-import type { ContentBlock } from "../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../contracts/agent/session.ts";
 
 export interface PromptHistory {
   removeSession?(path: string, id: string, agentKey: string): void;

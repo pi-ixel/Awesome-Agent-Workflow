@@ -48,7 +48,9 @@ export function UpdateReleaseNotes({
   release,
   openExternal,
   children,
+  summary,
 }: {
+  readonly summary?: ReactNode;
   readonly release: UpdateManifest;
   readonly openExternal: UpdatesService["openExternal"];
   readonly children: ReactNode;
@@ -206,8 +208,9 @@ export function UpdateReleaseNotes({
           onMouseLeave={scheduleClose}
           onFocus={clearTimer}
           onClick={(event) => event.stopPropagation()}
-          className="fixed z-[60] flex w-96 max-w-[calc(100vw-32px)] flex-col overflow-y-auto p-4 focus-visible:keyboard-focus-marker"
+          className={`fixed z-[60] flex ${summary ? "w-60" : "w-96"} max-w-[calc(100vw-32px)] flex-col overflow-y-auto p-4 focus-visible:keyboard-focus-marker`}
         >
+          {summary ? <div id={id}>{summary}</div> : <>
           <h2 id={id} className="mb-1 text-sm font-medium">
             v{release.version} 更新日志
           </h2>
@@ -223,6 +226,7 @@ export function UpdateReleaseNotes({
           >
             查看全部更新日志
           </TextLink>
+          </>}
         </HintSurface>,
         document.body,
       )}

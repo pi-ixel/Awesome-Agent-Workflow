@@ -237,6 +237,46 @@ pub async fn capture_screenshot(
     Ok(record)
 }
 
+pub(crate) async fn prepare_screenshot_target(
+    app: &AppHandle,
+    session_id: &str,
+    extension: &str,
+) -> Result<(PathBuf, String, PathBuf), String> {
+    let root = evidence_root(app, session_id)?;
+    let id = artifact_id()?;
+    let path = root.join(format!("{id}.{extension}"));
+    tokio::fs::create_dir_all(&root)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((root, id, path))
+}
+
+pub(crate) async fn commit_external_screenshot(
+    root: &PathBuf,
+    artifact_id: String,
+    session_id: &str,
+    tab_id: &str,
+    path: PathBuf,
+) -> Result<EvidenceRecord, String> {
+    let meta = tokio::fs::metadata(&path)
+        .await
+        .map_err(|error| error.to_string())?;
+    let byte_length = usize::try_from(meta.len()).unwrap_or(0);
+    if byte_length == 0 {
+        return Err("EMPTY_IMAGE".into());
+    }
+    let record = EvidenceRecord {
+        artifact_id,
+        session_id: session_id.into(),
+        tab_id: tab_id.into(),
+        path: path.to_string_lossy().into_owned(),
+        status: "available".into(),
+        byte_length,
+    };
+    append_history(root, &record).await?;
+    Ok(record)
+}
+
 #[tauri::command]
 pub async fn browser_screenshot(
     app: AppHandle,

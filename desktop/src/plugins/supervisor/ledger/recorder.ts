@@ -2,7 +2,7 @@
  * 给 Supervisor 的对话记账：执行它的工具时记一条，看到它用 Agent 自带的工具
  * 改文件或运行命令时也记一条。只依赖各 Agent 共用的协议，不区分是哪一个。
  */
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { ProjectService } from "../../project/service.ts";
 import type { TaskBoardService } from "../../taskBoard/service.ts";
 import type { ConversationTarget } from "../../taskBoard/types.ts";
@@ -307,7 +307,7 @@ export function createRecorder(deps: {
   const watching = new Map<string, Seen>();
 
   /** Agent 自带工具的改动和命令：程序看到什么就记什么。 */
-  function observe(event: AcpSessionEvent, target: ConversationTarget) {
+  function observe(event: SessionEvent, target: ConversationTarget) {
     if (event.type !== "tool_call" && event.type !== "tool_call_update") return;
     const key = `${event.sessionId}#${event.toolCallId}`;
     const input =

@@ -1,3 +1,5 @@
+import * as agentRuntimePlugin from "../plugins/agentRuntime/index.ts";
+import * as codeagentSdkPlugin from "../plugins/codeagentSdk/index.ts";
 import { Context } from "cordis";
 import { settingsStorageCategory } from "../plugins/diagnostics/service.ts";
 import { installDesktopFoundation } from "./foundation.ts";
@@ -64,6 +66,7 @@ export function createDesktopRuntime(
           (() => ({
             ...diagnosticsSnapshot(),
             connections: context.acpConnection?.diagnostics() ?? [],
+            agentRuntimes: context.agentRuntime?.diagnostics() ?? [],
           })),
         async (id) => context.acpConnection?.probe(id),
       );
@@ -87,8 +90,10 @@ export function createDesktopRuntime(
           : undefined,
       });
       await context.plugin(acpConnectionPlugin);
+      await context.plugin(agentRuntimePlugin);
       await context.plugin(agentsPlugin);
       await context.plugin(acpRuntimePlugin);
+      await context.plugin(codeagentSdkPlugin);
       await context.plugin(projectPlugin, {
         operations,
         getLayout: () => context.workbench,
@@ -128,6 +133,8 @@ export function createDesktopRuntime(
         ...foundation,
         acpConnection: context.acpConnection,
         acpRuntime: context.acpRuntime,
+        agentRuntime: context.agentRuntime,
+        codeagentSdk: context.codeagentSdk,
         project: context.project,
         agents: context.agents,
         workbench: context.workbench,
@@ -163,7 +170,7 @@ export function createDesktopRuntime(
           errors.push(error);
         }
         try {
-          await context.acpRuntime?.shutdown(options);
+          await context.agentRuntime?.shutdown(options);
         } catch (error) {
           errors.push(error);
         }

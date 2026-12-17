@@ -2291,7 +2291,10 @@ describe("新会话草稿先行", () => {
     await preloadSessionList(group, true);
     expect(list(group)).toEqual([]);
     expect(fakeSessionControl.loadCalls).toEqual([]);
-    const single = projects.registerProject(primary, { name: "AAW", relatedPaths: [] });
+    expect(()=>projects.registerProject(primary, { name: "AAW", relatedPaths: [] })).toThrow("主目录已有项目");
+    // 升级前可能已有同主目录的项目，直接还原持久化的旧条目。
+    const single=primary;
+    useWorkspaceStore.setState({recentWorkspaces:[...useWorkspaceStore.getState().recentWorkspaces,{path:single,lastOpenedAt:new Date().toISOString()}]});
     await preloadSessionList(single, true);
     expect(list(single)).toEqual([legacy.sessionId]);
     expect(list(group)).toEqual([]);
@@ -2312,7 +2315,7 @@ describe("新会话草稿先行", () => {
       const groupChat = { sessionId: fakeSessionControl.newSessionId, cwd: primary };
       fakeSessionControl.listed = [legacy, groupChat];
       await closeRealRuntime();
-      projects.updateProjectFolders(group, { name: "AAW + docs", relatedPaths: ["D:/isolation/docs"] });
+      expect(()=>projects.updateProjectFolders(group, { name: "AAW + docs", relatedPaths: ["D:/isolation/docs"] })).toThrow("主目录已有项目");
       await preloadSessionList(group, true);
       await preloadSessionList(single, true);
       expect(list(single)).toEqual([legacy.sessionId]);

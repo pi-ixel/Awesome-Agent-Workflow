@@ -18,7 +18,7 @@ import type {
   NativeMcpDraft,
   NativeMcpSnapshot,
 } from "../../../contracts/mcp/management.ts";
-import type { RuntimeSnapshot } from "../../acpRuntime/types.ts";
+import type { RuntimeSnapshot } from "../../agentRuntime/types.ts";
 import { ActionButton, ToggleSwitch } from "../../../shared/ui/controls.tsx";
 import { EdgeDrawer } from "../../../shared/ui/controls/EdgeDrawer.tsx";
 import { ConfirmationDialog } from "../../../shared/ui/ConfirmationDialog.tsx";
@@ -44,6 +44,12 @@ import {
 import { useFeedback } from "../../../shared/ui/feedback.ts";
 import { McpEditor } from "./McpEditor.tsx";
 import { McpServiceDetails } from "./McpServiceDetails.tsx";
+import type {
+  RuntimeMcp,
+  RuntimeMcpSnapshot,
+} from "../../../contracts/mcp/runtime.ts";
+import { ProjectMcpStatus } from "./ProjectMcpStatus.tsx";
+import { serviceSummary } from "./runtimeLabels.ts";
 
 type NativeTarget = {
   source: "native";
@@ -265,10 +271,14 @@ export function McpView({
   nativeTransports = [],
   canManageInjected,
   canTest,
+  managedWorkspace,
   nativeWorkspace,
   hasScopedNative = false,
   hasHostInspection = false,
   sessionId,
+  sessionCatalog,
+  projectRuntime,
+  projectStatus,
   runtime,
 }: {
   service: McpManagement | null;
@@ -279,10 +289,14 @@ export function McpView({
   nativeTransports?: readonly NativeMcpDraft["transport"][];
   canManageInjected: boolean;
   canTest: boolean;
+  managedWorkspace?: string;
   nativeWorkspace?: string;
   hasScopedNative?: boolean;
   hasHostInspection?: boolean;
   sessionId?: string;
+  sessionCatalog?: ReactNode;
+  projectRuntime?: RuntimeMcp;
+  projectStatus?: RuntimeMcpSnapshot;
   runtime?: RuntimeSnapshot;
 } & McpMarketplaceProps) {
   const feedback = useFeedback();
@@ -340,7 +354,7 @@ export function McpView({
         ? service.readNative(
             agentId,
             activeProfile,
-            refresh > 0,
+            refresh > 0 || !!projectStatus?.revision,
             nativeWorkspace,
           )
         : Promise.resolve(null),
@@ -351,14 +365,22 @@ export function McpView({
       canManageNative,
       refresh,
       nativeWorkspace,
+      projectStatus?.revision,
     ],
   );
   const managed = useLoad(
     () =>
       service && canManageInjected
-        ? service.host.managedRead(agentId)
+        ? service.host.managedRead(agentId, managedWorkspace)
         : Promise.resolve(null),
-    [service, agentId, canManageInjected, refresh, marketplace?.localRevision],
+    [
+      service,
+      agentId,
+      managedWorkspace,
+      canManageInjected,
+      refresh,
+      marketplace?.localRevision,
+    ],
   );
   const builtinTools = useLoad(
     async () =>
@@ -402,26 +424,45 @@ export function McpView({
     if (native?.data) {
       const { profile, snapshot } = native.data;
       list.push(
-        ...snapshot.entries.map((entry) => ({
-          source: "native" as const,
-          entry,
-          profile,
-          snapshot,
-        })),
+        ...snapshot.entries
+          .filter(
+            (entry) =>
+              !projectStatus?.entries.some(
+                (status) =>
+                  status.ownership === "managed" &&
+                  entry.name === status.name &&
+                  entry.id === `local:${entry.name}`,
+              ),
+          )
+          .map((entry) => ({
+            source: "native" as const,
+            entry,
+            profile,
+            snapshot,
+          })),
       );
     }
     if (managed?.data) {
       const snapshot = managed.data;
       list.push(
-        ...snapshot.entries.map((entry) => ({
-          source: "managed" as const,
-          entry,
-          snapshot,
-        })),
+        ...snapshot.entries
+          .filter(
+            (entry) =>
+              !projectStatus?.entries.some(
+                (status) =>
+                  status.name === entry.name &&
+                  status.ownership === "elsewhere",
+              ),
+          )
+          .map((entry) => ({
+            source: "managed" as const,
+            entry,
+            snapshot,
+          })),
       );
     }
     return list;
-  }, [native.data, managed.data]);
+  }, [native.data, managed.data, projectStatus?.entries]);
   const inspectionProfile =
     (hasScopedNative ? nativeWorkspace : undefined) ??
     native.data?.profile.id ??
@@ -616,6 +657,12 @@ export function McpView({
   }
   function statusOf(target: Existing) {
     const name = target.entry.name;
+    const actual = projectStatus?.entries.find((entry) => entry.name === name);
+    if (
+      actual &&
+      (target.source === "managed" || target.entry.effective !== false)
+    )
+      return serviceSummary(actual);
     const usesNative =
       target.source === "managed" &&
       (hasScopedNative
@@ -889,6 +936,7 @@ export function McpView({
             enabled,
           ),
         );
+        void projectRuntime?.refresh(target.entry.name, "managed");
         managed.patch((snapshot) =>
           snapshot?.revision === expected
             ? {
@@ -929,7 +977,9 @@ export function McpView({
         if (hasScopedNative) {
           if (revision !== expected)
             feedback?.({
-              message: "原生 MCP 配置已保存，将在新会话中生效",
+              message: projectRuntime
+                ? "原生 MCP 配置已保存，正在核对项目状态"
+                : "原生 MCP 配置已保存，将在新会话中生效",
               variant: "ok",
             });
           setRefresh((value) => value + 1);
@@ -1016,7 +1066,10 @@ export function McpView({
         throw new Error("原服务已移除或改名，已保留表单输入。");
       setEditing({ ...target, snapshot, entry });
     } else {
-      const snapshot = await service.host.managedRead(agentId);
+      const snapshot = await service.host.managedRead(
+        agentId,
+        managedWorkspace,
+      );
       const entry = snapshot.entries.find(
         ({ name }) => name === target.entry?.name,
       );
@@ -1105,6 +1158,7 @@ export function McpView({
         count={`${count} 服务 · ${enabledCount} 已启用 · ${activeToolCount === undefined ? "会话工具未知" : `${activeToolCount} 个会话工具`}${errorCount ? ` · ${errorCount} 个异常` : ""}`}
         actions={
           <>
+            {sessionCatalog}
             {jobs.some((job) => job.enabled && !job.manualOnly) && (
               <ActionButton
                 tone="secondary"
@@ -1198,6 +1252,12 @@ export function McpView({
                 ]}
               />
             </div>
+            {projectRuntime && projectStatus && (
+              <ProjectMcpStatus
+                runtime={projectRuntime}
+                state={projectStatus}
+              />
+            )}
             {hasReadFailure && (
               <div
                 role="status"
@@ -1565,7 +1625,9 @@ export function McpView({
                       revision !== editorTarget.snapshot.revision
                     )
                       feedback?.({
-                        message: "原生 MCP 配置已保存，将在新会话中生效",
+                        message: projectRuntime
+                          ? "原生 MCP 配置已保存，正在核对项目状态"
+                          : "原生 MCP 配置已保存，将在新会话中生效",
                         variant: "ok",
                       });
                     setRefresh((version) => version + 1);

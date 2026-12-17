@@ -224,9 +224,8 @@ impl<'a> DraftConflicts<'a> {
     }
 
     fn read(&self, id: Uuid, path: &Path) -> Result<Snapshot> {
-        let file =
-            fs::File::open(self.archive.join(format!("{id}.json"))).context("旧草稿已不存在")?;
-        let snapshot: Snapshot = serde_json::from_reader(file)?;
+        let bytes = fs::read(self.archive.join(format!("{id}.json"))).context("旧草稿已不存在")?;
+        let snapshot: Snapshot = serde_json::from_slice(&bytes)?;
         ensure!(snapshot.path == path, "旧草稿与当前文稿不匹配");
         Ok(snapshot)
     }

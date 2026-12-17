@@ -214,9 +214,7 @@ export function createPrototype() {
         selected,
         tasks: board.store.getState().tasks,
         createTask: (title) =>
-          void board
-            .create({ title, project: repo })
-            .then((id) => assistant.recordMutation([id])),
+          void board.create({ title, project: repo }),
       });
       for (const title of reply.tools)
         pushChat({

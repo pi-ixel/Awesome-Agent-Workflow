@@ -3,6 +3,12 @@ import type { NativeInvoke } from "./invoke.ts";
 
 export function createMcpHost(invoke: NativeInvoke): McpManagementHost {
   return {
+    project: {
+      sync: (directory, sources, only) =>
+        invoke("mcp_project_sync", { directory, sources, only }),
+      confirm: (directory, revision, names) =>
+        invoke("mcp_project_confirm", { directory, revision, names }),
+    },
     native: (provider) => ({
       read: (profile, workspace) =>
         invoke("mcp_native_read", { provider, profile, workspace }),
@@ -29,13 +35,14 @@ export function createMcpHost(invoke: NativeInvoke): McpManagementHost {
           target: target.draft,
         }),
     }),
-    managedRead: (agentId) => invoke("mcp_managed_read", { agentId }),
-    managedChange: (agentId, revision, change) =>
-      invoke("mcp_managed_change", { agentId, revision, change }),
+    managedRead: (agentId, workspace) =>
+      invoke("mcp_managed_read", { agentId, ...(workspace && { workspace }) }),
+    managedChange: (agentId, revision, change, workspace) =>
+      invoke("mcp_managed_change", { agentId, revision, change, workspace }),
     previewInstall: (agentId, definitions, excluded) =>
       invoke("mcp_install_preview", { agentId, definitions, excluded }),
-    commitInstall: (plan, excluded) =>
-      invoke("mcp_install_commit", { plan, excluded }),
+    commitInstall: (plan, excluded, workspace) =>
+      invoke("mcp_install_commit", { plan, excluded, workspace }),
     managedResolve: (agentId, excluded, generation) =>
       invoke("mcp_managed_resolve", { agentId, excluded, generation }),
     retireManaged: (generation) => invoke("mcp_managed_retire", { generation }),

@@ -9,7 +9,7 @@ use std::sync::{
 };
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize,
     Rect, State, WebviewUrl,
 };
 
@@ -24,6 +24,7 @@ pub struct NativeBounds {
 pub struct BrowserHost {
     pub(crate) runtime: Mutex<BrowserRuntime>,
     pub(crate) labels: Mutex<BTreeMap<String, String>>,
+    pub(crate) cdp_targets: Mutex<BTreeMap<String, String>>,
     pub mcp: super::mcp::SharedMcpRegistry,
     pub approvals: Mutex<super::security::ApprovalRegistry>,
     pub permissions: Mutex<super::security::PermissionRegistry>,
@@ -43,6 +44,7 @@ impl Default for BrowserHost {
         Self {
             runtime: Mutex::new(BrowserRuntime::default()),
             labels: Mutex::new(BTreeMap::new()),
+            cdp_targets: Mutex::new(BTreeMap::new()),
             mcp: super::mcp::SharedMcpRegistry::default(),
             approvals: Mutex::new(super::security::ApprovalRegistry::default()),
             permissions: Mutex::new(super::security::PermissionRegistry::default()),
@@ -55,6 +57,27 @@ impl Default for BrowserHost {
             #[cfg(windows)]
             local_preview_opening: tokio::sync::Mutex::new(()),
             agent_control: AtomicBool::new(true),
+        }
+    }
+}
+
+impl BrowserHost {
+    pub(crate) fn cdp_target_id(&self, session_id: &str, tab_id: &str) -> Option<String> {
+        let key = format!("{session_id}::{tab_id}");
+        self.cdp_targets.lock().ok()?.get(&key).cloned()
+    }
+
+    pub(crate) fn set_cdp_target_id(&self, session_id: &str, tab_id: &str, target_id: String) {
+        let key = format!("{session_id}::{tab_id}");
+        if let Ok(mut map) = self.cdp_targets.lock() {
+            map.insert(key, target_id);
+        }
+    }
+
+    pub(crate) fn remove_cdp_target_id(&self, session_id: &str, tab_id: &str) {
+        let key = format!("{session_id}::{tab_id}");
+        if let Ok(mut map) = self.cdp_targets.lock() {
+            map.remove(&key);
         }
     }
 }
@@ -130,13 +153,6 @@ window.__aawControlGeneration=state.controlGeneration;
 window.__aawDiagnostics=[];
 window.addEventListener('error',event=>window.__aawDiagnostics.push({{type:'error',message:String(event.message).slice(0,200)}}));
 window.addEventListener('unhandledrejection',event=>window.__aawDiagnostics.push({{type:'rejection',message:String(event.reason).slice(0,200)}}));
-const block=event=>{{
-if(!event.isTrusted||!window.__aawAgentActive||window.__aawManualTakeover)return;
-if(event.target instanceof Element&&event.target.closest('[data-aaw-user-takeover]'))return;
-event.preventDefault();
-event.stopImmediatePropagation();
-}};
-for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','dblclick','keydown','keypress','keyup','beforeinput','input','wheel','touchstart','touchmove','touchend','contextmenu','focus','focusin','dragstart','drop','paste','copy','cut'])document.addEventListener(type,block,{{capture:true,passive:false}});
 window.__aawRequestUserTakeover=event=>{{
 if(!event.isTrusted||!window.__aawAgentActive||window.__aawManualTakeover)return;
 event.preventDefault();
@@ -149,10 +165,15 @@ window.chrome.webview.postMessage(JSON.stringify({{type:'user-takeover',sessionI
 
 fn control_state_script(agent_active: bool, manual_takeover: bool, generation: u64) -> String {
     format!(
-        "window.__aawSetControlState?.({{agentActive:{agent_active},manualTakeover:{manual_takeover},controlGeneration:{generation}}});window.__aawSyncAgentGlass?.()"
+        "window.__aawSetControlState?.({{agentActive:{agent_active},manualTakeover:{manual_takeover},controlGeneration:{generation}}});window.__aawSyncAgentGlass?.();"
     )
 }
 
+const IPC_LOCKDOWN_SCRIPT: &str = "(()=>{for(const k of ['__TAURI__','__TAURI_INTERNALS__','__TAURI_IPC__'])try{delete window[k];}catch{}})();";
+
+/// 在 Agent 操作期间渲染柔和的蓝色边缘光晕和底部「Agent 正在操作 / 我来接管」悬浮胶囊。
+/// 注意：外层光晕使用 `pointer-events: none` 且绝不调用 `blur()`，确保不拦截也不干扰
+/// `agent-browser` 的原生 CDP 点击/输入/按键；仅底部胶囊开启 `pointer-events: auto` 供用户随时接管。
 fn agent_glass_script() -> String {
     super::with_overlay_radii(
         r#"(()=>{
@@ -163,7 +184,6 @@ const root=document.documentElement;
 if(!root)return;
 const current=document.getElementById('aaw-agent-glass');
 if(window.__aawAgentActive!==true||window.__aawManualTakeover===true){current?.remove();return;}
-if(document.activeElement instanceof HTMLElement)document.activeElement.blur();
 if(current)return;
 const glass=document.createElement('div');
 glass.id='aaw-agent-glass';
@@ -172,14 +192,14 @@ glass.style.cssText='__AAW_RADIUS_DECLARATIONS__';
 glass.style.position='fixed';
 glass.style.inset='0';
 glass.style.zIndex='2147483647';
-glass.style.pointerEvents='auto';
-glass.style.cursor='default';
+glass.style.pointerEvents='none';
 glass.style.background='radial-gradient(ellipse at center, rgba(59,130,246,0) 0%, rgba(59,130,246,0) 42%, rgba(59,130,246,0.08) 68%, rgba(59,130,246,0.24) 100%)';
 const panel=document.createElement('div');
 panel.style.position='absolute';
 panel.style.bottom='24px';
 panel.style.left='50%';
 panel.style.transform='translateX(-50%)';
+panel.style.pointerEvents='auto';
 panel.style.display='flex';
 panel.style.alignItems='center';
 panel.style.gap='16px';
@@ -265,15 +285,13 @@ fn sync_session_control_bridges(
             Ok(view) => view,
             // 窗口仍在创建或已离开原生命令路径时，其他已就绪标签仍可同步。
             Err(error) if matches!(error.as_str(), "TAB_NOT_FOUND" | "NATIVE_PAGE_NOT_FOUND") => continue,
-            Err(error) => return Err(error),
+            Err(_) => continue,
         };
-        view
-            .eval(control_state_script(
-                agent_active,
-                manual_takeover,
-                generation,
-            ))
-            .map_err(|error| error.to_string())?;
+        let _ = view.eval(control_state_script(
+            agent_active,
+            manual_takeover,
+            generation,
+        ));
     }
     Ok(())
 }
@@ -526,7 +544,7 @@ async fn create_native_tab(
         .map(|space| space.window_id.clone())
         .ok_or("SESSION_NOT_FOUND")?;
     let window = app.get_window(&window_id).ok_or("WINDOW_NOT_FOUND")?;
-    let label = label_for(session_id, &tab.tab_id);
+    let label = format!("{}-g{}", label_for(session_id, &tab.tab_id), tab.generation);
     #[cfg(windows)]
     let directory = super::profile::tab_directory(app, session_id)?;
     #[cfg(windows)]
@@ -581,7 +599,9 @@ async fn create_native_tab(
     );
     #[cfg(windows)]
     let builder = {
-        let builder = builder.data_directory(directory.clone());
+        let builder = builder
+            .data_directory(directory.clone())
+            .additional_browser_args(&super::profile::browser_args());
         let builder = if shares_site_profile {
             builder.profile_identifier(*super::profile::ID.as_bytes())
         } else {
@@ -610,8 +630,7 @@ async fn create_native_tab(
       }}, true);
     }})();"#);
     let builder = builder
-    .initialization_script(super::native_dialog::restore_script())
-    .initialization_script(super::native_dialog::ipc_lockdown_script())
+    .initialization_script(IPC_LOCKDOWN_SCRIPT)
     .initialization_script_for_all_frames(pointer_script)
     .initialization_script(control_bridge_script(session_id, &tab.tab_id))
     .initialization_script(agent_glass_script())
@@ -656,8 +675,8 @@ async fn create_native_tab(
     let created = window
         .add_child(
             builder,
-            LogicalPosition::new(bounds.x, bounds.y),
-            LogicalSize::new(bounds.width, bounds.height),
+            PhysicalPosition::new(bounds.x as i32, bounds.y as i32),
+            PhysicalSize::new(bounds.width as u32, bounds.height as u32),
         )
         .map_err(|error| error.to_string())?;
     #[cfg(windows)]
@@ -701,16 +720,13 @@ async fn create_native_tab(
         register_zoom_bridge(&created, app, session_id, &tab.tab_id, tab.generation)?;
         #[cfg(windows)]
         super::webview2::register_navigation(&created, app, session_id, &tab.tab_id, tab.generation).await?;
-        super::native_dialog::register(
-            app,
-            &created,
-            session_id,
-            &tab.tab_id,
-            tab.generation,
-            host.dialogs.clone(),
-        )?;
         super::download::register_native(app, &created, session_id, &tab.tab_id, tab.generation)?;
         super::evidence::call_cdp(&created, "Page.enable", serde_json::json!({})).await?;
+        if let Ok(info) = super::evidence::call_cdp(&created, "Target.getTargetInfo", serde_json::json!({})).await
+            && let Some(target_id) = info.pointer("/targetInfo/targetId").and_then(serde_json::Value::as_str)
+        {
+            host.set_cdp_target_id(session_id, &tab.tab_id, target_id.to_owned());
+        }
         #[cfg(windows)]
         if initial_url != url {
             created.navigate(url.parse().map_err(|_| "INVALID_URL")?)
@@ -862,13 +878,14 @@ fn close_tab_impl(
         label.clone()
     };
     if let Some(webview) = app.get_webview(&label) {
-        webview.close().map_err(|error| error.to_string())?;
+        let _ = webview.close();
     }
     state
         .labels
         .lock()
         .map_err(|_| "BROWSER_LOCK_FAILED")?
         .remove(&key);
+    state.remove_cdp_target_id(session_id, tab_id);
     state
         .runtime
         .lock()
@@ -919,7 +936,108 @@ pub fn browser_close_session(
         close_tab_impl(&app, &state, &session_id, &tab_id)?;
         closed.push(tab_id);
     }
+    let app_for_close = app.clone();
+    let session_for_close = session_id.clone();
+    tauri::async_runtime::spawn(async move {
+        super::agent_browser::close_session(Some(&app_for_close), &session_for_close).await;
+    });
     Ok(closed)
+}
+
+/// 将草稿会话（如 `manual:<project>`）下已经打开的浏览器空间、标签句柄与 CDP target
+/// 无缝迁移到正式会话 `to_session_id`，避免“先开网页、再发首条消息”时网页消失。
+pub fn adopt_session_impl(
+    host: &BrowserHost,
+    from_session_id: &str,
+    to_session_id: &str,
+) -> Result<Option<BrowserSpaceSnapshot>, String> {
+    if from_session_id.is_empty()
+        || to_session_id.is_empty()
+        || from_session_id == to_session_id
+    {
+        return Ok(None);
+    }
+    let snapshot = {
+        let mut runtime = host.runtime.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
+        let Some(mut from_space) = runtime.spaces.remove(from_session_id) else {
+            return Ok(None);
+        };
+        for tab in from_space.tabs.values_mut() {
+            tab.session_id = to_session_id.to_owned();
+        }
+        if let Some(target_space) = runtime.spaces.get_mut(to_session_id) {
+            for (tab_id, tab) in from_space.tabs {
+                if tab.lifecycle != super::model::TabLifecycle::Closed {
+                    target_space.tabs.entry(tab_id).or_insert(tab);
+                }
+            }
+            BrowserSpaceSnapshot::from(&*target_space)
+        } else {
+            from_space.session_id = to_session_id.to_owned();
+            let snap = BrowserSpaceSnapshot::from(&from_space);
+            runtime.spaces.insert(to_session_id.to_owned(), from_space);
+            snap
+        }
+    };
+
+    let prefix = format!("{from_session_id}::");
+    if let Ok(mut labels) = host.labels.lock() {
+        let moving: Vec<(String, String)> = labels
+            .iter()
+            .filter(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (old_key, label) in moving {
+            labels.remove(&old_key);
+            if let Some(tab_id) = old_key.strip_prefix(&prefix) {
+                labels.insert(format!("{to_session_id}::{tab_id}"), label);
+            }
+        }
+    }
+    if let Ok(mut targets) = host.cdp_targets.lock() {
+        let moving: Vec<(String, String)> = targets
+            .iter()
+            .filter(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (old_key, target_id) in moving {
+            targets.remove(&old_key);
+            if let Some(tab_id) = old_key.strip_prefix(&prefix) {
+                targets.insert(format!("{to_session_id}::{tab_id}"), target_id);
+            }
+        }
+    }
+    if let Ok(mut dialogs) = host.dialogs.lock() {
+        for record in dialogs.records.values_mut() {
+            if record.session_id == from_session_id {
+                record.session_id = to_session_id.to_owned();
+            }
+        }
+    }
+    if let Ok(mut approvals) = host.approvals.lock() {
+        for record in approvals.records.values_mut() {
+            if record.session_id == from_session_id {
+                record.session_id = to_session_id.to_owned();
+            }
+        }
+    }
+    super::agent_browser::invalidate_pin(from_session_id);
+    super::agent_browser::invalidate_pin(to_session_id);
+    Ok(Some(snapshot))
+}
+
+#[tauri::command]
+pub fn browser_adopt_session(
+    app: AppHandle,
+    state: State<'_, BrowserHost>,
+    from_session_id: String,
+    to_session_id: String,
+) -> Result<bool, String> {
+    let Some(snapshot) = adopt_session_impl(&state, &from_session_id, &to_session_id)? else {
+        return Ok(false);
+    };
+    let _ = publish_activity(&app, &state, &snapshot);
+    Ok(true)
 }
 
 #[tauri::command]
@@ -992,7 +1110,7 @@ pub fn browser_set_visible(
             continue;
         }
         if let Some(other) = app.get_webview(&label) {
-            other.hide().map_err(|error| error.to_string())?;
+            let _ = other.hide();
             refresh_memory(&other, &app, owner, other_id);
         }
     }
@@ -1178,9 +1296,18 @@ pub async fn browser_stop(
     assert_user_navigation(&state, &session_id)?;
     let view = find_webview(&app, &state, &session_id, &tab_id)?;
     #[cfg(windows)]
-    return super::webview2::stop(&view).await;
+    let res = super::webview2::stop(&view).await;
     #[cfg(not(windows))]
-    view.eval("window.stop()").map_err(|error| error.to_string())
+    let res = view.eval("window.stop()").map_err(|error| error.to_string());
+    if let Ok(mut runtime) = state.runtime.lock()
+        && let Some(tab) = runtime
+            .spaces
+            .get_mut(&session_id)
+            .and_then(|space| space.tabs.get_mut(&tab_id))
+    {
+        tab.navigation.is_loading = false;
+    }
+    res
 }
 
 #[tauri::command]
@@ -1346,23 +1473,12 @@ pub async fn decide_dialog_for(
     let decision =
         validated_dialog_decision(host, session_id, tab_id, dialog_id, accept, prompt_text)?;
     let dialog_id = dialog_id.to_owned();
-    let prompt_text = decision.prompt_text.clone();
-    let accept = decision.accept;
-    if super::native_dialog::is_cdp_dialog(&dialog_id) {
-        super::native_dialog::decide_cdp(&dialog_id, accept, prompt_text).await?;
-    } else {
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        let native_dialog_id = dialog_id.clone();
-        app.run_on_main_thread(move || {
-            let _ = sender.send(super::native_dialog::decide_native(
-                &native_dialog_id,
-                accept,
-                prompt_text,
-            ));
-        })
-        .map_err(|error| error.to_string())?;
-        receiver.await.map_err(|_| "DIALOG_DISPATCH_FAILED")??;
+    let webview = find_webview(app, host, session_id, tab_id)?;
+    let mut payload = serde_json::json!({ "accept": decision.accept });
+    if let Some(text) = decision.prompt_text.as_deref() {
+        payload["promptText"] = serde_json::Value::String(text.to_owned());
     }
+    super::evidence::call_cdp(&webview, "Page.handleJavaScriptDialog", payload).await?;
     complete_dialog_decision(app, host, &dialog_id, decision.accept)
 }
 
@@ -1516,25 +1632,20 @@ pub async fn browser_cancel_requests(
         .cloned()
         .collect();
     for dialog in dialogs {
-        let dialog_id = dialog.dialog_id.clone();
-        if super::native_dialog::is_cdp_dialog(&dialog_id) {
-            super::native_dialog::decide_cdp(&dialog_id, false, None).await?;
-        } else {
-            let (sender, receiver) = tokio::sync::oneshot::channel();
-            app.run_on_main_thread(move || {
-                let _ = sender.send(super::native_dialog::cancel_native(&dialog_id));
-            })
-            .map_err(|error| error.to_string())?;
-            receiver.await.map_err(|_| "DIALOG_DISPATCH_FAILED")??;
+        if let Ok(webview) = find_webview(&app, &state, &dialog.session_id, &dialog.tab_id) {
+            let _ = super::evidence::call_cdp(
+                &webview,
+                "Page.handleJavaScriptDialog",
+                serde_json::json!({ "accept": false }),
+            )
+            .await;
         }
-        let record = super::dialog::complete_dialog(
-            &mut *state.dialogs.lock().map_err(|_| "BROWSER_LOCK_FAILED")?,
-            &dialog.dialog_id,
-            "cancelled",
-        )?;
-        refresh_tab_memory(&app, &record.session_id, &record.tab_id);
-        app.emit("aaw://browser-dialog", record)
-            .map_err(|error| error.to_string())?;
+        if let Ok(mut registry) = state.dialogs.lock()
+            && let Ok(record) = super::dialog::complete_dialog(&mut registry, &dialog.dialog_id, "cancelled")
+        {
+            refresh_tab_memory(&app, &record.session_id, &record.tab_id);
+            let _ = app.emit("aaw://browser-dialog", record);
+        }
     }
     Ok(cancelled)
 }
@@ -1557,26 +1668,14 @@ impl BrowserHost {
             .keys()
             .cloned()
             .collect();
-        let endpoint_ids: Vec<String> = self
-            .mcp
-            .lock()
-            .map_err(|_| "BROWSER_LOCK_FAILED")?
-            .endpoints
-            .keys()
-            .cloned()
-            .collect();
         for session_id in session_ids {
             self.runtime
                 .lock()
                 .map_err(|_| "BROWSER_LOCK_FAILED")?
                 .invalidate_session(&session_id)?;
         }
-        for endpoint_id in endpoint_ids {
-            super::mcp::revoke_endpoint(
-                &mut *self.mcp.lock().map_err(|_| "BROWSER_LOCK_FAILED")?,
-                &endpoint_id,
-            )?;
-        }
+        // 软开关：不再永久吊销 MCP 端点（#658），关闭期间由入口检查 agent_control_enabled 拒绝调用，
+        // 重新开启后原会话无需重建即可立即恢复浏览器工具。
         let mut approvals = self.approvals.lock().map_err(|_| "BROWSER_LOCK_FAILED")?;
         for approval in approvals.records.values_mut() {
             if matches!(approval.status.as_str(), "pending" | "approved") {

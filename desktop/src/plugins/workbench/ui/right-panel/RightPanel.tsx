@@ -25,7 +25,9 @@ import {
   type RightPanelSlotValue,
 } from "./fullViewContext.ts";
 import {
+  CHAT_MIN_PX,
   DEFAULT_PANEL_RATIO,
+  PANEL_MIN_PX,
   resolvePanelLayout,
 } from "../panelLayout.ts";
 import "./RightPanel.css";
@@ -52,13 +54,12 @@ export function PanelWorkspace({
   const focusBeforeScrim = useRef<HTMLElement | null>(null);
   const previewWidth = (next: number) => {
     const workspace = ref.current;
-    if (workspace?.dataset.panelDragging === "true") {
+    if (workspace?.dataset.rightDragging === "true") {
       workspace.style.gridTemplateColumns = `minmax(0, 1fr) ${next}px`;
-      return;
     }
-    if (asideRef.current) asideRef.current.style.width = `${next}px`;
   };
-  const [available, setAvailable] = useState(1200);
+  // 左栏借用的空间只影响当前上限，窗口真正变宽或变窄时才重新按比例分配。
+  const [{ available, basis }, setSize] = useState({ available: 1200, basis: 1200, viewport: 0 });
   const [drag, setDrag] = useState<{
     project: string;
     width: number;
@@ -85,9 +86,15 @@ export function PanelWorkspace({
   const sidePaneFullScreen =
     panel.open && panel.fullView?.surface === "side-pane";
   const layout = resolvePanelLayout(available, panel.sizeRatio);
-  const saveWidth = (target: string, value: number) =>
-    readRightPanel(workbenchLayout).resize(target, value / available);
-  const width = drag?.project === project ? drag.width : layout.width;
+  const saveRatio = (target: string, ratio: number) => {
+    setSize((size) => ({ ...size, basis: size.available }));
+    readRightPanel(workbenchLayout).resize(target, ratio);
+  };
+  const preferred = resolvePanelLayout(basis, panel.sizeRatio).width;
+  const fitted = layout.overlay ? layout.width : Math.min(preferred, layout.maximum);
+  const width = drag?.project === project ? drag.width : fitted;
+  // 后台窗口首次测量前也遵循 resolvePanelLayout 的宽度下限，避免窄窗把面板压到零宽。
+  const dockLimit = `max(${PANEL_MIN_PX}px, 100% - ${CHAT_MIN_PX}px)`;
   const maxWidth = layout.maximum;
   // 拖动结束后再切布局，避免中途卸载捕获指针的分隔条而丢失宽度。
   const overlay = drag?.project === project ? false : layout.overlay;
@@ -110,9 +117,7 @@ export function PanelWorkspace({
     });
   }
   const sliding = slide.heldOpen !== null;
-  const isPresentationActive = panel.tabs.some((tab) => tab.id === panel.active && tab.kind === "presentation");
-  const isWidthHeld = sliding || (drag?.project === project && !isPresentationActive);
-  useLayoutEffect(() => widthHold.publish(isWidthHeld), [isWidthHeld, widthHold]);
+  useLayoutEffect(() => widthHold.publish(sliding), [sliding, widthHold]);
   const slideMotion = sliding && slide.animated;
   const finishSlide = useCallback(() => {
     setSlide((current) => current.heldOpen === null ? current : { ...current, heldOpen: null });
@@ -139,7 +144,7 @@ export function PanelWorkspace({
     duration: 400,
   });
   const reservesWidth = (slide.heldOpen ?? open) && !overlay;
-  const reservedWidth = sidePaneFullScreen ? "100%" : reservesWidth ? `${width}px` : 0;
+  const reservedWidth = sidePaneFullScreen ? "100%" : reservesWidth ? `${preferred}px` : 0;
   const widthMotion = moving && !slide.animated;
   const visible = open || sliding || widthMotion;
   const scrim = open && overlay && !sidePaneFullScreen;
@@ -151,11 +156,17 @@ export function PanelWorkspace({
     }
     if (!scrim) focusBeforeScrim.current = null;
   }, [scrim]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
+    if (resizingLeft || !element || typeof ResizeObserver === "undefined") return;
     const apply = (width: number, height: number) => {
-      if (!document.hidden && width > 0 && height > 0) setAvailable(width);
+      if (document.hidden || width <= 0 || height <= 0) return;
+      const viewport = window.innerWidth;
+      setSize((prev) => prev.available === width && prev.viewport === viewport ? prev : {
+        available: width,
+        viewport,
+        basis: prev.viewport === viewport ? prev.basis : width,
+      });
     };
     const restore = () => {
       const { width, height } = element.getBoundingClientRect();
@@ -164,13 +175,14 @@ export function PanelWorkspace({
     const observer = new ResizeObserver(([entry]) => {
       if (entry) apply(entry.contentRect.width, entry.contentRect.height);
     });
+    restore();
     observer.observe(element);
     document.addEventListener("visibilitychange", restore);
     return () => {
       observer.disconnect();
       document.removeEventListener("visibilitychange", restore);
     };
-  }, []);
+  }, [resizingLeft]);
   useEffect(() => {
     if (!open || !project) return;
     const close = (event: KeyboardEvent): void => {
@@ -193,7 +205,8 @@ export function PanelWorkspace({
       data-layout-moving={moving || undefined}
       data-panel-slide={slideMotion ? (open ? "opening" : "closing") : undefined}
       data-panel-width-motion={widthMotion || undefined}
-      data-panel-dragging={!!drag}
+      data-panel-dragging={resizingLeft || !!drag}
+      data-right-dragging={!!drag || undefined}
       data-panel-docked={(open && !overlay && !sidePaneFullScreen) || undefined}
       className="relative flex h-full min-h-0 min-w-0"
     >
@@ -208,7 +221,7 @@ export function PanelWorkspace({
         <div
           aria-hidden="true"
           className="workbench-right-reservation shrink-0"
-          style={{ width: reservedWidth }}
+          style={{ width: reservedWidth, maxWidth: reservesWidth && !sidePaneFullScreen ? dockLimit : undefined }}
         />
         {project && (scrim || (moving && overlay)) && (
           <ActionButton
@@ -236,7 +249,10 @@ export function PanelWorkspace({
             className={`min-w-0 bg-base ${slideMotion ? "z-30" : overlay ? "z-30 shadow-floating" : ""}${
               widthMotion && !overlay ? " motion-safe:transition-[width] duration-200 ease-out" : ""
             }${widthMotion && !overlay && open ? " starting:w-0!" : ""}`}
-            style={{ width: sidePaneFullScreen ? "100%" : open || overlay || sliding ? `${panelWidth}px` : 0 }}
+            style={{
+              width: sidePaneFullScreen ? "100%" : overlay ? `${panelWidth}px` : open || sliding ? `${preferred}px` : 0,
+              maxWidth: overlay || sidePaneFullScreen ? undefined : dockLimit,
+            }}
           >
             {open && !overlay && !sidePaneFullScreen && !sliding && (
               <ColumnResizer
@@ -244,15 +260,14 @@ export function PanelWorkspace({
                 label="调整右栏宽度"
                 placement="overlay"
                 growDirection="start"
-                minPx={300}
+                minPx={PANEL_MIN_PX}
                 maxPx={maxWidth}
                 defaultWidthPx={resolvePanelLayout(available).width}
                 paneRef={asideRef}
                 readWidth={() => asideRef.current?.clientWidth || width}
-                previewMode={isPresentationActive ? undefined : "guide"}
                 onPreviewWidth={previewWidth}
-                onCommitWidth={(next) => saveWidth(project, next)}
-                onReset={() => readRightPanel(workbenchLayout).resize(project, DEFAULT_PANEL_RATIO)}
+                onCommitWidth={(next) => saveRatio(project, next / available)}
+                onReset={() => saveRatio(project, DEFAULT_PANEL_RATIO)}
                 cancelBehavior="revert"
                 onDraggingChange={(dragging) => {
                   if (dragging && ref.current)

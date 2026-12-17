@@ -1,5 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rmdir,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,4 +39,50 @@ const staged =
     : join(crate, "dist");
 await mkdir(join(crate, "dist"), { recursive: true });
 await mkdir(staged, { recursive: true });
-await copyFile(join(target, profile, binary), join(staged, binary));
+const source = join(target, profile, binary);
+// 保留独立 CLI 和已有开发工具的固定入口。
+await copyFile(source, join(staged, binary));
+if (profile === "debug" && process.platform === "win32") {
+  // 原生窗口和对应 Agent 使用同一不可变版本，避免每次打开都在新路径启动。
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const revision = digest(await readFile(source));
+  const directory = join(staged, revision);
+  const executable = join(directory, binary);
+  const published = await readFile(executable).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!published || digest(published) !== revision) {
+    await mkdir(directory, { recursive: true });
+    const pending = join(directory, randomUUID() + ".tmp");
+    await copyFile(source, pending);
+    // 只校验副本，不在构建阶段启动演示文稿进程。
+    if (digest(await readFile(pending)) !== revision) {
+      await unlink(pending);
+      throw new Error("PPTX 开发版程序校验失败");
+    }
+    await rename(pending, executable);
+  }
+  const pending = join(staged, randomUUID() + ".tmp");
+  await writeFile(pending, revision);
+  await rename(pending, join(staged, "current"));
+  // Windows 锁定仍在运行的旧程序，等下一次构建再清理。
+  for (const item of await readdir(staged, { withFileTypes: true })) {
+    if (
+      !item.isDirectory() ||
+      item.name === revision ||
+      !/^[a-f0-9]{64}$/.test(item.name)
+    )
+      continue;
+    const old = join(staged, item.name);
+    await unlink(join(old, binary))
+      .then(() => rmdir(old))
+      .catch((error) => {
+        if (
+          !["EBUSY", "EPERM", "EACCES", "ENOENT", "ENOTEMPTY"].includes(
+            error.code,
+          )
+        )
+          throw error;
+      });
+  }
+}

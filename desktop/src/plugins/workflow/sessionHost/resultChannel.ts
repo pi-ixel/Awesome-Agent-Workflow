@@ -16,7 +16,7 @@ import type {
   McpServer,
   McpServerHttp,
   McpServerStdio,
-} from "../../../contracts/acp/protocol.ts";
+} from "../../../contracts/agent/session.ts";
 import type { ResultChannelOfferWire } from "../engine/protocol.ts";
 
 /** Agent 是否在 initialize 中声明了 HTTP MCP 能力（缺省/非 true 一律否）。 */

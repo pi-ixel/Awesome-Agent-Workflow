@@ -1,26 +1,10 @@
 import type { JsonRpcId } from "../../contracts/acp/protocol.ts";
 import type { TransportExit } from "../host/types.ts";
 
-export interface AcpConnectionDiagnostic {
-  readonly id: string;
-  readonly state: "initializing" | "ready" | "failed" | "closing";
-  readonly processHandle?: number;
-  readonly sessions: readonly {
-    readonly id: string;
-    readonly running: boolean;
-    readonly state: "ready" | "loading";
-    readonly project?: { readonly id: string; readonly path: string };
-  }[];
-  readonly probe: AcpProbeResult | null;
-}
-
-export interface AcpProbeResult {
-  readonly at: number;
-  readonly status:
-    "success" | "busy" | "unsupported" | "no-project" | "unavailable" | "error";
-  readonly durationMs?: number;
-  readonly message?: string;
-}
+export type {
+  AcpConnectionDiagnostic,
+  AcpProbeResult,
+} from "../diagnostics/types.ts";
 
 /** Protocol policy supplied by the caller. Requests must be read-only. */
 export type AcpDiagnosticProbePlan = (projectCwd: string | undefined) =>
@@ -117,7 +101,7 @@ export interface AcpConnectionPoolPort {
   warm(): Promise<void>;
   prepareSwitch(connect: () => Promise<AcpConnectionPort>): Promise<number>;
   abortSwitch(revision: number): Promise<void>;
-  commitSwitch(revision: number): Promise<void>;
+  commitSwitch(revision: number, publish?: () => void): Promise<void>;
   openChannel(options?: AcpChannelOptions): AcpChannelLease;
   acquireChannel?(options?: AcpChannelOptions): Promise<AcpChannelLease>;
   shutdown(options?: { force?: boolean }): Promise<void>;

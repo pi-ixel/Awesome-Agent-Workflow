@@ -358,33 +358,39 @@ async fn validate(cookies: &Cookies) -> Validation {
 }
 
 pub(super) async fn restore(app: &AppHandle, view: &Webview) -> Result<(), String> {
-    let mut state = STATE.lock().await;
-    load_once(app, &mut state);
-    if state.backup.is_none() {
-        return Ok(());
-    }
     let pid = webview2::browser_process_id(view).await?;
-    if state.restored_process != Some(pid) {
-        state.restored_views.clear();
-        state.authenticated_views.clear();
-    }
-    // WebView2 释放最后一个控制器时可能丢掉会话 Cookie，即使进程 ID 未变。
-    state
-        .restored_views
-        .retain(|label| app.get_webview(label).is_some());
-    state
-        .authenticated_views
-        .retain(|label| app.get_webview(label).is_some());
-    if !state.restored_views.is_empty() {
-        state.restored_views.insert(view.label().to_owned());
-        mark_authenticated_view(&mut state, view).await?;
-        return Ok(());
-    }
+    let backup_cookies = {
+        let mut state = STATE.lock().await;
+        load_once(app, &mut state);
+        if state.backup.is_none() {
+            return Ok(());
+        }
+        if state.restored_process != Some(pid) {
+            state.restored_views.clear();
+            state.authenticated_views.clear();
+        }
+        // WebView2 释放最后一个控制器时可能丢掉会话 Cookie，即使进程 ID 未变。
+        state
+            .restored_views
+            .retain(|label| app.get_webview(label).is_some());
+        state
+            .authenticated_views
+            .retain(|label| app.get_webview(label).is_some());
+        if !state.restored_views.is_empty() {
+            state.restored_views.insert(view.label().to_owned());
+            mark_authenticated_view(&mut state, view).await?;
+            return Ok(());
+        }
+        state
+            .backup
+            .as_ref()
+            .map(|backup| backup.cookies.clone())
+            .unwrap_or_default()
+    };
+    // 在锁外执行耗时 CDP Cookie 快照与回写，避免阻塞其他新标签创建。
     let live = snapshot(view).await?;
-    let missing: Vec<_> = state
-        .backup
+    let missing: Vec<_> = backup_cookies
         .iter()
-        .flat_map(|backup| &backup.cookies)
         .filter(|cookie| !live.keys.contains(&cookie_key(cookie)))
         .collect();
     if !missing.is_empty() {
@@ -392,6 +398,7 @@ pub(super) async fn restore(app: &AppHandle, view: &Webview) -> Result<(), Strin
             .await
             .map_err(|_| "W3_COOKIE_RESTORE_FAILED")?;
     }
+    let mut state = STATE.lock().await;
     mark_live_view(&mut state, view, pid);
     mark_authenticated_view(&mut state, view).await?;
     Ok(())
@@ -610,29 +617,31 @@ impl Drop for Renewal {
 }
 
 async fn renew(app: &AppHandle, epoch: u64) -> Result<(), String> {
-    let window = {
+    {
         let state = STATE.lock().await;
         if generation() != epoch || state.backup.is_none() {
             return Ok(());
         }
-        Renewal(
-            WebviewWindowBuilder::new(
-                app,
-                RENEWAL_VIEW,
-                WebviewUrl::External(Url::parse("about:blank").map_err(|_| "W3_URL_INVALID")?),
-            )
-            .data_directory(profile::directory(app)?)
-            .profile_identifier(*profile::ID.as_bytes())
-            .visible(false)
-            .skip_taskbar(true)
-            .on_navigation(move |url| {
-                generation() == epoch && (trusted(url) || url.as_str() == "about:blank")
-            })
-            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-            .build()
-            .map_err(|_| "W3_RENEW_WINDOW_FAILED")?,
+    }
+    // 在锁外创建隐藏续期窗口，并传入与内嵌浏览器一致的 additional_browser_args 避免环境参数冲突。
+    let window = Renewal(
+        WebviewWindowBuilder::new(
+            app,
+            RENEWAL_VIEW,
+            WebviewUrl::External(Url::parse("about:blank").map_err(|_| "W3_URL_INVALID")?),
         )
-    };
+        .data_directory(profile::directory(app)?)
+        .profile_identifier(*profile::ID.as_bytes())
+        .additional_browser_args(&profile::browser_args())
+        .visible(false)
+        .skip_taskbar(true)
+        .on_navigation(move |url| {
+            generation() == epoch && (trusted(url) || url.as_str() == "about:blank")
+        })
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .build()
+        .map_err(|_| "W3_RENEW_WINDOW_FAILED")?,
+    );
     let view = window.0.as_ref();
     profile::verify(app, view).await?;
     restore(app, view).await?;

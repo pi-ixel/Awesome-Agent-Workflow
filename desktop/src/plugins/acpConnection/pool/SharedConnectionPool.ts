@@ -431,7 +431,7 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
       acquireChannel: (options) => this.acquire(config, options),
       prepareSwitch: (factory) => this.prepareSwitch(factory),
       abortSwitch: (revision) => this.abortSwitch(revision),
-      commitSwitch: (revision) => this.commitSwitch(revision),
+      commitSwitch: (revision, publish) => this.commitSwitch(revision, publish),
       // 分区不拥有物理进程，只有根所有者可以退出整支连接队伍。
       shutdown: () => Promise.resolve(),
     };
@@ -501,6 +501,8 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
   ): Promise<number> {
     const revision = ++this.revision;
     const config = this.configuration(key, connect);
+    const previous = this.current;
+    const previousReady = this.readySlots(previous).length;
     this.candidate = { revision, config };
     try {
       await this.enqueue(async () => {
@@ -510,7 +512,13 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
       });
     } catch (error) {
       if (this.candidate?.revision === revision) this.candidate = undefined;
-      await this.fill(this.current).catch(() => {});
+      // 只补回为候选让位的旧连接。冷启动时 current 本身可能就是刚失败的目标。
+      if (
+        previous !== config &&
+        this.current === previous &&
+        this.readySlots(previous).length < previousReady
+      )
+        await this.fill(previous).catch(() => {});
       throw error;
     }
     return revision;
@@ -531,21 +539,27 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
     });
   }
 
-  async commitSwitch(revision: number): Promise<void> {
+  async commitSwitch(revision: number, publish?: () => void): Promise<void> {
     const candidate = this.candidate;
     if (candidate?.revision !== revision)
       throw new Error("ACP switch is not ready or is superseded");
-    await this.ensure(candidate.config);
+    if (publish) {
+      // 保留原会话时不能等待它自己交还最后一个连接。
+      if (!(await this.enqueue(() => this.available(candidate.config, true))))
+        throw new Error("当前连接已满，请释放空闲会话后再切换");
+    } else await this.ensure(candidate.config);
     await this.enqueue(async () => {
       if (this.candidate !== candidate)
         throw new Error("ACP switch superseded");
+      publish?.();
       this.current = candidate.config;
       this.candidate = undefined;
       for (const slot of [...this.slots])
         if (slot.config !== this.current && slot.users === 0)
           await this.remove(slot);
     });
-    await this.fill(candidate.config);
+    // 显式切换运行方式时，已核验的候选连接直接接管。下一次常规 warm 再补齐预热数。
+    if (!publish) await this.fill(candidate.config);
   }
 
   shutdown(options?: { force?: boolean }): Promise<void> {

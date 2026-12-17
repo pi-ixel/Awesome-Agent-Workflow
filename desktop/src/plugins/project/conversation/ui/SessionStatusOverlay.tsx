@@ -64,6 +64,13 @@ function Section({
 }
 
 const NO_ACTIVITIES: readonly ProjectActivity[] = [];
+const fileStatus = {
+  modified: "修改",
+  added: "新增",
+  deleted: "删除",
+  renamed: "重命名",
+  untracked: "未跟踪",
+};
 const ACTIVITY_BADGE_TONE: Readonly<Record<"running" | "alert" | "done" | "wait", BadgeTone>> = {
   running: "info",
   alert: "warn",
@@ -168,6 +175,11 @@ export function SessionStatusOverlay({
     })),
   );
   const activeSessionId = useSessionValue((state) => (matchingSession ? state.activeSessionId : null));
+  const sessionFiles = useSessionValue((state) =>
+    enabled && activeSessionId && !state.openingSessionId &&
+    !state.isConnecting && state.sessionChanges?.sessionId === activeSessionId
+      ? state.sessionChanges.files : undefined,
+  );
   const currentActivity = useMemo(() => {
     if (!project || !extensionStatus.project || pathKey(project) !== pathKey(extensionStatus.project) || !activeSessionId) {
       return null;
@@ -186,6 +198,7 @@ export function SessionStatusOverlay({
     !!project &&
     !!(
       gitLabel ||
+      sessionFiles?.length ||
       task ||
       leadRun ||
       git.error ||
@@ -196,6 +209,8 @@ export function SessionStatusOverlay({
   const compactLabel =
     gitModel || task || leadRun
       ? miniText
+      : sessionFiles?.length
+        ? `会话变更 · ${sessionFiles.length} 个文件`
       : git.error
         ? "状态读取失败"
         : git.watchError
@@ -404,6 +419,20 @@ export function SessionStatusOverlay({
                         </p>
                       )}
                     </section>
+                  )}
+                  {sessionFiles && sessionFiles.length > 0 && (
+                    <Section title="会话文件变更" metric={<span>{sessionFiles.length}</span>}>
+                      <ul className="space-y-1.5 px-2 py-1 text-ui-sm" aria-label="会话文件变更">
+                        {sessionFiles.map(({ file, status, additions, deletions }, index) => (
+                          <li key={`${file}-${index}`} className="flex min-w-0 items-baseline gap-2 tabular-nums">
+                            <span className="shrink-0 text-ink-mute">{fileStatus[status]}</span>
+                            <span className="min-w-0 flex-1 break-all text-ink" dir="auto">{file}</span>
+                            {additions !== undefined && <span className="text-ok-ink">+{additions}</span>}
+                            {deletions !== undefined && <span className="text-danger-ink">−{deletions}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </Section>
                   )}
                   {task && (
                     <Section

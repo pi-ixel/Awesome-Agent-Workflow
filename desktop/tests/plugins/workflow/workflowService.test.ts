@@ -94,6 +94,31 @@ describe("createWorkflowService", () => {
     await vi.waitFor(() => expect(h.service.allRuns().map((run) => run.runId)).toEqual(["legacy"]));
     h.dispose();
   });
+  it("opens runs at the real project path when the recorded owner is the lowercase comparison key", async () => {
+    const h = harness({ legacyProject: () => null });
+    const run = { ...snapshotAt(1).run, project: "D:\\Dev\\MyApp", desktopOwner: { project: "d:/dev/myapp", agentId: "codeagent" } };
+    h.respondWith((method) => method === "list" || method === "list-all" ? [run] : []);
+    h.service.bindWorkspace("D:\\Dev\\MyApp");
+    await vi.waitFor(() => expect(h.service.allRuns()).toHaveLength(1));
+    expect(await h.service.runsAcrossProjects()).toMatchObject([{ runId: "run-1", project: "D:\\Dev\\MyApp" }]);
+    await h.service.resume("run-1");
+    const resumed = h.requests.find((item) => item.method === "resume")?.params;
+    expect(resumed).toMatchObject({ cwd: "D:\\Dev\\MyApp" });
+    expect(resumed).not.toHaveProperty("agentUnconfirmed");
+    h.dispose();
+  });
+  it("marks the agent as unconfirmed for old runs until the user confirms", async () => {
+    const h = harness({ legacyProject: (project) => ({ project }) });
+    h.respondWith((method) => method === "list" ? [snapshotAt(1).run] : []);
+    h.service.bindWorkspace("D:/project");
+    await vi.waitFor(() => expect(h.service.allRuns()).toHaveLength(1));
+    await h.service.resume("run-1");
+    await h.service.resume("run-1", { useCurrentAgent: true });
+    const [first, second] = h.requests.filter((item) => item.method === "resume");
+    expect(first?.params).toMatchObject({ agentUnconfirmed: true });
+    expect(second?.params).not.toHaveProperty("agentUnconfirmed");
+    h.dispose();
+  });
   it("selects the launch configuration using the run being resumed", async () => {
     const h = harness();
     h.service.bindWorkspace("D:/project");
@@ -109,7 +134,7 @@ describe("createWorkflowService", () => {
     h.service.bindWorkspace("D:/project");
     await h.service.runsAcrossProjects();
     await expect(h.service.resume("run-1")).rejects.toThrow("所属项目");
-    await h.service.resume("run-1", "D:/other");
+    await h.service.resume("run-1", { project: "D:/other" });
     expect(h.requests.find((item) => item.method === "resume")?.params).toMatchObject({ runId: "run-1", cwd: "D:/other" });
     h.dispose();
   });

@@ -19,7 +19,7 @@ import type {
   SessionTarget,
   SessionTurnEvent,
 } from "../../project/service.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type {
   BoundTools,
   ConversationOrigin,
@@ -251,7 +251,7 @@ export interface AssistantSessionDeps {
   readonly onSessionScope?: (active: boolean, sessionId?: string) => void;
   /** 对话里发生的每件事，供记账。 */
   readonly onEvent?: (
-    event: AcpSessionEvent,
+    event: SessionEvent,
     target: ConversationTarget,
   ) => void;
   readonly onUndone?: (count: number, target: ConversationTarget) => void;

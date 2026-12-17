@@ -699,14 +699,19 @@ function BrowserPanelSession({
   useEffect(() => {
     if (!nativeTabId) return;
     const tabId = nativeTabId;
+    const isGone = (cause: unknown) => {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      return message === "TAB_NOT_FOUND" || message === "SESSION_NOT_FOUND";
+    };
     void host
       .setVisible(sessionId, tabId, visible && !nativeOccluded)
-      .catch((cause) => setError(String(cause)));
+      .catch((cause) => {
+        if (!isGone(cause)) setError(String(cause));
+      });
     return () => {
       void host.setVisible(sessionId, tabId, false).catch((cause) => {
-        // 关闭活动标签后的 cleanup 会晚于 WebView 销毁；隐藏已关闭标签是幂等成功。
-        const message = cause instanceof Error ? cause.message : String(cause);
-        if (message !== "TAB_NOT_FOUND") setError(String(cause));
+        // 关闭活动标签或会话后的 cleanup 会晚于 WebView 销毁；隐藏已关闭标签是幂等成功。
+        if (!isGone(cause)) setError(String(cause));
       });
     };
   }, [host, nativeOccluded, nativeTabId, sessionId, visible]);

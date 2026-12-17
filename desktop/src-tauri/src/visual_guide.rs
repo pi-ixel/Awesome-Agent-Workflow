@@ -29,6 +29,12 @@ pub struct VisualGuideEndpoint {
 #[derive(Default)]
 pub struct VisualGuideHost(Mutex<Option<VisualGuideEndpoint>>);
 
+impl VisualGuideHost {
+    pub(crate) async fn registered_url(&self, token: &str) -> Option<String> {
+        self.0.lock().await.as_ref().filter(|e| e.token == token).map(|e| e.url.clone())
+    }
+}
+
 /// 取得（首次调用时启动）可视化演示 MCP 端点。
 #[tauri::command]
 pub async fn visual_guide_endpoint(

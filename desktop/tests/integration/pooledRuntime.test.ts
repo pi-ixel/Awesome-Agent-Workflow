@@ -315,7 +315,7 @@ describe("main runtime with the ACP pool", () => {
       await preloadSessionList(path);
       expect(save).toHaveBeenCalledExactlyOnceWith(path, agentKey, [
         { sessionId: "history", title: "ACP 标题", updatedAt: "2026-11-28T11:00:00.000Z" },
-      ]);
+      ], "acp");
     } finally {
       save.mockRestore();
     }
@@ -882,7 +882,7 @@ describe("插件从会话分出新会话", () => {
     peers
       .flatMap((peer) => peer.received)
       .filter((wire) => wire.method === "session/fork");
-  function supportFork(load?: () => unknown) {
+  function supportFork(load?: () => unknown, childId = "child") {
     useWorkspaceStore.setState({
       recentWorkspaces: [
         { path: "/project", lastOpenedAt: "2026-11-09T00:00:00Z" },
@@ -899,7 +899,7 @@ describe("插件从会话分出新会话", () => {
         },
       }));
       peer.handlers.set("session/fork", () => ({
-        sessionId: "child",
+        sessionId: childId,
         modes: {
           currentModeId: "build",
           availableModes: [
@@ -911,7 +911,7 @@ describe("插件从会话分出新会话", () => {
       peer.handlers.set("session/set_mode", () => ({}));
       if (load)
         peer.handlers.set("session/load", ({ params }) =>
-          params?.sessionId === "child" ? load() : {},
+          params?.sessionId === childId ? load() : {},
         );
       peers.push(peer);
       return Promise.resolve(peer.client);
@@ -946,11 +946,12 @@ describe("插件从会话分出新会话", () => {
   });
 
   it("已经分出、没能载入时仍返回新会话，不会再分一次", async () => {
+    // 前面的用例已把 child 登记到本项目，这里换一个新会话。
     supportFork(() => {
       throw new Error("载入失败");
-    });
+    }, "unloaded-child");
     expect(await forkPluginSession(forkRequest)).toMatchObject({
-      sessionId: "child",
+      sessionId: "unloaded-child",
     });
     expect(forks()).toHaveLength(1);
   });

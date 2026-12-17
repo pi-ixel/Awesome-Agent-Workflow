@@ -124,6 +124,7 @@ pub(super) fn scene<'a, 'b>(tree: Node<'a, 'b>) -> Result<(Vec<Node<'a, 'b>>, Gr
                 let id = number(node).context("PPTX 组合缺少 ID")?;
                 ensure!(ids.insert(id), "PPTX 组合 ID 重复");
                 groups.push(ObjectGroup {
+                    effects: super::object_effects::read(node,&Default::default()),
                     id,
                     name: properties(node)
                         .and_then(|props| props.attribute("name"))

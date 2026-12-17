@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 pub const PROFILE: &str = "CodeAgent 用户配置";
 
-fn config(bytes: Option<&[u8]>) -> Result<Map<String, Value>> {
+pub(super) fn config(bytes: Option<&[u8]>) -> Result<Map<String, Value>> {
     match bytes {
         None => Ok(Map::new()),
         Some(bytes) => {
@@ -13,7 +13,7 @@ fn config(bytes: Option<&[u8]>) -> Result<Map<String, Value>> {
     }
 }
 
-fn servers(value: &Map<String, Value>) -> Result<Option<&Map<String, Value>>> {
+pub(super) fn servers(value: &Map<String, Value>) -> Result<Option<&Map<String, Value>>> {
     value
         .get("mcpServers")
         .map(|value| {
@@ -183,7 +183,8 @@ fn plugins(
     workspace: Option<&Path>,
     entries: &mut Vec<Configured>,
 ) {
-    let plugin_root = home.join(".cac").join("plugins");
+    let Ok(config) = crate::codeagent_config::root(home) else { return };
+    let plugin_root = config.join("plugins");
     let Ok(index) = read_json(&plugin_root.join("installed_plugins.json")) else {
         return;
     };

@@ -4,6 +4,16 @@ import postcss from "postcss";
 import ts from "typescript";
 import { expect, it } from "vitest";
 
+it("更新入口在下载、校验和重试期间复用同一按钮与共享浮层", () => {
+  const source = readFileSync("src/plugins/updates/ui/DesktopUpdate.tsx", "utf8");
+  const button = source.split("export function UpdateButton(")[1]?.split("export function UpdateSettings(")[0] ?? "";
+  expect(button.match(/<ActionButton\b/g)).toHaveLength(1);
+  expect(button).toContain("<UpdateReleaseNotes");
+  expect(button).toContain("<Spinner");
+  expect(button).not.toMatch(/<button\b|<dialog\b|<progress\b/);
+  expect(source).toContain("<ProgressBar");
+});
+
 const commandComponents = new Set(["ActionButton", "DangerButton"]);
 const buttonModule = /(?:^|\/)controls(?:\.tsx)?$/;
 const changesAlignment =

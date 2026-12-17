@@ -8,7 +8,7 @@ mod arrange;
 mod routing;
 pub(crate) use arrange::Arrangement;
 mod find_text;
-pub(crate) use find_text::{FindEdit, FindScope};
+pub(crate) use find_text::{EditorFind, FindEdit, FindScope};
 mod grouping;
 pub(crate) use grouping::{GroupGeometry, StackOrder};
 mod layout;
@@ -22,6 +22,7 @@ mod theme;
 mod transition;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use serde_json::value::{RawValue, to_raw_value};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -212,6 +213,10 @@ pub struct Batch {
     page_size: Option<page_size::Edit>,
 }
 impl Batch {
+    fn cache_key(&self) -> (u64, bool, Option<u64>) {
+        (self.id, self.undone, self.undone_at)
+    }
+
     pub fn response(&self) -> serde_json::Value {
         if let [layout] = self.table_layout.as_slice() {
             serde_json::json!({"id":self.id, "actor":self.actor, "undone":self.undone, "table":layout.id})
@@ -242,7 +247,7 @@ struct TableLayout {
     id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     before: Option<TableContents>,
-    after: TableContents,
+    after: Option<TableContents>,
 }
 fn read_table_layouts<'de, D: serde::Deserializer<'de>>(
     data: D,
@@ -264,7 +269,7 @@ impl TableLayout {
             || self
                 .before
                 .iter()
-                .chain(std::iter::once(&self.after))
+                .chain(self.after.iter())
                 .flat_map(|table| &table.text)
                 .any(|(key, _)| key.split_once(':').map_or(key.as_str(), |(id, _)| id) == cell)
     }
@@ -295,6 +300,12 @@ struct NotesEdit {
 }
 
 #[derive(Clone)]
+struct EncodedBatch {
+    key: (u64, bool, Option<u64>),
+    json: Arc<RawValue>,
+}
+
+#[derive(Clone)]
 pub struct Draft {
     date_clock: crate::date_field::DateClock,
     additions: Vec<SlideTemplate>,
@@ -318,6 +329,7 @@ pub struct Draft {
     pub reference_order: Vec<String>,
     pub order_version: u64,
     pub history: Vec<Batch>,
+    encoded_history: RefCell<Vec<EncodedBatch>>,
     undo_floor: u64,
     theme_view: RefCell<Option<(u64, Deck)>>,
     theme_saved_values: Edits,
@@ -441,7 +453,7 @@ fn normalized_guides(points: Vec<f64>, count: usize) -> Result<Vec<f64>> {
         .map(|point| -> Result<f64> {
             let units = (point * precision).round();
             ensure!(
-                units.is_finite() && units.abs() <= f64::from(i32::MAX),
+                units.abs() <= 9_007_199_254_740_991., // largest safe integer in the JS editor
                 "调整点超出文件格式范围"
             );
             Ok(units / precision)
@@ -527,6 +539,7 @@ fn edited_stroke(before: &str, patch: &str) -> Result<Stroke> {
 }
 fn decode_style(field: Field, value: &str) -> Result<()> {
     match field {
+        Field::Effects => crate::pptx::object_effects::decode(value),
         Field::TextAnchor => document::TextBodyAnchor::parse_edit(value).map(|_| ()),
         Field::TextOrientation => document::TextBodyOrientation::parse_edit(value).map(|_| ()),
         Field::TextRotation => value.parse::<i32>().map(|_| ()).map_err(Into::into),
@@ -586,7 +599,7 @@ fn fields_overlap(left: Field, right: Field) -> bool {
         )
 }
 #[derive(Serialize, Deserialize)]
-struct Snapshot {
+struct Snapshot<H = Vec<Batch>> {
     path: PathBuf,
     #[serde(default)]
     is_new: bool,
@@ -594,7 +607,7 @@ struct Snapshot {
     #[serde(default)]
     has_unsaved_edits: Option<bool>,
     rev: u64,
-    history: Vec<Batch>,
+    history: H,
     #[serde(default)]
     undo_floor: u64,
     changes: Vec<Change>,
@@ -853,6 +866,7 @@ impl Draft {
             deck,
             original,
             history: vec![],
+            encoded_history: RefCell::default(),
             undo_floor: 0,
             theme_view: RefCell::new(None),
             theme_saved_values: Edits::new(),
@@ -879,6 +893,25 @@ impl Draft {
 
     pub(crate) fn font_families(&self) -> Result<Vec<String>> {
         crate::pptx::font_families(&self.saved_source)
+    }
+
+    // 批次追加后只会改变撤销状态。保留已编码的 JSON，写入时仍原子替换完整快照。
+    fn encode_history(&self) -> Result<()> {
+        let mut cache = self.encoded_history.borrow_mut();
+        cache.truncate(self.history.len());
+        for (index, batch) in self.history.iter().enumerate() {
+            let key = batch.cache_key();
+            if cache.get(index).is_some_and(|entry| entry.key == key) {
+                continue;
+            }
+            let entry = EncodedBatch { key, json: to_raw_value(batch)?.into() };
+            if let Some(old) = cache.get_mut(index) {
+                *old = entry;
+            } else {
+                cache.push(entry);
+            }
+        }
+        Ok(())
     }
 
     pub fn checkpoint(&self, path: &Path) -> Result<()> {
@@ -916,18 +949,19 @@ impl Draft {
                 let combined_outline = s.editable_preset().is_some();
                 s.fields()
                     .filter(move |property| !combined_outline || *property != Field::Route)
-                    .map(move |property| {
+                    .filter_map(move |property| {
                         let (v, version) = property.value(s);
-                        Change {
+                        if version == 0 { return None; }
+                        Some(Change {
                             object: s.id.clone(),
                             property,
                             text: v.to_owned(),
                             version,
-                        }
+                        })
                     })
             })
             .filter(|c| {
-                c.version > 0 && !matches!(c.property, Field::CustomPoints | Field::CustomArcs)
+                !matches!(c.property, Field::CustomPoints | Field::CustomArcs)
             })
             .collect();
         // Keep the source parts needed for undo after saving native edits.
@@ -938,6 +972,8 @@ impl Draft {
                 return false;
             }
             key.ends_with(":endpoints")
+                || key.ends_with(":effects")
+                || key.ends_with("#group-layout")
                 || key.ends_with(":shape-preset")
                 || key.ends_with("#slide-visibility")
                 || key.ends_with("#slide-name")
@@ -1000,6 +1036,8 @@ impl Draft {
         } else {
             None
         };
+        self.encode_history()?;
+        let history = self.encoded_history.borrow();
         let data = Snapshot {
             cell_pictures: self.cell_pictures.values().cloned().collect(),
             show_catalogue_aware: true,
@@ -1105,7 +1143,7 @@ impl Draft {
             fingerprint: self.file_fingerprint().to_owned(),
             has_unsaved_edits: Some(has_unsaved_edits),
             rev: self.rev,
-            history: self.history.clone(),
+            history: history.iter().map(|entry| entry.json.as_ref()).collect::<Vec<_>>(),
             undo_floor: self.undo_floor,
             removed_objects: self.removed_objects.keys().cloned().collect(),
             changes,
@@ -1174,7 +1212,15 @@ impl Draft {
                 .collect(),
         };
         let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("草稿目录不存在")?)?;
-        serde_json::to_writer(tmp.as_file_mut(), &data)?;
+        // 合并序列化器产生的小写入，刷新成功后再同步落盘和原子替换。
+        {
+            // 大型历史有数百段已编码的表格数据，合并成大块写入，仍在同步落盘后才确认操作。
+            let capacity = history.iter().map(|entry| entry.json.get().len()).sum::<usize>()
+                .clamp(64 * 1024, 1024 * 1024);
+            let mut writer = std::io::BufWriter::with_capacity(capacity, tmp.as_file_mut());
+            serde_json::to_writer(&mut writer, &data)?;
+            writer.flush()?;
+        }
         tmp.as_file().sync_all()?;
         tmp.persist(path)?;
         Ok(())
@@ -1187,7 +1233,13 @@ impl Draft {
     }
 
     fn restore_snapshot(&mut self, path: &Path, assets: &Path) -> Result<()> {
-        let mut saved: Snapshot = serde_json::from_reader(fs::File::open(path)?)?;
+        // 从内存切片解析，避免未缓冲的文件读取为每个字节执行一次系统调用。
+        let bytes = fs::read(path)?;
+        let mut saved: Snapshot<Vec<&RawValue>> = serde_json::from_slice(&bytes)?;
+        // 借用快照中的原始批次供检查点复用，仍逐条完整反序列化和校验。
+        let mut history = saved.history.iter()
+            .map(|raw| serde_json::from_str::<Batch>(raw.get()))
+            .collect::<serde_json::Result<Vec<_>>>()?;
         if saved.path != self.path
             || saved.is_new != self.is_new
             || saved.fingerprint != self.file_fingerprint()
@@ -1206,12 +1258,15 @@ impl Draft {
             );
             let bytes = fs::read(assets.with_extension(format!("{hash}.base")))?;
             ensure!(fingerprint(&bytes) == *hash, "草稿源文件已改变");
-            let mut deck = document::read(&bytes)?;
-            deck.refresh_dates(&self.date_clock);
-            self.source_values = Self::source_values(&deck, Self::values(&deck));
-            self.source_order = deck.slides.iter().map(|p| p.id.clone()).collect();
-            self.deck = deck;
-            self.source = Arc::new(bytes);
+            // 新打开的文稿通常就是表格草稿的基线。仍校验基线文件，内容完全相同时复用已解析的文稿。
+            if self.rev != 0 || !self.history.is_empty() || self.source.as_slice() != bytes {
+                let mut deck = document::read(&bytes)?;
+                deck.refresh_dates(&self.date_clock);
+                self.source_values = Self::source_values(&deck, Self::values(&deck));
+                self.source_order = deck.slides.iter().map(|p| p.id.clone()).collect();
+                self.deck = deck;
+                self.source = Arc::new(bytes);
+            }
         }
         if let Some([width, height]) = saved.page_size {
             ensure!(
@@ -1220,15 +1275,14 @@ impl Draft {
             );
             [self.deck.width, self.deck.height] = [width, height];
         }
-        self.restore_themes(saved.themes, &saved.history, saved.rev)?;
-        self.restore_template_pictures(assets, &saved.template_appearances, &saved.history)?;
+        self.restore_themes(saved.themes, &history, saved.rev)?;
+        self.restore_template_pictures(assets, &saved.template_appearances, &history)?;
         if !saved.show_catalogue_aware {
             let imported = &self.deck.show_properties.settings.custom_shows;
             if let Some((settings, _)) = &mut saved.show_settings {
                 settings.custom_shows.clone_from(imported);
             }
-            for edit in saved
-                .history
+            for edit in history
                 .iter_mut()
                 .filter_map(|batch| batch.show_settings.as_mut())
             {
@@ -1249,8 +1303,7 @@ impl Draft {
             master.settings.validate()?;
             self.deck.print_masters.insert(target, master);
         }
-        for edit in saved
-            .history
+        for edit in history
             .iter()
             .filter_map(|batch| batch.print_fields.as_ref())
         {
@@ -1271,7 +1324,7 @@ impl Draft {
             self.register_template(spec, page, self.deck.slides.len())?;
         }
         self.restore_template_appearances(saved.template_appearances, saved.rev)?;
-        self.restore_layouts(saved.slide_layouts, &saved.history, saved.rev)?;
+        self.restore_layouts(saved.slide_layouts, &history, saved.rev)?;
         for (id, version, hidden) in saved.slide_visibility {
             ensure!(
                 version > 0 && version <= saved.rev,
@@ -1290,7 +1343,7 @@ impl Draft {
             page.name = name;
             page.name_version = version;
         }
-        self.restore_transition_audio_assets(assets, &saved.slide_transitions, &saved.history)?;
+        self.restore_transition_audio_assets(assets, &saved.slide_transitions, &history)?;
         for (id, version, value) in saved.slide_transitions {
             ensure!(version <= saved.rev, "转场草稿版本错误");
             self.restore_transition(&id, value, version)?;
@@ -1313,11 +1366,11 @@ impl Draft {
             if let Some(image) = &spec.image {
                 self.restore_image_asset(assets, image)?;
             }
-            self.register_object(spec, 0, &saved.history)?;
+            self.register_object(spec, 0, &history)?;
         }
         // Grid edits materialize paragraph XML, so register staged image relations
         // before restoring any of the table layouts that can reference them.
-        for batch in &saved.history {
+        for batch in &history {
             for (_, field, before, after) in &batch.values {
                 if *field == Field::TextFlow {
                     self.restore_bullet_images(assets, before)?;
@@ -1329,6 +1382,11 @@ impl Draft {
             self.restore_image_asset(assets, &image)?;
             self.cell_pictures
                 .insert(crate::pptx::cell_picture_relation(&image), image);
+        }
+        for layout in history.iter().filter(|entry| !entry.undone).flat_map(|b| &b.table_layout) {
+            if layout.after.is_none() {
+                self.drop_table(&layout.id);
+            }
         }
         for (id, version, xml) in saved.table_layouts {
             ensure!(version <= saved.rev, "表格草稿版本错误");
@@ -1358,7 +1416,7 @@ impl Draft {
                 self.restore_media_playback(&change.object, &mut change.text)?;
             }
         }
-        for batch in &mut saved.history {
+        for batch in &mut history {
             for (id, field, before, after) in &mut batch.values {
                 if *field == Field::TextFlow {
                     self.restore_run_typography(id, before)?;
@@ -1427,7 +1485,7 @@ impl Draft {
             }
             ensure!(c.version <= saved.rev, "草稿版本错误")
         }
-        for b in &saved.history {
+        for b in &history {
             for (k, field, before, after) in &b.values {
                 if !self
                     .insertions
@@ -1435,7 +1493,7 @@ impl Draft {
                     .any(|spec| spec.id() == *k && spec.hidden)
                 {
                     if !(matches!(field, Field::Text | Field::RunText { .. } | Field::TextFlow)
-                        && saved.history.iter().any(|entry| {
+                        && history.iter().any(|entry| {
                             entry
                                 .table_layout
                                 .iter()
@@ -1520,8 +1578,7 @@ impl Draft {
             self.rev = c.version;
             self.write(&c.object, c.property, c.text)
         }
-        for batch in saved
-            .history
+        for batch in history
             .iter_mut()
             .filter_map(|batch| batch.grouping.as_mut())
         {
@@ -1566,7 +1623,24 @@ impl Draft {
             self.removed = self.deck.slides.split_off(saved.order.len());
         }
         self.deck.refresh_slide_numbers(self.order_version);
-        self.history = saved.history;
+        self.history = history;
+        // 必须在旧版草稿的字段迁移完成后再缓存，不能带入另一份快照的同号批次。
+        let cache = self.encoded_history.get_mut();
+        cache.clear();
+        for (batch, raw) in self.history.iter().zip(saved.history) {
+            let key = batch.cache_key();
+            // 表格布局含前后两份 XML。只复用未涉及上方文字、组合及放映设置迁移的批次。
+            let json = if !batch.table_layout.is_empty()
+                && batch.values.is_empty()
+                && batch.grouping.is_none()
+                && batch.show_settings.is_none()
+            {
+                raw.to_owned()
+            } else {
+                to_raw_value(batch)?
+            };
+            cache.push(EncodedBatch { key, json: json.into() });
+        }
         Ok(())
     }
     fn require_preserved_imports(&self, target: Option<&str>) -> Result<()> {
@@ -1601,6 +1675,13 @@ impl Draft {
             .flat_map(|slide| &slide.tables)
             .find(|table| table.id == id)
             .context("目标表格不存在")
+    }
+    fn drop_table(&mut self, id: &str) {
+        for slide in &mut self.deck.slides {
+            let count = slide.tables.len();
+            slide.tables.retain(|table| table.id != id);
+            if count != slide.tables.len() { slide.update_content_slots(); }
+        }
     }
     fn place_table(&mut self, mut table: Table) -> Result<()> {
         let page = table.id.rsplit_once('#').context("表格标识无效")?.0;
@@ -1656,7 +1737,7 @@ impl Draft {
             .max()
             .unwrap_or(1)
             + 1;
-        crate::pptx::read_new_table(id, layer, xml, &self.bullet_assets)
+        crate::pptx::read_new_table(id, layer, xml, (&self.source, self.source_slide(&slide.id)), &self.bullet_assets)
     }
     fn reserved_table_number(&self, page: &str) -> u32 {
         self.history
@@ -1733,8 +1814,26 @@ impl Draft {
             .unwrap_or(1)
             + 1;
         let size = [self.deck.width, self.deck.height];
-        let table = crate::pptx::new_table(&slide.id, number, layer, size, spec, slot.as_ref())?;
+        let mut spec = spec;
+        let mut edits = Vec::new();
+        if !spec.styles.is_empty() || !spec.fills.is_empty() {
+            edits.push(crate::pptx::TableOp::Paste {
+                row: 1, col: 1, values: spec.data.clone(),
+                styles: std::mem::take(&mut spec.styles),
+                fills: std::mem::take(&mut spec.fills),
+            });
+        }
+        for [row, col, rows, cols] in std::mem::take(&mut spec.merges) {
+            edits.push(crate::pptx::TableOp::Merge { row, col, rows, cols });
+        }
+        let mut table = crate::pptx::new_table(&slide.id, number, layer, size, spec, (&self.source, self.source_slide(&slide.id)), slot.as_ref())?;
         let id = table.id.clone();
+        if !edits.is_empty() {
+            table = crate::pptx::edit_table(&table, crate::pptx::TableOp::Batch { edits }, &self.bullet_assets, &|run, style| {
+                let paints = self.run_paints(&id, &style)?;
+                text_flow::apply_run_style(run, style, &paints)
+            })?;
+        }
         let mut values = Vec::new();
         let grouping = if let Some(blank) = slot
             .as_ref()
@@ -1751,6 +1850,11 @@ impl Draft {
         self.deck.slides[page].update_content_slots();
         Ok(id)
     }
+    pub fn preview_table_style(&self, table: &Table, style: String) -> Result<Table> {
+        use crate::pptx::TableOp;
+        let edit = TableOp::Style { id: style };
+        crate::pptx::edit_table(table, edit, &self.bullet_assets, &|_, _| unreachable!())
+    }
     pub fn change_table(
         &mut self,
         id: &str,
@@ -1763,6 +1867,18 @@ impl Draft {
             table.structure_version == version,
             "表格结构已改变，请重新读取"
         );
+        if matches!(operation, crate::pptx::TableOp::DeleteTable) {
+            ensure!(table.can_edit_structure, "当前表格只读");
+            self.require_disconnected(id)?;
+            let (page, local) = id.rsplit_once('#').context("表格标识无效")?;
+            if self.source_values.contains_key(&table.layout_key()) {
+                crate::pptx::check_removed_object(&self.source, self.source_slide(page), local)?;
+            }
+            let layout = TableLayout {
+                id: id.to_owned(), before: Some(TableContents::capture(table)?), after: None,
+            };
+            return self.apply_object_batch(actor, vec![], None, vec![(table.clone(), layout)], vec![]);
+        }
         let operation = match operation {
             crate::pptx::TableOp::Rename { name } => {
                 let name = object_name(&name)?;
@@ -1775,8 +1891,15 @@ impl Draft {
             }
             operation => operation,
         };
+        let borders = matches!(operation, crate::pptx::TableOp::SetBorders { .. });
         let before = TableContents::capture(table)?;
-        let next = crate::pptx::edit_table(table, operation, &self.bullet_assets)?;
+        let next = crate::pptx::edit_table(table, operation, &self.bullet_assets, &|run, style| {
+            let paints = self.run_paints(id, &style)?;
+            text_flow::apply_run_style(run, style, &paints)
+        })?;
+        if borders && next.layout() == table.layout() {
+            return Ok(());
+        }
         let mut values = Vec::new();
         if table.bounds != next.bounds {
             let [x, y, w, h] = next.bounds;
@@ -1801,7 +1924,7 @@ impl Draft {
             actor,
             values,
             grouping,
-            vec![(next, TableLayout { id, before, after })],
+            vec![(next, TableLayout { id, before, after: Some(after) })],
             vec![],
         )
     }
@@ -1810,7 +1933,7 @@ impl Draft {
         &mut self,
         id: &str,
         version: u64,
-        [row, col]: [usize; 2],
+        area: [usize; 4],
         data: Vec<u8>,
         actor: &str,
     ) -> Result<()> {
@@ -1823,7 +1946,7 @@ impl Draft {
         self.change_table(
             id,
             version,
-            crate::pptx::TableOp::SetCellPicture { row, col, picture },
+            crate::pptx::TableOp::SetCellPicture { area, picture },
             actor,
         )?;
         self.images.entry(image.digest.clone()).or_insert(data);
@@ -1992,6 +2115,10 @@ impl Draft {
             .find(|s| s.id == id)
             .expect("已校验对象");
         match field {
+            Field::Effects => {
+                shape.effects.set(&value);
+                shape.effects_version = self.rev;
+            }
             Field::ObjectName => {
                 shape.name = value;
                 shape.name_version = self.rev;
@@ -2266,9 +2393,19 @@ impl Draft {
                 shape.write_text(field, value, self.rev);
                 if field == Field::TextFlow {
                     shape.refresh_dates(&self.date_clock);
+                    if shape.cell.is_none() {
+                        let mut runs = shape.paragraphs.iter().flat_map(|p| &p.runs);
+                        let color = runs.next().and_then(|first| {
+                            let mixed = runs.any(|r| r.color != first.color);
+                            if mixed { Some(serde_json::Value::Null) }
+                            else { first.color.as_ref().map(|s| serde_json::json!(s)) }
+                        });
+                        shape.effects.sync_color(color);
+                    }
                 }
             }
             Field::Color => {
+                shape.effects.sync_color(Some(serde_json::json!(value)));
                 shape.color = value;
                 shape.color_version = self.rev;
             }
@@ -2336,7 +2473,52 @@ impl Draft {
                 ))
             })
             .collect::<Result<BTreeMap<_, _>>>()?;
+        let mut group_batch: Option<grouping::GroupBatch> = None;
+        let mut group_frames = BTreeMap::<u32, grouping::GroupGeometry>::new();
+        let mut group_slide = None;
         for c in changes {
+            if (c.property == Field::Effects || c.property.axis().is_some() || c.property == Field::Rotation)
+                && let Some((page, id)) = c.object.rsplit_once('#')
+                && let Ok(number) = id.parse::<u32>()
+                && let Some(slide) = self.deck.slides.iter().find(|s| s.id == page)
+                && let Some(group) = slide.grouping.groups.iter().find(|g| g.id == number)
+            {
+                ensure!(seen.insert((&c.object, c.property)), "批次含重复属性");
+                if c.property != Field::Effects {
+                    ensure!(self.rev == c.version, "草稿已更改，请重新读取");
+                    if group_slide.is_none() {
+                        ensure!(
+                            changes.iter().all(|e| e.object.rsplit_once('#').is_some_and(|(part, _)| part == page)
+                                && (e.property.axis().is_some() || e.property == Field::Rotation)),
+                            "组合尺寸批次只能修改同页位置、大小与角度"
+                        );
+                        group_slide = Some(slide);
+                    }
+                    let edit = group_frames.entry(number).or_default();
+                    let value = Some(c.text.parse::<f64>()?);
+                    match c.property {
+                        Field::X => edit.x = value,
+                        Field::Y => edit.y = value,
+                        Field::Width => edit.width = value,
+                        Field::Height => edit.height = value,
+                        Field::Rotation => edit.rotation = value,
+                        _ => unreachable!(),
+                    }
+                    continue;
+                }
+                ensure!(slide.grouping_version == c.version, "组合已更改，请重新读取版本");
+                let effects = crate::pptx::object_effects::change_group(&group.effects, &c.text)?;
+                if effects != group.effects {
+                    let batch = group_batch.get_or_insert_with(|| grouping::GroupBatch {
+                        slide: slide.id.clone(),
+                        before: slide.grouping.clone(),
+                        after: slide.grouping.clone(),
+                    });
+                    ensure!(batch.slide == page, "一批只能编辑同一页的组合效果");
+                    batch.after.groups.iter_mut().find(|g| g.id == number).unwrap().effects = effects;
+                }
+                continue;
+            }
             ensure!(
                 c.property != Field::ChartStructure,
                 "请通过图表系列命令修改结构"
@@ -2471,7 +2653,9 @@ impl Draft {
                         || (line_breaks && c == '\n')),
                 "此属性含不支持的控制字符"
             );
-            let new = if c.property == Field::ObjectName {
+            let new = if c.property == Field::Effects {
+                shape.effects.change(&c.text, shape.picture.is_none() && (shape.textbox || !shape.paragraphs.is_empty() || shape.plain_flow.is_some()))?
+            } else if c.property == Field::ObjectName {
                 object_name(&c.text)?.to_owned()
             } else if let Some(i) = c.property.axis() {
                 let n = c.text.parse::<f64>()?;
@@ -2758,6 +2942,13 @@ impl Draft {
             } else {
                 c.text.clone()
             };
+            if c.property == Field::Color
+                && let Some(change) = shape.effects.release_color(&shape.id, &mut [])
+            {
+                ensure!(!changes.iter().any(|e| e.object == shape.id && e.property == Field::Effects),
+                    "文字颜色与效果覆盖请分开提交");
+                values.push(change);
+            }
             if old != new {
                 if let Field::RunText { paragraph, run } = c.property
                     && shape.has_text_flow
@@ -2851,14 +3042,33 @@ impl Draft {
             }
         }
         bounds.extend(self.table_reflow_bounds(&values)?);
-        self.plan_connections(&bounds, &mut values)?;
+        if let Some(slide) = group_slide {
+            self.require_preserved_imports(Some(&slide.id))?;
+            let mut layout = slide.grouping.clone();
+            for group in &mut layout.groups {
+                if let Some(edit) = group_frames.remove(&group.id)
+                    && let Some(transform) = Self::group_transform(slide, group, edit)?
+                {
+                    group.transform = Some(transform);
+                }
+            }
+            if layout != slide.grouping {
+                let connections = grouping::group_connection_updates(slide, &layout, &bounds)?;
+                ensure!(!connections.iter().any(|(id, field, _, _)| values.iter().any(|v| v.0 == *id && v.1 == *field)), "请单独调整已绑定的连线");
+                values.extend(connections);
+                self.reset_straight_frames(&mut values);
+                group_batch = Some(grouping::GroupBatch::new(slide, layout));
+            } else {
+                self.plan_connections(&bounds, &mut values)?;
+            }
+        } else {
+            self.plan_connections(&bounds, &mut values)?;
+        }
         for edit in route_frames {
             ensure!(!values.iter().any(|v| v.0 == edit.0 && v.1 == Field::Endpoints), "请在移动端点后重新布线");
             values.push(edit);
         }
-        if !values.is_empty() {
-            self.apply_object_batch(actor, values, None, vec![], vec![])?;
-        }
+        self.apply_object_batch(actor, values, group_batch, vec![], vec![])?;
         Ok(())
     }
 
@@ -3217,7 +3427,11 @@ impl Draft {
             for cell in table.rows.iter_mut().flatten() {
                 cell.touch(self.rev);
             }
-            self.place_table(table)?;
+            if layout.after.is_none() {
+                self.drop_table(&layout.id);
+            } else {
+                self.place_table(table)?;
+            }
             table_layout.push(layout);
         }
         for (id, field, _, v) in &values {
@@ -5719,6 +5933,11 @@ impl Draft {
     pub fn dirty(&self) -> bool {
         self.is_new
             || self.order_changed()
+            || self.deck.slides.iter().flat_map(|s| &s.tables).any(|table| {
+                table.layout().is_some_and(|layout| {
+                    self.original.get(&table.layout_key()).map(String::as_str) != Some(layout)
+                })
+            })
             || !self.edits().is_empty()
             || self
                 .removed_objects
@@ -5732,13 +5951,28 @@ impl Draft {
                 .history
                 .iter()
                 .flat_map(|entry| &entry.table_layout)
-                .filter(|layout| layout.before.is_none())
+                .filter(|layout| layout.before.is_none() || layout.after.is_none())
                 .any(|layout| {
                     self.original
                         .contains_key(&format!("{}:table-layout", layout.id))
                         && self.table(&layout.id).is_err()
                 })
     }
+    // 只根据实际落入历史的变更生成增量。联动连线、组合、表格等仍返回完整文稿。
+    pub(crate) fn single_shape_update(&self, since: u64, target: &str) -> Option<&Shape> {
+        let batch = self.history.last()?;
+        if since.checked_add(1) != Some(self.rev)
+            || batch.id != self.rev || batch.undone || batch.values.is_empty()
+            || batch.values.iter().any(|(id, ..)| id != target)
+            || batch.grouping.is_some() || !batch.table_layout.is_empty()
+            || !batch.notes.is_empty() || batch.page_size.is_some()
+            || self.has_inheritance_updates()
+        {
+            return None;
+        }
+        self.deck.slides.iter().flat_map(|slide| &slide.shapes).find(|s| s.id == target)
+    }
+
     pub fn human_undo_history(&self) -> impl Iterator<Item = &Batch> {
         self.history
             .iter()
@@ -5897,7 +6131,7 @@ impl Draft {
                 "请先撤销对此表格的后续编辑"
             );
             let restored = if redo {
-                Some(&layout.after)
+                layout.after.as_ref()
             } else {
                 layout.before.as_ref()
             };
@@ -6533,7 +6767,14 @@ impl Draft {
                     })
             })
             .collect();
+        let removed_tables: BTreeSet<_> = self.history.iter()
+            .filter(|entry| !entry.undone)
+            .flat_map(|entry| &entry.table_layout)
+            .filter(|layout| layout.after.is_none()
+                && self.source_values.contains_key(&format!("{}:table-layout", layout.id)))
+            .map(|layout| layout.id.clone()).collect();
         if source_edits.is_empty()
+            && removed_tables.is_empty()
             && order.is_none()
             && self.removed_objects.is_empty()
             && self.additions.is_empty()
@@ -6585,6 +6826,7 @@ impl Draft {
                     && !self.insertions.iter().any(|spec| spec.id() == **id)
             })
             .cloned()
+            .chain(removed_tables)
             .collect();
         let media =
             crate::pptx::replace_media_parts(source, &mut source_edits, &self.media_assets)?;
@@ -6726,7 +6968,7 @@ impl Draft {
                     && a.notes.matches(&b.notes.value())
                     && output.objects().count() == b.objects().count()
                     && (b.grouping_version == 0
-                        || output.visible_grouping() == b.visible_grouping())
+                        || crate::pptx::object_effects::saved_grouping(b.visible_grouping(), output.visible_grouping()))
                     && a.tables.len() == b.tables.len()
                     && a.tables.iter().all(|table| {
                         b.tables
@@ -6781,6 +7023,8 @@ impl Draft {
             } else {
                 shape
             };
+            let verified = expected.effects.verified_shape(expected, s)?;
+            let expected = verified.as_ref();
             if expected.placeholder.is_some()
                 && s.id
                     .split_once('#')
@@ -6953,6 +7197,107 @@ impl Draft {
         self.rev += 1;
         Ok(())
     }
+}
+
+#[test]
+fn recovered_table_reuses_validated_json_until_undo() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("表格.pptx");
+    let file = temp.path().join("表格.json");
+    let mut draft = Draft::create(&path)?;
+    draft.insert_table(0, draft.order_version, None, crate::pptx::TableSpec {
+        data: vec![vec!["进度".into(); 3]; 2],
+        ..Default::default()
+    }, "用户")?;
+    draft.save()?;
+    let original = fs::read(&path)?;
+    let reopen = || -> Result<Draft> {
+        let mut draft = Draft::open(&path)?;
+        draft.recover(&file)?;
+        Ok(draft)
+    };
+    let mut draft = Draft::open(&path)?;
+    let id = draft.deck.slides[0].tables[0].id.clone();
+    let before = draft.table(&id)?.rows[0][0].w;
+    draft.change_table(
+        &id, draft.table(&id)?.structure_version,
+        crate::pptx::TableOp::ResizeColumn { col: 1, width: 952500 }, "用户",
+    )?;
+    let after = draft.table(&id)?.rows[0][0].w;
+    assert_ne!(before, after);
+    draft.checkpoint(&file)?;
+    // 用无语义的空格区分原始 JSON 和重新编码的结果。
+    let snapshot = fs::read_to_string(&file)?.replacen("\"history\":[{", "\"history\":[{  ", 1);
+    fs::write(&file, &snapshot)?;
+    let mut draft = reopen()?;
+    assert!(Arc::ptr_eq(&draft.source, &draft.saved_source));
+    assert!(draft.encoded_history.borrow()[0].json.get().starts_with("{  "));
+    draft.undo(1, false)?;
+    draft.checkpoint(&file)?;
+    let mut draft = reopen()?;
+    assert_eq!(draft.table(&id)?.rows[0][0].w, before);
+    assert_eq!(draft.redo_target(), Some(1));
+    draft.undo(1, true)?;
+    draft.checkpoint(&file)?;
+    assert_eq!(reopen()?.table(&id)?.rows[0][0].w, after);
+    let mut invalid: serde_json::Value = serde_json::from_str(&snapshot)?;
+    let base = file.with_extension(format!("{}.base", invalid["base_hash"].as_str().unwrap()));
+    fs::write(&base, b"damaged")?;
+    assert!(reopen().is_err());
+    fs::write(&base, &original)?;
+    invalid["history"][0]["id"] = serde_json::json!("invalid");
+    fs::write(&file, serde_json::to_vec(&invalid)?)?;
+    assert!(reopen().is_err());
+    assert_eq!(original, fs::read(&path)?);
+    Ok(())
+}
+
+#[test]
+fn checkpoint_reuses_unchanged_batches_and_recovers_undo_and_redo() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("历史.pptx");
+    let file = temp.path().join("历史.json");
+    let mut draft = Draft::create(&path)?;
+    let id = draft.insert_text_box(0, 0, None, "初始".into(), "用户")?;
+    draft.save()?;
+    let source = fs::read(&path)?;
+    let mut draft = Draft::open(&path)?;
+    let append = |draft: &mut Draft, value: &str| -> Result<()> {
+        draft.set("用户", &[Change {
+            object: id.clone(),
+            property: Field::Width,
+            text: value.to_owned(),
+            version: Field::Width.value(draft.shape(&id)?).1,
+        }])?;
+        draft.checkpoint(&file)
+    };
+    let reopen = || -> Result<Draft> {
+        let mut restored = Draft::open(&path)?;
+        restored.recover(&file)?;
+        Ok(restored)
+    };
+    append(&mut draft, "123")?;
+    let mut draft = reopen()?;
+    let first = Arc::clone(&draft.encoded_history.borrow()[0].json);
+    append(&mut draft, "234")?;
+    assert!(Arc::ptr_eq(&first, &draft.encoded_history.borrow()[0].json));
+    let second = Arc::clone(&draft.encoded_history.borrow()[1].json);
+    draft.undo(2, false)?;
+    draft.checkpoint(&file)?;
+    assert!(Arc::ptr_eq(&first, &draft.encoded_history.borrow()[0].json));
+    assert!(!Arc::ptr_eq(&second, &draft.encoded_history.borrow()[1].json));
+    let mut draft = reopen()?;
+    assert_eq!(draft.shape(&id)?.w, 123.);
+    assert_eq!(draft.redo_target(), Some(2));
+    draft.undo(2, true)?;
+    draft.checkpoint(&file)?;
+    let mut draft = reopen()?;
+    assert_eq!(draft.shape(&id)?.w, 234.);
+    assert_eq!(draft.redo_target(), None);
+    draft.undo(2, false)?;
+    assert_eq!(draft.shape(&id)?.w, 123.);
+    assert_eq!(source, fs::read(&path)?);
+    Ok(())
 }
 
 pub(crate) struct MediaDurationQuery {

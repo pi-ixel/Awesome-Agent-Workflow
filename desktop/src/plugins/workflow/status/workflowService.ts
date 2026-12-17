@@ -24,7 +24,7 @@ import { projectFolderPath } from "../../../shared/panelPaths.ts";
  * dispose / project 由插件 index.ts 解构后接线，`ctx.provide` 的服务对象
  * 不含它们——bootstrap 对外服务面有此断言（tests/runtime/bootstrap.test.ts）。
  */
-import { pathKey } from "../../../shared/panelPaths.ts";
+import { pathKey, preferredPath } from "../../../shared/panelPaths.ts";
 import { parsePlanEntries, type NodePlans } from "./nodePlans.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import type { WorkflowClient } from "../engine/client.ts";
@@ -74,6 +74,8 @@ export interface WorkflowServiceDeps {
   readonly sessionActivity?: SessionActivitySource;
   readonly legacyProject?: (cwd: string, ids: readonly string[]) =>
     { readonly project: string; readonly agentId?: string } | null;
+  /** 项目登记的真实路径；没登记过时原样返回。 */
+  readonly projectPath?: (path: string) => string;
   readonly sessionAgentKey?: (agentId: string) => string;
   readonly sessionAgentId?: (agentKey: string) => string | undefined;
 }
@@ -231,9 +233,11 @@ export function createWorkflowService(deps: WorkflowServiceDeps): CreatedWorkflo
 
   function ownerOf(cwd: string, raw: unknown, ids: readonly string[] = []) {
     const entry = asRecord(raw);
-    const owner = desktopRunOwner(raw) ?? (deps.legacyProject
+    const found = desktopRunOwner(raw) ?? (deps.legacyProject
       ? deps.legacyProject(cwd, Array.isArray(entry.sessionIds) ? entry.sessionIds.filter((id): id is string => typeof id === "string") : ids)
       : { project: cwd });
+    // 归属可能是比较用的小写写法，界面会拿它打开项目：换成登记的或运行记录里的真实路径。
+    const owner = found && { ...found, project: preferredPath(deps.projectPath?.(found.project) ?? found.project, cwd) };
     const id = text(entry.runId || entry.id);
     if (id) {
       runOrigins.set(id, cwd);
@@ -598,7 +602,7 @@ export function createWorkflowService(deps: WorkflowServiceDeps): CreatedWorkflo
       command: [...launch.command],
       ...(launch.agentId ? { agentId: launch.agentId } : {}),
       ...(deps.legacyProject && project && launch.agentId
-        ? { desktopOwner: { project: pathKey(project), agentId: launch.agentId } }
+        ? { desktopOwner: { project, agentId: launch.agentId } }
         : {}),
       mcpServers: Array.isArray(launch.mcpServers) ? launch.mcpServers : [],
     };
@@ -755,9 +759,9 @@ export function createWorkflowService(deps: WorkflowServiceDeps): CreatedWorkflo
       return { runId };
     },
 
-    async resume(runId, project) {
+    async resume(runId, options) {
       if (disposed) throw new Error("Workflow service is disposed");
-      const target = project ?? workspace;
+      const target = options?.project ?? workspace;
       const cwd = runOrigins.get(runId) ?? requireCwd(target);
       const owner = runOwners.get(runId);
       if (deps.legacyProject && (!owner || pathKey(target ?? "") !== pathKey(owner.project)))
@@ -768,8 +772,10 @@ export function createWorkflowService(deps: WorkflowServiceDeps): CreatedWorkflo
         runId,
         command: [...launch.command],
         mcpServers: Array.isArray(launch.mcpServers) ? launch.mcpServers : [],
+        // 没记下所属 Agent 的早先运行用的是当前选中的 Agent；拿不准时引擎要求先由人确认。
+        ...(deps.legacyProject && !owner?.agentId && !options?.useCurrentAgent ? { agentUnconfirmed: true } : {}),
         ...(deps.legacyProject && owner && launch.agentId
-          ? { desktopOwner: { project: pathKey(owner.project), agentId: launch.agentId } }
+          ? { desktopOwner: { project: owner.project, agentId: launch.agentId } }
           : {}),
       });
     },

@@ -2,6 +2,7 @@ import { createSteering } from "./steering.ts";
 import { beginPerformance } from "./sessionPerformance.ts";
 import { parseTurnUsage, sessionUsageDelta, type TurnUsage } from "./turnUsage.ts";
 import { recordUsage, type UsageStart } from "../usage/service.ts";
+import { recordMessageUsage } from "./messageUsage.ts";
 import {
   decodeAnnotationMessage,
   mergePromptText,
@@ -21,13 +22,8 @@ import type {
 import type {
   ContentBlock,
   PromptResult,
-} from "../../../contracts/acp/protocol.ts";
-import {
-  AcpClosedError,
-  AcpTimeoutError,
-  AcpWriteError,
-  AcpResponseError,
-} from "../../acpRuntime/service.ts";
+} from "../../../contracts/agent/session.ts";
+import { RuntimeDispatchError, SessionClosedError, SessionError } from "../../agentRuntime/service.ts";
 import {
   identifyQueuedPrompt,
   isSteerOutboxEntry,
@@ -532,7 +528,7 @@ export function createSessionActions(
           : `请查看图片。\n[AAW 图片请求 ${crypto.randomUUID()}]`
         : undefined;
       set({ lastError: null });
-      const statistics = context.replaying
+      const statistics: UsageStart | undefined = context.replaying
         ? context.interruptedPrompt?.statistics
         : binding.usageScope
           ? {
@@ -543,7 +539,7 @@ export function createSessionActions(
           : undefined;
       let startsAtZero = false;
       const readUsage = (value: unknown) => {
-        const usage = binding.promptUsageBasis === "prompt-total"
+        const usage = !statistics?.userMessageId && binding.promptUsageBasis === "prompt-total"
           ? parseTurnUsage(value)
           : undefined;
         return usage && startsAtZero
@@ -554,7 +550,7 @@ export function createSessionActions(
         const markDispatch = binding.supportsSteer ? () => {
           beforeDispatch?.();
           if (delivery) {
-            if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
+            if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
             delivery.attempted = true;
           }
           if (isCurrent()) activePrompt = {
@@ -562,7 +558,7 @@ export function createSessionActions(
           };
         } : beforeDispatch;
         const sendWire = (wireText: string | undefined) => {
-          if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
+          if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
           if (attachments.length) {
             const blocks: readonly ContentBlock[] = [
               ...(wireText ? [{ type: "text", text: wireText } as const] : []),
@@ -656,6 +652,25 @@ export function createSessionActions(
         if (!usage || usageScope?.accounting !== "turn-delta") return usage;
         return sessionUsageDelta(usage, previousUsage) ?? undefined;
       };
+      const saveUsage = (
+        status: "completed" | "cancelled" | "failed",
+        usage: TurnUsage | undefined, actualModel?: string,
+      ) => {
+        if (!statistics || !usageScope) return;
+        if (statistics.userMessageId) {
+          const user = get().items.find(
+            item => item.kind === "user" && item.messageId === statistics.userMessageId,
+          );
+          if (user?.kind === "user")
+            recordMessageUsage(usageScope, user, status, statistics, actualModel);
+          return;
+        }
+        recordUsage(usageScope, statistics, {
+          status, usage: usageForStatistics(usage),
+          cumulativeTotal: usageScope.accounting === "turn-delta" ? usage?.totalTokens : undefined,
+          actualModel,
+        });
+      };
       beginTurn(trimmed, options);
       if (delivery)
         set({
@@ -699,8 +714,9 @@ export function createSessionActions(
         }
         if (delivery || steering.active) context.cancelledByUser = true;
         steering.settleDelivery(delivery, null);
+        const failure = error instanceof SessionError ? error : undefined;
         const disconnected = (!first || first.attempted) &&
-          (error instanceof AcpWriteError || error instanceof AcpClosedError);
+          (failure?.kind === "write" || failure?.kind === "closed" || failure?.kind === "unknown");
         if (disconnected) steering.suspend();
         else steering.originalFinished(null);
         const message = error instanceof Error ? error.message : String(error);
@@ -713,62 +729,67 @@ export function createSessionActions(
           });
           return;
         }
-        if ((!first || first.attempted) && error instanceof AcpTimeoutError) {
+        if ((!first || first.attempted) && failure?.kind === "timeout") {
           // 等待失败不能证明远端已停止，保持锁定，避免重复执行。
           set({ turnState: "unknown", lastError: message });
           return;
         }
         context.interruptedPrompt = null;
+        if (failure instanceof RuntimeDispatchError && failure.requiresModelSelection &&
+            !buffered && !delivery && !context.replaying) {
+          // 保留拒绝的这条输入及附件，用户可能已经开始写下一条，不能覆盖它。
+          const queued = identifyQueuedPrompt({
+            text: trimmed,
+            attachments,
+            skillReferences: options.skillReferences,
+            display: options.display,
+            waitsForModel: true,
+          });
+          set({ queuePaused: true, modelSelectionError: message,
+            queuedPrompts: [queued, ...get().queuedPrompts] });
+        }
         if (!buffered && !delivery) settleAnnotation(trimmed, true);
-        const data = error instanceof AcpResponseError && error.data && typeof error.data === "object"
-          ? error.data as Record<string, unknown> : undefined;
+        const data = failure?.data && typeof failure.data === "object"
+          ? failure.data as Record<string, unknown> : undefined;
         const usage = readUsage(data?.usage);
-        if (statistics && usageScope) recordUsage(usageScope, statistics, {
-          status: context.cancelledByUser ? "cancelled" : "failed",
-          usage: usageForStatistics(usage),
-          cumulativeTotal: usageScope.accounting === "turn-delta" ? usage?.totalTokens : undefined,
-          actualModel: typeof data?.modelId === "string" ? data.modelId : undefined,
-        });
+        saveUsage(context.cancelledByUser ? "cancelled" : "failed", usage,
+          typeof data?.modelId === "string" ? data.modelId : undefined);
         endTurn({ stopReason: null, errorMessage: message, quietFailure, usage, outputTokens: usageForStatistics(usage)?.outputTokens });
       };
       try {
         // 草稿态转正：首条消息发送前才真正 session/new（创建失败走
         // onFailure 落错误态，不会发出半条消息）
-        const started = (): Promise<PromptResult> =>
-          binding.ensureSession !== undefined
-            ? binding.ensureSession().then(async () => {
-                if (!isCurrent()) throw new AcpClosedError("旧连接已失效");
-                if (!first) return send();
-                if (first.stopped) throw new Error("已停止发送");
-                first.sessionId = get().activeSessionId ?? undefined;
-                first.scheduled = true;
-                if (first.held) {
-                  const originalId = first.held.originalId;
-                  set({ queuedPrompts: get().queuedPrompts.map((item) =>
-                    typeof item !== "string" && item.id === originalId
-                      ? { ...item, steerDelivery: "unknown", steerOriginal: true }
-                      : item) });
-                  await context.persistSteer?.();
-                }
-                if (!isCurrent() || first.stopped) throw new Error("已停止发送");
-                return send(() => {
-                  if (!isCurrent() || first.stopped || first.sessionId !== get().activeSessionId)
-                    throw new Error("已停止发送");
-                  first.attempted = true;
-                });
-              })
-            : send();
-        void started().then((result) => {
+        // 已绑定的会话仍同步核对身份，不额外等待一次微任务。
+        const preparing = binding.ensureSession?.();
+        const started: Promise<PromptResult> = preparing
+          ? preparing.then(async () => {
+              if (!isCurrent()) throw new SessionClosedError("旧连接已失效");
+              if (!first) return send();
+              if (first.stopped) throw new Error("已停止发送");
+              first.sessionId = get().activeSessionId ?? undefined;
+              first.scheduled = true;
+              if (first.held) {
+                const originalId = first.held.originalId;
+                set({ queuedPrompts: get().queuedPrompts.map((item) =>
+                  typeof item !== "string" && item.id === originalId
+                    ? { ...item, steerDelivery: "unknown", steerOriginal: true }
+                    : item) });
+                await context.persistSteer?.();
+              }
+              if (!isCurrent() || first.stopped) throw new Error("已停止发送");
+              return send(() => {
+                if (!isCurrent() || first.stopped || first.sessionId !== get().activeSessionId)
+                  throw new Error("已停止发送");
+                first.attempted = true;
+              });
+            })
+          : send();
+        void started.then((result) => {
           if (!isCurrent()) return;
           context.interruptedPrompt = null;
           settleAnnotation(trimmed, false);
           const usage = readUsage(result.usage);
-          if (statistics && usageScope) recordUsage(usageScope, statistics, {
-            status: result.stopReason === "cancelled" ? "cancelled" : "completed",
-            usage: usageForStatistics(usage),
-            cumulativeTotal: usageScope.accounting === "turn-delta" ? usage?.totalTokens : undefined,
-            actualModel: result.modelId,
-          });
+          saveUsage(result.stopReason === "cancelled" ? "cancelled" : "completed", usage, result.modelId);
           get().flushStreamingChunks();
           steering.settleDelivery(delivery, result.stopReason);
           endTurn({ stopReason: result.stopReason, usage, outputTokens: usageForStatistics(usage)?.outputTokens });

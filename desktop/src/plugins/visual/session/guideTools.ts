@@ -1,7 +1,7 @@
 import type {
   McpServer,
   McpServerHttp,
-} from "../../../contracts/acp/protocol.ts";
+} from "../../../contracts/agent/session.ts";
 import type { VisualGuideHost } from "../../host/types.ts";
 import type { SessionToolProvider } from "../../project/service.ts";
 

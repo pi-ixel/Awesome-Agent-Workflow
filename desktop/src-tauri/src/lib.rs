@@ -11,7 +11,10 @@ mod optimization;
 mod command_cancellation;
 mod marketplace;
 mod mcp_management;
+pub use mcp_management::run_managed_stdio;
 mod config_edit;
+mod codeagent_config;
+mod codeagent_sdk;
 mod codeagent_history;
 mod codeagent_trace;
 mod chrys_trace;
@@ -29,6 +32,7 @@ mod panel_git_runtime;
 mod resource_monitor;
 mod session_layout;
 mod session_metadata;
+mod session_runtime_store;
 mod session_recovery;
 mod session_image_drafts;
 mod session_inspect;
@@ -105,6 +109,7 @@ pub fn run() {
         .manage(browser::host::BrowserHost::default())
         .manage(mcp_management::ProxyHost::default())
         .manage(codeagent_credit::CreditQuota::default())
+        .manage(codeagent_sdk::CodeAgentHost::default())
         .manage(tools::ToolsHost::default())
         .manage(tools::launcher::LauncherState::default())
         .manage(workflow_service::WorkflowHost::default())
@@ -170,6 +175,7 @@ pub fn run() {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 if webview.label() == "main" {
                     resource_monitor::retire_main_page();
+                    webview.state::<codeagent_sdk::CodeAgentHost>().retire();
                     webview.state::<panel_files::PanelWatchers>().clear();
                     browser::host::retire_page(webview.app_handle(), "main");
                     webview.state::<mcp_management::ProxyHost>().retire(None);
@@ -199,7 +205,7 @@ pub fn run() {
         )
         .plugin(
             tauri::plugin::Builder::<tauri::Wry, ()>::new("aawBrowserDialogBridge")
-                .js_init_script(browser::native_dialog::capture_script())
+                .js_init_script("")
                 .build(),
         )
         // 工作区目录选择（@tauri-apps/plugin-dialog）
@@ -241,6 +247,7 @@ pub fn run() {
             browser::host::browser_cancel_requests,
             browser::host::browser_cancel_work,
             browser::host::browser_close_session,
+            browser::host::browser_adopt_session,
             browser::security::browser_permission_snapshot,
             browser::security::browser_permission_decide,
             browser::security::browser_permission_revoke,
@@ -312,6 +319,11 @@ pub fn run() {
             tools::guide::tools_guide_runtime_modules,
             // 工具目录解析（工具库位置固定跟着数据目录，不再单独设置）
             tools::location::tools_root_dir,
+            codeagent_sdk::codeagent_sdk_open,
+            codeagent_sdk::codeagent_sdk_request,
+            codeagent_sdk::codeagent_sdk_subscribe,
+            codeagent_sdk::codeagent_sdk_unsubscribe,
+            codeagent_sdk::codeagent_sdk_close,
             codeagent_history::agent_history_evidence,
             codeagent_trace::codeagent_trace,
             chrys_trace::chrys_trace,
@@ -352,6 +364,7 @@ pub fn run() {
             storage_preferences::storage_titles_load,
             storage_preferences::storage_title_write,
             session_metadata::session_metadata_list,
+            session_runtime_store::session_runtime_activate,
             session_metadata::session_metadata_update,
             session_metadata::session_metadata_save_listings,
             session_metadata::session_metadata_relocate_project,
@@ -420,6 +433,8 @@ pub fn run() {
             mcp_management::mcp_session_profile,
             mcp_management::mcp_managed_read,
             mcp_management::mcp_managed_change,
+            mcp_management::mcp_project_sync,
+            mcp_management::mcp_project_confirm,
             mcp_management::mcp_install_preview,
             mcp_management::mcp_install_commit,
             mcp_management::mcp_managed_resolve,
@@ -497,6 +512,7 @@ pub fn run() {
             // 是它死透时的兜底，不是许可）。
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 if window.label() == "main" {
+                    window.state::<codeagent_sdk::CodeAgentHost>().retire();
                     if let Some(diagnostics) = window.app_handle().get_webview_window("diagnostics")
                     {
                         let _ = diagnostics.destroy();
@@ -545,6 +561,7 @@ pub fn run() {
     // `App::run` 不返回（事件循环结束即进程退出），没有可 expect 的返回值。
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            app_handle.state::<codeagent_sdk::CodeAgentHost>().retire();
             tools::shutdown_all_processes(app_handle);
         }
     });

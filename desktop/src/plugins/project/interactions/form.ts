@@ -1,7 +1,7 @@
 import type {
   ElicitationForm,
   FormValues,
-} from "../../../contracts/acp/elicitation.ts";
+} from "../../../contracts/agent/elicitation.ts";
 
 export interface PendingForm {
   readonly id: string;

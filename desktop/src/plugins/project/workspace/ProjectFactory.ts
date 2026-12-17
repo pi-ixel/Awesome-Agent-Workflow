@@ -1,4 +1,4 @@
-import type { SessionInfo } from "../../../contracts/acp/protocol.ts";
+import type { SessionInfo } from "../../../contracts/agent/session.ts";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { ProjectContext } from "./ProjectContext.ts";
 

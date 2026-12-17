@@ -8,7 +8,7 @@ import { pathKey } from "../../../shared/panelPaths.ts";
 import type {
   McpServer,
   McpServerHttp,
-} from "../../../contracts/acp/protocol.ts";
+} from "../../../contracts/agent/session.ts";
 import type { SessionToolProvider } from "../../project/service.ts";
 import type { BoundTools, ToolRunner } from "../../taskBoard/types.ts";
 import type { FollowUpEngine, FollowUpPatch } from "../followUps/engine.ts";

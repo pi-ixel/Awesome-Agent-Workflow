@@ -26,7 +26,7 @@ import { initializeUsage, usageStorageCategory } from "./usage/service.ts";
 
 export const name = "project";
 export const inject = [
-  "acpRuntime",
+  "agentRuntime",
   "agents",
   "configuration",
   "diagnostics",
@@ -76,7 +76,7 @@ export async function apply(
   ctx.effect(() => registerStorage(settingsStorageCategory(
     "project.settings", "会话设置", () => scope.read(), () => preferences.resetStorage(), scope.saveFailure,
   )), "project:settings-storage");
-  const protocol = ctx.acpRuntime.protocol;
+  const protocol = ctx.agentRuntime.protocol;
   const agents = ctx.agents;
   const forms = createElicitationQueue(loggerFactory("acp"));
   const indexes = createProjectSessionIndexes(
@@ -96,6 +96,12 @@ export async function apply(
     (resume, path) => getLayout()?.navigationGuard.guard(resume, path) ?? true,
     loggerFactory("store"),
   );
+  const refreshProjectEditing = () => {
+    const selection = agents.configuration.getState();
+    workspace.store.setState({ projectEditDisabled: agents.executableConfiguration?.(selection.activeAgentId)?.runtime?.value === "sdk" });
+  };
+  refreshProjectEditing();
+  ctx.effect(() => agents.configuration.subscribe(refreshProjectEditing), "project:runtime-editing");
   const operations =
     options.operations ??
     createProjectOperations({
@@ -103,6 +109,7 @@ export async function apply(
       workspace: workspace.store,
       forms,
       annotationDrafts: annotationDrafts.service,
+      flushDraftImages: () => composer.imageDrafts.flushForUpdate(),
       messageImages,
       foreground,
       getProtocol: () => protocol,

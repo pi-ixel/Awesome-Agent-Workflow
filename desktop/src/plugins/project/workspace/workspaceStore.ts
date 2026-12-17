@@ -31,6 +31,7 @@ import {
   isRemoteProjectPath,
   pathKey,
   parseRemoteProjectPath,
+  preferredPath,
 } from "../../../shared/panelPaths.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
 import { knownWorkspacePaths } from "./knownPaths.ts";
@@ -238,6 +239,13 @@ function serializeWorkspace(state: WorkspaceSnapshot): string {
   return JSON.stringify(payload);
 }
 
+/** 项目登记的真实路径；没登记过时原样返回。 */
+function registeredPath(recent: readonly WorkspaceEntry[], path: string): string {
+  const key = pathKey(path);
+  const entry = recent.find((item) => pathKey(item.path) === key);
+  return entry ? preferredPath(entry.path, path) : path;
+}
+
 /** 已有项目原位更新时间；只有新增项目置顶，避免切换时侧栏跳动。 */
 function withRecentEntry(
   recent: readonly WorkspaceEntry[],
@@ -248,12 +256,21 @@ function withRecentEntry(
   const key = pathKey(path);
   if (recent.some((entry) => pathKey(entry.path) === key)) {
     return recent.map((entry) =>
-      pathKey(entry.path) === key ? { ...entry, lastOpenedAt } : entry,
+      pathKey(entry.path) === key
+        ? { ...entry, path: preferredPath(entry.path, path), lastOpenedAt }
+        : entry,
     );
   }
   return [{ path, lastOpenedAt }, ...recent].filter(
     (entry, index) => index < RECENT_LIMIT || configured?.[pathKey(entry.path)],
   );
+}
+
+function assertPrimaryAvailable(state: WorkspaceSnapshot, path: string, except?: string) {
+  const root = pathKey(projectFolderPath(path));
+  if (knownWorkspacePaths(state).some((item) =>
+    pathKey(item) !== pathKey(except ?? "") && pathKey(projectFolderPath(item)) === root,
+  )) throw new Error("这个主目录已有项目，请打开已有项目");
 }
 
 function prepareRegistration(state: WorkspaceSnapshot, path: string, folders?: ProjectFolders) {
@@ -262,6 +279,7 @@ function prepareRegistration(state: WorkspaceSnapshot, path: string, folders?: P
   const config = folders ? normalizeProjectFolders(primary, folders) : undefined;
   if (config && findProjectByFolders(state, primary, config.relatedPaths))
     throw new Error("这个主目录和关联目录的组合已有项目");
+  assertPrimaryAvailable(state, primary, config ? undefined : primary);
   const saved = config && findProjectByFolders(
     state, primary, config.relatedPaths, undefined, Object.keys(state.projectFolders ?? {}),
   );
@@ -280,6 +298,8 @@ function prepareRegistration(state: WorkspaceSnapshot, path: string, folders?: P
 }
 
 function prepareFolderEdit(state: WorkspaceSnapshot, path: string, folders: ProjectFolders) {
+  if (state.projectEditDisabled) throw new Error("当前接入方式不支持编辑项目目录");
+  assertPrimaryAvailable(state,path,path);
   const config = normalizeProjectFolders(path, folders);
   if (findProjectByFolders(state, path, config.relatedPaths, path, [
     ...knownWorkspacePaths(state), ...Object.keys(state.projectFolders ?? {}),
@@ -526,7 +546,7 @@ export function createWorkspaceStore(
         return;
       }
       set((state) => ({
-        selectedPath: trimmed,
+        selectedPath: registeredPath(state.recentWorkspaces, trimmed),
         recentWorkspaces: withRecentEntry(
           state.recentWorkspaces,
           trimmed,
@@ -548,17 +568,19 @@ export function createWorkspaceStore(
       if (target === undefined || target === "") {
         return;
       }
+      // 调用方可能只拿得到比较用的小写写法；项目始终按登记的真实路径打开。
+      const opened = registeredPath(get().recentWorkspaces, target);
       set((state) => ({
-        activePath: target,
-        selectedPath: target,
+        activePath: opened,
+        selectedPath: opened,
         recentWorkspaces: withRecentEntry(
           state.recentWorkspaces,
-          target,
+          opened,
           state.projectFolders,
         ),
       }));
       persistWorkspace();
-      logger.info("已打开项目（绑定 ACP session cwd）", { path: target });
+      logger.info("已打开项目（绑定 ACP session cwd）", { path: opened });
     },
 
     closeWorkspace: () => {
@@ -632,6 +654,7 @@ export function createWorkspaceStore(
       return saveWorkspaceUpdate((state) => {
         if (!state.removedProjects.some((entry) => pathKey(entry.path) === key))
           throw new Error("该项目已不在恢复列表中");
+        assertPrimaryAvailable(state,path,path);
         return {
           removedProjects: state.removedProjects.filter((entry) => pathKey(entry.path) !== key),
           recentWorkspaces: withRecentEntry(state.recentWorkspaces, path, state.projectFolders, openedAt),

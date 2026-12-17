@@ -23,8 +23,8 @@ import type { createAnnotationDraftStore } from "../composer/annotationDraftStor
 import { createAnnotationEditing } from "../composer/annotationEditing.ts";
 import type { ExitReason, WorkbenchLayout } from "../../workbench/types.ts";
 import type { HostDialogs } from "../../host/types.ts";
-import type { FormResponse } from "../../../contracts/acp/elicitation.ts";
-import type { ContentBlock } from "../../../contracts/acp/protocol.ts";
+import type { FormResponse } from "../../../contracts/agent/elicitation.ts";
+import type { ContentBlock } from "../../../contracts/agent/session.ts";
 import type { ForegroundSessionListener } from "../events.ts";
 import type { ForegroundSessionTarget } from "../conversation/viewState.ts";
 import type { QuestionDraft } from "../interactions/types.ts";
@@ -60,7 +60,10 @@ import { openSessionFromEntry } from "../sessions/sessionEntry.ts";
 import { deliverToSession } from "../sessions/sessionDelivery.ts";
 import { SessionNavigationQueue } from "../sessions/sessionNavigationQueue.ts";
 import type { createProjectSessionIndexes } from "../sessions/sessionIndexes.ts";
-import type { AgentSwitchProgressListener } from "../types.ts";
+import type {
+  AgentRuntimeSwitch,
+  AgentSwitchProgressListener,
+} from "../types.ts";
 import { createEmbeddedSessionView } from "../conversation/ui/EmbeddedSessionView.tsx";
 
 interface ProjectSessionView {
@@ -81,6 +84,8 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
     | "busySessionIds"
     | "foregroundSessionSource"
     | "runtimeDebugSnapshot"
+    | "getSessionMcp"
+    | "readSessionCatalog"
     | "openSession"
     | "registerSessionTools"
     | "openPluginSession"
@@ -116,6 +121,7 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
       replyId?: string,
       onStage?: SessionForkProgress["onStage"],
     ): Promise<string>;
+    reviewFork?: ProjectSessions["reviewFork"];
   };
 
 export class DesktopProject {
@@ -270,6 +276,7 @@ export class DesktopProject {
           this.sessionEntryListeners.add(listener);
           return () => { this.sessionEntryListeners.delete(listener); };
         },
+        reviewFork: operations.reviewFork,
         forkSession: async (target, title, replyId, progress) => {
           this.assertOpen();
           if (!this.operations.forkSession) throw new Error("当前会话无法分支");
@@ -356,6 +363,8 @@ export class DesktopProject {
         },
         foregroundSessionSource: (project) => this.operations.foregroundSessionSource?.(project),
         runtimeDebugSnapshot: this.runtimeDebugSnapshot.bind(this),
+        getSessionMcp: this.operations.getSessionMcp,
+        readSessionCatalog: this.operations.readSessionCatalog,
       },
       conversation: {
         promptSkills: this.operations.promptSkills,
@@ -700,9 +709,13 @@ export class DesktopProject {
     this.assertOpen();
     return this.operations.stopRecovery(target);
   }
-  switchAgent(agentId: string, onProgress?: AgentSwitchProgressListener): Promise<void> {
+  switchAgent(
+    agentId: string,
+    onProgress?: AgentSwitchProgressListener,
+    runtime?: AgentRuntimeSwitch,
+  ): Promise<void> {
     this.assertOpen();
-    return this.operations.switchAgent(agentId, onProgress);
+    return this.operations.switchAgent(agentId, onProgress, runtime);
   }
   removeProject(path: string, isCurrent = () => true): Promise<boolean> {
     this.assertOpen();

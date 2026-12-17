@@ -1,11 +1,12 @@
-import type { TurnUsage } from "./turnUsage.ts";
+import { combinedTurn, addTurn, type TurnUsage } from "./turnUsage.ts";
 import type { UsageScope } from "../usage/service.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
-import type { AcpSessionEvent } from "../../acpRuntime/events.ts";
+import { sessionDomains } from "../../agentRuntime/service.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
+import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts";
 import type { ProjectFormState } from "../interactions/form.ts";
 /**
- * 项目会话视图投影：把一条 AcpSessionPort 的事件流同时接到
+ * 项目会话视图投影：把一条 SessionPort 的事件流同时接到
  * 三个消费方——
  *
  * - 会话视图（经 attachSession 订阅 sessionStore.handleEvent）；
@@ -17,16 +18,17 @@ import type { ProjectFormState } from "../interactions/form.ts";
  * 返回的解挂函数同时撤销全部订阅与下行通道绑定。
  */
 import { attachSession } from "./sessionStore.ts";
+import { attachSessionSummary } from "./sessionSummary.ts";
 import type { Logger } from "../../../shared/logging/logger.ts";
 import type { ProjectForegroundStores } from "./foreground.ts";
 import { projectStorage } from "../lifecycle/persistence.ts";
 
 export function attachSessionViews(
-  acp: AcpSessionPort,
+  acp: SessionPort,
   sessionStore: ProjectForegroundStores["session"],
   approvalStore: ProjectForegroundStores["approval"],
   statusStore: ProjectForegroundStores["runtime"],
-  onEvent?: (event: AcpSessionEvent) => void,
+  onEvent?: (event: SessionEvent) => void,
   forms?: ReadonlySnapshot<ProjectFormState>,
   logger?: Logger,
   promptUsageBasis?: "prompt-total",
@@ -83,7 +85,7 @@ export function attachSessionViews(
   };
   restoreCounters(acp.sessionId);
   restoreCounters(sessionStore.getState().openingSessionId);
-  const unsubscribeEvents = acp.onEvent((event) => {
+  const unsubscribeEvents = sessionDomains(acp).conversation.subscribe((event) => {
     if ("sessionId" in event) restoreCounters(event.sessionId);
     onEvent?.(event);
     statusStore.getState().handleSessionEvent(event);
@@ -122,6 +124,13 @@ export function attachSessionViews(
       if (item.turnUsage) {
         latest = item.turnUsage;
         latestTurn = turnCount;
+      } else if (item.messageUsage) {
+        const measured = combinedTurn(item.messageUsage);
+        const cumulative = measured && addTurn(latest, measured);
+        if (cumulative) {
+          latest = cumulative;
+          latestTurn = turnCount;
+        }
       }
     }
     // 轮次进行中，末尾的用户消息还没有用量，不算缺报。
@@ -129,7 +138,14 @@ export function attachSessionViews(
       latest !== undefined && latestTurn < turnCount && !state.isAgentRunning
         ? latestTurn
         : null;
-    if (latest !== lastUsage || usageAsOf !== lastUsageAsOf) {
+    if (
+      (latest !== lastUsage &&
+        (latest?.totalTokens !== lastUsage?.totalTokens ||
+          latest?.inputTokens !== lastUsage?.inputTokens ||
+          latest?.outputTokens !== lastUsage?.outputTokens ||
+          latest?.cachedReadTokens !== lastUsage?.cachedReadTokens)) ||
+      usageAsOf !== lastUsageAsOf
+    ) {
       lastUsage = latest;
       lastUsageAsOf = usageAsOf;
       statusStore.getState().setTurnUsage(latest ?? null, usageAsOf);
@@ -156,7 +172,9 @@ export function attachSessionViews(
     runtimeStatus.beginTurn();
     syncAwaitingUser();
   }
+  const detachSummary = attachSessionSummary(acp, sessionStore, statusStore);
   return () => {
+    detachSummary();
     unsubscribeForms?.();
     unsubscribeApproval();
     unsubscribeTurn();

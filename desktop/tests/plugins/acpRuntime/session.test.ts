@@ -5,8 +5,7 @@ import { createOwnedSession, sessionConnection } from "../../helpers/ownedSessio
  * 握手与版本协商、会话生命周期、通知流派发为类型化事件、取消、
  * 反向请求（权限 / 结构化提问）。
  *
- * 事件夹具形状对照 skill-eval/tests/test_acp_events.py 的 wire 样本
- * （tool_call / tool_call_update / 嵌套 content）。
+ * 事件夹具覆盖 tool_call、tool_call_update 和嵌套 content。
  */
 
 import { describe, expect, it } from "vitest";
@@ -466,7 +465,6 @@ describe("prompt 轮次与事件派发", () => {
         },
         { sessionUpdate: "agent_thought_chunk", content: { text: "思考中" } },
         {
-          // 夹具对照 skill-eval/tests/test_acp_events.py::_tool_call
           sessionUpdate: "tool_call",
           toolCallId: "tc-1",
           title: "read_file",
@@ -475,7 +473,6 @@ describe("prompt 轮次与事件派发", () => {
           rawInput: { path: "AGENTS.md" },
         },
         {
-          // 夹具对照 skill-eval/tests/test_acp_events.py::_tool_call_update
           sessionUpdate: "tool_call_update",
           toolCallId: "tc-1",
           status: "completed",
@@ -663,7 +660,7 @@ describe("prompt 轮次与事件派发", () => {
     );
   });
 
-  it("嵌套 content 形状（skill-eval 夹具）宽容抽取文本", () => {
+  it("从嵌套的 content 中抽取文本", () => {
     expect(
       parseChunkText([{ content: { text: "1| line one\n2| line two" } }]),
     ).toBe("1| line one\n2| line two");

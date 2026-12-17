@@ -3,7 +3,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::path::Path;
 use std::{collections::BTreeMap, fs, io, sync::Mutex};
 
-static WRITER: Mutex<()> = Mutex::new(());
+pub(crate) static WRITER: Mutex<()> = Mutex::new(());
 
 pub(crate) fn configuration_lock(data: &Path) -> Result<fs::File, String> {
     let file = crate::session_metadata::lock_file(data, "configuration.lock")?;
@@ -78,8 +78,83 @@ pub fn storage_configuration_write(
     let _configuration = configuration_lock(&data_dir(&app)?)?;
     let path = configuration_path(&app, conversation_text)?;
     let mut current: Titles = read_record(&path)?;
+    let key = "aaw-desktop/workspace/v1";
+    if let Some(Some(next)) = changes.get(key) {
+        check_primary_changes(current.get(key).and_then(Option::as_deref), next)?;
+    }
     current.extend(changes);
     write_record(&path, &current)
+}
+
+// 别名或符号链接指向同一个实际主目录时，前端的路径比较不够。只检查新增项，保留升级前已存在的组合。
+fn check_primary_changes(previous: Option<&str>, next: &str) -> Result<(), String> {
+    use std::collections::BTreeSet;
+    fn projects(value: &str) -> BTreeSet<String> {
+        let doc = serde_json::from_str::<serde_json::Value>(value).unwrap_or_default();
+        doc["recent"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["path"].as_str())
+            .chain(
+                doc["favorites"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str()),
+            )
+            .map(str::to_owned)
+            .collect()
+    }
+    let old = projects(previous.unwrap_or_default());
+    let new = projects(next);
+    if new.is_subset(&old) {
+        return Ok(());
+    }
+    let mut seen = BTreeMap::<String, bool>::new();
+    for id in new {
+        let Some(owner) = crate::session_layout::SessionIdentity::new("project", &id, None) else {
+            continue;
+        };
+        let root = owner.primary_project();
+        let physical = if root.starts_with("//aaw-remote/") {
+            root.into_owned()
+        } else {
+            let normalized = Path::new(root.as_ref())
+                .canonicalize()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| root.into_owned());
+            if cfg!(windows) {
+                normalized.to_lowercase()
+            } else {
+                normalized
+            }
+        };
+        let existing = old.contains(&id);
+        if let Some(prior) = seen.insert(physical, existing)
+            && (!prior || !existing)
+        {
+            return Err("这个主目录已有项目，请打开已有项目".into());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn protects_primary_aliases_but_keeps_preexisting_duplicates_and_remote_hosts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().to_string_lossy();
+    let doc =
+        serde_json::json!({"recent":[{"path":path},{"path":format!("{path}/.")}]}).to_string();
+    assert!(check_primary_changes(None, &doc).is_err());
+    assert!(check_primary_changes(Some(&doc), &doc).is_ok());
+    assert!(
+        check_primary_changes(
+            None,
+            r#"{"recent":[{"path":"//aaw-remote/one/src"},{"path":"//aaw-remote/two/src"}]}"#
+        )
+        .is_ok()
+    );
 }
 
 pub(crate) fn discarded_draft(key: &str) -> bool {
@@ -135,10 +210,17 @@ fn save_composer(data: &Path, changes: Titles, importing: bool) -> Result<(), St
         }
         let path = match crate::session_layout::SessionIdentity::from_composer_key(&key) {
             Some(identity) => {
-                if identity.deleted_marker(data).and_then(|marker| marker.try_exists()).map_err(|e| e.to_string())? {
+                if identity
+                    .deleted_marker(data)
+                    .and_then(|marker| marker.try_exists())
+                    .map_err(|e| e.to_string())?
+                {
                     continue;
                 }
-                identity.ensure(data).map_err(|e| e.to_string())?.join("composer.json")
+                identity
+                    .ensure(data)
+                    .map_err(|e| e.to_string())?
+                    .join("composer.json")
             }
             None => data.join("migration/legacy/conversation/text.json"),
         };
@@ -417,7 +499,11 @@ mod tests {
             (b.into(), None),
             (old.into(), Some("discard".into())),
         ]);
-        write_record(&data.join("migration/legacy/conversation/text.json"), &legacy).unwrap();
+        write_record(
+            &data.join("migration/legacy/conversation/text.json"),
+            &legacy,
+        )
+        .unwrap();
         let web = Titles::from([
             (b.into(), Some("stale".into())),
             (old.into(), Some("old".into())),

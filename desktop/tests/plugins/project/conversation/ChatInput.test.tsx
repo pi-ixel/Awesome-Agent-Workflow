@@ -56,6 +56,7 @@ import {
   readDraft,
   writeDraft,
 } from "../../../../src/plugins/project/composer/draftStore.ts";
+import { notifyDraftSelected } from "../../../../src/plugins/project/composer/runtimeDraft.ts";
 
 const projectPreferences = createTestProjectPreferences();
 const PreferencesWrapper = projectPreferencesWrapper(projectPreferences);
@@ -538,6 +539,21 @@ describe("ChatInput 草稿按（工作区 × 会话）持久化", () => {
 
     // 发送即清存稿：再挂载不再恢复
     setup();
+    expect(getTextarea()).toHaveValue("");
+  });
+
+  it("选择目标端草稿后同一输入框立即更新，不回写旧稿或自动发送", async () => {
+    const view = setup();
+    const key = draftScopeKey("D:/dev/demo", "s-1", useSessionStore.getState().agentKey);
+    await userEvent.type(getTextarea(), "原稿");
+    act(() => {
+      writeDraft(key, "选中的稿");
+      notifyDraftSelected({ text: { [key]: "选中的稿" }, images: {} });
+    });
+    expect(getTextarea()).toHaveValue("选中的稿");
+    expect(view.onSend).not.toHaveBeenCalled();
+    act(() => useSessionStore.setState({ activeSessionId: "s-2" }));
+    expect(readDraft(key)).toBe("选中的稿");
     expect(getTextarea()).toHaveValue("");
   });
 

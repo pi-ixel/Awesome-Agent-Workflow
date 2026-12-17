@@ -4,11 +4,12 @@ import {
   SettingRow,
   settingsInputClass,
 } from "../../../shared/ui/SettingsPageParts.tsx";
-import { ActionButton, ToggleSwitch, DangerButton, btnPrimary } from "../../../shared/ui/controls.tsx";
+import type { UpdateSnapshot } from "../../host/types.ts";
+import { Spinner, ProgressBar, ActionButton, ToggleSwitch, DangerButton, btnPrimary } from "../../../shared/ui/controls.tsx";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
-import { ArrowDownToLineIcon } from "../../../shared/ui/icons.tsx";
+import { ArrowDownToLineIcon, RefreshIcon } from "../../../shared/ui/icons.tsx";
 import { ReleaseNotes, UpdateReleaseNotes } from "./UpdateReleaseNotes.tsx";
 import { ReleaseHistory } from "./ReleaseHistory.tsx";
 import { BrandMark } from "../../../shared/ui/BrandMark.tsx";
@@ -16,34 +17,76 @@ import type { UpdatesService } from "../service.ts";
 import type { UpdateExit } from "../types.ts";
 import "./updateButton.css";
 
+function transferPhase(snapshot: UpdateSnapshot) {
+  if (!snapshot.available) return null;
+  if (snapshot.phase === "download-error") return "retry";
+  if (snapshot.phase !== "downloading") return null;
+  return snapshot.progress === 100 ? "verify" : "download";
+}
+
+function DownloadSummary({ snapshot }: { readonly snapshot: UpdateSnapshot }) {
+  const phase = transferPhase(snapshot);
+  const bytes = snapshot.downloadedBytes;
+  const total = snapshot.available?.size;
+  const rate = snapshot.bytesPerSecond;
+  const mib = (value: number) => (value / 1048576).toFixed(2);
+  return <div className="flex flex-col gap-2 text-ui-sm tabular-nums">
+    <div className="flex justify-between gap-2">
+      <strong>AAW Desktop {snapshot.available?.version}</strong>
+      <span className="shrink-0 text-ink-mute">{phase === "retry" ? "下载失败" : phase === "verify" ? "校验中" : "下载中"}</span>
+    </div>
+    <ProgressBar label="更新下载进度" max={100} value={snapshot.progress} className="update-meter h-1.5 w-full" />
+    <div className="flex justify-between text-ui-caption text-ink-mute">
+      <span>{total && bytes != null ? `${mib(bytes)} / ${mib(total)} MiB` : `${snapshot.progress}%`}</span>
+      {phase === "download" && <span>{rate ? (rate >= 1048576 ? mib(rate) + " MiB/s" : (rate / 1024).toFixed(1) + " KiB/s") : "—"}</span>}
+    </div>
+    {phase === "retry" && <span className="break-words text-warn-ink">{snapshot.error}</span>}
+  </div>;
+}
+
 export function UpdateButton({
   updates,
   compact = false,
 }: {
-  readonly updates: Pick<UpdatesService, "state" | "setDialog" | "openExternal">;
+  readonly updates: Pick<UpdatesService, "state" | "setDialog" | "openExternal" | "download">;
   readonly compact?: boolean;
 }) {
-  const ready = useStore(updates.state, (s) => s.snapshot?.ready);
-  if (!ready) return null;
+  const snapshot = useStore(updates.state, (s) => s.snapshot);
+  const checking = useStore(updates.state, (s) => s.checking);
+  const [retryError, setRetryError] = useState("");
+  if (!snapshot) return null;
+  const phase = transferPhase(snapshot);
+  const release = phase ? snapshot.available : snapshot.ready;
+  if (!release) return null;
+  const label = phase === "retry" ? "重试下载更新" : phase === "verify" ? "校验中" :
+    phase === "download" ? `下载中 ${snapshot.progress}%` : "更新 Desktop";
+  const icon = phase === "verify" ? <Spinner className="ui-icon-12" />
+    : phase === "retry" ? <RefreshIcon className="ui-icon-12" />
+    : <ArrowDownToLineIcon className="ui-icon-12 shrink-0" />;
   return (
-    <UpdateReleaseNotes key={ready.version} release={ready} openExternal={updates.openExternal}>
-      <ActionButton contentLayout="custom"
-        tone="ghost"
-        type="button"
-        aria-label="更新 Desktop"
-        className="update-button inline-flex min-h-[26px] min-w-[30px] shrink-0 items-center justify-center rounded-pill! px-2.5 text-ui-caption font-medium leading-none text-foreground-inverse transition-[filter] hover:brightness-110"
-        onClick={() => updates.setDialog(true)}
+    <UpdateReleaseNotes key={release.version} release={release} openExternal={updates.openExternal}
+      summary={phase ? <><DownloadSummary snapshot={snapshot} />{phase === "retry" && retryError && <p role="alert">{retryError}</p>}</> : undefined}>
+      <ActionButton contentLayout="custom" tone="ghost" type="button"
+        aria-label={label} disabled={phase === "retry" && checking}
+        data-transfer={phase ?? "ready"}
+        className={`update-capsule ${phase ? "update-transfer" : "update-button"} inline-flex min-h-[26px] ${compact ? "w-[30px]" : "w-[30px] @min-[216px]/sidebar-header:w-16"} shrink-0 items-center justify-center rounded-pill! px-0! text-ui-caption font-medium leading-none tabular-nums hover:brightness-110`}
+        onClick={() => {
+          if (phase !== "retry") return updates.setDialog(true);
+          setRetryError("");
+          void updates.download().catch((error: unknown) => setRetryError(String(error)));
+        }}
       >
-        <ArrowDownToLineIcon
-          className={
-            compact
-              ? "ui-icon-12 shrink-0"
-              : "ui-icon-12 shrink-0 @min-[216px]/sidebar-header:hidden"
-          }
-        />
-        {!compact && (
-          <span className="hidden @min-[216px]/sidebar-header:inline">更新</span>
-        )}
+        <span className={`relative inline-flex items-center justify-center ${compact ? "" : "@min-[216px]/sidebar-header:hidden"}`}>
+          {phase === "download" && <span aria-hidden="true" className="update-ring absolute size-6 rounded-pill"
+            style={{ backgroundImage: `conic-gradient(var(--color-ok-ink) ${snapshot.progress}%, var(--color-ok-line) 0)` }} />}
+          {icon}
+        </span>
+        {!compact && <span className="hidden h-full w-full items-center justify-center gap-0.5 @min-[216px]/sidebar-header:inline-flex">
+          {phase === "download" ? <>
+            <span aria-hidden="true" className="update-fill absolute inset-y-0 left-0 motion-safe:transition-[width]" style={{ width: snapshot.progress + "%" }} />
+            {icon}{snapshot.progress}%
+          </> : phase === "verify" ? "校验中" : phase === "retry" ? "重试" : "更新"}
+        </span>}
       </ActionButton>
     </UpdateReleaseNotes>
   );
@@ -218,8 +261,8 @@ export function UpdateSettings({
         <div className="px-4 py-3">
           <p className="mb-3 text-sm" role="status">
             {snapshot.phase === "downloading"
-              ? `下载中 ${snapshot.progress}%`
-              : snapshot.available
+              ? (snapshot.progress === 100 ? "校验中" : `下载中 ${snapshot.progress}%`)
+              : snapshot.phase === "download-error" ? "更新下载失败" : snapshot.available
                 ? `发现新版本 ${snapshot.available.version}，等待下载`
                 : snapshot.ready
                   ? `可更新至 ${snapshot.ready.version}`
@@ -335,6 +378,15 @@ export function UpdateController({
     }, 500);
     return () => clearInterval(timer);
   }, [open, confirmBusy, installing, workbench]);
+  if (open && snapshot?.available && transferPhase(snapshot)) {
+    return <ModalShell label="Desktop 更新" onDismiss={() => updates.setDialog(false)}>
+      <section className="flex flex-col gap-4 p-6">
+        <DownloadSummary snapshot={snapshot} />
+        <ReleaseNotes release={snapshot.available} openExternal={updates.openExternal} />
+        <ActionButton tone="secondary" className="self-end" onClick={() => updates.setDialog(false)}>关闭</ActionButton>
+      </section>
+    </ModalShell>;
+  }
   if (!open || !snapshot?.ready) return null;
   const ready = snapshot.ready;
   const dismiss = () => {

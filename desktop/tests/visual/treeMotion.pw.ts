@@ -1,6 +1,29 @@
 import { expect, test } from "@playwright/test";
 import { blend, color, ratio } from "./contrast.ts";
 
+test("V19–20 展开同名子会话并核对分支，按 ID 打开且不重复创建", async ({ page }) => {
+  await page.goto("/tests/visual/treeMotionFixture.html?sessions&fork&fork-review");
+  const tree = page.getByRole("main", { name: "项目与会话" });
+  const review = tree.getByRole("button", { name: /分支待核对/ });
+  const branch = tree.getByRole("button", { name: /打开 相同标题 branch-01/ });
+  const task = tree.getByRole("button", { name: /打开 相同标题 task-02/ });
+  await expect(review).toHaveAttribute("aria-expanded", "false");
+  await review.click();
+  await expect(branch).toBeVisible();
+  await expect(task).toBeVisible();
+  await task.click();
+  await expect(task).toHaveAttribute("aria-current", "page");
+  await expect(review).toBeVisible();
+  await branch.click();
+  await expect(branch).toHaveAttribute("aria-current", "page");
+  await tree.getByRole("button", { name: "确认是分支" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(branch).toHaveCount(0);
+  await expect(tree.getByRole("button", { name: /子会话.*1/ })).toBeVisible();
+  await expect(tree.getByText("相同标题", { exact: true })).toHaveCount(2);
+  await expect(page.locator("html")).not.toHaveAttribute("data-forked-from");
+});
+
 test("回复分支在复制和用量之间，两个入口均需确认", async ({ page }) => {
   await page.goto(
     "/tests/visual/treeMotionFixture.html?sessions&fork&fork-progress",
@@ -291,6 +314,54 @@ test("项目树在切换外观时保留展开、当前会话和行内操作的�
   await expect(session).toHaveAttribute("aria-current", "true");
 });
 
+for (const deviceScaleFactor of [1, 1.25, 1.5, 2]) {
+  test.describe(`点阵球在 ${deviceScaleFactor * 100}% 显示缩放下`, () => {
+    test.use({ deviceScaleFactor });
+    test("连续两轮暂停和恢复后球心、点阵外径保持稳定", async ({ page }) => {
+      await page.goto("/tests/visual/treeMotionFixture.html?orb");
+      const canvas = page.getByRole("status", { name: "工作中" }).locator("canvas");
+      for (const action of ["", "暂停", "继续", "下一轮", "暂停", "继续"]) {
+        if (action) await page.getByRole("button", { name: action }).click();
+        const [left, right] = await canvas.evaluate(async (node: HTMLCanvasElement) => {
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          const { width, height } = node;
+          const pixels = node.getContext("2d")!.getImageData(0, 0, width, height).data;
+          let min = width;
+          let max = 0;
+          for (let i = 0; i < pixels.length / 4; i++) {
+            if (pixels[i * 4 + 3]! < 10) continue;
+            min = Math.min(min, i % width);
+            max = Math.max(max, i % width + 1);
+          }
+          return [min / width, max / width] as const;
+        });
+        expect(right - left).toBeGreaterThan(0.72);
+        expect(Math.abs((right + left) / 2 - 0.5)).toBeLessThan(0.08);
+      }
+    });
+    test("切换窗口宽度时保持两倍字号，画布按像素比绘制", async ({ page }) => {
+      await page.goto("/tests/visual/treeMotionFixture.html?sessions&running");
+      const feed = page.getByRole("status", { name: "工作中" });
+      const canvas = feed.locator("canvas");
+      for (const width of [820, 1920]) {
+        await page.setViewportSize({ width, height: 680 });
+        await expect(canvas).toBeVisible();
+        await expect(canvas).toHaveCSS("width", "28px");
+        await expect(canvas).toHaveCSS("height", "28px");
+        await expect(canvas).toHaveAttribute(
+          "width",
+          String(28 * deviceScaleFactor),
+        );
+        await expect(canvas).toHaveAttribute(
+          "height",
+          String(28 * deviceScaleFactor),
+        );
+      }
+    });
+  });
+}
+
 test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵球跟随字号", async ({ page, context }) => {
   await page.goto("/tests/visual/uiScaleFixture.html");
   const view = await context.newPage();
@@ -318,7 +389,10 @@ test("侧栏右侧在运行圈与操作间切换，运行圈与信息流点阵�
       await color(view.locator("html"), "--color-ink-mute"),
     );
     expect((await running.boundingBox())!.width).toBeCloseTo(16 * px / 14, 1);
-    expect((await feed.boundingBox())!.width).toBeCloseTo(20 * px / 14, 1);
+    const label = view.getByText("工作中", { exact: true });
+    await expect(label).toHaveCSS("font-size", `${px}px`);
+    expect((await feed.boundingBox())!.width).toBeCloseTo(2 * px, 1);
+    await expect(feed.locator("canvas")).toHaveCSS("width", `${2 * px}px`);
     const rowBox = (await row.boundingBox())!;
     const ringBox = (await running.boundingBox())!;
     const inset = rowBox.x + rowBox.width - ringBox.x - ringBox.width;

@@ -6,6 +6,7 @@ use aaw_workflow_core::{
     intervention::{InterventionRequest, apply_cleanup},
     journal::{DesktopRunOwner, Journal, RunInfo, RunSnapshot},
     package::Library,
+    project_path::same_project,
     python_process,
     source,
     remote_host::{HostFrame, HostFrameSink, RemoteHost},
@@ -579,8 +580,14 @@ impl Service {
         let mut journal = self.open()?;
         let snapshot = journal.load_snapshot(&id, &project)?;
         let config = Self::config(input)?;
-        if snapshot.execution_hash.as_deref() != Some(config.execution_hash(&id).as_str()) {
-            return Err("RUNTIME_CONFIGURATION_CHANGED".into());
+        // 续跑只要求还是同一个 Agent，不比对启动命令（换安装位置、重新探测都会变）。
+        // 早先的运行没记下所属 Agent：已有节点会话、启动命令又对不上时，先由人确认。
+        if input["agentUnconfirmed"] == true
+            && snapshot.desktop_owner.is_none()
+            && snapshot.execution_hash.as_deref() != Some(config.execution_hash(&id).as_str())
+            && !journal.session_links(&id, &project)?.is_empty()
+        {
+            return Err("RUN_AGENT_UNCONFIRMED".into());
         }
         if journal.has_lease(&id, &project)? {
             return Err("RUN_ALREADY_CLAIMED".into());
@@ -743,20 +750,26 @@ impl Service {
         let journal = self.open()?;
         let logical_project = args["desktopProject"].as_str();
         let mut match_run = None;
-        for (run, actor) in journal.session_actors(project, session_id)? {
+        let mut candidates = Vec::new();
+        for stored in journal.project_spellings(project)? {
+            for (run, actor) in journal.session_actors(&stored, session_id)? {
+                candidates.push((run, actor, stored.clone()));
+            }
+        }
+        for (run, actor, project) in candidates {
             if let Some(logical_project) = logical_project {
-                let matches = match journal.desktop_owner(&run, project)? {
-                    Some(owner) => owner.project == logical_project && args["agentId"].as_str() == Some(owner.agent_id.as_str()),
+                let matches = match journal.desktop_owner(&run, &project)? {
+                    Some(owner) => same_project(&owner.project, logical_project) && args["agentId"].as_str() == Some(owner.agent_id.as_str()),
                     None => args["allowLegacy"].as_bool().unwrap_or(false),
                 };
                 if !matches { continue; }
             }
-            let (_, workflow) = journal.load(&run, project)?;
+            let (_, workflow) = journal.load(&run, &project)?;
             if workflow.stage == Stage::Completed { continue; }
             if match_run.is_some() { return Ok(Value::Null); }
-            match_run = Some((run, actor, workflow));
+            match_run = Some((run, actor, project, workflow));
         }
-        let Some((run, actor, workflow)) = match_run else { return Ok(Value::Null); };
+        let Some((run, actor, project, workflow)) = match_run else { return Ok(Value::Null); };
         let exe = std::env::current_exe()
             .map_err(|_| "SERVICE_EXECUTABLE_UNAVAILABLE")?
             .to_string_lossy()
@@ -783,7 +796,7 @@ impl Service {
             .get_or_create(&run, &actor, || aaw_workflow_core::result_channel::ResultChannel::new(schema))?;
         let host = Arc::new(ServiceHost::new(
             run.clone(),
-            project.to_owned(),
+            project,
             String::new(),
             self.db.clone(),
             self.sink.clone(),
@@ -874,8 +887,8 @@ impl Service {
     fn links(&self, project: &str) -> Result<Value, String> {
         let db = self.open()?;
         let mut runs = Vec::new();
-        for (id, workflow) in db.list_runs(project)? {
-            runs.push(run_links(&db, &id, project, &workflow, activity(&self.active, &id)?)?);
+        for (id, project, workflow) in db.list_runs_in_folder(project)? {
+            runs.push(run_links(&db, &id, &project, &workflow, activity(&self.active, &id)?)?);
         }
         Ok(json!(runs))
     }
@@ -969,9 +982,25 @@ impl Service {
         released?;
         Ok(Value::Null)
     }
+    /// 针对某次运行的请求：目录只是写法不同（大小写、斜杠）时，换成记录里的写法，
+    /// 后面的查询与执行都用同一份。
+    fn with_stored_folder(&self, args: &Value) -> Result<Option<Value>, String> {
+        let (Some(id), Some(cwd)) = (args["runId"].as_str(), args["cwd"].as_str()) else { return Ok(None) };
+        let stored = match self.open()?.project_for_run(id) {
+            Ok(stored) => stored,
+            Err(error) if error == "RUN_NOT_FOUND" => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if stored == cwd || !same_project(&stored, cwd) { return Ok(None); }
+        let mut args = args.clone();
+        args["cwd"] = json!(stored);
+        Ok(Some(args))
+    }
     fn dispatch(&self, method: &str, args: &Value) -> Result<Value, String> {
+        let restored = self.with_stored_folder(args)?;
+        let args = restored.as_ref().unwrap_or(args);
         if let (Some(id), Some(cwd), Some(project)) = (args["runId"].as_str(), args["cwd"].as_str(), args["desktopProject"].as_str()) {
-            if self.open()?.desktop_owner(id, cwd)?.is_some_and(|owner| owner.project != project) {
+            if self.open()?.desktop_owner(id, cwd)?.is_some_and(|owner| !same_project(&owner.project, project)) {
                 return Err("RUN_PROJECT_MISMATCH".into());
             }
         }
@@ -1032,12 +1061,12 @@ impl Service {
                 let project = string(args, "cwd")?;
                 let db = self.open()?;
                 let mut runs = Vec::new();
-                for (id, w) in db.list_runs(project)? {
+                for (id, project, w) in db.list_runs_in_folder(project)? {
                     let mut run = run_value(&id, &w, activity(&self.active, &id)?, &db.run_info(&id)?);
                     run["version"] = json!(db.run_version(&id)?);
-                    run["desktopOwner"] = json!(db.desktop_owner(&id, project)?);
-                    run["sessionIds"] = json!(db.session_links(&id, project)?.into_iter().map(|link| link.session_id)
-                        .chain(db.unclaimed_entry_session(&id, project)?).collect::<Vec<_>>());
+                    run["desktopOwner"] = json!(db.desktop_owner(&id, &project)?);
+                    run["sessionIds"] = json!(db.session_links(&id, &project)?.into_iter().map(|link| link.session_id)
+                        .chain(db.unclaimed_entry_session(&id, &project)?).collect::<Vec<_>>());
                     runs.push(run);
                 }
                 Ok(json!(runs))
@@ -1081,7 +1110,7 @@ impl Service {
                 let exclude = args["exclude"].as_str().unwrap_or("");
                 let mut result = Vec::new();
                 for project in self.open()?.projects()? {
-                    if project == exclude {
+                    if same_project(&project, exclude) {
                         continue;
                     }
                     let runs = self.links(&project)?;

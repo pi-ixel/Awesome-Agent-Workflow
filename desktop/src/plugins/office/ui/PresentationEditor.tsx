@@ -53,24 +53,18 @@ export function PresentationEditor({
   readonly onDirty?: (path: string, source: symbol, dirty: boolean) => void;
 }) {
   const iframe = useRef<HTMLIFrameElement>(null);
-  const pane = useRef<HTMLDivElement>(null);
   const dirtySource = useRef(Symbol());
-  const [hasOpened, setOpened] = useState(false);
+  const [hasOpened, setOpened] = useState(isActive);
   const [handle, setHandle] = useState<PresentationHandle>();
   const [error, setError] = useState<string>();
   const syncPaneResize = useCallback(() => {
     const element = iframe.current;
-    const surface = pane.current;
-    if (!handle || !element?.contentWindow || !surface) return;
-    const workspace = surface.closest<HTMLElement>("[data-panel-dragging]");
-    const width =
-      workspace?.dataset.panelDragging === "true"
-        ? Math.floor(surface.getBoundingClientRect().width)
-        : 0;
+    if (!handle || !element?.contentWindow) return;
+    const workspace = element.closest<HTMLElement>("[data-panel-dragging]");
     element.contentWindow.postMessage(
       {
         kind: "aaw:presentation:pane-resize",
-        width,
+        active: workspace?.dataset.panelDragging === "true",
       },
       new URL(handle.url).origin,
     );
@@ -98,7 +92,8 @@ export function PresentationEditor({
     );
   }, [handle]);
   if (isActive && !hasOpened) setOpened(true);
-  useEffect(() => {
+  // 首次激活时立即请求独立进程，与宿主绘制并行。后台标签不会提前打开文稿。
+  useLayoutEffect(() => {
     if (!hasOpened) return;
     let disposed = false;
     const launch = host.open(path).catch((error: unknown) => {
@@ -123,48 +118,18 @@ export function PresentationEditor({
     if (handle) return watchHostAppearance(syncAppearance);
   }, [handle, syncAppearance]);
   useLayoutEffect(() => {
-    const element = iframe.current;
-    const surface = pane.current;
-    const workspace = surface?.closest<HTMLElement>("[data-panel-dragging]");
-    if (!workspace || !surface || !element) return;
-    let pinnedWidth = 0;
-    const syncViewport = () => {
-      const dragging = workspace.dataset.panelDragging === "true";
-      if (dragging) {
-        const width = surface.clientWidth;
-        // 收窄沿用当前图层。首次超过图层宽度时，一次扩到剩余工作区宽度。
-        const next =
-          pinnedWidth === 0
-            ? width
-            : width > pinnedWidth
-              ? workspace.clientWidth
-              : pinnedWidth;
-        if (next !== pinnedWidth) element.style.width = `${next}px`;
-        pinnedWidth = next;
-      } else if (pinnedWidth) {
-        element.style.width = "";
-        pinnedWidth = 0;
-      }
-      syncPaneResize();
-    };
-    const observer = new MutationObserver(syncViewport);
+    // 编辑器视口始终贴合面板，跨进程只同步拖动状态，避免松手时旧画面错位。
+    const workspace = iframe.current?.closest<HTMLElement>(
+      "[data-panel-dragging]",
+    );
+    if (!workspace) return;
+    const observer = new MutationObserver(syncPaneResize);
     observer.observe(workspace, {
       attributes: true,
       attributeFilter: ["data-panel-dragging"],
     });
-    const sizes =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            if (workspace.dataset.panelDragging === "true") syncViewport();
-          });
-    sizes?.observe(surface);
-    if (workspace.dataset.panelDragging === "true") syncViewport();
-    return () => {
-      observer.disconnect();
-      sizes?.disconnect();
-      element.style.width = "";
-    };
+    if (workspace.dataset.panelDragging === "true") syncPaneResize();
+    return () => observer.disconnect();
   }, [syncPaneResize]);
 
   useEffect(() => {
@@ -273,7 +238,7 @@ export function PresentationEditor({
   const editorUrl = new URL(handle.url);
   if (!handle.readOnly) editorUrl.searchParams.set("editor", handle.lease);
   return (
-    <div ref={pane} className="relative size-full overflow-clip">
+    <div className="relative size-full overflow-clip">
       <iframe
         ref={iframe}
         aria-label={pathName(path)}
@@ -287,7 +252,7 @@ export function PresentationEditor({
             ? "allow-scripts allow-same-origin"
             : "allow-scripts allow-same-origin allow-forms allow-modals"
         }
-        className="absolute inset-y-0 right-0 size-full border-0"
+        className="absolute inset-0 size-full border-0"
       />
       {isActive && (
         <PresentationOverlays

@@ -42,14 +42,16 @@ fn scheme<'a, 'i>(document: &'a Document<'i>, kind: &str) -> Option<Node<'a, 'i>
         .find(|node| node.has_tag_name((A, kind)))
 }
 
+fn scheme_font<'a, 'i>(document: &'a Document<'i>, group: &str) -> Option<Node<'a, 'i>> {
+    scheme(document, "fontScheme")?.children().find(|node| node.has_tag_name((A, group)))
+}
+
 fn typeface<'a, 'i>(
     document: &'a Document<'i>,
     group: &str,
     kind: &str,
 ) -> Option<roxmltree::Attribute<'a, 'i>> {
-    scheme(document, "fontScheme")?
-        .children()
-        .find(|node| node.has_tag_name((A, group)))?
+    scheme_font(document, group)?
         .children()
         .find(|node| node.has_tag_name((A, kind)))?
         .attribute_node("typeface")
@@ -82,7 +84,12 @@ pub(super) fn palette(document: &Document<'_>) -> Option<ThemePalette> {
             .into_iter()
             .filter_map(|(key, group, kind, _)| {
                 let face = typeface(document, group, kind)?;
-                Some((key.into(), face.value().into()))
+                let value = if kind == "ea" && face.value().is_empty() {
+                    scheme_font(document, group)?.children()
+                        .find(|node| node.has_tag_name((A, "font")) && node.attribute("script") == Some("Hans"))
+                        .and_then(|node| node.attribute("typeface")).unwrap_or("")
+                } else { face.value() };
+                Some((key.into(), value.into()))
             })
             .collect(),
         version: 0,

@@ -1,5 +1,5 @@
-import type { McpServer } from "../../../contracts/acp/protocol.ts";
-import type { AcpSessionPort } from "../../acpRuntime/types.ts";
+import type { McpServer } from "../../../contracts/agent/session.ts";
+import type { SessionPort } from "../../agentRuntime/types.ts";
 /** 会话操作必须携带项目与 Agent 归属，同 ID 不足以确定目标。 */
 export interface SessionTarget {
   workspacePath: string;
@@ -51,7 +51,7 @@ export interface PluginSessionOptions {
    * 这次打开额外装的 MCP 工具（按 Agent 握手声明的能力给）。之后重新打开或
    * 重连时用 registerSessionTools 登记的提供方给。
    */
-  readonly tools?: (agent: AcpSessionPort["agentInfo"]) => readonly McpServer[];
+  readonly tools?: (agent: SessionPort["agentInfo"]) => readonly McpServer[];
   /**
    * 临时/内置插件会话（如工作流草稿编辑）：不写入业务项目侧栏列表、不启用项目 Git 变更追踪，
    * 用完后由调用方通过 closePluginSession 释放 runtime 与连接池租约。

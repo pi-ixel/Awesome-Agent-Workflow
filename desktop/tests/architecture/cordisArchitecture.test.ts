@@ -11,9 +11,11 @@ const plugins = [
   "configuration",
   "diagnostics",
   "workbench",
+  "agentRuntime",
   "agents",
   "acpConnection",
   "acpRuntime",
+  "codeagentSdk",
   "project",
   "documents",
   "office",
@@ -71,10 +73,28 @@ function isPluginImportAllowed(
   target: string,
   runtime: boolean,
 ): boolean {
+  if (
+    target.startsWith("src/contracts/acp/") ||
+    /^@agentclientprotocol\/sdk(?:\/|$)/.test(target)
+  )
+    return /^(?:src\/contracts\/acp|src\/plugins\/(?:acpConnection|acpRuntime|agents|host))\//.test(
+      source,
+    );
+  if (/^@codeagent\/sdk(?:\/|$)/.test(target)) return false;
   if (!target.startsWith("src/plugins/")) return true;
   const [, , owner, file, ...remaining] = target.split("/");
   if (source.startsWith(`src/plugins/${owner}/`)) return true;
   if (remaining.length > 0) return false;
+  // 业务插件只消费公共会话端口。类型、再导出和动态导入也不能越过该边界。
+  if (
+    (owner === "acpConnection" ||
+      owner === "acpRuntime" ||
+      owner === "codeagentSdk") &&
+    !source.startsWith("src/bootstrap/") &&
+    (owner === "codeagentSdk" || !source.startsWith("src/plugins/agents/")) &&
+    !(owner === "acpConnection" && source.startsWith("src/plugins/acpRuntime/"))
+  )
+    return false;
   return (
     file === "service.ts" ||
     file === "events.ts" ||
@@ -101,7 +121,11 @@ function* productionImports(directory: string) {
       if (!specifier || !ts.isStringLiteralLike(specifier)) return;
       const entry = specifier.text;
       const local = entry.startsWith(".") || entry.startsWith("/src/");
-      if (!local && !entry.startsWith("@tauri-apps/")) return;
+      if (
+        !local &&
+        !/^@(?:tauri-apps|agentclientprotocol|codeagent)\//.test(entry)
+      )
+        return;
       let target = entry;
       if (local) {
         target = entry.startsWith("/")
@@ -217,6 +241,8 @@ it("locates entry points, shared code and production implementations under their
     "src/plugins/acpConnection/pool/AcpConnectionPool.ts",
     "src/plugins/acpConnection/pool/RequestScheduler.ts",
     "src/plugins/acpRuntime/protocol/session.ts",
+    "src/plugins/agentRuntime/types.ts",
+    "src/plugins/codeagentSdk/sessions/session.ts",
     "src/plugins/project/workspace/ProjectFactory.ts",
     "src/plugins/acpRuntime/catalog/catalogHistory.ts",
     "src/plugins/project/ui/ProjectTree.tsx",
@@ -234,9 +260,8 @@ it("locates entry points, shared code and production implementations under their
 
 it("keeps plugin names and dependency relations aligned with their production owners", async () => {
   const diagram = read("docs/architecture/cordis-plugin-dependencies.mmd");
-  const documented = read(
-    "docs/architecture/cordis-plugin-dependencies.md",
-  ).match(/```mermaid\r?\n([\s\S]*?)\r?\n```/)?.[1];
+  const guide = read("docs/architecture/cordis-plugin-dependencies.md");
+  const documented = guide.match(/```mermaid\r?\n([\s\S]*?)\r?\n```/)?.[1];
   expect(documented?.replaceAll("\r\n", "\n")).toBe(
     diagram.trim().replaceAll("\r\n", "\n"),
   );
@@ -244,6 +269,16 @@ it("keeps plugin names and dependency relations aligned with their production ow
     (match) => match[1],
   );
   expect(nodes).toEqual(plugins);
+  expect(guide).toContain(`${nodes.length} 个插件`);
+  const table = [...guide.matchAll(/^\| (\w+)\s+\|/gm)].map(
+    (match) => match[1],
+  );
+  expect(table.sort()).toEqual([...plugins].sort());
+  for (const provider of ["acpRuntime", "codeagentSdk"]) {
+    expect(read(`src/plugins/${provider}/index.ts`)).toContain(
+      "ctx.agentRuntime.register(",
+    );
+  }
   const required = ["host --> rust"];
   for (const name of plugins) {
     const definition = read(`src/plugins/${name}/index.ts`);
@@ -581,6 +616,19 @@ it("keeps plugin names and dependency relations aligned with their production ow
     .filter((line) => /^(?:\w+ --> \w+|\w+ -\. ".+" \.-> \w+)$/.test(line));
   expect(new Set(edges).size).toBe(required.length + weak.length);
   expect(edges.sort()).toEqual([...required, ...weak].sort());
+  expect(guide).toContain(
+    `${edges.length} 条唯一关系**，包括 ${required.length} 条必需服务依赖，以及 ${weak.length} 条`,
+  );
+  expect(edges.filter((edge) => edge.startsWith("agentRuntime -->"))).toEqual(
+    [],
+  );
+  expect(
+    edges.filter((edge) => edge.endsWith(" --> agentRuntime")).sort(),
+  ).toEqual(
+    ["acpRuntime", "agents", "codeagentSdk", "optimization", "project"].map(
+      (name) => `${name} --> agentRuntime`,
+    ),
+  );
 
   const runtime = createTestDesktopRuntime(
     {
@@ -717,9 +765,179 @@ it("keeps plugin names and dependency relations aligned with their production ow
   }
 }, 30_000);
 
+// SDK 的服务发现、进程管理、HTTP 和认证只在原生宿主中实现。
+const nativeSdkOnly = new Set([
+  "CodeAgentLauncher",
+  "createCodeAgentServer",
+  "launchArgs",
+  "spawn",
+  "args",
+  "headers",
+  "discoveryPath",
+  "baseUrl",
+  "Authorization",
+  "authorization",
+  "token",
+  "authToken",
+  "fetch",
+  "EventSource",
+  "XMLHttpRequest",
+  "WebSocket",
+]);
+
+// Cordis 上下文通过声明合并提供服务。即使不写 import，也不能直接读取实现。
+function concreteRuntimeAccess(path: string, source: ts.SourceFile) {
+  const violations: string[] = [];
+  const owner = path.split("/")[2];
+  if (!path.startsWith("src/plugins/")) return violations;
+  const viaRuntime = ![
+    "acpRuntime",
+    "agentRuntime",
+    "acpConnection",
+    "codeagentSdk",
+  ].includes(owner ?? "");
+  const portNames = new Set(["acp", "session", "port", "probe"]);
+  const operations = new Set([
+    "initialize",
+    "listSessions",
+    "cancel",
+    "closeSession",
+    "refreshModels",
+    "prepareDraft",
+    "refreshForNewSession",
+    "requestAgentExtension",
+    "newSession",
+    "loadSession",
+    "prompt",
+    "setModel",
+    "setMode",
+    "setConfigOption",
+    "forkSession",
+    "onEvent",
+  ]);
+  const isPort = (node: ts.Node): boolean =>
+    ts.isIdentifier(node)
+      ? portNames.has(node.text)
+      : ts.isPropertyAccessExpression(node) && node.name.text === "session";
+  const isSdk =
+    owner === "codeagentSdk" ||
+    path === "src/plugins/host/adapters/codeagentSdk.ts";
+  function visit(node: ts.Node) {
+    if (viaRuntime) {
+      if (
+        ts.isVariableDeclaration(node) &&
+        node.initializer &&
+        isPort(node.initializer)
+      ) {
+        if (ts.isIdentifier(node.name)) portNames.add(node.name.text);
+        if (ts.isObjectBindingPattern(node.name))
+          for (const binding of node.name.elements) {
+            const key = binding.propertyName ?? binding.name;
+            if (ts.isIdentifier(key) && operations.has(key.text))
+              violations.push(`${path} -> ${key.text}`);
+          }
+      }
+      if (
+        ts.isParameter(node) &&
+        node.type &&
+        ts.isTypeReferenceNode(node.type) &&
+        ts.isIdentifier(node.type.typeName) &&
+        node.type.typeName.text === "SessionPort" &&
+        ts.isIdentifier(node.name)
+      )
+        portNames.add(node.name.text);
+      if (
+        ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)
+      ) {
+        const key = ts.isPropertyAccessExpression(node)
+          ? node.name.text
+          : ts.isStringLiteralLike(node.argumentExpression)
+            ? node.argumentExpression.text
+            : undefined;
+        if (key && operations.has(key) && isPort(node.expression))
+          violations.push(`${path} -> ${key}`);
+        if (
+          key === "agentCapabilities" &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === "agentInfo"
+        )
+          violations.push(`${path} -> agentCapabilities`);
+      }
+    }
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+      const key = node.text;
+      if (
+        /AAW_CODEAGENT_(?:LAUNCH|DISCOVERY)/.test(key) ||
+        (isSdk && nativeSdkOnly.has(key)) ||
+        ((key === "session.promptAsync" ||
+          key === "message.part.delta" ||
+          key === "permission.asked") &&
+          owner !== "codeagentSdk") ||
+        ((key === "acpConnection" || key === "acpRuntime") &&
+          owner !== "acpConnection" &&
+          owner !== "acpRuntime" &&
+          owner !== "agents") ||
+        (key === "codeagentSdk" &&
+          owner !== "codeagentSdk" &&
+          owner !== "host") ||
+        (key.startsWith("codeagent_sdk_") &&
+          path !== "src/plugins/host/adapters/codeagentSdk.ts")
+      )
+        violations.push(`${path} -> ${key}`);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return violations;
+}
+
+it.each([
+  "ctx.acpRuntime.protocol.open()",
+  "const another = runtime.session; another.prompt('hello')",
+  "const { loadSession: restore } = port",
+  "const peer = session; peer.initialize()",
+  "const { requestAgentExtension: send } = session",
+  "session.cancel()",
+  "port.prepareDraft?.(cwd, apply)",
+  "probe.closeSession()",
+  "session.listSessions(path)",
+  "function run(current: SessionPort) { current['newSession']('test') }",
+  "if (port.agentInfo?.agentCapabilities.loadSession) proceed()",
+  "session.onEvent(handler)",
+  "acp.setConfigOption('model','x')",
+  'type Service = Context["acpConnection"]',
+  "const { codeagentSdk } = ctx.host",
+  'host.invoke("codeagent_sdk_request", {})',
+  'session.request("session.promptAsync", {})',
+  'event.type === "message.part.delta"',
+])("rejects concrete runtime access without an import: %s", (code) => {
+  const path = "src/plugins/project/index.ts";
+  const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest);
+  expect(concreteRuntimeAccess(path, source)).toHaveLength(1);
+});
+
+it.each([
+  ["agents/ui/AgentsSettings.tsx", '"请设置 AAW_CODEAGENT_LAUNCH"'],
+  ["agents/enhancements/codeagent/settings.ts", "env.AAW_CODEAGENT_DISCOVERY"],
+  [
+    "codeagentSdk/sessions/provider.ts",
+    'host.commands.runCommand("codeagent", launchArgs)',
+  ],
+  ["codeagentSdk/sessions/transport.ts", "fetch(url)"],
+  ["host/adapters/codeagentSdk.ts", 'result["token"]'],
+])("禁止 WebView 在 %s 处理 SDK 启动参数、网络或凭据", (file, code) => {
+  const path = "src/plugins/" + file;
+  const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest);
+  expect(concreteRuntimeAccess(path, source)).toHaveLength(1);
+});
+
 it("exposes only service and event modules for runtime calls from outside the owner", () => {
   const violations: string[] = [];
-  for (const { path, targets, runtimeTargets } of productionImports("src")) {
+  for (const { path, targets, runtimeTargets, source } of productionImports(
+    "src",
+  )) {
+    violations.push(...concreteRuntimeAccess(path, source));
     for (const target of targets) {
       if (!isPluginImportAllowed(path, target, runtimeTargets.has(target)))
         violations.push(`${path} -> ${target}`);
@@ -735,7 +953,7 @@ it("MCP 目录通过服务注册接收内置条目，页面无需导入所属插
     "agents",
     "project",
     "diagnostics",
-    "acpRuntime",
+    "agentRuntime",
   ]);
   for (const { path, targets } of productionImports("src/plugins/mcp")) {
     const imports = targets.filter(
@@ -770,10 +988,53 @@ it("rejects config, internal modules and runtime types while preserving the asse
   ).toBe(true);
 });
 
+it.each(["project", "workflow", "optimization", "mcp", "agentRuntime"])(
+  "%s cannot import even public types from concrete runtimes",
+  (owner) => {
+    const source = `src/plugins/${owner}/index.ts`;
+    for (const provider of ["acpRuntime", "acpConnection", "codeagentSdk"]) {
+      const prefix = `src/plugins/${provider}/`;
+      for (const file of ["types.ts", "events.ts", "service.ts"]) {
+        for (const runtime of [true, false])
+          expect(isPluginImportAllowed(source, prefix + file, runtime)).toBe(
+            false,
+          );
+      }
+    }
+  },
+);
+
+it("设置与 ACP 插件不能绕过公共运行服务导入 SDK，SDK 也不能依赖 ACP", () => {
+  for (const owner of ["agents", "acpRuntime", "acpConnection"]) {
+    for (const runtime of [true, false]) {
+      expect(
+        isPluginImportAllowed(
+          "src/plugins/" + owner + "/index.ts",
+          "src/plugins/codeagentSdk/service.ts",
+          runtime,
+        ),
+      ).toBe(false);
+      if (owner !== "agents")
+        expect(
+          isPluginImportAllowed(
+            "src/plugins/codeagentSdk/index.ts",
+            "src/plugins/" + owner + "/service.ts",
+            runtime,
+          ),
+        ).toBe(false);
+    }
+  }
+});
+
 it("keeps protocol and connection code out of feature UI and product state", () => {
-  const publicErrorModules = {
+  const publicErrorModules: Record<string, readonly string[]> = {
+    "src/plugins/agentRuntime": [],
+    "src/plugins/codeagentSdk": ["src/plugins/agentRuntime/service.ts"],
     "src/plugins/acpConnection": ["src/plugins/host/service.ts"],
-    "src/plugins/acpRuntime": ["src/plugins/acpConnection/service.ts"],
+    "src/plugins/acpRuntime": [
+      "src/plugins/acpConnection/service.ts",
+      "src/plugins/agentRuntime/service.ts",
+    ],
   };
   for (const [directory, errorModules] of Object.entries(publicErrorModules)) {
     for (const { path, targets, runtimeTargets } of productionImports(
@@ -793,6 +1054,41 @@ it("keeps protocol and connection code out of feature UI and product state", () 
   }
 });
 
+it("共享会话数据不能反向依赖任一协议、运行插件或原生宿主", () => {
+  for (const { path, targets } of productionImports("src/contracts/agent")) {
+    expect(
+      targets.filter(
+        (target) =>
+          !target.startsWith("src/contracts/agent/") &&
+          target !== "src/shared/valueGuards.ts",
+      ),
+      path,
+    ).toEqual([]);
+  }
+  for (const owner of [
+    "project",
+    "agentRuntime",
+    "codeagentSdk",
+    "futurePlugin",
+  ]) {
+    for (const target of [
+      "src/contracts/acp/protocol.ts",
+      "@agentclientprotocol/sdk",
+      "@codeagent/sdk",
+    ]) {
+      for (const runtime of [true, false]) {
+        expect(
+          isPluginImportAllowed(
+            "src/plugins/" + owner + "/service.ts",
+            target,
+            runtime,
+          ),
+        ).toBe(false);
+      }
+    }
+  }
+});
+
 it("keeps shared ACP wire definitions independent of Desktop services and product models", () => {
   for (const { path, targets } of productionImports("src/contracts/acp")) {
     expect(
@@ -800,6 +1096,7 @@ it("keeps shared ACP wire definitions independent of Desktop services and produc
         (target) =>
           target.startsWith("src/") &&
           !target.startsWith("src/contracts/acp/") &&
+          !target.startsWith("src/contracts/agent/") &&
           target !== "src/shared/valueGuards.ts",
       ),
       path,
@@ -821,6 +1118,7 @@ it("keeps MCP contracts independent of Desktop runtime and plugins", () => {
 it("keeps public models and shared utilities independent of plugin implementations", () => {
   expect(readdirSync(resolve("src/contracts")).sort()).toEqual([
     "acp",
+    "agent",
     "browser",
     "marketplace",
     "mcp",
@@ -848,7 +1146,7 @@ it("keeps public models and shared utilities independent of plugin implementatio
     "src/plugins/account": /^(?:src\/plugins\/host\/|@tauri-apps\/)/,
     "src/plugins/documents": /^src\/plugins\/project\//,
     "src/plugins/project":
-      /^(?:src\/plugins\/(?:acpRuntime\/(?!service\.ts$)|workflow\/(?!(?:service|config)\.ts$)|(?:acpConnection|host)\/)|@tauri-apps\/)/,
+      /^(?:src\/plugins\/(?:workflow\/(?!(?:service|config)\.ts$)|(?:acpConnection|acpRuntime|codeagentSdk|host)\/)|@tauri-apps\/)/,
   };
   for (const [directory, pattern] of Object.entries(forbiddenRuntime)) {
     for (const { path, runtimeTargets } of productionImports(directory))

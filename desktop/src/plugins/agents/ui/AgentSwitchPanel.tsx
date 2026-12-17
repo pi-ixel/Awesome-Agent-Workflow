@@ -29,6 +29,16 @@ function redact(text: string): string {
     .replace(/(bearer\s+)[a-z0-9._~+\x2f-]+/gi, "$1[已隐藏]");
 }
 
+function connectionStatus(progress: SwitchProgress) {
+  if (progress.shared)
+    return progress.readyConnections
+      ? "共享服务已就绪"
+      : progress.failedConnections
+        ? "共享服务连接失败"
+        : "正在连接共享服务";
+  return `发起启动 ${progress.startedConnections} · 开始握手 ${progress.handshakes} · 握手完成 ${progress.readyConnections} · 会话连接额度 ${ACP_CONNECTION_POOL_SIZE}`;
+}
+
 function diagnosticText(progress: SwitchProgress): string {
   const end = progress.endedAt ?? Date.now();
   return redact(
@@ -39,7 +49,7 @@ function diagnosticText(progress: SwitchProgress): string {
         (step) =>
           `${step.failed ? "失败" : step.endedAt ? "完成" : "进行中"}：${stageNames[step.stage]}，${elapsed(step.startedAt, step.endedAt ?? end)}`,
       ),
-      `连接：发起启动 ${progress.startedConnections}，开始握手 ${progress.handshakes}，就绪 ${progress.readyConnections}，失败 ${progress.failedConnections}；会话连接额度 ${ACP_CONNECTION_POOL_SIZE}`,
+      `连接：${connectionStatus(progress)}，失败 ${progress.failedConnections}`,
       ...(progress.failedStage
         ? [`失败步骤：${stageNames[progress.failedStage]}`]
         : []),
@@ -96,6 +106,72 @@ export function AgentSwitchPanel({
   }, [controller, progress?.id, progress?.status]);
 
   if (!progress) return null;
+  if (progress.drafts) {
+    const { project, sessionId, current, target } = progress.drafts;
+    const targetName = progress.runtimeId === "sdk" ? "SDK" : "ACP";
+    const cancel = () => controller.choose(progress.id, "cancel");
+    return (
+      <ModalShell
+        label="选择要继续编辑的草稿"
+        layer="foreground"
+        dismissOnBackdrop={false}
+        onDismiss={cancel}
+      >
+        <div className="max-h-[85vh] overflow-y-auto p-4">
+          <h2 className="text-ui-base font-medium text-ink">
+            选择要继续编辑的草稿
+          </h2>
+          <p className="mt-1 break-words text-ui-sm text-ink-soft">
+            {project} · {sessionId || "新会话"}
+          </p>
+          <p className="mt-2 text-ui-sm text-ink-soft">
+            文件引用和图片随草稿一起切换。另一份保留在本机，消息不会自动发送。
+          </p>
+          {(["current", "target"] as const).map((side) => {
+            const name =
+              side === "target"
+                ? targetName
+                : targetName === "SDK"
+                  ? "ACP"
+                  : "SDK";
+            return (
+              <div
+                key={side}
+                className="mt-3 rounded-control border border-line p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ui-sm font-medium text-ink">
+                    {name} · {side === "current" ? "当前" : "切换后"}
+                  </span>
+                  <ActionButton
+                    type="button"
+                    tone="secondary"
+                    className="px-3 py-1.5 text-ui-sm"
+                    onClick={() => controller.choose(progress.id, side)}
+                  >
+                    使用 {name} 草稿
+                  </ActionButton>
+                </div>
+                <p className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words text-ui-sm text-ink-soft">
+                  {side === "current" ? current : target}
+                </p>
+              </div>
+            );
+          })}
+          <div className="mt-3 flex justify-end">
+            <ActionButton
+              type="button"
+              tone="ghost"
+              className="px-3 py-1.5 text-ui-sm"
+              onClick={cancel}
+            >
+              取消切换
+            </ActionButton>
+          </div>
+        </div>
+      </ModalShell>
+    );
+  }
   const end = progress.endedAt ?? Math.max(now, progress.startedAt);
   const currentStep = progress.steps.at(-1);
   const waitingLong =
@@ -159,9 +235,7 @@ export function AgentSwitchPanel({
           </ol>
           {progress.startedConnections > 0 && (
             <div className="rounded-control bg-raised/50 px-3 py-2 text-ink-soft">
-              发起启动 {progress.startedConnections} · 开始握手{" "}
-              {progress.handshakes} · 握手完成 {progress.readyConnections} ·
-              会话连接额度 {ACP_CONNECTION_POOL_SIZE}
+              {connectionStatus(progress)}
               {progress.failedConnections > 0 && (
                 <p className="mt-1 text-danger-ink">
                   连接失败 {progress.failedConnections}
@@ -184,6 +258,7 @@ export function AgentSwitchPanel({
               {progress.failedStage && (
                 <p>失败步骤：{stageNames[progress.failedStage]}</p>
               )}
+              {progress.localContext && <p>{progress.localContext}</p>}
               <p>{progress.error}</p>
               {progress.cleanupError && (
                 <p>清理错误：{progress.cleanupError}</p>
@@ -205,6 +280,21 @@ export function AgentSwitchPanel({
             </div>
           )}
         </div>
+        {progress.status === "running" && currentStep?.stage === "idle" && (
+          <div className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3">
+            <p className="mr-auto text-ui-sm text-ink-soft">
+              取消切换后，可回到原会话处理审批。当前回复会继续。
+            </p>
+            <ActionButton
+              tone="secondary"
+              type="button"
+              className="shrink-0"
+              onClick={() => controller.cancelWait(progress.id)}
+            >
+              取消切换
+            </ActionButton>
+          </div>
+        )}
         {progress.status === "failed" && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-4 py-3">
             <CopyButton

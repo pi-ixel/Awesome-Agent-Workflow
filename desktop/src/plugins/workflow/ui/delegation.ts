@@ -158,7 +158,7 @@ export function createWorkflowDelegation(deps: {
         throw new Error("这次运行的记录已经删除");
       }
       await until(() => statusOf(runId)?.kind !== "stopping", STOPPING_LIMIT_MS);
-      await workflow.resume(runId, project).catch((cause: unknown) => {
+      await workflow.resume(runId, { project }).catch((cause: unknown) => {
         throw new Error(errorLine(cause), { cause });
       });
     },

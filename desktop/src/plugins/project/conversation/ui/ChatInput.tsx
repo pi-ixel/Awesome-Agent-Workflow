@@ -36,7 +36,7 @@ import type { ProjectSlashEntry } from "../../ui/extension.ts";
 import { ImageAttachments } from "./ImageAttachments.tsx";
 import { imageLimitError } from "./imageFiles.ts";
 import type { ImageDrafts, ImageDraftStorage } from "../../composer/types.ts";
-import type { ContentBlock } from "../../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import { isSteerOutboxEntry } from "../queuedPrompt.ts";
 import {
   decodeAnnotationMessage,
@@ -135,6 +135,7 @@ import {
   readDraftRecoveries,
   writeDraft,
 } from "../../composer/draftStore.ts";
+import { onDraftSelected } from "../../composer/runtimeDraft.ts";
 import {
   projectDraftImageMigration,
   rememberDraftImageSource,
@@ -529,6 +530,18 @@ export function ChatInput({
   useEffect(() => {
     draftTextRef.current = draft;
   }, [draft]);
+  useEffect(() => onDraftSelected(({ text, images }) => {
+    const key = draftKeyRef.current;
+    if (key && Object.hasOwn(text, key)) {
+      draftTextRef.current = readDraft(key);
+      setDraft(draftTextRef.current);
+    }
+    if (Object.keys(images).length) {
+      const next = { ...imagesRef.current, ...images };
+      imagesRef.current = importedSnapshot.current = next;
+      setImagesByScope(next);
+    }
+  }), []);
   // 写穿透：草稿一变即落盘（含预填通道送进来的文本）
   useEffect(() => {
     if (draftKeyRef.current !== null) {
@@ -1894,7 +1907,7 @@ export function ChatInput({
                 id: option.value,
                 label: warning ? "自动放行" : "每次询问",
                 description: warning
-                  ? "自动批准可放行的请求，其余仍询问。"
+                  ? "自动批准可放行的请求，其余仍询问。工具可能访问项目外文件。"
                   : "收到权限请求时，由你确认。",
                 icon: warning ? <ShieldAlertIcon /> : <HandIcon strokeWidth={2} />,
                 warning,

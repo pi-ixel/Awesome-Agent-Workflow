@@ -1,4 +1,9 @@
 import { createRoot } from "react-dom/client";
+import { PresentationEditor } from "../../src/plugins/office/ui/PresentationEditor.tsx";
+import type { PresentationHost } from "../../src/plugins/host/service.ts";
+import sdkSample from "../fixtures/codeagent-1.2616.01.json";
+import { sdkModels } from "../../src/plugins/codeagentSdk/sessions/sessionCatalog.ts";
+import { SessionMessages } from "../../src/plugins/codeagentSdk/sessions/sessionMessages.ts";
 import { cloneElement, useEffect, useState } from "react";
 import { createStorageSettings } from "../../src/plugins/diagnostics/ui/StorageSettings.tsx";
 import { bindSecondaryWindowAppearance } from "../../src/plugins/workbench/appearance/windowAppearance.ts";
@@ -58,7 +63,7 @@ preferences.setChatWidth("full");
 const items: SessionItem[] = [];
 const isPetPreview = params.has("composer-pet");
 const isPetBenchmark = params.has("measure-pet");
-const queryCount = params.has("long-navigation") ? 90 : isPetPreview ? 1 : 12;
+const queryCount = params.has("long-navigation") ? 90 : isPetPreview ? 1 : params.has("short-lines") ? 11 : 12;
 for (let i = 0; i < queryCount; i++) {
   items.push({
     kind: "user",
@@ -71,7 +76,24 @@ for (let i = 0; i < queryCount; i++) {
     id: `assistant-${i}`,
     text: isPetPreview
       ? "可以。点顶部按钮预览八种姿态，或选「自动跟随」后在输入框里打字。"
-      : "这段会话正文用于检查悬浮状态卡切换时，消息是否保持原来的换行和阅读位置。".repeat(7),
+      : (params.has("long-reply") && i === queryCount - 1
+          ? "### 检查历史段落\n\n- 检查标题和短列表\n- 检查正文\n\n".repeat(30)
+          : "") +
+        "这段会话正文用于检查悬浮状态卡切换时，消息是否保持原来的换行和阅读位置。".repeat(
+          params.has("long-reply") && (i === 0 || i === queryCount - 1) ? 250 : 7,
+        ),
+    isStreaming: false,
+    createdAt: "",
+  });
+}
+if (params.has("short-lines")) {
+  items.push({
+    kind: "assistant",
+    id: "records",
+    text: Array.from(
+      { length: 120 },
+      (_, index) => `正在生成第 ${index + 1} 段验收记录。`,
+    ).join("\n\n"),
     isStreaming: false,
     createdAt: "",
   });
@@ -119,6 +141,22 @@ if (params.has("send-morph")) {
     prompt: () => Promise.resolve({ stopReason: "end_turn" as const }),
     cancel: () => {},
   });
+}
+if (params.has("sdk-740")) {
+  const store = foreground.view.session;
+  const models = sdkModels(sdkSample.catalog, null, "deepseek-v4.1-flash-1017")!;
+  store.setState({ items: items.slice(0, 1), agentKey: "preview", ...models, modelCatalogState: "ready" });
+  const messages = new SessionMessages("sample", (event) => store.getState().handleEvent(event));
+  for (const { id, type, field, partID, chunks } of sdkSample.streamBlocks) {
+    const messageID = "answer";
+    const part = { id, type, messageID };
+    messages.handle("message.part.updated", { part: { ...part, text: "" } });
+    for (const delta of chunks)
+      messages.handle("message.part.delta", { messageID, partID, field, delta });
+    store.getState().flushStreamingChunks();
+    messages.handle("message.part.updated", { part: { ...part, text: chunks.join("") } });
+  }
+  store.getState().flushStreamingChunks();
 }
 if (params.has("stream-playback")) {
   window.addEventListener("fixture-stream-chunk", (event) => {
@@ -457,6 +495,34 @@ export function RightPanelFixture() {
     for (const header of projectHeaders) workbench.register("headers", header);
   }
   workbench.panels.getState().tool(path, "files");
+  // 性能门禁用真实文稿服务，只替换 Desktop 原生打开入口。
+  const editorUrl = (window as Window & { dividerEditorUrl?: string })
+    .dividerEditorUrl;
+  if (editorUrl && params.has("presentation")) {
+    const host: PresentationHost = {
+      open: () =>
+        Promise.resolve({
+          url: editorUrl,
+          lease: new URL(editorUrl).searchParams.get("editor")!,
+          readOnly: false,
+        }),
+      release: () => Promise.resolve(),
+      readClipboardText: () => Promise.resolve(""),
+      chooseCopyPath: () => Promise.resolve(null),
+    };
+    workbench.register("panels", {
+      id: "presentation",
+      View: () => (
+        <PresentationEditor
+          host={host}
+          path="divider.pptx"
+          isActive
+          append={() => false}
+        />
+      ),
+    });
+    workbench.panels.getState().resize(path, 0.65);
+  }
   if (params.has("presentation"))
     workbench.panels.getState().openTab(path, { id: "presentation-fixture", kind: "presentation" });
   const isPeekPanel = params.has("peek-panel");

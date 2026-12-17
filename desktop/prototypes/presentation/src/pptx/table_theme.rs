@@ -299,6 +299,29 @@ impl SlideTheme {
             Ok(Some(Document::parse(&self.styles)?))
         }
     }
+    // tblBg 位于单元格下方。即使 wholeTbl 指定 noFill，也应保留跨格的主题底色。
+    pub(super) fn table_background(
+        &self,
+        props: Option<Node<'_, '_>>,
+        style: Option<Node<'_, '_>>,
+        matrix: Option<Node<'_, '_>>,
+    ) -> Option<Paint> {
+        if let Some(fill) = props.and_then(geometry::paint_node) {
+            return geometry::read_paint(Some(fill), self, None, true).ok();
+        }
+        let background = style?.children().find(|n| n.has_tag_name("tblBg"))?;
+        if let Some(fill) = background.children().find(|n| n.has_tag_name("fill"))
+            .and_then(geometry::paint_node)
+        {
+            return geometry::read_paint(Some(fill), self, None, true).ok();
+        }
+        let reference = background.children().find(|n| n.has_tag_name("fillRef"))?;
+        match geometry::matrix_style(matrix, Some(reference), "fillStyleLst") {
+            Ok(Some(fill)) => geometry::read_paint(Some(fill), self, Some(reference), true).ok(),
+            Ok(None) => None,
+            Err(_) => self.paint(reference, None).ok(),
+        }
+    }
     pub fn format(&self) -> Result<Option<Document<'_>>> {
         if self.matrix.is_empty() {
             Ok(None)

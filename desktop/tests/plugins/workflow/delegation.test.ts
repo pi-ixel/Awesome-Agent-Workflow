@@ -99,7 +99,7 @@ it("继续别的项目里的运行；记录删掉后说明原因", async () => {
   let runs = [{ runId: "r1", project: "D:/other" }];
   const made = delegationWith({ resume, runsAcrossProjects: () => Promise.resolve(runs as never) });
   await made.delegate.resume("D:/other", "r1");
-  expect(resume).toHaveBeenCalledWith("r1", "D:/other");
+  expect(resume).toHaveBeenCalledWith("r1", { project: "D:/other" });
   runs = [];
   await expect(made.delegate.resume("D:/other", "r1")).rejects.toThrow("已经删除");
   expect(made.delegate.statusOf("r1")?.kind).toBe("gone");

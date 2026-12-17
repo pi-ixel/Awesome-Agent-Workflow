@@ -14,6 +14,7 @@ import {
   switchAgentFixture,
 } from "../../helpers/settingsPageFixture.tsx";
 
+// 首个用例在注册适配器后冷启动工作台，预留与接入方式测试相同的初始化时间。
 it("renders another registered adapter's executable editor without ICode keys", async ({
   onTestFinished,
 }) => {
@@ -60,7 +61,7 @@ it("renders another registered adapter's executable editor without ICode keys", 
   } finally {
     registry.splice(registry.indexOf(adapter), 1);
   }
-});
+}, 30_000);
 
 describe("SettingsPage（侧边 Tab 版）", () => {
   beforeEach(({ onTestFinished }) => setupSettingsRuntime(onTestFinished));
@@ -69,17 +70,20 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     const switching = switchAgentFixture;
     const original = switching.getMockImplementation()!;
     let fail!: (error: Error) => void;
-    const first = new Promise<void>((_, reject) => {
-      fail = reject;
-    });
-    switching.mockImplementationOnce(() => first);
+    switching.mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          fail = reject;
+        }),
+    );
     try {
       await renderSettingsPage();
       await openTab("Agent");
       await userEvent.click(
-        within(screen.getByLabelText("agent-CodeAgent")).getByRole("button", {
-          name: /CodeAgent.*内置/,
-        }),
+        within(screen.getByLabelText("agent-CodeAgent · ACP")).getByRole(
+          "button",
+          { name: /CodeAgent.*内置/ },
+        ),
       );
       await userEvent.click(screen.getByRole("button", { name: "确认切换" }));
       expect(
@@ -105,22 +109,27 @@ describe("SettingsPage（侧边 Tab 版）", () => {
       expect(screen.queryByText("stale failure")).not.toBeInTheDocument();
       expect(agentService.configuration.getState().activeAgentId).toBe("chrys");
     } finally {
-      fail(new Error("settled"));
+      fail?.(new Error("settled"));
       switching.mockImplementation(original);
     }
   });
 
-  it("CodeAgent 内置行可选择并保存自己的可执行路径", async () => {
+  it("选择默认 ACP 行只需确认，两个 CodeAgent 行的路径可分别编辑", async () => {
+    const check = vi.spyOn(agentService, "testConnection");
     await renderSettingsPage();
     await openTab("Agent");
-    const row = screen.getByLabelText("agent-CodeAgent");
+    const row = screen.getByLabelText("agent-CodeAgent · ACP");
     await userEvent.click(
       within(row).getByRole("button", { name: /CodeAgent.*内置/ }),
     );
     expect(agentService.configuration.getState().activeAgentId).toBe("chrys");
-    const confirmation = screen.getByRole("dialog", { name: "切换 Agent 确认" });
-    expect(confirmation).toHaveTextContent("当前任务将停止");
-    expect(within(confirmation).getByRole("button", { name: "取消" })).toHaveFocus();
+    const confirmation = screen.getByRole("dialog", {
+      name: "切换 Agent 确认",
+    });
+    expect(confirmation).toHaveTextContent("运行中的任务会阻止切换");
+    expect(
+      within(confirmation).getByRole("button", { name: "取消" }),
+    ).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     expect(confirmation).not.toBeInTheDocument();
     expect(agentService.configuration.getState().activeAgentId).toBe("chrys");
@@ -128,17 +137,38 @@ describe("SettingsPage（侧边 Tab 版）", () => {
       within(row).getByRole("button", { name: /CodeAgent.*内置/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "确认切换" }));
+    expect(check).not.toHaveBeenCalled();
     expect(agentService.configuration.getState().activeAgentId).toBe(
       "codeagent",
     );
+    expect(within(row).getByText("当前使用")).toBeVisible();
     await userEvent.click(
-      within(row).getByRole("button", { name: "编辑 CodeAgent" }),
+      within(row).getByRole("button", { name: "编辑 CodeAgent · ACP" }),
     );
-    const input = screen.getByLabelText("CodeAgent 路径");
+    const input = within(row).getByLabelText("CodeAgent ACP 路径");
     await userEvent.type(input, "X:/CodeAgent/codeagent.cmd");
-    expect(agentService.executableConfiguration("codeagent")?.value).toBe(
-      "X:/CodeAgent/codeagent.cmd",
+    expect(within(row).getByText("路径待应用")).toBeVisible();
+    const sdk = within(screen.getByLabelText("agent-CodeAgent · SDK"));
+    await userEvent.click(
+      sdk.getByRole("button", { name: "编辑 CodeAgent · SDK" }),
     );
+    const sdkInput = sdk.getByLabelText("CodeAgent SDK 路径");
+    expect(sdkInput).toHaveValue("");
+    await userEvent.type(sdkInput, "Y:/SDK/codeagent.exe");
+    expect(
+      agentService.executableConfiguration("codeagent", "sdk"),
+    ).toMatchObject({
+      value: "Y:/SDK/codeagent.exe",
+      appliedValue: "",
+    });
+    expect(
+      agentService.executableConfiguration("codeagent", "acp"),
+    ).toMatchObject({
+      value: "X:/CodeAgent/codeagent.cmd",
+      appliedValue: "",
+    });
+    expect(agentService.configuration.getState().codeagentRuntime).toBe("acp");
+    expect(sdk.queryByText("当前使用")).not.toBeInTheDocument();
   });
 
   it("CodeAgent 扫描结果只展示，用户采纳后才保存路径，清空后保留 PATH 模式", async () => {
@@ -152,27 +182,29 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     });
     await renderSettingsPage();
     await openTab("Agent");
-    const row = screen.getByLabelText("agent-CodeAgent");
+    const row = screen.getByLabelText("agent-CodeAgent · ACP");
     await userEvent.click(
       within(row).getByRole("button", { name: /CodeAgent.*内置/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "确认切换" }));
     await userEvent.click(
-      within(row).getByRole("button", { name: "编辑 CodeAgent" }),
+      within(row).getByRole("button", { name: "编辑 CodeAgent · ACP" }),
     );
     expect(
       await within(row).findByText("检测到：G:/Code AgentCLI/codeagent.cmd"),
     ).toBeVisible();
-    const input = screen.getByLabelText("CodeAgent 路径");
+    const input = within(row).getByLabelText("CodeAgent ACP 路径");
     expect(input).toHaveValue("");
-    expect(agentService.executableConfiguration("codeagent")?.value).toBe("");
+    expect(
+      agentService.executableConfiguration("codeagent", "acp")?.value,
+    ).toBe("");
     await userEvent.click(
       within(row).getByRole("button", { name: "使用检测路径" }),
     );
     expect(input).toHaveValue("G:/Code AgentCLI/codeagent.cmd");
-    expect(agentService.executableConfiguration("codeagent")?.value).toBe(
-      "G:/Code AgentCLI/codeagent.cmd",
-    );
+    expect(
+      agentService.executableConfiguration("codeagent", "acp")?.value,
+    ).toBe("G:/Code AgentCLI/codeagent.cmd");
     await userEvent.clear(input);
     await userEvent.click(
       within(row).getByRole("button", { name: "重新检测路径" }),
@@ -240,7 +272,9 @@ describe("SettingsPage（侧边 Tab 版）", () => {
     await userEvent.click(screen.getByText("高级配置"));
     expect(args).toBeVisible();
     await userEvent.type(args, "acp");
-    const customAnswers = screen.getByRole("switch", { name: "支持自定义回答" });
+    const customAnswers = screen.getByRole("switch", {
+      name: "支持自定义回答",
+    });
     expect(customAnswers).not.toBeChecked();
     await userEvent.click(customAnswers);
     await userEvent.click(screen.getByText("高级配置"));
@@ -259,8 +293,9 @@ describe("SettingsPage（侧边 Tab 版）", () => {
       "acp",
     ]);
     expect(agentService.configuration.getState().agents).toHaveLength(1);
-    expect(agentService.configuration.getState().agents[0]?.supportsCustomAnswers)
-      .toBe(true);
+    expect(
+      agentService.configuration.getState().agents[0]?.supportsCustomAnswers,
+    ).toBe(true);
 
     // 点行切到自定义项再删除：回落内置 iCode
     await userEvent.click(

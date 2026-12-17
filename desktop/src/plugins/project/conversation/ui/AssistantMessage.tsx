@@ -1,5 +1,5 @@
 import { replyForkPoint, type AssistantMessageItem } from "../types.ts";
-import type { TurnUsageDetails } from "../turnUsage.ts";
+import type { UsageBadgeData } from "../turnUsage.ts";
 import { TurnUsageBadge } from "./TurnUsageBadge.tsx";
 import { describeUnknownError } from "../../../../shared/errors.ts";
 import { insidePath, workspaceTargetPath } from "../../../../shared/panelPaths.ts";
@@ -35,7 +35,7 @@ function AssistantMessageBase({
   readonly item: AssistantMessageItem;
   /** 动作行（复制 + 落笔时间）只属于轮次最终回答。 */
   readonly showActions?: boolean;
-  readonly usage?: TurnUsageDetails | null;
+  readonly usage?: UsageBadgeData | null;
 }) {
   const item = useStreamingItem(layoutItem);
   const { assetUrl, fileReferences, openPath, canOpenUrl, createReferenceInspector } = useContext(ConversationDocumentContext) ?? {};
@@ -50,6 +50,16 @@ function AssistantMessageBase({
       showActions &&
       state.isBound &&
       replyForkPoint(state, layoutItem) !== undefined,
+  );
+  const isCursorMissing = useSessionValue(
+    (state) =>
+      showActions &&
+      state.isBound &&
+      state.supportsFork &&
+      state.supportsForkCursor &&
+      state.requiresReplyCursor &&
+      !layoutItem.isStreaming &&
+      !canForkReply,
   );
   const isForkBusy = useSessionValue(
     (state) => state.isAgentRunning || state.isAwaitingUser,
@@ -126,13 +136,17 @@ function AssistantMessageBase({
             tone="muted"
             icon={<CopyIcon className="ui-icon-15" strokeWidth={1.8} />}
           />
-          {project && agentKey && sessionId && canForkReply && (
+          {project && agentKey && sessionId && (canForkReply || isCursorMissing) && (
             <IconButton
               aria-label={sessionForkLabel}
               data-hint={
-                isForkBusy ? "会话运行中，结束后可分支" : sessionForkLabel
+                isForkBusy
+                  ? "会话运行中，结束后可分支"
+                  : isCursorMissing
+                    ? "无法定位已完成的回复，请刷新历史后重试"
+                    : sessionForkLabel
               }
-              disabled={isForkBusy}
+              disabled={isForkBusy || isCursorMissing}
               iconSize="compact"
               onClick={() =>
                 setConfirmFork({

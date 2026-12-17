@@ -4,24 +4,27 @@ const { availableParallelism } = require("node:os");
 const { setTimeout: wait } = require("node:timers/promises");
 const { expect } = require("@playwright/test");
 
-async function verifyPaneResize({ main, browser, iframe, editor, project, desktopPid }) {
+async function verifyPaneResize({ main, browser, iframe, editor, project, desktopPid, pane, withFeed }) {
   await main.setViewportSize({ width: 1716, height: 890 });
-  const divider = main.getByRole("separator", { name: "调整右栏宽度" });
+  const slides = pane === "presentation";
+  const leftDrag = pane === "left";
+  const divider = main.getByRole("separator", { name: leftDrag ? "调整左栏宽度" : "调整右栏宽度" });
   const conversation = main.locator("[data-workbench-conversation]");
   await expect(divider).toBeVisible();
-  await divider.evaluate((node, key) => {
-    const width = node.closest("[data-panel-dragging]").getBoundingClientRect().width;
-    globalThis.optimizationFixture.workbench.panels.getState().resize(key, 1000 / width);
-  }, project);
-  const canvas = editor.locator("#canvas .sheet");
+  await conversation.evaluate((node, { project, pixels }) => {
+    const width = node.parentElement.getBoundingClientRect().width;
+    globalThis.optimizationFixture.workbench.panels.getState().resize(project, pixels / width);
+  }, { project, pixels: leftDrag ? 530 : 1000 });
+  const canvas = slides ? editor.locator("#canvas .sheet") :
+    main.locator(leftDrag ? "#workbench-sidebar" : '[data-edge-drawer="right"]');
   await expect(canvas).toBeVisible();
-  const source = await iframe.getAttribute("src");
-  if (await editor.locator("#inspector").isHidden()) {
+  const source = slides && await iframe.getAttribute("src");
+  if (slides && await editor.locator("#inspector").isHidden()) {
     await editor.locator('button[data-tools="viewTools"]').click();
     await editor.locator("#toggleInspector").click();
     await editor.locator('button[data-tools="startTools"]').click();
   }
-  await expect(editor.locator("#inspector")).toBeVisible();
+  if (slides) await expect(editor.locator("#inspector")).toBeVisible();
   const cdp = await browser.newBrowserCDPSession();
   const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
   await cdp.detach();
@@ -41,15 +44,14 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
   } while (types.size !== previousSize);
   const ids = [...types.keys()];
   const command = `
-    $processes = foreach ($processId in ${ids.join(",")}) {
-      try { [Diagnostics.Process]::GetProcessById($processId) } catch {}
-    }
+    $ids = @(${ids.join(",")})
     while ($true) {
-      $values = foreach ($process in $processes) {
+      # 使用同一份进程快照，避免逐个 Refresh 在高负载下反复枚举系统进程。
+      $values = foreach ($process in [Diagnostics.Process]::GetProcesses()) {
         try {
-          $process.Refresh()
+          if ($process.Id -notin $ids) { continue }
           "$($process.Id),$($process.TotalProcessorTime.TotalMilliseconds),$($process.PrivateMemorySize64)"
-        } catch {}
+        } catch {} finally { $process.Dispose() }
       }
       [Console]::WriteLine(([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds().ToString() + "|" + ($values -join "|")))
       [Threading.Thread]::Sleep(75)
@@ -84,7 +86,18 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
     const ranges = [];
     for (let round = 0; round < 3; round += 1) {
       const conversationTravel = await conversation.evaluateHandle((pane) => {
-        const sample = { minWidth: Infinity, maxWidth: 0, frames: [], active: true };
+        const sample = { minWidth: Infinity, maxWidth: 0, frames: [], active: true, widths: new Set(), heights: new Set() };
+        sample.text = new ResizeObserver(([entry]) => {
+          sample.widths.add(entry.contentRect.width);
+          sample.heights.add(entry.contentRect.height);
+        });
+        // 多轮对话的首条回复可能在屏幕外。检查用户正在看的回复，不能用离屏占位高度代替换行。
+        const viewport = pane.querySelector("[data-session-messages]")?.getBoundingClientRect();
+        const message = Array.from(pane.querySelectorAll('[data-item-kind="assistant"]')).reverse().find(node => {
+          const box = node.getBoundingClientRect();
+          return viewport && box.bottom > viewport.top && box.top < viewport.bottom;
+        });
+        if (message) sample.text.observe(message);
         sample.observer = new ResizeObserver(([entry]) => {
           sample.minWidth = Math.min(sample.minWidth, entry.contentRect.width);
           sample.maxWidth = Math.max(sample.maxWidth, entry.contentRect.width);
@@ -97,23 +110,22 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
         requestAnimationFrame(tick);
         return sample;
       });
-      await canvas.evaluate(() => {
+      await canvas.evaluate((node, slides) => {
         const sample = { frames: [], active: true, minWidth: Infinity, maxWidth: 0 };
         window.dragPerf = sample;
         sample.observer = new ResizeObserver(([entry]) => {
-          // 外层视口固定时，行程按编辑器已应用的面板宽度记录。
-          if (!document.documentElement.style.getPropertyValue("--pane-width")) return;
+          // 编辑器根元素与真实面板同宽，直接测量视口行程。
           const { width } = entry.contentRect;
           sample.minWidth = Math.min(sample.minWidth, width);
           sample.maxWidth = Math.max(sample.maxWidth, width);
         });
-        sample.observer.observe(document.documentElement);
+        sample.observer.observe(slides ? document.documentElement : node);
         const tick = (time) => {
           sample.frames.push(performance.timeOrigin + time);
           if (sample.active) requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
-      });
+      }, slides);
       await input.send("Input.dispatchMouseEvent", {
         type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1, force: 0.5,
       });
@@ -140,7 +152,8 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
       const left = await conversationTravel.evaluate((sample) => {
         sample.active = false;
         sample.observer.disconnect();
-        return { widthTravel: sample.maxWidth - sample.minWidth, frames: sample.frames };
+        sample.text.disconnect();
+        return { widthTravel: sample.maxWidth - sample.minWidth, frames: sample.frames, widths: sample.widths.size, heights: sample.heights.size };
       });
       await conversationTravel.dispose();
       const { frames, minWidth, maxWidth } = await canvas.evaluate(() => {
@@ -150,12 +163,14 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
         return { frames: sample.frames, minWidth: sample.minWidth, maxWidth: sample.maxWidth };
       });
       const widthTravel = maxWidth - minWidth;
-      assert.ok(widthTravel >= 380, `分隔线未达到预定的拖动范围：${minWidth}–${maxWidth}px`);
-      assert.ok(Math.abs(left.widthTravel - widthTravel) <= 14,
-        `拖动时信息流和右栏的实时宽度行程不一致：${left.widthTravel}px / ${widthTravel}px`);
-      ranges.push({ start, end, frames, widthTravel, left });
+      // 旧版普通右栏仅移动参考线，也要先输出资源读数，再判定交互失败。
+      const live = widthTravel >= 380 && Math.abs(left.widthTravel - widthTravel) <= 14 &&
+        (!withFeed || (left.widths >= 10 && left.heights >= 2));
+      ranges.push({ start, end, frames, widthTravel, left, live });
       await wait(300);
     }
+    // 保留回落曲线，不把轮次间尚未回收的分配当作新基线，也不触发强制 GC。
+    await wait(2700);
     const sum = (sample, index) => sample.processes.reduce((total, row) => total + row[index], 0);
     const between = (start, end) => samples.filter(({ time }) => time >= start && time <= end);
     const cpu = (window) => {
@@ -168,7 +183,9 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
     assert.ok(idle.length >= 10, "静止基线采样不足");
     const idleCpu = cpu(idle);
     const idleBytes = median(idle.map((sample) => sum(sample, 2)));
-    assert.equal(await iframe.getAttribute("src"), source);
+    const after = between(ranges.at(-1).end + 2400, Date.now());
+    assert.ok(after.length >= 3, "松手后内存采样不足");
+    if (slides) assert.equal(await iframe.getAttribute("src"), source);
     const measureFrames = (frames, start, end) => {
       const during = frames.filter((time) => time > start && time < end);
       const stamps = [start, ...during, end];
@@ -183,7 +200,8 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
     return {
       idleCpu,
       idlePrivateMiB: mib(idleBytes),
-      rounds: ranges.map(({ start, end, frames, widthTravel, left }) => {
+      afterPrivateDeltaMiB: mib(median(after.map((sample) => sum(sample, 2))) - idleBytes),
+      rounds: ranges.map(({ start, end, frames, widthTravel, left, live }) => {
         const points = between(start, end);
         assert.ok(points.length >= 10, `系统资源采样不足：${points.length} 个采样点`);
         const peak = points.reduce((a, b) => sum(a, 2) >= sum(b, 2) ? a : b);
@@ -194,12 +212,15 @@ async function verifyPaneResize({ main, browser, iframe, editor, project, deskto
         const peakPrivateDeltaMiB = Math.max(0, mib(sum(peak, 2) - idleBytes));
         return {
           seconds: (end - start) / 1000,
+          live, messageWidths: left.widths, messageHeights: left.heights,
           widthTravel,
           leftWidthTravel: left.widthTravel,
           leftPane,
           rightPane,
           cpuDeltaPoints,
           peakPrivateDeltaMiB,
+          peakPrivateMiB: mib(sum(peak, 2)),
+          endPrivateDeltaMiB: mib(sum(points.at(-1), 2) - idleBytes),
           budget: {
             frames: [leftPane, rightPane].every((pane) => pane.within20Percent >= 95 && pane.maxMs < 50),
             cpu: cpuDeltaPoints < 5,

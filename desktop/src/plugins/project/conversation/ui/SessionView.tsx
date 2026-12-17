@@ -1,3 +1,4 @@
+import { containOffscreenReplies, readVisibleMessageAnchor, readingAdjustment } from "./conversationResize.ts";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
 import type { SessionHandoff, SessionItem } from "../types.ts";
 import type { SkillsService } from "../../../skills/service.ts";
@@ -31,7 +32,7 @@ import { useRegisteredSnapshot } from "../../../../shared/state/useRegisteredSna
 import { useWindowDisplayed } from "../../../workbench/service.ts";
 import type { ProjectService, ProjectWorkspace } from "../../service.ts";
 import { useSessionCommands } from "./useSessionCommands.ts";
-import type { ContentBlock } from "../../../../contracts/acp/protocol.ts";
+import type { ContentBlock } from "../../../../contracts/agent/session.ts";
 import { ElicitationDock } from "../../interactions/ui/ElicitationModal.tsx";
 import { ArchiveNotice } from "../../ui/ArchiveNotice.tsx";
 import { ReconnectButton } from "./ReconnectButton.tsx";
@@ -374,15 +375,6 @@ function DraftPromptChips({
       ))}
     </div>
   );
-}
-
-function readVisibleMessageAnchor(scroll: HTMLElement) {
-  const top = scroll.getBoundingClientRect().top;
-  for (const item of scroll.querySelectorAll<HTMLElement>("[data-item-id]")) {
-    const rect = item.getBoundingClientRect();
-    if (rect.bottom > top && rect.height > 0) return { item, offset: top - rect.top };
-  }
-  return null;
 }
 
 export function SessionView({
@@ -1010,9 +1002,24 @@ export function SessionView({
 
   useLayoutEffect(() => {
     const element = scrollRef.current;
+    // 按住分隔线后，之前滚轮的惯性标志不再代表新的滚动输入。
+    if (columnResizing) clearUserScrollIntent();
+    const previous = resizeAnchorRef.current;
+    // pointerup 可能比最后一帧更早到达，先按最终宽度校正阅读点。
+    if (!columnResizing && previous && element?.contains(previous.item) &&
+        !followingRef.current && !navigationPausedRef.current) {
+      const adjustment = readingAdjustment(element, previous);
+      if (Math.abs(adjustment) >= 1) {
+        markLayoutScrollGuard();
+        markProgrammaticScroll();
+        element.scrollTop += adjustment;
+        lastObservedScrollTopRef.current = element.scrollTop;
+      }
+    }
     resizeAnchorRef.current = columnResizing && element && !followingRef.current &&
       !navigationPausedRef.current ? readVisibleMessageAnchor(element) : null;
-  }, [columnResizing, scope]);
+    if (columnResizing && element) return containOffscreenReplies(element);
+  }, [columnResizing, scope, markLayoutScrollGuard, markProgrammaticScroll, clearUserScrollIntent]);
 
   // 在同一次布局通知内先校正滚动位置，再刷新提问刻度。
   useLayoutEffect(() => {
@@ -1027,17 +1034,16 @@ export function SessionView({
       const resized = width !== lastWidth;
       lastWidth = width;
       const changed = resized || viewport !== layout?.viewport || height !== layout.height;
-      if (!changed) return;
+      if (!changed && !resizeAnchorRef.current) return;
       lastAnchorLayoutRef.current = { viewport, height };
       const userScrolling = getActiveUserScrollIntent() === "awayFromBottom";
-      const anchor = resized && !navigationPausedRef.current ? resizeAnchorRef.current : null;
+      // 流式追加也可能改变前面轮次的操作区高度，宽度没变时同样要补偿。
+      const anchor = !navigationPausedRef.current ? resizeAnchorRef.current : null;
       let top = element.scrollTop;
       if (!userScrolling && followingRef.current) {
         top = height - viewport;
       } else if (anchor && element.contains(anchor.item)) {
-        const rect = anchor.item.getBoundingClientRect();
-        top += rect.top - element.getBoundingClientRect().top +
-          Math.min(anchor.offset, Math.max(0, rect.height - 1));
+        top += readingAdjustment(element, anchor);
       }
       top = Math.max(0, Math.min(top, height - viewport));
       if (Math.abs(element.scrollTop - top) >= 1) {
@@ -1075,10 +1081,8 @@ export function SessionView({
       markProgrammaticScroll();
       viewport.scrollTop = viewport.scrollHeight;
     } else if (anchor && viewport.contains(anchor.item)) {
-      const rect = anchor.item.getBoundingClientRect();
       markProgrammaticScroll();
-      viewport.scrollTop += rect.top - viewport.getBoundingClientRect().top +
-        Math.min(anchor.offset, Math.max(0, rect.height - 1));
+      viewport.scrollTop += readingAdjustment(viewport, anchor);
     }
     lastObservedScrollTopRef.current = viewport.scrollTop;
   }, [scope, markLayoutScrollGuard, markProgrammaticScroll]);
@@ -1149,7 +1153,7 @@ export function SessionView({
     if (panelScroll?.viewport === element) {
       panelScroll.anchor = followingRef.current ? null : readVisibleMessageAnchor(element);
     }
-    if (columnResizing && scrollSource === "user")
+    if (columnResizing && !programmaticScroll && scrollSource === "user")
       resizeAnchorRef.current = followingRef.current ? null : readVisibleMessageAnchor(element);
     if (
       prependAnchorRef.current === null &&
@@ -1723,7 +1727,7 @@ export function SessionView({
                     state={project?.conversation.expansion}
                   >
                     <ol
-                      className={`mx-auto flex list-none flex-col gap-5 p-0 ${widthClass}`}
+                      className={`conversation-turns mx-auto flow-root list-none space-y-5 p-0 ${widthClass}`}
                     >
                       {mountedTurns.map((turn) => (
                         <li key={turn.id}>

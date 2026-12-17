@@ -60,6 +60,14 @@ export async function verifyRecovery({ evaluate, waitFor, workspace, absent }) {
             "window.__TAURI_INTERNALS__.invoke('storage_location_read').catch(String)",
           ),
           fixture: await fs.readdir(root),
+          pending: await fs.readdir(journal).catch(() => []),
+          recovery: await evaluate(`(() => {
+            const state = window.__aawSessionStore?.getState();
+            return state && {
+              sessionId: state.activeSessionId, recovery: state.recovery,
+              cacheError: state.cacheSaveError, connecting: state.isConnecting
+            };
+          })()`),
         }),
         { cause: error },
       );
@@ -130,8 +138,21 @@ export async function verifyRecovery({ evaluate, waitFor, workspace, absent }) {
   await evaluate(
     `[...document.querySelectorAll('button')].find(b=>b.textContent==="进入工作台").click()`,
   );
-  const row = `[...document.querySelectorAll('button,[role="button"]')].find(b=>b.textContent.trim()==="会话")`;
-  await check("保留的会话出现在项目侧栏", () => evaluate(`Boolean(${row})`));
+  // 邻居会话也可能使用默认标题，必须按项目和原 ID 核验，避免误点另一条。
+  const selection = JSON.stringify([projectKey(workspace), id]);
+  const row = `[...document.querySelectorAll("li[data-selection-key]")]
+    .find(el => el.dataset.selectionKey === ${JSON.stringify(selection)})
+    ?.querySelector('button,[role="button"]')`;
+  // 未激活的项目初始折叠，首次进入和刷新后都要先展开，再检查保留的原会话。
+  const revealSession = () =>
+    evaluate(`(() => {
+      if (window.__oldRecoveryPage) return false;
+      const project = [...document.querySelectorAll('[aria-expanded]')]
+        .find(el => el.textContent.trim() === ${JSON.stringify(path.basename(workspace))});
+      if (project?.getAttribute("aria-expanded") === "false") project.click();
+      return Boolean(${row});
+    })()`);
+  await check("保留的会话出现在项目侧栏", revealSession);
   await assert.rejects(fs.access(receipts), { code: "ENOENT" });
   await evaluate(`(${row}).click()`);
   await check("Agent 接收首次恢复请求", async () => {
@@ -141,6 +162,10 @@ export async function verifyRecovery({ evaluate, waitFor, workspace, absent }) {
       if (e.code === "ENOENT") return false;
       throw e;
     }
+  });
+  assert.deepEqual(JSON.parse((await fs.readFile(receipts, "utf8")).trim()), {
+    method: "session/load",
+    sessionId: id,
   });
   if (absent) {
     await check(
@@ -167,7 +192,7 @@ export async function verifyRecovery({ evaluate, waitFor, workspace, absent }) {
     "window.__oldRecoveryPage=true;setTimeout(()=>location.reload(),0);true",
   );
   await check("重新加载工作台仍保留会话", () =>
-    evaluate(`!window.__oldRecoveryPage && Boolean(${row})`).catch(() => false),
+    revealSession().catch(() => false),
   );
   assert.equal(
     (await fs.readFile(receipts, "utf8")).trimEnd().split("\n").length,
@@ -177,7 +202,7 @@ export async function verifyRecovery({ evaluate, waitFor, workspace, absent }) {
   await check("ACP 原始消息出现在信息流", () =>
     evaluate('document.body.innerText.includes("从 Agent 原始历史恢复的消息")'),
   );
-  await waitFor(
+  await check(
     "恢复日志完成",
     async () => (await fs.readdir(journal)).length === 0,
   );

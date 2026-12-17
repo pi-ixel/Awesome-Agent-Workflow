@@ -106,6 +106,8 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<InspectorPage | undefined>();
   const [confirmStop, setConfirmStop] = useState(false);
+  // 早先的运行没记下所属 Agent：继续前请人确认用当前的。
+  const [confirmAgent, setConfirmAgent] = useState(false);
   // 运行总结（ADR 035）：和画布二选一显示。
   const [showSummary, setShowSummary] = useState(false);
   const [showRequirement, setShowRequirement] = useState(false);
@@ -174,6 +176,7 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
   if (renderedRunId !== runId) {
     setRenderedRunId(runId);
     setDoneDismissed(false);
+    setConfirmAgent(false);
     clearSelection();
   }
 
@@ -253,6 +256,18 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
     } finally {
       setBusy(false);
     }
+  }
+
+  async function resume(useCurrentAgent = false): Promise<void> {
+    setConfirmAgent(false);
+    await commit(async () => {
+      try {
+        await service.resume(runId, useCurrentAgent ? { useCurrentAgent } : undefined);
+      } catch (cause) {
+        if (describeError(cause).code !== "RUN_AGENT_UNCONFIRMED") throw cause;
+        setConfirmAgent(true);
+      }
+    });
   }
 
   function select(site: string, path: string[], phase?: string): void {
@@ -372,7 +387,7 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
           {snapshot?.active && <DangerButton className={dangerSize} onClick={() => setConfirmStop(true)} disabled={confirmStop || stopping}>停止</DangerButton>}
           {snapshot?.unassigned && <span className="text-ink-mute">待关联项目</span>}
           {snapshot?.run && !snapshot.unassigned && !snapshot.active && snapshot.hasLease && <ActionButton type="button" tone="primary" size="compact" onClick={() => void run(() => service.recover(runId, "Desktop：确认服务进程退出后解除占用"))}>检查并解除占用</ActionButton>}
-          {snapshot?.run && !snapshot.unassigned && !snapshot.active && !snapshot.hasLease && snapshot.run.status === "stopped" && withoutAuthorization.length === 0 && <ActionButton type="button" tone="primary" size="compact" disabled={busy} onClick={() => void run(() => service.resume(runId))}>继续运行</ActionButton>}
+          {snapshot?.run && !snapshot.unassigned && !snapshot.active && !snapshot.hasLease && snapshot.run.status === "stopped" && withoutAuthorization.length === 0 && <ActionButton type="button" tone="primary" size="compact" disabled={busy || confirmAgent} onClick={() => void resume()}>继续运行</ActionButton>}
           <MoreMenu entries={[
             ...(onRunAgain && summary?.workflowId && !snapshot?.unassigned ? [{ id: "again", label: "再次运行", onSelect: onRunAgain }] : []),
             ...(onOpenWorkflow && summary?.workflowId ? [{ id: "workflow", label: "查看工作流", onSelect: () => onOpenWorkflow(summary.workflowId) }] : []),
@@ -381,6 +396,7 @@ export function RunView({ service, runId, onRunAgain, onOpenWorkflow, onOpenSess
         </span>
       </div>
       {snapshot?.active && confirmStop && <InlineConfirm className="workflow-stop-confirm" label="确认停止" message="正在执行的节点会被中断，之后可以继续运行或处置。确定停止？" confirmLabel="停止" getReturnFocus={() => stopButton.current} onConfirm={() => { setConfirmStop(false); void run(() => service.stop(runId)); }} onCancel={() => setConfirmStop(false)} />}
+      {!snapshot?.active && confirmAgent && <InlineConfirm tone="neutral" label="确认 Agent" message="这次运行没有记下用的是哪个 Agent。用当前选中的 Agent 继续？如果当时用的是另一个，请先切换过去。" confirmLabel="继续运行" onConfirm={() => void resume(true)} onCancel={() => setConfirmAgent(false)} />}
       <div className="workflow-head-row workflow-run-meta">
         {snapshot?.run && <StatusWord state={runState} waiting={awaiting !== undefined} label={runWord} />}
         {stages.length > 0 && <span className="workflow-progress" aria-label={`阶段进度 ${stages.filter((s) => isSettled(s.state)).length}/${stages.length}`}>

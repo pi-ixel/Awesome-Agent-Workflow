@@ -1,3 +1,4 @@
+/* global state */
 const assert = require("node:assert/strict");
 const { spawn, execFile, execFileSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
@@ -11,7 +12,7 @@ const { chromium } = require("playwright");
 
 async function main() {
   const [fixture, executablePath, mode] = process.argv.slice(2);
-  const readOnly = mode === "--read-only";
+  const readOnly = mode === "--read-only" || mode === "--find-read-only";
   assert(fixture, "需要真实 PPTX 样本");
   const exe =
     process.env.AAW_SLIDES_EXE ||
@@ -22,6 +23,8 @@ async function main() {
   const digest = () =>
     createHash("sha256").update(fs.readFileSync(sample)).digest("hex");
   const initial = digest();
+  const historyPerf = mode === "--history-perf" && require("./verify-history-perf.cjs");
+  const history = historyPerf && historyPerf.prepareHistory(fixture, sample, work);
   let editorUrl;
   const openTurn = () => {
     const endpoint = new URL(editorUrl);
@@ -30,16 +33,27 @@ async function main() {
     fs.writeFileSync(file, JSON.stringify({ addr: endpoint.host, token }));
     return { file, token, release: () => fs.rmSync(file, { force: true }) };
   };
+  // 性能宿主沿用 Desktop 的界面字体和文件入口，文稿服务与编辑器仍只在点击后加载。
+  const fileEntry = historyPerf ? `<style>
+      body, textarea, button { font: 14px "Segoe UI", "Microsoft YaHei", sans-serif; }
+      header { display: flex; gap: 8px; align-items: center; }
+      strong { font-weight: 600; }
+    </style>
+    <header><strong>AAW 项目文件</strong><span>汇报文稿.pptx</span><button id="open">打开演示文稿</button></header>` : "";
   const host = http.createServer((req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(`<textarea id="composer"></textarea>
-      <iframe width="1280" height="800" sandbox="allow-scripts allow-same-origin${readOnly ? "" : " allow-forms allow-modals"}" src="${editorUrl}"></iframe>
+      ${fileEntry}
+      <iframe width="1280" height="800" sandbox="allow-scripts allow-same-origin${readOnly ? "" : " allow-forms allow-modals"}" src="${editorUrl ?? "about:blank"}"></iframe>
       <script>
         const iframe = document.querySelector('iframe');
         window.dirtyStatuses = [];
         window.clipboardFixture = "粘贴回归";
-        const origin = new URL(iframe.src).origin;
+        document.getElementById('open')?.addEventListener('click', () => {
+          window.clickedAt = performance.timeOrigin + performance.now();
+        }, {once: true});
         addEventListener('message', (event) => {
+          const origin = new URL(iframe.src).origin;
           if (event.source !== iframe.contentWindow || event.origin !== origin) return;
           if (event.data?.kind === 'aaw:presentation:dirty') window.dirtyStatuses.push(event.data.dirty);
           if (event.data?.kind === 'aaw:presentation:clipboard') {
@@ -56,10 +70,33 @@ async function main() {
         });
       </script>`);
   });
-  host.listen(0, "127.0.0.1");
-  await once(host, "listening");
-  const origin = `http://127.0.0.1:${host.address().port}`;
+  const stability = mode === "--divider-stability";
+  const vite = stability ? await require("./verify-divider-stability.cjs").startHost(work) : null;
+  if (!vite) {
+    host.listen(0, "127.0.0.1");
+    await once(host, "listening");
+  }
+  const origin = vite
+    ? `http://localhost:${vite.httpServer.address().port}`
+    : `http://127.0.0.1:${host.address().port}`;
   const session = path.join(work, "session.json");
+  // 与 Desktop 一致，先加载宿主。点击前不启动文稿服务、不加载编辑器。
+  const launchBrowser = () => chromium.launch({
+    headless: true,
+    ...(stability ? { args: ["--site-per-process", "--host-resolver-rules=MAP localhost 127.0.0.1"] } : {}),
+    ...(executablePath ? { executablePath } : {}),
+  });
+  let browser = historyPerf ? await launchBrowser() : null;
+  const viewport = { width: 1350, height: 890 };
+  const prepared = historyPerf ? await browser.newPage({ viewport }) : null;
+  let startedAt;
+  if (prepared) {
+    await prepared.addInitScript(historyPerf.observeOpening);
+    await prepared.goto(origin);
+    await prepared.evaluate(() => document.fonts.ready);
+    await prepared.locator("#open").click();
+    startedAt = await prepared.evaluate(() => window.clickedAt);
+  }
   const serviceStartedAt = performance.now();
   const child = spawn(
     exe,
@@ -79,7 +116,6 @@ async function main() {
       env: { ...process.env, LOCALAPPDATA: work },
     },
   );
-  let browser;
   try {
     editorUrl = await Promise.race([
       once(child.stdout, "data").then(([buffer]) => buffer.toString().trim()),
@@ -93,23 +129,43 @@ async function main() {
       editorUrl = url.href;
     }
     const serviceMs = Math.round(performance.now() - serviceStartedAt);
-    browser = await chromium.launch({
-      headless: true,
-      ...(executablePath ? { executablePath } : {}),
-    });
-    const page = await browser.newPage({
-      viewport: { width: 1350, height: 890 },
-    });
+    browser ??= await launchBrowser();
+    const page = prepared ?? await browser.newPage({ viewport });
+    if (stability) {
+      await require("./verify-divider-stability.cjs").verifyStability(page, origin, editorUrl);
+      assert.equal(digest(), initial);
+      return;
+    }
     const requestedMedia = new Set();
+    const openingCommands = [];
     if (mode === "--open-perf") {
       page.on("request", (request) => {
         const pathname = new URL(request.url()).pathname;
         if (pathname.startsWith("/media/")) requestedMedia.add(pathname);
+        if (pathname === "/cmd" && request.method() === "POST")
+          openingCommands.push(request.postDataJSON().op);
       });
     }
     const navigationStartedAt = performance.now();
-    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    if (historyPerf) {
+      await page.evaluate((url) => { document.querySelector("iframe").src = url; }, editorUrl);
+    } else {
+      await page.goto(origin, { waitUntil: "domcontentloaded" });
+    }
     const frame = page.frameLocator("iframe");
+    if (mode === "--divider-perf") {
+      await require("./verify-divider.cjs").verifyDivider(page, frame, editorUrl, path.basename(sample));
+      assert.equal(digest(), initial);
+      return;
+    }
+    if (historyPerf) {
+      const {firstPaintAt, editorReadyAt} = await historyPerf.openingTimes(frame);
+      const firstPaintMs = firstPaintAt - startedAt;
+      const editorReadyMs = editorReadyAt - startedAt;
+      await historyPerf.verifyHistory(frame, history, {serviceMs, firstPaintMs, editorReadyMs});
+      assert.equal(digest(), initial);
+      return;
+    }
     const execute = promisify(execFile);
     const runCli = async (turn, ...args) => {
       const { stdout } = await execute(exe, [...args, "--session", turn.file], {
@@ -131,6 +187,257 @@ async function main() {
       assert.ok(response.ok(), await response.text());
       return response.json();
     };
+    if (mode === "--selection-tools") {
+      await require("./verify-selection-tools.cjs")({frame,page,work,digest,initial,cli});
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
+    if (mode === "--find" || mode === "--find-read-only") {
+      await require("./verify-find-editor.cjs")({frame, page, work, digest, initial, readOnly, human, openTurn, runCli});
+      console.log(JSON.stringify({work, sample, readOnly}));
+      return;
+    }
+    if (mode === "--object-effects") {
+      const timing = await require("./verify-effects.cjs")({frame, page, work, initial, digest, cli});
+      console.log(JSON.stringify({work,sample,timing}));
+      return;
+    }
+    if (mode === "--table-inspector") {
+      await require("./verify-table-inspector.cjs")({frame,page,work,digest,initial});
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
+    if (mode === "--table-gallery") {
+      await require("./verify-table-gallery.cjs")({frame,page,work,digest,initial,fixture,sample});
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
+    if (mode === "--table-panels") {
+      await require("./verify-table-panels.cjs")({frame,page,work,sample,digest,initial,cli});
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
+    if (mode === "--table-interaction") {
+      page.setDefaultTimeout(7000);
+      const cells = frame.locator("#canvas .table-cell");
+      await cells.first().waitFor();
+      const count = await cells.count();
+      const first = cells.nth(count - 6);
+      const next = cells.nth(count - 5);
+      const last = cells.nth(count - 2);
+      await first.click();
+      await first.locator("[data-inline-text]").press("Escape");
+      const outline = frame.locator("[data-table-frame]");
+      assert.equal(await outline.locator("[data-grip]").count(), 8);
+      {
+        // 延长提交窗口，检查松手后每一帧都保持在拖动落点。
+        const edge = await outline.locator('[data-hint="移动表格"]').first().boundingBox();
+        const before = await first.boundingBox();
+        const delayMove = async route => {
+          const op = route.request().postDataJSON();
+          if (op?.edit?.kind === "move") await new Promise(resolve => setTimeout(resolve, 180));
+          await route.continue();
+        };
+        await page.route("**/cmd", delayMove);
+        await page.mouse.move(edge.x+3,edge.y+20);
+        await page.mouse.down();
+        await page.mouse.move(edge.x+23,edge.y+32,{steps:5});
+        const trace = await first.evaluateHandle(node => {
+          const points = [];
+          function sample() {
+            const rect = node.getBoundingClientRect();
+            if (node.isConnected) {
+              points.push([rect.x,rect.y]);
+              requestAnimationFrame(sample);
+            }
+          }
+          sample();
+          return points;
+        });
+        await page.mouse.up();
+        await frame.locator("[data-table-frame][data-whole]").waitFor();
+        await page.unroute("**/cmd", delayMove);
+        const points = await trace.jsonValue();
+        await trace.dispose();
+        assert.ok(points.length >= 2);
+        for (const [x,y] of points) {
+          assert.ok(Math.abs(x-points[0][0])<1 && Math.abs(y-points[0][1])<1, "松手时表格闪回原位");
+        }
+        const after = await first.boundingBox();
+        assert.ok(Math.abs(after.x-before.x-20)<1 && Math.abs(after.y-before.y-12)<1);
+        assert.equal(digest(), initial);
+      }
+      await outline.locator('[data-hint="移动表格"]').first().click({position:{x:3,y:20}});
+      await outline.locator("xpath=self::*[@data-whole]").waitFor();
+      await page.keyboard.press("Delete");
+      await cells.first().waitFor({state:"detached"});
+      await page.keyboard.press("Control+z");
+      await first.waitFor();
+      assert.equal(await cells.count(), count);
+      assert.equal(digest(), initial);
+      await first.click();
+      // 编辑框未输入时，撤销应作用于上一条表格命令。
+      await first.locator("[data-inline-text]").press("Escape");
+      await page.keyboard.press("Shift+ArrowRight");
+      await frame.locator('[data-tools="tableLayoutTools"]').click();
+      await frame.locator("#tableLayoutTools").getByText("合并单元格").click();
+      await cells.nth(count - 1).waitFor({state:"detached"});
+      assert.equal(await cells.count(), count - 1);
+      // 拆分尚未返回就按撤销，必须等待拆分完成后再撤销它。
+      const splitDelay = async route => {
+        if (route.request().postDataJSON()?.edit?.kind === "split")
+          await new Promise(resolve => setTimeout(resolve, 180));
+        await route.continue();
+      };
+      await page.route("**/cmd", splitDelay);
+      const undone = page.waitForResponse(r => r.url().endsWith("/cmd") &&
+        r.request().postDataJSON()?.op === "undo");
+      await frame.locator("#tableLayoutTools").getByText("拆分单元格", {exact:true}).click();
+      await page.keyboard.press("Control+z");
+      assert.ok((await undone).ok());
+      await page.unroute("**/cmd", splitDelay);
+      await cells.nth(count-1).waitFor({state:"detached"});
+      assert.equal(await cells.count(), count - 1);
+      await cells.nth(count-6).click();
+      const inlineCell = cells.nth(count-6).locator("[data-inline-text]");
+      const initialText = await inlineCell.innerText();
+      await page.keyboard.type("X");
+      await page.keyboard.press("Control+z");
+      assert.equal(await inlineCell.innerText(), initialText);
+      assert.equal(await cells.count(), count - 1);
+      await inlineCell.press("Escape");
+      await cells.nth(count-6).click();
+      await inlineCell.press("Control+z");
+      await cells.nth(count-1).waitFor();
+      await page.keyboard.press("Control+y");
+      await cells.nth(count-1).waitFor({state:"detached"});
+      await page.keyboard.press("Control+z");
+      await cells.nth(count-1).waitFor();
+      await first.click();
+      const highlight = frame.locator("#canvas [data-table-selection]");
+      assert.equal(await highlight.isVisible(), false, "文字编辑时隐藏单元格选区");
+      const tableFrame = frame.locator("#canvas [data-table-frame]");
+      const outlines = await tableFrame.evaluate(node =>
+        [...node.querySelectorAll(":scope > div, [data-grip]")].map(part =>
+          getComputedStyle(part).borderTopColor));
+      assert.deepEqual(outlines, Array(12).fill("rgb(55, 136, 246)"));
+      const originalCell = await first.elementHandle();
+      await first.locator("[data-inline-text]").press("Tab");
+      await next.locator("[data-inline-text]").press("Escape");
+      assert.ok(await originalCell.evaluate(n=>n.isConnected), "Tab 换格不得重建画布");
+      const selectedCells = frame.locator("#canvas .table-cell.selected");
+      const checkHighlight = async () => {
+        assert.equal(await highlight.count(), 1);
+        const box = await highlight.boundingBox();
+        const rect = await selectedCells.evaluateAll(nodes=>{
+          const boxes=nodes.map(node=>node.getBoundingClientRect());
+          return [Math.min(...boxes.map(b=>b.left)), Math.min(...boxes.map(b=>b.top)),
+            Math.max(...boxes.map(b=>b.right)), Math.max(...boxes.map(b=>b.bottom))];
+        });
+        const canvasBox=await frame.locator("#canvas").boundingBox();
+        const local=await frame.locator("#canvas").evaluate(n=>n.getBoundingClientRect().toJSON());
+        const x=box.x-canvasBox.x+local.x,y=box.y-canvasBox.y+local.y;
+        assert.ok([x,y,x+box.width,y+box.height].every((v,i)=>Math.abs(v-rect[i])<1), "遮罩必须完整覆盖选区");
+      };
+      await checkHighlight();
+      for (const [key, expected] of [
+        ["Shift+ArrowRight", 2],
+        ["Shift+ArrowDown", 4],
+        ["Shift+ArrowUp", 2],
+        ["Control+a", count],
+      ]) {
+        await page.keyboard.press(key);
+        assert.equal(await selectedCells.count(), expected, key);
+        await checkHighlight();
+      }
+      assert.ok(await originalCell.evaluate(n=>n.isConnected), "扩大选区不得重建画布");
+      await originalCell.dispose();
+      await frame.locator('[data-tools="tableDesignTools"]').click();
+      await frame.locator("#tableDesignTools").getByRole("button", {name:"表格样式",exact:true}).click();
+      const gallery = frame.locator(".table-style-gallery button[data-style-id]");
+      assert.equal(await gallery.count(), 74);
+      await gallery.nth(45).hover();
+      await frame.locator("[data-table-preview]").first().waitFor();
+      assert.equal(await frame.locator("[data-table-preview]").count(), count);
+      await page.keyboard.press("Escape");
+      await frame.locator("[data-table-preview]").first().waitFor({state:"detached"});
+      assert.equal(await frame.locator("[data-table-preview]").count(), 0);
+      assert.equal(digest(), initial);
+      const a = await first.boundingBox(), b = await last.boundingBox();
+      const merged = await cells.first().boundingBox();
+      const dragRange = async (from, to, expected) => {
+        await page.mouse.move(from.x,from.y);
+        await page.mouse.down();
+        await page.mouse.move(to.x,to.y,{steps:8});
+        const preview = await highlight.boundingBox();
+        await page.mouse.up();
+        assert.equal(await selectedCells.count(), expected);
+        assert.equal(await first.evaluate(n=>n.ownerDocument.getSelection().isCollapsed),true);
+        assert.deepEqual(await highlight.boundingBox(),preview,"松手前后选区应一致");
+        await checkHighlight();
+      };
+      await dragRange({x:a.x+2,y:a.y+14},{x:a.x+12,y:a.y+14},3);
+      await dragRange({x:merged.x+15,y:merged.y+2},{x:merged.x+35,y:merged.y+12},5);
+      await dragRange({x:b.x+14,y:b.y+14},{x:merged.x+14,y:merged.y+15},5);
+      await frame.locator("#canvas .sheet").first().click({position:{x:10,y:10}});
+      assert.equal(await highlight.count(),0);
+      assert.equal(await selectedCells.count(),0);
+      await page.mouse.move(a.x+12,a.y+14);
+      await page.mouse.down();
+      await page.mouse.move(b.x+12,b.y+14,{steps:6});
+      await page.mouse.up();
+      assert.equal(await frame.locator("#canvas .table-cell.selected").count(),4);
+      await frame.locator('[data-tools="tableLayoutTools"]').click();
+      await frame.locator("#tableLayoutTools").getByText("合并单元格").waitFor();
+      const pair = a.width + (await next.boundingBox()).width;
+      const resizingCell = await first.elementHandle();
+      await page.mouse.move(a.x+a.width-2,a.y+12);
+      await page.mouse.down();
+      await page.mouse.move(a.x+a.width+18,a.y+12,{steps:4});
+      await page.mouse.up();
+      await resizingCell.waitForElementState("hidden");
+      await resizingCell.dispose();
+      await first.evaluate((node,width)=>new Promise((resolve,reject)=>{
+        const until=performance.now()+4000;
+        const check=()=>{
+          const current=document.querySelector('[data-object-id="'+CSS.escape(node.dataset.objectId)+'"]');
+          if (current?.getBoundingClientRect().width>width+12) resolve();
+          else if(performance.now()>until) reject(Error("列宽未更新"));
+          else requestAnimationFrame(check);
+        };
+        check();
+      }),a.width);
+      assert.ok(Math.abs((await first.boundingBox()).width+(await next.boundingBox()).width-pair)<1);
+      await last.click();
+      await last.locator("[data-inline-text]").evaluate(n=>{
+        const data=new DataTransfer();
+        data.setData("text/html",'<table><tr><td><b>金额</b></td><td>乙</td></tr><tr><td>追加</td><td>确认</td></tr></table>');
+        n.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));
+      });
+      await cells.filter({hasText:"确认"}).last().waitFor();
+      assert.equal(await cells.count(),count+3);
+      assert.equal(digest(),initial);
+      await frame.locator("#save").click();
+      const waitUntil = async (fn) => {
+        for(let i=0;i<100;i++){
+          if(await fn()) return;
+          await page.waitForTimeout(50);
+        }
+        assert.fail("未观察到预期表格状态");
+      };
+      await waitUntil(()=>digest()!==initial);
+      const tablePath="/slide[1]/table[1]";
+      const before=await cli("get",tablePath);
+      await cli("table-edit",tablePath,"--expect-version",String(before.structure_version),
+        "--edit",JSON.stringify({kind:"batch",edits:[{kind:"move",dx:12700,dy:12700},
+          {kind:"paste",row:4,col:3,values:[["CLI确认"]]}]}));
+      await cells.filter({hasText:"CLI确认"}).waitFor();
+      const after=await cli("get",tablePath);
+      assert.equal(after.rows[3][2].text,"CLI确认");
+      assert.ok(after.structure_version>before.structure_version);
+      console.log(JSON.stringify({work,sample}));
+      return;
+    }
     if (mode === "--table-auto" || mode === "--table-unavailable") {
       page.setDefaultTimeout(5000);
       const canvas = frame.locator("#canvas");
@@ -147,13 +454,16 @@ async function main() {
       } else {
         const cell = canvas.getByText("调研", { exact: true });
         await cell.click();
-        if (await frame.locator("#inspector").isHidden()) await frame.locator("#footerInspector").click();
-        const height = frame.getByLabel("行高（pt）", { exact: true });
-        assert.ok(Number(await height.inputValue()) > 0 && Number(await height.inputValue()) < 60);
-        await height.fill("60");
+        await page.setViewportSize({ width: 1800, height: 920 });
+        await page.locator("iframe").evaluate(i => (i.width = "1700"));
+        await frame.locator('[data-tools="tableLayoutTools"]').click();
+        const height = frame.getByLabel("行高（厘米）", { exact: true });
+        assert.ok(Number(await height.inputValue()) > 0 && Number(await height.inputValue()) < 2.54);
+        await height.fill("2.54");
+        assert.equal(await height.inputValue(), "2.54");
         await height.press("Tab");
         await page.waitForFunction(() => window.dirtyStatuses.at(-1) === true);
-        assert.equal(await height.inputValue(), "60");
+        assert.equal(await height.inputValue(), "2.54");
       }
       assert.equal(digest(), initial);
       await frame.locator("#save").click();
@@ -357,6 +667,8 @@ async function main() {
           servicePeakBytes: service.PeakWorkingSet64, rendererPeakBytes };
       }
       const cold = await measureOpen(navigationStartedAt);
+      assert.equal(openingCommands[0], "get", "先请求文稿，不能等待字体枚举");
+      assert.ok(openingCommands.includes("fontFamilies"), "首屏后仍须提供字体列表");
       requestedMedia.clear();
       const warmStartedAt = performance.now();
       await page.reload({ waitUntil: "domcontentloaded" });
@@ -718,6 +1030,10 @@ async function main() {
       );
       return;
     }
+    if (mode === "--shape-handles") {
+      await require("./verify-shape-handles.cjs")(page, frame, digest, initial, sample);
+      return;
+    }
     if (mode === "--draw-connectors") {
       await require("./verify-draw-connectors.cjs")(page, frame, digest, initial, sample, work);
       const turn = openTurn();
@@ -830,11 +1146,11 @@ async function main() {
       assert.equal(await print.locator("#homePrintScope").inputValue(), "all");
       await print.getByRole("button", { name: "打印", exact: true }).click();
       await frame.locator('body[data-print-count="3"]').waitFor();
-      await choose("查找").click();
+      await frame.locator("#homeFind").click();
       const find = frame.getByRole("dialog", { name: "查找演示文稿" });
       await find.getByRole("searchbox").fill("本周交付");
-      await find.getByRole("button", { name: /第 2 页.*本周交付/ }).click();
-      await canvas.locator(".shape.selected").getByText("本周交付", { exact: true }).waitFor();
+      await canvas.getByText("本周交付", { exact: true }).first().waitFor();
+      await find.getByRole("searchbox").press("Escape");
       await size("1060");
       await toolbar.locator("#homeFontFields").waitFor();
       await selectFirst();
@@ -1211,16 +1527,17 @@ async function main() {
       const last = thumbnails.last();
       assert.equal(await last.locator(".sheet").count(), 0);
       await last.scrollIntoViewIfNeeded();
-      await last.locator(".sheet").waitFor();
+      await last.locator(":scope > canvas").waitFor();
       await last.click();
       await frame
         .locator("#pageTitle")
         .getByText(`幻灯片 ${pages} / ${pages}`)
         .waitFor({ state: "attached" });
       assert.equal(await last.getAttribute("aria-current"), "true");
-      assert.equal(await thumbnails.first().locator(".sheet").count(), 1);
+      await thumbnails.first().locator(".sheet").waitFor({state:"detached"});
       const first = thumbnails.first().locator(".sheet");
-      await first.evaluate((node) => { globalThis.previousFirstThumbnail = node; });
+      const neighbor = thumbnails.nth(pages-2).locator(":scope > canvas");
+      await neighbor.evaluate((node) => { globalThis.previousNeighbor = node; });
       const offset = await last.evaluate((node) => node.closest(".slide-list").scrollTop);
       assert.ok(offset > 0, "回归样本应把缩略图栏滚动到首屏之外");
       const target = (await cli("get")).deck.slides.at(-1).shapes.find((shape) => shape.editable && shape.text);
@@ -1228,17 +1545,32 @@ async function main() {
       const text = "末页缩略图更新";
       await cli("set", "--object", target.id, "--expect-version", String(target.version), "--prop", `text=${text}`);
       await last.getByText(text, { exact: true }).waitFor();
-      assert.equal(await first.count(), 1, "其他页面应保留已绘制的缩略图");
-      assert.ok(await first.evaluate((node) => node === globalThis.previousFirstThumbnail),
+      assert.equal(await first.count(), 0, "离屏页不应重新排版");
+      assert.ok(await neighbor.evaluate((node) => node === globalThis.previousNeighbor),
         "其他页面应保留已绘制的缩略图");
       assert.equal(await last.evaluate((node) => node.closest(".slide-list").scrollTop), offset);
       await last.press("Home");
+      await first.evaluate((node) => { globalThis.previousFirstThumbnail = node; });
       assert.equal(await thumbnails.first().getAttribute("aria-current"), "true");
       const updated = await cli("get", "--object", target.id);
       const offscreenText = "后台更新末页缩略图";
       await cli("set", "--object", target.id, "--expect-version", String(updated.version), "--prop", `text=${offscreenText}`);
-      await last.getByText(offscreenText, { exact: true }).waitFor({ state: "attached" });
+      await first.evaluate(async (node, text) => {
+        const until = performance.now()+5000;
+        while (!state.deck.slides.at(-1).shapes.some(shape=>shape.text===text)) {
+          if (performance.now()>until) throw Error("未收到离屏页更新");
+          await new Promise(requestAnimationFrame);
+        }
+      },offscreenText);
+      assert.equal(await last.locator(".sheet, canvas").count(),0);
+      await neighbor.waitFor({ state: "detached" });
       assert.ok(await first.evaluate((node) => node === globalThis.previousFirstThumbnail));
+      await last.scrollIntoViewIfNeeded();
+      await last.locator(":scope > canvas").waitFor();
+      assert.ok(await neighbor.evaluate((node) => node === globalThis.previousNeighbor),
+        "重新进入视口的未修改页应直接复用离屏位图");
+      await last.click();
+      await last.getByText(offscreenText, { exact: true }).waitFor();
       assert.notEqual(digest(), initial);
       return;
     }
@@ -1417,7 +1749,12 @@ async function main() {
   } finally {
     await browser?.close();
     child.kill();
-    host.close();
+    if (host.listening) host.close();
+    await vite?.close();
+    if (historyPerf || mode === "--divider-perf" || stability) {
+      if (child.exitCode === null && child.signalCode === null) await once(child, "exit");
+      fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+    }
   }
 }
 

@@ -325,7 +325,7 @@ fn process_running(pid: u32, registry_time: Option<std::time::SystemTime>) -> Re
 }
 
 fn check_external(home: &Path, sid: &str) -> Result<(), String> {
-    let registry = home.join(".cac/sessions");
+    let registry = crate::codeagent_config::root(home)?.join("sessions");
     let Some(_) = metadata(&registry)? else {
         return Ok(());
     };
@@ -394,7 +394,7 @@ fn delete(home: &Path, journal: &Path, sid: &str, cwd: &str) -> Result<(), Strin
     {
         return Err("删除目标标识无效".into());
     }
-    let cac = home.join(".cac");
+    let cac = crate::codeagent_config::root(home)?;
     let root = cac.join("projects");
     // 删除期间始终防止祖先目录被替换。
     let _home = directory_guard(home)?;
@@ -533,9 +533,11 @@ pub async fn agent_delete_session(
     let home = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("fixture-home");
     #[cfg(not(feature = "migration-smoke"))]
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    let journal = crate::storage_location::data_dir(&app)?.join("runtime/session-deletions");
+    let data = crate::storage_location::data_dir(&app)?;
+    let journal = data.join("runtime/session-deletions");
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
+        let _lock = crate::session_metadata::acp_deletion_lock(&data, &session_id, &cwd)?;
         let result = delete(&home, &journal, &session_id, &cwd);
         crate::diagnostics::log(
             if result.is_ok() { "info" } else { "warn" },

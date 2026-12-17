@@ -1,6 +1,6 @@
-import type { McpServerHttp } from "../../contracts/acp/protocol.ts";
+import type { McpServerHttp } from "../../contracts/agent/session.ts";
 import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
-import type { AcpSessionEvent } from "../acpRuntime/events.ts";
+import type { SessionEvent } from "../agentRuntime/events.ts";
 import type { SessionTarget } from "../project/service.ts";
 import type { TaskSessionLink } from "./board/state.ts";
 
@@ -88,7 +88,7 @@ export interface ConversationLedger {
     execute: () => Promise<string>,
   ): Promise<string>;
   /** 对话里 Agent 自带工具的动作。 */
-  observe(event: AcpSessionEvent, target: ConversationTarget): void;
+  observe(event: SessionEvent, target: ConversationTarget): void;
   /** 人撤销了它对看板的改动。 */
   noteUndone(count: number, target: ConversationTarget): void;
 }

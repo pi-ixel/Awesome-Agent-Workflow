@@ -1,0 +1,22 @@
+{
+  "repo": "vercel-labs/agent-browser",
+  "tag": "v0.45.1",
+  "assets": {
+    "win32-x64": {
+      "asset": "agent-browser-win32-x64.exe",
+      "output": "agent-browser.exe"
+    },
+    "darwin-arm64": {
+      "asset": "agent-browser-darwin-arm64",
+      "output": "agent-browser"
+    },
+    "darwin-x64": {
+      "asset": "agent-browser-darwin-x64",
+      "output": "agent-browser"
+    },
+    "linux-x64": {
+      "asset": "agent-browser-linux-x64",
+      "output": "agent-browser"
+    }
+  }
+}

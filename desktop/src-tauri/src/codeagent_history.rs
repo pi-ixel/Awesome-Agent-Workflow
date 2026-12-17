@@ -183,12 +183,14 @@ fn user_text(value: &Value) -> Option<String> {
     }
     Some(text)
 }
+pub(crate) fn valid_session_id(sid: &str) -> bool {
+    !sid.is_empty()
+        && sid.len() <= 128
+        && sid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 fn read(root: &Path, sid: &str, cwd: &str) -> Result<Option<HistoryEvidence>, &'static str> {
-    if sid.is_empty()
-        || sid.len() > 128
-        || !sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        || cwd.is_empty()
-    {
+    if !valid_session_id(sid) || cwd.is_empty() {
         return Ok(None);
     }
     let start = Instant::now();
@@ -281,12 +283,11 @@ pub async fn agent_history_evidence(
     if agent_id != "codeagent" {
         return Ok(None);
     }
-    let root = app
+    let home = app
         .path()
         .home_dir()
-        .map_err(|_| "home-unavailable")?
-        .join(".cac")
-        .join("projects");
+        .map_err(|_| "home-unavailable")?;
+    let root = crate::codeagent_config::root(&home)?.join("projects");
     tauri::async_runtime::spawn_blocking(move || {
         read(&root, &session_id, &cwd).map_err(str::to_owned)
     })
@@ -440,6 +441,14 @@ mod tests {
         let b = read(&f.0, "session-1", "D:/repo").unwrap().unwrap();
         assert_ne!(a.version, b.version);
     }
+    #[test]
+    fn runtime_session_ids_cannot_escape_log_root() {
+        assert!(valid_session_id("ses_SDK-123"));
+        for invalid in ["", "a.b", "../id", "a/b", "a\\b", "C:other", &"a".repeat(129)] {
+            assert!(!valid_session_id(invalid));
+        }
+    }
+
     #[test]
     fn scan_limit_and_invalid_ids_never_resolve() {
         let f = Fixture::new();

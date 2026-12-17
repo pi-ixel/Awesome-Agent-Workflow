@@ -8,7 +8,7 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
 pub(super) async fn read(home: &Path) -> Result<HeaderValue> {
-    let file = tokio::fs::File::open(home.join(".cac").join(".credentials.json"))
+    let file = tokio::fs::File::open(crate::codeagent_config::root(home).map_err(|_| Failure::codeagent_unreadable())?.join(".credentials.json"))
         .await
         .map_err(|error| {
             if error.kind() == ErrorKind::NotFound {

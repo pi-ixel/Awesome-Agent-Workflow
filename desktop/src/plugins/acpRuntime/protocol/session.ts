@@ -126,7 +126,7 @@ export class AcpSession implements AcpSessionPort {
   private readonly onPromptContext: AcpSessionOptions["onPromptContext"];
   private disposal?: Promise<void>;
   private browserTurn?: { started: Promise<void>; users: number };
-  private browserCleanup = Promise.resolve();
+  private browserCleanup?: Promise<void>;
 
   /** 握手结果（initialize 成功后有效）。 */
   private handshake: InitializeResult | null = null;
@@ -634,9 +634,14 @@ export class AcpSession implements AcpSessionPort {
   private retainBrowserTurn(sessionId: string): Promise<void> | undefined {
     if (!this.onPromptStart && !this.onPromptSettled) return undefined;
     // 重叠的 prompt 共用同一浏览器轮次，前一轮的清理完成后再开始下一轮。
+    const start = async () => {
+      await this.onPromptStart?.(sessionId);
+    };
     const turn = (this.browserTurn ??= {
       users: 0,
-      started: this.browserCleanup.then(() => this.onPromptStart?.(sessionId)),
+      started: this.browserCleanup
+        ? this.browserCleanup.then(start)
+        : start(),
     });
     turn.users++;
     return turn.started;
@@ -646,7 +651,7 @@ export class AcpSession implements AcpSessionPort {
     const turn = this.browserTurn;
     if (!turn || --turn.users > 0) return;
     this.browserTurn = undefined;
-    this.browserCleanup = Promise.resolve()
+    const cleanup = Promise.resolve()
       .then(() => this.onPromptSettled?.(sessionId))
       .catch((error: unknown) => {
         this.logger.warn("浏览器轮次清理失败", {
@@ -654,6 +659,10 @@ export class AcpSession implements AcpSessionPort {
           reason: String(error),
         });
       });
+    this.browserCleanup = cleanup;
+    void cleanup.then(() => {
+      if (this.browserCleanup === cleanup) this.browserCleanup = undefined;
+    });
   }
 
   private async refreshSessionInfo(

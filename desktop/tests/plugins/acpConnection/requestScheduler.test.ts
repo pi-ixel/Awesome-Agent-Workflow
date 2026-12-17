@@ -11,6 +11,40 @@ function deferred() {
 }
 
 describe("connection request admission", () => {
+  it("就绪的前台消息在本次调用内派发，满载时仍需排队，取消后不补发", async () => {
+    const scheduler = new RequestScheduler(1);
+    const gate = deferred();
+    const sent: number[] = [];
+    const first = scheduler.request(
+      () => {
+        sent.push(1);
+        return gate.promise;
+      },
+      { foregroundPrompt: true },
+    );
+    expect(sent).toEqual([1]);
+    const abort = new AbortController();
+    const next = scheduler.request(async () => sent.push(2), {
+      foregroundPrompt: true,
+      signal: abort.signal,
+    });
+    expect(sent).toEqual([1]);
+    abort.abort(new Error("已停止"));
+    await expect(next).rejects.toThrow("已停止");
+    gate.resolve();
+    await first;
+    expect(sent).toEqual([1]);
+    await expect(
+      scheduler.request(
+        () => {
+          throw new Error("发送失败");
+        },
+        { foregroundPrompt: true },
+      ),
+    ).rejects.toThrow("发送失败");
+    expect(scheduler.runningRequests).toBe(0);
+  });
+
   it.each([3, 5])("caps concurrent requests at %i", async (capacity) => {
     const scheduler = new RequestScheduler(capacity);
     const gates = Array.from({ length: capacity + 2 }, deferred);
@@ -158,13 +192,19 @@ describe("connection request admission", () => {
     const gates = Array.from({ length: 5 }, deferred);
     const owners = Array.from({ length: 5 }, () => new AbortController());
     const started: number[] = [];
-    const jobs = gates.map((gate, index) => scheduler.request(() => {
-      started.push(index);
-      return gate.promise;
-    }, { background: true, signal: owners[index]!.signal }));
+    const jobs = gates.map((gate, index) =>
+      scheduler.request(
+        () => {
+          started.push(index);
+          return gate.promise;
+        },
+        { background: true, signal: owners[index]!.signal },
+      ),
+    );
     await Promise.resolve();
     expect(started).toEqual([0]);
-    for (const index of [1, 2, 3, 1, 2, 3]) scheduler.promote(owners[index]!.signal);
+    for (const index of [1, 2, 3, 1, 2, 3])
+      scheduler.promote(owners[index]!.signal);
     await Promise.resolve();
     expect(started).toEqual([0, 1, 2]);
     gates[1]!.resolve();

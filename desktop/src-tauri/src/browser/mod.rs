@@ -1,5 +1,4 @@
-pub mod action;
-pub mod confirmation;
+pub(crate) mod agent_browser;
 pub mod data;
 pub mod diagnostics;
 pub mod dialog;
@@ -10,8 +9,6 @@ pub mod host;
 pub mod identity;
 pub mod mcp;
 pub mod model;
-pub mod native_dialog;
-pub mod outcome;
 pub mod preview;
 pub mod runtime;
 pub mod restore;
@@ -28,8 +25,6 @@ pub mod bench;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod confirmation_tests;
 
 /// 站点 WebView 没有工作台样式，仅在 AAW 注入的浮层根节点上定义共享变量。
 fn with_overlay_radii(script: &str) -> String {

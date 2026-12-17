@@ -135,7 +135,8 @@ fn detach_objects(
         for node in group::scene(tree)?
             .0
             .into_iter()
-            .filter(|n| matches!(n.tag_name().name(), "sp" | "pic" | "cxnSp"))
+            .filter(|n| matches!(n.tag_name().name(), "sp" | "pic" | "cxnSp")
+                || (n.tag_name().name() == "graphicFrame" && named(*n, "tbl").is_some()))
         {
             let object = id(slide, node)?;
             if objects.contains(&object) {

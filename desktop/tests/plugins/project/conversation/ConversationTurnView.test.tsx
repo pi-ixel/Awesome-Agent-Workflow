@@ -132,3 +132,37 @@ it("shows stopped even when the turn has no work items", () => {
   );
   expect(screen.getByText("已停止")).toBeInTheDocument();
 });
+
+it("纯文字回答结轮后保留状态，从发送计到最终完成而非首字", () => {
+  const turn: ConversationTurn = {
+    ...base,
+    history: [],
+    user: {
+      kind: "user",
+      id: "u",
+      text: "你好",
+      createdAt: new Date(1000).toISOString(),
+      performance: {
+        startedAt: 1000,
+        firstResponseAt: 2000,
+        endedAt: 11000,
+        tools: {},
+        waits: [],
+      },
+    },
+    answer: { ...base.answer!, createdAt: new Date(2000).toISOString() },
+    running: false,
+  };
+  const view = render(
+    <ConversationTurnView turn={turn} renderItem={renderItem} />,
+  );
+  expect(screen.getByText("已工作 10 秒")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /已工作/ })).toBeNull();
+  view.rerender(
+    <ConversationTurnView
+      turn={{ ...turn, history: [tool("读取")] }}
+      renderItem={renderItem}
+    />,
+  );
+  expect(screen.getByText("已工作 10 秒")).toBeVisible();
+});

@@ -29,11 +29,13 @@ static GATE: Mutex<()> = Mutex::new(());
 
 /// 锁住来源的每一级父目录，不允许插件目录通过链接指向共享或项目技能。
 fn guard_source(loc: &Locations, source: &Path) -> Result<Vec<fs::File>> {
-    let relative = source.strip_prefix(&loc.home).map_err(error)?;
-    if !relative.starts_with(".cac") {
-        return Err(error("不是 CodeAgent 专属来源"));
-    }
-    let mut path = loc.home.clone();
+    let root = loc.codeagent.as_deref().map_err(error)?;
+    source.strip_prefix(root).map_err(error)?;
+    let mut path = root
+        .parent()
+        .ok_or_else(|| error("技能来源路径无效"))?
+        .to_owned();
+    let relative = source.strip_prefix(&path).map_err(error)?;
     let mut guards = vec![];
     for part in relative.components() {
         if !matches!(part, std::path::Component::Normal(_)) {
@@ -45,6 +47,20 @@ fn guard_source(loc: &Locations, source: &Path) -> Result<Vec<fs::File>> {
         }
         let real = path.canonicalize()?;
         guards.push(files::open_checked(&path, &real, true)?);
+    }
+    // 保护共享目录及其子目录。规范化后再比较，涵盖祖先目录别名和 Windows 联接点。
+    let real = source.canonicalize()?;
+    for shared in [
+        loc.home.join(".agents/skills"),
+        loc.home.join(".claude/skills"),
+        loc.chrys.join("skills"),
+    ] {
+        if present(&shared)? {
+            let protected = shared.canonicalize()?;
+            if real.starts_with(&protected) || protected.starts_with(&real) {
+                return Err(error("禁止自动清理共享技能目录"));
+            }
+        }
     }
     Ok(guards)
 }
@@ -59,13 +75,21 @@ pub(super) fn run(
         return Err(error("CodeAgent 身份无效"));
     }
     let _gate = GATE.lock().map_err(error)?;
+    let config = loc.codeagent.as_deref().map_err(error)?;
+    if !present(config)? {
+        return Ok(vec![]);
+    }
+    let directory = config.canonicalize()?;
+    let mut key = identity.as_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(directory.as_os_str().as_encoded_bytes());
     let marker = loc
         .trash
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| error("数据目录无效"))?
         .join("runtime/codeagent-skill-cleanup")
-        .join(format!("{}.json", digest(identity.as_bytes())));
+        .join(format!("{}.json", digest(&key)));
     let version = version.filter(|v| !v.trim().is_empty());
     if let Some(version) = version {
         let previous = fs::read(&marker)
@@ -83,7 +107,7 @@ pub(super) fn run(
     let catalog = catalog::discover_sources(loc, &query)?;
     let mut results = vec![];
     for source in catalog.sources.iter().filter(|s| {
-        s.project.is_none() && (s.path == loc.home.join(".cac/skills") || s.kind == Kind::Package)
+        s.project.is_none() && (s.path == config.join("skills") || s.kind == Kind::Package)
     }) {
         let guards = match present(&source.path).and_then(|exists| {
             if exists {

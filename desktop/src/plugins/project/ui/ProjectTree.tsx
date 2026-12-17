@@ -88,6 +88,7 @@ import { sessionPinKey } from "../sessions/sessionPin.ts";
 import { SESSION_LIST_PAGE_SIZE } from "./sidebarState.ts";
 import { Badge, StatusDot, keyboardFocusClass, rowSelectedClass } from "../../../shared/ui/controls.tsx";
 import { SessionRunningIndicator } from "./SessionRunningIndicator.tsx";
+import { SessionChildren } from "./SessionChildren.tsx";
 import {
   ContextMenu,
   type ContextMenuEntry,
@@ -279,6 +280,7 @@ function ProjectNodeRow({
   const navigation = useProjectNavigation();
   // 扩展经 zustand store 发布（不是 ReadonlySnapshot），渲染时现取。
   const treeAction = useProjectExtension()?.getState().view?.treeAction;
+  const editDisabled = useWorkspaceValue((state) => state.projectEditDisabled === true);
   const togglePinned = projectService?.projects.togglePinned;
   const toggleExpanded = useProjectSidebarValue((state) => state.toggleExpanded);
   const config = useWorkspaceValue((state) => state.projectFolders?.[pathKey(path)]);
@@ -330,6 +332,7 @@ function ProjectNodeRow({
   }
 
   function editProject() {
+    if (editDisabled) return;
     closeCard();
     setDialog("edit");
   }
@@ -399,7 +402,7 @@ function ProjectNodeRow({
         id: "edit-project",
         label: "编辑项目",
         icon: <SettingsIcon className="ui-icon-16" />,
-        disabled: !navigation?.renderEditProjectForm,
+        disabled: editDisabled || !navigation?.renderEditProjectForm,
         onSelect: editProject,
       },
       {
@@ -646,7 +649,7 @@ function ProjectNodeRow({
               ))}
             </ul>
             {navigation?.renderEditProjectForm && (
-              <NavigationRow className="mt-1 gap-2" onClick={editProject}>
+              <NavigationRow className="mt-1 gap-2" disabled={editDisabled} onClick={editProject}>
                 <SettingsIcon className="ui-icon-14 text-ink-mute" />
                 编辑项目
               </NavigationRow>
@@ -681,11 +684,6 @@ function ProjectNodeRow({
  * （如切到项目总览）后 activeSessionId 仍在，但会话行必须退光，全树
  * 只亮「内容区正在显示谁」：总览亮项目行，会话亮会话行，互斥。
  */
-function useIsSessionActive(path: string, sessionId: string): boolean {
-  return useActiveSessionIds(path).includes(sessionId);
-}
-
-/** 这个项目里此刻高亮的会话（聚焦的与正在打开的）；不在它的会话视图时为空。 */
 function useActiveSessionIds(path: string): readonly string[] {
   const owner = useCatalogOwner();
   const focusedOwner = useSessionValue((state) => state.agentKey);
@@ -1095,7 +1093,8 @@ const SessionRow = memo(function SessionRow({
 }) {
   const projectService = useProject();
   const busySessionIds = useContext(BusySessionsContext);
-  const isActive = useIsSessionActive(path, session.id);
+  const activeIds = useActiveSessionIds(path);
+  const isActive = activeIds.includes(session.id);
   const rename = useSessionInlineRename(path, session);
   const star = useSessionStar(path, session.id);
   const [archiveConfirm, setArchiveConfirm] = useState(false);
@@ -1122,7 +1121,7 @@ const SessionRow = memo(function SessionRow({
       rename.start,
       () => setArchiveConfirm(true),
       star,
-      agentKey && supportsFork && projectService?.sessions.forkSession
+      agentKey && supportsFork && !session.pendingFork && projectService?.sessions.forkSession
         ? () =>
             setForkConfirm({
               target: { workspacePath: path, sessionId: session.id, agentKey },
@@ -1131,7 +1130,7 @@ const SessionRow = memo(function SessionRow({
         : undefined,
       display?.open,
     );
-  return (
+  const row = (
     <li
       ref={archiveRowRef}
       inert={exiting}
@@ -1248,6 +1247,19 @@ const SessionRow = memo(function SessionRow({
         />
       )}
     </li>
+  );
+  if (!agentKey || variant === "pinned" || exiting || (!session.pendingFork && !session.children?.length))
+    return row;
+  return (
+    <>
+      {row}
+      <SessionChildren
+        path={path}
+        agentKey={agentKey}
+        parent={session}
+        activeIds={activeIds}
+      />
+    </>
   );
 });
 
@@ -1463,6 +1475,10 @@ function ProjectChildren({
           重试
         </ActionButton>
       </div>
+    ) : status?.state === "ready" && status.incomplete ? (
+      <p className="ml-2 pl-2 pt-1 text-ui-sm text-ink-ghost">
+        会话列表或子会话未完整读取，已保留本地历史。
+      </p>
     ) : status?.state === "unsupported" ? (
       <p className="ml-2 pl-2 pt-1 text-ui-sm text-ink-ghost">
         当前 Agent 不支持查询历史会话

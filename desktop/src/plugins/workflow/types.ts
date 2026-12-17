@@ -610,8 +610,14 @@ export interface WorkflowService {
   /** 按工作流与起点发起运行。节点 Agent 的 command/mcpServers 信封由装配注入。 */
   preflight(request: WorkflowStartRequest): Promise<WorkflowPreflightReport>;
   start(request: WorkflowStartRequest, checked?: { readonly revision?: string; readonly configuration?: string; readonly acceptedWarnings: readonly string[] }): Promise<{ runId: string }>;
-  /** 继续运行（命令信封同 start）。project 省略时为当前项目。 */
-  resume(runId: string, project?: string): Promise<void>;
+  /**
+   * 继续运行（命令信封同 start）。project 省略时为当前项目。早先的运行没记下所属 Agent 时报
+   * `RUN_AGENT_UNCONFIRMED`；用户确认后以 `useCurrentAgent` 重试，当前 Agent 会记为这次运行的 Agent。
+   */
+  resume(
+    runId: string,
+    options?: { readonly useCurrentAgent?: boolean; readonly project?: string },
+  ): Promise<void>;
   /** 检查并解除占用（recover；reason 进 journal 审计）。 */
   recover(runId: string, reason: string): Promise<void>;
   /** `list` 投影（内部随引擎事件与 bindWorkspace 刷新）。 */

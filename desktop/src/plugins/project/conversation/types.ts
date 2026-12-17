@@ -1,5 +1,6 @@
 import type { MessageDisplay } from "../../../shared/messageDisplay.ts";
 import type { TurnChangesSession } from "./changes/service.ts";
+import type { SessionFileDiff } from "../../agentRuntime/service.ts";
 import type { PromptSkillReference } from "../composer/skillReferences.ts";
 import type {
   TurnPerformance,
@@ -8,17 +9,18 @@ import type {
 import type { TurnUsage } from "./turnUsage.ts";
 import type {
   ContentBlock,
+  MessageUsage,
   ModelInfo,
   PlanEntry,
   SessionMode,
   StopReason,
   ToolCallStatus,
   ToolKind,
-} from "../../../contracts/acp/protocol.ts";
-import type { EditPayload } from "../../acpRuntime/types.ts";
+} from "../../../contracts/agent/session.ts";
+import type { EditPayload } from "../../agentRuntime/types.ts";
 import type { SessionSummary } from "../sessions/indexTypes.ts";
-import type { SubagentToolPresentation } from "../../acpRuntime/types.ts";
-import type { ToolLocation } from "../../../contracts/acp/toolLocations.ts";
+import type { SubagentToolPresentation } from "../../agentRuntime/types.ts";
+import type { ToolLocation } from "../../../contracts/agent/toolLocations.ts";
 import type { RelatedProjectsView } from "../sessions/relatedProjects.ts";
 
 export type QueuedPrompt =
@@ -53,6 +55,8 @@ export interface UserMessageItem {
   readonly imageFallbackText?: string;
   readonly performance?: TurnPerformance;
   readonly turnUsage?: TurnUsage;
+  readonly messageId?: string;
+  readonly messageUsage?: readonly MessageUsage[];
   readonly attachments?: readonly unknown[];
   readonly kind: "user";
   readonly stopped?: true;
@@ -86,6 +90,7 @@ export function replyForkPoint(
     ? state.forkCursors?.get(reply.messageId)
     : undefined;
   if (state.supportsForkCursor && cursor?.canFork) return cursor.id;
+  if (state.requiresReplyCursor) return undefined;
   return state.items.at(-1)?.id === reply.id ? null : undefined;
 }
 
@@ -183,6 +188,11 @@ export type TurnState =
 export interface ConversationValues {
   readonly relatedProjects?: RelatedProjectsView;
   readonly turnChanges?: TurnChangesSession;
+  /** 会话级只读摘要，不含补丁或可恢复快照。 */
+  readonly sessionChanges?: {
+    readonly sessionId: string;
+    readonly files: readonly Omit<SessionFileDiff, "patch">[];
+  };
   readonly supportsSteer?: boolean;
   readonly directSteering?: boolean;
   readonly activeSteerIds?: readonly string[];
@@ -198,6 +208,7 @@ export interface ConversationValues {
   readonly supportsImages?: boolean;
   readonly supportsFork?: boolean;
   readonly supportsForkCursor?: boolean;
+  readonly requiresReplyCursor?: boolean;
   readonly forkCursors?: ReadonlyMap<
     string,
     { readonly id: string; readonly canFork: boolean }
@@ -237,6 +248,7 @@ export interface ConversationValues {
   readonly modelLabel: string | null;
   /** 会话提供的可用模型清单。 */
   readonly availableModels: readonly ModelInfo[];
+  readonly modelCatalogState?: "pending" | "ready" | "failed";
   /** 当前模型 id（输入行模型切换器的选中态；未知为 null）。 */
   readonly currentModelId: string | null;
   readonly pendingModelId: string | null;
