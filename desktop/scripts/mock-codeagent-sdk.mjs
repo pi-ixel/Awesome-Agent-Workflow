@@ -8,7 +8,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 
 // 独立 serve 测试将同一份脱敏样本随脚本一起拷贝到隔离目录。
@@ -185,6 +185,12 @@ function create(scope, body, parent) {
     }
   }
   scope.sessions.set(id, { info, messages, status: { type: "idle" } });
+  // 模拟原生会话跨受管进程重启保留，同目录的空闲句柄可继续使用。
+  if (fixtureHistory)
+    writeFileSync(
+      join(configDir, id + ".json"),
+      JSON.stringify({ info, messages }),
+    );
   emit(scope, "session.created", { sessionID: id, info });
   return info;
 }
@@ -412,7 +418,18 @@ async function serve(request, response) {
     id &&
     !action
   ) {
-    const [init, ...messages] = readFileSync(fixtureHistory, "utf8")
+    if (/^ses_[a-f0-9-]+$/.test(id) && !scope.sessions.has(id)) {
+      const path = join(configDir, id + ".json");
+      if (existsSync(path)) {
+        const saved = JSON.parse(readFileSync(path, "utf8"));
+        if (saved.info.directory === directory)
+          scope.sessions.set(id, { ...saved, status: { type: "idle" } });
+      }
+    }
+    const history = /^history_[0-9]+$/.test(id)
+      ? join(dirname(fixtureHistory), id + ".jsonl")
+      : fixtureHistory;
+    const [init, ...messages] = readFileSync(history, "utf8")
       .trim()
       .split(/\r?\n/)
       .map((line) => JSON.parse(line));
@@ -420,6 +437,7 @@ async function serve(request, response) {
       const info = {
         id,
         directory: init.cwd,
+        time: { created: 1, updated: 1 },
         workspaceID: init.workspaceID,
         permission_mode: "default",
       };

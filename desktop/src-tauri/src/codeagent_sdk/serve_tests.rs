@@ -12,6 +12,9 @@ fn ready() -> Value {
     })
 }
 
+#[path = "verification/project_batch.rs"]
+mod project_batch;
+
 fn read(input: &[u8]) -> Result<Discovery> {
     let exe = std::env::current_exe().unwrap();
     launcher::await_ready(
@@ -323,20 +326,32 @@ fn workspace_serve(fixture: &Fixture, history: &std::path::Path) -> launcher::La
 
 #[tokio::test]
 async fn managed_serve_reopens_old_session_after_workspace_collision() {
-    workspace_collision("session.get", false).await;
+    workspace_collision("session.get", false, false).await;
 }
 
 #[tokio::test]
 async fn managed_serve_creates_new_session_after_workspace_collision() {
-    workspace_collision("session.create", false).await;
+    workspace_collision("session.create", false, false).await;
 }
 
 #[tokio::test]
 async fn managed_serve_keeps_other_session_alive_on_workspace_collision() {
-    workspace_collision("session.get", true).await;
+    workspace_collision("session.get", true, false).await;
 }
 
-async fn workspace_collision(operation: &str, busy: bool) {
+#[tokio::test]
+async fn shared_empty_workspace_does_not_grant_foreign_sessions_additional_roots() {
+    workspace_collision("session.get", false, true).await;
+}
+
+#[tokio::test]
+async fn active_reply_blocks_offline_workspace_repair_without_killing_the_serve() {
+    workspace_collision("active", true, false).await;
+}
+
+async fn workspace_collision(operation: &str, busy: bool, shared: bool) {
+    let active = operation == "active";
+    let operation = if active { "session.get" } else { operation };
     use crate::session_layout::SessionIdentity;
     let fixture = Fixture::new();
     let config = fixture.config.join(".cac");
@@ -367,16 +382,27 @@ async fn workspace_collision(operation: &str, busy: bool) {
     let original = format!("{init}\n{user}\n");
     fs::write(&history, &original).unwrap();
     let owner = SessionIdentity::new("codeagent", cwd.to_str().unwrap(), Some("old")).unwrap();
+    let session = owner.ensure(&data).unwrap();
+    fs::write(session.join("messages.json"), json!([user]).to_string()).unwrap();
     let key = format!(
         "aaw-desktop/session-projects/v3/codeagent/{}/old",
         percent_encoding::utf8_percent_encode(&owner.project, percent_encoding::NON_ALPHANUMERIC)
     );
     crate::storage_preferences::write_record(
-        &owner.ensure(&data).unwrap().join("composer.json"),
+        &session.join("composer.json"),
         &json!({key:json!({"paths":[b]}).to_string()}),
     )
     .unwrap();
 
+    if shared {
+        let mut foreign = init.clone();
+        foreign["sessionId"] = json!("native");
+        fs::write(
+            history.with_file_name("native.jsonl"),
+            format!("{foreign}\n"),
+        )
+        .unwrap();
+    }
     let spec = workspace_serve(&fixture, &history);
     let host = CodeAgentHost::default();
     let catalog = host
@@ -422,6 +448,24 @@ async fn workspace_collision(operation: &str, busy: bool) {
     } else {
         None
     };
+    if active {
+        let (h, s) = existing.as_ref().unwrap();
+        host.subscribe(
+            h.clone(),
+            cwd.to_str().unwrap().into(),
+            None,
+            "active".into(),
+            Channel::new(|_| Ok(())),
+        )
+        .await
+        .unwrap();
+        let mut params = load(s["id"].as_str().unwrap());
+        params.insert("permission_mode".into(), json!("default"));
+        params.insert("parts".into(), json!([{"type":"text","text":"[hold]"}]));
+        host.request(h, "session.promptAsync", params)
+            .await
+            .unwrap();
+    }
     let handle = grant(operation, json!([b]));
     let restore = operation == "session.get";
     let opened = host
@@ -443,9 +487,19 @@ async fn workspace_collision(operation: &str, busy: bool) {
             .count()
     };
     if let Some((other, session)) = existing {
-        assert!(opened.is_err());
-        assert_eq!(fs::read_to_string(&state).unwrap(), before);
-        assert_eq!(fs::read_to_string(&history).unwrap(), original);
+        if active {
+            assert!(opened.unwrap_err().contains("正在执行任务"));
+            assert_eq!(fs::read_to_string(&state).unwrap(), before);
+            assert_eq!(fs::read_to_string(&history).unwrap(), original);
+        } else {
+            let info = opened.expect("同一服务的空闲会话不应阻止项目补绑");
+            assert_eq!(info["id"], "old");
+            if info["bindingPending"] == true {
+                host.request(&handle, "session.confirmBinding", load("old"))
+                    .await
+                    .unwrap();
+            }
+        }
         let id = session["id"].as_str().unwrap();
         assert_eq!(
             host.request(&other, "session.get", load(id)).await.unwrap()["id"],
@@ -455,18 +509,26 @@ async fn workspace_collision(operation: &str, busy: bool) {
         assert_eq!(posts("/workspaces"), 1, "同一目录的创建冲突只处理一次");
         let info = opened.unwrap();
         let id = info["workspaceID"].as_str().unwrap();
-        assert!(id.starts_with("ws_") && id != "ws_8");
-        // 恢复后原目录查询句柄仍应命中新进程，旧实体和新实体均可回读。
+        if shared {
+            assert_ne!(id, "ws_8");
+        } else {
+            assert_eq!(id, "ws_8", "仅被该项目使用的工作区保留原 ID");
+        }
+        // 恢复后原目录查询句柄仍应命中新进程，补全后的实体可回读。
         let saved = fs::read_to_string(&state).unwrap();
-        assert!(saved.starts_with(&before));
+        assert_ne!(saved, before);
         let rows: Vec<Value> = saved
             .lines()
             .map(|row| serde_json::from_str(row).unwrap())
             .collect();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1]["id"], id);
-        assert_eq!(rows[1]["cwd"], json!(cwd));
-        assert_eq!(rows[1]["additional_roots"], json!([b]));
+        if shared {
+            assert!(saved.starts_with(&before));
+        }
+        assert_eq!(rows.len(), if shared { 2 } else { 1 });
+        let row = rows.last().unwrap();
+        assert_eq!(row["id"], id);
+        assert_eq!(row["cwd"], json!(cwd));
+        assert_eq!(row["additional_roots"], json!([b]));
         for row in rows {
             let params = Map::from_iter([("workspaceId".into(), row["id"].clone())]);
             let found = host
@@ -478,15 +540,18 @@ async fn workspace_collision(operation: &str, busy: bool) {
         }
         if restore {
             assert_eq!(info["id"], "old");
-            assert_eq!(info["bindingPending"], true);
+            assert_eq!(info["bindingPending"] == true, shared);
             let history_page = host
                 .request(&handle, routes::MESSAGE_PAGE, load("old"))
                 .await
                 .unwrap();
             assert_eq!(history_page["data"], json!([user]));
-            host.request(&handle, "session.confirmBinding", load("old"))
-                .await
-                .unwrap();
+            if shared {
+                host.request(&handle, "session.confirmBinding", load("old"))
+                    .await
+                    .unwrap();
+            }
+
             assert_eq!(
                 fs::read_to_string(&history).unwrap(),
                 original.replacen("ws_8", id, 1)
@@ -513,6 +578,6 @@ async fn workspace_collision(operation: &str, busy: bool) {
     }
     assert_eq!(posts("/session"), usize::from(!restore || busy));
     let starts = requests.iter().filter(|r| r["ready"] == true).count();
-    assert_eq!(starts, if busy { 1 } else { 2 });
+    assert_eq!(starts, if active { 1 } else { 2 });
     host.retire();
 }

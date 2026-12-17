@@ -95,17 +95,12 @@ pub(crate) fn verify(path: &Path, sid: &str, cwd: &str) -> Result<bool, &'static
         Ok(_) => {}
     }
     let file = File::open(path).map_err(|_| "candidate-unreadable")?;
-    let mut bytes = Vec::new();
-    if BufReader::new(file)
-        .take(16 * 1024 + 1)
-        .read_until(b'\n', &mut bytes)
-        .is_err()
-        || bytes.len() > 16 * 1024
-        || bytes.last() != Some(&b'\n')
-    {
+    let bytes = line(&mut BufReader::new(file))?;
+    if bytes.last() != Some(&b'\n') {
         return Err("incomplete-header");
     }
-    let init: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid-header")?;
+    let raw = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    let init: Value = serde_json::from_slice(raw).map_err(|_| "invalid-header")?;
     if init["type"] != "system"
         || init["subtype"] != "init"
         || !init["sessionId"].is_string()

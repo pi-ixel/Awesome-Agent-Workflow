@@ -18,6 +18,52 @@ fn state_sample(root: &TempDir, project: &Path, roots: &Value, id: &str) -> Path
 }
 
 #[test]
+fn large_session_preserves_body_and_rollback_without_a_file_size_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().join("A");
+    let identity = root.path().join("identity.json");
+    let target = Target {
+        root: root.path(),
+        project: &cwd,
+        sid: "original",
+        identity: &identity,
+    };
+    let (path, _) = target.files().unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let header = format!(
+        "{}\n",
+        json!({"type":"system","subtype":"init","sessionId":"original","cwd":cwd,"workspaceID":"default"})
+    );
+    let row = format!("{}\n", json!({"type":"user","text":"字".repeat(32768)}));
+    let mut file = fs::File::create(&path).unwrap();
+    file.write_all(header.as_bytes()).unwrap();
+    for _ in 0..700 {
+        file.write_all(row.as_bytes()).unwrap();
+    }
+    drop(file);
+    let after = json!({"workspace":"ws_42","roots":[root.path().join("B")]});
+    state_sample(&root, &cwd, &after["roots"], "ws_42");
+    let verify = |prefix: &str| {
+        let mut input = io::BufReader::new(fs::File::open(&path).unwrap());
+        assert_eq!(
+            crate::codeagent_history::line(&mut input).unwrap(),
+            prefix.as_bytes()
+        );
+        for _ in 0..700 {
+            assert_eq!(
+                crate::codeagent_history::line(&mut input).unwrap(),
+                row.as_bytes()
+            );
+        }
+        assert_eq!(input.read(&mut [0]).unwrap(), 0);
+    };
+    target.stage("ws_42", None, &after).unwrap();
+    verify(&header.replacen("default", "ws_42", 1));
+    target.recover().unwrap();
+    verify(&header);
+}
+
+#[test]
 fn empty_workspace_fallback_appends_only_and_rolls_back_unverified_changes() {
     let root = tempfile::tempdir().unwrap();
     let project = root.path().join("开发项目");
@@ -31,7 +77,7 @@ fn empty_workspace_fallback_appends_only_and_rolls_back_unverified_changes() {
         json!({"id":"ws_90","cwd":root.path(),"additional_roots":[],"env":{"key":"keep"}})
     );
     fs::write(&file, &original).unwrap();
-    let begin = || WorkspaceUpdate::append(&config, cwd, &roots, "ws_17");
+    let begin = || WorkspaceUpdate::prepare(&config, cwd, &roots, "ws_17", false);
     {
         let update = begin().unwrap();
         assert_eq!(update.id, "ws_91");

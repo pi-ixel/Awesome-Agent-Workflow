@@ -173,7 +173,7 @@ fn draft_token(
 }
 
 #[cfg(test)]
-fn activate(data: &Path, owner: &SessionIdentity, mode: Mode) -> Result<()> {
+pub(crate) fn activate(data: &Path, owner: &SessionIdentity, mode: Mode) -> Result<()> {
     match transfer(data, owner, mode, None)? {
         Activation::Conflict { .. } => Err("两侧均有草稿".into()),
         _ => Ok(()),

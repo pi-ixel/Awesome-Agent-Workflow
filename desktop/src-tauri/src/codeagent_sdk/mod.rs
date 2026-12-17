@@ -70,8 +70,8 @@ struct Service {
     created: std::sync::atomic::AtomicBool,
     activating: tokio::sync::OnceCell<Result<()>>,
     connecting: tokio::sync::Mutex<()>,
-    workspaces: tokio::sync::Mutex<()>,
     projects: Mutex<HashMap<std::path::PathBuf, project_workspace::Slot>>,
+    missing_workspaces: Mutex<std::collections::HashSet<String>>,
     migrations: Mutex<std::collections::HashSet<String>>,
     attempted: Mutex<std::collections::HashSet<String>>,
 }
@@ -93,8 +93,8 @@ impl Service {
             created: false.into(),
             activating: Default::default(),
             connecting: Default::default(),
-            workspaces: Default::default(),
             projects: Default::default(),
+            missing_workspaces: Default::default(),
             migrations: Default::default(),
             attempted: Default::default(),
         }))
@@ -140,7 +140,26 @@ impl Service {
     }
 
     async fn request(self: &Arc<Self>, method: &str, params: Map<String, Value>) -> Result<Value> {
-        self.call(method, params, true).await
+        let workspace = (method == "workspaces.get")
+            .then(|| {
+                params
+                    .get("workspaceId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .flatten();
+        let result = self.call(method, params, true).await;
+        if let Some(id) = workspace {
+            if result
+                .as_ref()
+                .is_err_and(|e| e == project_workspace::MISSING)
+            {
+                lock(&self.missing_workspaces).insert(id);
+            } else if result.is_ok() {
+                lock(&self.missing_workspaces).remove(&id);
+            }
+        }
+        result
     }
 
     async fn call(
@@ -410,6 +429,8 @@ impl Registry {
 pub(crate) struct CodeAgentHost {
     registry: Arc<Mutex<Registry>>,
     opening: tokio::sync::Mutex<()>,
+    initializing: tokio::sync::Mutex<()>,
+    dispatch: tokio::sync::RwLock<()>,
 }
 
 #[derive(Serialize)]
@@ -514,6 +535,23 @@ impl CodeAgentHost {
         method: &str,
         params: Map<String, Value>,
     ) -> Result<Value> {
+        // 同一批打开操作在换服后重新取句柄，避免向已退役进程重发请求。
+        let initializing = matches!(method, "session.get" | "session.create")
+            && lock(&self.registry)
+                .handles
+                .get(handle)
+                .and_then(|l| l.session.as_ref())
+                .is_some_and(|s| !s.spec.roots.is_empty() && s.id().is_none());
+        let _init = if initializing {
+            Some(self.initializing.lock().await)
+        } else {
+            None
+        };
+        let _dispatch = if initializing {
+            None
+        } else {
+            Some(self.dispatch.read().await)
+        };
         let (service, cancel, session) = {
             let mut registry = lock(&self.registry);
             let lease = registry
