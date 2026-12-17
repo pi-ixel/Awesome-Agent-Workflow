@@ -27,7 +27,7 @@ project、optimization → agentRuntime ← acpRuntime → acpConnection → hos
 
 ## 2. 插件与目录
 
-生产目录包含 28 个插件。
+生产目录包含 30 个插件。
 
 ```text
 src/
@@ -63,6 +63,8 @@ src/
     remoteProject/
     scheduledTasks/
     taskBoard/
+    experiments/
+    supervisor/
     visual/
     workbench/
   shared/                     # 通用工具、展示组件、无状态日志接口

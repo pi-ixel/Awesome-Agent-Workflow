@@ -68,6 +68,8 @@ export const {
   backgroundPromptOptions,
   refreshModels,
   forkSession,
+  forkPluginSession,
+  askSessionCopy,
   reviewFork,
   closeProjectRuntime,
   findSessionRuntime,

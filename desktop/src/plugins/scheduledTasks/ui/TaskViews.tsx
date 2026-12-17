@@ -14,8 +14,9 @@ import { SidebarCreateButton } from "../../../shared/ui/SidebarCreateButton.tsx"
 import { SidebarItemTitle } from "../../../shared/ui/SidebarItemTitle.tsx";
 import type { AgentsService } from "../../agents/service.ts";
 import type { ProjectService } from "../../project/service.ts";
-import { nextOccurrence, type TaskSchedule } from "../scheduler/schedule.ts";
-import type { Scheduler, ScheduledTask, TaskInput, TaskRun } from "../scheduler/state.ts";
+import { nextOccurrence, scheduleText, type TaskSchedule } from "../scheduler/schedule.ts";
+import type { TaskEditorProps, TaskExecutor } from "../service.ts";
+import type { ScheduledTask, Scheduler, TaskInput, TaskRun } from "../scheduler/state.ts";
 
 const timing = { once: "一次", daily: "每天", weekly: "每周" };
 const status = {
@@ -28,9 +29,13 @@ function formatDate(at: number) {
   return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(at);
 }
 
+/** 交给执行者的任务，执行者不在时不显示（例如实验性功能关闭了）。 */
+const isShown = (task: ScheduledTask, executors: readonly string[]) =>
+  !task.executor || executors.includes(task.executor);
+
 export function TaskSidebar({ scheduler }: { readonly scheduler: Scheduler }) {
-  const { tasks, selected } = useStore(scheduler.store);
-  const visible = tasks.filter((task) => !task.deleted);
+  const { tasks, selected, executors } = useStore(scheduler.store);
+  const visible = tasks.filter((task) => !task.deleted && isShown(task, executors));
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-2 px-2 py-2" aria-label="定时任务列表">
       <SidebarCreateButton label="新建任务" Icon={PlusIcon} onClick={() => scheduler.store.setState({ editing: null })} />
@@ -55,16 +60,17 @@ export function TaskSidebar({ scheduler }: { readonly scheduler: Scheduler }) {
   );
 }
 
-export function TaskWorkspace({ scheduler, project, agents, openRun }: {
+export function TaskWorkspace({ scheduler, project, agents, openRun, executors }: {
+  readonly executors: readonly TaskExecutor[];
   readonly scheduler: Scheduler;
   readonly project: ProjectService;
   readonly agents: AgentsService;
   readonly openRun: (run: TaskRun) => Promise<void>;
 }) {
-  const { tasks, runs, error, selected, openedRun, editing, clock } = useStore(scheduler.store);
+  const { tasks, runs, error, selected, openedRun, editing, clock, executors: available } = useStore(scheduler.store);
   const [viewError, setViewError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState("");
-  const task = tasks.find((item) => item.id === selected);
+  const task = tasks.find((item) => item.id === selected && isShown(item, available));
   const next = task?.enabled && !task.deleted ? nextOccurrence(task.schedule, Math.max(clock, task.cursor)) : null;
   const history = runs.filter((run) => selected === "deleted" ? tasks.some((item) => item.id === run.taskId && item.deleted) : run.taskId === selected);
   const invoke = (promise: Promise<void>) => {
@@ -85,7 +91,9 @@ export function TaskWorkspace({ scheduler, project, agents, openRun }: {
         <>
           <PageHeader
             title={task?.name ?? "已删除任务的运行记录"}
-            description={task && <>{task.project} · {agents.resolve(task.agent)?.displayName ?? task.agent}</>}
+            description={task && (task.executor
+              ? executors.find(({ id }) => id === task.executor)?.label ?? task.executor
+              : <>{task.project} · {agents.resolve(task.agent)?.displayName ?? task.agent}</>)}
             actions={task && !task.deleted && (
               <>
                 <ActionButton tone="primary" type="button" className="min-h-8 px-3 text-ui-sm" onClick={() => invoke(scheduler.runNow(task.id))}>立即运行</ActionButton>
@@ -98,7 +106,7 @@ export function TaskWorkspace({ scheduler, project, agents, openRun }: {
           {task && (
             <>
               <p className="whitespace-pre-wrap break-words rounded-popover border border-line bg-surface p-3 text-ui-base">{task.prompt}</p>
-              <p className="text-ui-sm text-ink-mute">{timing[task.schedule.kind]} · {task.schedule.time} · {next ? `下次运行 ${formatDate(next.at)}` : "暂无下次运行"}</p>
+              <p className="text-ui-sm text-ink-mute">{scheduleText(task.schedule)} · {next ? `下次运行 ${formatDate(next.at)}` : "暂无下次运行"}</p>
             </>
           )}
           <div>
@@ -120,14 +128,14 @@ export function TaskWorkspace({ scheduler, project, agents, openRun }: {
                       }}
                     >
                       <ChevronDownIcon className={`ui-icon-14 ${treeChevronClass} ${isOpen ? "" : "-rotate-90"}`} />
-                      {status[run.status]} · {time}
+                      {status[run.status]} · {time}{run.isLate && " · 补跑"}
                       {run.unread && <span className="ml-auto text-ui-caption text-ink-mute">未读</span>}
                     </NavigationRow>
                     <TreeBranch id={detailsId} open={isOpen}>
                       <div className="space-y-2 px-2 py-2 text-ui-sm">
                         <p>{status[run.status]} · {time}</p>
                         {run.error && <p className="wrap-anywhere text-ui-caption text-ink-mute">{run.error}</p>}
-                        {run.session && <ActionButton tone="secondary" size="compact" onClick={() => invoke(openRun(run))}>打开会话</ActionButton>}
+                        {run.session && <ActionButton tone="secondary" size="compact" onClick={() => invoke(openRun(run))}>{task?.executor ? "查看结果" : "打开会话"}</ActionButton>}
                       </div>
                     </TreeBranch>
                   </li>
@@ -141,7 +149,9 @@ export function TaskWorkspace({ scheduler, project, agents, openRun }: {
         <TaskEditor
           key={editing ?? "new"}
           task={tasks.find((item) => item.id === editing)}
-          scheduler={scheduler} project={project} agents={agents}
+          scheduler={scheduler} project={project} agents={agents} executors={executors}
+          onSaved={(id) => scheduler.store.setState({ selected: id })}
+          onClose={() => scheduler.store.setState({ editing: undefined })}
         />
       )}
       {confirmDelete && (
@@ -162,8 +172,9 @@ export function TaskWorkspace({ scheduler, project, agents, openRun }: {
   );
 }
 
-function TaskEditor({ task, scheduler, project, agents }: {
-  readonly task?: ScheduledTask;
+export function TaskEditor({ task, executor: fixedExecutor, onSaved, onClose, scheduler, project, agents, executors }: TaskEditorProps & {
+  readonly onSaved?: (id: string) => void;
+  readonly executors: readonly TaskExecutor[];
   readonly scheduler: Scheduler;
   readonly project: ProjectService;
   readonly agents: AgentsService;
@@ -177,19 +188,22 @@ function TaskEditor({ task, scheduler, project, agents }: {
   const [schedule, setSchedule] = useState<TaskSchedule>(task ? { ...task.schedule, timeZone: "local" } : {
     kind: "daily", time: "09:00", timeZone: "local",
   });
-  const [path, setPath] = useState(task?.project ?? workspace?.activePath ?? paths[0] ?? "");
+  const [path, setPath] = useState((task?.project || workspace?.activePath) ?? paths[0] ?? "");
   const agentId = configuration?.activeAgentId ?? agents.selectedId;
+  const [executor, setExecutor] = useState(task?.executor ?? fixedExecutor ?? "");
   const [model, setModel] = useState(task?.model ?? "");
   const [effort, setEffort] = useState(task?.effort ?? "");
-  const [notifications, setNotifications] = useState<TaskInput["notifications"]>(task?.notifications ?? "failures");
+  // 交给执行者的是要看结果的，默认做完就提醒。
+  const [chosenNotifications, setNotifications] = useState<TaskInput["notifications"] | undefined>(task?.notifications);
+  const notifications = chosenNotifications ?? (executor ? "all" : "failures");
   type AgentOptions = Awaited<ReturnType<ProjectService["sessions"]["backgroundPromptOptions"]>>;
   const [loadedOptions, setLoadedOptions] = useState<{ key: string; value?: AgentOptions; error?: string }>();
   const optionsKey = JSON.stringify([path, agentId]);
   const options = loadedOptions?.key === optionsKey ? loadedOptions.value : undefined;
   const optionsError = loadedOptions?.key === optionsKey ? loadedOptions.error : undefined;
-  const checking = Boolean(path && !options && !optionsError);
+  const checking = Boolean(!executor && path && !options && !optionsError);
   useEffect(() => {
-    if (!path) return;
+    if (!path || executor) return;
     let active = true;
     void project.sessions.backgroundPromptOptions(path, agentId).then((value) => {
       if (!active) return;
@@ -201,13 +215,13 @@ function TaskEditor({ task, scheduler, project, agents }: {
       if (active) setLoadedOptions({ key: optionsKey, error: cause instanceof Error ? cause.message : String(cause) });
     });
     return () => { active = false; };
-  }, [path, agentId, optionsKey, project, task]);
+  }, [path, agentId, optionsKey, project, task, executor]);
   const times = Array.from(new Set([...Array.from({ length: 96 }, (_, index) =>
     `${String(Math.floor(index / 4)).padStart(2, "0")}:${String(index % 4 * 15).padStart(2, "0")}`), schedule.time])).sort();
   const [advanced, setAdvanced] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const close = () => { if (!saving) scheduler.store.setState({ editing: undefined }); };
+  const close = () => { if (!saving) onClose(); };
   const label = task ? "编辑定时任务" : "新建定时任务";
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -219,10 +233,11 @@ function TaskEditor({ task, scheduler, project, agents }: {
     setSaving(true);
     setError("");
     void scheduler.save({
-      name: value("task-title"), prompt: value("prompt"), project: path, agent: agentId,
-      model: model || undefined, effort: effort || undefined, schedule,
-      notifications,
-    }, task?.id).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause))).finally(() => setSaving(false));
+      name: value("task-title"), prompt: value("prompt"), schedule, notifications,
+      ...(executor
+        ? { executor, project: "", agent: "" }
+        : { project: path, agent: agentId, model: model || undefined, effort: effort || undefined }),
+    }, task?.id).then((id) => { onSaved?.(id); onClose(); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause))).finally(() => setSaving(false));
   };
   return (
     <ModalShell label={label} size="form" onDismiss={close}>
@@ -283,13 +298,21 @@ function TaskEditor({ task, scheduler, project, agents }: {
               </div>
             </SettingRow>}
           </div>
-          <div className="mt-3 rounded-panel border border-line">
+          {(!fixedExecutor && executors.length > 0) && (
+            <div className="mt-3 rounded-panel border border-line">
+              <SettingRow density="compact" label="由谁来做">
+                <Listbox label="由谁来做" appearance="quiet" value={executor} onChange={setExecutor}
+                  options={[{ value: "", label: "项目会话" }, ...executors.map(({ id, label }) => ({ value: id, label }))]} />
+              </SettingRow>
+            </div>
+          )}
+          {!executor && <div className="mt-3 rounded-panel border border-line">
             <SettingRow density="compact" label="项目">
               <Listbox label="项目" appearance="quiet" className="max-w-full py-1 text-ui-sm" value={path || null} disabled={checking} placeholder="选择项目"
                 options={Array.from(new Set([...paths, ...(task ? [task.project] : [])])).map((value) => ({ value, label: value }))}
                 onChange={(value) => { setPath(value); setModel(""); setEffort(""); }} />
             </SettingRow>
-          </div>
+          </div>}
           <NavigationRow layout="compound" aria-expanded={advanced} aria-controls="task-advanced" onClick={() => setAdvanced(!advanced)}
             className={`my-3 flex min-h-8 items-center gap-1.5 rounded-control px-1 text-ui-sm text-ink-mute hover:text-ink`}>
             高级 <ChevronDownIcon className={`ui-icon-14 ${treeChevronClass} ${advanced ? "rotate-180" : ""}`} />
@@ -303,7 +326,7 @@ function TaskEditor({ task, scheduler, project, agents }: {
                     onChange={(value) => setNotifications(value as TaskInput["notifications"])} />
                 </SettingRow>
               </div>
-              <div className="divide-y divide-line rounded-panel border border-line">
+              {!executor && <div className="divide-y divide-line rounded-panel border border-line">
                 <SettingRow density="compact" label="模型">
                   <Listbox label="模型" disabled={checking || Boolean(optionsError)} triggerLabel={checking ? "正在读取…" : undefined} appearance="quiet" className="max-w-full py-1 text-ui-sm" value={model} onChange={setModel}
                     options={[{ value: "", label: "Agent 默认值" },
@@ -316,8 +339,8 @@ function TaskEditor({ task, scheduler, project, agents }: {
                       ...(effort && !options?.efforts.some(({ value }) => value === effort) ? [{ value: effort, label: effort }] : []),
                       ...(options?.efforts ?? [])]} />
                 </SettingRow> : null}
-              </div>
-              {optionsError && <p role="alert" className="px-1 text-ui-sm text-danger-ink">模型选项读取失败：{optionsError}</p>}
+              </div>}
+              {!executor && optionsError && <p role="alert" className="px-1 text-ui-sm text-danger-ink">模型选项读取失败：{optionsError}</p>}
             </div>
           </TreeBranch>
         </div>
@@ -325,7 +348,7 @@ function TaskEditor({ task, scheduler, project, agents }: {
           {error && <p role="alert" className="text-ui-sm text-danger-ink">{error}</p>}
           <div className="flex justify-end gap-2">
             <ActionButton tone="secondary" type="button" className="min-h-9 px-5 text-ui-sm" onClick={close} disabled={saving}>取消</ActionButton>
-            <ActionButton tone="primary" type="submit" className="min-h-9 px-5 text-ui-sm" disabled={saving || checking || Boolean(optionsError) || !path}>{task ? "保存" : "创建"}</ActionButton>
+            <ActionButton tone="primary" type="submit" className="min-h-9 px-5 text-ui-sm" disabled={saving || (!executor && (checking || Boolean(optionsError) || !path))}>{task ? "保存" : "创建"}</ActionButton>
           </div>
         </footer>
       </form>

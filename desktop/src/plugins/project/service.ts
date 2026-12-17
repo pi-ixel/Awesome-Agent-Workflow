@@ -6,7 +6,9 @@ import type { ComponentType, ReactNode } from "react";
 import type { SessionHandoff, SessionItem } from "./conversation/types.ts";
 import type { SessionEvent } from "../agentRuntime/events.ts";
 import type {
+  PluginForkOptions,
   PluginSessionOptions,
+  SessionCopyQuestion,
   SessionForkProgress,
   SessionTurnEvent,
 } from "./sessions/types.ts";
@@ -41,10 +43,12 @@ import type {
   SessionArchiveState,
 } from "./sessions/indexTypes.ts";
 import type { ReadonlySnapshot } from "../../shared/state/readonlySnapshot.ts";
+import type { SessionAction } from "./sessions/sessionActions.ts";
 import type {
   SessionGroupPublisher,
   SessionGroupsState,
 } from "./sessions/sessionGroups.ts";
+export type { SessionAction } from "./sessions/sessionActions.ts";
 export type {
   SessionGroup,
   SessionGroupMember,
@@ -53,7 +57,9 @@ export type {
   SessionGroupStatus,
 } from "./sessions/sessionGroups.ts";
 export type {
+  PluginForkOptions,
   PluginSessionOptions,
+  SessionCopyQuestion,
   SessionTarget,
   SessionTurnEvent,
 } from "./sessions/types.ts";
@@ -173,6 +179,9 @@ export interface ProjectSessions extends Pick<
    * 发布方按项目路径整体替换自己的分组，dispose 时撤下全部分组。
    */
   registerSessionGroups(): SessionGroupPublisher;
+  /** 会话右键菜单上由其他插件登记的动作；打开菜单时现取。 */
+  sessionActions(): readonly SessionAction[];
+  registerSessionAction(action: SessionAction): () => void;
   readonly dismissArchiveNotice: SessionArchiveState["dismissNotice"];
   readonly archiveWithNotice: SessionArchiveState["archiveWithNotice"];
   readonly unarchiveSession: SessionArchiveState["unarchiveSession"];
@@ -219,6 +228,13 @@ export interface ProjectSessions extends Pick<
    * 发消息用 conversation.send（带 display 选项），轮次进展用 watchTurns。
    */
   openPluginSession(options: PluginSessionOptions): Promise<SessionTarget>;
+  /**
+   * 从一个会话分出新会话，带着它到此刻为止的内容；原会话不变，也不切换前台。
+   * 已经分出来、只是没能载入时同样返回地址，再用 openPluginSession 打开。
+   */
+  forkPluginSession?(options: PluginForkOptions): Promise<SessionTarget>;
+  /** 向会话的临时只读副本提问，返回它的回答；原会话不变。 */
+  askSessionCopy?(question: SessionCopyQuestion): Promise<string>;
   /** 释放由插件打开的临时会话（取消进行中的轮次并归还连接池租约）。 */
   closePluginSession?(target: SessionTarget): Promise<void>;
   /**
@@ -234,6 +250,8 @@ export interface ProjectSessions extends Pick<
     target: SessionTarget,
     listener: (event: SessionTurnEvent) => void,
   ): () => void;
+  /** 会话的结果已经在别处看过，去掉它的未读标记。 */
+  markSessionRead?(target: SessionTarget): void;
   /** 订阅一个会话的原始事件（Agent 的消息、工具调用、计划等）。返回的函数取消订阅。 */
   watchEvents(
     this: void,
@@ -287,6 +305,8 @@ export interface LiveSessionSnapshot {
   readonly connectionFailure: string | null;
   readonly turnError: string | null;
   readonly agentCrashed: string | null;
+  /** 会话现在用的模型；Agent 没有报告时为 null。 */
+  readonly model: { readonly id: string; readonly name: string } | null;
 }
 
 export interface EmbeddedSessionProps {
@@ -298,7 +318,7 @@ export interface EmbeddedSessionProps {
   readonly hideHeader?: boolean;
   readonly runningText?: string;
   readonly ariaLabel?: string;
-  /** 可选自定义发送逻辑（如事务助理按勾选任务注入范围）；未传时直接走 conversation.send。 */
+  /** 可选自定义发送逻辑（如 Supervisor 按勾选任务注入范围）；未传时直接走 conversation.send。 */
   readonly onSend?: (text: string) => boolean | void | Promise<unknown>;
 }
 

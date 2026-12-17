@@ -1,0 +1,153 @@
+/** 定时任务工具：替用户记下到点要做的事。和人在界面上建的是同一份，删除只能由人来。 */
+import type {
+  ScheduledTask,
+  ScheduledTasksService,
+  TaskSchedule,
+} from "../../scheduledTasks/service.ts";
+
+const text = (value: unknown) =>
+  typeof value === "string" ? value.trim() : "";
+const clock = (at: number) =>
+  new Date(at).toLocaleString("zh-CN", { hour12: false });
+const statusLabel = {
+  running: "正在运行",
+  waiting: "等用户处理",
+  success: "完成",
+  failed: "没做成",
+  missed: "错过",
+  skipped: "跳过",
+  interrupted: "中断",
+} as const;
+
+function daysOf(value: unknown): readonly number[] {
+  if (!Array.isArray(value) || !value.length)
+    throw new Error("每周重复时用 weekdays 给出星期几，1 到 7，7 是周日");
+  return [
+    ...new Set(
+      value.map((day: unknown) => {
+        if (
+          typeof day !== "number" ||
+          !Number.isInteger(day) ||
+          day < 1 ||
+          day > 7
+        )
+          throw new Error("weekdays 只能填 1 到 7，7 是周日");
+        return day % 7;
+      }),
+    ),
+  ];
+}
+
+/** 没给的部分沿用原来的。 */
+function scheduleOf(
+  args: Readonly<Record<string, unknown>>,
+  current: TaskSchedule | undefined,
+): TaskSchedule {
+  const repeat = text(args.repeat) || current?.kind;
+  const time = text(args.time) || current?.time || "";
+  const timeZone = "local";
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))
+    throw new Error("time 用 24 小时制的 HH:MM，例如 18:00");
+  if (repeat === "daily") return { kind: "daily", time, timeZone };
+  if (repeat === "weekly")
+    return {
+      kind: "weekly",
+      time,
+      timeZone,
+      weekdays:
+        args.weekdays === undefined && current?.kind === "weekly"
+          ? current.weekdays
+          : daysOf(args.weekdays),
+    };
+  if (repeat === "once") {
+    const date =
+      text(args.date) || (current?.kind === "once" ? current.date : "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+      throw new Error("只做一次时用 date 给出日期，格式 YYYY-MM-DD");
+    return { kind: "once", time, timeZone, date };
+  }
+  throw new Error("repeat 填 once、daily 或 weekly");
+}
+
+export function createScheduleTools(deps: {
+  readonly scheduledTasks: Pick<
+    ScheduledTasksService,
+    "store" | "save" | "change" | "scheduleText" | "nextAt"
+  >;
+  readonly executor: string;
+}) {
+  const { scheduledTasks } = deps;
+  const tasks = () =>
+    scheduledTasks.store
+      .getState()
+      .tasks.filter((task) => task.executor === deps.executor && !task.deleted);
+  const nextText = (task: ScheduledTask) => {
+    const next = scheduledTasks.nextAt(task);
+    return next === null ? "不再触发" : `下次 ${clock(next)}`;
+  };
+
+  function list(): string {
+    const { runs } = scheduledTasks.store.getState();
+    const all = tasks();
+    if (!all.length) return "还没有定时任务。";
+    return all
+      .map((task) => {
+        const latest = runs.find((run) => run.taskId === task.id);
+        return [
+          `- [${task.id}] ${task.name}（${scheduledTasks.scheduleText(task.schedule)}，${task.enabled ? nextText(task) : "已停用"}）`,
+          `  要求：${task.prompt}`,
+          ...(latest
+            ? [
+                `  最近一次：${clock(latest.at)} ${statusLabel[latest.status]}${latest.error ? `，${latest.error}` : ""}`,
+              ]
+            : []),
+        ].join("\n");
+      })
+      .join("\n");
+  }
+
+  async function save(
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<string> {
+    const id = text(args.id);
+    const current = id ? tasks().find((task) => task.id === id) : undefined;
+    if (id && !current) throw new Error(`没有找到定时任务：${id}`);
+    const name = text(args.name) || current?.name || "";
+    const prompt = text(args.request) || current?.prompt || "";
+    if (!name || !prompt) throw new Error("请写明 name 和 request");
+    const schedule = scheduleOf(args, current?.schedule);
+    const savedId = await scheduledTasks.save(
+      {
+        name,
+        prompt,
+        executor: deps.executor,
+        project: "",
+        agent: "",
+        schedule,
+        notifications: current?.notifications ?? "all",
+      },
+      current?.id,
+    );
+    if (typeof args.isEnabled === "boolean")
+      await scheduledTasks.change(savedId, { enabled: args.isEnabled });
+    const saved = tasks().find((task) => task.id === savedId);
+    if (!saved) throw new Error("定时任务没有保存");
+    return `已保存：${saved.name}，${scheduledTasks.scheduleText(saved.schedule)}，${saved.enabled ? nextText(saved) : "已停用"}\nID：${saved.id}`;
+  }
+
+  return (
+    name: string,
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<string> => {
+    switch (name) {
+      case "schedule_list":
+        return Promise.resolve(list());
+      case "schedule_save":
+        return save(args);
+      default:
+        return Promise.reject(new Error(`未知工具：${name}`));
+    }
+  };
+}
+
+export const isScheduleTool = (name: string) => name.startsWith("schedule_");

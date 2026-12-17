@@ -32,6 +32,7 @@ export type {
   GitChange,
   GitSnapshot,
   GitDiff,
+  GitCommit,
   GitHost,
 } from "./filesystem/types.ts";
 
@@ -556,15 +557,9 @@ export interface TaskBoardToolCall {
   readonly arguments: Readonly<Record<string, unknown>>;
 }
 
-export type TaskBoardToolScope = "session" | "board";
+export type TaskBoardToolScope = "session" | "board" | "followUp";
 
-export interface SessionSnapshotToolDigest {
-  readonly title: string;
-  readonly status?: string;
-  readonly files?: readonly string[];
-}
-
-export interface SessionSnapshotTurnDigest {
+export interface SessionRecordTurn {
   readonly turn: number;
   readonly createdAt?: string;
   readonly user: string;
@@ -572,80 +567,102 @@ export interface SessionSnapshotTurnDigest {
   readonly editedFiles?: readonly string[];
   readonly failedTools: number;
   readonly toolCount: number;
-  readonly tools?: readonly SessionSnapshotToolDigest[];
+  readonly tools?: readonly {
+    readonly title: string;
+    readonly status?: string;
+    readonly files?: readonly string[];
+  }[];
 }
 
-export interface SessionSnapshotOverviewItem {
+/** 一段时间，含起点、不含终点；ISO 格式的 UTC。 */
+export interface SessionTimeRange {
+  readonly from?: string;
+  readonly to?: string;
+}
+
+/** 读本机会话记录（session_inspect.rs），不启动 Agent。范围都不给时取第 1 轮和最近几轮。 */
+export interface SessionReadRequest extends SessionTimeRange {
+  readonly scopes: readonly string[];
+  readonly fromTurn?: number;
+  readonly toTurn?: number;
+  readonly query?: string;
+  readonly recentTurns?: number;
+  readonly includeTools?: boolean;
+  readonly maxChars?: number;
+}
+
+export interface SessionReading {
   readonly scope: string;
+  /** 本机有没有它的对话记录。 */
   readonly found: boolean;
   readonly totalTurns: number;
-  readonly lastActivityAt?: string;
-  readonly firstTurn?: SessionSnapshotTurnDigest;
-  readonly recentTurns: readonly SessionSnapshotTurnDigest[];
+  /** 符合范围的轮数；比 turns 多时是篇幅不够没放下。 */
+  readonly matchedTurns: number;
+  readonly turns: readonly SessionRecordTurn[];
 }
 
-export interface SessionSnapshotOutlineItem {
-  readonly turn: number;
-  readonly createdAt?: string;
-  readonly userPreview: string;
-  readonly assistantPreview: string;
-  readonly editedFiles?: readonly string[];
-  readonly failedTools: number;
-  readonly toolCount: number;
+/** 在本机会话记录里找会话（session_search.rs），不启动 Agent。 */
+export interface SessionSearchRequest extends SessionTimeRange {
+  /** 空格分开的关键词；留空时按最近活动列出。 */
+  readonly query?: string;
+  /** 归一后的项目路径；不给时找全部。 */
+  readonly projects?: readonly string[];
+  readonly sessionIds?: readonly string[];
+  readonly excluded?: readonly string[];
+  readonly offset?: number;
+  readonly limit?: number;
 }
 
-export type SessionSnapshotInspectRequest =
-  | {
-      readonly mode: "overview";
-      readonly scopes: readonly string[];
-      readonly recentTurns?: number;
-      readonly maxChars?: number;
-    }
-  | {
-      readonly mode: "outline";
-      readonly scope: string;
-    }
-  | {
-      readonly mode: "read";
-      readonly scope: string;
-      readonly fromTurn?: number;
-      readonly toTurn?: number;
-      readonly query?: string;
-      readonly includeTools?: boolean;
-      readonly maxChars?: number;
-    };
+export interface SessionSearchResult {
+  readonly total: number;
+  readonly hits: readonly SessionSearchHit[];
+}
 
-export type SessionSnapshotInspectResponse =
-  | {
-      readonly mode: "overview";
-      readonly items: readonly SessionSnapshotOverviewItem[];
-    }
-  | {
-      readonly mode: "outline";
-      readonly found: boolean;
-      readonly totalTurns: number;
-      readonly truncated: boolean;
-      readonly turns: readonly SessionSnapshotOutlineItem[];
-    }
-  | {
-      readonly mode: "read";
-      readonly found: boolean;
-      readonly totalTurns: number;
-      readonly truncated: boolean;
-      readonly turns: readonly SessionSnapshotTurnDigest[];
-    };
+export interface SessionSearchHit {
+  readonly agentId: string;
+  readonly project: string;
+  readonly sessionId: string;
+  readonly title: string;
+  readonly isArchived: boolean;
+  readonly updatedAt: string | null;
+  readonly cwd: string | null;
+  readonly totalTurns: number;
+  readonly snippet: string | null;
+  readonly turn: number | null;
+  /** 给了时间段时只算那段时间的。 */
+  readonly editedFiles: readonly string[];
+  /** 给了时间段时，那段时间里做了什么；turns 为 0 时只知道更新过。 */
+  readonly span?: {
+    readonly turns: number;
+    readonly firstTurn: number;
+    readonly lastTurn: number;
+    readonly asks: readonly string[];
+  };
+}
 
 /** 任务看板 MCP（task_board_tools.rs）：本机端点只做传输，工具在前端执行。 */
 export interface TaskBoardToolsHost {
-  /** 为一个会话领取令牌（首次调用时启动端点）；默认 session，看板助理用 board。 */
+  /** 为一个会话领取令牌（首次调用时启动端点）；默认 session，Supervisor 的对话用 board，它派发的会话另领 followUp。 */
   bind(scope?: TaskBoardToolScope): Promise<VisualGuideEndpoint>;
   unbind(token: string): Promise<void>;
   listen(receive: (call: TaskBoardToolCall) => void): Promise<() => void>;
   reply(callId: string, text: string, isError: boolean): Promise<void>;
-  /** 在 Rust 侧只读检视本地会话快照（不拉起 ACP 进程）。 */
-  readonly inspectSessionSnapshot?: (
-    request: SessionSnapshotInspectRequest,
-  ) => Promise<SessionSnapshotInspectResponse>;
+  readonly readSessionRecords?: (
+    request: SessionReadRequest,
+  ) => Promise<readonly SessionReading[]>;
+  readonly searchSessions?: (
+    request: SessionSearchRequest,
+  ) => Promise<SessionSearchResult>;
+}
+
+/** Supervisor 的账本文件（supervisor_ledger.rs）：只能追加和读取。 */
+export interface SupervisorLedgerHost {
+  append(line: string): Promise<void>;
+  /** 最后 limit 行，旧的在前。 */
+  read(limit: number): Promise<{
+    readonly lines: readonly string[];
+    readonly hasMore: boolean;
+  }>;
 }
 
 /** 运维/远程项目 sidecar（ops_service_* / aaw://ops-service*）的受限 IPC 面。 */

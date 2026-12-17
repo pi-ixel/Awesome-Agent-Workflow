@@ -1,10 +1,10 @@
 # Desktop 完整插件依赖图
 
-生产目录包含 28 个插件。Rust 为原生宿主。`agents` 管理 ICode 和 CodeAgent 适配器，`acpRuntime` 和 `codeagentSdk` 分别注册会话实现。
+生产目录包含 30 个插件。Rust 为原生宿主。`agents` 管理 ICode 和 CodeAgent 适配器，`acpRuntime` 和 `codeagentSdk` 分别注册会话实现。
 
 - 箭头指向被依赖或被注册的服务，不表示启动顺序或事件流向。
 - 实线表示必需服务依赖。虚线标签区分启动注入、可选业务接入、UI 注册、界面调用、界面订阅、安装退出调用、关闭参与者注册和导航检查注册。
-- 全图共 **139 条唯一关系**，包括 76 条必需服务依赖，以及 63 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
+- 全图共 **149 条唯一关系**，包括 84 条必需服务依赖，以及 65 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
 - 同一对插件间的不同关系保留为独立边，例如 updates → workbench 的 UI 注册和安装退出调用。
 - UI 和关闭参与者由子模块/装配层注册，不将其变为业务核心的强制依赖。documents → project 的关闭注册与 project → documents 的可选上下文接入，不代表核心服务循环注入。
 - 公共基础依赖逐条绘制，不合并节点、不省略公共连线。通过中间插件形成的间接依赖不新增为直接边。
@@ -40,6 +40,8 @@ flowchart TB
     remoteProject["remoteProject<br/>远程项目（SSH）"]
     scheduledTasks["scheduledTasks<br/>定时任务"]
     taskBoard["taskBoard<br/>任务看板"]
+    experiments["experiments<br/>实验性功能"]
+    supervisor["supervisor<br/>Supervisor"]
     visual["visual<br/>讲解图"]
   end
   rust["Rust / Tauri<br/>非插件"]
@@ -55,6 +57,14 @@ flowchart TB
   taskBoard --> project
   taskBoard --> agents
   taskBoard --> workbench
+  experiments --> host
+  experiments --> workbench
+  supervisor --> host
+  supervisor --> project
+  supervisor --> agents
+  supervisor --> workbench
+  supervisor --> taskBoard
+  supervisor --> scheduledTasks
   configuration --> host
   diagnostics --> host
   diagnostics --> configuration
@@ -136,6 +146,7 @@ flowchart TB
   project -. "可选：项目界面扩展" .-> workflow
   project -. "可选：添加远程项目入口" .-> remoteProject
   agents -. "可选：切换前停下进行中的工作" .-> workflow
+  supervisor -. "可选：用工作流做" .-> workflow
   documents -. "可选：文件状态" .-> git
   git -. "可选：工作区活动刷新" .-> project
 
@@ -162,6 +173,7 @@ flowchart TB
   browser -. "登记内置 MCP" .-> mcp
   remoteProject -. "登记内置 MCP" .-> mcp
   taskBoard -. "登记内置 MCP" .-> mcp
+  supervisor -. "登记内置 MCP" .-> mcp
   visual -. "登记内置 MCP" .-> mcp
   workflow -. "登记内置 MCP" .-> mcp
   account -. "UI 注册" .-> workbench
@@ -197,7 +209,7 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,visual product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,visual product
   class rust external
 ```
 
@@ -230,7 +242,9 @@ flowchart TB
 | updates        | host、configuration、diagnostics                                                                                                                                                                                               | —                                                                                                                        | workbench（设置、顶栏指示、窗口弹层）                                   | workbench（安装前请求退出）                                                            |
 | remoteProject | host、diagnostics | mcp（登记内置 MCP） | workbench（远程项目） | project（登记项目关闭处理） |
 | scheduledTasks | host、project、agents、account、workbench                                                                                                                                                                                      | —                                                                                                                        | —                                                                       | —                                                                                      |
-| taskBoard      | host、project、agents、workbench                                                                                                                                                                                              | —                                                                                                                        | —                                                                       | —                                                                                      |
+| taskBoard      | host、project、agents、workbench                                                                                                                                                                                               | —                                                                                                                        | —                                                                       | —                                                                                      |
+| experiments    | host、workbench                                                                                                                                                                                                                            | —                                                                                                      | —                                                                       | —                                                                                      |
+| supervisor     | host、project、agents、workbench、taskBoard、scheduledTasks                                                                                                                                                                                    | workflow（可用的工作流、启动运行和运行状态）                                                                             | —                                                                       | —                                                                                      |
 | browser        | host                                                                                                                                                                                                                           | —                                                                                                                        | workbench、project、account（浏览器面板、设置、全局清理后退出账号）     | —                                                                                      |
 | visual         | —                                                                                                                                                                                                                              | host（可视化演示 MCP 端点）                                                                                              | workbench（Markdown 代码块渲染器：```visual 讲解图）                    | project（登记会话附加工具：可视化演示 MCP）                                            |
 

@@ -46,6 +46,8 @@ export function projectOperationsFrom(
     backgroundPromptOptions: coordinator.backgroundPromptOptions,
     refreshModels: coordinator.refreshModels,
     forkSession: coordinator.forkSession,
+    forkPluginSession: coordinator.forkPluginSession,
+    askSessionCopy: coordinator.askSessionCopy,
     reviewFork: coordinator.reviewFork,
     registerSessionTools: coordinator.registerSessionTools,
     openPluginSession: coordinator.openPluginSessionRuntime,

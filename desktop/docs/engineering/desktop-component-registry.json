@@ -321,6 +321,21 @@
       "registerDocumentPaths/pathResolvers/\"documents-html-source\"/Icon → shared/ui/icons.tsx#FileIcon"
     ]
   },
+  "plugins/experiments/index.ts": {
+    "definitions": {
+      "布局与操纵": ["apply/settings/\"experiments\"/View"]
+    },
+    "targets": [
+      "apply/settings/\"experiments\"/Icon → shared/ui/icons.tsx#SparklesIcon",
+      "apply/settings/\"experiments\"/View → (inline)"
+    ]
+  },
+  "plugins/experiments/ui/ExperimentsSettings.tsx": {
+    "definitions": {
+      "布局与操纵": ["ExperimentsSettings"]
+    },
+    "targets": []
+  },
   "plugins/git/ui/GitDiffView.tsx": {
     "definitions": {
       "内容与专用绘制": ["GitDiffView"]
@@ -1125,12 +1140,14 @@
   "plugins/scheduledTasks/index.ts": {
     "definitions": {
       "布局与操纵": [
+        "apply/TaskEditor",
         "apply/settings/\"scheduled-tasks\"/View",
         "apply/sidebar/section/View",
         "apply/sidebar/section/WorkArea"
       ]
     },
     "targets": [
+      "apply/TaskEditor → (inline)",
       "apply/settings/\"scheduled-tasks\"/Icon → shared/ui/icons.tsx#ClockIcon",
       "apply/settings/\"scheduled-tasks\"/View → (inline)",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#ClockIcon",
@@ -1151,10 +1168,12 @@
     "definitions": {
       "布局与操纵": [
         "apply/sidebar/section/View",
-        "apply/sidebar/section/WorkArea"
+        "apply/sidebar/section/WorkArea",
+        "apply/SupervisorChat"
       ]
     },
     "targets": [
+      "apply/SupervisorChat → (inline)",
       "apply/sidebar/section/Icon → shared/ui/icons.tsx#KanbanIcon",
       "apply/sidebar/section/View → (inline)",
       "apply/sidebar/section/WorkArea → (inline)"
@@ -1209,6 +1228,157 @@
     "definitions": {
       "布局与操纵": ["TimelineView", "TimelineHeader", "EdgeHandle"],
       "内容与专用绘制": ["TimelineRow"]
+    },
+    "targets": []
+  },
+  "plugins/taskBoard/ui/TaskFollowUpMark.tsx": {
+    "definitions": {
+      "状态与统计": ["TaskFollowUpMark"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/index.ts": {
+    "definitions": {
+      "布局与操纵": [
+        "apply/sidebar/section/View",
+        "apply/sidebar/section/WorkArea"
+      ]
+    },
+    "targets": [
+      "apply/\"supervisor\"/Icon → shared/ui/icons.tsx#BotIcon",
+      "apply/sidebar/section/Icon → shared/ui/icons.tsx#BotIcon",
+      "apply/sidebar/section/View → (inline)",
+      "apply/sidebar/section/WorkArea → (inline)"
+    ]
+  },
+  "plugins/supervisor/ui/FollowUpDetail.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "FollowUpDetail",
+        "FollowUpDetail/textField",
+        "Field",
+        "ArrangementField",
+        "RelatedRow"
+      ],
+      "内容与专用绘制": [
+        "Situation",
+        "References",
+        "History",
+        "Trace",
+        "ReadText",
+        "Arrangement",
+        "ArrangedFacts"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/LedgerView.tsx": {
+    "definitions": {
+      "布局与操纵": [
+        "PendingPermissions",
+        "LedgerView",
+        "Stances",
+        "Rules",
+        "RuleRow",
+        "Permissions",
+        "GroupCard",
+        "RecordRow"
+      ],
+      "内容与专用绘制": ["Scope", "sectionTitle", "Input", "Detail", "Change"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/OversightControl.tsx": {
+    "definitions": {
+      "布局与操纵": ["OversightControl", "Settings"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/RuleLink.tsx": {
+    "definitions": {
+      "编辑输入": ["RuleLink"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/ReplyForm.tsx": {
+    "definitions": {
+      "编辑输入": ["ReplyForm", "MessageForm"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SchedulesView.tsx": {
+    "definitions": {
+      "布局与操纵": ["SchedulesView", "RuleRow", "RunCard"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SessionAsk.tsx": {
+    "definitions": {
+      "布局与操纵": ["SessionAsk"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SessionPicker.tsx": {
+    "definitions": {
+      "选择控件": [
+        "SessionPicker",
+        "SessionChoices",
+        "WorkflowChoices",
+        "Choice"
+      ]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/SupervisorSidebar.tsx": {
+    "definitions": {
+      "导航与列表": ["SupervisorSidebar", "SupervisorSidebar/row"]
+    },
+    "targets": [
+      "SupervisorSidebar/shared/ui/SidebarCreateButton.tsx#SidebarCreateButton@Icon → shared/ui/icons.tsx#PlusIcon"
+    ]
+  },
+  "plugins/supervisor/ui/SupervisorWorkspace.tsx": {
+    "definitions": {
+      "布局与操纵": ["SupervisorWorkspace", "Notices", "FollowUpList"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/BriefView.tsx": {
+    "definitions": {
+      "布局与操纵": ["BriefView", "Group", "ActiveRow", "DecisionRow"],
+      "命令按钮": ["DecisionRow/action"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/FollowUpCard.tsx": {
+    "definitions": {
+      "布局与操纵": ["FollowUpCard"],
+      "内容与专用绘制": ["GroupTitle", "Line"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/followUpParts.tsx": {
+    "definitions": {
+      "命令按钮": [
+        "DropButton",
+        "PrimaryActions",
+        "PrimaryActions/button",
+        "PrimaryActions/handBack",
+        "PrimaryActions/pause",
+        "PrimaryActions/reply",
+        "PauseButton",
+        "SessionButton",
+        "TaskLink"
+      ],
+      "布局与操纵": ["ProjectPicker", "ArrangementPicker"],
+      "状态与统计": ["ProjectTag", "StatusMark", "BusyNote"],
+      "内容与专用绘制": ["Criteria"]
+    },
+    "targets": []
+  },
+  "plugins/supervisor/ui/supervisorHooks.ts": {
+    "definitions": {
+      "布局与操纵": ["SupervisorUiContext"]
     },
     "targets": []
   },
@@ -2253,6 +2423,7 @@
         "ArrowRightIcon",
         "ArrowUpIcon",
         "BarChart3Icon",
+        "BanIcon",
         "BotIcon",
         "BrainIcon",
         "CalendarIcon",
@@ -2300,6 +2471,7 @@
         "PinIcon",
         "PinOffIcon",
         "PlayIcon",
+        "PauseIcon",
         "PlugIcon",
         "PlusIcon",
         "ProjectGlyph",

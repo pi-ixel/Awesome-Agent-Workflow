@@ -59,6 +59,33 @@ export interface PluginSessionOptions {
   readonly ephemeral?: boolean;
 }
 
+/** 插件从一个会话分出新会话的选项：不切换前台，Agent 沿用原会话的。 */
+export interface PluginForkOptions {
+  readonly workspacePath: string;
+  readonly agentId: string;
+  /** 原会话；正在回复时等它这一轮结束再分。 */
+  readonly sessionId: string;
+  readonly title: string;
+  /** 等待期间不再需要时返回 false，就不会分出来。 */
+  readonly isWanted?: () => boolean;
+}
+
+/**
+ * 向会话的临时副本问一个问题。副本只读：拒绝一切授权，一旦要改文件、运行命令或
+ * 调用别的工具就立即停下；不进会话列表，答完关闭，Agent 支持删除时一并删掉。
+ */
+export interface SessionCopyQuestion {
+  readonly workspacePath: string;
+  readonly agentId: string;
+  readonly sessionId: string;
+  readonly text: string;
+  /** 不再等时停下并关闭副本。 */
+  readonly signal: AbortSignal;
+  /** 副本已建立：记下来，重启后继续不显示它。 */
+  readonly onCopied?: (copy: SessionTarget & { sessionId: string }) => void;
+  readonly onDeleted?: (copy: SessionTarget & { sessionId: string }) => void;
+}
+
 /** 会话的轮次事件（不管这一轮是谁发起的）。 */
 export type SessionTurnEvent =
   | { readonly type: "started" }

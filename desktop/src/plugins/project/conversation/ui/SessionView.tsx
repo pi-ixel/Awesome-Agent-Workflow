@@ -912,6 +912,10 @@ export function SessionView({
       if (page?.getState().overlayOpen) {
         return;
       }
+      // 切到 Supervisor、看板等页面时会话只是藏起来，在那里按 Esc 与它无关。
+      if (scrollRef.current?.closest("[hidden]")) {
+        return;
+      }
       event.preventDefault();
       requestCancel();
     }

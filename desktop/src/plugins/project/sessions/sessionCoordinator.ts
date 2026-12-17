@@ -27,6 +27,8 @@ import {
 } from "../../../shared/panelPaths.ts";
 import type {
   OpenSessionOptions,
+  PluginForkOptions,
+  SessionCopyQuestion,
   PluginSessionOptions,
   SessionForkStage,
   SessionTurnEvent,
@@ -115,7 +117,10 @@ import {
   completeSessionIdentity,
   prepareDraftPromotion,
 } from "../composer/draftPromotion.ts";
-import { resolveAutoPermission } from "../interactions/permissionPolicy.ts";
+import {
+  rejectPermission,
+  resolveAutoPermission,
+} from "../interactions/permissionPolicy.ts";
 import { attachBrowserApprovals } from "../interactions/browserApprovalBridge.ts";
 import { asRecord } from "../../../shared/valueGuards.ts";
 import {
@@ -740,6 +745,7 @@ export function createSessionCoordinator({
         agentKey: runtime.agentKey,
         externallyManaged:
           runtime.pluginOpened === true || runtime.scheduled === true,
+        ...(runtime.ephemeral ? { isEphemeral: true } : {}),
         project: runtime.workspacePath,
         sessionId: id,
         status,
@@ -2573,6 +2579,10 @@ export function createSessionCoordinator({
   function recordForkSupport(agentKey: string, session: SessionPort): void {
     const catalog = catalogStore.getState();
     const supportsFork = sessionDomains(session).session.canFork;
+    if (catalog.forkSupport?.[agentKey] !== supportsFork)
+      catalogStore.setState({
+        forkSupport: { ...catalog.forkSupport, [agentKey]: supportsFork },
+      });
     if (
       agentKey === catalog.agentKey &&
       agentKey === selectedAgentKey() &&
@@ -2871,6 +2881,8 @@ export function createSessionCoordinator({
     backgroundAdapter?: AgentAdapter,
     plugin?: Pick<SessionRuntimeResources, "cwd" | "openTools"> & {
       readonly ephemeral?: boolean;
+      /** 只读副本：不给浏览器工具，授权和提问一律拒绝。 */
+      readonly onRefused?: () => void;
       readonly historyId?: string;
       readonly handoff?: { revision: number; runtimeId: string; adapter: AgentAdapter };
     },
@@ -2974,14 +2986,17 @@ export function createSessionCoordinator({
           : await prepareProtocol(adapter, agentKey);
       if (retained && !isCurrent()) return null;
       const browser = getBrowser();
-      const browserEndpoint = browser.isAvailable() && protocol.acceptsSessionTools?.(adapter.id, runtimeId, handoff?.revision) !== false
-        ? await browserOperation(
-            "注册浏览器工具",
-            () => browser.createMcpEndpoint(),
-            undefined,
-            ["AGENT_CONTROL_DISABLED"],
-          )
-        : null;
+      const browserEndpoint =
+        browser.isAvailable() &&
+        !plugin?.onRefused &&
+        protocol.acceptsSessionTools?.(adapter.id, runtimeId, handoff?.revision) !== false
+          ? await browserOperation(
+              "注册浏览器工具",
+              () => browser.createMcpEndpoint(),
+              undefined,
+              ["AGENT_CONTROL_DISABLED"],
+            )
+          : null;
       const approval = approvalStore.getState();
       const acceptsRequests = () => {
         const target = retained ?? candidate;
@@ -3112,6 +3127,10 @@ export function createSessionCoordinator({
             },
         project: { id: pathKey(workspacePath), path: workspacePath },
         onElicitation: (form, signal, scopeMethod) => {
+          if (plugin?.onRefused) {
+            plugin.onRefused();
+            return Promise.resolve({ action: "cancel" });
+          }
           if (!acceptsRequests()) return Promise.resolve({ action: "cancel" });
           viewStore.getState().sealStreamingItems();
           return forms.offer(
@@ -3147,6 +3166,10 @@ export function createSessionCoordinator({
           viewStore.setState({ connectionFailure: reason });
         },
         onQuestion: (sessionId, requestId, questions, callerName) => {
+          if (plugin?.onRefused) {
+            plugin.onRefused();
+            return Promise.resolve(null);
+          }
           if (!acceptsRequests()) return Promise.resolve(null);
           // agent 已停下等你回答：流式消息落定，「生成中…」不再空挂
           viewStore.getState().sealStreamingItems();
@@ -3161,6 +3184,10 @@ export function createSessionCoordinator({
         // auto-allow 按 kind 白名单自动应答（见 permissionPolicy），
         // 白名单落空一律回退弹窗（安全默认，绝不静默取消）
         onPermissionRequest: (sessionId, toolCall, options) => {
+          if (plugin?.onRefused) {
+            plugin.onRefused();
+            return Promise.resolve(rejectPermission(options));
+          }
           if (!acceptsRequests())
             return Promise.resolve({ outcome: "cancelled" as const });
           const mode = getApprovalMode();
@@ -3241,8 +3268,8 @@ export function createSessionCoordinator({
         });
       }
       await sessionDomains(session).connection.initialize({ timeoutMs: 30_000 });
-      if (!backgroundAdapter && isCurrent())
-        recordForkSupport(agentKey, session);
+      // 后台 Agent 也记下能不能分支，供 Supervisor 判断；当前 Agent 的开关只看当前的。
+      if (isCurrent()) recordForkSupport(agentKey, session);
       if (retained || handoff) return candidate;
 
       // 事件桥先挂再 load：loadSession 的历史回放（session/update 通知）
@@ -3957,6 +3984,8 @@ export function createSessionCoordinator({
     title: string,
     replyId?: string,
     onStage?: (stage: SessionForkStage) => void,
+    /** 插件发起：按原会话的 Agent 在后台分，标题照用。 */
+    background?: { readonly adapter: AgentAdapter },
   ): Promise<string> {
     onStage?.("check");
     const { workspacePath, agentKey, sessionId } = target;
@@ -3967,7 +3996,7 @@ export function createSessionCoordinator({
       !switchingAgent &&
       switchRevision === agentSwitchRevision &&
       !projectClosures.has(pathKey(workspacePath)) &&
-      agentKey === selectedAgentKey();
+      (background !== undefined || agentKey === selectedAgentKey());
     if (
       !sessionId ||
       !current() ||
@@ -4035,7 +4064,9 @@ export function createSessionCoordinator({
       let hasRecord = false;
       let createdId: string | undefined;
       let registeredFork: SessionSummary | undefined;
-      const forkTitle = `${title.trim() || "新聊天"}（分支）`;
+      const forkTitle = background
+        ? title.trim()
+        : `${title.trim() || "新聊天"}（分支）`;
       try {
         onStage?.("prepare");
         runtime = await prepareRuntime(
@@ -4043,12 +4074,21 @@ export function createSessionCoordinator({
           agentKey,
           current,
           undefined,
-          undefined,
+          background && agentKey !== selectedAgentKey()
+            ? background.adapter
+            : undefined,
           {
             cwd: sessionWorkingDirectory(workspacePath, agentKey, sourceId),
             historyId: sourceId,
           },
         );
+        if (!runtime && background) {
+          const status =
+            catalogStore.getState().statusByPath[pathKey(workspacePath)];
+          throw new Error(
+            status?.state === "error" ? status.message : "无法建立 Agent 连接",
+          );
+        }
         if (!runtime || !sessionDomains(runtime.session).session.canFork)
           throw new Error("当前 Agent 不支持会话分支");
         const child = runtime;
@@ -4095,6 +4135,7 @@ export function createSessionCoordinator({
         if (createdId !== forkId) throw new Error("分支回执不一致");
         onStage?.("load");
         child.listOnly = false;
+        if (background) child.pluginOpened = true;
         await indexes.claimSessionProject(
           workspacePath,
           agentKey,
@@ -4162,6 +4203,14 @@ export function createSessionCoordinator({
               ...existing.filter((entry) => entry.id !== createdId),
             ]);
           }
+          if (background) {
+            sessionLogger.warn("分支已创建，但没能载入", {
+              workspacePath,
+              sessionId: createdId,
+              reason: describeUnknownError(error),
+            });
+            return createdId;
+          }
           throw new SessionForkCreatedError(
             `分支已创建，请从原项目的会话列表重新打开。 ${describeUnknownError(error)}`,
           );
@@ -4191,6 +4240,185 @@ export function createSessionCoordinator({
           directory.refreshVisibility();
           syncForegroundCatalog(agentKey);
         }
+      }
+    }
+  }
+
+  /** 插件分出会话：等原会话这一轮结束，在后台用它自己的 Agent 分，不切换前台。 */
+  async function forkPluginSession({
+    workspacePath,
+    agentId,
+    sessionId,
+    title,
+    isWanted = () => true,
+  }: PluginForkOptions): Promise<SessionTarget> {
+    const { adapter, agentKey } = boundBackgroundAgent(workspacePath, agentId);
+    const source = findSessionRuntime(workspacePath, agentKey, sessionId);
+    if (source) await whenIdle(source);
+    if (!isWanted()) throw new Error("已取消");
+    const target = { workspacePath, agentKey, sessionId };
+    return {
+      ...target,
+      sessionId: await forkSession(target, title, undefined, undefined, {
+        adapter,
+      }),
+    };
+  }
+
+  /** Agent 自己守得住的只读模式；没有就不分副本去问，免得改到项目里的文件。 */
+  const readOnlyModes: readonly string[] = ["plan", "read-only"];
+
+  /** 副本里只放行读取类的工具；种类不明的也不放行。 */
+  const copyToolKinds: ReadonlySet<string> = new Set([
+    "read",
+    "search",
+    "fetch",
+    "think",
+  ]);
+
+  /** 向会话的临时只读副本提问（见 SessionCopyQuestion）。 */
+  async function askSessionCopy({
+    workspacePath,
+    agentId,
+    sessionId,
+    text,
+    signal,
+    onCopied,
+    onDeleted,
+  }: SessionCopyQuestion): Promise<string> {
+    const { adapter, agentKey } = boundBackgroundAgent(workspacePath, agentId);
+    const current = () =>
+      !retired &&
+      !closing &&
+      !signal.aborted &&
+      !projectClosures.has(pathKey(workspacePath));
+    const check = () => {
+      if (!current()) throw new Error("已停止提问");
+      if (
+        findSessionRuntime(workspacePath, agentKey, sessionId)?.store.getState()
+          .isAgentRunning
+      )
+        throw new Error("原会话正在运行");
+    };
+    check();
+    if (
+      !isProjectSession(workspacePath, agentKey, sessionId) ||
+      indexes.deletions.blocked({ workspacePath, agentKey, sessionId })
+    )
+      throw new Error("原会话已不可用");
+    const answering = answer();
+    // 提前停下后，副本仍在后台关完。
+    void answering.catch(() => undefined);
+    return new Promise((resolve, reject) => {
+      const stop = () => reject(new Error("已停止提问"));
+      signal.addEventListener("abort", stop, { once: true });
+      answering
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener("abort", stop));
+    });
+
+    async function answer(): Promise<string> {
+      let refused = false;
+      let port: SessionPort | undefined;
+        const refuse = () => {
+        refused = true;
+        if (port) sessionDomains(port).conversation.cancel();
+      };
+      const runtime = await prepareRuntime(
+        workspacePath,
+        agentKey,
+        current,
+        undefined,
+        agentKey === selectedAgentKey() ? undefined : adapter,
+        {
+          cwd: sessionWorkingDirectory(workspacePath, agentKey, sessionId),
+          ephemeral: true,
+          onRefused: refuse,
+        },
+      );
+      if (!runtime) throw new Error("无法建立 Agent 连接");
+      // 不标未读，也不让项目看起来有会话在跑。
+      runtime.ephemeral = true;
+      let copy: (SessionTarget & { sessionId: string }) | undefined;
+      const cancel = () => {
+        if (port) sessionDomains(port).conversation.cancel();
+      };
+      try {
+        const { session } = runtime;
+        const domains = sessionDomains(session);
+        if (!domains.session.canFork)
+          throw new Error("当前 Agent 不支持会话分支");
+        const forked = await domains.session.fork(
+          sessionId,
+          runtime.cwd ?? workspacePath,
+          { beforeDispatch: check },
+        );
+        copy = { workspacePath, agentKey, sessionId: forked.sessionId };
+        directory.excludeSessions([copy], true);
+        onCopied?.(copy);
+        if (!current()) throw new Error("已停止提问");
+        // 先切到 Agent 自己的只读模式：自动放行的改动在事件到达前就可能落盘，事后拦不住。
+        const readOnly = readOnlyModes.find((mode) =>
+          session.modes?.availableModes.some(({ id }) => id === mode),
+        );
+        if (!readOnly) throw new Error("当前 Agent 没有只读模式，不能向副本提问");
+        await domains.model
+          .setMode(readOnly, { timeoutMs: 10_000 })
+          .catch((error: unknown) => {
+            throw new Error("没能切到只读模式，不能向副本提问", {
+              cause: error,
+            });
+          });
+        let reply = "";
+        const stopEvents = domains.conversation.subscribe((event) => {
+          if (event.type === "agent_message_chunk") reply += event.text;
+          else if (event.type === "tool_call") {
+            // 查完再说的才是回答。
+            reply = "";
+            if (!copyToolKinds.has(event.kind ?? "other")) refuse();
+          } else if (
+            event.type === "tool_call_update" &&
+            event.kind &&
+            !copyToolKinds.has(event.kind)
+          )
+            refuse();
+        });
+        port = session;
+        signal.addEventListener("abort", cancel, { once: true });
+        try {
+          if (!current()) throw new Error("已停止提问");
+          const { stopReason } = await domains.conversation.send(text);
+          if (refused) throw new Error("副本想要改动或运行命令，已停止");
+          if (stopReason !== "end_turn") throw new Error("副本没有答完");
+        } catch (error) {
+          if (refused)
+            throw new Error("副本想要改动或运行命令，已停止", { cause: error });
+          throw error;
+        } finally {
+          stopEvents();
+        }
+        if (!reply.trim()) throw new Error("副本没有回答");
+        return reply.trim();
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        await disposeRuntime(runtime).catch(() => undefined);
+        if (copy)
+          activity.getState().forget(workspacePath, copy.sessionId, agentKey);
+        if (copy && getAgents().canDeleteSession?.(agentKey))
+          await getAgents()
+            .deleteSession?.(
+              agentKey,
+              projectFolderPath(workspacePath),
+              copy.sessionId,
+            )
+            .then(
+              () => onDeleted?.(copy!),
+              (error: unknown) =>
+                sessionLogger.warn("提问用的副本没能删除", {
+                  workspacePath,
+                  reason: describeUnknownError(error),
+                }),
+            );
       }
     }
   }
@@ -4543,6 +4771,8 @@ export function createSessionCoordinator({
     backgroundPromptOptions,
     refreshModels,
     forkSession,
+    forkPluginSession,
+    askSessionCopy,
     reviewFork,
     closeProjectRuntime,
     findSessionRuntime,

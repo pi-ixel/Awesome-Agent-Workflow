@@ -34,6 +34,8 @@ const plugins = [
   "remoteProject",
   "scheduledTasks",
   "taskBoard",
+  "experiments",
+  "supervisor",
   "visual",
 ] as const;
 const uiOwners = [
@@ -323,7 +325,14 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "project.projects.workspace.getState()",
     ],
     ...(
-      ["browser", "remoteProject", "taskBoard", "visual", "workflow"] as const
+      [
+        "browser",
+        "remoteProject",
+        "taskBoard",
+        "supervisor",
+        "visual",
+        "workflow",
+      ] as const
     ).map(
       (owner) =>
         [
@@ -445,6 +454,13 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "workflow",
       "src/plugins/agents/ui/workbench.tsx",
       'ctx.inject(["agentSwitchGuard"]',
+    ],
+    [
+      "supervisor",
+      "可选：用工作流做",
+      "workflow",
+      "src/plugins/supervisor/index.ts",
+      'ctx.inject(["workflowUi"]',
     ],
     [
       "documents",
@@ -623,7 +639,11 @@ it("keeps plugin names and dependency relations aligned with their production ow
     async (context) => {
       await installDesktopWorkbench(context);
       for (const name of plugins.filter(
-        (item) => item !== "scheduledTasks" && item !== "taskBoard",
+        (item) =>
+          item !== "scheduledTasks" &&
+          item !== "taskBoard" &&
+          item !== "experiments" &&
+          item !== "supervisor",
       ))
         expect(context.get(name), name).toBeDefined();
       expect(
@@ -661,13 +681,20 @@ it("keeps plugin names and dependency relations aligned with their production ow
     );
     expect(rail.map(({ id }) => id)).toEqual([
       "project-tree",
+      "supervisor",
       "workflow",
       "task-board",
       "scheduled-tasks",
       "plugin-management",
     ]);
     expect(rail.filter(({ WorkArea }) => WorkArea).map(({ id }) => id)).toEqual(
-      ["workflow", "task-board", "scheduled-tasks", "plugin-management"],
+      [
+        "supervisor",
+        "workflow",
+        "task-board",
+        "scheduled-tasks",
+        "plugin-management",
+      ],
     );
     expect(
       view.sidebar.filter((entry) => entry.default).map(({ id }) => id),
@@ -697,6 +724,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
       "archive",
       "browser",
       "browser-data",
+      "experiments",
       "general",
       "remote-hosts",
       "scheduled-tasks",

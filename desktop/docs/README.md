@@ -1,5 +1,12 @@
 # Desktop 文档
 
+## 演进方向
+
+- [SuperAgent 演进方案](super-agent/plan.md)说明定位、架构决定和分阶段路线。
+- [SuperAgent 迭代计划](super-agent/iterations.md)说明第一阶段各迭代的范围和完成标准。
+- [SuperAgent 迭代 1 设计](super-agent/iteration-1-design.md)说明界面、状态、关键设计和验收用例，实现见 [Supervisor](features/supervisor.md)。
+- [SuperAgent 迭代 2 设计](super-agent/iteration-2-design.md)说明怎么用上过去的会话，以及验收用例。
+
 ## 架构
 
 - [Cordis 插件架构与职责](architecture/cordis-plugin-architecture.md)说明各插件服务、依赖和资源所有权。

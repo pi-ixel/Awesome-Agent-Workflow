@@ -1,5 +1,5 @@
 /**
- * 事务助理快捷指令：内置默认模板 + 用户自定义持久化解析。
+ * Supervisor 快捷指令：内置默认模板 + 用户自定义持久化解析。
  *
  * 用户可自由新增、编辑（如定制日报/周报格式与提示词）、删除或一键恢复默认。
  */
@@ -17,7 +17,7 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
     id: "inspect-sessions",
     label: "巡检进行中会话",
     prompt: [
-      "请先用 board_list_sessions 和 board_list_tasks 找出当前运行中、待处理、出错、未读或正在推进的会话，再用 board_sessions_overview 批量查看它们的实际进展（如有长会话或报错细节，主动用 board_session_outline / board_session_read 深挖），按以下结构简明汇报：",
+      "请找出全部正在运行、等我处理、出错或有新回复没看的会话，读它们的实际进展（报错和卡点看清细节），按以下结构简明汇报：",
       "1. **需要我立刻拍板 / 处理的卡点**：逐条说明具体卡在什么问题或报错、建议怎么回复；",
       "2. **已有明确产出的会话**：一句话概括各自做到了哪一步、是否可以收尾或回写任务备注；",
       "3. **仍在后台推进中**：简述正在做什么。",
@@ -28,7 +28,7 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
     id: "daily-focus",
     label: "梳理今日待办",
     prompt: [
-      "请查看当前范围内的未完成任务（必要时用 board_sessions_overview 读取关联会话进展），帮我梳理今天的行动重点，按以下结构简明输出：",
+      "请查看当前范围内的未完成任务（必要时读关联会话的进展），帮我梳理今天的行动重点，按以下结构简明输出：",
       "1. **优先响应的 Agent 会话**：列出关联会话处于「待处理 / 出错 / 已完成未查看」的任务，结合会话内容说明具体需要我做什么；",
       "2. **逾期与今天到期**：按紧迫程度排序，标出逾期天数和所属项目；",
       "3. **今日建议推进清单**：挑出今天最值得先做的 3～5 项，每项一句话说明优先级理由和下一步动作。",
@@ -39,25 +39,25 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
     id: "daily-report",
     label: "生成日报",
     prompt: [
-      "请基于当前范围（或我已指定的任务），先读取相关任务的备注，并用 board_sessions_overview 查看关联会话的实际产出（必要时用 board_session_outline / board_session_read 深挖关键轮次），帮我生成一份可直接发送的中文日报：",
+      "请看我今天在各个会话里实际做了什么（没挂看板任务的也算；我指定了任务时只看这些任务），写一份可以直接发送的中文日报：",
       "### 今日进展与已完成",
-      "- 按项目分组，用结果导向的简短陈述写出做了什么、达成了什么结果（合并同类零碎项）；",
+      "- 按项目分组，每条一句话写出做成了什么（合并同类零碎项）；",
       "### 进行中与卡点",
-      "- 列出仍在推进的核心事项及当前真实进度；若有逾期、阻塞或待确认项，单独标出原因；",
+      "- 列出今天动过但没做完的事和真实进度；有阻塞、逾期或等我确认的，标出原因；",
       "### 明日计划",
-      "- 列出明天优先推进的 2～4 项关键任务及目标节点。",
-      "要求：基于真实进展而不是空泛扩写标题，语气专业简洁、去掉内部 ID；没有内容的小节直接省略。",
+      "- 从没做完的事里列出明天优先推进的 2～4 项。",
+      "要求：只写查得到依据的，不空泛扩写，不出现内部 ID；没有内容的小节直接省略。",
     ].join("\n"),
   },
   {
     id: "weekly-report",
     label: "汇总周报",
     prompt: [
-      "请基于当前范围（或我已指定的任务），读取任务备注并用 board_sessions_overview 查看关键关联会话的交付结果（必要时深挖关键轮次），整理一份结构清晰、可直接复制发送的周报草稿：",
+      "请看我本周（周一到现在）在各个会话里实际做了什么（没挂看板任务的也算；我指定了任务时只看这些任务），写一份可以直接发送的周报：",
       "### 一、本周核心成果",
-      "- 按项目归类，提炼关键交付与可量化结果，避免逐条照抄琐碎流水账；",
+      "- 按项目归类，同一件事跨几天的合成一条，写交付了什么，不写流水账；",
       "### 二、进行中与延期说明",
-      "- 说明尚未收尾的重点任务、当前阶段及预计完成时间；",
+      "- 说明没收尾的重点事项做到哪了；有截止日的写明，没有的不要估；",
       "### 三、下周重点计划",
       "- 按优先级列出下周核心目标与关键截止日；",
       "### 四、风险与需协调事项",
@@ -69,8 +69,8 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
     id: "sync-sessions-to-board",
     label: "同步近期会话到看板",
     prompt: [
-      "请用 board_list_sessions 和 board_list_tasks 盘点当前项目近期的活跃会话，并用 board_sessions_overview 读取它们的内容摘要：",
-      "1. 对于**已关联看板任务**但备注落后的进行中任务，直接用 board_update_task 把最新进展/结论追加到备注；",
+      "请盘点当前范围内最近一周有对话的会话，对照看板任务读它们的进展：",
+      "1. 对于**已关联看板任务**但备注落后的进行中任务，直接把最新进展/结论追加到备注；",
       "2. 对于**尚未关联任何看板任务**的实质性工作会话，先列出一份建议纳管清单（建议标题、项目、当前状态与一句话进展），等我确认后再创建到看板。",
     ].join("\n"),
   },
@@ -93,13 +93,22 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
     id: "triage-overdue",
     label: "整理逾期任务",
     prompt: [
-      "请查出当前范围内所有已逾期的未完成任务（必要时用 board_sessions_overview 读取关联会话实际进展），按逾期天数从长到短整理：",
+      "请查出当前范围内所有已逾期的未完成任务（必要时读关联会话的实际进展），按逾期天数从长到短整理：",
       "- 逐条列出：任务名、所属项目、原截止日与逾期天数、当前真实进展；",
       "- 给出具体处理建议（立刻收尾 / 顺延至某日 / 拆小推进 / 确认是否已完成）；",
       "- **先给我确认方案，不要直接修改日期或状态**，等我回复后再按确认结果批量执行。",
     ].join("\n"),
   },
 ];
+
+/** 用户改过的指令里可能写着旧的工具名。 */
+const withCurrentTools = (prompt: string) =>
+  prompt
+    .replace(/\bboard_list_sessions\b/g, "session_find")
+    .replace(
+      /\bboard_(?:sessions_overview|session_outline|session_read)\b/g,
+      "session_read",
+    );
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -129,7 +138,7 @@ export function parseQuickActions(
       valid.push({
         id,
         label,
-        prompt,
+        prompt: withCurrentTools(prompt),
         ...(item.fillOnly === true ? { fillOnly: true } : {}),
       });
     }

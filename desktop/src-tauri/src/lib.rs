@@ -36,10 +36,12 @@ mod session_runtime_store;
 mod session_recovery;
 mod session_image_drafts;
 mod session_inspect;
+mod session_search;
 mod session_snapshots;
 mod sso_login;
 mod storage_location;
 mod storage_preferences;
+mod supervisor_ledger;
 mod task_board_tools;
 mod taskbar_badge;
 mod terminal_pty;
@@ -369,7 +371,10 @@ pub fn run() {
             storage_preferences::storage_configuration_load,
             storage_preferences::storage_configuration_write,
             session_snapshots::session_data_read,
-            session_inspect::session_snapshot_inspect,
+            session_inspect::session_record_read,
+            session_search::session_search,
+            supervisor_ledger::supervisor_ledger_append,
+            supervisor_ledger::supervisor_ledger_read,
             session_snapshots::migrate_session_files,
             session_snapshots::session_data_finish_deletion,
             session_recovery::session_recovery_update,
@@ -407,6 +412,7 @@ pub fn run() {
             panel_files::panel_unwatch,
             panel_git::panel_git_status,
             panel_git::panel_git_diff,
+            panel_git::panel_git_commits_since,
             commands::run_command,
             command_cancellation::run_cancellable_command,
             command_cancellation::cancel_command,

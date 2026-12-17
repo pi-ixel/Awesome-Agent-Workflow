@@ -21,6 +21,12 @@ export function createGitHost(
           ? requireRemote().status(project)
           : panel.gitStatus(project),
       ),
+    commitsSince: (project, since, limit) =>
+      isRemoteProjectPath(project)
+        ? Promise.resolve([])
+        : guardPanelRequest(isExiting, () =>
+            panel.gitCommitsSince(project, since, limit),
+          ),
     diff: (project, change) =>
       guardPanelRequest(isExiting, () =>
         isRemoteProjectPath(project)

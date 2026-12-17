@@ -55,6 +55,29 @@ pub(crate) struct SessionRecord {
     pub title: Option<String>,
 }
 
+impl SessionRecord {
+    /// 手动起的名字优先，其次是归档时和 Agent 给的标题。
+    pub(crate) fn display_title(&self) -> Option<String> {
+        self.title
+            .clone()
+            .or_else(|| {
+                self.metadata
+                    .archive
+                    .as_ref()
+                    .map(|archive| archive.title.clone())
+            })
+            .or_else(|| self.metadata.listing.as_ref()?.title.clone())
+    }
+
+    pub(crate) fn listed_at(&self) -> Option<String> {
+        let listing = self.metadata.listing.as_ref();
+        let archive = self.metadata.archive.as_ref();
+        listing
+            .and_then(|listing| listing.updated_at.clone())
+            .or_else(|| archive?.updated_at.clone())
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Unassigned {
     owners: BTreeSet<Source>,
@@ -264,6 +287,12 @@ pub(crate) struct SessionRecords {
     cross_project_agent_ids: &'static [&'static str],
 }
 
+impl SessionRecords {
+    pub(crate) fn into_records(self) -> Vec<SessionRecord> {
+        self.records
+    }
+}
+
 fn codeagent_display_records(
     data: &Path,
     history: &Path,
@@ -398,7 +427,10 @@ fn codeagent_display_records(
     });
 }
 
-fn read_session_records(data: &Path, history: Option<&Path>) -> Result<SessionRecords, String> {
+pub(crate) fn read_session_records(
+    data: &Path,
+    history: Option<&Path>,
+) -> Result<SessionRecords, String> {
     let _migration = normal_access(data)?;
     let unassigned: Unassigned = read_record(&unassigned_path(data))?;
     let mut conflicts = unassigned.owners.clone();

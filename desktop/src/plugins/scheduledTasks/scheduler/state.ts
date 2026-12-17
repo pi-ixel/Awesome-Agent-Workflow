@@ -5,6 +5,8 @@ import { isValidSchedule, nextOccurrence } from "./schedule.ts";
 export interface TaskInput {
   readonly name: string;
   readonly prompt: string;
+  /** 由登记的执行者来做（如 Supervisor），不填时在项目里开普通会话；有执行者时 project 和 agent 留空。 */
+  readonly executor?: string;
   readonly project: string;
   readonly agent: string;
   readonly model?: string;
@@ -37,6 +39,12 @@ export interface TaskRun {
   readonly unread?: true;
   readonly session?: RunSession;
   readonly error?: string;
+  /** 执行者交回的结果；每个任务只留最近一些，更早的到会话里看。 */
+  readonly result?: string;
+  /** 过了原定时间才补上的。 */
+  readonly isLate?: true;
+  /** 补这一次时，前面还错过了几次。 */
+  readonly missedBefore?: number;
 }
 
 export interface TaskData {
@@ -49,16 +57,30 @@ export interface SchedulerDeps {
   readonly write: (data: TaskData) => Promise<void>;
   readonly upgradeWindow?: { from: number; until: number };
   readonly eligible: () => boolean;
-  readonly run: (task: ScheduledTask, observe: (state: Pick<TaskRun, "session" | "status">) => Promise<void>) => Promise<void>;
+  /** 执行者登记了没有；没登记时先不触发，登记后补上。 */
+  readonly hasExecutor?: (id: string) => boolean;
+  readonly run: (
+    task: ScheduledTask,
+    observe: (state: Pick<TaskRun, "session" | "status" | "agentId">) => Promise<void>,
+    run: TaskRun,
+  ) => Promise<string | void>;
   readonly notify: (task: ScheduledTask, run: TaskRun) => void;
   readonly now?: () => number;
 }
+
+const resultLimit = 30;
+/** 偶尔晚几秒不算补。 */
+const lateAfter = 60_000;
+
+/** 有执行者时不需要项目和 Agent。 */
+const hasTarget = (task: TaskInput) => Boolean(task.executor || (task.project && task.agent));
 
 const activeRun = (status: RunStatus) => status === "running" || status === "waiting";
 
 function validateData(data: TaskData): void {
   const validTasks = data.tasks.every((task) => task &&
-    [task.id, task.name, task.prompt, task.project, task.agent].every((value) => typeof value === "string" && value.length > 0) &&
+    [task.id, task.name, task.prompt].every((value) => typeof value === "string" && value.length > 0) &&
+    [task.project, task.agent, task.executor ?? ""].every((value) => typeof value === "string") && hasTarget(task) &&
     typeof task.enabled === "boolean" && typeof task.deleted === "boolean" && Number.isFinite(task.cursor) &&
     ["all", "failures", "off"].includes(task.notifications) && task.schedule && isValidSchedule(task.schedule));
   const validRuns = data.runs.every((run) => run && typeof run.id === "string" && typeof run.taskId === "string" &&
@@ -86,6 +108,8 @@ export function createScheduler(deps: SchedulerDeps) {
     openedRun: null as string | null,
     editing: undefined as string | null | undefined,
     clock: now(),
+    /** 登记了的执行者；交给没登记的执行者的任务不显示，也不运行。 */
+    executors: [] as readonly string[],
   }));
   let queue: Promise<unknown> = Promise.resolve();
   let pendingBegins = 0;
@@ -135,7 +159,14 @@ export function createScheduler(deps: SchedulerDeps) {
     const next = activeRun(current.status) && !activeRun(updated.status)
       ? { ...updated, unread: true as const }
       : updated;
-    await persist({ tasks: data.tasks, runs: data.runs.map((run) => run.id === id ? next : run) });
+    let results = 0;
+    const runs = data.runs.map((run) => run.id === id ? next : run).map((run) => {
+      if (run.result === undefined || run.taskId !== next.taskId || ++results <= resultLimit) return run;
+      const trimmed = { ...run };
+      delete trimmed.result;
+      return trimmed;
+    });
+    await persist({ tasks: data.tasks, runs });
     return next;
   }
 
@@ -149,7 +180,8 @@ export function createScheduler(deps: SchedulerDeps) {
   async function execute(task: ScheduledTask, run: TaskRun) {
     let outcome: Partial<TaskRun> = { status: "success" };
     try {
-      await deps.run(task, async (value) => { await updateRun(run.id, value); });
+      const result = await deps.run(task, async (value) => { await updateRun(run.id, value); }, run);
+      if (result) outcome = { status: "success", result };
     } catch (error) {
       outcome = { status: "failed", error: error instanceof Error ? error.message : String(error) };
     }
@@ -158,13 +190,13 @@ export function createScheduler(deps: SchedulerDeps) {
     await serial(() => settle(run.id, task, outcome));
   }
 
-  async function begin(task: ScheduledTask, at: number, status: RunStatus, cursor = task.cursor, reason?: string) {
+  async function begin(task: ScheduledTask, at: number, status: RunStatus, cursor = task.cursor, reason?: string, late?: Pick<TaskRun, "isLate" | "missedBefore">) {
     const data = store.getState();
     const busy = data.runs.some((run) => run.taskId === task.id && activeRun(run.status));
     const skipped = busy && status === "running";
     const outcome = skipped ? "skipped" : status;
     const run: TaskRun = {
-      id: crypto.randomUUID(), taskId: task.id, agentId: task.agent, at, status: outcome,
+      id: crypto.randomUUID(), taskId: task.id, agentId: task.agent || undefined, at, status: outcome, ...late,
       unread: activeRun(outcome) ? undefined : true,
       error: skipped ? "上一次运行尚未结束。" : reason,
     };
@@ -184,6 +216,21 @@ export function createScheduler(deps: SchedulerDeps) {
     }
   }
 
+  /** 交给执行者的任务：错过了就补，不论错过几次都只补最近一次；上一次还没跑完时等它跑完。 */
+  async function tickExecutor(task: ScheduledTask, executor: string, current: number) {
+    if (!deps.hasExecutor?.(executor)) return;
+    let due: number | undefined;
+    let count = 0;
+    for (let next = nextOccurrence(task.schedule, task.cursor); next && next.at <= current; next = nextOccurrence(task.schedule, next.at)) {
+      due = next.at;
+      count++;
+    }
+    if (due === undefined || store.getState().runs.some((run) => run.taskId === task.id && activeRun(run.status))) return;
+    await begin(task, due, "running", due, undefined, current - due > lateAfter
+      ? { isLate: true, ...(count > 1 ? { missedBefore: count - 1 } : {}) }
+      : undefined);
+  }
+
   function tick(): Promise<void> {
     return serial(async () => {
       if (disposed || paused || !deps.eligible()) return;
@@ -194,6 +241,10 @@ export function createScheduler(deps: SchedulerDeps) {
       lastPoll = current;
       for (const task of store.getState().tasks) {
         if (!task.enabled || task.deleted) continue;
+        if (task.executor) {
+          await tickExecutor(task, task.executor, current);
+          continue;
+        }
         let occurrence = nextOccurrence(task.schedule, task.cursor);
         while (occurrence && occurrence.at <= current) {
           if (!deps.eligible()) return;
@@ -226,8 +277,8 @@ export function createScheduler(deps: SchedulerDeps) {
     save(input: TaskInput, id?: string) {
       return serial(async () => {
         assertAvailable();
-        if (!input.name.trim() || !input.prompt.trim() || !input.project || !input.agent || !isValidSchedule(input.schedule)) {
-          throw new Error("请填写任务名称、指令、项目、Agent 和有效时间");
+        if (!input.name.trim() || !input.prompt.trim() || !hasTarget(input) || !isValidSchedule(input.schedule)) {
+          throw new Error(input.executor ? "请填写任务名称、描述和有效时间" : "请填写任务名称、指令、项目、Agent 和有效时间");
         }
         if (input.schedule.kind === "once" && !nextOccurrence(input.schedule, now()))
           throw new Error("一次性任务需选择未来的时间");
@@ -238,7 +289,7 @@ export function createScheduler(deps: SchedulerDeps) {
           deleted: false, cursor: Math.max(existing?.cursor ?? 0, now()),
         };
         await persist({ ...data, tasks: existing ? data.tasks.map((item) => item.id === task.id ? task : item) : [...data.tasks, task] });
-        store.setState({ selected: task.id, editing: undefined });
+        return task.id;
       });
     },
     change(id: string, change: { enabled: boolean } | { deleted: true }) {
@@ -253,11 +304,14 @@ export function createScheduler(deps: SchedulerDeps) {
         });
       });
     },
-    runNow(id: string) {
+    /** 立即运行；重跑某一次时给出它原定的时间。 */
+    runNow(id: string, at?: number) {
       return serial(async () => {
         if (disposed || paused || !deps.eligible()) throw new Error("桌面任务目前无法运行");
         const task = store.getState().tasks.find((item) => item.id === id && !item.deleted);
-        if (task) await begin(task, now(), "running");
+        if (!task) return;
+        if (task.executor && !deps.hasExecutor?.(task.executor)) throw new Error("执行者当前不可用");
+        await begin(task, at ?? now(), "running");
       });
     },
     dispose: () => { disposed = true; },

@@ -164,6 +164,16 @@
     "TaskDetail · <textarea>",
     "TaskDetail · <textarea>"
   ],
+  "plugins/supervisor/ui/FollowUpDetail.tsx": [
+    "FollowUpDetail · <input>",
+    "FollowUpDetail/textField · <textarea>"
+  ],
+  "plugins/supervisor/ui/LedgerView.tsx": [
+    "Permissions · <input>",
+    "Rules · <input>"
+  ],
+  "plugins/supervisor/ui/ReplyForm.tsx": ["MessageForm · <textarea>"],
+  "plugins/supervisor/ui/SessionAsk.tsx": ["SessionAsk · <input>"],
   "plugins/skills/ui/SkillsSourceSettings.tsx": [
     "SkillsSourceSettings · <input>"
   ],

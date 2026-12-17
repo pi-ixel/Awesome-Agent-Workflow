@@ -611,10 +611,13 @@ export interface WorkflowService {
   preflight(request: WorkflowStartRequest): Promise<WorkflowPreflightReport>;
   start(request: WorkflowStartRequest, checked?: { readonly revision?: string; readonly configuration?: string; readonly acceptedWarnings: readonly string[] }): Promise<{ runId: string }>;
   /**
-   * 继续运行（命令信封同 start）。早先的运行没记下所属 Agent 时报 `RUN_AGENT_UNCONFIRMED`；
-   * 用户确认后以 `useCurrentAgent` 重试，当前 Agent 会记为这次运行的 Agent。
+   * 继续运行（命令信封同 start）。project 省略时为当前项目。早先的运行没记下所属 Agent 时报
+   * `RUN_AGENT_UNCONFIRMED`；用户确认后以 `useCurrentAgent` 重试，当前 Agent 会记为这次运行的 Agent。
    */
-  resume(runId: string, options?: { readonly useCurrentAgent?: boolean }): Promise<void>;
+  resume(
+    runId: string,
+    options?: { readonly useCurrentAgent?: boolean; readonly project?: string },
+  ): Promise<void>;
   /** 检查并解除占用（recover；reason 进 journal 审计）。 */
   recover(runId: string, reason: string): Promise<void>;
   /** `list` 投影（内部随引擎事件与 bindWorkspace 刷新）。 */
@@ -704,6 +707,54 @@ export interface WorkflowProjectStatus {
   readonly runs: readonly WorkflowRunBrief[];
 }
 
+/** 写一段需求就能启动的工作流（一个起点一条）。 */
+export interface WorkflowOption {
+  readonly workflowId: string;
+  readonly entry: string;
+  readonly name: string;
+  readonly description: string;
+}
+
+/** 交给工作流的一次运行现在怎么样。 */
+export interface DelegatedRun {
+  /** gone：运行记录已经删除。 */
+  readonly kind: "running" | "waiting" | "stopping" | "completed" | "failed" | "stopped" | "gone";
+  /** 做到（停在）哪一步；还没开始第一步时为空。 */
+  readonly step: string;
+  /** waiting 时要你做什么，stopped 时是被停止还是中断。 */
+  readonly label: string;
+  /** failed 时停在说不清做没做完的一步：要先在运行里处理它，直接继续没有用。 */
+  readonly isStuck?: true;
+  /** 在等你的会话。 */
+  readonly sessionId?: string;
+  readonly sessionIds: readonly string[];
+}
+
+export interface DelegatedOutcome {
+  /** 最后交出的结果。 */
+  readonly text: string;
+  /** 各步骤的结论。 */
+  readonly evidence: string;
+  /** 失败的原因。 */
+  readonly reason: string;
+}
+
+/** 别的插件把一件事交给工作流做；不限当前打开的项目。 */
+export interface WorkflowDelegation {
+  readonly options: ReadonlySnapshot<readonly WorkflowOption[]>;
+  /** 启动一次运行；没能启动时抛出原因，启动检查的提醒随结果返回。 */
+  start(request: { readonly project: string; readonly workflowId: string; readonly entry: string; readonly text: string; readonly title: string }): Promise<{ readonly runId: string; readonly warnings: readonly string[] }>;
+  resume(project: string, runId: string): Promise<void>;
+  stop(runId: string): Promise<void>;
+  /** 有会话在等人时打开它，否则打开这次运行。 */
+  open(project: string, runId: string): void;
+  /** 还没读到这次运行时为 undefined。 */
+  statusOf(runId: string): DelegatedRun | undefined;
+  subscribe(listener: () => void): () => void;
+  /** 运行停下后的结果和各步骤结论。 */
+  outcome(runId: string): Promise<DelegatedOutcome>;
+}
+
 /** Capabilities of the installed Workflow views, revoked with their Fiber. */
 export interface WorkflowView {
   /** 当前项目里进行中的运行。 */
@@ -714,4 +765,6 @@ export interface WorkflowView {
   readonly openRun: (project: string, runId: string) => void;
   /** 节点会话顶部的回指条（不是节点会话时不渲染）。 */
   readonly SessionBanner: ComponentType<{ readonly project: string; readonly sessionId: string }>;
+  /** 把一件事交给工作流做。 */
+  readonly delegate: WorkflowDelegation;
 }

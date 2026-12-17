@@ -5,6 +5,14 @@ export function useAnchoredPopover(
   open: boolean,
   anchorRef: RefObject<HTMLElement | null>,
   panelRef: RefObject<HTMLElement | null>,
+  {
+    heightLimit = 256,
+    align = "end",
+  }: {
+    readonly heightLimit?: number;
+    /** 和触发控件的哪一边对齐。 */
+    readonly align?: "start" | "end";
+  } = {},
 ) {
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
@@ -19,7 +27,7 @@ export function useAnchoredPopover(
       const below = window.innerHeight - anchorBox.bottom - gap - margin;
       const above = anchorBox.top - gap - margin;
       const upwards =
-        below < Math.min(panel.scrollHeight, 256) && above > below;
+        below < Math.min(panel.scrollHeight, heightLimit) && above > below;
       Object.assign(panel.style, {
         position: "fixed",
         margin: "0",
@@ -27,10 +35,10 @@ export function useAnchoredPopover(
         bottom: "auto",
         minWidth: `${Math.min(availableWidth, Math.max(anchorBox.width, 160))}px`,
         maxWidth: `${availableWidth}px`,
-        maxHeight: `${Math.max(0, Math.min(256, upwards ? above : below))}px`,
+        maxHeight: `${Math.max(0, Math.min(heightLimit, upwards ? above : below))}px`,
       });
       const { offsetWidth: width, offsetHeight: height } = panel;
-      panel.style.left = `${Math.max(margin, Math.min(anchorBox.right - width, window.innerWidth - width - margin))}px`;
+      panel.style.left = `${Math.max(margin, Math.min(align === "start" ? anchorBox.left : anchorBox.right - width, window.innerWidth - width - margin))}px`;
       panel.style.top = `${Math.max(margin, upwards ? anchorBox.top - gap - height : anchorBox.bottom + gap)}px`;
     };
     position();
@@ -52,5 +60,5 @@ export function useAnchoredPopover(
       window.removeEventListener("scroll", onScroll, true);
       panel.hidePopover?.();
     };
-  }, [open, anchorRef, panelRef]);
+  }, [open, anchorRef, panelRef, heightLimit, align]);
 }

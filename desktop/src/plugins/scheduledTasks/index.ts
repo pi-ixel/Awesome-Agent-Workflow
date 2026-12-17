@@ -1,7 +1,7 @@
 import { version as desktopVersion } from "../../../package.json";
 import type { Context } from "cordis";
 import type {} from "../account/service.ts";
-import type {} from "./service.ts";
+import type { ScheduledTasksService, TaskEditorProps, TaskExecutor } from "./service.ts";
 import { createElement, useState } from "react";
 import { flushNativeConfiguration, nativeConfigurationStatus } from "../host/service.ts";
 import { ClockIcon } from "../../shared/ui/icons.tsx";
@@ -9,7 +9,8 @@ import activeScheduledTasksIcon from "../../shared/assets/activity-rail/schedule
 import { ToggleSwitch } from "../../shared/ui/controls.tsx";
 import { SettingCard, SettingRow } from "../../shared/ui/SettingsPageParts.tsx";
 import { createScheduler, type TaskData, type TaskRun } from "./scheduler/state.ts";
-import { TaskSidebar, TaskWorkspace } from "./ui/TaskViews.tsx";
+import { nextOccurrence, scheduleText } from "./scheduler/schedule.ts";
+import { TaskEditor, TaskSidebar, TaskWorkspace } from "./ui/TaskViews.tsx";
 
 export const name = "scheduledTasks";
 export const inject = ["host", "project", "agents", "account", "workbench"];
@@ -45,7 +46,10 @@ export async function apply(ctx: Context) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     ownershipError = `无法初始化定时任务，请确认 Desktop 原生程序已更新并重启。${reason}`;
   }
+  const executors = new Map<string, TaskExecutor>();
+  const executorOf = (id: string | undefined) => id === undefined ? undefined : executors.get(id);
   const scheduler = createScheduler({
+    hasExecutor: (id) => executors.has(id),
     upgradeWindow,
     read: () => {
       if (ownershipError) throw new Error(ownershipError);
@@ -65,13 +69,23 @@ export async function apply(ctx: Context) {
       if (error) throw new Error(error);
     },
     eligible: () => account.state.getState().currentUser !== null && !host.exitGate.isExiting(),
-    run: (task, observe) => project.sessions.runBackgroundPrompt(
-      { workspacePath: task.project, agentId: task.agent, title: task.name, text: task.prompt, model: task.model, effort: task.effort },
-      (session, waiting) => {
-        project.sessions.excludeSessionsFromCatalog([session]);
-        return observe({ session, status: waiting ? "waiting" : "running" });
-      },
-    ),
+    run: (task, observe, run) => {
+      if (task.executor) {
+        const executor = executors.get(task.executor);
+        if (!executor) return Promise.reject(new Error("执行者当前不可用"));
+        return executor.run(task, run, ({ session, agentId, isWaiting }) => {
+          project.sessions.excludeSessionsFromCatalog([session]);
+          return observe({ session, agentId, status: isWaiting ? "waiting" : "running" });
+        });
+      }
+      return project.sessions.runBackgroundPrompt(
+        { workspacePath: task.project, agentId: task.agent, title: task.name, text: task.prompt, model: task.model, effort: task.effort },
+        (session, waiting) => {
+          project.sessions.excludeSessionsFromCatalog([session]);
+          return observe({ session, status: waiting ? "waiting" : "running" });
+        },
+      );
+    },
     notify: (task, run) => {
       if (!host.notifications.isAvailable()) return;
       void (async () => {
@@ -100,8 +114,28 @@ export async function apply(ctx: Context) {
     },
   }));
   const { dispose, ...service } = scheduler;
-  ctx.provide("scheduledTasks", service);
-  const openRun = async ({ session }: TaskRun) => {
+  ctx.provide("scheduledTasks", {
+    ...service,
+    registerExecutor(executor) {
+      if (executors.has(executor.id)) throw new Error(`执行者重复登记：${executor.id}`);
+      executors.set(executor.id, executor);
+      scheduler.store.setState({ executors: [...executors.keys()] });
+      void scheduler.tick().catch(() => {});
+      return () => {
+        executors.delete(executor.id);
+        scheduler.store.setState({ executors: [...executors.keys()] });
+      };
+    },
+    scheduleText,
+    nextAt: (task) => task.enabled && !task.deleted
+      ? nextOccurrence(task.schedule, Math.max(scheduler.store.getState().clock, task.cursor))?.at ?? null
+      : null,
+    TaskEditor: (props: TaskEditorProps) => createElement(TaskEditor, { ...props, scheduler, project, agents, executors: [...executors.values()] }),
+  } satisfies ScheduledTasksService);
+  const openRun = async (run: TaskRun) => {
+    const executor = executorOf(scheduler.store.getState().tasks.find(({ id }) => id === run.taskId)?.executor);
+    if (executor) return executor.show(run);
+    const { session } = run;
     if (!session) return;
     if (workbench.navigationGuard.pending() && !await workbench.navigationGuard.confirm()) return;
     await project.sessions.openSessionFromEntry(session.workspacePath, session.sessionId, session.agentKey)
@@ -119,12 +153,14 @@ export async function apply(ctx: Context) {
     Icon: ClockIcon,
     activeIconSrc: activeScheduledTasksIcon,
     View: () => createElement(TaskSidebar, { scheduler }),
-    WorkArea: () => createElement(TaskWorkspace, { scheduler, project, agents, openRun }),
+    WorkArea: () => createElement(TaskWorkspace, { scheduler, project, agents, openRun, executors: [...executors.values()] }),
     unread: {
       getCount() {
         const { tasks, runs } = scheduler.store.getState();
-        const owners = new Map(tasks.map((task) => [task.id, task.agent]));
-        return runs.filter((run) => run.unread && (run.agentId ?? owners.get(run.taskId)) === agents.selectedId).length;
+        // 交给执行者的由执行者那边提醒，这里不重复计数。
+        const owners = new Map(tasks.filter((task) => !task.executor).map((task) => [task.id, task.agent]));
+        const handed = new Set(tasks.filter((task) => task.executor).map((task) => task.id));
+        return runs.filter((run) => run.unread && !handed.has(run.taskId) && (run.agentId ?? owners.get(run.taskId)) === agents.selectedId).length;
       },
       subscribe(listener) {
         const stopRuns = scheduler.store.subscribe((next, previous) => {
@@ -195,6 +231,10 @@ export async function apply(ctx: Context) {
           if (actionId !== "tap" || typeof id !== "string") return;
           void host.window.showAndFocus().then(() => {
             if (disposed) return;
+            const { tasks, runs } = scheduler.store.getState();
+            const executor = executorOf(tasks.find((task) => task.id === id)?.executor);
+            const tapped = runs.find((run) => run.id === extra?.scheduledRun);
+            if (executor && tapped) return executor.show(tapped);
             scheduler.store.setState({ selected: id });
             workbench.navigation.getState().openSidebar(section);
             if (typeof extra?.scheduledRun === "string") {

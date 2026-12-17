@@ -23,7 +23,7 @@ import {
   type DateKey,
   type TaskDates,
 } from "../board/dates.ts";
-import type { BoardCapabilities } from "../assistant/capabilities.ts";
+import type { BoundTools, TaskSupervisor, ToolRunner } from "../types.ts";
 
 interface BoundSession {
   readonly scope: "session";
@@ -32,11 +32,13 @@ interface BoundSession {
   sessionId: string | null;
 }
 
-interface BoundBoard {
-  readonly scope: "board";
+/** 工具由别处执行，这里只管令牌。 */
+interface BoundRunner {
+  readonly scope: "runner";
+  readonly run: ToolRunner;
 }
 
-type BoundToken = BoundSession | BoundBoard;
+type BoundToken = BoundSession | BoundRunner;
 
 const columnText = { todo: "待办", doing: "进行中", done: "已完成" } as const;
 
@@ -71,13 +73,13 @@ const datesText = (dates: TaskDates) =>
 export function createAgentTools(
   board: Board,
   host: TaskBoardToolsHost,
-  capabilities?: BoardCapabilities,
+  ownsSession: TaskSupervisor["ownsSession"] = () => false,
 ) {
   const tokens = new Map<string, BoundToken>();
   const assistantSessionIds = new Set<string>();
   let openingAssistant = 0;
 
-  /** 标记事务助理会话（打开中或已建立），避免普通 session provider 重复下发单任务 MCP。 */
+  /** 标记 Supervisor 的对话（打开中或已建立），避免普通 session provider 重复下发单任务 MCP。 */
   const setAssistantScope = (active: boolean, sessionId?: string) => {
     if (sessionId) {
       if (active) assistantSessionIds.add(sessionId);
@@ -87,21 +89,19 @@ export function createAgentTools(
     openingAssistant = Math.max(0, openingAssistant + (active ? 1 : -1));
   };
 
-  /** 为事务助理（或未来的全职管家）领取全局看板 MCP 端点。 */
-  async function bindBoardTools(): Promise<{
-    readonly server: McpServer;
-    readonly release: () => Promise<void>;
-  }> {
-    const endpoint = await host.bind("board");
-    tokens.set(endpoint.token, { scope: "board" });
-    const server: McpServer = {
-      type: "http",
-      name: endpoint.name,
-      url: endpoint.url,
-      headers: [{ name: "Authorization", value: `Bearer ${endpoint.token}` }],
-    };
+  async function bindTools(
+    scope: "board" | "followUp",
+    run: ToolRunner,
+  ): Promise<BoundTools> {
+    const endpoint = await host.bind(scope);
+    tokens.set(endpoint.token, { scope: "runner", run });
     return {
-      server,
+      server: {
+        type: "http",
+        name: endpoint.name,
+        url: endpoint.url,
+        headers: [{ name: "Authorization", value: `Bearer ${endpoint.token}` }],
+      },
       release: async () => {
         tokens.delete(endpoint.token);
         await host.unbind(endpoint.token);
@@ -109,10 +109,15 @@ export function createAgentTools(
     };
   }
 
+  /** Supervisor 的对话用的全局看板工具。 */
+  const bindBoardTools = (run: ToolRunner) => bindTools("board", run);
+  const bindFollowUpTools = (run: ToolRunner) => bindTools("followUp", run);
+
   const provider: SessionToolProvider = async (context) => {
     if (
       openingAssistant > 0 ||
-      (context.sessionId && assistantSessionIds.has(context.sessionId))
+      (context.sessionId && assistantSessionIds.has(context.sessionId)) ||
+      ownsSession(context)
     )
       return [];
     // 与内置浏览器工具同一规则：按 HTTP 下发，只有 Agent 明确声明不支持 HTTP MCP 时不给
@@ -179,10 +184,7 @@ export function createAgentTools(
   async function run(call: TaskBoardToolCall): Promise<string> {
     const bound = tokens.get(call.token);
     if (!bound) throw new Error("这个会话已关闭");
-    if (bound.scope === "board") {
-      if (!capabilities) throw new Error("全局看板工具当前不可用");
-      return capabilities.run(call.name, call.arguments);
-    }
+    if (bound.scope === "runner") return bound.run(call.name, call.arguments);
     const session = bound;
     const args = call.arguments;
     if (call.name === "task_create") {
@@ -260,6 +262,7 @@ export function createAgentTools(
     listen,
     run,
     bindBoardTools,
+    bindFollowUpTools,
     setAssistantScope,
     probeServer,
   };

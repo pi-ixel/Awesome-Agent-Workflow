@@ -761,9 +761,10 @@ export function createWorkflowService(deps: WorkflowServiceDeps): CreatedWorkflo
 
     async resume(runId, options) {
       if (disposed) throw new Error("Workflow service is disposed");
-      const cwd = runOrigins.get(runId) ?? requireCwd(workspace);
+      const target = options?.project ?? workspace;
+      const cwd = runOrigins.get(runId) ?? requireCwd(target);
       const owner = runOwners.get(runId);
-      if (deps.legacyProject && (!owner || pathKey(workspace ?? "") !== pathKey(owner.project)))
+      if (deps.legacyProject && (!owner || pathKey(target ?? "") !== pathKey(owner.project)))
         throw new Error("请先在所属项目中打开工作流");
       const launch = owner?.agentId ? deps.agentLaunch(runId, undefined, owner.agentId) : deps.agentLaunch(runId);
       await client.request("resume", {

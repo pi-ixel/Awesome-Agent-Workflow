@@ -153,8 +153,20 @@ export interface GitDiff {
   afterContent?: string | null;
 }
 
+export interface GitCommit {
+  readonly hash: string;
+  readonly subject: string;
+  readonly files: readonly string[];
+}
+
 export interface GitHost {
   status: (project: string) => Promise<GitSnapshot>;
+  /** 某个时间（ISO）之后当前分支上的提交，新的在前；不是仓库或远程项目时为空。 */
+  commitsSince?(
+    project: string,
+    since: string,
+    limit: number,
+  ): Promise<readonly GitCommit[]>;
   diff(project: string, change: GitChange): Promise<GitDiff>;
   watch(
     paths: WatchPath[],

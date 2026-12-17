@@ -45,6 +45,7 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
         saveMarkdown: vi.fn(),
         gitStatus: vi.fn(),
         gitDiff: vi.fn(),
+        gitCommitsSince: vi.fn(),
         watch: vi.fn(),
       },
       vi.fn(),
@@ -79,6 +80,7 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
         watchPaths: [],
       }),
       gitDiff: vi.fn(),
+      gitCommitsSince: vi.fn(),
       watch: vi.fn().mockResolvedValue(() => {}),
     };
     const remoteGit = createRemoteGitProvider({

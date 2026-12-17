@@ -27,6 +27,8 @@ flowchart TB
     remoteProject["remoteProject<br/>远程项目（SSH）"]
     scheduledTasks["scheduledTasks<br/>定时任务"]
     taskBoard["taskBoard<br/>任务看板"]
+    experiments["experiments<br/>实验性功能"]
+    supervisor["supervisor<br/>Supervisor"]
     visual["visual<br/>讲解图"]
   end
   rust["Rust / Tauri<br/>非插件"]
@@ -42,6 +44,14 @@ flowchart TB
   taskBoard --> project
   taskBoard --> agents
   taskBoard --> workbench
+  experiments --> host
+  experiments --> workbench
+  supervisor --> host
+  supervisor --> project
+  supervisor --> agents
+  supervisor --> workbench
+  supervisor --> taskBoard
+  supervisor --> scheduledTasks
   configuration --> host
   diagnostics --> host
   diagnostics --> configuration
@@ -123,6 +133,7 @@ flowchart TB
   project -. "可选：项目界面扩展" .-> workflow
   project -. "可选：添加远程项目入口" .-> remoteProject
   agents -. "可选：切换前停下进行中的工作" .-> workflow
+  supervisor -. "可选：用工作流做" .-> workflow
   documents -. "可选：文件状态" .-> git
   git -. "可选：工作区活动刷新" .-> project
 
@@ -149,6 +160,7 @@ flowchart TB
   browser -. "登记内置 MCP" .-> mcp
   remoteProject -. "登记内置 MCP" .-> mcp
   taskBoard -. "登记内置 MCP" .-> mcp
+  supervisor -. "登记内置 MCP" .-> mcp
   visual -. "登记内置 MCP" .-> mcp
   workflow -. "登记内置 MCP" .-> mcp
   account -. "UI 注册" .-> workbench
@@ -184,5 +196,5 @@ flowchart TB
   classDef external fill:#eeeeee,stroke:#666666,color:#222222
   class host,configuration,diagnostics,workbench base
   class agentRuntime,agents,acpConnection,acpRuntime,codeagentSdk runtime
-  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,visual product
+  class project,documents,office,trace,git,terminal,workflow,skills,optimization,mcp,account,tools,updates,browser,remoteProject,scheduledTasks,taskBoard,experiments,supervisor,visual product
   class rust external

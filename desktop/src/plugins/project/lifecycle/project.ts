@@ -11,6 +11,7 @@ import { managedProjectStorage } from "./persistence.ts";
 import { flushContextUsageWrites } from "../conversation/contextUsageStorage.ts";
 import { sessionLogKey } from "../conversation/snapshotStorage.ts";
 import { queuePrefix } from "../conversation/queuePersistence.ts";
+import { createSessionActions } from "../sessions/sessionActions.ts";
 import { removeSessionTitles } from "../sessions/sessionTitles.ts";
 import { parseSessionPinKey } from "../sessions/sessionPin.ts";
 import { createLogger } from "../../../shared/logging/logger.ts";
@@ -103,6 +104,8 @@ export type ProjectOperations = Pick<ProjectWorkspace, "registerProject"> &
       hasNativeDirectory?: boolean,
     ) => Promise<void>;
     closePluginSession?: ProjectSessions["closePluginSession"];
+    forkPluginSession?: ProjectSessions["forkPluginSession"];
+    askSessionCopy?: ProjectSessions["askSessionCopy"];
   } & Partial<Pick<ProjectSessions, "runBackgroundPrompt" | "backgroundPromptOptions">> & {
     attachPreloading(): () => void;
     beginDraft(path: string): SessionDraft;
@@ -125,6 +128,7 @@ export class DesktopProject {
   readonly service: ProjectService;
   private readonly navigationQueue = new SessionNavigationQueue();
   private readonly sessionEntryListeners = new Set<(path: string) => void>();
+  private readonly sessionActions = createSessionActions();
   private readonly statusViewOwner = createSessionStatusView();
   private readonly expansionOwner = createConversationExpansion();
   readonly expansion: ProjectService["conversation"]["expansion"] =
@@ -245,6 +249,8 @@ export class DesktopProject {
         archive: indexes.archiveView,
         groups: indexes.groups.snapshot,
         registerSessionGroups: () => indexes.groups.register(),
+        sessionActions: this.sessionActions.list,
+        registerSessionAction: this.sessionActions.register,
         excludeSessionsFromCatalog: (sessions) => indexes.catalog.excludeSessions(sessions, true),
         relocateProjectSessions: async (from, to) => {
           this.assertOpen();
@@ -305,11 +311,29 @@ export class DesktopProject {
           this.assertOpen();
           return this.startSessionWork(() => this.operations.openPluginSession(options));
         },
+        forkPluginSession: (options) => {
+          this.assertOpen();
+          const fork = this.operations.forkPluginSession;
+          return fork
+            ? this.startSessionWork(() => fork(options))
+            : Promise.reject(new Error("当前会话无法分支"));
+        },
+        askSessionCopy: (question) => {
+          this.assertOpen();
+          return (
+            this.operations.askSessionCopy?.(question) ??
+            Promise.reject(new Error("当前会话无法分支"))
+          );
+        },
         closePluginSession: (target) =>
           this.operations.closePluginSession?.(target) ?? Promise.resolve(),
         pluginSessionReady: (target) => this.operations.pluginSessionReady(target),
         watchTurns: (target, listener) => this.operations.watchTurns(target, listener),
         watchEvents: (target, listener) => this.operations.watchEvents(target, listener),
+        markSessionRead: ({ workspacePath, agentKey, sessionId }) => {
+          if (sessionId)
+            indexes.activity.getState().read(workspacePath, sessionId, agentKey);
+        },
         recoverSession: this.recoverSession.bind(this),
         stopRecovery: this.stopRecovery.bind(this),
         switchAgent: this.switchAgent.bind(this),
@@ -327,6 +351,14 @@ export class DesktopProject {
             connectionFailure: state.connectionFailure,
             turnError: state.turnError?.message ?? null,
             agentCrashed: state.agentCrashed?.reason ?? null,
+            model: state.currentModelId
+              ? {
+                  id: state.currentModelId,
+                  name:
+                    state.availableModels.find(({ modelId }) => modelId === state.currentModelId)?.name ??
+                    state.currentModelId,
+                }
+              : null,
           };
         },
         foregroundSessionSource: (project) => this.operations.foregroundSessionSource?.(project),

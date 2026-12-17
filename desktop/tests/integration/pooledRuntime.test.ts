@@ -26,6 +26,8 @@ import {
   switchRuntimeAgent,
   preloadSessionList,
   openPluginSessionRuntime,
+  forkPluginSession,
+  askSessionCopy,
 } from "../helpers/projectCoordinatorFixture.ts";
 import { SessionFactory } from "../../src/plugins/project/conversation/SessionFactory.ts";
 import type { AgentsService } from "../../src/plugins/agents/service.ts";
@@ -867,6 +869,242 @@ it("插件打开一个已经作为普通会话开着的会话：沿用这条连�
   expect([...projectFactory.sessions()]).toEqual(ordinary);
   const loads = peers.flatMap((peer) => peer.received).filter((wire) => wire.method === "session/load");
   expect(loads).toHaveLength(1);
+});
+
+describe("插件从会话分出新会话", () => {
+  const forkRequest = {
+    workspacePath: "/project",
+    agentId: "chrys",
+    sessionId: "source",
+    title: "换个写法试试",
+  };
+  const forks = () =>
+    peers
+      .flatMap((peer) => peer.received)
+      .filter((wire) => wire.method === "session/fork");
+  function supportFork(load?: () => unknown, childId = "child") {
+    useWorkspaceStore.setState({
+      recentWorkspaces: [
+        { path: "/project", lastOpenedAt: "2026-11-09T00:00:00Z" },
+      ],
+    });
+    vi.mocked(createAgentTransport).mockImplementation(() => {
+      const peer = standardAcpPeer();
+      peer.handlers.set("initialize", () => ({
+        protocolVersion: 1,
+        agentInfo: { name: "fork-peer" },
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { fork: {}, close: {} },
+        },
+      }));
+      peer.handlers.set("session/fork", () => ({
+        sessionId: childId,
+        modes: {
+          currentModeId: "build",
+          availableModes: [
+            { id: "build", name: "Build" },
+            { id: "plan", name: "Plan" },
+          ],
+        },
+      }));
+      peer.handlers.set("session/set_mode", () => ({}));
+      if (load)
+        peer.handlers.set("session/load", ({ params }) =>
+          params?.sessionId === childId ? load() : {},
+        );
+      peers.push(peer);
+      return Promise.resolve(peer.client);
+    });
+  }
+
+  it("等原会话这一轮结束再分，不切换前台，原会话照常可用", async () => {
+    supportFork();
+    await openRealWorkspace("/project", { sessionId: "source" });
+    const source = [...projectFactory.sessions()][0]!;
+    source.store.setState({ isAgentRunning: true });
+    const pending = forkPluginSession(forkRequest);
+    await Promise.resolve();
+    expect(forks()).toHaveLength(0);
+    source.store.setState({ isAgentRunning: false });
+    expect(await pending).toMatchObject({ sessionId: "child" });
+    expect(forks()[0]?.params).toMatchObject({ sessionId: "source" });
+    expect(source.disposed).toBe(false);
+    expect(source.session.sessionId).toBe("source");
+    const child = [...projectFactory.sessions()].find(
+      (item) => item.session.sessionId === "child",
+    );
+    expect(child?.pluginOpened).toBe(true);
+  });
+
+  it("等待期间不再需要时不分", async () => {
+    supportFork();
+    await expect(
+      forkPluginSession({ ...forkRequest, isWanted: () => false }),
+    ).rejects.toThrow("已取消");
+    expect(forks()).toHaveLength(0);
+  });
+
+  it("已经分出、没能载入时仍返回新会话，不会再分一次", async () => {
+    // 前面的用例已把 child 登记到本项目，这里换一个新会话。
+    supportFork(() => {
+      throw new Error("载入失败");
+    }, "unloaded-child");
+    expect(await forkPluginSession(forkRequest)).toMatchObject({
+      sessionId: "unloaded-child",
+    });
+    expect(forks()).toHaveLength(1);
+  });
+
+  describe("向副本提问", () => {
+    const ask = (signal = new AbortController().signal) => {
+      const copies: string[] = [];
+      return {
+        copies,
+        answer: askSessionCopy({
+          ...forkRequest,
+          text: "当时为什么这么设计？",
+          signal,
+          onCopied: ({ sessionId }) => copies.push(sessionId),
+        }),
+      };
+    };
+    type Peer = ReturnType<typeof standardAcpPeer>;
+    const update = (peer: Peer, body: Record<string, unknown>) =>
+      peer.update(body, "child");
+    const say = (peer: Peer, text: string) =>
+      update(peer, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      });
+    const onPrompt = (handle: (peer: Peer) => unknown) => {
+      supportFork();
+      const create = vi.mocked(createAgentTransport).getMockImplementation()!;
+      vi.mocked(createAgentTransport).mockImplementation(async (...args) => {
+        const client = await create(...args);
+        const peer = peers.find((item) => item.client === client)!;
+        peer.handlers.set("session/prompt", () => handle(peer));
+        return client;
+      });
+    };
+    const methods = (id: string) =>
+      peers
+        .flatMap((peer) => peer.received)
+        .filter((wire) => wire.params?.sessionId === id)
+        .map((wire) => wire.method);
+
+    it("取最后说的作为回答，答完关闭，不留下会话", async () => {
+      let wasSeenRunning = true;
+      onPrompt((peer) => {
+        wasSeenRunning = Object.values(
+          projectIndexes.activity.getState().entries,
+        ).some((entry) => entry.status === "running" && !entry.isEphemeral);
+        say(peer, "我先看一眼");
+        update(peer, {
+          sessionUpdate: "tool_call",
+          toolCallId: "t",
+          title: "读文件",
+          kind: "read",
+          status: "completed",
+        });
+        say(peer, "因为要兼容旧令牌");
+        return { stopReason: "end_turn" };
+      });
+      const { answer, copies } = ask();
+      expect(await answer).toBe("因为要兼容旧令牌");
+      expect(copies).toEqual(["child"]);
+      expect(methods("child")).toContain("session/close");
+      expect(methods("source")).not.toContain("session/prompt");
+      // 不算未读，也不算项目里有会话在跑。
+      const { entries, unreadReplies } = projectIndexes.activity.getState();
+      expect(
+        [...Object.values(entries), ...Object.values(unreadReplies)].filter(
+          ({ sessionId }) => sessionId === "child",
+        ),
+      ).toEqual([]);
+      expect(wasSeenRunning).toBe(false);
+      expect([...projectFactory.sessions()]).toEqual([]);
+      // 先切到只读模式再问。
+      const sent = methods("child");
+      const switched = sent.findIndex((method) =>
+        /mode|config/.test(method ?? ""),
+      );
+      expect(switched).toBeGreaterThanOrEqual(0);
+      expect(switched).toBeLessThan(sent.indexOf("session/prompt"));
+    });
+
+    it("Agent 没有只读模式时不问，副本照样关掉", async () => {
+      onPrompt(() => ({ stopReason: "end_turn" }));
+      const create = vi.mocked(createAgentTransport).getMockImplementation()!;
+      vi.mocked(createAgentTransport).mockImplementation(async (...args) => {
+        const client = await create(...args);
+        const peer = peers.find((item) => item.client === client)!;
+        peer.handlers.set("session/fork", () => ({ sessionId: "child" }));
+        return client;
+      });
+      await expect(ask().answer).rejects.toThrow("没有只读模式");
+      expect(methods("child")).not.toContain("session/prompt");
+      expect(methods("child")).toContain("session/close");
+    });
+
+    it.each(["execute", "edit", "other"])(
+      "副本要用 %s 类工具时立即停下",
+      async (kind) => {
+        onPrompt((peer) => {
+          update(peer, {
+            sessionUpdate: "tool_call",
+            toolCallId: "t",
+            title: "动手",
+            kind,
+            status: "pending",
+          });
+          return new Promise((resolve) => {
+            const timer = setInterval(() => {
+              if (!methods("child").includes("session/cancel")) return;
+              clearInterval(timer);
+              resolve({ stopReason: "cancelled" });
+            }, 5);
+          });
+        });
+        await expect(ask().answer).rejects.toThrow("想要改动或运行命令");
+        expect(methods("child")).toContain("session/close");
+      },
+    );
+
+    it("不再等时停下并关闭副本", async () => {
+      const controller = new AbortController();
+      onPrompt(
+        () =>
+          new Promise((resolve) => {
+            const timer = setInterval(() => {
+              if (!methods("child").includes("session/cancel")) return;
+              clearInterval(timer);
+              resolve({ stopReason: "cancelled" });
+            }, 5);
+          }),
+      );
+      const { answer } = ask(controller.signal);
+      const settled = expect(answer).rejects.toThrow("已停止提问");
+      await vi.waitFor(() =>
+        expect(methods("child")).toContain("session/prompt"),
+      );
+      controller.abort();
+      await settled;
+      await vi.waitFor(() =>
+        expect(methods("child")).toContain("session/close"),
+      );
+    });
+
+    it("原会话正在运行时不分副本", async () => {
+      supportFork();
+      await openRealWorkspace("/project", { sessionId: "source" });
+      [...projectFactory.sessions()][0]!.store.setState({
+        isAgentRunning: true,
+      });
+      await expect(ask().answer).rejects.toThrow("原会话正在运行");
+      expect(forks()).toHaveLength(0);
+    });
+  });
 });
 
 it("切换 Agent 时插件打开的会话随主池一并收口（确认闸负责先停运行）", async () => {

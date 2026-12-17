@@ -866,6 +866,19 @@ function buildSessionMenuEntries(
       icon: star.starred ? <StarFilledIcon className="ui-icon-16 text-session-star stroke-session-star-outline" /> : <StarOutlineIcon className="ui-icon-16" />,
       onSelect: star.toggle,
     },
+    ...(projectService?.sessions.sessionActions() ?? []).map(
+      ({ id, label, Icon, run }) => ({
+        id,
+        label,
+        icon: <Icon className="ui-icon-16" />,
+        onSelect: () =>
+          run({
+            workspacePath: path,
+            sessionId: session.id,
+            title: session.title,
+          }),
+      }),
+    ),
     { type: "separator" },
     {
       id: "archive",
