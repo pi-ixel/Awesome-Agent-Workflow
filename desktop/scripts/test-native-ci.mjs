@@ -57,6 +57,8 @@ const isolatedGroups = [
   [
     "acp_process::tests::page_reload_reclaims_only_its_old_processes",
     "codeagent_delete::tests::refuses_reparse_directories_and_a_live_external_session",
+    // libtest 按名称排序，让限时的 stdio 探测排在同组的 PowerShell 进程测试之后。
+    "mcp_management::stdio_probe::tests::",
   ],
   [
     "session_snapshots::deletion_tests::migration_streams_a_100_mib_history_and_preserves_other_sessions",
@@ -65,7 +67,6 @@ const isolatedGroups = [
   [
     "notification_links::windows_relay::tests::",
     "panel_git::tests::",
-    "mcp_management::stdio_probe::tests::",
   ],
 ];
 
