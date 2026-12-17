@@ -25,3 +25,14 @@ it("V23 · 厂商计量字段只在运行插件解析，公共契约、视图和
     expect(violations, root).toEqual([]);
   }
 });
+
+it("同一用量卡和会话汇总共用按消息归并的计量，悬停和点击打开相同内容", () => {
+  const read = (file: string) =>
+    readFileSync("src/plugins/project/conversation/" + file, "utf8");
+  const card = read("ui/TurnUsageBadge.tsx");
+  for (const file of [card, read("projection.ts"), read("messageUsage.ts")])
+    expect(file).toContain("combinedTurn(");
+  expect(card).toContain("onMouseEnter={open}");
+  expect(card).toContain("onClick={open}");
+  expect(card).not.toMatch(/isSdk|isAcp|codeagentSdk/);
+});

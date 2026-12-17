@@ -222,9 +222,14 @@ export function createSdkProvider(
       if (candidate?.rev !== id) throw new Error("切换已失效");
       return open(candidate.instance, options, id);
     },
-    commitSwitch(id, publish) {
+    async commitSwitch(id, publish) {
       if (!candidate || candidate.rev !== id || !candidate.isCurrent())
         throw new Error("切换已失效");
+      if (candidate.session?.needsBindingCommit) {
+        await candidate.session.confirmBinding();
+        if (!candidate || candidate.rev !== id || !candidate.isCurrent())
+          throw new Error("切换已失效");
+      }
       const previous = active;
       if (candidate.session) candidate.session.finishHandoff(publish);
       else publish?.();
@@ -232,7 +237,6 @@ export function createSdkProvider(
       candidate = undefined;
       selection = undefined;
       void retire(previous);
-      return Promise.resolve();
     },
     async abortSwitch(id) {
       if (candidate?.rev !== id) return;
@@ -315,7 +319,7 @@ export function createSdkProvider(
         pathKey(asString(info.directory) ?? "") !== pathKey(directory)
       )
         throw new Error("原会话身份或目录不一致");
-      const workspace = await verifyWorkspace(
+      await verifyWorkspace(
         transport,
         directory,
         additionalDirectories ?? [],
@@ -324,7 +328,6 @@ export function createSdkProvider(
       // 仅读取末页，不能在探测时派发审批、订阅前台事件或创建记录。
       await readMessagePage(transport, {
         ...params,
-        ...(workspace && { workspace }),
         limit: 10,
       });
       if (!pending.isCurrent()) throw new Error("切换已失效");

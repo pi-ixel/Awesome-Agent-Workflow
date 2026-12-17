@@ -32,7 +32,7 @@ describe("shared Desktop hint motion", () => {
     ["InputStatusBar.tsx", '"bottom"'],
     ["SessionPerformanceBadge.tsx", '"bottom"'],
     ["StatusTaskProgress.tsx", "{position.unfoldFrom}"],
-    ["TurnUsageBadge.tsx", '"bottom"'],
+    ["TurnUsageBadge.tsx", '{position?.top === undefined ? "bottom" : "top"}'],
   ])("lets %s select the shared unfolding edge", (file, edge) => {
     const code = readFileSync(conversation + file, "utf8");
     expect(code.match(/<HintSurface\b[^>]+>/)?.[0]).toContain(

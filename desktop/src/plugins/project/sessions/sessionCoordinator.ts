@@ -1917,7 +1917,9 @@ export function createSessionCoordinator({
         .getState()
         .reportConnectFailure(
           workspacePath,
-          `${message}，${CONNECT_FAILURE_HINT}`,
+          /草稿|关联目录|工作区/.test(message)
+            ? message
+            : `${message}，${CONNECT_FAILURE_HINT}`,
         );
     const knownSource = preferredSessionId && !forceNew
       ? indexes.runtimeOf(workspacePath, agentKey, preferredSessionId)

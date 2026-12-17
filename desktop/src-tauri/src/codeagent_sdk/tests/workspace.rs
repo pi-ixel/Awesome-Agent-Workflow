@@ -138,11 +138,28 @@ async fn multi_root_create_uses_the_returned_workspace_in_the_session_body() {
             async {
                 let (socket, request) =
                     receive_request(&listener, "GET /api/v1/session/new/message?").await;
-                assert!(request.lines().next().unwrap().contains("workspace=ws_a"));
+                assert!(!request.lines().next().unwrap().contains("workspace="));
                 reply(socket, "200 OK", r#"{"messages":[]}"#).await;
             }
         );
         history.unwrap();
+        let (prompt, url) = tokio::join!(
+            session.request(&service, "session.promptAsync",
+                map(json!({"directory":dir,"sessionID":"new","permission_mode":"default","parts":[{"type":"text","text":"读取关联目录"}]}))),
+            post(&listener,"POST /api/v1/session/new/prompt_async?",
+                json!({"permission_mode":"default","parts":[{"type":"text","text":"读取关联目录"}]}),
+                json!({"status":"started","session_id":"new","prompt_id":"p","message_id":"server","workspace_id":""}))
+        );
+        assert_eq!(prompt.unwrap()["prompt_id"], "p");
+        assert_eq!(
+            url.query_pairs().collect::<Vec<_>>(),
+            vec![("directory".into(), dir.to_string_lossy())]
+        );
+        // 外层是订阅路由名称。会话内仍然核对原生工作区 ID。
+        assert!(session.event(&json!({"type":"message.part.updated","directory":dir,"workspace":"default","properties":{"part":{"sessionID":"new"}}})));
+        assert!(!session.event(&json!({"type":"message.part.updated","directory":dir,"workspace":"default","properties":{"part":{"sessionID":"old"}}})));
+        assert!(!session.event(&json!({"type":"message.updated","workspace":"ws_other","properties":{"sessionID":"new"}})));
+        assert!(session.can_subscribe(Some("ws_a")));
     }
 }
 
@@ -247,10 +264,7 @@ async fn fork_uses_parent_workspace_and_rejects_a_different_child_snapshot() {
                     json!({"id":"child","directory":dir,"parentID":"old","workspaceID":child,"permission_mode":"default"})).await
             }
         );
-        assert!(
-            url.query_pairs()
-                .any(|(k, v)| k == "workspace" && v == "ws_a")
-        );
+        assert!(url.query_pairs().all(|(k, _)| k != "workspace"));
         assert_eq!(forked.is_ok(), child == "ws_a");
         assert_eq!(session.can_subscribe(Some("ws_a")), child == "ws_a");
     }
@@ -359,5 +373,113 @@ async fn missing_real_workspace_and_session_have_distinct_redacted_404s() {
             format!("SDK_REJECTED CodeAgent HTTP 404（{method}）")
         );
         assert!(session.id().is_none());
+    }
+}
+
+#[tokio::test]
+async fn legacy_multi_root_trial_is_committed_only_after_history_replay() {
+    use crate::session_layout::SessionIdentity;
+    use std::fs;
+    let root = tempfile::Builder::new()
+        .prefix("AAW-748-")
+        .rand_bytes(32)
+        .tempdir()
+        .unwrap();
+    let cwd = root.path().join("A");
+    let b = root.path().join("B");
+    let home = root.path().join(".cac");
+    for p in [&cwd, &b, &home] {
+        fs::create_dir(p).unwrap();
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/api/v1", listener.local_addr().unwrap());
+    let discovery = home.join("server.json");
+    fs::write(&discovery,json!({"baseUrl":url,"configDir":home,"pid":std::process::id(),"version":"1.2616.01","token":SECRET}).to_string()).unwrap();
+    let service = Service::new(identify(discovery).unwrap()).unwrap();
+    let entity = json!({"id":"ws_42","cwd":cwd,"directory":cwd,"additional_roots":[b]});
+    fs::create_dir(home.join("state")).unwrap();
+    fs::write(
+        home.join("state").join("codeagent-server.jsonl"),
+        entity.to_string(),
+    )
+    .unwrap();
+    let path = home
+        .join("projects")
+        .join(crate::codeagent_history::project_slug(
+            cwd.to_str().unwrap(),
+        ))
+        .join("old.jsonl");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let original = format!(
+        "{}\n{}\n",
+        json!({"type":"system","subtype":"init","sessionId":"old","cwd":cwd,"workspaceID":"default"}),
+        json!({"type":"user","text":"default"})
+    );
+    fs::write(&path, &original).unwrap();
+    // Desktop 为多目录项目生成独立引用，AAW 存储按引用索引，原生会话按真实路径索引。
+    let project = format!(
+        "//aaw-project/11111111-2222-3333-4444-555555555555/{}",
+        percent_encoding::utf8_percent_encode(
+            cwd.to_str().unwrap(),
+            percent_encoding::NON_ALPHANUMERIC
+        )
+    );
+    let owner = SessionIdentity::new("codeagent", &project, Some("old")).unwrap();
+    owner.ensure(&cwd).unwrap();
+    let key = format!(
+        "aaw-desktop/session-projects/v3/codeagent/{}/old",
+        percent_encoding::utf8_percent_encode(&project, percent_encoding::NON_ALPHANUMERIC)
+    );
+    crate::storage_preferences::write_record(
+        &owner.directory(&cwd).join("composer.json"),
+        &json!({key:json!({"paths":[b]}).to_string()}),
+    )
+    .unwrap();
+    for commit in [false, true] {
+        let session = scoped(&cwd, &[&b], "session.get");
+        let params = map(json!({"directory":cwd,"sessionID":"old"}));
+        let (result, ()) = tokio::join!(
+            session.request(&service, "session.get", params.clone()),
+            async {
+                let (socket, query) = receive_request(&listener, "GET ").await;
+                assert!(
+                    query.starts_with("GET /api/v1/workspaces?cwd="),
+                    "补绑前应先获取实际工作区"
+                );
+                reply(socket, "200 OK", &json!({"data":[entity]}).to_string()).await;
+                respond(
+                    &listener,
+                    "GET /api/v1/workspaces/ws_42 ",
+                    "200 OK",
+                    &entity.to_string(),
+                )
+                .await;
+                let socket = receive(&listener, "GET /api/v1/session/old?").await;
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    original.replacen("default", "ws_42", 1)
+                );
+                reply(
+                    socket,
+                    "200 OK",
+                    &json!({"id":"old","directory":cwd,"workspaceID":"ws_42"}).to_string(),
+                )
+                .await;
+            }
+        );
+        assert_eq!(result.unwrap()["bindingPending"], true);
+        if commit {
+            session
+                .request(&service, "session.confirmBinding", params)
+                .await
+                .unwrap();
+        }
+        drop(session);
+        let after = if commit {
+            original.replacen("default", "ws_42", 1)
+        } else {
+            original.clone()
+        };
+        assert_eq!(fs::read_to_string(&path).unwrap(), after);
     }
 }

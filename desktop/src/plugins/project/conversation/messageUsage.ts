@@ -1,3 +1,4 @@
+import { combinedTurn } from "./turnUsage.ts";
 import type { MessageUsage } from "../../../contracts/agent/session.ts";
 import {
   asRecord,
@@ -49,7 +50,7 @@ export function readMessageUsage(record: Readonly<Record<string, unknown>>) {
         ...(nonnegativeInteger(sample.cachedWriteTokens) && {
           cachedWriteTokens: sample.cachedWriteTokens,
         }),
-        ...(scope === "turn" &&
+        ...((scope === "turn" || scope === "message") &&
           nonnegativeInteger(sample.totalTokens) && {
             totalTokens: sample.totalTokens,
           }),
@@ -147,7 +148,7 @@ export function applyMessageUsage(
 
 export function wholeTurnUsage(item: UserMessageItem) {
   if (item.turnUsage) return;
-  return item.messageUsage?.find((usage) => usage.scope === "turn");
+  return combinedTurn(item.messageUsage);
 }
 
 /** 实时和历史共用统计表的会话 + 用户消息主键。不能把未核实的提供商带到旧模型归一化。 */

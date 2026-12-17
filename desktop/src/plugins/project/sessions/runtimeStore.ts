@@ -25,6 +25,9 @@ export interface DraftSwitch {
   afterCommit: Array<() => void>;
 }
 
+// 只有完成过空白草稿激活的连接才能登记创建回执。ACP 直接新建、预热等
+// 路径没有待转正的草稿，不能沿用该项目上一次 SDK 的回执。
+const drafts = new WeakMap<SessionRuntime, SessionRuntime["session"]>();
 export async function activateRuntimeStore(
   runtime: SessionRuntime,
   sessionId: string | null,
@@ -53,7 +56,10 @@ export async function activateRuntimeStore(
       project: runtime.workspacePath,
       sessionId,
       mode,
-      created,
+      created:
+        created &&
+        drafts.has(runtime) &&
+        drafts.get(runtime) === runtime.session,
       decision,
     });
   };
@@ -75,6 +81,9 @@ export async function activateRuntimeStore(
       useTarget: choice === "target",
     });
   }
+  if (result?.kind === "conflict") throw new Error("草稿已更新，请重新切换");
+  if (sessionId === null) drafts.set(runtime, runtime.session);
+  else if (created) drafts.delete(runtime);
   if (result?.kind === "selected" && handoff) {
     const { draft } = result;
     handoff.afterCommit.push(() => {

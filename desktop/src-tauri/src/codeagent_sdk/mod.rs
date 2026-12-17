@@ -1,4 +1,5 @@
 //! 本机 CodeAgent SDK 宿主。多个句柄可以共用 HTTP 连接，订阅及取消始终属于各自句柄。
+mod binding;
 mod discovery;
 mod gateway;
 mod install;
@@ -212,9 +213,8 @@ impl Service {
     async fn stream(
         self: &Arc<Self>,
         directory: String,
-        workspace: Option<String>,
     ) -> Result<Response> {
-        let req = routes::stream(&self.client, &self.discovery.base, directory, workspace)?
+        let req = routes::stream(&self.client, &self.discovery.base, directory, None)?
             .header(ACCEPT, "text/event-stream");
         let response = tokio::time::timeout(CONNECT, self.send(req, true, "event.subscribe"))
             .await
@@ -523,7 +523,7 @@ impl CodeAgentHost {
             if lease
                 .session
                 .as_ref()
-                .is_some_and(|s| !s.directory(&directory) || s.id().is_none())
+                .is_some_and(|s| !s.directory(&directory) || !s.can_subscribe(workspace.as_deref()))
             {
                 return Err(invalid("会话订阅目录与连接不符"));
             }
@@ -550,7 +550,7 @@ impl CodeAgentHost {
         let response = tokio::select! {
             biased;
             _=guard.cancel.cancelled()=>return Err(invalid("SDK 订阅已关闭")),
-            result=service.stream(directory,workspace)=>result?,
+            result=service.stream(directory)=>result?,
         };
         tokio::spawn(async move {
             let mut decoder = sse::Decoder::default();

@@ -122,3 +122,31 @@ describe("运行方式切换时选择草稿", () => {
     },
   );
 });
+
+it("#748 · SDK 草稿转正后切回 ACP，立即建会话不认领上一次的草稿，仍保护真正的草稿", async () => {
+  vi.clearAllMocks();
+  const created: boolean[] = [];
+  storage.request.mockImplementation(
+    (_cmd: string, args: { created: boolean; sessionId: string | null }) => {
+      created.push(args.created);
+      if (args.created && args.sessionId === "direct")
+        throw new Error("草稿已关联另一条会话");
+      return Promise.resolve({ kind: "ready" });
+    },
+  );
+  const sdk = {
+    ...source,
+    session: { runtimeId: "sdk" },
+  } as unknown as SessionRuntime;
+  await activateRuntimeStore(sdk, null);
+  await activateRuntimeStore(sdk, "first", "sdk", true);
+  const acp = {
+    ...source,
+    session: { runtimeId: "acp" },
+  } as unknown as SessionRuntime;
+  await activateRuntimeStore(acp, "direct", "acp", true);
+  await activateRuntimeStore(acp, null);
+  await activateRuntimeStore(acp, "second", "acp", true);
+  expect(created).toEqual([false, true, false, false, true]);
+  storage.request.mockReset();
+});

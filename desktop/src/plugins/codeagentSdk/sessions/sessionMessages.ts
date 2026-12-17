@@ -227,10 +227,10 @@ export class SessionMessages {
 
   history(
     entries: Data[],
-    mode: "append" | "replay" | "revert" = "append",
+    mode: "append" | "tail" | "replay" | "revert" = "append",
     buffered?: ReadonlyMap<string, Data>,
   ) {
-    if (mode !== "append") {
+    if (mode === "replay" || mode === "revert") {
       // 主动回退可能清空会话，断线重连时的意外空页不能删除原投影。
       if (mode === "replay" && !entries.length && this.parts.size)
         throw new MessagePageError("已有历史，但 SDK 返回了空记录");

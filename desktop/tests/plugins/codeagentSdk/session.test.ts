@@ -80,6 +80,7 @@ async function setup(
     session,
     events,
     emit,
+    raw: (event: Data) => listener?.(event),
     request,
     subscribe,
     unsubscribe,
@@ -1408,4 +1409,215 @@ it("技能与工具按已绑定工作区读取，释放后拒收旧结果", asyn
   const pending = f.session.runtimeCatalog.tools();
   await f.session.closeSession();
   await expect(pending).rejects.toThrow("失效");
+});
+
+it("多目录订阅接收属于本会话的嵌套消息，拒绝混用其他会话或工作区", async () => {
+  const f = await ready(
+    {},
+    {
+      "session.create": () => ({
+        id: "s",
+        directory: "/p",
+        workspaceID: "ws_a",
+      }),
+    },
+  );
+  const result = f.session.prompt("你好");
+  await f.sent();
+  f.busy();
+  const part = {
+    sessionID: "s",
+    messageID: "a",
+    type: "text",
+    text: "正文",
+    id: "p",
+  };
+  const event = {
+    directory: "/p",
+    workspace: "default",
+    type: "message.part.updated",
+    properties: { part },
+  };
+  f.raw({
+    ...event,
+    workspace: "ws_b",
+    properties: { part: { ...part, id: "x", text: "错误工作区" } },
+  });
+  f.raw({
+    ...event,
+    properties: {
+      sessionID: "other",
+      part: { ...part, id: "y", text: "会话冲突" },
+    },
+  });
+  f.raw({
+    ...event,
+    properties: {
+      part: { ...part, sessionID: "other", id: "z", text: "其他会话" },
+    },
+  });
+  f.raw(event);
+  f.idle();
+  await result;
+  const output = JSON.stringify(f.events);
+  expect(output).toContain("正文");
+  expect(output).not.toMatch(/错误工作区|会话冲突|其他会话/);
+  await f.session.closeSession();
+});
+
+it.each([true, false])(
+  "受理回执后事件静默，由历史恢复已完成的本轮且不重发或取消，202=%s",
+  async (accepted) => {
+    vi.useFakeTimers();
+    let user: unknown;
+    const f = await ready(
+      {},
+      {
+        "session.promptAsync": ({ messageID }) => {
+          user = accepted ? "server-user" : messageID;
+          return accepted
+            ? {
+                status: "started",
+                session_id: "s",
+                message_id: user,
+                prompt_id: "prompt",
+                workspace_id: "",
+              }
+            : null;
+        },
+        "session.messages": () =>
+          sdkMessagePage([
+            {
+              info: {
+                id: "a",
+                sessionID: "s",
+                role: "assistant",
+                parentID: user,
+                finish: "end_turn",
+              },
+              parts: [
+                {
+                  id: "p",
+                  messageID: "a",
+                  sessionID: "s",
+                  type: "text",
+                  text: "回复已到",
+                },
+              ],
+            },
+          ]),
+      },
+    );
+    try {
+      const result = f.session.prompt("继续");
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(f.ended()).toHaveLength(1);
+      await expect(result).resolves.toMatchObject({ stopReason: "end_turn" });
+      expect(JSON.stringify(f.events).match(/回复已到/g)).toHaveLength(1);
+      expect(f.calls("session.promptAsync")).toHaveLength(1);
+      expect(f.calls("session.abort")).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+      if (!f.ended().length) {
+        f.busy();
+        f.idle();
+      }
+      await f.session.closeSession();
+    }
+  },
+);
+
+it.each([true, false])(
+  "旧多目录只在历史和草稿就绪后提交补绑，恢复成功 %s",
+  async (ok) => {
+    const order: string[] = [];
+    const f = await setup(
+      {
+        onSessionReady: () => {
+          order.push("ready");
+          return ok
+            ? Promise.resolve()
+            : Promise.reject(new Error("草稿未就绪"));
+        },
+      },
+      {
+        "session.get": () => ({
+          id: "s",
+          directory: "/p",
+          workspaceID: "ws_42",
+          bindingPending: true,
+        }),
+        "session.messages": () => {
+          order.push("history");
+          return sdkMessagePage();
+        },
+        "session.confirmBinding": () => {
+          order.push("commit");
+          return null;
+        },
+      },
+    );
+    const result = f.session.loadSession("s", "/p");
+    if (ok) await result;
+    else await expect(result).rejects.toThrow("草稿未就绪");
+    expect(order).toEqual(
+      ok ? ["history", "ready", "commit"] : ["history", "ready"],
+    );
+    expect(f.calls("session.confirmBinding")).toEqual(
+      ok ? [{ directory: "/p", sessionID: "s" }] : [],
+    );
+  },
+);
+
+it("静默检查不能拿上一轮结束本轮，取消后停查且不插入迟到的正文", async () => {
+  vi.useFakeTimers();
+  let parentID: unknown;
+  let complete!: (page: unknown) => void;
+  let checks = 0;
+  const page = (parent: unknown) =>
+    sdkMessagePage([
+      {
+        info: {
+          sessionID: "s",
+          id: "late",
+          role: "assistant",
+          parentID: parent,
+          finish: "end_turn",
+        },
+        parts: [{ id: "p", messageID: "late", type: "text", text: "过期回复" }],
+      },
+    ]);
+  const f = await ready(
+    {},
+    {
+      "session.promptAsync": ({ messageID }) => {
+        parentID = messageID;
+        return null;
+      },
+      "session.messages": () =>
+        ++checks === 1
+          ? page("previous")
+          : new Promise((resolve) => {
+              complete = resolve;
+            }),
+    },
+  );
+  try {
+    const result = f.session.prompt("继续");
+    await vi.advanceTimersByTimeAsync(9500);
+    expect(checks).toBe(2);
+    expect(f.ended()).toHaveLength(0);
+    f.busy();
+    f.session.cancel();
+    complete(page(parentID));
+    f.idle();
+    await result;
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(checks).toBe(2);
+    expect(JSON.stringify(f.events)).not.toContain("过期回复");
+    expect(f.calls("session.promptAsync")).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+    await f.session.closeSession();
+  }
 });
