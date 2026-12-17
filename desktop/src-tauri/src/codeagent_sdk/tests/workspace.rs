@@ -134,13 +134,99 @@ async fn single_root_first_send_creates_only_a_session_under_actual_directory() 
 }
 
 #[tokio::test]
+async fn concurrent_sessions_resolve_one_project_workspace() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    let b = tempfile::tempdir().unwrap();
+    let roots = [b.path()];
+    let first = scoped(dir, &roots, "session.create");
+    let second = scoped(dir, &roots, "session.create");
+    let params = map(json!({"directory":dir,"permission_mode":"default"}));
+    let entity = json!({"id":"ws_a","cwd":dir,"directory":dir,"additional_roots":roots});
+    let (one, two, ()) = tokio::join!(
+        first.request(&service, "session.create", params.clone()),
+        second.request(&service, "session.create", params),
+        async {
+            respond(
+                &listener,
+                "GET /api/v1/workspaces?cwd=",
+                "200 OK",
+                &json!({"data":[entity]}).to_string(),
+            )
+            .await;
+            respond(
+                &listener,
+                "GET /api/v1/workspaces/ws_a ",
+                "200 OK",
+                &entity.to_string(),
+            )
+            .await;
+            for id in ["one", "two"] {
+                post(&listener,"POST /api/v1/session?",
+                    json!({"workspaceID":"ws_a","permission_mode":"default"}),
+                    json!({"id":id,"directory":dir,"workspaceID":"ws_a","permission_mode":"default"})).await;
+            }
+        }
+    );
+    assert_ne!(one.unwrap()["id"], two.unwrap()["id"]);
+    // 新进程只核对已保存的项目映射。重新打开和刷新各会话不再重复请求工作区。
+    let fresh = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let reopened = scoped(dir, &roots, "session.create");
+    let old = scoped(dir, &roots, "session.get");
+    let ((), ()) = tokio::join!(
+        async {
+            reopened
+                .request(
+                    &fresh,
+                    "session.create",
+                    map(json!({"directory":dir,"permission_mode":"default"})),
+                )
+                .await
+                .unwrap();
+            for _ in 0..2 {
+                old.request(
+                    &fresh,
+                    "session.get",
+                    map(json!({"directory":dir,"sessionID":"old"})),
+                )
+                .await
+                .unwrap();
+            }
+        },
+        async {
+            respond(
+                &listener,
+                "GET /api/v1/workspaces/ws_a ",
+                "200 OK",
+                &entity.to_string(),
+            )
+            .await;
+            post(&listener,"POST /api/v1/session?",
+            json!({"workspaceID":"ws_a","permission_mode":"default"}),
+            json!({"id":"three","directory":dir,"workspaceID":"ws_a","permission_mode":"default"})).await;
+            for _ in 0..2 {
+                respond(
+                    &listener,
+                    "GET /api/v1/session/old?",
+                    "200 OK",
+                    &json!({"id":"old","directory":dir,"workspaceID":"ws_a"}).to_string(),
+                )
+                .await;
+            }
+        }
+    );
+}
+
+#[tokio::test]
 async fn multi_root_create_uses_the_returned_workspace_in_the_session_body() {
     let (listener, file) = fixture().await;
     let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
     let other = tempfile::tempdir().unwrap();
     let roots = vec![other.path()];
-    let project = tempfile::tempdir().unwrap();
     for exists in [false, true] {
+        let project = tempfile::tempdir().unwrap();
         let dir = project.path();
         let session = scoped(dir, &roots, "session.create");
         let (created, ()) = tokio::join!(
@@ -318,7 +404,8 @@ async fn multi_root_create_distinguishes_confirmed_empty_workspace_from_other_co
         (&empty, Some(&other), false),
         (&other, None, false),
     ] {
-        let (picked, ()) = tokio::join!(session.resolve_project_binding(&service), async {
+        let project_scope = session.project_workspace();
+        let (picked, ()) = tokio::join!(project_scope.resolve_project_binding(&service), async {
             respond(
                 &listener,
                 "GET /api/v1/workspaces?cwd=",
@@ -367,8 +454,9 @@ async fn only_an_explicit_empty_workspace_under_the_same_directory_can_be_reboun
         json!({"id":"ws_8","cwd":dir,"directory":other.path(),"additional_roots":[]}),
     ] {
         let body = info.to_string();
+        let project_scope = session.project_workspace();
         let (empty, ()) = tokio::join!(
-            session.empty_binding(&service, "ws_8"),
+            project_scope.empty_binding(&service, "ws_8"),
             respond(&listener, "GET /api/v1/workspaces/ws_8 ", "200 OK", &body)
         );
         assert!(!empty.unwrap());
@@ -592,7 +680,9 @@ async fn missing_real_workspace_and_session_have_distinct_redacted_404s() {
 async fn legacy_multi_root_projects_are_committed_only_after_history_replay() {
     for count in [1, 3] {
         for previous in ["default", "ws_8"] {
-            recover_project(count, previous).await;
+            tokio::time::timeout(Duration::from_secs(10), recover_project(count, previous))
+                .await
+                .expect("项目有完整目录时不应再等待会话级目录记录");
         }
     }
 }
@@ -615,7 +705,8 @@ async fn recover_project(count: usize, previous: &str) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/api/v1", listener.local_addr().unwrap());
     let discovery = home.join("server.json");
-    fs::write(&discovery,json!({"baseUrl":url,"configDir":home,"pid":std::process::id(),"version":"1.2616.01","token":SECRET}).to_string()).unwrap();
+    let version = if count == 1 { "1.2616.01" } else { "1.2616.02" };
+    fs::write(&discovery,json!({"baseUrl":url,"configDir":home,"pid":std::process::id(),"version":version,"token":SECRET}).to_string()).unwrap();
     let service = Service::new(identify(discovery).unwrap()).unwrap();
     let entity = json!({"id":"ws_42","cwd":cwd,"directory":cwd,"additional_roots":roots});
     let empty = json!({"id":"ws_8","cwd":cwd,"directory":cwd,"additional_roots":[]});
@@ -648,20 +739,44 @@ async fn recover_project(count: usize, previous: &str) {
     );
     let owner = SessionIdentity::new("codeagent", &project, Some("old")).unwrap();
     owner.ensure(&cwd).unwrap();
-    let key = format!(
-        "aaw-desktop/session-projects/v3/codeagent/{}/old",
-        percent_encoding::utf8_percent_encode(&project, percent_encoding::NON_ALPHANUMERIC)
-    );
-    crate::storage_preferences::write_record(
-        &owner.directory(&cwd).join("composer.json"),
-        &json!({key:json!({"paths":roots}).to_string()}),
+    let sibling = path.with_file_name("sibling.jsonl");
+    let foreign = path.with_file_name("foreign.jsonl");
+    let history = |sid: &str| {
+        format!(
+            "{}\n{}\n",
+            json!({"type":"system","subtype":"init","sessionId":sid,"cwd":cwd,"workspaceID":"default","firstPrompt":"长".repeat(6000)}),
+            json!({"type":"user","text":"default"})
+        )
+    };
+    fs::write(&sibling, history("sibling")).unwrap();
+    fs::write(&foreign, history("foreign")).unwrap();
+    SessionIdentity::new("codeagent", &project, Some("sibling"))
+        .unwrap()
+        .ensure(&cwd)
+        .unwrap();
+    let occupied = path.with_file_name("occupied.jsonl");
+    fs::write(
+        &occupied,
+        history("occupied").replacen("\"default\"", "\"ws_8\"", 1),
     )
     .unwrap();
+    SessionIdentity::new("codeagent", &project, Some("occupied"))
+        .unwrap()
+        .ensure(&cwd)
+        .unwrap();
+    let guard = fs::File::open(&occupied).unwrap();
+    guard.lock().unwrap();
+    // 旧会话仅有项目索引，目录配置归项目，无需单独存储 composer.json。
     for commit in [false, true] {
         let session = scoped(&cwd, &roots, "session.get");
         let params = map(json!({"directory":cwd,"sessionID":"old"}));
         let (result, ()) = tokio::join!(
-            session.request(&service, "session.get", params.clone()),
+            async {
+                session
+                    .request(&service, "session.get", params.clone())
+                    .await
+                    .expect("用项目配置补绑")
+            },
             async {
                 if previous != "default" {
                     respond(
@@ -672,19 +787,21 @@ async fn recover_project(count: usize, previous: &str) {
                     )
                     .await;
                 }
-                let (socket, query) = receive_request(&listener, "GET ").await;
-                assert!(
-                    query.starts_with("GET /api/v1/workspaces?cwd="),
-                    "补绑前应先获取实际工作区"
-                );
-                reply(socket, "200 OK", &json!({"data":[entity]}).to_string()).await;
-                respond(
-                    &listener,
-                    "GET /api/v1/workspaces/ws_42 ",
-                    "200 OK",
-                    &entity.to_string(),
-                )
-                .await;
+                if !commit {
+                    let (socket, query) = receive_request(&listener, "GET ").await;
+                    assert!(
+                        query.starts_with("GET /api/v1/workspaces?cwd="),
+                        "补绑前应先获取实际工作区"
+                    );
+                    reply(socket, "200 OK", &json!({"data":[entity]}).to_string()).await;
+                    respond(
+                        &listener,
+                        "GET /api/v1/workspaces/ws_42 ",
+                        "200 OK",
+                        &entity.to_string(),
+                    )
+                    .await;
+                }
                 let socket = receive(&listener, "GET /api/v1/session/old?").await;
                 assert_eq!(
                     fs::read_to_string(&path).unwrap(),
@@ -698,7 +815,7 @@ async fn recover_project(count: usize, previous: &str) {
                 .await;
             }
         );
-        assert_eq!(result.unwrap()["bindingPending"], true);
+        assert_eq!(result["bindingPending"], true);
         if commit {
             session
                 .request(&service, "session.confirmBinding", params)
@@ -712,5 +829,95 @@ async fn recover_project(count: usize, previous: &str) {
             original.clone()
         };
         assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        if !commit {
+            assert_eq!(fs::read_to_string(&sibling).unwrap(), history("sibling"));
+        }
     }
+    let expected = history("sibling").replacen(
+        "\"workspaceID\":\"default\"",
+        "\"workspaceID\":\"ws_42\"",
+        1,
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while fs::read_to_string(&sibling).ok().as_ref() != Some(&expected) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("未打开的同项目旧会话也应完成补绑");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    drop(guard);
+    let expected = history("occupied").replacen("\"default\"", "\"ws_42\"", 1);
+    tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        while fs::read_to_string(&occupied).ok().as_ref() != Some(&expected) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("被占用的空工作区旧会话释放后应自动补绑，无需逐个打开");
+    let mappings = cwd.join("agents/codeagent/runtimes/sdk/workspaces");
+    while !fs::read_dir(&mappings).unwrap().flatten().any(|f| {
+        f.path().extension().is_some_and(|e| e == "migrated")
+            && fs::read_to_string(f.path()).ok().as_deref() == Some("ws_42")
+    }) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(fs::read_to_string(&foreign).unwrap(), history("foreign"));
+    let reopened = scoped(&cwd, &roots, "session.get");
+    let reopened_info = json!({"id":"old","directory":cwd,"workspaceID":"ws_42"}).to_string();
+    // 用户在后台短暂独占会话文件时点击它，不需要手动再点一次。
+    #[cfg(windows)]
+    let writing = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap()
+    };
+    #[cfg(windows)]
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        drop(writing);
+    });
+    let (again, ()) = tokio::join!(
+        async {
+            reopened
+                .request(
+                    &service,
+                    "session.get",
+                    map(json!({"directory":cwd,"sessionID":"old"})),
+                )
+                .await
+                .expect("打开时自动等待正在写入的会话头")
+        },
+        respond(
+            &listener,
+            "GET /api/v1/session/old?",
+            "200 OK",
+            &reopened_info
+        )
+    );
+    assert!(again.get("bindingPending").is_none());
+    // 部分旧 Fork 只在原生接口上带 parentID，批量补绑不能预先把它认成根会话。
+    let spec = serde_json::from_value(json!({
+        "directory": cwd, "project": cwd, "roots": roots, "servers": [],
+        "operation": "session.get", "source":"sibling", "parent":"old"
+    }))
+    .unwrap();
+    let fork = scope::Session::new(spec, crate::mcp_management::empty_plugins(), cwd.clone());
+    let info =
+        json!({"id":"sibling","parentID":"old","directory":cwd,"workspaceID":"ws_42"}).to_string();
+    let (opened, ()) = tokio::join!(
+        fork.request(
+            &service,
+            "session.get",
+            map(json!({"directory":cwd,"sessionID":"sibling"}))
+        ),
+        respond(&listener, "GET /api/v1/session/sibling?", "200 OK", &info)
+    );
+    assert_eq!(
+        opened.expect("批量补绑后应按原父会话打开分支")["parentID"],
+        "old"
+    );
 }

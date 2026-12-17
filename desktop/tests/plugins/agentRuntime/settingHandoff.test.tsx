@@ -15,7 +15,7 @@ import { mergedReply, sdkMessagePage } from "../../helpers/sdkMessagePage.ts";
 import { startSdkRuntime } from "../../helpers/sdkRuntime.ts";
 import { standardAcpPeer } from "../../helpers/standardAcpPeer.ts";
 
-it.each(["空闲", "回复中", "等待时取消", "多目录旧会话"])(
+it.each(["空闲", "回复中", "等待时取消", "多目录旧会话", "多目录缺少会话缓存"])(
   "#737 从设置确认切换同一旧会话，SDK 续聊后切回 ACP 可见新回复和未发送草稿 · %s",
   async (stage) => {
     let finish!: () => void;
@@ -28,8 +28,9 @@ it.each(["空闲", "回复中", "等待时取消", "多目录旧会话"])(
     );
     const sessionID = "same-session";
     const directory = "D:/settings-handoff";
-    const related =
-      stage === "多目录旧会话" ? ["E:/参考", "D:/workspace/lib"] : [];
+    const related = stage.startsWith("多目录")
+      ? ["E:/参考", "D:/workspace/lib"]
+      : [];
     const busy = stage === "回复中" || stage === "等待时取消";
     const first = "旧回复";
     const next = "刚刚在 SDK 中增加的回复";
@@ -140,6 +141,13 @@ it.each(["空闲", "回复中", "等待时取消", "多目录旧会话"])(
       if (busy) await vi.waitFor(() => expect(prompts).toEqual(["acp"]));
       else await vi.waitFor(() => expect(replies()).toEqual([first]));
       expect(writeDraft(scope, "未发送内容")).toBe(true);
+      if (stage === "多目录缺少会话缓存") {
+        const keys = Object.keys(localStorage).filter((key) =>
+          key.includes("session-projects/"),
+        );
+        expect(keys.length).toBeGreaterThan(0);
+        for (const key of keys) localStorage.removeItem(key);
+      }
       const ui = render(
         <AgentsSettingsSection
           agents={agents}

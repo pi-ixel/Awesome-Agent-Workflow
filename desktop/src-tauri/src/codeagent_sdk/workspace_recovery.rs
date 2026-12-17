@@ -12,7 +12,7 @@ impl CodeAgentHost {
         empty: &str,
     ) -> Result<(Arc<Service>, String)> {
         let config = old.discovery.config_directory();
-        if !binding::supported(&old.discovery.version, Path::new(&config)) {
+        if !binding::supported(Path::new(&config)) {
             return Err(invalid("当前 CodeAgent 版本无法为已有主目录补建关联目录"));
         }
         let _open = self.opening.lock().await;
@@ -69,7 +69,10 @@ impl CodeAgentHost {
             {
                 return Err(invalid("CodeAgent 服务版本或配置目录已改变"));
             }
-            session.verify_workspace(&fresh, Some(&update.id)).await?;
+            session
+                .project_workspace()
+                .verify_workspace(&fresh, Some(&update.id))
+                .await?;
             update
                 .commit()
                 .map_err(|_| invalid("关联目录未持久化，已保留备份"))?;

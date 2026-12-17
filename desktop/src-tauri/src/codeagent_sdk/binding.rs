@@ -1,4 +1,4 @@
-//! CodeAgent 旧多目录会话的补绑事务。只修改正在恢复的会话。
+//! CodeAgent 旧多目录会话的补绑事务。每条会话独立备份、提交或回滚。
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -309,10 +309,32 @@ impl Target<'_> {
     }
 }
 
-// 只有已知的原生文件格式允许补绑。项目范围由宿主核对 AAW 的会话记录。
-pub(super) fn supported(version: &str, config: &Path) -> bool {
-    version.trim_start_matches('v') == "1.2616.01"
-        && config.file_name().is_some_and(|n| n == ".cac")
+// 原生目录、工作区实体和会话头按实际结构识别，补丁版本号不决定文件格式。
+pub(super) fn supported(config: &Path) -> bool {
+    config.file_name().is_some_and(|n| n == ".cac")
+}
+
+pub(super) fn legacy_sources(
+    config: &Path,
+    directory: &str,
+) -> io::Result<std::collections::HashSet<String>> {
+    let state = fs::read_to_string(config.join("state/codeagent-server.jsonl"))?;
+    let mut ids = std::collections::HashSet::from([String::from("default")]);
+    let mut seen = std::collections::HashSet::new();
+    for line in state
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let item: Value = serde_json::from_str(line)?;
+        if let Some(id) = super::scope::workspace_id(&item, "id") {
+            check(seen.insert(id.to_owned()))?;
+            if super::project_workspace::empty_for(&item, directory) {
+                ids.insert(id.to_owned());
+            }
+        }
+    }
+    Ok(ids)
 }
 
 // 同 cwd 的创建接口可能始终返回旧单目录工作区。仅在受管服务退出后追加
@@ -440,6 +462,27 @@ pub(super) struct Pending {
     armed: bool,
 }
 impl Pending {
+    // 与后台迁移同时点击同一会话时，短暂让出执行权。格式、身份错误直接返回。
+    pub(super) async fn begin_open(
+        config: &Path,
+        project: &Path,
+        sid: &str,
+        identity: PathBuf,
+    ) -> io::Result<Option<Self>> {
+        for ms in [30, 70, 150, 300, 600] {
+            match Self::begin(config, project, sid, identity.clone()) {
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        || (cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))) =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                }
+                result => return result,
+            }
+        }
+        Self::begin(config, project, sid, identity)
+    }
+
     fn target(&self) -> Target<'_> {
         Target {
             root: &self.home,
@@ -485,7 +528,7 @@ impl Pending {
         let mut line = Vec::new();
         use std::io::BufRead;
         io::BufReader::new(fs::File::open(path)?)
-            .take(16 * 1024)
+            .take(MAX_FILE)
             .read_until(b'\n', &mut line)?;
         let raw = line.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&line);
         let Ok(header) = serde_json::from_slice::<Header<'_>>(raw) else {

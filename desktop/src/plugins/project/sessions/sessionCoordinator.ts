@@ -327,29 +327,12 @@ export function createSessionCoordinator({
     );
   }
 
-  // 切换时先使用来源模式的已生效记录，项目默认值和待应用的目录不能替代原会话。
-  function restoredDirectories(path: string, saved: RelatedProjects | undefined) {
-    const configured = projectScope(path);
-    if (!saved) {
-      if (configured.length)
-        throw new Error("缺少原会话关联目录记录，已保留原会话和草稿");
-      return [];
-    }
-    const keys = new Set(configured.map(pathKey));
-    if (
-      keys.size !== configured.length ||
-      saved.paths.some((root) => !keys.delete(pathKey(root))) ||
-      keys.size
-    )
-      throw new Error("原会话关联目录与项目不一致，已保留原会话和草稿");
-    return saved.paths;
-  }
-
+  // 当前项目决定运行目录。旧会话保存的路径仅用于展示历史文件。
   function initializeRelatedScope(
     runtime: SessionRuntime,
     sessionId: string | null,
   ): void {
-    let requested = projectScope(runtime.workspacePath);
+    const requested = projectScope(runtime.workspacePath);
     let scope: RelatedProjects = { paths: requested };
     try {
       const saved =
@@ -360,12 +343,6 @@ export function createSessionCoordinator({
               runtime.agentKey,
               sessionId,
             );
-      if (
-        sessionId !== null &&
-        (switchCandidates.has(runtime) || runtime.session.runtimeId === "sdk")
-      ) {
-        requested = restoredDirectories(runtime.workspacePath, saved);
-      }
       if (saved) {
         scope = {
           paths: requested,
@@ -3832,7 +3809,7 @@ export function createSessionCoordinator({
             await protocol.deleteHistory(adapter,{
               project:target.workspacePath,
               directory:indexes.workingDirectory(target.workspacePath,target.agentKey,target.sessionId)??projectFolderPath(target.workspacePath),
-              roots:restoredDirectories(target.workspacePath, readRelatedProjects(target.workspacePath, target.agentKey, target.sessionId)),
+              roots:projectScope(target.workspacePath),
               sessionId:target.sessionId,
             });
           }else{
