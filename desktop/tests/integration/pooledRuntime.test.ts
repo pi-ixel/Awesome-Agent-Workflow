@@ -1140,3 +1140,90 @@ it("A1 聊天与节点会话混住同一支队伍：复用两条预热连接", a
   expect(sessions.filter((runtime) => runtime.pluginOpened === true)).toHaveLength(2);
   expect(sessions).toHaveLength(4);
 });
+
+it("CodeAgent ACP 通过会话池回放任务，重开时保留本地进度并继续处理实时更新", async () => {
+  agentService.select("codeagent");
+  const sessionId = "tasks-773";
+  const workspace = "/task-history";
+  const sendTask = (
+    peer: ReturnType<typeof standardAcpPeer>,
+    toolCallId: string,
+    toolName: string,
+    rawInput: object,
+    output: object,
+  ) => {
+    peer.update(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        rawInput,
+        _meta: { codeAgentCLI: { toolName } },
+        content: [
+          {
+            type: "content",
+            content: { type: "text", text: JSON.stringify(output) },
+          },
+        ],
+      },
+      sessionId,
+    );
+  };
+  vi.mocked(createAgentTransport).mockImplementation(() => {
+    const peer = standardAcpPeer();
+    peer.handlers.set("session/load", () => {
+      sendTask(
+        peer,
+        "first",
+        "TaskList",
+        {},
+        { tasks: [{ id: "1", status: "pending", subject: "编写测试" }] },
+      );
+      return {};
+    });
+    peers.push(peer);
+    return Promise.resolve(peer.client);
+  });
+  const open = async () => {
+    await openRealWorkspace(workspace, { sessionId });
+    const runtime = [...projectFactory.sessions()].find(
+      (entry) => entry.session.sessionId === sessionId,
+    )!;
+    const peer = peers.find(
+      (item) =>
+        !item.client.isClosed &&
+        item.received.some((wire) => wire.method === "session/load"),
+    )!;
+    return { store: runtime.store, peer };
+  };
+  const first = await open();
+  expect(first.store.getState().taskSnapshot?.tasks[0]?.subject).toBe(
+    "编写测试",
+  );
+  sendTask(
+    first.peer,
+    "finish",
+    "TaskUpdate",
+    { taskId: "1", status: "completed" },
+    { success: true },
+  );
+  await vi.waitFor(() =>
+    expect(first.store.getState().taskSnapshot?.tasks[0]?.status).toBe(
+      "completed",
+    ),
+  );
+  await first.store.getState().flushSessionLog();
+  await closeRealRuntime();
+  agentService.select("codeagent");
+  const second = await open();
+  expect(second.store.getState().taskSnapshot?.tasks[0]?.status).toBe(
+    "completed",
+  );
+  sendTask(second.peer, "clear", "TaskList", {}, { tasks: [] });
+  await vi.waitFor(() =>
+    expect(second.store.getState().taskSnapshot?.tasks).toEqual([]),
+  );
+  expect(
+    second.store.getState().items.some((item) => item.kind === "plan"),
+  ).toBe(false);
+});

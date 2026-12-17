@@ -35,9 +35,10 @@ describe("tree motion architecture", () => {
       "plugins/project/ui/ProjectTree.tsx",
       "plugins/project/ui/ArchiveManagementSection.tsx",
       "plugins/git/ui/GitPanel.tsx",
+      "plugins/project/conversation/ui/NativeTaskProgress.tsx",
     ]) {
       const code = readFileSync(join(src, path), "utf8");
-      expect(code, path).toContain("TreeBranch");
+      expect(code, path).toContain("<TreeBranch");
       expect(code, path).toContain("shared/ui/TreeMotion.tsx");
     }
   });

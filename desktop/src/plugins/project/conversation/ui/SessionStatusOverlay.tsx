@@ -15,12 +15,14 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useShallow } from "zustand/react/shallow";
 import { pathKey, pathName } from "../../../../shared/panelPaths.ts";
 import {
+  nativeTaskSummary,
   compactStatusSummary,
   gitStatusSummary,
   taskProgressSummary,
 } from "../sessionStatusModel.ts";
 import type { StatusCardMode } from "../../types.ts";
 import { ScopedErrorBoundary } from "../../../../shared/ui/ErrorBoundary.tsx";
+import { NativeTaskProgress, TaskIndicator } from "./NativeTaskProgress.tsx";
 import { StatusTaskProgress } from "./StatusTaskProgress.tsx";
 import { CheckIcon, ChevronRightIcon, EllipsisIcon, GitBranchIcon, Maximize2Icon, Minimize2Icon } from "../../../../shared/ui/icons.tsx";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
@@ -143,6 +145,20 @@ export function SessionStatusOverlay({
   const activeProject = useWorkspaceValue((state) => state.activePath);
   const matchingSession =
     !!project && !!activeProject && pathKey(project) === pathKey(activeProject);
+  const snapshot = useSessionValue((state) =>
+    enabled &&
+    matchingSession &&
+    !state.isConnecting &&
+    !state.openingSessionId &&
+    state.activeSessionId === state.taskSnapshot?.sessionId
+      ? state.taskSnapshot
+      : undefined,
+  );
+  const native = useMemo(
+    () =>
+      snapshot && !snapshot.standard ? nativeTaskSummary(snapshot.tasks) : null,
+    [snapshot],
+  );
   const plan = useSessionValue((state) => {
     if (
       !enabled ||
@@ -163,8 +179,13 @@ export function SessionStatusOverlay({
     return null;
   });
   const task = useMemo(
-    () => (plan?.kind === "plan" ? taskProgressSummary(plan.entries) : null),
-    [plan],
+    () =>
+      snapshot
+        ? taskProgressSummary(snapshot.standard ?? [])
+        : plan?.kind === "plan"
+          ? taskProgressSummary(plan.entries)
+          : null,
+    [snapshot, plan],
   );
   const extensionStatus = useRegisteredSnapshot(
     extension?.activities,
@@ -200,14 +221,24 @@ export function SessionStatusOverlay({
       gitLabel ||
       sessionFiles?.length ||
       task ||
+      native ||
       leadRun ||
       git.error ||
       git.watchError ||
       (git.loading && !git.data)
     );
-  const miniText = currentActivity ? currentActivity.summary : compactStatusSummary(task, leadRun, gitModel);
+  const capsuleTask =
+    native &&
+    (!native.completed || (!leadRun && !gitModel && !sessionFiles?.length))
+      ? native
+      : null;
+  const miniText = capsuleTask
+    ? capsuleTask.title + " · " + capsuleTask.counts
+    : currentActivity
+      ? currentActivity.summary
+      : compactStatusSummary(task, leadRun, gitModel);
   const compactLabel =
-    gitModel || task || leadRun
+    gitModel || task || capsuleTask || leadRun
       ? miniText
       : sessionFiles?.length
         ? `会话变更 · ${sessionFiles.length} 个文件`
@@ -228,6 +259,7 @@ export function SessionStatusOverlay({
     <div
       className="relative @container/conversation min-h-0 flex-1"
       data-status-mode={hasContent ? mode : "none"}
+      data-native-tasks={native ? "" : undefined}
       data-layout-moving={moving || undefined}
     >
       {topLeft}
@@ -257,7 +289,9 @@ export function SessionStatusOverlay({
                 }}
                 className="session-status-mini absolute right-0 top-0 inline-flex w-max max-w-[min(20rem,calc(100cqw-2rem))] items-center gap-2 rounded-popover! px-3 py-2 text-ui-sm shadow-floating"
               >
-                {leadTone === "running" && (currentActivity || leadRun) ? (
+                {capsuleTask ? (
+                  <TaskIndicator label={capsuleTask.label} />
+                ) : leadTone === "running" && (currentActivity || leadRun) ? (
                   <Spinner className="ui-icon-14 shrink-0 text-info" />
                 ) : leadTone === "done" ? (
                   <span aria-hidden="true" className="session-wf-done-mark">
@@ -266,7 +300,12 @@ export function SessionStatusOverlay({
                 ) : (
                   <StatusDot tone={ACTIVITY_BADGE_TONE[leadTone]} className="ui-icon-8" />
                 )}
-                {currentActivity ? (
+                {capsuleTask ? (
+                  <>
+                    <span className="truncate">{capsuleTask.title}</span>
+                    <span className="shrink-0 tabular-nums">· {capsuleTask.counts}</span>
+                  </>
+                ) : currentActivity ? (
                   <>
                     <span className="truncate text-ink">{currentActivity.title}</span>
                     {currentActivity.steps && currentActivity.steps.length > 0 && (
@@ -432,6 +471,21 @@ export function SessionStatusOverlay({
                           </li>
                         ))}
                       </ul>
+                    </Section>
+                  )}
+                  {native && snapshot && (
+                    <Section
+                      title="任务进度"
+                      metric={
+                        <span className={native.completed ? "text-ok-ink" : "text-ink-soft"}>
+                          {native.counts}
+                        </span>
+                      }
+                    >
+                      <NativeTaskProgress
+                        key={snapshot.sessionId}
+                        tasks={snapshot.tasks}
+                      />
                     </Section>
                   )}
                   {task && (

@@ -1,3 +1,4 @@
+import type { TaskSnapshot } from "./sessionTasks.ts";
 import type { MessageDisplay } from "../../../shared/messageDisplay.ts";
 import type { TurnChangesSession } from "./changes/service.ts";
 import type { SessionFileDiff } from "../../agentRuntime/service.ts";
@@ -200,7 +201,8 @@ export interface ConversationValues {
   readonly steerPhase?: "preparing" | "saving" | "awaiting-agent" | "cancelling" | "waiting";
   readonly steerEditableId?: string;
   /** Keep the last verified preview visible while a historical replay is validated. */
-  readonly historyPreview?: { readonly items: readonly SessionItem[]; readonly performanceTotals?: PerformanceTotals };
+  readonly taskSnapshot?: TaskSnapshot;
+  readonly historyPreview?: { readonly taskSnapshot?: TaskSnapshot; readonly items: readonly SessionItem[]; readonly performanceTotals?: PerformanceTotals };
   readonly performanceTotals?: PerformanceTotals;
   readonly hasCumulativePromptUsage?: boolean;
   readonly agentKey?: string;

@@ -1,3 +1,4 @@
+import type { TaskChange } from "../../contracts/agent/tasks.ts";
 import type { MessageDisplay } from "../../shared/messageDisplay.ts";
 import type {
   MessageUsage,
@@ -68,7 +69,14 @@ export type SessionEvent =
       readonly _meta?: Readonly<Record<string, unknown>>;
     }
   | {
+      readonly type: "task_change";
+      readonly sessionId: string;
+      readonly toolCallId: string;
+      readonly change: TaskChange;
+    }
+  | {
       readonly type: "plan";
+      readonly source?: "standard" | "todo";
       readonly sessionId: string;
       readonly entries: readonly PlanEntry[];
     }

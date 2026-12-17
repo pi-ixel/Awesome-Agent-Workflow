@@ -8,6 +8,13 @@
   --status-panel-visible: 1;
 }
 
+/* 保持展开和收起时的消息位置一致，首条消息为任务胶囊留出空间。 */
+@container conversation (max-width: 1279px) {
+  [data-native-tasks] .conversation-scroll {
+    padding-top: 3.5rem;
+  }
+}
+
 .session-status-mini,
 .session-status-panel {
   transform-origin: top right;

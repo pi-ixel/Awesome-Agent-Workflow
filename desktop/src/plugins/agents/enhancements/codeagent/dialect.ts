@@ -1,3 +1,4 @@
+import { taskChange } from "./taskTools.ts";
 import type { AcpDialect } from "../../../acpRuntime/types.ts";
 import type { AcpSessionEvent } from "../../../acpRuntime/events.ts";
 import { parseToolKind } from "../../../../contracts/acp/tools.ts";
@@ -384,6 +385,7 @@ export function createCodeAgentDialect(): AcpDialect {
     };
   }
   const enhance = (event: AcpSessionEvent): AcpSessionEvent => {
+    if (event.type === "plan") return { ...event, source: "standard" };
     if (event.type !== "tool_call" && event.type !== "tool_call_update")
       return event;
     const id = key(event.sessionId, event.toolCallId);
@@ -457,13 +459,29 @@ export function createCodeAgentDialect(): AcpDialect {
       }
       if (event.type !== "tool_call" && event.type !== "tool_call_update")
         return [];
-      const merged = parents.get(key(event.sessionId, event.toolCallId));
+      const identity = key(event.sessionId, event.toolCallId);
+      const merged = parents.get(identity);
       if (
         !merged ||
-        toolNameOf(merged) !== "TodoWrite" ||
-        merged.status !== "completed"
+        merged.status !== "completed" ||
+        owners.has(identity) ||
+        event.subagent
       )
         return [];
+      const name = toolNameOf(merged);
+      if (name !== "TodoWrite") {
+        const change = taskChange(name, merged.rawInput, merged.content);
+        return change
+          ? [
+              {
+                type: "task_change",
+                sessionId: event.sessionId,
+                toolCallId: event.toolCallId,
+                change,
+              },
+            ]
+          : [];
+      }
       const todos = object(merged.rawInput)?.todos;
       if (!Array.isArray(todos)) return [];
       const entries: PlanEntry[] = [];
@@ -491,7 +509,9 @@ export function createCodeAgentDialect(): AcpDialect {
       const signature = planSignature(entries);
       if (planSignatures.get(event.sessionId) === signature) return [];
       remember(planSignatures, event.sessionId, signature);
-      return [{ type: "plan", sessionId: event.sessionId, entries }];
+      return [
+        { type: "plan", source: "todo", sessionId: event.sessionId, entries },
+      ];
     },
     requireConfigurationConfirmation: true,
     normalizeConfigOptions,

@@ -187,6 +187,14 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
           report(node, "use a minimum height so control contents can grow");
         }
       }
+      if (
+        (ts.isJsxText(node) ||
+          ts.isStringLiteral(node) ||
+          ts.isTemplateLiteralToken(node)) &&
+        /[▶▷▸▹▾▿▼▽►◄▴▲◀◂]/.test(node.text)
+      ) {
+        report(node, "use a shared Chevron icon instead of a text triangle");
+      }
       if (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node)) {
         const value = node.text;
         if (

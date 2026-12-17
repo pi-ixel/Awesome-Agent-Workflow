@@ -1,3 +1,4 @@
+import { isTaskEvent } from "./sessionTasks.ts";
 import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { McpServer } from "../../../contracts/agent/session.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
@@ -58,6 +59,7 @@ const REPLAYED_CONTENT = new Set([
   "tool_call",
   "tool_call_update",
   "plan",
+  "task_change",
 ]);
 
 interface SessionReloadOptions {
@@ -210,6 +212,7 @@ export class SessionRuntime {
     const desiredMode = this.session.modes?.currentModeId;
     const desiredConfig = this.session.configOptions ?? [];
     const replayState: SessionEvent[] = [];
+    const replayTasks: SessionEvent[] = [];
     this.detachViews();
     try {
       await options.restore(this.session, {
@@ -220,12 +223,15 @@ export class SessionRuntime {
         configuration: desiredConfig,
         isCurrent: () => !this.disposed,
         onReplay: (event) => {
+          if (isTaskEvent(event)) replayTasks.push(event);
           if (!REPLAYED_CONTENT.has(event.type)) replayState.push(event);
         },
       });
     } finally {
       this.detachViews = options.attach(this);
     }
+    if (replayTasks.length)
+      state.getState().replayTasks(sessionId, replayTasks);
     for (const event of replayState) {
       state.getState().handleEvent(event);
       this.status.getState().handleSessionEvent(event);
@@ -394,6 +400,7 @@ export class SessionRuntime {
             });
             // 保留本地历史和草稿，只投影回放中的运行状态。
             const replayState: SessionEvent[] = [];
+            const replayTasks: SessionEvent[] = [];
             await options.restore(replacement.session, {
               sessionId,
               workspacePath: this.cwd ?? this.workspacePath,
@@ -403,6 +410,7 @@ export class SessionRuntime {
               isCurrent: () =>
                 !control.stopped && !this.disposed && !options.isClosing(),
               onReplay: (event) => {
+                if (isTaskEvent(event)) replayTasks.push(event);
                 if (!REPLAYED_CONTENT.has(event.type)) replayState.push(event);
               },
             });
@@ -411,6 +419,8 @@ export class SessionRuntime {
             control.replacement = undefined;
             this.session = replacement.session;
             this.detachViews = options.attach(this);
+            if (replayTasks.length)
+              state.getState().replayTasks(sessionId, replayTasks);
             for (const event of replayState) {
               this.store.getState().handleEvent(event);
               this.status.getState().handleSessionEvent(event);

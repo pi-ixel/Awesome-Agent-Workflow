@@ -53,6 +53,7 @@ export function createProjectForeground(
     items: state.items,
     timelineItems: timelineItemsOf(state),
     historyPreview: state.historyPreview,
+    taskSnapshot: state.taskSnapshot,
     hasCumulativePromptUsage: state.hasCumulativePromptUsage,
     recovery: state.recovery,
     connectionFailure: state.connectionFailure,

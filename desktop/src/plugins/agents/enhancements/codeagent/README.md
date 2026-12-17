@@ -54,3 +54,9 @@
 当 `_subagent/update` 明确提供子工具 ID、父 toolCallId，且父工具已确认为 Agent/Task 时，增强按连接、会话、工具 ID 将同 ID 的标准流副本并入该子工具；返回通用 absorbedToolCallIds 展示指令撤下已出现的顶层副本。标准流后续提供的参数、输出也更新子工具，不丢弃结果。父通知迟到时先保留顶层记录，确认后再撤下；只有名称相同、没有明确归属的工具继续作为主工具显示。普通 ACP 不启用此策略。缓存受现有任务和工具数量限制。
 
 子代理详情保留消息与工具记录折叠入口，内部复用主消息流的 AssistantMessage、ThoughtBlock 和 OrdinaryToolCallCard。标准 kind/content/locations 随子工具归一化和快照保存，支持 Markdown、复制、终端输出、标准差异和文件位置；未知字段保留原始展示，不从工具名称猜种类。不虚构每条子消息的流式状态或耗时。
+
+## ACP 原生任务进度
+
+仅在 CodeAgent ACP 方言中，按 `_meta.codeAgentCLI.toolName` 识别合并完成的 TaskCreate、TaskUpdate、TaskList、TaskDelete。解析 content 中的文本 JSON，派发独立的 task_change 事件。创建必须有返回的任务 ID，更新和删除必须确认 success 为 true。只读 TaskGet 不改变清单。拒绝损坏或含重复 ID 的列表，合法空列表表示清空。子代理工具不参与主任务统计，晚到的归属信息可撤回近期操作。
+
+状态卡规则见[会话状态卡](../../../../docs/features/session-status-card.md)。#773 提供了创建、开始执行和列表的实测样本。独立删除、删除状态和中断状态按保守契约处理，尚需实际 CLI 报文确认。
