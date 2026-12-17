@@ -63,7 +63,7 @@ preferences.setChatWidth("full");
 const items: SessionItem[] = [];
 const isPetPreview = params.has("composer-pet");
 const isPetBenchmark = params.has("measure-pet");
-const queryCount = params.has("long-navigation") ? 90 : isPetPreview ? 1 : 12;
+const queryCount = params.has("long-navigation") ? 90 : isPetPreview ? 1 : params.has("short-lines") ? 11 : 12;
 for (let i = 0; i < queryCount; i++) {
   items.push({
     kind: "user",
@@ -82,6 +82,18 @@ for (let i = 0; i < queryCount; i++) {
         "这段会话正文用于检查悬浮状态卡切换时，消息是否保持原来的换行和阅读位置。".repeat(
           params.has("long-reply") && (i === 0 || i === queryCount - 1) ? 250 : 7,
         ),
+    isStreaming: false,
+    createdAt: "",
+  });
+}
+if (params.has("short-lines")) {
+  items.push({
+    kind: "assistant",
+    id: "records",
+    text: Array.from(
+      { length: 120 },
+      (_, index) => `正在生成第 ${index + 1} 段验收记录。`,
+    ).join("\n\n"),
     isStreaming: false,
     createdAt: "",
   });

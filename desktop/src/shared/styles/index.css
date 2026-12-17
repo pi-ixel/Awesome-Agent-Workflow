@@ -368,6 +368,12 @@ html.theme-warm {
 .conversation-scroll {
   scrollbar-width: auto;
 }
+/* 滚动范围按 CSS 像素取整，文字合成还会按设备像素取整。Windows 每 25% 一档，
+   4px 在各档都对应整数个设备像素。仅把整列不足 4px 的余量留在顶部，保持末行基线。 */
+.conversation-turns {
+  block-size: calc-size(auto, round(up, size, 4px));
+  align-content: end;
+}
 @media (prefers-reduced-motion: no-preference) {
   .conversation-scroll {
     transition: --conversation-thumb-opacity 100ms ease-out;
