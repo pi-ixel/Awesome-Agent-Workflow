@@ -90,6 +90,8 @@ export interface SessionLeaseScope {
 export interface CodeAgentSdkConnection {
   readonly plugins?: readonly string[];
   readonly version: string;
+  /** 切换时在刚核验的服务上为原会话申请独立权限和订阅。 */
+  leaseForSwitch?(scope: SessionLeaseScope): Promise<CodeAgentSdkConnection>;
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   subscribe(
     directory: string,

@@ -48,6 +48,7 @@ it("原生宿主只公开版本和受限操作，Rust 错误原样交给会话�
   expect(link.version).toBe("1.0.0");
   expect(Object.keys(link).sort()).toEqual([
     "close",
+    "leaseForSwitch",
     "plugins",
     "request",
     "subscribe",
@@ -187,6 +188,36 @@ it("共用同一原生订阅，断线自动摘除后只向新通道分发后续�
     "codeagent_sdk_unsubscribe",
     "codeagent_sdk_close",
   ]);
+});
+
+it("切换恢复借用刚握手的服务，项目和会话使用独立句柄，已关闭的连接不能再派生", async () => {
+  let index = 0;
+  const { sdk, invoke } = await setup(() => ({
+    handle: "handle-" + ++index,
+    version: "1.0.0",
+  }));
+  const scope = {
+    project: "D:/project",
+    directory: "D:/project",
+    roots: [],
+    operation: "session.get",
+    source: "original",
+    servers: [],
+  };
+  const catalog = await sdk.open("agent");
+  const session = await catalog.leaseForSwitch!(scope);
+  expect(invoke).toHaveBeenLastCalledWith("codeagent_sdk_open", {
+    binaryPath: "agent",
+    scope,
+    preparedHandle: "handle-1",
+  });
+  expect(session).not.toHaveProperty("leaseForSwitch");
+  await catalog.close();
+  await expect(catalog.leaseForSwitch!(scope)).rejects.toThrow("已关闭");
+  await session.close();
+  expect(invoke).toHaveBeenLastCalledWith("codeagent_sdk_close", {
+    handle: "handle-2",
+  });
 });
 
 it("握手被拒绝仍回收原生订阅，保留原始错误前缀", async () => {

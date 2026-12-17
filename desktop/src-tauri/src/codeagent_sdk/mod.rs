@@ -298,6 +298,67 @@ struct Registry {
 }
 
 impl Registry {
+    fn grant(
+        &mut self,
+        service: Arc<Service>,
+        started: Option<Running>,
+        session: Option<Arc<scope::Session>>,
+    ) -> Result<Connection> {
+        if self.handles.len() >= 128 {
+            return Err(invalid("SDK 连接数已达上限"));
+        }
+        if let Some(running) = started {
+            self.managed.push((service.clone(), running));
+        }
+        let handle = uuid::Uuid::new_v4().to_string();
+        let version = service.discovery.version.clone();
+        let plugins = session.as_ref().map(|s| s.names()).unwrap_or_default();
+        self.handles.insert(
+            handle.clone(),
+            Lease {
+                session,
+                service,
+                cancel: CancellationToken::new(),
+                streams: HashMap::new(),
+            },
+        );
+        self.release_idle();
+        Ok(Connection {
+            handle,
+            version,
+            plugins,
+        })
+    }
+
+    // 只复用本次切换已核验的服务。会话权限、取消信号和订阅仍单独分配。
+    fn lease_for_switch(
+        &mut self,
+        prepared: &str,
+        source: Source,
+        session: Arc<scope::Session>,
+    ) -> Result<Connection> {
+        if !session.restoring() {
+            return Err(invalid("切换连接只能用于恢复原会话"));
+        }
+        let service = self
+            .handles
+            .get(prepared)
+            .filter(|lease| lease.session.is_none())
+            .ok_or_else(|| disconnected("切换连接已失效"))?
+            .service
+            .clone();
+        let matches = match source {
+            Source::External(discovery) => service.discovery == discovery,
+            Source::Launch(spec) => self
+                .reuse(&spec)?
+                .is_some_and(|active| Arc::ptr_eq(&active, &service)),
+        };
+        if !matches {
+            return Err(disconnected("CodeAgent 服务已变化，请重新切换"));
+        }
+        self.grant(service, None, Some(session))
+    }
+
     fn claim(&mut self, identity: (String, String), handle: &str) -> Result<()> {
         let holder = self
             .writers
@@ -428,29 +489,7 @@ impl CodeAgentHost {
         if registry.generation != generation {
             return Err(invalid("SDK 所属页面已关闭"));
         }
-        if registry.handles.len() >= 128 {
-            return Err(invalid("SDK 连接数已达上限"));
-        }
-        if let Some(running) = started {
-            registry.managed.push((service.clone(), running));
-        }
-        let handle = uuid::Uuid::new_v4().to_string();
-        let version = service.discovery.version.clone();
-        registry.handles.insert(
-            handle.clone(),
-            Lease {
-                session: None,
-                service,
-                cancel: CancellationToken::new(),
-                streams: HashMap::new(),
-            },
-        );
-        registry.release_idle();
-        Ok(Connection {
-            handle,
-            version,
-            plugins: Vec::new(),
-        })
+        registry.grant(service, started, None)
     }
 
     fn close(&self, handle: &str) {
@@ -648,10 +687,14 @@ pub(crate) async fn codeagent_sdk_open(
     host: State<'_, CodeAgentHost>,
     binary_path: String,
     scope: Option<scope::Scope>,
+    prepared_handle: Option<String>,
 ) -> Result<Connection> {
     use tauri::Manager;
     main_only(&webview)?;
     let Some(mut scope) = scope else {
+        if prepared_handle.is_some() {
+            return Err(invalid("切换恢复缺少会话范围"));
+        }
         return host.connect(binary_path, None).await;
     };
     scope.check()?;
@@ -673,15 +716,20 @@ pub(crate) async fn codeagent_sdk_open(
         plugins,
         crate::storage_location::data_dir(app)?,
     ));
-    let mut result = host
-        .prepare(move || {
-            let src = launcher::configured(binary_path, None)?;
-            if has_plugins && !matches!(&src, Source::Launch(spec) if spec.native) {
-                return Err(invalid("当前外部服务不支持共享会话工具"));
-            }
-            Ok(src)
-        })
-        .await?;
+    let discover = move || {
+        let src = launcher::configured(binary_path, None)?;
+        if has_plugins && !matches!(&src, Source::Launch(spec) if spec.native) {
+            return Err(invalid("当前外部服务不支持共享会话工具"));
+        }
+        Ok(src)
+    };
+    if let Some(prepared) = prepared_handle {
+        let source = tokio::task::spawn_blocking(discover)
+            .await
+            .map_err(|_| invalid("无法读取 CodeAgent 启动配置"))??;
+        return lock(&host.registry).lease_for_switch(&prepared, source, session);
+    }
+    let mut result = host.prepare(discover).await?;
     let mut registry = lock(&host.registry);
     let lease = registry
         .handles

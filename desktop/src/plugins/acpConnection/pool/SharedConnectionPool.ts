@@ -501,6 +501,8 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
   ): Promise<number> {
     const revision = ++this.revision;
     const config = this.configuration(key, connect);
+    const previous = this.current;
+    const previousReady = this.readySlots(previous).length;
     this.candidate = { revision, config };
     try {
       await this.enqueue(async () => {
@@ -510,7 +512,13 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
       });
     } catch (error) {
       if (this.candidate?.revision === revision) this.candidate = undefined;
-      await this.fill(this.current).catch(() => {});
+      // 只补回为候选让位的旧连接。冷启动时 current 本身可能就是刚失败的目标。
+      if (
+        previous !== config &&
+        this.current === previous &&
+        this.readySlots(previous).length < previousReady
+      )
+        await this.fill(previous).catch(() => {});
       throw error;
     }
     return revision;
@@ -550,7 +558,8 @@ export class SharedConnectionPool implements AcpSharedConnectionPoolPort {
         if (slot.config !== this.current && slot.users === 0)
           await this.remove(slot);
     });
-    await this.fill(candidate.config);
+    // 显式切换运行方式时，已核验的候选连接直接接管。下一次常规 warm 再补齐预热数。
+    if (!publish) await this.fill(candidate.config);
   }
 
   shutdown(options?: { force?: boolean }): Promise<void> {

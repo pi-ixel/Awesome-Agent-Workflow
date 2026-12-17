@@ -39,6 +39,64 @@ fn workspace(dir: &Path, roots: &[&Path]) -> Value {
 }
 
 #[tokio::test]
+async fn switch_restores_on_the_verified_service_with_a_separate_session_lease() {
+    let (listener, file) = fixture().await;
+    let path = file.path().to_owned();
+    let host = CodeAgentHost::default();
+    let (catalog, ()) = tokio::join!(host.open(move || identify(path)), health(&listener));
+    let catalog = catalog.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let spec = || Arc::new(scoped(dir.path(), &[], "session.get"));
+    let source = || Source::External(identify(file.path().into()).unwrap());
+    let lease =
+        |handle: &str, src, session| lock(&host.registry).lease_for_switch(handle, src, session);
+    let (_other_listener, other) = fixture().await;
+    assert!(
+        lease(
+            &catalog.handle,
+            Source::External(identify(other.path().into()).unwrap()),
+            spec()
+        )
+        .is_err()
+    );
+    assert!(
+        lease(
+            &catalog.handle,
+            source(),
+            Arc::new(scoped(dir.path(), &[], "session.create"))
+        )
+        .is_err()
+    );
+    let session = lease(&catalog.handle, source(), spec()).unwrap();
+    assert_ne!(session.handle, catalog.handle);
+    {
+        let state = lock(&host.registry);
+        let a = &state.handles[&catalog.handle];
+        let b = &state.handles[&session.handle];
+        assert!(a.session.is_none() && b.session.is_some());
+        assert!(Arc::ptr_eq(&a.service, &b.service));
+    }
+    assert!(lease(&session.handle, source(), spec()).is_err());
+    host.close(&catalog.handle);
+    assert!(lease(&catalog.handle, source(), spec()).is_err());
+    // 握手后应直接恢复会话，若再次握手，真实回环服务将收到错误的路径。
+    let restored =
+        json!({"id":"old","directory":dir.path(),"projectID":"default","workspaceID":"default"})
+            .to_string();
+    let (result, ()) = tokio::join!(
+        host.request(
+            &session.handle,
+            "session.get",
+            map(json!({"directory":dir.path(),"sessionID":"old"}))
+        ),
+        respond(&listener, "GET /api/v1/session/old?", "200 OK", &restored),
+    );
+    assert_eq!(result.unwrap()["id"], "old");
+    host.close(&session.handle);
+    assert!(lock(&host.registry).handles.is_empty());
+}
+
+#[tokio::test]
 async fn single_root_first_send_creates_only_a_session_under_actual_directory() {
     let (listener, file) = fixture().await;
     let service = Service::new(identify(file.path().into()).unwrap()).unwrap();

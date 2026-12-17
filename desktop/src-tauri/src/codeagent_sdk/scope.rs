@@ -205,6 +205,10 @@ pub(super) fn catalog_read(method: &str) -> bool {
     )
 }
 impl Session {
+    pub(super) fn restoring(&self) -> bool {
+        self.spec.operation == "session.get"
+    }
+
     pub fn new(
         spec: Scope,
         plugins: crate::mcp_management::SessionPlugins,

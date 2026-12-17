@@ -940,9 +940,23 @@ export function createSessionCoordinator({
         await openRealWorkspace(focused.workspacePath, { sessionId: resumeId });
         if (request !== agentSwitchRevision || closing) return;
       }
-      for (const path of projectFactory.preloadPaths(
+      const paths = projectFactory.preloadPaths(
         knownWorkspacePaths(workspaceStore.getState()),
-      ))
+      );
+      if (targetRuntime) {
+        // 切换已准备好正式连接。后台串行刷新列表，避免并发预热拉起更多进程。
+        const protocol = getProtocol();
+        void (async () => {
+          for (const path of paths) {
+            if (request !== agentSwitchRevision || closing) return;
+            await ensureProjectCatalog(path, false, protocol);
+          }
+        })().catch((error: unknown) =>
+          logger.warn("切换后刷新项目列表失败", { reason: String(error) }),
+        );
+        return;
+      }
+      for (const path of paths)
         void preloadProject(path).catch((error: unknown) =>
           logger.warn("项目预热失败", { path, reason: String(error) }),
         );
@@ -1039,7 +1053,7 @@ export function createSessionCoordinator({
       if (request !== agentSwitchRevision)
         throw new Error("切换已被后续确认替代");
       if (targetRuntime?.isCurrent?.() === false)
-        throw new Error("程序路径已变更，请重新检测并确认切换");
+        throw new Error("程序路径已变更，请重新确认切换");
     };
     assertCurrent();
     const agents = getAgents();
@@ -1083,7 +1097,7 @@ export function createSessionCoordinator({
       if (closing) throw new Error("应用正在退出");
       report({ type: "stage", stage: "openQueue" });
       await openQueue.catch(() => {});
-      // 预检之后可能等待连接或其他会话，停旧任务之前再核对一次确认过的配置。
+      // 准备连接期间可能发生配置变化，停旧任务之前再核对一次确认过的配置。
       assertCurrent();
       for (const runtime of projectFactory.sessions()) {
         if (
@@ -2633,6 +2647,7 @@ export function createSessionCoordinator({
     workspacePath: string,
     agentKey: string,
     isCurrent: () => boolean,
+    prepared?: RuntimeResources,
   ): Promise<readonly SessionInfo[] | null> {
     const adapter = currentAdapter();
     const valid = () => isCurrent() && agentKey === selectedAgentKey();
@@ -2641,7 +2656,7 @@ export function createSessionCoordinator({
     let session: SessionPort;
     const owner = projectFactory.open(workspacePath);
     try {
-      protocol = await prepareProtocol(adapter, agentKey);
+      protocol = prepared ?? await prepareProtocol(adapter, agentKey);
       if (!valid()) return null;
       session = await resourceDomains(protocol).execution.acquire(agentKey, {
         background: true,
@@ -3282,6 +3297,7 @@ export function createSessionCoordinator({
   function ensureProjectCatalog(
     path: string,
     priority = false,
+    prepared?: RuntimeResources,
   ): Promise<readonly SessionInfo[] | null> {
     if (closing || switchingAgent || projectClosures.has(pathKey(path)))
       return Promise.resolve(null);
@@ -3291,7 +3307,7 @@ export function createSessionCoordinator({
     return projectFactory.prepare(
       path,
       agentKey,
-      (isCurrent) => queryProjectCatalog(path, agentKey, isCurrent),
+      (isCurrent) => queryProjectCatalog(path, agentKey, isCurrent, prepared),
       priority,
     );
   }

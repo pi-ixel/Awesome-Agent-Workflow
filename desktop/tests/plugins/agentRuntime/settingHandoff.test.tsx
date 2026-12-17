@@ -32,16 +32,19 @@ it.each(["空闲", "回复中", "等待时取消"])(
     const next = "刚刚在 SDK 中增加的回复";
     const prompts: string[] = [];
     try {
-      const { agents, project } = await runtime.ready;
+      const { agents, project, agentRuntime } = await runtime.ready;
       const { sessions } = project;
       const progress = createAgentSwitchProgress(sessions, agents);
       const loads = vi.fn();
-      vi.spyOn(agents, "testConnection").mockResolvedValue({
-        ok: true,
-        message: "通过",
-        stderr: "",
-      });
-      vi.spyOn(agents, "openTransport").mockImplementation(() => {
+      const probe = vi.spyOn(agents, "probeRuntime");
+      const prepare = vi.spyOn(agentRuntime.protocol, "prepareSwitch");
+      const connect = open.getMockImplementation()!;
+      const leaseForSwitch = vi.fn(connect);
+      open.mockImplementation(async () => ({
+        ...(await connect()),
+        leaseForSwitch,
+      }));
+      const acp = vi.spyOn(agents, "openTransport").mockImplementation(() => {
         const peer = standardAcpPeer();
         const say = (text: string, sessionUpdate = "agent_message_chunk") =>
           peer.update(
@@ -127,9 +130,14 @@ it.each(["空闲", "回复中", "等待时取消"])(
           ? render(<AgentSwitchPanel controller={progress} />)
           : undefined;
       const select = async (mode: "SDK" | "ACP") => {
+        prepare.mockClear();
+        acp.mockClear();
         const row = within(screen.getByLabelText("agent-CodeAgent · " + mode));
         const button = row.getByRole("button", { name: /CodeAgent.*内置/ });
         await userEvent.click(button);
+        expect(probe).not.toHaveBeenCalled();
+        expect(prepare).not.toHaveBeenCalled();
+        expect(acp).not.toHaveBeenCalled();
         await userEvent.click(
           await screen.findByRole("button", { name: "确认切换" }),
         );
@@ -171,6 +179,9 @@ it.each(["空闲", "回复中", "等待时取消"])(
           expect(progress.store.getState().current?.status).toBe("success"),
         );
         expect(button).toHaveAttribute("aria-pressed", "true");
+        expect(probe).not.toHaveBeenCalled();
+        expect(prepare).toHaveBeenCalledOnce();
+        expect(acp).toHaveBeenCalledTimes(mode === "ACP" ? 1 : 0);
         expect(state().activeSessionId).toBe(sessionID);
         expect(readDraft(scope)).toBe("未发送内容");
       };
@@ -180,8 +191,8 @@ it.each(["空闲", "回复中", "等待时取消"])(
         ui.unmount();
         return;
       }
-      expect(open).toHaveBeenCalledWith(
-        expect.anything(),
+      expect(open).toHaveBeenCalledOnce();
+      expect(leaseForSwitch).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           directory: path,
           project: path,
