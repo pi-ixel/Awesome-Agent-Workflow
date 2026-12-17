@@ -214,7 +214,7 @@ it("SDK 仅由 Rust 会话宿主按项目目录取得工作区，前端不能创
   ).toContain('key == "workspaceId" && id.trim() == "default"');
 });
 
-it("旧会话补绑仅在隔离验收中试写，正式适配层不能直接操作 CodeAgent 的工作区文件", () => {
+it("旧会话补绑限隔离验收目录，原生工作区只读，待历史恢复后提交", () => {
   const rust = "src-tauri/src/codeagent_sdk";
   const source = (path: string) => readFileSync(path, "utf8");
   expect(source(rust + "/mod.rs")).toMatch(
@@ -229,9 +229,29 @@ it("旧会话补绑仅在隔离验收中试写，正式适配层不能直接操�
           source(root + "/" + file),
         ),
       );
-    expect(owners).toEqual(root === rust ? ["verification/binding.rs"] : []);
+    expect(owners).toEqual(
+      root === rust
+        ? ["binding.rs", "tests/workspace.rs", "verification/binding.rs"]
+        : [],
+    );
   }
-  const binding = source(rust + "/verification/binding.rs");
+  const binding = source(rust + "/binding.rs");
+  expect(binding).toMatch(
+    /fn trial[\s\S]*?1\.2616\.01[\s\S]*?std::env::temp_dir/,
+  );
+  const scope = source(rust + "/scope.rs");
+  expect(scope).toMatch(
+    /binding::trial[\s\S]*?Pending::begin[\s\S]*?self\.saved_roots[\s\S]*?self\.project_binding[\s\S]*?\.stage\(/,
+  );
+  expect(scope).toMatch(/state\.pending\.is_some\(\) && writes_session/);
+  expect(binding).toMatch(/impl Drop for Pending[\s\S]*?recover\(/);
+  const sdk = "src/plugins/codeagentSdk/sessions/";
+  expect(source(sdk + "session.ts")).toMatch(
+    /await this\.bind\([\s\S]*?onSessionReady[\s\S]*?await this\.confirmBinding/,
+  );
+  expect(source(sdk + "provider.ts")).toMatch(
+    /await candidate\.session\.confirmBinding[\s\S]*?finishHandoff\(publish/,
+  );
   const stage = binding.slice(
     binding.indexOf("pub fn stage("),
     binding.indexOf("pub fn recover("),
@@ -396,4 +416,21 @@ it("会话上下文与变更须经过绑定检查，项目清单不能查询会�
   expect(rust).toContain("TaskBoardToolsHost");
   expect(rust).toContain("BrowserHost");
   expect(rust).toContain("validated_builtin");
+});
+
+it("SDK 目录请求不能携带工作区 ID 作为路由名，静默核查只读且不重发", () => {
+  const rust = "src-tauri/src/codeagent_sdk/";
+  const read = (path: string) => readFileSync(path, "utf8");
+  const scope = read(rust + "scope.rs");
+  expect(scope).toContain('p.contains_key("workspace")');
+  expect(scope).not.toMatch(/\.insert\("workspace"\./);
+  expect(read(rust + "mod.rs")).toMatch(
+    /can_subscribe\(workspace\.as_deref\(\)\)[\s\S]*?service\.stream\(directory\)/,
+  );
+  const session = read("src/plugins/codeagentSdk/sessions/session.ts");
+  const start = session.indexOf("private watchReply(");
+  const observer = session.slice(start, session.indexOf("\n  }", start));
+  expect(observer).toContain("readMessagePage(");
+  expect(observer).toMatch(/parentID\s*===\s*turn\.messageID/);
+  expect(observer).not.toMatch(/promptAsync|session\.abort|this\.send\(/);
 });

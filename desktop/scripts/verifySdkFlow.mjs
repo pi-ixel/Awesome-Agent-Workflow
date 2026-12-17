@@ -157,6 +157,28 @@ export async function verifySdkFlow({
   }
   const events = await rows();
   assert.equal(count(events), 1);
+  if (process.argv.includes("--multi-root")) {
+    assert.equal(
+      events.filter((row) => row.boundRoots === 1).length,
+      1,
+      "未传入 A+B 工作区",
+    );
+    assert.ok(
+      !events.some((row) => row.workspaceRoute),
+      "实体 ID 不应作为路由名称",
+    );
+    assert.ok(
+      events.some((row) => row.silentReply),
+      "没有执行事件静默样本",
+    );
+    assert.ok(
+      !events.some((row) => row.path?.endsWith("/abort")),
+      "禁止取消后补发",
+    );
+    console.log(
+      "多目录真实路径和工作区 ID 分离，事件静默的第二轮从历史恢复一次",
+    );
+  }
   assert.equal(events.filter((row) => row.ready).length, 1);
   assert.ok(events.some((row) => row.path === "/config/providers"));
   assert.ok(

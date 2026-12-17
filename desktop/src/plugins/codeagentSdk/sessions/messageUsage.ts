@@ -5,8 +5,8 @@ import {
   asString,
   nonnegativeInteger,
 } from "../../../shared/valueGuards.ts";
-import { isMainReply, sdkReplyModel } from "./sessionCatalog.ts";
 import { measureReply } from "./usageScope.ts";
+import { isMainReply, sdkReplyModel } from "./sessionCatalog.ts";
 
 type Data = Readonly<Record<string, unknown>>;
 
@@ -161,22 +161,27 @@ export class MessageMeasurements {
       !!info.finish || nonnegativeInteger(time?.completed) || !!info.error;
     const counts = tokens && counters(tokens);
     if (tokens && counts && Object.keys(counts).length) {
-      // 1.2616.01 的四个分项没有声明范围。即使都有数或另有 total，也不能
-      // 推断工具往返的计量方式、缓存包含关系，或将其作为会话累计值求差。
-      const usage = measureReply(this.sessionId, {
+      const total = tokens.total ?? tokens.total_tokens;
+      const usage: MessageUsage = {
         scope: "message",
         messageId,
         ...counts,
-        ...(nonnegativeInteger(tokens.total) && { totalTokens: tokens.total }),
-      });
+        ...(nonnegativeInteger(total) && { totalTokens: total }),
+        ...(nonnegativeInteger(time?.created) && { startedAt: time.created }),
+        ...(nonnegativeInteger(time?.completed) && { endedAt: time.completed }),
+      };
       reply.usage = reply.isFinal
         ? { ...usage, ...reply.usage }
         : { ...reply.usage, ...usage };
       reply.steps = undefined;
     }
     if (isFinal && reply.usage) reply.isFinal = true;
-    if (reply.usage) this.publish(reply, reply.usage);
-    else if (!reply.steps && (reply.modelId || tokens) && isFinal)
+    if (reply.usage) {
+      this.publish(
+        reply,
+        measureReply(this.sessionId, reply.usage, { kind: "message" }),
+      );
+    } else if (!reply.steps && (reply.modelId || tokens) && isFinal)
       this.publish(reply, { messageId, scope: "message" });
     // 合并回放的步骤仍用原始消息 ID。若消息本身已有分项，绝不再叠加步骤。
     for (const id of sources ?? [messageId]) {

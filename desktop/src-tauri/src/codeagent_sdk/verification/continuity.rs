@@ -281,7 +281,7 @@ async fn isolated_multi_roundtrip() {
     host.close(&before.handle);
     host.retire();
     let target = binding::Target {
-        root: &root,
+        root: root.path(),
         project: &project,
         sid,
         identity: &path,
@@ -305,12 +305,12 @@ async fn isolated_multi_roundtrip() {
     }
     target.commit().expect("重开后原件或身份发生变化");
     let secret = marker();
-    let file = additional.join("sample.txt");
+    let basename = format!("sample-{}.txt", marker());
+    let file = additional.join(&basename);
     std::fs::write(&file, &secret).unwrap();
     let text = format!(
         "本次验收标记 {}。只读取关联目录中本次生成的纯文本文件 {}，回复该文件内容和上一条用户消息中的验收标记，不执行其他操作。",
-        markers[1],
-        file.display()
+        markers[1], basename
     );
     let reply = probe.send_verified(sid, &mut rx, &text).await;
     check_reply(&reply, Some(&markers[0]));

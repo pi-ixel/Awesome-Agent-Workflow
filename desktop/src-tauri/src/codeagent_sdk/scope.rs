@@ -116,7 +116,7 @@ impl Scope {
         {
             return Err(wrong());
         }
-        // 尚无通过 W02、W03 的正式版本。只在隔离验收中试写，不把旧多目录静默变成单目录。
+        // 原生回读必须带真实 ID，绝不把多目录静默变成单目录。
         if workspace.is_none() && !self.roots.is_empty() {
             return Err(invalid(
                 "原会话未绑定关联目录，已保留原会话和草稿，请使用原连接继续",
@@ -151,6 +151,7 @@ impl Scope {
 
 #[derive(Default)]
 struct Bound {
+    pending: Option<binding::Pending>,
     id: Option<String>,
     workspace: Option<String>,
     started: bool,
@@ -296,8 +297,8 @@ impl Session {
             return false;
         };
         if field(event, "directory").is_some_and(|dir| !self.directory(dir))
-            || (field(event, "workspace").is_some()
-                && workspace_id(event, "workspace") != state.workspace.as_deref())
+            // 外层 default 是事件订阅路由名。真实绑定只看当前会话和 info.workspaceID。
+            || workspace_id(event,"workspace").is_some_and(|id| Some(id)!=state.workspace.as_deref())
         {
             return false;
         }
@@ -389,6 +390,7 @@ impl Session {
             && !matches!(
                 method,
                 "session.context"
+                    | "session.confirmBinding"
                     | "session.diff"
                     | "workspaces.skills"
                     | "workspaces.tools"
@@ -412,19 +414,24 @@ impl Session {
         {
             return Err(wrong());
         }
-        if matches!(method, "session.context" | "session.diff")
-            && (state.id.is_none() || string("sessionID") != state.id.as_deref())
+        if matches!(
+            method,
+            "session.context" | "session.diff" | "session.confirmBinding"
+        ) && (state.id.is_none() || string("sessionID") != state.id.as_deref())
         {
             return Err(wrong());
         }
         if state.invalid
             || string("directory").is_some_and(|d| !self.directory(d))
-            || string("workspace").is_some_and(|w| Some(w) != state.workspace.as_deref())
+            || p.contains_key("workspace")
             || string("workspaceId").is_some_and(|w| Some(w) != state.workspace.as_deref())
             || string("sessionID")
                 .is_some_and(|s| Some(s) != state.id.as_deref().or(self.spec.source.as_deref()))
         {
             return Err(wrong());
+        }
+        if state.pending.is_some() && writes_session(method) {
+            return Err(invalid("正在核对原会话历史，暂不能写入"));
         }
         let opening = state.id.is_none() && method == self.spec.operation;
         if (method == "session.delete" || self.spec.deleting()) && !opening {
@@ -491,12 +498,19 @@ impl Session {
         mut p: Map<String, Value>,
     ) -> Result<Value> {
         let opening = self.check(method, &p)?;
-        // 不把目录工作区冒充为旧会话的原生快照。未绑定的 ACP 会话继续按原目录和 ID 请求。
-        if p.contains_key("directory")
-            && let Some(native) = &lock(&self.state).workspace
-        {
-            p.insert("workspace".into(), json!(native));
+        if method == "session.confirmBinding" {
+            let mut state = lock(&self.state);
+            state
+                .pending
+                .as_mut()
+                .ok_or_else(wrong)?
+                .commit()
+                .map_err(|_| invalid("补绑期间原件已变化，已保留备份"))?;
+            state.pending = None;
+            return Ok(Value::Null);
         }
+        // workspace 查询参数是路由名称，和工作区实体 ID 是两回事。
+        // 项目请求、消息和事件订阅都使用实际目录，创建时把 ID 交给原生会话持有。
         if self.spec.deleting() {
             let id = self.spec.source.as_ref().ok_or_else(wrong)?;
             let (owner, marker, pending) =
@@ -507,9 +521,6 @@ impl Session {
             let info = service.request("session.get", p.clone()).await?;
             let (_, workspace) = self.spec.identity(&info, "session.get")?;
             self.verify_workspace(service, workspace.as_deref()).await?;
-            if let Some(id) = &workspace {
-                p.insert("workspace".into(), json!(id));
-            }
             self.remember(
                 &service.discovery.config_directory(),
                 id,
@@ -530,6 +541,37 @@ impl Session {
             return Ok(Value::Bool(true));
         }
         let mut expected = None;
+        let mut pending = None;
+        if opening
+            && method == "session.get"
+            && binding::trial(
+                &service.discovery.version,
+                &self.spec.directory,
+                &self.spec.roots,
+            )
+        {
+            let sid = self.spec.source.as_deref().ok_or_else(wrong)?;
+            let config = service.discovery.config_directory();
+            let parent = self.spec.parent.as_deref();
+            let (path, mut record) = self.identity_record(&config, sid, None, parent);
+            if let Some(mut transaction) = binding::Pending::begin(
+                Path::new(&config),
+                Path::new(&self.spec.directory),
+                sid,
+                path,
+            )
+            .map_err(|_| invalid("旧会话文件被占用或记录不完整，已保留原连接，请空闲后重试"))?
+            {
+                self.saved_roots(sid)?;
+                let id = self.project_binding(service).await?;
+                record["workspace"] = json!(id);
+                transaction
+                    .stage(&id, &record)
+                    .map_err(|_| invalid("无法核对工作区持久记录或原会话头，未提交补绑"))?;
+                pending = Some(transaction);
+                expected = Some(Some(id));
+            }
+        }
         if method == "session.create" && !self.spec.roots.is_empty() {
             let workspace = self.project_binding(service).await?;
             p.insert("workspaceID".into(), json!(workspace));
@@ -539,13 +581,10 @@ impl Session {
             method,
             "session.fork" | "session.command" | "session.summarize"
         ) {
-            let mut lookup = Map::from_iter([
+            let lookup = Map::from_iter([
                 ("directory".into(), json!(self.spec.directory)),
                 ("sessionID".into(), json!(p.get("sessionID"))),
             ]);
-            if let Some(workspace) = p.get("workspace") {
-                lookup.insert("workspace".into(), workspace.clone());
-            }
             let info = service.request("session.get", lookup).await?;
             if info["id"] != p["sessionID"]
                 || field(&info, "directory").is_none_or(|d| !self.directory(d))
@@ -564,9 +603,6 @@ impl Session {
                     native,
                     field(&info, "parentID"),
                 )?;
-                if let Some(id) = native {
-                    p.insert("workspace".into(), json!(id));
-                }
                 expected = Some(native.map(str::to_owned));
             } else {
                 self.check_binding(service, native).await?;
@@ -581,9 +617,7 @@ impl Session {
             if !self.names().iter().any(|n| n == name) {
                 return Err(wrong());
             }
-            return service
-                .connect_plugin(&self.spec.directory, p.get("workspace"), name)
-                .await;
+            return service.connect_plugin(&self.spec.directory, name).await;
         }
         if matches!(method, "session.command" | "session.promptAsync") {
             self.plugins.enable()?
@@ -607,6 +641,12 @@ impl Session {
                 .ok_or_else(wrong)?
                 .remove("projectWorkspaceID");
             let mut state = lock(&self.state);
+            let fields = result.as_object_mut().ok_or_else(wrong)?;
+            fields.remove("bindingPending");
+            if pending.is_some() {
+                fields.insert("bindingPending".into(), json!(true));
+            }
+            state.pending = pending;
             state.id = Some(id);
             state.workspace = workspace;
             if method == "session.create" {
@@ -663,7 +703,47 @@ impl Session {
         Ok(())
     }
 
-    // 只有需要关联目录时才进入这里。同一服务并发新建会话时，后一条复用前一条的绑定。
+    // 多目录项目按 //aaw-project/… 索引。以会话 ID 和实际主目录定位原记录。
+    fn saved_roots(&self, sid: &str) -> Result<()> {
+        use crate::{session_layout::SessionIdentity, storage_preferences::read_record};
+        let mut owners = crate::session_layout::indexed_sessions(&self.data, Some("codeagent"))
+            .map_err(|_| invalid("无法读取原会话项目索引"))?
+            .into_iter()
+            .filter(|owner| {
+                owner.session_id.as_deref() == Some(sid)
+                    && key(&owner.primary_project()) == key(&self.spec.project)
+            });
+        let owner = owners
+            .next()
+            .ok_or_else(|| invalid("缺少原会话的项目索引，已保留原连接"))?;
+        if owners.next().is_some() {
+            return Err(invalid("同一会话关联了多个项目，已保留原连接"));
+        }
+        let data: std::collections::BTreeMap<String, Option<String>> =
+            read_record(&owner.directory(&self.data).join("composer.json"))?;
+        let mut found = false;
+        for (name, raw) in data {
+            if !name.starts_with("aaw-desktop/session-projects/")
+                || SessionIdentity::from_composer_key(&name).as_ref() != Some(&owner)
+            {
+                continue;
+            }
+            let Some(raw) = raw else { continue };
+            let saved: Value = serde_json::from_str(&raw).map_err(|_| wrong())?;
+            if !saved["pending"].is_null() {
+                return Err(wrong());
+            }
+            self.spec.check_roots(
+                &json!({"cwd":self.spec.directory,"additional_roots":saved["paths"]}),
+            )?;
+            found = true;
+        }
+        found
+            .then_some(())
+            .ok_or_else(|| invalid("缺少原会话已生效的关联目录，已保留原连接"))
+    }
+
+    // 同一服务并发新建会话时，后一条复用前一条的绑定。
     pub(super) async fn project_binding(&self, service: &Arc<Service>) -> Result<String> {
         let _guard = service.workspaces.lock().await;
         let mut params = Map::from_iter([("cwd".into(), json!(self.spec.directory))]);
@@ -748,14 +828,10 @@ impl Service {
     pub(super) async fn connect_plugin(
         self: &Arc<Self>,
         directory: &str,
-        workspace: Option<&Value>,
         name: &str,
     ) -> Result<Value> {
         let _gate = self.connecting.lock().await;
-        let mut params = Map::from_iter([("directory".to_owned(), json!(directory))]);
-        if let Some(id) = workspace {
-            params.insert("workspace".into(), id.clone());
-        }
+        let params = Map::from_iter([("directory".to_owned(), json!(directory))]);
         let mut status = self.request("mcp.status", params.clone()).await?;
         if status[name]["scope"] != "dynamic" {
             return Err(wrong());

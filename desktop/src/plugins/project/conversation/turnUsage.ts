@@ -70,3 +70,79 @@ export function parseTurnUsage(value: unknown): TurnUsage | undefined {
       : {}),
   };
 }
+
+const measuredTurns = new WeakMap<readonly MessageUsage[], MessageUsage>();
+
+// 用户轮次中的独立调用已按消息 ID 归并。整轮记录优先，不能再叠加消息或中间步骤。
+export function combinedTurn(
+  samples: readonly MessageUsage[] | undefined,
+): MessageUsage | undefined {
+  if (!samples?.length) return;
+  const cached = measuredTurns.get(samples);
+  if (cached) return cached;
+  const whole = samples.find((s) => s.scope === "turn");
+  if (whole) return whole;
+  if (samples.some((s) => s.scope !== "message")) return;
+  const rows = [...new Map(samples.map((s) => [s.messageId, s])).values()];
+  const sum = (
+    key:
+      | "totalTokens"
+      | "inputTokens"
+      | "outputTokens"
+      | "cachedReadTokens"
+      | "cachedWriteTokens",
+  ) => {
+    let value = 0;
+    for (const row of rows) {
+      const field = row[key];
+      if (
+        field === undefined ||
+        field < 0 ||
+        !Number.isSafeInteger(value + field)
+      )
+        return;
+      value += field;
+    }
+    return value;
+  };
+  const first = rows[0]!;
+  const result: MessageUsage = {
+    scope: "turn",
+    messageId: first.messageId,
+    inputTokens: sum("inputTokens"),
+    outputTokens: sum("outputTokens"),
+    totalTokens: sum("totalTokens"),
+    cachedReadTokens: sum("cachedReadTokens"),
+    cachedWriteTokens: sum("cachedWriteTokens"),
+    modelId: rows.every((row) => row.modelId === first.modelId)
+      ? first.modelId
+      : undefined,
+    startedAt: first.startedAt,
+    endedAt: rows.at(-1)?.endedAt,
+  };
+  measuredTurns.set(samples, result);
+  return result;
+}
+
+export function addTurn(
+  previous: TurnUsage | undefined,
+  next: MessageUsage,
+): TurnUsage | undefined {
+  if (
+    next.totalTokens === undefined ||
+    next.inputTokens === undefined ||
+    next.outputTokens === undefined
+  )
+    return;
+  const read = next.cachedReadTokens;
+  return {
+    basis: "prompt-total",
+    inputTokens: (previous?.inputTokens ?? 0) + next.inputTokens,
+    outputTokens: (previous?.outputTokens ?? 0) + next.outputTokens,
+    totalTokens: (previous?.totalTokens ?? 0) + next.totalTokens,
+    ...(read !== undefined &&
+      (!previous || previous.cachedReadTokens !== undefined) && {
+        cachedReadTokens: (previous?.cachedReadTokens ?? 0) + read,
+      }),
+  };
+}

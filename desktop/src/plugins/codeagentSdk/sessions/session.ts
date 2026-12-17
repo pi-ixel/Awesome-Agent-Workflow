@@ -24,7 +24,7 @@ import type {
   SessionSetupOptions,
 } from "../../agentRuntime/types.ts";
 import type { SdkTransport } from "./transport.ts";
-import { MessagePageError } from "./messagePage.ts";
+import { MessagePageError, readMessagePage } from "./messagePage.ts";
 import { bufferUsage } from "./messageUsage.ts";
 import { forkCursor, projectHistory } from "./forks.ts";
 import {
@@ -57,6 +57,8 @@ type Turn = {
   resolve: (result: Result) => void;
   reject: (error: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
+  check?: ReturnType<typeof setTimeout>;
+  activity?: number;
   modelId?: string;
   requestedModel?: string;
 };
@@ -212,8 +214,22 @@ export class SdkSession implements SessionPort {
     private isCandidate = false,
   ) {}
 
+  private bindingPending = false;
+  get needsBindingCommit() {
+    return this.bindingPending;
+  }
+  async confirmBinding() {
+    if (!this.bindingPending) return;
+    this.checkHandoff();
+    await this.transport.request("session.confirmBinding", {
+      directory: this.directory,
+      sessionID: this.sessionId,
+    });
+    this.bindingPending = false;
+  }
+
   /** 直到同步发布选择之前，都不能替正在运行的会话处理审批或提问。 */
-  finishHandoff(publish?: () => void) {
+  private checkHandoff() {
     if (
       !this.sessionId ||
       !this.unsubscribe ||
@@ -222,6 +238,10 @@ export class SdkSession implements SessionPort {
       this.isClosed
     )
       throw new Error("当前会话仍在运行或连接已中断，请重试");
+  }
+
+  finishHandoff(publish?: () => void) {
+    this.checkHandoff();
     publish?.();
     this.isCandidate = false;
     this.connectTools();
@@ -523,6 +543,8 @@ export class SdkSession implements SessionPort {
       this.directory = directory;
       this.sessionId = id;
       this.workspaceId = nativeWorkspaceId(info.workspaceID);
+      this.bindingPending =
+        method === "session.get" && info.bindingPending === true;
       this.invalidWorkspace = false;
       this.messages = new SessionMessages(id, this.emit);
       this.interactions = new SessionInteractions(
@@ -624,6 +646,8 @@ export class SdkSession implements SessionPort {
         this.publish({});
         await this.options.onSessionReady?.(id);
         this.checkOpen();
+        if (!this.isCandidate && this.bindingPending)
+          await this.confirmBinding();
         this.connectTools();
         return { sessionId: id, models: this.models };
       } catch (error) {
@@ -929,19 +953,130 @@ export class SdkSession implements SessionPort {
       if (info.error) this.sessionError(info.error);
       else this.finish("end_turn");
     } else {
-      await this.transport.request("session.promptAsync", {
-        ...scope,
-        permission_mode: "default",
-        ...gatewayContext(this.transport),
-        parts,
-        ...(model && {
-          model: {
-            providerID: model.slice(0, model.indexOf("/")),
-            modelID: model.slice(model.indexOf("/") + 1),
-          },
+      const receipt = asRecord(
+        await this.transport.request("session.promptAsync", {
+          ...scope,
+          permission_mode: "default",
+          ...gatewayContext(this.transport),
+          parts,
+          ...(model && {
+            model: {
+              providerID: model.slice(0, model.indexOf("/")),
+              modelID: model.slice(model.indexOf("/") + 1),
+            },
+          }),
         }),
-      });
+      );
+      if (this.turn !== turn || turn.isCancelling) return;
+      // 1.2616.01 返回 202，可能以服务分配的消息 ID 记入历史。204 沿用客户端 ID。
+      if (receipt?.session_id && receipt.session_id !== sessionId)
+        throw new RuntimeDispatchError(
+          "unknown",
+          "CodeAgent 受理回执与当前会话不符",
+        );
+      const confirmed = asString(receipt?.message_id);
+      if (
+        confirmed &&
+        receipt?.session_id === sessionId &&
+        confirmed !== turn.messageID
+      ) {
+        turn.messageID = confirmed;
+        this.messages?.rememberUser(confirmed);
+        this.emit({
+          type: "turn_started",
+          sessionId,
+          userMessageId: confirmed,
+        });
+      }
+      this.watchReply(turn, sessionId);
     }
+  }
+
+  // 心跳只能证明连接还在。静默时只读本会话的末页，不能把受理当完成，也不能重发。
+  private watchReply(turn: Turn, sessionID: string) {
+    const directory = this.directory;
+    const current = () =>
+      this.turn === turn && !turn.isCancelling && !this.isClosed;
+    let delay = 3000;
+    const check = async () => {
+      if (!current()) return;
+      const activity = turn.activity;
+      const quiet = Date.now() - (activity ?? 0);
+      if (quiet < 3000) {
+        turn.check = setTimeout(() => void check(), 3000 - quiet);
+        return;
+      }
+      const revision = this.revision;
+      const unchanged = () =>
+        current() &&
+        !this.recovery &&
+        revision === this.revision &&
+        turn.activity === activity;
+      try {
+        if (!unchanged()) return;
+        const status = asRecord(
+          await this.transport.request("session.status", { directory }),
+        );
+        if (!unchanged() || !status) return;
+        const state = asRecord(status[sessionID])?.type;
+        if (isActiveStatus(state)) {
+          // 审批事件也可能丢失，保留手动审批和自动放行的同一条处理路径。
+          const [permissions, questions] = await Promise.all([
+            this.transport.request("permission.list", { directory }),
+            this.transport.request("question.list", { directory }),
+          ]);
+          if (unchanged()) {
+            if (Array.isArray(permissions))
+              this.interactions?.reconcile("permission", rows(permissions));
+            if (Array.isArray(questions))
+              this.interactions?.reconcile("question", rows(questions));
+          }
+          return;
+        }
+        if (state !== "idle" && sessionID in status) return;
+        const page = await readMessagePage(this.transport, {
+          directory,
+          sessionID,
+          limit: 20,
+        });
+        if (!unchanged()) return;
+        const replies = page.data.filter(
+          (row) =>
+            row.info.parentID === turn.messageID &&
+            row.info.role === "assistant",
+        );
+        const last = replies.at(-1)?.info;
+        if (!last || !isMainReply(last)) return;
+        if (
+          !last.error &&
+          !["end_turn", "stop", "length"].includes(
+            asString(last.finish) ?? "",
+          ) &&
+          !(
+            state === "idle" &&
+            !last.finish &&
+            typeof asRecord(last.time)?.completed === "number"
+          )
+        )
+          return;
+        this.messages?.history(replies, "tail");
+        this.isBusy = false;
+        if (last.error) this.sessionError(last.error);
+        else {
+          turn.modelId = sdkReplyModel(last) ?? turn.modelId;
+          this.finish("end_turn");
+        }
+      } catch (error) {
+        if (unchanged() && error instanceof MessagePageError)
+          this.warn(error.message);
+      } finally {
+        if (current()) {
+          delay = Math.min(15000, delay * 2);
+          turn.check = setTimeout(() => void check(), delay);
+        }
+      }
+    };
+    turn.check = setTimeout(() => void check(), delay);
   }
 
   cancel() {
@@ -949,6 +1084,7 @@ export class SdkSession implements SessionPort {
     const sessionID = this.sessionId;
     if (!turn || !sessionID || turn.isCancelling) return;
     turn.isCancelling = true;
+    clearTimeout(turn.check);
     void Promise.resolve(this.options.onCancel?.(sessionID)).catch(() =>
       this.warn("取消附加工具失败"),
     );
@@ -976,6 +1112,7 @@ export class SdkSession implements SessionPort {
     this.turn = undefined;
     this.projectMcp?.idle();
     clearTimeout(turn.timer);
+    clearTimeout(turn.check);
     if (
       !error &&
       stopReason === "end_turn" &&
@@ -1255,7 +1392,7 @@ export class SdkSession implements SessionPort {
       )
         return;
       if (
-        event.workspace &&
+        nativeWorkspaceId(event.workspace) &&
         nativeWorkspaceId(event.workspace) !== this.workspaceId
       )
         return;
@@ -1268,8 +1405,18 @@ export class SdkSession implements SessionPort {
         if (!isBuffering) this.reconnect();
         return;
       }
-      const props = asRecord(event.properties);
-      if (!props || props.sessionID !== sessionID) return;
+      const payload = asRecord(event.properties);
+      if (!payload) return;
+      // SSE 的归属可在 properties、info 或 part，所有显式身份都必须一致。
+      const info = asRecord(payload.info);
+      const ids = [
+        payload.sessionID,
+        info?.sessionID,
+        asRecord(payload.part)?.sessionID,
+        type.startsWith("session.") ? info?.id : undefined,
+      ].filter((id) => id != null);
+      if (!ids.length || ids.some((id) => id !== sessionID)) return;
+      const props: Data = { ...payload, sessionID };
       if (
         this.isCandidate &&
         (type === "permission.asked" ||
@@ -1291,6 +1438,11 @@ export class SdkSession implements SessionPort {
           bufferedIds.add(id);
         } else this.remember(id);
       }
+      if (
+        this.turn &&
+        (type.startsWith("message.") || type.startsWith("session.next."))
+      )
+        this.turn.activity = Date.now();
       if (!isBuffering) return this.event(type, props);
       if (
         type.startsWith("message.") ||

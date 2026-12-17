@@ -137,7 +137,7 @@ async function fixture(
 }
 
 it.each([0, undefined])(
-  "V06 · 1.2616.01 消息分项保留缓存写入 %s，不充作整轮或上下文",
+  "V06 · 1.2616.01 消息分项保留缓存写入 %s，完整分项计入整轮，缺项不冒充零值",
   async (cachedWrite) => {
     const f = await fixture();
     try {
@@ -168,27 +168,32 @@ it.each([0, undefined])(
       );
       fireEvent.focus(screen.getByRole("button", { name: /用量/ }));
       const card = screen.getByRole("tooltip");
-      expect(card).toHaveTextContent("本轮用量待核实");
-      expect(card).toHaveTextContent("缓存命中率待核实");
-      expect(card).not.toHaveTextContent("仅此消息");
+      const complete = cachedWrite !== undefined;
+      const before = card.textContent;
+      expect(card).toHaveTextContent(
+        complete ? "本轮用量119,111 tok" : "本轮用量待核实",
+      );
+      expect(card).toHaveTextContent(
+        complete ? "缓存命中率26.2%" : "缓存命中率待核实",
+      );
       fireEvent.click(screen.getByRole("button", { name: /用量/ }));
-      expect(card).toHaveTextContent("仅此消息");
+      expect(card.textContent).toBe(before);
       expect(card).not.toHaveTextContent("other/m");
-      expect(card).toHaveTextContent("本轮总量待核实");
       expect(card).toHaveTextContent("输入87,815 tok");
       expect(card).toHaveTextContent("输出64 tok");
       expect(card).toHaveTextContent("缓存读取31,232 tok");
       expect(card).toHaveTextContent(
         cachedWrite === undefined ? "缓存写入待核实" : "缓存写入0 tok",
       );
-      expect(card).not.toHaveTextContent("%");
-      expect(f.status.getState().usage?.totalSessionTokens).toBeFalsy();
+      expect(f.status.getState().usage?.totalSessionTokens ?? null).toBe(
+        complete ? 119111 : null,
+      );
       expect(f.records).toMatchObject([
         {
           turn: "message:" + parentID,
-          total: null,
-          input: null,
-          output: null,
+          total: complete ? 119111 : null,
+          input: complete ? 87815 : null,
+          output: complete ? 64 : null,
           cumulativeTotal: null,
         },
       ]);
@@ -237,12 +242,13 @@ it("V08 · 断线回读期间的分项只补到已确认的同会话原始消息
         scope: "message",
         messageId: "a",
         inputTokens: 90000,
+        totalTokens: 121296,
         outputTokens: 64,
         cachedReadTokens: 31232,
         cachedWriteTokens: 0,
       },
     ]);
-    expect(f.records).toMatchObject([{ total: null, cumulativeTotal: null }]);
+    expect(f.records).toMatchObject([{ total: 121296, cumulativeTotal: null }]);
   } finally {
     await f.close();
   }
@@ -352,7 +358,7 @@ it.each([
   ["独立", [8000, 20, 30, 50]],
   ["累计", [8000, 8020, 8050, 8100]],
 ] as const)(
-  "V07 · %s计量对照，没有范围证据时不靠数值趋势求和、求差或计入缓存",
+  "V07 · %s计量对照，优先使用显式的单次总量，不根据趋势猜测累计或重复加缓存",
   async (_, inputs) => {
     const f = await fixture();
     try {
@@ -398,6 +404,7 @@ it.each([
             scope: "message",
             modelId: "bare",
             inputTokens: inputs[i],
+            totalTokens: inputs[i]! + 4,
             outputTokens: 4,
             cachedReadTokens: 10,
             cachedWriteTokens: 0,
@@ -405,13 +412,19 @@ it.each([
         );
       }
       expect(f.records).toHaveLength(3);
-      for (const record of f.records)
-        expect(record).toMatchObject({
-          total: null,
-          cumulativeTotal: null,
-          model: null,
-        });
-      expect(f.status.getState().usage?.totalSessionTokens).toBeFalsy();
+      expect(f.records.map((row) => row.total)).toEqual([
+        inputs[0] + 4,
+        inputs[1] + 4,
+        inputs[2] + inputs[3] + 8,
+      ]);
+      expect(
+        f.records.every(
+          (row) => row.cumulativeTotal === null && row.model === null,
+        ),
+      ).toBe(true);
+      expect(f.status.getState().usage?.totalSessionTokens).toBe(
+        inputs.reduce((sum, value) => sum + value + 4, 0),
+      );
     } finally {
       await f.close();
     }
@@ -757,19 +770,18 @@ it("#747 七条不完整记录能逐条查看，真实零值保留，整轮与�
   fireEvent.mouseEnter(button);
   expect(screen.getByText(/已收到 7 条用量记录/)).toBeInTheDocument();
   expect(button).toHaveTextContent("用量 待核实");
-  expect(screen.queryByText("6 tok")).toBeNull();
+  const before = screen.getByRole("tooltip").textContent;
   fireEvent.click(button);
   expect(screen.getByText("GLM-5.3-CodeAgent")).toBeInTheDocument();
   expect(screen.queryByText("openai/GLM-5.3-CodeAgent")).toBeNull();
   expect(screen.getByRole("tooltip")).toHaveTextContent("缓存命中率待核实");
-  for (let i = 6; i >= 0; i--) {
-    expect(screen.getByText(i + " tok")).toBeInTheDocument();
-    fireEvent.click(button);
-  }
-  expect(screen.queryByText("21 tok")).toBeNull();
+  expect(screen.getByRole("tooltip").textContent).toBe(before);
+  for (let i = 6; i >= 0; i--)
+    expect(screen.getByRole("tooltip")).toHaveTextContent("输入" + i + " tok");
+  expect(button).not.toHaveTextContent("21 tok");
 });
 
-it("整轮确认后仍能查看消息分项，不混用消息和整轮分母", () => {
+it("有整轮记录时优先按本轮总量计算，点击不改变分母", () => {
   render(
     <TurnUsageBadge
       usage={{
@@ -791,9 +803,60 @@ it("整轮确认后仍能查看消息分项，不混用消息和整轮分母", (
   fireEvent.focus(button);
   const card = screen.getByRole("tooltip");
   expect(card).toHaveTextContent("本轮用量27 tok");
-  expect(card).toHaveTextContent("缓存命中率待核实");
+  expect(card).toHaveTextContent("缓存命中率22.2%");
   expect(card).toHaveTextContent("输入24 tok");
   fireEvent.click(button);
-  expect(card).toHaveTextContent("输入14 tok");
+  expect(card).not.toHaveTextContent("输入14 tok");
   expect(card).toHaveTextContent("本轮用量27 tok");
+});
+
+it("#748 · 真实四分项去重汇成每轮及会话，悬停和点击的总量与命中率相同", async () => {
+  const f = await fixture();
+  try {
+    const tokens = {
+      input_tokens: 195,
+      output_tokens: 9,
+      cache_read_input_tokens: 17792,
+      cache_creation_input_tokens: 0,
+    };
+    for (const count of [1, 2]) {
+      const parentID = f.start();
+      for (let i = 0; i < count; i++) {
+        const info = {
+          id: parentID + i,
+          sessionID: "s",
+          role: "assistant",
+          parentID,
+          finish: i === count - 1 ? "end_turn" : "tool-calls",
+          tokens,
+        };
+        f.emit("message.updated", { info });
+        f.emit("message.updated", { info });
+      }
+      await f.finish();
+    }
+    expect(f.records.map((row) => row.total)).toEqual([17996, 35992]);
+    expect(f.status.getState().usage).toMatchObject({
+      totalSessionTokens: 53988,
+      totalSessionCacheHitTokens: 53376,
+      totalSessionInputTokens: 585,
+      totalSessionOutputTokens: 27,
+    });
+    render(
+      <ConversationTurnView
+        turn={f.turns()[1]!}
+        renderItem={(item) => <span>{item.id}</span>}
+      />,
+    );
+    const badge = screen.getByRole("button", { name: /用量/ });
+    fireEvent.mouseEnter(badge);
+    const card = screen.getByRole("tooltip");
+    expect(card).toHaveTextContent("本轮用量35,992 tok");
+    expect(card).toHaveTextContent("缓存命中率98.9%");
+    const before = card.textContent;
+    fireEvent.click(badge);
+    expect(card.textContent).toBe(before);
+  } finally {
+    await f.close();
+  }
 });

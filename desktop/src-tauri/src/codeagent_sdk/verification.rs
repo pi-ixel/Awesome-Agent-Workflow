@@ -1,6 +1,6 @@
 //! 独立验收脚本和常规回归都调用生产宿主，使用真实回环套接字与 Tauri Channel。
 //! 不把发现记录、原始报文、用户会话或模型输出写到测试日志。
-mod binding;
+use super::binding;
 mod continuity;
 mod message_pages;
 use super::*;
@@ -55,14 +55,24 @@ impl Probe<'_> {
         rx
     }
 
-    async fn prompt(&self, id: &str, message: &str, text: &str) {
+    async fn prompt(&self, id: &str, message: &str, text: &str) -> String {
         let value = self
             .call(
                 "session.promptAsync",
                 json!({"sessionID":id,"messageID":message,"permission_mode":"default","parts":[{"type":"text","text":text}]}),
             )
             .await;
-        assert!(value.is_null(), "预期 promptAsync 返回 204");
+        if value.is_null() {
+            return message.into();
+        }
+        assert!(
+            value["session_id"] == id && value["prompt_id"].is_string(),
+            "受理回执归属不符"
+        );
+        value["message_id"]
+            .as_str()
+            .expect("受理回执缺少消息 ID")
+            .into()
     }
 
     async fn mock_flow(&self) -> String {
@@ -100,7 +110,7 @@ impl Probe<'_> {
             assert_eq!(snapshot["part"]["text"], text);
         }
         event(&mut rx, Some(id), "session.idle").await;
-        println!("通过　会话创建、204 与中文增量和完整快照　受理 {accepted} ms");
+        println!("通过　会话创建、异步受理与中文增量和完整快照　受理 {accepted} ms");
 
         self.prompt(id, "msg_2", "[approval]").await;
         let permission = event(&mut rx, Some(id), "permission.asked").await;
@@ -478,7 +488,7 @@ impl Probe<'_> {
         text: &str,
     ) -> String {
         let message = format!("msg_{}", uuid::Uuid::new_v4().simple());
-        self.prompt(id, &message, text).await;
+        let message = self.prompt(id, &message, text).await;
         let result = tokio::time::timeout(TIMEOUT, async {
             while let Some(event) = rx.recv().await {
                 let props = &event["properties"];
@@ -698,7 +708,7 @@ async fn managed_mock_shares_service_and_releases_only_its_own_child() {
     let params = Map::from_iter([("directory".into(), json!(dir)), ("scope".into(), json!("project"))]);
     let before = service.request("session.list", params.clone()).await.unwrap();
     assert!(!before.as_array().unwrap().is_empty());
-    let connect = || service.connect_plugin(dir, None, "plugin:aaw:session");
+    let connect = || service.connect_plugin(dir, "plugin:aaw:session");
     let (a, second) = tokio::join!(connect(), connect());
     assert_eq!(a.unwrap()["status"], "connected");
     assert_eq!(second.unwrap()["activation"], json!({"created":1, "removed":1, "messages":0, "connected":1}));

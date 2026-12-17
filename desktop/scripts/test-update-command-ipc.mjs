@@ -822,9 +822,21 @@ async function prepareIsolatedWindow(handoff) {
       agentSettings: { codeagent: { executablePath: journalAgent } },
     }),
   });
+  const multi = sdkFlow && process.argv.includes("--multi-root");
+  const primary = multi
+    ? "//aaw-project/" +
+      randomUUID() +
+      "/" +
+      encodeURIComponent(removalProjects[0])
+    : removalProjects[0];
   const workspaces = JSON.stringify({
     version: 1,
-    recent: removalProjects.map((path) => ({
+    ...(multi && {
+      projectFolders: {
+        [primary]: { name: "SDK A+B", relatedPaths: [removalProjects[1]] },
+      },
+    }),
+    recent: (multi ? [primary] : removalProjects).map((path) => ({
       path,
       lastOpenedAt: new Date().toISOString(),
     })),

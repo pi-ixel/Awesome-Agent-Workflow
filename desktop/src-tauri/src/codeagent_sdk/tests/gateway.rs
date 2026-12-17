@@ -39,7 +39,7 @@ impl Peer {
             .await
             .unwrap();
         let sid = info["id"].as_str().unwrap().to_owned();
-        let stream = service.stream(dir.clone(), None).await.unwrap();
+        let stream = service.stream(dir.clone()).await.unwrap();
         host.request(&handle,"session.promptAsync",map(json!({"directory":dir,"permission_mode":"default","sessionID":sid,"parts":[{"type":"text","text":"[hold]"}]}))).await.unwrap();
         Self {
             handle,

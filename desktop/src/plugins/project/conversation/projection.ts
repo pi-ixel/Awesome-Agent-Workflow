@@ -1,4 +1,4 @@
-import type { TurnUsage } from "./turnUsage.ts";
+import { combinedTurn, addTurn, type TurnUsage } from "./turnUsage.ts";
 import type { UsageScope } from "../usage/service.ts";
 import { sessionDomains } from "../../agentRuntime/service.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
@@ -124,6 +124,13 @@ export function attachSessionViews(
       if (item.turnUsage) {
         latest = item.turnUsage;
         latestTurn = turnCount;
+      } else if (item.messageUsage) {
+        const measured = combinedTurn(item.messageUsage);
+        const cumulative = measured && addTurn(latest, measured);
+        if (cumulative) {
+          latest = cumulative;
+          latestTurn = turnCount;
+        }
       }
     }
     // 轮次进行中，末尾的用户消息还没有用量，不算缺报。
@@ -131,7 +138,14 @@ export function attachSessionViews(
       latest !== undefined && latestTurn < turnCount && !state.isAgentRunning
         ? latestTurn
         : null;
-    if (latest !== lastUsage || usageAsOf !== lastUsageAsOf) {
+    if (
+      (latest !== lastUsage &&
+        (latest?.totalTokens !== lastUsage?.totalTokens ||
+          latest?.inputTokens !== lastUsage?.inputTokens ||
+          latest?.outputTokens !== lastUsage?.outputTokens ||
+          latest?.cachedReadTokens !== lastUsage?.cachedReadTokens)) ||
+      usageAsOf !== lastUsageAsOf
+    ) {
       lastUsage = latest;
       lastUsageAsOf = usageAsOf;
       statusStore.getState().setTurnUsage(latest ?? null, usageAsOf);

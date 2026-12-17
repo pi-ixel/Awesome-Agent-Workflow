@@ -154,7 +154,7 @@ function create(scope, body, parent) {
     id,
     directory: scope.directory,
     projectID: "default",
-    workspaceID: scope.workspace || "default",
+    workspaceID: body.workspaceID || parent?.info.workspaceID || "default",
     permission_mode: body.permission_mode ?? parent?.info.permission_mode,
     parentID: parent?.info.id || body.parentID,
     title: body.title || "模拟会话",
@@ -354,6 +354,10 @@ async function serve(request, response) {
   record({
     method,
     path,
+    ...(workspace && { workspaceRoute: true }),
+    ...(body.workspaceID && {
+      boundRoots: workspaces.get(body.workspaceID)?.additional_roots?.length,
+    }),
     hasAuth: !!request.headers.authorization,
     limit: url.searchParams.get("limit"),
   });
@@ -551,12 +555,7 @@ async function serve(request, response) {
     }
     if (body.workspaceID && workspaces.get(body.workspaceID)?.cwd !== directory)
       return reply(false, 404);
-    return reply(
-      create(
-        body.workspaceID ? scopeFor(directory, body.workspaceID) : scope,
-        body,
-      ),
-    );
+    return reply(create(scope, body));
   }
 
   if (
@@ -710,6 +709,26 @@ async function serve(request, response) {
         sessionID: id,
       })),
     });
+    // 第二轮的多目录样本只保留心跳和已完成历史，验证不取消、不重发也能恢复。
+    if (
+      log &&
+      isServe &&
+      session.info.workspaceID !== "default" &&
+      text === "隔离回归 2"
+    ) {
+      finish({ ...scope, streams: new Set() }, session);
+      record({ silentReply: true });
+      return reply(
+        {
+          session_id: id,
+          message_id: messageID,
+          prompt_id: randomUUID(),
+          status: "started",
+          workspace_id: "",
+        },
+        202,
+      );
+    }
     status(scope, session, "busy");
     emit(scope, "message.updated", { sessionID: id, info });
     if (action === "command") return reply(finish(scope, session, text));
@@ -739,6 +758,17 @@ async function serve(request, response) {
           finish(scope, session);
       }, 300);
     } else if (text !== "[hold]") finish(scope, session);
+    if (session.info.workspaceID !== "default")
+      return reply(
+        {
+          session_id: id,
+          message_id: messageID,
+          prompt_id: randomUUID(),
+          status: "started",
+          workspace_id: "",
+        },
+        202,
+      );
     return reply(null, 204);
   }
   return reply(false, 404);

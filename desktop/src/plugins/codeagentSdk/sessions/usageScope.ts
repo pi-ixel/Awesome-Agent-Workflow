@@ -3,6 +3,7 @@ import { nonnegativeInteger } from "../../../shared/valueGuards.ts";
 
 /** 运行方核实的范围，不直接从服务报文接受。独立计量要求列齐本轮所有调用。 */
 type Metering =
+  | { kind: "message" }
   | { kind: "turn" }
   | { kind: "independent"; preceding: readonly MessageUsage[] }
   | {
@@ -26,6 +27,25 @@ export function measureReply(
   metering?: Metering,
 ): MessageUsage {
   if (sample.scope === "step") return sample;
+  if (metering?.kind === "message") {
+    // CodeAgent 的输入、输出、缓存读取、缓存写入为四个独立分项。
+    // 一次调用可能分多次上报，等缺项补齐再求和，保留上游明确给出的总量。
+    const { inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens } =
+      sample;
+    if (
+      sample.totalTokens !== undefined ||
+      inputTokens === undefined ||
+      outputTokens === undefined ||
+      cachedReadTokens === undefined ||
+      cachedWriteTokens === undefined
+    )
+      return sample;
+    const totalTokens =
+      inputTokens + outputTokens + cachedReadTokens + cachedWriteTokens;
+    return Number.isSafeInteger(totalTokens)
+      ? { ...sample, totalTokens }
+      : sample;
+  }
   if (!metering) {
     const partial = { ...sample };
     delete partial.totalTokens;
