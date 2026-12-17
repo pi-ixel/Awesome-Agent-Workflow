@@ -1,3 +1,4 @@
+import { sessionCatalog } from "./sessionPresentation.ts";
 import { TextLink } from "../../../shared/ui/TextLink.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
 import { fieldSurfaceClass } from "../../../shared/ui/SettingsPageParts.tsx";
@@ -5,7 +6,12 @@ import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { Listbox } from "../../../shared/ui/controls.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import { StorageView } from "./StorageView.tsx";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  SessionDot,
+  SessionFilter,
+  type SessionSelection,
+} from "./SessionFilter.tsx";
 import { createPortal } from "react-dom";
 import type {
   DiagnosticRecord,
@@ -74,7 +80,9 @@ export function DiagnosticsWindow({
     try {
       const text = await reader.raw(id);
       setRaw((current) =>
-        current?.id === id && rawRequest.current === request ? { id, text, error: "", loading: false } : current,
+        current?.id === id && rawRequest.current === request
+          ? { id, text, error: "", loading: false }
+          : current,
       );
     } catch (error) {
       setRaw((current) =>
@@ -110,7 +118,11 @@ export function DiagnosticsWindow({
     hover.anchor.focus({ preventScroll: true });
     isRestoringDetailsFocus.current = false;
   };
-  const showDetails = (row: DiagnosticRecord, element: HTMLElement, focus = false) => {
+  const showDetails = (
+    row: DiagnosticRecord,
+    element: HTMLElement,
+    focus = false,
+  ) => {
     if (isRestoringDetailsFocus.current) return;
     keepDetails();
     shouldFocusDetails.current = focus;
@@ -133,7 +145,9 @@ export function DiagnosticsWindow({
   useLayoutEffect(() => {
     if (!hover || !shouldFocusDetails.current) return;
     shouldFocusDetails.current = false;
-    detailsPanel.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    detailsPanel.current
+      ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ?.focus();
   }, [hover]);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -152,7 +166,39 @@ export function DiagnosticsWindow({
     }
   }, [records, tab]);
   const generation = useRef(0);
+  const [selected, setSelected] = useState<SessionSelection>();
+  const [catalogRecords, setCatalogRecords] = useState<
+    Pick<DiagnosticRecord, "context">[]
+  >([]);
+  const sessions = useMemo(
+    () => sessionCatalog(snapshot, [...catalogRecords, ...records]),
+    [snapshot, catalogRecords, records],
+  );
+  function selectSession(id: SessionSelection) {
+    followTail.current = true;
+    if (selected === undefined)
+      setCatalogRecords(
+        records.map(({ context }) => ({
+          context: {
+            sessionId: context.sessionId,
+            connectionId: context.connectionId,
+          },
+        })),
+      );
+    if (id === undefined) setCatalogRecords([]);
+    setSelected(id);
+  }
   const query = {
+    ...(selected === null
+      ? { publicOnly: true }
+      : selected
+        ? {
+            sessionId: selected,
+            connectionIds: [
+              ...(sessions.get(selected)?.connections ?? []),
+            ].sort(),
+          }
+        : {}),
     level,
     channel,
     text,
@@ -346,33 +392,37 @@ export function DiagnosticsWindow({
       <PageHeader
         title="AAW Desktop 诊断"
         leading={<BrandMark className="ui-icon-36" />}
-        description={tab === "storage"
-          ? "本地数据占用、保存状态与分类清理"
-          : "关闭此窗口不影响采集 · ACP 原文包含消息、工具参数及图片数据"}
-        actions={tab === "logs" && (
-          <>
-            {exportFeedback && (
-              <span
-                role={exportFeedback.error ? "alert" : "status"}
-                className={`text-xs ${exportFeedback.error ? "text-danger-ink" : "text-ink-soft"}`}
+        description={
+          tab === "storage"
+            ? "本地数据占用、保存状态与分类清理"
+            : "关闭此窗口不影响采集 · ACP 原文包含消息、工具参数及图片数据"
+        }
+        actions={
+          tab === "logs" && (
+            <>
+              {exportFeedback && (
+                <span
+                  role={exportFeedback.error ? "alert" : "status"}
+                  className={`text-xs ${exportFeedback.error ? "text-danger-ink" : "text-ink-soft"}`}
+                >
+                  {exportFeedback.text}
+                </span>
+              )}
+              <ActionButton
+                tone="secondary"
+                type="submit"
+                className="px-3 py-1.5 text-ui-sm"
+                disabled={exporting || !reader.isNative()}
+                aria-busy={exporting}
+                onClick={() => {
+                  void exportLogs();
+                }}
               >
-                {exportFeedback.text}
-              </span>
-            )}
-            <ActionButton
-              tone="secondary"
-              type="submit"
-              className="px-3 py-1.5 text-ui-sm"
-              disabled={exporting || !reader.isNative()}
-              aria-busy={exporting}
-              onClick={() => {
-                void exportLogs();
-              }}
-            >
-              {exporting ? "正在导出…" : "导出匹配日志"}
-            </ActionButton>
-          </>
-        )}
+                {exporting ? "正在导出…" : "导出匹配日志"}
+              </ActionButton>
+            </>
+          )
+        }
       />
       {(isStale || stalled.length > 0 || dropped > 0 || unconfirmed > 0) && (
         <div
@@ -434,8 +484,17 @@ export function DiagnosticsWindow({
             <Listbox
               label="日志级别"
               value={level}
-              options={[{ value: "", label: "全部级别" }, ...["debug", "info", "warn", "error"].map((value) => ({ value, label: value }))]}
-              onChange={(value) => { setLevel(value); followTail.current = true; }}
+              options={[
+                { value: "", label: "全部级别" },
+                ...["debug", "info", "warn", "error"].map((value) => ({
+                  value,
+                  label: value,
+                })),
+              ]}
+              onChange={(value) => {
+                setLevel(value);
+                followTail.current = true;
+              }}
               className="py-1.5 text-ui-base"
             />
             <input
@@ -447,6 +506,14 @@ export function DiagnosticsWindow({
                 setChannel(e.target.value);
                 followTail.current = true;
               }}
+            />
+            <SessionFilter
+              sessions={sessions}
+              selected={selected}
+              current={
+                snapshot?.data.runtime.find((item) => item.isActive)?.sessionId
+              }
+              select={selectSession}
             />
             <input
               aria-label="关键词"
@@ -468,10 +535,36 @@ export function DiagnosticsWindow({
                 followTail.current = true;
               }}
             />
+            <ActionButton
+              tone="secondary"
+              className="px-3 py-1.5 text-ui-sm"
+              onClick={() => {
+                setLevel("");
+                setChannel("");
+                setText("");
+                setSince("");
+                selectSession(undefined);
+              }}
+            >
+              重置
+            </ActionButton>
             <span className="text-xs text-ink-mute">
               当前显示 {records.length} 条
             </span>
           </div>
+          {selected && (
+            <div className="break-all text-xs text-ink-mute">
+              {[
+                sessions.get(selected)?.project,
+                selected,
+                sessions.get(selected)?.connections.size
+                  ? "含关联连接的公共日志"
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </div>
+          )}
           <div
             ref={list}
             className="min-h-0 flex-1 overflow-auto rounded-popover border border-line bg-surface"
@@ -480,7 +573,8 @@ export function DiagnosticsWindow({
               const { scrollHeight, scrollTop, clientHeight } =
                 event.currentTarget;
               followTail.current = scrollHeight - scrollTop - clientHeight <= 2;
-              if (!detailsPanel.current?.contains(document.activeElement)) setHover(null);
+              if (!detailsPanel.current?.contains(document.activeElement))
+                setHover(null);
             }}
           >
             <ActionButton
@@ -517,80 +611,125 @@ export function DiagnosticsWindow({
                   <th className="w-40 p-2">时间</th>
                   <th className="w-16">级别</th>
                   <th className="w-32">模块 / 来源</th>
+                  <th className="w-44">会话</th>
                   <th className="w-1/4">消息</th>
                   <th>详情</th>
                 </tr>
               </thead>
               <tbody>
-                {records.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="border-t border-line hover:bg-hover"
-                  >
-                    <td className="p-2 align-top">
-                      {new Date(row.at).toLocaleString()}
-                    </td>
-                    <td
-                      className={
-                        row.level === "error"
-                          ? "text-danger-ink"
-                          : "text-ink-soft"
-                      }
+                {records.map((row) => {
+                  const id =
+                    (typeof row.context.sessionId === "string" &&
+                      row.context.sessionId) ||
+                    null;
+                  const session = id ? sessions.get(id) : undefined;
+                  const unknown = !id && row.context.kind === "response";
+                  const connection =
+                    typeof row.context.connectionId === "string"
+                      ? row.context.connectionId
+                      : "";
+                  return (
+                    <tr
+                      key={row.id}
+                      className="border-t border-line hover:bg-hover"
                     >
-                      {row.level}
-                    </td>
-                    <td
-                      className="truncate whitespace-nowrap"
-                      data-hint={`${row.channel} / ${row.source}`}
-                    >
-                      {row.channel}
-                      {" / "}
-                      <span className="text-ink-mute">{row.source}</span>
-                    </td>
-                    <td
-                      className="truncate whitespace-nowrap p-2"
-                      data-hint={row.message}
-                    >
-                      {row.message}
-                      {typeof row.context.durationMs === "number"
-                        ? ` · ${row.context.durationMs}ms`
-                        : ""}
-                      {row.hasRaw ? (
+                      <td className="p-2 align-top">
+                        {new Date(row.at).toLocaleString()}
+                      </td>
+                      <td
+                        className={
+                          row.level === "error"
+                            ? "text-danger-ink"
+                            : "text-ink-soft"
+                        }
+                      >
+                        {row.level}
+                      </td>
+                      <td
+                        className="truncate whitespace-nowrap"
+                        data-hint={`${row.channel} / ${row.source}`}
+                      >
+                        {row.channel}
+                        {" / "}
+                        <span className="text-ink-mute">{row.source}</span>
+                      </td>
+                      <td
+                        className="truncate"
+                        data-hint={[
+                          session?.title,
+                          id,
+                          session?.project,
+                          connection,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      >
+                        {unknown ? (
+                          "未关联"
+                        ) : (
+                          <TextLink
+                            type="button"
+                            className="inline-flex max-w-full items-center gap-2"
+                            onClick={() => selectSession(id)}
+                          >
+                            <SessionDot id={id} />
+                            <span className="truncate">
+                              {id
+                                ? session?.title || id
+                                : connection
+                                  ? "公共 · " + connection.slice(0, 8)
+                                  : "公共日志"}
+                            </span>
+                          </TextLink>
+                        )}
+                      </td>
+                      <td
+                        className="truncate whitespace-nowrap p-2"
+                        data-hint={row.message}
+                      >
+                        {row.message}
+                        {typeof row.context.durationMs === "number"
+                          ? ` · ${row.context.durationMs}ms`
+                          : ""}
+                        {row.hasRaw ? (
+                          <TextLink
+                            type="submit"
+                            className="ml-2"
+                            onClick={() => {
+                              void showRaw(row.id);
+                            }}
+                          >
+                            查看原文
+                          </TextLink>
+                        ) : null}
+                      </td>
+                      <td className="p-2">
                         <TextLink
-                          type="submit"
-                          className="ml-2"
-                          onClick={() => {
-                            void showRaw(row.id);
+                          aria-label={`详情：${row.message}`}
+                          aria-haspopup="dialog"
+                          aria-expanded={hover?.row.id === row.id}
+                          className="block! w-full truncate whitespace-nowrap font-mono text-ink-soft!"
+                          onMouseEnter={(event) =>
+                            showDetails(row, event.currentTarget)
+                          }
+                          onMouseLeave={hideDetails}
+                          onFocus={(event) =>
+                            showDetails(row, event.currentTarget)
+                          }
+                          onClick={(event) =>
+                            showDetails(row, event.currentTarget, true)
+                          }
+                          onBlur={hideDetails}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") setHover(null);
                           }}
                         >
-                          查看原文
+                          {JSON.stringify(row.context)}
                         </TextLink>
-                      ) : null}
-                    </td>
-                    <td className="p-2">
-                      <TextLink
-                        aria-label={`详情：${row.message}`}
-                        aria-haspopup="dialog"
-                        aria-expanded={hover?.row.id === row.id}
-                        className="block! w-full truncate whitespace-nowrap font-mono text-ink-soft!"
-                        onMouseEnter={(event) =>
-                          showDetails(row, event.currentTarget)
-                        }
-                        onMouseLeave={hideDetails}
-                        onFocus={(event) =>
-                          showDetails(row, event.currentTarget)
-                        }
-                        onClick={(event) => showDetails(row, event.currentTarget, true)}
-                        onBlur={hideDetails}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape") setHover(null);
-                        }}
-                      >
-                        {JSON.stringify(row.context)}
-                      </TextLink>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
             {!records.length ? (
@@ -626,13 +765,36 @@ export function DiagnosticsWindow({
               }
             >
               {snapshot?.data.agentRuntimes?.map((entry) => (
-                <section key={entry.provider} className="rounded-popover border border-line bg-surface px-4 py-3 text-ui-sm">
-                  <h2 className="font-semibold">{entry.provider.toUpperCase()} 运行状态</h2>
+                <section
+                  key={entry.provider}
+                  className="rounded-popover border border-line bg-surface px-4 py-3 text-ui-sm"
+                >
+                  <h2 className="font-semibold">
+                    {entry.provider.toUpperCase()} 运行状态
+                  </h2>
                   <p className="mt-1 text-ink-mute">
-                    会话通道 {entry.sessions} · 运行中 {entry.running} · 订阅 {entry.subscriptions} · 已派发 {entry.dispatched} · 未识别事件 {entry.unknownEvents}
+                    会话通道 {entry.sessions} · 运行中 {entry.running} · 订阅{" "}
+                    {entry.subscriptions} · 已派发 {entry.dispatched} ·
+                    未识别事件 {entry.unknownEvents}
                   </p>
-                  {entry.lastDispatchMs !== undefined && <p>最近一次调用同步耗时 {entry.lastDispatchMs.toFixed(2)} ms</p>}
-                  {entry.lastError && <p>最近一次失败 · {({not_sent:"未发送",unknown:"结果待核实",unsupported:"不支持",rejected:"已拒绝"})[entry.lastError]}</p>}
+                  {entry.lastDispatchMs !== undefined && (
+                    <p>
+                      最近一次调用同步耗时 {entry.lastDispatchMs.toFixed(2)} ms
+                    </p>
+                  )}
+                  {entry.lastError && (
+                    <p>
+                      最近一次失败 ·{" "}
+                      {
+                        {
+                          not_sent: "未发送",
+                          unknown: "结果待核实",
+                          unsupported: "不支持",
+                          rejected: "已拒绝",
+                        }[entry.lastError]
+                      }
+                    </p>
+                  )}
                 </section>
               ))}
               <ConnectionReport
@@ -648,50 +810,84 @@ export function DiagnosticsWindow({
         </div>
       )}
       {raw && (
-        <ModalShell size="preview" label="ACP 原始报文" dismissOnBackdrop={false} onDismiss={() => setRaw(null)}>
+        <ModalShell
+          size="preview"
+          label="ACP 原始报文"
+          dismissOnBackdrop={false}
+          onDismiss={() => setRaw(null)}
+        >
           <div className="flex flex-wrap items-center gap-2 border-b border-line p-4">
-            <h2 className="mr-auto text-ui-base font-medium">ACP 原始报文 · {raw.id}</h2>
+            <h2 className="mr-auto text-ui-base font-medium">
+              ACP 原始报文 · {raw.id}
+            </h2>
             {raw.loading || raw.error ? (
-              <ActionButton tone="secondary" size="compact" disabled>复制原文</ActionButton>
+              <ActionButton tone="secondary" size="compact" disabled>
+                复制原文
+              </ActionButton>
             ) : (
-              <CopyButton key={raw.id} label="复制原文" getText={() => raw.text} />
+              <CopyButton
+                key={raw.id}
+                label="复制原文"
+                getText={() => raw.text}
+              />
             )}
-            <ActionButton tone="secondary" size="compact" autoFocus onClick={() => setRaw(null)}>关闭原文</ActionButton>
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              autoFocus
+              onClick={() => setRaw(null)}
+            >
+              关闭原文
+            </ActionButton>
           </div>
           {raw.error ? (
-            <p role="alert" className="p-4 text-ui-sm text-danger-ink">{raw.error}</p>
+            <p role="alert" className="p-4 text-ui-sm text-danger-ink">
+              {raw.error}
+            </p>
           ) : raw.loading ? (
-            <p role="status" className="p-4 text-ui-sm text-ink-soft">正在读取原文…</p>
+            <p role="status" className="p-4 text-ui-sm text-ink-soft">
+              正在读取原文…
+            </p>
           ) : (
-            <pre tabIndex={0} aria-label="原文内容" className="min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap break-all p-4 text-ui-sm focus-visible:keyboard-focus-marker">
+            <pre
+              tabIndex={0}
+              aria-label="原文内容"
+              className="min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap break-all p-4 text-ui-sm focus-visible:keyboard-focus-marker"
+            >
               {raw.text}
             </pre>
           )}
         </ModalShell>
       )}
       {createPortal(
-            <HintSurface
-              ref={detailsPanel}
-              open={hover !== null}
-              role="dialog"
-              aria-label="原始日志详情"
-              className={`fixed z-50 flex max-h-[min(360px,calc(100vh-32px))] flex-col p-3 ${pressFeedback}`}
-              style={hover ? { left: hover.left, top: hover.top, width: hover.width } : undefined}
-              onMouseEnter={keepDetails}
-              onMouseLeave={hideDetails}
-              onFocus={keepDetails}
-              onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget))
-                  hideDetails();
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  closeDetails();
-                }
-              }}
-            >
-              {hover && <><div className="mb-2 flex flex-wrap items-center gap-2 text-ui-sm">
+        <HintSurface
+          ref={detailsPanel}
+          open={hover !== null}
+          role="dialog"
+          aria-label="原始日志详情"
+          className={`fixed z-50 flex max-h-[min(360px,calc(100vh-32px))] flex-col p-3 ${pressFeedback}`}
+          style={
+            hover
+              ? { left: hover.left, top: hover.top, width: hover.width }
+              : undefined
+          }
+          onMouseEnter={keepDetails}
+          onMouseLeave={hideDetails}
+          onFocus={keepDetails}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              hideDetails();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              closeDetails();
+            }
+          }}
+        >
+          {hover && (
+            <>
+              <div className="mb-2 flex flex-wrap items-center gap-2 text-ui-sm">
                 <span className="min-w-0 flex-1 truncate">
                   {hover.row.message} · {hover.row.source} · {hover.row.runId}
                 </span>
@@ -713,16 +909,22 @@ export function DiagnosticsWindow({
                   key={hover.row.id}
                   getText={() => JSON.stringify(hover.row.context, null, 2)}
                 />
-                <ActionButton tone="secondary" size="compact" onClick={closeDetails}>
+                <ActionButton
+                  tone="secondary"
+                  size="compact"
+                  onClick={closeDetails}
+                >
                   关闭
                 </ActionButton>
               </div>
               <pre className="min-h-0 select-text overflow-auto whitespace-pre-wrap break-all text-ui-sm">
                 {JSON.stringify(hover.row.context, null, 2)}
-              </pre></>}
-            </HintSurface>,
-            document.body,
+              </pre>
+            </>
           )}
+        </HintSurface>,
+        document.body,
+      )}
     </main>
   );
 }

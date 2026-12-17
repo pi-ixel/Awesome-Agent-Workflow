@@ -35,6 +35,7 @@ import { CheckIcon, ChevronRightIcon } from "./icons.tsx";
 import { PageFilterSearch } from "./PageFilterControls.tsx";
 
 export interface ContextMenuItemSpec {
+  searchText?: string;
   id: string;
   label: string;
   description?: string;
@@ -171,7 +172,10 @@ export function ContextMenu({
     search && term
       ? entries.filter(
           (entry) =>
-            !("type" in entry) && entry.label.toLowerCase().includes(term),
+            !("type" in entry) &&
+            [entry.label, entry.searchText].some((value) =>
+              value?.toLowerCase().includes(term),
+            ),
         )
       : entries;
   const resultOptions = search

@@ -28,6 +28,31 @@ const rawText = JSON.stringify(
 );
 
 const showResources = new URLSearchParams(location.search).has("resources");
+const showSessions = new URLSearchParams(location.search).has("sessions");
+const concurrent = [
+  { sessionId: "a82f31c9-main", sessionTitle: "修复登录问题", isActive: true },
+  { sessionId: "b93d27a1-other", sessionTitle: "优化浏览器性能" },
+].map((item) => ({ ...item, workspacePath: "D:/Awesome-Agent-Workflow" }));
+const sessionRows = [
+  {
+    ...record,
+    id: 117,
+    message: "连接就绪",
+    context: { connectionId: "shared" },
+  },
+  ...concurrent.map(({ sessionId }, index) => ({
+    ...record,
+    id: 118 + index,
+    message: index ? "session/update" : "session/prompt",
+    context: { sessionId, connectionId: "shared" },
+  })),
+  {
+    ...record,
+    channel: "mcp",
+    message: "浏览器工具已连接",
+    context: { sessionId: concurrent[0]!.sessionId },
+  },
+];
 const session = { scope: "workspace+agent", sessionId: "example" };
 const point = (
   age: number,
@@ -59,17 +84,19 @@ const reader: DiagnosticsReader = {
     }),
   snapshot: () =>
     Promise.resolve(
-      showResources
+      showResources || showSessions
         ? {
             at: record.at,
             data: {
-              runtime: [
-                {
-                  diagnosticScope: session.scope,
-                  sessionId: session.sessionId,
-                  isActive: true,
-                },
-              ],
+              runtime: showSessions
+                ? concurrent
+                : [
+                    {
+                      diagnosticScope: session.scope,
+                      sessionId: session.sessionId,
+                      isActive: true,
+                    },
+                  ],
               memory: [],
               memorySamplingSupported: true,
               theme: "light",
@@ -104,7 +131,18 @@ const reader: DiagnosticsReader = {
     Promise.resolve(
       filters.after === record.id || filters.before === record.id
         ? []
-        : [record],
+        : showSessions
+          ? sessionRows.filter(({ context }) => {
+              const id = "sessionId" in context ? context.sessionId : null;
+              return filters.publicOnly
+                ? !id
+                : !filters.sessionId ||
+                    filters.sessionId === id ||
+                    (!id &&
+                      Array.isArray(filters.connectionIds) &&
+                      filters.connectionIds.includes("shared"));
+            })
+          : [record],
     ),
   raw: async () => {
     const response = await fetch(

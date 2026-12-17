@@ -1,6 +1,20 @@
 import { expect, test, type Page } from "@playwright/test";
 import { color, ratio } from "./contrast.ts";
 
+test("诊断会话选择器按 ID 搜索并保留关联公共日志", async ({ page }) => {
+  await page.goto("/tests/visual/fixture.html?diagnostics-window&sessions");
+  await page.getByRole("button", { name: /全部会话/ }).click();
+  await page.getByLabel("搜索会话名称或 ID").fill("b93d27a1");
+  await page.getByText("优化浏览器性能", { exact: true }).last().click();
+  await expect(page.getByText("session/prompt")).toHaveCount(0);
+  await expect(page.getByText("连接就绪")).toBeVisible();
+  await page.getByRole("button", { name: "当前会话" }).click();
+  await expect(page.getByText("浏览器工具已连接")).toBeVisible();
+  await expect(page.getByText("session/update")).toHaveCount(0);
+  await page.getByRole("button", { name: "重置" }).click();
+  await expect(page.getByText("session/update")).toBeVisible();
+});
+
 test("诊断资源页在宽窗和窄窗展示 Desktop 的同一时刻工作集", async ({
   page,
 }) => {
@@ -21,7 +35,9 @@ test("诊断资源页在宽窗和窄窗展示 Desktop 的同一时刻工作集",
   await expect(table).toBeInViewport();
   expect(
     await table.evaluate(
-      (element) => element.getBoundingClientRect().width <= element.parentElement!.clientWidth,
+      (element) =>
+        element.getBoundingClientRect().width <=
+        element.parentElement!.clientWidth,
     ),
   ).toBe(true);
   await page.getByText("工作集明细", { exact: true }).click();
@@ -383,7 +399,9 @@ test("日志详情浮层可用键盘进入，切换外观后可关闭或继续�
   });
   const panel = diagnostics.getByRole("dialog", { name: "原始日志详情" });
   const related = panel.getByRole("button", { name: "关联操作" });
-  const heading = diagnostics.getByRole("heading", { name: "AAW Desktop 诊断" });
+  const heading = diagnostics.getByRole("heading", {
+    name: "AAW Desktop 诊断",
+  });
   const mark = heading.locator("xpath=ancestor::header").locator("img");
   await trigger.press("Enter");
   await expect(related).toBeFocused();
@@ -396,7 +414,12 @@ test("日志详情浮层可用键盘进入，切换外观后可关闭或继续�
     await expect(content).toContainText("op-release");
     await expect(heading).toHaveCSS("font-size", `${px + 2}px`);
     expect((await mark.boundingBox())!.width).toBeCloseTo((36 * px) / 14, 1);
-    expect(ratio(await color(heading, "color"), await color(heading, "--color-base"))).toBeGreaterThanOrEqual(4.5);
+    expect(
+      ratio(
+        await color(heading, "color"),
+        await color(heading, "--color-base"),
+      ),
+    ).toBeGreaterThanOrEqual(4.5);
     expect(
       ratio(
         await color(content, "color"),

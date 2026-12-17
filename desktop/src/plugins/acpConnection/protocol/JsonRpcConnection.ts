@@ -165,6 +165,7 @@ export class JsonRpcConnection implements AcpSessionConnection {
     const started = performance.now();
     const context = {
       operationId: `acp-${this.connectionId}-${id}`,
+      connectionId: this.connectionId,
       method,
       requestId: id,
       sessionId:
@@ -459,6 +460,8 @@ export class JsonRpcConnection implements AcpSessionConnection {
         : rpcError.message;
       const safeData = entry.sensitive ? undefined : rpcError.data;
       this.logger?.error("Agent 返回 JSON-RPC 错误", {
+        connectionId: this.connectionId,
+        sessionId: entry.sessionId,
         method: entry.method,
         requestId: id,
         code: rpcError.code,
@@ -607,7 +610,7 @@ export class JsonRpcConnection implements AcpSessionConnection {
   private failChannel(reason: string): void {
     if (this.closed) return;
     this.closed = true;
-    this.logger?.error("ACP 通道已失效", { reason });
+    this.logger?.error("ACP 通道已失效", { reason, connectionId: this.connectionId });
     for (const [id, entry] of this.pending) {
       clearTimeout(entry.timer);
       this.pending.delete(id);

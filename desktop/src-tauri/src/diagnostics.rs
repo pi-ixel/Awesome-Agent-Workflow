@@ -317,6 +317,43 @@ impl Store {
         Ok(())
     }
 }
+#[derive(Default)]
+struct SessionRequests {
+    // The peer can use the same JSON-RPC id concurrently in the opposite direction.
+    pending: std::collections::HashMap<(String, bool, Value), String>,
+}
+
+impl SessionRequests {
+    fn resolve(&mut self, connection: &str, direction: &str, packet: &Value) -> Option<String> {
+        let direct = packet
+            .pointer("/params/sessionId")
+            .or_else(|| packet.pointer("/result/sessionId"))
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
+        let Some(id) = packet.get("id").filter(|v| v.is_number() || v.is_string()) else {
+            return direct;
+        };
+        let request = packet.get("method").is_some();
+        let key = (
+            connection.to_owned(),
+            (direction == "out") == request,
+            id.clone(),
+        );
+        let previous = self.pending.remove(&key);
+        if !request {
+            return direct.or(previous);
+        }
+        if let Some(session) = &direct {
+            if self.pending.len() >= 4096 {
+                self.pending.clear();
+            }
+            self.pending.insert(key, session.clone());
+        }
+        direct
+    }
+}
+
 pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
     let root = crate::storage_location::logs_dir(app)?;
     let store = Arc::new(Mutex::new(Store::new(root).map_err(|e| e.to_string())?));
@@ -337,6 +374,7 @@ pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
         })
         .map_err(|_| "logger already started")?;
     std::thread::spawn(move || {
+        let mut requests = SessionRequests::default();
         loop {
             let result = match receiver.recv() {
                 Ok(WriteRequest::Append(source, batch)) => {
@@ -360,7 +398,7 @@ pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
                     let context = json!({"connectionId": record.connection_id, "direction": record.direction,
                         "capturedAt": record.at, "kind": kind,
                         "operationId": metadata.get("id").map(|id| format!("acp-{}-{}", record.connection_id, id.as_str().map(str::to_owned).unwrap_or_else(|| id.to_string()))), "requestId": metadata.get("id"),
-                        "method": metadata.get("method"), "sessionId": metadata.pointer("/params/sessionId"),
+                        "method": metadata.get("method"), "sessionId": requests.resolve(&record.connection_id, &record.direction, &metadata),
                         "bytes": record.line.len()});
 
                     let result = writer.lock().unwrap().append_impl(
@@ -571,9 +609,35 @@ pub struct Query {
     channel: Option<String>,
     text: Option<String>,
     operation: Option<String>,
+    session_id: Option<String>,
+    #[serde(default)]
+    connection_ids: Vec<String>,
+    #[serde(default)]
+    public_only: bool,
     since: Option<u64>,
 }
 fn matches(record: &Record, query: &Query) -> bool {
+    let session = record
+        .context
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let shared =
+        session.is_none() && record.context.get("kind").and_then(Value::as_str) != Some("response");
+    if query.public_only && !shared {
+        return false;
+    }
+    if let Some(wanted) = query.session_id.as_deref() {
+        let related = shared
+            && record
+                .context
+                .get("connectionId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| query.connection_ids.iter().any(|known| known == id));
+        if session != Some(wanted) && !related {
+            return false;
+        }
+    }
     query.after.is_none_or(|v| record.id > v)
         && query.before.is_none_or(|v| record.id < v)
         && query.since.is_none_or(|v| record.at >= v)
@@ -852,6 +916,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn concurrent_session_response_identity() {
+        let mut requests = SessionRequests::default();
+        for (conn, dir, session) in [
+            ("a", "out", "one"),
+            ("a", "in", "two"),
+            ("b", "out", "three"),
+        ] {
+            requests.resolve(
+                conn,
+                dir,
+                &json!({"id":1,"method":"x","params":{"sessionId":session}}),
+            );
+        }
+        for (conn, dir, session) in [
+            ("a", "out", "two"),
+            ("b", "in", "three"),
+            ("a", "in", "one"),
+        ] {
+            assert_eq!(
+                requests
+                    .resolve(conn, dir, &json!({"id":1,"error":{}}))
+                    .as_deref(),
+                Some(session)
+            );
+        }
+        assert_eq!(
+            requests
+                .resolve("a", "in", &json!({"id":2,"result":{"sessionId":"new"}}))
+                .as_deref(),
+            Some("new")
+        );
+    }
+
+    #[test]
     fn retries_reuse_the_receipt_and_rejected_batches_can_try_again() {
         let epoch = uuid::Uuid::new_v4().to_string();
         let id = |sequence| DeliveryId {
@@ -967,6 +1065,39 @@ mod tests {
             context: json!({"operationId": "op-1", "password": "never-store", "error": "Bearer private-value", "url": "https://example.com/a?token=hidden"}),
         }
     }
+    #[test]
+    fn session_query_excludes_other_sessions_and_unrelated_connections() {
+        let root = root();
+        let mut store = Store::new(root.clone()).unwrap();
+        let entries = [
+            json!({"sessionId":"one","connectionId":"shared"}),
+            json!({"sessionId":"two","connectionId":"shared"}),
+            json!({"connectionId":"shared"}),
+            json!({"connectionId":"other"}),
+            json!({"connectionId":"shared","kind":"response"}),
+            json!({"sessionId":"one"}),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(n, context)| Input {
+            context,
+            ..input(n)
+        })
+        .collect();
+        store.append("main", entries).unwrap();
+        let query: Query =
+            serde_json::from_value(json!({"sessionId":"one","connectionIds":["shared"]})).unwrap();
+        let rows = read_records(store.files().unwrap(), &query, 500).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.message.as_str())
+                .collect::<Vec<_>>(),
+            ["事件 0", "事件 2", "事件 5"]
+        );
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn persistence_restart_filter_pagination_and_redaction() {
         let root = root();

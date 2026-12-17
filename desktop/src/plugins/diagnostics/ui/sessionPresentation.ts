@@ -1,4 +1,8 @@
-import type { AcpConnectionDiagnostic, DiagnosticsSnapshot } from "../types.ts";
+import type {
+  AcpConnectionDiagnostic,
+  DiagnosticRecord,
+  DiagnosticsSnapshot,
+} from "../types.ts";
 
 export type RuntimeRow = DiagnosticsSnapshot["data"]["runtime"][number];
 type Session = AcpConnectionDiagnostic["sessions"][number];
@@ -41,4 +45,43 @@ export function runtimeStatus(row: RuntimeRow) {
     row.busyReason ||
     (Number(row.pendingApprovals) > 0 ? "等待审批" : row.busy ? "忙碌" : "空闲")
   );
+}
+
+export function sessionCatalog(
+  snapshot: DiagnosticsSnapshot | null,
+  records: Pick<DiagnosticRecord, "context">[],
+) {
+  const sessions = new Map<
+    string,
+    { title: string; project: string; connections: Set<string> }
+  >();
+  function remember(id: string, connection?: unknown) {
+    const item = sessions.get(id) ?? {
+      title: "",
+      project: "",
+      connections: new Set<string>(),
+    };
+    if (typeof connection === "string" && connection)
+      item.connections.add(connection);
+    sessions.set(id, item);
+    return item;
+  }
+  for (const runtime of snapshot?.data.runtime ?? []) {
+    if (!runtime.sessionId) continue;
+    const item = remember(runtime.sessionId);
+    item.project = runtime.workspacePath ?? "";
+    if (typeof runtime.sessionTitle === "string")
+      item.title = runtime.sessionTitle;
+  }
+  for (const connection of snapshot?.data.connections ?? []) {
+    for (const session of connection.sessions) {
+      remember(session.id, connection.id).project ||=
+        session.project?.path ?? "";
+    }
+  }
+  for (const { context } of records) {
+    if (typeof context.sessionId === "string" && context.sessionId)
+      remember(context.sessionId, context.connectionId);
+  }
+  return sessions;
 }

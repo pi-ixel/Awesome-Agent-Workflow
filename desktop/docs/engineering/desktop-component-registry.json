@@ -168,6 +168,12 @@
     },
     "targets": []
   },
+  "plugins/diagnostics/ui/SessionFilter.tsx": {
+    "definitions": {
+      "布局与操纵": ["SessionDot", "SessionFilter"]
+    },
+    "targets": []
+  },
   "plugins/diagnostics/ui/StorageSettings.tsx": {
     "definitions": {
       "编辑输入": ["ThresholdInput"],
