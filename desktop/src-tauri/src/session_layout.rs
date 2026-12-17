@@ -199,14 +199,27 @@ impl SessionIdentity {
         data: &Path,
         target: &crate::session_runtime_store::Target,
     ) -> PathBuf {
+        let slot = self.runtime_directory(data, target.mode);
+        if self.session_id.is_some() {
+            slot
+        } else {
+            slot.join(format!("{:032x}", target.draft_id))
+        }
+    }
+
+    pub(crate) fn runtime_directory(
+        &self,
+        data: &Path,
+        mode: crate::session_runtime_store::Mode,
+    ) -> PathBuf {
         let base = data
             .join("agents/codeagent/runtimes")
-            .join(target.mode.name())
+            .join(mode.name())
             .join("projects")
             .join(self.project_directory(data).file_name().unwrap());
         match &self.session_id {
             Some(id) => id_directory(&base.join("sessions"), id),
-            None => base.join("draft").join(format!("{:032x}", target.draft_id)),
+            None => base.join("draft"),
         }
     }
 

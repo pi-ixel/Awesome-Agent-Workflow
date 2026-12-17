@@ -134,6 +134,52 @@ async fn single_root_first_send_creates_only_a_session_under_actual_directory() 
 }
 
 #[tokio::test]
+async fn confirmed_workspace_deletion_invalidates_the_live_service_mapping() {
+    let (listener, file) = fixture().await;
+    let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let session = scoped(a.path(), &[b.path()], "session.create");
+    for id in ["ws_first", "ws_after"] {
+        let entity =
+            json!({"id":id,"cwd":a.path(),"directory":a.path(),"additional_roots":[b.path()]});
+        let (result, ()) = tokio::join!(session.project_binding(&service), async {
+            tokio::time::timeout(Duration::from_secs(4), async {
+                respond(
+                    &listener,
+                    "GET /api/v1/workspaces?cwd=",
+                    "200 OK",
+                    &json!({"data":[entity]}).to_string(),
+                )
+                .await;
+                respond(
+                    &listener,
+                    &format!("GET /api/v1/workspaces/{id} "),
+                    "200 OK",
+                    &entity.to_string(),
+                )
+                .await;
+            })
+            .await
+            .expect("已确认失效后应重新获取项目工作区");
+        });
+        assert_eq!(result.unwrap(), id);
+        if id == "ws_first" {
+            let (lost, ()) = tokio::join!(
+                service.request("workspaces.get", map(json!({"workspaceId":id}))),
+                respond(
+                    &listener,
+                    "GET /api/v1/workspaces/ws_first ",
+                    "404 Not Found",
+                    SECRET
+                )
+            );
+            assert!(lost.is_err());
+        }
+    }
+}
+
+#[tokio::test]
 async fn concurrent_sessions_resolve_one_project_workspace() {
     let (listener, file) = fixture().await;
     let service = Service::new(identify(file.path().into()).unwrap()).unwrap();
@@ -687,6 +733,20 @@ async fn legacy_multi_root_projects_are_committed_only_after_history_replay() {
     }
 }
 
+#[tokio::test]
+async fn deleted_workspace_is_replaced_when_opening_an_old_session_first() {
+    tokio::time::timeout(Duration::from_secs(12), recover_project(2, "ws_deleted"))
+        .await
+        .expect("工作区已删除时应由项目层重新初始化");
+}
+
+#[tokio::test]
+async fn release_after_four_seconds_still_completes_migration() {
+    tokio::time::timeout(Duration::from_secs(16), recover_project(4, "default"))
+        .await
+        .unwrap();
+}
+
 async fn recover_project(count: usize, previous: &str) {
     use crate::session_layout::SessionIdentity;
     use std::fs;
@@ -737,9 +797,14 @@ async fn recover_project(count: usize, previous: &str) {
             percent_encoding::NON_ALPHANUMERIC
         )
     );
-    let owner = SessionIdentity::new("codeagent", &project, Some("old")).unwrap();
-    owner.ensure(&cwd).unwrap();
-    let sibling = path.with_file_name("sibling.jsonl");
+    let register = |root: &str, sid: &str| {
+        let owner = SessionIdentity::new("codeagent", root, Some(sid)).unwrap();
+        fs::write(owner.ensure(&cwd).unwrap().join("messages.json"), b"[1]").unwrap();
+    };
+    register(&project, "old");
+    // 旧版路径编码不同，回退查找也必须接受长会话头。
+    let sibling = home.join("projects/legacy/sibling.jsonl");
+    fs::create_dir_all(sibling.parent().unwrap()).unwrap();
     let foreign = path.with_file_name("foreign.jsonl");
     let history = |sid: &str| {
         format!(
@@ -750,23 +815,25 @@ async fn recover_project(count: usize, previous: &str) {
     };
     fs::write(&sibling, history("sibling")).unwrap();
     fs::write(&foreign, history("foreign")).unwrap();
-    SessionIdentity::new("codeagent", &project, Some("sibling"))
-        .unwrap()
-        .ensure(&cwd)
-        .unwrap();
+    // 升级前或删除后重新添加时，同一主目录可能留下另一个项目引用的历史。
+    if count == 2 {
+        let other = project.replace(
+            "11111111-2222-3333-4444-555555555555",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        );
+        register(&other, "foreign");
+    }
+    register(&project, "sibling");
     let occupied = path.with_file_name("occupied.jsonl");
     fs::write(
         &occupied,
         history("occupied").replacen("\"default\"", "\"ws_8\"", 1),
     )
     .unwrap();
-    SessionIdentity::new("codeagent", &project, Some("occupied"))
-        .unwrap()
-        .ensure(&cwd)
-        .unwrap();
+    register(&project, "occupied");
     let guard = fs::File::open(&occupied).unwrap();
     guard.lock().unwrap();
-    // 旧会话仅有项目索引，目录配置归项目，无需单独存储 composer.json。
+    // 旧会话有消息快照，目录配置归项目，无需单独存储 composer.json。
     for commit in [false, true] {
         let session = scoped(&cwd, &roots, "session.get");
         let params = map(json!({"directory":cwd,"sessionID":"old"}));
@@ -778,7 +845,15 @@ async fn recover_project(count: usize, previous: &str) {
                     .expect("用项目配置补绑")
             },
             async {
-                if previous != "default" {
+                if previous == "ws_deleted" && !commit {
+                    respond(
+                        &listener,
+                        "GET /api/v1/workspaces/ws_deleted ",
+                        "404 Not Found",
+                        SECRET,
+                    )
+                    .await;
+                } else if previous == "ws_8" {
                     respond(
                         &listener,
                         "GET /api/v1/workspaces/ws_8 ",
@@ -845,7 +920,7 @@ async fn recover_project(count: usize, previous: &str) {
     })
     .await
     .expect("未打开的同项目旧会话也应完成补绑");
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    tokio::time::sleep(Duration::from_millis(if count == 4 { 4200 } else { 100 })).await;
     drop(guard);
     let expected = history("occupied").replacen("\"default\"", "\"ws_42\"", 1);
     tokio::time::timeout(std::time::Duration::from_secs(4), async {

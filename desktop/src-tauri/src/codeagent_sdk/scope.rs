@@ -240,6 +240,9 @@ impl Session {
     pub fn directory(&self, dir: &str) -> bool {
         key(dir) == key(&self.spec.directory)
     }
+    pub(super) fn binding_pending(&self) -> bool {
+        lock(&self.state).pending.is_some()
+    }
     pub fn id(&self) -> Option<String> {
         lock(&self.state).id.clone()
     }
@@ -285,6 +288,11 @@ impl Session {
                 .as_object_mut()
                 .ok_or_else(wrong)?
                 .remove("projectWorkspace");
+            let legacy = previous
+                .as_object_mut()
+                .ok_or_else(wrong)?
+                .remove("roots")
+                .is_some();
             let first_open = previous.get("parent").is_none();
             if first_open {
                 previous["parent"] = json!(parent);
@@ -292,7 +300,7 @@ impl Session {
             if previous != value {
                 return Err(wrong());
             }
-            if !first_open {
+            if !first_open && !legacy {
                 return Ok(());
             }
         }
@@ -578,7 +586,13 @@ impl Session {
             let config = service.discovery.config_directory();
             let parent = self.spec.parent.as_deref();
             let (path, _) = self.identity_record(&config, sid, None, parent);
-            if let Some(transaction) = binding::Pending::begin_open(
+            if let Some(mapped) = self
+                .project_workspace()
+                .known_session(service, &path)
+                .await?
+            {
+                expected = Some(Some(mapped));
+            } else if let Some(transaction) = binding::Pending::begin_open(
                 Path::new(&config),
                 Path::new(&self.spec.directory),
                 sid,
@@ -622,7 +636,10 @@ impl Session {
                     id
                 }
             };
-            if let Some(transaction) = pending.as_mut() {
+            if pending.as_ref().is_some_and(|tx| tx.previous == id) {
+                // 原地补齐了关联目录，无需再改写会话文件。
+                pending = None;
+            } else if let Some(transaction) = pending.as_mut() {
                 let sid = self.spec.source.as_deref().ok_or_else(wrong)?;
                 let (_, record) = self.identity_record(
                     &active.discovery.config_directory(),
@@ -630,8 +647,15 @@ impl Session {
                     Some(&id),
                     self.spec.parent.as_deref(),
                 );
+                let state = binding::WorkspaceSnapshot::load(
+                    Path::new(&active.discovery.config_directory()),
+                    Path::new(&self.spec.directory),
+                    &id,
+                    &self.spec.roots,
+                )
+                .map_err(|_| invalid("项目工作区尚未持久化，未提交补绑"))?;
                 transaction
-                    .stage(&id, &record)
+                    .stage(&state, &record)
                     .map_err(|_| invalid("无法核对工作区持久记录或原会话头，未提交补绑"))?;
             } else {
                 p.insert("workspaceID".into(), json!(id));

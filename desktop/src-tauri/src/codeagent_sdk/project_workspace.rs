@@ -6,6 +6,8 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+pub(super) const MISSING: &str = "SDK_REJECTED CodeAgent HTTP 404（workspaces.get）";
+
 pub(super) type Slot = Arc<tokio::sync::Mutex<Option<String>>>;
 
 pub(super) struct Project<'a> {
@@ -42,6 +44,7 @@ impl Project<'_> {
 
     fn remember(&self, service: &Service, binding: &mut Option<String>, id: &str) -> Result<()> {
         write_record(&self.mapping(service), &json!({"id":id}))?;
+        lock(&service.missing_workspaces).remove(id);
         *binding = Some(id.to_owned());
         Ok(())
     }
@@ -59,7 +62,7 @@ impl Project<'_> {
         workspace: Option<&str>,
         parent: Option<&str>,
     ) -> (PathBuf, Value) {
-        let value = json!({"project":key(&self.spec.project),"directory":key(&self.spec.directory),"roots":self.roots(),"workspace":workspace,"parent":parent});
+        let value = json!({"project":key(&self.spec.project),"directory":key(&self.spec.directory),"workspace":workspace,"parent":parent});
         (identity_path(self.data, config, id), value)
     }
 
@@ -78,10 +81,14 @@ impl Project<'_> {
             return;
         }
         let (_, record) = self.identity_record(&config, current, Some(id), None);
-        if !lock(&service.migrations).insert(record.to_string()) {
+        let roots = self.roots();
+        let task = format!("{}|{id}", self.mapping(service).display());
+        if !lock(&service.migrations).insert(task.clone()) {
             return;
         }
-        let marker = self.mapping(service).with_extension("migrated");
+        let missing = lock(&service.missing_workspaces).clone();
+        let marker = self.mapping(service).with_extension("v2.migrated");
+        let live = Arc::downgrade(service);
         let current = current.to_owned();
         let data = self.data.to_owned();
         let directory = PathBuf::from(&self.spec.directory);
@@ -89,15 +96,63 @@ impl Project<'_> {
             if std::fs::read_to_string(&marker).ok().as_deref() == record["workspace"].as_str() {
                 return;
             }
-            if let Err(error) = migrate_siblings(&data, &config, &directory, &current, &record)
-                .and_then(|_| std::fs::write(marker, record["workspace"].as_str().unwrap()))
+            if let Err(error) = migrate_siblings(
+                &data, &config, &directory, &current, &record, &roots, &missing, &live,
+            )
+            .and_then(|_| std::fs::write(marker, record["workspace"].as_str().unwrap()))
             {
-                eprintln!("CodeAgent 项目会话补绑未完成，打开时可重试：{error}");
+                if let Some(service) = live.upgrade() {
+                    lock(&service.migrations).remove(&task);
+                    eprintln!(
+                        "CodeAgent 项目 {} 补绑未完成，下次打开时重试：{error}",
+                        directory.display()
+                    );
+                }
             }
         });
     }
+    // 已交接的会话直接用项目映射。未提交的事务必须先从备份恢复。
+    pub(super) async fn known_session(
+        &self,
+        service: &Arc<Service>,
+        path: &Path,
+    ) -> Result<Option<String>> {
+        if path.with_extension("binding").exists() {
+            return Ok(None);
+        }
+        let Some(identity) = read_record::<Option<Value>>(path)? else {
+            return Ok(None);
+        };
+        let Some(id) = workspace_id(&identity, "workspace") else {
+            return Ok(None);
+        };
+        let slot = self.slot(service);
+        let cached = slot.lock().await.clone();
+        let mapped = match cached {
+            Some(value) => value,
+            None => {
+                let record = read_record::<Value>(&self.mapping(service))?;
+                let Some(value) = workspace_id(&record, "id") else {
+                    return Ok(None);
+                };
+                value.to_owned()
+            }
+        };
+        if id == mapped && self.already_bound(service, id).await? {
+            Ok(Some(mapped))
+        } else {
+            Ok(None)
+        }
+    }
+    pub(super) fn owns_workspace(&self, config: &Path, id: &str) -> bool {
+        project_sessions(self.data, &self.spec.project, None)
+            .and_then(|owners| {
+                binding::exclusively_owned(config, &self.spec.directory, id, &owners)
+            })
+            .unwrap_or(false)
+    }
     pub(super) fn require_owner(&self, sid: &str) -> Result<()> {
-        let owners = project_sessions(self.data, &self.spec.project)
+        let owners = project_sessions(self.data, &self.spec.project, Some(sid))
             .map_err(|_| invalid("无法读取原会话项目索引"))?;
         owners
             .contains(sid)
@@ -112,10 +167,18 @@ impl Project<'_> {
         }
         let slot = self.slot(service);
         let mut binding = slot.lock().await;
+        if binding
+            .as_ref()
+            .is_some_and(|id| lock(&service.missing_workspaces).contains(id))
+        {
+            *binding = None;
+        }
         if binding.as_deref() == Some(id) {
             return Ok(true);
         }
-        let info = self.workspace_info(service, id).await?;
+        let Some(info) = self.existing(service, id).await? else {
+            return Ok(false);
+        };
         if self.is_empty_binding(&info) {
             return Ok(false);
         }
@@ -125,6 +188,25 @@ impl Project<'_> {
         }
         self.remember(service, &mut binding, id)?;
         Ok(true)
+    }
+
+    // 只有工作区接口明确返回 404 才能解除旧绑定。会话 404、超时和鉴权失败原样返回。
+    async fn existing(&self, service: &Arc<Service>, id: &str) -> Result<Option<Value>> {
+        let result = if lock(&service.missing_workspaces).contains(id) {
+            Err(MISSING.to_owned())
+        } else {
+            self.workspace_info(service, id).await
+        };
+        match result {
+            Err(e) if e == MISSING => {
+                let path = self.mapping(service);
+                if workspace_id(&read_record::<Value>(&path)?, "id") == Some(id) {
+                    write_record(&path, &Value::Null)?;
+                }
+                Ok(None)
+            }
+            result => result.map(Some),
+        }
     }
 
     async fn workspace_info(&self, service: &Arc<Service>, id: &str) -> Result<Value> {
@@ -174,19 +256,22 @@ impl Project<'_> {
     ) -> Result<ProjectBinding> {
         let slot = self.slot(service);
         let mut binding = slot.lock().await;
+        if binding
+            .as_ref()
+            .is_some_and(|id| lock(&service.missing_workspaces).contains(id))
+        {
+            *binding = None;
+        }
         if let Some(id) = binding.as_ref() {
             return Ok(ProjectBinding::Matched(id.clone()));
         }
         let stored = read_record::<Value>(&self.mapping(service))?;
         if let Some(id) = workspace_id(&stored, "id") {
-            match self.workspace_info(service, id).await {
-                Ok(info) if self.spec.check_roots(&info).is_ok() => {
-                    *binding = Some(id.to_owned());
-                    return Ok(ProjectBinding::Matched(id.to_owned()));
-                }
-                Ok(_) => {}
-                Err(e) if e == "SDK_REJECTED CodeAgent HTTP 404（workspaces.get）" => {}
-                Err(e) => return Err(e),
+            if let Some(info) = self.existing(service, id).await?
+                && self.spec.check_roots(&info).is_ok()
+            {
+                *binding = Some(id.to_owned());
+                return Ok(ProjectBinding::Matched(id.to_owned()));
             }
         }
         let result = self.find_or_create_workspace(service).await?;
@@ -264,10 +349,52 @@ pub(super) fn empty_for(info: &Value, directory: &str) -> bool {
             .is_some_and(Vec::is_empty)
 }
 
-fn project_sessions(data: &Path, project: &str) -> std::io::Result<HashSet<String>> {
+// #766 F1。侧栏索引可能含其他项目留下的空登记。切换模式只交接草稿，
+// 消息快照可能仍在旧目录或另一运行目录。这里只查文件元数据，不读历史。
+fn has_message_snapshot(
+    data: &Path,
+    owner: &crate::session_layout::SessionIdentity,
+) -> std::io::Result<bool> {
+    use crate::session_runtime_store::Mode;
+    let directories = std::iter::once(owner.legacy_directory(data)).chain(
+        [Mode::Acp, Mode::Sdk]
+            .into_iter()
+            .map(|mode| owner.runtime_directory(data, mode)),
+    );
+    for dir in directories {
+        match std::fs::metadata(dir.join("messages.json")) {
+            Ok(meta) if meta.is_file() => return Ok(true),
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
+fn project_sessions(
+    data: &Path,
+    project: &str,
+    current: Option<&str>,
+) -> std::io::Result<HashSet<String>> {
     let owners = crate::session_layout::indexed_sessions(data, Some("codeagent"))?;
+    let primary = key(project);
+    // 其他项目只核对与本项目重名的会话，避免探测无关项目的历史目录。
+    let candidates: HashSet<_> = owners
+        .iter()
+        .filter(|owner| key(&owner.primary_project()) == primary)
+        .filter_map(|owner| owner.session_id.clone())
+        .collect();
     let mut sessions = HashMap::new();
     for owner in owners {
+        if !owner
+            .session_id
+            .as_ref()
+            .is_some_and(|sid| candidates.contains(sid))
+            || !has_message_snapshot(data, &owner)?
+        {
+            continue;
+        }
         let primary = key(&owner.primary_project());
         if let Some(sid) = owner.session_id {
             sessions
@@ -276,12 +403,30 @@ fn project_sessions(data: &Path, project: &str) -> std::io::Result<HashSet<Strin
                 .insert((primary, owner.project));
         }
     }
-    let primary = key(project);
+    // 删除后重加或升级前有同主目录的多个引用时，按当前会话所属的项目索引分批。
+    let mut refs: HashSet<_> = sessions
+        .values()
+        .flatten()
+        .filter(|(root, _)| root == &primary)
+        .map(|(_, project)| project.clone())
+        .collect();
+    if refs.len() > 1 {
+        let selected = current
+            .and_then(|id| sessions.get(id))
+            .filter(|owners| owners.len() == 1)
+            .and_then(|owners| owners.iter().next())
+            .filter(|(root, _)| root == &primary)
+            .ok_or_else(|| std::io::Error::other("同一主目录存在多个项目，无法确认迁移范围"))?;
+        refs.retain(|project| project == &selected.1);
+    }
     Ok(sessions
         .into_iter()
         .filter_map(|(sid, projects)| {
-            (projects.len() == 1 && projects.iter().any(|(owner, _)| owner == &primary))
-                .then_some(sid)
+            (projects.len() == 1
+                && projects
+                    .iter()
+                    .any(|(owner, project)| owner == &primary && refs.contains(project)))
+            .then_some(sid)
         })
         .collect())
 }
@@ -292,20 +437,23 @@ fn migrate_siblings(
     directory: &Path,
     current: &str,
     record: &Value,
+    roots: &[String],
+    missing: &HashSet<String>,
+    live: &std::sync::Weak<Service>,
 ) -> std::io::Result<()> {
     let workspace = record["workspace"].as_str().unwrap();
     let config_path = Path::new(config);
-    let sources = binding::legacy_sources(config_path, record["directory"].as_str().unwrap())?;
-    let mut remaining = project_sessions(data, record["project"].as_str().unwrap())?;
+    let state = binding::WorkspaceSnapshot::load(config_path, directory, workspace, roots)?;
+    let mut remaining = project_sessions(data, record["project"].as_str().unwrap(), Some(current))?;
     remaining.remove(current);
     // 先完成所有空闲会话，再仅重试暂时无法独占的文件。中断后重跑会跳过已绑定项。
     let bind = |sid: &str| -> std::io::Result<()> {
         let path = identity_path(data, config, sid);
         let Some(mut tx) = binding::Pending::begin(config_path, directory, sid, path.clone())?
         else {
-            return Ok(());
+            return Err(std::io::Error::other("缺少会话文件或会话头无效"));
         };
-        if sources.contains(&tx.previous) {
+        if state.sources.contains(&tx.previous) || missing.contains(&tx.previous) {
             let mut after = record.clone();
             if let Some(prior) =
                 read_record::<Option<Value>>(&path).map_err(std::io::Error::other)?
@@ -315,21 +463,31 @@ fn migrate_siblings(
                 // 后台不请求会话详情，首次打开时再从 SDK 确定是否为 Fork。
                 after.as_object_mut().unwrap().remove("parent");
             }
-            tx.stage(workspace, &after)?;
+            tx.stage(&state, &after)?;
             tx.commit()?;
+        } else if tx.previous != workspace {
+            return Err(std::io::Error::other("原会话引用了其他工作区"));
         }
         Ok(())
     };
-    for delay in [0, 150, 400, 1000, 2000] {
-        if remaining.is_empty() {
-            return Ok(());
+    let mut failure = None;
+    let mut delay = 100;
+    while !remaining.is_empty() {
+        if live.strong_count() == 0 {
+            return Err(std::io::Error::other("服务已退出"));
         }
-        std::thread::sleep(Duration::from_millis(delay));
-        remaining.retain(|sid| bind(sid).is_err());
+        remaining.retain(|sid| match bind(sid) {
+            Ok(()) => false,
+            Err(e) if binding::occupied(&e) => true,
+            Err(e) => {
+                failure = Some(e);
+                false
+            }
+        });
+        if !remaining.is_empty() {
+            std::thread::sleep(Duration::from_millis(delay));
+            delay = (delay * 2).min(2000);
+        }
     }
-    if remaining.is_empty() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("仍有会话被占用或记录不匹配"))
-    }
+    failure.map_or(Ok(()), Err)
 }

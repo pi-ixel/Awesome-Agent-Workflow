@@ -285,6 +285,7 @@ it("所有多目录项目按记录补绑，不限定样本名称和目录数量�
             "serve_tests.rs",
             "tests/workspace.rs",
             "verification/binding.rs",
+            "verification/project_batch.rs",
           ]
         : [],
     );
@@ -301,7 +302,7 @@ it("所有多目录项目按记录补绑，不限定样本名称和目录数量�
     /#\[cfg\(test\)\]\s*mod serve_tests;/,
   );
   expect(repair.replace(/\s+/g, "")).toMatch(
-    /running\.spec\.native[\s\S]*?drop\(running\)[\s\S]*?WorkspaceUpdate::append[\s\S]*?self\.launch\([\s\S]*?verify_workspace[\s\S]*?update\.commit\(/,
+    /running\.spec\.native[\s\S]*?drop\(running\)[\s\S]*?WorkspaceUpdate::prepare[\s\S]*?self\.launch\([\s\S]*?verify_workspace[\s\S]*?update\.commit\(/,
   );
   expect(scope).toMatch(
     /Pending::begin[\s\S]*?resolve_project_binding[\s\S]*?\.stage\(/,
@@ -324,9 +325,57 @@ it("所有多目录项目按记录补绑，不限定样本名称和目录数量�
     binding.indexOf("pub fn recover("),
   );
   expect(stage).toMatch(
-    /check_persisted\([\s\S]*?held\(&path\)[\s\S]*?write\(&backup[\s\S]*?write\(&path, &updated\)/,
+    /check_persisted\([\s\S]*?locked_file\(&path\)[\s\S]*?create_new\(&backup\)[\s\S]*?sync_all\([\s\S]*?fs::rename\(temp\.into_temp_path\(\),\s*&path\)/,
+  );
+  expect(stage).not.toMatch(
+    /read_to_end|fs::read\(&path|held\(&path|read_to_string/,
   );
   expect(stage).not.toMatch(/\.replace(?:n|_all)?\(/);
+});
+
+it("补绑在项目层识别有效历史，空壳过滤不影响 ACP 和侧栏的共享索引", () => {
+  const project = readFileSync(
+    "src-tauri/src/codeagent_sdk/project_workspace.rs",
+    "utf8",
+  );
+  const sessions = project.slice(
+    project.indexOf("fn project_sessions("),
+    project.indexOf("fn migrate_siblings("),
+  );
+  expect(sessions).toContain("indexed_sessions(");
+  expect(sessions).toContain("has_message_snapshot(");
+  expect(sessions).not.toMatch(/remove_file|remove_dir|write_record/);
+  const layout = readFileSync("src-tauri/src/session_layout.rs", "utf8");
+  const indexes = layout.slice(
+    layout.indexOf("fn indexed_sessions("),
+    layout.indexOf("fn display_slash_path("),
+  );
+  expect(indexes).not.toMatch(/has_message_snapshot|messages\.json/);
+  for (const mode of ["Mode::Acp", "Mode::Sdk", "legacy_directory("]) {
+    expect(project).toContain(mode);
+  }
+});
+
+it("项目持有关联目录，会话只存引用，历史查找共享长行读取入口", () => {
+  const sdk = "src-tauri/src/codeagent_sdk/";
+  const project = readFileSync(sdk + "project_workspace.rs", "utf8");
+  const identity = project.slice(
+    project.indexOf("fn identity_record("),
+    project.indexOf("fn migrate("),
+  );
+  expect(identity).toContain('"workspace"');
+  expect(identity).not.toMatch(/"roots"|"additional_roots"/);
+  const history = readFileSync("src-tauri/src/codeagent_history.rs", "utf8");
+  const verify = history.slice(
+    history.indexOf("fn verify("),
+    history.indexOf("fn project_slug("),
+  );
+  expect(verify).toContain("line(&mut");
+  expect(verify).not.toMatch(/16\s*\*\s*1024/);
+  const repair = readFileSync(sdk + "workspace_recovery.rs", "utf8");
+  expect(repair).not.toContain("lease.session.is_some()");
+  expect(repair).toContain('"session.status"');
+  expect(repair).toContain("owns_workspace");
 });
 
 it("V23/V25 模型、工作区分页与双 ID 流只由 SDK 解析，业务和共享视图不读原始字段", () => {

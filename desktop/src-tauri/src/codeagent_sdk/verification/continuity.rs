@@ -272,7 +272,7 @@ async fn isolated_multi_roundtrip() {
         .project_binding(&service)
         .await
         .expect("关联目录未核实");
-    let (path, record) = session.identity_record(
+    let (path, mut record) = session.identity_record(
         &service.discovery.config_directory(),
         sid,
         Some(&binding),
@@ -286,6 +286,7 @@ async fn isolated_multi_roundtrip() {
         sid,
         identity: &path,
     };
+    record["roots"] = json!([additional]);
     target
         .stage(&binding, None, &record)
         .expect("隔离样本补绑失败");

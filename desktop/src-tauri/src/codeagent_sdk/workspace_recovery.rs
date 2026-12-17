@@ -16,7 +16,30 @@ impl CodeAgentHost {
             return Err(invalid("当前 CodeAgent 版本无法为已有主目录补建关联目录"));
         }
         let _open = self.opening.lock().await;
-        let _workspaces = old.workspaces.lock().await;
+        let _dispatch = self.dispatch.write().await;
+        // 已打开和已订阅都不代表正在执行。切换前按目录核实服务端实际任务。
+        let directories: std::collections::HashSet<_> = lock(&self.registry)
+            .handles
+            .iter()
+            .filter(|(key, l)| key.as_str() != handle && Arc::ptr_eq(&l.service, old))
+            .filter_map(|(_, l)| l.session.as_ref().map(|s| s.spec.directory.clone()))
+            .collect();
+        for directory in directories {
+            let status = old
+                .request(
+                    "session.status",
+                    Map::from_iter([("directory".into(), json!(directory))]),
+                )
+                .await?;
+            if !status
+                .as_object()
+                .is_some_and(|entries| entries.values().all(|entry| entry["type"] == "idle"))
+            {
+                return Err(invalid(
+                    "CodeAgent 正在执行任务，请在空闲后重试补建关联目录",
+                ));
+            }
+        }
         let running = {
             let mut registry = lock(&self.registry);
             let Some(index) = registry
@@ -39,11 +62,10 @@ impl CodeAgentHost {
             let other =
                 |s: &Arc<Service>| s.discovery.config_directory() == config && !Arc::ptr_eq(s, old);
             if registry.managed.iter().any(|(s, _)| other(s))
-                || registry.handles.iter().any(|(key, lease)| {
+                || registry.handles.values().any(|lease| {
                     other(&lease.service)
                         || (Arc::ptr_eq(&lease.service, old)
-                            && (!lease.streams.is_empty()
-                                || (key != handle && lease.session.is_some())))
+                            && lease.session.as_ref().is_some_and(|s| s.binding_pending()))
                 })
             {
                 return Err(invalid(
@@ -55,11 +77,14 @@ impl CodeAgentHost {
         let launch = running.spec.clone();
         drop(running);
         let repaired = async {
-            let mut update = binding::WorkspaceUpdate::append(
+            let mut update = binding::WorkspaceUpdate::prepare(
                 Path::new(&config),
                 &session.spec.directory,
                 &session.spec.roots,
                 empty,
+                session
+                    .project_workspace()
+                    .owns_workspace(Path::new(&config), empty),
             )
             .map_err(|_| invalid("工作区已被占用或已变化，未修改原会话"))?;
             let (fresh, running) = self.launch(launch.clone()).await?;
