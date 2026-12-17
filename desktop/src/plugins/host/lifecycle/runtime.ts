@@ -384,6 +384,8 @@ export class DesktopHost implements HostService {
       : undefined;
     this.supervisorLedger = isTauriEnv()
       ? {
+          home: () =>
+            this.resources.run(() => this.invoke("supervisor_home")),
           append: (line) =>
             this.resources.run(() =>
               this.invoke("supervisor_ledger_append", { line }),

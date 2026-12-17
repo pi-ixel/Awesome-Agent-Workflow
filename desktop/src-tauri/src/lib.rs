@@ -373,6 +373,7 @@ pub fn run() {
             session_snapshots::session_data_read,
             session_inspect::session_record_read,
             session_search::session_search,
+            supervisor_ledger::supervisor_home,
             supervisor_ledger::supervisor_ledger_append,
             supervisor_ledger::supervisor_ledger_read,
             session_snapshots::migrate_session_files,

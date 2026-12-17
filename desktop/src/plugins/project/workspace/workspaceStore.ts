@@ -34,7 +34,7 @@ import {
   preferredPath,
 } from "../../../shared/panelPaths.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
-import { knownWorkspacePaths } from "./knownPaths.ts";
+import { isPrivateWorkspace, knownWorkspacePaths } from "./knownPaths.ts";
 import type { HostStorage } from "../../host/types.ts";
 import { defaultToolPaths, emptyWorkspace } from "./types.ts";
 import type {
@@ -315,6 +315,7 @@ function prepareFolderEdit(state: WorkspaceSnapshot, path: string, folders: Proj
 export function workspaceCommands(source: ReadonlySnapshot<WorkspaceStoreState>) {
   const {
     selectWorkspace,
+    registerPrivateWorkspace,
     openWorkspace,
     closeWorkspace,
     togglePinned,
@@ -339,6 +340,7 @@ export function workspaceCommands(source: ReadonlySnapshot<WorkspaceStoreState>)
     restoreRemovedProject,
     forgetRemovedProjects,
     selectWorkspace,
+    registerPrivateWorkspace,
     openWorkspace,
     closeWorkspace,
     togglePinned,
@@ -542,15 +544,37 @@ export function createWorkspaceStore(
       if (trimmed === "") {
         return;
       }
-      set((state) => ({
-        selectedPath: registeredPath(state.recentWorkspaces, trimmed),
-        recentWorkspaces: withRecentEntry(
-          state.recentWorkspaces,
-          trimmed,
-        ),
-      }));
+      set((state) =>
+        isPrivateWorkspace(state, trimmed)
+          ? { selectedPath: trimmed }
+          : {
+              selectedPath: registeredPath(state.recentWorkspaces, trimmed),
+              recentWorkspaces: withRecentEntry(
+                state.recentWorkspaces,
+                trimmed,
+              ),
+            },
+      );
       persistWorkspace();
       logger.info("已选择项目", { path: trimmed });
+    },
+
+    registerPrivateWorkspace: (path) => {
+      const key = pathKey(path);
+      set((state) => ({
+        privatePaths: [
+          ...(state.privatePaths ?? []).filter((item) => pathKey(item) !== key),
+          path,
+        ],
+      }));
+      return () => {
+        if (signal.aborted) return;
+        set((state) => ({
+          privatePaths: (state.privatePaths ?? []).filter(
+            (item) => pathKey(item) !== key,
+          ),
+        }));
+      };
     },
 
     clearSelection: () => {
@@ -566,14 +590,15 @@ export function createWorkspaceStore(
       }
       // 调用方可能只拿得到比较用的小写写法；项目始终按登记的真实路径打开。
       const opened = registeredPath(get().recentWorkspaces, target);
-      set((state) => ({
-        activePath: opened,
-        selectedPath: opened,
-        recentWorkspaces: withRecentEntry(
-          state.recentWorkspaces,
-          opened,
-        ),
-      }));
+      set((state) =>
+        isPrivateWorkspace(state, opened)
+          ? { activePath: opened, selectedPath: opened }
+          : {
+              activePath: opened,
+              selectedPath: opened,
+              recentWorkspaces: withRecentEntry(state.recentWorkspaces, opened),
+            },
+      );
       persistWorkspace();
       logger.info("已打开项目（绑定 ACP session cwd）", { path: opened });
     },
@@ -730,6 +755,7 @@ export function createWorkspaceStore(
     toolPaths: state.toolPaths,
     lastConnectError: state.lastConnectError,
     projectFolders: state.projectFolders,
+    privatePaths: state.privatePaths,
   }));
   return {
     store,

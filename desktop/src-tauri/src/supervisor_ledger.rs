@@ -21,6 +21,14 @@ fn directory(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::storage_location::data_dir(app)?.join("supervisor-ledger"))
 }
 
+/// Supervisor 自己的工作目录：它的对话以这里为工作目录，不属于任何项目。
+fn ensure_home(root: &Path) -> Result<String, String> {
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    root.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "目录路径不是有效文本".into())
+}
+
 fn append(root: &Path, month: &str, line: &str) -> Result<(), String> {
     if line.len() > MAX_LINE {
         return Err("内容太长".into());
@@ -87,6 +95,14 @@ fn read(root: &Path, limit: usize) -> Result<LedgerPage, String> {
 }
 
 #[tauri::command]
+pub async fn supervisor_home(app: AppHandle) -> Result<String, String> {
+    let root = crate::storage_location::data_dir(&app)?.join("supervisor");
+    tauri::async_runtime::spawn_blocking(move || ensure_home(&root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn supervisor_ledger_append(app: AppHandle, line: String) -> Result<(), String> {
     let root = directory(&app)?;
     let month = chrono::Local::now().format("%Y-%m").to_string();
@@ -106,6 +122,19 @@ pub async fn supervisor_ledger_read(app: AppHandle, limit: usize) -> Result<Ledg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn home_is_created_and_returned() {
+        let root = std::env::temp_dir()
+            .join(format!("aaw-supervisor-home-{}", std::process::id()))
+            .join("supervisor");
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(ensure_home(&root).unwrap(), root.to_str().unwrap());
+        assert!(root.is_dir());
+        // 已经存在时照样返回。
+        assert_eq!(ensure_home(&root).unwrap(), root.to_str().unwrap());
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
 
     #[test]
     fn appends_and_reads_the_latest_lines() {

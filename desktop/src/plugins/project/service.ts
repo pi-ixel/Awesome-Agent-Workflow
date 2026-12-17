@@ -19,7 +19,7 @@ import type {
   SessionDeletionSnapshot,
 } from "./sessions/sessionDeletion.ts";
 export { projectConversationPageId, projectOverviewPageId } from "./workspace/pageIds.ts";
-export { knownWorkspacePaths } from "./workspace/knownPaths.ts";
+export { isPrivateWorkspace, knownWorkspacePaths } from "./workspace/knownPaths.ts";
 export { prepareProjectLauncher } from "./workspace/launcherContext.ts";
 import type { ForegroundSessionListener } from "./events.ts";
 import type { WorkspaceToolPaths, WorkspaceView } from "./workspace/types.ts";
@@ -115,6 +115,8 @@ export interface ProjectWorkspace {
     listener: () => void,
   ) => () => void;
   readonly selectWorkspace: (path: string) => void;
+  /** 登记私有工作区（不是用户的项目）：能打开、能有会话，不进项目列表。 */
+  readonly registerPrivateWorkspace: (path: string) => () => void;
   readonly openWorkspace: (path?: string) => void;
   readonly closeWorkspace: () => void;
   readonly togglePinned: (path: string) => void;

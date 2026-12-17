@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { defaultToolPaths } from "../../../../src/plugins/project/workspace/types.ts";
+import { knownWorkspacePaths } from "../../../../src/plugins/project/workspace/knownPaths.ts";
 import { createTestWorkspace } from "../../../helpers/workspace.ts";
 
 const useWorkspaceStore = createTestWorkspace();
@@ -40,6 +41,27 @@ describe("useWorkspaceStore", () => {
     expect(state.selectedPath).toBe("D:/dev/a");
     const paths = state.recentWorkspaces.map((entry) => entry.path);
     expect(paths).toEqual(["D:/dev/b", "D:/dev/a"]);
+  });
+
+  it("私有工作区能打开，但不进项目列表，撤销登记后再打开就是普通项目", () => {
+    useWorkspaceStore.setState({ recentWorkspaces: [] });
+    const home = "C:/data/supervisor";
+    const unregister = useWorkspaceStore.getState().registerPrivateWorkspace(home);
+    useWorkspaceStore.getState().openWorkspace("D:/dev/a");
+    useWorkspaceStore.getState().openWorkspace(home);
+    let state = useWorkspaceStore.getState();
+    expect(state.activePath).toBe(home);
+    expect(state.recentWorkspaces.map((entry) => entry.path)).toEqual(["D:/dev/a"]);
+    expect(knownWorkspacePaths(state)).toEqual(["D:/dev/a"]);
+    useWorkspaceStore.getState().selectWorkspace(home);
+    expect(useWorkspaceStore.getState().recentWorkspaces).toHaveLength(1);
+    useWorkspaceStore.setState({ recentWorkspaces: [] });
+    useWorkspaceStore.getState().hydrateFromStorage();
+    expect(useWorkspaceStore.getState().recentWorkspaces.map((entry) => entry.path)).toEqual(["D:/dev/a"]);
+    unregister();
+    useWorkspaceStore.getState().openWorkspace(home);
+    state = useWorkspaceStore.getState();
+    expect(state.recentWorkspaces.map((entry) => entry.path)).toEqual([home, "D:/dev/a"]);
   });
 
   it("项目再多也不挤掉旧项目，重启后仍然都在", () => {

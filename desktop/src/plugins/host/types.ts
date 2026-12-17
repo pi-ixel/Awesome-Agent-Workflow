@@ -655,8 +655,10 @@ export interface TaskBoardToolsHost {
   ) => Promise<SessionSearchResult>;
 }
 
-/** Supervisor 的账本文件（supervisor_ledger.rs）：只能追加和读取。 */
+/** Supervisor 的文件（supervisor_ledger.rs）：账本只能追加和读取；另有它自己的工作目录。 */
 export interface SupervisorLedgerHost {
+  /** Supervisor 自己的工作目录（不存在时建好），它的对话在这里运行。 */
+  home(): Promise<string>;
   append(line: string): Promise<void>;
   /** 最后 limit 行，旧的在前。 */
   read(limit: number): Promise<{
