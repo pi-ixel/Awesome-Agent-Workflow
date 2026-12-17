@@ -587,6 +587,13 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/NativeTaskProgress.tsx": {
+    "definitions": {
+      "状态与统计": ["NativeTaskProgress", "TaskIndicator"],
+      "导航与列表": ["NativeTaskProgress/rows"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/OrdinaryToolCallCard.tsx": {
     "definitions": {
       "布局与操纵": ["OrdinaryToolCallCard"]

@@ -1,5 +1,6 @@
 import { sessionDomains } from "../../agentRuntime/service.ts";
 import { restoreSetup, type SessionToolsResolution } from "../sessions/sessionTools.ts";
+import type { TaskSnapshot } from "./sessionTasks.ts";
 import type { HistoryEvidence } from "../../host/types.ts";
 import { withDeadline } from "../../../shared/asyncDeadline.ts";
 import {
@@ -173,10 +174,12 @@ export class SessionFactory {
     const key = runtime.store.getState().agentKey;
     const imageScope = key === undefined ? scope : JSON.stringify([key, scope]);
     const { matchesImageReplaySuffix } = runtime.adapter;
+    let taskSnapshot: TaskSnapshot | undefined;
     let totals: PerformanceTotals | undefined;
     const [saved, evidence, images] = await Promise.all([
-      readPersistedSessionLog(imageScope, this.logger, (value) => {
+      readPersistedSessionLog(imageScope, this.logger, (value, tasks) => {
         totals = value;
+        if (session.runtimeId !== "sdk" && tasks?.sessionId === sessionId) taskSnapshot = tasks;
       }),
       this.evidence(runtime, sessionId),
       matchesImageReplaySuffix
@@ -191,7 +194,7 @@ export class SessionFactory {
       images
         ? restoreMessageImages(items, images, { matchesImageReplaySuffix })
         : items,
-      true,
+      true, undefined, taskSnapshot,
     );
     runtime.store.setState({ performanceTotals: totals });
   }
@@ -230,15 +233,24 @@ export class SessionFactory {
       store.agentKey === undefined
         ? scope
         : JSON.stringify([store.agentKey, scope]);
-    let preview = { items: store.items, performanceTotals: store.performanceTotals };
+    let taskSnapshot =
+      session.runtimeId !== "sdk" && store.taskSnapshot?.sessionId === sessionId
+        ? store.taskSnapshot
+        : undefined;
+    let preview = {
+      items: store.items,
+      performanceTotals: store.performanceTotals,
+      taskSnapshot,
+    };
     const localUsers = store.activeSessionId === sessionId ? store.items : [];
     let performanceTotals: PerformanceTotals | undefined;
     let replayStarted = false;
     let unsubscribe: (() => void) | undefined;
     try {
       const [saved, savedImages, hints] = await Promise.all([
-        readPersistedSessionLog(imageScope, this.logger, (totals) => {
+        readPersistedSessionLog(imageScope, this.logger, (totals, tasks) => {
           performanceTotals = totals;
+          if (session.runtimeId !== "sdk" && tasks?.sessionId === sessionId) taskSnapshot ??= tasks;
         }),
         this.messageImages
           ?.read(fork?.imageScope ?? imageScope)
@@ -260,7 +272,8 @@ export class SessionFactory {
         if (current()) replay.receive(event);
       });
       if (!preview.items.length)
-        preview = { items: saved, performanceTotals };
+        preview = { items: saved, performanceTotals, taskSnapshot };
+      else preview.taskSnapshot = taskSnapshot;
       store.restoreItems([], true, { sessionId, preview });
       replayStarted = true;
       for (const event of archive) {
@@ -296,7 +309,7 @@ export class SessionFactory {
       store.sealStreamingItems();
       const original = viewStore.getState().items;
       if (!original.length && preview.items.length) {
-        store.restoreItems(preview.items, true);
+        store.restoreItems(preview.items, true, undefined, preview.taskSnapshot);
         viewStore.setState({ performanceTotals: preview.performanceTotals });
         return;
       }
@@ -373,7 +386,7 @@ export class SessionFactory {
     } catch (error) {
       if (current() && replayStarted) {
         // Never persist a partially replayed transcript over the last good preview.
-        store.restoreItems(preview.items, true);
+        store.restoreItems(preview.items, true, undefined, preview.taskSnapshot);
         viewStore.setState({ performanceTotals: preview.performanceTotals });
       }
       throw error;

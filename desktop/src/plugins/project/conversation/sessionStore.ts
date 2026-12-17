@@ -10,6 +10,7 @@ import type {
   ConversationViewState,
 } from "./types.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
+import { createTaskHistory, isTaskEvent, readTasks, type TaskSnapshot } from "./sessionTasks.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { SessionSummary } from "../sessions/indexTypes.ts";
 export type { SessionSummary } from "../sessions/indexTypes.ts";
@@ -311,6 +312,8 @@ export interface SessionStoreState extends ConversationViewState {
   readonly bindSession: (binding: SessionBinding | null) => void;
   /** 事件流入口：消费协议层类型化事件。 */
   readonly handleEvent: (event: SessionEvent) => void;
+  /** 重连时只重建进度，不重复写入原始工具卡。 */
+  readonly replayTasks: (sessionId: string, events: readonly SessionEvent[]) => void;
   /** 指定 session/load 回放目标；回放结束或失败时传 null。 */
   readonly setHistoryReplaySession: (sessionId: string | null) => void;
   /**
@@ -413,6 +416,7 @@ export interface SessionStoreState extends ConversationViewState {
     items: readonly SessionItem[],
     preserveQueue?: boolean,
     replay?: { sessionId: string; preview: NonNullable<SessionStoreState["historyPreview"]> },
+    tasks?: TaskSnapshot,
   ) => void;
   /**
    * 灌回某工作区的本地消息快照（无快照为 no-op，不清空现有条目）。
@@ -446,7 +450,9 @@ export const SESSION_LOG_ITEM_LIMIT = 200;
 const SESSION_LOG_THROTTLE_MS = 2000;
 
 /** 快照持久化形状（带版本号，形状变更时升版本）。 */
+type SnapshotReader = (totals: PerformanceTotals | undefined, tasks?: TaskSnapshot) => void;
 interface SessionLogPayload {
+  readonly taskSnapshot?: TaskSnapshot;
   readonly performanceTotals?: PerformanceTotals;
   readonly version: 1;
   readonly savedAt: string;
@@ -477,6 +483,7 @@ function writeSessionLog(
   items: readonly SessionItem[],
   logger: Logger,
   performanceTotals?: PerformanceTotals,
+  taskSnapshot?: TaskSnapshot,
 ): string | null | Promise<string | null> {
   function failed(error: unknown): string {
     const reason = error instanceof Error ? error.message : String(error);
@@ -500,6 +507,7 @@ function writeSessionLog(
     const payload: SessionLogPayload = {
       version: 1,
       performanceTotals,
+      taskSnapshot,
       savedAt: new Date().toISOString(),
       items: snapshotItems(persisted).map((item) =>
         item.kind === "user" && item.attachments?.length
@@ -734,7 +742,7 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
 }
 
 /** 读取某工作区的消息快照（无快照或数据损坏返回空数组）。 */
-export function readSessionLog(workspacePath: string, logger: Logger, onTotals?: (totals: PerformanceTotals | undefined) => void): SessionItem[] {
+export function readSessionLog(workspacePath: string, logger: Logger, onTotals?: SnapshotReader): SessionItem[] {
   try {
     return parseSessionLog(window.localStorage.getItem(sessionLogKey(workspacePath)), onTotals);
   } catch (error) {
@@ -746,7 +754,7 @@ export function readSessionLog(workspacePath: string, logger: Logger, onTotals?:
   }
 }
 
-function parseSessionLog(raw: string | null, onTotals?: (totals: PerformanceTotals | undefined) => void): SessionItem[] {
+function parseSessionLog(raw: string | null, onTotals?: SnapshotReader): SessionItem[] {
     if (raw === null) {
       return [];
     }
@@ -758,7 +766,7 @@ function parseSessionLog(raw: string | null, onTotals?: (totals: PerformanceTota
     if (record["version"] !== 1 || !Array.isArray(record["items"])) {
       return [];
     }
-    onTotals?.(parsePerformanceTotals(record.performanceTotals));
+    onTotals?.(parsePerformanceTotals(record.performanceTotals), readTasks(record.taskSnapshot));
     const items: SessionItem[] = [];
     for (const entry of record["items"]) {
       const item = sanitizeRestoredItem(entry);
@@ -769,7 +777,7 @@ function parseSessionLog(raw: string | null, onTotals?: (totals: PerformanceTota
     return items.slice(-SESSION_LOG_ITEM_LIMIT);
 }
 
-export async function readPersistedSessionLog(scope: string, logger: Logger, onTotals?: (totals: PerformanceTotals | undefined) => void): Promise<SessionItem[]> {
+export async function readPersistedSessionLog(scope: string, logger: Logger, onTotals?: SnapshotReader): Promise<SessionItem[]> {
   if (nativeSnapshots.available()) {
     try {
       const legacy = localStorage.getItem(sessionLogKey(scope));
@@ -828,6 +836,7 @@ export const createSessionStore = (
     let openThoughtId: string | null = null;
     let openThoughtMessageId: string | undefined;
     const messageParts = new MessageParts();
+    const taskHistory = createTaskHistory();
     let historyReplaySessionId: string | null = null;
     // 长历史只在封口时合并一次，避免每个计量快照都复制、通知整条时间线。
     const replayUsage = new Map<string, MessageUsage[]>();
@@ -881,6 +890,7 @@ export const createSessionStore = (
       revision: number;
       items: readonly SessionItem[];
       totals: PerformanceTotals;
+      taskSnapshot?: TaskSnapshot;
     };
     let lastCheckpoint: Pick<Checkpoint, "source" | "revision"> | undefined;
     const pendingWrites = new Map<string, Checkpoint>();
@@ -892,7 +902,7 @@ export const createSessionStore = (
         logger.warn("消息图片保存失败", { reason: String(error) });
         get().pushNotice("warn", "消息图片保存失败，重新加载后可能无法显示");
       });
-      return writeSessionLog(target, items, logger, totals);
+      return writeSessionLog(target, items, logger, totals, checkpoint.taskSnapshot);
     };
 
     const finishCheckpoint = (target: string, checkpoint: Checkpoint, error: string | null) => {
@@ -932,7 +942,7 @@ export const createSessionStore = (
           : base
         : collectPerformance(items, false, Date.now());
       const target = logTargetPath;
-      const checkpoint = { source, revision: streamRevision, items, totals };
+      const checkpoint = { source, revision: streamRevision, items, totals, taskSnapshot: state.taskSnapshot };
       lastCheckpoint = { source, revision: streamRevision };
       if (nativeSnapshots.available()) {
         pendingWrites.set(target, checkpoint);
@@ -1177,6 +1187,7 @@ export const createSessionStore = (
         }
       }
       set({
+        taskSnapshot: taskHistory.finish(outcome.errorMessage !== undefined ? "interrupted" : outcome.stopReason === "cancelled" ? "paused" : "waiting"),
         items: additions.length > 0 ? [...closed, ...additions] : closed,
         isAgentRunning: false,
         turnState:
@@ -1466,8 +1477,13 @@ export const createSessionStore = (
         const preview = get().historyPreview;
         if (preview) {
           dropPendingChunks();
-          get().restoreItems(preview.items, true);
+          get().restoreItems(preview.items, true, undefined, preview.taskSnapshot);
           set({ performanceTotals: preview.performanceTotals });
+        }
+        if (get().isAgentRunning) {
+          set({ taskSnapshot: taskHistory.finish("interrupted") });
+          streamRevision++;
+          flushSessionLogNow();
         }
         actions.suspendForRecovery();
       },
@@ -1590,13 +1606,29 @@ export const createSessionStore = (
         });
       },
 
+      replayTasks: (sessionId, events) => {
+        if ((get().activeSessionId ?? get().taskSnapshot?.sessionId) !== sessionId || !events.length) return;
+        taskHistory.beginReplay();
+        for (const event of events) {
+          if (isTaskEvent(event) && event.sessionId === sessionId) taskHistory.receive(event, true);
+        }
+        const taskSnapshot = taskHistory.finish("waiting");
+        if (taskSnapshot !== get().taskSnapshot) {
+          set({ taskSnapshot });
+          streamRevision++;
+          scheduleSessionLogFlush();
+        }
+      },
       setHistoryReplaySession: (sessionId) => {
         const wasReplaying = historyReplaySessionId !== null;
-        if (sessionId && historyReplaySessionId !== sessionId) replayUsage.clear();
+        if (sessionId && historyReplaySessionId !== sessionId) {
+          replayUsage.clear();
+          taskHistory.beginReplay();
+        }
         historyReplaySessionId = sessionId;
         openReplayUser = null;
         if (wasReplaying && sessionId === null) {
-          set({ forkCursors: replayCursors, items: flushReplayUsage(get().items) });
+          set({ taskSnapshot: taskHistory.finish("waiting"), forkCursors: replayCursors, items: flushReplayUsage(get().items) });
           replayCursors = undefined;
         }
         if (wasReplaying && sessionId === null && get().items.length > 0)
@@ -1604,6 +1636,29 @@ export const createSessionStore = (
       },
 
       handleEvent: (event) => {
+        if (isTaskEvent(event)) {
+          const target =
+            historyReplaySessionId ??
+            get().activeSessionId ??
+            get().taskSnapshot?.sessionId;
+          if (
+            get().taskSnapshot &&
+            get().taskSnapshot?.sessionId !== target &&
+            target === event.sessionId
+          )
+            taskHistory.reset();
+          if (target && target !== event.sessionId) return;
+          const taskSnapshot = taskHistory.receive(
+            event,
+            historyReplaySessionId !== null,
+          );
+          if (taskSnapshot !== get().taskSnapshot) {
+            set({ taskSnapshot });
+            streamRevision++;
+            scheduleSessionLogFlush();
+          }
+          if (event.type === "task_change") return;
+        }
         if (event.type === "message_usage") {
           const sessionId = historyReplaySessionId ?? get().activeSessionId;
           if (sessionId && sessionId !== event.sessionId) return;
@@ -2173,7 +2228,12 @@ export const createSessionStore = (
         dropPendingChunks();
         messageParts.clear();
         actions.resetSteering();
-        set({ performanceTotals: undefined, historyPreview: undefined });
+        taskHistory.reset();
+        set({
+          performanceTotals: undefined,
+          historyPreview: undefined,
+          taskSnapshot: undefined,
+        });
         interruptedPrompt = null;
         cancelledByUser = false;
         queueWasPaused = false;
@@ -2215,7 +2275,9 @@ export const createSessionStore = (
         });
       },
 
-      restoreItems: (items, preserveQueue = false, replay) => {
+      restoreItems: (items, preserveQueue = false, replay, tasks) => {
+        const taskSnapshot = replay?.preview.taskSnapshot ?? tasks;
+        taskHistory.reset(taskSnapshot, !!replay);
         dropPendingChunks();
         messageParts.clear();
         actions.resetSteering();
@@ -2239,6 +2301,7 @@ export const createSessionStore = (
         openThoughtId = null;
         set({
           items: snapshotItems(items),
+          taskSnapshot,
           performanceTotals: undefined,
           historyPreview: replay?.preview,
           forkCursors: undefined,
@@ -2258,10 +2321,14 @@ export const createSessionStore = (
         // 会话条目即将整体替换：旧会话的未提交流式缓冲一并丢弃
         dropPendingChunks();
         let totals: PerformanceTotals | undefined;
-        const onTotals = (value: PerformanceTotals | undefined) => { totals = value; };
+        let tasks: TaskSnapshot | undefined;
+        const onTotals: SnapshotReader = (value, snapshot) => {
+          totals = value;
+          tasks = snapshot;
+        };
         const restore = (restored: SessionItem[]) => {
           if (!restored.length) return;
-          get().restoreItems(restored, true);
+          get().restoreItems(restored, true, undefined, tasks);
           set({ performanceTotals: totals });
           logger.info("已灌回本地消息快照", { workspacePath, count: restored.length });
         };

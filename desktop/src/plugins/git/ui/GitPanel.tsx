@@ -27,7 +27,7 @@ import {
   type GitRevealCursor,
 } from "../review/review.ts";
 import { createGitDiffCache } from "../diff/diffCache.ts";
-import { ChevronDownIcon } from "../../../shared/ui/icons.tsx";
+import { ChevronDownIcon, ChevronRightIcon } from "../../../shared/ui/icons.tsx";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { reviewRailWidths } from "../config.ts";
 import { GitReviewDiff } from "./GitReviewDiff.tsx";
@@ -401,7 +401,10 @@ function GitReview({
                     setGroups((old) => ({ ...old, [group]: !old[group] }))
                   }
                 >
-                  <span aria-hidden="true" className={`inline-block ${treeChevronClass} ${isOpen ? "rotate-90" : ""}`}>▸</span>
+                  <ChevronRightIcon
+                    aria-hidden="true"
+                    className={`ui-icon-12 ${treeChevronClass} ${isOpen ? "rotate-90" : ""}`}
+                  />
                   <span>{label}</span>
                   <span>
                     ({new Set(all.map((change) => change.path)).size})

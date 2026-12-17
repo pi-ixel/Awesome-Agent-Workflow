@@ -127,6 +127,18 @@ foreground.view.session.setState({
   ...(params.has("send-morph") || isPetPreview ? { agentKey: "preview" } : {}),
   isBound: true,
   activeSessionId: "sample",
+  ...(params.has("native-tasks") && {
+    taskSnapshot: {
+      version: 1 as const,
+      sessionId: "sample",
+      lastCallId: "update",
+      tasks: [
+        { id:"1", subject:"梳理范围", status:"completed" as const },
+        { id:"2", subject:"验证任务快照恢复后仍能继续更新且长标题不会遮挡进度数字", description:"检查历史回放", blockedBy:["1"], status:"in_progress" as const },
+        ...Array.from({length:18},(_,i)=>({id:String(i+3),subject:"待办 "+(i+1),status:"pending" as const})),
+      ],
+    },
+  }),
   ...(params.has("row-audit")
     ? {
         isAgentRunning: true,
@@ -662,7 +674,7 @@ const fileReferenceFixture = params.has("file-references")
 createRoot(document.getElementById("root")!).render(
   <ProjectViewContext.Provider value={binding}>
     <ProjectPreferencesContext.Provider value={preferences}>
-      {params.has("model-brand-icons") && <HintTooltip />}
+      {(params.has("model-brand-icons") || params.has("native-tasks")) && <HintTooltip />}
       {NavigationDetails ? <NavigationDetails /> : params.has("right-panel") ? (
         <RightPanelFixture />
       ) : isPetPreview ? (

@@ -724,3 +724,45 @@ test("仓库与分支标签溢出时悬停滚动，移开后复位", async ({ pa
   await expect(label).toHaveCSS("animation-name", "none");
   await expect(label).toHaveCSS("transform", "none");
 });
+
+test("原生任务胶囊保留计数，任务行无浮层且完成项可展开", async ({ page }) => {
+  await page.setViewportSize({ width: 950, height: 760 });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?native-tasks",
+  );
+  const mini = page.getByRole("button", {
+    name: /展开会话状态：验证任务快照.*1\/20/,
+  });
+  await expect(mini.getByText("· 1/20")).toBeVisible();
+  const messages = page.locator("[data-session-messages]");
+  await messages.evaluate((element) => element.scrollTo({ top: 0 }));
+  const first = page.getByText("检查第 1 项", { exact: true }).first();
+  await expect(first).toBeInViewport();
+  const badge = (await mini.boundingBox())!;
+  expect((await first.boundingBox())!.y).toBeGreaterThan(
+    badge.y + badge.height,
+  );
+  await mini.click();
+  const card = page.getByRole("region", { name: "会话状态", exact: true });
+  await expect(
+    card.getByRole("progressbar", { name: "任务完成进度" }),
+  ).toHaveAttribute("aria-valuenow", "1");
+  const task = card.getByText(/^验证任务快照/);
+  await expect(task).toBeVisible();
+  await expect(card).toHaveCSS("opacity", "1");
+  await task.hover();
+  await expect(card.locator("ol [data-hint], ol [title]")).toHaveCount(0);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect(card.getByText("检查历史回放")).toHaveCount(0);
+  await expect(card.getByText("梳理范围", { exact: true })).toHaveCount(0);
+  await card.getByRole("button", { name: /任务进度/ }).focus();
+  await page.keyboard.press("Tab");
+  const done = card.getByRole("button", { name: "已完成 1 项" });
+  await expect(done).toBeFocused();
+  const arrow = done.locator("svg.tree-chevron");
+  await expect(arrow).toBeVisible();
+  await expect(arrow).not.toHaveClass(/rotate-90/);
+  await page.keyboard.press("Enter");
+  await expect(arrow).toHaveClass(/rotate-90/);
+  await expect(card.getByText("梳理范围", { exact: true })).toBeVisible();
+});
