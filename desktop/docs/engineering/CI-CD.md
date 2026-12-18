@@ -31,12 +31,14 @@ Windows 的 `Check Rust (presentation)` 在 Rust 用例通过后运行 `npm run 
 
 ## 正式发布
 
-若要提前构建，请在最新 main 上用一个提交完成版本替换和发布说明，推送到本仓库的发版分支。从仓库根目录执行以下命令，传入该分支的提交 SHA。此时运行的是 main 上的工作流，不会签名或发布。
+为缩短合入后的等待，在最新 main 上用一个提交完成版本替换和发布说明，推送到本仓库的发版分支。**先准备候选包，成功后再创建版本 PR**。从仓库根目录运行下方命令。脚本绑定远程 main、版本提交、工作流运行编号和产物。它只生成未签名的候选包，不创建 PR、标签或 Release。
 
 ```powershell
 $head = git rev-parse HEAD
-gh workflow run desktop.yml --ref main -f release_head=$head
+python desktop/scripts/prepare_desktop_release.py $head
 ```
+
+如需演练，可在命令末尾加 `--rehearse`。脚本将分开计时预构建和再次下载校验。演练必须命中同一源码和配置的已验证候选包，未命中时失败。`desktop-rehearsal-*` 不能用于发布。演练不包含标签签名、公开上传和下载，不能把演练时间当作发版总耗时。
 
 等待该次运行成功后再合入版本 PR。检查其 Artifacts 中是否有 `desktop-prepared-<输入摘要>-<run_id>-<attempt>`。预构建只接受直接基于本次 main 的单个纯发版提交。主线只复用从合入前的 main 启动、完整 Git 树、更新公钥、更新服务地址和构建配置都相符的候选包。合入后仍需等待新 main 重新校验 SHA256，再给该提交打标签。主线变化、预构建尚未完成或已过期时走完整构建。普通 PR 和其他分支上的测试产物不能直接发布。
 
@@ -51,6 +53,8 @@ Desktop 使用独立的 `desktop-vX.Y.Z` 标签；原有 `vX.Y.Z` 标签继续�
 当前仅支持稳定版三段版本号，不创建草稿，也不自动创建标签。Desktop Release 设置 `latest=false`，避免覆盖仓库 AAW skills/CLI 的 Latest 版本入口；Desktop 用户按 `desktop-v` 标签查找发布。
 
 ## 缓存、签名与失败处理
+
+演示文稿测试缓存以 Rust 工具链、平台、路径、编译参数、工作流、测试脚本和整个演示文稿源码树为输入，只保存测试程序和调试程序。命中时仍运行全套测试，重新生成样本并测量首屏、缩放、颜色和分隔栏响应。冷缓存或源码变动仍需编译。
 
 前端按系统、架构、Node.js 和 npm 版本、包清单、锁文件和 npm 配置精确恢复已安装的依赖，计算摘要时忽略应用自身版本号。未命中时执行 `npm ci`。main push 更新 Rust 测试缓存，并在正式 release 依赖缓存没有精确命中时编译 release 可执行文件。正式标签需要打包时从 main 恢复 `desktop-windows-x64-release-local-size` 缓存。比较发布性能时，分别记录从合入版本到候选包可用、从推送标签到正式发布，以及全程耗时。
 
