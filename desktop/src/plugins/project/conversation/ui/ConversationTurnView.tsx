@@ -18,6 +18,7 @@ import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import { SessionRunningIndicator } from "../../ui/SessionRunningIndicator.tsx";
 import { formatWorkDuration } from "./clock.ts";
+import { toolStatistics } from "./workSummary.ts";
 
 /** 本机轮次使用发送到结轮的完整耗时。旧历史没有完整计时时仅按已有时间回放。 */
 function turnWorkDurationMs(
@@ -95,6 +96,10 @@ function ConversationTurnViewBase({
   readonly renderItem: (item: SessionItem) => ReactNode;
 }) {
   const units = useMemo(() => groupTurnWork(turn.history), [turn.history]);
+  const statistics = useMemo(
+    () => toolStatistics(turn.history),
+    [turn.history],
+  );
   const reported =
     turn.tokenCounts === undefined ? turn.user?.turnUsage : turn.tokenCounts;
   const samples = turn.user?.messageUsage;
@@ -128,13 +133,25 @@ function ConversationTurnViewBase({
     return () => clearInterval(timer);
   }, [turn.running]);
   const workMs = turnWorkDurationMs(turn, now);
-  const status = turn.stopped
+  const duration = turn.stopped
     ? "已停止"
     : workMs !== null
       ? `${turn.running ? "工作中" : "已工作"} ${workMs < 1000 ? "不足 1 秒" : formatWorkDuration(workMs)}`
       : turn.running
         ? "工作中"
         : "已处理";
+  const status = (
+    <>
+      <span>{duration}</span>
+      {statistics && (
+        <span className="text-ui-sm text-ink-mute">
+          {" · "}
+          {!turn.user && "可见 "}
+          {statistics}
+        </span>
+      )}
+    </>
+  );
   const statusClass = "border-b border-line/50 pb-2 text-ui-base text-ink-soft";
   const history = (units.length > 0 || turn.running) && (
     <div className="space-y-4 pt-4">

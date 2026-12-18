@@ -3,6 +3,7 @@ import type { SessionItem } from "../types.ts";
 import { memo, type ReactNode } from "react";
 import { ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import type { TurnUnit } from "./turnGrouping.ts";
+import { workTitle } from "./workSummary.ts";
 
 /** memo：unit 与 renderItem 引用稳定（turn 缓存 + 模块级回调），流式
  * chunk 间历史工作组跳过重渲染。 */
@@ -19,6 +20,7 @@ export const WorkGroupCard = memo(function WorkGroupCard({
   readonly shimmer: boolean;
   readonly renderItem: (item: SessionItem) => ReactNode;
 }) {
+  const title = workTitle(unit.items);
   return (
     <div className="pl-3" data-work-group="">
       <NavigationRow
@@ -31,8 +33,11 @@ export const WorkGroupCard = memo(function WorkGroupCard({
         <ChevronRightIcon
           className={`ui-icon-16 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
         />
-        <span className={shimmer ? "turn-status-shimmer" : undefined}>
-          Agent 处理了一些内容
+        <span
+          className={`min-w-0 truncate ${shimmer ? "turn-status-shimmer" : ""}`}
+          data-hint={title}
+        >
+          {title}
         </span>
       </NavigationRow>
       {expanded ? (

@@ -10,7 +10,8 @@ import type {
   ConversationViewState,
 } from "./types.ts";
 import type { SessionPort } from "../../agentRuntime/types.ts";
-import { createTaskHistory, isTaskEvent, readTasks, type TaskSnapshot } from "./sessionTasks.ts";
+import { createTaskHistory, isTaskEvent, readTasks, readTaskSummary, summarizeTaskChange, type TaskSnapshot } from "./sessionTasks.ts";
+import { isUnchangedTool } from "./toolUpdates.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import type { SessionSummary } from "../sessions/indexTypes.ts";
 export type { SessionSummary } from "../sessions/indexTypes.ts";
@@ -664,6 +665,9 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
       return {
         kind: "tool",
         id,
+        ...(typeof record.updateOrder === "number" && Number.isSafeInteger(record.updateOrder) && record.updateOrder > 0
+          ? { updateOrder: record.updateOrder } : {}),
+        taskSummary: readTaskSummary(record.taskSummary),
         toolCallId:
           typeof record["toolCallId"] === "string" ? record["toolCallId"] : id,
         title: typeof record["title"] === "string" ? record["title"] : id,
@@ -849,6 +853,9 @@ export const createSessionStore = (
     let openThoughtMessageId: string | undefined;
     const messageParts = new MessageParts();
     const taskHistory = createTaskHistory();
+    // 进度卡按快照锚点跳过已知操作，历史明细则必须从头还原当时的名称。
+    let replayTasksForLabels: ReturnType<typeof createTaskHistory> | undefined;
+    let toolOrder = 0;
     let historyReplaySessionId: string | null = null;
     // 长历史只在封口时合并一次，避免每个计量快照都复制、通知整条时间线。
     const replayUsage = new Map<string, MessageUsage[]>();
@@ -1125,6 +1132,7 @@ export const createSessionStore = (
           performanceTotals: collectPerformance(get().items, false, Date.now()),
         });
       historyReplaySessionId = null;
+      replayTasksForLabels = undefined;
       set({ historyPreview: undefined });
       turnGeneration += 1;
       set({ pendingModeId: null });
@@ -1328,87 +1336,56 @@ export const createSessionStore = (
         { readonly type: "tool_call" | "tool_call_update" }
       >,
     ): void => {
-      // 工具事件会封口流式文本条目：先 flush 缓冲，保证文本先于工具卡落位
-      let items = sealedItems();
-      if (event.absorbedToolCallIds?.length) {
-        const absorbed = new Set(event.absorbedToolCallIds);
-        items = items.filter(
-          (item) =>
-            item.kind !== "tool" ||
-            item.toolCallId === event.toolCallId ||
-            !absorbed.has(item.toolCallId),
+      const source = get().items;
+      let index = source.length - 1;
+      let crossedGroup = false;
+      let crossedTurn = false;
+      for (; index >= 0; index--) {
+        const item = source[index]!;
+        if (item.kind === "tool" && item.toolCallId === event.toolCallId) break;
+        if (item.kind !== "tool" && item.kind !== "thought") crossedGroup = true;
+        if (item.kind === "user") crossedTurn = true;
+      }
+      const previous = source[index];
+      const existing = previous?.kind === "tool" ? previous : undefined;
+      const metadata = existing && event._meta
+        ? mergeToolMetadata(existing._meta, event._meta)
+        : event._meta ?? existing?._meta;
+      const absorbed = event.absorbedToolCallIds?.length ? new Set(event.absorbedToolCallIds) : undefined;
+      if (existing && !absorbed && isUnchangedTool(existing, event, metadata)) return;
+      // 迟到的旧组结果只更新原条目，不能封口新组的思考或拆开正在输出的正文。
+      const items = existing && crossedGroup ? source.slice() : sealedItems();
+      if (!existing || !crossedTurn) {
+        updatePerformance(
+          (value) => performanceTool(value, event.toolCallId, event.status, Date.now()),
+          items,
         );
       }
-      // 封口已生成独立数组。工具耗时、任务进度和工具卡共用一次提交。
-      updatePerformance(
-        (value) => performanceTool(value, event.toolCallId, event.status, Date.now()),
-        items,
-      );
       const taskSnapshot = isTaskEvent(event)
         ? taskHistory.receive(event, historyReplaySessionId !== null)
         : get().taskSnapshot;
-      let index = items.length - 1;
-      for (; index >= 0; index--) {
-        const item = items[index]!;
-        if (item.kind === "tool" && item.toolCallId === event.toolCallId) break;
-      }
-      if (index === -1) {
-        const title = event.title ?? event.toolCallId;
-        const status = event.status ?? null;
-        const isTerminal = status === "completed" || status === "failed";
-        items.push({
-          kind: "tool",
-          id: nextItemId("tool"),
-          toolCallId: event.toolCallId,
-          title,
-          toolKind: event.kind ?? null,
-          ...(event.toolName ? { toolName: event.toolName } : {}),
-          ...(event.locations !== undefined
-            ? { locations: event.locations }
-            : {}),
-          status,
-          rawInput: event.rawInput,
-          ...(event.inputFallback !== undefined
-            ? { inputFallback: event.inputFallback }
-            : {}),
-          rawOutput: event.rawOutput,
-          ...(event.subagent ? { subagent: event.subagent } : {}),
-          ...(event.edit ? { edit: event.edit } : {}),
-          ...(event.content !== undefined
-            ? { content: event.content }
-            : {}),
-          ...(event._meta ? { _meta: event._meta } : {}),
-          inputSummary: toolInputSummary(event.rawInput, title),
-          resultSummary:
-            event.rawOutput === undefined
-              ? ""
-              : toolResultSummary(event.rawOutput),
-          // 落笔即带终态（chrys 偶发不送 in_progress 中间态）：起止同刻，耗时 0
-          startedAt: Date.now(),
-          endedAt: isTerminal ? Date.now() : null,
-        });
-        set({ items, taskSnapshot });
-        return;
-      }
-      const existing = items[index];
-      if (existing === undefined || existing.kind !== "tool") {
-        return;
-      }
+      const labelTasks = replayTasksForLabels && isTaskEvent(event)
+        ? replayTasksForLabels.receive(event, false)
+        : taskSnapshot;
       // update 缺省的字段沿用 tool_call 落笔值（对齐 Python 的 title 记忆）
-      const title = event.title ?? existing.title;
-      const rawInput = event.rawInput ?? existing.rawInput;
-      const rawOutput = event.rawOutput ?? existing.rawOutput;
-      const status = event.status ?? existing.status;
+      const title = event.title ?? existing?.title ?? event.toolCallId;
+      const rawInput = event.rawInput ?? existing?.rawInput;
+      const rawOutput = event.rawOutput ?? existing?.rawOutput;
+      const status = event.status ?? existing?.status ?? null;
+      const taskSummary = status !== "completed" ? undefined
+        : existing?.taskSummary ?? (event.taskChange && summarizeTaskChange(event.taskChange, labelTasks));
       // 首次进入终态时定格耗时；之后（重跑等）不覆盖已定格的 endedAt
-      const wasTerminal =
-        existing.status === "completed" || existing.status === "failed";
       const isTerminal = status === "completed" || status === "failed";
-      const endedAt =
-        !wasTerminal && isTerminal ? Date.now() : existing.endedAt;
+      const now = Date.now();
       const merged: ToolCallItem = {
         ...existing,
+        kind: "tool",
+        id: existing?.id ?? nextItemId("tool"),
+        toolCallId: event.toolCallId,
+        updateOrder: ++toolOrder,
+        taskSummary,
         title,
-        toolKind: event.kind ?? existing.toolKind,
+        toolKind: event.kind ?? existing?.toolKind ?? null,
         ...(event.toolName ? { toolName: event.toolName } : {}),
         ...(event.locations !== undefined
           ? { locations: event.locations }
@@ -1422,22 +1399,26 @@ export const createSessionStore = (
         ...(event.subagent ? { subagent: event.subagent } : {}),
         ...(event.edit ? { edit: event.edit } : {}),
         ...(event.content !== undefined ? { content: event.content } : {}),
-        ...(event._meta
-          ? { _meta: mergeToolMetadata(existing._meta, event._meta) }
-          : {}),
+        ...(metadata ? { _meta: metadata } : {}),
         inputSummary:
-          event.rawInput !== undefined
+          !existing || event.rawInput !== undefined
             ? toolInputSummary(rawInput, title)
             : existing.inputSummary,
         resultSummary:
           event.rawOutput !== undefined
             ? toolResultSummary(rawOutput)
-            : existing.resultSummary,
-        startedAt: existing.startedAt,
-        endedAt,
+            : existing?.resultSummary ?? "",
+        startedAt: existing ? existing.startedAt : now,
+        endedAt: existing?.endedAt ?? (isTerminal ? now : null),
       };
-      items[index] = merged;
-      set({ items, taskSnapshot });
+      if (existing) items[index] = merged;
+      else items.push(merged);
+      set({
+        items: absorbed ? items.filter(item =>
+          item.kind !== "tool" || item === merged || !absorbed.has(item.toolCallId)
+        ) : items,
+        taskSnapshot,
+      });
     };
 
     const actions = createSessionActions(
@@ -1651,7 +1632,9 @@ export const createSessionStore = (
         if (sessionId && historyReplaySessionId !== sessionId) {
           replayUsage.clear();
           taskHistory.beginReplay();
+          replayTasksForLabels = get().taskSnapshot ? createTaskHistory() : undefined;
         }
+        if (!sessionId) replayTasksForLabels = undefined;
         historyReplaySessionId = sessionId;
         openReplayUser = null;
         if (wasReplaying && sessionId === null) {
@@ -2251,6 +2234,8 @@ export const createSessionStore = (
       requestCancel: actions.requestCancel,
 
       clear: () => {
+        replayTasksForLabels = undefined;
+        toolOrder = 0;
         dropPendingChunks();
         messageParts.clear();
         actions.resetSteering();
@@ -2302,6 +2287,9 @@ export const createSessionStore = (
       },
 
       restoreItems: (items, preserveQueue = false, replay, tasks) => {
+        replayTasksForLabels = replay?.preview.taskSnapshot ? createTaskHistory() : undefined;
+        toolOrder = items.reduce((max, item) =>
+          item.kind === "tool" ? Math.max(max, item.updateOrder ?? 0) : max, 0);
         const taskSnapshot = replay?.preview.taskSnapshot ?? tasks;
         taskHistory.reset(taskSnapshot, !!replay);
         dropPendingChunks();
