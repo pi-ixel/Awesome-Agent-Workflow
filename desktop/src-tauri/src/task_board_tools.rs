@@ -561,7 +561,7 @@ fn follow_up_tools() -> Vec<Value> {
                 "properties": {
                     "title": {"type": "string", "description": "名称，一句话"},
                     "goal": {"type": "string", "description": "目标：一两句话写做成什么样，不超过 80 字，不写代码现状和做法。用户据此确认，执行的会话也会收到"},
-                    "criteria": {"type": "string", "description": "完成标准：怎样算做完，要能检验；最多三条，每条一行、一句短话，不编号，不重复目标"},
+                    "criteria": {"type": "string", "description": "完成标准：怎样算做完。每条一行、一句短话，只写一件能检验的事，不编号，不重复目标；用户在意的都写上，不把几件事并成一条"},
                     "project": {"type": "string", "description": "在哪个项目做：项目路径或名称；判断不出时留空并询问用户"},
                     "reason": {"type": "string", "description": "安排有讲究时说明原因，一句话；不言自明的不写（可选）"},
                     "request": {"type": "string", "description": "用户的原话"},
@@ -585,7 +585,7 @@ fn follow_up_tools() -> Vec<Value> {
                     "id": {"type": "string", "description": "跟进项 ID"},
                     "title": {"type": "string", "description": "名称"},
                     "goal": {"type": "string", "description": "目标，一两句话，不超过 80 字"},
-                    "criteria": {"type": "string", "description": "完成标准，最多三条，每条一行"},
+                    "criteria": {"type": "string", "description": "完成标准，写法同 follow_up_propose"},
                     "project": {"type": "string", "description": "项目路径或名称"},
                     "reason": {"type": "string", "description": "安排理由"},
                     "sources": {"type": "array", "items": {"type": "object", "properties": {"sessionId": {"type": "string"}, "said": {"type": "string"}}, "required": ["sessionId", "said"]}, "description": "依据，写法同 follow_up_propose，整组替换"},
