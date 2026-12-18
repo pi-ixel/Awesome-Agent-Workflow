@@ -46,11 +46,13 @@ function readDiffTab(tab: PanelTab | undefined) {
 export function gitPanels(
   git: GitService,
   activity?: ReadonlySnapshot<{
+    readonly busy?: (path:string)=>boolean;
     readonly watch?: ProjectWorkspace["subscribeWorkspaceActivity"];
     readonly scope?: ToolProjectSource;
     readonly annotationEditor?: ProjectAnnotationEditor;
   }>,
   requests?: ReadonlySnapshot<Readonly<Record<string, GitReviewReveal>>>,
+  notify?: (message:string,error:boolean)=>void,
 ): readonly WorkbenchContributions["panels"][] {
   const reveal = createGitRevealCursor();
   return [
@@ -75,6 +77,7 @@ export function gitPanels(
           activity,
           (state) => state?.annotationEditor,
         );
+        const busy=useRegisteredSnapshot(activity,state=>state?.busy);
         const selection = useToolProject(project, scope);
         const target = selection.project ?? project;
         const request = useRegisteredSnapshot(
@@ -84,6 +87,8 @@ export function gitPanels(
         return (
           <GitPanel
             project={target}
+            busy={busy}
+            notify={notify}
             git={git}
             reveal={reveal}
             revealRequest={request}
@@ -150,6 +155,7 @@ export function apply(ctx: Context): void {
   const review = createGitReviewNavigation(workbench);
   ctx.effect(() => () => review.dispose(), "git:review-navigation");
   const activity = createStore<{
+    busy?: (path:string)=>boolean;
     watch?: ProjectWorkspace["subscribeWorkspaceActivity"];
     scope?: ToolProjectSource;
     annotationEditor?: ProjectAnnotationEditor;
@@ -219,6 +225,7 @@ export function apply(ctx: Context): void {
       const { subscribeWorkspaceActivity } = scoped.project.projects;
       scoped.effect(() => {
         activity.setState({
+          busy:path=>scoped.project.sessions.busySessionIds(undefined,path).size>0,
           watch: subscribeWorkspaceActivity,
           scope: scoped.project.projects.workspace,
           annotationEditor: scoped.project.drafts.annotationEditor,
@@ -228,6 +235,6 @@ export function apply(ctx: Context): void {
     });
     return () => binding.dispose();
   }, "git:workspace-activity");
-  for (const panel of gitPanels(git, activity, review.requests))
+  for (const panel of gitPanels(git, activity, review.requests,(message,error)=>workbench.showToast({message,variant:error?"danger":"ok"})))
     ctx.effect(() => workbench.register("panels", panel));
 }

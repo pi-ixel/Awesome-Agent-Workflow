@@ -332,6 +332,9 @@ const gitState: ProjectGitState = gitScenario
     }
   : { loading: true };
 const queryGit = () => ({
+  execute: params.has("git-actions") ? () => Promise.resolve({
+    text: "@@ -1 +1 @@\n-old\n+new\n", token: "preview", head: "a", remoteOid: "",
+  }) : undefined,
   branches: () => Promise.resolve([
     { name: "main", current: true, remote: false, upstream: "origin/main" },
     { name: "origin/demo", current: false, remote: true, upstream: null },

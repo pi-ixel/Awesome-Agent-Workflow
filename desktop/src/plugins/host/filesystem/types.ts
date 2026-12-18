@@ -167,7 +167,35 @@ export interface GitCommit {
   readonly files: readonly string[];
 }
 
+export interface GitSelection {
+  path: string;
+  staged: boolean;
+  lines?: number[];
+}
+export type GitAction =
+  | {kind:"init"|"remotes"}
+  | {kind:"saveRemote"; remote:string; url:string; edit:boolean}
+  | {kind:"removeRemote"; remote:string}
+  | {kind:"fetch"; remote:string; prune:boolean}
+  | {kind:"pull"; remote:string; branch:string; strategy:"default"|"merge"|"rebase"}
+  | {kind:"previewPush"; remote:string; branch:string}
+  | {kind:"push"; remote:string; branch:string; token:string; force:boolean}
+  | {kind:"create"|"delete"|"compare"; branch:string}
+  | {kind:"switch"; branch:string; carry:"safe"|"stash"|"smart"}
+  | {kind:"rename"; branch:string; name:string}
+  | {kind:"upstream"; branch:string; upstream:string}
+  | {kind:"preview"; files:GitSelection[]}
+  | {kind:"commit";files:GitSelection[]; message:string; token:string; amend:boolean};
+
+export interface GitReply {
+  text:string;
+  token:string;
+  head:string;
+  remoteOid:string;
+}
+
 export interface GitHost {
+  action?(project:string,action:GitAction):Promise<GitReply>;
   branches?(project: string): Promise<readonly GitBranch[]>;
   status: (project: string) => Promise<GitSnapshot>;
   /** 某个时间（ISO）之后当前分支上的提交，新的在前；不是仓库或远程项目时为空。 */

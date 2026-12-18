@@ -1,4 +1,8 @@
 {
+  "plugins/git/ui/GitActions.tsx": [
+    "GitActions · <textarea>",
+    "GitActions/input · <input>"
+  ],
   "plugins/account/ui/LoginScreen.tsx": [
     "LoginScreen · <h1>",
     "LoginScreen · <input>",

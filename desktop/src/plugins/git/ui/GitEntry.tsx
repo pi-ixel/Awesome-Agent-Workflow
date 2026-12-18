@@ -13,13 +13,15 @@ import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { GitBranchIcon } from "../../../shared/ui/icons.tsx";
 import { describeUnknownError } from "../../../shared/errors.ts";
-import type { ProjectGitQuery } from "../types.ts";
+import type { GitOperation, ProjectGitQuery } from "../types.ts";
 import type { GitBranch } from "../../host/types.ts";
 
 export function BranchList({
   query,
   revision,
+  choose,
 }: {
+  choose?: (name: string) => void;
   query: ProjectGitQuery;
   revision?: unknown;
 }) {
@@ -86,9 +88,15 @@ export function BranchList({
               >
                 <GitBranchIcon className="ui-icon-14 shrink-0" />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate" data-hint={row.name}>
-                    {row.name}
-                  </div>
+                  {choose ? (
+                    <NavigationRow onClick={() => choose(row.name)}>
+                      <span className="truncate">{row.name}</span>
+                    </NavigationRow>
+                  ) : (
+                    <div className="truncate" data-hint={row.name}>
+                      {row.name}
+                    </div>
+                  )}
                   {row.upstream && (
                     <div className="truncate text-ui-sm text-ink-faint">
                       上游 · {row.upstream}
@@ -120,11 +128,13 @@ export function GitEntry({
   query,
   open,
   openBranches,
+  operate,
 }: {
   children: ReactNode;
   query?: ProjectGitQuery;
   open: () => void;
   openBranches: () => void;
+  operate?: (op: GitOperation) => void;
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -276,6 +286,28 @@ export function GitEntry({
             >
               分支列表
             </NavigationRow>
+            {query.execute &&
+              operate &&
+              (
+                [
+                  ["commit", "提交"],
+                  ["push", "推送"],
+                  ["pull", "拉取"],
+                  ["fetch", "获取远程更新"],
+                  ["branch", "分支管理"],
+                  ["remote", "远程仓库"],
+                ] as const
+              ).map(([op, label]) => (
+                <NavigationRow
+                  key={op}
+                  onClick={() => {
+                    setVisible(false);
+                    operate(op);
+                  }}
+                >
+                  {label}
+                </NavigationRow>
+              ))}
             <BranchList query={query} />
           </div>,
           document.body,

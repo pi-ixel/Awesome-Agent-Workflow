@@ -354,6 +354,14 @@
     },
     "targets": []
   },
+  "plugins/git/ui/GitActions.tsx": {
+    "definitions": {
+      "布局与操纵": ["GitActions"],
+      "命令按钮": ["GitActions/action"],
+      "编辑输入": ["GitActions/input"]
+    },
+    "targets": []
+  },
   "plugins/git/ui/GitEntry.tsx": {
     "definitions": {
       "导航与列表": ["BranchList", "GitEntry"]

@@ -405,6 +405,7 @@ export function SessionStatusOverlay({
                           key={project}
                           query={git.query}
                           open={openGit}
+                          operate={op=>project && openGitReview?.(project,op)}
                           openBranches={() => project && openGitReview?.(project, "branches")}
                         >
                           <span className="flex min-w-0 flex-1 flex-col gap-1">

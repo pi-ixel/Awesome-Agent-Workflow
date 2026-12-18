@@ -1,3 +1,4 @@
+import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { GitHost } from "../../host/types.ts";
 import type { ProjectGitQuery, ProjectGitState } from "../types.ts";
@@ -7,7 +8,7 @@ const closedSnapshot: ProjectGitState = { loading: false };
 /** 一个项目一份状态查询和监听；最后一个订阅者离开后释放原生资源。 */
 export function createProjectGitQuery(
   project: string,
-  services: Pick<GitHost, "status" | "watch" | "branches">,
+  services: Pick<GitHost, "status" | "watch" | "branches" | "action">,
   lifecycle?: {
     isActive(): boolean;
     track(dispose: () => void): () => void;
@@ -17,20 +18,25 @@ export function createProjectGitQuery(
   // drops the shared promise, so a late response cannot overwrite a newer read.
   let refs: ReturnType<NonNullable<GitHost["branches"]>> | undefined;
   let expires = 0;
-  const branches = services.branches && (() => {
-    if (disposed || lifecycle?.isActive() === false)
-      return Promise.reject(new Error("Git service is disposed"));
-    if (refs && Date.now() < expires) return refs;
-    const request = services.branches!(project);
-    refs = request;
-    expires = Date.now() + 10_000;
-    void request.then((rows) => {
-      if (refs === request && rows.length > 1000) refs = undefined;
-    }, () => {
-      if (refs === request) refs = undefined;
+  const branches =
+    services.branches &&
+    (() => {
+      if (disposed || lifecycle?.isActive() === false)
+        return Promise.reject(new Error("Git service is disposed"));
+      if (refs && Date.now() < expires) return refs;
+      const request = services.branches!(project);
+      refs = request;
+      expires = Date.now() + 10_000;
+      void request.then(
+        (rows) => {
+          if (refs === request && rows.length > 1000) refs = undefined;
+        },
+        () => {
+          if (refs === request) refs = undefined;
+        },
+      );
+      return request;
     });
-    return request;
-  });
   let state: ProjectGitState = { loading: true };
   const listeners = new Set<() => void>();
   let disposed = false;
@@ -132,7 +138,11 @@ export function createProjectGitQuery(
       })
       .catch((error: unknown) => {
         if (started && version === generation)
-          publish({ ...state, loading: false, error: describeUnknownError(error) });
+          publish({
+            ...state,
+            loading: false,
+            error: describeUnknownError(error),
+          });
       })
       .finally(() => {
         if (version !== generation) return;
@@ -144,7 +154,9 @@ export function createProjectGitQuery(
       });
     return activeTask;
   };
+  let background: ReturnType<typeof setInterval> | undefined;
   const stop = () => {
+    clearInterval(background);
     refs = undefined;
     started = false;
     untrack?.();
@@ -169,9 +181,58 @@ export function createProjectGitQuery(
     listeners.clear();
     stop();
   }
+  let trustedRoot: string | null | undefined;
+  let enabled = true;
+  let fetching = false;
+  const isTrusted = () => !!trustedRoot && trustedRoot === state.data?.repoRoot;
+  const schedule = () => {
+    clearInterval(background);
+    if (!started || !isTrusted() || !enabled || !view.execute) return;
+    background = setInterval(() => {
+      if (fetching || !isTrusted() || document.hidden || !view.execute) return;
+      const remote = state.data?.upstream?.split("/")[0] || "origin";
+      fetching = true;
+      void view
+        .execute({ kind: "fetch", remote, prune: false })
+        .catch(() => undefined)
+        .finally(() => {
+          fetching = false;
+        });
+    }, 600_000);
+  };
   const view: ProjectGitQuery = {
+    isTrusted,
+    authorize: () => {
+      trustedRoot = state.data?.repoRoot;
+      schedule();
+    },
+    autoFetch: () => enabled,
+    setAutoFetch: (value) => {
+      enabled = value;
+      schedule();
+    },
+    execute: isRemoteProjectPath(project)
+      ? undefined
+      : services.action &&
+        (async (action) => {
+          if (disposed || lifecycle?.isActive() === false)
+            throw new Error("Git service is disposed");
+          if (!isTrusted() && action.kind !== "init")
+            throw new Error("请先信任此项目");
+          try {
+            return await services.action!(project, action);
+          } finally {
+            if (
+              !["preview", "previewPush", "compare", "remotes"].includes(
+                action.kind,
+              )
+            )
+              await refresh();
+          }
+        }),
     branches,
-    getSnapshot: () => lifecycle?.isActive() === false ? closedSnapshot : state,
+    getSnapshot: () =>
+      lifecycle?.isActive() === false ? closedSnapshot : state,
     refresh,
     invalidate,
     subscribe: (listener: () => void) => {
@@ -179,6 +240,7 @@ export function createProjectGitQuery(
       listeners.add(listener);
       if (!started) {
         started = true;
+        schedule();
         untrack = lifecycle?.track(dispose);
         generation++;
         queueMicrotask(() => void refresh());

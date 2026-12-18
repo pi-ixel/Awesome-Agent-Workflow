@@ -2,10 +2,10 @@ import { createStore } from "zustand";
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
 import type { WorkbenchLayout } from "../../workbench/types.ts";
-import type { GitReviewNavigation } from "../types.ts";
+import type { GitOperation, GitReviewNavigation } from "../types.ts";
 
 export interface GitReviewReveal {
-  readonly source: "changes" | "untracked" | "branches";
+  readonly source: "changes" | "untracked" | "branches" | GitOperation;
   readonly revision: number;
 }
 

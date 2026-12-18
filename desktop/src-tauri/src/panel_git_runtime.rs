@@ -154,8 +154,32 @@ async fn drain<R: AsyncRead + Unpin>(mut reader: R) -> Result<(Vec<u8>, bool), S
 }
 
 async fn run(executable: &Path, cwd: &Path, args: &[&str]) -> Result<Output, String> {
+    run_inner(executable, cwd, args, None, false).await
+}
+
+pub(super) async fn operation(
+    cwd: &Path,
+    args: &[&str],
+    index: Option<&Path>,
+) -> Result<Output, String> {
+    run_inner(&runtime().await?.executable, cwd, args, index, true).await
+}
+
+async fn run_inner(
+    executable: &Path,
+    cwd: &Path,
+    args: &[&str],
+    index: Option<&Path>,
+    write: bool,
+) -> Result<Output, String> {
     let mut command = tokio::process::Command::new(executable);
     isolate_environment(&mut command);
+    if let Some(path) = index {
+        command.env("GIT_INDEX_FILE", display_path(path));
+    }
+    if write {
+        command.env("GCM_INTERACTIVE", "never");
+    }
     command
         .current_dir(cwd)
         .args([
@@ -187,32 +211,40 @@ async fn run(executable: &Path, cwd: &Path, args: &[&str]) -> Result<Output, Str
         .map_err(|e| format!("无法启动 Git（{}）：{e}", executable.display()))?;
     let stdout = child.stdout.take().ok_or("Git stdout 不可用")?;
     let stderr = child.stderr.take().ok_or("Git stderr 不可用")?;
-    let result = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-        let (out, err, status) = tokio::join!(drain(stdout), drain(stderr), child.wait());
-        let (mut bytes, truncated) = out?;
-        let (errors, _) = err?;
-        if truncated {
-            if let Err(error) = std::str::from_utf8(&bytes) {
-                if error.error_len().is_none() {
-                    bytes.truncate(error.valid_up_to());
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(if write { 120 } else { 20 }),
+        async {
+            let (out, err, status) = tokio::join!(drain(stdout), drain(stderr), child.wait());
+            let (mut bytes, truncated) = out?;
+            let (errors, _) = err?;
+            if truncated {
+                if let Err(error) = std::str::from_utf8(&bytes) {
+                    if error.error_len().is_none() {
+                        bytes.truncate(error.valid_up_to());
+                    }
                 }
             }
-        }
-        Ok::<_, String>(Output {
-            code: status.map_err(|e| e.to_string())?.code().unwrap_or(-1),
-            text: String::from_utf8(bytes)
-                .map_err(|_| "Git 输出包含非 UTF-8 文件名或内容，暂不支持显示".to_string())?,
-            error: String::from_utf8_lossy(&errors).into(),
-            truncated,
-        })
-    })
+            Ok::<_, String>(Output {
+                code: status.map_err(|e| e.to_string())?.code().unwrap_or(-1),
+                text: String::from_utf8(bytes)
+                    .map_err(|_| "Git 输出包含非 UTF-8 文件名或内容，暂不支持显示".to_string())?,
+                error: String::from_utf8_lossy(&errors).into(),
+                truncated,
+            })
+        },
+    )
     .await;
     match result {
         Ok(value) => value,
         Err(_) => {
             let _ = child.kill().await;
             let _ = child.wait().await;
-            Err("Git 查询超过 20 秒，可手动重试".into())
+            Err(if write {
+                "Git 操作超时，请重新核对仓库状态"
+            } else {
+                "Git 查询超过 20 秒，可手动重试"
+            }
+            .into())
         }
     }
 }

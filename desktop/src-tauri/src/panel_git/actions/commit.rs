@@ -1,0 +1,221 @@
+use super::*;
+use std::collections::HashSet;
+
+// Indices refer to the exact preview, never an arbitrary patch from the WebView.
+fn partial(patch: &str, selected: &[usize]) -> Result<String, String> {
+    let lines = selected.iter().copied().collect::<HashSet<_>>();
+    let mut out = String::new();
+    let mut hunk = String::new();
+    let mut has_change = false;
+    let mut seen = 0;
+    let mut file_count = 0;
+    for (i, line) in patch.split_inclusive('\n').enumerate() {
+        if line.starts_with("diff --git ") {
+            file_count += 1;
+        }
+        if line.starts_with("@@ ") {
+            if has_change {
+                out.push_str(&hunk)
+            }
+            hunk = line.to_owned();
+            has_change = false;
+        } else if hunk.is_empty() {
+            if line.starts_with("new file")
+                || line.starts_with("deleted file")
+                || line.starts_with("old mode")
+                || line.starts_with("rename ")
+                || line.starts_with("GIT binary")
+            {
+                return Err("该类型变更仅支持整文件提交".into());
+            }
+            if !line.starts_with("index ") {
+                out.push_str(line)
+            }
+        } else if line.starts_with(['+', '-']) {
+            if lines.contains(&i) {
+                hunk.push_str(line);
+                has_change = true;
+                seen += 1
+            } else if let Some(text) = line.strip_prefix('-') {
+                hunk.push(' ');
+                hunk.push_str(text)
+            }
+        } else if line.starts_with('\\') {
+            return Err("缺少末尾换行，请整文件提交".into());
+        } else {
+            hunk.push_str(line)
+        }
+    }
+    if has_change {
+        out.push_str(&hunk)
+    }
+    if seen == 0 || seen != lines.len() || file_count != 1 {
+        return Err("请选择单个文件内的有效变更行".into());
+    }
+    Ok(out)
+}
+
+fn stamp(path: &Path) -> Result<Vec<u8>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Sha256::digest(bytes).to_vec()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub(super) async fn prepare(
+    root: &Path,
+    prefix: &str,
+    files: Vec<Selection>,
+    submit: Option<(String, String, bool)>,
+) -> Result<Reply, String> {
+    if files.is_empty() {
+        return Err("请选择要提交的文件".into());
+    }
+    let gitdir = git_directory(
+        root,
+        &run(root, &["rev-parse", "--git-dir"]).await?,
+        "仓库目录",
+    )?;
+    if [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+        "index.lock",
+    ]
+    .iter()
+    .any(|name| gitdir.join(name).exists())
+    {
+        return Err("请先完成当前 Git 操作".into());
+    }
+    let index = gitdir.join("index");
+    let original = stamp(&index)?;
+    let branch = head(root).await?;
+    let base = operation(root, &["rev-parse", "--verify", "--quiet", "HEAD"], None).await?;
+    if !matches!(base.code, 0 | 1) {
+        return Err("无法确认 HEAD".into());
+    }
+    let oid = base.text.trim();
+    let folder = tempfile::tempdir_in(&gitdir).map_err(|e| e.to_string())?;
+    let temp = folder.path().join("index");
+    let read = if oid.is_empty() { "--empty" } else { oid };
+    invoke(root, &["read-tree", read], Some(&temp)).await?;
+    let mut paths = HashSet::new();
+    let mut work = vec![];
+    let mut staged = vec![];
+    for f in &files {
+        safe_relative(&f.path)?;
+        if root.join(&f.path).is_dir() {
+            return Err("请选择具体的文件".into());
+        }
+        if f.path.contains('\\') || !within(&f.path, prefix) || !paths.insert(&f.path) {
+            return Err("文件越界或重复选择了同一路径，请分别提交已暂存和工作区内容".into());
+        }
+        if f.staged {
+            staged.push(f.path.as_str())
+        } else {
+            work.push(f.path.as_str())
+        }
+    }
+    if !staged.is_empty() {
+        // write-tree may update cache-tree extensions, even on a preview.
+        let copy = folder.path().join("staged");
+        std::fs::copy(&index, &copy).map_err(|e| e.to_string())?;
+        let tree = invoke(root, &["write-tree"], Some(&copy)).await?;
+        let mut args = vec!["restore", "--staged", "--source", tree.trim(), "--"];
+        args.extend(&staged);
+        invoke(root, &args, Some(&temp)).await?;
+    }
+    if !work.is_empty() {
+        let mut diff = vec!["diff", "--cached", "--quiet", "--"];
+        diff.extend(&work);
+        if operation(root, &diff, None).await?.code != 0 {
+            return Err("所选工作区文件已有暂存内容，请先单独提交暂存版本".into());
+        }
+        let mut add = vec!["add", "-A", "--"];
+        add.extend(&work);
+        invoke(root, &add, Some(&temp)).await?;
+    }
+    let patch = invoke(
+        root,
+        &[
+            "diff",
+            "--cached",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+        ],
+        Some(&temp),
+    )
+    .await?;
+    if patch.is_empty() {
+        return Err("没有可提交的净变更".into());
+    }
+    let tree = invoke(root, &["write-tree"], Some(&temp)).await?;
+    let token = digest(&[&branch, oid, &tree, &patch, &format!("{original:x?}")]);
+    let Some((expected, message, amend)) = submit else {
+        return Ok(Reply {
+            text: patch,
+            head: oid.to_owned(),
+            token,
+            ..Reply::default()
+        });
+    };
+    if expected != token || stamp(&index)? != original {
+        return Err("预览已过期，请重新预览后再提交".into());
+    }
+    if message.trim().is_empty() {
+        return Err("请填写提交信息".into());
+    }
+    if let Some(selected) = files.iter().find_map(|f| f.lines.as_deref()) {
+        if files.len() != 1 {
+            return Err("部分提交时请只勾选一个文件".into());
+        }
+        let path = folder.path().join("selected.patch");
+        std::fs::write(&path, partial(&patch, selected)?).map_err(|e| e.to_string())?;
+        invoke(root, &["read-tree", read], Some(&temp)).await?;
+        invoke(
+            root,
+            &[
+                "apply",
+                "--cached",
+                "--recount",
+                "--whitespace=nowarn",
+                &crate::panel_files::display_path(&path),
+            ],
+            Some(&temp),
+        )
+        .await?;
+    }
+    let mut args = vec!["commit", "-m", message.trim()];
+    if amend {
+        args.push("--amend")
+    }
+    if stamp(&index)? != original
+        || head(root).await? != branch
+        || operation(root, &["rev-parse", "--verify", "--quiet", "HEAD"], None)
+            .await?
+            .text
+            .trim()
+            != oid
+    {
+        return Err("提交基线已变化，请重新预览".into());
+    }
+    invoke(root, &args, Some(&temp)).await?;
+    // Preserve the original index for staged selections, including unselected lines.
+    if !work.is_empty() {
+        if stamp(&index)? != original {
+            return Err("提交已完成，索引被其他程序修改，请检查暂存区".into());
+        }
+        let mut reset = vec!["reset", "-q", "HEAD", "--"];
+        reset.extend(work);
+        run(root, &reset)
+            .await
+            .map_err(|e| format!("已提交，请检查暂存区。{e}"))?;
+    }
+    Ok(reply("已提交"))
+}

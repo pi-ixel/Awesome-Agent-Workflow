@@ -1,0 +1,378 @@
+use super::{absolute, git_directory, resolve, safe_relative, within};
+use crate::panel_git_runtime::operation;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Weak},
+};
+use tokio::sync::Mutex;
+
+mod commit;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Action {
+    Init,
+    Remotes,
+    SaveRemote {
+        remote: String,
+        url: String,
+        edit: bool,
+    },
+    RemoveRemote {
+        remote: String,
+    },
+    Fetch {
+        remote: String,
+        prune: bool,
+    },
+    Pull {
+        remote: String,
+        branch: String,
+        strategy: String,
+    },
+    PreviewPush {
+        remote: String,
+        branch: String,
+    },
+    Push {
+        remote: String,
+        branch: String,
+        token: String,
+        force: bool,
+    },
+    Create {
+        branch: String,
+    },
+    Switch {
+        branch: String,
+        carry: String,
+    },
+    Rename {
+        branch: String,
+        name: String,
+    },
+    Delete {
+        branch: String,
+    },
+    Upstream {
+        branch: String,
+        upstream: String,
+    },
+    Compare {
+        branch: String,
+    },
+    Preview {
+        files: Vec<Selection>,
+    },
+    Commit {
+        files: Vec<Selection>,
+        message: String,
+        amend: bool,
+        token: String,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct Selection {
+    path: String,
+    staged: bool,
+    lines: Option<Vec<usize>>,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reply {
+    text: String,
+    token: String,
+    head: String,
+    remote_oid: String,
+}
+fn reply(text: impl Into<String>) -> Reply {
+    Reply {
+        text: text.into(),
+        ..Reply::default()
+    }
+}
+
+fn digest(parts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update(part.as_bytes());
+        hash.update([0]);
+    }
+    format!("{:x}", hash.finalize())
+}
+fn valid(value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.starts_with('-')
+        || value.contains("..")
+        || value.contains("@{")
+        || value
+            .chars()
+            .any(|c| c.is_control() || " ~^:?*[\\:".contains(c))
+    {
+        Err("无效的分支或远程名称".into())
+    } else {
+        Ok(())
+    }
+}
+fn url_ok(url: &str) -> Result<(), String> {
+    let valid_url = url.starts_with("https://")
+        || url.starts_with("ssh://")
+        || url.split_once(':').is_some_and(|(host, path)| {
+            host.contains('@') && !host.contains('/') && !path.starts_with(':')
+        });
+    if !valid_url
+        || url.starts_with('-')
+        || url.contains("::")
+        || url.chars().any(char::is_whitespace)
+        || url.starts_with("https://") && url.contains('@')
+        || url.starts_with("ssh://")
+            && url.contains('@')
+            && url.split('@').next().unwrap_or("").contains(":")
+            && url[6..].split('@').next().unwrap_or("").contains(":")
+    {
+        return Err("请使用 HTTPS 或 SSH 地址，不要嵌入密码或令牌".into());
+    }
+    Ok(())
+}
+async fn invoke(root: &Path, args: &[&str], index: Option<&Path>) -> Result<String, String> {
+    let out = operation(root, args, index).await?;
+    if out.code != 0 {
+        let detail = out
+            .error
+            .lines()
+            .filter(|line| {
+                !line.contains("://")
+                    && !line.contains('@')
+                    && !line.to_ascii_lowercase().contains("token")
+            })
+            .take(4)
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(format!(
+            "Git {} 失败（{}） {}",
+            args[0],
+            out.code,
+            detail.chars().take(500).collect::<String>()
+        ));
+    }
+    if out.truncated {
+        return Err("Git 输出超过 2 MiB，请缩小范围后再试".into());
+    }
+    Ok(out.text)
+}
+async fn run(root: &Path, args: &[&str]) -> Result<String, String> {
+    invoke(root, args, None).await
+}
+async fn head(root: &Path) -> Result<String, String> {
+    let branch = run(root, &["symbolic-ref", "--short", "HEAD"]).await?;
+    valid(branch.trim())?;
+    Ok(branch.trim().to_owned())
+}
+async fn push_preview(root: &Path, remote: &str, branch: &str) -> Result<Reply, String> {
+    valid(remote)?;
+    valid(branch)?;
+    let local = head(root).await?;
+    let oid = run(root, &["rev-parse", "--verify", "HEAD"]).await?;
+    let url = run(root, &["remote", "get-url", "--push", "--all", remote]).await?;
+    if url.lines().count() != 1 || url.trim().starts_with('-') {
+        return Err("请仅配置一个推送地址".into());
+    }
+    let dest = format!("refs/heads/{branch}");
+    let result = run(root, &["ls-remote", "--refs", url.trim(), &dest]).await?;
+    let remote_oid = result.split_whitespace().next().unwrap_or("");
+    let range = if remote_oid.is_empty() {
+        oid.trim().to_owned()
+    } else {
+        format!("{remote_oid}..{}", oid.trim())
+    };
+    let text = run(root, &["log", "--format=%h %s", &range, "--"])
+        .await
+        .map_err(|_| "无法读取远程基线，请先获取远程更新")?;
+    Ok(Reply {
+        text,
+        token: digest(&[&local, &oid, remote, &url, &dest, remote_oid]),
+        head: local,
+        remote_oid: remote_oid.to_owned(),
+    })
+}
+
+async fn lock(root: &Path) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    type Locks = HashMap<PathBuf, Weak<Mutex<()>>>;
+    static LOCKS: std::sync::LazyLock<Mutex<Locks>> = std::sync::LazyLock::new(Mutex::default);
+    let dir = run(root, &["rev-parse", "--git-common-dir"]).await?;
+    let key = git_directory(root, &dir, "公共目录")?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let mut locks = LOCKS.lock().await;
+    locks.retain(|_, v| v.strong_count() > 0);
+    let guard = locks.get(&key).and_then(Weak::upgrade).unwrap_or_default();
+    locks.insert(key, Arc::downgrade(&guard));
+    guard
+        .try_lock_owned()
+        .map_err(|_| "仓库正在执行另一项 Git 操作，请稍后重试".into())
+}
+#[tauri::command]
+pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, String> {
+    if matches!(action, Action::Init) {
+        let dir = absolute(&project).map_err(|e| e.to_string())?;
+        if resolve(&project).await?.is_some() {
+            return Err("当前项目已在仓库中".into());
+        }
+        run(&dir, &["init"]).await?;
+        return Ok(reply("已初始化 Git 仓库"));
+    }
+    let (root, prefix) = resolve(&project).await?.ok_or("当前项目不是 Git 仓库")?;
+    let _guard = lock(&root).await?;
+    use Action::*;
+    match action {
+        Init => unreachable!(),
+        Remotes => return Ok(reply(run(&root, &["remote"]).await?)),
+        SaveRemote { remote, url, edit } => {
+            valid(&remote)?;
+            url_ok(&url)?;
+            let sub = if edit { "set-url" } else { "add" };
+            run(&root, &["remote", sub, &remote, &url]).await?;
+        }
+        RemoveRemote { remote } => {
+            valid(&remote)?;
+            run(&root, &["remote", "remove", &remote]).await?;
+        }
+        Fetch { remote, prune } => {
+            valid(&remote)?;
+            run(&root, &["remote", "get-url", &remote]).await?;
+            run(
+                &root,
+                &[
+                    "fetch",
+                    if prune { "--prune" } else { "--no-prune" },
+                    &remote,
+                ],
+            )
+            .await?;
+        }
+        Pull {
+            remote,
+            branch,
+            strategy,
+        } => {
+            valid(&remote)?;
+            valid(&branch)?;
+            run(&root, &["remote", "get-url", &remote]).await?;
+            let mut args = vec!["pull", "--no-edit"];
+            match strategy.as_str() {
+                "merge" => args.push("--no-rebase"),
+                "rebase" => args.push("--rebase"),
+                "default" => {}
+                _ => return Err("无效的拉取策略".into()),
+            }
+            args.extend([remote.as_str(), branch.as_str()]);
+            run(&root, &args).await?;
+        }
+        PreviewPush { remote, branch } => return push_preview(&root, &remote, &branch).await,
+        Push {
+            remote,
+            branch,
+            token,
+            force,
+        } => {
+            let preview = push_preview(&root, &remote, &branch).await?;
+            if preview.token != token {
+                return Err("本地或远程分支已变化，请重新预览".into());
+            }
+            let dest = format!("refs/heads/{branch}");
+            let spec = format!("refs/heads/{}:{dest}", preview.head);
+            let lease = format!("--force-with-lease={dest}:{}", preview.remote_oid);
+            let mut args = vec!["push"];
+            if super::upstream(&root).await.is_none() {
+                args.push("--set-upstream");
+            }
+            if force {
+                args.push(&lease)
+            }
+            args.extend([remote.as_str(), spec.as_str()]);
+            run(&root, &args).await?;
+        }
+        Create { branch } => {
+            valid(&branch)?;
+            run(&root, &["branch", &branch]).await?;
+        }
+        Switch { branch, carry } => {
+            valid(&branch)?;
+            if !["safe", "smart", "stash"].contains(&carry.as_str()) || branch == "-" {
+                return Err("无效的切换参数".into());
+            }
+            let mut saved = None;
+            if carry == "stash" || carry == "smart" {
+                let before = run(&root, &["stash", "list", "-1", "--format=%H"]).await?;
+                run(&root, &["stash", "push", "-u", "-m", "AAW switch"]).await?;
+                let after = run(&root, &["stash", "list", "-1", "--format=%H"]).await?;
+                if after != before {
+                    saved = Some(after)
+                }
+            }
+            let target = format!("refs/remotes/{branch}");
+            let tracking = operation(&root, &["show-ref", "--verify", "--quiet", &target], None)
+                .await?
+                .code
+                == 0;
+            let mut args = vec!["switch"];
+            if tracking {
+                args.push("--track")
+            }
+            args.push(&branch);
+            if let Err(e) = run(&root, &args).await {
+                return Err(if saved.is_some() {
+                    format!("{e}；修改已保存于 Git 搁置记录")
+                } else {
+                    e
+                });
+            }
+            if let Some(id) = saved.filter(|_| carry == "smart") {
+                run(&root, &["stash", "apply", "--index", id.trim()])
+                    .await
+                    .map_err(|e| format!("切换成功，恢复失败，已保留搁置记录。{e}"))?;
+                return Ok(reply("已切换并恢复修改，保留搁置备份"));
+            }
+        }
+        Rename { branch, name } => {
+            valid(&branch)?;
+            valid(&name)?;
+            run(&root, &["branch", "-m", &branch, &name]).await?;
+        }
+        Delete { branch } => {
+            valid(&branch)?;
+            run(&root, &["branch", "-d", &branch]).await?;
+        }
+        Upstream { branch, upstream } => {
+            valid(&branch)?;
+            valid(&upstream)?;
+            run(&root, &["branch", "--set-upstream-to", &upstream, &branch]).await?;
+        }
+        Compare { branch } => {
+            valid(&branch)?;
+            return Ok(reply(
+                run(
+                    &root,
+                    &["diff", "--no-ext-diff", "--stat", "HEAD", &branch, "--"],
+                )
+                .await?,
+            ));
+        }
+        Preview { files } => return commit::prepare(&root, &prefix, files, None).await,
+        Commit {
+            files,
+            token,
+            message,
+            amend,
+        } => return commit::prepare(&root, &prefix, files, Some((token, message, amend))).await,
+    }
+    Ok(reply("Git 操作完成"))
+}
+
+#[cfg(test)]
+mod tests;

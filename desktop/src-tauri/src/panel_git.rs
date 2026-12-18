@@ -1,4 +1,5 @@
 //! 右栏 Git 只读查询。参数数组调用，输出有界，仓库根与项目范围分离。
+pub mod actions;
 use crate::panel_files::{absolute, display_path};
 use crate::panel_git_runtime::{checked, git};
 use serde::{Deserialize, Serialize};

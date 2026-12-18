@@ -411,6 +411,7 @@ pub fn run() {
             panel_files::panel_save_markdown,
             panel_files::panel_watch,
             panel_files::panel_unwatch,
+            panel_git::actions::panel_git_action,
             panel_git::panel_git_status,
             panel_git::panel_git_branches,
             panel_git::panel_git_diff,

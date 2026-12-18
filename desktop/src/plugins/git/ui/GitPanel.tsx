@@ -1,3 +1,5 @@
+import { GitActions } from "./GitActions.tsx";
+import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { BranchList } from "./GitEntry.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import {
@@ -52,7 +54,10 @@ export function GitPanel({
   revealRequest,
   projectSelector,
   annotations,
+  busy,notify,
 }: {
+  busy?:(path:string)=>boolean;
+  notify?:(message:string,error:boolean)=>void;
   project: string;
   git: GitService;
   reveal?: GitRevealCursor;
@@ -91,6 +96,7 @@ export function GitPanel({
           {projectSelector}
         </div>
       )}
+      {query.execute && result.data && !isRemoteProjectPath(project) && <GitActions key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={revealRequest} busy={busy} notify={notify}/>}
       {result.error && (
         <p role="alert" className="p-3 text-danger-ink">
           {result.error}

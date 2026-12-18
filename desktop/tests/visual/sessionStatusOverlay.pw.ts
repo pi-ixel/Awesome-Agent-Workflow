@@ -789,3 +789,18 @@ test("Git 悬停可跨间隙移入并筛选，Esc 返回仓库行", async ({ pag
   await page.getByRole("button", { name: "变更", exact: true }).click();
   await expect(page.getByLabel("Git 文件导航")).toBeVisible();
 });
+
+test("Git 提交从悬浮菜单进入并按行预览", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=changed&git-actions");
+  await page.getByRole("button", { name: /^展开会话状态/ }).click();
+  await page.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ }).hover();
+  const menu = page.getByRole("region", { name: "Git 操作" });
+  await menu.getByRole("button", { name: "提交", exact: true }).click();
+  await page.getByText("信任此项目并继续").click();
+  await page.getByText(/M · README.md/).click();
+  await page.getByLabel("提交信息").fill("更新文档");
+  await page.getByText("预览所选变更").click();
+  await page.getByText("+new", { exact: true }).click();
+  await expect(page.getByText("提交并推送")).toBeEnabled();
+});

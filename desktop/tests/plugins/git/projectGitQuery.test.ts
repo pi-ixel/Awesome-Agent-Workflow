@@ -14,6 +14,30 @@ const flush = async (): Promise<void> => {
 afterEach(() => vi.useRealTimers());
 
 describe("项目 Git 共享查询", () => {
+  it("仅已授权且活跃的项目定时获取，可关闭", async () => {
+    vi.useFakeTimers();
+    const visible = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const action = vi.fn().mockResolvedValue({ text: "ok" });
+    const status = vi.fn().mockResolvedValue({ ...data, watchPaths: [], upstream: "team/main" });
+    const { view } = createProjectGitQuery("D:/repo", { status, watch: vi.fn(), action });
+    const release = view.subscribe(vi.fn());
+    try {
+      await flush();
+      await expect(view.execute?.({kind:"remotes"})).rejects.toThrow("信任");
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(action).not.toHaveBeenCalled();
+      view.authorize?.();
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(action).toHaveBeenCalledWith("D:/repo", { kind:"fetch", remote:"team", prune:false });
+      view.setAutoFetch?.(false);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(action).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+      visible.mockRestore();
+    }
+  });
+
   it("手动刷新 Promise 等待进行中的读取及排队的新一轮，不提前报告完成", async () => {
     const finishes: ((value: GitSnapshot) => void)[] = [];
     const status = vi.fn(

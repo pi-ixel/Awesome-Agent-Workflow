@@ -32,6 +32,7 @@ export type {
   GitChange,
   GitSnapshot,
   GitDiff,
+  GitAction, GitReply, GitSelection,
   GitBranch,
   GitCommit,
   GitHost,

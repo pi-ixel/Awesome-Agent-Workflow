@@ -15,6 +15,8 @@ export function createGitHost(
     return provider;
   };
   return {
+    action: (project,action) => guardPanelRequest(isExiting, () =>
+      isRemoteProjectPath(project) ? Promise.reject(new Error("SSH 项目暂不支持 Git 写入")) : panel.gitAction(project,action)),
     branches: (project) =>
       guardPanelRequest(isExiting, async () => {
         if (!isRemoteProjectPath(project)) return panel.gitBranches(project);
