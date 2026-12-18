@@ -108,7 +108,7 @@ export function isTaskEvent(event: SessionEvent): event is TaskEvent {
     event.type === "task_change" ||
     (event.type === "plan" && event.source === "standard") ||
     ((event.type === "tool_call" || event.type === "tool_call_update") &&
-      !!event.absorbedToolCallIds?.length)
+      (!!event.taskChange || !!event.absorbedToolCallIds?.length))
   );
 }
 
@@ -240,6 +240,17 @@ export function createTaskHistory() {
         return current;
       }
       if (current?.standard) return current;
+      if (
+        (event.type === "tool_call" || event.type === "tool_call_update") &&
+        event.taskChange
+      ) {
+        event = {
+          type: "task_change",
+          change: event.taskChange,
+          sessionId: event.sessionId,
+          toolCallId: event.toolCallId,
+        };
+      }
       if (event.type === "task_change") {
         // 回放只有越过上次已知调用后才可写入。找不到锚点时保持本地结果。
         if (replay && anchor) {

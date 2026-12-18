@@ -435,7 +435,20 @@ export function createCodeAgentDialect(): AcpDialect {
     remember(parents, id, merged);
     const name = toolNameOf(merged);
     if (!name) return presented;
-    if (!spawner.test(name)) return { ...presented, toolName: name };
+    if (!spawner.test(name)) {
+      const change =
+        merged.status === "completed" &&
+        !owners.has(id) &&
+        !event.subagent &&
+        !event.removed
+          ? taskChange(name, merged.rawInput, merged.content)
+          : undefined;
+      return {
+        ...presented,
+        toolName: name,
+        ...(change && { taskChange: change }),
+      };
+    }
     // Missing live parent IDs may only be recovered from explicit history identity.
     const agentId = asString(object(merged.rawOutput)?.agentId);
     const orphan = agentId
@@ -469,19 +482,7 @@ export function createCodeAgentDialect(): AcpDialect {
       )
         return [];
       const name = toolNameOf(merged);
-      if (name !== "TodoWrite") {
-        const change = taskChange(name, merged.rawInput, merged.content);
-        return change
-          ? [
-              {
-                type: "task_change",
-                sessionId: event.sessionId,
-                toolCallId: event.toolCallId,
-                change,
-              },
-            ]
-          : [];
-      }
+      if (name !== "TodoWrite") return [];
       const todos = object(merged.rawInput)?.todos;
       if (!Array.isArray(todos)) return [];
       const entries: PlanEntry[] = [];

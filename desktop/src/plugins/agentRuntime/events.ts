@@ -64,6 +64,8 @@ export type SessionEvent =
       readonly inputFallback?: string | null;
       /** Existing top-level tool cards now represented inside this tool. */
       readonly absorbedToolCallIds?: readonly string[];
+      /** 与工具结果一起提交，避免信息流和任务快照出现两个版本。 */
+      readonly taskChange?: TaskChange;
       readonly rawOutput?: unknown;
       readonly content?: unknown;
       readonly _meta?: Readonly<Record<string, unknown>>;
