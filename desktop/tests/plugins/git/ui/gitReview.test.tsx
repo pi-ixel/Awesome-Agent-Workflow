@@ -1,3 +1,4 @@
+import {fireEvent} from "@testing-library/react";
 import type {
   GitChange,
   GitDiff,
@@ -78,13 +79,13 @@ describe("ZCode 风格 Git 审查", () => {
         <GitPanel git={fixture.git} project="D:/repo" />
       </StrictMode>,
     );
-    // 模型 a：diff 默认收起——两行文件头在，差异体不挂载（缓存仍预取）
+    // 模型 a：diff 默认收起——两行文件头在，差异体不挂载（展开才读差异）
     await waitFor(() =>
       expect(
         screen.getAllByRole("button", { name: /展开 (src\/a\.txt|b\.txt)/ }),
       ).toHaveLength(2),
     );
-    expect(panelService.gitDiff).toHaveBeenCalledTimes(2);
+    expect(panelService.gitDiff).toHaveBeenCalledTimes(0);
     expect(
       screen.queryByRole("option", { name: "上一轮" }),
     ).not.toBeInTheDocument();
@@ -102,7 +103,7 @@ describe("ZCode 风格 Git 审查", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Unversioned Files" }),
     );
-    expect(panelService.gitDiff).toHaveBeenCalledTimes(2);
+    expect(panelService.gitDiff).toHaveBeenCalledTimes(1);
     const file = screen.getByRole("button", { name: "定位 b.txt" });
     expect(file).toHaveClass("text-danger-ink");
     expect(file).not.toHaveTextContent(/[+−]\d/);
@@ -134,7 +135,7 @@ describe("ZCode 风格 Git 审查", () => {
       <Panel project="D:/repo" tab={undefined} visible openPath={vi.fn()} />,
     );
     await screen.findByRole("button", { name: "Unversioned Files" });
-    await waitFor(() => expect(panelService.gitDiff).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(panelService.gitDiff).toHaveBeenCalledTimes(0));
     for (let i = 0; i < 2; i++) {
       act(() => fixture.review.navigation.open("D:/repo", "untracked"));
       expect(
@@ -143,7 +144,7 @@ describe("ZCode 风格 Git 审查", () => {
       expect(
         screen.getByRole("button", { name: "定位 b.txt" }),
       ).toBeInTheDocument();
-      expect(panelService.gitDiff).toHaveBeenCalledTimes(2);
+      expect(panelService.gitDiff).toHaveBeenCalledTimes(0);
       await userEvent.click(
         screen.getByRole("button", { name: "Unversioned Files" }),
       );
@@ -384,3 +385,19 @@ it("搁置独立页签按需读取搁置记录",async()=>{
  await screen.findByText("note");
  expect(screen.queryByLabelText("Git 文件导航")).toBeNull();
 });
+
+it("超两万行的差异只渲染可视窗口，查找直接定位末行",()=>{
+ const model=reviewModel({patch:"@@ -0,0 +1,20001 @@\n"+"+foo\n".repeat(20000)+"+last",notice:null,beforeContent:null,afterContent:null})
+ const view=render(<GitReviewDiff model={model}/>)
+ expect(screen.getAllByText("foo").length).toBeLessThan(150)
+ view.rerender(<GitReviewDiff model={model} query="last" match={{key:"x",row:model.rows.length-1,start:0,length:4,side:"next"}}/>)
+ expect(screen.getByText("last")).toBeInTheDocument()
+})
+
+it("少行大文件按字节分段，搜索仍展示命中段",()=>{
+ const model=reviewModel({patch:"@@ -0,0 +1,3 @@\n+"+"a".repeat(1100000)+"\n+"+"b".repeat(1100000)+"\n+tail",beforeContent:null,afterContent:null,notice:null})
+ render(<GitReviewDiff model={model}/>)
+ expect(screen.queryByText("tail")).toBeNull()
+ fireEvent.click(screen.getByText(/下一段/))
+ expect(screen.getByText("tail")).toBeInTheDocument()
+})

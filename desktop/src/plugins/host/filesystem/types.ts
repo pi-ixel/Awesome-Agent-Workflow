@@ -177,6 +177,7 @@ export interface GitSelection {
 }
 export type GitAction =
   | {kind:"pushUrl";remote:string;url:string}
+  | {kind:"assistWorkspace";release?:string}
   | {kind:"cloneStatus";job:string;cancel:boolean}
   | {kind:"cloneRepo";job:string;url:string;branch:string;name:string}
   | {kind:"remoteAddress";remote:string;push:boolean;url:string;step:"list"|"add"|"remove"|"test"}

@@ -86,6 +86,8 @@ flowchart TB
   documents --> configuration
   documents --> diagnostics
   git --> host
+  git -. "UI 注册" .-> agents
+  git -. "UI 注册" .-> agentRuntime
   git --> configuration
   git --> diagnostics
   terminal --> host

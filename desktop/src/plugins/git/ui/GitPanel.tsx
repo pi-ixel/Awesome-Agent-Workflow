@@ -1,7 +1,7 @@
 import type {HistoryCommand} from "../types.ts";
 import {Disclosure} from "../../../shared/ui/Disclosure.tsx";
 import { GitHistory } from "./GitHistory.tsx";
-import { GitActions } from "./GitActions.tsx";
+import { GitActions, type GitAssist } from "./GitActions.tsx";
 import { isRemoteProjectPath,normalizePath,projectFolderPath,insidePath } from "../../../shared/panelPaths.ts";
 import { BranchList } from "./GitEntry.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
@@ -57,8 +57,9 @@ export function GitPanel({
   revealRequest,
   projectSelector,
   annotations,
-  busy,notify,
+  assist,busy,notify,
 }: {
+  assist?:GitAssist;
   busy?:(path:string)=>boolean;
   notify?:(message:string,error:boolean)=>void;
   project: string;
@@ -107,7 +108,7 @@ export function GitPanel({
           {projectSelector}
         </div>
       )}
-      {query.execute && result.data && (root || !isRemoteProjectPath(project)) && <GitActions stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={revealRequest} busy={busy} notify={notify}/>}
+      {query.execute && result.data && (root || !isRemoteProjectPath(project)) && <GitActions assist={assist} stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={revealRequest} busy={busy} notify={notify}/>}
       {!!result.log?.length&&<Disclosure summary="操作日志"><div className="max-h-32 overflow-auto p-2 text-ui-sm">{result.log.map((item,i)=><p key={i} className={item.ok?"text-ink-faint":"text-danger-ink"}>{item.command} · {item.ms} ms · {item.detail}</p>)}</div></Disclosure>}
       {result.error && (
         <p role="alert" className="p-3 text-danger-ink">
@@ -257,8 +258,9 @@ function GitReview({
   const entries = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
   useEffect(() => cache.retain(), [cache]);
   useEffect(() => {
-    cache.request(changes);
-  }, [cache, changes]);
+    const selected = expanded && changes.find(change => changeKey(change) === expanded);
+    cache.request(selected ? [selected] : []);
+  }, [cache, changes, expanded]);
   const expandedKey = expanded;
   // TanStack Virtual 自行维护测量状态，此组件不依赖 React Compiler 自动记忆化。
   // eslint-disable-next-line react-hooks/incompatible-library

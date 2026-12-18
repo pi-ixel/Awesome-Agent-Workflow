@@ -1,3 +1,4 @@
+import {gitAssistant} from "../repository/assist.ts";
 import {GitBatch} from "./GitBatch.tsx";
 import type { Context } from "cordis";
 import { createStore } from "zustand";
@@ -47,6 +48,7 @@ function readDiffTab(tab: PanelTab | undefined) {
 export function gitPanels(
   git: GitService,
   activity?: ReadonlySnapshot<{
+    readonly assist?:ReturnType<typeof gitAssistant>;
     readonly busy?: (path:string)=>boolean;
     readonly watch?: ProjectWorkspace["subscribeWorkspaceActivity"];
     readonly scope?: ToolProjectSource;
@@ -78,6 +80,7 @@ export function gitPanels(
           activity,
           (state) => state?.annotationEditor,
         );
+        const assist=useRegisteredSnapshot(activity,state=>state?.assist);
         const busy=useRegisteredSnapshot(activity,state=>state?.busy);
         const selection = useToolProject(project, scope);
         const target = selection.project ?? project;
@@ -88,7 +91,7 @@ export function gitPanels(
         return (
           <GitPanel
             project={target}
-            busy={busy}
+            assist={assist} busy={busy}
             notify={notify}
             git={git}
             reveal={reveal}
@@ -149,13 +152,14 @@ export function gitPanels(
 }
 
 export const name = "git-workbench";
-export const inject = ["git", "workbench"];
+export const inject = ["git", "workbench","agents","agentRuntime","host"];
 
 export function apply(ctx: Context): void {
   const { git, workbench } = ctx;
   const review = createGitReviewNavigation(workbench);
   ctx.effect(() => () => review.dispose(), "git:review-navigation");
   const activity = createStore<{
+    assist?:ReturnType<typeof gitAssistant>;
     busy?: (path:string)=>boolean;
     watch?: ProjectWorkspace["subscribeWorkspaceActivity"];
     scope?: ToolProjectSource;
@@ -226,6 +230,7 @@ export function apply(ctx: Context): void {
       const { subscribeWorkspaceActivity } = scoped.project.projects;
       scoped.effect(() => {
         activity.setState({
+          assist:gitAssistant(scoped,()=>scoped.project.projects.workspace.getState().toolPaths),
           busy:path=>scoped.project.sessions.busySessionIds(undefined,path).size>0,
           watch: subscribeWorkspaceActivity,
           scope: scoped.project.projects.workspace,

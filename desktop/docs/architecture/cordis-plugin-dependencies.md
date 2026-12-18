@@ -4,7 +4,7 @@
 
 - 箭头指向被依赖或被注册的服务，不表示启动顺序或事件流向。
 - 实线表示必需服务依赖。虚线标签区分启动注入、可选业务接入、UI 注册、界面调用、界面订阅、安装退出调用、关闭参与者注册和导航检查注册。
-- 全图共 **148 条唯一关系**，包括 84 条必需服务依赖，以及 64 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
+- 全图共 **150 条唯一关系**，包括 84 条必需服务依赖，以及 66 条启动注入、可选业务接入、UI 注册、界面调用与订阅、安装退出和关闭相关关系。
 - 同一对插件间的不同关系保留为独立边，例如 updates → workbench 的 UI 注册和安装退出调用。
 - UI 和关闭参与者由子模块/装配层注册，不将其变为业务核心的强制依赖。documents → project 的关闭注册与 project → documents 的可选上下文接入，不代表核心服务循环注入。
 - 公共基础依赖逐条绘制，不合并节点、不省略公共连线。通过中间插件形成的间接依赖不新增为直接边。
@@ -99,6 +99,8 @@ flowchart TB
   documents --> configuration
   documents --> diagnostics
   git --> host
+  git -. "UI 注册" .-> agents
+  git -. "UI 注册" .-> agentRuntime
   git --> configuration
   git --> diagnostics
   terminal --> host
@@ -229,7 +231,7 @@ flowchart TB
 | documents      | host、configuration、diagnostics                                                                                                                                                 | git、project（订阅工作区活动、读写批注草稿、从批注打开或新建会话）                                                       | workbench（文件视图及入口）                                             | workbench（登记路径解析、退出检查与收尾、未保存导航检查），project（登记项目关闭处理） |
 | office         | host                                                                                                                                                                             | project（批注写入会话输入框）                                                                                            | workbench（演示文稿）                                                   | —                                                                                      |
 | trace          | host                                                                                                                                                                             | project（绑定当前会话与轮末通知）                                                                                        | workbench（轨迹面板）                                                   |                                                                                        |
-| git            | host、configuration、diagnostics                                                                                                                                                 | project（订阅工作区活动）                                                                                                | workbench（审查视图及入口）                                             | —                                                                                      |
+| git            | host、configuration、diagnostics                                                                                                                                                 | project（订阅工作区活动）                                                                                                | workbench（审查视图及入口）、agents、agentRuntime（独立建议）                                             | —                                                                                      |
 | terminal       | host、configuration、diagnostics                                                                                                                                                 | —                                                                                                                        | workbench（底部面板及入口）                                             | workbench（登记退出检查与收尾），project（登记项目关闭处理）                           |
 | workflow       | host（acpProcess tracker 进程面、workflowEngine 引擎 IPC）、project（收养和打开节点会话、工作区状态、会话活动感知）、agents（节点 Agent 身份与配置）、configuration、diagnostics | —                                                                                                                        | workbench（右栏面板和入口）                                             | —                                                                                      |
 | skills         | host、agents、configuration、diagnostics                                                                                                                                         | project（技能页读取项目目录）、mcp（插件管理显示 MCP 页）、optimization（能力优化入口）、marketplace（显示企业市场入口） | workbench（插件管理、恢复默认设置）                                     | —                                                                                      |

@@ -10,7 +10,9 @@ import { GitActions } from "../../../../src/plugins/git/ui/GitActions.tsx";
 import type { GitAction } from "../../../../src/plugins/host/types.ts";
 
 afterEach(cleanup);
-function setup() {
+function setup(
+  assist?: (prompt: string, signal: AbortSignal) => Promise<string>,
+) {
   const execute = vi.fn((a: GitAction) =>
     Promise.resolve({
       text: a.kind === "remotes" ? "origin" : "@@ -1 +1 @@\n-old\n+new\n",
@@ -28,6 +30,7 @@ function setup() {
   };
   render(
     <GitActions
+      assist={assist}
       query={query}
       project="D:/repo"
       busy={() => true}
@@ -425,4 +428,86 @@ it("分别查看 Fetch、Push 地址和测试连接，删除需确认", async ()
   });
   fireEvent.click(screen.getByText("移除拉取地址"));
   expect(screen.getByText("确认执行")).toBeVisible();
+});
+
+it("主动生成只发送勾选行，改选后标记过期", async () => {
+  const assist = vi.fn(() => Promise.resolve("fix: 删除旧值"));
+  setup(assist);
+  for (const name of ["提交", "信任此项目并继续", "M · a.ts", "预览所选变更"])
+    fireEvent.click(screen.getByText(name));
+  fireEvent.click(await screen.findByText("+new"));
+  expect(assist).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("生成提交信息"));
+  await screen.findByDisplayValue("fix: 删除旧值");
+  expect(assist).toHaveBeenCalledWith(
+    expect.stringContaining("-old"),
+    expect.any(AbortSignal),
+  );
+  expect(assist).not.toHaveBeenCalledWith(
+    expect.stringContaining("+new"),
+    expect.anything(),
+  );
+  fireEvent.click(screen.getByText("+new"));
+  expect(screen.getByText(/提交信息已过期/)).toBeTruthy();
+});
+it("冲突建议可拒绝，整文件接受后可撤销", async () => {
+  const execute = vi.fn((a: GitAction) =>
+    Promise.resolve({
+      head: "",
+      remoteOid: "",
+      token: "v1",
+      text:
+        a.kind === "conflict"
+          ? JSON.stringify({
+              left: "before\nlocal\n",
+              right: "before\nother\n",
+              current:
+                "before\n<<<<<<< HEAD\nlocal\n=======\nother\n>>>>>>> topic\n",
+            })
+          : "已标记解决",
+    }),
+  );
+  const query = {
+    execute,
+    isTrusted: () => true,
+    getSnapshot: () => ({ loading: false }),
+    invalidate: vi.fn(),
+    refresh: () => Promise.resolve(),
+    subscribe: () => () => {},
+  };
+  render(
+    <GitActions
+      assist={() => Promise.resolve("建议结果")}
+      query={query}
+      project="D:/repo"
+      busy={() => false}
+      data={{
+        repoRoot: "D:/repo",
+        branch: "main",
+        operation: "merge",
+        watchPaths: [],
+        changes: [
+          { source: "conflict", status: "UU", path: "a.ts", oldPath: null },
+        ],
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByText("解决冲突"));
+
+  const result = await screen.findByLabelText<HTMLTextAreaElement>("合并结果");
+  await screen.findByText("接受右侧");
+  const original = result.value;
+  fireEvent.click(await screen.findByText("建议当前冲突"));
+  fireEvent.click(await screen.findByText("拒绝建议"));
+  expect(result.value).toBe(original);
+  fireEvent.click(screen.getByText("建议当前冲突"));
+  fireEvent.click(await screen.findByText("接受建议"));
+  expect(result.value).toBe("before\n建议结果\n");
+  fireEvent.click(screen.getByText("撤销"));
+  fireEvent.click(screen.getByText("建议整文件"));
+  fireEvent.click(await screen.findByText("接受建议"));
+  expect(result.value).toBe("建议结果");
+  fireEvent.click(screen.getByText("撤销"));
+  expect(result.value).toBe(original);
+  expect(execute.mock.calls.every(([a]) => a.kind === "conflict")).toBe(true);
 });

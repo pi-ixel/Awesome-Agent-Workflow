@@ -361,7 +361,7 @@
   "plugins/git/ui/GitBatch.tsx": {"definitions":{"布局与操纵":["GitBatch"]},"targets":[]},
   "plugins/git/ui/GitActions.tsx": {
     "definitions": {
-      "布局与操纵": ["GitActions"],
+      "布局与操纵": ["GitActions", "Suggest"],
       "命令按钮": ["GitActions/action"],
       "编辑输入": ["GitActions/input"]
     },
@@ -383,7 +383,7 @@
   },
   "plugins/git/ui/GitReviewDiff.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GitReviewDiff", "GitReviewDiff/cell"]
+      "内容与专用绘制": ["GitReviewDiff", "GitReviewDiff/cell", "GitReviewDiff/spacer"]
     },
     "targets": []
   },

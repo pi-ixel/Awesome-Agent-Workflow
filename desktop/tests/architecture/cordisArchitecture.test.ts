@@ -609,6 +609,10 @@ it("keeps plugin names and dependency relations aligned with their production ow
   for (const owner of uiOwners) {
     weak.push(`${owner} -. "UI 注册" .-> workbench`);
   }
+  for(const target of ["agents","agentRuntime"]){
+    expect(read("src/plugins/git/ui/workbench.tsx")).toMatch(new RegExp('inject\\s*=\\s*\\[[^\\]]*"'+target+'"'))
+    weak.push(`git -. "UI 注册" .-> ${target}`)
+  }
   const edges = diagram
     .split(/\r?\n/)
     .map((line) => line.trim())

@@ -40,6 +40,7 @@ export interface ReviewRow extends PatchRow {
   hidden?: boolean;
 }
 export interface ReviewModel {
+  chunked?:boolean;
   rows: ReviewRow[];
   full: boolean;
 }
@@ -49,7 +50,8 @@ const linesOf = (text: string): string[] =>
 /** 用 Git patch 的行号补齐未修改区域；若文件在两次读取之间变动，退回原始 patch。 */
 export function reviewModel(diff: GitDiff): ReviewModel {
   const patchRows = parsePatch(diff.patch);
-  const fallback = { rows: patchRows, full: false };
+  const chunked=diff.patch.length>699050&&new TextEncoder().encode(diff.patch).length>2097152;
+  const fallback = { rows: patchRows, full: false,chunked };
   if (diff.beforeContent == null || diff.afterContent == null || diff.notice)
     return fallback;
   const before = linesOf(diff.beforeContent),
@@ -86,7 +88,7 @@ export function reviewModel(diff: GitDiff): ReviewModel {
   }
   if (!appendContext(before.length - old + 1) || next !== after.length + 1)
     return fallback;
-  return { rows, full: true };
+  return { rows, full: true,chunked };
 }
 
 export interface ReviewMatch {

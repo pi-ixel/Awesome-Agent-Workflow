@@ -128,3 +128,17 @@ describe("Git Diff 有界队列", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 });
+
+it("同时挂载的两个审查面板共享预算，回收另一面板的非活动文件",async()=>{
+ const read=()=>Promise.resolve({patch:"x".repeat(1000),notice:null})
+ const a=createGitDiffCache(read,{},4500),b=createGitDiffCache(read,{},4500)
+ const stopA=a.retain(),stopB=b.retain()
+ try{
+ a.request([change(0)])
+ await vi.waitFor(()=>expect(a.getSnapshot()[changeKey(change(0))]?.data).toBeDefined())
+ a.request([])
+ b.request([change(1)])
+ await vi.waitFor(()=>expect(b.getSnapshot()[changeKey(change(1))]?.data).toBeDefined())
+ expect(Object.keys(a.getSnapshot())).toHaveLength(0)
+ }finally{stopA();stopB()}
+})

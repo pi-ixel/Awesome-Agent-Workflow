@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useMemo,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { ReviewMatch, ReviewModel } from "../review/review.ts";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { WrapTextIcon } from "../../../shared/ui/icons.tsx";
@@ -36,8 +43,81 @@ export function GitReviewDiff({
   annotations?: DiffAnnotationBinding<AnnotationDraftTarget>;
   location?: DiffLineRange;
 }) {
-  const [hasWrap, setWrap] = useState(true);
+  const large = model.rows.length > 20000;
+  const [hasWrap, setWrap] = useState(!large);
+  const virtual = large && !hasWrap;
+  const viewport = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(0);
+  const pairs = useMemo(() => {
+    if (!virtual) return [];
+    const rows = model.rows,
+      result: Array<[number | undefined, number | undefined]> = [];
+    for (let i = 0; i < rows.length;) {
+      if (rows[i]?.kind !== "del" && rows[i]?.kind !== "add") {
+        result.push([i, i]);
+        i++;
+        continue;
+      }
+      const start = i;
+      while (rows[i]?.kind === "del") i++;
+      const next = i;
+      while (rows[i]?.kind === "add") i++;
+      for (let n = 0; n < Math.max(next - start, i - next); n++)
+        result.push([
+          start + n < next ? start + n : undefined,
+          next + n < i ? next + n : undefined,
+        ]);
+    }
+    return result;
+  }, [model, virtual]);
+  const targetIndex = useMemo(
+    () =>
+      pairs.findIndex((pair) =>
+        pair.some(
+          (i) =>
+            i !== undefined &&
+            (match
+              ? i === match.row
+              : location &&
+                includesDiffLine(
+                  location,
+                  location.side,
+                  location.side === "old"
+                    ? (model.rows[i]?.old ?? null)
+                    : (model.rows[i]?.next ?? null),
+                )),
+        ),
+      ),
+    [pairs, location, match, model],
+  );
+  useLayoutEffect(() => {
+    if (!virtual || !viewport.current) return;
+    const next = Math.max(0, targetIndex - 8);
+    viewport.current.scrollTop = next * 28;
+    setTop(next);
+  }, [virtual, targetIndex, navigation, model]);
+  const fromRow = Math.max(0, top - 12),
+    toRow = Math.min(pairs.length, top + 60);
+
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const pages = useMemo(() => {
+    const result = [0],
+      encoder = new TextEncoder();
+    let bytes = 0;
+    if (!virtual)
+      model.rows.forEach((row, i) => {
+        const size = model.chunked ? encoder.encode(row.text).length + 1 : 0;
+        if (
+          i > result[result.length - 1]! &&
+          (i - result[result.length - 1]! >= 1000 || bytes + size > 2097152)
+        ) {
+          result.push(i);
+          bytes = 0;
+        }
+        bytes += size;
+      });
+    return result;
+  }, [model, virtual]);
   const [page, setPage] = useState(() => {
     if (!location) return 0;
     const row = model.rows.findIndex((row) =>
@@ -47,7 +127,7 @@ export function GitReviewDiff({
         location.side === "old" ? row.old : row.next,
       ),
     );
-    return Math.floor(Math.max(0, row) / 1000) * 1000;
+    return Math.max(0, row);
   });
   const ref = useRef<HTMLDivElement>(null);
   const annotation = useDiffAnnotation(ref, annotations);
@@ -114,7 +194,11 @@ export function GitReviewDiff({
     appliedOffsets.current[opposite] = target.scrollLeft;
   };
   const needle = query.trim().toLocaleLowerCase();
-  const pageStart = match ? Math.floor(match.row / 1000) * 1000 : page;
+  let pageNumber = pages.length - 1;
+  while (pageNumber > 0 && pages[pageNumber]! > (match?.row ?? page))
+    pageNumber--;
+  const pageStart = pages[pageNumber] ?? 0;
+  const pageEnd = pages[pageNumber + 1] ?? model.rows.length;
   useEffect(() => {
     const target = match
       ? ref.current?.querySelector<HTMLElement>('[data-current-hit="true"]')
@@ -136,16 +220,21 @@ export function GitReviewDiff({
     displayed[0].push(old);
     displayed[1].push(next);
   };
-  for (let i = pageStart; i < Math.min(rows.length, pageStart + 1000); i++) {
-    const row = rows[i];
+  const spacer = (key: string, count: number) => (
+    <div key={key} style={{ height: count * 28 }} />
+  );
+  if (virtual) pushPair(spacer("top", fromRow), spacer("top", fromRow));
+  for (
+    let i = virtual ? fromRow : pageStart;
+    i < (virtual ? toRow : pageEnd);
+    i++
+  ) {
+    const pair = virtual ? pairs[i] : undefined;
+    const row = rows[pair?.[0] ?? pair?.[1] ?? i];
     if (!row) continue;
-    if (row.hidden && !needle && !location && !expanded.has(i)) {
+    if (!virtual && row.hidden && !needle && !location && !expanded.has(i)) {
       const start = i;
-      while (
-        i + 1 < Math.min(rows.length, pageStart + 1000) &&
-        rows[i + 1]?.hidden &&
-        !expanded.has(i + 1)
-      )
+      while (i + 1 < pageEnd && rows[i + 1]?.hidden && !expanded.has(i + 1))
         i++;
       const end = i;
       const contextButton = (
@@ -212,6 +301,7 @@ export function GitReviewDiff({
       return (
         <div
           key={`row-${displayed[side === "old" ? 0 : 1].length}`}
+          style={virtual ? { height: 28 } : undefined}
           className={`flex min-w-0 ${appearance.row}`}
         >
           {/* 固定行号覆盖行首，因此也绘制增删状态条。 */}
@@ -241,26 +331,24 @@ export function GitReviewDiff({
       );
     };
     // 相邻删除/新增块逐行配对，较短的一侧留空；查找仍保留原始行索引。
-    if (row.kind === "del" || row.kind === "add") {
+    if (pair && row.kind !== "meta") {
+      pushPair(cell(pair[0], "old"), cell(pair[1], "next"));
+    } else if (row.kind === "del" || row.kind === "add") {
       const old: number[] = [],
         next: number[] = [];
-      while (
-        i < Math.min(rows.length, pageStart + 1000) &&
-        rows[i]?.kind === "del"
-      )
-        old.push(i++);
-      while (
-        i < Math.min(rows.length, pageStart + 1000) &&
-        rows[i]?.kind === "add"
-      )
-        next.push(i++);
+      while (i < pageEnd && rows[i]?.kind === "del") old.push(i++);
+      while (i < pageEnd && rows[i]?.kind === "add") next.push(i++);
       i--;
       for (let n = 0; n < Math.max(old.length, next.length); n++) {
         pushPair(cell(old[n], "old"), cell(next[n], "next"));
       }
     } else if (row.kind === "meta") {
       const meta = (
-        <div key={i} className="min-w-0 wrap-anywhere px-3 text-ink-soft">
+        <div
+          key={i}
+          style={virtual ? { height: 28, whiteSpace: "nowrap" } : undefined}
+          className="min-w-0 wrap-anywhere px-3 text-ink-soft"
+        >
           {row.text}
         </div>
       );
@@ -269,6 +357,11 @@ export function GitReviewDiff({
       pushPair(cell(i, "old"), cell(i, "next"));
     }
   }
+  if (virtual)
+    pushPair(
+      spacer("end", pairs.length - toRow),
+      spacer("end", pairs.length - toRow),
+    );
   return (
     /* bg-base：ZCode lightweight-diff-preview 根容器 bg-background（desktop
        等价 token）——增删 14% mix 行与 context 行合成在内容底上，不随右栏
@@ -280,6 +373,9 @@ export function GitReviewDiff({
       className={`overflow-x-auto text-ui-sm ${diffSurfaceClass}`}
     >
       <div className="flex justify-end border-b border-line px-2 py-1">
+        {(large || model.chunked) && (
+          <span className="mr-auto text-ink-soft">大差异已分块显示</span>
+        )}
         <ActionButton
           tone="ghost"
           size="compact"
@@ -291,57 +387,67 @@ export function GitReviewDiff({
           换行
         </ActionButton>
       </div>
-      {pageStart > 0 && !match && (
+      {!virtual && pageStart > 0 && !match && (
         <ActionButton
           tone="ghost"
           type="submit"
           className="p-2"
-          onClick={() => setPage(Math.max(0, pageStart - 1000))}
+          onClick={() => setPage(pages[pageNumber - 1] ?? 0)}
         >
           上一段
         </ActionButton>
       )}
-      <div className="grid grid-cols-2 divide-x divide-line">
-        {displayed.map((column, side) => (
-          <div
-            key={side}
-            aria-label={side === 0 ? "修改前" : "修改后"}
-            data-annotation-column
-            ref={(element) => {
-              sides.current[side] = element;
-            }}
-            onScroll={hasWrap ? undefined : () => synchronize(side)}
-            className={
-              hasWrap
-                ? "grid min-w-0 grid-rows-subgrid"
-                : "min-w-0 overflow-x-auto"
-            }
-            style={
-              hasWrap
-                ? {
-                    gridColumn: side + 1,
-                    gridRow: `1 / span ${Math.max(1, column.length)}`,
-                  }
-                : undefined
-            }
-          >
+      <div
+        ref={viewport}
+        onScroll={
+          virtual
+            ? (e) => setTop(Math.floor(e.currentTarget.scrollTop / 28))
+            : undefined
+        }
+        className={virtual ? "max-h-[65vh] overflow-y-auto" : undefined}
+      >
+        <div className="grid grid-cols-2 divide-x divide-line">
+          {displayed.map((column, side) => (
             <div
+              key={side}
+              aria-label={side === 0 ? "修改前" : "修改后"}
+              data-annotation-column
               ref={(element) => {
-                contents.current[side] = element;
+                sides.current[side] = element;
               }}
-              className={hasWrap ? "contents" : "w-max min-w-full"}
+              onScroll={hasWrap ? undefined : () => synchronize(side)}
+              className={
+                hasWrap
+                  ? "grid min-w-0 grid-rows-subgrid"
+                  : "min-w-0 overflow-x-auto"
+              }
+              style={
+                hasWrap
+                  ? {
+                      gridColumn: side + 1,
+                      gridRow: `1 / span ${Math.max(1, column.length)}`,
+                    }
+                  : undefined
+              }
             >
-              {column}
+              <div
+                ref={(element) => {
+                  contents.current[side] = element;
+                }}
+                className={hasWrap ? "contents" : "w-max min-w-full"}
+              >
+                {column}
+              </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
-      {pageStart + 1000 < rows.length && !match && (
+      {!virtual && pageEnd < rows.length && !match && (
         <ActionButton
           tone="ghost"
           type="submit"
           className="p-2"
-          onClick={() => setPage(pageStart + 1000)}
+          onClick={() => setPage(pageEnd)}
         >
           下一段（共 {rows.length} 行）
         </ActionButton>

@@ -21,6 +21,9 @@ pub enum Action {
         remote: String,
         url: String,
     },
+    AssistWorkspace {
+        release: Option<String>,
+    },
     CloneStatus {
         job: String,
         cancel: bool,
@@ -289,6 +292,26 @@ async fn lock(root: &Path) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
 }
 #[tauri::command]
 pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, String> {
+    if let Action::AssistWorkspace { release } = action {
+        static DIRS: std::sync::LazyLock<
+            std::sync::Mutex<std::collections::HashMap<String, tempfile::TempDir>>,
+        > = std::sync::LazyLock::new(Default::default);
+        let mut dirs = DIRS.lock().map_err(|_| "无法访问临时目录")?;
+        if let Some(token) = release {
+            let dir = dirs.remove(&token).ok_or("临时目录已失效")?;
+            drop(dirs);
+            dir.close().map_err(|e| e.to_string())?;
+            return Ok(reply(""));
+        }
+        if dirs.len() >= 16 {
+            return Err("请等待其他辅助任务完成".into());
+        }
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let mut result = reply(dir.path().to_string_lossy());
+        result.token = uuid::Uuid::new_v4().to_string();
+        dirs.insert(result.token.clone(), dir);
+        return Ok(result);
+    }
     if let Action::CloneStatus { job, cancel } = action {
         return cloning::status(&project, job, cancel).await;
     }
@@ -334,7 +357,7 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
     let _guard = lock(&root).await?;
     use Action::*;
     match action {
-        CloneStatus { .. } | CloneRepo { .. } | Init => unreachable!(),
+        AssistWorkspace { .. } | CloneStatus { .. } | CloneRepo { .. } | Init => unreachable!(),
         WorktreeInfo { path, size } => return trees::info(&root, &path, size).await,
         WorktreeSetup {
             path,

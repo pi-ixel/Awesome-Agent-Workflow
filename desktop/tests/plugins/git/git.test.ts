@@ -183,3 +183,14 @@ it("revokes optional Git review queries and panels on unload and publishes the n
     else localStorage.setItem(key, previous);
   }
 });
+
+it("同快照并发读取合并，跨工作树和后续刷新独立读取",async()=>{
+ const diff=vi.fn(()=>Promise.resolve({patch:"",notice:null,beforeContent:null,afterContent:null}))
+ const git=createGitService({status:vi.fn(),watch:vi.fn(),diff},{getItem:()=>null,setItem:()=>{}})
+ const file={path:"a",source:"unstaged" as const,status:"M",oldPath:null}
+ await Promise.all([git.diff("D:/one",file),git.diff("D:/one",file),git.diff("D:/two",file)])
+ expect(diff).toHaveBeenCalledTimes(2)
+ await git.diff("D:/one",file)
+ expect(diff).toHaveBeenCalledTimes(3)
+ git.dispose()
+})

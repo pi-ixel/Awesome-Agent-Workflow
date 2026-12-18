@@ -827,3 +827,30 @@ async fn remote_addresses_test_connection_add_and_remove_exact_value() {
     );
     assert!(act(p, call("remove", p.to_str().unwrap())).await.is_err());
 }
+
+#[tokio::test]
+async fn assistant_uses_disposable_empty_directory() {
+    let handle = panel_git_action(String::new(), AssistWorkspace { release: None })
+        .await
+        .unwrap();
+    let dir = std::path::PathBuf::from(&handle.text);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    assert!(panel_git_action(
+        String::new(),
+        AssistWorkspace {
+            release: Some(handle.text)
+        }
+    )
+    .await
+    .is_err());
+    assert!(dir.exists());
+    panel_git_action(
+        String::new(),
+        AssistWorkspace {
+            release: Some(handle.token),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!dir.exists());
+}

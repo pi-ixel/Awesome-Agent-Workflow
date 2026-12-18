@@ -1,3 +1,7 @@
+import { GitEntry } from "../../src/plugins/git/ui/GitEntry.tsx";
+import { useState } from "react";
+import { GitReviewDiff } from "../../src/plugins/git/ui/GitReviewDiff.tsx";
+import { reviewModel } from "../../src/plugins/git/review/review.ts";
 import { WorktreePicker } from "../../src/plugins/project/ui/WorktreePicker.tsx";
 import { CloneProject } from "../../src/plugins/project/ui/CloneProject.tsx";
 import { formatRemoteProjectPath } from "../../src/shared/panelPaths.ts";
@@ -73,6 +77,40 @@ export function GitNavigationFixture({
 }: {
   unified?: boolean;
 }) {
+  const [visible, show] = useState(false);
+  if (new URLSearchParams(location.search).has("git-cache"))
+    return (
+      <>
+        <GitEntry
+          query={{
+            ...query,
+            branches: () =>
+              Promise.resolve([
+                { name: "main", current: true, remote: false, upstream: null },
+              ]),
+          }}
+          open={() => show(!visible)}
+          openBranches={() => show(true)}
+        >
+          缓存仓库
+        </GitEntry>
+        {visible && <GitPanel git={git} project={project} />}
+      </>
+    );
+  if (new URLSearchParams(location.search).has("large-diff"))
+    return (
+      <GitReviewDiff
+        model={reviewModel({
+          patch:
+            "@@ -0,0 +1,25001 @@\n" +
+            "+测试数据".padEnd(100, "x").concat("\n").repeat(25000) +
+            "+最后一行",
+          beforeContent: null,
+          afterContent: null,
+          notice: null,
+        })}
+      />
+    );
   if (new URLSearchParams(location.search).has("trees"))
     return (
       <section aria-label="项目 Git 操作" className="max-w-full w-80">

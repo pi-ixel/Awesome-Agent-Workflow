@@ -2,6 +2,15 @@ import type { GitChange, GitDiff } from "../../host/types.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { changeKey, reviewModel, type ReviewModel } from "../review/review.ts";
 
+// Only mounted views participate. React may discard a render before retain().
+interface CacheOwner {
+  bytes(): number;
+  evictable(): Array<{ key: string; cost: number; used: number }>;
+  evict(key: string): void;
+}
+const mounted = new Set<CacheOwner>();
+let clock = 0;
+
 export interface DiffEntry {
   data?: GitDiff;
   model?: ReviewModel;
@@ -51,6 +60,24 @@ export function createGitDiffCache(
     snapshot = { ...snapshot, [key]: value };
     listeners.forEach((listener) => listener());
   };
+  const used = new Map<string, number>();
+  const owner: CacheOwner = {
+    bytes: () => bytes,
+    evictable: () =>
+      [...sizes]
+        .filter(([key]) => !wanted.has(key) && !pending.has(key))
+        .map(([key, cost]) => ({ key, cost, used: used.get(key) ?? 0 })),
+    evict(key) {
+      bytes -= sizes.get(key) ?? 0;
+      sizes.delete(key);
+      used.delete(key);
+      validated.delete(key);
+      const remaining = { ...snapshot };
+      delete remaining[key];
+      snapshot = remaining;
+      listeners.forEach((listener) => listener());
+    },
+  };
   const pump = (): void => {
     while (!disposed && running < 4 && queue.length) {
       const change = queue.shift();
@@ -79,20 +106,21 @@ export function createGitDiffCache(
               if (text.charCodeAt(i) === 10) estimatedRows++;
           }
           const incoming = textSize * 2 + estimatedRows * 128;
-          // Evict the least recently requested inactive entries first. Never
-          // discard a visible diff or a file participating in a search.
-          const fits = () => bytes - (sizes.get(key) ?? 0) + incoming <= budget;
+          const peers = owners ? [...mounted] : [owner];
+          let total = peers.reduce((sum, peer) => sum + peer.bytes(), 0);
+          const fits = () => total - (sizes.get(key) ?? 0) + incoming <= budget;
           if (!fits() && incoming <= budget) {
-            const remaining = { ...snapshot };
-            for (const [old, cost] of sizes) {
-              if (old === key || wanted.has(old) || pending.has(old)) continue;
-              delete remaining[old];
-              sizes.delete(old);
-              validated.delete(old);
-              bytes -= cost;
+            const candidates = peers
+              .flatMap((peer) =>
+                peer.evictable().map((entry) => ({ ...entry, peer })),
+              )
+              .filter((entry) => entry.peer !== owner || entry.key !== key)
+              .sort((a, b) => a.used - b.used || b.cost - a.cost);
+            for (const entry of candidates) {
+              entry.peer.evict(entry.key);
+              total -= entry.cost;
               if (fits()) break;
             }
-            snapshot = remaining;
           }
           if (!fits()) {
             validated.add(key);
@@ -140,9 +168,11 @@ export function createGitDiffCache(
     },
     retain() {
       owners++;
+      mounted.add(owner);
       // React StrictMode 会同步重放 setup/cleanup；真正卸载后才终止缓存。
       return () => {
         owners--;
+        if (!owners) mounted.delete(owner);
         queueMicrotask(() => {
           if (owners === 0) {
             disposed = true;
@@ -155,11 +185,7 @@ export function createGitDiffCache(
     request(changes: readonly GitChange[]) {
       wanted = new Set(changes.map(changeKey));
       for (const key of wanted) {
-        const cost = sizes.get(key);
-        if (cost !== undefined) {
-          sizes.delete(key);
-          sizes.set(key, cost);
-        }
+        used.set(key, ++clock);
       }
       queue = changes.filter(
         (change) =>
@@ -168,6 +194,7 @@ export function createGitDiffCache(
       pump();
     },
     dispose() {
+      mounted.delete(owner);
       disposed = true;
       queue = [];
       listeners.clear();
