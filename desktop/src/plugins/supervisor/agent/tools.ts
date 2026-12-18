@@ -9,6 +9,7 @@ import type { FollowUpEngine, FollowUpPatch } from "../followUps/engine.ts";
 import { toReference, type Consultant } from "../sessions/consult.ts";
 import { toArranged, type SessionFinder } from "../sessions/finder.ts";
 import {
+  checklistOf,
   groupOf,
   planText,
   sameProject,
@@ -18,6 +19,7 @@ import {
   type FollowUp,
   type FollowUpStore,
   type Reference,
+  type Source,
 } from "../followUps/state.ts";
 import type { createSessionTools } from "./sessionTools.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
@@ -126,10 +128,23 @@ export function createFollowUpTools(deps: {
       `状态：${statusText(item)}`,
       `目标：${item.goal || "（未写）"}`,
       `完成标准：${item.criteria || "（未写）"}`,
+      ...checklistOf(item).flatMap(({ criterion, check }) =>
+        check
+          ? [
+              `核对「${criterion}」：${check.isMet ? "做到了" : "还没做到"}；${check.evidence}`,
+            ]
+          : [],
+      ),
       `项目：${projectName(item.project)}`,
       `安排：${planText(item)}`,
       `安排理由：${item.reason || "（无）"}`,
-      `依据：${item.basis || "（未写）"}`,
+      ...(item.sources?.length
+        ? item.sources.map(
+            ({ title, said, isOwn }) =>
+              `依据（${isOwn ? "你和用户的对话" : "会话"}「${title}」）：${said}`,
+          )
+        : ["依据：（未写）"]),
+      ...(item.unsure ? [`拿不准：${item.unsure}`] : []),
       ...(item.references ?? []).map(
         ({ session, question, answer }) =>
           `参考（来自「${session.title}」）：问：${question}；答：${answer}`,
@@ -201,6 +216,34 @@ export function createFollowUpTools(deps: {
       "",
       `这是它当时知道的情况，不一定还对。要带给执行的会话时，把提问 ID ${asked.id} 写进 references，不用抄进 goal。`,
     ].join("\n");
+  }
+
+  /** 依据：读过的会话按 ID 找到名称，标明是不是自己的对话。 */
+  async function sourcesOf(value: unknown): Promise<readonly Source[]> {
+    if (!Array.isArray(value)) return [];
+    const sources: Source[] = [];
+    for (const entry of value) {
+      const record =
+        typeof entry === "object" && entry !== null
+          ? (entry as Readonly<Record<string, unknown>>)
+          : {};
+      const sessionId = text(record.sessionId);
+      const said = text(record.said);
+      if (!sessionId || !said)
+        throw new Error("sources 每一项都要有 sessionId 和 said");
+      const found = await finder.get(sessionId);
+      if (!found)
+        throw new Error(
+          `没有找到会话 ${sessionId}，请用 session_find 重新查找`,
+        );
+      if (!sources.some(({ title }) => title === found.title))
+        sources.push({
+          title: found.title,
+          said,
+          ...(found.isOwn ? { isOwn: true } : {}),
+        });
+    }
+    return sources;
   }
 
   function referencesOf(value: unknown): readonly Reference[] {
@@ -278,9 +321,12 @@ export function createFollowUpTools(deps: {
           throw new Error(
             `「${arrangement.title}」属于项目「${projectName(arrangement.workspacePath)}」，不能用来做别的项目的事`,
           );
-        const basis = text(args.basis);
-        if (!basis)
-          throw new Error("请写 basis：依据了哪几个会话，各自提供了什么");
+        const sources = await sourcesOf(args.sources);
+        const unsure = text(args.unsure);
+        if (!sources.length && !unsure)
+          throw new Error(
+            "请写 sources：读过哪几个会话，各自说明了什么；一个相关的会话都没找到时，在 unsure 里写明",
+          );
         const references = referencesOf(args.references);
         const request = text(args.request);
         const id = await engine.create(
@@ -293,7 +339,8 @@ export function createFollowUpTools(deps: {
             workflow,
             references,
             reason: text(args.reason),
-            basis,
+            sources,
+            unsure,
             origin: request ? `你说：${request}` : "Supervisor 建议",
             taskId,
           },
@@ -314,9 +361,11 @@ export function createFollowUpTools(deps: {
           "goal",
           "criteria",
           "reason",
-          "basis",
+          "unsure",
         ] as const)
           if (args[key] !== undefined) patch[key] = text(args[key]);
+        if (args.sources !== undefined)
+          patch.sources = await sourcesOf(args.sources);
         if (args.project !== undefined)
           patch.project = resolveProject(text(args.project), deps.projects());
         const workflow = chooseWorkflow(args.workflow);

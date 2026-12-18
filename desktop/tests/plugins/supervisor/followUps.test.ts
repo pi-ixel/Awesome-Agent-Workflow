@@ -5,7 +5,15 @@ import {
   needsYou,
   statusText,
 } from "../../../src/plugins/supervisor/followUps/state.ts";
-import { api, createHarness, ended, settle, web } from "./harness.ts";
+import { pathKey } from "../../../src/shared/panelPaths.ts";
+import {
+  api,
+  createHarness,
+  ended,
+  oldSession,
+  settle,
+  web,
+} from "./harness.ts";
 
 const traceOf = (item: {
   readonly trace: readonly { readonly text: string }[];
@@ -16,7 +24,7 @@ const traceOf = (item: {
 it("A1 Supervisor 整理出等你确认的跟进项，不新建会话，也没有派发工具", async () => {
   const test = createHarness();
   const message = await test.tools.runChatTool("follow_up_propose", {
-    basis: "读过的相关会话",
+    unsure: "没找到相关会话",
     title: "修登录页报错",
     goal: "登录页点提交时报 500",
     criteria: "登录测试通过",
@@ -41,15 +49,28 @@ it("A1 Supervisor 整理出等你确认的跟进项，不新建会话，也没�
   ).rejects.toThrow("未知工具");
 });
 
-it("A1b 用户说了直接开始也只整理，等人点开始；依据显示给人核对", async () => {
-  const test = createHarness();
+it("A1b 用户说了直接开始也只整理，等人点开始；依据分成读过的会话和拿不准的事", async () => {
+  const test = createHarness({
+    sessions: [
+      oldSession("a", { title: "修登录页" }),
+      oldSession("mine", {
+        title: "下一步规划",
+        project: pathKey("C:/data/supervisor"),
+        isSupervisor: true,
+      }),
+    ],
+  });
   const message = await test.tools.runChatTool("follow_up_propose", {
     title: "修登录页报错",
     goal: "登录页点提交时报 500",
     criteria: "登录测试通过",
     project: "web",
     request: "把登录页的报错修了，直接开始",
-    basis: "修登录页：报错出在提交接口\n还没找到：后端那边的改动",
+    sources: [
+      { sessionId: "a", said: "报错出在提交接口" },
+      { sessionId: "mine", said: "你说过先修登录" },
+    ],
+    unsure: "后端那边的改动还没找到",
     start: true,
   });
   const [item] = test.store.getState().items;
@@ -57,14 +78,20 @@ it("A1b 用户说了直接开始也只整理，等人点开始；依据显示给
   await settle();
   expect(item).toMatchObject({
     status: "proposed",
-    basis: "修登录页：报错出在提交接口\n还没找到：后端那边的改动",
+    sources: [
+      { title: "修登录页", said: "报错出在提交接口" },
+      { title: "下一步规划", said: "你说过先修登录", isOwn: true },
+    ],
+    unsure: "后端那边的改动还没找到",
   });
+  expect(item!.sources![0]).not.toHaveProperty("isOwn");
   expect(test.opened).toEqual([]);
-  expect(
-    await test.tools.runChatTool("follow_up_get", { id: item!.id }),
-  ).toContain("依据：修登录页：报错出在提交接口");
+  const view = await test.tools.runChatTool("follow_up_get", { id: item!.id });
+  expect(view).toContain("依据（会话「修登录页」）：报错出在提交接口");
+  expect(view).toContain("依据（你和用户的对话「下一步规划」）");
+  expect(view).toContain("拿不准：后端那边的改动还没找到");
 
-  // 不写依据的不收。
+  // 不写依据的不收；找不到的会话不收。
   await expect(
     test.tools.runChatTool("follow_up_propose", {
       title: "整理文档",
@@ -72,7 +99,39 @@ it("A1b 用户说了直接开始也只整理，等人点开始；依据显示给
       criteria: "",
       request: "整理文档",
     }),
-  ).rejects.toThrow("basis");
+  ).rejects.toThrow("sources");
+  await expect(
+    test.tools.runChatTool("follow_up_propose", {
+      title: "整理文档",
+      goal: "整理文档",
+      criteria: "",
+      request: "整理文档",
+      sources: [{ sessionId: "nope", said: "随便" }],
+    }),
+  ).rejects.toThrow("没有找到会话 nope");
+});
+
+it("A1c 以前写成一段文字的依据，读出来拆成会话和拿不准的事", () => {
+  const saved = JSON.stringify({
+    version: 1,
+    items: [
+      {
+        id: "f1",
+        title: "做完坦克大战",
+        status: "proposed",
+        trace: [],
+        basis:
+          "需求确认：单文件、4 关\n上次的会话：读完文档就停了\n拿不准：停下的原因",
+      },
+    ],
+  });
+  expect(createHarness({ saved }).item("f1")).toMatchObject({
+    sources: [
+      { title: "需求确认", said: "单文件、4 关" },
+      { title: "上次的会话", said: "读完文档就停了" },
+    ],
+    unsure: "停下的原因",
+  });
 });
 
 it("A2 开始后只新建一个会话，发出目标和完成标准", async () => {
@@ -138,7 +197,7 @@ it("A4 完成后进入已结束，过程从建议到结束都在", async () => {
 it("A5 没选项目时不能开始，选好后可以", async () => {
   const test = createHarness();
   const message = await test.tools.runChatTool("follow_up_propose", {
-    basis: "读过的相关会话",
+    unsure: "没找到相关会话",
     title: "整理文档",
     goal: "整理文档",
     criteria: "",

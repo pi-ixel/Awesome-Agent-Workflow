@@ -1269,6 +1269,7 @@
       ],
       "内容与专用绘制": [
         "Situation",
+        "Basis",
         "References",
         "History",
         "Trace",
@@ -1365,24 +1366,26 @@
   },
   "plugins/supervisor/ui/BriefView.tsx": {
     "definitions": {
-      "布局与操纵": ["BriefView", "Group", "ActiveRow", "DecisionRow"],
+      "布局与操纵": ["BriefView", "Group", "DecisionRow"],
       "命令按钮": ["DecisionRow/action"]
     },
     "targets": []
   },
   "plugins/supervisor/ui/FollowUpCard.tsx": {
     "definitions": {
+      "命令按钮": ["EditButton"],
       "布局与操纵": ["FollowUpCard"],
-      "内容与专用绘制": ["GroupTitle", "Line"]
+      "内容与专用绘制": ["GroupTitle"]
     },
     "targets": []
   },
   "plugins/supervisor/ui/followUpParts.tsx": {
     "definitions": {
       "命令按钮": [
+        "ActionIcon",
         "DropButton",
         "PrimaryActions",
-        "PrimaryActions/button",
+        "PrimaryActions/action",
         "PrimaryActions/handBack",
         "PrimaryActions/pause",
         "PrimaryActions/reply",
@@ -1391,8 +1394,9 @@
         "TaskLink"
       ],
       "布局与操纵": ["ProjectPicker", "ArrangementPicker"],
-      "状态与统计": ["ProjectTag", "StatusMark", "BusyNote"],
-      "内容与专用绘制": ["Criteria"]
+      "导航与列表": ["SourcesToggle", "SourceList"],
+      "状态与统计": ["ProjectTag", "StatusMark", "BusyNote", "Checklist"],
+      "内容与专用绘制": ["Unsure", "SourceGlyph"]
     },
     "targets": []
   },
@@ -2497,6 +2501,7 @@
         "ProjectGlyph",
         "PuzzleIcon",
         "RefreshIcon",
+        "ReplyIcon",
         "SearchIcon",
         "SettingsIcon",
         "ShieldAlertIcon",

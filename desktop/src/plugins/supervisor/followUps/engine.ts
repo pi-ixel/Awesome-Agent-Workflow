@@ -40,7 +40,9 @@ import {
   type FollowUpSession,
   type FollowUpStore,
   type LookReason,
+  type Check,
   type Reference,
+  type Source,
   type TraceEntry,
   type TraceKind,
 } from "./state.ts";
@@ -51,7 +53,8 @@ export interface FollowUpDraft {
   readonly criteria?: string;
   readonly project?: string | null;
   readonly reason?: string;
-  readonly basis?: string;
+  readonly sources?: readonly Source[];
+  readonly unsure?: string;
   readonly origin?: string;
   readonly taskId?: string | null;
   readonly arrangement?: ArrangedSession | null;
@@ -61,7 +64,10 @@ export interface FollowUpDraft {
 }
 
 export type FollowUpPatch = Partial<
-  Pick<FollowUp, "title" | "goal" | "criteria" | "project" | "reason" | "basis">
+  Pick<
+    FollowUp,
+    "title" | "goal" | "criteria" | "project" | "reason" | "sources" | "unsure"
+  >
 > & {
   /** 用哪个旧会话；null 改成新建，也不再用工作流。 */
   readonly arrangement?: ArrangedSession | null;
@@ -790,7 +796,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       ...(workflow ? { workflow } : {}),
       ...(draft.references?.length ? { references: draft.references } : {}),
       reason: draft.reason?.trim() ?? "",
-      ...(draft.basis?.trim() ? { basis: draft.basis.trim() } : {}),
+      ...(draft.sources?.length ? { sources: draft.sources } : {}),
+      ...(draft.unsure?.trim() ? { unsure: draft.unsure.trim() } : {}),
       origin: draft.origin?.trim() || manualOrigin,
       taskId: draft.taskId ?? null,
       status: "proposed",
@@ -812,7 +819,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     criteria: "完成标准",
     project: "项目",
     reason: "安排理由",
-    basis: "依据",
+    sources: "依据",
+    unsure: "拿不准的事",
   } as const;
 
   /** 开始之前都能改；已确认的只有人能改，改完以新内容为准。 */
@@ -839,7 +847,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         if (started) delete next.project;
         const changed = (
           Object.keys(next) as (keyof typeof fieldNames)[]
-        ).filter((key) => next[key] !== undefined && next[key] !== item[key]);
+        ).filter(
+          (key) =>
+            next[key] !== undefined &&
+            JSON.stringify(next[key]) !== JSON.stringify(item[key] ?? ""),
+        );
         const path = next.project === undefined ? item.project : next.project;
         // 换了项目，原来安排的旧会话就用不上了。
         const arranged = started
@@ -921,6 +933,30 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             Boolean(item.approved),
           ),
         ];
+      }),
+    );
+  }
+
+  /** Supervisor 看过会话后逐条核对完成标准，这次没核对的那条留着上次的；是事实，写盘失败也照样显示。 */
+  function check(id: string, checks: readonly Check[]): Promise<boolean> {
+    return followUps.record(
+      onItem(id, (item) => {
+        const merged = [
+          ...(item.checks ?? []).filter(
+            ({ criterion }) =>
+              !checks.some((entry) => entry.criterion === criterion),
+          ),
+          ...checks,
+        ];
+        return JSON.stringify(item.checks ?? []) === JSON.stringify(merged)
+          ? null
+          : [
+              { checks: merged },
+              entry(
+                "supervisor",
+                `核对完成标准：${checks.filter(({ isMet }) => isMet).length}/${checks.length} 条做到了`,
+              ),
+            ];
       }),
     );
   }
@@ -1875,6 +1911,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     handOver,
     keepWaiting,
     noteLook,
+    check,
     handBack,
     checkStalled,
     noteAsked,

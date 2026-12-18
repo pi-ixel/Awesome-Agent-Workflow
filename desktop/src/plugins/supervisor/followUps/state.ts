@@ -113,6 +113,39 @@ export interface Decision {
   readonly outcome?: "withdrawn" | "corrected";
 }
 
+/** 整理跟进项时读过的一个会话，和它说明了什么。 */
+export interface Source {
+  readonly title: string;
+  readonly said: string;
+  /** 用户和 Supervisor 自己的对话。 */
+  readonly isOwn?: true;
+}
+
+/** Supervisor 看过会话后，对一条完成标准的核对。 */
+export interface Check {
+  /** 核对的是哪一条；完成标准改过后对不上的不再算。 */
+  readonly criterion: string;
+  readonly isMet: boolean;
+  /** 凭什么这么说：测试结果、看过的输出或代码。 */
+  readonly evidence: string;
+}
+
+/** 完成标准逐条拆开；一行一条，去掉列表符号。 */
+export const criteriaOf = (text: string): readonly string[] =>
+  text
+    .split("\n")
+    .map((line) => line.replace(/^\s*(?:[-*·•]|\d+[.、)])\s*/, "").trim())
+    .filter(Boolean);
+
+/** 每条完成标准和它最近的核对；没核对过的没有 check。 */
+export const checklistOf = (
+  item: Pick<FollowUp, "criteria" | "approved" | "checks">,
+): readonly { readonly criterion: string; readonly check?: Check }[] =>
+  criteriaOf(item.approved?.criteria || item.criteria).map((criterion) => {
+    const check = item.checks?.find((entry) => entry.criterion === criterion);
+    return check ? { criterion, check } : { criterion };
+  });
+
 /** 过程里记下的工作流结果。 */
 export const resultText = ({
   text,
@@ -128,8 +161,12 @@ export interface FollowUp {
   readonly project: string | null;
   /** 为什么这么安排。 */
   readonly reason: string;
-  /** Supervisor 整理时依据了哪些会话、各自提供了什么，给人确认时核对。 */
-  readonly basis?: string;
+  /** Supervisor 整理时读过的会话、各自说明了什么，给人确认时核对。 */
+  readonly sources?: readonly Source[];
+  /** Supervisor 整理时还拿不准、没找到的。 */
+  readonly unsure?: string;
+  /** Supervisor 看过会话后逐条核对完成标准的结果。 */
+  readonly checks?: readonly Check[];
   /** 用哪个旧会话；没有旧会话也没有工作流时新建会话。 */
   readonly arrangement?: ArrangedSession;
   /** 用哪个工作流；与 arrangement 只有一个。 */
@@ -392,6 +429,58 @@ function parseReference(value: unknown): Reference[] {
     : [];
 }
 
+function parseSource(value: unknown): Source[] {
+  if (!isRecord(value)) return [];
+  const title = text(value.title);
+  return title
+    ? [
+        {
+          title,
+          said: text(value.said),
+          ...(value.isOwn === true ? { isOwn: true } : {}),
+        },
+      ]
+    : [];
+}
+
+function parseCheck(value: unknown): Check[] {
+  if (!isRecord(value)) return [];
+  const criterion = text(value.criterion);
+  return criterion
+    ? [
+        {
+          criterion,
+          isMet: value.isMet === true,
+          evidence: text(value.evidence),
+        },
+      ]
+    : [];
+}
+
+/** 以前的依据是一段文字：「会话：说明了什么」各一行，其余算拿不准的。 */
+function legacyBasis(value: unknown): Pick<FollowUp, "sources" | "unsure"> {
+  const lines = text(value)
+    .split("\n")
+    .map((line) => line.replace(/^\s*[-*·•]\s*/, "").trim())
+    .filter(Boolean);
+  const sources = lines.flatMap((line) => {
+    const match = /^([^：:]{1,60})[：:](.+)$/.exec(line);
+    return match && !/拿不准|没找到|不确定/.test(match[1]!)
+      ? [{ title: match[1]!.trim(), said: match[2]!.trim() }]
+      : [];
+  });
+  const unsure = lines
+    .filter((line) => !sources.some(({ title }) => line.startsWith(title)))
+    .map((line) =>
+      line.replace(/^(?:还?拿不准的?|没找到的?|不确定的?)[：:]\s*/, ""),
+    )
+    .join("\n");
+  return {
+    ...(sources.length ? { sources } : {}),
+    ...(unsure ? { unsure } : {}),
+  };
+}
+
 function parseDecision(value: unknown): Decision[] {
   if (!isRecord(value)) return [];
   const kind = oneOf(value.kind, ["complete", "answer"] as const);
@@ -446,6 +535,12 @@ function parseItem(value: unknown, index: number): FollowUp {
   const decisions = Array.isArray(value.decisions)
     ? value.decisions.flatMap(parseDecision)
     : [];
+  const sources = Array.isArray(value.sources)
+    ? value.sources.flatMap(parseSource)
+    : [];
+  const checks = Array.isArray(value.checks)
+    ? value.checks.flatMap(parseCheck)
+    : [];
   return {
     id,
     title,
@@ -454,7 +549,13 @@ function parseItem(value: unknown, index: number): FollowUp {
     criteria: text(value.criteria),
     project: text(value.project) || null,
     reason: text(value.reason),
-    ...(text(value.basis) ? { basis: text(value.basis) } : {}),
+    ...(sources.length || text(value.unsure)
+      ? {
+          ...(sources.length ? { sources } : {}),
+          ...(text(value.unsure) ? { unsure: text(value.unsure) } : {}),
+        }
+      : legacyBasis(value.basis)),
+    ...(checks.length ? { checks } : {}),
     origin: text(value.origin),
     taskId: text(value.taskId) || null,
     note: text(value.note),

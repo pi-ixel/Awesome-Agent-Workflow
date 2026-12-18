@@ -17,6 +17,7 @@ export function ConfirmIconAction({
   onConfirm,
   revealClassName = "",
   className = "",
+  iconSize = "compact",
 }: {
   /** 图标的悬停提示与无障碍名称；确认按钮读作「确认{label}」。 */
   readonly label: string;
@@ -29,6 +30,8 @@ export function ConfirmIconAction({
   /** 未确认时的可见性类（如 opacity-0 group-hover:opacity-100）。 */
   readonly revealClassName?: string;
   readonly className?: string;
+  /** 和旁边的图标按钮一样大：卡片底部的一排操作用 dialog。 */
+  readonly iconSize?: "compact" | "dialog";
 }) {
   const container = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -40,13 +43,18 @@ export function ConfirmIconAction({
   useEffect(() => {
     if (!confirming) return;
     const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !container.current?.contains(event.target)) setConfirming(false);
+      if (
+        event.target instanceof Node &&
+        !container.current?.contains(event.target)
+      )
+        setConfirming(false);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        restoreFocus.current = container.current?.contains(document.activeElement) ?? false;
+        restoreFocus.current =
+          container.current?.contains(document.activeElement) ?? false;
         setConfirming(false);
       }
     };
@@ -83,7 +91,9 @@ export function ConfirmIconAction({
           确认
         </ActionButton>
       ) : (
-        <IconButton ref={button} iconSize="compact"
+        <IconButton
+          ref={button}
+          iconSize={iconSize}
           type="button"
           aria-label={label}
           disabled={disabled}
@@ -92,7 +102,7 @@ export function ConfirmIconAction({
             event.stopPropagation();
             setConfirming(true);
           }}
-          className={`rounded-control text-ink-soft transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent ${keyboardFocusClass}`}
+          className={`${iconSize === "dialog" ? "flex items-center justify-center rounded-pill text-ink-mute" : "rounded-control text-ink-soft"} transition-colors hover:bg-surface-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent ${keyboardFocusClass}`}
         >
           {icon}
         </IconButton>

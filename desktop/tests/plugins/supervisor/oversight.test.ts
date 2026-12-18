@@ -1,6 +1,7 @@
 /** 主动跟进（迭代 3 第四步）：会话停下时 Supervisor 先看一眼，再决定要不要叫人。 */
 import { describe, expect, it } from "vitest";
 import {
+  checklistOf,
   groupOf,
   needsYou,
   statusText,
@@ -393,6 +394,118 @@ describe("不吵、不乱花", () => {
     await settle();
     expect(third.looks).toEqual([]);
     expect(third.item(id)).toMatchObject({ advice: "可以验收" });
+  });
+});
+
+describe("逐条核对完成标准", () => {
+  async function stoppedWithCriteria(stance?: "routine") {
+    const test = createHarness({
+      oversight: on(),
+      ...(stance ? { stance } : {}),
+    });
+    const id = await test.engine.create(
+      {
+        title: "加折扣",
+        criteria: "- 三个用例通过\n- 全部测试通过",
+        project: web,
+      },
+      "user",
+    );
+    await test.engine.start(id);
+    await settle();
+    test.emit("s-1", ended("completed"));
+    await settle();
+    return { test, id };
+  }
+
+  it("看的时候按编号列出标准；核对记在跟进项上，卡片按条显示", async () => {
+    const { test, id } = await stoppedWithCriteria();
+    const { note } = test.looks[0]!.request;
+    expect(note).toContain("1. 三个用例通过\n2. 全部测试通过");
+    expect(note).toContain("checks 逐条核对");
+    await test.decide("continue", "还没跑全部测试，补上", undefined, {
+      checks: [{ criterion: 1, met: true, evidence: "三个用例都过了" }],
+    });
+    await settle();
+    expect(checklistOf(test.item(id))).toEqual([
+      {
+        criterion: "三个用例通过",
+        check: {
+          criterion: "三个用例通过",
+          isMet: true,
+          evidence: "三个用例都过了",
+        },
+      },
+      { criterion: "全部测试通过" },
+    ]);
+    expect(test.item(id).trace.some(({ text }) => text.includes("1/1"))).toBe(
+      true,
+    );
+    // 换个实例读回来，核对还在。
+    expect(createHarness({ saved: test.saved() }).item(id).checks).toEqual(
+      test.item(id).checks,
+    );
+  });
+
+  it("编号不对、没写证据的不收；结束要每条都做到", async () => {
+    const { test, id } = await stoppedWithCriteria("routine");
+    await expect(
+      test.decide("continue", "补", undefined, {
+        checks: [{ criterion: 3, met: true, evidence: "看过" }],
+      }),
+    ).rejects.toThrow("1～2");
+    await expect(
+      test.decide("continue", "补", undefined, {
+        checks: [{ criterion: 1, met: true, evidence: "" }],
+      }),
+    ).rejects.toThrow("evidence");
+    await expect(
+      test.decide("complete", "做完了", undefined, {
+        checks: [{ criterion: 1, met: true, evidence: "用例过了" }],
+      }),
+    ).rejects.toThrow("逐条核对");
+    await test.decide("complete", "做完了", undefined, {
+      checks: [
+        { criterion: 1, met: true, evidence: "用例过了" },
+        { criterion: 2, met: true, evidence: "npm test 全过" },
+      ],
+    });
+    await settle();
+    expect(test.item(id)).toMatchObject({
+      status: "done",
+      checks: [{ isMet: true }, { isMet: true }],
+    });
+  });
+
+  it("改了完成标准，原来的核对对不上就不算", async () => {
+    const test = createHarness();
+    const id = await test.engine.create(
+      { title: "加折扣", criteria: "用例通过", project: web },
+      "user",
+    );
+    await test.engine.check(id, [
+      { criterion: "用例通过", isMet: true, evidence: "看过" },
+    ]);
+    await test.engine.edit(id, { criteria: "全部测试通过" }, "user");
+    expect(checklistOf(test.item(id))).toEqual([{ criterion: "全部测试通过" }]);
+  });
+
+  it("这次没核对的那条留着上次的，同一条以新的为准", async () => {
+    const test = createHarness();
+    const id = await test.engine.create(
+      { title: "加折扣", criteria: "用例通过\n全部测试通过", project: web },
+      "user",
+    );
+    await test.engine.check(id, [
+      { criterion: "用例通过", isMet: true, evidence: "看过" },
+      { criterion: "全部测试通过", isMet: false, evidence: "还有两个失败" },
+    ]);
+    await test.engine.check(id, [
+      { criterion: "全部测试通过", isMet: true, evidence: "npm test 全过" },
+    ]);
+    expect(
+      checklistOf(test.item(id)).map(({ check }) => check?.evidence),
+    ).toEqual(["看过", "npm test 全过"]);
   });
 });
 

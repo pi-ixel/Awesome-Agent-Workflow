@@ -350,7 +350,7 @@ describe("安排工作流", () => {
       criteria: "测试通过",
       request: "加个导出",
       project: "web",
-      basis: "读过的相关会话",
+      unsure: "没找到相关会话",
     };
     await expect(
       run("follow_up_propose", {
