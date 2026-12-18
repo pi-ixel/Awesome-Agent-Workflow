@@ -409,7 +409,7 @@ export function SessionStatusOverlay({
                           openBranches={() => project && openGitReview?.(project, "branches")}
                         >
                           <span className="flex min-w-0 flex-1 flex-col gap-1">
-                            <span className="text-ink-faint">变更</span>
+                            <span className="text-ink-faint">变更{git.data?.operation&&<span className="ml-2 text-warn-ink">{{merge:"合并中",rebase:"变基中","cherry-pick":"拣选中",revert:"还原提交中"}[git.data.operation]}</span>}</span>
                             <span className="flex min-w-0 items-center gap-1.5">
                               <GitBranchIcon
                                 aria-hidden="true"

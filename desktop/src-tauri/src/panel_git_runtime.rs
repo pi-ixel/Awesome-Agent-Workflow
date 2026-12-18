@@ -178,12 +178,17 @@ async fn run_inner(
         command.env("GIT_INDEX_FILE", display_path(path));
     }
     if write {
-        command.env("GCM_INTERACTIVE", "never");
+        command.env("GCM_INTERACTIVE", "never").env("GIT_EDITOR",":");
+    }
+    // Git for Windows 2.53 passes literal pathspecs into stash's internal
+    // clean command, leaving saved untracked files behind. Our stash push
+    // callers pass no paths. Keep literal semantics for all file operations.
+    if !args.starts_with(&["stash", "push"]) {
+        command.arg("--literal-pathspecs");
     }
     command
         .current_dir(cwd)
         .args([
-            "--literal-pathspecs",
             "-c",
             "core.quotepath=false",
             "-c",

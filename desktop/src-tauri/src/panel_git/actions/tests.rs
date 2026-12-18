@@ -434,3 +434,181 @@ async fn worktree_blame_marks_uncommitted_lines() {
     assert!(raw.starts_with(&format!("{} 1 1", "0".repeat(id.trim().len()))));
     assert!(raw.contains(&format!("{} 1 2", id.trim())));
 }
+
+async fn conflicting_repo() -> tempfile::TempDir {
+    let tmp = repo().await;
+    let p = tmp.path();
+    for (branch, content) in [("topic", "incoming\n"), ("main", "local\n")] {
+        if branch == "topic" {
+            run(p, &["switch", "-c", branch]).await.unwrap();
+        } else {
+            run(p, &["switch", branch]).await.unwrap();
+        }
+        fs::write(p.join("a.txt"), content).unwrap();
+        run(p, &["commit", "-am", branch]).await.unwrap();
+    }
+    tmp
+}
+#[tokio::test]
+async fn reopen_conflicting_merge_then_abort() {
+    let tmp = conflicting_repo().await;
+    let project = crate::panel_files::display_path(tmp.path());
+    assert!(
+        panel_git_action(
+            project.clone(),
+            Integrate {
+                mode: "merge".into(),
+                target: "topic".into()
+            }
+        )
+        .await
+        .is_err()
+    );
+    let state = super::super::panel_git_status(project.clone())
+        .await
+        .unwrap();
+    assert_eq!(state.operation.as_deref(), Some("merge"));
+    assert!(state.changes.iter().any(|v| v.source == "conflict"));
+    panel_git_action(
+        project.clone(),
+        Resume {
+            operation: "merge".into(),
+            step: "abort".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        super::super::panel_git_status(project)
+            .await
+            .unwrap()
+            .operation
+            .is_none()
+    );
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("a.txt")).unwrap(),
+        "local\n"
+    );
+}
+
+#[tokio::test]
+async fn resolve_conflict_after_external_edit() {
+    let tmp = conflicting_repo().await;
+    let project = crate::panel_files::display_path(tmp.path());
+    let run_action = |a| panel_git_action(project.clone(), a);
+    assert!(
+        run_action(Integrate {
+            mode: "merge".into(),
+            target: "topic".into()
+        })
+        .await
+        .is_err()
+    );
+    let read = || {
+        run_action(Conflict {
+            path: "a.txt".into(),
+        })
+    };
+    let save = |token| {
+        run_action(Resolve {
+            path: "a.txt".into(),
+            token,
+            content: "merged\n".into(),
+        })
+    };
+    let first = read().await.unwrap();
+    assert!(first.text.contains("incoming"));
+    assert!(first.text.contains("local"));
+    fs::write(tmp.path().join("a.txt"), "outside\n").unwrap();
+    assert!(save(first.token).await.is_err());
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("a.txt")).unwrap(),
+        "outside\n"
+    );
+    save(read().await.unwrap().token).await.unwrap();
+    run_action(Resume {
+        operation: "merge".into(),
+        step: "continue".into(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        run(tmp.path(), &["show", "HEAD:a.txt"]).await.unwrap(),
+        "merged\n"
+    );
+}
+
+#[tokio::test]
+async fn stash_pop_conflict_keeps_the_record() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    let act = |a| panel_git_action(crate::panel_files::display_path(p), a);
+    fs::write(p.join("a.txt"), "saved\n").unwrap();
+    fs::write(p.join("new.txt"), "extra").unwrap();
+    act(StashSave {
+        message: "note".into(),
+        untracked: true,
+    })
+    .await
+    .unwrap();
+    assert!(!p.join("new.txt").exists());
+    let list = act(Stashes).await.unwrap();
+    assert!(list.text.contains("note"));
+    let id = list.text.split_whitespace().next().unwrap().to_string();
+    let op = |step: &str| {
+        act(Stash {
+            step: step.into(),
+            id: id.clone(),
+        })
+    };
+    assert!(op("preview").await.unwrap().text.contains("saved"));
+    fs::write(p.join("a.txt"), "other\n").unwrap();
+    run(p, &["commit", "-am", "other"]).await.unwrap();
+    assert!(op("pop").await.is_err());
+    assert!(act(Stashes).await.unwrap().text.contains(&id));
+}
+
+#[tokio::test]
+async fn hard_reset_respects_foreign_lock_and_preserves_backup() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    let base = run(p, &["rev-parse", "HEAD"])
+        .await
+        .unwrap()
+        .trim()
+        .to_string();
+    run(p, &["commit", "--allow-empty", "-m", "new"])
+        .await
+        .unwrap();
+    let before = run(p, &["rev-parse", "HEAD"])
+        .await
+        .unwrap()
+        .trim()
+        .to_string();
+    fs::write(p.join("a.txt"), "unsaved\n").unwrap();
+    let act = |token: String| {
+        panel_git_action(
+            crate::panel_files::display_path(p),
+            Reset {
+                target: base.clone(),
+                mode: "hard".into(),
+                backup: true,
+                token,
+            },
+        )
+    };
+    let preview = act(String::new()).await.unwrap();
+    assert!(preview.text.contains("a.txt"));
+    let lock = p.join(".git/index.lock");
+    fs::write(&lock, "foreign").unwrap();
+    assert!(act(preview.token.clone()).await.is_err());
+    assert_eq!(fs::read_to_string(&lock).unwrap(), "foreign");
+    fs::remove_file(lock).unwrap();
+    act(preview.token).await.unwrap();
+    assert_eq!(run(p, &["rev-parse", "HEAD"]).await.unwrap().trim(), base);
+    assert_eq!(
+        run(p, &["rev-parse", "stash^1"]).await.unwrap().trim(),
+        before
+    );
+    assert_eq!(run(p, &["show", "stash:a.txt"]).await.unwrap(), "unsaved\n");
+}

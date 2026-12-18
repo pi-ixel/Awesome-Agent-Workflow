@@ -27,6 +27,7 @@ pub struct Change {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub operation: Option<String>,
     pub repo_root: Option<String>,
     pub branch: String,
     pub changes: Vec<Change>,
@@ -39,6 +40,9 @@ pub struct Snapshot {
     pub stats_warning: Option<String>,
 }
 
+fn operation_at(dir:&Path)->Option<&'static str>{
+ [("rebase-merge","rebase"),("rebase-apply/rebasing","rebase"),("MERGE_HEAD","merge"),("CHERRY_PICK_HEAD","cherry-pick"),("REVERT_HEAD","revert")].into_iter().find_map(|(file,name)|dir.join(file).exists().then_some(name))
+}
 fn within(path: &str, prefix: &str) -> bool {
     prefix.is_empty() || path == prefix || path.starts_with(&format!("{prefix}/"))
 }
@@ -392,7 +396,7 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     })?
     else {
         return Ok(Snapshot {
-            repo_root: None,
+            operation:None,repo_root: None,
             branch: String::new(),
             changes: vec![],
             watch_paths: vec![],
@@ -461,6 +465,7 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
             }
         })
     };
+    let operation=git_dir.as_ref().ok().and_then(|out|git_directory(&root,&out.text,"Git 目录").ok()).and_then(|dir|operation_at(&dir)).map(str::to_owned);
     let (watch_paths, watch_warning) = metadata_watch_paths(
         &root.join(&prefix),
         &root,
@@ -470,7 +475,7 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
         ],
     );
     Ok(Snapshot {
-        repo_root: Some(display_path(&root)),
+        operation,repo_root: Some(display_path(&root)),
         branch,
         changes,
         watch_paths,

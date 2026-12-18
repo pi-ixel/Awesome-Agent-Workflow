@@ -141,7 +141,9 @@ export interface GitChange {
   statsUnavailable?: boolean;
 }
 
+export type GitProgress="merge"|"rebase"|"cherry-pick"|"revert";
 export interface GitSnapshot {
+ operation?:GitProgress|null;
   repoRoot: string | null;
   branch: string;
   changes: GitChange[];
@@ -173,6 +175,14 @@ export interface GitSelection {
   lines?: number[];
 }
 export type GitAction =
+ | {kind:"integrate";mode:GitProgress;target:string}
+ | {kind:"reset";target:string;mode:"mixed"|"soft"|"hard";backup:boolean;token:string}
+ | {kind:"stashes"}
+ | {kind:"stashSave";message:string;untracked:boolean}
+ | {kind:"stash";step:"preview"|"apply"|"pop"|"drop";id:string}
+ | {kind:"conflict";path:string}
+ | {kind:"resolve";path:string;content:string;token:string}
+ | {kind:"resume";operation:GitProgress;step:"continue"|"abort"|"skip"}
   | {kind:"init"|"remotes"}
   | {kind:"saveRemote"; remote:string; url:string; edit:boolean}
   | {kind:"removeRemote"; remote:string}

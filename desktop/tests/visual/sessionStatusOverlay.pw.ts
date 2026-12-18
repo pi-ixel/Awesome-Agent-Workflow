@@ -871,3 +871,28 @@ test("Git 历史筛选排除的父提交不能让图形无限增宽",async({page
  await page.getByText("查询",{exact:true}).click();
  await expect(page.getByText("没有匹配的提交")).toBeVisible();
 });
+
+test("Git 冲突恢复入口和大列表按需展示",async({page})=>{
+ await page.setViewportSize({width:1260,height:760});
+ await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=merge");
+ await page.getByRole("button",{name:/^展开会话状态/}).click();
+ const card=page.getByRole("region",{name:"会话状态",exact:true});
+ await card.getByText("合并中").click({timeout:3000});
+ const start=performance.now();
+ await page.getByRole("button",{name:"解决冲突",exact:true}).click();
+ await page.getByText("信任此项目并继续").click();
+ const result=page.getByLabel("合并结果");
+ await expect(result).toBeVisible();
+ console.log("500 conflicts editor ms",performance.now()-start);
+ expect(await page.getByRole("option").count()).toBeLessThan(100);
+ await page.getByText("接受双方").click();
+ await expect(result).toHaveValue("local\nother\n");
+ await page.getByText("撤销",{exact:true}).click();
+ await expect(result).toHaveValue(/<<<<<<< HEAD/);
+ for(const warm of [true,false])for(const glass of [true,false]){
+ await page.evaluate(({warm,glass})=>{document.documentElement.classList.toggle("theme-warm",warm);document.documentElement.classList.toggle("theme-glass",glass)},{warm,glass});
+ await page.setViewportSize({width:620,height:680});
+ await expect(result).toBeInViewport();
+ expect((await result.boundingBox())!.width).toBeGreaterThan(240);
+ }
+});

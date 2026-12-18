@@ -355,3 +355,32 @@ it("点击行内归属后直接展示该提交详情",async()=>{
  await screen.findByText(/修复行归属/);
  expect(inspect).toHaveBeenCalledWith("D:/repo",{kind:"detail",hash});
 });
+
+it("从提交右键拣选需要确认目标，写入后可以查看操作日志",async()=>{
+ const user=userEvent.setup();
+ const hash="c".repeat(40);
+ vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[{hash,parents:[],subject:"修复A",author:"Test",time:1700000000,refs:""}],more:false});
+ vi.spyOn(panelService,"gitInspect").mockResolvedValue("修复A");
+ vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
+ const execute=vi.spyOn(panelService,"gitAction").mockResolvedValue({text:"完成",token:"",remoteOid:"",head:""});
+ render(<GitPanel project="D:/repo" git={fixture.git} busy={()=>false} revealRequest={{source:"history",revision:1}}/>);
+ await user.click(await screen.findByLabelText("更多提交操作"));
+ await user.click(await screen.findByText("拣选到当前分支"));
+ await user.click(await screen.findByText("信任此项目并继续"));
+ expect(execute).not.toHaveBeenCalled();
+ await user.click(await screen.findByText("确认执行"));
+ await waitFor(()=>expect(execute).toHaveBeenCalledWith("D:/repo",{kind:"integrate",mode:"cherry-pick",target:hash}));
+ await user.click(await screen.findByText("操作日志"));
+ await screen.findByText(/cherry-pick.*完成/);
+});
+
+it("搁置独立页签按需读取搁置记录",async()=>{
+ const user=userEvent.setup();
+ vi.spyOn(panelService,"gitAction").mockResolvedValue({text:"d".repeat(40)+" note",token:"",head:"",remoteOid:""});
+ render(<GitPanel project="D:/repo" git={fixture.git} busy={()=>false}/>);
+ const tabs=await screen.findByLabelText("Git 工作区");
+ await user.click(within(tabs).getByText("搁置"));
+ await user.click(await screen.findByText("信任此项目并继续"));
+ await screen.findByText("note");
+ expect(screen.queryByLabelText("Git 文件导航")).toBeNull();
+});

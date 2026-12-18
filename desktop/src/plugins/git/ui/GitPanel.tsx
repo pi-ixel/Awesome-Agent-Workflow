@@ -1,3 +1,5 @@
+import type {HistoryCommand} from "../types.ts";
+import {Disclosure} from "../../../shared/ui/Disclosure.tsx";
 import { GitHistory } from "./GitHistory.tsx";
 import { GitActions } from "./GitActions.tsx";
 import { isRemoteProjectPath,normalizePath,projectFolderPath,insidePath } from "../../../shared/panelPaths.ts";
@@ -67,8 +69,9 @@ export function GitPanel({
   projectSelector?: ReactNode;
   annotations?: { project: string; editor: ProjectAnnotationEditor };
 }) {
+  const [command,send]=useState<HistoryCommand>();
   const [localReveal] = useState(() => createGitRevealCursor());
-  const [section, setSection] = useState<"changes" | "branches" | "history">(
+  const [section, setSection] = useState<"changes" | "branches" | "history" | "stash">(
     revealRequest?.source === "history" ? "history" : revealRequest?.source === "branches" ? "branches" : "changes",
   );
   const [seen, setSeen] = useState(revealRequest);
@@ -95,6 +98,7 @@ export function GitPanel({
               options={[
                 { value: "changes", label: "变更" },
                 { value: "branches", label: "分支" },
+ ...(query.execute?[{value:"stash" as const,label:"搁置"}]:[]),
  ...(query.history?[{value:"history" as const,label:"历史"}]:[]),
               ]}
             />
@@ -102,7 +106,8 @@ export function GitPanel({
           {projectSelector}
         </div>
       )}
-      {query.execute && result.data && !isRemoteProjectPath(project) && <GitActions key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={revealRequest} busy={busy} notify={notify}/>}
+      {query.execute && result.data && !isRemoteProjectPath(project) && <GitActions stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={revealRequest} busy={busy} notify={notify}/>}
+      {!!result.log?.length&&<Disclosure summary="操作日志"><div className="max-h-32 overflow-auto p-2 text-ui-sm">{result.log.map((item,i)=><p key={i} className={item.ok?"text-ink-faint":"text-danger-ink"}>{item.command} · {item.ms} ms · {item.detail}</p>)}</div></Disclosure>}
       {result.error && (
         <p role="alert" className="p-3 text-danger-ink">
           {result.error}
@@ -116,7 +121,7 @@ export function GitPanel({
           {result.data.statsWarning}
         </p>
       )}
-      {section==="history" && root && query.history ? <GitHistory key={JSON.stringify([project,revealRequest?.revision])} file={historyFile} blame={revealRequest?.blame} commit={revealRequest?.hash} query={query} revision={result.data}/> : section === "branches" && query.branches && result.data?.repoRoot ? (
+      {section==="stash"&&query.execute?null:section==="history" && root && query.history ? <GitHistory onCommand={query.execute?send:undefined} key={JSON.stringify([project,revealRequest?.revision])} file={historyFile} blame={revealRequest?.blame} commit={revealRequest?.hash} query={query} revision={result.data}/> : section === "branches" && query.branches && result.data?.repoRoot ? (
         <BranchList key={project} query={query} revision={result.data} />
       ) : result.data ? (
         <GitReview
@@ -522,6 +527,7 @@ function GitFileTree({
 }) {
   const folders = new Map<string, string[]>();
   const files: string[] = [];
+  const [limit,showMore]=useState(80);
   for (const path of new Set(changes.map((change) => change.path))) {
     const tail = path.slice(prefix.length),
       slash = tail.indexOf("/");
@@ -598,7 +604,7 @@ function GitFileTree({
           </div>
         );
       })}
-      {files.map((path) => (
+      {files.filter((path,index)=>index<limit||path===selectedPath).map((path) => (
         <NavigationRow
           layout="tree"
           key={path}
@@ -612,6 +618,7 @@ function GitFileTree({
           {!isUntracked && <GitLineStats changes={changes.filter((c) => c.path === path)} />}
         </NavigationRow>
       ))}
+      {files.length>limit&&<NavigationRow onClick={()=>showMore(limit+80)}>显示更多文件（剩余 {files.length-limit}）</NavigationRow>}
     </div>
   );
 }

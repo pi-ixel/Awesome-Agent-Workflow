@@ -273,3 +273,22 @@ it("行内追溯按仓库路径读取，未提交行没有提交链接",async()=
  await expect(view.inlineBlame!("D:/repo/src/a.ts")).resolves.toEqual([{id:"",author:"未提交",text:"new"},{id:hash,author:"Ming",text:"old"}]);
  expect(inspect).toHaveBeenCalledWith("D:/repo/src",{kind:"blame",hash:"",path:"src/a.ts"});
 });
+
+it("重新打开从实际状态恢复合并，中止后刷新并记录脱敏失败",async()=>{
+ const status=vi.fn().mockResolvedValue({...data,operation:"merge",watchPaths:[]});
+ const action=vi.fn().mockRejectedValueOnce(new Error("Authorization: Bearer secret123\nhttps://a:b@example.com/x?token=abc123")).mockResolvedValue({text:"aborted"});
+ const {view}=createProjectGitQuery("D:/repo",{status,action,watch:vi.fn()});
+ const release=view.subscribe(vi.fn());await flush();
+ expect(view.getSnapshot().data?.operation).toBe("merge");
+ view.authorize?.();
+ const abort={kind:"resume",operation:"merge",step:"abort"} as const;
+ await expect(view.execute!(abort)).rejects.toThrow(/已隐藏/);
+ const log=view.getSnapshot().log!;
+ expect(log[0]?.ok).toBe(false);
+ expect(JSON.stringify(log)).not.toMatch(/secret123|a:b|abc123/);
+ status.mockResolvedValue({...data,operation:null,watchPaths:[]});
+ await view.execute!(abort);
+ expect(view.getSnapshot().data?.operation).toBeNull();
+ expect(view.getSnapshot().log?.[0]?.ok).toBe(true);
+ release();
+});

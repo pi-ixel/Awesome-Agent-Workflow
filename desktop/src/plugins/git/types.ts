@@ -3,13 +3,15 @@ import type { ReactNode } from "react";
 import type { DocumentAnnotation } from "../../shared/annotations/types.ts";
 
 export interface ProjectGitState {
+ readonly log?:readonly {command:string;ok:boolean;ms:number;detail:string}[];
   readonly data?: GitSnapshot;
   readonly loading: boolean;
   readonly error?: string;
   readonly watchError?: string;
 }
 
-export type GitOperation = "commit"|"push"|"pull"|"fetch"|"branch"|"remote"|"init";
+export type HistoryCommand={mode:"cherry-pick"|"revert"|"reset";target:string};
+export type GitOperation = "reset"|"stash"|"resume"|"conflicts"| "commit"|"push"|"pull"|"fetch"|"branch"|"remote"|"init";
 export interface ProjectGitQuery {
  readonly inlineBlame?:(path:string)=>Promise<{id:string;author:string;text:string}[]>;
  readonly inspect?:(request:GitInspect)=>Promise<string>;

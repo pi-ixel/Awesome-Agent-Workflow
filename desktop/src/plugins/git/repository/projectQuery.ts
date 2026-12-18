@@ -1,9 +1,21 @@
-import {blameRows} from "./blame.ts";
-import { normalizePath,insidePath,isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import { blameRows } from "./blame.ts";
+import {
+  normalizePath,
+  insidePath,
+  isRemoteProjectPath,
+} from "../../../shared/panelPaths.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { GitHost } from "../../host/types.ts";
 import type { ProjectGitQuery, ProjectGitState } from "../types.ts";
 
+function redact(value: string) {
+  return value
+    .replace(
+      /(?:authorization|proxy-authorization)\s*:[^\r\n]*|[a-z]+:\/\/\S+|(?:bearer|token|password|secret|access_token)[=:\s]+\S+|(?:gh[pousr]_|github_pat_)\w+/gi,
+      "[已隐藏]",
+    )
+    .slice(0, 600);
+}
 const closedSnapshot: ProjectGitState = { loading: false };
 
 /** 一个项目一份状态查询和监听；最后一个订阅者离开后释放原生资源。 */
@@ -62,6 +74,7 @@ export function createProjectGitQuery(
   let untrack: (() => void) | undefined;
   const publish = (next: ProjectGitState): void => {
     state = {
+      log: state.log,
       ...next,
       watchError:
         [next.data?.watchWarning, registrationError]
@@ -233,25 +246,72 @@ export function createProjectGitQuery(
             throw new Error("Git service is disposed");
           if (!isTrusted() && action.kind !== "init")
             throw new Error("请先信任此项目");
+          const started = performance.now();
+          const command =
+            action.kind === "integrate"
+              ? action.mode
+              : action.kind === "resume"
+                ? action.operation + " --" + action.step
+                : action.kind;
+          const record = (ok: boolean, detail: string) => {
+            if (!disposed && listeners.size)
+              publish({
+                ...state,
+                log: [
+                  {
+                    command,
+                    ok,
+                    ms: Math.round(performance.now() - started),
+                    detail,
+                  },
+                  ...(state.log ?? []),
+                ].slice(0, 30),
+              });
+          };
           try {
-            return await services.action!(project, action);
+            const result = await services.action!(project, action);
+            record(true, "完成");
+            return result;
+          } catch (error) {
+            const message = redact(describeUnknownError(error));
+            record(false, message);
+            // The original error may contain credentials. Keep it out of the UI error chain.
+            return Promise.reject(new Error(message));
           } finally {
             if (
-              !["preview", "previewPush", "compare", "remotes"].includes(
-                action.kind,
-              )
+              !(action.kind === "reset" && !action.token) &&
+              !(action.kind === "stash" && action.step === "preview") &&
+              ![
+                "stashes",
+                "conflict",
+                "preview",
+                "previewPush",
+                "compare",
+                "remotes",
+              ].includes(action.kind)
             )
               await refresh();
           }
         }),
-    inlineBlame:!isRemoteProjectPath(project)&&services.inspect?async file=>{
- if(disposed||lifecycle?.isActive()===false)throw new Error("Git service is disposed");
- const {repoRoot}=state.data??await services.status(project);
- if(!repoRoot||!insidePath(repoRoot,file)||!insidePath(project,file))throw new Error("文件不属于当前 Git 项目");
- const path=normalizePath(file).slice(normalizePath(repoRoot).replace(/\/$/,"").length+1);
- const raw=await view.inspect!({kind:"blame",path,hash:""});
- return blameRows(raw);
- }:undefined,
+    inlineBlame:
+      !isRemoteProjectPath(project) && services.inspect
+        ? async (file) => {
+            if (disposed || lifecycle?.isActive() === false)
+              throw new Error("Git service is disposed");
+            const { repoRoot } = state.data ?? (await services.status(project));
+            if (
+              !repoRoot ||
+              !insidePath(repoRoot, file) ||
+              !insidePath(project, file)
+            )
+              throw new Error("文件不属于当前 Git 项目");
+            const path = normalizePath(file).slice(
+              normalizePath(repoRoot).replace(/\/$/, "").length + 1,
+            );
+            const raw = await view.inspect!({ kind: "blame", path, hash: "" });
+            return blameRows(raw);
+          }
+        : undefined,
     inspect:
       !isRemoteProjectPath(project) && services.inspect
         ? async (request) => {

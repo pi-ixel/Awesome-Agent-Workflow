@@ -2,6 +2,7 @@
   "plugins/git/ui/GitHistory.tsx": ["GitHistory · <svg>"],
   "plugins/git/ui/GitActions.tsx": [
     "GitActions · <textarea>",
+    "GitActions · <textarea>",
     "GitActions/input · <input>"
   ],
   "plugins/account/ui/LoginScreen.tsx": [

@@ -13,7 +13,7 @@ import type {
   GitInspect,
   GitHistoryPage,
 } from "../../host/types.ts";
-import type { ProjectGitQuery } from "../types.ts";
+import type { HistoryCommand, ProjectGitQuery } from "../types.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 
 type Row = GitHistoryPage["rows"][number];
@@ -48,11 +48,12 @@ export function GitHistory({
   query,
   revision,
   file,
-  blame,commit,
+  blame,commit,onCommand,
 }: {
   file?: string;
   blame?: boolean;
   commit?:string;
+ onCommand?:(command:HistoryCommand)=>void;
   query: ProjectGitQuery;
   revision: unknown;
 }) {
@@ -282,6 +283,7 @@ export function GitHistory({
                           path: filters.path ?? "",
                         }),
                     },
+                    ...(onCommand?([["cherry-pick","拣选到当前分支"],["revert","撤销此提交"],["reset","回退到此提交…"]] as const).map(([mode,label])=>({id:mode,label,onSelect:()=>onCommand({mode,target:row.hash})})):[]),
                   ],
                   { trigger: e.currentTarget },
                 );

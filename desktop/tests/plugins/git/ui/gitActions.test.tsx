@@ -76,3 +76,220 @@ it("会话执行期间禁止拉取", async () => {
   expect(screen.getByRole("alert").textContent).toContain("运行中的会话");
   expect(execute.mock.calls.map(([a]) => a.kind)).toEqual(["remotes"]);
 });
+
+it("合并冲突按区块接受传入内容，确认解决后才写入", async () => {
+  const execute = vi.fn((a: GitAction) =>
+    Promise.resolve({
+      head: "",
+      remoteOid: "",
+      token: "v1",
+      text:
+        a.kind === "conflict"
+          ? JSON.stringify({
+              left: "before\nlocal\n",
+              right: "before\nother\n",
+              current:
+                "before\n<<<<<<< HEAD\nlocal\n=======\nother\n>>>>>>> topic\n",
+            })
+          : "已标记解决",
+    }),
+  );
+  const query = {
+    execute,
+    isTrusted: () => true,
+    getSnapshot: () => ({ loading: false }),
+    invalidate: vi.fn(),
+    refresh: () => Promise.resolve(),
+    subscribe: () => () => {},
+  };
+  render(
+    <GitActions
+      query={query}
+      project="D:/repo"
+      busy={() => false}
+      data={{
+        repoRoot: "D:/repo",
+        branch: "main",
+        operation: "merge",
+        watchPaths: [],
+        changes: [
+          { source: "conflict", status: "UU", path: "a.ts", oldPath: null },
+        ],
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByText("解决冲突"));
+  fireEvent.click(await screen.findByText("接受右侧"));
+  expect(screen.getByLabelText("合并结果")).toHaveProperty(
+    "value",
+    "before\nother\n",
+  );
+  expect(execute).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("标记解决"));
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith({
+      kind: "resolve",
+      path: "a.ts",
+      content: "before\nother\n",
+      token: "v1",
+    }),
+  );
+});
+
+function recovery(operation?: "merge" | "rebase") {
+  const id = "d".repeat(40);
+  const execute = vi.fn((a: GitAction) =>
+    Promise.resolve({
+      head: "",
+      remoteOid: "",
+      token: "verified",
+      text:
+        a.kind === "stashes"
+          ? id + " note"
+          : a.kind === "reset"
+            ? "a.ts"
+            : "preview",
+    }),
+  );
+  const query = {
+    execute,
+    isTrusted: () => true,
+    getSnapshot: () => ({ loading: false }),
+    invalidate: vi.fn(),
+    refresh: () => Promise.resolve(),
+    subscribe: () => () => {},
+  };
+  render(
+    <GitActions
+      query={query}
+      project="D:/repo"
+      busy={() => false}
+      data={{
+        repoRoot: "D:/repo",
+        branch: "main",
+        operation,
+        watchPaths: [],
+        changes: [],
+      }}
+    />,
+  );
+  return { execute, id };
+}
+it("合并不能跳过，中止需要确认，取消不会执行", async () => {
+  const { execute } = recovery("merge");
+  fireEvent.click(screen.getByText("合并中"));
+  expect(screen.queryByText("跳过")).toBeNull();
+  fireEvent.click(screen.getByText("中止"));
+  fireEvent.click(screen.getByText("返回"));
+  expect(execute).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("中止"));
+  fireEvent.click(screen.getByText("确认执行"));
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith({
+      kind: "resume",
+      operation: "merge",
+      step: "abort",
+    }),
+  );
+});
+
+it("搁置可先预览再弹出，确认指向原记录", async () => {
+  const { execute, id } = recovery();
+  fireEvent.click(screen.getByText("搁置"));
+  fireEvent.click(await screen.findByText("note"));
+  await screen.findByText("preview");
+  fireEvent.click(screen.getByText("弹出"));
+  fireEvent.click(screen.getByText("确认执行"));
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith({ kind: "stash", id, step: "pop" }),
+  );
+});
+
+it("回退默认 Mixed，先预览实际文件，确认后绑定预览令牌", async () => {
+  const { execute } = recovery();
+  fireEvent.click(screen.getByText("回退"));
+  fireEvent.change(screen.getByLabelText("目标提交"), {
+    target: { value: "abc1234" },
+  });
+  fireEvent.click(screen.getByText("预览回退"));
+  await screen.findByText("a.ts");
+  expect(execute).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("执行回退"));
+  fireEvent.click(screen.getByText("确认执行"));
+  await waitFor(() =>
+    expect(execute).toHaveBeenLastCalledWith({
+      kind: "reset",
+      mode: "mixed",
+      target: "abc1234",
+      token: "verified",
+      backup: false,
+    }),
+  );
+});
+
+it("变基确认展示源分支和目标分支", async () => {
+  const { execute } = recovery();
+  fireEvent.click(screen.getByText("分支管理"));
+  fireEvent.change(screen.getByLabelText("目标分支"), {
+    target: { value: "topic" },
+  });
+  fireEvent.click(screen.getByText("变基"));
+  await screen.findByText(/main.*topic/);
+  expect(execute).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("确认执行"));
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith({
+      kind: "integrate",
+      mode: "rebase",
+      target: "topic",
+    }),
+  );
+});
+
+it("冲突读取失败可以留在窗口中重试，不提交旧内容", async () => {
+  const execute = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("文件正在使用"))
+    .mockResolvedValue({
+      text: JSON.stringify({ left: "a", right: "b", current: "final" }),
+      token: "v2",
+    });
+  const query = {
+    execute,
+    isTrusted: () => true,
+    getSnapshot: () => ({ loading: false }),
+    invalidate: vi.fn(),
+    refresh: () => Promise.resolve(),
+    subscribe: () => () => {},
+  };
+  const notify = vi.fn();
+  render(
+    <GitActions
+      query={query}
+      notify={notify}
+      project="D:/repo"
+      busy={() => false}
+      data={{
+        repoRoot: "D:/repo",
+        branch: "main",
+        operation: "merge",
+        watchPaths: [],
+        changes: [
+          { source: "conflict", status: "UU", path: "a.ts", oldPath: null },
+        ],
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByText("解决冲突"));
+  await screen.findByText(/文件正在使用/);
+  expect(screen.queryByText("标记解决")).toBeNull();
+  fireEvent.click(screen.getByText("重新读取"));
+  expect(await screen.findByLabelText("合并结果")).toHaveProperty(
+    "value",
+    "final",
+  );
+  expect(notify).toHaveBeenCalledWith(
+    expect.stringContaining("文件正在使用"),
+    true,
+  );
+});

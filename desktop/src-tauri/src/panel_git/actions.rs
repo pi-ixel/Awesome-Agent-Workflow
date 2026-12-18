@@ -10,10 +10,42 @@ use std::{
 use tokio::sync::Mutex;
 
 mod commit;
+mod recovery;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
+    Reset {
+        mode: String,
+        target: String,
+        backup: bool,
+        token: String,
+    },
+    Stashes,
+    StashSave {
+        message: String,
+        untracked: bool,
+    },
+    Stash {
+        step: String,
+        id: String,
+    },
+    Conflict {
+        path: String,
+    },
+    Resolve {
+        path: String,
+        token: String,
+        content: String,
+    },
+    Integrate {
+        mode: String,
+        target: String,
+    },
+    Resume {
+        operation: String,
+        step: String,
+    },
     Init,
     Remotes,
     SaveRemote {
@@ -231,6 +263,67 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
     use Action::*;
     match action {
         Init => unreachable!(),
+        Reset {
+            mode,
+            target,
+            backup,
+            token,
+        } => return recovery::reset(&root, &mode, &target, backup, &token).await,
+        Stashes => {
+            return Ok(reply(
+                run(&root, &["stash", "list", "--format=%H %gs"]).await?,
+            ));
+        }
+        StashSave { message, untracked } => {
+            let mut args = vec!["stash", "push"];
+            if untracked {
+                args.push("--include-untracked")
+            }
+            if !message.trim().is_empty() {
+                args.extend(["-m", message.trim()])
+            }
+            return Ok(reply(run(&root, &args).await?));
+        }
+        Stash { step, id } => return recovery::stash(&root, &step, &id).await,
+        Conflict { path } => return recovery::conflict(&root, &prefix, &path, None).await,
+        Resolve {
+            path,
+            token,
+            content,
+        } => return recovery::conflict(&root, &prefix, &path, Some((token, content))).await,
+        Integrate { mode, target } => {
+            valid(&target)?;
+            let target = run(
+                &root,
+                &["rev-parse", "--verify", &format!("{target}^{{commit}}")],
+            )
+            .await?;
+            let args = match mode.as_str() {
+                "merge" => vec!["merge", "--no-edit", target.trim()],
+                "rebase" => vec!["rebase", target.trim()],
+                "cherry-pick" => vec!["cherry-pick", target.trim()],
+                "revert" => vec!["revert", "--no-edit", target.trim()],
+                _ => return Err("不支持的操作".into()),
+            };
+            run(&root, &args).await?;
+        }
+        Resume { operation, step } => {
+            let dir = git_directory(
+                &root,
+                &run(&root, &["rev-parse", "--git-dir"]).await?,
+                "Git 目录",
+            )?;
+            if super::operation_at(&dir) != Some(operation.as_str()) {
+                return Err("Git 操作已变化，请刷新".into());
+            }
+            let flag = match step.as_str() {
+                "abort" => "--abort",
+                "continue" => "--continue",
+                "skip" if operation != "merge" => "--skip",
+                _ => return Err("不支持此步骤".into()),
+            };
+            run(&root, &[&operation, flag]).await?;
+        }
         Remotes => return Ok(reply(run(&root, &["remote"]).await?)),
         SaveRemote { remote, url, edit } => {
             valid(&remote)?;

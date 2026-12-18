@@ -12,7 +12,11 @@ import type {
   GitSnapshot,
   GitSelection,
 } from "../../host/types.ts";
-import type { GitOperation, ProjectGitQuery } from "../types.ts";
+import type {
+  HistoryCommand,
+  GitOperation,
+  ProjectGitQuery,
+} from "../types.ts";
 import {
   ActionButton,
   Checkbox,
@@ -28,6 +32,10 @@ import { BranchList } from "./GitEntry.tsx";
 import type { GitReviewReveal } from "./reviewNavigation.ts";
 
 const labels = {
+  reset: "回退",
+  stash: "搁置",
+  resume: "恢复操作",
+  conflicts: "解决冲突",
   commit: "提交",
   push: "推送",
   pull: "拉取",
@@ -43,6 +51,9 @@ export function GitActions({
   busy,
   notify,
   request,
+  command,
+  consumed,
+  stashTab,
 }: {
   query: ProjectGitQuery;
   project: string;
@@ -50,8 +61,12 @@ export function GitActions({
   busy?: (path: string) => boolean;
   notify?: (message: string, error: boolean) => void;
   request?: GitReviewReveal;
+  stashTab?: boolean;
+  command?: HistoryCommand;
+  consumed?: (cmd: undefined) => void;
 }) {
-  const [op, setOp] = useState<GitOperation>();
+  const [activeOp, setOp] = useState<GitOperation>();
+  const op = stashTab ? "stash" : activeOp;
   const [seen, setSeen] = useState<number>();
   const [expanded, expand] = useState(false);
   const [pending, setPending] = useState(false);
@@ -72,9 +87,78 @@ export function GitActions({
   const [lines, setLines] = useState<Set<number>>();
   const [amend, setAmend] = useState(false);
   const [force, setForce] = useState(false);
+  const [trusted, trust] = useState(query.isTrusted?.() ?? false);
+  const conflicts = data.changes.filter((c) => c.source === "conflict");
+  const [attempt, retry] = useState(0);
+  const [choice, choose] = useState("");
+  const file =
+    conflicts.find((c) => c.path === choice)?.path ?? conflicts[0]?.path;
+  const [merge, edit] = useState<{
+    path: string;
+    token: string;
+    left: string;
+    right: string;
+    current: string;
+    undo: string[];
+  }>();
+  const [cursor, move] = useState(0);
+  useEffect(() => {
+    if (op !== "conflicts" || !trusted || !file || !query.execute) return;
+    let live = true;
+    void query
+      .execute({ kind: "conflict", path: file })
+      .then((result) => {
+        if (live) {
+          edit({
+            ...(JSON.parse(result.text) as {
+              left: string;
+              right: string;
+              current: string;
+            }),
+            path: file,
+            token: result.token,
+            undo: [],
+          });
+          move(0);
+        }
+      })
+      .catch((e) => {
+        if (live) {
+          const reason = describeUnknownError(e);
+          edit(undefined);
+          fail(reason);
+          notify?.(reason, true);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [op, file, trusted, query, attempt, notify]);
+  const [target, setTarget] = useState("");
+  const [mode, setMode] = useState<"mixed" | "soft" | "hard">("mixed");
+  const [backup, protect] = useState(true);
+  const [stashRows, loadStash] = useState<string[]>([]);
+  const [stashId, pick] = useState("");
+  const [note, setNote] = useState("");
+  const [untracked, include] = useState(false);
+  useEffect(() => {
+    if (op !== "stash" || !trusted || !query.execute) return;
+    let live = true;
+    void query.execute({ kind: "stashes" }).then(
+      (r) => {
+        if (live) loadStash(r.text.trim().split("\n").filter(Boolean));
+      },
+      (e) => {
+        if (live) fail(describeUnknownError(e));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [op, trusted, query, data]);
   const [blocked, setBlocked] = useState(false);
   const [remotes, setRemotes] = useState<string[]>([]);
-  const [trusted, trust] = useState(query.isTrusted?.() ?? false);
+
   const [automatic, setAutomatic] = useState(query.autoFetch?.() ?? true);
   const [confirm, setConfirm] = useState<GitAction>();
   const alive = useRef(true);
@@ -97,7 +181,13 @@ export function GitActions({
   const start = useCallback(
     (next?: GitOperation) => {
       reset();
-      setOp(next);
+      edit(undefined);
+      setOp(stashTab ? undefined : next);
+      setMode("mixed");
+      protect(true);
+      setTarget("");
+      pick("");
+      loadStash([]);
       expand(next !== "commit");
       setName("");
       setBranch(
@@ -106,21 +196,37 @@ export function GitActions({
           : data.upstream?.split("/").slice(1).join("/") || data.branch,
       );
     },
-    [data.branch, data.upstream],
+    [data.branch, data.upstream, stashTab],
   );
   useEffect(() => {
+    if (command && !pending) {
+      if (command.mode === "reset") {
+        start("reset");
+        setTarget(command.target);
+      } else {
+        start("branch");
+        setConfirm({
+          kind: "integrate",
+          mode: command.mode,
+          target: command.target,
+        });
+      }
+      consumed?.(undefined);
+      return;
+    }
     if (request && request.revision !== seen && !pending) {
       setSeen(request.revision);
       const source = request.source;
       if (
         source === "changes" ||
         source === "untracked" ||
-        source === "history" || source === "branches"
+        source === "history" ||
+        source === "branches"
       )
         start();
       else start(source);
     }
-  }, [request, seen, pending, start]);
+  }, [request, seen, pending, start, command, consumed]);
   useEffect(() => {
     if (
       !execute ||
@@ -149,7 +255,18 @@ export function GitActions({
   async function run(action: GitAction, nextPush = false) {
     if (!execute || pending || !trusted) return;
     if (
-      ["pull", "switch", "rename", "delete"].includes(action.kind) &&
+      [
+        "integrate",
+        "reset",
+        "stashSave",
+        "stash",
+        "resume",
+        "resolve",
+        "pull",
+        "switch",
+        "rename",
+        "delete",
+      ].includes(action.kind) &&
       (!busy || busy(project) || (data.repoRoot && busy(data.repoRoot)))
     ) {
       fail("当前目录有运行中的会话或状态不可用，请稍后重试。");
@@ -161,12 +278,19 @@ export function GitActions({
     try {
       const result = await execute(action);
       if (!alive.current) return;
-      if (action.kind === "preview" || action.kind === "previewPush") {
+      if (
+        (action.kind === "reset" && !action.token) ||
+        action.kind === "preview" ||
+        action.kind === "previewPush"
+      ) {
         setPreview(result);
         setLines(undefined);
         return;
       }
-      if (action.kind === "compare") {
+      if (
+        action.kind === "compare" ||
+        (action.kind === "stash" && action.step === "preview")
+      ) {
         show(result.text || "没有差异");
         return;
       }
@@ -221,7 +345,16 @@ export function GitActions({
     </label>
   );
   const ops: GitOperation[] = data.repoRoot
-    ? ["commit", "push", "pull", "fetch", "branch", "remote"]
+    ? [
+        "reset",
+        ...(stashTab === undefined ? ["stash" as const] : []),
+        "commit",
+        "push",
+        "pull",
+        "fetch",
+        "branch",
+        "remote",
+      ]
     : ["init"];
   const remoteSelect = (
     <div className="flex items-center gap-2">
@@ -266,13 +399,32 @@ export function GitActions({
       <>
         <p className="text-danger-ink">确认执行此操作？</p>
         <div className="break-all">
-          {confirm.kind === "push"
-            ? `带租约强推到 ${confirm.remote}/${confirm.branch}，覆盖预览时的远程历史 ${preview?.remoteOid || "新分支"}`
-            : confirm.kind === "delete"
-              ? "删除本地分支 " + confirm.branch
-              : confirm.kind === "removeRemote"
-                ? "删除远程配置 " + confirm.remote
-                : "确认修改仓库"}
+          {confirm.kind === "integrate"
+            ? data.branch + " · " + confirm.mode + " " + confirm.target
+            : confirm.kind === "reset"
+              ? confirm.mode +
+                " 回退至 " +
+                confirm.target +
+                (confirm.mode === "hard"
+                  ? confirm.backup
+                    ? " 创建备份后覆盖工作区"
+                    : " 不备份，工作区修改将丢失"
+                  : "")
+              : confirm.kind === "stash"
+                ? (confirm.step === "drop"
+                    ? "永久删除搁置 "
+                    : "应用成功后移除搁置 ") + confirm.id.slice(0, 10)
+                : confirm.kind === "resume"
+                  ? confirm.step === "abort"
+                    ? "中止操作，将丢弃本次冲突解决结果"
+                    : "跳过当前提交"
+                  : confirm.kind === "push"
+                    ? `带租约强推到 ${confirm.remote}/${confirm.branch}，覆盖预览时的远程历史 ${preview?.remoteOid || "新分支"}`
+                    : confirm.kind === "delete"
+                      ? "删除本地分支 " + confirm.branch
+                      : confirm.kind === "removeRemote"
+                        ? "删除远程配置 " + confirm.remote
+                        : "确认修改仓库"}
         </div>
         <div className="flex gap-2">
           <ActionButton tone="secondary" onClick={() => setConfirm(undefined)}>
@@ -284,7 +436,267 @@ export function GitActions({
         </div>
       </>
     );
-  else if (op === "init") body = action("初始化 Git 仓库", { kind: "init" });
+  else if (op === "reset") {
+    const cmd = {
+      kind: "reset" as const,
+      mode,
+      target,
+      backup: mode === "hard" && backup,
+    };
+    body = (
+      <>
+        {input("目标提交", target, setTarget)}
+        <div className="flex gap-2">
+          {(["soft", "mixed", "hard"] as const).map((v) => (
+            <ActionButton
+              key={v}
+              tone={mode === v ? "primary" : "secondary"}
+              onClick={() => {
+                reset();
+                setMode(v);
+              }}
+            >
+              {v}
+            </ActionButton>
+          ))}
+        </div>
+        <p>
+          {
+            {
+              soft: "移动 HEAD，保留暂存区和工作区。",
+              mixed: "移动 HEAD 并重置暂存区，保留工作区。",
+              hard: "移动 HEAD，覆盖暂存区和工作区，可能丢失本地文件。",
+            }[mode]
+          }
+        </p>
+        {mode === "hard" && (
+          <Checkbox
+            label="创建备份分支并搁置修改"
+            checked={backup}
+            onChange={(v) => {
+              reset();
+              protect(v);
+            }}
+          />
+        )}
+        {action("预览回退", { ...cmd, token: "" }, false, !target.trim())}
+        {preview && (
+          <>
+            <pre className="overflow-auto">{preview.text}</pre>
+            {action("执行回退", { ...cmd, token: preview.token }, true)}
+          </>
+        )}
+      </>
+    );
+  } else if (op === "stash") {
+    body = (
+      <>
+        {input("搁置备注", note, setNote)}
+        <Checkbox
+          label="包含未跟踪文件"
+          checked={untracked}
+          onChange={include}
+        />
+        {action("搁置当前修改", {
+          kind: "stashSave",
+          message: note,
+          untracked,
+        })}
+        <div className="flex flex-col overflow-auto max-h-48">
+          {stashRows.map((row) => {
+            const id = row.split(" ")[0]!;
+            return (
+              <ActionButton
+                tone="ghost"
+                key={id}
+                onClick={() => {
+                  pick(id);
+                  void run({ kind: "stash", step: "preview", id });
+                }}
+              >
+                {row.slice(id.length + 1)}
+              </ActionButton>
+            );
+          })}
+        </div>
+        {stashId && (
+          <div className="flex gap-2">
+            {action("应用", { kind: "stash", id: stashId, step: "apply" })}
+            {action("弹出", { kind: "stash", id: stashId, step: "pop" }, true)}
+            {action(
+              "删除搁置",
+              { kind: "stash", id: stashId, step: "drop" },
+              true,
+            )}
+          </div>
+        )}
+      </>
+    );
+  } else if (op === "resume" && data.operation) {
+    const operation = data.operation;
+    body = (
+      <>
+        <p>
+          {operation} · 剩余 {conflicts.length} 个冲突文件
+        </p>
+        <div className="flex gap-2">
+          {action(
+            "继续",
+            { kind: "resume", operation, step: "continue" },
+            false,
+            !!conflicts.length,
+          )}
+          {operation !== "merge" &&
+            action("跳过", { kind: "resume", operation, step: "skip" }, true)}
+          {action("中止", { kind: "resume", operation, step: "abort" }, true)}
+        </div>
+      </>
+    );
+  } else if (op === "conflicts") {
+    const matches = [
+      ...(merge?.current ?? "").matchAll(
+        /^<{7,} ([^\n]*)\n([\s\S]*?)^={7,}\r?\n([\s\S]*?)^>{7,} ([^\n]*)(?:\n|$)/gm,
+      ),
+    ];
+    const at = Math.min(cursor, Math.max(0, matches.length - 1));
+    const block = matches[at];
+    const change = (current: string) => {
+      if (merge)
+        edit({
+          ...merge,
+          current,
+          undo: [...merge.undo.slice(-9), merge.current],
+        });
+    };
+    const accept = (part: string) => {
+      if (merge && block)
+        change(
+          merge.current.slice(0, block.index) +
+            part +
+            merge.current.slice(block.index + block[0].length),
+        );
+    };
+    const left = block?.[2]?.split(/^\|{7,} .*$/m)[0] ?? "";
+    const right = block?.[3] ?? "";
+    body = (
+      <>
+        <Listbox
+          label="冲突文件"
+          value={file ?? ""}
+          options={conflicts.map((c) => ({ value: c.path, label: c.path }))}
+          onChange={(v) => {
+            fail("");
+            edit(undefined);
+            choose(v);
+          }}
+        />
+        {error && (
+          <ActionButton
+            tone="secondary"
+            onClick={() => {
+              fail("");
+              edit(undefined);
+              retry((v) => v + 1);
+            }}
+          >
+            重新读取
+          </ActionButton>
+        )}
+        {merge && file === merge.path && (
+          <>
+            <div className="flex flex-wrap gap-1 items-center">
+              剩余 {matches.length} 处
+              <ActionButton
+                tone="ghost"
+                disabled={!at}
+                onClick={() => move(at - 1)}
+              >
+                上一处
+              </ActionButton>
+              <ActionButton
+                tone="ghost"
+                disabled={at + 1 >= matches.length}
+                onClick={() => move(at + 1)}
+              >
+                下一处
+              </ActionButton>
+              <ActionButton
+                tone="secondary"
+                disabled={!block}
+                onClick={() => accept(left)}
+              >
+                接受左侧
+              </ActionButton>
+              <ActionButton
+                tone="secondary"
+                disabled={!block}
+                onClick={() => accept(right)}
+              >
+                接受右侧
+              </ActionButton>
+              <ActionButton
+                tone="secondary"
+                disabled={!block}
+                onClick={() => accept(left + right)}
+              >
+                接受双方
+              </ActionButton>
+              <ActionButton
+                tone="ghost"
+                disabled={!merge.undo.length}
+                onClick={() =>
+                  edit({
+                    ...merge,
+                    current: merge.undo.at(-1)!,
+                    undo: merge.undo.slice(0, -1),
+                  })
+                }
+              >
+                撤销
+              </ActionButton>
+            </div>
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+              <div className="min-w-0">
+                {data.operation === "rebase" ? "变基目标" : "当前版本"} ·{" "}
+                {block?.[1] ?? data.branch}
+                <pre className="h-20 md:h-[42vh] overflow-auto bg-base p-2">
+                  {block ? left : merge.left}
+                </pre>
+              </div>
+              <label className="min-w-0">
+                合并结果
+                <textarea
+                  aria-label="合并结果"
+                  className={settingsTextareaClass}
+                  style={{ height: "42vh" }}
+                  value={merge.current}
+                  onChange={(e) => change(e.target.value)}
+                />
+              </label>
+              <div className="min-w-0">
+                {data.operation === "rebase" ? "正在重放的提交" : "传入版本"} ·{" "}
+                {block?.[4]}
+                <pre className="h-20 md:h-[42vh] overflow-auto bg-base p-2">
+                  {block ? right : merge.right}
+                </pre>
+              </div>
+            </div>
+            {action(
+              "标记解决",
+              {
+                kind: "resolve",
+                path: file,
+                token: merge.token,
+                content: merge.current,
+              },
+              false,
+              /^(?:<{7,}|>{7,}) /m.test(merge.current),
+            )}
+          </>
+        )}
+      </>
+    );
+  } else if (op === "init") body = action("初始化 Git 仓库", { kind: "init" });
   else if (op === "commit") {
     const changes = data.changes.filter(
       (c) => c.source !== "branch" && c.source !== "conflict" && !c.oldPath,
@@ -582,6 +994,18 @@ export function GitActions({
           {action("切换", { kind: "switch", branch, carry: "safe" })}
           {action("比较", { kind: "compare", branch })}
           {action(
+            "合并",
+            { kind: "integrate", mode: "merge", target: branch },
+            true,
+            branch === data.branch,
+          )}
+          {action(
+            "变基",
+            { kind: "integrate", mode: "rebase", target: branch },
+            true,
+            branch === data.branch,
+          )}
+          {action(
             "删除",
             { kind: "delete", branch },
             true,
@@ -627,9 +1051,11 @@ export function GitActions({
             {expanded ? "还原" : "放大"}
           </ActionButton>
         )}
-        <ActionButton tone="ghost" disabled={pending} onClick={() => start()}>
-          关闭
-        </ActionButton>
+        {!stashTab && (
+          <ActionButton tone="ghost" disabled={pending} onClick={() => start()}>
+            关闭
+          </ActionButton>
+        )}
       </div>
       <fieldset disabled={pending} className="min-w-0 space-y-2">
         {body}
@@ -646,9 +1072,35 @@ export function GitActions({
       )}
     </div>
   );
+  if (stashTab) return content;
   return (
     <>
       <div className="flex shrink-0 flex-wrap gap-1 border-b border-line px-2 py-1">
+        {data.operation && (
+          <ActionButton
+            tone="secondary"
+            disabled={pending}
+            onClick={() => start("resume")}
+          >
+            {
+              {
+                merge: "合并中",
+                rebase: "变基中",
+                "cherry-pick": "拣选中",
+                revert: "还原提交中",
+              }[data.operation]
+            }
+          </ActionButton>
+        )}
+        {conflicts.length > 0 && (
+          <ActionButton
+            tone="primary"
+            disabled={pending}
+            onClick={() => start("conflicts")}
+          >
+            解决冲突
+          </ActionButton>
+        )}
         {ops.map((o) => (
           <ActionButton
             tone="ghost"
@@ -663,7 +1115,7 @@ export function GitActions({
       {op &&
         (expanded ? (
           <ModalShell
-            size={op === "commit" ? "preview" : "default"}
+            size={op === "commit" || op === "conflicts" ? "preview" : "default"}
             label={labels[op]}
             onDismiss={() => {
               if (!pending) start();
