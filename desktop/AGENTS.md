@@ -76,6 +76,7 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 | ACP 与方言             | `docs/architecture/acp-architecture.md`                                                                   |
 | Agent 运行方式设计     | [十领域重构方案与验收记录](docs/architecture/agent-runtime-design.md)                                     |
 | CodeAgent SDK 需求     | [会话、用量与工具恢复规格](docs/需求单/002-CodeAgent-SDK-740.md)                                          |
+| CodeAgent ACP 信息流   | [工作组与工具明细规格](docs/需求单/003-CodeAgent-ACP-781.md)                                              |
 | 会话数据归属与升级迁移 | `docs/architecture/session-storage.md`                                                                    |
 | 工程与风格             | `docs/engineering/conventions.md`、`frontend-style.md`、`development.md`（开发入口与 ACP 宿主）           |
 | Desktop 主题与控件准入 | [主题与组件治理方案](docs/engineering/desktop-theme.md)                                                   |

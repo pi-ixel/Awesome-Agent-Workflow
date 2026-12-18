@@ -75,7 +75,7 @@ const answer: ConversationTurn = {
 const turns: Readonly<Record<Phase, ConversationTurn>> = {
   input,
   progress: { ...input, history: [progress], running: true },
-  work: { ...input, history: [progress, thought], running: true },
+  work: { ...input, history: [progress, { ...thought, isStreaming: true }], running: true },
   settle: settled,
   answer,
   reset: answer,

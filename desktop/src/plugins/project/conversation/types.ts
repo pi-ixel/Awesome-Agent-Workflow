@@ -1,4 +1,4 @@
-import type { TaskSnapshot } from "./sessionTasks.ts";
+import type { TaskSnapshot, TaskSummary } from "./sessionTasks.ts";
 import type { MessageDisplay } from "../../../shared/messageDisplay.ts";
 import type { TurnChangesSession } from "./changes/service.ts";
 import type { SessionFileDiff } from "../../agentRuntime/service.ts";
@@ -109,6 +109,10 @@ export interface ThoughtItem {
 
 /** 工具调用卡片：tool_call 与后续 tool_call_update 的合并结果。 */
 export interface ToolCallItem {
+  /** 最近一次有效更新在本会话内的顺序。旧快照可能只有时间。 */
+  readonly updateOrder?: number;
+  /** 当次变更时的任务名及状态，不随任务清单后续变更。 */
+  readonly taskSummary?: TaskSummary;
   readonly locations?: readonly ToolLocation[];
   readonly toolName?: string;
   readonly subagent?: SubagentToolPresentation | null;

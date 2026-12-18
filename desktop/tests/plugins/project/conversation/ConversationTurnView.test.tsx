@@ -9,7 +9,7 @@ const tool = (id: string): ToolCallItem => ({
   kind: "tool",
   id,
   toolCallId: id,
-  title: id,
+  title: `工具 ${id}`,
   toolKind: "read",
   status: "completed",
   rawInput: null,
@@ -71,21 +71,25 @@ describe("ConversationTurnView", () => {
     expect(screen.queryByText("second step")).not.toBeInTheDocument();
     expect(screen.getByText("已处理")).toBeVisible();
     expect(screen.queryByRole("button", { name: "已处理" })).toBeNull();
-    const [first, second] = screen.getAllByRole("button", {
-      name: "Agent 处理了一些内容",
+    const first = screen.getByRole("button", {
+      name: "工具 first step",
     });
+    const second = screen.getByRole("button", {
+      name: "工具 second step",
+    });
+    expect(screen.getByText(/2 次工具调用/)).toBeVisible();
     expect(first).toHaveAttribute("aria-expanded", "false");
     expect(second).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(first!);
+    await userEvent.click(first);
     expect(screen.getByText("first step")).toBeVisible();
     expect(screen.queryByText("second step")).not.toBeInTheDocument();
-    await userEvent.click(second!);
+    await userEvent.click(second);
     expect(
       screen
-        .getAllByText(/first step|intermediate|second step|^final$/)
+        .getAllByText(/^(first step|intermediate|second step|final)$/)
         .map((element) => element.textContent),
     ).toEqual(["first step", "intermediate", "second step", "final"]);
-    await userEvent.click(second!);
+    await userEvent.click(second);
     expect(screen.getByText("first step")).toBeVisible();
     expect(intermediate).toBeVisible();
     expect(screen.queryByText("second step")).not.toBeInTheDocument();

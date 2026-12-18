@@ -4,6 +4,49 @@ import { asRecord } from "../../../shared/valueGuards.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 
 type TaskRest = "paused" | "waiting" | "interrupted";
+export interface TaskSummary {
+  readonly action: "create" | "update";
+  readonly subject: string;
+  readonly status?: AgentTask["status"];
+}
+
+export function readTaskSummary(value: unknown): TaskSummary | undefined {
+  const row = asRecord(value);
+  if (!row) return;
+  const { action, subject, status } = row;
+  if (
+    (action === "create" || action === "update") &&
+    typeof subject === "string" &&
+    subject.trim() &&
+    (status === undefined ||
+      status === "pending" ||
+      status === "in_progress" ||
+      status === "completed" ||
+      status === "interrupt")
+  )
+    return { action, subject, status };
+}
+
+/** 只消费方言已校验的结果；不能从工具名或当前进度卡反推旧操作。 */
+export function summarizeTaskChange(
+  change: TaskChange,
+  snapshot?: TaskSnapshot,
+): TaskSummary | undefined {
+  if (change.kind === "create")
+    return { action: "create", subject: change.task.subject };
+  if (change.kind !== "update") return;
+  const { subject, status } = change.fields;
+  if (!subject && !status) return;
+  return {
+    action: "update",
+    subject:
+      subject ??
+      snapshot?.tasks.find((task) => task.id === change.id)?.subject ??
+      `#${change.id}`,
+    status,
+  };
+}
+
 export interface SessionTask extends AgentTask {
   readonly rest?: TaskRest;
 }

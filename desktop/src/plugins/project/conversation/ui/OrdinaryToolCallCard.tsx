@@ -38,6 +38,13 @@ import { buildDiffRows } from "./editDiff.ts";
 import { EditDiffView } from "./EditDiffView.tsx";
 import { TerminalOutput } from "./TerminalOutput.tsx";
 import { useExpansionState } from "./useExpansionState.ts";
+import { toolDescription, taskText } from "./workSummary.ts";
+
+const callStatuses = {
+  pending: "等待结果",
+  in_progress: "执行中",
+  completed: "调用完成",
+};
 
 /** kind 词表（对齐 ZCode zh-CN chat.toolCall.kind，去「工具」字样）。
  *  未收录 kind 不进词表，行内回落首字母大写的 kind 词（fallback.tsx 同款）。 */
@@ -320,7 +327,7 @@ export function OrdinaryToolCallCard({
   const [isOpen, setIsOpen] = useExpansionState(`tool:${item.id}`);
   const isRunning = item.status === "in_progress" || item.status === null;
   // 主文本按 ZCode renderers 结构分派（提取失败或非对应 kind 走兜底链）：
-  // - execute：原始命令（结果/报错不上行，经展开区与状态词提示）；
+  // - 任务变更、工具描述优先。无描述的 execute 保留原始命令；
   // - read：文件 chip + 次级目录路径；
   // - search/fetch：「查找 {query}」句式；
   // - 兜底链：结果摘要 → 标题（摘要与标题重复/缺失时）→ 输入摘要，
@@ -340,6 +347,8 @@ export function OrdinaryToolCallCard({
     ? false
     : isSummaryRedundant(item.title, item.inputSummary);
   const workflowTool = friendlyWorkflowTool(item, isRunning);
+  const task = taskText(item);
+  const description = workflowTool ? undefined : toolDescription(item);
   const rawFallbackText = hasResult
     ? item.resultSummary || item.title
     : summaryRedundant
@@ -370,6 +379,7 @@ export function OrdinaryToolCallCard({
   const runningLabel =
     item.toolKind === null ? null : (runningLabels[item.toolKind] ?? null);
   const rowKindLabel =
+    task?.action ??
     workflowTool?.label ??
     item.toolName ??
     (isRunning && runningLabel !== null ? runningLabel : staticKindLabel);
@@ -412,7 +422,14 @@ export function OrdinaryToolCallCard({
           {rowKindLabel}
         </span>
       ) : null}
-      {readChip !== null ? (
+      {task || description ? (
+        <>
+          <span className="min-w-0 truncate" data-hint={task?.subject ?? description}>
+            {task?.subject ?? description}
+          </span>
+          {task?.status && <span className="shrink-0">· {task.status}</span>}
+        </>
+      ) : readChip !== null ? (
         // read 主文本：文件 chip（图标 + 文件名，hover 出全路径）+ 次级目录路径
         <span className="flex min-w-0 flex-1 items-center gap-2">
           <span
@@ -469,6 +486,10 @@ export function OrdinaryToolCallCard({
           data-hint={item.resultSummary || "失败"}
         >
           执行失败
+        </span>
+      ) : item.status && !task && !workflowTool ? (
+        <span className="shrink-0 whitespace-nowrap text-ui-sm text-ink-mute">
+          {callStatuses[item.status]}
         </span>
       ) : null}
     </>

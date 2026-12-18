@@ -14,6 +14,7 @@
 - [ACP 架构与 Agent 方言扩展](architecture/acp-architecture.md)说明协议分层和 Agent 增强。
 - [agentRuntime 十领域重构方案](architecture/agent-runtime-design.md)包含 ACP 与 SDK 接入、历史会话切换、测试与性能验收计划。
 - [CodeAgent SDK 需求单 002](需求单/002-CodeAgent-SDK-740.md)定义模型选择、每轮用量、MCP 与技能恢复、会话分支及候选包验收要求。
+- [CodeAgent ACP 信息流需求单 003](需求单/003-CodeAgent-ACP-781.md)定义工作组标题、任务明细、整轮统计及两种信息流模式的验收条件。
 
 ## 开发与维护
 

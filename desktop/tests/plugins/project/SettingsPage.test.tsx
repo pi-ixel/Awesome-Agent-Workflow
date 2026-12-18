@@ -70,20 +70,20 @@ describe("SettingsPage（侧边 Tab 版）", () => {
       const process = within(picker).getByRole("button", { name: "过程与结论" });
       const conclusion = within(picker).getByRole("button", { name: "仅结论" });
       expect(screen.getAllByText("怎么启动桌面开发模式？")).toHaveLength(2);
-      expect(screen.queryByText("Agent 处理了一些内容")).not.toBeInTheDocument();
+      expect(screen.queryByText("正在思考…")).not.toBeInTheDocument();
       expect(screen.queryByText("npm run tauri -- dev")).not.toBeInTheDocument();
 
       act(() => { vi.advanceTimersByTime(900); });
       expect(screen.getAllByText("我先查看桌面应用的启动配置。")).toHaveLength(2);
-      expect(screen.queryByText("Agent 处理了一些内容")).not.toBeInTheDocument();
+      expect(screen.queryByText("正在思考…")).not.toBeInTheDocument();
       act(() => { vi.advanceTimersByTime(360); });
-      expect(screen.getAllByText("Agent 处理了一些内容")).toHaveLength(2);
+      expect(screen.getAllByText("正在思考…")).toHaveLength(2);
       expect(screen.queryByText("npm run tauri -- dev")).not.toBeInTheDocument();
       act(() => { vi.advanceTimersByTime(2_040); });
       expect(screen.queryByText("npm run tauri -- dev")).not.toBeInTheDocument();
       act(() => { vi.advanceTimersByTime(260); });
-      expect(process.nextElementSibling).toHaveTextContent("Agent 处理了一些内容");
-      expect(conclusion.nextElementSibling).not.toHaveTextContent("Agent 处理了一些内容");
+      expect(process.nextElementSibling).toHaveTextContent("已思考");
+      expect(conclusion.nextElementSibling).not.toHaveTextContent("已思考");
       expect(screen.getAllByText("npm run tauri -- dev")).toHaveLength(2);
 
       expect(process).toHaveAttribute("aria-pressed", "true");
@@ -116,7 +116,7 @@ describe("SettingsPage（侧边 Tab 版）", () => {
       await openTab("会话与审批");
       expect(screen.getAllByText("怎么启动桌面开发模式？")).toHaveLength(2);
       expect(screen.getAllByText("npm run tauri -- dev")).toHaveLength(2);
-      expect(screen.getAllByText("Agent 处理了一些内容")).toHaveLength(1);
+      expect(screen.getAllByText("已思考")).toHaveLength(1);
       expect(screen.queryByRole("button", { name: "重播" })).not.toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();

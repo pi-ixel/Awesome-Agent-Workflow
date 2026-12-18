@@ -86,6 +86,11 @@ async function replay(rows) {
     if (current && text?.includes(current.first))
       current.store ??= performance.now() - current.start;
   });
+  // 正文可能以工具名开头。只在助手消息内查首段，避免把工作组的标题计作正文。
+  const hasReply = (first) =>
+    [...document.querySelectorAll('[data-item-kind="assistant"]')].some(
+      (node) => node.textContent.includes(first),
+    );
   const obs = new MutationObserver(() => {
     const text = document.body.textContent;
     const label = document
@@ -101,7 +106,7 @@ async function replay(rows) {
       if (text.includes(m.last)) m.full ??= performance.now() - m.start;
     }
     for (const r of replies)
-      if (r.ms === undefined && text.includes(r.first))
+      if (r.ms === undefined && hasReply(r.first))
         r.ms = performance.now() - r.start;
     for (const [i, x] of continuous.entries())
       if (!x.ms && text.includes("样本" + i + "末"))
@@ -137,8 +142,7 @@ async function replay(rows) {
     else {
       if (u.sessionUpdate === "agent_message_chunk") {
         const first = u.content.text.replaceAll("`", "").slice(0, 4);
-        if (document.body.textContent.includes(first))
-          throw Error("正文标记不唯一");
+        if (hasReply(first)) throw Error("正文标记不唯一");
         replies.push({ first, start: performance.now() });
       }
       peer.send(message);
@@ -297,7 +301,20 @@ try {
       await box.press("Enter");
       await page.waitForFunction(() => !!window.benchPeer);
       await page.waitForTimeout(400);
+      // 只测渲染主线程任务耗时和 JS 堆，不能据此推断整机 CPU 或进程驻留内存。
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Performance.enable");
+      const measure = async () =>
+        Object.fromEntries(
+          (await cdp.send("Performance.getMetrics")).metrics.map(
+            ({ name, value }) => [name, value],
+          ),
+        );
+      const start = await measure();
       const result = await page.evaluate(replay, rows);
+      const end = await measure();
+      result.rendererTaskMs = 1000 * (end.TaskDuration - start.TaskDuration);
+      result.heapMiB = end.JSHeapUsedSize / 1048576;
       console.log(JSON.stringify({ n, fixture: rows.length, ...result }));
       if (rows === fixtures[1])
         console.log(
