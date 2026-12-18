@@ -252,3 +252,15 @@ describe("项目 Git 共享查询", () => {
     await flush();
   });
 });
+
+it("历史仅按需加载，共享同页，刷新后拒绝旧页",async()=>{
+ const history=vi.fn().mockResolvedValue({rows:[],more:false});
+ const {view}=createProjectGitQuery("D:/repo",{history,status:vi.fn(),watch:vi.fn()});
+ expect(history).not.toHaveBeenCalled();
+ const a=view.history!({});
+ expect(view.history!({})).toBe(a);
+ view.invalidate();
+ await expect(a).rejects.toThrow("过期");
+ await expect(view.history!({})).resolves.toEqual({rows:[],more:false});
+ expect(history).toHaveBeenCalledTimes(2);
+});

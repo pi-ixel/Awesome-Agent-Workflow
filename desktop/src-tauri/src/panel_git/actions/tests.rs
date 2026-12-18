@@ -263,3 +263,155 @@ async fn first_commit_and_rejection() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn history_page_boundary() {
+    use crate::panel_git::history::*;
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let tmp = repo().await;
+    let mut child = Command::new("git")
+        .current_dir(tmp.path())
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for i in 0..200 {
+        writeln!(
+            input,
+            "commit refs/heads/main\ncommitter Test <test@example.org> {} +0000\ndata 4\nstep",
+            1800000000 + i
+        )
+        .unwrap();
+        if i == 0 {
+            writeln!(input, "from refs/heads/main^0").unwrap();
+        }
+        writeln!(input).unwrap();
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    let project = crate::panel_files::display_path(tmp.path());
+    let start = std::time::Instant::now();
+    let a = panel_git_history(project.clone(), Query::default())
+        .await
+        .unwrap();
+    eprintln!("history 200 rows: {:?}", start.elapsed());
+    assert_eq!(a.rows.len(), 200);
+    let b = panel_git_history(
+        project,
+        Query {
+            offset: 200,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(b.rows.len(), 1);
+    assert_eq!(a.rows[199].parents, [b.rows[0].hash.clone()]);
+    assert_eq!(b.rows[0].subject, "initial");
+}
+
+#[tokio::test]
+async fn history_find_merge() {
+    use crate::panel_git::history::*;
+    let tmp = repo().await;
+    let p = tmp.path();
+    for args in [
+        &["switch", "-c", "topic"][..],
+        &["commit", "--allow-empty", "-m", "side"],
+        &["switch", "main"],
+        &["merge", "--no-ff", "topic", "-m", "merge topic"],
+    ] {
+        run(p, args).await.unwrap();
+    }
+    let page = panel_git_history(
+        crate::panel_files::display_path(p),
+        Query {
+            search: "merge topic".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    let row = &page.rows[0];
+    assert_eq!(row.parents.len(), 2);
+    assert!(row.refs.contains("main"));
+    assert_eq!(row.author, "Test");
+    assert!(row.time > 0);
+}
+
+#[tokio::test]
+async fn trace_line_to_change() {
+    use crate::panel_git::history::*;
+    let tmp = repo().await;
+    let p = tmp.path();
+    let project = crate::panel_files::display_path(p);
+    let old = run(p, &["rev-parse", "HEAD"])
+        .await
+        .unwrap()
+        .trim()
+        .to_owned();
+    fs::write(p.join("a.txt"), "one\nchanged\nthree\n").unwrap();
+    run(p, &["commit", "-am", "update line"]).await.unwrap();
+    let q = Query {
+        path: "a.txt".into(),
+        branch: "main".into(),
+        author: "Test".into(),
+        since: "2020-01-01".into(),
+        ..Default::default()
+    };
+    let page = panel_git_history(project.clone(), q).await.unwrap();
+    assert_eq!(page.rows.len(), 2);
+    let hash = page.rows[0].hash.clone();
+    let blame = panel_git_inspect(
+        project.clone(),
+        Inspect::Blame {
+            path: "a.txt".into(),
+            hash: hash.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(blame.lines().any(|l| l.starts_with(&format!("{hash} 2 2"))));
+    let detail = panel_git_inspect(project.clone(), Inspect::Detail { hash: hash.clone() })
+        .await
+        .unwrap();
+    assert!(detail.contains("a.txt"));
+    let patch = panel_git_inspect(
+        project,
+        Inspect::Compare {
+            base: old,
+            target: Some(hash),
+            path: "a.txt".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(patch.contains("-two\n+changed"));
+}
+
+#[tokio::test]
+async fn history_hash_is_a_single_result() {
+    use crate::panel_git::history::*;
+    let tmp = repo().await;
+    let p = tmp.path();
+    run(p, &["commit", "--allow-empty", "-m", "latest"])
+        .await
+        .unwrap();
+    let id = run(p, &["rev-parse", "HEAD"]).await.unwrap();
+    let page = panel_git_history(
+        crate::panel_files::display_path(p),
+        Query {
+            branch: id[..10].into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].hash, id.trim());
+}

@@ -134,7 +134,7 @@ export function GitEntry({
   query?: ProjectGitQuery;
   open: () => void;
   openBranches: () => void;
-  operate?: (op: GitOperation) => void;
+  operate?: (op: GitOperation | "history") => void;
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -286,7 +286,8 @@ export function GitEntry({
             >
               分支列表
             </NavigationRow>
-            {query.execute &&
+            {query.history && operate && <NavigationRow onClick={()=>{setVisible(false);operate("history")}}>历史</NavigationRow>}
+{query.execute &&
               operate &&
               (
                 [

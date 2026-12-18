@@ -8,7 +8,10 @@ const closedSnapshot: ProjectGitState = { loading: false };
 /** 一个项目一份状态查询和监听；最后一个订阅者离开后释放原生资源。 */
 export function createProjectGitQuery(
   project: string,
-  services: Pick<GitHost, "status" | "watch" | "branches" | "action">,
+  services: Pick<
+    GitHost,
+    "status" | "watch" | "branches" | "action" | "history" | "inspect"
+  >,
   lifecycle?: {
     isActive(): boolean;
     track(dispose: () => void): () => void;
@@ -37,6 +40,10 @@ export function createProjectGitQuery(
       );
       return request;
     });
+  let epoch = 0;
+  let page:
+    | { key: string; promise: ReturnType<NonNullable<GitHost["history"]>> }
+    | undefined;
   let state: ProjectGitState = { loading: true };
   const listeners = new Set<() => void>();
   let disposed = false;
@@ -63,6 +70,8 @@ export function createProjectGitQuery(
     listeners.forEach((listener) => listener());
   };
   const invalidate = (): void => {
+    epoch++;
+    page = undefined;
     refs = undefined;
     if (!started) return;
     firstInvalidation ||= Date.now();
@@ -120,6 +129,8 @@ export function createProjectGitQuery(
       .catch((error: unknown) => fail(describeUnknownError(error)));
   };
   const refresh = (): Promise<void> => {
+    epoch++;
+    page = undefined;
     refs = undefined;
     if (!started) return Promise.resolve();
     if (inFlight) {
@@ -156,6 +167,8 @@ export function createProjectGitQuery(
   };
   let background: ReturnType<typeof setInterval> | undefined;
   const stop = () => {
+    epoch++;
+    page = undefined;
     clearInterval(background);
     refs = undefined;
     started = false;
@@ -230,6 +243,33 @@ export function createProjectGitQuery(
               await refresh();
           }
         }),
+    inspect:
+      !isRemoteProjectPath(project) && services.inspect
+        ? async (request) => {
+            if (disposed || lifecycle?.isActive() === false)
+              throw new Error("Git service is disposed");
+            return services.inspect!(project, request);
+          }
+        : undefined,
+    history:
+      !isRemoteProjectPath(project) && services.history
+        ? (query) => {
+            if (disposed || lifecycle?.isActive() === false)
+              return Promise.reject(new Error("Git service is disposed"));
+            const key = JSON.stringify(query);
+            if (page?.key === key) return page.promise;
+            const version = epoch;
+            const promise = services.history!(project, query).then((result) => {
+              if (version !== epoch) throw new Error("历史查询已过期");
+              return result;
+            });
+            page = { key, promise };
+            void promise.catch(() => {
+              if (page?.promise === promise) page = undefined;
+            });
+            return promise;
+          }
+        : undefined,
     branches,
     getSnapshot: () =>
       lifecycle?.isActive() === false ? closedSnapshot : state,

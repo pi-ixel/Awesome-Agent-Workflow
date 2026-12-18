@@ -1,4 +1,4 @@
-import type { GitAction, GitReply, GitBranch, GitChange, GitCommit, GitDiff, GitSnapshot } from "../types.ts";
+import type { GitHistoryPage, GitHistoryQuery, GitInspect, GitAction, GitReply, GitBranch, GitChange, GitCommit, GitDiff, GitSnapshot } from "../types.ts";
 import { invoke as defaultInvoke, type NativeInvoke } from "../adapters/invoke.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { listen } from "@tauri-apps/api/event";
@@ -35,6 +35,8 @@ export class NativePanelService {
     return this.call<FilePreview>("panel_preview", { path });
   }
 
+  gitHistory(project:string,query:GitHistoryQuery){return this.call<GitHistoryPage>("panel_git_history",{project,query})}
+ gitInspect(project:string,request:GitInspect){return this.call<string>("panel_git_inspect",{project,request})}
   gitAction(project:string,action:GitAction) {
     return this.call<GitReply>("panel_git_action",{project,action});
   }
@@ -105,6 +107,8 @@ export const panelService = {
   stat: (path: string) => standalone.stat(path),
   directory: (path: string) => standalone.directory(path),
   preview: (path: string) => standalone.preview(path),
+  gitHistory:(project:string,query:GitHistoryQuery)=>standalone.gitHistory(project,query),
+ gitInspect:(project:string,request:GitInspect)=>standalone.gitInspect(project,request),
   gitAction: (project:string,action:GitAction) => standalone.gitAction(project,action),
   gitBranches: (project: string) => standalone.gitBranches(project),
   gitStatus: (project: string) => standalone.gitStatus(project),

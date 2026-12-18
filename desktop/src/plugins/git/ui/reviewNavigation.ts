@@ -5,8 +5,10 @@ import type { WorkbenchLayout } from "../../workbench/types.ts";
 import type { GitOperation, GitReviewNavigation } from "../types.ts";
 
 export interface GitReviewReveal {
-  readonly source: "changes" | "untracked" | "branches" | GitOperation;
+  readonly source: "changes" | "untracked" | "branches" | "history" | GitOperation;
   readonly revision: number;
+ readonly file?:string;
+ readonly blame?:boolean;
 }
 
 export function createGitReviewNavigation(layout: Pick<WorkbenchLayout, "panels">) {
@@ -15,9 +17,9 @@ export function createGitReviewNavigation(layout: Pick<WorkbenchLayout, "panels"
   let sequence = 0;
   let disposed = false;
   const navigation: GitReviewNavigation = {
-    open(project, source) {
+    open(project, source,file,blame) {
       if (disposed) return;
-      requests.setState({ [pathKey(project)]: { source, revision: ++sequence } });
+      requests.setState({ [pathKey(project)]: { source, ...(file?{file,blame}:{}),revision: ++sequence } });
       layout.panels.getState().openTab(project, { id: "git", kind: "git" }, () => !disposed);
     },
   };

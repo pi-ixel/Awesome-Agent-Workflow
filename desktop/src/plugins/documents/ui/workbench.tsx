@@ -19,7 +19,8 @@ import { MarkdownDocumentDialogs } from "./MarkdownDocumentDialogs.tsx";
 import { DocumentAnnotationContext } from "./annotationView.ts";
 import { documentTab, presentDocumentTab, readDocumentTab } from "./documentTabs.tsx";
 
-type GitReader = ReadonlySnapshot<{ read?: GitService["status"] }>;
+type GitTools={read?:GitService["status"];history?:(root:string,path:string,blame?:boolean)=>void};
+type GitReader=ReadonlySnapshot<GitTools>;
 type DocumentProjectView = {
   readonly annotations?: ProjectAnnotationEditor;
   readonly watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
@@ -132,7 +133,7 @@ export function documentPanels(
             onSelect: selection.select,
           }}
           latestFileTabPath={latestFileTabPath}
-          readGitStatus={gitStatus?.read}
+          readGitStatus={gitStatus?.read} openGitHistory={gitStatus?.history}
           watchActivity={watchActivity && ((_, listener) => watchActivity(props.ownerProject ?? props.root, listener))}
           navigate={(path, line, preview, anchor) => openPath(props.ownerProject ?? props.root, path, line, undefined, {
             anchor,
@@ -157,10 +158,11 @@ export function documentPanels(
       projectView?.subscribe ?? noSubscription,
       projectView?.getState ?? noView,
     );
+    const tools=useSyncExternalStore(git?.subscribe??noSubscription,git?.getState??noView);
     const openUrl = useCallback(async (url: string) => { await openPath(props.project, url); }, [props.project]);
     return (
       <DocumentAnnotationContext.Provider value={view?.annotations}>
-        <FilePreview {...props} openExternal={openUrl} />
+        <FilePreview {...props} openGitHistory={!isRemoteProjectPath(props.path)&&insidePath(props.project,props.path)?tools?.history:undefined} openExternal={openUrl} />
       </DocumentAnnotationContext.Provider>
     );
   }
@@ -238,7 +240,7 @@ export function apply(ctx: Context): void {
   };
   ctx.provide("documentsUi", navigation);
   ctx.effect(() => () => { active = false; }, "documents:workbench-navigation");
-  const gitStatus = createStore<{ read?: GitService["status"] }>(() => ({}));
+  const gitStatus = createStore<GitTools>(() => ({}));
   const projectView = createStore<DocumentProjectView>(() => ({}));
   ctx.effect(() => {
     const binding = ctx.inject(["project"], function documentProjectView(scoped) {
@@ -271,6 +273,16 @@ export function apply(ctx: Context): void {
     });
     return () => binding.dispose();
   }, "documents:git-status");
+  ctx.effect(()=>{
+    const binding=ctx.inject(["gitUi"],function documentHistory(scoped){
+      const navigation=scoped.gitUi;
+      scoped.effect(()=>{
+        gitStatus.setState({history:(root,path,blame)=>navigation.open(root,"history",path,blame)});
+        return ()=>gitStatus.setState({history:undefined});
+      });
+    });
+    return ()=>binding.dispose();
+  },"documents:git-history");
   ctx.effect(
     () => registerDocumentPaths(workbench, documents, (project) =>
       projectView.getState().scope?.getState().projectFolders?.[pathKey(project)]?.relatedPaths),

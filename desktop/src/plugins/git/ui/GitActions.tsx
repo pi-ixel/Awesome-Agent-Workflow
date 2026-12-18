@@ -115,7 +115,7 @@ export function GitActions({
       if (
         source === "changes" ||
         source === "untracked" ||
-        source === "branches"
+        source === "history" || source === "branches"
       )
         start();
       else start(source);

@@ -149,6 +149,7 @@ export function FileTree({
   root,
   ownerProject = root,
   external = false,
+  openGitHistory,
   readGitStatus,
   watchActivity,
   latestFileTabPath,
@@ -163,6 +164,7 @@ export function FileTree({
   root: string;
   ownerProject?: string;
   external?: boolean;
+  openGitHistory?:(root:string,path:string,blame?:boolean)=>void;
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
@@ -647,6 +649,7 @@ export function FileTree({
             },
           },
           { type: "separator" },
+          ...(!remote&&!external&&row.type==="file"&&openGitHistory?[{id:"git",label:"Git",children:[{id:"history",label:"文件历史",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path))},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),true)}]}]:[]),
           ...(remote
             ? []
             : [
@@ -697,6 +700,7 @@ export function FileTree({
       openMenu,
       openPrimary,
       revealEntry,
+      openGitHistory,external,
       root,
       tree.gitStatusByPath,
       tree.rows,
@@ -1131,6 +1135,7 @@ export function FileTree({
         >
           {preview ? (
             <FilePreview
+              openGitHistory={external||isRemoteProjectPath(root)?undefined:openGitHistory}
               documents={documents}
               key={`${preview.path}:${preview.line ?? 0}`}
               path={preview.path}

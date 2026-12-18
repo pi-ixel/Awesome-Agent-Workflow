@@ -278,6 +278,26 @@ describe("文件树仓库根集成", () => {
     await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(root, "open-directory"));
   });
 
+  it("编辑器更多菜单仅点击逐行追溯时请求 Git",async()=>{
+    const openGitHistory=vi.fn();
+    const root="D:/program/Awesome-Agent-Workflow";
+    render(<FileTree root={root} openGitHistory={openGitHistory} onOpen={()=>{}} latestFileTabPath={root+"/LICENSE"}/>);
+    await screen.findByLabelText("文件路径");
+    expect(openGitHistory).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button",{name:"更多"})[0]!);
+    fireEvent.click(await screen.findByRole("menuitem",{name:"逐行追溯"}));
+    expect(openGitHistory).toHaveBeenCalledWith(root,"LICENSE",true);
+  });
+  it("本地文件可通过 Git 子菜单打开文件历史",async()=>{
+    const openGitHistory=vi.fn();
+    const root="D:/program/Awesome-Agent-Workflow";
+    render(<FileTree root={root} openGitHistory={openGitHistory} onOpen={()=>{}}/>);
+    const entry=await findByHint(document.body,"LICENSE");
+    fireEvent.contextMenu(entry.closest('[role="treeitem"]')!,{clientX:30,clientY:50});
+    fireEvent.click(await screen.findByRole("menuitem",{name:/Git/}));
+    fireEvent.click(await screen.findByRole("menuitem",{name:"文件历史"}));
+    expect(openGitHistory).toHaveBeenCalledWith(root,"LICENSE");
+  });
   it.each(["desktop", "LICENSE"])("右键显示 %s 时定位并选中条目，不进入目录或启动文件", async (name) => {
     const open = vi.spyOn(documents, "openInFileManager").mockResolvedValue();
     render(<FileTree root="D:/program/Awesome-Agent-Workflow" onOpen={() => {}} />);

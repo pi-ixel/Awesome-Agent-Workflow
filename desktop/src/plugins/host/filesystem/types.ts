@@ -194,7 +194,12 @@ export interface GitReply {
   remoteOid:string;
 }
 
+export type GitHistoryQuery={offset?:number;search?:string;path?:string;author?:string;since?:string;branch?:string};
+export type GitHistoryPage={rows:{hash:string;parents:string[];subject:string;author:string;time:number;refs:string}[];more:boolean};
+export type GitInspect={kind:"detail";hash:string}|{kind:"blame";path:string;hash:string}|{kind:"compare";base:string;target:string|null;path:string};
 export interface GitHost {
+ inspect?(project:string,request:GitInspect):Promise<string>;
+ history?(project:string,query:GitHistoryQuery):Promise<GitHistoryPage>;
   action?(project:string,action:GitAction):Promise<GitReply>;
   branches?(project: string): Promise<readonly GitBranch[]>;
   status: (project: string) => Promise<GitSnapshot>;

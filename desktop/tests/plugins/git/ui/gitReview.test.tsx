@@ -277,3 +277,71 @@ vi.mock(
     return { ...(await original()), ...layoutViewFixture() };
   },
 );
+
+it("进入历史才读取提交，选中后展示提交详情和文件",async()=>{
+ const user=userEvent.setup();
+ const hash="a".repeat(40);
+ const history=vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[{hash,parents:[],author:"Test",time:1700000000,subject:"新增文档",refs:"HEAD -> main"}],more:false});
+ const inspect=vi.spyOn(panelService,"gitInspect").mockResolvedValue("新增文档\n\nREADME.md\n");
+ vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
+ render(<GitPanel project="D:/repo" git={fixture.git}/>);
+ await screen.findByLabelText("Git 文件导航");
+ expect(history).not.toHaveBeenCalled();
+ await user.click(screen.getByText("历史"));
+ const row=await screen.findByText("新增文档");
+ expect(inspect).not.toHaveBeenCalled();
+ await user.click(row);
+ await screen.findByText(/README.md/);
+ expect(inspect).toHaveBeenCalledWith("D:/repo",{kind:"detail",hash});
+});
+
+it("历史按文件过滤后能逐行追溯并比较两条提交",async()=>{
+ const user=userEvent.setup();
+ const a="a".repeat(40),b="b".repeat(40);
+ const history=vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[a,b].map((hash,i)=>({hash,parents:i?[]:[b],author:"Test",time:1700000000,subject:i?"创建":"修改文档",refs:""})),more:false});
+ const inspect=vi.spyOn(panelService,"gitInspect").mockImplementation((_,r)=>Promise.resolve(r.kind==="blame"?b+" 1 1 1\nauthor Test\n\thello\n":r.kind==="compare"?"-old\n+new":"提交说明\n\na.md"));
+ vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
+ render(<GitPanel project="D:/repo" git={fixture.git}/>);
+ await user.click(await screen.findByText("历史"));
+ await user.type(screen.getByLabelText("文件路径"),"a.md");
+ await user.click(screen.getByText("查询"));
+ await waitFor(()=>expect(history).toHaveBeenCalledWith("D:/repo",expect.objectContaining({path:"a.md"})));
+ await user.click(await screen.findByText("修改文档"));
+ await user.click(screen.getByText("逐行追溯"));
+ await user.click(await screen.findByText(/hello/));
+ expect(inspect).toHaveBeenCalledWith("D:/repo",{kind:"detail",hash:b});
+ await user.click(screen.getByText("设为比较起点"));
+ await user.click(screen.getByText("修改文档"));
+ await user.click(screen.getByText("比较到此提交"));
+ await screen.findByText(/-old/);
+ expect(inspect).toHaveBeenCalledWith("D:/repo",{kind:"compare",base:b,target:a,path:"a.md"});
+});
+
+it("子目录项目从编辑器按仓库相对路径追溯，跳转显示原提交",async()=>{
+ const hash="b".repeat(40);
+ const history=vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[{hash,parents:[],author:"Test",time:1700000000,subject:"新增",refs:""}],more:false});
+ const inspect=vi.spyOn(panelService,"gitInspect").mockResolvedValue(hash+" 1 1 1\nauthor Test\n\tline one");
+ vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
+ render(<GitPanel project="D:/repo/src" git={fixture.git} revealRequest={{source:"history",revision:1,file:"a.ts",blame:true}}/>);
+ await screen.findByText(/line one/);
+ expect(history).toHaveBeenCalledWith("D:/repo/src",expect.objectContaining({path:"src/a.ts",branch:"HEAD"}));
+ expect(inspect).toHaveBeenCalledWith("D:/repo/src",{kind:"blame",path:"src/a.ts",hash});
+});
+
+it("仓库刷新后从第一页重新加载历史，不混合两个版本的分页",async()=>{
+ const user=userEvent.setup();
+ const row={hash:"a".repeat(40),parents:[],author:"Test",time:1700000000,subject:"第一页",refs:""};
+ const history=vi.spyOn(panelService,"gitHistory").mockResolvedValueOnce({rows:[row],more:true}).mockResolvedValueOnce({rows:[{...row,hash:"b".repeat(40),subject:"第二页"}],more:false}).mockResolvedValue({rows:[{...row,subject:"刷新后"}],more:false});
+ vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
+ render(<GitPanel project="D:/repo" git={fixture.git}/>);
+ await user.click(await screen.findByText("历史"));
+ await screen.findByText("第一页");
+ const list=screen.getByLabelText("提交记录列表");
+ list.dispatchEvent(new Event("scroll"));
+ await screen.findByText("第二页");
+ vi.mocked(panelService.gitStatus).mockResolvedValue({...snapshot});
+ await act(()=>fixture.git.query("D:/repo").refresh());
+ await screen.findByText("刷新后");
+ expect(history).toHaveBeenLastCalledWith("D:/repo",expect.objectContaining({offset:0}));
+ expect(screen.queryByText("第一页")).toBeNull();
+});

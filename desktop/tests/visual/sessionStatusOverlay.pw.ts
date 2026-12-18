@@ -804,3 +804,70 @@ test("Git 提交从悬浮菜单进入并按行预览", async ({ page }) => {
   await page.getByText("+new", { exact: true }).click();
   await expect(page.getByText("提交并推送")).toBeEnabled();
 });
+
+test("Git 历史从悬浮菜单打开，绘制合并节点并滚动至第 201 条",async({page})=>{
+ await page.setViewportSize({width:1500,height:760});
+ await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=clean&history");
+ await page.getByRole("button",{name:/^展开会话状态/}).click();
+ await page.getByRole("button",{name:/^变更 Awesome-Agent-Workflow:/}).hover();
+ await page.getByRole("region",{name:"Git 操作"}).getByText("历史").click({timeout:2500});
+ const list=page.getByLabel("提交记录列表");
+ await expect(list.getByLabel("合并提交")).toBeVisible();
+ await list.getByText("提交记录 201",{exact:true}).click();
+ await expect(page.getByLabel("提交详情")).toContainText("README.md");
+ expect(await list.getByRole("button").count()).toBeLessThan(100);
+ await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+ await expect(list.getByText("提交记录 1",{exact:true})).toBeAttached();
+});
+
+test("Git 历史三栏与窄屏布局，右键提交菜单",async({page})=>{
+ await page.setViewportSize({width:1260,height:720});
+ await page.goto("/tests/visual/sessionStatusOverlayFixture.html?git=clean&history&history-wide");
+ const rail=page.getByLabel("历史分支导航");
+ await expect(rail).toBeVisible({timeout:2000});
+ await page.getByText("提交记录 201",{exact:true}).click({button:"right"});
+ await expect(page.getByText("复制 Hash")).toBeVisible();
+ await page.keyboard.press("Escape");
+ await page.getByLabel("更多提交操作").first().click({timeout:2000});
+ await expect(page.getByText("复制 Hash")).toBeVisible();
+ await page.keyboard.press("Escape");
+ const list=page.getByLabel("提交记录列表");
+ const detail=page.getByLabel("提交详情");
+ for(const dark of [false,true])for(const glass of [false,true]){
+ await page.evaluate(({dark,glass})=>{
+ document.documentElement.classList.toggle("theme-warm",!dark);
+ document.documentElement.classList.toggle("theme-glass",glass);
+ },{dark,glass});
+ await expect(rail).toBeVisible();
+ expect((await detail.boundingBox())!.x).toBeGreaterThan((await list.boundingBox())!.x);
+ await expect(page.getByLabel("调整历史分支栏")).toBeAttached();
+ await page.setViewportSize({width:420,height:700});
+ await expect(rail).toBeHidden();
+ await expect(list).toBeVisible();
+ expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(420);
+ await page.setViewportSize({width:1260,height:720});
+ }
+});
+
+test("Git 历史筛选排除的父提交不能让图形无限增宽",async({page})=>{
+ await page.goto("/tests/visual/sessionStatusOverlayFixture.html?git=clean&history&history-wide");
+ const cdp=await page.context().newCDPSession(page);
+ await cdp.send("Performance.enable");
+ const metrics=async()=>Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
+ await page.getByLabel("提交信息").fill("记录");
+ const before=await metrics();
+ const start=performance.now();
+ await page.getByText("查询",{exact:true}).click();
+ const list=page.getByLabel("提交记录列表");
+ await expect(list.getByLabel("提交节点").first()).toBeVisible();
+ await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+ const last=list.getByText("提交记录 1",{exact:true});
+ await expect(last).toBeAttached();
+ const after=await metrics();
+ console.log("history filter + scroll",performance.now()-start,"ms, task ms",1000*(after.TaskDuration!-before.TaskDuration!),"heap delta bytes",after.JSHeapUsedSize!-before.JSHeapUsedSize!);
+ await cdp.detach();
+ expect(await list.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+ await page.getByLabel("提交信息").fill("none");
+ await page.getByText("查询",{exact:true}).click();
+ await expect(page.getByText("没有匹配的提交")).toBeVisible();
+});

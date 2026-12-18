@@ -315,7 +315,7 @@ describe("Remote project FileTree + FilePreview end-to-end self-test", () => {
       saveMarkdown: vi.fn(),
       gitStatus: vi.fn(),
       gitDiff: vi.fn(),
-      gitAction: vi.fn(),
+      gitAction: vi.fn(), gitHistory: vi.fn(), gitInspect: vi.fn(),
       gitBranches: vi.fn(),
       gitCommitsSince: vi.fn(),
       watch: vi.fn(),

@@ -406,6 +406,7 @@ function PreviewBody({
 }
 
 export function FilePreview({
+  openGitHistory,
   documents,
   path,
   project,
@@ -416,6 +417,7 @@ export function FilePreview({
   onNavigate,
   headerPortalTo,
 }: {
+  openGitHistory?:(root:string,path:string,blame?:boolean)=>void;
   documents: DocumentsService;
   path: string;
   project: string;
@@ -684,8 +686,9 @@ export function FilePreview({
         onSelect: () => void copyPath(relativePath),
       },
     );
+    if(openGitHistory)entries.push({type:"separator"},{id:"history",label:"文件历史",onSelect:()=>openGitHistory(project,relativePath)},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(project,relativePath,true)});
     return entries;
-  }, [canSwitchView, canToggleWrap, compactHeader, copyPath, mode, path, relativePath, wrap]);
+  }, [project,openGitHistory,canSwitchView, canToggleWrap, compactHeader, copyPath, mode, path, relativePath, wrap]);
 
   // 头部内片段（面包屑视口 + 动作钮）：独占形态包 h-10 壳内联；portal 形态
   // 只传片段，壳（h-10/border-b/bg）由宿主头部行提供，避免双层壳。

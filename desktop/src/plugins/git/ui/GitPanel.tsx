@@ -1,5 +1,6 @@
+import { GitHistory } from "./GitHistory.tsx";
 import { GitActions } from "./GitActions.tsx";
-import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import { isRemoteProjectPath,normalizePath,projectFolderPath,insidePath } from "../../../shared/panelPaths.ts";
 import { BranchList } from "./GitEntry.tsx";
 import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
 import {
@@ -67,16 +68,20 @@ export function GitPanel({
   annotations?: { project: string; editor: ProjectAnnotationEditor };
 }) {
   const [localReveal] = useState(() => createGitRevealCursor());
-  const [section, setSection] = useState<"changes" | "branches">(
-    revealRequest?.source === "branches" ? "branches" : "changes",
+  const [section, setSection] = useState<"changes" | "branches" | "history">(
+    revealRequest?.source === "history" ? "history" : revealRequest?.source === "branches" ? "branches" : "changes",
   );
   const [seen, setSeen] = useState(revealRequest);
   if (seen !== revealRequest) {
     setSeen(revealRequest);
-    setSection(revealRequest?.source === "branches" ? "branches" : "changes");
+    setSection(revealRequest?.source === "history" ? "history" : revealRequest?.source === "branches" ? "branches" : "changes");
   }
   const result = useProjectGit(project, git.query, watchActivity);
   const query = result.query;
+  const root=result.data?.repoRoot;
+  const folder=normalizePath(projectFolderPath(project));
+  const relative=root&&insidePath(root,folder)?folder.slice(normalizePath(root).replace(/\/+$/,"").length).replace(/^\/+|\/+$/g,""):"";
+  const historyFile=revealRequest?.file?[relative,normalizePath(revealRequest.file)].filter(Boolean).join("/"):undefined;
   return (
     <div className="flex h-full min-h-0 flex-col text-ui-base">
       {(projectSelector || (query.branches && result.data?.repoRoot)) && (
@@ -90,6 +95,7 @@ export function GitPanel({
               options={[
                 { value: "changes", label: "变更" },
                 { value: "branches", label: "分支" },
+ ...(query.history?[{value:"history" as const,label:"历史"}]:[]),
               ]}
             />
           )}
@@ -110,7 +116,7 @@ export function GitPanel({
           {result.data.statsWarning}
         </p>
       )}
-      {section === "branches" && query.branches && result.data?.repoRoot ? (
+      {section==="history" && root && query.history ? <GitHistory key={JSON.stringify([project,revealRequest?.revision])} file={historyFile} blame={revealRequest?.blame} query={query} revision={result.data}/> : section === "branches" && query.branches && result.data?.repoRoot ? (
         <BranchList key={project} query={query} revision={result.data} />
       ) : result.data ? (
         <GitReview

@@ -414,6 +414,8 @@ pub fn run() {
             panel_git::actions::panel_git_action,
             panel_git::panel_git_status,
             panel_git::panel_git_branches,
+            panel_git::history::panel_git_history,
+            panel_git::history::panel_git_inspect,
             panel_git::panel_git_diff,
             panel_git::panel_git_commits_since,
             commands::run_command,

@@ -134,7 +134,7 @@ flowchart TB
   project -. "可选：添加远程项目入口" .-> remoteProject
   agents -. "可选：切换前停下进行中的工作" .-> workflow
   supervisor -. "可选：用工作流做" .-> workflow
-  documents -. "可选：文件状态" .-> git
+  documents -. "可选：文件状态与历史导航" .-> git
   git -. "可选：工作区活动刷新" .-> project
 
   %% UI 子模块注册：不构成核心服务的强制依赖

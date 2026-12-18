@@ -348,6 +348,10 @@
     },
     "targets": []
   },
+  "plugins/git/ui/GitHistory.tsx": {
+    "definitions": { "内容与专用绘制": ["GitHistory"] },
+    "targets": []
+  },
   "plugins/git/ui/GitLineStats.tsx": {
     "definitions": {
       "布局与操纵": ["GitLineStats"]

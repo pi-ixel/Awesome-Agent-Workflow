@@ -463,7 +463,7 @@ it("keeps plugin names and dependency relations aligned with their production ow
     ],
     [
       "documents",
-      "可选：文件状态",
+      "可选：文件状态与历史导航",
       "git",
       "src/plugins/documents/ui/workbench.tsx",
       'ctx.inject(["git"]',

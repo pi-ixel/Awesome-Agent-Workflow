@@ -332,6 +332,13 @@ const gitState: ProjectGitState = gitScenario
     }
   : { loading: true };
 const queryGit = () => ({
+ history:params.has("history")?({offset=0,search}:{offset?:number;search?:string})=>Promise.resolve(search==="none"?{rows:[],more:false}:{
+ rows:Array.from({length:offset?1:200},(_,i)=>{
+ const n=201-offset-i;
+ const id=(v:number)=>v.toString(16).padStart(40,"a");
+ return {hash:id(n),parents:search?[id(n+500)]:n===201?[id(200),id(199)]:n>1?[id(n-1)]:[],subject:"提交记录 "+n,refs:n===201?"HEAD -> main":"",author:"Test",time:1700000000+n}
+ }),more:!offset}):undefined,
+ inspect:()=>Promise.resolve("更新文档\n\nREADME.md"),
   execute: params.has("git-actions") ? () => Promise.resolve({
     text: "@@ -1 +1 @@\n-old\n+new\n", token: "preview", head: "a", remoteOid: "",
   }) : undefined,
@@ -678,7 +685,9 @@ const fileReferenceFixture = params.has("file-references")
     }
   : undefined;
 
+import {GitHistory} from "../../src/plugins/git/ui/GitHistory.tsx";
 createRoot(document.getElementById("root")!).render(
+ params.has("history-wide")?<div className="flex h-screen flex-col bg-base text-ink"><GitHistory query={queryGit()} revision={1}/></div>:
   <ProjectViewContext.Provider value={binding}>
     <ProjectPreferencesContext.Provider value={preferences}>
       {(params.has("model-brand-icons") || params.has("native-tasks")) && <HintTooltip />}
