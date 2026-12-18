@@ -345,3 +345,13 @@ it("仓库刷新后从第一页重新加载历史，不混合两个版本的分�
  expect(history).toHaveBeenLastCalledWith("D:/repo",expect.objectContaining({offset:0}));
  expect(screen.queryByText("第一页")).toBeNull();
 });
+
+it("点击行内归属后直接展示该提交详情",async()=>{
+ const hash="c".repeat(40);
+ vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[],more:false});
+ const inspect=vi.spyOn(panelService,"gitInspect").mockResolvedValue("修复行归属\n\nsrc/a.ts");
+ vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
+ render(<GitPanel project="D:/repo" git={fixture.git} revealRequest={{source:"history",revision:1,file:"src/a.ts",hash}}/>);
+ await screen.findByText(/修复行归属/);
+ expect(inspect).toHaveBeenCalledWith("D:/repo",{kind:"detail",hash});
+});

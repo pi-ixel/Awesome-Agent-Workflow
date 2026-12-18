@@ -11,6 +11,7 @@ export interface ProjectGitState {
 
 export type GitOperation = "commit"|"push"|"pull"|"fetch"|"branch"|"remote"|"init";
 export interface ProjectGitQuery {
+ readonly inlineBlame?:(path:string)=>Promise<{id:string;author:string;text:string}[]>;
  readonly inspect?:(request:GitInspect)=>Promise<string>;
  readonly history?:(query:GitHistoryQuery)=>Promise<GitHistoryPage>;
   readonly authorize?: () => void;
@@ -29,7 +30,7 @@ export type ReviewSource =
   "unstaged" | "staged" | "branch" | "last-turn" | "changes" | "untracked";
 
 export interface GitReviewNavigation {
-  readonly open: (project: string, source: "changes" | "untracked" | "branches" | "history" | GitOperation, file?:string,blame?:boolean) => void;
+  readonly open: (project: string, source: "changes" | "untracked" | "branches" | "history" | GitOperation, file?:string,blame?:boolean,hash?:string) => void;
   readonly annotationView?: (
     annotation: DocumentAnnotation,
   ) => Promise<ReactNode | null>;

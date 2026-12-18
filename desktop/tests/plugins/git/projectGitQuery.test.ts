@@ -264,3 +264,12 @@ it("历史仅按需加载，共享同页，刷新后拒绝旧页",async()=>{
  await expect(view.history!({})).resolves.toEqual({rows:[],more:false});
  expect(history).toHaveBeenCalledTimes(2);
 });
+
+it("行内追溯按仓库路径读取，未提交行没有提交链接",async()=>{
+ const hash="a".repeat(40);
+ const inspect=vi.fn().mockResolvedValue("0".repeat(40)+" 1 1 1\nauthor Not Committed Yet\n\tnew\n"+hash+" 1 2 1\nauthor Ming\n\told\n");
+ const {view}=createProjectGitQuery("D:/repo/src",{inspect,status:vi.fn().mockResolvedValue(data),watch:vi.fn()});
+ expect(inspect).not.toHaveBeenCalled();
+ await expect(view.inlineBlame!("D:/repo/src/a.ts")).resolves.toEqual([{id:"",author:"未提交",text:"new"},{id:hash,author:"Ming",text:"old"}]);
+ expect(inspect).toHaveBeenCalledWith("D:/repo/src",{kind:"blame",hash:"",path:"src/a.ts"});
+});

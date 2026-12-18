@@ -116,7 +116,7 @@ export function GitPanel({
           {result.data.statsWarning}
         </p>
       )}
-      {section==="history" && root && query.history ? <GitHistory key={JSON.stringify([project,revealRequest?.revision])} file={historyFile} blame={revealRequest?.blame} query={query} revision={result.data}/> : section === "branches" && query.branches && result.data?.repoRoot ? (
+      {section==="history" && root && query.history ? <GitHistory key={JSON.stringify([project,revealRequest?.revision])} file={historyFile} blame={revealRequest?.blame} commit={revealRequest?.hash} query={query} revision={result.data}/> : section === "branches" && query.branches && result.data?.repoRoot ? (
         <BranchList key={project} query={query} revision={result.data} />
       ) : result.data ? (
         <GitReview

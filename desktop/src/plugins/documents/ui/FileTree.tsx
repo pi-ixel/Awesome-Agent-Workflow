@@ -52,7 +52,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { RefreshButton } from "../../../shared/ui/controls/RefreshButton.tsx";
-import { FilePreview } from "./FilePreview.tsx";
+import { FilePreview,type BlameReader } from "./FilePreview.tsx";
 import {
   insidePath,
   isRemoteProjectPath,
@@ -149,7 +149,7 @@ export function FileTree({
   root,
   ownerProject = root,
   external = false,
-  openGitHistory,
+  readBlame,openGitHistory,
   readGitStatus,
   watchActivity,
   latestFileTabPath,
@@ -164,7 +164,8 @@ export function FileTree({
   root: string;
   ownerProject?: string;
   external?: boolean;
-  openGitHistory?:(root:string,path:string,blame?:boolean)=>void;
+  readBlame?:BlameReader;
+  openGitHistory?:(root:string,path:string,blame?:boolean,hash?:string)=>void;
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
@@ -1135,6 +1136,7 @@ export function FileTree({
         >
           {preview ? (
             <FilePreview
+              readBlame={readBlame}
               openGitHistory={external||isRemoteProjectPath(root)?undefined:openGitHistory}
               documents={documents}
               key={`${preview.path}:${preview.line ?? 0}`}

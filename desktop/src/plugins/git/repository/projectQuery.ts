@@ -1,4 +1,5 @@
-import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
+import {blameRows} from "./blame.ts";
+import { normalizePath,insidePath,isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { GitHost } from "../../host/types.ts";
 import type { ProjectGitQuery, ProjectGitState } from "../types.ts";
@@ -243,6 +244,14 @@ export function createProjectGitQuery(
               await refresh();
           }
         }),
+    inlineBlame:!isRemoteProjectPath(project)&&services.inspect?async file=>{
+ if(disposed||lifecycle?.isActive()===false)throw new Error("Git service is disposed");
+ const {repoRoot}=state.data??await services.status(project);
+ if(!repoRoot||!insidePath(repoRoot,file)||!insidePath(project,file))throw new Error("文件不属于当前 Git 项目");
+ const path=normalizePath(file).slice(normalizePath(repoRoot).replace(/\/$/,"").length+1);
+ const raw=await view.inspect!({kind:"blame",path,hash:""});
+ return blameRows(raw);
+ }:undefined,
     inspect:
       !isRemoteProjectPath(project) && services.inspect
         ? async (request) => {

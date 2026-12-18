@@ -415,3 +415,22 @@ async fn history_hash_is_a_single_result() {
     assert_eq!(page.rows.len(), 1);
     assert_eq!(page.rows[0].hash, id.trim());
 }
+
+#[tokio::test]
+async fn worktree_blame_marks_uncommitted_lines() {
+    use crate::panel_git::history::*;
+    let tmp = repo().await;
+    let id = run(tmp.path(), &["rev-parse", "HEAD"]).await.unwrap();
+    fs::write(tmp.path().join("a.txt"), "inserted\none\ntwo\nthree\n").unwrap();
+    let raw = panel_git_inspect(
+        crate::panel_files::display_path(tmp.path()),
+        Inspect::Blame {
+            path: "a.txt".into(),
+            hash: String::new(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(raw.starts_with(&format!("{} 1 1", "0".repeat(id.trim().len()))));
+    assert!(raw.contains(&format!("{} 1 2", id.trim())));
+}

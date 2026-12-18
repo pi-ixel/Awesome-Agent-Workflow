@@ -278,6 +278,21 @@ describe("文件树仓库根集成", () => {
     await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(root, "open-directory"));
   });
 
+  it("行内追溯默认关闭，开启后可从行号旁跳转到提交",async()=>{
+    const root="D:/program/Awesome-Agent-Workflow";
+    const hash="a".repeat(40);
+    const openGitHistory=vi.fn();
+    const readBlame=vi.fn().mockResolvedValue([{id:hash,author:"Ming",text:"预览正文内容"}]);
+    render(<FileTree root={root} readBlame={readBlame} openGitHistory={openGitHistory} onOpen={()=>{}} latestFileTabPath={root+"/LICENSE"}/>);
+    await screen.findByLabelText("文件源码");
+    expect(readBlame).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button",{name:"更多"})[0]!);
+    fireEvent.click(await screen.findByText("行内追溯"));
+    const author=await screen.findByText(/Ming/);
+    expect(author.closest("[data-file-line]")?.getAttribute("data-file-line")).toBe("1");
+    fireEvent.click(author);
+    expect(openGitHistory).toHaveBeenCalledWith(root,"LICENSE",false,hash);
+  });
   it("编辑器更多菜单仅点击逐行追溯时请求 Git",async()=>{
     const openGitHistory=vi.fn();
     const root="D:/program/Awesome-Agent-Workflow";

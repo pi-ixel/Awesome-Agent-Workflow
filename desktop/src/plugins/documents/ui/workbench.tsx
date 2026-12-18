@@ -13,13 +13,13 @@ import {
   type ToolProjectSource,
 } from "../../../shared/ui/ToolProjectSelector.tsx";
 import type { DocumentNavigation, DocumentsService } from "../service.ts";
-import { FilePreview } from "./FilePreview.tsx";
+import { FilePreview,type BlameReader } from "./FilePreview.tsx";
 import { FileTree } from "./FileTree.tsx";
 import { MarkdownDocumentDialogs } from "./MarkdownDocumentDialogs.tsx";
 import { DocumentAnnotationContext } from "./annotationView.ts";
 import { documentTab, presentDocumentTab, readDocumentTab } from "./documentTabs.tsx";
 
-type GitTools={read?:GitService["status"];history?:(root:string,path:string,blame?:boolean)=>void};
+type GitTools={blame?:BlameReader;read?:GitService["status"];history?:(root:string,path:string,blame?:boolean,hash?:string)=>void};
 type GitReader=ReadonlySnapshot<GitTools>;
 type DocumentProjectView = {
   readonly annotations?: ProjectAnnotationEditor;
@@ -133,7 +133,7 @@ export function documentPanels(
             onSelect: selection.select,
           }}
           latestFileTabPath={latestFileTabPath}
-          readGitStatus={gitStatus?.read} openGitHistory={gitStatus?.history}
+          readBlame={gitStatus?.blame} readGitStatus={gitStatus?.read} openGitHistory={gitStatus?.history}
           watchActivity={watchActivity && ((_, listener) => watchActivity(props.ownerProject ?? props.root, listener))}
           navigate={(path, line, preview, anchor) => openPath(props.ownerProject ?? props.root, path, line, undefined, {
             anchor,
@@ -162,7 +162,7 @@ export function documentPanels(
     const openUrl = useCallback(async (url: string) => { await openPath(props.project, url); }, [props.project]);
     return (
       <DocumentAnnotationContext.Provider value={view?.annotations}>
-        <FilePreview {...props} openGitHistory={!isRemoteProjectPath(props.path)&&insidePath(props.project,props.path)?tools?.history:undefined} openExternal={openUrl} />
+        <FilePreview {...props} readBlame={tools?.blame} openGitHistory={!isRemoteProjectPath(props.path)&&insidePath(props.project,props.path)?tools?.history:undefined} openExternal={openUrl} />
       </DocumentAnnotationContext.Provider>
     );
   }
@@ -267,8 +267,8 @@ export function apply(ctx: Context): void {
     const binding = ctx.inject(["git"], function documentGitStatus(scoped) {
       const git = scoped.git;
       scoped.effect(() => {
-        gitStatus.setState({ read: (project) => git.status(project) });
-        return () => gitStatus.setState({ read: undefined });
+        gitStatus.setState({ read: (project) => git.status(project),blame:async(root,file)=>{const read=git.query(root).inlineBlame;if(!read)throw new Error("当前项目不支持行内追溯");return read(file)} });
+        return () => gitStatus.setState({ read: undefined,blame:undefined });
       });
     });
     return () => binding.dispose();
@@ -277,7 +277,7 @@ export function apply(ctx: Context): void {
     const binding=ctx.inject(["gitUi"],function documentHistory(scoped){
       const navigation=scoped.gitUi;
       scoped.effect(()=>{
-        gitStatus.setState({history:(root,path,blame)=>navigation.open(root,"history",path,blame)});
+        gitStatus.setState({history:(root,path,blame,hash)=>navigation.open(root,"history",path,blame,hash)});
         return ()=>gitStatus.setState({history:undefined});
       });
     });

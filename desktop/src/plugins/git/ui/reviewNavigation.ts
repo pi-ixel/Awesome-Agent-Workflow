@@ -9,6 +9,7 @@ export interface GitReviewReveal {
   readonly revision: number;
  readonly file?:string;
  readonly blame?:boolean;
+ readonly hash?:string;
 }
 
 export function createGitReviewNavigation(layout: Pick<WorkbenchLayout, "panels">) {
@@ -17,9 +18,9 @@ export function createGitReviewNavigation(layout: Pick<WorkbenchLayout, "panels"
   let sequence = 0;
   let disposed = false;
   const navigation: GitReviewNavigation = {
-    open(project, source,file,blame) {
+    open(project, source,file,blame,hash) {
       if (disposed) return;
-      requests.setState({ [pathKey(project)]: { source, ...(file?{file,blame}:{}),revision: ++sequence } });
+      requests.setState({ [pathKey(project)]: { source, ...(file?{file,blame,hash}:{}),revision: ++sequence } });
       layout.panels.getState().openTab(project, { id: "git", kind: "git" }, () => !disposed);
     },
   };

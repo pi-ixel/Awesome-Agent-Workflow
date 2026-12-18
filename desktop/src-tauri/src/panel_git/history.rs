@@ -143,14 +143,12 @@ pub async fn panel_git_inspect(project: String, request: Inspect) -> Result<Stri
         ],
         Inspect::Blame { hash, path } => {
             super::safe_relative(path)?;
-            vec![
-                "blame",
-                "--line-porcelain",
-                "--no-textconv",
-                oid(hash)?,
-                "--",
-                path.as_str(),
-            ]
+            let mut args = vec!["blame", "--line-porcelain", "--no-textconv"];
+            if !hash.is_empty() {
+                args.push(oid(hash)?);
+            }
+            args.extend(["--", path.as_str()]);
+            args
         }
         Inspect::Compare { base, target, path } => {
             let mut args = vec![

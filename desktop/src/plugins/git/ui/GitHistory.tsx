@@ -1,3 +1,4 @@
+import {blameRows} from "../repository/blame.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { EllipsisIcon } from "../../../shared/ui/icons.tsx";
 import { useState, useEffect, useRef, useMemo } from "react";
@@ -43,26 +44,15 @@ function graph(rows: Row[]) {
   });
 }
 const x = (i: number) => 8 + i * 12;
-function blameRows(raw: string) {
-  const rows: { id: string; author: string; text: string }[] = [];
-  let id = "",
-    author = "";
-  for (const line of raw.split("\n")) {
-    if (/^[a-f0-9]{40,64} \d+ \d+/.test(line)) id = line.split(" ")[0]!;
-    else if (line.startsWith("author ")) author = line.slice(7);
-    else if (line.startsWith("\t"))
-      rows.push({ id, author, text: line.slice(1) });
-  }
-  return rows;
-}
 export function GitHistory({
   query,
   revision,
   file,
-  blame,
+  blame,commit,
 }: {
   file?: string;
   blame?: boolean;
+  commit?:string;
   query: ProjectGitQuery;
   revision: unknown;
 }) {
@@ -97,9 +87,9 @@ export function GitHistory({
   const [filters, filter] = useState<GitHistoryQuery>(
     file ? { path: file, branch: blame ? "HEAD" : "" } : {},
   );
-  const [hash, setHash] = useState("");
+  const [hash, setHash] = useState(commit??"");
   const [base, setBase] = useState("");
-  const [request, setRequest] = useState<GitInspect>();
+  const [request, setRequest] = useState<GitInspect | undefined>(commit?{kind:"detail",hash:commit}:undefined);
   function inspect(next?: GitInspect) {
     show("");
     fail("");
