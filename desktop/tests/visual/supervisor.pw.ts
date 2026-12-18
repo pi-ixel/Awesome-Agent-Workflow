@@ -254,7 +254,7 @@ test("A14 没有可用的工作流时没有这个选项，其余安排照常", a
 test("保存失败时撤回并说明原因", async ({ page }) => {
   await page.goto(url("unsaved"));
   const card = page.locator("[data-follow-up=review]");
-  await card.getByRole("button", { name: "完成" }).click();
+  await card.getByRole("button", { name: "验收通过" }).click();
   await expect(page.getByText(/没有保存，已撤回这次改动/)).toBeVisible();
   await expect(card).toHaveAttribute("data-status", "review");
 });

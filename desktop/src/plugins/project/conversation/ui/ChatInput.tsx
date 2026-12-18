@@ -1895,7 +1895,12 @@ export function ChatInput({
             title={`审批默认模式：客户端对权限请求的缺省应答（当前「${policyLabelOf(approvalPolicy)}」）`}
             menuLabel="审批默认模式"
             warning={approvalPolicy === "auto-allow"}
-            label={policyLabelOf(approvalPolicy)}
+            // 很窄时只留图标，把地方让给模型名；悬停提示里有当前模式。
+            label={
+              <span className="hidden @[420px]/composer:inline">
+                {policyLabelOf(approvalPolicy)}
+              </span>
+            }
             leadingIcon={
               approvalPolicy === "auto-allow" ? (
                 <ShieldAlertIcon className="ui-icon-16" />

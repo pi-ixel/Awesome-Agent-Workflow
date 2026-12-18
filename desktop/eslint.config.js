@@ -27,6 +27,8 @@ export default tseslint.config(
       // Tauri 原版脚本由 Rust 构建时填入模板变量，不参与本项目的 JS lint。
       "src-tauri/vendor/**",
       "prototypes/presentation/vendor/**",
+      // 迭代 1 交互原型的快照，依赖确认时的看板源码，不再构建。
+      "prototypes/supervisor/**",
       "prototypes/presentation/target/**",
       "node_modules/**",
       ".office-build/**",

@@ -18,6 +18,7 @@ export function StatusChipMenu({
   entries,
   header,
   search,
+  minWidthClass = "min-w-0",
 }: {
   readonly label: ReactNode;
   readonly leadingIcon?: ReactNode;
@@ -27,6 +28,8 @@ export function StatusChipMenu({
   readonly entries: readonly ContextMenuItemSpec[];
   readonly header?: ReactNode;
   readonly search?: ContextMenuSearch;
+  /** 输入框窄时最少留多宽：默认可以收到只剩图标。 */
+  readonly minWidthClass?: string;
 }) {
   const [menu, setMenu] = useState<{
     placement: MenuPlacement;
@@ -34,7 +37,7 @@ export function StatusChipMenu({
   } | null>(null);
   return (
     // 输入框窄时跟着收窄，文字截断，不伸出去压住旁边的按钮。
-    <div className="relative min-w-0 max-w-full">
+    <div className={`relative max-w-full ${minWidthClass}`}>
       <ActionButton
         tone="ghost"
         labelOverflow="truncate"

@@ -85,6 +85,7 @@ export function StatusMark({ item }: { readonly item: FollowUp }) {
   return (
     <span
       role="status"
+      aria-label={statusText(item)}
       className="flex shrink-0 items-center gap-1.5 text-ui-sm text-ink-soft"
     >
       {isBusy ? (

@@ -108,7 +108,8 @@ export function SessionPerformanceBadge() {
         <span className="hidden @[760px]/composer:inline">
           {stats.rounds} 轮 · {stats.toolCalls} 次工具调用 ·{" "}
         </span>
-        {speed}
+        {/* 很窄时只留图标，把地方让给模型名；悬停照样看得到统计。 */}
+        <span className="hidden @[420px]/composer:inline">{speed}</span>
       </ActionButton>
       {createPortal(
           <HintSurface
