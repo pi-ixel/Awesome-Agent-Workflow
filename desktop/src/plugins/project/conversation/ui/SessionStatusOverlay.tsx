@@ -23,6 +23,7 @@ import {
 import type { StatusCardMode } from "../../types.ts";
 import { ScopedErrorBoundary } from "../../../../shared/ui/ErrorBoundary.tsx";
 import { NativeTaskProgress, TaskIndicator } from "./NativeTaskProgress.tsx";
+import { useTaskProgress } from "./useTaskProgress.ts";
 import { StatusTaskProgress } from "./StatusTaskProgress.tsx";
 import { CheckIcon, ChevronRightIcon, EllipsisIcon, GitBranchIcon, Maximize2Icon, Minimize2Icon } from "../../../../shared/ui/icons.tsx";
 import { IconButton } from "../../../../shared/ui/IconButton.tsx";
@@ -145,15 +146,22 @@ export function SessionStatusOverlay({
   const activeProject = useWorkspaceValue((state) => state.activePath);
   const matchingSession =
     !!project && !!activeProject && pathKey(project) === pathKey(activeProject);
-  const snapshot = useSessionValue((state) =>
-    enabled &&
-    matchingSession &&
-    !state.isConnecting &&
-    !state.openingSessionId &&
-    state.activeSessionId === state.taskSnapshot?.sessionId
-      ? state.taskSnapshot
-      : undefined,
-  );
+  const snapshot = useTaskProgress(enabled && matchingSession);
+  const container = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(typeof ResizeObserver === "undefined");
+  const hasTasks = !!snapshot?.tasks.length;
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element || !hasTasks || mode !== "auto" || typeof ResizeObserver === "undefined") return;
+    // 与自动模式的 CSS 容器查询共用可见性判定，不在胶囊下构建隐藏任务树。
+    const observer = new ResizeObserver(() => {
+      if (capsule.current)
+        setWide(getComputedStyle(capsule.current).getPropertyValue("--status-mini-visible").trim() === "0");
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasTasks, mode]);
+  const showDetails = mode === "panel" || (mode === "auto" && wide);
   const native = useMemo(
     () =>
       snapshot && !snapshot.standard ? nativeTaskSummary(snapshot.tasks) : null,
@@ -163,6 +171,8 @@ export function SessionStatusOverlay({
     if (
       !enabled ||
       !matchingSession ||
+      snapshot ||
+      (state.taskSnapshot && state.taskSnapshot.sessionId === state.activeSessionId) ||
       !state.activeSessionId ||
       state.isConnecting ||
       state.openingSessionId
@@ -257,6 +267,7 @@ export function SessionStatusOverlay({
   };
   return (
     <div
+      ref={container}
       className="relative @container/conversation min-h-0 flex-1"
       data-status-mode={hasContent ? mode : "none"}
       data-native-tasks={native ? "" : undefined}
@@ -473,7 +484,7 @@ export function SessionStatusOverlay({
                       </ul>
                     </Section>
                   )}
-                  {native && snapshot && (
+                  {native && snapshot && showDetails && (
                     <Section
                       title="任务进度"
                       metric={

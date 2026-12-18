@@ -1,6 +1,6 @@
 /** 在高刷屏上也按相同的时间预算提交，而在有积压时保留可见的推进过程。 */
-export const STREAM_COMMIT_MS = 40;
-const CATCH_UP_MS = 180;
+export const STREAM_COMMIT_MS = 32;
+const CATCH_UP_MS = 100;
 const MIN_BATCH = 12;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 

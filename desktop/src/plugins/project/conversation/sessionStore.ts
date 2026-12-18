@@ -21,6 +21,7 @@ import type { createMessageImageHistory } from "./messageImageHistory.ts";
 import { readPersistedPromptQueue, readPromptQueue, writePromptQueue } from "./queuePersistence.ts";
 import { nativeSnapshots, sessionLogKey } from "./snapshotStorage.ts";
 import { initialStreamBatchEnd, STREAM_COMMIT_MS, streamBatchEnd } from "./streamPlayback.ts";
+import { startStreamTiming } from "./streamTiming.ts";
 import { collectPerformance, addPerformance, currentTurnItems, parsePerformanceTotals, type PerformanceTotals, beginPerformance, parsePerformance, performanceTool, performanceWait, type TurnPerformance } from "./sessionPerformance.ts";
 import { parseTurnUsage, type TurnUsage } from "./turnUsage.ts";
 import { applyMessageUsage, mergeMessageUsage, readMessageUsage } from "./messageUsage.ts";
@@ -278,7 +279,15 @@ export function toolInputSummary(rawInput: unknown, title: string): string {
  */
 export function toolResultSummary(rawOutput: unknown): string {
   if (typeof rawOutput === "string") {
-    return collapseWhitespace(rawOutput).slice(0, 200);
+    // 只扫描足够形成摘要的前缀，保留原始输出供详情和复制使用。
+    if (rawOutput.length <= 200) return collapseWhitespace(rawOutput);
+    let summary = "";
+    for (const match of rawOutput.matchAll(/\S{1,200}/g)) {
+      if (summary) summary += " ";
+      summary += match[0].slice(0, 200 - summary.length);
+      if (summary.length >= 200) break;
+    }
+    return summary;
   }
   if (typeof rawOutput === "object" && rawOutput !== null) {
     return collapseWhitespace(valueToSummaryText(rawOutput)).slice(0, 200);
@@ -464,14 +473,17 @@ interface SessionLogPayload {
  *  system 条目（错误 / 警告 / 取消提示）是当次动作的即时反馈，
  *  不进历史——否则每次恢复会话都会回放过期的报错，误导用户。 */
 function snapshotItems(items: readonly SessionItem[]): SessionItem[] {
-  return items
-    .filter((item) => item.kind !== "system")
-    .slice(-SESSION_LOG_ITEM_LIMIT)
-    .map((item) =>
-      item.kind === "assistant" || item.kind === "thought"
+  const saved: SessionItem[] = [];
+  for (let i = items.length - 1; i >= 0 && saved.length < SESSION_LOG_ITEM_LIMIT; i--) {
+    const item = items[i]!;
+    if (item.kind === "system") continue;
+    saved.push(
+      (item.kind === "assistant" || item.kind === "thought") && item.isStreaming
         ? { ...item, isStreaming: false }
         : item,
     );
+  }
+  return saved.reverse();
 }
 
 /** 把条目快照写入 localStorage（失败仅记日志，不影响会话主流程）。 */
@@ -1083,17 +1095,21 @@ export const createSessionStore = (
       return { category: "generic", message };
     }
 
-    const updatePerformance = (update: (value: TurnPerformance) => TurnPerformance): void => {
+    const updatePerformance = (
+      update: (value: TurnPerformance) => TurnPerformance,
+      draft?: SessionItem[],
+    ): void => {
       if (!get().isAgentRunning || historyReplaySessionId !== null) return;
-      const items = get().items;
+      const items = draft ?? get().items;
       for (let i = items.length - 1; i >= 0; i--) {
         const item = items[i]!;
         if (item.kind !== "user") continue;
         if (item.performance && item.performance.endedAt === null) {
           const performance = update(item.performance);
           if (performance !== item.performance) {
-            const next = [...items];
+            const next = draft ?? [...items];
             next[i] = { ...item, performance };
+            if (draft) return;
             set({ items: next });
             scheduleSessionLogFlush();
           }
@@ -1229,6 +1245,7 @@ export const createSessionStore = (
       text: string,
       content?: unknown,
       messageId?: string,
+      receivedAt?: number,
     ): void => {
       const attachments = nonTextContent(content);
       const openId = isThought ? openThoughtId : openAssistantId;
@@ -1262,6 +1279,9 @@ export const createSessionStore = (
         return;
       }
       // 换落笔目标：先把上一段的缓冲拼进旧条目再封口（顺序不可颠倒）
+      const stamp = playbackActive && !historyReplaySessionId
+        ? startStreamTiming(receivedAt)
+        : undefined;
       const closed = sealedItems();
       const id = nextItemId(isThought ? "thought" : "assistant");
       if (isThought) {
@@ -1296,6 +1316,7 @@ export const createSessionStore = (
             createdAt:
               historyReplaySessionId === null ? new Date().toISOString() : "",
           };
+      if (initialLength) stamp?.(item);
       set({ items: [...closed, item] });
       bufferText(text.slice(initialLength));
     };
@@ -1308,56 +1329,65 @@ export const createSessionStore = (
       >,
     ): void => {
       // 工具事件会封口流式文本条目：先 flush 缓冲，保证文本先于工具卡落位
-      const absorbed = new Set(event.absorbedToolCallIds ?? []);
-      const items = sealedItems().filter(
-        (item) =>
-          item.kind !== "tool" ||
-          item.toolCallId === event.toolCallId ||
-          !absorbed.has(item.toolCallId),
+      let items = sealedItems();
+      if (event.absorbedToolCallIds?.length) {
+        const absorbed = new Set(event.absorbedToolCallIds);
+        items = items.filter(
+          (item) =>
+            item.kind !== "tool" ||
+            item.toolCallId === event.toolCallId ||
+            !absorbed.has(item.toolCallId),
+        );
+      }
+      // 封口已生成独立数组。工具耗时、任务进度和工具卡共用一次提交。
+      updatePerformance(
+        (value) => performanceTool(value, event.toolCallId, event.status, Date.now()),
+        items,
       );
-      const index = items.findIndex(
-        (item) => item.kind === "tool" && item.toolCallId === event.toolCallId,
-      );
+      const taskSnapshot = isTaskEvent(event)
+        ? taskHistory.receive(event, historyReplaySessionId !== null)
+        : get().taskSnapshot;
+      let index = items.length - 1;
+      for (; index >= 0; index--) {
+        const item = items[index]!;
+        if (item.kind === "tool" && item.toolCallId === event.toolCallId) break;
+      }
       if (index === -1) {
         const title = event.title ?? event.toolCallId;
         const status = event.status ?? null;
         const isTerminal = status === "completed" || status === "failed";
-        set({
-          items: [
-            ...items,
-            {
-              kind: "tool",
-              id: nextItemId("tool"),
-              toolCallId: event.toolCallId,
-              title,
-              toolKind: event.kind ?? null,
-              ...(event.toolName ? { toolName: event.toolName } : {}),
-              ...(event.locations !== undefined
-                ? { locations: event.locations }
-                : {}),
-              status,
-              rawInput: event.rawInput,
-              ...(event.inputFallback !== undefined
-                ? { inputFallback: event.inputFallback }
-                : {}),
-              rawOutput: event.rawOutput,
-              ...(event.subagent ? { subagent: event.subagent } : {}),
-              ...(event.edit ? { edit: event.edit } : {}),
-              ...(event.content !== undefined
-                ? { content: event.content }
-                : {}),
-              ...(event._meta ? { _meta: event._meta } : {}),
-              inputSummary: toolInputSummary(event.rawInput, title),
-              resultSummary:
-                event.rawOutput === undefined
-                  ? ""
-                  : toolResultSummary(event.rawOutput),
-              // 落笔即带终态（chrys 偶发不送 in_progress 中间态）：起止同刻，耗时 0
-              startedAt: Date.now(),
-              endedAt: isTerminal ? Date.now() : null,
-            },
-          ],
+        items.push({
+          kind: "tool",
+          id: nextItemId("tool"),
+          toolCallId: event.toolCallId,
+          title,
+          toolKind: event.kind ?? null,
+          ...(event.toolName ? { toolName: event.toolName } : {}),
+          ...(event.locations !== undefined
+            ? { locations: event.locations }
+            : {}),
+          status,
+          rawInput: event.rawInput,
+          ...(event.inputFallback !== undefined
+            ? { inputFallback: event.inputFallback }
+            : {}),
+          rawOutput: event.rawOutput,
+          ...(event.subagent ? { subagent: event.subagent } : {}),
+          ...(event.edit ? { edit: event.edit } : {}),
+          ...(event.content !== undefined
+            ? { content: event.content }
+            : {}),
+          ...(event._meta ? { _meta: event._meta } : {}),
+          inputSummary: toolInputSummary(event.rawInput, title),
+          resultSummary:
+            event.rawOutput === undefined
+              ? ""
+              : toolResultSummary(event.rawOutput),
+          // 落笔即带终态（chrys 偶发不送 in_progress 中间态）：起止同刻，耗时 0
+          startedAt: Date.now(),
+          endedAt: isTerminal ? Date.now() : null,
         });
+        set({ items, taskSnapshot });
         return;
       }
       const existing = items[index];
@@ -1406,11 +1436,8 @@ export const createSessionStore = (
         startedAt: existing.startedAt,
         endedAt,
       };
-      set({
-        items: items.map((item, position) =>
-          position === index ? merged : item,
-        ),
-      });
+      items[index] = merged;
+      set({ items, taskSnapshot });
     };
 
     const actions = createSessionActions(
@@ -1648,16 +1675,18 @@ export const createSessionStore = (
           )
             taskHistory.reset();
           if (target && target !== event.sessionId) return;
-          const taskSnapshot = taskHistory.receive(
-            event,
-            historyReplaySessionId !== null,
-          );
-          if (taskSnapshot !== get().taskSnapshot) {
-            set({ taskSnapshot });
-            streamRevision++;
-            scheduleSessionLogFlush();
+          if (event.type === "task_change" || event.type === "plan") {
+            const taskSnapshot = taskHistory.receive(
+              event,
+              historyReplaySessionId !== null,
+            );
+            if (taskSnapshot !== get().taskSnapshot) {
+              set({ taskSnapshot });
+              streamRevision++;
+              scheduleSessionLogFlush();
+            }
+            if (event.type === "task_change") return;
           }
-          if (event.type === "task_change") return;
         }
         if (event.type === "message_usage") {
           const sessionId = historyReplaySessionId ?? get().activeSessionId;
@@ -1712,9 +1741,6 @@ export const createSessionStore = (
         if ((event.type === "agent_message_chunk" || event.type === "agent_thought_chunk") && event.text.trim()) {
           updatePerformance((value) => value.firstResponseAt === null ? { ...value, firstResponseAt: Date.now() } : value);
         }
-        if (event.type === "tool_call" || event.type === "tool_call_update") {
-          updatePerformance((value) => performanceTool(value, event.toolCallId, event.status, Date.now()));
-        }
         if (event.type !== "user_message_chunk") {
           openReplayUser = null;
         }
@@ -1760,7 +1786,7 @@ export const createSessionStore = (
           case "agent_message_chunk":
           case "agent_thought_chunk": {
             const isThought = event.type === "agent_thought_chunk";
-            appendChunk(isThought, event.text, event.content, isThought && !event.partId ? undefined : event.messageId);
+            appendChunk(isThought, event.text, event.content, isThought && !event.partId ? undefined : event.messageId, event.receivedAt);
             const id = isThought ? openThoughtId : openAssistantId;
             if (id && event.partId && event.messageId) messageParts.append(event, id, nonTextContent(event.content).length);
             scheduleSessionLogFlush();

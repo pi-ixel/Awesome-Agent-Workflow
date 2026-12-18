@@ -1,4 +1,6 @@
 import issue778 from "../../../../fixtures/codeagent-acp-issue778.json";
+import issue781 from "../../../../fixtures/codeagent-acp-issue781-reconstructed.json";
+import { beginPerformance } from "../../../../../src/plugins/project/conversation/sessionPerformance.ts";
 import { act, render, screen } from "@testing-library/react";
 import { createProjectForeground } from "../../../../../src/plugins/project/conversation/foreground.ts";
 import { SessionStatusOverlay } from "../../../../../src/plugins/project/conversation/ui/SessionStatusOverlay.tsx";
@@ -15,6 +17,7 @@ import { taskChange } from "../../../../../src/plugins/agents/enhancements/codea
 import {
   attachSession,
   createSessionStore,
+  toolResultSummary,
 } from "../../../../../src/plugins/project/conversation/sessionStore.ts";
 import { nativeTaskSummary } from "../../../../../src/plugins/project/conversation/sessionStatusModel.ts";
 import type { TaskChange } from "../../../../../src/contracts/agent/tasks.ts";
@@ -355,6 +358,8 @@ it("忽略未完成、损坏、失败、只读及非原生任务工具的输出"
       rawInput: { taskId: "1" },
       content: [{ type: "content", content: { type: "text", text: output } }],
     });
+    if (event.type === "tool_call_update")
+      expect(event.taskChange).toBeUndefined();
     return dialect.deriveEvents!(event);
   };
   const valid = JSON.stringify({ tasks: [a, b] });
@@ -376,6 +381,167 @@ it("忽略未完成、损坏、失败、只读及非原生任务工具的输出"
   ).toEqual([]);
   expect(receive("TaskGet", "completed", valid)).toEqual([]);
   expect(receive("Read", "completed", valid)).toEqual([]);
+});
+
+// #781 是会话 JSONL，第一轮工具 ID、任务结果、正文及返回顺序取自原记录。
+// 按 #778 重建通知外层，省略命令和思考内容，替换本机路径。
+for (const [name, rows, tools] of [
+  ["#778", issue778, 8],
+  ["#781", issue781, 15],
+] as const) {
+  it(
+    name + " 每条工具通知只提交一次，耗时和任务快照与工具卡同时可见",
+    async ({ onTestFinished }) => {
+      const peer = standardAcpPeer();
+      const id = rows[0]!.message.params.sessionId;
+      peer.handlers.set("session/new", () => ({ sessionId: id }));
+      const port = createOwnedSession(peer.client, {
+        dialect: createCodeAgentDialect(),
+      });
+      const store = createSessionStore();
+      const detach = attachSession(port, store);
+      onTestFinished(async () => {
+        detach();
+        await sessionConnection(port).kill();
+      });
+      await port.initialize();
+      await port.newSession("D:/tasks");
+      store.setState({
+        activeSessionId: id,
+        isAgentRunning: true,
+        items: [
+          {
+            kind: "user",
+            id: "question",
+            text: "查询天气",
+            createdAt: "",
+            performance: beginPerformance(Date.now()),
+          },
+        ],
+      });
+      const changes: string[] = [];
+      let commits = 0;
+      const stop = store.subscribe((state, previous) => {
+        commits++;
+        if (
+          state.taskSnapshot !== previous.taskSnapshot &&
+          state.taskSnapshot
+        ) {
+          const { tasks, lastCallId } = state.taskSnapshot;
+          const card = state.items.find(
+            (item) => item.kind === "tool" && item.toolCallId === lastCallId,
+          );
+          changes.push(
+            (card?.kind === "tool" ? card.status : "missing") +
+              " " +
+              nativeTaskSummary(tasks)?.counts,
+          );
+        }
+      });
+      // 每个工具结果返回后都有真实的任务快照，界面合并刷新不改变底层顺序。
+      for (const { message } of rows) {
+        if (message.params.update.sessionUpdate !== "agent_message_chunk")
+          peer.send(message);
+      }
+      await vi.waitFor(() => expect(changes).toHaveLength(tools === 8 ? 8 : 9));
+      stop();
+      expect(commits).toBe(2 * tools);
+      expect(changes).toEqual(
+        (tools === 8
+          ? ["0/1", "0/2", "0/3", "0/3", "0/3", "1/3", "2/3", "3/3"]
+          : ["0/1", "0/2", "0/3", "0/3", "0/3", "1/3", "1/3", "2/3", "3/3"]
+        ).map((count) => "completed " + count),
+      );
+      const items = store.getState().items;
+      expect(items.filter((i) => i.kind === "tool")).toHaveLength(tools);
+      expect(
+        Object.keys(
+          items[0]?.kind === "user" ? (items[0].performance?.tools ?? {}) : {},
+        ),
+      ).toHaveLength(tools);
+      if (tools === 15) {
+        expect(
+          items.filter((i) => i.kind === "tool" && i.status === "failed"),
+        ).toHaveLength(3);
+        expect(JSON.stringify(items)).toContain("persisted-output");
+      }
+    },
+  );
+}
+
+it("#781 大段工具预览的摘要保持空白折叠和截断语义", () => {
+  const previews = issue781.flatMap(({ message }) => {
+    const blocks = message.params.update.content;
+    if (!Array.isArray(blocks)) return [];
+    return blocks
+      .map((b) => b.content.text)
+      .filter((t) => t.startsWith("<persisted-output>"));
+  });
+  expect(previews).toHaveLength(2);
+  for (const text of previews) {
+    expect(toolResultSummary(text)).toBe(
+      text.trim().replace(/\s+/g, " ").slice(0, 200),
+    );
+  }
+});
+
+it("运行中合并相邻任务的展示，切换会话后不回写旧进度", () => {
+  vi.useFakeTimers();
+  const workspace = createTestWorkspace();
+  const path = "D:/tasks";
+  workspace.setState({ activePath: path });
+  const foreground = createProjectForeground();
+  const workbench = createTestProjectWorkbench({
+    projects: { workspace },
+    conversation: { foreground: foreground.snapshot },
+  });
+  const store = foreground.view.session;
+  store.setState({
+    activeSessionId: sessionId,
+    isAgentRunning: true,
+    isConnecting: false,
+  });
+  const ui = render(
+    <SessionStatusOverlay project={path} enabled>
+      <span>正文</span>
+    </SessionStatusOverlay>,
+    { wrapper: workbench.Wrapper },
+  );
+  try {
+    act(() => {
+      store
+        .getState()
+        .handleEvent(change("first", { kind: "create", task: a }));
+      vi.advanceTimersByTime(84);
+      store
+        .getState()
+        .handleEvent(change("second", { kind: "create", task: b }));
+    });
+    expect(screen.queryByLabelText(/^展开会话状态/)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(screen.getByLabelText(/展开会话状态.*0\/2/)).toBeTruthy();
+    act(() =>
+      store.getState().handleEvent(
+        change("start", {
+          kind: "update",
+          id: "1",
+          fields: { status: "in_progress" },
+        }),
+      ),
+    );
+    act(() => store.setState({ activeSessionId: "other" }));
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(screen.queryByLabelText(/^展开会话状态/)).toBeNull();
+  } finally {
+    ui.unmount();
+    workbench.dispose();
+    foreground.dispose();
+    vi.useRealTimers();
+  }
 });
 
 it("#778 原始报文驱动任务进度，清空后不重新显示旧清单", async ({

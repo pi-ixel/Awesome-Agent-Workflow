@@ -734,6 +734,7 @@ test("原生任务胶囊保留计数，任务行无浮层且完成项可展开",
     name: /展开会话状态：验证任务快照.*1\/20/,
   });
   await expect(mini.getByText("· 1/20")).toBeVisible();
+  await expect(page.locator(".session-status-panel ol")).toHaveCount(0);
   const messages = page.locator("[data-session-messages]");
   await messages.evaluate((element) => element.scrollTo({ top: 0 }));
   const first = page.getByText("检查第 1 项", { exact: true }).first();
