@@ -133,6 +133,13 @@ it("routes desktop glyphs, text and control heights through scalable UI styles",
       continue;
     }
 
+    // Plain TS has no JSX. Keep escaped literals for TypeScript to decode.
+    if (
+      file.endsWith(".ts") &&
+      !/fontSize|font-size|text-|[▶▷▸▹▾▿▼▽►◄▴▲◀◂\\]/.test(source)
+    ) {
+      continue;
+    }
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     const iconAliases = new Set<string>();
     for (const statement of ast.statements) {
