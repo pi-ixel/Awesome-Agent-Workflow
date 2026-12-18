@@ -84,6 +84,7 @@ describe("createDocumentFileHost + remoteFileProvider routing", () => {
       saveMarkdown: vi.fn(),
       gitStatus: vi.fn(),
       gitDiff: vi.fn(),
+      gitBranches: vi.fn(),
       gitCommitsSince: vi.fn(),
       watch: vi.fn().mockResolvedValue(() => {}),
     };

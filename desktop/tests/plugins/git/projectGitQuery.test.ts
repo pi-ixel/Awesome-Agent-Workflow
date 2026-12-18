@@ -101,7 +101,11 @@ describe("项目 Git 共享查询", () => {
     expect(status).toHaveBeenCalledTimes(1);
     expect(watch).toHaveBeenCalledTimes(1);
     for (let i = 0; i < 30; i++) changed?.();
-    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(299);
+    expect(status).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(status).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2500);
     expect(status).toHaveBeenCalledTimes(2);
     first();
     await flush();

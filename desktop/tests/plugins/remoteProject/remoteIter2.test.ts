@@ -45,6 +45,7 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
         saveMarkdown: vi.fn(),
         gitStatus: vi.fn(),
         gitDiff: vi.fn(),
+        gitBranches: vi.fn(),
         gitCommitsSince: vi.fn(),
         watch: vi.fn(),
       },
@@ -80,6 +81,7 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
         watchPaths: [],
       }),
       gitDiff: vi.fn(),
+      gitBranches: vi.fn(),
       gitCommitsSince: vi.fn(),
       watch: vi.fn().mockResolvedValue(() => {}),
     };
@@ -114,6 +116,10 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
     expect(localStatus.repoRoot).toBe("D:/dev/local");
     expect(localPanel.gitStatus).toHaveBeenCalledWith("D:/dev/local");
 
+    await expect(git.branches?.(remoteRecord.workspacePath)).rejects.toThrow("远程项目暂不支持分支列表");
+    expect(localPanel.gitBranches).not.toHaveBeenCalled();
+    await git.branches?.("D:/dev/local");
+    expect(localPanel.gitBranches).toHaveBeenCalledWith("D:/dev/local");
     const remoteStatus = await git.status(remoteRecord.workspacePath);
     expect(remoteStatus.repoRoot).toBe(remoteRecord.workspacePath);
     expect(remoteStatus.branch).toBe("feat/remote");

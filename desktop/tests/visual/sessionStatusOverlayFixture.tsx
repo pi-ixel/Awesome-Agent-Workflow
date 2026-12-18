@@ -332,6 +332,10 @@ const gitState: ProjectGitState = gitScenario
     }
   : { loading: true };
 const queryGit = () => ({
+  branches: () => Promise.resolve([
+    { name: "main", current: true, remote: false, upstream: "origin/main" },
+    { name: "origin/demo", current: false, remote: true, upstream: null },
+  ]),
   getSnapshot: () => gitState,
   subscribe: () => () => {},
   refresh: () => Promise.resolve(),

@@ -333,6 +333,56 @@ fn apply_line_stats(
     (!warnings.is_empty()).then(|| format!("统计暂不可用：{}", warnings.join("；")))
 }
 
+#[derive(Debug, Serialize)]
+pub struct Branch {
+    name: String,
+    remote: bool,
+    current: bool,
+    upstream: Option<String>,
+}
+
+#[tauri::command]
+pub async fn panel_git_branches(project: String) -> Result<Vec<Branch>, String> {
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _permit = READS.acquire().await.map_err(|err| err.to_string())?;
+    let Some((root, _)) = resolve(&project).await? else {
+        return Err("当前目录不是 Git 仓库".into());
+    };
+    let out = checked(
+        &root,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(symref)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )
+    .await?;
+    let mut branches = Vec::new();
+    for line in out.text.lines() {
+        let mut fields = line.split('\0');
+        let invalid = || "无法解析 Git 分支信息".to_owned();
+        let reference = fields.next().ok_or_else(invalid)?;
+        let (name, remote) = reference
+            .strip_prefix("refs/heads/")
+            .map(|name| (name, false))
+            .or_else(|| reference.strip_prefix("refs/remotes/").map(|name| (name, true)))
+            .ok_or_else(invalid)?;
+        let current = fields.next().ok_or_else(invalid)? == "*";
+        let upstream = fields.next().ok_or_else(invalid)?;
+        if fields.next().ok_or_else(invalid)?.is_empty() {
+            branches.push(Branch {
+                name: name.to_owned(),
+                remote,
+                current,
+                upstream: (!upstream.is_empty()).then(|| upstream.to_owned()),
+            });
+        }
+    }
+    Ok(branches)
+}
+
 #[tauri::command]
 pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     let Some((root, prefix)) = resolve(&project).await.map_err(|e| {
@@ -819,6 +869,7 @@ mod tests {
             .await
             .unwrap();
         let project = display_path(&base);
+        assert!(panel_git_branches(project.clone()).await.unwrap().is_empty());
         let long_ago = "2000-01-01T00:00:00Z".to_owned();
         assert!(
             panel_git_commits_since(project.clone(), long_ago.clone(), 5)
@@ -831,6 +882,14 @@ mod tests {
         checked(&base, &["add", "."]).await.unwrap();
         checked(&base, &["commit", "-m", "修登录页"]).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        checked(&base, &["branch", "topic/登录"]).await.unwrap();
+        checked(&base, &["update-ref", "refs/remotes/origin/demo", "HEAD"])
+            .await
+            .unwrap();
+        let branches = panel_git_branches(project.clone()).await.unwrap();
+        assert_eq!(branches.iter().filter(|b| b.current).count(), 1);
+        assert!(branches.iter().any(|b| b.remote && b.name == "origin/demo"));
+        assert!(branches.iter().any(|b| !b.remote && b.name == "topic/登录"));
         let between = (chrono::Utc::now() - chrono::Duration::milliseconds(500)).to_rfc3339();
         std::fs::write(base.join("b.ts"), "c").unwrap();
         checked(&base, &["commit", "-am", "再改 b"]).await.unwrap();

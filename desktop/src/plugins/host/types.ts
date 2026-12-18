@@ -32,6 +32,7 @@ export type {
   GitChange,
   GitSnapshot,
   GitDiff,
+  GitBranch,
   GitCommit,
   GitHost,
 } from "./filesystem/types.ts";

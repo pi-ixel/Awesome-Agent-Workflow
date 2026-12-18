@@ -673,7 +673,7 @@ for (const scenario of ["changed", "clean"] as const) {
       name: new RegExp(`^变更 ${gitLabel}`),
     });
     await expect(entry.getByText(gitLabel)).toBeVisible();
-    await expect(entry).not.toHaveAttribute("aria-expanded");
+    await expect(entry).toHaveAttribute("aria-expanded", "false");
     if (scenario === "changed") {
       await expect(entry).toContainText("+23");
       await expect(entry).toContainText("−8");
@@ -766,4 +766,26 @@ test("原生任务胶囊保留计数，任务行无浮层且完成项可展开",
   await page.keyboard.press("Enter");
   await expect(arrow).toHaveClass(/rotate-90/);
   await expect(card.getByText("梳理范围", { exact: true })).toBeVisible();
+});
+
+test("Git 悬停可跨间隙移入并筛选，Esc 返回仓库行", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=clean");
+  await page.getByRole("button", { name: /^展开会话状态/ }).click();
+  const entry = page.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ });
+  await entry.hover();
+  const menu = page.getByRole("region", { name: "Git 操作" });
+  await expect(menu).toBeInViewport();
+  await menu.hover();
+  await menu.getByRole("searchbox").fill("demo");
+  await expect(menu.getByText("origin/demo", { exact: true })).toBeVisible();
+  await expect(menu.getByText("main", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(entry).toBeFocused();
+  await entry.press("ArrowDown");
+  await menu.getByRole("button", { name: "分支列表" }).click();
+  await expect(page.getByText("origin/demo", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "变更", exact: true }).click();
+  await expect(page.getByLabel("Git 文件导航")).toBeVisible();
 });

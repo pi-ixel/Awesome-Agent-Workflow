@@ -354,6 +354,12 @@
     },
     "targets": []
   },
+  "plugins/git/ui/GitEntry.tsx": {
+    "definitions": {
+      "导航与列表": ["BranchList", "GitEntry"]
+    },
+    "targets": []
+  },
   "plugins/git/ui/GitPanel.tsx": {
     "definitions": {
       "导航与列表": ["GitFileTree"],

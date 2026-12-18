@@ -1,4 +1,4 @@
-import type { GitSnapshot } from "../host/types.ts";
+import type { GitBranch, GitSnapshot } from "../host/types.ts";
 import type { ReactNode } from "react";
 import type { DocumentAnnotation } from "../../shared/annotations/types.ts";
 
@@ -10,6 +10,7 @@ export interface ProjectGitState {
 }
 
 export interface ProjectGitQuery {
+  readonly branches?: () => Promise<readonly GitBranch[]>;
   getSnapshot(this: void): ProjectGitState;
   refresh(): Promise<void>;
   invalidate(): void;
@@ -20,7 +21,7 @@ export type ReviewSource =
   "unstaged" | "staged" | "branch" | "last-turn" | "changes" | "untracked";
 
 export interface GitReviewNavigation {
-  readonly open: (project: string, source: "changes" | "untracked") => void;
+  readonly open: (project: string, source: "changes" | "untracked" | "branches") => void;
   readonly annotationView?: (
     annotation: DocumentAnnotation,
   ) => Promise<ReactNode | null>;

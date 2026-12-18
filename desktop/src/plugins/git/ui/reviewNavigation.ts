@@ -5,7 +5,7 @@ import type { WorkbenchLayout } from "../../workbench/types.ts";
 import type { GitReviewNavigation } from "../types.ts";
 
 export interface GitReviewReveal {
-  readonly source: "changes" | "untracked";
+  readonly source: "changes" | "untracked" | "branches";
   readonly revision: number;
 }
 

@@ -95,6 +95,8 @@ CI（`.github/workflows/desktop.yml`）对涉及 `desktop/**` 的 PR 并行执�
 
 `docs/history/` 与 `docs/` 下的阶段性设计、验收记录是过程记录，查找现状以上表为准。
 
+Git 工作区的阶段范围与验收见 [Git 工作区规格](docs/features/git-workspace.md)。
+
 ## 6. 维护
 
 - 新增插件、Agent 方言或关键文档时，同步更新本文对应条目与被引用的架构文档。

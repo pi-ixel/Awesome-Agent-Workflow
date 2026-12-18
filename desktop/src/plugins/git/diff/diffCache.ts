@@ -12,6 +12,7 @@ export interface DiffEntry {
 export function createGitDiffCache(
   read: (change: GitChange) => Promise<GitDiff>,
   previous: Readonly<Record<string, DiffEntry>> = {},
+  budget = 32 * 1024 * 1024,
 ) {
   // 旧模型只用于刷新期间展示；每个新快照仍须重新读取，不能以状态/行数代替内容版本。
   let snapshot: Readonly<Record<string, DiffEntry>> = Object.fromEntries(
@@ -77,10 +78,23 @@ export function createGitDiffCache(
             for (let i = 0; i < text.length; i++)
               if (text.charCodeAt(i) === 10) estimatedRows++;
           }
-          if (
-            bytes - (sizes.get(key) ?? 0) + textSize * 2 + estimatedRows * 128 >
-            64 * 1024 * 1024
-          ) {
+          const incoming = textSize * 2 + estimatedRows * 128;
+          // Evict the least recently requested inactive entries first. Never
+          // discard a visible diff or a file participating in a search.
+          const fits = () => bytes - (sizes.get(key) ?? 0) + incoming <= budget;
+          if (!fits() && incoming <= budget) {
+            const remaining = { ...snapshot };
+            for (const [old, cost] of sizes) {
+              if (old === key || wanted.has(old) || pending.has(old)) continue;
+              delete remaining[old];
+              sizes.delete(old);
+              validated.delete(old);
+              bytes -= cost;
+              if (fits()) break;
+            }
+            snapshot = remaining;
+          }
+          if (!fits()) {
             validated.add(key);
             publish(key, {
               ...snapshot[key],
@@ -140,6 +154,13 @@ export function createGitDiffCache(
     },
     request(changes: readonly GitChange[]) {
       wanted = new Set(changes.map(changeKey));
+      for (const key of wanted) {
+        const cost = sizes.get(key);
+        if (cost !== undefined) {
+          sizes.delete(key);
+          sizes.set(key, cost);
+        }
+      }
       queue = changes.filter(
         (change) =>
           !validated.has(changeKey(change)) && !pending.has(changeKey(change)),

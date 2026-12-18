@@ -412,6 +412,7 @@ pub fn run() {
             panel_files::panel_watch,
             panel_files::panel_unwatch,
             panel_git::panel_git_status,
+            panel_git::panel_git_branches,
             panel_git::panel_git_diff,
             panel_git::panel_git_commits_since,
             commands::run_command,

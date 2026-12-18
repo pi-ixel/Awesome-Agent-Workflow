@@ -76,6 +76,17 @@ describe("Git 内容查找", () => {
 });
 
 describe("Git Diff 有界队列", () => {
+  it("缓存达到预算后优先淘汰非当前文件，再次打开重新读取", async () => {
+    const read = vi.fn(() => Promise.resolve({ patch: "x".repeat(1000), notice: null }));
+    const cache = createGitDiffCache(read, {}, 4500);
+    for (const index of [0, 1, 0]) {
+      cache.request([change(index)]);
+      await vi.waitFor(() => expect(cache.getSnapshot()[changeKey(change(index))]?.data).toBeDefined());
+    }
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(cache.getSnapshot()[changeKey(change(1))]).toBeUndefined();
+    cache.dispose();
+  });
   it("并发至多四个、重复请求去重、切换来源丢掉等待队列", async () => {
     const finish: ((data: GitDiff) => void)[] = [];
     const read = vi.fn(

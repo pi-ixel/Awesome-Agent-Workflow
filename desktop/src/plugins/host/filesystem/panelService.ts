@@ -1,4 +1,4 @@
-import type { GitChange, GitCommit, GitDiff, GitSnapshot } from "../types.ts";
+import type { GitBranch, GitChange, GitCommit, GitDiff, GitSnapshot } from "../types.ts";
 import { invoke as defaultInvoke, type NativeInvoke } from "../adapters/invoke.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import { listen } from "@tauri-apps/api/event";
@@ -33,6 +33,10 @@ export class NativePanelService {
 
   preview(path: string) {
     return this.call<FilePreview>("panel_preview", { path });
+  }
+
+  gitBranches(project: string) {
+    return this.call<readonly GitBranch[]>("panel_git_branches", { project });
   }
 
   gitStatus(project: string) {
@@ -97,6 +101,7 @@ export const panelService = {
   stat: (path: string) => standalone.stat(path),
   directory: (path: string) => standalone.directory(path),
   preview: (path: string) => standalone.preview(path),
+  gitBranches: (project: string) => standalone.gitBranches(project),
   gitStatus: (project: string) => standalone.gitStatus(project),
   gitDiff: (project: string, change: GitChange) => standalone.gitDiff(project, change),
   gitCommitsSince: (project: string, since: string, limit: number) => standalone.gitCommitsSince(project, since, limit),

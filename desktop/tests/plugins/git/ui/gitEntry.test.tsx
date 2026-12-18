@@ -1,0 +1,92 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { GitEntry } from "../../../../src/plugins/git/ui/GitEntry.tsx";
+import { createProjectGitQuery } from "../../../../src/plugins/git/repository/projectQuery.ts";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+function setup() {
+  vi.useFakeTimers();
+  const branches = vi.fn(() => Promise.resolve([
+    { name: "main", remote: false, current: true, upstream: "origin/main" },
+    { name: "origin/topic", remote: true, current: false, upstream: null },
+  ]));
+  const { view } = createProjectGitQuery("D:/repo", {
+    status: vi.fn(),
+    watch: vi.fn(),
+    branches,
+  });
+  const open = vi.fn(),
+    openBranches = vi.fn();
+  const r = render(
+    <GitEntry query={view} open={open} openBranches={openBranches}>
+      仓库
+    </GitEntry>,
+  );
+  return {
+    row: screen.getByText("仓库"),
+    open,
+    openBranches,
+    branches,
+    view,
+    ...r,
+  };
+}
+async function tick(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+it("直接点击仍打开变更，短暂停留不拉取分支", async () => {
+  const { row, open, branches } = setup();
+  fireEvent.mouseEnter(row);
+  await tick(179);
+  fireEvent.click(row);
+  await tick(500);
+  expect(open).toHaveBeenCalledOnce();
+  expect(branches).not.toHaveBeenCalled();
+});
+it("移入菜单保持打开，离开延时关闭，支持远程分支筛选", async () => {
+  const { row, branches } = setup();
+  fireEvent.mouseEnter(row);
+  await tick(180);
+  const panel = screen.getByRole("region");
+  fireEvent.mouseLeave(row);
+  await tick(300);
+  fireEvent.mouseEnter(panel);
+  await tick(500);
+  expect(screen.getByText("main")).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "topic" },
+  });
+  expect(screen.queryByText("main")).toBeNull();
+  expect(screen.getByText("origin/topic")).toBeTruthy();
+  fireEvent.mouseLeave(panel);
+  await tick(320);
+  expect(screen.queryByRole("region")).toBeNull();
+  fireEvent.mouseEnter(row);
+  await tick(180);
+  expect(branches).toHaveBeenCalledOnce();
+});
+it("方向键打开，Escape 返回仓库，分支入口独立跳转", async () => {
+  const { row, openBranches } = setup();
+  fireEvent.keyDown(row, { key: "ArrowDown" });
+  await tick(0);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(document.activeElement).toBe(row);
+  fireEvent.keyDown(row, { key: "ArrowDown" });
+  await tick(0);
+  fireEvent.click(screen.getByText("分支列表"));
+  expect(openBranches).toHaveBeenCalledOnce();
+});
+it("同仓库并发合并，失效后重新读取，失败不缓存", async () => {
+  const { view, branches } = setup();
+  await Promise.all([view.branches?.(), view.branches?.()]);
+  expect(branches).toHaveBeenCalledOnce();
+  view.invalidate();
+  branches.mockRejectedValueOnce(new Error("busy"));
+  await expect(view.branches?.()).rejects.toThrow("busy");
+  await view.branches?.();
+  expect(branches).toHaveBeenCalledTimes(3);
+});

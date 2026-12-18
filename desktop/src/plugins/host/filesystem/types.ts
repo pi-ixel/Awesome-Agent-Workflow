@@ -59,7 +59,15 @@ export interface RemoteDocumentFileProvider {
   ): Promise<void>;
 }
 
+export interface GitBranch {
+  readonly name: string;
+  readonly current: boolean;
+  readonly remote: boolean;
+  readonly upstream: string | null;
+}
+
 export interface RemoteGitProvider {
+  branches?(project: string): Promise<readonly GitBranch[]>;
   status(project: string): Promise<GitSnapshot>;
   diff(project: string, change: GitChange): Promise<GitDiff>;
 }
@@ -160,6 +168,7 @@ export interface GitCommit {
 }
 
 export interface GitHost {
+  branches?(project: string): Promise<readonly GitBranch[]>;
   status: (project: string) => Promise<GitSnapshot>;
   /** 某个时间（ISO）之后当前分支上的提交，新的在前；不是仓库或远程项目时为空。 */
   commitsSince?(

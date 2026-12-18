@@ -7,12 +7,30 @@ const closedSnapshot: ProjectGitState = { loading: false };
 /** 一个项目一份状态查询和监听；最后一个订阅者离开后释放原生资源。 */
 export function createProjectGitQuery(
   project: string,
-  services: Pick<GitHost, "status" | "watch">,
+  services: Pick<GitHost, "status" | "watch" | "branches">,
   lifecycle?: {
     isActive(): boolean;
     track(dispose: () => void): () => void;
   },
 ) {
+  // Branches are requested only by the open picker or panel. Invalidation
+  // drops the shared promise, so a late response cannot overwrite a newer read.
+  let refs: ReturnType<NonNullable<GitHost["branches"]>> | undefined;
+  let expires = 0;
+  const branches = services.branches && (() => {
+    if (disposed || lifecycle?.isActive() === false)
+      return Promise.reject(new Error("Git service is disposed"));
+    if (refs && Date.now() < expires) return refs;
+    const request = services.branches!(project);
+    refs = request;
+    expires = Date.now() + 10_000;
+    void request.then((rows) => {
+      if (refs === request && rows.length > 1000) refs = undefined;
+    }, () => {
+      if (refs === request) refs = undefined;
+    });
+    return request;
+  });
   let state: ProjectGitState = { loading: true };
   const listeners = new Set<() => void>();
   let disposed = false;
@@ -24,7 +42,6 @@ export function createProjectGitQuery(
     watchGeneration = 0;
   let stopWatch: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let changeTimer: ReturnType<typeof setTimeout> | undefined;
   let firstInvalidation = 0;
   let registrationError: string | undefined;
   let activeTask: Promise<void> | undefined;
@@ -40,6 +57,7 @@ export function createProjectGitQuery(
     listeners.forEach((listener) => listener());
   };
   const invalidate = (): void => {
+    refs = undefined;
     if (!started) return;
     firstInvalidation ||= Date.now();
     clearTimeout(timer);
@@ -48,7 +66,7 @@ export function createProjectGitQuery(
         firstInvalidation = 0;
         void refresh();
       },
-      Math.min(400, Math.max(0, 2000 - (Date.now() - firstInvalidation))),
+      Math.min(300, Math.max(0, 2000 - (Date.now() - firstInvalidation))),
     );
   };
   const watch = (paths: string[]): void => {
@@ -70,7 +88,6 @@ export function createProjectGitQuery(
       // 先推进代际再停止旧监听，避免它的回调或迟到的注册结果覆盖新监听。
       watchGeneration++;
       watchKey = "";
-      if (changeTimer) clearTimeout(changeTimer);
       const stop = stopWatch;
       stopWatch = undefined;
       stop?.();
@@ -81,10 +98,7 @@ export function createProjectGitQuery(
       .watch(
         paths.map((path) => ({ path, recursive: true })),
         () => {
-          if (changeTimer) clearTimeout(changeTimer);
-          changeTimer = setTimeout(() => {
-            if (current()) invalidate();
-          }, 2000);
+          if (current()) invalidate();
         },
         fail,
       )
@@ -100,6 +114,7 @@ export function createProjectGitQuery(
       .catch((error: unknown) => fail(describeUnknownError(error)));
   };
   const refresh = (): Promise<void> => {
+    refs = undefined;
     if (!started) return Promise.resolve();
     if (inFlight) {
       queued = true;
@@ -130,6 +145,7 @@ export function createProjectGitQuery(
     return activeTask;
   };
   const stop = () => {
+    refs = undefined;
     started = false;
     untrack?.();
     untrack = undefined;
@@ -141,7 +157,6 @@ export function createProjectGitQuery(
     watchKey = "";
     firstInvalidation = 0;
     clearTimeout(timer);
-    clearTimeout(changeTimer);
     stopWatch?.();
     stopWatch = undefined;
     registrationError = undefined;
@@ -155,6 +170,7 @@ export function createProjectGitQuery(
     stop();
   }
   const view: ProjectGitQuery = {
+    branches,
     getSnapshot: () => lifecycle?.isActive() === false ? closedSnapshot : state,
     refresh,
     invalidate,

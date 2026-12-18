@@ -15,6 +15,13 @@ export function createGitHost(
     return provider;
   };
   return {
+    branches: (project) =>
+      guardPanelRequest(isExiting, async () => {
+        if (!isRemoteProjectPath(project)) return panel.gitBranches(project);
+        const provider = requireRemote();
+        if (!provider.branches) throw new Error("远程项目暂不支持分支列表");
+        return provider.branches(project);
+      }),
     status: (project) =>
       guardPanelRequest(isExiting, () =>
         isRemoteProjectPath(project)

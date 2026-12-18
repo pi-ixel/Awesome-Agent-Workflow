@@ -57,10 +57,10 @@ export function gitPanels(
     {
       id: "git",
       launcher: {
-        label: "审查",
+        label: "Git",
         description: "审查工作区更改",
         Icon: FileDiffIcon,
-        searchHint: "git diff",
+        searchHint: "git diff 审查 变更 分支",
         hideWhenOpen: true,
         order: 10,
       },

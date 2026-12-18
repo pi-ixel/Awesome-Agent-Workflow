@@ -1,4 +1,9 @@
-import { TreeBranch, treeChevronClass } from "../../../shared/ui/TreeMotion.tsx";
+import { BranchList } from "./GitEntry.tsx";
+import { SegmentedControl } from "../../../shared/ui/controls/SegmentedControl.tsx";
+import {
+  TreeBranch,
+  treeChevronClass,
+} from "../../../shared/ui/TreeMotion.tsx";
 import type { GitChange, GitSnapshot } from "../../host/types.ts";
 import { useProjectGit } from "./useProjectGit.ts";
 import type {
@@ -27,7 +32,10 @@ import {
   type GitRevealCursor,
 } from "../review/review.ts";
 import { createGitDiffCache } from "../diff/diffCache.ts";
-import { ChevronDownIcon, ChevronRightIcon } from "../../../shared/ui/icons.tsx";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+} from "../../../shared/ui/icons.tsx";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { reviewRailWidths } from "../config.ts";
 import { GitReviewDiff } from "./GitReviewDiff.tsx";
@@ -54,12 +62,32 @@ export function GitPanel({
   annotations?: { project: string; editor: ProjectAnnotationEditor };
 }) {
   const [localReveal] = useState(() => createGitRevealCursor());
+  const [section, setSection] = useState<"changes" | "branches">(
+    revealRequest?.source === "branches" ? "branches" : "changes",
+  );
+  const [seen, setSeen] = useState(revealRequest);
+  if (seen !== revealRequest) {
+    setSeen(revealRequest);
+    setSection(revealRequest?.source === "branches" ? "branches" : "changes");
+  }
   const result = useProjectGit(project, git.query, watchActivity);
+  const query = result.query;
   return (
     <div className="flex h-full min-h-0 flex-col text-ui-base">
-      {projectSelector && (
+      {(projectSelector || (query.branches && result.data?.repoRoot)) && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-1">
-          <span className="text-ui-sm font-medium text-ink">Git 审查</span>
+          {query.branches && (
+            <SegmentedControl
+              groupLabel="Git 工作区"
+              appearance="underline"
+              value={section}
+              onChange={setSection}
+              options={[
+                { value: "changes", label: "变更" },
+                { value: "branches", label: "分支" },
+              ]}
+            />
+          )}
           {projectSelector}
         </div>
       )}
@@ -76,12 +104,16 @@ export function GitPanel({
           {result.data.statsWarning}
         </p>
       )}
-      {result.data ? (
+      {section === "branches" && query.branches && result.data?.repoRoot ? (
+        <BranchList key={project} query={query} revision={result.data} />
+      ) : result.data ? (
         <GitReview
           project={project}
           git={git}
           revealCursor={reveal ?? localReveal}
-          reveal={revealRequest}
+          reveal={
+            revealRequest?.source === "branches" ? undefined : revealRequest
+          }
           data={result.data}
           onRefresh={result.refresh}
           annotations={annotations}
