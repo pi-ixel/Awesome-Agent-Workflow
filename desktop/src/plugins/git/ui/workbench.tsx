@@ -1,3 +1,4 @@
+import {GitBatch} from "./GitBatch.tsx";
 import type { Context } from "cordis";
 import { createStore } from "zustand";
 import type { PanelTab, WorkbenchContributions } from "../../workbench/types.ts";
@@ -99,12 +100,12 @@ export function gitPanels(
             }
             projectSelector={
               selection.projects.length > 1 ? (
-                <ToolProjectSelector
+                <><GitBatch paths={selection.projects} query={git.query} busy={busy}/><ToolProjectSelector
                   label="Git 项目"
                   paths={selection.projects}
                   value={target}
                   onChange={selection.select}
-                />
+                /></>
               ) : undefined
             }
           />

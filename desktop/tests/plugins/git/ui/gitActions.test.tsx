@@ -293,3 +293,13 @@ it("冲突读取失败可以留在窗口中重试，不提交旧内容", async (
     true,
   );
 });
+
+it("为已有远程单独设置推送地址", async () => {
+  const execute=setup();
+  fireEvent.click(screen.getByText("远程仓库"));
+  fireEvent.click(screen.getByText("信任此项目并继续"));
+  fireEvent.click(await screen.findByText("origin"));
+  fireEvent.change(screen.getByLabelText("HTTPS / SSH 地址"),{target:{value:"ssh://git@example.org/fork"}});
+  fireEvent.click(screen.getByText("仅更新推送地址"));
+  await waitFor(()=>expect(execute).toHaveBeenCalledWith({kind:"pushUrl",remote:"origin",url:"ssh://git@example.org/fork"}));
+});

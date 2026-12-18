@@ -238,9 +238,7 @@ export function createProjectGitQuery(
       enabled = value;
       schedule();
     },
-    execute: isRemoteProjectPath(project)
-      ? undefined
-      : services.action &&
+    execute: services.action &&
         (async (action) => {
           if (disposed || lifecycle?.isActive() === false)
             throw new Error("Git service is disposed");

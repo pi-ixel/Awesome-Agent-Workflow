@@ -612,3 +612,87 @@ async fn hard_reset_respects_foreign_lock_and_preserves_backup() {
     );
     assert_eq!(run(p, &["show", "stash:a.txt"]).await.unwrap(), "unsaved\n");
 }
+
+#[tokio::test]
+async fn managed_tree_isolated_and_dirty_removal_refused() {
+    let tmp = repo().await;
+    let root = tempfile::tempdir().unwrap();
+    let create = |branch: &str| WorktreeAdd {
+        root: root.path().display().to_string(),
+        branch: branch.into(),
+    };
+    assert!(act(tmp.path(), create("../escape")).await.is_err());
+    let tree = act(tmp.path(), create("feature/test")).await.unwrap().text;
+    assert!(act(tmp.path(), Worktrees)
+        .await
+        .unwrap()
+        .text
+        .contains("refs/heads/feature/test"));
+    assert_eq!(head(tmp.path()).await.unwrap().trim(), "main");
+    fs::write(Path::new(&tree).join("draft"), "keep").unwrap();
+    assert!(act(tmp.path(), WorktreeRemove { path: tree.clone() })
+        .await
+        .is_err());
+    assert!(Path::new(&tree).join("draft").exists());
+}
+
+#[tokio::test]
+async fn clone_rejects_credentials_and_existing_destination() {
+    let parent = tempfile::tempdir().unwrap();
+    let clone = |url: &str| CloneRepo {
+        url: url.into(),
+        branch: "main".into(),
+        name: "existing".into(),
+    };
+    assert!(
+        act(parent.path(), clone("https://user:secret@example.org/a"))
+            .await
+            .is_err()
+    );
+    assert!(!parent.path().join("existing").exists());
+    fs::create_dir(parent.path().join("existing")).unwrap();
+    assert!(act(parent.path(), clone("https://example.invalid/test"))
+        .await
+        .err()
+        .unwrap()
+        .contains("已存在"));
+}
+
+#[tokio::test]
+async fn remote_push_address_does_not_replace_fetch_address() {
+    let repo = repo().await;
+    let p = repo.path();
+    act(
+        p,
+        SaveRemote {
+            remote: "origin".into(),
+            url: "https://example.org/main".into(),
+            edit: false,
+        },
+    )
+    .await
+    .unwrap();
+    act(
+        p,
+        PushUrl {
+            remote: "origin".into(),
+            url: "ssh://git@example.org/fork".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        run(p, &["remote", "get-url", "origin"])
+            .await
+            .unwrap()
+            .trim(),
+        "https://example.org/main"
+    );
+    assert_eq!(
+        run(p, &["remote", "get-url", "--push", "origin"])
+            .await
+            .unwrap()
+            .trim(),
+        "ssh://git@example.org/fork"
+    );
+}

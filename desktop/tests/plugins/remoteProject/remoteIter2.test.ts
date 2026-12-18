@@ -328,3 +328,14 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
     ]);
   });
 });
+
+it("SSH Fetch 断连后先核对远端，不自动重放",async()=>{
+ const execCommand=vi.fn().mockRejectedValue(new Error("offline"));
+ const gitStatus=vi.fn().mockResolvedValue({repoRoot:"/srv/repo",branch:"main",changes:[],watchPaths:[]});
+ const provider=createRemoteGitProvider({getById:()=>remoteRecord,execCommand,gitStatus,gitDiff:vi.fn()});
+ const host=createGitHost(()=>false,undefined,()=>provider);
+ await expect(host.action!(remoteRecord.workspacePath,{kind:"fetch",remote:"origin",prune:false})).rejects.toThrow("结果未知");
+ await host.status(remoteRecord.workspacePath);
+ expect(execCommand).toHaveBeenCalledTimes(1);
+ expect(execCommand).toHaveBeenCalledWith(expect.objectContaining({connectionId:"conn-1",remoteRoot:"/srv/repo",command:"git fetch origin"}));
+});

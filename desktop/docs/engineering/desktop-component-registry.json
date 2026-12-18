@@ -358,6 +358,7 @@
     },
     "targets": []
   },
+  "plugins/git/ui/GitBatch.tsx": {"definitions":{"布局与操纵":["GitBatch"]},"targets":[]},
   "plugins/git/ui/GitActions.tsx": {
     "definitions": {
       "布局与操纵": ["GitActions"],
@@ -816,6 +817,8 @@
     },
     "targets": []
   },
+  "plugins/project/ui/CloneProject.tsx": {"definitions":{"布局与操纵":["CloneProject"]},"targets":[]},
+  "plugins/project/ui/WorktreePicker.tsx": {"definitions":{"布局与操纵":["WorktreePicker"]},"targets":[]},
   "plugins/project/ui/AddProjectPanel.tsx": {
     "definitions": {
       "布局与操纵": ["AddProjectPanel"],

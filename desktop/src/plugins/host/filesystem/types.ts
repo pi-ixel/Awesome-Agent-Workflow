@@ -67,6 +67,7 @@ export interface GitBranch {
 }
 
 export interface RemoteGitProvider {
+  action?: GitHost["action"];
   branches?(project: string): Promise<readonly GitBranch[]>;
   status(project: string): Promise<GitSnapshot>;
   diff(project: string, change: GitChange): Promise<GitDiff>;
@@ -175,6 +176,11 @@ export interface GitSelection {
   lines?: number[];
 }
 export type GitAction =
+  | {kind:"pushUrl";remote:string;url:string}
+  | {kind:"cloneRepo";url:string;branch:string;name:string}
+  | {kind:"worktrees"}
+  | {kind:"worktreeAdd";root:string;branch:string}
+  | {kind:"worktreeRemove";path:string}
  | {kind:"integrate";mode:GitProgress;target:string}
  | {kind:"reset";target:string;mode:"mixed"|"soft"|"hard";backup:boolean;token:string}
  | {kind:"stashes"}

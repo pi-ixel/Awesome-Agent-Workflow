@@ -31,7 +31,10 @@ export interface ProjectGitQuery {
 export type ReviewSource =
   "unstaged" | "staged" | "branch" | "last-turn" | "changes" | "untracked";
 
+export type CloneRepository=(parent:string,url:string,name:string,branch:string)=>Promise<string>;
 export interface GitReviewNavigation {
+ readonly cloneRepository?:CloneRepository;
+  readonly query?: (project:string)=>ProjectGitQuery;
   readonly open: (project: string, source: "changes" | "untracked" | "branches" | "history" | GitOperation, file?:string,blame?:boolean,hash?:string) => void;
   readonly annotationView?: (
     annotation: DocumentAnnotation,

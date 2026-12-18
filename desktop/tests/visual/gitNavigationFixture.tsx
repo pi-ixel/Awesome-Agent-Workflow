@@ -1,3 +1,4 @@
+import { GitBatch } from "../../src/plugins/git/ui/GitBatch.tsx";
 import type { GitService } from "../../src/plugins/git/service.ts";
 import { GitPanel } from "../../src/plugins/git/ui/GitPanel.tsx";
 import { GitDiffView } from "../../src/plugins/git/ui/GitDiffView.tsx";
@@ -70,7 +71,27 @@ export function GitNavigationFixture({
           onFile={() => {}}
         />
       ) : (
-        <GitPanel project={project} git={git} />
+        <>
+          {new URLSearchParams(location.search).has("batch") && (
+            <GitBatch
+              paths={Array.from(
+                { length: 100 },
+                (_, i) => "/workspace/long-name-" + i,
+              )}
+              query={() => ({
+                ...query,
+                isTrusted: () => true,
+                execute: () => Promise.resolve({
+                  text: "ok",
+                  head: "",
+                  remoteOid: "",
+                  token: "",
+                }),
+              })}
+            />
+          )}
+          <GitPanel project={project} git={git} />
+        </>
       )}
     </section>
   );

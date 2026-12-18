@@ -973,6 +973,8 @@ export function GitActions({
             !url.trim(),
           )}
           {remotes.includes(remote) &&
+            action("仅更新推送地址", {kind:"pushUrl",remote,url},false,!url.trim())}
+          {remotes.includes(remote) &&
             action("移除", { kind: "removeRemote", remote }, true)}
         </div>
       </>

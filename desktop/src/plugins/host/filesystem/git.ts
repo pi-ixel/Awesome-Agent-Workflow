@@ -18,7 +18,7 @@ export function createGitHost(
 history:panel.gitHistory && ((project,query)=>guardPanelRequest(isExiting,()=>isRemoteProjectPath(project)?Promise.reject(new Error("远程历史暂不可用")):panel.gitHistory!(project,query))),
  inspect:panel.gitInspect && ((project,request)=>guardPanelRequest(isExiting,()=>isRemoteProjectPath(project)?Promise.reject(new Error("远程历史暂不可用")):panel.gitInspect!(project,request))),
     action: (project,action) => guardPanelRequest(isExiting, () =>
-      isRemoteProjectPath(project) ? Promise.reject(new Error("SSH 项目暂不支持 Git 写入")) : panel.gitAction(project,action)),
+      isRemoteProjectPath(project) ? (requireRemote().action?.(project,action) ?? Promise.reject(new Error("SSH 项目暂不支持 Git 写入"))) : panel.gitAction(project,action)),
     branches: (project) =>
       guardPanelRequest(isExiting, async () => {
         if (!isRemoteProjectPath(project)) return panel.gitBranches(project);

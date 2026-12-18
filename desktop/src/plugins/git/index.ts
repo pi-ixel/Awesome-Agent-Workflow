@@ -16,6 +16,8 @@ export function apply(ctx: Context): void {
     status: (project) => git.status(project),
     diff: (project, change) => git.diff(project, change),
     query: git.query,
+    cloneRepository: ctx.host.git.action ? async (parent,url,name,branch) =>
+      (await ctx.host.git.action!(parent,{kind:"cloneRepo",url,name,branch})).text : undefined,
   } satisfies GitService);
   ctx.effect(() => () => git.dispose(), "git:resources");
 }

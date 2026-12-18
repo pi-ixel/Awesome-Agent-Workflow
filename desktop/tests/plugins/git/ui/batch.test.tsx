@@ -1,0 +1,169 @@
+import { it, expect, vi } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { GitBatch } from "../../../../src/plugins/git/ui/GitBatch.tsx";
+it("显式选择两个仓库，部分失败后仅重试失败仓库", async () => {
+  const ok = { text: "", token: "", head: "", remoteOid: "" };
+  const first = vi.fn().mockResolvedValue(ok);
+  const second = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("连接失败"))
+    .mockResolvedValue(ok);
+  const query = (path: string) => ({
+    isTrusted: () => true,
+    execute: path === "a" ? first : second,
+    refresh: async () => {},
+    subscribe: () => () => {},
+    invalidate: () => {},
+    getSnapshot: () => ({
+      loading: false,
+      data: {
+        branch: "main",
+        repoRoot: path,
+        upstream: "origin/main",
+        changes: [],
+        watchPaths: [],
+      },
+    }),
+  });
+  render(<GitBatch paths={["a", "b"]} query={query} busy={() => false} />);
+  fireEvent.click(screen.getByText("批量操作"));
+  for (const path of ["a", "b"])
+    fireEvent.click(await screen.findByLabelText(path));
+  fireEvent.click(screen.getByText("执行 Fetch"));
+  fireEvent.click(await screen.findByText("重试失败项"));
+  await vi.waitFor(() => expect(second).toHaveBeenCalledTimes(2));
+  expect(first).toHaveBeenCalledTimes(1);
+});
+it("批量推送需要逐仓库预览，再显式确认，忙碌时拒绝切换", async () => {
+  const execute = vi.fn().mockResolvedValue({
+    text: "2 commits",
+    token: "lease",
+    head: "abc",
+    remoteOid: "old",
+  });
+  const query = () => ({
+    isTrusted: () => true,
+    execute,
+    refresh: async () => {},
+    subscribe: () => () => {},
+    invalidate: () => {},
+    getSnapshot: () => ({
+      loading: false,
+      data: {
+        branch: "main",
+        repoRoot: "repo",
+        upstream: "origin/main",
+        changes: [],
+        watchPaths: [],
+      },
+    }),
+  });
+  render(<GitBatch paths={["repo"]} query={query} busy={() => true} />);
+  fireEvent.click(screen.getAllByText("批量操作").at(-1)!);
+  fireEvent.click(await screen.findByLabelText("repo"));
+  fireEvent.click(screen.getByText("预览 Push"));
+  await screen.findByText("2 commits");
+  expect(execute).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("确认 Push"));
+  await vi.waitFor(() =>
+    expect(execute).toHaveBeenCalledWith({
+      kind: "push",
+      branch: "main",
+      remote: "origin",
+      token: "lease",
+      force: false,
+    }),
+  );
+  fireEvent.change(screen.getByLabelText("目标分支"), {
+    target: { value: "dev" },
+  });
+  fireEvent.click(screen.getByText("切换分支"));
+  fireEvent.click(screen.getByText("确认切换分支"));
+  await screen.findByText(/运行中的会话/);
+  expect(execute).toHaveBeenCalledTimes(2);
+});
+import { createProjectGitQuery } from "../../../../src/plugins/git/repository/projectQuery.ts";
+import { formatRemoteProjectPath } from "../../../../src/shared/panelPaths.ts";
+it("远程审查允许用户确认 Fetch，断连后刷新核对且不重试", async () => {
+  const path = formatRemoteProjectPath("ssh1", "/repo");
+  const action = vi.fn().mockRejectedValue(new Error("结果未知"));
+  const status = vi.fn().mockResolvedValue({
+    repoRoot: path,
+    branch: "main",
+    changes: [],
+    watchPaths: [],
+  });
+  const { view } = createProjectGitQuery(path, {
+    status,
+    action,
+    watch: vi.fn(),
+  });
+  const off = view.subscribe(() => {});
+  await vi.waitFor(() => expect(view.getSnapshot().data?.repoRoot).toBe(path));
+  view.authorize!();
+  status.mockClear();
+  await expect(
+    view.execute!({ kind: "fetch", remote: "origin", prune: false }),
+  ).rejects.toThrow("结果未知");
+  expect(status).toHaveBeenCalled();
+  expect(action).toHaveBeenCalledTimes(1);
+  off();
+});
+it("部分预览失败后保留成功令牌，重试后再统一确认", async () => {
+  const ok = {
+    text: "预览完成",
+    token: "lease",
+    head: "abc",
+    remoteOid: "old",
+  };
+  const a = vi.fn().mockResolvedValue(ok),
+    b = vi.fn().mockRejectedValueOnce(new Error("断连")).mockResolvedValue(ok);
+  const query = (path: string) => ({
+    isTrusted: () => true,
+    execute: path === "left" ? a : b,
+    refresh: async () => {},
+    subscribe: () => () => {},
+    invalidate: () => {},
+    getSnapshot: () => ({
+      loading: false,
+      data: {
+        branch: "main",
+        repoRoot: path,
+        upstream: "origin/main",
+        changes: [],
+        watchPaths: [],
+      },
+    }),
+  });
+  render(<GitBatch paths={["left", "right"]} query={query} />);
+  fireEvent.click(screen.getAllByText("批量操作").at(-1)!);
+  for (const path of ["left", "right"])
+    fireEvent.click(await screen.findByLabelText(path));
+  fireEvent.click(screen.getByText("预览 Push"));
+  fireEvent.click(await screen.findByText("重试失败项"));
+  fireEvent.click(await screen.findByText("确认 Push"));
+  await vi.waitFor(() => expect(a).toHaveBeenCalledTimes(2));
+  expect(b).toHaveBeenCalledTimes(3);
+});
+it("批量选择前可单独信任未打开过的仓库", () => {
+  let trusted = false;
+  const query = () => ({
+    authorize: () => {
+      trusted = true;
+    },
+    isTrusted: () => trusted,
+    execute: vi.fn(),
+    refresh: () => Promise.resolve(),
+    subscribe: () => () => {},
+    invalidate: () => {},
+    getSnapshot: () => ({
+      loading: false,
+      data: { branch: "main", repoRoot: "repo", changes: [], watchPaths: [] },
+    }),
+  });
+  render(<GitBatch paths={["repo"]} query={query} />);
+  fireEvent.click(screen.getAllByText("批量操作").at(-1)!);
+  expect(trusted).toBe(false);
+  fireEvent.click(screen.getByText("信任仓库"));
+  expect(trusted).toBe(true);
+});

@@ -15,6 +15,23 @@ mod recovery;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
+    PushUrl {
+        remote: String,
+        url: String,
+    },
+    CloneRepo {
+        url: String,
+        name: String,
+        branch: String,
+    },
+    Worktrees,
+    WorktreeAdd {
+        root: String,
+        branch: String,
+    },
+    WorktreeRemove {
+        path: String,
+    },
     Reset {
         mode: String,
         target: String,
@@ -250,6 +267,30 @@ async fn lock(root: &Path) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
 }
 #[tauri::command]
 pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, String> {
+    if let Action::CloneRepo { url, name, branch } = action {
+        url_ok(&url)?;
+        let parent = absolute(&project)?;
+        if name.is_empty()
+            || name.starts_with('-')
+            || name.ends_with(['.', ' '])
+            || name.contains(['/', '\\', ':'])
+            || name.chars().any(char::is_control)
+        {
+            return Err("无效的目录名".into());
+        }
+        let target = parent.join(&name);
+        if target.symlink_metadata().is_ok() {
+            return Err("目标目录已存在".into());
+        }
+        let mut args = vec!["clone"];
+        if !branch.is_empty() {
+            valid(&branch)?;
+            args.extend(["--branch", &branch]);
+        }
+        args.extend(["--", &url, &name]);
+        run(&parent, &args).await?;
+        return Ok(reply(target.to_string_lossy().trim_start_matches(r"\\?\")));
+    }
     if matches!(action, Action::Init) {
         let dir = absolute(&project).map_err(|e| e.to_string())?;
         if resolve(&project).await?.is_some() {
@@ -262,7 +303,77 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
     let _guard = lock(&root).await?;
     use Action::*;
     match action {
-        Init => unreachable!(),
+        CloneRepo { .. } | Init => unreachable!(),
+        Worktrees => {
+            return Ok(reply(
+                run(&root, &["worktree", "list", "--porcelain", "-z"]).await?,
+            ))
+        }
+        WorktreeAdd { root: base, branch } => {
+            valid(&branch)?;
+            run(&root, &["check-ref-format", "--branch", &branch]).await?;
+            let base = if base.is_empty() {
+                let path = dirs::data_local_dir()
+                    .ok_or("找不到本地数据目录")?
+                    .join("AAW/worktrees");
+                std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+                path.canonicalize().map_err(|e| e.to_string())?
+            } else {
+                absolute(&base)?
+            };
+            let common = git_directory(
+                &root,
+                &run(&root, &["rev-parse", "--git-common-dir"]).await?,
+                "公共目录",
+            )?;
+            let group = base.join(&digest(&[&common.to_string_lossy()])[..16]);
+            if !group.exists() {
+                std::fs::create_dir(&group).map_err(|e| e.to_string())?;
+            }
+            if group.canonicalize().map_err(|e| e.to_string())? != group {
+                return Err("工作树目录不可重定向".into());
+            }
+            let name: String = branch
+                .chars()
+                .map(|c| if c.is_alphanumeric() { c } else { '-' })
+                .take(40)
+                .collect();
+            let target = group.join(format!("wt-{}-{}", name, &digest(&[&branch])[..10]));
+            if target.symlink_metadata().is_ok() {
+                return Err("工作树目录已存在".into());
+            }
+            let path = target
+                .to_str()
+                .ok_or("无效路径")?
+                .trim_start_matches(r"\\?\");
+            run(
+                &root,
+                &["worktree", "add", "-b", &branch, "--", path, "HEAD"],
+            )
+            .await?;
+            return Ok(reply(path));
+        }
+        WorktreeRemove { path } => {
+            let tree = absolute(&path)?;
+            if tree == root
+                || !tree.join(".git").is_file()
+                || !run(
+                    &tree,
+                    &[
+                        "status",
+                        "--porcelain",
+                        "--ignored",
+                        "--untracked-files=all",
+                    ],
+                )
+                .await?
+                .is_empty()
+            {
+                return Err("不能移除当前工作树或含本地文件的工作树".into());
+            }
+            run(&root, &["worktree", "remove", "--", &path]).await?;
+            return Ok(reply("已移除工作树"));
+        }
         Reset {
             mode,
             target,
@@ -323,6 +434,12 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
                 _ => return Err("不支持此步骤".into()),
             };
             run(&root, &[&operation, flag]).await?;
+        }
+        PushUrl { remote, url } => {
+            valid(&remote)?;
+            url_ok(&url)?;
+            run(&root, &["remote", "set-url", "--push", &remote, &url]).await?;
+            return Ok(reply("已更新推送地址"));
         }
         Remotes => return Ok(reply(run(&root, &["remote"]).await?)),
         SaveRemote { remote, url, edit } => {
