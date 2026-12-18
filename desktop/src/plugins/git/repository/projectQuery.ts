@@ -280,6 +280,7 @@ export function createProjectGitQuery(
               !(action.kind === "reset" && !action.token) &&
               !(action.kind === "stash" && action.step === "preview") &&
               ![
+                "worktrees","worktreeInfo",
                 "stashes",
                 "conflict",
                 "preview",

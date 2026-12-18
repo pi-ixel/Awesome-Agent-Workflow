@@ -300,6 +300,8 @@ export function GitActions({
         return;
       }
       if (
+        (action.kind === "remoteAddress" &&
+          (action.step === "list" || action.step === "test")) ||
         action.kind === "compare" ||
         (action.kind === "stash" && action.step === "preview")
       ) {
@@ -413,34 +415,41 @@ export function GitActions({
       <>
         <p className="text-danger-ink">确认执行此操作？</p>
         <div className="break-all">
-          {confirm.kind === "integrate"
-            ? data.branch + " · " + confirm.mode + " " + confirm.target
-            : confirm.kind === "reset"
-              ? confirm.mode +
-                " 回退至 " +
-                confirm.target +
-                (confirm.mode === "hard"
-                  ? confirm.backup
-                    ? " 创建备份后覆盖工作区"
-                    : " 不备份，工作区修改将丢失"
-                  : "")
-              : confirm.kind === "stash"
-                ? (confirm.step === "drop"
-                    ? "永久删除搁置 "
-                    : "应用成功后移除搁置 ") + confirm.id.slice(0, 10)
-                : confirm.kind === "resume"
-                  ? confirm.step === "abort"
-                    ? "中止操作，将丢弃本次冲突解决结果"
-                    : "跳过当前提交"
-                  : confirm.kind === "push"
-                    ? `带租约强推到 ${confirm.remote}/${confirm.branch}，覆盖预览时的远程历史 ${preview?.remoteOid || "新分支"}`
-                    : confirm.kind === "delete"
-                      ? "删除本地分支 " + confirm.branch
-                      : confirm.kind === "removeRemote"
-                        ? "删除远程配置 " + confirm.remote
-                        : confirm.kind === "switch"
-                          ? "切换远程工作区至 " + confirm.branch
-                          : "确认修改仓库"}
+          {confirm.kind === "remoteAddress"
+            ? "移除 " +
+              confirm.remote +
+              " 的" +
+              (confirm.push ? "推送" : "拉取") +
+              "地址 " +
+              confirm.url
+            : confirm.kind === "integrate"
+              ? data.branch + " · " + confirm.mode + " " + confirm.target
+              : confirm.kind === "reset"
+                ? confirm.mode +
+                  " 回退至 " +
+                  confirm.target +
+                  (confirm.mode === "hard"
+                    ? confirm.backup
+                      ? " 创建备份后覆盖工作区"
+                      : " 不备份，工作区修改将丢失"
+                    : "")
+                : confirm.kind === "stash"
+                  ? (confirm.step === "drop"
+                      ? "永久删除搁置 "
+                      : "应用成功后移除搁置 ") + confirm.id.slice(0, 10)
+                  : confirm.kind === "resume"
+                    ? confirm.step === "abort"
+                      ? "中止操作，将丢弃本次冲突解决结果"
+                      : "跳过当前提交"
+                    : confirm.kind === "push"
+                      ? `带租约强推到 ${confirm.remote}/${confirm.branch}，覆盖预览时的远程历史 ${preview?.remoteOid || "新分支"}`
+                      : confirm.kind === "delete"
+                        ? "删除本地分支 " + confirm.branch
+                        : confirm.kind === "removeRemote"
+                          ? "删除远程配置 " + confirm.remote
+                          : confirm.kind === "switch"
+                            ? "切换远程工作区至 " + confirm.branch
+                            : "确认修改仓库"}
         </div>
         <div className="flex gap-2">
           <ActionButton tone="secondary" onClick={() => setConfirm(undefined)}>
@@ -1037,6 +1046,51 @@ export function GitActions({
         </div>
         {input("远程名称", remote, setRemote)}
         {input("HTTPS / SSH 地址", url, setUrl)}
+        {remotes.includes(remote) && (
+          <>
+            <div className="flex flex-wrap gap-2">
+              {action("测试连接", {
+                kind: "remoteAddress",
+                step: "test",
+                remote,
+                push: false,
+                url: "",
+              })}
+              {[false, true].map((push) => (
+                <div key={String(push)} className="flex flex-wrap gap-2">
+                  {action(push ? "查看推送地址" : "查看拉取地址", {
+                    kind: "remoteAddress",
+                    step: "list",
+                    remote,
+                    push,
+                    url: "",
+                  })}
+                  {action(
+                    push ? "追加推送地址" : "追加拉取地址",
+                    { kind: "remoteAddress", step: "add", remote, push, url },
+                    false,
+                    !url.trim(),
+                  )}
+                  {action(
+                    push ? "移除推送地址" : "移除拉取地址",
+                    {
+                      kind: "remoteAddress",
+                      step: "remove",
+                      remote,
+                      push,
+                      url,
+                    },
+                    true,
+                    !url.trim(),
+                  )}
+                </div>
+              ))}
+            </div>
+            <p className="text-ui-sm text-ink-mute">
+              移除时请填写完整地址。多个推送地址需要先保留一个才能推送。
+            </p>
+          </>
+        )}
         <div className="flex gap-2">
           {action(
             remotes.includes(remote) ? "更新地址" : "添加远程",

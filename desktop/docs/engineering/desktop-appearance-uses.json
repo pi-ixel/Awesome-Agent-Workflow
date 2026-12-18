@@ -1,5 +1,5 @@
 {
-  "plugins/project/ui/WorktreePicker.tsx": ["WorktreePicker · <input>","WorktreePicker · <input>"],
+  "plugins/project/ui/WorktreePicker.tsx": ["WorktreePicker · <input>","WorktreePicker · <input>","WorktreePicker · <input>"],
   "plugins/project/ui/CloneProject.tsx": ["CloneProject · <input>","CloneProject · <input>","CloneProject · <input>"],
   "plugins/git/ui/GitHistory.tsx": ["GitHistory · <svg>"],
   "plugins/git/ui/GitBatch.tsx": ["GitBatch · <input>"],

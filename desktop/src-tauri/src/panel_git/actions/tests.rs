@@ -643,6 +643,7 @@ async fn clone_rejects_credentials_and_existing_destination() {
         url: url.into(),
         branch: "main".into(),
         name: "existing".into(),
+        job: None,
     };
     assert!(
         act(parent.path(), clone("https://user:secret@example.org/a"))
@@ -695,4 +696,134 @@ async fn remote_push_address_does_not_replace_fetch_address() {
             .trim(),
         "ssh://git@example.org/fork"
     );
+}
+
+#[tokio::test]
+async fn clone_progress_and_cancel_stalled_transport() {
+    let tmp = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ssh://git@{}/fixture", listener.local_addr().unwrap());
+    let path = tmp.path().to_owned();
+    let task = tokio::spawn(async move {
+        act(
+            &path,
+            CloneRepo {
+                url,
+                branch: String::new(),
+                name: "target".into(),
+                job: Some("testcancel".into()),
+            },
+        )
+        .await
+    });
+    let _connection = tokio::time::timeout(std::time::Duration::from_secs(8), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let check = |cancel| CloneStatus {
+        job: "testcancel".into(),
+        cancel,
+    };
+    assert!(!act(tmp.path(), check(false)).await.unwrap().text.is_empty());
+    act(tmp.path(), check(true)).await.unwrap();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(result.err().unwrap().contains("取消"));
+    assert!(!tmp.path().join("target").exists());
+}
+
+#[tokio::test]
+async fn tree_details_are_scoped_and_size_is_optional() {
+    let tmp = repo().await;
+    let base = tempfile::tempdir().unwrap();
+    let path = act(
+        tmp.path(),
+        WorktreeAdd {
+            root: base.path().display().to_string(),
+            branch: "topic".into(),
+        },
+    )
+    .await
+    .unwrap()
+    .text;
+    let inspect = |path: String, size| WorktreeInfo { path, size };
+    assert!(
+        act(tmp.path(), inspect(base.path().display().to_string(), true))
+            .await
+            .is_err()
+    );
+    let clean = act(tmp.path(), inspect(path.clone(), false)).await.unwrap();
+    assert_eq!(clean.text, "工作区干净 · 未设置上游");
+    std::fs::write(Path::new(&path).join("draft"), "abc").unwrap();
+    let dirty = act(tmp.path(), inspect(path, true)).await.unwrap();
+    assert_eq!(dirty.text, "有未提交变更 · 未设置上游 · 21 B");
+}
+
+#[tokio::test]
+async fn worktree_setup_needs_exact_preview_and_explicit_consent() {
+    let tmp = repo().await;
+    let base = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = act(
+        root,
+        WorktreeAdd {
+            root: base.path().display().to_string(),
+            branch: "setup".into(),
+        },
+    )
+    .await
+    .unwrap()
+    .text;
+    let tree = Path::new(&path);
+    let script = tree.join("setup.sh");
+    std::fs::write(&script, "echo ok > installed").unwrap();
+    let action = |token: String| WorktreeSetup {
+        path: path.clone(),
+        script: "setup.sh".into(),
+        token,
+    };
+    let preview = act(root, action(String::new())).await.unwrap();
+    assert!(!tree.join("installed").exists());
+    assert_eq!(preview.text, "echo ok > installed");
+    std::fs::write(&script, "echo changed > installed").unwrap();
+    assert!(act(root, action(preview.token)).await.is_err());
+    assert!(!tree.join("installed").exists());
+    let approved = act(root, action(String::new())).await.unwrap();
+    act(root, action(approved.token)).await.unwrap();
+    assert!(tree.join("installed").exists());
+}
+
+#[tokio::test]
+async fn remote_addresses_test_connection_add_and_remove_exact_value() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    run(p, &["remote", "add", "origin", p.to_str().unwrap()])
+        .await
+        .unwrap();
+    let call = |step: &str, url: &str| RemoteAddress {
+        remote: "origin".into(),
+        push: false,
+        step: step.into(),
+        url: url.into(),
+    };
+    assert!(act(p, call("test", ""))
+        .await
+        .unwrap()
+        .text
+        .contains("成功"));
+    let url = "https://example.org/a+b.git";
+    act(p, call("add", url)).await.unwrap();
+    assert!(act(p, call("list", "")).await.unwrap().text.contains(url));
+    act(p, call("remove", url)).await.unwrap();
+    assert_eq!(
+        run(p, &["remote", "get-url", "--all", "origin"])
+            .await
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    assert!(act(p, call("remove", p.to_str().unwrap())).await.is_err());
 }

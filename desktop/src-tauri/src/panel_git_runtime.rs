@@ -379,3 +379,9 @@ pub(super) async fn checked(cwd: &Path, args: &[&str]) -> Result<Output, String>
     }
     Ok(out)
 }
+
+pub(super) async fn clone_command()->Result<tokio::process::Command,String>{
+ let mut cmd=tokio::process::Command::new(&runtime().await?.executable);
+ isolate_environment(&mut cmd);
+ Ok(cmd)
+}

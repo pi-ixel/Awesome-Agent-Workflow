@@ -37,7 +37,11 @@ function resolveRemoteProject(
 export function createRemoteGitProvider(
   backend: RemoteGitBackend,
 ): RemoteGitProvider {
-  const pending = new Map<string, { unknown: boolean }>();
+  type InFlight = {
+    unknown: boolean;
+    push?: { remote: string; dest: string; head: string };
+  };
+  const pending = new Map<string, InFlight>();
   const key = (record: RemoteProjectRecord) =>
     JSON.stringify([record.connectionId, record.remoteRoot]);
   return {
@@ -59,7 +63,7 @@ export function createRemoteGitProvider(
             ? "上次操作结果未知，请先刷新核对"
             : "当前仓库正在执行 Git 操作",
         );
-      const entry = { unknown: false };
+      const entry: InFlight = { unknown: false };
       pending.set(id, entry);
       async function run(command: string, write = false) {
         const result = await Promise.resolve()
@@ -143,6 +147,7 @@ export function createRemoteGitProvider(
             };
           if (action.token !== token)
             throw new Error("推送目标或提交已变化，请重新预览");
+          entry.push = { remote, dest, head };
           command = "git push " + remote + " " + head + ":" + dest;
         } else throw unsupported;
         await run(command, true);
@@ -164,10 +169,41 @@ export function createRemoteGitProvider(
         record.connectionId,
         record.remoteRoot,
       );
+      let watchWarning = snapshot.watchWarning;
+      if (unknown?.push && snapshot.repoRoot && pending.get(id) === unknown) {
+        const { remote, dest, head } = unknown.push;
+        const result = await backend
+          .execCommand?.({
+            connectionId: record.connectionId,
+            remoteRoot: record.remoteRoot,
+            command: "git ls-remote --refs " + remote + " " + dest,
+            timeoutSec: 30,
+          })
+          .catch(() => null);
+        if (
+          !result ||
+          result.exitCode !== 0 ||
+          result.cancelled ||
+          result.timedOut ||
+          result.truncated
+        ) {
+          return {
+            ...snapshot,
+            repoRoot: record.workspacePath,
+            watchPaths: [],
+            watchWarning: "推送结果未知，请刷新核对远端分支",
+          };
+        }
+        watchWarning =
+          result.stdout.trim().split(/\s/)[0] === head
+            ? "远端分支已指向预览提交"
+            : "远端分支与预览提交不一致，请核对后重新预览";
+      }
       if (unknown && snapshot.repoRoot && pending.get(id) === unknown)
         pending.delete(id);
       return {
         ...snapshot,
+        ...(watchWarning ? { watchWarning } : {}),
         // 映射到虚拟项目路径，确保 Git 面板点击变更文件时跳回同一 projectId 下的远程文件预览。
         repoRoot: snapshot.repoRoot ? record.workspacePath : null,
         watchPaths: [],

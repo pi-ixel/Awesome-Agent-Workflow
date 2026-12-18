@@ -26,3 +26,38 @@ it("克隆失败不加入项目，重试成功才打开", async () => {
   fireEvent.click(screen.getByText("克隆"));
   await vi.waitFor(() => expect(open).toHaveBeenCalledWith("D:/repo"));
 });
+it("展示克隆进度，取消后不打开项目", async () => {
+  const open = vi.fn();
+  const clone = vi.fn(
+    (
+      _p: string,
+      _u: string,
+      _n: string,
+      _b: string,
+      signal: AbortSignal,
+      progress: (s: string) => void,
+    ) =>
+      new Promise<string>((_, reject) => {
+        progress("接收对象 42%");
+        signal.addEventListener("abort", () => reject(new Error("已取消克隆")));
+      }),
+  );
+  render(
+    <CloneProject
+      clone={clone}
+      open={open}
+      pick={() => Promise.resolve("D:/")}
+    />,
+  );
+  fireEvent.click(screen.getByText("从 Git 克隆"));
+  fireEvent.change(screen.getByLabelText("仓库地址"), {
+    target: { value: "https://example.org/repo.git" },
+  });
+  fireEvent.click(screen.getByText("选择父目录"));
+  await screen.findByText("D:/");
+  fireEvent.click(screen.getByText("克隆"));
+  await screen.findByText("接收对象 42%");
+  fireEvent.click(screen.getByText("取消克隆"));
+  await screen.findByText("已取消克隆");
+  expect(open).not.toHaveBeenCalled();
+});

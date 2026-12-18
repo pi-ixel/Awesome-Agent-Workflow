@@ -17,7 +17,11 @@ import {
   MonitorIcon,
   XIcon,
 } from "../../../shared/ui/icons.tsx";
-import { isRemoteProjectPath, projectFolderPath, pathKey } from "../../../shared/panelPaths.ts";
+import {
+  isRemoteProjectPath,
+  projectFolderPath,
+  pathKey,
+} from "../../../shared/panelPaths.ts";
 import {
   formatLastOpened,
   formatWorkspacePathLabel,
@@ -47,7 +51,14 @@ function KnownProjectRow({
   readonly onClose: () => void;
 }) {
   const projectService = useProject();
-  const query = useRegisteredSnapshot(useProjectView()?.gitReview, state => state?.query);
+  const query = useRegisteredSnapshot(
+    useProjectView()?.gitReview,
+    (state) => state?.query,
+  );
+  const sessions = useRegisteredSnapshot(
+    projectService?.sessions.catalog,
+    (state) => state?.sessionsByPath,
+  );
   const remote = isRemoteProjectPath(path);
   const displayName = useProjectName(path);
   return (
@@ -74,7 +85,25 @@ function KnownProjectRow({
           )}
         </span>
       </NavigationRow>
-      {!remote && query && <WorktreePicker query={()=>query(projectFolderPath(path))} open={tree=>{void projectService?.sessions.startNewSession(tree);onClose();}}/>}
+      {!remote && query && (
+        <WorktreePicker
+          sessions={sessions}
+          busy={(tree) =>
+            !projectService ||
+            projectService.sessions.busySessionIds(undefined, tree).size > 0 ||
+            Object.keys(sessions ?? {}).some(
+              (p) =>
+                pathKey(projectFolderPath(p)) === pathKey(tree) &&
+                projectService.sessions.busySessionIds(undefined, p).size > 0,
+            )
+          }
+          query={() => query(projectFolderPath(path))}
+          open={(tree) => {
+            void projectService?.sessions.startNewSession(tree);
+            onClose();
+          }}
+        />
+      )}
     </li>
   );
 }
@@ -239,8 +268,11 @@ function RemovedProjects() {
  * 区分「在现有项目中新建会话」和「新建项目」。
  */
 export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
-  const clone = useRegisteredSnapshot(useProjectView()?.gitReview,state=>state?.cloneRepository);
-  const project=useProject();
+  const clone = useRegisteredSnapshot(
+    useProjectView()?.gitReview,
+    (state) => state?.cloneRepository,
+  );
+  const project = useProject();
   const projectNav = useProjectNavigation();
   const addProject = projectNav?.addProject;
   const history = <RemovedProjects />;
@@ -305,12 +337,21 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
           />
         </div>
 
-        {tab==="add-project" && clone && project && projectNav && <CloneProject clone={clone} pick={()=>project.projects.pickDirectory()} open={path=>{
-          const id=project.projects.registerProject(path,{name:"",relatedPaths:[]});
-          projectNav.showOverview(id);
-          void project.sessions.preloadSessionList(id);
-          onClose();
-        }}/>}
+        {tab === "add-project" && clone && project && projectNav && (
+          <CloneProject
+            clone={clone}
+            pick={() => project.projects.pickDirectory()}
+            open={(path) => {
+              const id = project.projects.registerProject(path, {
+                name: "",
+                relatedPaths: [],
+              });
+              projectNav.showOverview(id);
+              void project.sessions.preloadSessionList(id);
+              onClose();
+            }}
+          />
+        )}
         {tab === "new-session" ? (
           <div className="max-h-[320px] min-h-[168px] overflow-y-auto rounded-popover border border-line-strong bg-raised/30 p-1.5">
             {knownProjects.length === 0 ? (

@@ -48,3 +48,27 @@ for (const theme of ["暖白", "暗夜"])
     await dialog.getByRole("button", { name: "确认执行" }).click();
     await expect(dialog).toBeHidden();
   });
+
+for (const theme of ["暖白", "暗夜"])
+  test("新建工作树和取消克隆 " + theme, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 720 });
+    await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&trees");
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    const panel = page.getByLabel("项目 Git 操作");
+    await panel.getByText("工作树", { exact: true }).click({ timeout: 4000 });
+    await panel.getByText("统计大小").click();
+    await expect(panel.getByText(/21 B/)).toBeVisible();
+    await panel.getByLabel("新分支").fill("topic");
+    await panel.getByText("创建并打开").click();
+    await expect(panel.getByText("授权执行一次")).toBeVisible();
+    await panel.getByText("从 Git 克隆").click();
+    await panel.getByLabel("仓库地址").fill("https://example.org/repo.git");
+    await panel.getByText("选择父目录").click();
+    await panel.getByText("克隆", { exact: true }).click();
+    await expect(panel.getByText("接收对象 42%")).toBeVisible();
+    await panel.getByText("取消克隆").click();
+    await expect(panel.getByText("已取消克隆")).toBeVisible();
+    expect(
+      await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  });

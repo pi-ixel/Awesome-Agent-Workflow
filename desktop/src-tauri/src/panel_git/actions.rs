@@ -9,8 +9,10 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+mod cloning;
 mod commit;
 mod recovery;
+mod trees;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -19,12 +21,26 @@ pub enum Action {
         remote: String,
         url: String,
     },
+    CloneStatus {
+        job: String,
+        cancel: bool,
+    },
     CloneRepo {
+        job: Option<String>,
         url: String,
         name: String,
         branch: String,
     },
     Worktrees,
+    WorktreeSetup {
+        path: String,
+        script: String,
+        token: String,
+    },
+    WorktreeInfo {
+        path: String,
+        size: bool,
+    },
     WorktreeAdd {
         root: String,
         branch: String,
@@ -65,6 +81,12 @@ pub enum Action {
     },
     Init,
     Remotes,
+    RemoteAddress {
+        remote: String,
+        push: bool,
+        step: String,
+        url: String,
+    },
     SaveRemote {
         remote: String,
         url: String,
@@ -267,7 +289,16 @@ async fn lock(root: &Path) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
 }
 #[tauri::command]
 pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, String> {
-    if let Action::CloneRepo { url, name, branch } = action {
+    if let Action::CloneStatus { job, cancel } = action {
+        return cloning::status(&project, job, cancel).await;
+    }
+    if let Action::CloneRepo {
+        url,
+        name,
+        branch,
+        job,
+    } = action
+    {
         url_ok(&url)?;
         let parent = absolute(&project)?;
         if name.is_empty()
@@ -282,13 +313,13 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
         if target.symlink_metadata().is_ok() {
             return Err("目标目录已存在".into());
         }
-        let mut args = vec!["clone"];
+        let mut args = vec!["clone", "--progress"];
         if !branch.is_empty() {
             valid(&branch)?;
             args.extend(["--branch", &branch]);
         }
-        args.extend(["--", &url, &name]);
-        run(&parent, &args).await?;
+        args.extend(["--", &url, "repo"]);
+        cloning::start(&project, &parent, &target, job, &args).await?;
         return Ok(reply(target.to_string_lossy().trim_start_matches(r"\\?\")));
     }
     if matches!(action, Action::Init) {
@@ -303,7 +334,13 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
     let _guard = lock(&root).await?;
     use Action::*;
     match action {
-        CloneRepo { .. } | Init => unreachable!(),
+        CloneStatus { .. } | CloneRepo { .. } | Init => unreachable!(),
+        WorktreeInfo { path, size } => return trees::info(&root, &path, size).await,
+        WorktreeSetup {
+            path,
+            script,
+            token,
+        } => return trees::setup(&root, &path, &script, &token).await,
         Worktrees => {
             return Ok(reply(
                 run(&root, &["worktree", "list", "--porcelain", "-z"]).await?,
@@ -354,7 +391,7 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
             return Ok(reply(path));
         }
         WorktreeRemove { path } => {
-            let tree = absolute(&path)?;
+            let tree = trees::registered(&root, &path).await?;
             if tree == root
                 || !tree.join(".git").is_file()
                 || !run(
@@ -440,6 +477,68 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
             url_ok(&url)?;
             run(&root, &["remote", "set-url", "--push", &remote, &url]).await?;
             return Ok(reply("已更新推送地址"));
+        }
+        RemoteAddress {
+            remote,
+            push,
+            step,
+            url,
+        } => {
+            valid(&remote)?;
+            let key = format!("remote.{}.{}", remote, if push { "pushurl" } else { "url" });
+            let mut args = vec!["remote", "get-url", "--all"];
+            if push {
+                args.push("--push")
+            }
+            args.push(&remote);
+            let urls = run(&root, &args).await?;
+            match step.as_str() {
+                "test" => {
+                    run(&root, &["ls-remote", "--symref", "--", &remote, "HEAD"]).await?;
+                    return Ok(reply("远程连接测试成功"));
+                }
+                "list" => {
+                    return Ok(reply(
+                        urls.lines()
+                            .map(|u| {
+                                if url_ok(u).is_ok() && !u.contains(['?', '#']) {
+                                    u
+                                } else {
+                                    "地址已隐藏"
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    ))
+                }
+                "add" => {
+                    url_ok(&url)?;
+                    run(&root, &["config", "--local", "--add", &key, &url]).await?;
+                }
+                "remove" => {
+                    url_ok(&url)?;
+                    let configured = run(&root, &["config", "--local", "--get-all", &key]).await?;
+                    if !configured.lines().any(|s| s == url)
+                        || (!push && configured.lines().all(|s| s == url))
+                    {
+                        return Err("至少保留一个拉取地址，或请刷新地址列表".into());
+                    }
+                    run(
+                        &root,
+                        &[
+                            "config",
+                            "--local",
+                            "--fixed-value",
+                            "--unset-all",
+                            &key,
+                            &url,
+                        ],
+                    )
+                    .await?;
+                }
+                _ => return Err("未知地址操作".into()),
+            }
+            return Ok(reply("已更新远程地址"));
         }
         Remotes => return Ok(reply(run(&root, &["remote"]).await?)),
         SaveRemote { remote, url, edit } => {

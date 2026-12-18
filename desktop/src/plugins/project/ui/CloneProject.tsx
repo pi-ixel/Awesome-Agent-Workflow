@@ -18,20 +18,33 @@ export function CloneProject({
   const [parent, setParent] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [progress, report] = useState("");
+  const controller = useRef<AbortController | null>(null);
   const generation = useRef(0);
   useEffect(
     () => () => {
       generation.current++;
+      controller.current?.abort();
     },
     [],
   );
   async function submit() {
     const current = ++generation.current;
+    const task = new AbortController();
+    controller.current = task;
+    report("正在连接远程仓库");
     setPending(true);
     setError("");
     try {
-      const path = await clone(parent, url.trim(), name.trim(), branch.trim());
-      if (current === generation.current) open(path);
+      const path = await clone(
+        parent,
+        url.trim(),
+        name.trim(),
+        branch.trim(),
+        task.signal,
+        report,
+      );
+      if (current === generation.current && !task.signal.aborted) open(path);
     } catch (e) {
       if (current === generation.current)
         setError(e instanceof Error ? e.message : String(e));
@@ -108,6 +121,20 @@ export function CloneProject({
             {pending ? "正在克隆…" : "克隆"}
           </ActionButton>
         </fieldset>
+      )}
+      {pending && (
+        <div className="flex items-center justify-between">
+          <span role="status">{progress}</span>
+          <ActionButton
+            tone="secondary"
+            onClick={() => {
+              report("正在取消…");
+              controller.current?.abort();
+            }}
+          >
+            取消克隆
+          </ActionButton>
+        </div>
       )}
     </section>
   );

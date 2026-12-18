@@ -58,7 +58,9 @@ def execute(command):
             assert endpoint.request == command
             output = git(checkout, *endpoint.request.split()[1:])
             calls.append(command)
-            if command == "git switch topic":
+            if command == "git switch topic" or (
+                command.startswith("git push ") and drop_push
+            ):
                 server.close()  # command completed but reply lost
                 assert channel.recv_exit_status() == -1
                 return None
@@ -127,6 +129,7 @@ if __name__ == "__main__":
     client_key = paramiko.RSAKey.generate(2048)
     host_key = paramiko.RSAKey.generate(2048)
     calls = []
+    drop_push = False
     with tempfile.TemporaryDirectory() as base:
         checkout = Path(base) / "checkout"
         git(base, "init", "-b", "main")
@@ -197,3 +200,26 @@ await provider.action(path,{kind:"push",...target,token:preview.token,force:fals
         )
         assert git(base, "rev-parse", "review") == git(checkout, "rev-parse", "HEAD")
         print("PASS SSH push preview, stale rejection and push")
+        drop_push = True
+        git(
+            checkout,
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "lost push",
+        )
+        calls.clear()
+        exercise("""
+const target={remote:"team",branch:"review"};
+const preview=await provider.action(path,{kind:"previewPush",...target});
+await assert.rejects(provider.action(path,{kind:"push",...target,token:preview.token,force:false}),/结果未知/);
+const verified=await provider.status(path);
+assert.match(verified.watchWarning,/远端分支已指向预览提交/);
+""")
+        assert sum(command.startswith("git push ") for command in calls) == 1
+        assert calls[-1] == "git ls-remote --refs team refs/heads/review"
+        print("PASS SSH push verified after reconnect without replay")

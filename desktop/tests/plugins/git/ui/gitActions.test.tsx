@@ -351,14 +351,12 @@ it("SSH 仅展示支持的操作，信任并确认后才切换", async () => {
 });
 
 it("SSH 只允许快进拉取和预览后普通推送", async () => {
-  const execute = vi
-    .fn()
-    .mockResolvedValue({
-      text: "main 到 review",
-      head: "abc",
-      remoteOid: "",
-      token: "preview",
-    });
+  const execute = vi.fn().mockResolvedValue({
+    text: "main 到 review",
+    head: "abc",
+    remoteOid: "",
+    token: "preview",
+  });
   const path = formatRemoteProjectPath("ssh1", "/repo");
   render(
     <GitActions
@@ -391,4 +389,40 @@ it("SSH 只允许快进拉取和预览后普通推送", async () => {
       token: "preview",
     }),
   );
+});
+it("分别查看 Fetch、Push 地址和测试连接，删除需确认", async () => {
+  const execute = setup();
+  fireEvent.click(screen.getByText("远程仓库"));
+  fireEvent.click(screen.getByText("信任此项目并继续"));
+  fireEvent.click(await screen.findByText("origin"));
+  execute.mockResolvedValue({
+    text: "https://example.org/a",
+    head: "",
+    token: "",
+    remoteOid: "",
+  });
+  fireEvent.click(screen.getByText("查看推送地址"));
+  await screen.findByText("https://example.org/a");
+  expect(execute).toHaveBeenCalledWith({
+    kind: "remoteAddress",
+    remote: "origin",
+    step: "list",
+    push: true,
+    url: "",
+  });
+  fireEvent.click(screen.getByText("测试连接"));
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith({
+      kind: "remoteAddress",
+      remote: "origin",
+      step: "test",
+      push: false,
+      url: "",
+    }),
+  );
+  fireEvent.change(screen.getByLabelText("HTTPS / SSH 地址"), {
+    target: { value: "https://example.org/a" },
+  });
+  fireEvent.click(screen.getByText("移除拉取地址"));
+  expect(screen.getByText("确认执行")).toBeVisible();
 });

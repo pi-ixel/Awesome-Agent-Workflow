@@ -13,6 +13,8 @@ export interface ProjectGitState {
 export type HistoryCommand={mode:"cherry-pick"|"revert"|"reset";target:string};
 export type GitOperation = "reset"|"stash"|"resume"|"conflicts"| "commit"|"push"|"pull"|"fetch"|"branch"|"remote"|"init";
 export interface ProjectGitQuery {
+ readonly treeSettings?:()=>{root:string;script:string};
+ readonly saveTreeSettings?:(settings:{root:string;script:string})=>void;
  readonly inlineBlame?:(path:string)=>Promise<{id:string;author:string;text:string}[]>;
  readonly inspect?:(request:GitInspect)=>Promise<string>;
  readonly history?:(query:GitHistoryQuery)=>Promise<GitHistoryPage>;
@@ -31,7 +33,7 @@ export interface ProjectGitQuery {
 export type ReviewSource =
   "unstaged" | "staged" | "branch" | "last-turn" | "changes" | "untracked";
 
-export type CloneRepository=(parent:string,url:string,name:string,branch:string)=>Promise<string>;
+export type CloneRepository=(parent:string,url:string,name:string,branch:string,signal:AbortSignal,progress:(value:string)=>void)=>Promise<string>;
 export interface GitReviewNavigation {
  readonly cloneRepository?:CloneRepository;
   readonly query?: (project:string)=>ProjectGitQuery;

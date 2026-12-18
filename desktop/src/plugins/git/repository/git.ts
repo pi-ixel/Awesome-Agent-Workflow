@@ -47,6 +47,13 @@ export function createGitService(
       let query = queries.get(key);
       if (!query) {
         query = createProjectGitQuery(project, host, lifecycle);
+        const prefix="git.worktree."+key;
+        Object.assign(query.view,{
+          treeSettings:()=>({root:storage.getItem(prefix+".root")??"",script:storage.getItem(prefix+".script")??""}),
+          saveTreeSettings:({root,script}:{root:string;script:string})=>{
+            storage.setItem(prefix+".root",root);storage.setItem(prefix+".script",script);
+          }
+        });
         queries.set(key, query);
         for (const [oldKey, old] of queries) {
           if (queries.size <= 50) break;

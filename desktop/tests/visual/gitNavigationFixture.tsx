@@ -1,3 +1,5 @@
+import { WorktreePicker } from "../../src/plugins/project/ui/WorktreePicker.tsx";
+import { CloneProject } from "../../src/plugins/project/ui/CloneProject.tsx";
 import { formatRemoteProjectPath } from "../../src/shared/panelPaths.ts";
 import { GitBatch } from "../../src/plugins/git/ui/GitBatch.tsx";
 import type { GitService } from "../../src/plugins/git/service.ts";
@@ -71,6 +73,45 @@ export function GitNavigationFixture({
 }: {
   unified?: boolean;
 }) {
+  if (new URLSearchParams(location.search).has("trees"))
+    return (
+      <section aria-label="项目 Git 操作" className="max-w-full w-80">
+        <WorktreePicker
+          open={() => {}}
+          query={() => ({
+            ...query,
+            isTrusted: () => true,
+            treeSettings: () => ({ root: "", script: "setup.sh" }),
+            execute: (a) =>
+              Promise.resolve({
+                text:
+                  a.kind === "worktrees"
+                    ? "worktree D:/main\0branch refs/heads/main\0\0"
+                    : a.kind === "worktreeInfo"
+                      ? "工作区干净 · 未设置上游 · 21 B"
+                      : a.kind === "worktreeAdd"
+                        ? "D:/topic"
+                        : "npm ci",
+                token: "preview",
+                head: "",
+                remoteOid: "",
+              }),
+          })}
+        />
+        <CloneProject
+          pick={() => Promise.resolve("D:/")}
+          open={() => {}}
+          clone={(_p, _u, _n, _b, signal, report) =>
+            new Promise<string>((_, reject) => {
+              report("接收对象 42%");
+              signal.addEventListener("abort", () =>
+                reject(new Error("已取消克隆")),
+              );
+            })
+          }
+        />
+      </section>
+    );
   return (
     <section
       aria-label="Git 文件导航示例"

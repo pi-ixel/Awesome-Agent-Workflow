@@ -177,8 +177,12 @@ export interface GitSelection {
 }
 export type GitAction =
   | {kind:"pushUrl";remote:string;url:string}
-  | {kind:"cloneRepo";url:string;branch:string;name:string}
+  | {kind:"cloneStatus";job:string;cancel:boolean}
+  | {kind:"cloneRepo";job:string;url:string;branch:string;name:string}
+  | {kind:"remoteAddress";remote:string;push:boolean;url:string;step:"list"|"add"|"remove"|"test"}
   | {kind:"worktrees"}
+  | {kind:"worktreeSetup";path:string;script:string;token:string}
+  | {kind:"worktreeInfo";path:string;size:boolean}
   | {kind:"worktreeAdd";root:string;branch:string}
   | {kind:"worktreeRemove";path:string}
  | {kind:"integrate";mode:GitProgress;target:string}
