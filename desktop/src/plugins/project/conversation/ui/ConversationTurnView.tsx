@@ -144,7 +144,7 @@ function ConversationTurnViewBase({
     <>
       <span>{duration}</span>
       {statistics && (
-        <span className="text-ui-sm text-ink-mute">
+        <span className="text-ui-sm">
           {" · "}
           {!turn.user && "可见 "}
           {statistics}
@@ -152,7 +152,8 @@ function ConversationTurnViewBase({
       )}
     </>
   );
-  const statusClass = "border-b border-line/50 pb-2 text-ui-base text-ink-soft";
+  const statusClass =
+    "turn-process-row border-b border-line/50 pb-2 text-ui-base";
   const history = (units.length > 0 || turn.running) && (
     <div className="space-y-4 pt-4">
       {units.map((unit) =>

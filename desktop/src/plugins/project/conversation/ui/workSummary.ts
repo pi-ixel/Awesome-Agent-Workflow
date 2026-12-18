@@ -1,5 +1,41 @@
 import type { SessionItem, ToolCallItem } from "../types.ts";
 import { asRecord } from "../../../../shared/valueGuards.ts";
+import {
+  BotIcon,
+  BrainIcon,
+  GlobeIcon,
+  PencilIcon,
+  SearchIcon,
+  SquareTerminalIcon,
+  WrenchIcon,
+} from "../../../../shared/ui/icons.tsx";
+import { subagentTool } from "../subagentPresentation.ts";
+
+/** 组标题和明细使用同一套工具图标，未知类型沿用扳手。 */
+export const workIcons = {
+  thought: BrainIcon,
+  subagent: BotIcon,
+  read: SearchIcon,
+  search: SearchIcon,
+  edit: PencilIcon,
+  execute: SquareTerminalIcon,
+  fetch: GlobeIcon,
+  other: WrenchIcon,
+};
+
+export function toolIconKey(item: ToolCallItem): keyof typeof workIcons {
+  if (subagentTool(item)) return "subagent";
+  switch (item.toolKind) {
+    case "read":
+    case "search":
+    case "edit":
+    case "execute":
+    case "fetch":
+      return item.toolKind;
+    default:
+      return "other";
+  }
+}
 
 function line(value: unknown) {
   return typeof value === "string"
@@ -38,25 +74,29 @@ function isLater(item: ToolCallItem, previous: ToolCallItem) {
   );
 }
 
-/** 工作组标题只展示动作，状态由展开后的每条工具明细展示。 */
-export function workTitle(items: readonly SessionItem[]): string {
+/** 一次选出当前动作，让标题和图标在乱序结果和思考切换时一起更新。 */
+export function workSummary(items: readonly SessionItem[]): {
+  title: string;
+  icon: keyof typeof workIcons;
+} {
   const last = items.at(-1);
-  if (last?.kind === "thought" && last.isStreaming) return "正在思考…";
+  if (last?.kind === "thought" && last.isStreaming)
+    return { title: "正在思考…", icon: "thought" };
   let latest: ToolCallItem | undefined;
   for (const item of items) {
     if (item.kind === "tool" && (!latest || isLater(item, latest)))
       latest = item;
   }
-  if (!latest) return "已思考";
+  if (!latest) return { title: "已思考", icon: "thought" };
   const task = taskText(latest);
-  if (task) return `${task.action}\u3000${task.subject}`;
-  return (
-    toolDescription(latest) ??
-    line(latest.toolName) ??
-    (latest.title !== latest.toolCallId ? line(latest.title) : undefined) ??
-    latest.toolKind ??
-    "工具调用"
-  );
+  const title = task
+    ? `${task.action}\u3000${task.subject}`
+    : (toolDescription(latest) ??
+      line(latest.toolName) ??
+      (latest.title !== latest.toolCallId ? line(latest.title) : undefined) ??
+      latest.toolKind ??
+      "工具调用");
+  return { title, icon: toolIconKey(latest) };
 }
 
 export function toolStatistics(items: readonly SessionItem[]) {

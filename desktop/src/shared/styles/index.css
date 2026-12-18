@@ -626,6 +626,7 @@ html.theme-warm {
   /* 文本层级使用清晰可读的暗色前景。 */
   --color-ink: #d4d4d4; /* 主文字（neutral-300） */
   --color-markdown-body: var(--color-ink-soft);
+  --color-conversation-process: #767676;
   --color-ink-soft: #c2c2c2;
   --color-ink-mute: #b0b0b0; /* 弱化 */
   --color-ink-faint: #ababab; /* 辅助 */
@@ -923,6 +924,7 @@ html.theme-warm {
 
   --color-ink: #262626; /* 主文字（neutral-800，Zai light foreground） */
   --color-markdown-body: #334155;
+  --color-conversation-process: #929292;
   --color-ink-soft: #525252;
   --color-flowchart-ink: #25344b;
   --color-flowchart-muted: #485d77;
@@ -1403,8 +1405,26 @@ body::before {
   }
 }
 
-/* 轮次相位「思考中 / 生成中」——ZCode animated-gradient-text 原样移植：
-   4s 一轮，前半程亮带扫过、后半程静止（非连续往返），节奏对齐 ZCode。 */
+/* 只给过程行着色，原始输入、输出、Diff 和助手回复保留阅读配色。 */
+.turn-process-row {
+  color: var(--color-conversation-process);
+}
+.turn-process-row:is(:hover, :focus-visible) {
+  color: var(--color-markdown-body);
+}
+
+/* 从组标题开始，单行明细中心相距 36px。展开的内容按实际高度占位。 */
+.turn-work-details {
+  --work-row-gap: max(0px, 36px - 1lh);
+  margin-top: var(--work-row-gap);
+  row-gap: var(--work-row-gap);
+}
+/* 消除相邻明细间的行内基线留白，保留末行与下方正文的原有间隔。 */
+.turn-work-details > [data-item-kind]:not(:last-child) > .turn-process-row {
+  vertical-align: top;
+}
+
+/* 4 秒一轮，前两秒扫过，后两秒静止。 */
 @keyframes turn-status-shimmer {
   0% {
     background-position: 100% 0;
@@ -1438,9 +1458,29 @@ body::before {
   transform: translateZ(0);
   backface-visibility: hidden;
 }
-@media (prefers-reduced-motion: reduce) {
+/* 光带只占渐变中间 20%，起止点完全在文字之外。用行前景作底色，
+   悬停和键盘聚焦时图标与文字同步变色，无需复制文字或更新组件。 */
+.turn-process-row .turn-status-shimmer {
+  color: inherit;
+  background-image: linear-gradient(
+    90deg,
+    currentColor 40%,
+    color-mix(in srgb, var(--turn-status-shimmer-strong) 32%, currentColor) 44%,
+    var(--turn-status-shimmer-strong) 48.5%,
+    var(--turn-status-shimmer-strong) 51.5%,
+    color-mix(in srgb, var(--turn-status-shimmer-strong) 32%, currentColor) 56%,
+    currentColor 60%
+  );
+  background-size: 250% 100%;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .turn-process-row .turn-status-shimmer,
   .turn-status-shimmer {
     animation: none;
+    background: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+    will-change: auto;
   }
 }
 
