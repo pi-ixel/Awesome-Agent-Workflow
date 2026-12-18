@@ -1,3 +1,4 @@
+import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import {
   useCallback,
@@ -66,7 +67,17 @@ export function GitActions({
   consumed?: (cmd: undefined) => void;
 }) {
   const [activeOp, setOp] = useState<GitOperation>();
-  const op = stashTab ? "stash" : activeOp;
+  const ssh = isRemoteProjectPath(project);
+  const op = ssh
+    ? activeOp === "fetch" ||
+      activeOp === "branch" ||
+      activeOp === "pull" ||
+      activeOp === "push"
+      ? activeOp
+      : undefined
+    : stashTab
+      ? "stash"
+      : activeOp;
   const [seen, setSeen] = useState<number>();
   const [expanded, expand] = useState(false);
   const [pending, setPending] = useState(false);
@@ -232,6 +243,7 @@ export function GitActions({
       !execute ||
       !op ||
       !trusted ||
+      ssh ||
       !["fetch", "pull", "push", "remote"].includes(op)
     )
       return;
@@ -250,7 +262,7 @@ export function GitActions({
     return () => {
       active = false;
     };
-  }, [execute, op, trusted]);
+  }, [execute, op, trusted, ssh]);
   if (!execute) return null;
   async function run(action: GitAction, nextPush = false) {
     if (!execute || pending || !trusted) return;
@@ -344,18 +356,20 @@ export function GitActions({
       />
     </label>
   );
-  const ops: GitOperation[] = data.repoRoot
-    ? [
-        "reset",
-        ...(stashTab === undefined ? ["stash" as const] : []),
-        "commit",
-        "push",
-        "pull",
-        "fetch",
-        "branch",
-        "remote",
-      ]
-    : ["init"];
+  const ops: GitOperation[] = ssh
+    ? ["fetch", "pull", "push", "branch"]
+    : data.repoRoot
+      ? [
+          "reset",
+          ...(stashTab === undefined ? ["stash" as const] : []),
+          "commit",
+          "push",
+          "pull",
+          "fetch",
+          "branch",
+          "remote",
+        ]
+      : ["init"];
   const remoteSelect = (
     <div className="flex items-center gap-2">
       <span>远程</span>
@@ -424,7 +438,9 @@ export function GitActions({
                       ? "删除本地分支 " + confirm.branch
                       : confirm.kind === "removeRemote"
                         ? "删除远程配置 " + confirm.remote
-                        : "确认修改仓库"}
+                        : confirm.kind === "switch"
+                          ? "切换远程工作区至 " + confirm.branch
+                          : "确认修改仓库"}
         </div>
         <div className="flex gap-2">
           <ActionButton tone="secondary" onClick={() => setConfirm(undefined)}>
@@ -436,6 +452,62 @@ export function GitActions({
         </div>
       </>
     );
+  else if (ssh)
+    body =
+      op === "branch" ? (
+        <>
+          {input("目标分支", branch, setBranch)}
+          {action(
+            "切换",
+            { kind: "switch", branch, carry: "safe" },
+            true,
+            !branch || branch === data.branch,
+          )}
+        </>
+      ) : (
+        <>
+          {input("远程名称", remote, setRemote)}
+          {op !== "fetch" && input("目标分支", branch, setBranch)}
+          {op === "pull" ? (
+            action(
+              "仅快进拉取",
+              { kind: "pull", remote, branch, strategy: "default" },
+              true,
+              !remote || !branch,
+            )
+          ) : op === "push" ? (
+            preview ? (
+              <>
+                <p>
+                  {remote}/{branch}
+                </p>
+                <pre className="overflow-auto">{preview.text}</pre>
+                {action("确认推送", {
+                  kind: "push",
+                  remote,
+                  branch,
+                  token: preview.token,
+                  force: false,
+                })}
+              </>
+            ) : (
+              action(
+                "预览推送",
+                { kind: "previewPush", remote, branch },
+                false,
+                !remote || !branch,
+              )
+            )
+          ) : (
+            action(
+              "执行 Fetch",
+              { kind: "fetch", remote, prune: false },
+              false,
+              !remote,
+            )
+          )}
+        </>
+      );
   else if (op === "reset") {
     const cmd = {
       kind: "reset" as const,
@@ -973,7 +1045,12 @@ export function GitActions({
             !url.trim(),
           )}
           {remotes.includes(remote) &&
-            action("仅更新推送地址", {kind:"pushUrl",remote,url},false,!url.trim())}
+            action(
+              "仅更新推送地址",
+              { kind: "pushUrl", remote, url },
+              false,
+              !url.trim(),
+            )}
           {remotes.includes(remote) &&
             action("移除", { kind: "removeRemote", remote }, true)}
         </div>
@@ -1078,7 +1155,7 @@ export function GitActions({
   return (
     <>
       <div className="flex shrink-0 flex-wrap gap-1 border-b border-line px-2 py-1">
-        {data.operation && (
+        {!ssh && data.operation && (
           <ActionButton
             tone="secondary"
             disabled={pending}
@@ -1094,7 +1171,7 @@ export function GitActions({
             }
           </ActionButton>
         )}
-        {conflicts.length > 0 && (
+        {!ssh && conflicts.length > 0 && (
           <ActionButton
             tone="primary"
             disabled={pending}

@@ -209,7 +209,7 @@ export function createProjectGitQuery(
     stop();
   }
   let trustedRoot: string | null | undefined;
-  let enabled = true;
+  let enabled = !isRemoteProjectPath(project);
   let fetching = false;
   const isTrusted = () => !!trustedRoot && trustedRoot === state.data?.repoRoot;
   const schedule = () => {

@@ -167,3 +167,35 @@ it("批量选择前可单独信任未打开过的仓库", () => {
   fireEvent.click(screen.getByText("信任仓库"));
   expect(trusted).toBe(true);
 });
+
+it("SSH 断连后不能被后台定时器再次 Fetch", async () => {
+  const path = formatRemoteProjectPath("ssh1", "/repo");
+  const action = vi.fn().mockRejectedValue(new Error("断连"));
+  const status = vi
+    .fn()
+    .mockResolvedValue({
+      repoRoot: path,
+      branch: "main",
+      changes: [],
+      watchPaths: [],
+    });
+  const { view } = createProjectGitQuery(path, {
+    status,
+    action,
+    watch: vi.fn(),
+  });
+  const off = view.subscribe(() => {});
+  await vi.waitFor(() => expect(view.getSnapshot().data?.repoRoot).toBe(path));
+  vi.useFakeTimers();
+  try {
+    view.authorize!();
+    await expect(
+      view.execute!({ kind: "fetch", remote: "origin", prune: false }),
+    ).rejects.toThrow("断连");
+    await vi.advanceTimersByTimeAsync(600001);
+    expect(action).toHaveBeenCalledTimes(1);
+  } finally {
+    off();
+    vi.useRealTimers();
+  }
+});

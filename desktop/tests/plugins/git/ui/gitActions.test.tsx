@@ -295,11 +295,100 @@ it("冲突读取失败可以留在窗口中重试，不提交旧内容", async (
 });
 
 it("为已有远程单独设置推送地址", async () => {
-  const execute=setup();
+  const execute = setup();
   fireEvent.click(screen.getByText("远程仓库"));
   fireEvent.click(screen.getByText("信任此项目并继续"));
   fireEvent.click(await screen.findByText("origin"));
-  fireEvent.change(screen.getByLabelText("HTTPS / SSH 地址"),{target:{value:"ssh://git@example.org/fork"}});
+  fireEvent.change(screen.getByLabelText("HTTPS / SSH 地址"), {
+    target: { value: "ssh://git@example.org/fork" },
+  });
   fireEvent.click(screen.getByText("仅更新推送地址"));
-  await waitFor(()=>expect(execute).toHaveBeenCalledWith({kind:"pushUrl",remote:"origin",url:"ssh://git@example.org/fork"}));
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith({
+      kind: "pushUrl",
+      remote: "origin",
+      url: "ssh://git@example.org/fork",
+    }),
+  );
+});
+
+import { formatRemoteProjectPath } from "../../../../src/shared/panelPaths.ts";
+it("SSH 仅展示支持的操作，信任并确认后才切换", async () => {
+  const execute = vi
+    .fn()
+    .mockResolvedValue({ text: "ok", head: "", remoteOid: "", token: "" });
+  const path = formatRemoteProjectPath("ssh1", "/repo");
+  render(
+    <GitActions
+      project={path}
+      busy={() => false}
+      data={{ repoRoot: path, branch: "main", changes: [], watchPaths: [] }}
+      query={{
+        execute,
+        refresh: () => Promise.resolve(),
+        subscribe: () => () => {},
+        invalidate: () => {},
+        getSnapshot: () => ({ loading: false }),
+      }}
+    />,
+  );
+  expect(screen.queryByText("提交")).toBeNull();
+  fireEvent.click(screen.getByText("分支管理"));
+  fireEvent.click(screen.getByText("信任此项目并继续"));
+  fireEvent.change(screen.getByLabelText("目标分支"), {
+    target: { value: "topic" },
+  });
+  fireEvent.click(screen.getByText("切换"));
+  expect(execute).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("确认执行"));
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith({
+      kind: "switch",
+      branch: "topic",
+      carry: "safe",
+    }),
+  );
+});
+
+it("SSH 只允许快进拉取和预览后普通推送", async () => {
+  const execute = vi
+    .fn()
+    .mockResolvedValue({
+      text: "main 到 review",
+      head: "abc",
+      remoteOid: "",
+      token: "preview",
+    });
+  const path = formatRemoteProjectPath("ssh1", "/repo");
+  render(
+    <GitActions
+      project={path}
+      busy={() => false}
+      data={{ repoRoot: path, branch: "main", changes: [], watchPaths: [] }}
+      query={{
+        execute,
+        isTrusted: () => true,
+        refresh: () => Promise.resolve(),
+        subscribe: () => () => {},
+        invalidate: () => {},
+        getSnapshot: () => ({ loading: false }),
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByText("拉取"));
+  expect(screen.getByText("仅快进拉取")).toBeVisible();
+  fireEvent.click(screen.getByText("推送"));
+  fireEvent.click(screen.getByText("预览推送"));
+  await screen.findByText("main 到 review");
+  expect(screen.queryByText("带租约强推")).toBeNull();
+  fireEvent.click(screen.getByText("确认推送"));
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith({
+      kind: "push",
+      remote: "origin",
+      branch: "main",
+      force: false,
+      token: "preview",
+    }),
+  );
 });

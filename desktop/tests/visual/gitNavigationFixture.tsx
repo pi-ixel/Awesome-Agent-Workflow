@@ -1,3 +1,4 @@
+import { formatRemoteProjectPath } from "../../src/shared/panelPaths.ts";
 import { GitBatch } from "../../src/plugins/git/ui/GitBatch.tsx";
 import type { GitService } from "../../src/plugins/git/service.ts";
 import { GitPanel } from "../../src/plugins/git/ui/GitPanel.tsx";
@@ -52,6 +53,19 @@ const git: GitService = {
     }),
 };
 
+const ssh = new URLSearchParams(location.search).has("ssh");
+const sshPath = formatRemoteProjectPath("fixture", "/repo");
+const sshState = {
+  data: { ...snapshot, repoRoot: sshPath, changes: [] },
+  loading: false,
+};
+const sshQuery = {
+  ...query,
+  getSnapshot: () => sshState,
+  execute: () =>
+    Promise.resolve({ text: "ok", token: "", head: "", remoteOid: "" }),
+};
+const sshGit = { ...git, query: () => sshQuery };
 export function GitNavigationFixture({
   unified = false,
 }: {
@@ -81,16 +95,21 @@ export function GitNavigationFixture({
               query={() => ({
                 ...query,
                 isTrusted: () => true,
-                execute: () => Promise.resolve({
-                  text: "ok",
-                  head: "",
-                  remoteOid: "",
-                  token: "",
-                }),
+                execute: () =>
+                  Promise.resolve({
+                    text: "ok",
+                    head: "",
+                    remoteOid: "",
+                    token: "",
+                  }),
               })}
             />
           )}
-          <GitPanel project={project} git={git} />
+          <GitPanel
+            project={ssh ? sshPath : project}
+            git={ssh ? sshGit : git}
+            busy={() => false}
+          />
         </>
       )}
     </section>

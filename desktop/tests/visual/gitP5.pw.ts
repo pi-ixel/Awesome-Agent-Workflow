@@ -2,9 +2,7 @@ import { test, expect } from "@playwright/test";
 for (const theme of ["暖白", "暗夜"])
   test("批量操作 " + theme, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 720 });
-    await page.goto(
-      "/tests/visual/uiScaleFixture.html?git-navigation&batch",
-    );
+    await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&batch");
     await page.getByRole("button", { name: theme, exact: true }).click();
     const start = Date.now();
     await page
@@ -18,8 +16,35 @@ for (const theme of ["暖白", "暗夜"])
       await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
     const checkbox = dialog.getByRole("checkbox").first();
-    await dialog.locator("label").filter({has:page.getByRole("checkbox")}).first().click();
+    await dialog
+      .locator("label")
+      .filter({ has: page.getByRole("checkbox") })
+      .first()
+      .click();
     await expect(checkbox).toBeChecked();
     await dialog.getByText("执行 Fetch").click();
     await expect(dialog.getByText("成功")).toBeVisible();
+  });
+
+for (const theme of ["暖白", "暗夜"])
+  test("SSH 审查 " + theme, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 720 });
+    await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&ssh");
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    const panel = page.getByLabel("Git 文件导航示例");
+    await panel
+      .getByRole("button", { name: "分支管理", exact: true })
+      .click({ timeout: 3500 });
+    const dialog = page.getByRole("dialog", { name: "分支管理" });
+    await dialog.getByText("信任此项目并继续").click();
+    await dialog.getByLabel("目标分支").fill("feature/ssh");
+    await dialog.getByText("切换", { exact: true }).click();
+    await expect(
+      dialog.getByText("切换远程工作区至 feature/ssh"),
+    ).toBeVisible();
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await dialog.getByRole("button", { name: "确认执行" }).click();
+    await expect(dialog).toBeHidden();
   });

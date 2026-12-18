@@ -1,4 +1,3 @@
-import {ActionButton} from "../../../shared/ui/controls.tsx";
 import type {HistoryCommand} from "../types.ts";
 import {Disclosure} from "../../../shared/ui/Disclosure.tsx";
 import { GitHistory } from "./GitHistory.tsx";
@@ -70,7 +69,7 @@ export function GitPanel({
   projectSelector?: ReactNode;
   annotations?: { project: string; editor: ProjectAnnotationEditor };
 }) {
-  const [fetching,setFetching]=useState(false);
+
   const [command,send]=useState<HistoryCommand>();
   const [localReveal] = useState(() => createGitRevealCursor());
   const [section, setSection] = useState<"changes" | "branches" | "history" | "stash">(
@@ -108,16 +107,7 @@ export function GitPanel({
           {projectSelector}
         </div>
       )}
-      {query.execute && root && isRemoteProjectPath(project) && <ActionButton tone="secondary" disabled={fetching} onClick={()=>void (async()=>{
-        setFetching(true);
-        try{
-          query.authorize?.();
-          const reply=await query.execute!({kind:"fetch",remote:"origin",prune:false});
-          notify?.(reply.text,false);
-        }catch(error){notify?.(String(error),true)}
-        finally{setFetching(false)}
-      })()}>{fetching?"正在获取…":query.isTrusted?.()?"Fetch origin":"信任远程项目并 Fetch origin"}</ActionButton>}
-      {query.execute && result.data && !isRemoteProjectPath(project) && <GitActions stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={revealRequest} busy={busy} notify={notify}/>}
+      {query.execute && result.data && (root || !isRemoteProjectPath(project)) && <GitActions stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={revealRequest} busy={busy} notify={notify}/>}
       {!!result.log?.length&&<Disclosure summary="操作日志"><div className="max-h-32 overflow-auto p-2 text-ui-sm">{result.log.map((item,i)=><p key={i} className={item.ok?"text-ink-faint":"text-danger-ink"}>{item.command} · {item.ms} ms · {item.detail}</p>)}</div></Disclosure>}
       {result.error && (
         <p role="alert" className="p-3 text-danger-ink">
