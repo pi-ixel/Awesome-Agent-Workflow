@@ -101,7 +101,7 @@ it("项目侧栏和信息流通过同一运行指示器选择加载图形", () =
   expect(indicator).toContain(
     '<BrandOrb paused={paused} className="ui-icon-28" />',
   );
-  expect(indicator).toContain("flex w-fit shrink-0 text-brand");
+  expect(indicator).toContain("flex w-fit shrink-0 text-conversation-process");
 });
 
 it("点阵球只在当前会话的消息流里播放", () => {

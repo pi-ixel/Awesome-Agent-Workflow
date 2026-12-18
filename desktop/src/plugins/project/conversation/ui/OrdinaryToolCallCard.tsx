@@ -22,23 +22,22 @@ import { FilePathButton } from "../../ui/FilePathButton.tsx";
  *   替换为终端视图），输入 / 输出段各带复制按钮；
  * - 展开状态由用户控制，工具完成时不覆盖用户选择。
  */
-import { useMemo, type ComponentType } from "react";
+import { useMemo } from "react";
 import {
   ChevronRightIcon,
   FileIcon,
-  GlobeIcon,
-  PencilIcon,
-  SearchIcon,
-  SquareTerminalIcon,
-  WrenchIcon,
-  type IconProps,
 } from "../../../../shared/ui/icons.tsx";
 import { CopyButton } from "../../../../shared/ui/CopyButton.tsx";
 import { buildDiffRows } from "./editDiff.ts";
 import { EditDiffView } from "./EditDiffView.tsx";
 import { TerminalOutput } from "./TerminalOutput.tsx";
 import { useExpansionState } from "./useExpansionState.ts";
-import { toolDescription, taskText } from "./workSummary.ts";
+import {
+  toolDescription,
+  taskText,
+  toolIconKey,
+  workIcons,
+} from "./workSummary.ts";
 
 const callStatuses = {
   pending: "等待结果",
@@ -63,16 +62,6 @@ const runningLabels: Readonly<Record<string, string>> = {
   execute: "正在执行",
   search: "正在搜索",
   fetch: "正在抓取",
-};
-
-/** kind 图标（ZCode renderers 同款 lucide 几何；未知 kind 落 fallback 扳手）。 */
-const kindIcons: Readonly<Record<string, ComponentType<IconProps>>> = {
-  read: SearchIcon,
-  edit: PencilIcon,
-  execute: SquareTerminalIcon,
-  search: SearchIcon,
-  fetch: GlobeIcon,
-  other: WrenchIcon,
 };
 
 /** 摘要行（不可展开）的 kind：对齐 ZCode canToggle=false 的 renderers。 */
@@ -383,10 +372,7 @@ export function OrdinaryToolCallCard({
     workflowTool?.label ??
     item.toolName ??
     (isRunning && runningLabel !== null ? runningLabel : staticKindLabel);
-  const KindIcon =
-    item.toolKind === null
-      ? WrenchIcon
-      : (kindIcons[item.toolKind] ?? WrenchIcon);
+  const KindIcon = workIcons[toolIconKey(item)];
   // edit 类的改动载荷：展开区输入段让位给 diff 视图，否则回落 JSON
   const hasStandardDiff =
     Array.isArray(item.content) &&
@@ -412,9 +398,7 @@ export function OrdinaryToolCallCard({
   }, [editPayload]);
   const summary = (
     <>
-      <span className="shrink-0 text-ink-mute">
-        <KindIcon className="ui-icon-16 shrink-0" />
-      </span>
+      <KindIcon className="ui-icon-16 shrink-0" />
       {rowKindLabel !== null ? (
         <span
           className={`font-medium whitespace-nowrap shrink-0 ${isRunning ? "turn-status-shimmer" : ""}`}
@@ -433,7 +417,7 @@ export function OrdinaryToolCallCard({
         // read 主文本：文件 chip（图标 + 文件名，hover 出全路径）+ 次级目录路径
         <span className="flex min-w-0 flex-1 items-center gap-2">
           <span
-            className="inline-flex min-w-0 items-center gap-1.5 text-ink-soft"
+            className="inline-flex min-w-0 items-center gap-1.5"
             data-hint={readPath}
           >
             <FileIcon className="ui-icon-16 shrink-0" />
@@ -455,7 +439,7 @@ export function OrdinaryToolCallCard({
         </span>
       ) : fallbackText.length > 0 ? (
         <span
-          className={`min-w-0 truncate ${prioritize ? "flex-1" : ""} ${summaryOnly && item.toolKind === "read" ? "text-ink-soft" : ""}`}
+          className={`min-w-0 truncate ${prioritize ? "flex-1" : ""}`}
           data-hint={item.title}
         >
           {fallbackText}
@@ -488,7 +472,7 @@ export function OrdinaryToolCallCard({
           执行失败
         </span>
       ) : item.status && !task && !workflowTool ? (
-        <span className="shrink-0 whitespace-nowrap text-ui-sm text-ink-mute">
+        <span className="shrink-0 whitespace-nowrap text-ui-sm">
           {callStatuses[item.status]}
         </span>
       ) : null}
@@ -504,7 +488,7 @@ export function OrdinaryToolCallCard({
         // 摘要行（read/search/fetch）：不可展开，无 chevron（ZCode canToggle=false）；
         // hover title = 工具标题（ToolSummaryRow 同款，非开始时刻时钟）
         <div
-          className="group/tool flex w-full cursor-default items-center gap-2 text-left text-ui-base text-ink-mute transition-colors"
+          className="turn-process-row group/tool flex w-full cursor-default items-center gap-2 text-left text-ui-base transition-colors"
           data-hint={item.title}
         >
           {summary}
@@ -516,12 +500,12 @@ export function OrdinaryToolCallCard({
           aria-expanded={isOpen}
           onClick={() => setIsOpen((current) => !current)}
           data-hint={item.title}
-          className="group/tool inline-flex! flex-none max-w-full cursor-pointer items-center gap-2 self-start text-left text-ui-base text-ink-mute transition-colors"
+          className="turn-process-row group/tool inline-flex! flex-none max-w-full cursor-pointer items-center gap-2 self-start text-left text-ui-base transition-colors"
         >
           {summary}
           {/* chevron hover 浮现（对齐 ToolSummaryRow）；触屏设备常显兜底 */}
           <ChevronRightIcon
-            className={`ui-icon-16 shrink-0 text-ink-mute opacity-0 transition-transform transition-opacity duration-200 ease-out will-change-transform group-hover/tool:opacity-100 group-focus-visible/tool:opacity-100 [@media(hover:none)]:opacity-100 ${isOpen ? "rotate-90 opacity-100" : "rotate-0"}`}
+            className={`ui-icon-16 shrink-0 opacity-0 transition-transform transition-opacity duration-200 ease-out will-change-transform group-hover/tool:opacity-100 group-focus-visible/tool:opacity-100 [@media(hover:none)]:opacity-100 ${isOpen ? "rotate-90 opacity-100" : "rotate-0"}`}
           />
         </NavigationRow>
       )}

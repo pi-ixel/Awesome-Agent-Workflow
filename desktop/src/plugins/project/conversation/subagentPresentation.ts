@@ -17,24 +17,6 @@ export function subagentTool(
   return item.subagent ?? null;
 }
 
-/** Same deterministic type-name hash and eight colors as ZCode. */
-export function subagentColor(name: string): string {
-  const colors = [
-    "yellow",
-    "red",
-    "orange",
-    "green",
-    "cyan",
-    "blue",
-    "purple",
-    "pink",
-  ];
-  let hash = 0;
-  for (let index = 0; index < name.length; index++)
-    hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
-  return colors[hash % colors.length]!;
-}
-
 export function parseSubagentProgress(
   value: unknown,
 ): SubagentProgress | undefined {

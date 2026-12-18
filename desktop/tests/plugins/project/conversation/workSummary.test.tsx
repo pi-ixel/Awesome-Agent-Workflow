@@ -17,7 +17,7 @@ import type {
   ToolCallItem,
 } from "../../../../src/plugins/project/conversation/types.ts";
 import {
-  workTitle,
+  workSummary,
   toolStatistics,
 } from "../../../../src/plugins/project/conversation/ui/workSummary.ts";
 import { groupTurnWork } from "../../../../src/plugins/project/conversation/ui/turnGrouping.ts";
@@ -25,6 +25,7 @@ import { OrdinaryToolCallCard } from "../../../../src/plugins/project/conversati
 import { ConversationTurnView } from "../../../../src/plugins/project/conversation/ui/ConversationTurnView.tsx";
 import { createConversationTurns } from "../../../../src/plugins/project/conversation/ui/conversationTurns.ts";
 
+const workTitle = (items: readonly SessionItem[]) => workSummary(items).title;
 const groups = (items: readonly SessionItem[]) =>
   groupTurnWork(items).filter((unit) => unit.kind === "work");
 const call = (toolCallId: string) => ({
@@ -157,6 +158,21 @@ for (const [id, rows] of [
     },
   );
 }
+
+it("标题与左侧图标按同一条有效更新切换，思考结束后一起恢复", () => {
+  const store = createSessionStore();
+  const { handleEvent: send, sealStreamingItems } = store.getState();
+  const summary = () => workSummary(store.getState().items);
+  send(call("终端"));
+  send({ ...call("任务"), kind: "other", toolName: "TaskCreate" });
+  expect(summary()).toEqual({ title: "任务", icon: "other" });
+  send({ ...call("终端"), status: "completed" });
+  expect(summary()).toEqual({ title: "终端", icon: "execute" });
+  send({ type: "agent_thought_chunk", sessionId: "s", text: "分析" });
+  expect(summary()).toEqual({ title: "正在思考…", icon: "thought" });
+  sealStreamingItems();
+  expect(summary()).toEqual({ title: "终端", icon: "execute" });
+});
 
 it("同一毫秒的乱序结果、重复通知、迟到更新按组隔离，思考结束后恢复标题", () => {
   const store = createSessionStore(),

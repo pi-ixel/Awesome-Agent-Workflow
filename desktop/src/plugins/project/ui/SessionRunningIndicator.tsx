@@ -18,7 +18,7 @@ export function SessionRunningIndicator({
       {...(inConversation ? {} : hintTooltipProps("运行中"))}
       className={
         inConversation
-          ? "flex w-fit shrink-0 text-brand"
+          ? "flex w-fit shrink-0 text-conversation-process"
           : "flex ui-icon-16 shrink-0 items-center justify-center"
       }
     >

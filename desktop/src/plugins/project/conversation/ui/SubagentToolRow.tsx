@@ -1,21 +1,9 @@
 import type { ToolCallItem } from "../types.ts";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { SubagentDetails } from "./SubagentDetails.tsx";
-import { subagentColor } from "../subagentPresentation.ts";
 import type { SubagentToolPresentation } from "../../../agentRuntime/types.ts";
 import { BotIcon, ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import { SubagentProgressView } from "./SubagentProgressView.tsx";
-
-const colors: Readonly<Record<string, string>> = {
-  yellow: "text-subagent-yellow",
-  red: "text-subagent-red",
-  orange: "text-subagent-orange",
-  green: "text-subagent-green",
-  cyan: "text-subagent-cyan",
-  blue: "text-subagent-blue",
-  purple: "text-subagent-purple",
-  pink: "text-subagent-pink",
-};
 
 /** Render normalized child-tool evidence without assuming an agent protocol. */
 export function SubagentToolRow({
@@ -65,9 +53,6 @@ export function SubagentToolRow({
               : running
                 ? "运行中"
                 : "等待中";
-  const identityColor = agent.name
-    ? colors[subagentColor(agent.name)]
-    : "text-ink-mute";
   const hint = [
     agent.name ? `子智能体 ${agent.name}` : "子智能体",
     agent.task,
@@ -76,12 +61,10 @@ export function SubagentToolRow({
   ];
   const tooltip = hint.join("\n");
   const headerClass =
-    "flex w-full min-w-0 items-center gap-2 text-left text-ui-base text-ink-mute";
+    "turn-process-row flex w-full min-w-0 items-center gap-2 text-left text-ui-base";
   const headerContent = (
     <>
-      <span
-        className={`inline-flex min-w-0 max-w-[45%] items-center gap-2 ${identityColor}`}
-      >
+      <span className="inline-flex min-w-0 max-w-[45%] items-center gap-2">
         <BotIcon className="ui-icon-16 shrink-0" />
         {agent.name && (
           <span className="min-w-0 truncate font-mono text-ui-base font-medium leading-[1.5]">
@@ -89,7 +72,7 @@ export function SubagentToolRow({
           </span>
         )}
       </span>
-      <span className="flex min-w-0 flex-1 items-center gap-2">
+      <span className="flex min-w-0 items-center gap-2">
         {agent.name && (
           <span aria-hidden="true" className="shrink-0">
             ·
@@ -135,7 +118,7 @@ export function SubagentToolRow({
           aria-expanded={expanded}
           aria-controls={detailsId}
           onClick={() => setExpanded((current) => !current)}
-          className={`${headerClass} min-h-7 hover:bg-surface-hover hover:text-ink`}
+          className={`${headerClass} min-h-7 hover:bg-surface-hover`}
           data-hint={tooltip}
         >
           {headerContent}

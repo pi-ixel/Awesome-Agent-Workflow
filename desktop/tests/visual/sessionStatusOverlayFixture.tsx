@@ -170,6 +170,24 @@ if (params.has("sdk-740")) {
   }
   store.getState().flushStreamingChunks();
 }
+if (params.has("process-rows")) {
+  const session = foreground.view.session;
+  session.setState({ items: items.slice(0, 1), isAgentRunning: true, turnState: "running" });
+  const { handleEvent: send } = session.getState();
+  const tool = {
+    type: "tool_call" as const, sessionId: "sample", title: "Bash",
+    kind: "execute" as const, toolName: "Bash",
+  };
+  send({ ...tool, toolCallId: "first", status: "failed",
+    rawInput: { description: "检查项目状态", command: "git status" }, rawOutput: "exit 1" });
+  send({ type: "agent_thought_chunk", sessionId: "sample", text: "分析失败原因" });
+  send({ ...tool, toolCallId: "second", status: "completed",
+    rawInput: { description: "检查项目状态", command: "git status" } });
+  send({ type: "agent_thought_chunk", sessionId: "sample", text: "核对结果" });
+  send({ type: "agent_message_chunk", sessionId: "sample", text: "检查完成，继续核对文件。" });
+  send({ ...tool, toolCallId: "last", status: "in_progress",
+    rawInput: { description: "核对文件内容".repeat(30) } });
+}
 if (params.has("stream-playback")) {
   window.addEventListener("fixture-stream-chunk", (event) => {
     if (!(event instanceof CustomEvent) || typeof event.detail !== "string") return;
