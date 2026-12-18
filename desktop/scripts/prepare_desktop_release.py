@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import subprocess
+import sys
 import time
 
 from release_candidate import git, validate_head
@@ -55,7 +56,7 @@ def dispatch(base, head, rehearsal=False):
             raise TimeoutError("等待候选包超时")
         time.sleep(5)
     artifact = check_artifact(run, api(path + "/artifacts")["artifacts"], rehearsal)
-    print(artifact["name"], f"耗时 {time.monotonic() - start:.1f} 秒", flush=True)
+    print(artifact["name"], f"{time.monotonic() - start:.1f}s", flush=True)
 
 
 def main():
@@ -77,4 +78,6 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     main()
