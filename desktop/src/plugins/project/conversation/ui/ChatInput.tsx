@@ -758,6 +758,8 @@ export function ChatInput({
   // Project 的预填通道：外部送来的文本落进草稿并聚焦
   useEffect(() => {
     return composer?.subscribePrefill((text, attachments, options) => {
+      // 被别的页面盖住（隐藏）的输入框不接，归正在显示的那个
+      if (textareaRef.current?.closest("[hidden]")) return false;
       const attachmentScope = draftKeyRef.current ?? "unbound";
       const target = options?.target
         ? extensionEntriesRef.current?.find((entry) => entry.id === options.target && entry.submit)
@@ -1893,7 +1895,12 @@ export function ChatInput({
             title={`审批默认模式：客户端对权限请求的缺省应答（当前「${policyLabelOf(approvalPolicy)}」）`}
             menuLabel="审批默认模式"
             warning={approvalPolicy === "auto-allow"}
-            label={policyLabelOf(approvalPolicy)}
+            // 很窄时只留图标，把地方让给模型名；悬停提示里有当前模式。
+            label={
+              <span className="hidden @[420px]/composer:inline">
+                {policyLabelOf(approvalPolicy)}
+              </span>
+            }
             leadingIcon={
               approvalPolicy === "auto-allow" ? (
                 <ShieldAlertIcon className="ui-icon-16" />

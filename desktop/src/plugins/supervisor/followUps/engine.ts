@@ -1,8 +1,7 @@
 /**
  * 跟进项的派发、排队和状态跟踪。人在界面上的操作和 Supervisor 的工具都走这里。
  *
- * - start / resume / retry 由人点；Supervisor 的工具只能建立和修改建议，
- *   用户交代时说了直接开始的，整理好就替他开始，记在跟进项上；
+ * - start / resume / retry 由人点；Supervisor 的工具只能建立和修改建议；
  * - 先保存、建立会话并关联，再发送内容；发送失败保留会话，重试不新建；
  * - 安排了旧会话时打开它接着做，或从它分出新会话，先告诉它这期间的变化；
  *   打不开、分不出来就回到等人确认，不自动新建；
@@ -41,7 +40,9 @@ import {
   type FollowUpSession,
   type FollowUpStore,
   type LookReason,
+  type Check,
   type Reference,
+  type Source,
   type TraceEntry,
   type TraceKind,
 } from "./state.ts";
@@ -52,6 +53,8 @@ export interface FollowUpDraft {
   readonly criteria?: string;
   readonly project?: string | null;
   readonly reason?: string;
+  readonly sources?: readonly Source[];
+  readonly unsure?: string;
   readonly origin?: string;
   readonly taskId?: string | null;
   readonly arrangement?: ArrangedSession | null;
@@ -61,7 +64,10 @@ export interface FollowUpDraft {
 }
 
 export type FollowUpPatch = Partial<
-  Pick<FollowUp, "title" | "goal" | "criteria" | "project" | "reason">
+  Pick<
+    FollowUp,
+    "title" | "goal" | "criteria" | "project" | "reason" | "sources" | "unsure"
+  >
 > & {
   /** 用哪个旧会话；null 改成新建，也不再用工作流。 */
   readonly arrangement?: ArrangedSession | null;
@@ -145,8 +151,8 @@ const errorText = (cause: unknown) =>
 const plain = (text: string) =>
   text.replace(/`/g, "").replace(/\*\*(.+?)\*\*/g, "$1");
 
-const reportGuide =
-  "这件事由 Supervisor 跟进。用户不看会话，靠你的汇报了解情况：弄清现状后，先用 follow_up_report 汇报一句打算怎么做（kind 为 progress），之后每完成一个阶段再汇报一句；做完或做不下去时，用它汇报结果和证据（kind 为 result），例如跑了哪些测试、结果如何；结果用一句话说做成了什么，证据用一两句话写依据，两边不重复，也不逐个列出改了哪些代码；和要求不一样或需要用户留意的，写在结果里。需要用户决定或补充才能继续时，用一两句话把问题和选项汇报清楚（kind 为 question），然后停下等回复；只问用户才能定的，命名、写法之类自己定，写在结果里。目标里提到的东西在项目里找不到时，不要去项目外面翻找，直接汇报缺什么。没有这个工具时，在最后一条回复开头说明结果。";
+const workGuide =
+  "做完或做不下去时，在最后一条回复里先用一句话说做成了什么；有完成标准的，再逐条说做到没有、凭什么，例如跑了哪些测试、结果如何，没验证的明说没验证；和要求不一样或需要留意的也写上，不用逐个列出改了哪些代码。需要决定或补充才能继续时，把问题和选项说清楚，然后停下等回复；命名、写法之类自己定。目标里提到的东西在项目里找不到时，不要去项目外面翻找，直接说缺什么。";
 
 const arrangementGuide = ({ isFork, title }: ArrangedSession) =>
   isFork
@@ -175,7 +181,7 @@ const requirementText = (item: FollowUp) =>
     .filter(Boolean)
     .join("\n\n");
 
-/** 内容里只给人看得懂的目标和标准，给 Agent 的汇报说明收起来。 */
+/** 内容里只给人看得懂的目标和标准，给 Agent 的说明收起来。 */
 function dispatchMessage(
   item: FollowUp,
   changes = "",
@@ -188,13 +194,13 @@ function dispatchMessage(
     foldLabel: `${[changes && "这期间的变化", item.references?.length && "参考"]
       .filter(Boolean)
       .map((name) => `${name}、`)
-      .join("")}汇报说明`,
+      .join("")}做事说明`,
     visible: requirementText(item),
     folded: [
       item.arrangement && arrangementGuide(item.arrangement),
       changes,
       referencesGuide(item.references),
-      reportGuide,
+      workGuide,
     ]
       .filter(Boolean)
       .join("\n\n"),
@@ -203,9 +209,9 @@ function dispatchMessage(
 
 const continueMessage = pluginMessage({
   source: "supervisor",
-  foldLabel: "汇报说明",
+  foldLabel: "做事说明",
   visible: "继续完成刚才的工作",
-  folded: `刚才的执行中断了。先看已经做到哪一步，再接着做。\n\n${reportGuide}`,
+  folded: `刚才的执行中断了。先看已经做到哪一步，再接着做。\n\n${workGuide}`,
 });
 
 interface Nudge {
@@ -216,13 +222,13 @@ interface Nudge {
 const nudgeMessage = ({ text, by }: Nudge) =>
   pluginMessage({
     source: "supervisor",
-    foldLabel: "汇报说明",
+    foldLabel: "做事说明",
     visible: text,
     folded: `${
       by === "user"
         ? "这是用户在跟进项上写给你的，和原来的目标不一致时以这条为准。"
         : "这条由 Supervisor 发出，目标和完成标准不变。"
-    }做完后汇报整件事的结果，不只写这次补的。\n\n${reportGuide}`,
+    }做完后说明整件事的结果，不只写这次补的。\n\n${workGuide}`,
   });
 
 /** 人处理过了：Supervisor 重新跟进，次数从头算。 */
@@ -367,7 +373,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       return [
         {
           status: "queued",
-          isAsking: undefined,
           isInterrupted: undefined,
           attention: undefined,
           queuedAt: now(),
@@ -377,7 +382,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     return [
       {
         status: "running",
-        isAsking: undefined,
         isInterrupted: undefined,
         isStuck: undefined,
         attention: undefined,
@@ -599,8 +603,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
           ...(reused
             ? { resumeSessionId: reused.sessionId }
             : { title: item.title }),
-          // 会话可能正开着：声明一份工具，让它重新载入时拿到汇报工具。
-          ...(arranged ? { tools: () => [] } : {}),
         })
         .catch((cause: unknown) => {
           stopOpening?.();
@@ -697,7 +699,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     }
   }
 
-  /** 正在为跟进项新建会话的项目：会话工具据此给出汇报工具。 */
+  /** 正在为跟进项新建会话的项目：据此认出跟进项的会话。 */
   const opening = new Map<string, number>();
   function markOpening(path: string): () => void {
     const key = pathKey(path);
@@ -709,7 +711,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     };
   }
 
-  /** 正在打开、还没关联上的旧会话：载入时就要给它汇报工具。 */
+  /** 正在打开、还没关联上的旧会话：载入时就要认出它。 */
   const recalling = new Map<string, number>();
   const recallKey = (session: {
     readonly workspacePath: string;
@@ -794,6 +796,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       ...(workflow ? { workflow } : {}),
       ...(draft.references?.length ? { references: draft.references } : {}),
       reason: draft.reason?.trim() ?? "",
+      ...(draft.sources?.length ? { sources: draft.sources } : {}),
+      ...(draft.unsure?.trim() ? { unsure: draft.unsure.trim() } : {}),
       origin: draft.origin?.trim() || manualOrigin,
       taskId: draft.taskId ?? null,
       status: "proposed",
@@ -815,6 +819,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     criteria: "完成标准",
     project: "项目",
     reason: "安排理由",
+    sources: "依据",
+    unsure: "拿不准的事",
   } as const;
 
   /** 开始之前都能改；已确认的只有人能改，改完以新内容为准。 */
@@ -841,7 +847,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         if (started) delete next.project;
         const changed = (
           Object.keys(next) as (keyof typeof fieldNames)[]
-        ).filter((key) => next[key] !== undefined && next[key] !== item[key]);
+        ).filter(
+          (key) =>
+            next[key] !== undefined &&
+            JSON.stringify(next[key]) !== JSON.stringify(item[key] ?? ""),
+        );
         const path = next.project === undefined ? item.project : next.project;
         // 换了项目，原来安排的旧会话就用不上了。
         const arranged = started
@@ -927,6 +937,30 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     );
   }
 
+  /** Supervisor 看过会话后逐条核对完成标准，这次没核对的那条留着上次的；是事实，写盘失败也照样显示。 */
+  function check(id: string, checks: readonly Check[]): Promise<boolean> {
+    return followUps.record(
+      onItem(id, (item) => {
+        const merged = [
+          ...(item.checks ?? []).filter(
+            ({ criterion }) =>
+              !checks.some((entry) => entry.criterion === criterion),
+          ),
+          ...checks,
+        ];
+        return JSON.stringify(item.checks ?? []) === JSON.stringify(merged)
+          ? null
+          : [
+              { checks: merged },
+              entry(
+                "supervisor",
+                `核对完成标准：${checks.filter(({ isMet }) => isMet).length}/${checks.length} 条做到了`,
+              ),
+            ];
+      }),
+    );
+  }
+
   /** 会话正忙时照常排队；被别的事占着或用不了时要换一个。 */
   function checkStartable(item: FollowUp) {
     const { arrangement } = item;
@@ -940,12 +974,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       );
   }
 
-  /** asked：用户交代时说了直接开始，由 Supervisor 照办，不再等人点。 */
-  function start(
-    id: string,
-    isImmediate = false,
-    asked = false,
-  ): Promise<void> {
+  function start(id: string, isImmediate = false): Promise<void> {
     return dispatchIfRunning(id, (item, items) => {
       if (!item.project) return null;
       if (item.status === "proposed") {
@@ -960,13 +989,11 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
               criteria: item.criteria,
             },
           },
-          asked
-            ? entry("supervisor", "你说了直接开始，整理好就开始")
-            : entry("user", "确认开始"),
+          entry("user", "确认开始"),
           system,
         ];
       }
-      if (item.status !== "queued" || !isImmediate || asked) return null;
+      if (item.status !== "queued" || !isImmediate) return null;
       const [patch, system] = admit(item, items, true, "开始");
       return [patch, entry("user", "不再等待，立即开始"), system];
     });
@@ -1121,9 +1148,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       const [patch] = admit(item, items, true, "继续");
       return [
         { ...patch, ...handedBack },
-        item.isAsking
-          ? entry("user", `回答：${text}`)
-          : entry("user", `要求继续改：${text}`, true),
+        // 会话停下等人说话，回它一句是正常往来，不算介入。
+        entry("user", `回复：${text}`),
       ];
     });
     if (handled)
@@ -1151,8 +1177,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
   const isWorking = (item: FollowUp) =>
     item.status === "running" ||
     (item.status === "attention" &&
-      (item.attention === "stalled" ||
-        (item.attention === "waiting" && !item.isAsking)));
+      (item.attention === "stalled" || item.attention === "waiting"));
 
   async function pause(id: string): Promise<void> {
     let wasWorking = false;
@@ -1165,7 +1190,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
           {
             status: "paused",
             attention: undefined,
-            isAsking: undefined,
             note: progressOf(item),
           },
           entry(
@@ -1217,7 +1241,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             status: "done",
             outcome: "dropped",
             attention: undefined,
-            isAsking: undefined,
             isInterrupted: undefined,
             queuedAt: undefined,
             pendingReply: undefined,
@@ -1274,9 +1297,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         ? undefined
         : item.attention === "failed"
           ? "failed"
-          : item.isAsking
-            ? "asking"
-            : undefined;
+          : undefined;
 
   /** 停下来的这一步要不要先让 Supervisor 看。 */
   const lookPatch = (item: FollowUp): Partial<FollowUp> => {
@@ -1301,7 +1322,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
         );
       nudges.set(id, { text, by: "supervisor" });
       const [patch] = admit(item, items, true, "继续");
-      const isAnswer = item.pendingLook === "asking" && decision !== undefined;
+      // 会话停下后替人回它，记成决定，人可以撤回或纠正。
+      const isAnswer = item.pendingLook === "stopped" && decision !== undefined;
       return [
         {
           ...patch,
@@ -1363,7 +1385,8 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
             pendingLook: undefined,
             advice: said || undefined,
             suggestedReply:
-              (item.isAsking && said && suggestedReply?.trim()) || undefined,
+              (said && item.status === "review" && suggestedReply?.trim()) ||
+              undefined,
             adviceCategory: (said && category?.trim()) || undefined,
             adviceRecord: (said && recordId) || undefined,
           },
@@ -1461,69 +1484,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
 
   // ---- 会话带来的变化 ----
 
-  /** 会话用工具汇报；同一句话只记一次。 */
-  async function report(
-    id: string,
-    input: {
-      readonly kind: "progress" | "question" | "result";
-      readonly text: string;
-      readonly evidence?: string;
-    },
-  ): Promise<void> {
-    const text = clip(plain(input.text), noteLimit);
-    const evidence = clip(plain(input.evidence ?? ""), noteLimit);
-    await followUps.record(
-      onItem(id, (item) => {
-        if (item.status === "done") return null;
-        if (input.kind !== "result") {
-          const isAsking = input.kind === "question" || undefined;
-          return item.note === text && item.isAsking === isAsking
-            ? null
-            : [
-                { note: text, isAsking, result: undefined },
-                entry("session", `${isAsking ? "提问" : "汇报进展"}：${text}`),
-              ];
-        }
-        if (
-          item.result?.isReported &&
-          item.result.text === text &&
-          (item.result.evidence ?? "") === evidence
-        )
-          return null;
-        return [
-          {
-            isAsking: undefined,
-            result: { text, isReported: true, ...(evidence && { evidence }) },
-          },
-          entry("session", resultText({ text, evidence })),
-        ];
-      }),
-    );
-  }
-
-  /**
-   * 汇报记到哪一条。有的 Agent 在同一目录的会话之间共用工具，收到的调用不一定
-   * 来自 session：以正在运行的会话为准，都没在运行时不认。
-   */
-  function reporterOf(
-    session: Pick<FollowUpSession, "workspacePath" | "agentKey" | "sessionId">,
-  ): FollowUp | undefined {
-    const running = store
-      .getState()
-      .items.filter(
-        (item) =>
-          item.status !== "done" &&
-          item.session?.agentKey === session.agentKey &&
-          sameProject(item.session.workspacePath, session.workspacePath) &&
-          live(item.session)?.isAgentRunning,
-      );
-    return (
-      running.find(
-        (item) => item.session && sameSession(item.session, session),
-      ) ?? (running.length === 1 ? running[0] : undefined)
-    );
-  }
-
   function lastReply(session: FollowUpSession): string {
     const items = live(session)?.items ?? [];
     for (let index = items.length - 1; index >= 0; index--) {
@@ -1535,7 +1495,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     return "";
   }
 
-  /** 做到哪了：会话汇报过的进展；没汇报时用它最后说的一句。 */
+  /** 做到哪了：工作流的进展；会话用它最后说的一句。 */
   const progressOf = (item: FollowUp): string =>
     item.note || (item.session && item.isSent ? lastReply(item.session) : "");
 
@@ -1590,7 +1550,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
                 {
                   status: "running",
                   attention: undefined,
-                  isAsking: undefined,
                   isInterrupted: undefined,
                   queuedAt: undefined,
                   result: undefined,
@@ -1623,7 +1582,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
                     {
                       status: "paused",
                       attention: undefined,
-                      isAsking: undefined,
                       note: progressOf(item),
                     },
                     entry("user", "在会话里停止执行", true),
@@ -1637,35 +1595,24 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     }
     const reply = event.outcome === "completed" ? lastReply(session) : "";
     const reason = event.error?.trim() || "会话中断";
-    const endOfTurn = (
-      item: FollowUp,
-    ): readonly [Partial<FollowUp>, TraceEntry] => {
+    const endOfTurn = (): readonly [Partial<FollowUp>, TraceEntry] => {
       if (event.outcome === "failed")
         return [
           {
             status: "attention",
             attention: "failed",
-            isAsking: undefined,
             note: clip(reason, noteLimit),
           },
           entry("session", `执行出错：${clip(reason, noteLimit)}`),
-        ];
-      if (item.isAsking)
-        return [
-          { status: "attention", attention: "waiting" },
-          entry("session", "会话停下，等你回答"),
         ];
       return [
         {
           status: "review",
           attention: undefined,
           note: "",
-          result: item.result ?? { text: reply, isReported: false },
+          result: { text: reply, isReported: false },
         },
-        entry(
-          "session",
-          item.result ? "会话停下，等待验收" : "会话停下，没有汇报",
-        ),
+        entry("session", reply ? "会话停下，等待验收" : "会话停下，没有回复"),
       ];
     };
     let changed = false;
@@ -1680,7 +1627,7 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
           return [patch, entry("system", "会话停下，发出你的纠正")];
         }
         changed = true;
-        const [patch, end] = endOfTurn(item);
+        const [patch, end] = endOfTurn();
         return [{ ...patch, ...lookPatch({ ...item, ...patch }) }, end];
       }),
     );
@@ -1717,7 +1664,6 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
       if (
         item.status === "attention" &&
         item.attention === "waiting" &&
-        !item.isAsking &&
         status === "running"
       )
         return [
@@ -1965,11 +1911,10 @@ export function createFollowUpEngine(deps: FollowUpEngineDeps) {
     handOver,
     keepWaiting,
     noteLook,
+    check,
     handBack,
     checkStalled,
     noteAsked,
-    report,
-    reporterOf,
     blockerOf,
     progressOf,
     doingOf,

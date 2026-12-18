@@ -11,15 +11,8 @@ import {
   BoardSidebar,
   BoardWorkspace,
 } from "../../src/plugins/taskBoard/ui/BoardViews.tsx";
-import { createAssistantController } from "../../src/plugins/taskBoard/assistant/session.ts";
-import { createEmbeddedSessionView } from "../../src/plugins/project/conversation/ui/EmbeddedSessionView.tsx";
-import { createSessionStore } from "../../src/plugins/project/conversation/sessionStore.ts";
 import { addDays, toDateKey } from "../../src/plugins/taskBoard/board/dates.ts";
-import type {
-  ProjectService,
-  SessionTurnEvent,
-} from "../../src/plugins/project/service.ts";
-import type { ToolRunner } from "../../src/plugins/taskBoard/types.ts";
+import type { ProjectService } from "../../src/plugins/project/service.ts";
 import type { SessionActivity } from "../../src/plugins/project/types.ts";
 import "../../src/shared/styles/index.css";
 
@@ -169,161 +162,20 @@ const workspace = createStore(() => ({
   recentWorkspaces: [{ path: repo, lastOpenedAt: "" }],
   projectFolders: {},
 }));
-const assistantSessionStore = createSessionStore();
-let callBoardTool: ToolRunner = () => Promise.resolve("");
-const assistantTurnListeners = new Set<(event: SessionTurnEvent) => void>();
-const EmbeddedView = createEmbeddedSessionView({
-  findStore: () => assistantSessionStore,
-  send: (_target, text) => {
-    assistantSessionStore.setState((state) => ({
-      items: [
-        ...state.items,
-        {
-          id: `u-${state.items.length + 1}`,
-          kind: "user",
-          text,
-          createdAt: new Date().toISOString(),
-        },
-        {
-          id: `t-${state.items.length + 2}`,
-          kind: "tool",
-          toolCallId: `tc-${state.items.length + 2}`,
-          toolName: "board_create_task",
-          title: "board_create_task",
-          toolKind: "other",
-          status: "completed",
-          rawInput: { title: "补齐发布检查清单" },
-          rawOutput: null,
-          inputSummary: "",
-          resultSummary: "已新建任务「补齐发布检查清单」",
-          startedAt: Date.now(),
-          endedAt: Date.now(),
-        },
-        {
-          id: `a-${state.items.length + 3}`,
-          kind: "assistant",
-          text: "已帮你新建 1 条待办 **补齐发布检查清单**，并排到明天截止。",
-          isStreaming: false,
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    }));
-    void callBoardTool("board_create_task", {});
-    return true;
-  },
-  cancel: () => {},
-});
-
 const project = {
   projects: { workspace },
   sessions: {
     activity,
     catalog,
     preloadSessionList: () => Promise.resolve(),
-    openPluginSession: () =>
-      Promise.resolve({
-        workspacePath: repo,
-        agentKey: "chrys",
-        sessionId: "assistant-fixture",
-      }),
-    closePluginSession: () => {
-      assistantSessionStore.setState({ items: [], isAgentRunning: false });
-      return Promise.resolve();
-    },
-    watchEvents: () => () => {},
-    watchTurns: (
-      _target: unknown,
-      listener: (event: SessionTurnEvent) => void,
-    ) => {
-      assistantTurnListeners.add(listener);
-      return () => assistantTurnListeners.delete(listener);
-    },
     backgroundPromptOptions: () =>
       Promise.resolve({
         models: [{ value: "glm-5", label: "GLM-5" }],
         efforts: [],
       }),
   },
-  conversation: {
-    EmbeddedView,
-    send: (
-      _target: unknown,
-      text: string,
-      _attachments?: unknown,
-      options?: { display?: unknown },
-    ) => {
-      for (const listener of assistantTurnListeners)
-        listener({ type: "started" });
-      assistantSessionStore.setState((state) => ({
-        items: [
-          ...state.items,
-          {
-            id: `u-${state.items.length + 1}`,
-            kind: "user",
-            text,
-            display: options?.display as never,
-            createdAt: new Date().toISOString(),
-          },
-          {
-            id: `t-${state.items.length + 2}`,
-            kind: "tool",
-            toolCallId: `tc-${state.items.length + 2}`,
-            toolName: "board_list_tasks",
-            title: "board_list_tasks",
-            toolKind: "other",
-            status: "completed",
-            rawInput: { column: "open" },
-            rawOutput: null,
-            inputSummary: "",
-            resultSummary: "共 7 条未完成任务",
-            startedAt: Date.now(),
-            endedAt: Date.now(),
-          },
-          {
-            id: `a-${state.items.length + 3}`,
-            kind: "assistant",
-            text: "今天优先处理这 3 件事：\n\n1. **给会话轨迹加导出**（逾期 2 天 · 会话待处理）\n2. **首页改版**（会话出错，建议先看失败原因）\n3. **整理 0.1.76 发布说明**（今天到期）",
-            isStreaming: false,
-            createdAt: new Date().toISOString(),
-          },
-        ],
-        isAgentRunning: false,
-      }));
-      void callBoardTool("board_create_task", {}).then(() => {
-        for (const listener of assistantTurnListeners)
-          listener({
-            type: "ended",
-            outcome: "completed",
-            stopReason: null,
-            error: null,
-          });
-      });
-      return true;
-    },
-    cancel: () => {},
-  },
 } as unknown as ProjectService;
 
-const assistant = createAssistantController({
-  board,
-  project,
-  bindBoardTools: (run) => {
-    callBoardTool = run;
-    return Promise.resolve({
-      server: { type: "http", name: "board", url: "", headers: [] },
-      release: () => Promise.resolve(),
-    });
-  },
-  runTool: async (_name, _args, _target, onMutated) => {
-    const id = await board.create({
-      title: "补齐发布检查清单",
-      project: repo,
-      dueDate: day(1),
-    });
-    onMutated([id]);
-    return "";
-  },
-});
 // 默认是打开了 Supervisor 的样子；no-supervisor 看关闭时。
 board.store.setState({ hasSupervisor: !params.has("no-supervisor") });
 const view = params.get("view");
@@ -332,8 +184,6 @@ if (params.get("calendar") === "week")
   board.store.setState({ calendarMode: "week" });
 if (params.get("filter") === "site")
   board.store.setState({ filter: { kind: "project", path: site } });
-if (params.get("assistant") === "1")
-  board.store.setState({ assistantOpen: true });
 
 if (!params.has("empty"))
   board.store.setState({
@@ -353,7 +203,6 @@ createRoot(document.getElementById("root")!).render(
       <BoardWorkspace
         board={board}
         project={project}
-        assistant={assistant}
         supervisor={{
           handOver: (taskId) => {
             board.store.setState(({ followUps }) => ({
@@ -366,6 +215,9 @@ createRoot(document.getElementById("root")!).render(
           },
           openFollowUp: (id) => {
             sent.push({ followUp: id });
+          },
+          openPage: () => {
+            sent.push({ page: "supervisor" });
           },
         }}
         dispatch={(taskId, workspacePath) => {

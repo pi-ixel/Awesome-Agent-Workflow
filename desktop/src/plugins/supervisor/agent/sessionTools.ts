@@ -2,7 +2,8 @@
  * 会话工具：找会话、读会话。
  *
  * - 派活前找能用的旧会话，和看一段时间里做了什么，用的是同一份本机记录；
- * - 给 Agent 看的时间都是本地时间。
+ * - 给 Agent 看的时间都是本地时间；
+ * - Supervisor 自己的对话标明是它的，不写所在目录。
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
 import { basenameOf } from "../../../shared/workspaceText.ts";
@@ -117,8 +118,10 @@ export function createSessionTools(deps: {
   const identify = (session: SessionCandidate): readonly string[] => [
     `[${session.sessionId}] ${session.title}`,
     [
-      deps.projectName(session.workspacePath) ??
-        basenameOf(session.workspacePath),
+      session.isOwn
+        ? "你自己和用户的对话"
+        : (deps.projectName(session.workspacePath) ??
+          basenameOf(session.workspacePath)),
       session.updatedAt
         ? `最后活动 ${clock(new Date(session.updatedAt))}`
         : "最后活动时间未知",
@@ -158,7 +161,9 @@ export function createSessionTools(deps: {
         : ["这段时间更新过，没有带时间的对话记录"];
 
   /** 能不能接着用的依据。 */
-  const reuseOf = (session: SessionCandidate): readonly string[] => [
+  const reuseOf = (session: SessionCandidate): readonly string[] =>
+    session.isOwn ? ["只能参考，不能接着用或分出"] : reuseFacts(session);
+  const reuseFacts = (session: SessionCandidate): readonly string[] => [
     session.contextPercent === null
       ? "上下文用量未知"
       : `上下文已用 ${session.contextPercent}%`,

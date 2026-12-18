@@ -1,15 +1,13 @@
 /**
- * Supervisor 快捷指令：内置默认模板 + 用户自定义持久化解析。
+ * Supervisor 快捷指令：点一下把提示词填进输入框，人看过、补充后再发。
  *
- * 用户可自由新增、编辑（如定制日报/周报格式与提示词）、删除或一键恢复默认。
+ * 内置默认模板；用户可以新增、编辑（如定制日报/周报格式）、删除或恢复默认。
  */
 
 export interface AssistantQuickAction {
   readonly id: string;
   readonly label: string;
   readonly prompt: string;
-  /** true 时仅填入输入框不直接发出，方便用户接着粘贴内容或补充说明。 */
-  readonly fillOnly?: boolean;
 }
 
 export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
@@ -28,7 +26,7 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
     id: "daily-focus",
     label: "梳理今日待办",
     prompt: [
-      "请查看当前范围内的未完成任务（必要时读关联会话的进展），帮我梳理今天的行动重点，按以下结构简明输出：",
+      "请查看未完成的任务（必要时读关联会话的进展），帮我梳理今天的行动重点，按以下结构简明输出：",
       "1. **优先响应的 Agent 会话**：列出关联会话处于「待处理 / 出错 / 已完成未查看」的任务，结合会话内容说明具体需要我做什么；",
       "2. **逾期与今天到期**：按紧迫程度排序，标出逾期天数和所属项目；",
       "3. **今日建议推进清单**：挑出今天最值得先做的 3～5 项，每项一句话说明优先级理由和下一步动作。",
@@ -39,7 +37,7 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
     id: "daily-report",
     label: "生成日报",
     prompt: [
-      "请看我今天在各个会话里实际做了什么（没挂看板任务的也算；我指定了任务时只看这些任务），写一份可以直接发送的中文日报：",
+      "请看我今天在各个会话里实际做了什么（没挂看板任务的也算），写一份可以直接发送的中文日报：",
       "### 今日进展与已完成",
       "- 按项目分组，每条一句话写出做成了什么（合并同类零碎项）；",
       "### 进行中与卡点",
@@ -53,7 +51,7 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
     id: "weekly-report",
     label: "汇总周报",
     prompt: [
-      "请看我本周（周一到现在）在各个会话里实际做了什么（没挂看板任务的也算；我指定了任务时只看这些任务），写一份可以直接发送的周报：",
+      "请看我本周（周一到现在）在各个会话里实际做了什么（没挂看板任务的也算），写一份可以直接发送的周报：",
       "### 一、本周核心成果",
       "- 按项目归类，同一件事跨几天的合成一条，写交付了什么，不写流水账；",
       "### 二、进行中与延期说明",
@@ -69,7 +67,7 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
     id: "sync-sessions-to-board",
     label: "同步近期会话到看板",
     prompt: [
-      "请盘点当前范围内最近一周有对话的会话，对照看板任务读它们的进展：",
+      "请盘点最近一周有对话的会话，对照看板任务读它们的进展：",
       "1. 对于**已关联看板任务**但备注落后的进行中任务，直接把最新进展/结论追加到备注；",
       "2. 对于**尚未关联任何看板任务**的实质性工作会话，先列出一份建议纳管清单（建议标题、项目、当前状态与一句话进展），等我确认后再创建到看板。",
     ].join("\n"),
@@ -87,13 +85,12 @@ export const DEFAULT_QUICK_ACTIONS: readonly AssistantQuickAction[] = [
       "待拆解内容：",
       "",
     ].join("\n"),
-    fillOnly: true,
   },
   {
     id: "triage-overdue",
     label: "整理逾期任务",
     prompt: [
-      "请查出当前范围内所有已逾期的未完成任务（必要时读关联会话的实际进展），按逾期天数从长到短整理：",
+      "请查出所有已逾期的未完成任务（必要时读关联会话的实际进展），按逾期天数从长到短整理：",
       "- 逐条列出：任务名、所属项目、原截止日与逾期天数、当前真实进展；",
       "- 给出具体处理建议（立刻收尾 / 顺延至某日 / 拆小推进 / 确认是否已完成）；",
       "- **先给我确认方案，不要直接修改日期或状态**，等我回复后再按确认结果批量执行。",
@@ -139,7 +136,6 @@ export function parseQuickActions(
         id,
         label,
         prompt: withCurrentTools(prompt),
-        ...(item.fillOnly === true ? { fillOnly: true } : {}),
       });
     }
     return valid.length > 0 ? valid : DEFAULT_QUICK_ACTIONS;

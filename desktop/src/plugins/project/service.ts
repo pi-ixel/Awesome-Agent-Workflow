@@ -3,6 +3,7 @@ import type { PromptSkills } from "./composer/promptSkills.ts";
 import type { RuntimeMcp } from "../../contracts/mcp/runtime.ts";
 import type { ProjectFolders, ProjectFolderSave } from "./workspace/types.ts";
 import type { ComponentType, ReactNode } from "react";
+import type { ProjectExtension } from "./ui/extension.ts";
 import type { SessionHandoff, SessionItem } from "./conversation/types.ts";
 import type { SessionEvent } from "../agentRuntime/events.ts";
 import type {
@@ -19,7 +20,7 @@ import type {
   SessionDeletionSnapshot,
 } from "./sessions/sessionDeletion.ts";
 export { projectConversationPageId, projectOverviewPageId } from "./workspace/pageIds.ts";
-export { knownWorkspacePaths } from "./workspace/knownPaths.ts";
+export { isPrivateWorkspace, knownWorkspacePaths } from "./workspace/knownPaths.ts";
 export { prepareProjectLauncher } from "./workspace/launcherContext.ts";
 import type { ForegroundSessionListener } from "./events.ts";
 import type { WorkspaceToolPaths, WorkspaceView } from "./workspace/types.ts";
@@ -105,8 +106,42 @@ import type {} from "cordis";
 declare module "cordis" {
   interface Context {
     project: ProjectService;
+    projectViews: ProjectViews;
   }
 }
+
+/** 主会话视图的参数。 */
+export interface ProjectConversationViewProps {
+  /** 当前会话所在的工作区（私有工作区的插件页面用）。 */
+  readonly workspacePath: string;
+  /** 给了就用它代替项目界面共用的扩展位；null 表示不显示。 */
+  readonly extension?: ProjectExtension | null;
+  /** 空会话下方的建议，点了填进输入框；不给时用项目会话的默认建议。 */
+  readonly draftPrompts?: readonly {
+    readonly label: string;
+    readonly text: string;
+  }[];
+}
+
+/** 项目界面提供给其他插件的视图（由 project-workbench 提供）。 */
+export interface ProjectViews {
+  /**
+   * 主会话视图：和项目会话页是同一个，显示当前会话，带提问、授权和工具卡片。
+   * 用在私有工作区的插件页面上；显示哪个会话由调用方先切好。
+   */
+  readonly ConversationView: ComponentType<ProjectConversationViewProps>;
+}
+
+/** 会话前言：附在第一条消息后面、默认收起的说明。 */
+export interface SessionPreamble {
+  readonly source: string;
+  readonly foldLabel: string;
+  readonly folded: string;
+}
+
+export type SessionPreambleProvider = (
+  target: SessionTarget,
+) => SessionPreamble | undefined;
 
 export interface ProjectWorkspace {
   readonly workspace: WorkspaceView;
@@ -115,6 +150,8 @@ export interface ProjectWorkspace {
     listener: () => void,
   ) => () => void;
   readonly selectWorkspace: (path: string) => void;
+  /** 登记私有工作区（不是用户的项目）：能打开、能有会话，不进项目列表。 */
+  readonly registerPrivateWorkspace: (path: string) => () => void;
   readonly openWorkspace: (path?: string) => void;
   readonly closeWorkspace: () => void;
   readonly togglePinned: (path: string) => void;
@@ -186,6 +223,11 @@ export interface ProjectSessions extends Pick<
   readonly archiveWithNotice: SessionArchiveState["archiveWithNotice"];
   readonly unarchiveSession: SessionArchiveState["unarchiveSession"];
   startNewSession(path: string): Promise<StartSessionResult>;
+  /**
+   * 插件页面借用当前会话（之后在私有工作区里开会话、原地显示），返回归还函数：
+   * 归还时如果当前会话还在私有工作区，就回到借用前的项目会话，不切页面。
+   */
+  lendForeground(): () => void;
   runBackgroundPrompt(
     request: BackgroundPrompt,
     observe: (
@@ -222,6 +264,11 @@ export interface ProjectSessions extends Pick<
    * 会话要额外装哪些 MCP 工具（如工作流的交结果工具）。返回的函数撤销登记。
    */
   registerSessionTools(provider: SessionToolProvider): () => void;
+  /**
+   * 登记会话前言：会话发第一条消息时，把返回的说明收起来附在这条消息后面，
+   * 人能展开看到。用于私有工作区里的会话（例如 Supervisor 的工作说明）。
+   */
+  registerPreamble(provider: SessionPreambleProvider): () => void;
   /**
    * 插件打开（新建或恢复）一个普通会话（ADR 037）：会话由应用持有，出现在
    * 侧栏，用户可以直接对话；打开时不抢前台。返回会话地址；失败时抛出原因。

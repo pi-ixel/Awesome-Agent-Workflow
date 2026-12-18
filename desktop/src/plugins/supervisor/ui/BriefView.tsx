@@ -3,7 +3,7 @@
  *
  * - 需要你：一直在，处理完离开；
  * - 替你定了、做完了：上次看简报之后的；替你定的能撤回或纠正；
- * - 在进行：一条一行，只写标题、项目和跑了多久，细节点开看。
+ * - 在进行：平铺两行，有核对结果时列出完成标准的进度。
  */
 import { useState, type ReactNode } from "react";
 import { useStore } from "zustand";
@@ -24,7 +24,6 @@ import {
   byUrgency,
   endedAt,
 } from "./FollowUpCard.tsx";
-import { BusyNote, ProjectTag, StatusMark } from "./followUpParts.tsx";
 import { MessageForm } from "./ReplyForm.tsx";
 import { RuleLink } from "./RuleLink.tsx";
 import {
@@ -113,7 +112,7 @@ export function BriefView({
         </Group>
         <Group label="在进行" count={active.length}>
           {active.map((item) => (
-            <ActiveRow key={item.id} item={item} />
+            <FollowUpCard key={item.id} item={item} />
           ))}
         </Group>
         <Group label="替你定了" count={decided.length}>
@@ -148,28 +147,6 @@ function Group({
       </div>
       <ul className="flex flex-col gap-2">{children}</ul>
     </section>
-  );
-}
-
-/** 在进行的一件：状态、标题、项目、跑了多久；点开看详情。 */
-function ActiveRow({ item }: { readonly item: FollowUp }) {
-  const { store } = useSupervisor();
-  return (
-    <li
-      data-follow-up={item.id}
-      className="flex min-h-9 items-center gap-2 rounded-popover border border-line bg-surface px-3.5 py-1 transition-[border-color] hover:border-line-strong"
-    >
-      <StatusMark item={item} />
-      <NavigationRow
-        layout="compound"
-        onClick={() => store.setState({ detail: item.id })}
-        className="min-w-0 flex-1 !py-1 text-ui-base leading-snug text-ink"
-      >
-        <span className="truncate">{item.title}</span>
-      </NavigationRow>
-      {item.project && <ProjectTag path={item.project} />}
-      <BusyNote item={item} />
-    </li>
   );
 }
 

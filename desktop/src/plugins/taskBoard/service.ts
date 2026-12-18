@@ -1,13 +1,5 @@
-import type { ComponentType } from "react";
 import type { Board, TaskSessionLink } from "./board/state.ts";
-import type {
-  BoundTools,
-  ConversationRequest,
-  SavedConversation,
-  SupervisorChatProps,
-  TaskSupervisor,
-  ToolRunner,
-} from "./types.ts";
+import type { ConversationRequest, TaskSupervisor } from "./types.ts";
 
 import type {} from "cordis";
 
@@ -27,16 +19,13 @@ export interface TaskBoardService extends Omit<Board, "dispose"> {
   openSession(
     link: Pick<TaskSessionLink, "workspacePath" | "agentKey" | "sessionId">,
   ): Promise<void>;
-  /** 借用本机工具服务，给派发出去的会话下发汇报工具；桌面端外没有。 */
-  bindFollowUpTools?: (run: ToolRunner) => Promise<BoundTools>;
-  /** Supervisor 的对话。看板抽屉和 Supervisor 页面显示的是同一段。 */
-  readonly SupervisorChat: ComponentType<SupervisorChatProps>;
-  /** 替人在 Supervisor 的对话里说一句，不指定时是人平时用的那段；没有打开时不发，返回 false。 */
+  /**
+   * 替人在 Supervisor 的一段对话里说一句，不指定时是 Supervisor 页面上正看着的那段；
+   * 没有开着时不发，返回 false。
+   */
   tellSupervisor(text: string, sessionId?: string): Promise<boolean>;
-  /** 另开一段对话做一件事，返回它最后的回复；不影响人正在用的那段。 */
+  /** 在 Supervisor 的目录里另开一段对话做一件事，返回它最后的回复。 */
   runConversation(request: ConversationRequest): Promise<string>;
-  /** 在对话区打开一次自动运行的对话，可以接着说。 */
-  openConversation(saved: SavedConversation): Promise<void>;
   /** 接上 Supervisor：看板据此显示跟进项、交出待办，对话得到跟进项工具。 */
   attachSupervisor(supervisor: TaskSupervisor): () => void;
 }

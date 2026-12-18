@@ -4,7 +4,8 @@
  * - 覆盖全部项目和各个 Agent，只读本机记录，不启动 Agent；
  * - 依据都是事实：多久没动、上下文用了多少、是否空闲、有没有没提交的改动、做过什么；
  *   查不到的留空，不估算；
- * - 工作流的会话按运行归在一起；流程还在走时由工作流安排，不另外派活。
+ * - 工作流的会话按运行归在一起；流程还在走时由工作流安排，不另外派活；
+ * - Supervisor 自己的对话也在内，标明是它自己的，只能参考；正在进行的那段不列。
  */
 import {
   isRemoteProjectPath,
@@ -28,6 +29,8 @@ export interface SessionCandidate extends Omit<ArrangedSession, "updatedAt"> {
   /** 打开和读取会话用的 Agent 标识。 */
   readonly agentKey: string;
   readonly agentName: string;
+  /** Supervisor 自己的对话。 */
+  readonly isOwn: boolean;
   readonly updatedAt: number | null;
   readonly isArchived: boolean;
   readonly totalTurns: number;
@@ -65,6 +68,8 @@ export interface SessionFinderDeps {
   readonly items: () => readonly FollowUp[];
   /** 提问用的临时副本，不算会话。 */
   readonly copies?: () => readonly string[];
+  /** Supervisor 自己的工作目录；正在那里进行的对话不列。 */
+  readonly home?: () => string | null;
   readonly taskTitles?: (
     session: Pick<ArrangedSession, "workspacePath" | "sessionId">,
   ) => readonly string[];
@@ -124,6 +129,8 @@ const stateText = (entry: SessionActivity | undefined): string => {
       return "";
   }
 };
+
+const ownReason = "这是 Supervisor 自己的对话，只能参考";
 
 const listed = (names: readonly string[], limit: number) =>
   names.slice(0, limit).join("、") +
@@ -227,6 +234,19 @@ export function createSessionFinder(deps: SessionFinderDeps) {
     return new Map(entries);
   }
 
+  /** Supervisor 正在进行的对话：调用工具的就是它，列出来只会命中刚说的话。 */
+  function talking(): readonly string[] {
+    const home = deps.home?.();
+    if (!home) return [];
+    return Object.values(deps.project.sessions.activity.getState().entries)
+      .filter(
+        (entry) =>
+          pathKey(entry.project) === pathKey(home) &&
+          (entry.status === "running" || entry.status === "waiting"),
+      )
+      .map((entry) => entry.sessionId);
+  }
+
   async function enrich(
     hits: readonly SessionSearchHit[],
     exceptId?: string | null,
@@ -279,6 +299,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
           ...session,
           agentKey: agent?.key ?? hit.agentId,
           agentName: agent?.name ?? hit.agentId,
+          isOwn: hit.isSupervisor === true,
           updatedAt: Number.isFinite(at) ? at : null,
           isArchived: hit.isArchived,
           totalTurns: hit.totalTurns,
@@ -308,8 +329,12 @@ export function createSessionFinder(deps: SessionFinderDeps) {
             ? { title: followUp.title, status: statusText(followUp) }
             : null,
           tasks: deps.taskTitles?.(session) ?? [],
-          blocked: blockedReason(session, exceptId),
-          forkBlocked: blockedReason({ ...session, isFork: true }, exceptId),
+          blocked: hit.isSupervisor
+            ? ownReason
+            : blockedReason(session, exceptId),
+          forkBlocked: hit.isSupervisor
+            ? ownReason
+            : blockedReason({ ...session, isFork: true }, exceptId),
         };
       }),
     );
@@ -353,7 +378,7 @@ export function createSessionFinder(deps: SessionFinderDeps) {
               .map((entry) => entry.sessionId),
           }
         : {}),
-      excluded: deps.copies?.() ?? [],
+      excluded: [...(deps.copies?.() ?? []), ...talking()],
       ...options.range,
       offset: options.offset ?? 0,
       limit: options.limit ?? 20,

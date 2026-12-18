@@ -268,7 +268,8 @@ function SessionChoices({
         void finder.find({ query, project, isListed: true, exceptId }).then(
           (found) => {
             if (!isCurrent) return;
-            setSessions(byRun(found.sessions));
+            // Supervisor 自己的对话只供它参考，不能拿来做事。
+            setSessions(byRun(found.sessions.filter(({ isOwn }) => !isOwn)));
             setError("");
           },
           (cause: unknown) => {

@@ -6,8 +6,16 @@ import type { ProjectService } from "../../src/plugins/project/service.ts";
 import { createSessionStore } from "../../src/plugins/project/conversation/sessionStore.ts";
 import { createEmbeddedSessionView } from "../../src/plugins/project/conversation/ui/EmbeddedSessionView.tsx";
 import { createBoard } from "../../src/plugins/taskBoard/board/state.ts";
-import { AssistantPane } from "../../src/plugins/taskBoard/assistant/AssistantPane.tsx";
-import { createAssistantController } from "../../src/plugins/taskBoard/assistant/session.ts";
+import { createHomeChat } from "../../src/plugins/supervisor/chat/homeChat.ts";
+import { createProjectForeground } from "../../src/plugins/project/conversation/foreground.ts";
+import { SessionView } from "../../src/plugins/project/conversation/ui/SessionView.tsx";
+import {
+  ProjectViewContext,
+  type ProjectViewBinding,
+} from "../../src/plugins/project/ui/bindings/projectView.tsx";
+import { ProjectPreferencesContext } from "../../src/plugins/project/ui/preferencesView.tsx";
+import type { SessionStatusViewState } from "../../src/plugins/project/types.ts";
+import { createTestProjectPreferences } from "../helpers/projectPreferences.tsx";
 import { createFollowUpEngine } from "../../src/plugins/supervisor/followUps/engine.ts";
 import { createConsultant } from "../../src/plugins/supervisor/sessions/consult.ts";
 import { createWorkflowSource } from "../../src/plugins/supervisor/workflows/source.ts";
@@ -40,6 +48,8 @@ document.documentElement.classList.toggle(
   params.get("theme") !== "dark",
 );
 const web = "D:/dev/aaw-desktop";
+/** Supervisor 自己的工作目录。 */
+const home = "C:/Users/me/AppData/Local/aaw/supervisor";
 const site = "D:/dev/company-site";
 const docs = "D:/dev/docs";
 const at = Date.now() - 600_000;
@@ -126,10 +136,11 @@ const items: FollowUp[] = params.has("empty")
       }),
       item("ask", "加铂金会员折扣", {
         project: "D:/dev/price",
-        status: "attention",
-        attention: "waiting",
-        isAsking: true,
-        note: "铂金会员打几折？现在黄金 9 折、白银 95 折，可选 85 折或 88 折",
+        status: "review",
+        result: {
+          text: "铂金会员打几折？现在黄金 9 折、白银 95 折，可选 85 折或 88 折",
+          isReported: false,
+        },
         session: session("s-ask", "D:/dev/price"),
       }),
       item("stopped", "清理旧脚本", {
@@ -150,9 +161,8 @@ const items: FollowUp[] = params.has("empty")
         status: "review",
         criteria: "新增用例全部通过",
         result: {
-          text: "补了 6 个用例，覆盖安装、升级和卸载",
-          evidence: "npm test 142 个全部通过",
-          isReported: true,
+          text: "补了 6 个用例，覆盖安装、升级和卸载；npm test 142 个全部通过",
+          isReported: false,
         },
         session: session("s-review", "D:/dev/skills"),
         trace: [
@@ -164,11 +174,6 @@ const items: FollowUp[] = params.has("empty")
             kind: "user",
             text: "在会话里发消息：卸载也要测",
             isIntervention: true,
-          },
-          {
-            at: at + 3500,
-            kind: "session",
-            text: "汇报结果：补了 6 个用例，覆盖安装、升级和卸载；npm test 142 个全部通过",
           },
           { at: at + 4000, kind: "session", text: "会话停下，等待验收" },
         ],
@@ -273,15 +278,22 @@ const activity = createStore(() => ({
   },
 }));
 const opened: string[] = [];
+const workspace = createStore(() => ({
+  activePath: web,
+  selectedPath: null,
+  pinnedPaths: [site, docs],
+  recentWorkspaces: [],
+  projectFolders: {},
+}));
+const foreground = createProjectForeground();
+foreground.view.session.setState({ agentKey: "chrys", isBound: true });
+const focusHome = (sessionId: string) => {
+  workspace.setState({ activePath: home });
+  foreground.view.session.setState({ activeSessionId: sessionId });
+};
 const project = {
   projects: {
-    workspace: createStore(() => ({
-      activePath: web,
-      selectedPath: null,
-      pinnedPaths: [site, docs],
-      recentWorkspaces: [],
-      projectFolders: {},
-    })),
+    workspace,
   },
   sessions: {
     activity,
@@ -323,6 +335,16 @@ const project = {
           ),
     pluginSessionReady: () => Promise.resolve(),
     closePluginSession: () => Promise.resolve(),
+    lendForeground: () => () => workspace.setState({ activePath: web }),
+    openSessionFromEntry: (_path: string, sessionId: string) => {
+      opened.push(sessionId);
+      focusHome(sessionId);
+      return Promise.resolve();
+    },
+    startNewSession: () => {
+      focusHome("h-new");
+      return Promise.resolve({ ok: true });
+    },
     watchTurns: () => () => {},
     watchEvents: () => () => {},
     readLiveSession: () => undefined,
@@ -336,8 +358,56 @@ const project = {
     }),
     send: () => true,
     cancel: () => {},
+    foreground: foreground.snapshot,
   },
+  drafts: { composer: { prefill: () => true } },
 } as unknown as ProjectService;
+const homeChat = createHomeChat({
+  project,
+  storage: localStorage,
+  selectedAgentKey: () => "chrys",
+});
+if (!params.has("no-home")) homeChat.state.setState({ home });
+/** 真实的主会话视图：和项目会话页同一个组件，只是开在 Supervisor 自己的目录里。 */
+const conversationBinding = {
+  project: {
+    projects: { workspace },
+    drafts: {},
+    interactions: {
+      forms: createStore(() => ({ pending: [] })),
+    },
+    sessions: {},
+    conversation: {
+      foreground: foreground.snapshot,
+      send: (_owner: unknown, text: string) =>
+        foreground.view.session.getState().sendPrompt(text),
+      statusView: createStore<SessionStatusViewState>(() => ({ mode: "mini" })),
+      setStatusMode: () => {},
+    },
+  },
+  navigation: {
+    page: createStore(() => ({
+      contextPath: home,
+      conversationPage: true,
+      overlayOpen: false,
+    })),
+  },
+  isActive: () => true,
+} as unknown as ProjectViewBinding;
+const preferences = createTestProjectPreferences();
+const conversationView = createStore(() => ({
+  View: ({
+    draftPrompts,
+  }: {
+    readonly draftPrompts?: readonly { label: string; text: string }[];
+  }) => (
+    <ProjectViewContext.Provider value={conversationBinding}>
+      <ProjectPreferencesContext.Provider value={preferences}>
+        <SessionView draftPrompts={draftPrompts} />
+      </ProjectPreferencesContext.Provider>
+    </ProjectViewContext.Provider>
+  ),
+}));
 
 const board = createBoard({
   read: () =>
@@ -361,7 +431,6 @@ const board = createBoard({
     }),
   write: () => Promise.resolve(),
 });
-const assistant = createAssistantController({ board, project });
 const isBroken = params.has("broken");
 const followUps = createFollowUpStore({
   read: () =>
@@ -697,7 +766,7 @@ const rule = {
 };
 const runSession = (sessionId: string) => ({
   agentId: "chrys",
-  session: { workspacePath: web, agentKey: "chrys", sessionId },
+  session: { workspacePath: home, agentKey: "chrys", sessionId },
 });
 const day = 86_400_000;
 const schedules: TaskData = params.has("empty")
@@ -830,14 +899,7 @@ createRoot(document.getElementById("root")!).render(
           />
         ),
       },
-      openRunChat: (run) => {
-        followUps.store.setState({ isChatOpen: true });
-        return assistant.open({
-          ...run.session!,
-          agentId: "chrys",
-          origin: { id: run.id, title: "写日报" },
-        });
-      },
+      openRunChat: (run) => homeChat.show(run.session!),
       finder,
       consultant,
       workflows,
@@ -846,20 +908,9 @@ createRoot(document.getElementById("root")!).render(
         return Promise.resolve();
       },
       project,
-      taskBoard: {
-        store: board.store,
-        SupervisorChat: ({ width, onWidthChange, onClose }) => (
-          <AssistantPane
-            board={board}
-            title="对话"
-            assistant={assistant}
-            project={project}
-            width={width ?? 400}
-            onWidthChange={onWidthChange}
-            onClose={onClose}
-          />
-        ),
-      },
+      taskBoard: { store: board.store },
+      chat: homeChat,
+      conversationView,
       openSession: ({ sessionId }) => {
         opened.push(sessionId);
         return Promise.resolve();

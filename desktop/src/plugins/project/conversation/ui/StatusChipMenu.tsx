@@ -18,6 +18,7 @@ export function StatusChipMenu({
   entries,
   header,
   search,
+  minWidthClass = "min-w-0",
 }: {
   readonly label: ReactNode;
   readonly leadingIcon?: ReactNode;
@@ -27,15 +28,19 @@ export function StatusChipMenu({
   readonly entries: readonly ContextMenuItemSpec[];
   readonly header?: ReactNode;
   readonly search?: ContextMenuSearch;
+  /** 输入框窄时最少留多宽：默认可以收到只剩图标。 */
+  readonly minWidthClass?: string;
 }) {
   const [menu, setMenu] = useState<{
     placement: MenuPlacement;
     trigger: HTMLButtonElement;
   } | null>(null);
   return (
-    <div className="relative shrink-0">
+    // 输入框窄时跟着收窄，文字截断，不伸出去压住旁边的按钮。
+    <div className={`relative max-w-full ${minWidthClass}`}>
       <ActionButton
         tone="ghost"
+        labelOverflow="truncate"
         aria-haspopup={search ? "dialog" : "menu"}
         aria-expanded={menu !== null}
         aria-label={menuLabel}
@@ -51,7 +56,7 @@ export function StatusChipMenu({
             trigger: event.currentTarget,
           });
         }}
-        className={`flex min-h-7 items-center gap-1 rounded-control px-1.5 py-1 text-ui-base font-normal ${
+        className={`flex min-h-7 max-w-full items-center gap-1 rounded-control px-1.5 py-1 text-ui-base font-normal ${
           warning ? "text-warn-ink! hover:text-warn-ink!" : "text-ink"
         }`}
         leadingIcon={leadingIcon}

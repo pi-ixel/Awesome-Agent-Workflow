@@ -267,26 +267,15 @@ it("在简报上新建、修改、开始；角标是需要你的数量", async (
   });
 });
 
-it("F3 看板抽屉和 Supervisor 页面是同一段对话", async () => {
-  await withRuntime(async ({ ctx, open }) => {
-    ctx.taskBoard.store.setState({ assistantOpen: true });
-    const placeholder = "说一件要做的事…";
+it("F3 看板上的 Supervisor 按钮打开 Supervisor 页面", async () => {
+  await withRuntime(async ({ ctx }) => {
     const board = show(ctx, "task-board");
-    await userEvent.type(
-      screen.getByPlaceholderText(placeholder, { exact: false }),
-      "整理一下{Enter}",
-    );
-    await settle();
-    board.unmount();
-    const calls = open.mock.calls.length;
-    const page = show(ctx, "supervisor");
-    await settle();
-    // 换到另一处打开，不会再建一个会话。
-    expect(open.mock.calls).toHaveLength(calls);
-    expect(
-      screen.getByRole("complementary", { name: "Supervisor" }),
-    ).toBeInTheDocument();
-    page.unmount();
+    try {
+      await userEvent.click(screen.getByRole("button", { name: "Supervisor" }));
+      expect(ctx.workbench.navigation.getState().sidebarId).toBe("supervisor");
+    } finally {
+      board.unmount();
+    }
   });
 });
 

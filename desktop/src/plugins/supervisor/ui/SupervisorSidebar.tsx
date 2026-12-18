@@ -27,7 +27,10 @@ export function SupervisorSidebar() {
   const { store } = useSupervisor();
   const items = useStore(store, (state) => state.items);
   const filter = useStore(store, (state) => state.filter);
-  const page = useStore(store, (state) => state.page);
+  // 右侧面板收起时没有哪一项是当前的。
+  const page = useStore(store, (state) =>
+    state.isPanelOpen ? state.page : null,
+  );
   const projects = useProjects();
   const unread = useSchedules().runs.filter((run) => run.unread).length;
   const [isProjectsOpen, setProjectsOpen] = useState(true);
@@ -56,7 +59,9 @@ export function SupervisorSidebar() {
         aria-current={
           (page === "followUps" && sameFilter(next, filter)) || undefined
         }
-        onClick={() => store.setState({ filter: next, page: "followUps" })}
+        onClick={() =>
+          store.setState({ filter: next, page: "followUps", isPanelOpen: true })
+        }
       >
         {next.kind === "project" && <FolderGlyph isExpanded={false} />}
         <SidebarItemTitle hint={hint}>{label}</SidebarItemTitle>
@@ -83,7 +88,9 @@ export function SupervisorSidebar() {
           <li>
             <NavigationRow
               aria-current={page === "brief" || undefined}
-              onClick={() => store.setState({ page: "brief", error: "" })}
+              onClick={() =>
+                store.setState({ page: "brief", isPanelOpen: true, error: "" })
+              }
             >
               <SidebarItemTitle>简报</SidebarItemTitle>
               {needed > 0 && (
@@ -103,7 +110,13 @@ export function SupervisorSidebar() {
           <li>
             <NavigationRow
               aria-current={page === "schedules" || undefined}
-              onClick={() => store.setState({ page: "schedules", error: "" })}
+              onClick={() =>
+                store.setState({
+                  page: "schedules",
+                  isPanelOpen: true,
+                  error: "",
+                })
+              }
             >
               <SidebarItemTitle>定时任务</SidebarItemTitle>
               {unread > 0 && (
@@ -119,7 +132,9 @@ export function SupervisorSidebar() {
           <li>
             <NavigationRow
               aria-current={page === "ledger" || undefined}
-              onClick={() => store.setState({ page: "ledger", error: "" })}
+              onClick={() =>
+                store.setState({ page: "ledger", isPanelOpen: true, error: "" })
+              }
             >
               <SidebarItemTitle>账本</SidebarItemTitle>
             </NavigationRow>

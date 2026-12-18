@@ -1,15 +1,13 @@
-/** 用模拟会话跑跟进项：派发、排队、会话事件和汇报工具都走正式实现。 */
+/** 用模拟会话跑跟进项：派发、排队和会话事件都走正式实现。 */
 import { createStore } from "zustand/vanilla";
 import type {
   LiveSessionSnapshot,
   ProjectService,
   SessionCopyQuestion,
-  SessionToolContext,
   SessionTurnEvent,
 } from "../../../src/plugins/project/service.ts";
 import type { SessionActivity } from "../../../src/plugins/project/types.ts";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
-import type { ToolRunner } from "../../../src/plugins/taskBoard/types.ts";
 import { createConsultant } from "../../../src/plugins/supervisor/sessions/consult.ts";
 import { createSessionFinder } from "../../../src/plugins/supervisor/sessions/finder.ts";
 import type {
@@ -52,6 +50,8 @@ import {
 
 export const web = "D:/work/web";
 export const api = "D:/work/api";
+/** Supervisor 自己的工作目录。 */
+export const home = "C:/data/supervisor";
 
 export const ended = (
   outcome: "completed" | "failed" | "cancelled",
@@ -345,6 +345,7 @@ export function createHarness(
         (hit) =>
           (!request.projects || request.projects.includes(hit.project)) &&
           (!request.sessionIds || request.sessionIds.includes(hit.sessionId)) &&
+          !request.excluded?.includes(hit.sessionId) &&
           (!request.query ||
             `${hit.title}${hit.snippet ?? ""}`.includes(request.query)),
       );
@@ -355,6 +356,7 @@ export function createHarness(
       });
     },
     project,
+    home: () => home,
     projects: () => [{ path: web }, { path: api }],
     items: () => followUps.store.getState().items,
     agent: (id) =>
@@ -575,30 +577,6 @@ export function createHarness(
       await engine.start(id);
       await settle();
       return id;
-    },
-    /** 派发出去的会话拿到的汇报工具。 */
-    async reportTool(sessionId: string, path = web): Promise<ToolRunner> {
-      let runner: ToolRunner | undefined;
-      const provide = tools.createReportProvider((run) => {
-        runner = run;
-        return Promise.resolve({
-          server: {
-            type: "http",
-            name: "aaw-supervisor",
-            url: "",
-            headers: [],
-          },
-          release: () => Promise.resolve(),
-        });
-      });
-      await provide({
-        workspacePath: path,
-        agentKey: "agent",
-        sessionId,
-        agent: null,
-      } as unknown as SessionToolContext);
-      if (!runner) throw new Error("这个会话没有汇报工具");
-      return runner;
     },
   };
 }

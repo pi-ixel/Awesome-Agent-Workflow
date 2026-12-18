@@ -206,6 +206,16 @@ export function CornerDownRightIcon(props: IconProps) {
   );
 }
 
+/** 回复（Lucide reply）。 */
+export function ReplyIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m9 17-5-5 5-5" />
+      <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+    </Svg>
+  );
+}
+
 /** 分支（右上实线与右下虚线箭头）。 */
 export function ForkArrowIcon(props: IconProps) {
   return (

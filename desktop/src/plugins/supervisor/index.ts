@@ -2,14 +2,18 @@
  * Supervisor：人把事情交代给它，整理成跟进项，人确认后新建会话执行。
  *
  * - 跟进项应用级保存，与看板待办分开，互相只存关联；
- * - 派发由人点「开始」触发；用户交代时说了直接开始的，Agent 整理好就替他开始；
+ * - 派发一律由人点「开始」触发；
  * - 工作流插件可有可无：有可用的工作流时，跟进项可以交给它做；
- * - 对话由看板插件提供，这里接上跟进项工具；看板抽屉和本页面是同一段对话；
+ * - Supervisor 有自己的工作目录（私有工作区），对话都开在那里，用应用的主会话显示在本页面上；
+ *   看板插件给这些对话看板工具，这里接上跟进项工具；
  * - 计时由定时任务插件负责，到点另开一段对话来做；
  * - 开了主动跟进时，会话停下、出错或很久没动静，先另开一段对话看一眼再叫人。
  */
 import type { Context } from "cordis";
-import { createElement } from "react";
+import { createElement, type ComponentType } from "react";
+import { createStore } from "zustand/vanilla";
+import type { ProjectConversationViewProps } from "../project/service.ts";
+import { createHomeChat } from "./chat/homeChat.ts";
 import {
   flushNativeConfiguration,
   nativeConfigurationStatus,
@@ -154,19 +158,19 @@ export function apply(ctx: Context) {
   });
   const { store } = followUps;
 
-  // 对话的展开和宽度、上次看简报的时间是界面状态：单独保存，不进跟进项记录。
+  // 右侧面板的展开和宽度、上次看简报的时间是界面状态：单独保存，不进跟进项记录。
   store.setState(parseSupervisorView(host.storage.getItem(viewKey)));
   ctx.effect(
     () =>
-      store.subscribe(({ isChatOpen, chatWidth, seenAt }, previous) => {
+      store.subscribe(({ isPanelOpen, panelWidth, seenAt }, previous) => {
         if (
-          isChatOpen !== previous.isChatOpen ||
-          chatWidth !== previous.chatWidth ||
+          isPanelOpen !== previous.isPanelOpen ||
+          panelWidth !== previous.panelWidth ||
           seenAt !== previous.seenAt
         )
           host.storage.setItem(
             viewKey,
-            JSON.stringify({ isChatOpen, chatWidth, seenAt }),
+            JSON.stringify({ isPanelOpen, panelWidth, seenAt }),
           );
       }),
     "supervisor:view",
@@ -177,6 +181,7 @@ export function apply(ctx: Context) {
     const sync = () => {
       const isViewing =
         workbench.navigation.getState().sidebarId === section &&
+        store.getState().isPanelOpen &&
         store.getState().page === "brief";
       if (isViewing && viewingSince === null) {
         viewingSince = Date.now();
@@ -190,7 +195,11 @@ export function apply(ctx: Context) {
     const stops = [
       workbench.navigation.subscribe(sync),
       store.subscribe((next, previous) => {
-        if (next.page !== previous.page) sync();
+        if (
+          next.page !== previous.page ||
+          next.isPanelOpen !== previous.isPanelOpen
+        )
+          sync();
       }),
     ];
     return () => stops.forEach((stop) => stop());
@@ -203,7 +212,12 @@ export function apply(ctx: Context) {
 
   const openFollowUp = (id: string) => {
     taskBoard.store.setState({ detail: null });
-    store.setState({ filter: { kind: "all" }, page: "followUps", detail: id });
+    store.setState({
+      filter: { kind: "all" },
+      page: "followUps",
+      isPanelOpen: true,
+      detail: id,
+    });
     workbench.navigation.getState().openSidebar(section);
   };
   // ---- 定时任务 ----
@@ -220,9 +234,34 @@ export function apply(ctx: Context) {
       .getState()
       .runs.filter((run) => ids.has(run.taskId));
   };
+  const chat = createHomeChat({
+    project,
+    storage: host.storage,
+    selectedAgentKey: () =>
+      agents.selectionKey(project.projects.workspace.getState().toolPaths),
+    persist: () => void flushNativeConfiguration(),
+  });
+  /** 在页面上显示 Supervisor 的一段对话；以前开在项目里的，到项目里打开。 */
+  const showChat = async (session: {
+    readonly workspacePath: string;
+    readonly agentKey: string;
+    readonly sessionId: string;
+  }) => {
+    const { home } = chat.state.getState();
+    if (!home || pathKey(session.workspacePath) !== pathKey(home))
+      return taskBoard.openSession(session);
+    store.setState({ detail: null });
+    workbench.navigation.getState().openSidebar(section);
+    await chat.show(session);
+  };
   const showRun = (run: Pick<TaskRun, "id">) => {
     taskBoard.store.setState({ detail: null });
-    store.setState({ page: "schedules", detail: null, error: "" });
+    store.setState({
+      page: "schedules",
+      isPanelOpen: true,
+      detail: null,
+      error: "",
+    });
     workbench.navigation.getState().openSidebar(section);
     void scheduledTasks.openRunDetails(run.id).catch(() => {});
   };
@@ -232,8 +271,7 @@ export function apply(ctx: Context) {
       run,
     );
     if (!saved) throw new Error("这次运行没有留下对话");
-    store.setState({ isChatOpen: true });
-    await taskBoard.openConversation(saved);
+    await showChat(saved);
   };
 
   const openTask = (id: string) => {
@@ -316,13 +354,8 @@ export function apply(ctx: Context) {
   const saveCopies = () =>
     host.storage.setItem(copiesKey, JSON.stringify([...copies.values()]));
   const finder = createSessionFinder({
-    copies: () => [
-      ...copies.keys(),
-      // 自动运行的对话是它自己的，不算人做过的事。
-      ...scheduleRuns().flatMap(({ session }) =>
-        session ? [session.sessionId] : [],
-      ),
-    ],
+    copies: () => [...copies.keys()],
+    home: () => chat.state.getState().home,
     taskTitles: ({ workspacePath, sessionId }) =>
       taskBoard.store
         .getState()
@@ -451,14 +484,9 @@ export function apply(ctx: Context) {
     },
   });
   oversight.overseer = overseer;
-  const openLookChat = async ({ id, title, look }: FollowUp) => {
+  const openLookChat = async ({ look }: FollowUp) => {
     if (!look) throw new Error("没有留下对话");
-    const { id: lookId, ...session } = look;
-    store.setState({ isChatOpen: true, detail: null });
-    await taskBoard.openConversation({
-      ...session,
-      origin: { id: lookId, title, followUpId: id },
-    });
+    await showChat(look);
   };
 
   const readRecords = host.taskBoardTools?.readSessionRecords;
@@ -598,32 +626,69 @@ export function apply(ctx: Context) {
     );
     highlight(id);
   };
-  ctx.effect(
-    () =>
-      taskBoard.attachSupervisor({
-        followUps: linkedFollowUps.snapshot,
-        handOver,
-        openFollowUp,
-        ownsSession: engine.isDispatched,
-        runTool: (name, args) =>
-          isScheduleTool(name)
-            ? runScheduleTool(name, args)
-            : tools.runChatTool(name, args),
-        ledger: {
-          run: ({ name, args }, target, execute) =>
-            isLedgerTool(name)
-              ? runLedgerTool(name, args, target)
-              : recorder.record({ name, args }, target, (started) =>
-                  name === "follow_up_decide"
-                    ? overseer.decide(args, target, started?.id)
-                    : execute(),
-                ),
-          observe: recorder.observe,
-          noteUndone: recorder.noteUndone,
-        },
-      }),
-    "supervisor:task-board",
-  );
+  const attach = (home?: string) =>
+    taskBoard.attachSupervisor({
+      ...(home ? { home } : {}),
+      openPage: () => workbench.navigation.getState().openSidebar(section),
+      followUps: linkedFollowUps.snapshot,
+      handOver,
+      openFollowUp,
+      ownsSession: engine.isDispatched,
+      runTool: (name, args) =>
+        isScheduleTool(name)
+          ? runScheduleTool(name, args)
+          : tools.runChatTool(name, args),
+      ledger: {
+        run: ({ name, args }, target, execute) =>
+          isLedgerTool(name)
+            ? runLedgerTool(name, args, target)
+            : recorder.record({ name, args }, target, (started) =>
+                name === "follow_up_decide"
+                  ? overseer.decide(args, target, started?.id)
+                  : execute(),
+              ),
+        observe: recorder.observe,
+      },
+    });
+  // 先准备好自己的工作目录再接到看板：它的对话都开在那里。
+  ctx.effect(() => {
+    let alive = true;
+    let detach: (() => void) | undefined;
+    let unregister: (() => void) | undefined;
+    const ledger = host.supervisorLedger;
+    if (!ledger) detach = attach();
+    else
+      void ledger
+        .home()
+        .then((home) => {
+          if (!alive) return;
+          unregister = project.projects.registerPrivateWorkspace(home);
+          chat.state.setState({ home });
+          detach = attach(home);
+        })
+        .catch((cause: unknown) => {
+          if (!alive) return;
+          chat.state.setState({
+            error: `Supervisor 的工作目录没有准备好：${cause instanceof Error ? cause.message : String(cause)}`,
+          });
+          detach = attach();
+        });
+    return () => {
+      alive = false;
+      detach?.();
+      unregister?.();
+      chat.state.setState({ home: null });
+    };
+  }, "supervisor:task-board");
+  const conversationView = createStore<{
+    View?: ComponentType<ProjectConversationViewProps>;
+  }>(() => ({}));
+  ctx.inject(["projectViews"], (scoped) => {
+    scoped.effect(() => {
+      conversationView.setState({ View: scoped.projectViews.ConversationView });
+      return () => conversationView.setState({ View: undefined });
+    }, "supervisor:conversation-view");
+  });
   void seedReview({
     scheduledTasks,
     read: () => host.storage.getItem(reviewKey),
@@ -665,6 +730,7 @@ export function apply(ctx: Context) {
     store.setState({
       filter: { kind: "all" },
       page: "followUps",
+      isPanelOpen: true,
       handed: {
         project: target.workspacePath,
         session: found && !found.blocked ? toArranged(found) : null,
@@ -688,30 +754,6 @@ export function apply(ctx: Context) {
         }),
       "supervisor:session-action",
     );
-
-  // ---- 派发出去的会话 ----
-
-  const bind = taskBoard.bindFollowUpTools;
-  if (bind) {
-    ctx.effect(
-      () =>
-        project.sessions.registerSessionTools(tools.createReportProvider(bind)),
-      "supervisor:session-tools",
-    );
-    ctx.inject(["mcp"], (scoped) => {
-      scoped.effect(
-        () =>
-          scoped.mcp.registerBuiltin({
-            id: "aaw-supervisor",
-            name: "Supervisor",
-            description: "派发出去的会话用它汇报进展、结果和证据。",
-            scope: "Supervisor 派发的会话",
-            probe: { transport: "http", acquire: tools.probe(bind) },
-          }),
-        "supervisor:mcp-catalog",
-      );
-    });
-  }
 
   const { create, edit, start, pause, resume, retry, complete, drop } = engine;
   ctx.provide("supervisor", {
@@ -741,18 +783,19 @@ export function apply(ctx: Context) {
         choice === "deny"
           ? `拒绝：${action}`
           : `允许：${action}${isOnce ? "（只这一次）" : ""}`;
+      // 让等着的对话接着往下走。
+      if (await taskBoard.tellSupervisor(text, sessionId)) return;
+      // 对话已经关了：拒绝了就不用再叫醒它；允许了就打开它再说。
+      if (choice === "deny" || !sessionId) return;
       const run = scheduleRuns().find(
         ({ session }) => session?.sessionId === sessionId,
       );
       const looked = store
         .getState()
         .items.find(({ look }) => look && look.sessionId === sessionId);
-      // 让等着的对话接着往下走；对话已经清空时不用说。
-      if (!run && !looked) return void (await taskBoard.tellSupervisor(text));
-      // 自动运行已经结束，拒绝了就不用再叫醒它。
-      if (choice === "deny") return;
       if (run) await openRunChat(run);
       else if (looked) await openLookChat(looked);
+      else await chat.show({ sessionId });
       await taskBoard.tellSupervisor(text, sessionId);
     },
     scheduledTasks,
@@ -762,6 +805,8 @@ export function apply(ctx: Context) {
     workflows,
     project,
     taskBoard,
+    chat,
+    conversationView,
     openTask,
     openSession: (session) => taskBoard.openSession(session),
     openArranged: ({ workspacePath, agentId, sessionId }) =>

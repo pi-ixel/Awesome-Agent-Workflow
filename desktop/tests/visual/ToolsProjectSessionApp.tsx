@@ -299,6 +299,8 @@ function buildWorkbenchHarness() {
       renameDisplayedSession: () => {},
       openSession: () => Promise.resolve(null),
       registerSessionTools: () => () => {},
+      registerPreamble: () => () => {},
+    lendForeground: () => () => {},
       openPluginSession: () => Promise.reject(new Error("unused")),
       pluginSessionReady: () => Promise.resolve(),
       watchTurns: () => () => {},

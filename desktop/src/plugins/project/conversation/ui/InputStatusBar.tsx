@@ -390,6 +390,8 @@ export function ModelTag(): React.JSX.Element {
             ])
       }
       menuLabel="模型选择"
+      // 窄窗里审批先收成图标，模型名至少留几个字。
+      minWidthClass="min-w-[4.5rem]"
       leadingIcon={label === null ? undefined : <ModelIcon label={label} />}
       search={{
         label: "搜索模型",

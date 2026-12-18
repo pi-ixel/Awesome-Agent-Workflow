@@ -5,9 +5,10 @@ import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";
 import { createAgentTools } from "../../../src/plugins/taskBoard/agent/agentTools.ts";
 import { createBoardCapabilities } from "../../../src/plugins/taskBoard/assistant/capabilities.ts";
 import { createAssistantController } from "../../../src/plugins/taskBoard/assistant/session.ts";
-import { parseQuickActions } from "../../../src/plugins/taskBoard/assistant/quickActions.ts";
+import { parseQuickActions } from "../../../src/plugins/supervisor/ui/quickActions.ts";
 import type {
   ProjectService,
+  SessionPreambleProvider,
   SessionTurnEvent,
 } from "../../../src/plugins/project/service.ts";
 import type { TaskBoardToolsHost } from "../../../src/plugins/host/types.ts";
@@ -15,6 +16,7 @@ import type { TaskBoardToolsHost } from "../../../src/plugins/host/types.ts";
 function createMockProject(options?: {
   workspacePath?: string;
   activityEntries?: Record<string, unknown>;
+  reply?: string;
 }) {
   const workspacePath = options?.workspacePath ?? "D:/repo";
   const listeners = new Set<(event: SessionTurnEvent) => void>();
@@ -27,6 +29,7 @@ function createMockProject(options?: {
     }),
   );
   const closePluginSession = vi.fn(() => Promise.resolve());
+  const preambles: SessionPreambleProvider[] = [];
   const project = {
     projects: {
       workspace: {
@@ -47,6 +50,16 @@ function createMockProject(options?: {
       },
       openPluginSession,
       closePluginSession,
+      pluginSessionReady: () => Promise.resolve(),
+      readLiveSession: () => ({
+        items: options?.reply
+          ? [{ kind: "assistant", text: options.reply }]
+          : [],
+      }),
+      registerPreamble: (provider: SessionPreambleProvider) => {
+        preambles.push(provider);
+        return () => preambles.splice(preambles.indexOf(provider), 1);
+      },
       watchTurns: (
         _target: unknown,
         listener: (event: SessionTurnEvent) => void,
@@ -59,6 +72,7 @@ function createMockProject(options?: {
     conversation: {
       send,
       cancel: vi.fn(),
+      foreground: { session: { getState: () => ({}) } },
     },
   } as unknown as ProjectService;
   return {
@@ -66,6 +80,7 @@ function createMockProject(options?: {
     send,
     openPluginSession,
     closePluginSession,
+    preambles,
     emitTurn: (event: SessionTurnEvent) => {
       for (const listener of listeners) listener(event);
     },
@@ -165,18 +180,12 @@ it("全局看板工具：查询、新建、更新、移动与交给 Supervisor �
   });
 });
 
-it("Supervisor 的对话：懒启动、跳过单任务 MCP 重复挂载，并支持单轮批次撤销", async () => {
+it("Supervisor 目录里的会话拿整个看板的工具，调用记到发起它的会话上", async () => {
   const board = createBoard({
     read: () => null,
     write: () => Promise.resolve(),
   });
-  const initialId = await board.create({
-    title: "原有任务",
-    project: "D:/repo",
-  });
-  const { project, send, openPluginSession, closePluginSession, emitTurn } =
-    createMockProject();
-
+  const { project, send, emitTurn, preambles } = createMockProject();
   let seq = 0;
   const unbind = vi.fn(() => Promise.resolve());
   const host: TaskBoardToolsHost = {
@@ -191,40 +200,53 @@ it("Supervisor 的对话：懒启动、跳过单任务 MCP 重复挂载，并支
     listen: vi.fn(() => Promise.resolve(() => {})),
     reply: vi.fn(() => Promise.resolve()),
   };
-
   const caps = createBoardCapabilities({
     board,
     project,
     handOver: () => Promise.resolve(),
   });
-  const tools = createAgentTools(board, host);
+  const callers: (string | undefined)[] = [];
+  const tools = createAgentTools(board, host, (session) =>
+    assistant.isSupervisorSession(session),
+  );
   const assistant = createAssistantController({
     board,
     project,
     bindBoardTools: tools.bindBoardTools,
-    runTool: (name, args, _target, onMutated) =>
-      caps.run(name, args, onMutated),
-    onSessionScope: tools.setAssistantScope,
+    runTool: (name, args, target, onMutated) => {
+      callers.push(target?.sessionId ?? undefined);
+      return caps.run(name, args, onMutated);
+    },
     highlightMs: 50,
   });
+  const detach = assistant.attach("D:/home");
 
-  await assistant.send("帮我记两条待办");
-  expect(openPluginSession).toHaveBeenCalledWith(
-    expect.objectContaining({ ephemeral: true, title: "Supervisor" }),
-  );
-  expect(send).toHaveBeenCalledTimes(1);
-
-  // 助理会话不会被 session provider 重复下发单任务 MCP
-  expect(
-    await tools.provider({
-      workspacePath: "D:/repo",
+  const context = (workspacePath: string, sessionId: string) =>
+    ({
+      workspacePath,
       agentKey: "chrys",
       agentId: "chrys",
-      sessionId: "assistant-s1",
-    } as never),
-  ).toEqual([]);
+      sessionId,
+      agent: undefined,
+    }) as never;
+  // 自己目录里的会话：拿整个看板的工具，不拿单任务工具
+  expect(await assistant.provider(context("D:/home", "h1"))).toEqual([
+    expect.objectContaining({ name: "aaw-task-board" }),
+  ]);
+  expect(await tools.provider(context("D:/home", "h1"))).toEqual([]);
+  // 项目里的会话照旧
+  expect(await assistant.provider(context("D:/repo", "p1"))).toEqual([]);
+  expect(await tools.provider(context("D:/repo", "p1"))).toHaveLength(1);
 
-  // 模拟该轮助理通过 board token 连续创建 2 条任务
+  // 第一句话带工作说明，只给自己目录里的会话
+  const [preamble] = preambles;
+  expect(preamble?.({ workspacePath: "D:/home", agentKey: "chrys", sessionId: "h1" })).toEqual(
+    expect.objectContaining({ foldLabel: "Supervisor 工作说明" }),
+  );
+  expect(
+    preamble?.({ workspacePath: "D:/repo", agentKey: "chrys", sessionId: "p1" }),
+  ).toBeUndefined();
+
   emitTurn({ type: "started" });
   await tools.run({
     callId: "1",
@@ -232,99 +254,72 @@ it("Supervisor 的对话：懒启动、跳过单任务 MCP 重复挂载，并支
     name: "board_create_task",
     arguments: { title: "新任务 A" },
   });
-  await tools.run({
-    callId: "2",
-    token: "board-1",
-    name: "board_create_task",
-    arguments: { title: "新任务 B" },
+  expect(callers).toEqual(["h1"]);
+  const [created] = board.store.getState().tasks;
+  expect(board.store.getState().highlightedIds).toEqual([created!.id]);
+
+  // 替人说一句：只发给开着的那段
+  expect(await assistant.tell("允许：删除临时文件", "h1")).toBe(true);
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ sessionId: "h1" }),
+    "允许：删除临时文件",
+  );
+  expect(await assistant.tell("允许", "gone")).toBe(false);
+
+  detach();
+  expect(preambles).toHaveLength(0);
+  assistant.dispose();
+  await vi.waitFor(() => expect(unbind).toHaveBeenCalledWith("board-1"));
+});
+
+it("自动运行在 Supervisor 的目录里另开会话，带着来历记账，返回最后的回复", async () => {
+  const board = createBoard({
+    read: () => null,
+    write: () => Promise.resolve(),
   });
+  const { project, send, openPluginSession, emitTurn } = createMockProject({
+    workspacePath: "D:/home",
+    reply: "今天做完了登录修复。",
+  });
+  const observed: unknown[] = [];
+  const assistant = createAssistantController({
+    board,
+    project,
+    onEvent: (_event, target) => observed.push(target.origin?.id),
+  });
+  assistant.attach("D:/home");
+  const onOpened = vi.fn(() => Promise.resolve());
+  const result = assistant.run({
+    origin: { id: "run-1", title: "日报" },
+    agentId: "chrys",
+    text: "写今天的日报",
+    note: "只写有依据的",
+    onOpened,
+  });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(openPluginSession).toHaveBeenCalledWith(
+    expect.objectContaining({ workspacePath: "D:/home", title: "日报" }),
+  );
+  expect(openPluginSession.mock.calls[0]).not.toContainEqual(
+    expect.objectContaining({ ephemeral: true }),
+  );
+  expect(onOpened).toHaveBeenCalled();
+  const [, text, , options] = send.mock.calls[0] as unknown as [
+    unknown,
+    string,
+    unknown,
+    { display?: { foldLabel?: string } },
+  ];
+  expect(text).toContain("只写有依据的");
+  expect(options.display?.foldLabel).toBe("Supervisor 工作说明");
   emitTurn({
     type: "ended",
     outcome: "completed",
     stopReason: null,
     error: null,
   });
-
-  expect(board.store.getState().tasks).toHaveLength(3);
-  expect(assistant.store.getState().undoBatch?.count).toBe(2);
-
-  // 一键撤销整批改动
-  await assistant.undoLastBatch();
-  expect(board.store.getState().tasks.map((t) => t.id)).toEqual([initialId]);
-  expect(assistant.store.getState().undoBatch).toBeNull();
-
-  // 重置对话释放会话；工具是各段对话共用的，收起时才释放
-  await assistant.reset();
-  expect(closePluginSession).toHaveBeenCalledTimes(1);
-  expect(unbind).not.toHaveBeenCalled();
-  assistant.dispose();
-  await vi.waitFor(() => expect(unbind).toHaveBeenCalledWith("board-1"));
-});
-
-it("自定义快捷指令持久化与指定任务范围注入", async () => {
-  const board = createBoard({
-    read: () => null,
-    write: () => Promise.resolve(),
-  });
-  const keepId = await board.create({
-    title: "修复登录窗口定位",
-    project: "D:/repo",
-    column: "doing",
-  });
-  await board.create({
-    title: "买咖啡豆",
-    project: null,
-    column: "todo",
-  });
-
-  let stored: string | null = null;
-  const { project, send } = createMockProject();
-  const assistant = createAssistantController({
-    board,
-    project,
-    readQuickActions: () => stored,
-    writeQuickActions: (raw) => {
-      stored = raw;
-    },
-  });
-
-  // 新增自定义日报快捷指令并持久化
-  assistant.saveQuickAction({
-    label: "研发日报",
-    prompt: "只列出关键研发进展，控制在 5 条以内。",
-  });
-  expect(stored).toContain("研发日报");
-  expect(
-    assistant.store.getState().quickActions.some((a) => a.label === "研发日报"),
-  ).toBe(true);
-
-  // 指定任务范围：只选「修复登录窗口定位」，排除「买咖啡豆」
-  assistant.toggleSelectedTask(keepId);
-  expect(assistant.store.getState().selectedTaskIds).toEqual([keepId]);
-
-  await assistant.send("生成今日研发日报");
-  const firstCall = send.mock.calls[0] as unknown as [unknown, string];
-  expect(firstCall[1]).toContain("仅针对以下 1 项指定任务处理");
-  expect(firstCall[1]).toContain("修复登录窗口定位");
-  expect(firstCall[1]).not.toContain("买咖啡豆");
-
-  // 追问时依然携带指定任务范围
-  await assistant.send("再精简成三句话");
-  const secondCall = send.mock.calls[1] as unknown as [
-    unknown,
-    string,
-    unknown,
-    { display?: { foldLabel?: string } },
-  ];
-  expect(secondCall[1]).toContain("仅针对以下 1 项指定任务处理");
-  expect(secondCall[1]).toContain(keepId);
-  expect(secondCall[3]?.display?.foldLabel).toBe("已指定 1 项任务");
-
-  // 恢复默认快捷指令
-  assistant.resetQuickActions();
-  expect(
-    assistant.store.getState().quickActions.some((a) => a.label === "研发日报"),
-  ).toBe(false);
+  await expect(result).resolves.toBe("今天做完了登录修复。");
+  expect(observed).toEqual([]);
 });
 
 it("看板之外的工具交给 Supervisor，看板自己的不转", async () => {

@@ -7,7 +7,7 @@ test("session stats replace the instant rate and fit wide and narrow input bars"
   await page.goto("/tests/visual/fixture.html?performance");
   const trigger = page.getByRole("button", { name: "会话统计", exact: true });
   await expect(trigger).toContainText("95.0 tok/s");
-  await expect(trigger.locator("span")).toBeVisible();
+  await expect(trigger.locator("span").first()).toBeVisible();
   await trigger.hover();
   const card = page.getByRole("dialog", { name: "会话统计详情" });
   await expect(card).toBeVisible();
@@ -20,7 +20,8 @@ test("session stats replace the instant rate and fit wide and narrow input bars"
   await page.keyboard.press("Escape");
   await expect(card).not.toBeVisible();
   await page.setViewportSize({ width: 500, height: 720 });
-  await expect(trigger.locator("span")).not.toBeVisible();
+  await expect(trigger.locator("span").first()).not.toBeVisible();
+  await expect(trigger).toContainText("95.0 tok/s");
   await expect(trigger).toBeVisible();
   await expect(
     page.getByRole("button", { name: "发送", exact: true }),

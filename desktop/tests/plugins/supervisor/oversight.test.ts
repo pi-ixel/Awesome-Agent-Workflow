@@ -1,6 +1,7 @@
 /** 主动跟进（迭代 3 第四步）：会话停下时 Supervisor 先看一眼，再决定要不要叫人。 */
 import { describe, expect, it } from "vitest";
 import {
+  checklistOf,
   groupOf,
   needsYou,
   statusText,
@@ -168,7 +169,7 @@ describe("什么时候看", () => {
 });
 
 describe("在跟进项上回会话", () => {
-  it("要求继续改：发到原会话，算介入，之后照常由 Supervisor 跟进", async () => {
+  it("回复：发到原会话，之后照常由 Supervisor 跟进", async () => {
     const { test, id } = await stopped();
     await test.decide("ask_user", "可以验收");
     test.looks[0]!.finish("好");
@@ -184,8 +185,7 @@ describe("在跟进项上回会话", () => {
     expect(item.rounds).toBeUndefined();
     expect(item.trace.at(-1)).toMatchObject({
       kind: "user",
-      text: "要求继续改：卸载也要测",
-      isIntervention: true,
+      text: "回复：卸载也要测",
     });
     await expect(test.engine.reply(id, "再改")).rejects.toThrow("没有发出");
     test.emit("s-1", ended("completed"));
@@ -193,10 +193,10 @@ describe("在跟进项上回会话", () => {
     expect(test.looks).toHaveLength(2);
   });
 
-  it("回答问题不算介入；拟好的回答只在提问时留下，回答后清掉", async () => {
+  it("回复不算介入；拟好的回答留到人回复后清掉", async () => {
     const test = createHarness({ oversight: on() });
     const id = await test.begin("加折扣");
-    await test.engine.report(id, { kind: "question", text: "打几折？" });
+    test.setItems("s-1", [{ kind: "assistant", text: "打几折？" }]);
     test.emit("s-1", ended("completed"));
     await settle();
     await test.decide("ask_user", "建议 85 折", "打 85 折");
@@ -208,12 +208,8 @@ describe("在跟进项上回会话", () => {
     await settle();
     const item = test.item(id);
     expect(item.suggestedReply).toBeUndefined();
-    expect(item.trace.at(-1)).toMatchObject({ text: "回答：打 88 折" });
+    expect(item.trace.at(-1)).toMatchObject({ text: "回复：打 88 折" });
     expect(item.trace.at(-1)!.isIntervention).toBeUndefined();
-
-    const done = await stopped();
-    await done.test.decide("ask_user", "可以验收", "好的");
-    expect(done.test.item(done.id).suggestedReply).toBeUndefined();
   });
 });
 
@@ -401,6 +397,118 @@ describe("不吵、不乱花", () => {
   });
 });
 
+describe("逐条核对完成标准", () => {
+  async function stoppedWithCriteria(stance?: "routine") {
+    const test = createHarness({
+      oversight: on(),
+      ...(stance ? { stance } : {}),
+    });
+    const id = await test.engine.create(
+      {
+        title: "加折扣",
+        criteria: "- 三个用例通过\n- 全部测试通过",
+        project: web,
+      },
+      "user",
+    );
+    await test.engine.start(id);
+    await settle();
+    test.emit("s-1", ended("completed"));
+    await settle();
+    return { test, id };
+  }
+
+  it("看的时候按编号列出标准；核对记在跟进项上，卡片按条显示", async () => {
+    const { test, id } = await stoppedWithCriteria();
+    const { note } = test.looks[0]!.request;
+    expect(note).toContain("1. 三个用例通过\n2. 全部测试通过");
+    expect(note).toContain("checks 逐条核对");
+    await test.decide("continue", "还没跑全部测试，补上", undefined, {
+      checks: [{ criterion: 1, met: true, evidence: "三个用例都过了" }],
+    });
+    await settle();
+    expect(checklistOf(test.item(id))).toEqual([
+      {
+        criterion: "三个用例通过",
+        check: {
+          criterion: "三个用例通过",
+          isMet: true,
+          evidence: "三个用例都过了",
+        },
+      },
+      { criterion: "全部测试通过" },
+    ]);
+    expect(test.item(id).trace.some(({ text }) => text.includes("1/1"))).toBe(
+      true,
+    );
+    // 换个实例读回来，核对还在。
+    expect(createHarness({ saved: test.saved() }).item(id).checks).toEqual(
+      test.item(id).checks,
+    );
+  });
+
+  it("编号不对、没写证据的不收；结束要每条都做到", async () => {
+    const { test, id } = await stoppedWithCriteria("routine");
+    await expect(
+      test.decide("continue", "补", undefined, {
+        checks: [{ criterion: 3, met: true, evidence: "看过" }],
+      }),
+    ).rejects.toThrow("1～2");
+    await expect(
+      test.decide("continue", "补", undefined, {
+        checks: [{ criterion: 1, met: true, evidence: "" }],
+      }),
+    ).rejects.toThrow("evidence");
+    await expect(
+      test.decide("complete", "做完了", undefined, {
+        checks: [{ criterion: 1, met: true, evidence: "用例过了" }],
+      }),
+    ).rejects.toThrow("逐条核对");
+    await test.decide("complete", "做完了", undefined, {
+      checks: [
+        { criterion: 1, met: true, evidence: "用例过了" },
+        { criterion: 2, met: true, evidence: "npm test 全过" },
+      ],
+    });
+    await settle();
+    expect(test.item(id)).toMatchObject({
+      status: "done",
+      checks: [{ isMet: true }, { isMet: true }],
+    });
+  });
+
+  it("改了完成标准，原来的核对对不上就不算", async () => {
+    const test = createHarness();
+    const id = await test.engine.create(
+      { title: "加折扣", criteria: "用例通过", project: web },
+      "user",
+    );
+    await test.engine.check(id, [
+      { criterion: "用例通过", isMet: true, evidence: "看过" },
+    ]);
+    await test.engine.edit(id, { criteria: "全部测试通过" }, "user");
+    expect(checklistOf(test.item(id))).toEqual([{ criterion: "全部测试通过" }]);
+  });
+
+  it("这次没核对的那条留着上次的，同一条以新的为准", async () => {
+    const test = createHarness();
+    const id = await test.engine.create(
+      { title: "加折扣", criteria: "用例通过\n全部测试通过", project: web },
+      "user",
+    );
+    await test.engine.check(id, [
+      { criterion: "用例通过", isMet: true, evidence: "看过" },
+      { criterion: "全部测试通过", isMet: false, evidence: "还有两个失败" },
+    ]);
+    await test.engine.check(id, [
+      { criterion: "全部测试通过", isMet: true, evidence: "npm test 全过" },
+    ]);
+    expect(
+      checklistOf(test.item(id)).map(({ check }) => check?.evidence),
+    ).toEqual(["看过", "npm test 全过"]);
+  });
+});
+
 describe("替你定（迭代 4）", () => {
   it("都问我：做完交人验收，不能自己结束；决定要写依据和类别", async () => {
     const { test } = await stopped();
@@ -478,7 +586,7 @@ describe("替你定（迭代 4）", () => {
   it("替人回答记成决定；人纠正时会话在做，就等这一轮停下再发", async () => {
     const test = createHarness({ oversight: on(), stance: "routine" });
     const id = await test.begin("加折扣");
-    await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
+    test.setItems("s-1", [{ kind: "assistant", text: "变量叫什么？" }]);
     test.emit("s-1", ended("completed"));
     await settle();
     await test.decide("continue", "叫 discountRate", undefined, {
@@ -520,7 +628,7 @@ describe("替你定（迭代 4）", () => {
   it("纠正时会话停着就马上发", async () => {
     const test = createHarness({ oversight: on(), stance: "routine" });
     const id = await test.begin("加折扣");
-    await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
+    test.setItems("s-1", [{ kind: "assistant", text: "变量叫什么？" }]);
     test.emit("s-1", ended("completed"));
     await settle();
     await test.decide("continue", "叫 discountRate", undefined, {
@@ -546,7 +654,7 @@ describe("替你定（迭代 4）", () => {
   it("做完了又纠正回答：接着做，待办跟着回到进行中", async () => {
     const test = createHarness({ oversight: on(), stance: "routine" });
     const id = await test.begin("加折扣");
-    await test.engine.report(id, { kind: "question", text: "变量叫什么？" });
+    test.setItems("s-1", [{ kind: "assistant", text: "变量叫什么？" }]);
     test.emit("s-1", ended("completed"));
     await settle();
     await test.decide("continue", "叫 discountRate", undefined, {
@@ -681,7 +789,7 @@ describe("复盘的数据（迭代 4）", () => {
 
     const asking = createHarness({ oversight: on() });
     const other = await asking.begin("加折扣");
-    await asking.engine.report(other, { kind: "question", text: "打几折？" });
+    asking.setItems("s-1", [{ kind: "assistant", text: "打几折？" }]);
     asking.emit("s-1", ended("completed"));
     await settle();
     await asking.decide("ask_user", "建议 85 折", "打 85 折", {

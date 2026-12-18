@@ -557,7 +557,7 @@ export interface TaskBoardToolCall {
   readonly arguments: Readonly<Record<string, unknown>>;
 }
 
-export type TaskBoardToolScope = "session" | "board" | "followUp";
+export type TaskBoardToolScope = "session" | "board";
 
 export interface SessionRecordTurn {
   readonly turn: number;
@@ -627,6 +627,8 @@ export interface SessionSearchHit {
   readonly updatedAt: string | null;
   readonly cwd: string | null;
   readonly totalTurns: number;
+  /** Supervisor 自己的对话。 */
+  readonly isSupervisor?: boolean;
   readonly snippet: string | null;
   readonly turn: number | null;
   /** 给了时间段时只算那段时间的。 */
@@ -655,8 +657,10 @@ export interface TaskBoardToolsHost {
   ) => Promise<SessionSearchResult>;
 }
 
-/** Supervisor 的账本文件（supervisor_ledger.rs）：只能追加和读取。 */
+/** Supervisor 的文件（supervisor_ledger.rs）：账本只能追加和读取；另有它自己的工作目录。 */
 export interface SupervisorLedgerHost {
+  /** Supervisor 自己的工作目录（不存在时建好），它的对话在这里运行。 */
+  home(): Promise<string>;
   append(line: string): Promise<void>;
   /** 最后 limit 行，旧的在前。 */
   read(limit: number): Promise<{

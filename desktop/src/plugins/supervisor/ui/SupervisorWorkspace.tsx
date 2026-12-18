@@ -1,14 +1,16 @@
-/** Supervisor 工作区：左边简报、跟进项、定时任务或账本，右边对话。 */
-import type { ReactNode } from "react";
+/** Supervisor 工作区：中间是对话，右边是简报、跟进项、定时任务或账本。 */
+import { useEffect, useRef, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { Callout } from "../../../shared/ui/Callout.tsx";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { EmptyState } from "../../../shared/ui/EmptyState.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { PageHeader } from "../../../shared/ui/PageHeader.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
+import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import {
   BotIcon,
-  MessageCircleIcon,
+  PanelRightCloseIcon,
   PlusIcon,
 } from "../../../shared/ui/icons.tsx";
 import { groupOf, sameProject } from "../followUps/state.ts";
@@ -19,6 +21,7 @@ import { FollowUpDetail } from "./FollowUpDetail.tsx";
 import { LedgerView, PendingPermissions } from "./LedgerView.tsx";
 import { OversightControl } from "./OversightControl.tsx";
 import { SchedulesView } from "./SchedulesView.tsx";
+import { SupervisorChat } from "./SupervisorChat.tsx";
 
 const groupLabel = {
   need: "需要你",
@@ -27,52 +30,89 @@ const groupLabel = {
 } as const;
 
 export function SupervisorWorkspace() {
-  const {
-    store,
-    taskBoard: { SupervisorChat },
-  } = useSupervisor();
-  const { items, page, detail, isChatOpen, chatWidth } = useStore(store);
+  const { store, chat } = useSupervisor();
+  const { items, page, detail, isPanelOpen } = useStore(store);
+  const { home } = useStore(chat.state);
+  // 在这个页面上，应用的当前会话是 Supervisor 的；离开时还给原来的项目会话。
+  useEffect(() => (home ? chat.enter() : undefined), [chat, home]);
   const opened = items.find((item) => item.id === detail);
-  const openChat = !isChatOpen && (
-    <ActionButton
-      tone="secondary"
-      size="compact"
-      type="button"
-      leadingIcon={<MessageCircleIcon className="ui-icon-14" />}
-      onClick={() => store.setState({ isChatOpen: true })}
+  const close = (
+    <IconButton
+      iconSize="compact"
+      aria-label="收起"
+      data-hint="收起"
+      onClick={() => store.setState({ isPanelOpen: false })}
     >
-      对话
-    </ActionButton>
+      <PanelRightCloseIcon className="ui-icon-14" />
+    </IconButton>
   );
   const actions = (
     <>
       <OversightControl />
-      {openChat}
+      {close}
     </>
   );
   return (
     <div className="flex h-full min-h-0 w-full">
-      {page === "ledger" ? (
-        <LedgerView actions={openChat} />
-      ) : page === "schedules" ? (
-        <SchedulesView actions={openChat} />
-      ) : page === "brief" ? (
-        <BriefView actions={actions} notices={<Notices />} />
-      ) : (
-        <FollowUpList actions={actions} />
-      )}
-      {isChatOpen && (
-        <SupervisorChat
-          title="对话"
-          width={chatWidth}
-          onWidthChange={(width) => store.setState({ chatWidth: width })}
-          onClose={() => store.setState({ isChatOpen: false })}
-        />
+      <SupervisorChat />
+      {isPanelOpen && (
+        <SidePanel>
+          {page === "ledger" ? (
+            <LedgerView actions={close} />
+          ) : page === "schedules" ? (
+            <SchedulesView actions={close} />
+          ) : page === "brief" ? (
+            <BriefView actions={actions} notices={<Notices />} />
+          ) : (
+            <FollowUpList actions={actions} />
+          )}
+        </SidePanel>
       )}
       {(opened || detail === "new") && (
         <FollowUpDetail key={opened?.id ?? "new"} item={opened} />
       )}
     </div>
+  );
+}
+
+export const panelWidthBounds = { default: 460, min: 360, max: 720 } as const;
+
+/** 右侧可调宽的面板。 */
+function SidePanel({ children }: { readonly children: ReactNode }) {
+  const { store } = useSupervisor();
+  const panelWidth = useStore(store, (state) => state.panelWidth);
+  const paneRef = useRef<HTMLElement>(null);
+  const width = panelWidth ?? panelWidthBounds.default;
+  return (
+    <>
+      <ColumnResizer
+        label="调整面板宽度"
+        hint="拖动调整宽度，双击恢复默认"
+        placement="seam"
+        defaultWidthPx={panelWidthBounds.default}
+        minPx={panelWidthBounds.min}
+        maxPx={panelWidthBounds.max}
+        growDirection="start"
+        paneRef={paneRef}
+        readWidth={() =>
+          paneRef.current?.getBoundingClientRect().width ?? width
+        }
+        onPreviewWidth={(next) => {
+          if (paneRef.current) paneRef.current.style.width = `${next}px`;
+        }}
+        onCommitWidth={(next) =>
+          store.setState({ panelWidth: Math.round(next) })
+        }
+        onReset={() => store.setState({ panelWidth: undefined })}
+      />
+      <aside
+        ref={paneRef}
+        style={{ width }}
+        className="flex h-full min-h-0 shrink-0 overflow-hidden"
+      >
+        {children}
+      </aside>
+    </>
   );
 }
 

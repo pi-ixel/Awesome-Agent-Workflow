@@ -74,6 +74,10 @@ export interface TaskSupervisor {
   readonly runTool: ToolRunner;
   /** 给对话记账。 */
   readonly ledger: ConversationLedger;
+  /** Supervisor 自己的工作目录：它的对话都开在这里；桌面端外没有。 */
+  readonly home?: string;
+  /** 打开 Supervisor 页面（和它对话）。 */
+  openPage(): void;
 }
 
 /** 记下 Supervisor 的对话做过什么；target 是当时的对话。 */
@@ -89,20 +93,10 @@ export interface ConversationLedger {
   ): Promise<string>;
   /** 对话里 Agent 自带工具的动作。 */
   observe(event: SessionEvent, target: ConversationTarget): void;
-  /** 人撤销了它对看板的改动。 */
-  noteUndone(count: number, target: ConversationTarget): void;
 }
 
 /** 看板界面用到的 Supervisor 操作。 */
 export type TaskSupervisorActions = Pick<
   TaskSupervisor,
-  "handOver" | "openFollowUp"
+  "handOver" | "openFollowUp" | "openPage"
 >;
-
-export interface SupervisorChatProps {
-  /** 顶栏标题；页面本身就叫 Supervisor 时用「对话」。 */
-  readonly title?: string;
-  readonly width: number | undefined;
-  readonly onWidthChange: (width: number | undefined) => void;
-  readonly onClose: () => void;
-}

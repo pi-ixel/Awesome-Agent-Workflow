@@ -57,7 +57,7 @@ import { SessionFactory } from "../conversation/SessionFactory.ts";
 import { agentSessionTitle, displayTitleOf } from "./sessionTitles.ts";
 import { sessionListEntries, type CatalogOwner } from "./catalog.ts";
 import type { createElicitationQueue } from "../interactions/elicitationStore.ts";
-import { knownWorkspacePaths } from "../workspace/knownPaths.ts";
+import { isPrivateWorkspace, knownWorkspacePaths } from "../workspace/knownPaths.ts";
 import type { SessionListStatus } from "./indexTypes.ts";
 import type { createProjectSessionIndexes } from "./sessionIndexes.ts";
 import { SessionError } from "../../agentRuntime/service.ts";
@@ -704,8 +704,10 @@ export function createSessionCoordinator({
       const view = navigation.getState();
       const visible =
         activeRuntime === runtime &&
-        view.viewId === projectConversationPageId &&
-        pathKey(view.contextPath ?? "") === pathKey(runtime.workspacePath) &&
+        // 私有工作区的会话只在登记它的插件页面上成为当前会话。
+        (isPrivateWorkspace(workspaceStore.getState(), runtime.workspacePath) ||
+          (view.viewId === projectConversationPageId &&
+            pathKey(view.contextPath ?? "") === pathKey(runtime.workspacePath))) &&
         document.hasFocus() &&
         document.visibilityState !== "hidden";
       let answered = false;
@@ -1653,8 +1655,9 @@ export function createSessionCoordinator({
         store.getState().agentKey === selectedAgentKey() &&
         foregroundSession.getState() === store.getState() &&
         store.getState().openingSessionId === null &&
-        ui.viewId === projectConversationPageId &&
-        pathKey(ui.contextPath ?? "") === pathKey(workspacePath)
+        (isPrivateWorkspace(workspaceStore.getState(), workspacePath) ||
+          (ui.viewId === projectConversationPageId &&
+            pathKey(ui.contextPath ?? "") === pathKey(workspacePath)))
       );
     };
     return {
@@ -2139,8 +2142,9 @@ export function createSessionCoordinator({
       // 用户的动作决定（连接按钮 = 只看状态，新建会话 = 直接进对话）
       if (restoredHistoric && activeRuntime === candidate && options.shouldFocus?.() !== false) {
         const current = navigation.getState();
-        if (current.viewId !== projectConversationPageId ||
-            pathKey(current.contextPath ?? "") !== pathKey(workspacePath))
+        if (!isPrivateWorkspace(workspaceStore.getState(), workspacePath) &&
+            (current.viewId !== projectConversationPageId ||
+              pathKey(current.contextPath ?? "") !== pathKey(workspacePath)))
           current.openView(projectConversationPageId, workspacePath);
         activity.getState().read(workspacePath, restoredId, agentKey);
       }

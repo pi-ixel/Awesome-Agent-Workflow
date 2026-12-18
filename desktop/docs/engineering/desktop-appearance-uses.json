@@ -39,11 +39,6 @@
     "FileDocumentTools · 内嵌图形",
     "FileDocumentTools · 内嵌图形"
   ],
-  "plugins/documents/ui/WindowPreview.tsx": [
-    "WindowPreview · <input>",
-    "WindowPreview · <textarea>",
-    "专用渲染依赖 · highlight.js/lib/common"
-  ],
   "plugins/documents/ui/FilePreview.tsx": [
     "FilePreview/headerInner · 内嵌图形",
     "专用渲染依赖 · highlight.js/lib/common"
@@ -55,6 +50,11 @@
     "专用渲染依赖 · @codemirror/state",
     "专用渲染依赖 · @codemirror/view",
     "专用渲染依赖 · @lezer/highlight"
+  ],
+  "plugins/documents/ui/WindowPreview.tsx": [
+    "WindowPreview · <input>",
+    "WindowPreview · <textarea>",
+    "专用渲染依赖 · highlight.js/lib/common"
   ],
   "plugins/documents/ui/markdownFind.ts": [
     "专用渲染依赖 · @codemirror/search",
@@ -152,17 +152,8 @@
     "TaskEditor · <textarea>",
     "TaskWorkspace · <h1>"
   ],
-  "plugins/taskBoard/assistant/AssistantPane.tsx": [
-    "AssistantPane · <textarea>",
-    "QuickActionsManager · <input>",
-    "QuickActionsManager · <textarea>",
-    "TaskScopePicker · <input>"
-  ],
-  "plugins/taskBoard/ui/TaskDetail.tsx": [
-    "TaskDetail · <input>",
-    "TaskDetail · <input>",
-    "TaskDetail · <textarea>",
-    "TaskDetail · <textarea>"
+  "plugins/skills/ui/SkillsSourceSettings.tsx": [
+    "SkillsSourceSettings · <input>"
   ],
   "plugins/supervisor/ui/FollowUpDetail.tsx": [
     "FollowUpDetail · <input>",
@@ -172,10 +163,17 @@
     "Permissions · <input>",
     "Rules · <input>"
   ],
+  "plugins/supervisor/ui/QuickActionsManager.tsx": [
+    "QuickActionsManager · <input>",
+    "QuickActionsManager · <textarea>"
+  ],
   "plugins/supervisor/ui/ReplyForm.tsx": ["MessageForm · <textarea>"],
   "plugins/supervisor/ui/SessionAsk.tsx": ["SessionAsk · <input>"],
-  "plugins/skills/ui/SkillsSourceSettings.tsx": [
-    "SkillsSourceSettings · <input>"
+  "plugins/taskBoard/ui/TaskDetail.tsx": [
+    "TaskDetail · <input>",
+    "TaskDetail · <input>",
+    "TaskDetail · <textarea>",
+    "TaskDetail · <textarea>"
   ],
   "plugins/terminal/rendering/terminalLinks.ts": [
     "专用渲染依赖 · @xterm/xterm"
@@ -388,6 +386,10 @@
     "removedInk · 差异样式 text-diff-removed-ink"
   ],
   "shared/ui/file-icons/fileDisplay.tsx": ["FileDisplayIcon · 内嵌图形"],
+  "shared/ui/markdown/CodeBlock.tsx": [
+    "专用渲染依赖 · @streamdown/code",
+    "专用渲染依赖 · @streamdown/code"
+  ],
   "shared/ui/markdown/DiagramPreviewDialog.tsx": [
     "CircleIcon · 内嵌图形",
     "isTransparentPaint · rgba(0, 0, 0, 0)"
@@ -425,9 +427,5 @@
   ],
   "shared/ui/markdown/downloadText.ts": [
     "downloadText/anchor · createElement(a)"
-  ],
-  "shared/ui/markdown/CodeBlock.tsx": [
-    "专用渲染依赖 · @streamdown/code",
-    "专用渲染依赖 · @streamdown/code"
   ]
 }

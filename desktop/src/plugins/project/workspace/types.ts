@@ -55,6 +55,11 @@ export interface WorkspaceSnapshot {
   /** 最近一次连接失败（按项目匹配展示；成功连接或用户关闭即清除）。 */
   readonly lastConnectError: ConnectError | null;
   readonly projectFolders?: Readonly<Record<string, ProjectFolders>>;
+  /**
+   * 插件登记的私有工作区（例如 Supervisor 自己的目录）：能打开、能有会话，
+   * 但不是用户的项目，不进项目列表，也不当作默认项目。不持久化，由插件每次登记。
+   */
+  readonly privatePaths?: readonly string[];
 }
 
 export interface WorkspaceStoreState extends WorkspaceSnapshot {
@@ -74,6 +79,8 @@ export interface WorkspaceStoreState extends WorkspaceSnapshot {
   updateProjectFolders: (path: string, folders: ProjectFolders) => void;
   renameProject: (path: string, name: string) => Promise<void>;
   selectWorkspace: (path: string) => void;
+  /** 登记私有工作区，返回撤销登记的函数。 */
+  registerPrivateWorkspace: (path: string) => () => void;
   clearSelection: () => void;
   openWorkspace: (path?: string) => void;
   closeWorkspace: () => void;

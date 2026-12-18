@@ -1,5 +1,5 @@
 import type { Context } from "cordis";
-import { createElement, type ReactNode } from "react";
+import { createElement, useEffect, useMemo, type ReactNode } from "react";
 import { createStore } from "zustand";
 import { MessageCircleIcon } from "../../../shared/ui/icons.tsx";
 import activeConversationsIcon from "../../../shared/assets/activity-rail/conversations.webp";
@@ -11,8 +11,11 @@ import type { ProjectExtension } from "./extension.ts";
 import type { DocumentNavigation } from "../../documents/service.ts";
 import {
   createProjectSidebar,
+  createConversationPage,
   createProjectPages,
   projectOverlay,
+  type ConversationPageProps,
+  type ProjectPageDeps,
   ProjectExitDetails,
 } from "./workbenchViews.tsx";
 import { NewSessionHeaderAction, projectHeaders } from "./projectHeaders.tsx";
@@ -21,7 +24,10 @@ import { createUsageSettingsEntry } from "../usage/settingsEntry.ts";
 import { createLegacyAgentDataView } from "./LegacyAgentDataSection.tsx";
 import { knownWorkspacePaths } from "../workspace/knownPaths.ts";
 import { registerProjectExit } from "../lifecycle/lifecycle.ts";
-import { withProjectView } from "./bindings/projectView.tsx";
+import { ProjectViewContext, withProjectView } from "./bindings/projectView.tsx";
+import { withProjectPreferences } from "./preferencesView.tsx";
+import { createSnapshotView } from "../../../shared/state/readonlySnapshot.ts";
+import type { ProjectConversationViewProps } from "../service.ts";
 import { createProjectViewNavigation } from "./bindings/workbenchNavigation.ts";
 import { createProjectSidebarState } from "./sidebarState.ts";
 import { openAnnotation } from "../conversation/ui/openAnnotation.ts";
@@ -270,7 +276,7 @@ export function apply(ctx: Context): void {
       View: () => createElement(ProjectExitDetails, { activity: project.sessions.activity }),
     }),
   );
-  for (const page of createProjectPages({
+  const pageDeps: ProjectPageDeps = {
     skills,
     gitReview,
     extension,
@@ -283,7 +289,42 @@ export function apply(ctx: Context): void {
       workbench.navigation.getState().openSettingsTab("archive", projectView.isActive);
     },
     workbench,
-  }))
+  };
+  const ConversationPage = withProjectPreferences(
+    createConversationPage(pageDeps),
+    project.preferences,
+  );
+  /** 插件页面上的主会话视图：会话页本身，只是把“当前所在页”看成这个工作区的会话页。 */
+  function ConversationView({
+    workspacePath,
+    extension: override,
+    draftPrompts,
+  }: ProjectConversationViewProps) {
+    const page = useMemo(
+      () => createSnapshotView(workbench.navigation, (state) => Object.freeze({
+        contextPath: workspacePath,
+        conversationPage: true,
+        overlayOpen: state.overlay !== null,
+      })),
+      [workspacePath],
+    );
+    useEffect(() => () => page.dispose(), [page]);
+    const binding = useMemo(
+      () => ({ ...projectView, navigation: { ...projectView.navigation, page: page.snapshot } }),
+      [page],
+    );
+    const props: ConversationPageProps = {
+      ...(override === undefined ? {} : { extension: override }),
+      ...(draftPrompts ? { draftPrompts } : {}),
+    };
+    return createElement(
+      ProjectViewContext.Provider,
+      { value: binding },
+      createElement(ConversationPage, props),
+    );
+  }
+  ctx.provide("projectViews", { ConversationView });
+  for (const page of createProjectPages(pageDeps))
     ctx.effect(() =>
       workbench.register("pages", {
         ...page,

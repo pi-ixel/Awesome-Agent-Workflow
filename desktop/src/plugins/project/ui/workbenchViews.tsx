@@ -15,7 +15,10 @@ import type { ReadonlySnapshot } from "../../../shared/state/readonlySnapshot.ts
 import { useStore } from "zustand";
 import { ElicitationModal } from "../interactions/ui/ElicitationModal.tsx";
 import { ApprovalModal } from "../interactions/ui/ApprovalModal.tsx";
-import { SessionView } from "../conversation/ui/SessionView.tsx";
+import {
+  SessionView,
+  type DraftPrompt,
+} from "../conversation/ui/SessionView.tsx";
 import { ConversationDocumentContext, type ConversationDocumentView } from "../conversation/ui/documentView.ts";
 import { ArchiveNotice } from "./ArchiveNotice.tsx";
 import ProjectOverview from "./ProjectOverview.tsx";
@@ -40,16 +43,7 @@ function ProjectDialogs() {
   );
 }
 
-export function createProjectPages({
-  skills,
-  gitReview,
-  extension,
-  documentView,
-  watchActivity,
-  openDiagnostics,
-  openArchiveSettings,
-  workbench,
-}: {
+export interface ProjectPageDeps {
   readonly skills: ReadonlySnapshot<
     Pick<Partial<SkillsService>, "candidates" | "resolveSlashSkills">
   >;
@@ -64,20 +58,36 @@ export function createProjectPages({
   readonly openDiagnostics: () => void;
   readonly openArchiveSettings: () => void;
   readonly workbench: WorkbenchService;
-}): readonly WorkbenchContributions["pages"][] {
-  function OverviewPage({ project }: ProjectViewProps) {
-    const ExtensionOverview = useStore(extension, (state) => state.view?.Overview);
-    return (
-      <div className="relative h-full overflow-y-auto p-3">
-        <ArchiveNotice openSettings={openArchiveSettings} />
-        <ProjectOverview path={project} ExtensionOverview={ExtensionOverview} />
-      </div>
-    );
-  }
-  function SessionPage() {
+}
+
+/** 会话视图的可选替换：在项目页以外（例如 Supervisor 页面）显示时用自己的扩展位。 */
+export interface ConversationPageProps {
+  /** 给了就用它代替项目界面共用的扩展；null 表示不显示扩展位。 */
+  readonly extension?: ProjectExtension | null;
+  /** 空会话下方的建议；不给时用项目会话的默认建议。 */
+  readonly draftPrompts?: readonly DraftPrompt[];
+}
+
+/** 主会话视图（项目会话页用的就是它）。 */
+export function createConversationPage({
+  skills,
+  gitReview,
+  extension,
+  documentView,
+  watchActivity,
+  openDiagnostics,
+  openArchiveSettings,
+  workbench,
+}: ProjectPageDeps) {
+  return function SessionPage({
+    extension: override,
+    draftPrompts,
+  }: ConversationPageProps) {
     const { candidates, resolveSlashSkills } = useStore(skills);
     const git = useStore(gitReview);
-    const projectExtension = useStore(extension, (state) => state.view);
+    const sharedExtension = useStore(extension, (state) => state.view);
+    const projectExtension =
+      override === undefined ? sharedExtension : (override ?? undefined);
     const documents = useStore(documentView, (state) => state.view);
     const { open: openDiffAnnotation, review: diffReview } = useDiffAnnotationReview(git.annotationView);
     const resolvers = useSyncExternalStore(
@@ -103,7 +113,7 @@ export function createProjectPages({
         }) satisfies NonNullable<
           React.ContextType<typeof ConversationDocumentContext>
         >,
-      [openDiffAnnotation, documents, resolvers, workbench],
+      [openDiffAnnotation, documents, resolvers],
     );
     return (
       <ConversationDocumentContext.Provider value={links}>
@@ -118,9 +128,29 @@ export function createProjectPages({
           extension={projectExtension}
           openDiagnostics={openDiagnostics}
           openArchiveSettings={openArchiveSettings}
+          draftPrompts={draftPrompts}
         />
         {diffReview}
       </ConversationDocumentContext.Provider>
+    );
+  };
+}
+
+export function createProjectPages(
+  deps: ProjectPageDeps,
+): readonly WorkbenchContributions["pages"][] {
+  const { extension, openArchiveSettings } = deps;
+  const ConversationPage = createConversationPage(deps);
+  function SessionPage() {
+    return <ConversationPage />;
+  }
+  function OverviewPage({ project }: ProjectViewProps) {
+    const ExtensionOverview = useStore(extension, (state) => state.view?.Overview);
+    return (
+      <div className="relative h-full overflow-y-auto p-3">
+        <ArchiveNotice openSettings={openArchiveSettings} />
+        <ProjectOverview path={project} ExtensionOverview={ExtensionOverview} />
+      </div>
     );
   }
   return [

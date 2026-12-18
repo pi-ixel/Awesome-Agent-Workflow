@@ -29,7 +29,7 @@ export type Attention =
   | "stalled";
 
 /** Supervisor 为什么要看一眼。 */
-export type LookReason = "stopped" | "asking" | "failed" | "stalled";
+export type LookReason = "stopped" | "failed" | "stalled";
 
 /** 人自己新建、没有别的来由时写的。 */
 export const manualOrigin = "手动新建";
@@ -94,7 +94,7 @@ export interface Reference {
 export interface FollowUpResult {
   readonly text: string;
   readonly evidence?: string;
-  /** 会话用工具汇报的；否则取自最后一条回复。 */
+  /** 工作流交出的结果；会话的取自它最后一条回复。 */
   readonly isReported: boolean;
 }
 
@@ -113,7 +113,40 @@ export interface Decision {
   readonly outcome?: "withdrawn" | "corrected";
 }
 
-/** 过程里记下的一次结果汇报。 */
+/** 整理跟进项时读过的一个会话，和它说明了什么。 */
+export interface Source {
+  readonly title: string;
+  readonly said: string;
+  /** 用户和 Supervisor 自己的对话。 */
+  readonly isOwn?: true;
+}
+
+/** Supervisor 看过会话后，对一条完成标准的核对。 */
+export interface Check {
+  /** 核对的是哪一条；完成标准改过后对不上的不再算。 */
+  readonly criterion: string;
+  readonly isMet: boolean;
+  /** 凭什么这么说：测试结果、看过的输出或代码。 */
+  readonly evidence: string;
+}
+
+/** 完成标准逐条拆开；一行一条，去掉列表符号。 */
+export const criteriaOf = (text: string): readonly string[] =>
+  text
+    .split("\n")
+    .map((line) => line.replace(/^\s*(?:[-*·•]|\d+[.、)])\s*/, "").trim())
+    .filter(Boolean);
+
+/** 每条完成标准和它最近的核对；没核对过的没有 check。 */
+export const checklistOf = (
+  item: Pick<FollowUp, "criteria" | "approved" | "checks">,
+): readonly { readonly criterion: string; readonly check?: Check }[] =>
+  criteriaOf(item.approved?.criteria || item.criteria).map((criterion) => {
+    const check = item.checks?.find((entry) => entry.criterion === criterion);
+    return check ? { criterion, check } : { criterion };
+  });
+
+/** 过程里记下的工作流结果。 */
 export const resultText = ({
   text,
   evidence,
@@ -128,6 +161,12 @@ export interface FollowUp {
   readonly project: string | null;
   /** 为什么这么安排。 */
   readonly reason: string;
+  /** Supervisor 整理时读过的会话、各自说明了什么，给人确认时核对。 */
+  readonly sources?: readonly Source[];
+  /** Supervisor 整理时还拿不准、没找到的。 */
+  readonly unsure?: string;
+  /** Supervisor 看过会话后逐条核对完成标准的结果。 */
+  readonly checks?: readonly Check[];
   /** 用哪个旧会话；没有旧会话也没有工作流时新建会话。 */
   readonly arrangement?: ArrangedSession;
   /** 用哪个工作流；与 arrangement 只有一个。 */
@@ -139,14 +178,12 @@ export interface FollowUp {
   readonly taskId: string | null;
   readonly status: FollowUpStatus;
   readonly attention?: Attention;
-  /** 会话问了要你决定的事，内容在 note；它停下后等你回复。 */
-  readonly isAsking?: true;
   /** 应用退出时中断：继续或放弃之前仍占着项目。 */
   readonly isInterrupted?: true;
   /** 工作流停在说不清做没做完的一步：要到运行里处理，重试没有用。 */
   readonly isStuck?: true;
   readonly outcome?: "completed" | "dropped";
-  /** 会话汇报的进展、工作流做到哪一步，或出错、没发出、没能照安排开始的原因。 */
+  /** 工作流做到哪一步，或出错、没发出、没能照安排开始的原因。 */
   readonly note: string;
   readonly result?: FollowUpResult;
   /** 授权依据：人点「开始」时确认的内容。 */
@@ -216,16 +253,19 @@ export function statusText(item: FollowUp): string {
       return "运行中";
     case "attention":
       return item.attention === "waiting"
-        ? item.isAsking
-          ? "等你回答"
-          : "等你处理"
+        ? "等你处理"
         : item.attention === "stalled"
           ? "没有动静"
           : item.attention === "failed"
             ? "出错"
             : "未发出";
     case "review":
-      return item.result?.isReported ? "待你验收" : "已停下";
+      // 工作流交出的是结果；会话停下时说的可能是结果，也可能是在问你。
+      return item.result?.isReported
+        ? "待你验收"
+        : item.result?.text
+          ? "待你查看"
+          : "已停下";
     case "paused":
       return item.isInterrupted ? "已中断" : "已暂停";
     case "done":
@@ -292,10 +332,7 @@ export const isStarted = (item: Pick<FollowUp, "session" | "run">) =>
 
 /** 会话停着等人说话：不用打开会话就能回它。 */
 export const canReply = (item: FollowUp) =>
-  item.session !== undefined &&
-  !item.run &&
-  (item.status === "review" ||
-    (item.status === "attention" && item.isAsking === true));
+  item.session !== undefined && !item.run && item.status === "review";
 
 /** 待办关联的跟进项：先取没结束的，再取最近的。 */
 export function followUpOfTask(
@@ -392,6 +429,58 @@ function parseReference(value: unknown): Reference[] {
     : [];
 }
 
+function parseSource(value: unknown): Source[] {
+  if (!isRecord(value)) return [];
+  const title = text(value.title);
+  return title
+    ? [
+        {
+          title,
+          said: text(value.said),
+          ...(value.isOwn === true ? { isOwn: true } : {}),
+        },
+      ]
+    : [];
+}
+
+function parseCheck(value: unknown): Check[] {
+  if (!isRecord(value)) return [];
+  const criterion = text(value.criterion);
+  return criterion
+    ? [
+        {
+          criterion,
+          isMet: value.isMet === true,
+          evidence: text(value.evidence),
+        },
+      ]
+    : [];
+}
+
+/** 以前的依据是一段文字：「会话：说明了什么」各一行，其余算拿不准的。 */
+function legacyBasis(value: unknown): Pick<FollowUp, "sources" | "unsure"> {
+  const lines = text(value)
+    .split("\n")
+    .map((line) => line.replace(/^\s*[-*·•]\s*/, "").trim())
+    .filter(Boolean);
+  const sources = lines.flatMap((line) => {
+    const match = /^([^：:]{1,60})[：:](.+)$/.exec(line);
+    return match && !/拿不准|没找到|不确定/.test(match[1]!)
+      ? [{ title: match[1]!.trim(), said: match[2]!.trim() }]
+      : [];
+  });
+  const unsure = lines
+    .filter((line) => !sources.some(({ title }) => line.startsWith(title)))
+    .map((line) =>
+      line.replace(/^(?:还?拿不准的?|没找到的?|不确定的?)[：:]\s*/, ""),
+    )
+    .join("\n");
+  return {
+    ...(sources.length ? { sources } : {}),
+    ...(unsure ? { unsure } : {}),
+  };
+}
+
 function parseDecision(value: unknown): Decision[] {
   if (!isRecord(value)) return [];
   const kind = oneOf(value.kind, ["complete", "answer"] as const);
@@ -419,26 +508,38 @@ function parseItem(value: unknown, index: number): FollowUp {
   if (!isRecord(value)) return broken("格式不对");
   const id = text(value.id) || broken("缺少 id");
   const title = text(value.title) || broken("缺少名称");
-  const status = oneOf(value.status, statuses) ?? broken("缺少状态");
+  // 以前的记录里，会话提了问停下时记为“等你回答”：现在和别的停下一样，问题就是它最后说的。
+  const wasAsking = value.isAsking === true && value.status === "attention";
+  const status = wasAsking
+    ? "review"
+    : (oneOf(value.status, statuses) ?? broken("缺少状态"));
   if (!Array.isArray(value.trace)) return broken("缺少过程记录");
-  const { result, approved } = value;
+  const { approved } = value;
+  const result = wasAsking
+    ? { text: value.note, isReported: false }
+    : value.result;
   const session = parseSession(value.session);
   const arrangement = parseArrangement(value.arrangement);
   const workflow = parseWorkflow(value.workflow);
   const run = parseRun(value.run);
   const look = parseSession(value.look);
   const lookId = isRecord(value.look) ? text(value.look.id) : "";
-  const pendingLook = oneOf(value.pendingLook, [
-    "stopped",
-    "asking",
-    "failed",
-    "stalled",
-  ] as const);
+  // 以前因为会话提问要看的，现在算停下。
+  const pendingLook = oneOf(
+    value.pendingLook === "asking" ? "stopped" : value.pendingLook,
+    ["stopped", "failed", "stalled"] as const,
+  );
   const references = Array.isArray(value.references)
     ? value.references.flatMap(parseReference)
     : [];
   const decisions = Array.isArray(value.decisions)
     ? value.decisions.flatMap(parseDecision)
+    : [];
+  const sources = Array.isArray(value.sources)
+    ? value.sources.flatMap(parseSource)
+    : [];
+  const checks = Array.isArray(value.checks)
+    ? value.checks.flatMap(parseCheck)
     : [];
   return {
     id,
@@ -448,6 +549,13 @@ function parseItem(value: unknown, index: number): FollowUp {
     criteria: text(value.criteria),
     project: text(value.project) || null,
     reason: text(value.reason),
+    ...(sources.length || text(value.unsure)
+      ? {
+          ...(sources.length ? { sources } : {}),
+          ...(text(value.unsure) ? { unsure: text(value.unsure) } : {}),
+        }
+      : legacyBasis(value.basis)),
+    ...(checks.length ? { checks } : {}),
     origin: text(value.origin),
     taskId: text(value.taskId) || null,
     note: text(value.note),
@@ -463,7 +571,6 @@ function parseItem(value: unknown, index: number): FollowUp {
             ] as const) ?? "failed",
         }
       : {}),
-    ...(value.isAsking === true ? { isAsking: true } : {}),
     ...(status === "attention" && value.isStuck === true
       ? { isStuck: true }
       : {}),
@@ -550,14 +657,13 @@ export function parseFollowUps(raw: string | null): readonly FollowUp[] {
   return items;
 }
 
-/** 上次退出时还在运行的（已经停下等你回答的不算）：会话已经中断，等人决定继续还是放弃，不自动重新派发。 */
+/** 上次退出时还在运行的（已经停下的不算）：会话已经中断，等人决定继续还是放弃，不自动重新派发。 */
 function interrupt(item: FollowUp, at: number, cause: string): FollowUp {
   if (
     item.status !== "running" &&
     !(
       item.status === "attention" &&
-      (item.attention === "stalled" ||
-        (item.attention === "waiting" && !item.isAsking))
+      (item.attention === "stalled" || item.attention === "waiting")
     )
   )
     return item;
@@ -565,7 +671,6 @@ function interrupt(item: FollowUp, at: number, cause: string): FollowUp {
     ...item,
     status: "paused",
     attention: undefined,
-    isAsking: undefined,
     pendingLook: undefined,
     advice: undefined,
     suggestedReply: undefined,
@@ -608,27 +713,28 @@ export interface FollowUpState {
   readonly highlighted: string | null;
   /** 正在写回复的那一条；卡片换了分组或打开详情时接着写。 */
   readonly replying: string | null;
-  readonly isChatOpen: boolean;
-  readonly chatWidth?: number;
+  /** 右侧面板（简报、跟进项、定时任务、账本）开着没有，和它的宽度。 */
+  readonly isPanelOpen: boolean;
+  readonly panelWidth?: number;
   /** 上次开始看简报的时间，保存下来。 */
   readonly seenAt?: number;
   /** 这次看简报从什么时候算起：只列这之后替人定的和做完的。 */
   readonly since: number;
 }
 
-/** 读出对话面板的展开和宽度；没有或读不懂时用默认。 */
+/** 读出右侧面板的展开和宽度；没有或读不懂时用默认。 */
 export function parseSupervisorView(
   raw: string | null,
-): Partial<Pick<FollowUpState, "isChatOpen" | "chatWidth" | "seenAt">> {
+): Partial<Pick<FollowUpState, "isPanelOpen" | "panelWidth" | "seenAt">> {
   try {
     const value: unknown = raw ? JSON.parse(raw) : null;
     if (!isRecord(value)) return {};
     return {
-      ...(typeof value.isChatOpen === "boolean"
-        ? { isChatOpen: value.isChatOpen }
+      ...(typeof value.isPanelOpen === "boolean"
+        ? { isPanelOpen: value.isPanelOpen }
         : {}),
-      ...(time(value.chatWidth) > 0
-        ? { chatWidth: time(value.chatWidth) }
+      ...(time(value.panelWidth) > 0
+        ? { panelWidth: time(value.panelWidth) }
         : {}),
       ...(time(value.seenAt) > 0 ? { seenAt: time(value.seenAt) } : {}),
     };
@@ -677,7 +783,7 @@ export function createFollowUpStore(deps: FollowUpStoreDeps) {
     loadError,
     highlighted: null,
     replying: null,
-    isChatOpen: true,
+    isPanelOpen: true,
     since: 0,
   }));
   let queue: Promise<unknown> = Promise.resolve();

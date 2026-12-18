@@ -1,20 +1,15 @@
 /**
  * 跟进项工具。
  *
- * - Supervisor 的对话：查看、建立、修改跟进项，查会话。开始由人点，用户交代时说了直接开始的才替他开始；
- * - 派发出去的会话：汇报进展和结果。
+ * Supervisor 的对话用：查看、建立、修改跟进项，查会话。开始一律由人点。
  */
 import { pathKey } from "../../../shared/panelPaths.ts";
-import type {
-  McpServer,
-  McpServerHttp,
-} from "../../../contracts/agent/session.ts";
-import type { SessionToolProvider } from "../../project/service.ts";
-import type { BoundTools, ToolRunner } from "../../taskBoard/types.ts";
+import type { ToolRunner } from "../../taskBoard/types.ts";
 import type { FollowUpEngine, FollowUpPatch } from "../followUps/engine.ts";
 import { toReference, type Consultant } from "../sessions/consult.ts";
 import { toArranged, type SessionFinder } from "../sessions/finder.ts";
 import {
+  checklistOf,
   groupOf,
   planText,
   sameProject,
@@ -24,6 +19,7 @@ import {
   type FollowUp,
   type FollowUpStore,
   type Reference,
+  type Source,
 } from "../followUps/state.ts";
 import type { createSessionTools } from "./sessionTools.ts";
 import type { WorkflowSource } from "../workflows/source.ts";
@@ -90,15 +86,13 @@ export function createFollowUpTools(deps: {
       ? `等待「${engine.blockerOf(item)?.title ?? "前面的工作"}」`
       : item.result
         ? `结果：${item.result.text}`
-        : item.isAsking
-          ? `在问用户：${item.note}`
-          : item.attention === "failed" || item.attention === "unsent"
-            ? `原因：${item.note}`
-            : engine.progressOf(item)
-              ? `进展：${engine.progressOf(item)}`
-              : item.status === "running"
-                ? "还没有汇报进展"
-                : "";
+        : item.attention === "failed" || item.attention === "unsent"
+          ? `原因：${item.note}`
+          : engine.progressOf(item)
+            ? `进展：${engine.progressOf(item)}`
+            : item.status === "running"
+              ? "还没有进展"
+              : "";
 
   function list(args: Readonly<Record<string, unknown>>): string {
     const group = text(args.group) || "open";
@@ -134,9 +128,23 @@ export function createFollowUpTools(deps: {
       `状态：${statusText(item)}`,
       `目标：${item.goal || "（未写）"}`,
       `完成标准：${item.criteria || "（未写）"}`,
+      ...checklistOf(item).flatMap(({ criterion, check }) =>
+        check
+          ? [
+              `核对「${criterion}」：${check.isMet ? "做到了" : "还没做到"}；${check.evidence}`,
+            ]
+          : [],
+      ),
       `项目：${projectName(item.project)}`,
       `安排：${planText(item)}`,
       `安排理由：${item.reason || "（无）"}`,
+      ...(item.sources?.length
+        ? item.sources.map(
+            ({ title, said, isOwn }) =>
+              `依据（${isOwn ? "你和用户的对话" : "会话"}「${title}」）：${said}`,
+          )
+        : ["依据：（未写）"]),
+      ...(item.unsure ? [`拿不准：${item.unsure}`] : []),
       ...(item.references ?? []).map(
         ({ session, question, answer }) =>
           `参考（来自「${session.title}」）：问：${question}；答：${answer}`,
@@ -208,6 +216,34 @@ export function createFollowUpTools(deps: {
       "",
       `这是它当时知道的情况，不一定还对。要带给执行的会话时，把提问 ID ${asked.id} 写进 references，不用抄进 goal。`,
     ].join("\n");
+  }
+
+  /** 依据：读过的会话按 ID 找到名称，标明是不是自己的对话。 */
+  async function sourcesOf(value: unknown): Promise<readonly Source[]> {
+    if (!Array.isArray(value)) return [];
+    const sources: Source[] = [];
+    for (const entry of value) {
+      const record =
+        typeof entry === "object" && entry !== null
+          ? (entry as Readonly<Record<string, unknown>>)
+          : {};
+      const sessionId = text(record.sessionId);
+      const said = text(record.said);
+      if (!sessionId || !said)
+        throw new Error("sources 每一项都要有 sessionId 和 said");
+      const found = await finder.get(sessionId);
+      if (!found)
+        throw new Error(
+          `没有找到会话 ${sessionId}，请用 session_find 重新查找`,
+        );
+      if (!sources.some(({ title }) => title === found.title))
+        sources.push({
+          title: found.title,
+          said,
+          ...(found.isOwn ? { isOwn: true } : {}),
+        });
+    }
+    return sources;
   }
 
   function referencesOf(value: unknown): readonly Reference[] {
@@ -285,6 +321,12 @@ export function createFollowUpTools(deps: {
           throw new Error(
             `「${arrangement.title}」属于项目「${projectName(arrangement.workspacePath)}」，不能用来做别的项目的事`,
           );
+        const sources = await sourcesOf(args.sources);
+        const unsure = text(args.unsure);
+        if (!sources.length && !unsure)
+          throw new Error(
+            "请写 sources：读过哪几个会话，各自说明了什么；一个相关的会话都没找到时，在 unsure 里写明",
+          );
         const references = referencesOf(args.references);
         const request = text(args.request);
         const id = await engine.create(
@@ -297,6 +339,8 @@ export function createFollowUpTools(deps: {
             workflow,
             references,
             reason: text(args.reason),
+            sources,
+            unsure,
             origin: request ? `你说：${request}` : "Supervisor 建议",
             taskId,
           },
@@ -305,17 +349,6 @@ export function createFollowUpTools(deps: {
         for (const asked of consultant.assign(id))
           await engine.noteAsked(id, asked);
         deps.onProposed?.(id);
-        if (args.start === true && project) {
-          const failure = await engine.start(id, false, true).then(
-            () => "",
-            (error: unknown) =>
-              `：${error instanceof Error ? error.message : String(error)}`,
-          );
-          const started = find(id);
-          return started.status === "proposed"
-            ? `「${text(args.title)}」没能开始${failure}。请告诉用户原因，等用户在跟进项上点「开始」。\n跟进项 ID：${id}`
-            : `「${text(args.title)}」已开始${started.status === "queued" ? "排队，项目空出来就做" : "执行"}。\n跟进项 ID：${id}`;
-        }
         return `「${text(args.title)}」等用户确认。${project ? "" : "还没有项目，请问用户放在哪个项目，或让用户在跟进项上选择。"}\n跟进项 ID：${id}`;
       }
       case "follow_up_update": {
@@ -323,8 +356,16 @@ export function createFollowUpTools(deps: {
         const patch: {
           -readonly [Key in keyof FollowUpPatch]: FollowUpPatch[Key];
         } = {};
-        for (const key of ["title", "goal", "criteria", "reason"] as const)
+        for (const key of [
+          "title",
+          "goal",
+          "criteria",
+          "reason",
+          "unsure",
+        ] as const)
           if (args[key] !== undefined) patch[key] = text(args[key]);
+        if (args.sources !== undefined)
+          patch.sources = await sourcesOf(args.sources);
         if (args.project !== undefined)
           patch.project = resolveProject(text(args.project), deps.projects());
         const workflow = chooseWorkflow(args.workflow);
@@ -360,64 +401,5 @@ export function createFollowUpTools(deps: {
     }
   };
 
-  /** 派发出去的会话：汇报落到它自己的那条跟进项上。 */
-  function createReportProvider(
-    bind: (run: ToolRunner) => Promise<BoundTools>,
-  ): SessionToolProvider {
-    return async (context): Promise<readonly McpServer[]> => {
-      const { workspacePath, agentKey } = context;
-      if (!engine.isDispatched(context)) return [];
-      const mcp = context.agent?.agentCapabilities.mcpCapabilities;
-      if (
-        typeof mcp === "object" &&
-        mcp !== null &&
-        "http" in mcp &&
-        mcp.http === false
-      )
-        return [];
-      let { sessionId } = context;
-      const bound = await bind(async (name, args) => {
-        if (name !== "follow_up_report") throw new Error(`未知工具：${name}`);
-        const item =
-          sessionId &&
-          engine.reporterOf({ workspacePath, agentKey, sessionId });
-        if (!item)
-          throw new Error(
-            "这个工具只给正在执行跟进项的会话用，这里不用汇报，直接回复用户",
-          );
-        const kind =
-          args.kind === "result" || args.kind === "question"
-            ? args.kind
-            : "progress";
-        const content = text(args.text);
-        if (!content) throw new Error("请写明汇报内容");
-        await engine.report(item.id, {
-          kind,
-          text: content,
-          evidence: text(args.evidence),
-        });
-        return {
-          result: "结果已记下，等用户验收",
-          question: "问题已转给用户，请停下等回复",
-          progress: "进展已记下",
-        }[kind];
-      });
-      context.onEstablished?.((established) => {
-        sessionId = established;
-      });
-      context.onDispose?.(bound.release);
-      return [bound.server];
-    };
-  }
-
-  /** MCP 页面检测用：临时领一个令牌列出工具，调用不会落到任何跟进项。 */
-  const probe =
-    (bind: (run: ToolRunner) => Promise<BoundTools>) =>
-    (): Promise<{
-      readonly server: McpServerHttp;
-      readonly release: () => Promise<void>;
-    }> =>
-      bind(() => Promise.reject(new Error("本会话没有关联跟进项")));
-
-  return { runChatTool, createReportProvider, probe };
+  return { runChatTool };
 }

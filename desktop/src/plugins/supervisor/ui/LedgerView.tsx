@@ -676,7 +676,7 @@ function Change({ change }: { readonly change: LedgerChange }) {
               change.kind === "followUp"
                 ? store.setState({ detail: change.id })
                 : change.kind === "schedule"
-                  ? store.setState({ page: "schedules" })
+                  ? store.setState({ page: "schedules", isPanelOpen: true })
                   : openTask(change.id)
             }
           >

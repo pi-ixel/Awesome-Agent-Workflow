@@ -48,7 +48,9 @@ import {
 import {
   ArrangementPicker,
   BusyNote,
-  Criteria,
+  Checklist,
+  SourceList,
+  Unsure,
   DropButton,
   PrimaryActions,
   ProjectPicker,
@@ -235,6 +237,7 @@ export function FollowUpDetail({
                   {arrangement && <ArrangedFacts session={arrangement} />}
                 </ArrangementField>
               )}
+              {item && <Basis item={item} />}
               {item && !isStarted(item) && <Arrangement item={item} />}
               <References
                 value={item ? (item.references ?? []) : references}
@@ -259,11 +262,10 @@ export function FollowUpDetail({
                 )}
                 {item.criteria && (
                   <Field label="完成标准">
-                    <ReadText>
-                      <Criteria text={item.criteria} />
-                    </ReadText>
+                    <Checklist item={item} />
                   </Field>
                 )}
+                <Basis item={item} />
                 <References value={item.references ?? []} />
               </>
             )
@@ -341,6 +343,17 @@ function Situation({ item }: { readonly item: FollowUp }) {
     </>
   );
 }
+
+/** Supervisor 读过哪些会话、各自说明了什么，还拿不准什么：确认时核对它有没有理解对、漏看。 */
+const Basis = ({ item }: { readonly item: FollowUp }) =>
+  item.sources?.length || item.unsure ? (
+    <Field label="依据">
+      <div className="flex flex-col gap-2">
+        {item.sources?.length ? <SourceList sources={item.sources} /> : null}
+        {item.unsure && <Unsure text={item.unsure} />}
+      </div>
+    </Field>
+  ) : null;
 
 /** 开始前：用哪个会话或工作流、为什么，以及它现在的情况。 */
 function Arrangement({ item }: { readonly item: FollowUp }) {
