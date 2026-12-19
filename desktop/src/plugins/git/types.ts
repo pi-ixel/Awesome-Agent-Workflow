@@ -22,8 +22,6 @@ export interface ProjectGitQuery {
  readonly inlineBlame?:(path:string)=>Promise<{id:string;author:string;text:string}[]>;
  readonly inspect?:(request:GitInspect)=>Promise<string>;
  readonly history?:(query:GitHistoryQuery)=>Promise<GitHistoryPage>;
-  readonly authorize?: () => void;
-  readonly isTrusted?: () => boolean;
   readonly autoFetch?: () => boolean;
   readonly setAutoFetch?: (enabled:boolean)=>void;
   readonly execute?: (action:GitAction)=>Promise<GitReply>;

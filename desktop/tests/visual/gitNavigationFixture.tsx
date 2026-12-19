@@ -69,12 +69,101 @@ const sshState = {
 const sshQuery = {
   ...query,
   getSnapshot: () => sshState,
-  branches: () => Promise.resolve([]),
+  branches: () =>
+    Promise.resolve([
+      { name: "feature/ssh", current: false, remote: false, upstream: null },
+    ]),
   history: () => Promise.resolve({ rows: [], more: false }),
   execute: () =>
     Promise.resolve({ text: "ok", token: "", head: "", remoteOid: "" }),
 };
 const sshGit = { ...git, query: () => sshQuery };
+function createWorkspace(): GitService {
+  let sample = {
+    ...state,
+    log: [{ command: "git remote", ms: 1, ok: true, detail: "origin" }],
+    data: {
+      ...snapshot,
+      changes: [
+        ...[
+          "src/plugins/git/ui/GitEntry.tsx",
+          "src/plugins/git/ui/GitPanel.tsx",
+          "src/plugins/git/repository/query.ts",
+          "tests/plugins/git/gitEntry.test.tsx",
+          "docs/features/git.md",
+        ].map((path) => ({ ...snapshot.changes[0]!, path, added: 1 })),
+        snapshot.changes[1]!,
+      ],
+    },
+  };
+  const listeners = new Set<() => void>();
+  let nextDiff: Promise<void> | undefined;
+  const workspace = {
+    ...sshQuery,
+    getSnapshot: () => sample,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    refresh() {
+      if (new URLSearchParams(location.search).has("pause-diff")) {
+        nextDiff = new Promise<void>((resolve) =>
+          window.addEventListener("resume-diff", () => resolve(), {
+            once: true,
+          }),
+        );
+      }
+      sample = { ...sample, data: { ...sample.data } };
+      for (const listener of listeners) listener();
+      return Promise.resolve();
+    },
+    execute: () =>
+      Promise.resolve({
+        text: "@@ -1 +1 @@\n-old\n+new\n",
+        token: "preview",
+        head: "abc",
+        remoteOid: "",
+      }),
+    branches: () =>
+      Promise.resolve(
+        [
+          "main",
+          "develop",
+          "topic",
+          "fix",
+          "review",
+          "next",
+          "origin/main",
+          "origin/feature",
+        ].map((name, i) => ({
+          name,
+          current: i === 0,
+          remote: name.startsWith("origin/"),
+          upstream: null,
+        })),
+      ),
+  };
+  return {
+    ...git,
+    query: () => workspace,
+    diff: async (...args) => {
+      await nextDiff;
+      return git.diff(...args);
+    },
+  };
+}
+function WorkspaceFixture() {
+  const [service] = useState(createWorkspace);
+  return (
+    <section
+      aria-label="工作区示例"
+      style={{ width: 694, height: 650, maxWidth: "100%" }}
+    >
+      <GitPanel project={project} git={service} busy={() => false} />
+    </section>
+  );
+}
+
 export function GitNavigationFixture({
   unified = false,
 }: {
@@ -82,39 +171,13 @@ export function GitNavigationFixture({
 }) {
   const [visible, show] = useState(false);
   if (new URLSearchParams(location.search).has("workspace")) {
-    const workspace = {
-      ...sshQuery,
-      getSnapshot: () => state,
-      isTrusted: () => true,
-      branches: () =>
-        Promise.resolve(
-          ["main", "develop", "topic"].map((name, i) => ({
-            name,
-            current: i === 0,
-            remote: false,
-            upstream: null,
-          })),
-        ),
-    };
-    return (
-      <section
-        aria-label="工作区示例"
-        style={{ width: 694, height: 650, maxWidth: "100%" }}
-      >
-        <GitPanel
-          project={project}
-          git={{ ...git, query: () => workspace }}
-          busy={() => false}
-        />
-      </section>
-    );
+    return <WorkspaceFixture />;
   }
   if (new URLSearchParams(location.search).has("git-impact"))
     return (
       <GitActions
         query={{
           ...query,
-          isTrusted: () => true,
           execute: () =>
             Promise.resolve({
               text: "独有提交与文件 " + "src/long-file.ts ".repeat(200),
@@ -168,7 +231,6 @@ export function GitNavigationFixture({
           open={() => {}}
           query={() => ({
             ...query,
-            isTrusted: () => true,
             treeSettings: () => ({ root: "", script: "setup.sh" }),
             execute: (a) =>
               Promise.resolve({
@@ -224,7 +286,6 @@ export function GitNavigationFixture({
               )}
               query={() => ({
                 ...query,
-                isTrusted: () => true,
                 execute: () =>
                   Promise.resolve({
                     text: "ok",

@@ -14,39 +14,54 @@ const flush = async (): Promise<void> => {
 afterEach(() => vi.useRealTimers());
 
 describe("项目 Git 共享查询", () => {
-  it("仅已授权且活跃的项目定时获取，可关闭", async () => {
-    vi.useFakeTimers();
-    const visible = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-    const action = vi.fn().mockResolvedValue({ text: "ok" });
-    const status = vi
-      .fn()
-      .mockResolvedValue({ ...data, watchPaths: [], upstream: "team/main" });
-    const { view } = createProjectGitQuery("D:/repo", {
-      status,
-      watch: vi.fn(),
-      action,
-    });
-    const release = view.subscribe(vi.fn());
-    try {
-      await flush();
-      await expect(view.execute?.({ kind: "remotes" })).rejects.toThrow("信任");
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(action).not.toHaveBeenCalled();
-      view.authorize?.();
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(action).toHaveBeenCalledWith("D:/repo", {
-        kind: "fetch",
-        remote: "team",
-        prune: false,
+  it.each(["D:/repo", "//aaw-remote/server/repo"])(
+    "%s 首次打开即可查询，默认自动获取，窗口隐藏时暂停，可手动关闭",
+    async (project) => {
+      vi.useFakeTimers();
+      const visible = vi
+        .spyOn(document, "hidden", "get")
+        .mockReturnValue(false);
+      const action = vi.fn().mockResolvedValue({ text: "ok" });
+      const status = vi.fn().mockResolvedValue({
+        ...data,
+        repoRoot: project,
+        watchPaths: [],
+        upstream: "team/main",
       });
-      view.setAutoFetch?.(false);
-      await vi.advanceTimersByTimeAsync(600_000);
-      expect(action).toHaveBeenCalledTimes(1);
-    } finally {
-      release();
-      visible.mockRestore();
-    }
-  });
+      const { view } = createProjectGitQuery(project, {
+        status,
+        watch: vi.fn(),
+        action,
+      });
+      const release = view.subscribe(vi.fn());
+      try {
+        await flush();
+        expect(view.autoFetch?.()).toBe(true);
+        await expect(
+          view.execute?.({ kind: "remotes" }),
+        ).resolves.toMatchObject({
+          text: "ok",
+        });
+        action.mockClear();
+        visible.mockReturnValue(true);
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(action).not.toHaveBeenCalled();
+        visible.mockReturnValue(false);
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(action).toHaveBeenCalledWith(project, {
+          kind: "fetch",
+          remote: "team",
+          prune: false,
+        });
+        view.setAutoFetch?.(false);
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(action).toHaveBeenCalledTimes(1);
+      } finally {
+        release();
+        visible.mockRestore();
+      }
+    },
+  );
 
   it("手动刷新 Promise 等待进行中的读取及排队的新一轮，不提前报告完成", async () => {
     const finishes: ((value: GitSnapshot) => void)[] = [];
@@ -332,7 +347,6 @@ it("重新打开从实际状态恢复合并，中止后刷新并记录脱敏失�
   const release = view.subscribe(vi.fn());
   await flush();
   expect(view.getSnapshot().data?.operation).toBe("merge");
-  view.authorize?.();
   const abort = { kind: "resume", operation: "merge", step: "abort" } as const;
   await expect(view.execute!(abort)).rejects.toThrow(/已隐藏/);
   const log = view.getSnapshot().log!;
@@ -358,7 +372,6 @@ it("远程地址列表允许并发读取，不抢写锁或刷新仓库", async (
   const release = view.subscribe(vi.fn());
   try {
     await flush();
-    view.authorize?.();
     status.mockClear();
     await Promise.all(
       ["origin", "team"].map((remote) =>
@@ -375,5 +388,26 @@ it("远程地址列表允许并发读取，不抢写锁或刷新仓库", async (
     expect(status).not.toHaveBeenCalled();
   } finally {
     release();
+  }
+});
+
+it("没有仓库的项目不会触发后台获取", async () => {
+  vi.useFakeTimers();
+  const visible = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const action = vi.fn();
+  const { view } = createProjectGitQuery("D:/empty", {
+    status: vi
+      .fn()
+      .mockResolvedValue({ ...data, repoRoot: null, watchPaths: [] }),
+    watch: vi.fn(),
+    action,
+  });
+  const release = view.subscribe(vi.fn());
+  try {
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(action).not.toHaveBeenCalled();
+  } finally {
+    release();
+    visible.mockRestore();
   }
 });

@@ -35,15 +35,12 @@ for (const theme of ["暖白", "暗夜"])
     await expect(
       panel.getByRole("button", { name: /文件与提交/ }),
     ).toBeVisible();
-    await panel.getByRole("button", { name: "更多", exact: true }).click();
+    await panel.getByRole("button", { name: /^选择分支 / }).click();
     await expect(panel.getByText("提交历史", { exact: true })).toBeVisible();
     await expect(panel.getByText("搁置", { exact: true })).toBeVisible();
-    await panel
-      .getByRole("button", { name: "分支管理", exact: true })
-      .click({ timeout: 3500 });
+    await page.getByText("feature/ssh", { exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "分支管理" });
-    await dialog.getByText("信任此项目并继续").click();
-    await dialog.getByLabel("目标分支").fill("feature/ssh");
+    await expect(dialog.getByText("切换 · feature/ssh")).toBeVisible();
     await dialog.getByText("切换", { exact: true }).click();
     await expect(
       dialog.getByText("切换远程工作区至 feature/ssh"),
@@ -53,6 +50,12 @@ for (const theme of ["暖白", "暗夜"])
     ).toBeLessThanOrEqual(1);
     await dialog.getByRole("button", { name: "确认执行" }).click();
     await expect(dialog).toBeHidden();
+    await panel.getByRole("button", { name: "更多", exact: true }).click();
+    await page.getByRole("menuitem", { name: "获取远程更新" }).click();
+    const toggle = page.getByRole("checkbox", { name: /每 10 分钟自动获取/ });
+    await expect(toggle).toBeChecked();
+    await toggle.press("Space");
+    await expect(toggle).not.toBeChecked();
   });
 
 for (const theme of ["暖白", "暗夜"])

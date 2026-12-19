@@ -13,6 +13,7 @@ import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import {
   GitBranchIcon,
+  GlobeIcon,
   CheckIcon,
   ClockIcon,
   ArrowDownIcon,
@@ -30,10 +31,8 @@ export function BranchList({
   query,
   revision,
   choose,
-  onTracking,
   onBranch,
 }: {
-  onTracking?: (value: GitBranch["tracking"]) => void;
   onBranch?: (value: BranchIntent) => void;
   choose?: (name: string) => void;
   query: ProjectGitQuery;
@@ -50,7 +49,6 @@ export function BranchList({
       (list) => {
         if (active) {
           setRows(list);
-          onTracking?.(list.find((b) => b.current)?.tracking);
           setError("");
         }
       },
@@ -61,7 +59,7 @@ export function BranchList({
     return () => {
       active = false;
     };
-  }, [query, revision, onTracking]);
+  }, [query, revision]);
   const [active, select] = useState<GitBranch>();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -81,19 +79,12 @@ export function BranchList({
         select(undefined);
         return;
       }
-      const region = button
-        .closest('[aria-label="Git 操作"]')
-        ?.getBoundingClientRect();
-      const x = region?.left ?? r.left;
       node.style.left =
         Math.max(
           8,
-          x > node.offsetWidth + 12
-            ? x - node.offsetWidth - 4
-            : Math.min(
-                window.innerWidth - node.offsetWidth - 8,
-                (region?.right ?? r.right) + 4,
-              ),
+          r.left > node.offsetWidth + 12
+            ? r.left - node.offsetWidth - 4
+            : Math.min(window.innerWidth - node.offsetWidth - 8, r.right + 4),
         ) + "px";
       node.style.top =
         Math.max(
@@ -217,6 +208,16 @@ export function BranchList({
                     </div>
                   )}
                 </div>
+                {row.current && row.tracking && (
+                  <span
+                    className="shrink-0 tabular-nums text-ink-mute"
+                    aria-label={
+                      "领先 " + row.tracking[0] + "，落后 " + row.tracking[1]
+                    }
+                  >
+                    ↑ {row.tracking[0]} ↓ {row.tracking[1]}
+                  </span>
+                )}
                 {row.occupied && (
                   <span className="text-ink-faint">工作树占用</span>
                 )}
@@ -356,10 +357,8 @@ export function GitEntry({
   const panel = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [visible, setVisible] = useState(false);
-  const [tracking, showTracking] = useState<GitBranch["tracking"]>();
   const snapshot =
     visible && query?.execute ? query.getSnapshot().data : undefined;
-  if (!visible && tracking) showTracking(undefined);
   const id = useId();
   const cancel = useCallback(() => clearTimeout(timer.current), []);
   const close = useCallback(() => {
@@ -386,20 +385,23 @@ export function GitEntry({
     const place = () => {
       const r = trigger.getBoundingClientRect();
       const width = node.offsetWidth;
-      const side = r.left > width + 16;
+      const card =
+        trigger.closest('[aria-label="会话状态"]')?.getBoundingClientRect() ??
+        r;
+      const side = card.left >= width + 16;
       node.style.left =
         Math.max(
           8,
           side
-            ? r.left - width - 6
+            ? card.left - width - 8
             : Math.min(r.left, window.innerWidth - width - 8),
         ) + "px";
-      const above = !side && r.top > window.innerHeight - r.bottom;
+      const above = !side && card.top > window.innerHeight - card.bottom;
       const available = side
         ? window.innerHeight
         : above
-          ? r.top
-          : window.innerHeight - r.bottom;
+          ? card.top
+          : window.innerHeight - card.bottom;
       node.style.maxHeight = Math.max(0, available - 16) + "px";
       node.style.top =
         Math.max(
@@ -407,8 +409,8 @@ export function GitEntry({
           side
             ? Math.min(r.top, window.innerHeight - node.offsetHeight - 8)
             : above
-              ? r.top - node.offsetHeight - 6
-              : r.bottom + 6,
+              ? card.top - node.offsetHeight - 8
+              : card.bottom + 8,
         ) + "px";
     };
     place();
@@ -510,18 +512,12 @@ export function GitEntry({
                 >
                   {snapshot.repoRoot.split(/[\\/]/).at(-1)}
                 </span>
-                {tracking ? (
-                  <span
-                    className="shrink-0 tabular-nums text-ink-mute"
-                    aria-label={"领先 " + tracking[0] + "，落后 " + tracking[1]}
-                  >
-                    ↑ {tracking[0]} ↓ {tracking[1]}
-                  </span>
-                ) : (
-                  <span className="max-w-[48%] truncate text-ink-mute">
-                    {snapshot.branch}
-                  </span>
-                )}
+                <span
+                  className="max-w-[48%] truncate text-ink-mute"
+                  data-hint={snapshot.branch}
+                >
+                  {snapshot.branch}
+                </span>
               </div>
             )}
             {operate && snapshot?.operation && (
@@ -610,34 +606,26 @@ export function GitEntry({
                 )}
               </div>
             )}
-            <BranchList
-              onTracking={showTracking}
-              query={query}
-              onBranch={(intent) => {
+            <NavigationRow
+              onClick={() => {
                 close();
-                operate?.("branch", intent);
+                openBranches();
               }}
-            />
-            <div className="flex shrink-0 border-t border-line pt-1 text-ui-sm">
+            >
+              <GitBranchIcon className="ui-icon-14" />
+              查看全部分支
+            </NavigationRow>
+            {query.execute && operate && (
               <NavigationRow
                 onClick={() => {
                   close();
-                  openBranches();
+                  operate("remote");
                 }}
               >
-                分支列表
+                <GlobeIcon className="ui-icon-14" />
+                远程仓库
               </NavigationRow>
-              {query.execute && operate && (
-                <NavigationRow
-                  onClick={() => {
-                    close();
-                    operate("remote");
-                  }}
-                >
-                  远程仓库
-                </NavigationRow>
-              )}
-            </div>
+            )}
           </div>,
           document.body,
         )}

@@ -1,3 +1,6 @@
+import { matchesRows, reviewGroups } from "../review/commitSelection.ts";
+import { changeKey } from "../review/review.ts";
+import type { LinePick } from "./GitWorkspace.tsx";
 import { useNarrowPanel } from "./useNarrowPanel.ts";
 import {
   useMemo,
@@ -8,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import type { ReviewMatch, ReviewModel } from "../review/review.ts";
-import { ActionButton } from "../../../shared/ui/controls.tsx";
+import { Checkbox, ActionButton } from "../../../shared/ui/controls.tsx";
 import { WrapTextIcon } from "../../../shared/ui/icons.tsx";
 import type { DiffLineRange } from "../../../shared/annotations/types.ts";
 import type { AnnotationDraftTarget } from "../../project/types.ts";
@@ -29,6 +32,7 @@ import {
 
 export function GitReviewDiff({
   model,
+  pick,
   responsive = false,
   query = "",
   match,
@@ -37,6 +41,7 @@ export function GitReviewDiff({
   annotations,
   location,
 }: {
+  pick?: LinePick;
   responsive?: boolean;
   model: ReviewModel;
   query?: string;
@@ -46,6 +51,7 @@ export function GitReviewDiff({
   annotations?: DiffAnnotationBinding<AnnotationDraftTarget>;
   location?: DiffLineRange;
 }) {
+  const controls = useLineControls(model, pick);
   const large = model.rows.length > 20000;
   const [hasWrap, setWrap] = useState(!large);
   const { ref, narrow } = useNarrowPanel(responsive ? 540 : 0);
@@ -262,6 +268,29 @@ export function GitReviewDiff({
       pushPair(contextButton, contextButton);
       continue;
     }
+    const startIndex = pair?.[0] ?? pair?.[1] ?? i;
+    const chunk = controls?.(startIndex, true);
+    if (chunk && !virtual) {
+      const head = (
+        <div
+          key={"block-" + i}
+          className="flex items-center gap-2 bg-surface-hover px-2 text-ui-sm text-ink-mute"
+        >
+          {chunk}
+          <span>变更块 · 第 {row.old ?? row.next} 行</span>
+        </div>
+      );
+      pushPair(
+        head,
+        <div
+          key={"block-" + i}
+          className="bg-surface-hover text-transparent"
+          aria-hidden="true"
+        >
+          ·
+        </div>,
+      );
+    }
     const cell = (index: number | undefined, side: "old" | "next") => {
       const item = index === undefined ? undefined : rows[index];
       const present =
@@ -271,6 +300,11 @@ export function GitReviewDiff({
       const annotationSide = side === "old" ? "old" : "new";
       const isLocated = includesDiffLine(location, annotationSide, line);
       const appearance = diffAppearance[present ? item.kind : "missing"];
+      // 增删标记只画在最左侧的固定列，避免勾选列和行号列各画一条。
+      const numberGutter =
+        controls && present && (item.kind === "add" || item.kind === "del")
+          ? appearance.gutter
+          : appearance.stickyGutter;
       const parts = [];
       let from = 0;
       if (needle && present) {
@@ -307,11 +341,30 @@ export function GitReviewDiff({
         <div
           key={`row-${narrow ? index : displayed[side === "old" ? 0 : 1].length}`}
           style={virtual ? { height: 28 } : undefined}
-          className={`flex min-w-0 ${appearance.row}`}
+          className={`group/line flex min-w-0 ${appearance.row}`}
         >
-          {/* 固定行号覆盖行首，因此也绘制增删状态条。 */}
+          {controls && (
+            <span
+              className={
+                "sticky left-0 z-[2] flex w-8 shrink-0 items-center justify-center " +
+                appearance.stickyGutter
+              }
+            >
+              {present && index !== undefined && controls(index, false)}
+            </span>
+          )}
+          {controls && virtual && (
+            <span
+              className={
+                "sticky left-8 z-[2] flex w-6 shrink-0 items-center " +
+                numberGutter
+              }
+            >
+              {index === startIndex && chunk}
+            </span>
+          )}
           <DiffLineNumber
-            className={`sticky left-0 z-[1] ${annotations ? "w-[max(56px,8ch)]" : "w-[max(48px,6ch)]"} shrink-0 select-none border-r border-line px-2 text-right tabular-nums ${appearance.stickyGutter}`}
+            className={`sticky ${controls ? (virtual ? "left-14" : "left-8") : "left-0"} z-[1] ${annotations ? "w-[max(56px,8ch)]" : "w-[max(48px,6ch)]"} shrink-0 select-none border-r border-line px-2 text-right tabular-nums ${numberGutter}`}
             line={line}
             side={annotationSide}
             text={text}
@@ -470,4 +523,68 @@ export function GitReviewDiff({
       <DiffAnnotationActions state={annotation} />
     </div>
   );
+}
+
+function useLineControls(model: ReviewModel, pick?: LinePick) {
+  const patch = pick?.patch;
+  const groups = useMemo(
+    () => (patch ? reviewGroups(model, patch) : undefined),
+    [patch, model],
+  );
+  if (!groups || !pick) return;
+  const {
+    file,
+    selection: { picks, update, pending },
+  } = pick;
+  const key = changeKey(file),
+    partial = picks.get(key);
+  const valid = !partial || matchesRows(partial.rows, groups.rows);
+  const has = (n: number) =>
+    partial === null || !!(valid && partial?.included.has(n));
+  return (index: number, chunk: boolean) => {
+    const row = model.rows[index];
+    const k = row && groups.index.get(row);
+    if (!row || k === undefined) return;
+    const ids = chunk ? groups.starts.get(k) : [k];
+    if (!ids) return;
+    const all = ids.every(has);
+    const mixed = !all && ids.some(has);
+    const label = chunk
+      ? "选择变更块 " + (row.old ?? row.next)
+      : (row.kind === "add" ? "选择新增行 " : "选择删除行 ") +
+        (row.next ?? row.old);
+    return (
+      <Checkbox
+        className={
+          "inline-flex items-center " +
+          (!chunk && !all
+            ? "opacity-0 group-hover/line:opacity-100 focus-within:opacity-100"
+            : "")
+        }
+        label={null}
+        appearance="tree"
+        accessibleName={label}
+        checked={all}
+        mixed={mixed}
+        disabled={pending || pick.stale}
+        onChange={(on) => {
+          const included =
+            partial === null
+              ? new Set(groups.index.values())
+              : new Set(valid ? partial?.included : undefined);
+          ids.forEach((id) => (on ? included.add(id) : included.delete(id)));
+          const next = new Map(picks);
+          if (!included.size) next.delete(key);
+          else
+            next.set(
+              key,
+              included.size === groups.rows.length
+                ? null
+                : { included, rows: groups.rows },
+            );
+          update(next);
+        }}
+      />
+    );
+  };
 }

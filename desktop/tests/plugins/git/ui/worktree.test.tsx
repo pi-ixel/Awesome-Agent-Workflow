@@ -24,7 +24,6 @@ it("远端工作树使用注册后的项目打开，不传本地绝对路径", a
       open={open}
       query={() => ({
         execute,
-        isTrusted: () => true,
         refresh: () => Promise.resolve(),
         getSnapshot: () => ({ loading: false }),
         subscribe: () => () => {},
@@ -57,7 +56,6 @@ it("只在选择工作树后打开会话，路径可含空格", async () => {
     <WorktreePicker
       query={() => ({
         execute,
-        isTrusted: () => true,
         refresh: async () => {},
         getSnapshot: () => ({ loading: false }),
         subscribe: () => () => {},
@@ -88,7 +86,6 @@ it("新建独立工作树后进入新目录，未授权时不执行初始化脚�
     <WorktreePicker
       query={() => ({
         execute,
-        isTrusted: () => true,
         refresh: async () => {},
         getSnapshot: () => ({ loading: false }),
         subscribe: () => () => {},
@@ -109,7 +106,7 @@ it("新建独立工作树后进入新目录，未授权时不执行初始化脚�
   ]);
 });
 import { createProjectGitQuery } from "../../../../src/plugins/git/repository/projectQuery.ts";
-it("从新会话独立打开时可授权并读取分支", async () => {
+it("从新会话直接打开工作树并读取分支", async () => {
   const { view } = createProjectGitQuery("D:/repo", {
     status: () =>
       Promise.resolve({
@@ -129,7 +126,7 @@ it("从新会话独立打开时可授权并读取分支", async () => {
   });
   render(<WorktreePicker query={() => view} open={vi.fn()} />);
   fireEvent.click(screen.getAllByRole("button", { name: "工作树" }).at(-1)!);
-  fireEvent.click(await screen.findByText("信任此项目并查看工作树"));
+  expect(screen.queryByText("信任此项目并查看工作树")).toBeNull();
   expect(await screen.findByText(/main · D:/)).toBeVisible();
 });
 it("管理关联会话并按需统计大小，确认时复查活动", async () => {
@@ -149,7 +146,6 @@ it("管理关联会话并按需统计大小，确认时复查活动", async () =
   );
   const query = () => ({
     execute,
-    isTrusted: () => true,
     refresh: () => Promise.resolve(),
     getSnapshot: () => ({ loading: false }),
     subscribe: () => () => {},
@@ -219,7 +215,6 @@ it("创建工作树后展示脚本内容，必须本次授权才能执行并打�
   );
   const query = () => ({
     execute,
-    isTrusted: () => true,
     treeSettings: () => ({ root: "D:/trees", script: "setup.sh" }),
     refresh: () => Promise.resolve(),
     getSnapshot: () => ({ loading: false }),

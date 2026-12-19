@@ -13,7 +13,7 @@ afterEach(cleanup);
 it("SSH 工作区开放完整入口并保留切换确认",()=>{
 const path=formatRemoteProjectPath("full","/repo")
 const execute=vi.fn().mockResolvedValue({text:"origin",token:"",head:"",remoteOid:""})
-render(<GitActions project={path} busy={()=>false} data={{repoRoot:path,changes:[],branch:"main",operation:"merge",watchPaths:[]}} query={{history:vi.fn(),execute,isTrusted:()=>true,refresh:()=>Promise.resolve(),subscribe:()=>()=>{},invalidate:()=>{},getSnapshot:()=>({loading:false})}}/>)
+render(<GitActions project={path} busy={()=>false} data={{repoRoot:path,changes:[],branch:"main",operation:"merge",watchPaths:[]}} query={{history:vi.fn(),execute,refresh:()=>Promise.resolve(),subscribe:()=>()=>{},invalidate:()=>{},getSnapshot:()=>({loading:false})}}/>)
 for(const label of ["合并中","提交","搁置","回退","分支管理"])expect(screen.getByText(label)).toBeVisible()
 fireEvent.click(screen.getByText("分支管理"))
 fireEvent.change(screen.getByLabelText("目标分支"),{target:{value:"topic"}})
@@ -66,7 +66,6 @@ it("预览后按行提交，提交并推送仍须预览远端", async () => {
   const execute = setup();
   fireEvent.click(screen.getByText("提交"));
   expect(execute).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("信任此项目并继续"));
   fireEvent.click(screen.getByText("M · a.ts"));
   fireEvent.change(screen.getByLabelText("提交信息"), {
     target: { value: "fix" },
@@ -89,7 +88,6 @@ it("预览后按行提交，提交并推送仍须预览远端", async () => {
 it("会话执行期间禁止拉取", async () => {
   const execute = setup();
   fireEvent.click(screen.getByText("拉取"));
-  fireEvent.click(screen.getByText("信任此项目并继续"));
   await screen.findByText("origin");
   fireEvent.click(screen.getByText("拉取更新"));
   expect(screen.getByRole("alert").textContent).toContain("运行中的会话");
@@ -115,7 +113,6 @@ it("合并冲突按区块接受传入内容，确认解决后才写入", async (
   );
   const query = {
     execute,
-    isTrusted: () => true,
     getSnapshot: () => ({ loading: false }),
     invalidate: vi.fn(),
     refresh: () => Promise.resolve(),
@@ -172,7 +169,6 @@ function recovery(operation?: "merge" | "rebase") {
   );
   const query = {
     execute,
-    isTrusted: () => true,
     getSnapshot: () => ({ loading: false }),
     invalidate: vi.fn(),
     refresh: () => Promise.resolve(),
@@ -275,7 +271,6 @@ it("冲突读取失败可以留在窗口中重试，不提交旧内容", async (
     });
   const query = {
     execute,
-    isTrusted: () => true,
     getSnapshot: () => ({ loading: false }),
     invalidate: vi.fn(),
     refresh: () => Promise.resolve(),
@@ -316,7 +311,6 @@ it("冲突读取失败可以留在窗口中重试，不提交旧内容", async (
 it("为已有远程单独设置推送地址", async () => {
   const execute = setup();
   fireEvent.click(screen.getByText("远程仓库"));
-  fireEvent.click(screen.getByText("信任此项目并继续"));
   fireEvent.click(await screen.findByText("origin"));
   fireEvent.change(screen.getByLabelText("HTTPS / SSH 地址"), {
     target: { value: "ssh://git@example.org/fork" },
@@ -332,7 +326,34 @@ it("为已有远程单独设置推送地址", async () => {
 });
 
 import { formatRemoteProjectPath } from "../../../../src/shared/panelPaths.ts";
-it("SSH 仅展示支持的操作，信任并确认后才切换", async () => {
+it("SSH 获取面板默认勾选自动获取，允许手动关闭", () => {
+  const project = formatRemoteProjectPath("ssh1", "/repo");
+  const setAutoFetch = vi.fn();
+  render(
+    <GitActions
+      project={project}
+      busy={() => false}
+      data={{ repoRoot: project, branch: "main", changes: [], watchPaths: [] }}
+      query={{
+        execute: vi.fn(),
+        setAutoFetch,
+        autoFetch: () => true,
+        refresh: () => Promise.resolve(),
+        subscribe: () => () => {},
+        invalidate: () => {},
+        getSnapshot: () => ({ loading: false }),
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByText("获取"));
+  const toggle = screen.getByRole("checkbox", { name: /每 10 分钟自动获取/ });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  expect(toggle).not.toBeChecked();
+  expect(setAutoFetch).toHaveBeenCalledWith(false);
+});
+
+it("SSH 仅展示支持的操作，确认目标后才切换", async () => {
   const execute = vi
     .fn()
     .mockResolvedValue({ text: "ok", head: "", remoteOid: "", token: "" });
@@ -353,7 +374,6 @@ it("SSH 仅展示支持的操作，信任并确认后才切换", async () => {
   );
   expect(screen.queryByText("提交")).toBeNull();
   fireEvent.click(screen.getByText("分支管理"));
-  fireEvent.click(screen.getByText("信任此项目并继续"));
   fireEvent.change(screen.getByLabelText("目标分支"), {
     target: { value: "topic" },
   });
@@ -384,7 +404,6 @@ it("SSH 只允许快进拉取和预览后普通推送", async () => {
       data={{ repoRoot: path, branch: "main", changes: [], watchPaths: [] }}
       query={{
         execute,
-        isTrusted: () => true,
         refresh: () => Promise.resolve(),
         subscribe: () => () => {},
         invalidate: () => {},
@@ -412,7 +431,6 @@ it("SSH 只允许快进拉取和预览后普通推送", async () => {
 it("分别查看 Fetch、Push 地址和测试连接，删除需确认", async () => {
   const execute = setup();
   fireEvent.click(screen.getByText("远程仓库"));
-  fireEvent.click(screen.getByText("信任此项目并继续"));
   fireEvent.click(await screen.findByText("origin"));
   execute.mockResolvedValue({
     text: "https://example.org/a",
@@ -449,7 +467,7 @@ it("分别查看 Fetch、Push 地址和测试连接，删除需确认", async ()
 it("主动生成只发送勾选行，改选后标记过期", async () => {
   const assist = vi.fn(() => Promise.resolve("fix: 删除旧值"));
   setup(assist);
-  for (const name of ["提交", "信任此项目并继续", "M · a.ts", "预览所选变更"])
+  for (const name of ["提交", "M · a.ts", "预览所选变更"])
     fireEvent.click(screen.getByText(name));
   fireEvent.click(await screen.findByText("+new"));
   expect(assist).not.toHaveBeenCalled();
@@ -485,7 +503,6 @@ it("冲突建议可拒绝，整文件接受后可撤销", async () => {
   );
   const query = {
     execute,
-    isTrusted: () => true,
     getSnapshot: () => ({ loading: false }),
     invalidate: vi.fn(),
     refresh: () => Promise.resolve(),
@@ -530,7 +547,7 @@ it("冲突建议可拒绝，整文件接受后可撤销", async () => {
 
 it("悬浮菜单重命名保留所选分支，需用户填写名称",async()=>{
  const execute=vi.fn()
- render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,isTrusted:()=>true,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} request={{revision:1,source:"branch",intent:{mode:"rename",branch:"topic"}}}/>)
+ render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} request={{revision:1,source:"branch",intent:{mode:"rename",branch:"topic"}}}/>)
  await screen.findByText("重命名 · topic")
  expect(execute).not.toHaveBeenCalled()
 })
@@ -538,7 +555,7 @@ it("悬浮菜单重命名保留所选分支，需用户填写名称",async()=>{
 it("从历史检出前明确说明分离 HEAD，取消没有写入",async()=>{
  const execute=vi.fn()
  const target="a".repeat(40)
- render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,isTrusted:()=>true,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} command={{mode:"detach",target}}/>)
+ render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} command={{mode:"detach",target}}/>)
  await screen.findByText(/分离 HEAD/)
  fireEvent.click(screen.getByText("返回"))
  expect(execute).not.toHaveBeenCalled()
@@ -546,7 +563,7 @@ it("从历史检出前明确说明分离 HEAD，取消没有写入",async()=>{
 
 it("文件撤销先展示差异",async()=>{
  const execute=vi.fn().mockResolvedValue({text:"+draft",token:"rev"})
- render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,isTrusted:()=>true,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} request={{revision:1,source:"branch",file:"a.txt",fileAction:"discard"}}/>)
+ render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} request={{revision:1,source:"branch",file:"a.txt",fileAction:"discard"}}/>)
  fireEvent.click(await screen.findByText("预览撤销"))
  await screen.findByText("+draft")
  expect(execute).toHaveBeenCalledTimes(1)
@@ -554,7 +571,7 @@ it("文件撤销先展示差异",async()=>{
 
 it("跨文件按行选择，放大还原保留草稿与每个文件的选择",async()=>{
  const execute=setup(undefined,true)
- for(const text of ["提交","信任此项目并继续","已暂存 · b.ts","M · a.ts","预览所选变更"])fireEvent.click(screen.getByText(text))
+ for(const text of ["提交","已暂存 · b.ts","M · a.ts","预览所选变更"])fireEvent.click(screen.getByText(text))
  fireEvent.change(screen.getByLabelText("提交信息"),{target:{value:"two"}})
  fireEvent.click(await screen.findByText("+newa"))
  fireEvent.click(screen.getByText("-oldb"))
@@ -566,7 +583,7 @@ it("跨文件按行选择，放大还原保留草稿与每个文件的选择",as
 
 it("超过两千行的预览也能跨页选择，保留原始行号",async()=>{
  const execute=setup()
- for(const text of ["提交","信任此项目并继续","M · a.ts"])fireEvent.click(screen.getByText(text))
+ for(const text of ["提交","M · a.ts"])fireEvent.click(screen.getByText(text))
  execute.mockResolvedValueOnce({text:"@@ -1 +1,2101 @@\n-old\n"+Array.from({length:2101},(_,i)=>"+line"+i).join("\n"),head:"abc",token:"long",remoteOid:""})
  fireEvent.change(screen.getByLabelText("提交信息"),{target:{value:"big"}})
  fireEvent.click(screen.getByText("预览所选变更"))
@@ -580,7 +597,6 @@ it("超过两千行的预览也能跨页选择，保留原始行号",async()=>{
 it("获取认证失败后可检查远程配置，只有显式重试才会再次获取",async()=>{
  const execute=setup()
  fireEvent.click(screen.getByText("获取"))
- fireEvent.click(screen.getByText("信任此项目并继续"))
  await screen.findByText("获取远程更新")
  await waitFor(()=>expect(execute).toHaveBeenCalledWith({kind:"remotes"}))
  execute.mockRejectedValueOnce(new Error("Authentication failed"))
@@ -605,7 +621,7 @@ it("删除分支先显示影响，再用预览令牌确认", async()=>{
 
 it("提交中取消在安全点停止，不进入推送也不回滚提交",async()=>{
  const execute=setup()
- for(const name of ["提交","信任此项目并继续","M · a.ts"])fireEvent.click(screen.getByText(name))
+ for(const name of ["提交","M · a.ts"])fireEvent.click(screen.getByText(name))
  fireEvent.change(screen.getByLabelText("提交信息"),{target:{value:"keep"}})
  fireEvent.click(screen.getByText("预览所选变更"))
  await screen.findByText("+new")
@@ -623,7 +639,7 @@ it("提交中取消在安全点停止，不进入推送也不回滚提交",async
 it("获取错误详情可从通知重试，已关闭面板的旧通知不会发起请求",async()=>{
  const notify=vi.fn()
  const execute=setup(undefined,false,notify)
- for(const name of ["获取","信任此项目并继续"])fireEvent.click(screen.getByText(name))
+ for(const name of ["获取"])fireEvent.click(screen.getByText(name))
  await screen.findByText("获取远程更新")
  execute.mockRejectedValueOnce(new Error("network failed"))
  fireEvent.click(screen.getByText("获取远程更新"))
@@ -638,7 +654,7 @@ it("获取错误详情可从通知重试，已关闭面板的旧通知不会发�
 it("同一错误出现两次时，旧错误详情的重试不能触发新请求",async()=>{
  const notify=vi.fn()
  const execute=setup(undefined,false,notify)
- for(const name of ["获取","信任此项目并继续"])fireEvent.click(screen.getByText(name))
+ for(const name of ["获取"])fireEvent.click(screen.getByText(name))
  await screen.findByText("获取远程更新")
  for(let i=0;i<2;i++){
  execute.mockRejectedValueOnce(new Error("network failed"))

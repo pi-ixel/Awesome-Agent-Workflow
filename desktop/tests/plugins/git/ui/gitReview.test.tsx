@@ -505,7 +505,6 @@ it("从提交右键拣选需要确认目标，写入后可以查看操作日志"
   );
   await user.click(await screen.findByLabelText("更多提交操作"));
   await user.click(await screen.findByText("拣选到当前分支"));
-  await user.click(await screen.findByText("信任此项目并继续"));
   expect(execute).not.toHaveBeenCalled();
   await user.click(await screen.findByText("确认执行"));
   await waitFor(() =>
@@ -530,7 +529,6 @@ it("搁置独立页签按需读取搁置记录", async () => {
   render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
   const tabs = await screen.findByLabelText("Git 工作区");
   await user.click(within(tabs).getByText("搁置"));
-  await user.click(await screen.findByText("信任此项目并继续"));
   await screen.findByText("note");
   expect(screen.queryByLabelText("Git 文件导航")).toBeNull();
 });
@@ -630,7 +628,9 @@ it("图片对比显示两个版本", async () => {
     afterImage: "data:image/png;base64,BBBB",
   });
   render(<GitPanel git={fixture.git} project="D:/repo" />);
-  await screen.findByLabelText("变更与提交");
+  await userEvent.click(
+    await screen.findByRole("button", { name: "展开 src/a.txt" }),
+  );
   expect(await screen.findByAltText("修改前")).toHaveAttribute(
     "src",
     "data:image/png;base64,AAAA",
@@ -655,7 +655,7 @@ it("触屏分支页可直接打开分支操作", async () => {
   );
   await userEvent.click(await screen.findByLabelText("分支操作 topic"));
   await userEvent.click(screen.getByText("重命名"));
-  await screen.findByText("信任此项目并继续");
+  expect(await screen.findByLabelText("新分支名称")).toBeVisible();
 });
 
 it("分块原始补丁按需读取并可返回上一块", async () => {
@@ -673,7 +673,9 @@ it("分块原始补丁按需读取并可返回上一块", async () => {
       ),
     );
   render(<GitPanel git={fixture.git} project="D:/repo" />);
-  await screen.findByLabelText("变更与提交");
+  await userEvent.click(
+    await screen.findByRole("button", { name: "展开 src/a.txt" }),
+  );
   await screen.findByText("前半行");
   expect(read).toHaveBeenCalledOnce();
   await userEvent.click(screen.getByText("下一块"));
@@ -693,14 +695,100 @@ it("跨块期间内容变化，提示旧块过期并从最新首块恢复", asyn
     .mockRejectedValueOnce(new Error("差异已变化"))
     .mockResolvedValue(diff("最新内容"));
   render(<GitPanel git={fixture.git} project="D:/repo" />);
-  await screen.findByLabelText("变更与提交");
+  await userEvent.click(
+    await screen.findByRole("button", { name: "展开 src/a.txt" }),
+  );
   await userEvent.click(await screen.findByText("下一块"));
   await userEvent.click(await screen.findByText("重新读取首块"));
   await screen.findAllByText("最新内容");
   expect(screen.queryByText("下一块")).toBeNull();
 });
 
-it("变更默认只浏览首个差异，选择文件独立于勾选，切换页签保留草稿", async () => {
+it("拉取仅在成功读取空列表后显示未配置，等待时不误报", async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.spyOn(panelService, "gitAction").mockImplementation(async () => {
+    await pending;
+    return { text: "", head: "", token: "", remoteOid: "" };
+  });
+  render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
+  await userEvent.click(await screen.findByRole("button", { name: "更多" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "拉取" }));
+  expect(await screen.findByText("正在读取远程仓库…")).toBeVisible();
+  expect(screen.queryByText("未配置远程仓库")).toBeNull();
+  finish();
+  expect(await screen.findByText("未配置远程仓库")).toBeVisible();
+  expect(screen.getByRole("button", { name: "拉取更新" })).toBeDisabled();
+});
+
+it("首次打开拉取直接读取远程，读取失败可重试且不会误报空仓库", async () => {
+  const user = userEvent.setup();
+  const action = vi
+    .spyOn(panelService, "gitAction")
+    .mockRejectedValueOnce(new Error("读取配置出错"))
+    .mockResolvedValue({
+      text: "origin\n",
+      head: "",
+      token: "",
+      remoteOid: "",
+    });
+  render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
+  await user.click(await screen.findByRole("button", { name: "更多" }));
+  await user.click(await screen.findByRole("menuitem", { name: "拉取" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("读取配置出错");
+  expect(screen.queryByText("未配置远程仓库")).toBeNull();
+  expect(screen.getByRole("button", { name: "拉取更新" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "重试读取远程" }));
+  await screen.findByText("origin");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/请先信任此项目/)).toBeNull();
+  expect(screen.getByRole("button", { name: "拉取更新" })).toBeEnabled();
+  expect(action.mock.calls.map(([, a]) => a.kind)).toEqual([
+    "remotes",
+    "remotes",
+  ]);
+});
+
+it("刷新时保留原差异的行选择列和变更块，读取完成后恢复交互", async () => {
+  const user = userEvent.setup();
+  vi.mocked(panelService.gitStatus).mockImplementation(() =>
+    Promise.resolve({ ...snapshot, changes: [a] }),
+  );
+  render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
+  await user.click(
+    await screen.findByRole("button", { name: "展开 src/a.txt" }),
+  );
+  const line = await screen.findByRole("checkbox", { name: "选择新增行 1" });
+  const block = screen.getByRole("checkbox", { name: "选择变更块 1" });
+  let finish!: (value: GitDiff) => void;
+  const refreshed = new Promise<GitDiff>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(panelService.gitDiff).mockReturnValueOnce(refreshed);
+  await act(async () => {
+    await fixture.git.query("D:/repo").refresh();
+  });
+  await waitFor(() => expect(panelService.gitDiff).toHaveBeenCalledTimes(2));
+  expect(line).toBeInTheDocument();
+  expect(block).toBeInTheDocument();
+  expect(line).toBeDisabled();
+  expect(block).toBeDisabled();
+  await act(async () => {
+    finish(diff("new version"));
+    await refreshed;
+  });
+  await screen.findByText("new version");
+  expect(line).toBeEnabled();
+  expect(block).toBeEnabled();
+  await user.click(screen.getByText("分支", { exact: true }));
+  await user.click(screen.getByText("变更", { exact: true }));
+  expect(screen.getByRole("button", { name: "展开 src/a.txt" })).toBeVisible();
+  expect(panelService.gitDiff).toHaveBeenCalledTimes(2);
+});
+
+it("变更默认全部收起且不获取差异，选择文件独立于勾选，切换页签保留草稿", async () => {
   const user = userEvent.setup();
   const action = vi.spyOn(panelService, "gitAction").mockResolvedValue({
     text: "@@ -1 +1 @@\n-old\n+new",
@@ -710,9 +798,16 @@ it("变更默认只浏览首个差异，选择文件独立于勾选，切换页�
   });
   render(<GitPanel project="D:/repo" git={fixture.git} />);
   const rail = await screen.findByLabelText("变更与提交");
-  await screen.findByText("target A");
-  expect(panelService.gitDiff).toHaveBeenCalledTimes(1);
-  await user.click(within(rail).getByRole("button", { name: /查看 未跟踪/ }));
+  expect(
+    screen
+      .getByLabelText("Git 变更文件列表")
+      .querySelector('[aria-expanded="true"]'),
+  ).toBeNull();
+  expect(panelService.gitDiff).not.toHaveBeenCalled();
+  await user.click(
+    within(rail).getByRole("button", { name: "Unversioned Files" }),
+  );
+  await user.click(within(rail).getByRole("button", { name: "定位 b.txt" }));
   await screen.findByText("target B");
   expect(
     within(rail)
@@ -720,11 +815,13 @@ it("变更默认只浏览首个差异，选择文件独立于勾选，切换页�
       .every((el) => !(el as HTMLInputElement).checked),
   ).toBe(true);
   expect(action).not.toHaveBeenCalled();
-  await user.click(screen.getByText("信任此项目并继续"));
-  await user.click(within(rail).getByRole("checkbox", { name: /未跟踪/ }));
+  expect(screen.queryByText("信任此项目并继续")).toBeNull();
+  await user.click(within(rail).getByRole("checkbox", { name: "选择 b.txt" }));
   await user.type(screen.getByLabelText("提交信息"), "保留草稿");
-  await user.click(screen.getByText("预览所选变更"));
-  await screen.findByText(/提交预览 · 1/);
+  expect(screen.queryByText("预览所选变更")).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "提交" })).toBeEnabled(),
+  );
   expect(action).toHaveBeenCalledWith("D:/repo", {
     kind: "preview",
     files: [{ path: b.path, staged: false }],
@@ -732,10 +829,54 @@ it("变更默认只浏览首个差异，选择文件独立于勾选，切换页�
   await user.click(screen.getByText("分支", { exact: true }));
   await user.click(screen.getByText("变更", { exact: true }));
   expect(screen.getByLabelText("提交信息")).toHaveValue("保留草稿");
-  expect(screen.getByRole("button", { name: "提交并推送" })).toBeDisabled();
-  await user.click(screen.getByText("审查", { exact: true }));
+  expect(screen.queryByText("返回提交")).toBeNull();
   expect(await screen.findByLabelText("Git 文件导航")).toBeVisible();
-  expect(screen.queryByLabelText("变更与提交")).toBeNull();
+});
+
+it("同路径的两个版本独立，勾选行联动目录并按实际预览偏移提交", async () => {
+  const user = userEvent.setup();
+  const action = vi.spyOn(panelService, "gitAction").mockResolvedValue({
+    text: "diff --git a/src/a.txt b/src/a.txt\n@@ -1 +1 @@\n-old\n+target A\n",
+    paths: [a.path],
+    token: "ready",
+    head: "head",
+    remoteOid: "",
+  });
+  render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
+  const tree = await screen.findByLabelText("变更与提交");
+  const stagedRow = within(tree).getByRole("checkbox", {
+    name: "选择已暂存 src/a.txt",
+  });
+  expect(
+    within(tree).getByRole("checkbox", { name: "选择 src/a.txt" }),
+  ).toBeDisabled();
+  await user.click(
+    within(tree).getAllByRole("button", { name: "定位 src/a.txt" })[0]!,
+  );
+  const line = await screen.findByRole("checkbox", { name: "选择新增行 1" });
+  await user.click(line);
+  expect(stagedRow).toBePartiallyChecked();
+  const dir = within(tree).getByRole("checkbox", { name: "选择已暂存 src/" });
+  expect(dir).toBePartiallyChecked();
+  await user.click(dir);
+  expect(stagedRow).toBeChecked();
+  await user.click(dir);
+  expect(stagedRow).not.toBeChecked();
+  await user.click(line);
+  await user.type(screen.getByLabelText("提交信息"), "only line");
+  const commit = screen.getByRole("button", { name: "提交" });
+  await waitFor(() => expect(commit).toBeEnabled());
+  await user.click(commit);
+  await waitFor(() =>
+    expect(action).toHaveBeenCalledWith(
+      "D:/repo",
+      expect.objectContaining({
+        kind: "commit",
+        token: "ready",
+        files: [{ path: a.path, staged: true, lines: [3] }],
+      }),
+    ),
+  );
 });
 
 it("远程和搁置先展示记录，编辑与创建表单按需展开，切换页签不带走危险确认", async () => {
@@ -755,7 +896,6 @@ it("远程和搁置先展示记录，编辑与创建表单按需展开，切换�
   );
   render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
   await user.click(await screen.findByText("远程", { exact: true }));
-  await user.click(await screen.findByText("信任此项目并继续"));
   await screen.findByText("git@example.org:team/repo.git");
   expect(screen.queryByLabelText("远程名称")).toBeNull();
   await user.click(screen.getByText("编辑", { exact: true }));

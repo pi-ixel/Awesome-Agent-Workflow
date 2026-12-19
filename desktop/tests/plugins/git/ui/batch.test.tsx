@@ -9,7 +9,6 @@ it("显式选择两个仓库，部分失败后仅重试失败仓库", async () =
     .mockRejectedValueOnce(new Error("连接失败"))
     .mockResolvedValue(ok);
   const query = (path: string) => ({
-    isTrusted: () => true,
     execute: path === "a" ? first : second,
     refresh: async () => {},
     subscribe: () => () => {},
@@ -42,7 +41,6 @@ it("批量推送需要逐仓库预览，再显式确认，忙碌时拒绝切换"
     remoteOid: "old",
   });
   const query = () => ({
-    isTrusted: () => true,
     execute,
     refresh: async () => {},
     subscribe: () => () => {},
@@ -100,7 +98,6 @@ it("远程审查允许用户确认 Fetch，断连后刷新核对且不重试", a
   });
   const off = view.subscribe(() => {});
   await vi.waitFor(() => expect(view.getSnapshot().data?.repoRoot).toBe(path));
-  view.authorize!();
   status.mockClear();
   await expect(
     view.execute!({ kind: "fetch", remote: "origin", prune: false }),
@@ -119,7 +116,6 @@ it("部分预览失败后保留成功令牌，重试后再统一确认", async (
   const a = vi.fn().mockResolvedValue(ok),
     b = vi.fn().mockRejectedValueOnce(new Error("断连")).mockResolvedValue(ok);
   const query = (path: string) => ({
-    isTrusted: () => true,
     execute: path === "left" ? a : b,
     refresh: async () => {},
     subscribe: () => () => {},
@@ -145,13 +141,8 @@ it("部分预览失败后保留成功令牌，重试后再统一确认", async (
   await vi.waitFor(() => expect(a).toHaveBeenCalledTimes(2));
   expect(b).toHaveBeenCalledTimes(3);
 });
-it("批量选择前可单独信任未打开过的仓库", () => {
-  let trusted = false;
+it("批量操作可直接勾选首次打开的仓库", () => {
   const query = () => ({
-    authorize: () => {
-      trusted = true;
-    },
-    isTrusted: () => trusted,
     execute: vi.fn(),
     refresh: () => Promise.resolve(),
     subscribe: () => () => {},
@@ -163,9 +154,10 @@ it("批量选择前可单独信任未打开过的仓库", () => {
   });
   render(<GitBatch paths={["repo"]} query={query} />);
   fireEvent.click(screen.getAllByText("批量操作").at(-1)!);
-  expect(trusted).toBe(false);
-  fireEvent.click(screen.getByText("信任仓库"));
-  expect(trusted).toBe(true);
+  expect(screen.queryByText("信任仓库")).toBeNull();
+  const repo = screen.getByRole("checkbox", { name: "repo" });
+  fireEvent.click(repo);
+  expect(repo).toBeChecked();
 });
 
 it("SSH 断连后不能被后台定时器再次 Fetch", async () => {
@@ -186,7 +178,6 @@ it("SSH 断连后不能被后台定时器再次 Fetch", async () => {
   await vi.waitFor(() => expect(view.getSnapshot().data?.repoRoot).toBe(path));
   vi.useFakeTimers();
   try {
-    view.authorize!();
     await expect(
       view.execute!({ kind: "fetch", remote: "origin", prune: false }),
     ).rejects.toThrow("断连");
@@ -214,7 +205,6 @@ it("批量取消等待在途写入，保留成功并标明未执行仓库", asyn
   );
   const query = (path: string) => ({
     execute,
-    isTrusted: () => true,
     refresh: async () => {},
     invalidate: vi.fn(),
     subscribe: () => () => {},
@@ -243,7 +233,6 @@ it("批量 SSH 写入结果未知时单独标记，不能作为失败项重试",
   const path = formatRemoteProjectPath("ssh1", "/repo");
   const query = () => ({
     execute,
-    isTrusted: () => true,
     refresh: async () => {},
     invalidate: vi.fn(),
     subscribe: () => () => {},
@@ -291,7 +280,6 @@ it("同仓库批量操作期间，其他入口不能重复提交写入，结束�
     await vi.waitFor(() =>
       expect(view.getSnapshot().data?.repoRoot).toBe(path),
     );
-    view.authorize!();
     const fetch = () =>
       view.execute!({ kind: "fetch", remote: "origin", prune: false });
     const first = fetch();
@@ -311,7 +299,6 @@ it("确认 Pull 后预检发现上游变化，不拉取未确认的目标", asyn
   const execute = vi.fn();
   const query = () => ({
     execute,
-    isTrusted: () => true,
     refresh: () => {
       upstream = "team/other";
       return Promise.resolve();
@@ -345,7 +332,6 @@ it("操作记录保留安全的成功摘要，隐藏 URL、授权头和带引号
  const off=view.subscribe(()=>{})
  try{
  await vi.waitFor(()=>expect(view.getSnapshot().data?.branch).toBe("main"))
- view.authorize!()
  await view.execute!({kind:"fetch",remote:"origin",prune:false})
  const detail=view.getSnapshot().log?.[0]?.detail
  expect(detail).toContain("已获取")
@@ -359,7 +345,6 @@ it("日志显示真实退出码、脱敏命令，未确认写入不伪造状态"
  const off=view.subscribe(()=>{})
  try{
  await vi.waitFor(()=>expect(view.getSnapshot().data?.branch).toBe("main"))
- view.authorize!()
  const fetch=()=>view.execute!({kind:"fetch",remote:"origin",prune:true})
  await expect(fetch()).rejects.toThrow("128")
  expect(view.getSnapshot().log?.[0]).toMatchObject({command:"git fetch --prune origin",exitCode:128})
@@ -375,7 +360,6 @@ it("保留原生命令退出码和耗时，过滤诊断信息",async()=>{
  const off=view.subscribe(()=>{})
  try{
  await vi.waitFor(()=>expect(view.getSnapshot().data?.branch).toBe("main"))
- view.authorize!()
  await view.execute!({kind:"push",remote:"origin",branch:"main",force:false,token:"hidden"})
  expect(view.getSnapshot().log?.[0]).toMatchObject({ms:124,exitCode:0})
  expect(view.getSnapshot().log?.[0]?.detail).toContain("诊断输出")

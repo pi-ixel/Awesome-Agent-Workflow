@@ -1,9 +1,5 @@
 import { blameRows } from "./blame.ts";
-import {
-  normalizePath,
-  insidePath,
-  isRemoteProjectPath,
-} from "../../../shared/panelPaths.ts";
+import { normalizePath, insidePath } from "../../../shared/panelPaths.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { GitAction, GitHost, GitReply } from "../../host/types.ts";
 import type { ProjectGitQuery, ProjectGitState } from "../types.ts";
@@ -254,18 +250,17 @@ export function createProjectGitQuery(
     listeners.clear();
     stop();
   }
-  let trustedRoot: string | null | undefined;
-  let enabled = !isRemoteProjectPath(project);
+  let enabled = true;
   let fetching = false;
-  const isTrusted = () => !!trustedRoot && trustedRoot === state.data?.repoRoot;
   const schedule = () => {
     clearInterval(background);
-    if (!started || !isTrusted() || !enabled || !view.execute) return;
+    if (!started || !enabled || !view.execute) return;
     background = setInterval(() => {
       if (
         writing ||
         fetching ||
-        !isTrusted() ||
+        !state.data?.repoRoot ||
+        !!state.error ||
         document.hidden ||
         !view.execute
       )
@@ -281,11 +276,6 @@ export function createProjectGitQuery(
     }, 600_000);
   };
   const view: ProjectGitQuery = {
-    isTrusted,
-    authorize: () => {
-      trustedRoot = state.data?.repoRoot;
-      schedule();
-    },
     autoFetch: () => enabled,
     setAutoFetch: (value) => {
       enabled = value;
@@ -296,8 +286,6 @@ export function createProjectGitQuery(
       (async (action) => {
         if (disposed || lifecycle?.isActive() === false)
           throw new Error("Git service is disposed");
-        if (!isTrusted() && action.kind !== "init")
-          throw new Error("请先信任此项目");
         const write =
           !(action.kind === "delete" && !action.token) &&
           !(action.kind === "reset" && !action.token) &&

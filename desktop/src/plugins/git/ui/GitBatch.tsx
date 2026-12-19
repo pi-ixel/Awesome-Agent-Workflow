@@ -1,14 +1,15 @@
 import { settingsInputClass } from "../../../shared/ui/inputStyles.ts";
-import { useState, useRef, useEffect } from "react";
+import { type ReactNode, useState, useRef, useEffect } from "react";
 import { ActionButton, Checkbox } from "../../../shared/ui/controls.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import type { ProjectGitQuery } from "../types.ts";
 type Props = {
+  trigger?: (open: () => void) => ReactNode;
   paths: readonly string[];
   query: (path: string) => ProjectGitQuery;
   busy?: (path: string) => boolean;
 };
-export function GitBatch({ paths, query, busy }: Props) {
+export function GitBatch({ paths, query, busy, trigger }: Props) {
   const [rows, setRows] = useState<Map<string, ProjectGitQuery>>();
   const [selected, select] = useState<string[]>([]);
   const [results, update] = useState<Record<string, string>>({});
@@ -89,7 +90,6 @@ export function GitBatch({ paths, query, busy }: Props) {
           continue;
         }
         if (mode === "预览") targets.current.set(path, targetKey(q));
-        if (!q.isTrusted?.()) throw new Error("请先在审查中信任此项目");
         const remote = data.upstream?.split("/")[0] || "origin";
         const target =
           data.upstream?.split("/").slice(1).join("/") || data.branch;
@@ -157,15 +157,21 @@ export function GitBatch({ paths, query, busy }: Props) {
   };
   return (
     <>
-      <ActionButton
-        tone="ghost"
-        size="compact"
-        onClick={() =>
-          setRows(new Map(paths.map((path) => [path, query(path)])))
-        }
-      >
-        批量操作
-      </ActionButton>
+      {trigger ? (
+        trigger(() =>
+          setRows(new Map(paths.map((path) => [path, query(path)]))),
+        )
+      ) : (
+        <ActionButton
+          tone="ghost"
+          size="compact"
+          onClick={() =>
+            setRows(new Map(paths.map((path) => [path, query(path)])))
+          }
+        >
+          批量操作
+        </ActionButton>
+      )}
       {rows && (
         <ModalShell label="批量 Git 操作" size="default" onDismiss={close}>
           <div className="flex flex-col gap-3 p-4 text-ui-sm">
@@ -208,18 +214,6 @@ export function GitBatch({ paths, query, busy }: Props) {
                       ? branch.trim()
                       : data?.upstream || "origin/" + (data?.branch || "—")}
                   </span>
-                  {data?.repoRoot && q.authorize && !q.isTrusted?.() && (
-                    <ActionButton
-                      tone="secondary"
-                      size="compact"
-                      onClick={() => {
-                        q.authorize?.();
-                        setRevision((v) => v + 1);
-                      }}
-                    >
-                      信任仓库
-                    </ActionButton>
-                  )}
                   <span className="min-w-0 max-w-[45%] break-all">
                     {results[path]}
                   </span>

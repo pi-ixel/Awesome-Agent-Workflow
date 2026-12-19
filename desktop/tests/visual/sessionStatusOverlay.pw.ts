@@ -682,6 +682,7 @@ for (const scenario of ["changed", "clean"] as const) {
       await expect(entry).toHaveAccessibleName(`变更 ${gitLabel}`);
       await entry.getByText(gitLabel).click();
     }
+    await page.getByRole("button", { name: "文件树", exact: true }).click();
     const review = page.getByLabel("Git 文件导航");
     await expect(
       review.getByRole("button", { name: "Changes", exact: true }),
@@ -768,7 +769,7 @@ test("原生任务胶囊保留计数，任务行无浮层且完成项可展开",
   await expect(card.getByText("梳理范围", { exact: true })).toBeVisible();
 });
 
-test("Git 悬停可跨间隙移入并筛选，Esc 返回仓库行", async ({ page }) => {
+test("Git 悬停仅显示查看全部分支，Esc 返回仓库行，分支在右栏筛选", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 760 });
   await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=clean");
   await page.getByRole("button", { name: /^展开会话状态/ }).click();
@@ -776,18 +777,39 @@ test("Git 悬停可跨间隙移入并筛选，Esc 返回仓库行", async ({ pag
   await entry.hover();
   const menu = page.getByRole("region", { name: "Git 操作" });
   await expect(menu).toBeInViewport();
+  const card=page.getByRole("region",{name:"会话状态",exact:true})
+  const bounds=(await menu.boundingBox())!
+  expect(Math.abs((await card.boundingBox())!.x-bounds.x-bounds.width-8)).toBeLessThan(1)
   await menu.hover();
-  await menu.getByRole("searchbox").fill("demo");
-  await expect(menu.getByText("origin/demo", { exact: true })).toBeVisible();
-  await expect(menu.getByText("main", { exact: true })).toHaveCount(0);
+  await expect(menu.getByRole("searchbox")).toHaveCount(0);
+  await expect(menu.getByText("origin/demo")).toHaveCount(0);
+  await expect(menu.getByRole("button", { name: "查看全部分支" })).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(entry).toBeFocused();
   await entry.press("ArrowDown");
-  await menu.getByRole("button", { name: "分支列表" }).click();
+  await menu.getByRole("button", { name: "查看全部分支" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByText("main", { exact: true })).toBeVisible();
+  await page.getByRole("searchbox", { name: "搜索分支" }).fill("demo");
+  await expect(page.getByText("main", { exact: true })).toHaveCount(0);
   await expect(page.getByText("origin/demo", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "变更", exact: true }).click();
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
   await expect(page.getByLabel("Git 文件导航")).toBeVisible();
+});
+
+test("Git 首次打开拉取弹窗直接显示远程仓库", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=changed&git-actions");
+  await page.getByRole("button", { name: /^展开会话状态/ }).click();
+  await page.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ }).hover();
+  const menu = page.getByRole("region", { name: "Git 操作" });
+  await menu.getByRole("button", { name: "拉取", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("origin", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/信任此项目|未配置远程仓库/)).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "拉取更新" })).toBeEnabled();
 });
 
 test("Git 提交从悬浮菜单进入并按行预览", async ({ page }) => {
@@ -797,12 +819,19 @@ test("Git 提交从悬浮菜单进入并按行预览", async ({ page }) => {
   await page.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ }).hover();
   const menu = page.getByRole("region", { name: "Git 操作" });
   await menu.getByRole("button", { name: "提交", exact: true }).click();
-  await page.getByText("信任此项目并继续").click();
-  await page.getByText(/M · README.md/).click();
-  await page.getByLabel("提交信息").fill("更新文档");
-  await page.getByText("预览所选变更").click();
-  await page.getByText("+new", { exact: true }).click();
-  await expect(page.getByText("提交并推送")).toBeEnabled();
+  const input=page.getByLabel("提交信息")
+  await expect(input).toBeFocused()
+  await input.fill("更新文档")
+  const drawer=page.getByRole("button",{name:"文件与提交"})
+  if(await drawer.isVisible())await page.getByRole("button",{name:"关闭文件树"}).click()
+  await page.getByRole("button", { name: /^展开 .*README\.md$/ }).first().click();
+  const line=page.getByRole("checkbox",{name:"选择新增行 1",exact:true})
+  await line.press("Space")
+  if(await drawer.isVisible())await drawer.click()
+  await expect(page.getByLabel("变更与提交").getByRole("checkbox",{name:/README.md/})).toHaveJSProperty("indeterminate",true)
+  await expect(page.getByRole("button",{name:"提交",exact:true})).toBeEnabled()
+  await page.getByRole("button",{name:"提交选项"}).click()
+  await expect(page.getByRole("menuitem",{name:"提交并推送"})).toBeEnabled()
 });
 
 test("Git 历史从悬浮菜单打开，绘制合并节点并滚动至第 201 条",async({page})=>{
@@ -879,8 +908,8 @@ test("Git 冲突恢复入口和大列表按需展示",async({page})=>{
  const card=page.getByRole("region",{name:"会话状态",exact:true});
  await card.getByText("合并中").click({timeout:3000});
  const start=performance.now();
- await page.getByRole("button",{name:"解决冲突",exact:true}).click();
- await page.getByText("信任此项目并继续").click();
+ await page.getByRole("button",{name:"更多",exact:true}).last().click()
+ await page.getByRole("menuitem",{name:"解决冲突",exact:true}).click();
  const result=page.getByLabel("合并结果");
  await expect(result).toBeVisible();
  console.log("500 conflicts editor ms",performance.now()-start);

@@ -131,7 +131,7 @@ export function WorktreePicker({
   const treeProject = (path: string) =>
     remote ? (projects[path] ?? "") : path;
   const [trees, setTrees] = useState<string[]>([]);
-  async function load(q: ProjectGitQuery, trust = false) {
+  async function load(q: ProjectGitQuery) {
     if (!active) {
       const prefs = q.treeSettings?.();
       setScript(prefs?.script ?? "");
@@ -145,11 +145,6 @@ export function WorktreePicker({
     setError("");
     try {
       if (!q.execute) throw new Error("当前项目不支持工作树");
-      if (!q.isTrusted?.()) {
-        await q.refresh();
-        if (!trust) return;
-        q.authorize?.();
-      }
       const reply = await q.execute({ kind: "worktrees" });
       setProjects(reply.treeProjects ?? {});
       setTrees(reply.text.split("\0\0").filter(Boolean));
@@ -183,7 +178,7 @@ export function WorktreePicker({
           >
             刷新
           </ActionButton>
-          {active?.isTrusted?.() && (
+          {active?.execute && (
             <ActionButton
               size="compact"
               tone="primary"
@@ -228,13 +223,6 @@ export function WorktreePicker({
                 {setup.token ? "授权执行一次" : "重新预览"}
               </ActionButton>
             </div>
-          ) : !active.isTrusted?.() ? (
-            <ActionButton
-              tone="secondary"
-              onClick={() => void load(active, true)}
-            >
-              信任此项目并查看工作树
-            </ActionButton>
           ) : (
             !creating &&
             trees.map((record, index) => {
@@ -362,7 +350,7 @@ export function WorktreePicker({
               );
             })
           )}
-          {(!embedded || creating) && !setup && active.isTrusted?.() && (
+          {(!embedded || creating) && !setup && active.execute && (
             <>
               <label>
                 初始化脚本（可选）

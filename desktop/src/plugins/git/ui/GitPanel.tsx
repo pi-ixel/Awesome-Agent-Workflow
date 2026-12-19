@@ -1,3 +1,6 @@
+import type { ReviewSelection } from "./useReviewCommit.ts";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import type { GitDirectories } from "./GitToolbar.tsx";
 import { useNarrowPanel } from "./useNarrowPanel.ts";
 import { WorktreePicker } from "./WorktreePicker.tsx";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
@@ -7,6 +10,7 @@ import { ActionButton } from "../../../shared/ui/controls.tsx";
 import type { HistoryCommand } from "../types.ts";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import { GitHistory } from "./GitHistory.tsx";
+import { PickFiles, type ReviewControls } from "./GitWorkspace.tsx";
 import { GitActions, type GitAssist } from "./GitActions.tsx";
 import {
   isRemoteProjectPath,
@@ -50,6 +54,8 @@ import {
 } from "../review/review.ts";
 import { createGitDiffCache } from "../diff/diffCache.ts";
 import {
+  Maximize2Icon,
+  XIcon,
   ChevronDownIcon,
   ChevronRightIcon,
 } from "../../../shared/ui/icons.tsx";
@@ -67,6 +73,7 @@ export function GitPanel({
   reveal,
   watchActivity,
   revealRequest,
+  directories,
   projectSelector,
   annotations,
   assist,
@@ -87,6 +94,7 @@ export function GitPanel({
   reveal?: GitRevealCursor;
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   revealRequest?: GitReviewReveal;
+  directories?: GitDirectories;
   projectSelector?: ReactNode;
   annotations?: { project: string; editor: ProjectAnnotationEditor };
 }) {
@@ -102,13 +110,11 @@ export function GitPanel({
       ? r.source
       : "changes";
   const [section, setSection] = useState<Section>(initial(revealRequest));
-  const [reviewing, review] = useState(false);
   const [branchRequest, requestBranch] = useState<GitReviewReveal>();
   const [seen, setSeen] = useState(revealRequest);
   if (seen !== revealRequest) {
     requestBranch(undefined);
     setSeen(revealRequest);
-    review(false);
     setSection(initial(revealRequest));
   }
   const result = useProjectGit(project, git.query, watchActivity);
@@ -123,7 +129,7 @@ export function GitPanel({
     query.execute &&
     (!isRemoteProjectPath(project) || query.history)
   );
-  const workspace = full && section === "changes" && !reviewing;
+  const workspace = full && section === "changes";
   const reviewProps = {
     project,
     git,
@@ -134,7 +140,6 @@ export function GitPanel({
   };
   const tab = useCallback((next: Section) => {
     requestBranch(undefined);
-    review(false);
     setSection(next);
   }, []);
 
@@ -150,175 +155,176 @@ export function GitPanel({
     : undefined;
   return (
     <div className="flex h-full min-h-0 flex-col text-ui-base">
-      {(projectSelector || (query.branches && result.data?.repoRoot)) && (
-        <div className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-line px-2 py-1 [&>*]:shrink-0">
-          {query.branches && (
-            <SegmentedControl
-              groupLabel="Git 工作区"
-              appearance="underline"
-              value={section}
-              onChange={tab}
-              options={[
-                { value: "changes", label: "变更" },
-                ...(query.history
-                  ? [{ value: "history" as const, label: "提交历史" }]
-                  : []),
-                { value: "branches", label: "分支" },
-                ...(full
-                  ? [
-                      { value: "stash" as const, label: "搁置" },
-                      { value: "trees" as const, label: "工作树" },
-                      { value: "remote" as const, label: "远程" },
-                    ]
-                  : []),
-              ]}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {(projectSelector || (query.branches && result.data?.repoRoot)) && (
+          <div className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-line px-2 [&>*]:shrink-0">
+            {query.branches && (
+              <SegmentedControl
+                groupLabel="Git 工作区"
+                appearance="underline"
+                value={section}
+                onChange={tab}
+                options={[
+                  { value: "changes", label: "变更" },
+                  ...(query.history
+                    ? [{ value: "history" as const, label: "提交历史" }]
+                    : []),
+                  { value: "branches", label: "分支" },
+                  ...(full
+                    ? [
+                        { value: "stash" as const, label: "搁置" },
+                        { value: "trees" as const, label: "工作树" },
+                        { value: "remote" as const, label: "远程" },
+                      ]
+                    : []),
+                ]}
+              />
+            )}
+            {!full && projectSelector}
+          </div>
+        )}
+        {result.error && (
+          <p role="alert" className="p-3 text-danger-ink">
+            {result.error}
+          </p>
+        )}
+        {result.watchError && (
+          <p className="p-2 text-warn-ink">{result.watchError}</p>
+        )}
+        {result.data?.statsWarning && (
+          <p role="status" className="p-2 text-ui-sm text-warn-ink">
+            {result.data.statsWarning}
+          </p>
+        )}
+        {query.execute &&
+          result.data &&
+          (root || !isRemoteProjectPath(project) || query.history) && (
+            <GitActions
+              assist={assist}
+              section={full ? section : undefined}
+              navigate={tab}
+              directories={directories}
+              workspace={
+                workspace
+                  ? {
+                      render: (controls) => (
+                        <GitReview
+                          {...reviewProps}
+                          controls={controls}
+                          data={result.data!}
+                        />
+                      ),
+                    }
+                  : undefined
+              }
+              stashTab={section === "stash"}
+              command={command}
+              consumed={send}
+              key={JSON.stringify([project, result.data.repoRoot])}
+              query={query}
+              project={project}
+              data={result.data}
+              request={branchRequest ?? revealRequest}
+              busy={busy}
+              notify={notify}
             />
           )}
-          {full && section === "changes" && (
-            <ActionButton
-              size="compact"
-              className="ml-auto"
-              tone="ghost"
-              onClick={() => review(!reviewing)}
-            >
-              {reviewing ? "返回提交" : "审查"}
-            </ActionButton>
-          )}
-          {!full && projectSelector}
-        </div>
-      )}
-      {result.error && (
-        <p role="alert" className="p-3 text-danger-ink">
-          {result.error}
-        </p>
-      )}
-      {result.watchError && (
-        <p className="p-2 text-warn-ink">{result.watchError}</p>
-      )}
-      {result.data?.statsWarning && (
-        <p role="status" className="p-2 text-ui-sm text-warn-ink">
-          {result.data.statsWarning}
-        </p>
-      )}
-      {query.execute &&
-        result.data &&
-        (root || !isRemoteProjectPath(project) || query.history) && (
-          <GitActions
-            assist={assist}
-            section={full ? section : undefined}
-            navigate={tab}
-            projectSelector={projectSelector}
-            workspace={
-              workspace
-                ? {
-                    refresh: result.refresh,
-                    untracked: revealRequest?.source === "untracked",
-                    render: (change) => (
-                      <GitReview
-                        {...reviewProps}
-                        single={change}
-                        data={result.data!}
-                      />
-                    ),
-                  }
+        {full && section === "trees" ? (
+          <WorktreePicker
+            key={project}
+            embedded
+            query={() => query}
+            remote={isRemoteProjectPath(project)}
+            sessions={catalog}
+            busy={(path) =>
+              !path ||
+              !busy ||
+              busy(path) ||
+              Object.keys(catalog ?? {}).some(
+                (p) =>
+                  pathKey(projectFolderPath(p)) === pathKey(path) && busy(p),
+              )
+            }
+            open={(path) => void sessions?.startNewSession(path)}
+          />
+        ) : workspace ||
+          (full &&
+            (section === "stash" || section === "remote")) ? null : section ===
+            "history" &&
+          root &&
+          query.history ? (
+          <GitHistory
+            onCommand={query.execute ? send : undefined}
+            key={JSON.stringify([project, revealRequest?.revision])}
+            file={historyFile}
+            blame={revealRequest?.blame}
+            commit={revealRequest?.hash}
+            query={query}
+            revision={result.data}
+          />
+        ) : section === "branches" &&
+          query.branches &&
+          result.data?.repoRoot ? (
+          <BranchList
+            key={project}
+            query={query}
+            revision={result.data}
+            onBranch={
+              query.execute && (!isRemoteProjectPath(project) || query.history)
+                ? (intent) =>
+                    requestBranch((prev) => ({
+                      revision: (prev?.revision ?? 0) - 1,
+                      source: "branch",
+                      intent,
+                    }))
                 : undefined
             }
-            stashTab={section === "stash"}
-            command={command}
-            consumed={send}
-            key={JSON.stringify([project, result.data.repoRoot])}
-            query={query}
-            project={project}
-            data={result.data}
-            request={branchRequest ?? revealRequest}
-            busy={busy}
-            notify={notify}
           />
-        )}
-      {full && section === "trees" ? (
-        <WorktreePicker
-          key={project}
-          embedded
-          query={() => query}
-          remote={isRemoteProjectPath(project)}
-          sessions={catalog}
-          busy={(path) =>
-            !path ||
-            !busy ||
-            busy(path) ||
-            Object.keys(catalog ?? {}).some(
-              (p) => pathKey(projectFolderPath(p)) === pathKey(path) && busy(p),
-            )
-          }
-          open={(path) => void sessions?.startNewSession(path)}
-        />
-      ) : workspace ||
-        (full &&
-          (section === "stash" || section === "remote")) ? null : section ===
-          "history" &&
-        root &&
-        query.history ? (
-        <GitHistory
-          onCommand={query.execute ? send : undefined}
-          key={JSON.stringify([project, revealRequest?.revision])}
-          file={historyFile}
-          blame={revealRequest?.blame}
-          commit={revealRequest?.hash}
-          query={query}
-          revision={result.data}
-        />
-      ) : section === "branches" && query.branches && result.data?.repoRoot ? (
-        <BranchList
-          key={project}
-          query={query}
-          revision={result.data}
-          onBranch={
-            query.execute && (!isRemoteProjectPath(project) || query.history)
-              ? (intent) =>
-                  requestBranch((prev) => ({
-                    revision: (prev?.revision ?? 0) - 1,
-                    source: "branch",
-                    intent,
-                  }))
-              : undefined
-          }
-        />
-      ) : result.data ? (
-        <GitReview {...reviewProps} data={result.data} />
-      ) : (
-        <div className="p-3">
-          <RefreshButton key={project} onRefresh={result.refresh} />
-          {result.loading && !result.data && (
-            <p className="py-2">正在读取 Git 状态…</p>
-          )}
-        </div>
-      )}
-      {!!result.log?.length && (
-        <Disclosure summary="操作日志">
-          <div className="max-h-32 overflow-auto p-2 text-ui-sm">
-            {result.log.map((item, i) => (
-              <p
-                key={i}
-                className={item.ok ? "text-ink-faint" : "text-danger-ink"}
-              >
-                {item.command} ·{" "}
-                {item.ok
-                  ? "成功"
-                  : item.detail.includes("结果未知")
-                    ? "待核对"
-                    : "失败"}{" "}
-                · {item.ms} ms · 退出码 {item.exitCode ?? "—"} · {item.detail}
-              </p>
-            ))}
+        ) : result.data ? (
+          <GitReview {...reviewProps} data={result.data} />
+        ) : (
+          <div className="p-3">
+            <RefreshButton key={project} onRefresh={result.refresh} />
+            {result.loading && !result.data && (
+              <p className="py-2">正在读取 Git 状态…</p>
+            )}
           </div>
-        </Disclosure>
+        )}
+      </div>
+      {(full || !!result.log?.length) && (
+        <div className="shrink-0 border-t border-line bg-base px-2 py-1">
+          <Disclosure summary="操作日志">
+            <div className="max-h-32 overflow-auto p-2 text-ui-sm">
+              {!result.log?.length && (
+                <p className="text-ink-faint">暂无操作记录</p>
+              )}
+              {result.log?.map((item, i) => (
+                <p
+                  key={i}
+                  className={item.ok ? "text-ink-faint" : "text-danger-ink"}
+                >
+                  {item.command} ·{" "}
+                  {item.ok
+                    ? "成功"
+                    : item.detail.includes("结果未知")
+                      ? "待核对"
+                      : "失败"}{" "}
+                  · {item.ms} ms · 退出码 {item.exitCode ?? "—"} · {item.detail}
+                </p>
+              ))}
+            </div>
+          </Disclosure>
+        </div>
       )}
     </div>
   );
 }
 
+// 箭头和复选框随界面字号缩放，文字起点始终给两个图标及点击间距留位。
+const treeTextInset = "pl-[calc(var(--ui-icon-unit)*26+10px)]!";
+
 function GitReview({
-  single,
+  controls,
   project,
   data,
   git,
@@ -328,7 +334,7 @@ function GitReview({
   annotations,
 }: {
   project: string;
-  single?: GitChange;
+  controls?: ReviewControls;
   data: GitSnapshot;
   git: GitService;
   revealCursor: GitRevealCursor;
@@ -338,6 +344,7 @@ function GitReview({
 }) {
   const [seenReveal, setSeenReveal] = useState(reveal);
   const [groups, setGroups] = useState({
+    staged: true,
     changes: true,
     untracked: reveal?.source === "untracked",
   });
@@ -355,8 +362,12 @@ function GitReview({
     new Set(),
   );
   const treeRef = useRef<HTMLElement>(null);
-  const { ref: railLayout, narrow } = useNarrowPanel(single ? 0 : 680);
-  const [drawer, toggle] = useState(false);
+  const { ref: railLayout, narrow: measured } = useNarrowPanel(680);
+  const [openTree, showTree] = useState(false);
+  const narrow = controls?.narrow ?? measured,
+    drawer = controls?.drawer ?? openTree,
+    toggle = controls?.toggle ?? showTree;
+  const selection = controls?.selection;
   const pendingLocation = useRef<string | null>(null);
   if (seenReveal !== reveal) {
     setSeenReveal(reveal);
@@ -385,25 +396,18 @@ function GitReview({
         ?.scrollIntoView?.({ block: "nearest" });
     }
   }, [reveal, revealCursor]);
-  // diff 默认收起（模型反馈）：expandedKey 指向谁就展开谁，其余一律收起
-  const [opened, setExpanded] = useState<string | null>(null);
-  const expanded = single ? changeKey(single) : opened;
+  const [expandedKey, setExpanded] = useState<string | null>(null);
   const [, setNavigation] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tracked = useMemo(() => reviewChanges(data, "changes"), [data]);
   const untracked = useMemo(() => reviewChanges(data, "untracked"), [data]);
   // 目录折叠只影响导航；正文保留当前阅读位置，未跟踪文件点击后才加入。
   const changes = useMemo(
-    () =>
-      single
-        ? [single]
-        : [
-            ...tracked,
-            ...untracked.filter((change) =>
-              openedUntracked.has(changeKey(change)),
-            ),
-          ],
-    [tracked, untracked, openedUntracked, single],
+    () => [
+      ...tracked,
+      ...untracked.filter((change) => openedUntracked.has(changeKey(change))),
+    ],
+    [tracked, untracked, openedUntracked],
   );
   const [cacheState, setCacheState] = useState(() => ({
     data,
@@ -435,10 +439,10 @@ function GitReview({
   useEffect(() => cache.retain(), [cache]);
   useEffect(() => {
     const selected =
-      expanded && changes.find((change) => changeKey(change) === expanded);
+      expandedKey &&
+      changes.find((change) => changeKey(change) === expandedKey);
     cache.request(selected ? [selected] : []);
-  }, [cache, changes, expanded]);
-  const expandedKey = expanded;
+  }, [cache, changes, expandedKey]);
   // TanStack Virtual 自行维护测量状态，此组件不依赖 React Compiler 自动记忆化。
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
@@ -482,23 +486,23 @@ function GitReview({
       : "";
     return (
       <div data-review-index={index}>
-        {single ? (
-          <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-base px-3 py-2 text-ui-sm">
-            <span
-              className="min-w-0 flex-1 truncate font-medium"
-              data-hint={single.path}
-            >
-              {single.path}
-            </span>
-            <GitLineStats changes={[single]} />
-          </div>
-        ) : (
+        <div
+          className={`sticky top-0 z-10 flex items-center gap-1 px-2 ${isOpen ? "bg-surface-hover" : "bg-base"}`}
+        >
+          {selection && (
+            <PickFiles
+              inline
+              selection={selection}
+              files={[change]}
+              name={"选择差异 " + key}
+            />
+          )}
           <NavigationRow
             layout="compound"
             aria-expanded={isOpen}
             aria-label={`${isOpen ? "收起" : "展开"} ${change.path}`}
             data-hint={`${change.oldPath ? `${change.oldPath} → ` : ""}${change.path} · ${change.status}`}
-            className={`sticky top-0 z-10 min-h-8 w-full items-center gap-3 rounded-flat! px-3 text-ui-base hover:bg-surface-hover ${isOpen ? "bg-surface-hover" : "bg-base"}`}
+            className={`min-h-8 min-w-0 flex-1 items-center gap-2 rounded-flat! px-1 text-ui-base hover:bg-surface-hover ${isOpen ? "bg-surface-hover" : "bg-base"}`}
             onClick={() => {
               setExpanded(isOpen ? null : key);
             }}
@@ -512,6 +516,7 @@ function GitReview({
                 }
               >
                 {name}
+                {selection && change.source === "staged" ? " · 已暂存" : ""}
                 {change.source === "conflict" ? " · 冲突" : ""}
               </span>
               <span className="ml-2 text-ink-subtlest">{directory}</span>
@@ -521,9 +526,14 @@ function GitReview({
               className={`ui-icon-16 shrink-0 text-ink-soft transition-transform ${isOpen ? "rotate-180" : ""}`}
             />
           </NavigationRow>
-        )}
+        </div>
         {isOpen && (
           <div className="border-b border-line">
+            {selection?.block(change) && (
+              <p className="bg-surface px-3 py-1 text-ui-sm text-ink-mute">
+                {selection.block(change)}
+              </p>
+            )}
             {(!entry || (entry.loading && !entry.model)) && (
               <p className="p-3 text-ink-soft">正在读取差异…</p>
             )}
@@ -605,6 +615,21 @@ function GitReview({
                   responsive
                   key={key}
                   model={entry.model}
+                  pick={
+                    selection &&
+                    !selection.block(change) &&
+                    change.source !== "untracked" &&
+                    entry.data &&
+                    !entry.data.notice
+                      ? {
+                          file: change,
+                          selection,
+                          patch: entry.data.patch,
+                          // 缓存保留上一版差异时也保留勾选栏，等新内容验证后再允许选择。
+                          stale: entry.loading || !!entry.error,
+                        }
+                      : undefined
+                  }
                   annotations={
                     annotations && data.repoRoot && entry.data
                       ? {
@@ -632,7 +657,7 @@ function GitReview({
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {narrow && (
+      {!controls && narrow && (
         <div className="flex border-b border-line p-1">
           <ActionButton
             size="compact"
@@ -653,7 +678,7 @@ function GitReview({
       >
         <div
           ref={scrollRef}
-          className="min-h-0 min-w-0 flex-1 overflow-auto"
+          className="min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
           aria-label="Git 变更文件列表"
         >
           {!data.repoRoot ? (
@@ -685,7 +710,7 @@ function GitReview({
             ))
           )}
         </div>
-        {!single && !narrow && (
+        {!narrow && (
           <ColumnResizer
             cssVarName="--git-review-rail-w"
             rootRef={railLayout}
@@ -697,85 +722,160 @@ function GitReview({
             label="调整差异视图与工作区更改栏"
           />
         )}
-        {!single && (!narrow || drawer) && (
+        {controls && narrow && drawer && (
+          <div
+            className="absolute inset-0 z-10 bg-scrim"
+            onClick={() => toggle(false)}
+          />
+        )}
+        {(!narrow || drawer) && (
           <aside
             ref={treeRef}
             aria-label="Git 文件导航"
             className={
-              "max-w-full shrink-0 overflow-auto border-l border-line bg-base p-2 " +
+              "flex min-h-0 max-w-full shrink-0 flex-col border-l border-line bg-base " +
               (narrow ? "absolute inset-y-0 right-0 z-20 shadow-floating" : "")
             }
-            style={{ width: "var(--git-review-rail-w, 256px)" }}
+            style={{
+              width: narrow
+                ? "min(95%, 340px)"
+                : "min(48%, var(--git-review-rail-w, 300px))",
+            }}
           >
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-ink-faint">工作区更改</span>
-              <div className="flex items-center gap-0.5">
-                <RefreshButton key={project} onRefresh={onRefresh} />
+            <div
+              className="flex min-h-0 flex-1 flex-col p-2"
+              aria-label={selection ? "变更与提交" : undefined}
+            >
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-ink-faint">工作区更改</span>
+                <div className="flex items-center gap-0.5">
+                  {controls?.zoom && (
+                    <IconButton
+                      appearance="toolbar"
+                      iconSize="compact"
+                      aria-label="放大变更"
+                      onClick={controls.zoom}
+                    >
+                      <Maximize2Icon className="ui-icon-14" />
+                    </IconButton>
+                  )}
+                  {controls && narrow && (
+                    <IconButton
+                      appearance="toolbar"
+                      iconSize="compact"
+                      aria-label="关闭文件树"
+                      onClick={() => toggle(false)}
+                    >
+                      <XIcon className="ui-icon-14" />
+                    </IconButton>
+                  )}
+                  <RefreshButton key={project} onRefresh={onRefresh} />
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto">
+                {(["staged", "changes", "untracked"] as const).map((group) => {
+                  const all =
+                    group === "untracked"
+                      ? untracked
+                      : tracked.filter((c) =>
+                          group === "staged"
+                            ? c.source === "staged"
+                            : c.source !== "staged",
+                        );
+                  if (!all.length && (group === "staged" || controls))
+                    return null;
+                  const isOpen = groups[group];
+                  const label =
+                    group === "staged"
+                      ? "Staged"
+                      : group === "changes"
+                        ? "Changes"
+                        : "Unversioned Files";
+                  return (
+                    <section
+                      key={group}
+                      data-git-group={group}
+                      className="mb-1"
+                    >
+                      <div className="relative flex items-center">
+                        {selection && (
+                          <PickFiles
+                            selection={selection}
+                            files={all}
+                            name={"选择 " + label}
+                          />
+                        )}
+                        <NavigationRow
+                          layout="tree"
+                          aria-label={label}
+                          aria-expanded={isOpen}
+                          className={[
+                            "relative flex-wrap",
+                            selection && treeTextInset,
+                            group === "untracked" && "text-danger-ink",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                          onClick={() =>
+                            setGroups((old) => ({
+                              ...old,
+                              [group]: !old[group],
+                            }))
+                          }
+                        >
+                          <ChevronRightIcon
+                            aria-hidden="true"
+                            className={`ui-icon-12 ${treeChevronClass} ${selection ? "absolute left-0 text-ink-faint" : ""} ${isOpen ? "rotate-90" : ""}`}
+                          />
+                          <span>{label}</span>
+                          <span>
+                            ({new Set(all.map((change) => change.path)).size})
+                          </span>
+                          {group !== "untracked" && (
+                            <span className="ml-auto">
+                              <GitLineStats changes={all} />
+                            </span>
+                          )}
+                        </NavigationRow>
+                      </div>
+                      <TreeBranch open={isOpen}>
+                        <GitFileTree
+                          key={`${group}-${group === revealedGroup ? revealWave : 0}`}
+                          initiallyExpanded={
+                            !!controls ||
+                            (group === revealedGroup && revealWave > 0)
+                          }
+                          selection={selection}
+                          changes={all}
+                          selectedPath={
+                            all.find(
+                              (change) => changeKey(change) === expandedKey,
+                            )?.path
+                          }
+                          isUntracked={group === "untracked"}
+                          onSelect={(path) => {
+                            const change = all.find(
+                              (item) => item.path === path,
+                            );
+                            if (!change) return;
+                            const key = changeKey(change);
+                            if (group === "untracked")
+                              setOpenedUntracked(
+                                (old) => new Set([...old, key]),
+                              );
+                            toggle(false);
+                            setExpanded(key);
+                            pendingLocation.current = key;
+                            setNavigation((old) => old + 1);
+                          }}
+                        />
+                      </TreeBranch>
+                    </section>
+                  );
+                })}
               </div>
             </div>
-            {(["changes", "untracked"] as const).map((group) => {
-              const all = group === "changes" ? tracked : untracked;
-              const isOpen = groups[group];
-              const label =
-                group === "changes" ? "Changes" : "Unversioned Files";
-              return (
-                <section key={group} data-git-group={group} className="mb-3">
-                  <NavigationRow
-                    layout="tree"
-                    aria-label={label}
-                    aria-expanded={isOpen}
-                    className={
-                      group === "untracked"
-                        ? "flex-wrap text-danger-ink"
-                        : "flex-wrap"
-                    }
-                    onClick={() =>
-                      setGroups((old) => ({ ...old, [group]: !old[group] }))
-                    }
-                  >
-                    <ChevronRightIcon
-                      aria-hidden="true"
-                      className={`ui-icon-12 ${treeChevronClass} ${isOpen ? "rotate-90" : ""}`}
-                    />
-                    <span>{label}</span>
-                    <span>
-                      ({new Set(all.map((change) => change.path)).size})
-                    </span>
-                    {group === "changes" && (
-                      <span className="ml-auto">
-                        <GitLineStats changes={all} />
-                      </span>
-                    )}
-                  </NavigationRow>
-                  <TreeBranch open={isOpen}>
-                    <GitFileTree
-                      key={`${group}-${group === revealedGroup ? revealWave : 0}`}
-                      initiallyExpanded={
-                        group === revealedGroup && revealWave > 0
-                      }
-                      changes={all}
-                      selectedPath={
-                        changes.find(
-                          (change) => changeKey(change) === expandedKey,
-                        )?.path
-                      }
-                      isUntracked={group === "untracked"}
-                      onSelect={(path) => {
-                        const change = all.find((item) => item.path === path);
-                        if (!change) return;
-                        const key = changeKey(change);
-                        if (group === "untracked")
-                          setOpenedUntracked((old) => new Set([...old, key]));
-                        toggle(false);
-                        setExpanded(key);
-                        pendingLocation.current = key;
-                        setNavigation((old) => old + 1);
-                      }}
-                    />
-                  </TreeBranch>
-                </section>
-              );
-            })}
+            {controls?.composer}
           </aside>
         )}
       </div>
@@ -795,6 +895,7 @@ function toggleFolder(
 }
 
 function GitFileTree({
+  selection,
   changes,
   selectedPath,
   onSelect,
@@ -802,6 +903,7 @@ function GitFileTree({
   prefix = "",
   initiallyExpanded = false,
 }: {
+  selection?: ReviewSelection;
   changes: GitChange[];
   selectedPath?: string;
   onSelect: (path: string) => void;
@@ -857,26 +959,60 @@ function GitFileTree({
     setExpanded(new Set([...folders.keys()].map((name) => `${prefix}${name}`)));
   }
   return (
-    <div className="space-y-1">
-      {[...folders].map(([name, children]) => {
+    <div
+      className={selection ? "ml-2 border-l border-line pl-1.5" : "space-y-1"}
+    >
+      {[...folders].map(([name]) => {
         const isOpen = expanded.has(`${prefix}${name}`);
         return (
           <div key={name}>
-            <NavigationRow
-              layout="tree"
-              aria-expanded={isOpen}
-              data-hint={`${prefix}${name}`}
-              onClick={() =>
-                toggleFolder(expanded, setExpanded, `${prefix}${name}`)
-              }
-            >
-              <FileEntryLabel name={name} folder={isOpen ? "open" : "closed"} />
-            </NavigationRow>
+            <div className="relative flex items-center">
+              {selection && (
+                <PickFiles
+                  selection={selection}
+                  files={changes.filter((c) =>
+                    c.path.startsWith(prefix + name + "/"),
+                  )}
+                  name={
+                    "选择" +
+                    (changes[0]?.source === "staged" ? "已暂存 " : " ") +
+                    prefix +
+                    name +
+                    "/"
+                  }
+                />
+              )}
+              <NavigationRow
+                layout="tree"
+                aria-expanded={isOpen}
+                className={selection ? "relative " + treeTextInset : undefined}
+                data-hint={`${prefix}${name}`}
+                onClick={() =>
+                  toggleFolder(expanded, setExpanded, `${prefix}${name}`)
+                }
+              >
+                {selection && (
+                  <ChevronRightIcon
+                    aria-hidden="true"
+                    className={`absolute left-0 ui-icon-12 text-ink-faint ${treeChevronClass} ${isOpen ? "rotate-90" : ""}`}
+                  />
+                )}
+                <FileEntryLabel
+                  name={name}
+                  folder={isOpen ? "open" : "closed"}
+                />
+              </NavigationRow>
+            </div>
             <TreeBranch open={isOpen}>
-              <div className="ml-3 border-l border-line pl-2">
+              <div
+                className={
+                  selection ? undefined : "ml-2 border-l border-line pl-1"
+                }
+              >
                 <GitFileTree
+                  selection={selection}
                   changes={changes.filter((change) =>
-                    children.includes(change.path),
+                    change.path.startsWith(prefix + name + "/"),
                   )}
                   selectedPath={selectedPath}
                   prefix={`${prefix}${name}/`}
@@ -892,25 +1028,42 @@ function GitFileTree({
       {files
         .filter((path, index) => index < limit || path === selectedPath)
         .map((path) => (
-          <NavigationRow
-            layout="tree"
-            key={path}
-            data-hint={path}
-            aria-label={`定位 ${path}`}
-            aria-current={selectedPath === path ? "true" : undefined}
-            className={
-              isUntracked ||
-              changes.some((c) => c.path === path && c.source === "conflict")
-                ? "text-danger-ink"
-                : undefined
-            }
-            onClick={() => onSelect(path)}
-          >
-            <FileEntryLabel name={path.slice(prefix.length)} />
-            {!isUntracked && (
-              <GitLineStats changes={changes.filter((c) => c.path === path)} />
+          <div key={path} className="relative flex items-center">
+            {selection && (
+              <PickFiles
+                selection={selection}
+                files={changes.filter((c) => c.path === path)}
+                name={
+                  "选择" +
+                  (changes[0]?.source === "staged" ? "已暂存 " : " ") +
+                  path
+                }
+              />
             )}
-          </NavigationRow>
+            <NavigationRow
+              layout="tree"
+              data-hint={path}
+              aria-label={`定位 ${path}`}
+              aria-current={selectedPath === path ? "true" : undefined}
+              className={[
+                selection && treeTextInset,
+                isUntracked ||
+                changes.some((c) => c.path === path && c.source === "conflict")
+                  ? "text-danger-ink"
+                  : undefined,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              onClick={() => onSelect(path)}
+            >
+              <FileEntryLabel name={path.slice(prefix.length)} />
+              {!isUntracked && (
+                <GitLineStats
+                  changes={changes.filter((c) => c.path === path)}
+                />
+              )}
+            </NavigationRow>
+          </div>
         ))}
       {files.length > limit && (
         <NavigationRow onClick={() => showMore(limit + 80)}>

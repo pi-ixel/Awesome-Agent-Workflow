@@ -2,6 +2,7 @@
   "plugins/git/ui/WorktreePicker.tsx": ["WorktreePicker · <input>","WorktreePicker · <input>","WorktreePicker · <input>"],
   "plugins/project/ui/CloneProject.tsx": ["CloneProject · <input>","CloneProject · <input>","CloneProject · <input>"],
   "plugins/git/ui/GitHistory.tsx": ["GitHistory · <svg>"],
+  "plugins/git/ui/GitWorkspace.tsx": ["CommitForm · <textarea>"],
   "plugins/git/ui/GitBatch.tsx": ["GitBatch · <input>"],
   "plugins/git/ui/GitActions.tsx": [
     "GitActions · <textarea>",

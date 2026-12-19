@@ -1,5 +1,4 @@
 import { gitAssistant } from "../repository/assist.ts";
-import { GitBatch } from "./GitBatch.tsx";
 import type { Context } from "cordis";
 import { createStore } from "zustand";
 import type {
@@ -121,21 +120,19 @@ export function gitPanels(
               watchActivity &&
               ((_, listener) => watchActivity(project, listener))
             }
+            directories={{
+              paths: selection.projects,
+              select: selection.select,
+              query: git.query,
+            }}
             projectSelector={
               selection.projects.length > 1 ? (
-                <>
-                  <GitBatch
-                    paths={selection.projects}
-                    query={git.query}
-                    busy={busy}
-                  />
-                  <ToolProjectSelector
-                    label="Git 项目"
-                    paths={selection.projects}
-                    value={target}
-                    onChange={selection.select}
-                  />
-                </>
+                <ToolProjectSelector
+                  label="Git 项目"
+                  paths={selection.projects}
+                  value={target}
+                  onChange={selection.select}
+                />
               ) : undefined
             }
           />

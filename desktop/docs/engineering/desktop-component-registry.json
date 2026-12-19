@@ -365,9 +365,10 @@
       "命令按钮": ["GitActions/action"],
       "编辑输入": ["GitActions/input"]
     },
-    "targets": ["GitActions/fetch → shared/ui/icons.tsx#ArrowDownToLineIcon","GitActions/pull → shared/ui/icons.tsx#ArrowDownIcon","GitActions/push → shared/ui/icons.tsx#ArrowUpIcon"]
+    "targets": []
   },
-  "plugins/git/ui/GitWorkspace.tsx": {"definitions":{"布局与操纵":["GitWorkspace"]},"targets":[]},
+  "plugins/git/ui/GitToolbar.tsx": {"definitions":{"布局与操纵":["GitToolbar","GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger","Toolbar"]},"targets":["GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger → (inline)"]},
+  "plugins/git/ui/GitWorkspace.tsx": {"definitions":{"布局与操纵":["CommitForm","PickFiles"]},"targets":[]},
   "plugins/git/ui/GitEntry.tsx": {
     "definitions": {
       "导航与列表": ["BranchList", "GitEntry"]
@@ -384,7 +385,7 @@
   },
   "plugins/git/ui/GitReviewDiff.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GitReviewDiff", "GitReviewDiff/cell", "GitReviewDiff/spacer"]
+      "内容与专用绘制": ["GitReviewDiff", "GitReviewDiff/cell", "GitReviewDiff/spacer","useLineControls/(returned)"]
     },
     "targets": []
   },
