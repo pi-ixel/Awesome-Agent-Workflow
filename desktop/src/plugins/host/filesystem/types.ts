@@ -60,6 +60,7 @@ export interface RemoteDocumentFileProvider {
 }
 
 export interface GitBranch {
+ readonly occupied?:boolean;
   readonly name: string;
   readonly current: boolean;
   readonly remote: boolean;
@@ -160,6 +161,8 @@ export interface GitDiff {
   untrackedLines?: number;
   patch: string;
   notice: string | null;
+  beforeImage?:string|null;
+  afterImage?:string|null;
   beforeContent?: string | null;
   afterContent?: string | null;
 }
@@ -176,6 +179,8 @@ export interface GitSelection {
   lines?: number[];
 }
 export type GitAction =
+ | {kind:"fileChange";path:string;mode:"head"|"branch"|"commit"|"discard";reference:string;token:string}
+ | {kind:"fromCommit";mode:"branch"|"tag"|"detach"|"worktree";target:string;name:string;root:string}
   | {kind:"pushUrl";remote:string;url:string}
   | {kind:"assistWorkspace";release?:string}
   | {kind:"cloneStatus";job:string;cancel:boolean}
@@ -215,8 +220,8 @@ export interface GitReply {
   remoteOid:string;
 }
 
-export type GitHistoryQuery={offset?:number;search?:string;path?:string;author?:string;since?:string;branch?:string};
-export type GitHistoryPage={rows:{hash:string;parents:string[];subject:string;author:string;time:number;refs:string}[];more:boolean};
+export type GitHistoryQuery={lanes?:[string,number][];offset?:number;search?:string;path?:string;author?:string;since?:string;branch?:string};
+export type GitHistoryPage={lanes?:[string,number][];rows:{graph?:{col:number;width:number;color:number;edges:[number,number,number][]};hash:string;parents:string[];subject:string;author:string;time:number;refs:string}[];more:boolean};
 export type GitInspect={kind:"detail";hash:string}|{kind:"blame";path:string;hash:string}|{kind:"compare";base:string;target:string|null;path:string};
 export interface GitHost {
  inspect?(project:string,request:GitInspect):Promise<string>;

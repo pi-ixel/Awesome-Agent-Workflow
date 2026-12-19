@@ -76,9 +76,10 @@ export function GitPanel({
   const [section, setSection] = useState<"changes" | "branches" | "history" | "stash">(
     revealRequest?.source === "history" ? "history" : revealRequest?.source === "branches" ? "branches" : "changes",
   );
+  const [branchRequest,requestBranch]=useState<GitReviewReveal>();
   const [seen, setSeen] = useState(revealRequest);
   if (seen !== revealRequest) {
-    setSeen(revealRequest);
+    requestBranch(undefined);setSeen(revealRequest);
     setSection(revealRequest?.source === "history" ? "history" : revealRequest?.source === "branches" ? "branches" : "changes");
   }
   const result = useProjectGit(project, git.query, watchActivity);
@@ -108,7 +109,7 @@ export function GitPanel({
           {projectSelector}
         </div>
       )}
-      {query.execute && result.data && (root || !isRemoteProjectPath(project)) && <GitActions assist={assist} stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={revealRequest} busy={busy} notify={notify}/>}
+      {query.execute && result.data && (root || !isRemoteProjectPath(project)) && <GitActions assist={assist} stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={branchRequest??revealRequest} busy={busy} notify={notify}/>}
       {!!result.log?.length&&<Disclosure summary="操作日志"><div className="max-h-32 overflow-auto p-2 text-ui-sm">{result.log.map((item,i)=><p key={i} className={item.ok?"text-ink-faint":"text-danger-ink"}>{item.command} · {item.ms} ms · {item.detail}</p>)}</div></Disclosure>}
       {result.error && (
         <p role="alert" className="p-3 text-danger-ink">
@@ -124,7 +125,7 @@ export function GitPanel({
         </p>
       )}
       {section==="stash"&&query.execute?null:section==="history" && root && query.history ? <GitHistory onCommand={query.execute?send:undefined} key={JSON.stringify([project,revealRequest?.revision])} file={historyFile} blame={revealRequest?.blame} commit={revealRequest?.hash} query={query} revision={result.data}/> : section === "branches" && query.branches && result.data?.repoRoot ? (
-        <BranchList key={project} query={query} revision={result.data} />
+        <BranchList key={project} query={query} revision={result.data} onBranch={query.execute&&!isRemoteProjectPath(project)?intent=>requestBranch(prev=>({revision:(prev?.revision??0)-1,source:"branch",intent})):undefined}/>
       ) : result.data ? (
         <GitReview
           project={project}
@@ -347,7 +348,17 @@ function GitReview({
             {entry?.data?.notice && (
               <p className="p-3 text-warn-ink">{entry.data.notice}</p>
             )}
-            {entry?.model && (
+            {entry?.data&&(entry.data.beforeImage||entry.data.afterImage)?(
+              <div className="grid grid-cols-2 gap-2 p-3">
+              {[entry.data.beforeImage,entry.data.afterImage].map((src,i)=>{
+                const label=i===0?"修改前":"修改后"
+                return <figure key={label} className="min-w-0 text-center">
+                <figcaption className="text-ink-faint">{label}</figcaption>
+                {src&&/^data:image\/(png|gif|jpeg|webp);base64,/.test(src)?<img className="mx-auto max-h-80 max-w-full object-contain" alt={label} src={src}/>:<span>无预览</span>}
+                </figure>
+              })}
+              </div>
+            ):entry?.model && (
               <GitReviewDiff
                 key={key}
                 model={entry.model}

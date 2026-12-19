@@ -90,3 +90,28 @@ it("同仓库并发合并，失效后重新读取，失败不缓存", async () =
   await view.branches?.();
   expect(branches).toHaveBeenCalledTimes(3);
 });
+
+it("打开分支二级菜单后 Esc 只关闭当前层",async()=>{
+ const {row}=setup()
+ fireEvent.keyDown(row,{key:"ArrowDown"})
+ await tick(1)
+ fireEvent.click(screen.getByLabelText("分支操作 origin/topic"))
+ expect(screen.getByText("切换")).toBeTruthy()
+ fireEvent.keyDown(document,{key:"Escape"})
+ expect(screen.queryByText("切换")).toBeNull()
+ expect(screen.getByText("origin/topic")).toBeTruthy()
+})
+
+it("收藏与最近使用分组，已占用分支禁止切换",async()=>{
+ const {view,row,branches}=setup()
+ const favorites:string[]=[]
+ Object.assign(view,{branchGroups:()=>({favorites,recent:["origin/topic"]}),favoriteBranch:(name:string)=>favorites.push(name)})
+ branches.mockResolvedValueOnce([{name:"other",current:false,upstream:"origin/other",remote:false,occupied:true},{name:"origin/topic",current:false,remote:true,upstream:null}] as Awaited<ReturnType<typeof branches>>)
+ fireEvent.keyDown(row,{key:"ArrowDown"})
+ await tick(1)
+ expect(screen.getByText("最近使用")).toBeTruthy()
+ fireEvent.click(screen.getByLabelText("收藏 other"))
+ expect(screen.getByText("收藏分支")).toBeTruthy()
+ fireEvent.click(screen.getByLabelText("分支操作 other"))
+ expect(screen.getByText("切换").closest("button")).toBeDisabled()
+})

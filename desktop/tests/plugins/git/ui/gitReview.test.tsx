@@ -401,3 +401,31 @@ it("少行大文件按字节分段，搜索仍展示命中段",()=>{
  fireEvent.click(screen.getByText(/下一段/))
  expect(screen.getByText("tail")).toBeInTheDocument()
 })
+
+it("拓扑使用后端跨页轨道与不同颜色",async()=>{
+ const hash="a".repeat(40)
+ vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[{hash,parents:["b".repeat(40),"c".repeat(40)],author:"Test",time:1,subject:"合并",refs:"",graph:{col:0,color:0,width:2,edges:[[0,0,0],[0,1,1]]}}],more:true,lanes:[["b".repeat(40),0],["c".repeat(40),1]]})
+ vi.spyOn(panelService,"gitBranches").mockResolvedValue([])
+ render(<GitPanel project="D:/repo" git={fixture.git}/>)
+ await userEvent.click(await screen.findByText("历史"))
+ const edges=(await screen.findByLabelText("合并提交")).querySelectorAll("path")
+ expect(edges.length).toBe(2)
+ expect(edges[0]?.getAttribute("class")).not.toBe(edges[1]?.getAttribute("class"))
+})
+
+it("图片对比显示两个版本",async()=>{
+ vi.spyOn(panelService,"gitStatus").mockResolvedValue({...snapshot,changes:[staged]})
+ vi.spyOn(panelService,"gitDiff").mockResolvedValue({patch:"",notice:null,beforeImage:"data:image/png;base64,AAAA",afterImage:"data:image/png;base64,BBBB"})
+ render(<GitPanel git={fixture.git} project="D:/repo"/>)
+ await userEvent.click((await screen.findAllByRole("button",{name:"展开 src/a.txt"}))[0]!)
+ expect(await screen.findByAltText("修改前")).toHaveAttribute("src","data:image/png;base64,AAAA")
+ expect(screen.getByAltText("修改后")).toHaveAttribute("src","data:image/png;base64,BBBB")
+})
+
+it("触屏分支页可直接打开分支操作",async()=>{
+ vi.spyOn(panelService,"gitBranches").mockResolvedValue([{name:"topic",current:false,remote:false,upstream:null}])
+ render(<GitPanel project="D:/repo" git={fixture.git} busy={()=>false} revealRequest={{source:"branches",revision:1}}/>)
+ await userEvent.click(await screen.findByLabelText("分支操作 topic"))
+ await userEvent.click(screen.getByText("重命名"))
+ await screen.findByText("信任此项目并继续")
+})

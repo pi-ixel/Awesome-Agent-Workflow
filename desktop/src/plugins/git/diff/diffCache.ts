@@ -36,7 +36,7 @@ export function createGitDiffCache(
   const sizeOf = (entry: DiffEntry): number =>
     entry.data
       ? 2 *
-          (entry.data.patch.length +
+          (entry.data.patch.length + (entry.data.beforeImage?.length??0)+(entry.data.afterImage?.length??0)+
             (entry.data.beforeContent?.length ?? 0) +
             (entry.data.afterContent?.length ?? 0)) +
         (entry.model?.rows.reduce(
@@ -93,7 +93,7 @@ export function createGitDiffCache(
           // 先估算行对象成本，防止大量空行在建立模型时就耗尽内存。
           const textSize =
             2 *
-            (data.patch.length +
+            (data.patch.length + (data.beforeImage?.length??0)+(data.afterImage?.length??0)+
               (data.beforeContent?.length ?? 0) +
               (data.afterContent?.length ?? 0));
           let estimatedRows = 1;

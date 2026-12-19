@@ -511,3 +511,27 @@ it("冲突建议可拒绝，整文件接受后可撤销", async () => {
   expect(result.value).toBe(original);
   expect(execute.mock.calls.every(([a]) => a.kind === "conflict")).toBe(true);
 });
+
+it("悬浮菜单重命名保留所选分支，需用户填写名称",async()=>{
+ const execute=vi.fn()
+ render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,isTrusted:()=>true,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} request={{revision:1,source:"branch",intent:{mode:"rename",branch:"topic"}}}/>)
+ await screen.findByText("重命名 · topic")
+ expect(execute).not.toHaveBeenCalled()
+})
+
+it("从历史检出前明确说明分离 HEAD，取消没有写入",async()=>{
+ const execute=vi.fn()
+ const target="a".repeat(40)
+ render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,isTrusted:()=>true,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} command={{mode:"detach",target}}/>)
+ await screen.findByText(/分离 HEAD/)
+ fireEvent.click(screen.getByText("返回"))
+ expect(execute).not.toHaveBeenCalled()
+})
+
+it("文件撤销先展示差异",async()=>{
+ const execute=vi.fn().mockResolvedValue({text:"+draft",token:"rev"})
+ render(<GitActions project="D:/repo" data={{repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}} query={{execute,isTrusted:()=>true,getSnapshot:()=>({loading:false}),invalidate:vi.fn(),refresh:()=>Promise.resolve(),subscribe:()=>()=>{}}} request={{revision:1,source:"branch",file:"a.txt",fileAction:"discard"}}/>)
+ fireEvent.click(await screen.findByText("预览撤销"))
+ await screen.findByText("+draft")
+ expect(execute).toHaveBeenCalledTimes(1)
+})

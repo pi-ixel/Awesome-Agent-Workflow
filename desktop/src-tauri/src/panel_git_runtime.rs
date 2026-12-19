@@ -154,7 +154,7 @@ async fn drain<R: AsyncRead + Unpin>(mut reader: R) -> Result<(Vec<u8>, bool), S
 }
 
 async fn run(executable: &Path, cwd: &Path, args: &[&str]) -> Result<Output, String> {
-    run_inner(executable, cwd, args, None, false).await
+    run_inner(executable, cwd, args, None, false, false).await
 }
 
 pub(super) async fn operation(
@@ -162,15 +162,50 @@ pub(super) async fn operation(
     args: &[&str],
     index: Option<&Path>,
 ) -> Result<Output, String> {
-    run_inner(&runtime().await?.executable, cwd, args, index, true).await
+    run_inner(&runtime().await?.executable, cwd, args, index, true, false).await
 }
 
+pub(super) fn image_url(bytes: &[u8]) -> Option<String> {
+    use base64::Engine;
+    if bytes.len() > 1024 * 1024 {
+        return None;
+    }
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if bytes.starts_with(&[255, 216, 255]) {
+        "jpeg"
+    } else if bytes.starts_with(b"GIF89a") || bytes.starts_with(b"GIF87a") {
+        "gif"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "webp"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "data:image/{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+pub(super) async fn image_blob(cwd: &Path, object: &str) -> Option<String> {
+    let out = run_inner(
+        &runtime().await.ok()?.executable,
+        cwd,
+        &["cat-file", "blob", object],
+        None,
+        false,
+        true,
+    )
+    .await
+    .ok()?;
+    (out.code == 0 && !out.truncated && !out.text.is_empty()).then_some(out.text)
+}
 async fn run_inner(
     executable: &Path,
     cwd: &Path,
     args: &[&str],
     index: Option<&Path>,
     write: bool,
+    image: bool,
 ) -> Result<Output, String> {
     let mut command = tokio::process::Command::new(executable);
     isolate_environment(&mut command);
@@ -178,7 +213,9 @@ async fn run_inner(
         command.env("GIT_INDEX_FILE", display_path(path));
     }
     if write {
-        command.env("GCM_INTERACTIVE", "never").env("GIT_EDITOR",":");
+        command
+            .env("GCM_INTERACTIVE", "never")
+            .env("GIT_EDITOR", ":");
     }
     // Git for Windows 2.53 passes literal pathspecs into stash's internal
     // clean command, leaving saved untracked files behind. Our stash push
@@ -231,8 +268,13 @@ async fn run_inner(
             }
             Ok::<_, String>(Output {
                 code: status.map_err(|e| e.to_string())?.code().unwrap_or(-1),
-                text: String::from_utf8(bytes)
-                    .map_err(|_| "Git 输出包含非 UTF-8 文件名或内容，暂不支持显示".to_string())?,
+                text: if image {
+                    image_url(&bytes).unwrap_or_default()
+                } else {
+                    String::from_utf8(bytes).map_err(|_| {
+                        "Git 输出包含非 UTF-8 文件名或内容，暂不支持显示".to_string()
+                    })?
+                },
                 error: String::from_utf8_lossy(&errors).into(),
                 truncated,
             })
@@ -380,8 +422,8 @@ pub(super) async fn checked(cwd: &Path, args: &[&str]) -> Result<Output, String>
     Ok(out)
 }
 
-pub(super) async fn clone_command()->Result<tokio::process::Command,String>{
- let mut cmd=tokio::process::Command::new(&runtime().await?.executable);
- isolate_environment(&mut cmd);
- Ok(cmd)
+pub(super) async fn clone_command() -> Result<tokio::process::Command, String> {
+    let mut cmd = tokio::process::Command::new(&runtime().await?.executable);
+    isolate_environment(&mut cmd);
+    Ok(cmd)
 }

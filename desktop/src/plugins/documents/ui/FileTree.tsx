@@ -165,7 +165,7 @@ export function FileTree({
   ownerProject?: string;
   external?: boolean;
   readBlame?:BlameReader;
-  openGitHistory?:(root:string,path:string,blame?:boolean,hash?:string)=>void;
+  openGitHistory?:(root:string,path:string,blame?:boolean,hash?:string,fileAction?:"head"|"branch"|"commit"|"discard")=>void;
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
@@ -650,7 +650,9 @@ export function FileTree({
             },
           },
           { type: "separator" },
-          ...(!remote&&!external&&row.type==="file"&&openGitHistory?[{id:"git",label:"Git",children:[{id:"history",label:"文件历史",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path))},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),true)}]}]:[]),
+          ...(!remote&&!external&&row.type==="file"&&openGitHistory?[{id:"git",label:"Git",children:[
+            ...(["head","branch","commit","discard"] as const).map(id=>({id,label:{head:"与 HEAD 比较",branch:"与分支比较",commit:"与提交比较",discard:"撤销工作区修改"}[id],onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),false,undefined,id)})),
+            {id:"history",label:"文件历史",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path))},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),true)}]}]:[]),
           ...(remote
             ? []
             : [

@@ -1,7 +1,8 @@
-use super::{Deserialize, Serialize, checked, resolve};
+use super::{checked, resolve, Deserialize, Serialize};
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Query {
+    pub lanes: Vec<(String, u8)>,
     pub offset: u32,
     pub search: String,
     pub path: String,
@@ -10,7 +11,15 @@ pub struct Query {
     pub since: String,
 }
 #[derive(Serialize)]
+pub struct Graph {
+    pub col: usize,
+    pub width: usize,
+    pub color: u8,
+    pub edges: Vec<(usize, usize, u8)>,
+}
+#[derive(Serialize)]
 pub struct Row {
+    pub graph: Graph,
     pub hash: String,
     pub parents: Vec<String>,
     pub subject: String,
@@ -20,6 +29,7 @@ pub struct Row {
 }
 #[derive(Default, Serialize)]
 pub struct Page {
+    pub lanes: Vec<(String, u8)>,
     pub rows: Vec<Row>,
     pub more: bool,
 }
@@ -91,6 +101,12 @@ pub async fn panel_git_history(project: String, query: Query) -> Result<Page, St
             .ok_or("提交缺少时间")?;
         let refs = fields.next().unwrap_or_default().to_owned();
         rows.push(Row {
+            graph: Graph {
+                col: 0,
+                width: 1,
+                color: 0,
+                edges: vec![],
+            },
             hash,
             parents,
             subject,
@@ -101,7 +117,75 @@ pub async fn panel_git_history(project: String, query: Query) -> Result<Page, St
     }
     let more = rows.len() > 200;
     rows.truncate(200);
-    Ok(Page { rows, more })
+    let mut lanes = query.lanes;
+    if lanes.len() > 4096
+        || lanes
+            .iter()
+            .any(|(hash, _)| hash.len() > 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err("拓扑游标无效".into());
+    }
+    let filtered = !query.path.is_empty()
+        || !query.author.is_empty()
+        || !query.search.is_empty()
+        || !query.since.is_empty();
+    let visible = rows
+        .iter()
+        .map(|r| r.hash.clone())
+        .collect::<std::collections::HashSet<_>>();
+    for row in &mut rows {
+        let col = lanes
+            .iter()
+            .position(|l| l.0 == row.hash)
+            .unwrap_or_else(|| {
+                lanes.push((
+                    row.hash.clone(),
+                    row.hash.as_bytes().first().copied().unwrap_or(0) % 6,
+                ));
+                lanes.len() - 1
+            });
+        let before = lanes.clone();
+        let color = lanes.remove(col).1;
+        let mut edges = Vec::new();
+        for (n, parent) in row.parents.iter().enumerate() {
+            if filtered && !visible.contains(parent) {
+                continue;
+            }
+            if !lanes.iter().any(|l| l.0 == *parent) {
+                let tint = (0..6)
+                    .map(|v| (color % 6 + v) % 6)
+                    .find(|c| !lanes.iter().any(|l| l.1 == *c))
+                    .unwrap_or(color);
+                lanes.insert(
+                    (col + n).min(lanes.len()),
+                    (parent.clone(), if n == 0 { color } else { tint }),
+                );
+            }
+        }
+        let positions = lanes
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (&l.0, i))
+            .collect::<std::collections::HashMap<_, _>>();
+        for (from, (id, tint)) in before.iter().enumerate() {
+            if from == col {
+                for p in &row.parents {
+                    if let Some(&to) = positions.get(p) {
+                        edges.push((from, to, lanes[to].1));
+                    }
+                }
+            } else if let Some(&to) = positions.get(id) {
+                edges.push((from, to, *tint))
+            }
+        }
+        row.graph = Graph {
+            col,
+            width: before.len().max(lanes.len()),
+            color,
+            edges,
+        };
+    }
+    Ok(Page { rows, more, lanes })
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -119,7 +203,7 @@ pub enum Inspect {
         path: String,
     },
 }
-fn oid(s: &str) -> Result<&str, String> {
+pub(super) fn oid(s: &str) -> Result<&str, String> {
     if matches!(s.len(), 40 | 64) && s.bytes().all(|v| v.is_ascii_hexdigit()) {
         Ok(s)
     } else {

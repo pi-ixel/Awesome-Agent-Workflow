@@ -17,6 +17,18 @@ mod trees;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
+    FileChange {
+        mode: String,
+        path: String,
+        reference: String,
+        token: String,
+    },
+    FromCommit {
+        mode: String,
+        target: String,
+        name: String,
+        root: String,
+    },
     PushUrl {
         remote: String,
         url: String,
@@ -356,7 +368,123 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
     let (root, prefix) = resolve(&project).await?.ok_or("当前项目不是 Git 仓库")?;
     let _guard = lock(&root).await?;
     use Action::*;
+    let mut start = String::from("HEAD");
+    let action = if let FromCommit {
+        mode,
+        target,
+        name,
+        root: base,
+    } = action
+    {
+        super::history::oid(&target)?;
+        if run(&root, &["cat-file", "-t", &target]).await?.trim() != "commit" {
+            return Err("请选择提交".into());
+        }
+        if mode == "detach" {
+            run(&root, &["switch", "--detach", &target]).await?;
+            return Ok(reply("已检出提交，当前为分离 HEAD"));
+        }
+        valid(&name)?;
+        match mode.as_str() {
+            "branch" | "tag" => {
+                run(&root, &[&mode, &name, &target]).await?;
+                return Ok(reply(if mode == "tag" {
+                    "已创建标签"
+                } else {
+                    "已创建分支"
+                }));
+            }
+            "worktree" => {
+                start = target;
+                WorktreeAdd {
+                    root: base,
+                    branch: name,
+                }
+            }
+            _ => return Err("不支持的提交操作".into()),
+        }
+    } else {
+        action
+    };
     match action {
+        FileChange {
+            mode,
+            path,
+            reference,
+            token,
+        } => {
+            safe_relative(&path)?;
+            let file = if prefix.is_empty() {
+                path
+            } else {
+                format!("{prefix}/{path}")
+            };
+            let mut args = vec![
+                "--literal-pathspecs",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+            ];
+            let base = match mode.as_str() {
+                "head" => "HEAD".to_string(),
+                "commit" => {
+                    super::history::oid(&reference)?;
+                    reference
+                }
+                "branch" => {
+                    valid(&reference)?;
+                    let local = format!("refs/heads/{reference}");
+                    if run(&root, &["rev-parse", "--verify", &local]).await.is_ok() {
+                        local
+                    } else {
+                        format!("refs/remotes/{reference}")
+                    }
+                }
+                "discard" => String::new(),
+                _ => return Err("未知文件操作".into()),
+            };
+            if !base.is_empty() {
+                args.push(&base);
+            }
+            args.extend(["--", &file]);
+            let patch = run(&root, &args).await?;
+            if mode != "discard" || patch.is_empty() {
+                return Ok(reply(patch));
+            }
+            let abs = root.join(&file);
+            if !abs.symlink_metadata().is_ok_and(|m| m.is_file())
+                || !abs.canonicalize().is_ok_and(|p| p.starts_with(&root))
+            {
+                return Err("仅支持普通文件".into());
+            }
+            let index = run(
+                &root,
+                &["--literal-pathspecs", "ls-files", "--stage", "--", &file],
+            )
+            .await?;
+            if index.lines().count() != 1 || !index.starts_with("100") || !index.contains(" 0\t") {
+                return Err("文件未跟踪或存在冲突".into());
+            }
+            let blob = run(&root, &["hash-object", "--no-filters", "--", &file]).await?;
+            let expected = digest(&[&file, &index, &blob, &patch]);
+            if token.is_empty() {
+                return Ok(Reply {
+                    token: expected,
+                    ..reply(patch)
+                });
+            }
+            if token != expected {
+                return Err("文件已变化，请重新预览".into());
+            }
+            run(
+                &root,
+                &["--literal-pathspecs", "restore", "--worktree", "--", &file],
+            )
+            .await?;
+            return Ok(reply("已撤销工作区修改"));
+        }
+        FromCommit { .. } => unreachable!(),
         AssistWorkspace { .. } | CloneStatus { .. } | CloneRepo { .. } | Init => unreachable!(),
         WorktreeInfo { path, size } => return trees::info(&root, &path, size).await,
         WorktreeSetup {
@@ -408,7 +536,7 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
                 .trim_start_matches(r"\\?\");
             run(
                 &root,
-                &["worktree", "add", "-b", &branch, "--", path, "HEAD"],
+                &["worktree", "add", "-b", &branch, "--", path, &start],
             )
             .await?;
             return Ok(reply(path));
@@ -674,6 +802,21 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
         Rename { branch, name } => {
             valid(&branch)?;
             valid(&name)?;
+            if !run(
+                &root,
+                &[
+                    "for-each-ref",
+                    "--format=%(worktreepath)",
+                    &format!("refs/heads/{branch}"),
+                ],
+            )
+            .await?
+            .trim()
+            .is_empty()
+                && run(&root, &["branch", "--show-current"]).await?.trim() != branch
+            {
+                return Err("分支正由其他工作树使用".into());
+            }
             run(&root, &["branch", "-m", &branch, &name]).await?;
         }
         Delete { branch } => {

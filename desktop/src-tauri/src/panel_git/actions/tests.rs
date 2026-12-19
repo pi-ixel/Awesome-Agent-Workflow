@@ -1,6 +1,6 @@
 use super::*;
-use Action::*;
 use std::fs;
+use Action::*;
 async fn repo() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path();
@@ -101,19 +101,17 @@ async fn partial_and_stale() {
     .await
     .unwrap();
     fs::write(p.join("a.txt"), "newer\n").unwrap();
-    assert!(
-        act(
-            p,
-            Commit {
-                files: file("a.txt", false, None),
-                message: "stale".into(),
-                amend: false,
-                token: prev.token
-            }
-        )
-        .await
-        .is_err()
-    );
+    assert!(act(
+        p,
+        Commit {
+            files: file("a.txt", false, None),
+            message: "stale".into(),
+            amend: false,
+            token: prev.token
+        }
+    )
+    .await
+    .is_err());
 }
 #[tokio::test]
 async fn push_lease() {
@@ -174,27 +172,23 @@ async fn push_lease() {
     .await
     .unwrap();
     assert_eq!(head(p).await.unwrap(), "topic/one");
-    assert!(
-        act(
-            p,
-            Create {
-                branch: "--help".into()
-            }
-        )
-        .await
-        .is_err()
-    );
+    assert!(act(
+        p,
+        Create {
+            branch: "--help".into()
+        }
+    )
+    .await
+    .is_err());
     let _guard = lock(p).await.unwrap();
-    assert!(
-        act(
-            p,
-            Create {
-                branch: "nested".into()
-            }
-        )
-        .await
-        .is_err()
-    );
+    assert!(act(
+        p,
+        Create {
+            branch: "nested".into()
+        }
+    )
+    .await
+    .is_err());
 }
 
 #[tokio::test]
@@ -221,28 +215,24 @@ async fn first_commit_and_rejection() {
     .await
     .unwrap();
     assert!(run(p, &["status", "--porcelain"]).await.unwrap().is_empty());
-    assert!(
-        act(
-            p,
-            Preview {
-                files: file("../outside", false, None)
-            }
-        )
-        .await
-        .is_err()
-    );
-    assert!(
-        act(
-            p,
-            SaveRemote {
-                remote: "origin".into(),
-                url: "https://secret@example.org/r".into(),
-                edit: false
-            }
-        )
-        .await
-        .is_err()
-    );
+    assert!(act(
+        p,
+        Preview {
+            files: file("../outside", false, None)
+        }
+    )
+    .await
+    .is_err());
+    assert!(act(
+        p,
+        SaveRemote {
+            remote: "origin".into(),
+            url: "https://secret@example.org/r".into(),
+            edit: false
+        }
+    )
+    .await
+    .is_err());
     act(
         p,
         SaveRemote {
@@ -304,12 +294,17 @@ async fn history_page_boundary() {
         project,
         Query {
             offset: 200,
+            lanes: a.lanes.clone(),
             ..Default::default()
         },
     )
     .await
     .unwrap();
     assert_eq!(b.rows.len(), 1);
+    assert_eq!(a.lanes[0].0, b.rows[0].hash);
+    assert_eq!(a.rows[199].graph.color, b.rows[0].graph.color);
+    assert_eq!(a.rows[199].graph.edges[0].1, b.rows[0].graph.col);
+    assert!(b.lanes.is_empty());
     assert_eq!(a.rows[199].parents, [b.rows[0].hash.clone()]);
     assert_eq!(b.rows[0].subject, "initial");
 }
@@ -453,17 +448,15 @@ async fn conflicting_repo() -> tempfile::TempDir {
 async fn reopen_conflicting_merge_then_abort() {
     let tmp = conflicting_repo().await;
     let project = crate::panel_files::display_path(tmp.path());
-    assert!(
-        panel_git_action(
-            project.clone(),
-            Integrate {
-                mode: "merge".into(),
-                target: "topic".into()
-            }
-        )
-        .await
-        .is_err()
-    );
+    assert!(panel_git_action(
+        project.clone(),
+        Integrate {
+            mode: "merge".into(),
+            target: "topic".into()
+        }
+    )
+    .await
+    .is_err());
     let state = super::super::panel_git_status(project.clone())
         .await
         .unwrap();
@@ -478,13 +471,11 @@ async fn reopen_conflicting_merge_then_abort() {
     )
     .await
     .unwrap();
-    assert!(
-        super::super::panel_git_status(project)
-            .await
-            .unwrap()
-            .operation
-            .is_none()
-    );
+    assert!(super::super::panel_git_status(project)
+        .await
+        .unwrap()
+        .operation
+        .is_none());
     assert_eq!(
         fs::read_to_string(tmp.path().join("a.txt")).unwrap(),
         "local\n"
@@ -496,14 +487,12 @@ async fn resolve_conflict_after_external_edit() {
     let tmp = conflicting_repo().await;
     let project = crate::panel_files::display_path(tmp.path());
     let run_action = |a| panel_git_action(project.clone(), a);
-    assert!(
-        run_action(Integrate {
-            mode: "merge".into(),
-            target: "topic".into()
-        })
-        .await
-        .is_err()
-    );
+    assert!(run_action(Integrate {
+        mode: "merge".into(),
+        target: "topic".into()
+    })
+    .await
+    .is_err());
     let read = || {
         run_action(Conflict {
             path: "a.txt".into(),
@@ -853,4 +842,138 @@ async fn assistant_uses_disposable_empty_directory() {
     .await
     .unwrap();
     assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn linked_branch_is_occupied() {
+    let tmp = repo().await;
+    let base = tempfile::tempdir().unwrap();
+    let project = tmp.path().to_string_lossy().to_string();
+    panel_git_action(
+        project.clone(),
+        WorktreeAdd {
+            root: base.path().to_string_lossy().to_string(),
+            branch: "linked".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let rows = crate::panel_git::panel_git_branches(project).await.unwrap();
+    assert!(rows.iter().any(|b| b.name == "linked" && b.occupied));
+    assert!(rows.iter().any(|b| b.current && !b.occupied));
+}
+
+#[tokio::test]
+async fn history_targets_selected_commit() {
+    let tmp = repo().await;
+    let dir = tmp.path();
+    let hash = run(dir, &["rev-parse", "HEAD"])
+        .await
+        .unwrap()
+        .trim()
+        .to_string();
+    run(dir, &["commit", "--allow-empty", "-m", "later"])
+        .await
+        .unwrap();
+    let base = tempfile::tempdir().unwrap();
+    for (mode, name) in [
+        ("branch", "old"),
+        ("tag", "v1"),
+        ("worktree", "wt"),
+        ("detach", ""),
+    ] {
+        let result = panel_git_action(
+            dir.to_string_lossy().into(),
+            FromCommit {
+                mode: mode.into(),
+                name: name.into(),
+                target: hash.clone(),
+                root: base.path().to_string_lossy().into(),
+            },
+        )
+        .await
+        .unwrap();
+        if mode == "worktree" {
+            assert!(Path::new(&result.text).join("a.txt").exists());
+        }
+        assert_eq!(
+            run(
+                dir,
+                &["rev-parse", if name.is_empty() { "HEAD" } else { name }]
+            )
+            .await
+            .unwrap()
+            .trim(),
+            hash
+        );
+    }
+    assert!(run(dir, &["branch", "--show-current"])
+        .await
+        .unwrap()
+        .trim()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn compare_and_discard_preserves_index() {
+    let tmp = repo().await;
+    let dir = tmp.path();
+    let path = dir.join("a.txt");
+    std::fs::write(&path, "staged").unwrap();
+    run(dir, &["add", "a.txt"]).await.unwrap();
+    std::fs::write(&path, "draft").unwrap();
+    let call = |mode: &str, token: String| {
+        panel_git_action(
+            dir.to_string_lossy().into(),
+            FileChange {
+                mode: mode.into(),
+                path: "a.txt".into(),
+                reference: "".into(),
+                token,
+            },
+        )
+    };
+    assert!(call("head", String::new())
+        .await
+        .unwrap()
+        .text
+        .contains("+draft"));
+    let preview = call("discard", String::new()).await.unwrap();
+    std::fs::write(&path, "new").unwrap();
+    assert!(call("discard", preview.token).await.is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    let preview = call("discard", String::new()).await.unwrap();
+    call("discard", preview.token).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "staged");
+}
+
+#[tokio::test]
+async fn image_index_and_worktree_are_distinct() {
+    let tmp = repo().await;
+    let dir = tmp.path();
+    let file = dir.join("sample.png");
+    std::fs::write(&file, b"\x89PNG\r\n\x1a\n\0index").unwrap();
+    run(dir, &["add", "sample.png"]).await.unwrap();
+    std::fs::write(&file, b"\x89PNG\r\n\x1a\n\0draft").unwrap();
+    let project = dir.to_string_lossy().to_string();
+    let changes = crate::panel_git::panel_git_status(project.clone())
+        .await
+        .unwrap()
+        .changes;
+    let mut sides = Vec::new();
+    for change in changes {
+        let d = crate::panel_git::panel_git_diff(project.clone(), change)
+            .await
+            .unwrap();
+        assert!(d
+            .after_image
+            .as_ref()
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+        sides.push((d.before_image, d.after_image));
+    }
+    assert_eq!(sides.len(), 2);
+    sides.sort_by_key(|s| s.0.is_some());
+    assert_eq!(sides[0].1, sides[1].0);
+    assert_ne!(sides[0].1, sides[1].1);
 }

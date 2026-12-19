@@ -1,7 +1,7 @@
-import {blameRows} from "../repository/blame.ts";
+import { blameRows } from "../repository/blame.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { EllipsisIcon } from "../../../shared/ui/icons.tsx";
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef } from "react";
 import { ColumnResizer } from "../../../shared/ui/controls/ColumnResizer.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { useMenuController } from "../../../shared/ui/useMenuController.ts";
@@ -16,44 +16,27 @@ import type {
 import type { HistoryCommand, ProjectGitQuery } from "../types.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 
-type Row = GitHistoryPage["rows"][number];
-function graph(rows: Row[]) {
-  const visible = new Set(rows.map((r) => r.hash));
-  const lanes: string[] = [];
-  return rows.map((row) => {
-    let col = lanes.indexOf(row.hash);
-    if (col < 0) {
-      col = lanes.length;
-      lanes.push(row.hash);
-    }
-    const before = lanes.slice();
-    lanes.splice(col, 1);
-    const parents = row.parents.filter((p) => visible.has(p));
-    const destinations: number[] = [];
-    for (const parent of parents) {
-      if (!lanes.includes(parent))
-        lanes.splice(col + destinations.length, 0, parent);
-      destinations.push(lanes.indexOf(parent));
-    }
-    const edges = before.flatMap((h, i) =>
-      i === col
-        ? parents.map((p) => [i, lanes.indexOf(p)] as const)
-        : [[i, lanes.indexOf(h)] as const],
-    );
-    return { col, edges, width: Math.max(before.length, lanes.length) };
-  });
-}
+const colors = [
+  "text-code-title",
+  "text-code-constant",
+  "text-code-builtin",
+  "text-code-string",
+  "text-code-keyword",
+  "text-accent-ink",
+];
 const x = (i: number) => 8 + i * 12;
 export function GitHistory({
   query,
   revision,
   file,
-  blame,commit,onCommand,
+  blame,
+  commit,
+  onCommand,
 }: {
   file?: string;
   blame?: boolean;
-  commit?:string;
- onCommand?:(command:HistoryCommand)=>void;
+  commit?: string;
+  onCommand?: (command: HistoryCommand) => void;
   query: ProjectGitQuery;
   revision: unknown;
 }) {
@@ -88,9 +71,11 @@ export function GitHistory({
   const [filters, filter] = useState<GitHistoryQuery>(
     file ? { path: file, branch: blame ? "HEAD" : "" } : {},
   );
-  const [hash, setHash] = useState(commit??"");
+  const [hash, setHash] = useState(commit ?? "");
   const [base, setBase] = useState("");
-  const [request, setRequest] = useState<GitInspect | undefined>(commit?{kind:"detail",hash:commit}:undefined);
+  const [request, setRequest] = useState<GitInspect | undefined>(
+    commit ? { kind: "detail", hash: commit } : undefined,
+  );
   function inspect(next?: GitInspect) {
     show("");
     fail("");
@@ -126,30 +111,39 @@ export function GitHistory({
     advance(0);
     scroll(0);
   }
-  const layout = useMemo(() => graph(page?.rows ?? []), [page]);
+  const continuation = useRef<GitHistoryPage["lanes"]>(undefined);
   useEffect(() => {
     let live = true;
-    void query.history?.({ ...filters, offset }).then(
-      (p) => {
-        if (live && initialBlame.current && file && p.rows[0]) {
-          initialBlame.current = false;
-          setHash(p.rows[0].hash);
-          setRequest({ kind: "blame", path: file, hash: p.rows[0].hash });
-        }
-        if (live)
-          setPage((prev) =>
-            offset && prev
-              ? {
-                  rows: prev.rows.slice(0, offset).concat(p.rows),
-                  more: p.more,
-                }
-              : p,
-          );
-      },
-      (e) => {
-        if (live) fail(String(e));
-      },
-    );
+    void query
+      .history?.({
+        ...filters,
+        offset,
+        ...(offset && continuation.current
+          ? { lanes: continuation.current }
+          : {}),
+      })
+      .then(
+        (p) => {
+          if (live && initialBlame.current && file && p.rows[0]) {
+            initialBlame.current = false;
+            setHash(p.rows[0].hash);
+            setRequest({ kind: "blame", path: file, hash: p.rows[0].hash });
+          }
+          if (live)
+            setPage((prev) =>
+              offset && prev
+                ? {
+                    rows: prev.rows.slice(0, offset).concat(p.rows),
+                    more: p.more,
+                    lanes: p.lanes,
+                  }
+                : p,
+            );
+        },
+        (e) => {
+          if (live) fail(String(e));
+        },
+      );
     return () => {
       live = false;
     };
@@ -242,8 +236,10 @@ export function GitHistory({
             if (
               page?.more &&
               el.scrollTop + el.clientHeight >= el.scrollHeight - 120
-            )
+            ) {
+              continuation.current = page.lanes;
               advance(page.rows.length);
+            }
           }}
         >
           <div
@@ -251,7 +247,12 @@ export function GitHistory({
             style={{ height: (page?.rows.length ?? 0) * size }}
           >
             {page?.rows.slice(first, first + count).map((row, i) => {
-              const node = layout[first + i]!;
+              const node = row.graph ?? {
+                edges: [],
+                width: 1,
+                col: 0,
+                color: 0,
+              };
               const showMenu = (e: React.MouseEvent<HTMLElement>) => {
                 e.preventDefault();
                 select(row.hash);
@@ -283,7 +284,38 @@ export function GitHistory({
                           path: filters.path ?? "",
                         }),
                     },
-                    ...(onCommand?([["cherry-pick","拣选到当前分支"],["revert","撤销此提交"],["reset","回退到此提交…"]] as const).map(([mode,label])=>({id:mode,label,onSelect:()=>onCommand({mode,target:row.hash})})):[]),
+                    ...(onCommand
+                      ? [
+                          ...(
+                            [
+                              ["branch", "新建分支…"],
+                              ["tag", "创建标签…"],
+                              ["worktree", "创建工作树…"],
+                            ] as const
+                          ).map(([mode, label]) => ({
+                            id: mode,
+                            label,
+                            onSelect: () =>
+                              onCommand({ mode, target: row.hash }),
+                          })),
+                          { type: "separator" as const },
+                        ]
+                      : []),
+                    ...(onCommand
+                      ? (
+                          [
+                            ["detach", "检出提交（分离 HEAD）…"],
+                            ["rebase", "变基到此提交…"],
+                            ["cherry-pick", "拣选到当前分支"],
+                            ["revert", "撤销此提交"],
+                            ["reset", "回退到此提交…"],
+                          ] as const
+                        ).map(([mode, label]) => ({
+                          id: mode,
+                          label,
+                          onSelect: () => onCommand({ mode, target: row.hash }),
+                        }))
+                      : []),
                   ],
                   { trigger: e.currentTarget },
                 );
@@ -314,16 +346,17 @@ export function GitHistory({
                         row.parents.length > 1 ? "合并提交" : "提交节点"
                       }
                     >
-                      {node.edges.map(([from, to], k) => (
+                      {node.edges.map(([from, to, color], k) => (
                         <path
                           key={k}
                           d={`M${x(from)} 0V20 Q${x(from)} 30 ${x(to)} 40`}
                           fill="none"
                           stroke="currentColor"
-                          className={from % 2 ? "text-accent-ink" : ""}
+                          className={colors[color]}
                         />
                       ))}
                       <circle
+                        className={colors[node.color]}
                         cx={x(node.col)}
                         cy="20"
                         r={row.parents.length > 1 ? 5 : 3}

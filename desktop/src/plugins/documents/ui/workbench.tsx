@@ -19,7 +19,7 @@ import { MarkdownDocumentDialogs } from "./MarkdownDocumentDialogs.tsx";
 import { DocumentAnnotationContext } from "./annotationView.ts";
 import { documentTab, presentDocumentTab, readDocumentTab } from "./documentTabs.tsx";
 
-type GitTools={blame?:BlameReader;read?:GitService["status"];history?:(root:string,path:string,blame?:boolean,hash?:string)=>void};
+type GitTools={blame?:BlameReader;read?:GitService["status"];history?:(root:string,path:string,blame?:boolean,hash?:string,fileAction?:"head"|"branch"|"commit"|"discard")=>void};
 type GitReader=ReadonlySnapshot<GitTools>;
 type DocumentProjectView = {
   readonly annotations?: ProjectAnnotationEditor;
@@ -277,7 +277,7 @@ export function apply(ctx: Context): void {
     const binding=ctx.inject(["gitUi"],function documentHistory(scoped){
       const navigation=scoped.gitUi;
       scoped.effect(()=>{
-        gitStatus.setState({history:(root,path,blame,hash)=>navigation.open(root,"history",path,blame,hash)});
+        gitStatus.setState({history:(root,path,blame,hash,action)=>navigation.open(root,action?"branch":"history",path,blame,hash,undefined,action)});
         return ()=>gitStatus.setState({history:undefined});
       });
     });

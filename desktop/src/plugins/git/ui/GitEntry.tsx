@@ -13,14 +13,16 @@ import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
 import { GitBranchIcon } from "../../../shared/ui/icons.tsx";
 import { describeUnknownError } from "../../../shared/errors.ts";
-import type { GitOperation, ProjectGitQuery } from "../types.ts";
+import type { BranchIntent, GitOperation, ProjectGitQuery } from "../types.ts";
 import type { GitBranch } from "../../host/types.ts";
 
 export function BranchList({
   query,
   revision,
   choose,
+  onBranch,
 }: {
+  onBranch?: (value: BranchIntent) => void;
   choose?: (name: string) => void;
   query: ProjectGitQuery;
   revision?: unknown;
@@ -47,9 +49,44 @@ export function BranchList({
       active = false;
     };
   }, [query, revision]);
+  const [active, select] = useState<GitBranch>();
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const back = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopImmediatePropagation();
+        select(undefined);
+        trigger.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", back, true);
+    return () => window.removeEventListener("keydown", back, true);
+  }, [active]);
   const match = keyword.trim().toLowerCase();
   const matches = rows?.filter((row) => row.name.toLowerCase().includes(match));
-  const shown = matches?.slice(0, limit);
+  const [, refresh] = useState(0);
+  const { favorites, recent } = query.branchGroups?.() ?? {
+    favorites: [],
+    recent: [],
+  };
+  const groupFor = (b: GitBranch) =>
+    favorites.includes(b.name)
+      ? 0
+      : recent.includes(b.name)
+        ? 1
+        : b.remote
+          ? 3
+          : 2;
+  const shown = matches
+    ?.sort(
+      (a, b) =>
+        groupFor(a) - groupFor(b) ||
+        (groupFor(a) === 1
+          ? recent.indexOf(a.name) - recent.indexOf(b.name)
+          : 0),
+    )
+    .slice(0, limit);
   return (
     <div className="min-h-0 overflow-auto p-1 text-ui-sm">
       <PageFilterSearch
@@ -74,17 +111,17 @@ export function BranchList({
           {rows?.length ? "没有匹配的分支" : "暂无分支"}
         </p>
       ) : null}
-      {[false, true].map((remote) => {
-        const group = shown?.filter((row) => row.remote === remote);
+      {["收藏分支", "最近使用", "本地分支", "远程分支"].map((title, index) => {
+        const group = shown?.filter((row) => groupFor(row) === index);
         return group?.length ? (
-          <section key={String(remote)}>
+          <section key={title}>
             <h3 className="px-2 py-1 text-ui-sm font-medium text-ink-faint">
-              {remote ? "远程分支" : "本地分支"}
+              {title}
             </h3>
             {group.map((row) => (
               <div
                 key={row.name}
-                className="flex min-w-0 items-center gap-2 rounded-control px-2 py-1 hover:bg-surface-hover"
+                className="flex flex-wrap min-w-0 items-center gap-2 rounded-control px-2 py-1 hover:bg-surface-hover"
               >
                 <GitBranchIcon className="ui-icon-14 shrink-0" />
                 <div className="min-w-0 flex-1">
@@ -103,12 +140,82 @@ export function BranchList({
                     </div>
                   )}
                 </div>
+                {row.occupied && (
+                  <span className="text-ink-faint">工作树占用</span>
+                )}
+                {query.favoriteBranch && (
+                  <NavigationRow
+                    className="w-auto! shrink-0"
+                    aria-label={
+                      (favorites.includes(row.name) ? "取消收藏 " : "收藏 ") +
+                      row.name
+                    }
+                    onClick={() => {
+                      query.favoriteBranch?.(
+                        row.name,
+                        !favorites.includes(row.name),
+                      );
+                      refresh((v) => v + 1);
+                    }}
+                  >
+                    {favorites.includes(row.name) ? "★" : "☆"}
+                  </NavigationRow>
+                )}
                 {row.current && <span className="text-success-ink">当前</span>}
+                {onBranch && (
+                  <NavigationRow
+                    className="w-auto! shrink-0"
+                    aria-label={"分支操作 " + row.name}
+                    aria-expanded={active === row}
+                    onClick={(e) => {
+                      trigger.current = e.currentTarget;
+                      select(active === row ? undefined : row);
+                    }}
+                  >
+                    ›
+                  </NavigationRow>
+                )}
                 <CopyButton
                   iconOnly
                   label={"复制分支名称 " + row.name}
                   getText={() => row.name}
                 />
+                {active === row && (
+                  <div className="w-full border-l border-line pl-2">
+                    {(
+                      [
+                        ["switch", "切换"],
+                        ["compare", "比较"],
+                        ["merge", "合并"],
+                        ["rebase", "变基"],
+                        ["rename", "重命名"],
+                        ["delete", "删除"],
+                        ["upstream", "设置上游"],
+                      ] as const
+                    ).map(([mode, label]) =>
+                      row.remote &&
+                      ["rename", "delete", "upstream"].includes(mode) ? null : (
+                        <NavigationRow
+                          key={mode}
+                          disabled={
+                            (!!row.occupied &&
+                              ["switch", "rename", "delete"].includes(mode)) ||
+                            (row.current &&
+                              ["switch", "delete", "merge", "rebase"].includes(
+                                mode,
+                              ))
+                          }
+                          onClick={() => {
+                            query.visitBranch?.(row.name);
+                            onBranch?.({ mode, branch: row.name });
+                          }}
+                        >
+                          {label}
+                        </NavigationRow>
+                      ),
+                    )}
+                  </div>
+                )}
               </div>
             ))}
           </section>
@@ -134,7 +241,7 @@ export function GitEntry({
   query?: ProjectGitQuery;
   open: () => void;
   openBranches: () => void;
-  operate?: (op: GitOperation | "history") => void;
+  operate?: (op: GitOperation | "history", intent?: BranchIntent) => void;
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -198,7 +305,7 @@ export function GitEntry({
         : undefined;
     observer?.observe(node);
     if (keyboard.current) {
-      node.querySelector("button")?.focus();
+      node.querySelector("button")?.focus({preventScroll:true});
       keyboard.current = false;
     }
     const outside = (event: Event) => {
@@ -208,6 +315,12 @@ export function GitEntry({
         !trigger.contains(event.target)
       )
         close();
+    };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && node.contains(event.target)) return;
+      const rect = trigger.getBoundingClientRect();
+      if (node.contains(document.activeElement) && rect.bottom > 0 && rect.top < window.innerHeight) place();
+      else outside(event);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -219,14 +332,14 @@ export function GitEntry({
     window.addEventListener("resize", place);
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
-    document.addEventListener("scroll", outside, true);
+    document.addEventListener("scroll", onScroll, true);
     document.addEventListener("keydown", escape, true);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", place);
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("focusin", outside, true);
-      document.removeEventListener("scroll", outside, true);
+      document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("keydown", escape, true);
     };
   }, [visible, close]);
@@ -286,8 +399,17 @@ export function GitEntry({
             >
               分支列表
             </NavigationRow>
-            {query.history && operate && <NavigationRow onClick={()=>{setVisible(false);operate("history")}}>历史</NavigationRow>}
-{query.execute &&
+            {query.history && operate && (
+              <NavigationRow
+                onClick={() => {
+                  setVisible(false);
+                  operate("history");
+                }}
+              >
+                历史
+              </NavigationRow>
+            )}
+            {query.execute &&
               operate &&
               (
                 [
@@ -309,7 +431,35 @@ export function GitEntry({
                   {label}
                 </NavigationRow>
               ))}
-            <BranchList query={query} />
+            {operate && query.execute && (
+              <>
+                <NavigationRow
+                  onClick={() => {
+                    close();
+                    operate("branch", { mode: "create", branch: "" });
+                  }}
+                >
+                  新建分支
+                </NavigationRow>
+                {query.treeSettings && (
+                  <NavigationRow
+                    onClick={() => {
+                      close();
+                      operate("branch", { mode: "worktree", branch: "" });
+                    }}
+                  >
+                    创建工作树
+                  </NavigationRow>
+                )}
+              </>
+            )}
+            <BranchList
+              query={query}
+              onBranch={(intent) => {
+                close();
+                operate?.("branch", intent);
+              }}
+            />
           </div>,
           document.body,
         )}

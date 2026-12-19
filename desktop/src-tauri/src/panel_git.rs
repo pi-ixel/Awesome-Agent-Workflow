@@ -40,8 +40,16 @@ pub struct Snapshot {
     pub stats_warning: Option<String>,
 }
 
-fn operation_at(dir:&Path)->Option<&'static str>{
- [("rebase-merge","rebase"),("rebase-apply/rebasing","rebase"),("MERGE_HEAD","merge"),("CHERRY_PICK_HEAD","cherry-pick"),("REVERT_HEAD","revert")].into_iter().find_map(|(file,name)|dir.join(file).exists().then_some(name))
+fn operation_at(dir: &Path) -> Option<&'static str> {
+    [
+        ("rebase-merge", "rebase"),
+        ("rebase-apply/rebasing", "rebase"),
+        ("MERGE_HEAD", "merge"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ]
+    .into_iter()
+    .find_map(|(file, name)| dir.join(file).exists().then_some(name))
 }
 fn within(path: &str, prefix: &str) -> bool {
     prefix.is_empty() || path == prefix || path.starts_with(&format!("{prefix}/"))
@@ -341,6 +349,7 @@ fn apply_line_stats(
 
 #[derive(Debug, Serialize)]
 pub struct Branch {
+    occupied: bool,
     name: String,
     remote: bool,
     current: bool,
@@ -359,7 +368,7 @@ pub async fn panel_git_branches(project: String) -> Result<Vec<Branch>, String> 
         &[
             "for-each-ref",
             "--sort=-committerdate",
-            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(symref)",
+            "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(symref)%00%(worktreepath)",
             "refs/heads",
             "refs/remotes",
         ],
@@ -373,12 +382,17 @@ pub async fn panel_git_branches(project: String) -> Result<Vec<Branch>, String> 
         let (name, remote) = reference
             .strip_prefix("refs/heads/")
             .map(|name| (name, false))
-            .or_else(|| reference.strip_prefix("refs/remotes/").map(|name| (name, true)))
+            .or_else(|| {
+                reference
+                    .strip_prefix("refs/remotes/")
+                    .map(|name| (name, true))
+            })
             .ok_or_else(invalid)?;
         let current = fields.next().ok_or_else(invalid)? == "*";
         let upstream = fields.next().ok_or_else(invalid)?;
         if fields.next().ok_or_else(invalid)?.is_empty() {
             branches.push(Branch {
+                occupied: !current && !fields.next().unwrap_or_default().is_empty(),
                 name: name.to_owned(),
                 remote,
                 current,
@@ -396,7 +410,8 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     })?
     else {
         return Ok(Snapshot {
-            operation:None,repo_root: None,
+            operation: None,
+            repo_root: None,
             branch: String::new(),
             changes: vec![],
             watch_paths: vec![],
@@ -465,7 +480,12 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
             }
         })
     };
-    let operation=git_dir.as_ref().ok().and_then(|out|git_directory(&root,&out.text,"Git 目录").ok()).and_then(|dir|operation_at(&dir)).map(str::to_owned);
+    let operation = git_dir
+        .as_ref()
+        .ok()
+        .and_then(|out| git_directory(&root, &out.text, "Git 目录").ok())
+        .and_then(|dir| operation_at(&dir))
+        .map(str::to_owned);
     let (watch_paths, watch_warning) = metadata_watch_paths(
         &root.join(&prefix),
         &root,
@@ -475,7 +495,8 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
         ],
     );
     Ok(Snapshot {
-        operation,repo_root: Some(display_path(&root)),
+        operation,
+        repo_root: Some(display_path(&root)),
         branch,
         changes,
         watch_paths,
@@ -582,6 +603,8 @@ fn safe_relative(path: &str) -> Result<(), String> {
 pub struct Diff {
     pub patch: String,
     pub notice: Option<String>,
+    pub before_image: Option<String>,
+    pub after_image: Option<String>,
     pub before_content: Option<String>,
     pub after_content: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -642,6 +665,12 @@ async fn panel_git_diff_inner(project: String, change: Change) -> Result<Diff, S
                 ..Default::default()
             });
         }
+        if let Some(url) = crate::panel_git_runtime::image_url(&bytes) {
+            return Ok(Diff {
+                after_image: Some(url),
+                ..Default::default()
+            });
+        }
         if bytes.contains(&0) {
             return Ok(Diff {
                 patch: String::new(),
@@ -666,6 +695,7 @@ async fn panel_git_diff_inner(project: String, change: Change) -> Result<Diff, S
             untracked_lines: Some(lines.len()),
             before_content: Some(String::new()),
             after_content: Some(content),
+            ..Default::default()
         });
     }
     if !["staged", "unstaged", "branch"].contains(&change.source.as_str()) {
@@ -710,6 +740,42 @@ async fn panel_git_diff_inner(project: String, change: Change) -> Result<Diff, S
         (line.starts_with("Binary files ") && line.ends_with(" differ"))
             || line == "GIT binary patch"
     }) {
+        use crate::panel_git_runtime::{image_blob, image_url};
+        let old = change.old_path.as_deref().unwrap_or(&change.path);
+        let (left, right) = match change.source.as_str() {
+            "branch" => (base.as_deref().unwrap_or("HEAD"), Some("HEAD")),
+            "staged" => ("HEAD", Some("")),
+            _ => ("", None),
+        };
+        let before_image = image_blob(&root, &format!("{left}:{old}")).await;
+        let after_image = if let Some(rev) = right {
+            image_blob(&root, &format!("{rev}:{}", change.path)).await
+        } else {
+            let path = root.join(&change.path);
+            if path
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024)
+                && path.canonicalize().is_ok_and(|p| p.starts_with(&root))
+            {
+                let mut buf = Vec::new();
+                if let Ok(file) = tokio::fs::File::open(path).await {
+                    let mut reader = tokio::io::AsyncReadExt::take(file, 1024 * 1024 + 1);
+                    tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut buf)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                image_url(&buf)
+            } else {
+                None
+            }
+        };
+        if before_image.is_some() || after_image.is_some() {
+            return Ok(Diff {
+                before_image,
+                after_image,
+                ..Default::default()
+            });
+        }
         Some("二进制文件无法显示文本差异".into())
     } else if result.text.is_empty() {
         Some("Git 未返回可显示的文本差异".into())
@@ -846,11 +912,9 @@ mod tests {
             .find(|c| c.path == "tracked.txt")
             .unwrap();
         assert!(change.stats_unavailable);
-        assert!(
-            panel_git_diff(project.clone(), change.clone())
-                .await
-                .is_err()
-        );
+        assert!(panel_git_diff(project.clone(), change.clone())
+            .await
+            .is_err());
         std::fs::write(&object, original).unwrap();
         let recovered = panel_git_status(project).await.unwrap();
         assert!(recovered.stats_warning.is_none());
@@ -876,7 +940,10 @@ mod tests {
             .await
             .unwrap();
         let project = display_path(&base);
-        assert!(panel_git_branches(project.clone()).await.unwrap().is_empty());
+        assert!(panel_git_branches(project.clone())
+            .await
+            .unwrap()
+            .is_empty());
         let long_ago = "2000-01-01T00:00:00Z".to_owned();
         assert!(
             panel_git_commits_since(project.clone(), long_ago.clone(), 5)
@@ -1037,19 +1104,15 @@ mod tests {
         assert_eq!(diff.after_content.as_deref(), Some("after\nadded\n"));
         let non_repo = base.join("not a repo");
         std::fs::create_dir_all(&non_repo).unwrap();
-        assert!(
-            panel_git_status(display_path(&non_repo))
-                .await
-                .unwrap()
-                .repo_root
-                .is_none()
-        );
-        assert!(
-            panel_git_status("relative/project".into())
-                .await
-                .unwrap_err()
-                .contains("项目路径无效")
-        );
+        assert!(panel_git_status(display_path(&non_repo))
+            .await
+            .unwrap()
+            .repo_root
+            .is_none());
+        assert!(panel_git_status("relative/project".into())
+            .await
+            .unwrap_err()
+            .contains("项目路径无效"));
         assert!(base.starts_with(std::env::temp_dir()));
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -1093,21 +1156,17 @@ mod tests {
         std::fs::write(base.join("app/empty.txt"), "").unwrap();
         let initial = panel_git_status(project.clone()).await.unwrap();
         assert_eq!(initial.changes.len(), 2);
-        assert!(
-            initial
-                .changes
-                .iter()
-                .all(|change| change.source == "untracked")
-        );
+        assert!(initial
+            .changes
+            .iter()
+            .all(|change| change.source == "untracked"));
         assert!(initial.upstream.is_none());
         checked(&base, &["add", "."]).await.unwrap();
         let staged = panel_git_status(project.clone()).await.unwrap();
-        assert!(
-            staged
-                .changes
-                .iter()
-                .all(|change| change.source == "staged")
-        );
+        assert!(staged
+            .changes
+            .iter()
+            .all(|change| change.source == "staged"));
         let initial_diff = panel_git_diff(
             project.clone(),
             staged
@@ -1135,26 +1194,22 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(renamed.old_path.as_deref(), Some("app/中文 name.txt"));
-        assert!(
-            panel_git_diff(project.clone(), renamed)
-                .await
-                .unwrap()
-                .patch
-                .contains("rename")
-        );
+        assert!(panel_git_diff(project.clone(), renamed)
+            .await
+            .unwrap()
+            .patch
+            .contains("rename"));
         let binary = updated
             .changes
             .into_iter()
             .find(|c| c.path.ends_with("binary.dat"))
             .unwrap();
-        assert!(
-            panel_git_diff(project, binary)
-                .await
-                .unwrap()
-                .notice
-                .unwrap()
-                .contains("二进制")
-        );
+        assert!(panel_git_diff(project, binary)
+            .await
+            .unwrap()
+            .notice
+            .unwrap()
+            .contains("二进制"));
         // 仅清理本测试创建的独立临时仓库。
         assert!(base.starts_with(std::env::temp_dir()));
         std::fs::remove_dir_all(base).unwrap();

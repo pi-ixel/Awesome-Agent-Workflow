@@ -146,6 +146,9 @@ export function GitActions({
   command?: HistoryCommand;
   consumed?: (cmd: undefined) => void;
 }) {
+  const [fileTask, setFileTask] = useState<GitReviewReveal>();
+  const [origin, fromCommit] = useState<HistoryCommand>();
+  const [intent, route] = useState<GitReviewReveal["intent"]>();
   const [activeOp, setOp] = useState<GitOperation>();
   const ssh = isRemoteProjectPath(project);
   const op = ssh
@@ -273,6 +276,9 @@ export function GitActions({
   const start = useCallback(
     (next?: GitOperation) => {
       reset();
+      setFileTask(undefined);
+      route(undefined);
+      fromCommit(undefined);
       edit(undefined);
       setOp(stashTab ? undefined : next);
       setMode("mixed");
@@ -295,6 +301,22 @@ export function GitActions({
       if (command.mode === "reset") {
         start("reset");
         setTarget(command.target);
+      } else if (
+        command.mode === "detach" ||
+        command.mode === "tag" ||
+        command.mode === "branch" ||
+        command.mode === "worktree"
+      ) {
+        start("branch");
+        if (command.mode === "detach")
+          setConfirm({
+            kind: "fromCommit",
+            mode: "detach",
+            target: command.target,
+            name: "",
+            root: "",
+          });
+        else fromCommit(command);
       } else {
         start("branch");
         setConfirm({
@@ -316,7 +338,12 @@ export function GitActions({
         source === "branches"
       )
         start();
-      else start(source);
+      else {
+        start(source);
+        setFileTask(request.fileAction ? request : undefined);
+        route(request.intent);
+        if (request.intent) setBranch(request.intent.branch);
+      }
     }
   }, [request, seen, pending, start, command, consumed]);
   useEffect(() => {
@@ -348,18 +375,20 @@ export function GitActions({
   async function run(action: GitAction, nextPush = false) {
     if (!execute || pending || !trusted) return;
     if (
-      [
-        "integrate",
-        "reset",
-        "stashSave",
-        "stash",
-        "resume",
-        "resolve",
-        "pull",
-        "switch",
-        "rename",
-        "delete",
-      ].includes(action.kind) &&
+      ((action.kind === "fileChange" && !!action.token) ||
+        [
+          "fromCommit",
+          "integrate",
+          "reset",
+          "stashSave",
+          "stash",
+          "resume",
+          "resolve",
+          "pull",
+          "switch",
+          "rename",
+          "delete",
+        ].includes(action.kind)) &&
       (!busy || busy(project) || (data.repoRoot && busy(data.repoRoot)))
     ) {
       fail("当前目录有运行中的会话或状态不可用，请稍后重试。");
@@ -383,9 +412,15 @@ export function GitActions({
       if (
         (action.kind === "remoteAddress" &&
           (action.step === "list" || action.step === "test")) ||
+        (action.kind === "fileChange" && !action.token) ||
         action.kind === "compare" ||
         (action.kind === "stash" && action.step === "preview")
       ) {
+        if (action.kind === "fileChange" && result.token) {
+          setPreview(result);
+          setConfirm({ ...action, token: result.token });
+          return;
+        }
         show(result.text || "没有差异");
         return;
       }
@@ -497,41 +532,54 @@ export function GitActions({
       <>
         <p className="text-danger-ink">确认执行此操作？</p>
         <div className="break-all">
-          {confirm.kind === "remoteAddress"
-            ? "移除 " +
-              confirm.remote +
-              " 的" +
-              (confirm.push ? "推送" : "拉取") +
-              "地址 " +
-              confirm.url
-            : confirm.kind === "integrate"
-              ? data.branch + " · " + confirm.mode + " " + confirm.target
-              : confirm.kind === "reset"
-                ? confirm.mode +
-                  " 回退至 " +
-                  confirm.target +
-                  (confirm.mode === "hard"
-                    ? confirm.backup
-                      ? " 创建备份后覆盖工作区"
-                      : " 不备份，工作区修改将丢失"
-                    : "")
-                : confirm.kind === "stash"
-                  ? (confirm.step === "drop"
-                      ? "永久删除搁置 "
-                      : "应用成功后移除搁置 ") + confirm.id.slice(0, 10)
-                  : confirm.kind === "resume"
-                    ? confirm.step === "abort"
-                      ? "中止操作，将丢弃本次冲突解决结果"
-                      : "跳过当前提交"
-                    : confirm.kind === "push"
-                      ? `带租约强推到 ${confirm.remote}/${confirm.branch}，覆盖预览时的远程历史 ${preview?.remoteOid || "新分支"}`
-                      : confirm.kind === "delete"
-                        ? "删除本地分支 " + confirm.branch
-                        : confirm.kind === "removeRemote"
-                          ? "删除远程配置 " + confirm.remote
-                          : confirm.kind === "switch"
-                            ? "切换远程工作区至 " + confirm.branch
-                            : "确认修改仓库"}
+          {confirm.kind === "fileChange" ? (
+            <>
+              <span>撤销 {confirm.path} 的未暂存修改？已暂存内容保留。</span>
+              <pre className="max-h-64 overflow-auto">{preview?.text}</pre>
+            </>
+          ) : confirm.kind === "fromCommit" ? (
+            "将检出 " +
+            confirm.target +
+            "，进入分离 HEAD 状态。后续提交请新建分支保留。"
+          ) : confirm.kind === "remoteAddress" ? (
+            "移除 " +
+            confirm.remote +
+            " 的" +
+            (confirm.push ? "推送" : "拉取") +
+            "地址 " +
+            confirm.url
+          ) : confirm.kind === "integrate" ? (
+            data.branch + " · " + confirm.mode + " " + confirm.target
+          ) : confirm.kind === "reset" ? (
+            confirm.mode +
+            " 回退至 " +
+            confirm.target +
+            (confirm.mode === "hard"
+              ? confirm.backup
+                ? " 创建备份后覆盖工作区"
+                : " 不备份，工作区修改将丢失"
+              : "")
+          ) : confirm.kind === "stash" ? (
+            (confirm.step === "drop"
+              ? "永久删除搁置 "
+              : "应用成功后移除搁置 ") + confirm.id.slice(0, 10)
+          ) : confirm.kind === "resume" ? (
+            confirm.step === "abort" ? (
+              "中止操作，将丢弃本次冲突解决结果"
+            ) : (
+              "跳过当前提交"
+            )
+          ) : confirm.kind === "push" ? (
+            `带租约强推到 ${confirm.remote}/${confirm.branch}，覆盖预览时的远程历史 ${preview?.remoteOid || "新分支"}`
+          ) : confirm.kind === "delete" ? (
+            "删除本地分支 " + confirm.branch
+          ) : confirm.kind === "removeRemote" ? (
+            "删除远程配置 " + confirm.remote
+          ) : confirm.kind === "switch" ? (
+            "切换远程工作区至 " + confirm.branch
+          ) : (
+            "确认修改仓库"
+          )}
         </div>
         <div className="flex gap-2">
           <ActionButton tone="secondary" onClick={() => setConfirm(undefined)}>
@@ -1250,7 +1298,125 @@ export function GitActions({
         </div>
       </>
     );
-  else if (op === "branch")
+  else if (op === "branch" && fileTask?.fileAction && fileTask.file) {
+    const mode = fileTask.fileAction;
+    body = (
+      <>
+        <p className="break-all">{fileTask.file}</p>
+        {(mode === "branch" || mode === "commit") &&
+          input(mode === "branch" ? "分支名称" : "完整提交哈希", name, setName)}
+        {action(
+          mode === "discard"
+            ? "预览撤销"
+            : mode === "head"
+              ? "与 HEAD 比较"
+              : "比较",
+          {
+            kind: "fileChange",
+            path: fileTask.file,
+            mode,
+            reference: name.trim(),
+            token: "",
+          },
+          false,
+          (mode === "branch" || mode === "commit") && !name.trim(),
+        )}
+      </>
+    );
+  } else if (
+    op === "branch" &&
+    origin &&
+    (origin.mode === "tag" ||
+      origin.mode === "worktree" ||
+      origin.mode === "branch")
+  ) {
+    const label =
+      origin.mode === "tag"
+        ? "创建标签"
+        : origin.mode === "worktree"
+          ? "创建工作树"
+          : "新建分支";
+    body = (
+      <>
+        <p className="break-all">
+          {label} · {origin.target}
+        </p>
+        {input(
+          origin.mode === "tag" ? "标签名称" : "新分支名称",
+          name,
+          setName,
+        )}
+        {action(
+          label,
+          {
+            kind: "fromCommit",
+            mode: origin.mode,
+            target: origin.target,
+            name,
+            root: query.treeSettings?.().root ?? "",
+          },
+          false,
+          !name.trim(),
+        )}
+      </>
+    );
+  } else if (op === "branch" && intent) {
+    const { mode } = intent;
+    const title = {
+      switch: "切换",
+      merge: "合并",
+      rebase: "变基",
+      rename: "重命名",
+      delete: "删除",
+      upstream: "设置上游",
+      create: "新建分支",
+      worktree: "创建工作树",
+      compare: "比较",
+    }[mode];
+    const operation: GitAction =
+      mode === "switch"
+        ? { kind: "switch", branch, carry: "safe" }
+        : mode === "merge" || mode === "rebase"
+          ? { kind: "integrate", mode, target: branch }
+          : mode === "rename"
+            ? { kind: "rename", branch, name }
+            : mode === "upstream"
+              ? { kind: "upstream", branch, upstream: name }
+              : mode === "create"
+                ? { kind: "create", branch: name }
+                : mode === "worktree"
+                  ? {
+                      kind: "worktreeAdd",
+                      branch: name,
+                      root: query.treeSettings?.().root ?? "",
+                    }
+                  : { kind: mode, branch };
+    const requiresName = ["rename", "upstream", "create", "worktree"].includes(
+      mode,
+    );
+    body = (
+      <>
+        <p className="break-all">
+          {title}
+          {branch ? " · " + branch : ""}
+        </p>
+        {requiresName &&
+          input(mode === "upstream" ? "上游分支" : "新分支名称", name, setName)}
+        {action(
+          title,
+          operation,
+          ["delete", "rebase", "merge"].includes(mode),
+          requiresName && !name.trim(),
+        )}
+        {blocked && !ssh && (
+          <>
+            {action("搁置后切换", { kind: "switch", branch, carry: "stash" })}
+            {action("智能携带修改", { kind: "switch", branch, carry: "smart" })}
+          </>
+        )}
+      </>
+    );
+  } else if (op === "branch")
     body = (
       <>
         <div className="max-h-52 overflow-auto">

@@ -278,6 +278,7 @@ export function createProjectGitQuery(
           } finally {
             if (
               !(action.kind === "reset" && !action.token) &&
+              !(action.kind==="fileChange"&&!action.token)&&
               !(action.kind === "stash" && action.step === "preview") &&
               ![
                 "worktrees","worktreeInfo",

@@ -10,9 +10,13 @@ export interface ProjectGitState {
   readonly watchError?: string;
 }
 
-export type HistoryCommand={mode:"cherry-pick"|"revert"|"reset";target:string};
+export type BranchIntent={mode:"switch"|"compare"|"merge"|"rebase"|"rename"|"delete"|"upstream"|"create"|"worktree";branch:string}
+export type HistoryCommand={mode:"branch"|"worktree"|"tag"|"detach"|"rebase"|"cherry-pick"|"revert"|"reset";target:string};
 export type GitOperation = "reset"|"stash"|"resume"|"conflicts"| "commit"|"push"|"pull"|"fetch"|"branch"|"remote"|"init";
 export interface ProjectGitQuery {
+ readonly branchGroups?:()=>{favorites:string[];recent:string[]}
+ readonly favoriteBranch?:(branch:string,add:boolean)=>void
+ readonly visitBranch?:(branch:string)=>void
  readonly treeSettings?:()=>{root:string;script:string};
  readonly saveTreeSettings?:(settings:{root:string;script:string})=>void;
  readonly inlineBlame?:(path:string)=>Promise<{id:string;author:string;text:string}[]>;
@@ -37,7 +41,7 @@ export type CloneRepository=(parent:string,url:string,name:string,branch:string,
 export interface GitReviewNavigation {
  readonly cloneRepository?:CloneRepository;
   readonly query?: (project:string)=>ProjectGitQuery;
-  readonly open: (project: string, source: "changes" | "untracked" | "branches" | "history" | GitOperation, file?:string,blame?:boolean,hash?:string) => void;
+  readonly open: (project: string, source: "changes" | "untracked" | "branches" | "history" | GitOperation, file?:string,blame?:boolean,hash?:string,intent?:BranchIntent,fileAction?:"head"|"branch"|"commit"|"discard") => void;
   readonly annotationView?: (
     annotation: DocumentAnnotation,
   ) => Promise<ReactNode | null>;
