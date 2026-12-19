@@ -103,6 +103,7 @@ function setup(subdir = "", empty = false) {
             : join(cwd, "empty-config"),
         },
       });
+      if (r.error) throw r.error;
       return Promise.resolve({
         opId: "test",
         stdout: r.stdout.slice(0, 262144),
@@ -146,6 +147,8 @@ function setup(subdir = "", empty = false) {
     act: (a: GitAction) => host.action!(project, a),
   };
 }
+// Windows 首次启动 Git Bash、初始化真实仓库及多次查询共用用例预算。
+// 保留每个 shell 命令独立的 12 秒超时，启动失败直接报告原始错误。
 it("SSH 历史、详情和行追溯使用同一个远端仓库", async () => {
   const { git, host, gitGraph } = setup();
   const hash = git("rev-parse", "HEAD");
@@ -167,7 +170,7 @@ it("SSH 历史、详情和行追溯使用同一个远端仓库", async () => {
   expect(
     await host.inspect!(project, { kind: "blame", hash, path: "a.txt" }),
   ).toContain(hash);
-});
+}, 20000);
 
 it("插件公开远程历史和分支上游，行追溯只接受项目内路径", async () => {
   const { host, git } = setup();
@@ -184,7 +187,7 @@ it("插件公开远程历史和分支上游，行追溯只接受项目内路径"
   expect(
     await view.inspect!({ kind: "detail", hash: git("rev-parse", "HEAD") }),
   ).toContain("initial");
-});
+}, 20000);
 
 it("SSH 按行提交后保留另一行及无关暂存内容，旧预览不得重用", async () => {
   const { act, git, write } = setup();
