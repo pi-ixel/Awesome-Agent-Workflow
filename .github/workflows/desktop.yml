@@ -22,6 +22,10 @@ on:
         description: 可选，基于 main 预构建的纯发版提交完整 SHA
         type: string
         required: false
+      verify_prepared:
+        description: 在 main 演练复用指定 release_head 的候选包，不签名或发布
+        type: boolean
+        default: false
       release_profile:
         description: Rust release profile for the unsigned candidate
         type: choice
@@ -37,7 +41,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release_profile }}-${{ inputs.release_cache }}-${{ inputs.checks_only }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.release_profile }}-${{ inputs.release_cache }}-${{ inputs.checks_only }}-${{ inputs.release_head }}-${{ inputs.verify_prepared }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
@@ -142,6 +146,16 @@ jobs:
             echo "version=$version" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Validate rehearsal inputs
+        if: inputs.verify_prepared
+        env:
+          HEAD_SHA: ${{ inputs.release_head }}
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$HEAD_SHA"
+          test "${{ inputs.checks_only }}" != true
+
       - name: Identify exact release inputs
         id: prepare
         if: inputs.release_head != '' || steps.prebuild.outputs.needed == 'true' || github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
@@ -152,10 +166,10 @@ jobs:
 
       - name: Find the verified package for this release
         id: candidate
-        if: github.event_name == 'push' && (github.ref_type == 'tag' || steps.prebuild.outputs.needed == 'true')
+        if: inputs.verify_prepared || (github.event_name == 'push' && (github.ref_type == 'tag' || steps.prebuild.outputs.needed == 'true'))
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ inputs.verify_prepared && github.sha || github.event.before }}
           PREPARED_KEY: ${{ steps.prepare.outputs.key }}
         shell: bash
         run: |
@@ -192,6 +206,12 @@ jobs:
               fi
             fi
           done <<<"$matching"
+
+      - name: Require a verified candidate for rehearsal
+        if: inputs.verify_prepared && steps.candidate.outputs.artifact_id == ''
+        run: |
+          echo "::error::未找到匹配的已验证预构建，请先在 main 运行 release_head"
+          exit 1
 
   frontend:
     name: Check frontend (${{ matrix.label }})
@@ -370,8 +390,30 @@ jobs:
           workspaces: desktop/workflow-engine-rs -> target
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
+      - name: Fingerprint presentation test binaries
+        if: matrix.suite == 'presentation' && inputs.release_cache != 'cold'
+        id: slides_inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=$({
+            rustc -vV
+            git ls-tree HEAD -- .gitattributes .cargo prototypes/.cargo prototypes/presentation scripts/test-slides-ci.mjs
+            git -C .. ls-tree HEAD -- .gitattributes .cargo .github/workflows/desktop.yml
+            printf '%s\0' "$PWD" "$CARGO_PROFILE_DEV_DEBUG" "$CARGO_INCREMENTAL"
+          } | sha256sum | cut -d' ' -f1)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore presentation test binaries
+        if: steps.slides_inputs.outputs.key != ''
+        id: slides_tests
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: desktop-slides-tests-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.slides_inputs.outputs.key }}
+          path: desktop/prototypes/presentation/target/ci-tests/*.exe
+
       - name: Cache presentation editor test dependencies
-        if: matrix.suite == 'presentation'
+        if: matrix.suite == 'presentation' && steps.slides_tests.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
           shared-key: desktop-presentation-dev
@@ -401,12 +443,25 @@ jobs:
         if: matrix.suite == 'presentation'
         env:
           RUST_MIN_STACK: '16777216'
-        run: cargo test --manifest-path prototypes/presentation/Cargo.toml --locked
+          AAW_SLIDES_TEST_CACHE_HIT: ${{ steps.slides_tests.outputs.cache-hit }}
+        run: |
+          node scripts/test-slides-ci.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "AAW_SLIDES_CI_BIN=true" >> $env:GITHUB_ENV
 
       - name: Check presentation recovery and color latency
         if: matrix.suite == 'presentation'
         timeout-minutes: 8
         run: npm run test:presentation-perf
+
+      - name: Save presentation test binaries
+        if: >-
+          steps.slides_inputs.outputs.key != '' && steps.slides_tests.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'))
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: ${{ steps.slides_tests.outputs.cache-primary-key }}
+          path: desktop/prototypes/presentation/target/ci-tests/*.exe
 
       - name: Workflow engine tests
         if: matrix.suite == 'workflow'
@@ -794,6 +849,7 @@ jobs:
           prefix="desktop-windows-x64-$PREPARED_KEY"
           if [ -z "$PREPARED_KEY" ]; then prefix=desktop-benchmark; fi
           if [ -n "$PREPARED_HEAD" ]; then prefix="desktop-prepared-$PREPARED_KEY"; fi
+          if [ "${{ inputs.verify_prepared }}" = true ]; then prefix=desktop-rehearsal; fi
           echo "artifact=$prefix-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Upload verified Windows downloads

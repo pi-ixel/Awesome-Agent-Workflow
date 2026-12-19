@@ -133,3 +133,13 @@ it("reapplies the wrapping preference after a document change and toggles withou
     editor,
   );
 });
+
+it("带行号的 Markdown 文件跳转直接进入源码", async () => {
+  vi.spyOn(panelService, "preview").mockResolvedValue({
+    kind: "text", content: "# Readme\nbody", bytes: 13, mime: "text/plain",
+  });
+  vi.spyOn(panelService, "watch").mockResolvedValue(() => {});
+  render(<FilePreview documents={documents} path="D:/wrap/README.md" line={1}
+    project="D:/wrap" onOpen={() => {}} />);
+  expect(await screen.findByRole("textbox", { name: "Markdown 源码编辑器" })).toBeVisible();
+});

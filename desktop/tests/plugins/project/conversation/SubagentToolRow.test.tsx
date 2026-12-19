@@ -65,12 +65,12 @@ it("uses shared tool input, terminal output, failure styling and copy controls",
     />,
   );
   await userEvent.click(screen.getByRole("button", { name: /inspect/ }));
-  await userEvent.click(screen.getByRole("button", { name: /Bash/ }));
+  await userEvent.click(screen.getByRole("button", { name: /运行命令失败/ }));
   expect(screen.getByRole("region", { name: "工具输入" })).toHaveTextContent(
     '"command": "npm test"',
   );
   expect(screen.getByText("test failed")).toBeVisible();
-  expect(screen.getByText("执行失败")).toBeVisible();
+  expect(screen.getByText(/Bash · 执行失败/)).toBeVisible();
   expect(screen.getByRole("button", { name: "复制输入" })).toBeVisible();
   expect(screen.getByRole("button", { name: "复制输出" })).toBeVisible();
 });
@@ -103,7 +103,7 @@ it("renders standard child diff content instead of dumping its JSON", async () =
     />,
   );
   await userEvent.click(screen.getByRole("button", { name: /inspect/ }));
-  await userEvent.click(screen.getByRole("button", { name: /Edit/ }));
+  await userEvent.click(screen.getByRole("button", { name: /编辑/ }));
   expect(screen.getByText("src/example.ts")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: /修改片段/ }));
   expect(screen.getByRole("region", { name: "工具输出" })).toHaveTextContent(
@@ -205,7 +205,7 @@ it("历史调用默认只显示摘要，展开后显示最终统计", async () =
   expect(screen.queryByText(/688,410 tokens/)).not.toBeInTheDocument();
 });
 
-it("运行中身份明确时显示扫光，完成后停止，类型颜色保持稳定", () => {
+it("子代理身份继承过程行颜色，任务在运行中扫光，完成后停止", () => {
   const { rerender } = render(
     <ToolCallCard
       item={item({
@@ -216,12 +216,14 @@ it("运行中身份明确时显示扫光，完成后停止，类型颜色保持�
     />,
   );
   expect(screen.getByText("调研桌面功能")).toHaveClass("turn-status-shimmer");
-  const color = screen.getByText("Explore").className;
+  expect(screen.getByText("Explore").closest(".turn-process-row")).toBeTruthy();
   rerender(<ToolCallCard item={item({ title: "explore_agent" })} />);
   expect(screen.getByText("调研桌面功能")).not.toHaveClass(
     "turn-status-shimmer",
   );
-  expect(screen.getByText("Explore").className).toBe(color);
+  expect(screen.getByText("Explore").parentElement?.className).not.toContain(
+    "text-subagent-",
+  );
 });
 
 it("未知的运行中 prompt 调用仍走普通工具，明确完成摘要到达后再切换", () => {

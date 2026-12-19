@@ -1,3 +1,4 @@
+import { builtinToolKinds } from "../../../contracts/agent/tools.ts";
 import type { SessionEvent } from "../../agentRuntime/events.ts";
 import { asNumber, asRecord, asString } from "../../../shared/valueGuards.ts";
 import {
@@ -8,6 +9,10 @@ import {
 } from "./messagePage.ts";
 import type { SdkTransport } from "./transport.ts";
 import { MessageMeasurements, supplementUsage } from "./messageUsage.ts";
+
+const sdkKinds = new Map(
+  Array.from(builtinToolKinds, ([name, kind]) => [name.toLowerCase(), kind]),
+);
 
 type Data = Readonly<Record<string, unknown>>;
 type Part =
@@ -587,7 +592,9 @@ export class SessionMessages {
           return;
         parts.set(partId, { kind: "tool", id, snapshot });
         const toolName = asString(part.tool) ?? "工具";
+        const kind = sdkKinds.get(toolName.toLowerCase());
         this.emit({
+          ...(kind ? { kind } : {}),
           type: prev ? "tool_call_update" : "tool_call",
           sessionId: this.sessionId,
           toolCallId: id,

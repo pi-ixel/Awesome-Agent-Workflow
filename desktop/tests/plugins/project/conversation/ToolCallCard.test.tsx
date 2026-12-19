@@ -2,10 +2,7 @@ import { getByHint } from "../../../helpers/hintQueries.ts";
 import type { ToolCallItem } from "../../../../src/plugins/project/types.ts";
 import { createConversationExpansion } from "../../../../src/plugins/project/conversation/expansion.ts";
 import { extractEditPayload } from "../../../../src/plugins/agents/enhancements/icode/editPayload.ts";
-/**
- * 工具调用行：折叠态一行摘要（kind 词 + 主文本 + diffstat + 失败词）、
- * 开关行展开看完整输入输出、摘要行（read/search/fetch）不可展开、复制。
- */
+/** 普通工具摘要、二级展开、输入输出和复制行为。 */
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,12 +49,14 @@ describe("ToolCallCard", () => {
       />,
     );
     // 折叠行 diffstat（ZCode renderDiffCount）：+N 绿 / -N 红（专用 diff token）
-    expect(screen.getByText("+1")).toHaveClass("text-diff-added-ink");
-    expect(screen.getByText("-1")).toHaveClass("text-diff-removed-ink");
+    expect(screen.getByText("+1")).toHaveClass("action-plus");
+    expect(screen.getByText("−1")).toHaveClass("action-minus");
     // 改动卡不再行下直出，随行展开出现
     expect(screen.queryByLabelText("工具改动")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("工具输出")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     expect(screen.getByLabelText("工具改动")).toBeInTheDocument();
     expect(screen.getByLabelText("工具输出")).toBeInTheDocument();
     const card = screen.getByRole("button", { name: /修改片段/ });
@@ -69,15 +68,10 @@ describe("ToolCallCard", () => {
     expect(screen.queryByLabelText("行级差异")).not.toBeInTheDocument();
   });
 
-  it("折叠态一行：运行态 kind 词扫光 + 主文本为原始命令（标题转 hover 提示）", () => {
+  it("运行时扫光，原始命令仅在详情展示", () => {
     render(<ToolCallCard item={makeItem()} />);
-    expect(screen.getByText("正在执行")).toHaveClass("turn-status-shimmer");
-    // 主文本 = 原始命令文本（getExecuteSecondaryText），不出键值对摘要；
-    // 标题只在 title 提示上
-    expect(screen.getByText("npm test")).toHaveAttribute(
-      "data-hint",
-      "run_command npm test",
-    );
+    expect(screen.getByText("正在运行命令")).toHaveClass("turn-status-shimmer");
+    expect(screen.queryByText("npm test")).toBeNull();
     expect(screen.queryByText("run_command npm test")).not.toBeInTheDocument();
     expect(
       screen.queryByText("command=npm test · cwd=desktop"),
@@ -94,7 +88,7 @@ describe("ToolCallCard", () => {
         })}
       />,
     );
-    const toggle = screen.getByRole("button", { name: /npm test/ });
+    const toggle = screen.getByRole("button", { name: /运行|编辑|写入/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -117,12 +111,14 @@ describe("ToolCallCard", () => {
         })}
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     expect(screen.getByLabelText("工具输出")).toHaveTextContent('"files": [');
     expect(screen.getByLabelText("工具输出")).toHaveTextContent('"a.ts"');
   });
 
-  it("失败状态词为「执行失败」：点线下划线、报错挂 title 提示", async () => {
+  it("失败用自然语言，报错原文保留在详情", async () => {
     render(
       <ToolCallCard
         item={makeItem({
@@ -132,21 +128,20 @@ describe("ToolCallCard", () => {
         })}
       />,
     );
-    const failedWord = screen.getByText("执行失败");
-    expect(failedWord).toBeInTheDocument();
-    // 状态词继承摘要容器单色（无红字类），点线下划线提示可 hover
-    expect(failedWord).toHaveClass("underline", "decoration-dotted");
-    expect(failedWord).not.toHaveClass("text-danger-ink");
-    // 报错原文挂状态词 title 提示，不占主文本位
-    expect(getByHint(document.body, "exit 1")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    expect(screen.getByText("运行命令失败")).not.toHaveClass("text-danger-ink");
+    expect(screen.queryByText("exit 1")).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     expect(screen.getByLabelText("工具输出")).toHaveTextContent("exit 1");
   });
 
   it("运行中手动展开的卡在完成后保持展开", async () => {
     const { rerender } = render(<ToolCallCard item={makeItem()} />);
     // 展开盯运行
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     expect(screen.getByLabelText("工具输入")).toBeInTheDocument();
 
     // 完成不覆盖用户选择
@@ -165,12 +160,19 @@ describe("ToolCallCard", () => {
   it("会话切换隔离展开状态，返回后恢复", async () => {
     const expansion = createConversationExpansion();
     const card = (project: string, sessionId: string, agentKey = "a") => (
-      <ExpansionScopeProvider project={project} sessionId={sessionId} agentKey={agentKey} state={expansion}>
+      <ExpansionScopeProvider
+        project={project}
+        sessionId={sessionId}
+        agentKey={agentKey}
+        state={expansion}
+      >
         <ToolCallCard item={makeItem()} />
       </ExpansionScopeProvider>
     );
     const { rerender, unmount } = render(card("p1", "s1"));
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     rerender(card("p1", "s2"));
     expect(screen.queryByLabelText("工具输入")).not.toBeInTheDocument();
     rerender(card("p2", "s1"));
@@ -186,7 +188,9 @@ describe("ToolCallCard", () => {
 
   it("失败不自动收起：输出是排障现场，需要被人看到", async () => {
     const { rerender } = render(<ToolCallCard item={makeItem()} />);
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
 
     rerender(
       <ToolCallCard
@@ -200,11 +204,11 @@ describe("ToolCallCard", () => {
     expect(screen.getByLabelText("工具输出")).toBeInTheDocument();
   });
 
-  it("status 缺省（null）时按运行态呈现：kind 词扫光，不再有徽标", () => {
+  it("状态缺失时不推断成功或泄露命令", () => {
     render(<ToolCallCard item={makeItem({ status: null })} />);
     expect(screen.queryByText("已发起")).not.toBeInTheDocument();
-    expect(screen.getByText("正在执行")).toBeInTheDocument();
-    expect(screen.getByText("npm test")).toBeInTheDocument();
+    expect(screen.getByText("运行命令")).toBeVisible();
+    expect(screen.queryByText("npm test")).toBeNull();
   });
 });
 
@@ -229,7 +233,9 @@ describe("ToolCallCard 复制", () => {
         })}
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     await userEvent.click(screen.getByRole("button", { name: "复制输出" }));
     expect(writeText).toHaveBeenCalledWith("3 passed");
     await userEvent.click(screen.getByRole("button", { name: "复制输入" }));
@@ -257,6 +263,7 @@ describe("ToolCallCard edit diff / execute 终端输出", () => {
         item={makeItem({
           toolKind: "edit",
           title: "edit_file src/app.ts",
+          status: "completed",
           rawInput: {
             path: "src/app.ts",
             old_string: "const a = 1;",
@@ -267,15 +274,19 @@ describe("ToolCallCard edit diff / execute 终端输出", () => {
     );
     // 展开前：折叠行 diffstat（唯一一处 +1/-1）
     expect(screen.getByText("+1")).toBeInTheDocument();
-    expect(screen.getByText("-1")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    expect(screen.getByText("−1")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     // 改动段存在，原始输入 JSON 段不再渲染
     expect(screen.getByLabelText("工具改动")).toBeInTheDocument();
     expect(screen.queryByLabelText("工具输入")).not.toBeInTheDocument();
     // 片段默认折叠：行级差异不可见
     expect(screen.queryByLabelText("行级差异")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /修改片段/ }));
-    expect(getByHint(document.body, "src/app.ts")).toHaveTextContent("src/app.ts");
+    expect(
+      getByHint(screen.getByLabelText("工具改动"), "src/app.ts"),
+    ).toHaveTextContent("src/app.ts");
     // 行级差异：删旧行、增新行
     const diff = screen.getByLabelText("行级差异");
     expect(diff).toHaveTextContent("const a = 1;");
@@ -292,7 +303,9 @@ describe("ToolCallCard edit diff / execute 终端输出", () => {
         })}
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     expect(screen.queryByText("新文件")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("新文件内容预览")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /写入内容/ }));
@@ -311,14 +324,18 @@ describe("ToolCallCard edit diff / execute 终端输出", () => {
         })}
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     expect(screen.getByLabelText("工具输入")).toBeInTheDocument();
     expect(screen.queryByLabelText("工具改动")).not.toBeInTheDocument();
   });
 
   it("非 edit 类工具不出现改动段", async () => {
     render(<ToolCallCard item={makeItem()} />);
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     expect(screen.getByLabelText("工具输入")).toBeInTheDocument();
     expect(screen.queryByLabelText("工具改动")).not.toBeInTheDocument();
   });
@@ -332,7 +349,9 @@ describe("ToolCallCard edit diff / execute 终端输出", () => {
         })}
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: /npm test/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /运行|编辑|写入/ }),
+    );
     const terminal = screen.getByLabelText("终端输出");
     expect(terminal).toBeInTheDocument();
     expect(terminal.style.height).toBe("8.125em");
@@ -343,7 +362,7 @@ describe("ToolCallCard edit diff / execute 终端输出", () => {
     );
   });
 
-  it("read 行不可展开（对齐 ZCode canToggle=false）：主文本为文件 chip + 次级目录路径", () => {
+  it("读取行以文件名展示并支持展开", () => {
     render(
       <ToolCallCard
         item={makeItem({
@@ -356,18 +375,16 @@ describe("ToolCallCard edit diff / execute 终端输出", () => {
         })}
       />,
     );
-    // 摘要行是 div，不再是 button；标题只作 hover 提示
     expect(
       screen.queryByRole("button", { name: /read_file src\.app\.ts/ }),
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText("工具输出")).not.toBeInTheDocument();
-    // 主文本 = 文件 chip（图标 + 文件名），次级为目录路径；结果摘要不上行
-    expect(screen.getByText("app.ts")).toBeInTheDocument();
-    expect(screen.getByText("src/")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "读取了 app.ts" })).toBeVisible();
+    expect(getByHint(document.body, "src/app.ts")).toHaveTextContent("app.ts");
     expect(screen.queryByText("file body")).not.toBeInTheDocument();
   });
 
-  it("search 行主文本为「查找 {query}」句式（对齐 ZCode getSearchPrimaryText）", () => {
+  it("search 行主文本为「搜索了 {query}」句式", () => {
     render(
       <ToolCallCard
         item={makeItem({
@@ -379,7 +396,89 @@ describe("ToolCallCard edit diff / execute 终端输出", () => {
         })}
       />,
     );
-    expect(screen.getByText("查找 foo bar")).toBeInTheDocument();
+    expect(screen.getByText("搜索了 foo bar")).toBeInTheDocument();
     expect(screen.queryByText("3 matches")).not.toBeInTheDocument();
   });
+});
+it("超大差异不能退回请求片段计算统计", () => {
+  render(
+    <ToolCallCard
+      item={makeItem({
+        toolKind: "edit",
+        status: "completed",
+        rawInput: { file_path: "a.ts", old_string: "a", new_string: "b" },
+        rawOutput: "@@ -1 +1 @@\n-a\n+" + "b".repeat(130000),
+      })}
+    />,
+  );
+  expect(screen.queryByText("+1")).toBeNull();
+});
+it("失败状态跟在文件名之后", () => {
+  render(
+    <ToolCallCard
+      item={makeItem({
+        toolKind: "edit",
+        status: "failed",
+        rawInput: { file_path: "a.ts" },
+      })}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "编辑 a.ts 失败" })).toBeVisible();
+});
+it("完整多文件差异合计统计，详情列出每个文件", async () => {
+  render(
+    <ToolCallCard
+      item={makeItem({
+        toolKind: "edit",
+        status: "completed",
+        content: [
+          { type: "diff", path: "a.ts", oldText: "a", newText: "b" },
+          { type: "diff", path: "b.ts", oldText: "old", newText: "new\nline" },
+        ],
+      })}
+    />,
+  );
+  expect(screen.getByText("+3")).toBeVisible();
+  expect(screen.getByText("−2")).toBeVisible();
+  await userEvent.click(screen.getByText("编辑了"));
+  expect(screen.getByLabelText("工具文件位置")).toHaveTextContent("b.ts");
+});
+
+it("查看任务只展示与请求 ID 相符的完成结果主题", () => {
+  const item = makeItem({
+    toolName: "TaskGet",
+    toolKind: "other",
+    status: "completed",
+    rawInput: { taskId: "1" },
+    rawOutput: {
+      success: true,
+      task: { id: "1", subject: "核对天气", status: "pending" },
+    },
+  });
+  const view = render(<ToolCallCard item={item} />);
+  expect(screen.getByText("查看了任务「核对天气」")).toBeVisible();
+  view.rerender(<ToolCallCard item={{ ...item, rawInput: { taskId: "2" } }} />);
+  expect(screen.getByText("查看了任务")).toBeVisible();
+});
+
+it("大量搜索路径分批挂载，保留完整命中行", async () => {
+  render(
+    <ToolCallCard
+      item={makeItem({
+        toolName: "Grep",
+        toolKind: "search",
+        status: "completed",
+        rawOutput: {
+          matches: Array.from({ length: 102 }, (_, i) => ({
+            path: "src/x.ts",
+            line: i + 1,
+          })),
+        },
+      })}
+    />,
+  );
+  await userEvent.click(screen.getByText("搜索了内容"));
+  expect(screen.queryByText("src/x.ts:102")).toBeNull();
+  await userEvent.click(screen.getByText("显示更多文件位置"));
+  expect(screen.getByText("src/x.ts:102")).toBeVisible();
 });

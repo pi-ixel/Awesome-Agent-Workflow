@@ -381,15 +381,18 @@ function run() {
       windowsHide: true,
     });
   try {
-    run("cargo", [
-      "test",
-      "--locked",
+    const compiled = !native.length && env.AAW_SLIDES_CI_BIN === "true";
+    const bin = path.join(__dirname, "target", "ci-tests");
+    run(compiled ? path.join(bin, "slides-tests.exe") : "cargo", [
+      ...(compiled ? [] : ["test", "--locked"]),
       "tests::build_history_perf_fixtures",
-      "--",
+      ...(compiled ? [] : ["--"]),
       "--ignored",
       "--exact",
     ]);
-    if (!native.length) {
+    if (compiled) {
+      env.AAW_SLIDES_EXE = path.join(bin, "aaw-slides.exe");
+    } else if (!native.length) {
       run("cargo", ["build", "--locked"]);
       env.AAW_SLIDES_EXE = path.resolve(
         __dirname,

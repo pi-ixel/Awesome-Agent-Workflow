@@ -625,14 +625,7 @@
     "definitions": {
       "布局与操纵": ["OrdinaryToolCallCard"]
     },
-    "targets": [
-      "edit → shared/ui/icons.tsx#PencilIcon",
-      "execute → shared/ui/icons.tsx#SquareTerminalIcon",
-      "fetch → shared/ui/icons.tsx#GlobeIcon",
-      "other → shared/ui/icons.tsx#WrenchIcon",
-      "read → shared/ui/icons.tsx#SearchIcon",
-      "search → shared/ui/icons.tsx#SearchIcon"
-    ]
+    "targets": []
   },
   "plugins/project/conversation/ui/PlanCard.tsx": {
     "definitions": {
@@ -764,6 +757,12 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/ActionRow.tsx": {
+    "definitions": {
+      "布局与操纵": ["ActionRow"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/WorkGroupCard.tsx": {
     "definitions": {
       "布局与操纵": ["WorkGroupCard"]
@@ -782,11 +781,30 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/toolAction.ts": {
+    "definitions": {
+      "布局与操纵": ["FileLabels"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/useExpansionState.ts": {
     "definitions": {
       "布局与操纵": ["ExpansionScope"]
     },
     "targets": []
+  },
+  "plugins/project/conversation/ui/workSummary.ts": {
+    "definitions": {},
+    "targets": [
+      "edit → shared/ui/icons.tsx#PencilIcon",
+      "execute → shared/ui/icons.tsx#SquareTerminalIcon",
+      "fetch → shared/ui/icons.tsx#GlobeIcon",
+      "other → shared/ui/icons.tsx#WrenchIcon",
+      "read → shared/ui/icons.tsx#SearchIcon",
+      "search → shared/ui/icons.tsx#SearchIcon",
+      "subagent → shared/ui/icons.tsx#BotIcon",
+      "thought → shared/ui/icons.tsx#BrainIcon"
+    ]
   },
   "plugins/project/interactions/ui/ApprovalModal.tsx": {
     "definitions": {

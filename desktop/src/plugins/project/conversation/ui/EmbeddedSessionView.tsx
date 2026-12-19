@@ -33,7 +33,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "../../../../shared/ui/icons.tsx";
-import { friendlyWorkflowTool } from "./OrdinaryToolCallCard.tsx";
+import { friendlyWorkflowTool } from "./workflowToolLabel.ts";
 
 export interface EmbeddedSessionHost {
   readonly findStore: (target: SessionTarget) => SessionStore | undefined;

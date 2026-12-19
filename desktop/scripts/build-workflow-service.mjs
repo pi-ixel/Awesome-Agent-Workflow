@@ -33,7 +33,11 @@ if (cachedRelease) {
   console.log("复用工作流服务二进制缓存");
 } else {
   const args = ["build", `--profile=${debug ? "dev" : "release"}`, "--manifest-path", join(crate, "Cargo.toml"), "--bin", "workflow_service"];
-  if (process.argv.includes("--locked")) args.push("--locked");
+  // Schedule the sidecar and integration test targets together on CI.
+  // The subsequent cargo test still runs the suites and doctests.
+  const ciTests = debug && process.env.GITHUB_ACTIONS === "true";
+  if (ciTests) args.push("--tests");
+  if (ciTests || process.argv.includes("--locked")) args.push("--locked");
   const built = spawnSync("cargo", args, { stdio: "inherit" });
   if (built.error) throw built.error;
   if (built.status !== 0) throw new Error(`cargo build 失败（exit ${built.status}）`);

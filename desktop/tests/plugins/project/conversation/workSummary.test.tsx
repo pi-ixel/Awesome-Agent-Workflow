@@ -17,7 +17,7 @@ import type {
   ToolCallItem,
 } from "../../../../src/plugins/project/conversation/types.ts";
 import {
-  workTitle,
+  workSummary,
   toolStatistics,
 } from "../../../../src/plugins/project/conversation/ui/workSummary.ts";
 import { groupTurnWork } from "../../../../src/plugins/project/conversation/ui/turnGrouping.ts";
@@ -25,6 +25,76 @@ import { OrdinaryToolCallCard } from "../../../../src/plugins/project/conversati
 import { ConversationTurnView } from "../../../../src/plugins/project/conversation/ui/ConversationTurnView.tsx";
 import { createConversationTurns } from "../../../../src/plugins/project/conversation/ui/conversationTurns.ts";
 
+it("同名文件用最短父目录区分，多文件调用只列出首个和去重数量", () => {
+  const store = createSessionStore();
+  for (const path of ["src/a/index.ts", "src/b/index.ts"]) {
+    store
+      .getState()
+      .handleEvent({
+        ...call(path),
+        toolName: "Edit",
+        kind: "edit",
+        status: "completed",
+        rawInput: { file_path: path },
+        locations: [{ path }, { path: "src/c.ts" }],
+      });
+  }
+  render(
+    <ConversationTurnView
+      turn={{ id: "paths", history: store.getState().items, running: false }}
+      renderItem={(item) =>
+        item.kind === "tool" ? <OrdinaryToolCallCard item={item} /> : null
+      }
+    />,
+  );
+  expect(screen.getByRole("button", { name: "b/index.ts" })).toBeVisible();
+  expect(screen.getByText("等 2 个文件")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /编辑了/ }));
+  expect(screen.getByRole("button", { name: "a/index.ts" })).toBeVisible();
+});
+
+it("标准差异明确新建、覆盖和取消时才使用对应动作，SDK MCP 使用内层名称", () => {
+  const store = createSessionStore();
+  const { beginTurn, handleEvent: send, endTurn } = store.getState();
+  beginTurn("write");
+  const write = {
+    ...call("w"),
+    kind: "edit" as const,
+    toolName: "Write",
+    rawInput: { filePath: "src/a.ts" },
+    status: "completed" as const,
+  };
+  const latest = () => workTitle(store.getState().items);
+  send({
+    ...write,
+    content: [{ type: "diff", path: "src/a.ts", oldText: null, newText: "a" }],
+  });
+  expect(latest()).toBe("创建了");
+  send({
+    ...write,
+    toolCallId: "two",
+    content: [{ type: "diff", path: "src/a.ts", oldText: "", newText: "a" }],
+  });
+  expect(latest()).toBe("重写了");
+  send({
+    ...write,
+    toolCallId: "three",
+    toolName: "mcp__plugin_aaw_session__call",
+    kind: "other",
+    rawInput: { server: "github", tool: "get_issue" },
+  });
+  expect(latest()).toBe("github · get_issue");
+  send({
+    ...write,
+    toolCallId: "four",
+    toolName: "Edit",
+    status: "in_progress",
+  });
+  endTurn({ stopReason: "cancelled" });
+  expect(latest()).toBe("已取消编辑");
+});
+
+const workTitle = (items: readonly SessionItem[]) => workSummary(items).title;
 const groups = (items: readonly SessionItem[]) =>
   groupTurnWork(items).filter((unit) => unit.kind === "work");
 const call = (toolCallId: string) => ({
@@ -70,13 +140,13 @@ for (const [id, rows] of [
           await vi.waitFor(() =>
             expect(latest()).toBe(
               index === 21
-                ? "更新任务\u3000用 PowerShell 查询吉隆坡天气"
-                : "更新任务\u3000用 PowerShell 查询北京天气",
+                ? "更新了任务「用 PowerShell 查询吉隆坡天气」"
+                : "更新了任务「用 PowerShell 查询北京天气」",
             ),
           );
         }
         if (index === 23) {
-          await vi.waitFor(() => expect(latest()).toBe("Bash"));
+          await vi.waitFor(() => expect(latest()).toBe("等待运行命令"));
           expect(toolStatistics(state().items)).toBe(
             "11 次工具调用 · 3 次失败",
           );
@@ -97,12 +167,12 @@ for (const [id, rows] of [
         expect(toolStatistics(items)).toBe("8 次工具调用");
         expect(blocks).toHaveLength(1);
         expect(workTitle(blocks[0]!.items.slice(0, 4))).toBe(
-          "更新任务\u3000确认 PowerShell 外网连通性",
+          "更新了任务「确认 PowerShell 外网连通性」",
         );
         expect(blocks[0]!.items[3]).toMatchObject({
           taskSummary: { status: "in_progress" },
         });
-        expect(latest()).toBe("更新任务\u3000查询北京天气");
+        expect(latest()).toBe("更新了任务「查询北京天气」");
         // 用户重开本地记录后，对端可能再投递整批开始和结果通知。
         const snapshot = state().taskSnapshot;
         state().restoreItems(items, true, undefined, snapshot);
@@ -129,10 +199,10 @@ for (const [id, rows] of [
         expect(toolStatistics(items)).toBe("15 次工具调用 · 3 次失败");
         expect(blocks.map((g) => g.items.length)).toEqual([5, 1, 2, 3, 4]);
         expect(blocks.slice(0, 4).map((g) => workTitle(g.items))).toEqual([
-          "Bash",
-          "Bash",
-          "Bash",
-          "Bash",
+          "运行命令失败",
+          "运行命令失败",
+          "运行了命令",
+          "运行了命令",
         ]);
         expect(
           blocks[2]!.items.map((i) => i.kind === "tool" && i.status),
@@ -157,6 +227,21 @@ for (const [id, rows] of [
     },
   );
 }
+
+it("标题与左侧图标按同一条有效更新切换，思考结束后一起恢复", () => {
+  const store = createSessionStore();
+  const { handleEvent: send, sealStreamingItems } = store.getState();
+  const summary = () => workSummary(store.getState().items);
+  send(call("终端"));
+  send({ ...call("任务"), kind: "other", toolName: "TaskCreate" });
+  expect(summary()).toEqual({ title: "等待创建任务", icon: "other" });
+  send({ ...call("终端"), status: "completed" });
+  expect(summary()).toEqual({ title: "终端", icon: "execute" });
+  send({ type: "agent_thought_chunk", sessionId: "s", text: "分析" });
+  expect(summary()).toEqual({ title: "正在思考…", icon: "thought" });
+  sealStreamingItems();
+  expect(summary()).toEqual({ title: "终端", icon: "execute" });
+});
 
 it("同一毫秒的乱序结果、重复通知、迟到更新按组隔离，思考结束后恢复标题", () => {
   const store = createSessionStore(),
@@ -189,7 +274,7 @@ it("同一毫秒的乱序结果、重复通知、迟到更新按组隔离，思�
     send({ type: "agent_message_chunk", sessionId: "s", text: "中间回复" });
     send(call("C"));
     send({ ...result, status: "failed" });
-    expect(titles()).toEqual(["B", "C"]);
+    expect(titles()).toEqual(["执行失败 · B", "C"]);
     expect(
       items().flatMap((t) => (t.kind === "tool" ? [t.toolCallId] : [])),
     ).toEqual(["A", "B", "C"]);
@@ -276,11 +361,11 @@ it("快照持久化更新顺序和原任务名，完整回放不借用最终快�
   const verify = () => {
     const tools = state().items.filter((t) => t.kind === "tool");
     expect(tools).toHaveLength(5);
-    expect(workTitle(tools)).toBe("A");
+    expect(workTitle(tools)).toBe("执行失败 · A");
     expect(tools[3]).toMatchObject({ status: "failed" });
-    expect(workTitle(tools.slice(0, 2))).toBe("更新任务\u3000原名");
+    expect(workTitle(tools.slice(0, 2))).toBe("更新了任务「原名」");
     expect(tools[1]?.taskSummary?.status).toBe("in_progress");
-    expect(workTitle(tools.slice(0, 3))).toBe("更新任务\u3000新名");
+    expect(workTitle(tools.slice(0, 3))).toBe("更新了任务「新名」");
     expect(tools[2]?.taskSummary?.status).toBeUndefined();
   };
   verify();
@@ -292,7 +377,7 @@ it("快照持久化更新顺序和原任务名，完整回放不借用最终快�
   verify();
   state().restoreItems([]);
   state().handleEvent({ ...update, sessionId: "other" });
-  expect(workTitle(state().items)).toBe("更新任务\u3000#1");
+  expect(workTitle(state().items)).toBe("更新了任务「#1」");
   expect(state().taskSnapshot).toBeUndefined();
 });
 
@@ -308,7 +393,7 @@ it("旧快照按结束时间和原位置排序，长描述按纯文本展示，�
   };
   const next = { ...first, rawInput: { command: "pwd" }, endedAt: 100 };
   expect(workTitle([first, next])).toBe("多行 <em>原样</em>");
-  expect(workTitle([first, { ...next, endedAt: 200 }])).toBe("Bash");
+  expect(workTitle([first, { ...next, endedAt: 200 }])).toBe("等待运行命令");
   const row = (t: ToolCallItem) => <OrdinaryToolCallCard item={t} />;
   const view = render(row(first));
   expect(screen.getByText("多行 <em>原样</em>")).toBeVisible();
@@ -317,8 +402,8 @@ it("旧快照按结束时间和原位置排序，长描述按纯文本展示，�
   for (const description of [undefined, "   ", false, 12]) {
     const invalid = { ...next, rawInput: { description, command: "pwd" } };
     view.rerender(row(invalid));
-    expect(screen.getByText("pwd")).toBeVisible();
-    expect(workTitle([invalid])).toBe("Bash");
+    expect(screen.getByText("等待运行命令")).toBeVisible();
+    expect(workTitle([invalid])).toBe("等待运行命令");
   }
 });
 
@@ -357,7 +442,7 @@ it("仅结论保留运行、停止、断线、出错和无回答的过程，截�
   ).not.toHaveTextContent("失败");
 });
 
-it("外层只显示动作，展开后每条明细各自显示调用或任务状态", () => {
+it("两级摘要保留自然语言，工具状态只出现在原始详情", () => {
   const store = createSessionStore();
   const { handleEvent: send } = store.getState();
   for (const status of [
@@ -377,29 +462,25 @@ it("外层只显示动作，展开后每条明细各自显示调用或任务状�
     />
   );
   const { rerender } = render(view(tools));
-  const header = screen.getByRole("button", { name: "failed" });
-  const statuses = /等待结果|执行中|调用完成|执行失败|进行中/;
-  expect(screen.queryByText(statuses)).toBeNull();
+  const header = screen.getByRole("button", { name: "执行失败 · failed" });
+  expect(screen.queryByText("调用完成")).toBeNull();
   fireEvent.click(header);
-  expect(header).not.toHaveTextContent(statuses);
-  for (const [id, label] of [
-    ["pending", "等待结果"],
-    ["in_progress", "执行中"],
-    ["completed", "调用完成"],
-    ["failed", "执行失败"],
-  ] as const)
-    expect(screen.getByText(label).closest("button")).toHaveTextContent(id);
+  const completed = screen.getByRole("button", { name: "completed" });
+  expect(screen.queryByText("调用完成")).toBeNull();
+  fireEvent.click(completed);
+  expect(screen.getByText("Bash · 调用完成")).toBeVisible();
+  fireEvent.click(completed);
   send({
     ...call("task"),
     status: "completed",
     taskChange: { kind: "update", id: "2", fields: { status: "in_progress" } },
   });
   rerender(view(store.getState().items));
-  expect(header).toHaveTextContent(/^更新任务 #2$/);
-  expect(screen.getByText("· 进行中")).toBeVisible();
-  expect(screen.getAllByText("调用完成")).toHaveLength(1);
+  expect(header).toHaveTextContent(/^更新了任务「#2」$/);
+  expect(screen.queryByText("· 进行中")).toBeNull();
+  expect(screen.queryByText("调用完成")).toBeNull();
   fireEvent.click(header);
-  expect(screen.queryByText(statuses)).toBeNull();
+  expect(screen.queryByText("调用完成")).toBeNull();
 });
 
 it("切换结论、搜索定位和新消息不丢失组内手动展开状态", () => {

@@ -122,6 +122,8 @@ export interface ToolCallItem {
   readonly toolCallId: string;
   readonly title: string;
   readonly toolKind: ToolKind | null;
+  /** Explicitly stopped while this call was outstanding. */
+  readonly cancelled?: boolean;
   readonly status: ToolCallStatus | null;
   readonly rawInput: unknown;
   /** Adapter-supplied display text; null clears the fallback. Never protocol input. */

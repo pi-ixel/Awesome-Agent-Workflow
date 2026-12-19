@@ -1,3 +1,4 @@
+import { builtinToolKinds } from "../../../../contracts/agent/tools.ts";
 import { taskChange } from "./taskTools.ts";
 import type { AcpDialect } from "../../../acpRuntime/types.ts";
 import type { AcpSessionEvent } from "../../../acpRuntime/events.ts";
@@ -16,6 +17,7 @@ type ToolEvent = Extract<
   AcpSessionEvent,
   { type: "tool_call" | "tool_call_update" }
 >;
+
 interface Task {
   id: string;
   parent?: string;
@@ -436,6 +438,8 @@ export function createCodeAgentDialect(): AcpDialect {
     const name = toolNameOf(merged);
     if (!name) return presented;
     if (!spawner.test(name)) {
+      // session/load 的标题可能是路径或命令，只认结构化工具名。
+      const fallback = merged.kind == null ? builtinToolKinds.get(name) : undefined;
       const change =
         merged.status === "completed" &&
         !owners.has(id) &&
@@ -446,6 +450,7 @@ export function createCodeAgentDialect(): AcpDialect {
       return {
         ...presented,
         toolName: name,
+        ...(fallback && { kind: fallback }),
         ...(change && { taskChange: change }),
       };
     }

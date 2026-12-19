@@ -672,6 +672,7 @@ function sanitizeRestoredItem(raw: unknown): SessionItem | null {
           typeof record["toolCallId"] === "string" ? record["toolCallId"] : id,
         title: typeof record["title"] === "string" ? record["title"] : id,
         toolKind: pickWhitelisted(record["toolKind"], restoreToolKinds),
+        ...(record.cancelled === true ? { cancelled: true } : {}),
         status: pickWhitelisted(record["status"], restoreToolStatuses),
         rawInput: record["rawInput"],
         ...(record["inputFallback"] === null ||
@@ -1206,6 +1207,14 @@ export const createSessionStore = (
         let userIndex = closed.length - 1;
         while (userIndex >= 0 && closed[userIndex]?.kind !== "user") userIndex--;
         if (userIndex >= 0) {
+          for (let i = userIndex + 1; i < closed.length; i++) {
+            const tool = closed[i]!;
+            if (
+              tool.kind === "tool" &&
+              (tool.status === "pending" || tool.status === "in_progress")
+            )
+              closed[i] = { ...tool, cancelled: true };
+          }
           const item = closed[userIndex]!;
           if (item.kind === "user") closed[userIndex] = { ...item, stopped: true };
         }
@@ -1379,6 +1388,7 @@ export const createSessionStore = (
       const now = Date.now();
       const merged: ToolCallItem = {
         ...existing,
+        ...(existing?.cancelled ? { cancelled: undefined } : {}),
         kind: "tool",
         id: existing?.id ?? nextItemId("tool"),
         toolCallId: event.toolCallId,
