@@ -26,6 +26,8 @@ export function createToastStore(logger = createLogger("ui")) {
       const item: ToastItem = {
         id: nextId++,
         message: input.message,
+        details: input.details,
+        action: input.action,
         variant: input.variant ?? "info",
         durationMs: input.durationMs ?? 3000,
         dedupeKey: input.dedupeKey ?? null,

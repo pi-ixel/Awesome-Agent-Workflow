@@ -1,0 +1,264 @@
+import { test, expect } from "@playwright/test";
+for (const warm of [true, false])
+  for (const glass of [true, false]) {
+    test(`Git 工作区 · ${warm ? "暖白" : "暗夜"} · 玻璃${glass ? "开启" : "关闭"}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(
+        "/tests/visual/uiScaleFixture.html?git-navigation&workspace",
+      );
+      const panel = page.getByLabel("工作区示例");
+      await expect(panel.getByLabel("变更与提交")).toBeVisible();
+      await page.evaluate(
+        ({ warm, glass }) => {
+          const root = document.documentElement;
+          root.classList.toggle("theme-warm", warm);
+          root.classList.toggle("theme-glass", glass);
+          root.style.setProperty("--ui-font-size", glass ? "18px" : "14px");
+        },
+        { warm, glass },
+      );
+      const size = async (w: number) =>
+        panel.evaluate((p, w) => {
+          p.style.width = w + "px";
+          p.style.maxWidth = "none";
+        }, w);
+      await size(694);
+      const fileButton = panel.getByRole("button", {
+        name: "展开 docs/features/git.md",
+      });
+      await expect(fileButton).toBeVisible();
+      await expect(panel.getByLabel("Git 统一差异")).toHaveCount(0);
+      await expect(
+        panel.getByRole("button", { name: "提交", exact: true }),
+      ).toBeDisabled();
+      await expect(panel.getByText("审查", { exact: true })).toHaveCount(0);
+      const dir = panel.getByRole("button", { name: /^目录 / });
+      const branch = panel.getByRole("button", { name: /^选择分支 / });
+      const more = panel.getByRole("button", { name: "更多", exact: true });
+      const top = (await dir.boundingBox())!.y;
+      for (const button of [branch, more])
+        expect(Math.abs((await button.boundingBox())!.y - top)).toBeLessThan(4);
+      await more.click();
+      await expect(
+        page.getByRole("menuitem", { name: "获取远程更新" }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await branch.click();
+      const all = page.getByRole("button", { name: "查看全部分支" });
+      const list = page.getByRole("listbox", { name: "切换分支" });
+      await expect(all).toBeVisible();
+      const listRect = (await list.boundingBox())!;
+      expect((await all.boundingBox())!.y).toBeGreaterThanOrEqual(
+        listRect.y + listRect.height - 1,
+      );
+      await expect(list.getByText("origin/feature")).toHaveCount(0);
+      await all.click();
+      await expect(list.getByText("origin/feature")).toBeVisible();
+      await expect(fileButton).toBeVisible();
+      await expect(all).toHaveCount(0);
+      await page.getByRole("combobox", { name: "搜索全部分支" }).fill("dev");
+      await expect(page.getByText("develop", { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      const tree = panel.getByLabel("变更与提交");
+      const group = tree.locator("label").first();
+      const box = group.locator("svg rect");
+      await expect(box).toHaveAttribute("rx", "3");
+      const edge = await box.boundingBox();
+      expect(edge!.width).toBeCloseTo(edge!.height, 1);
+      expect(edge!.width).toBeGreaterThan(11);
+      const arrow = tree
+        .getByRole("button", { name: "Changes" })
+        .locator("svg")
+        .first();
+      const arrowRect = await arrow.boundingBox();
+      const label = await tree
+        .getByText("Changes", { exact: true })
+        .boundingBox();
+      expect(arrowRect!.x + arrowRect!.width).toBeLessThan(edge!.x);
+      expect(edge!.x + edge!.width).toBeLessThan(label!.x);
+      const file = tree.locator("label").filter({
+        has: page.getByRole("checkbox", {
+          name: "选择 docs/features/git.md",
+          exact: true,
+        }),
+      });
+      await file.click();
+      await expect(group.getByRole("checkbox")).toBeChecked({
+        indeterminate: true,
+      });
+      await expect(group.locator("svg path")).toHaveAttribute("d", "M2.5 6h7");
+      await group.click();
+      await expect(group.getByRole("checkbox")).toBeChecked();
+      await expect(fileButton).toBeVisible();
+      await fileButton.click();
+      const diff = panel.getByLabel("Git 统一差异");
+      await expect(diff.locator("label svg rect").first()).toHaveAttribute(
+        "rx",
+        "3",
+      );
+      const header = panel.locator("[data-review-index]").first();
+      const pick = await header.locator("label").first().boundingBox();
+      const title = await header
+        .getByText("git.md", { exact: true })
+        .first()
+        .boundingBox();
+      expect(pick!.x + pick!.width).toBeLessThanOrEqual(title!.x);
+      await panel.getByLabel("提交信息").fill("保留草稿");
+      const toggle = panel.getByRole("button", { name: "文件与提交" });
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      const commitBox = (await panel
+        .getByRole("button", { name: "提交", exact: true })
+        .boundingBox())!;
+      const optionsBox = (await panel
+        .getByRole("button", { name: "提交选项" })
+        .boundingBox())!;
+      expect(optionsBox.y).toBeCloseTo(commitBox.y, 1);
+      expect(optionsBox.height).toBeCloseTo(commitBox.height, 1);
+      expect(optionsBox.x).toBeCloseTo(commitBox.x + commitBox.width, 1);
+      await toggle.click();
+      await expect(tree).toBeHidden();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(panel.getByLabel("调整差异视图与工作区更改栏")).toHaveCount(
+        0,
+      );
+      await toggle.click();
+      await expect(panel.getByLabel("提交信息")).toHaveValue("保留草稿");
+      await expect(group.getByRole("checkbox")).toBeChecked();
+      await panel.getByRole("button", { name: "放大变更" }).click();
+      const dialog = page.getByRole("dialog", { name: "放大提交工作区" });
+      await expect(dialog.getByLabel("提交信息")).toHaveValue("保留草稿");
+      await dialog.getByText("还原", { exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await size(430);
+      await expect(panel.getByLabel("变更与提交")).toBeHidden();
+      await panel.getByRole("button", { name: /文件与提交/ }).click();
+      await expect(panel.getByLabel("提交信息")).toHaveValue("保留草稿");
+      await expect(
+        panel.getByLabel("变更与提交").getByRole("checkbox").first(),
+      ).toBeChecked();
+      await panel.getByRole("button", { name: "关闭文件树" }).click();
+      const reopen = panel.getByRole("button", {
+        name: "展开 docs/features/git.md",
+      });
+      await reopen.click();
+      await expect(panel.getByLabel("Git 统一差异")).toBeVisible();
+      await size(1114);
+      await expect(panel.getByLabel("Git 左右差异")).toBeVisible();
+      await panel.getByText("分支", { exact: true }).click();
+      const last = panel.getByLabel("分支操作 topic");
+      await expect(last).toBeVisible();
+      const before = await last.boundingBox();
+      const trigger = panel.getByLabel("分支操作 develop");
+      await trigger.click();
+      const menu = panel.getByRole("group", { name: "develop 的分支操作" });
+      await expect(menu).toBeVisible();
+      expect((await last.boundingBox())?.y).toBe(before?.y);
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await expect(trigger).toBeFocused();
+    });
+  }
+
+test("Git 六页签的操作日志固定在底栏，长内容独立滚动", async ({ page }) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
+  const panel = page.getByLabel("工作区示例");
+  const log = panel.getByText("操作日志", { exact: true });
+  for (const tab of ["分支", "提交历史", "搁置", "工作树", "远程", "变更"]) {
+    await panel.getByText(tab, { exact: true }).first().click();
+    if (tab === "分支") {
+      await expect(panel.getByLabel("分支操作 develop")).toBeVisible();
+      await panel.evaluate((el) => {
+        el.style.height = "270px";
+      });
+      const last = panel.getByLabel("分支操作 origin/feature");
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport();
+    }
+    await expect(log).toBeVisible();
+    const distance = async () => {
+      const bounds = (await panel.boundingBox())!,
+        b = (await log.boundingBox())!;
+      return Math.abs(bounds.y + bounds.height - b.y - b.height);
+    };
+    await expect.poll(distance).toBeLessThan(8);
+    if (tab === "分支")
+      await panel.evaluate((el) => {
+        el.style.height = "650px";
+      });
+  }
+  await log.click();
+  await expect(panel.getByText(/git remote · 成功/)).toBeVisible();
+  await panel.getByText("分支", { exact: true }).first().click();
+  await expect(panel.getByText(/git remote · 成功/)).toBeVisible();
+});
+
+test("Git 后台刷新时双栏行号、勾选列和正文保持原位，增删行只有一条标记", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(
+    "/tests/visual/uiScaleFixture.html?git-navigation&workspace&pause-diff",
+  );
+  const panel = page.getByLabel("工作区示例");
+  await panel.evaluate((el) => {
+    el.style.width = "1040px";
+    el.style.maxWidth = "none";
+  });
+  await panel
+    .getByRole("button", { name: "展开 docs/features/git.md" })
+    .click();
+  const diff = panel.getByLabel("Git 左右差异");
+  const check = diff.getByRole("checkbox", { name: "选择新增行 1" });
+  await expect(check).toBeEnabled();
+  const measure = () =>
+    diff.locator("code").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const cells = Array.from(node.parentElement!.children);
+        return {
+          positions: cells.map((cell) => {
+            const { x, y, width, height } = cell.getBoundingClientRect();
+            return { x, y, width, height };
+          }),
+          stripes: cells.filter((cell) =>
+            getComputedStyle(cell).boxShadow.includes("inset"),
+          ).length,
+        };
+      }),
+    );
+  const before = await measure();
+  expect(before.map((row) => row.stripes)).toEqual([1, 1]);
+  await panel.getByRole("button", { name: "刷新", exact: true }).click();
+  await expect(check).toBeDisabled();
+  expect(await measure()).toEqual(before);
+  await page.evaluate(() => window.dispatchEvent(new Event("resume-diff")));
+  await expect(check).toBeEnabled();
+  expect(await measure()).toEqual(before);
+});
+
+test("Git 分支预览能直接搜索完整列表，键盘展开后保持原页与焦点", async ({
+  page,
+}) => {
+  await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
+  const panel = page.getByLabel("工作区示例");
+  await panel.getByText("分支", { exact: true }).click();
+  await panel.getByRole("button", { name: /^选择分支 / }).click();
+  const search = page.getByRole("combobox", { name: "搜索全部分支" });
+  const all = page.getByRole("button", { name: "查看全部分支" });
+  const remote = page
+    .getByRole("listbox", { name: "切换分支" })
+    .getByText("origin/feature");
+  await expect(all).toBeVisible();
+  await search.fill("origin/feature");
+  await expect(remote).toBeVisible();
+  await expect(all).toHaveCount(0);
+  await search.clear();
+  await expect(remote).toHaveCount(0);
+  await search.press("Tab");
+  await expect(all).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(search).toBeFocused();
+  await expect(remote).toBeVisible();
+  await expect(panel.getByLabel("分支操作 develop")).toBeVisible();
+});

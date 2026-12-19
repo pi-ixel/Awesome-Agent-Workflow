@@ -13,13 +13,14 @@ import {
   type ToolProjectSource,
 } from "../../../shared/ui/ToolProjectSelector.tsx";
 import type { DocumentNavigation, DocumentsService } from "../service.ts";
-import { FilePreview } from "./FilePreview.tsx";
+import { FilePreview,type BlameReader } from "./FilePreview.tsx";
 import { FileTree } from "./FileTree.tsx";
 import { MarkdownDocumentDialogs } from "./MarkdownDocumentDialogs.tsx";
 import { DocumentAnnotationContext } from "./annotationView.ts";
 import { documentTab, presentDocumentTab, readDocumentTab } from "./documentTabs.tsx";
 
-type GitReader = ReadonlySnapshot<{ read?: GitService["status"] }>;
+type GitTools={blame?:BlameReader;read?:GitService["status"];history?:(root:string,path:string,blame?:boolean,hash?:string,fileAction?:"head"|"branch"|"commit"|"discard")=>void};
+type GitReader=ReadonlySnapshot<GitTools>;
 type DocumentProjectView = {
   readonly annotations?: ProjectAnnotationEditor;
   readonly watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
@@ -132,7 +133,7 @@ export function documentPanels(
             onSelect: selection.select,
           }}
           latestFileTabPath={latestFileTabPath}
-          readGitStatus={gitStatus?.read}
+          readBlame={gitStatus?.blame} readGitStatus={gitStatus?.read} openGitHistory={gitStatus?.history}
           watchActivity={watchActivity && ((_, listener) => watchActivity(props.ownerProject ?? props.root, listener))}
           navigate={(path, line, preview, anchor) => openPath(props.ownerProject ?? props.root, path, line, undefined, {
             anchor,
@@ -157,10 +158,11 @@ export function documentPanels(
       projectView?.subscribe ?? noSubscription,
       projectView?.getState ?? noView,
     );
+    const tools=useSyncExternalStore(git?.subscribe??noSubscription,git?.getState??noView);
     const openUrl = useCallback(async (url: string) => { await openPath(props.project, url); }, [props.project]);
     return (
       <DocumentAnnotationContext.Provider value={view?.annotations}>
-        <FilePreview {...props} openExternal={openUrl} />
+        <FilePreview {...props} readBlame={tools?.blame} openGitHistory={!isRemoteProjectPath(props.path)&&insidePath(props.project,props.path)?tools?.history:undefined} openExternal={openUrl} />
       </DocumentAnnotationContext.Provider>
     );
   }
@@ -238,7 +240,7 @@ export function apply(ctx: Context): void {
   };
   ctx.provide("documentsUi", navigation);
   ctx.effect(() => () => { active = false; }, "documents:workbench-navigation");
-  const gitStatus = createStore<{ read?: GitService["status"] }>(() => ({}));
+  const gitStatus = createStore<GitTools>(() => ({}));
   const projectView = createStore<DocumentProjectView>(() => ({}));
   ctx.effect(() => {
     const binding = ctx.inject(["project"], function documentProjectView(scoped) {
@@ -265,12 +267,22 @@ export function apply(ctx: Context): void {
     const binding = ctx.inject(["git"], function documentGitStatus(scoped) {
       const git = scoped.git;
       scoped.effect(() => {
-        gitStatus.setState({ read: (project) => git.status(project) });
-        return () => gitStatus.setState({ read: undefined });
+        gitStatus.setState({ read: (project) => git.status(project),blame:async(root,file)=>{const read=git.query(root).inlineBlame;if(!read)throw new Error("当前项目不支持行内追溯");return read(file)} });
+        return () => gitStatus.setState({ read: undefined,blame:undefined });
       });
     });
     return () => binding.dispose();
   }, "documents:git-status");
+  ctx.effect(()=>{
+    const binding=ctx.inject(["gitUi"],function documentHistory(scoped){
+      const navigation=scoped.gitUi;
+      scoped.effect(()=>{
+        gitStatus.setState({history:(root,path,blame,hash,action)=>navigation.open(root,action?"branch":"history",path,blame,hash,undefined,action)});
+        return ()=>gitStatus.setState({history:undefined});
+      });
+    });
+    return ()=>binding.dispose();
+  },"documents:git-history");
   ctx.effect(
     () => registerDocumentPaths(workbench, documents, (project) =>
       projectView.getState().scope?.getState().projectFolders?.[pathKey(project)]?.relatedPaths),

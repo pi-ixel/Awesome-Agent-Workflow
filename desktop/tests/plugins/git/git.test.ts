@@ -183,3 +183,28 @@ it("revokes optional Git review queries and panels on unload and publishes the n
     else localStorage.setItem(key, previous);
   }
 });
+
+it("同快照并发读取合并，跨工作树和后续刷新独立读取",async()=>{
+ const diff=vi.fn(()=>Promise.resolve({patch:"",notice:null,beforeContent:null,afterContent:null}))
+ const git=createGitService({status:vi.fn(),watch:vi.fn(),diff},{getItem:()=>null,setItem:()=>{}})
+ const file={path:"a",source:"unstaged" as const,status:"M",oldPath:null}
+ await Promise.all([git.diff("D:/one",file),git.diff("D:/one",file),git.diff("D:/two",file)])
+ expect(diff).toHaveBeenCalledTimes(2)
+ await git.diff("D:/one",file)
+ expect(diff).toHaveBeenCalledTimes(3)
+ git.dispose()
+})
+
+it("分支收藏与最近使用按仓库保留并去重",()=>{
+ const data=new Map<string,string>()
+ const make=()=>createGitService({status:vi.fn(),watch:vi.fn(),diff:vi.fn()},{getItem:k=>data.get(k)??null,setItem:(k,v)=>{data.set(k,v)}})
+ const git=make()
+ const query=git.query("D:/repo")
+ query.favoriteBranch!("topic",true)
+ for(const branch of ["topic","main","topic"])query.visitBranch!(branch)
+ git.dispose()
+ const next=make()
+ expect(next.query("D:/repo").branchGroups!()).toEqual({favorites:["topic"],recent:["topic","main"]})
+ expect(next.query("D:/other").branchGroups!().favorites).toEqual([])
+ next.dispose()
+})

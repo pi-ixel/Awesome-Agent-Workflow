@@ -114,3 +114,16 @@ test("批注根据日志可见首行对齐，横向滚动后重算并保留已�
   });
   await expect(input).toHaveValue("保留本行线索");
 });
+
+test("窄屏行内追溯保留至少一半源码宽度，换行后归属与行号对齐",async({page})=>{
+ await page.goto("/tests/visual/fileWrapFixture.html");
+ const log=page.getByRole("region",{name:"日志预览"});
+ await log.getByRole("button",{name:"更多"}).click();
+ await page.getByText("行内追溯").click();
+ await expect(log.getByText("未提交")).toBeAttached();
+ const row=log.locator("[data-file-line='1']");
+ const code=row.locator("code");
+ expect((await code.boundingBox())!.width).toBeGreaterThanOrEqual((await row.boundingBox())!.width/2);
+ const next=log.locator("[data-file-line='2']");
+ expect(Math.abs((await next.getByText("未提交").boundingBox())!.y-(await next.locator("code").boundingBox())!.y)).toBeLessThan(2);
+});

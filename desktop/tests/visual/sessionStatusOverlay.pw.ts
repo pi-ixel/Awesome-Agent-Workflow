@@ -673,7 +673,7 @@ for (const scenario of ["changed", "clean"] as const) {
       name: new RegExp(`^变更 ${gitLabel}`),
     });
     await expect(entry.getByText(gitLabel)).toBeVisible();
-    await expect(entry).not.toHaveAttribute("aria-expanded");
+    await expect(entry).toHaveAttribute("aria-expanded", "false");
     if (scenario === "changed") {
       await expect(entry).toContainText("+23");
       await expect(entry).toContainText("−8");
@@ -682,6 +682,7 @@ for (const scenario of ["changed", "clean"] as const) {
       await expect(entry).toHaveAccessibleName(`变更 ${gitLabel}`);
       await entry.getByText(gitLabel).click();
     }
+    await page.getByRole("button", { name: "文件树", exact: true }).click();
     const review = page.getByLabel("Git 文件导航");
     await expect(
       review.getByRole("button", { name: "Changes", exact: true }),
@@ -766,4 +767,162 @@ test("原生任务胶囊保留计数，任务行无浮层且完成项可展开",
   await page.keyboard.press("Enter");
   await expect(arrow).toHaveClass(/rotate-90/);
   await expect(card.getByText("梳理范围", { exact: true })).toBeVisible();
+});
+
+test("Git 悬停仅显示查看全部分支，Esc 返回仓库行，分支在右栏筛选", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=clean");
+  await page.getByRole("button", { name: /^展开会话状态/ }).click();
+  const entry = page.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ });
+  await entry.hover();
+  const menu = page.getByRole("region", { name: "Git 操作" });
+  await expect(menu).toBeInViewport();
+  const card=page.getByRole("region",{name:"会话状态",exact:true})
+  const bounds=(await menu.boundingBox())!
+  expect(Math.abs((await card.boundingBox())!.x-bounds.x-bounds.width-8)).toBeLessThan(1)
+  await menu.hover();
+  await expect(menu.getByRole("searchbox")).toHaveCount(0);
+  await expect(menu.getByText("origin/demo")).toHaveCount(0);
+  await expect(menu.getByRole("button", { name: "查看全部分支" })).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(entry).toBeFocused();
+  await entry.press("ArrowDown");
+  await menu.getByRole("button", { name: "查看全部分支" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByText("main", { exact: true })).toBeVisible();
+  await page.getByRole("searchbox", { name: "搜索分支" }).fill("demo");
+  await expect(page.getByText("main", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("origin/demo", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "变更", exact: true }).click();
+  await page.getByRole("button", { name: "文件树", exact: true }).click();
+  await expect(page.getByLabel("Git 文件导航")).toBeVisible();
+});
+
+test("Git 首次打开拉取弹窗直接显示远程仓库", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=changed&git-actions");
+  await page.getByRole("button", { name: /^展开会话状态/ }).click();
+  await page.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ }).hover();
+  const menu = page.getByRole("region", { name: "Git 操作" });
+  await menu.getByRole("button", { name: "拉取", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("origin", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/信任此项目|未配置远程仓库/)).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "拉取更新" })).toBeEnabled();
+});
+
+test("Git 提交从悬浮菜单进入并按行预览", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 760 });
+  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=changed&git-actions");
+  await page.getByRole("button", { name: /^展开会话状态/ }).click();
+  await page.getByRole("button", { name: /^变更 Awesome-Agent-Workflow:/ }).hover();
+  const menu = page.getByRole("region", { name: "Git 操作" });
+  await menu.getByRole("button", { name: "提交", exact: true }).click();
+  const input=page.getByLabel("提交信息")
+  await expect(input).toBeFocused()
+  await input.fill("更新文档")
+  const drawer=page.getByRole("button",{name:"文件与提交"})
+  if(await drawer.isVisible())await page.getByRole("button",{name:"关闭文件树"}).click()
+  await page.getByRole("button", { name: /^展开 .*README\.md$/ }).first().click();
+  const line=page.getByRole("checkbox",{name:"选择新增行 1",exact:true})
+  await line.press("Space")
+  if(await drawer.isVisible())await drawer.click()
+  await expect(page.getByLabel("变更与提交").getByRole("checkbox",{name:/README.md/})).toHaveJSProperty("indeterminate",true)
+  await expect(page.getByRole("button",{name:"提交",exact:true})).toBeEnabled()
+  await page.getByRole("button",{name:"提交选项"}).click()
+  await expect(page.getByRole("menuitem",{name:"提交并推送"})).toBeEnabled()
+});
+
+test("Git 历史从悬浮菜单打开，绘制合并节点并滚动至第 201 条",async({page})=>{
+ await page.setViewportSize({width:1500,height:760});
+ await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=clean&history");
+ await page.getByRole("button",{name:/^展开会话状态/}).click();
+ await page.getByRole("button",{name:/^变更 Awesome-Agent-Workflow:/}).hover();
+ await page.getByRole("region",{name:"Git 操作"}).getByText("历史").click({timeout:2500});
+ const list=page.getByLabel("提交记录列表");
+ await expect(list.getByLabel("合并提交")).toBeVisible();
+ await list.getByText("提交记录 201",{exact:true}).click();
+ await expect(page.getByLabel("提交详情")).toContainText("README.md");
+ expect(await list.getByRole("button").count()).toBeLessThan(100);
+ await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+ await expect(list.getByText("提交记录 1",{exact:true})).toBeAttached();
+});
+
+test("Git 历史三栏与窄屏布局，右键提交菜单",async({page})=>{
+ await page.setViewportSize({width:1260,height:720});
+ await page.goto("/tests/visual/sessionStatusOverlayFixture.html?git=clean&history&history-wide");
+ const rail=page.getByLabel("历史分支导航");
+ await expect(rail).toBeVisible({timeout:2000});
+ expect((await rail.boundingBox())!.x).toBeGreaterThan((await page.getByLabel("提交记录列表").boundingBox())!.x);
+ await page.getByText("提交记录 201",{exact:true}).click({button:"right"});
+ await expect(page.getByText("复制 Hash")).toBeVisible();
+ await page.keyboard.press("Escape");
+ await page.getByLabel("更多提交操作").first().click({timeout:2000});
+ await expect(page.getByText("复制 Hash")).toBeVisible();
+ await page.keyboard.press("Escape");
+ const list=page.getByLabel("提交记录列表");
+ const detail=page.getByLabel("提交详情");
+ for(const dark of [false,true])for(const glass of [false,true]){
+ await page.evaluate(({dark,glass})=>{
+ document.documentElement.classList.toggle("theme-warm",!dark);
+ document.documentElement.classList.toggle("theme-glass",glass);
+ },{dark,glass});
+ await expect(rail).toBeVisible();
+ expect((await detail.boundingBox())!.x).toBeGreaterThan((await list.boundingBox())!.x);
+ await expect(page.getByLabel("调整历史分支栏")).toBeAttached();
+ await page.setViewportSize({width:420,height:700});
+ await expect(rail).toBeHidden();
+ await expect(list).toBeVisible();
+ expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(420);
+ await page.setViewportSize({width:1260,height:720});
+ }
+});
+
+test("Git 历史筛选排除的父提交不能让图形无限增宽",async({page})=>{
+ await page.goto("/tests/visual/sessionStatusOverlayFixture.html?git=clean&history&history-wide");
+ const cdp=await page.context().newCDPSession(page);
+ await cdp.send("Performance.enable");
+ const metrics=async()=>Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map(m=>[m.name,m.value]));
+ await page.getByLabel("提交信息").fill("记录");
+ const before=await metrics();
+ const start=performance.now();
+ await page.getByText("查询",{exact:true}).click();
+ const list=page.getByLabel("提交记录列表");
+ await expect(list.getByLabel("提交节点").first()).toBeVisible();
+ await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+ const last=list.getByText("提交记录 1",{exact:true});
+ await expect(last).toBeAttached();
+ const after=await metrics();
+ console.log("history filter + scroll",performance.now()-start,"ms, task ms",1000*(after.TaskDuration!-before.TaskDuration!),"heap delta bytes",after.JSHeapUsedSize!-before.JSHeapUsedSize!);
+ await cdp.detach();
+ expect(await list.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+ await page.getByLabel("提交信息").fill("none");
+ await page.getByText("查询",{exact:true}).click();
+ await expect(page.getByText("没有匹配的提交")).toBeVisible();
+});
+
+test("Git 冲突恢复入口和大列表按需展示",async({page})=>{
+ await page.setViewportSize({width:1260,height:760});
+ await page.goto("/tests/visual/sessionStatusOverlayFixture.html?right-panel&git=merge");
+ await page.getByRole("button",{name:/^展开会话状态/}).click();
+ const card=page.getByRole("region",{name:"会话状态",exact:true});
+ await card.getByText("合并中").click({timeout:3000});
+ const start=performance.now();
+ await page.getByRole("button",{name:"更多",exact:true}).last().click()
+ await page.getByRole("menuitem",{name:"解决冲突",exact:true}).click();
+ const result=page.getByLabel("合并结果");
+ await expect(result).toBeVisible();
+ console.log("500 conflicts editor ms",performance.now()-start);
+ expect(await page.getByRole("option").count()).toBeLessThan(100);
+ await page.getByText("接受双方").click();
+ await expect(result).toHaveValue("local\nother\n");
+ await page.getByText("撤销",{exact:true}).click();
+ await expect(result).toHaveValue(/<<<<<<< HEAD/);
+ for(const warm of [true,false])for(const glass of [true,false]){
+ await page.evaluate(({warm,glass})=>{document.documentElement.classList.toggle("theme-warm",warm);document.documentElement.classList.toggle("theme-glass",glass)},{warm,glass});
+ await page.setViewportSize({width:620,height:680});
+ await expect(result).toBeInViewport();
+ expect((await result.boundingBox())!.width).toBeGreaterThan(240);
+ }
 });

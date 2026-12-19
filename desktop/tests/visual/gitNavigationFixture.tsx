@@ -1,3 +1,12 @@
+import { GitActions } from "../../src/plugins/git/ui/GitActions.tsx";
+import { GitEntry } from "../../src/plugins/git/ui/GitEntry.tsx";
+import { useState } from "react";
+import { GitReviewDiff } from "../../src/plugins/git/ui/GitReviewDiff.tsx";
+import { reviewModel } from "../../src/plugins/git/review/review.ts";
+import { WorktreePicker } from "../../src/plugins/project/ui/WorktreePicker.tsx";
+import { CloneProject } from "../../src/plugins/project/ui/CloneProject.tsx";
+import { formatRemoteProjectPath } from "../../src/shared/panelPaths.ts";
+import { GitBatch } from "../../src/plugins/git/ui/GitBatch.tsx";
 import type { GitService } from "../../src/plugins/git/service.ts";
 import { GitPanel } from "../../src/plugins/git/ui/GitPanel.tsx";
 import { GitDiffView } from "../../src/plugins/git/ui/GitDiffView.tsx";
@@ -51,11 +60,208 @@ const git: GitService = {
     }),
 };
 
+const ssh = new URLSearchParams(location.search).has("ssh");
+const sshPath = formatRemoteProjectPath("fixture", "/repo");
+const sshState = {
+  data: { ...snapshot, repoRoot: sshPath, changes: [] },
+  loading: false,
+};
+const sshQuery = {
+  ...query,
+  getSnapshot: () => sshState,
+  branches: () =>
+    Promise.resolve([
+      { name: "feature/ssh", current: false, remote: false, upstream: null },
+    ]),
+  history: () => Promise.resolve({ rows: [], more: false }),
+  execute: () =>
+    Promise.resolve({ text: "ok", token: "", head: "", remoteOid: "" }),
+};
+const sshGit = { ...git, query: () => sshQuery };
+function createWorkspace(): GitService {
+  let sample = {
+    ...state,
+    log: [{ command: "git remote", ms: 1, ok: true, detail: "origin" }],
+    data: {
+      ...snapshot,
+      changes: [
+        ...[
+          "src/plugins/git/ui/GitEntry.tsx",
+          "src/plugins/git/ui/GitPanel.tsx",
+          "src/plugins/git/repository/query.ts",
+          "tests/plugins/git/gitEntry.test.tsx",
+          "docs/features/git.md",
+        ].map((path) => ({ ...snapshot.changes[0]!, path, added: 1 })),
+        snapshot.changes[1]!,
+      ],
+    },
+  };
+  const listeners = new Set<() => void>();
+  let nextDiff: Promise<void> | undefined;
+  const workspace = {
+    ...sshQuery,
+    getSnapshot: () => sample,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    refresh() {
+      if (new URLSearchParams(location.search).has("pause-diff")) {
+        nextDiff = new Promise<void>((resolve) =>
+          window.addEventListener("resume-diff", () => resolve(), {
+            once: true,
+          }),
+        );
+      }
+      sample = { ...sample, data: { ...sample.data } };
+      for (const listener of listeners) listener();
+      return Promise.resolve();
+    },
+    execute: () =>
+      Promise.resolve({
+        text: "@@ -1 +1 @@\n-old\n+new\n",
+        token: "preview",
+        head: "abc",
+        remoteOid: "",
+      }),
+    branches: () =>
+      Promise.resolve(
+        [
+          "main",
+          "develop",
+          "topic",
+          "fix",
+          "review",
+          "next",
+          "origin/main",
+          "origin/feature",
+        ].map((name, i) => ({
+          name,
+          current: i === 0,
+          remote: name.startsWith("origin/"),
+          upstream: null,
+        })),
+      ),
+  };
+  return {
+    ...git,
+    query: () => workspace,
+    diff: async (...args) => {
+      await nextDiff;
+      return git.diff(...args);
+    },
+  };
+}
+function WorkspaceFixture() {
+  const [service] = useState(createWorkspace);
+  return (
+    <section
+      aria-label="工作区示例"
+      style={{ width: 694, height: 650, maxWidth: "100%" }}
+    >
+      <GitPanel project={project} git={service} busy={() => false} />
+    </section>
+  );
+}
+
 export function GitNavigationFixture({
   unified = false,
 }: {
   unified?: boolean;
 }) {
+  const [visible, show] = useState(false);
+  if (new URLSearchParams(location.search).has("workspace")) {
+    return <WorkspaceFixture />;
+  }
+  if (new URLSearchParams(location.search).has("git-impact"))
+    return (
+      <GitActions
+        query={{
+          ...query,
+          execute: () =>
+            Promise.resolve({
+              text: "独有提交与文件 " + "src/long-file.ts ".repeat(200),
+              head: "main",
+              remoteOid: "",
+              token: "checked",
+            }),
+        }}
+        project={project}
+        data={snapshot}
+        busy={() => false}
+      />
+    );
+  if (new URLSearchParams(location.search).has("git-cache"))
+    return (
+      <>
+        <GitEntry
+          query={{
+            ...query,
+            branches: () =>
+              Promise.resolve([
+                { name: "main", current: true, remote: false, upstream: null },
+              ]),
+          }}
+          open={() => show(!visible)}
+          openBranches={() => show(true)}
+        >
+          缓存仓库
+        </GitEntry>
+        {visible && <GitPanel git={git} project={project} />}
+      </>
+    );
+  if (new URLSearchParams(location.search).has("large-diff"))
+    return (
+      <GitReviewDiff
+        model={reviewModel({
+          patch:
+            "@@ -0,0 +1,25001 @@\n" +
+            "+测试数据".padEnd(100, "x").concat("\n").repeat(25000) +
+            "+最后一行",
+          beforeContent: null,
+          afterContent: null,
+          notice: null,
+        })}
+      />
+    );
+  if (new URLSearchParams(location.search).has("trees"))
+    return (
+      <section aria-label="项目 Git 操作" className="max-w-full w-80">
+        <WorktreePicker
+          open={() => {}}
+          query={() => ({
+            ...query,
+            treeSettings: () => ({ root: "", script: "setup.sh" }),
+            execute: (a) =>
+              Promise.resolve({
+                text:
+                  a.kind === "worktrees"
+                    ? "worktree D:/main\0branch refs/heads/main\0\0"
+                    : a.kind === "worktreeInfo"
+                      ? "工作区干净 · 未设置上游 · 21 B"
+                      : a.kind === "worktreeAdd"
+                        ? "D:/topic"
+                        : "npm ci",
+                token: "preview",
+                head: "",
+                remoteOid: "",
+              }),
+          })}
+        />
+        <CloneProject
+          pick={() => Promise.resolve("D:/")}
+          open={() => {}}
+          clone={(_p, _u, _n, _b, signal, report) =>
+            new Promise<string>((_, reject) => {
+              report("接收对象 42%");
+              signal.addEventListener("abort", () =>
+                reject(new Error("已取消克隆")),
+              );
+            })
+          }
+        />
+      </section>
+    );
   return (
     <section
       aria-label="Git 文件导航示例"
@@ -70,7 +276,32 @@ export function GitNavigationFixture({
           onFile={() => {}}
         />
       ) : (
-        <GitPanel project={project} git={git} />
+        <>
+          {new URLSearchParams(location.search).has("batch") && (
+            <GitBatch
+              busy={() => false}
+              paths={Array.from(
+                { length: 100 },
+                (_, i) => "/workspace/long-name-" + i,
+              )}
+              query={() => ({
+                ...query,
+                execute: () =>
+                  Promise.resolve({
+                    text: "ok",
+                    head: "",
+                    remoteOid: "",
+                    token: "",
+                  }),
+              })}
+            />
+          )}
+          <GitPanel
+            project={ssh ? sshPath : project}
+            git={ssh ? sshGit : git}
+            busy={() => false}
+          />
+        </>
       )}
     </section>
   );

@@ -209,6 +209,7 @@ export function RadioDot({
 export function Checkbox({
   label,
   accessibleName,
+  mixed = false,
   appearance = "label",
   checked,
   disabled = false,
@@ -217,12 +218,15 @@ export function Checkbox({
 }: {
   readonly label: ReactNode;
   readonly accessibleName?: string;
-  readonly appearance?: "label" | "pill";
+  readonly mixed?: boolean;
+  readonly appearance?: "label" | "pill" | "tree";
   readonly checked: boolean;
   readonly disabled?: boolean;
   readonly onChange: (checked: boolean) => void;
   readonly className?: string;
 }) {
+  const tree = appearance === "tree";
+  const marked = checked || mixed;
   // 将视觉隐藏的原生输入定位在标签内，避免聚焦时滚动外层弹窗。
   return (
     <label
@@ -230,6 +234,9 @@ export function Checkbox({
     >
       <input
         type="checkbox"
+        ref={(node) => {
+          if (node) node.indeterminate = mixed;
+        }}
         aria-label={accessibleName}
         className="peer sr-only"
         checked={checked}
@@ -250,23 +257,59 @@ export function Checkbox({
         <>
           <span
             aria-hidden="true"
-            className={`flex ui-icon-16 shrink-0 items-center justify-center rounded-control border transition-colors peer-focus-visible:keyboard-focus-marker ${
-              checked ? "border-info-ink bg-info-bg" : "border-line-strong bg-base"
-            }`}
+            className={
+              tree
+                ? "flex shrink-0 peer-focus-visible:keyboard-focus-marker"
+                : `flex ui-icon-16 shrink-0 items-center justify-center rounded-control border transition-colors peer-focus-visible:keyboard-focus-marker ${
+                    marked
+                      ? "border-info-ink bg-info-bg"
+                      : "border-line-strong bg-base"
+                  }`
+            }
           >
             <UiIcon
-              viewBox="0 0 12 12"
+              viewBox={tree ? "0 0 14 14" : "0 0 12 12"}
               fill="none"
               stroke="currentColor"
-              strokeWidth={2}
+              strokeWidth={tree ? 1.6 : 2}
               strokeLinecap="round"
               strokeLinejoin="round"
-              className={`ui-icon-12 ${checked ? "text-info-ink" : "invisible"}`}
+              className={
+                tree
+                  ? "ui-icon-14 text-foreground-inverse"
+                  : "ui-icon-12 text-info-ink"
+              }
             >
-              <path d="M2.5 6.5 5 9l4.5-6" />
+              {tree && (
+                <rect
+                  x=".5"
+                  y=".5"
+                  width="13"
+                  height="13"
+                  rx="3"
+                  strokeWidth="1"
+                  className={
+                    marked
+                      ? "fill-accent-ink stroke-accent-ink"
+                      : "fill-base stroke-line-strong"
+                  }
+                />
+              )}
+              {marked && (
+                <path
+                  transform={tree ? "translate(1 1)" : undefined}
+                  d={
+                    mixed
+                      ? "M2.5 6h7"
+                      : tree
+                        ? "M2.5 6 5 8.5l4.5-5"
+                        : "M2.5 6.5 5 9l4.5-6"
+                  }
+                />
+              )}
             </UiIcon>
           </span>
-          <span className="min-w-0 flex-1">{label}</span>
+          {!tree && <span className="min-w-0 flex-1">{label}</span>}
         </>
       )}
     </label>

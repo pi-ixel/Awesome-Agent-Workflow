@@ -332,3 +332,46 @@ it("does not invoke the native deletion when its journal cannot be saved", async
     write.mockRestore();
   }
 });
+
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+it("归档再删除会话后保留关联工作树和用户草稿", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "aaw-session-tree-"));
+  try {
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: dir,
+        encoding: "utf8",
+        windowsHide: true,
+      });
+    git("init", "-b", "main");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=t@example.org",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    );
+    const workspacePath = join(dir, "linked");
+    git("worktree", "add", "-b", "topic", workspacePath);
+    const file = join(workspacePath, "draft.txt");
+    writeFileSync(file, "keep");
+    const item = { ...target, workspacePath, sessionId: "linked-session" };
+    await projectIndexes.archive
+      .getState()
+      .archiveSession(workspacePath, item.sessionId, agentKey);
+    expect(readFileSync(file, "utf8")).toBe("keep");
+    await deleteArchivedSession(item, () => Promise.resolve());
+    expect(git("worktree", "list", "--porcelain")).toContain(
+      "branch refs/heads/topic",
+    );
+    expect(readFileSync(file, "utf8")).toBe("keep");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

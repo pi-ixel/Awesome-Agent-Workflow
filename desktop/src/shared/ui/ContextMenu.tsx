@@ -32,6 +32,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { CheckIcon, ChevronRightIcon } from "./icons.tsx";
+import { ActionButton } from "./controls.tsx";
 import { PageFilterSearch } from "./PageFilterControls.tsx";
 
 export interface ContextMenuItemSpec {
@@ -72,6 +73,7 @@ interface MenuTree {
 }
 
 export interface ContextMenuSearch {
+  readonly preview?: { readonly limit: number; readonly moreLabel: string };
   readonly label: string;
   readonly emptyLabel: string;
   readonly noMatchesLabel: string;
@@ -168,6 +170,14 @@ export function ContextMenu({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [clippedLabel, setClippedLabel] = useState<string>();
   const term = query.trim().toLowerCase();
+  const [showAll, setShowAll] = useState(false);
+  const preview =
+    !term &&
+    !showAll &&
+    search?.preview &&
+    entries.length > search.preview.limit
+      ? search.preview
+      : undefined;
   const visibleEntries =
     search && term
       ? entries.filter(
@@ -177,7 +187,9 @@ export function ContextMenu({
               value?.toLowerCase().includes(term),
             ),
         )
-      : entries;
+      : preview
+        ? entries.slice(0, preview.limit)
+        : entries;
   const resultOptions = search
     ? visibleEntries.flatMap((entry, index) =>
         "type" in entry || entry.disabled ? [] : [{ entry, index }],
@@ -409,7 +421,7 @@ export function ContextMenu({
     }
     if (event.key === "Tab") {
       if (
-        search?.action &&
+        (search?.action || preview) &&
         event.target === searchRef.current &&
         !event.shiftKey
       )
@@ -721,6 +733,22 @@ export function ContextMenu({
             >
               {clippedLabel}
             </p>
+          )}
+          {preview && (
+            <div className="shrink-0 border-t border-border pt-1">
+              <ActionButton
+                size="compact"
+                tone="ghost"
+                className="w-full"
+                aria-controls={listId}
+                onClick={() => {
+                  setShowAll(true);
+                  searchRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                {preview.moreLabel}
+              </ActionButton>
+            </div>
           )}
           {search && visibleEntries.length === 0 && (
             <p role="status" className="px-2 py-2 text-ui-sm text-ink-mute">

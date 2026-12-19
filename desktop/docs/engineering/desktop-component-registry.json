@@ -348,23 +348,44 @@
     },
     "targets": []
   },
+  "plugins/git/ui/GitHistory.tsx": {
+    "definitions": { "内容与专用绘制": ["GitHistory"] },
+    "targets": []
+  },
   "plugins/git/ui/GitLineStats.tsx": {
     "definitions": {
       "布局与操纵": ["GitLineStats"]
     },
     "targets": []
   },
-  "plugins/git/ui/GitPanel.tsx": {
+  "plugins/git/ui/GitBatch.tsx": {"definitions":{"布局与操纵":["GitBatch"]},"targets":[]},
+  "plugins/git/ui/GitActions.tsx": {
     "definitions": {
-      "导航与列表": ["GitFileTree"],
-      "布局与操纵": ["GitPanel"],
-      "内容与专用绘制": ["GitReview", "GitReview/renderChange"]
+      "布局与操纵": ["GitActions", "Suggest", "RemoteRow"],
+      "命令按钮": ["GitActions/action"],
+      "编辑输入": ["GitActions/input"]
     },
     "targets": []
   },
+  "plugins/git/ui/GitToolbar.tsx": {"definitions":{"布局与操纵":["GitToolbar","GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger","Toolbar"]},"targets":["GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger → (inline)"]},
+  "plugins/git/ui/GitWorkspace.tsx": {"definitions":{"布局与操纵":["CommitForm","PickFiles"]},"targets":[]},
+  "plugins/git/ui/GitEntry.tsx": {
+    "definitions": {
+      "导航与列表": ["BranchList", "GitEntry"]
+    },
+    "targets": []
+  },
+  "plugins/git/ui/GitPanel.tsx": {
+    "definitions": {
+      "导航与列表": ["GitFileTree"],
+      "布局与操纵": ["GitPanel","GitPanel/render"],
+      "内容与专用绘制": ["GitReview", "GitReview/renderChange"]
+    },
+    "targets": ["GitPanel/render → (inline)"]
+  },
   "plugins/git/ui/GitReviewDiff.tsx": {
     "definitions": {
-      "内容与专用绘制": ["GitReviewDiff", "GitReviewDiff/cell"]
+      "内容与专用绘制": ["GitReviewDiff", "GitReviewDiff/cell", "GitReviewDiff/spacer","useLineControls/(returned)"]
     },
     "targets": []
   },
@@ -816,6 +837,8 @@
     },
     "targets": []
   },
+  "plugins/project/ui/CloneProject.tsx": {"definitions":{"布局与操纵":["CloneProject"]},"targets":[]},
+  "plugins/git/ui/WorktreePicker.tsx": {"definitions":{"布局与操纵":["WorktreePicker"]},"targets":[]},
   "plugins/project/ui/AddProjectPanel.tsx": {
     "definitions": {
       "布局与操纵": ["AddProjectPanel"],

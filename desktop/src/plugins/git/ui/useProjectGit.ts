@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { GitService } from "../service.ts";
-import type { ProjectGitState } from "../types.ts";
+import type { ProjectGitQuery, ProjectGitState } from "../types.ts";
 import type { ProjectWorkspace } from "../../project/service.ts";
 
 const empty: ProjectGitState = { loading: false };
-const disabledQuery = {
+const disabledQuery: ProjectGitQuery = {
   getSnapshot: () => empty,
   subscribe: () => () => {},
   refresh: () => Promise.resolve(),
@@ -30,5 +30,5 @@ export function useProjectGit(
     const error = query.getSnapshot().error;
     if (error) throw new Error(error);
   }, [query]);
-  return { ...state, refresh };
+  return { ...state, refresh, query };
 }

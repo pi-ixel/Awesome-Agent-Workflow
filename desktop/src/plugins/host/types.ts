@@ -32,6 +32,8 @@ export type {
   GitChange,
   GitSnapshot,
   GitDiff,
+  GitAction, GitReply, GitSelection,
+  GitBranch, GitInspect, GitHistoryQuery, GitHistoryPage,
   GitCommit,
   GitHost,
 } from "./filesystem/types.ts";

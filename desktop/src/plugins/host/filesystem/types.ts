@@ -59,7 +59,20 @@ export interface RemoteDocumentFileProvider {
   ): Promise<void>;
 }
 
+export interface GitBranch {
+  readonly tracking?: readonly [number, number] | null;
+  readonly occupied?: boolean;
+  readonly name: string;
+  readonly current: boolean;
+  readonly remote: boolean;
+  readonly upstream: string | null;
+}
+
 export interface RemoteGitProvider {
+  historyLog?(project: string, query: GitHistoryQuery): Promise<string>;
+  inspect?: GitHost["inspect"];
+  action?: GitHost["action"];
+  branches?(project: string): Promise<readonly GitBranch[]>;
   status(project: string): Promise<GitSnapshot>;
   diff(project: string, change: GitChange): Promise<GitDiff>;
 }
@@ -124,6 +137,7 @@ export type GitSource =
   "staged" | "unstaged" | "untracked" | "conflict" | "branch";
 
 export interface GitChange {
+  cursor?: [number, string];
   path: string;
   oldPath: string | null;
   source: GitSource;
@@ -133,7 +147,9 @@ export interface GitChange {
   statsUnavailable?: boolean;
 }
 
+export type GitProgress = "merge" | "rebase" | "cherry-pick" | "revert";
 export interface GitSnapshot {
+  operation?: GitProgress | null;
   repoRoot: string | null;
   branch: string;
   changes: GitChange[];
@@ -146,9 +162,12 @@ export interface GitSnapshot {
 }
 
 export interface GitDiff {
+  next?: [number, string];
   untrackedLines?: number;
   patch: string;
   notice: string | null;
+  beforeImage?: string | null;
+  afterImage?: string | null;
   beforeContent?: string | null;
   afterContent?: string | null;
 }
@@ -159,7 +178,150 @@ export interface GitCommit {
   readonly files: readonly string[];
 }
 
+export interface GitSelection {
+  path: string;
+  staged: boolean;
+  lines?: number[];
+}
+export type GitAction =
+  | {
+      kind: "fileChange";
+      path: string;
+      mode: "head" | "branch" | "commit" | "discard";
+      reference: string;
+      token: string;
+    }
+  | {
+      kind: "fromCommit";
+      mode: "branch" | "tag" | "detach" | "worktree";
+      target: string;
+      name: string;
+      root: string;
+    }
+  | { kind: "pushUrl"; remote: string; url: string }
+  | { kind: "assistWorkspace"; release?: string }
+  | { kind: "cloneStatus"; job: string; cancel: boolean }
+  | {
+      kind: "cloneRepo";
+      job: string;
+      url: string;
+      branch: string;
+      name: string;
+    }
+  | {
+      kind: "remoteAddress";
+      remote: string;
+      push: boolean;
+      url: string;
+      step: "list" | "add" | "remove" | "test";
+    }
+  | { kind: "worktreeOpen"; path: string }
+  | { kind: "worktrees" }
+  | { kind: "worktreeSetup"; path: string; script: string; token: string }
+  | { kind: "worktreeInfo"; path: string; size: boolean }
+  | { kind: "worktreeAdd"; root: string; branch: string }
+  | { kind: "worktreeRemove"; path: string }
+  | { kind: "integrate"; mode: GitProgress; target: string }
+  | {
+      kind: "reset";
+      target: string;
+      mode: "mixed" | "soft" | "hard";
+      backup: boolean;
+      token: string;
+    }
+  | { kind: "stashes" }
+  | { kind: "stashSave"; message: string; untracked: boolean }
+  | { kind: "stash"; step: "preview" | "apply" | "pop" | "drop"; id: string }
+  | { kind: "conflict"; path: string }
+  | { kind: "resolve"; path: string; content: string; token: string }
+  | {
+      kind: "resume";
+      operation: GitProgress;
+      step: "continue" | "abort" | "skip";
+    }
+  | { kind: "init" | "remotes" }
+  | { kind: "saveRemote"; remote: string; url: string; edit: boolean }
+  | { kind: "removeRemote"; remote: string }
+  | { kind: "fetch"; remote: string; prune: boolean }
+  | {
+      kind: "pull";
+      remote: string;
+      branch: string;
+      strategy: "default" | "merge" | "rebase";
+    }
+  | { kind: "previewPush"; remote: string; branch: string }
+  | {
+      kind: "push";
+      remote: string;
+      branch: string;
+      token: string;
+      force: boolean;
+    }
+  | { kind: "create" | "compare"; branch: string }
+  | { kind: "delete"; branch: string; token?: string }
+  | { kind: "switch"; branch: string; carry: "safe" | "stash" | "smart" }
+  | { kind: "rename"; branch: string; name: string }
+  | { kind: "upstream"; branch: string; upstream: string }
+  | { kind: "preview"; files: GitSelection[] }
+  | {
+      kind: "commit";
+      files: GitSelection[];
+      message: string;
+      token: string;
+      amend: boolean;
+    };
+
+export interface GitReply {
+  treeProjects?: Readonly<Record<string, string>>;
+  commands?: readonly {
+    command: string;
+    ms: number;
+    exitCode: number;
+    detail: string;
+  }[];
+  text: string;
+  token: string;
+  head: string;
+  remoteOid: string;
+  paths?: string[];
+}
+
+export type GitHistoryQuery = {
+  lanes?: [string, number][];
+  offset?: number;
+  search?: string;
+  path?: string;
+  author?: string;
+  since?: string;
+  branch?: string;
+};
+export type GitHistoryPage = {
+  lanes?: [string, number][];
+  rows: {
+    graph?: {
+      col: number;
+      width: number;
+      color: number;
+      edges: [number, number, number][];
+    };
+    hash: string;
+    parents: string[];
+    subject: string;
+    author: string;
+    time: number;
+    refs: string;
+  }[];
+  more: boolean;
+};
+export type GitInspect =
+  | { kind: "detail"; hash: string }
+  | { kind: "blame"; path: string; hash: string }
+  | { kind: "compare"; base: string; target: string | null; path: string };
 export interface GitHost {
+  inspect?(project: string, request: GitInspect): Promise<string>;
+  history?(project: string, query: GitHistoryQuery): Promise<GitHistoryPage>;
+  action?(project: string, action: GitAction): Promise<GitReply>;
+  branches?(project: string): Promise<readonly GitBranch[]>;
   status: (project: string) => Promise<GitSnapshot>;
   /** 某个时间（ISO）之后当前分支上的提交，新的在前；不是仓库或远程项目时为空。 */
   commitsSince?(

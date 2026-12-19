@@ -78,6 +78,8 @@ createRoot(document.getElementById("root")!).render(
     >
       <DocumentAnnotationContext.Provider value={editor}>
         <FilePreview
+          openGitHistory={()=>{}}
+          readBlame={()=>Promise.resolve([{id:"a".repeat(40),author:"Long author name for narrow screens",text:token},{id:"",author:"未提交",text:"next log entry"}])}
           documents={documents}
           path={`${project}/${path}`}
           project={project}

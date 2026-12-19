@@ -52,7 +52,7 @@ import {
 } from "../../../shared/ui/icons.tsx";
 import { ContextMenu } from "../../../shared/ui/ContextMenu.tsx";
 import { RefreshButton } from "../../../shared/ui/controls/RefreshButton.tsx";
-import { FilePreview } from "./FilePreview.tsx";
+import { FilePreview,type BlameReader } from "./FilePreview.tsx";
 import {
   insidePath,
   isRemoteProjectPath,
@@ -149,6 +149,7 @@ export function FileTree({
   root,
   ownerProject = root,
   external = false,
+  readBlame,openGitHistory,
   readGitStatus,
   watchActivity,
   latestFileTabPath,
@@ -163,6 +164,8 @@ export function FileTree({
   root: string;
   ownerProject?: string;
   external?: boolean;
+  readBlame?:BlameReader;
+  openGitHistory?:(root:string,path:string,blame?:boolean,hash?:string,fileAction?:"head"|"branch"|"commit"|"discard")=>void;
   readGitStatus?: GitService["status"];
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   latestFileTabPath?: string;
@@ -647,6 +650,9 @@ export function FileTree({
             },
           },
           { type: "separator" },
+          ...(!remote&&!external&&row.type==="file"&&openGitHistory?[{id:"git",label:"Git",children:[
+            ...(["head","branch","commit","discard"] as const).map(id=>({id,label:{head:"与 HEAD 比较",branch:"与分支比较",commit:"与提交比较",discard:"撤销工作区修改"}[id],onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),false,undefined,id)})),
+            {id:"history",label:"文件历史",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path))},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(root,getRelativePath(root,row.path),true)}]}]:[]),
           ...(remote
             ? []
             : [
@@ -697,6 +703,7 @@ export function FileTree({
       openMenu,
       openPrimary,
       revealEntry,
+      openGitHistory,external,
       root,
       tree.gitStatusByPath,
       tree.rows,
@@ -1131,6 +1138,8 @@ export function FileTree({
         >
           {preview ? (
             <FilePreview
+              readBlame={readBlame}
+              openGitHistory={external||isRemoteProjectPath(root)?undefined:openGitHistory}
               documents={documents}
               key={`${preview.path}:${preview.line ?? 0}`}
               path={preview.path}

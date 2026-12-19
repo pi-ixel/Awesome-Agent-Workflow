@@ -45,6 +45,8 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
         saveMarkdown: vi.fn(),
         gitStatus: vi.fn(),
         gitDiff: vi.fn(),
+        gitAction: vi.fn(), gitHistory: vi.fn(), gitInspect: vi.fn(),
+        gitBranches: vi.fn(),
         gitCommitsSince: vi.fn(),
         watch: vi.fn(),
       },
@@ -80,6 +82,8 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
         watchPaths: [],
       }),
       gitDiff: vi.fn(),
+      gitAction: vi.fn(), gitHistory: vi.fn(), gitInspect: vi.fn(),
+      gitBranches: vi.fn(),
       gitCommitsSince: vi.fn(),
       watch: vi.fn().mockResolvedValue(() => {}),
     };
@@ -114,6 +118,10 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
     expect(localStatus.repoRoot).toBe("D:/dev/local");
     expect(localPanel.gitStatus).toHaveBeenCalledWith("D:/dev/local");
 
+    await expect(git.branches?.(remoteRecord.workspacePath)).rejects.toThrow("远程项目暂不支持分支列表");
+    expect(localPanel.gitBranches).not.toHaveBeenCalled();
+    await git.branches?.("D:/dev/local");
+    expect(localPanel.gitBranches).toHaveBeenCalledWith("D:/dev/local");
     const remoteStatus = await git.status(remoteRecord.workspacePath);
     expect(remoteStatus.repoRoot).toBe(remoteRecord.workspacePath);
     expect(remoteStatus.branch).toBe("feat/remote");
@@ -319,4 +327,15 @@ describe("Iteration 2: remote saveMarkdown, remote Git, and session MCP approval
       [`token-${related.projectId}`],
     ]);
   });
+});
+
+it("SSH Fetch 断连后先核对远端，不自动重放",async()=>{
+ const execCommand=vi.fn().mockRejectedValue(new Error("offline"));
+ const gitStatus=vi.fn().mockResolvedValue({repoRoot:"/srv/repo",branch:"main",changes:[],watchPaths:[]});
+ const provider=createRemoteGitProvider({getById:()=>remoteRecord,execCommand,gitStatus,gitDiff:vi.fn()});
+ const host=createGitHost(()=>false,undefined,()=>provider);
+ await expect(host.action!(remoteRecord.workspacePath,{kind:"fetch",remote:"origin",prune:false})).rejects.toThrow("结果未知");
+ await host.status(remoteRecord.workspacePath);
+ expect(execCommand).toHaveBeenCalledTimes(1);
+ expect(execCommand).toHaveBeenCalledWith(expect.objectContaining({connectionId:"conn-1",remoteRoot:"/srv/repo",command:"git fetch origin"}));
 });

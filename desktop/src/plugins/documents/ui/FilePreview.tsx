@@ -178,7 +178,9 @@ function LocalImage({
   );
 }
 
+export type BlameReader=(root:string,file:string)=>Promise<{id:string;author:string;text:string}[]>;
 function PreviewBody({
+  readBlame,onCommit,
   documents,
   toolbar,
   scope,
@@ -193,6 +195,8 @@ function PreviewBody({
   canEditTasks,
 }: {
   documents: DocumentsService;
+  readBlame?:BlameReader;
+  onCommit:(id:string)=>void;
   toolbar: HTMLElement | null;
   scope: string;
   data: Preview;
@@ -235,6 +239,19 @@ function PreviewBody({
     }
   }, [data, language, markdown]);
   const rawLines = data.content.split("\n");
+  const [result,setBlame]=useState<{content:string;rows?:Awaited<ReturnType<BlameReader>>;error?:string}>();
+  useEffect(()=>{
+    if(!readBlame)return;
+    let active=true;
+    const content=data.content;
+    void readBlame(project,path).then(rows=>{
+      if(!active)return;
+      const text=content.replaceAll("\r\n","\n").replace(/\n$/,"");
+      setBlame(rows.map(r=>r.text.replace(/\r$/,"")).join("\n")===text?{rows,content}:{content,error:"文件已变化，请刷新后重新追溯"});
+    },e=>{if(active)setBlame({content,error:describeUnknownError(e)})});
+    return ()=>{active=false};
+  },[readBlame,path,project,data.content]);
+  const blame=readBlame&&result?.content===data.content?result:undefined;
   useEffect(() => {
     if (line)
       document
@@ -281,6 +298,7 @@ function PreviewBody({
     <div
       className={`flex min-h-0 flex-1 flex-col ${markdown && mode === "preview" ? "overflow-hidden" : "overflow-auto"}`}
     >
+      {blame?.error&&<p role="alert" className="p-2 text-warn-ink">{blame.error}</p>}
       {markdown && sourceMounted ? (
         <div
           hidden={mode !== "code"}
@@ -350,6 +368,9 @@ function PreviewBody({
               key={index}
               className={`flex ${line === index + 1 ? "bg-info-bg" : ""}`}
             >
+              {blame?.rows&&<span className="w-40 max-w-[30%] shrink-0 truncate border-r border-line text-ink-faint select-none">
+                {blame.rows[index]?.id?<ActionButton tone="ghost" size="compact" labelOverflow="truncate" onClick={()=>onCommit(blame.rows![index]!.id)}>{blame.rows[index].author} · {blame.rows[index].id.slice(0,8)}</ActionButton>:blame.rows[index]?.author}
+              </span>}
               <span
                 data-annotation-line={index + 1}
                 data-annotation-gutter
@@ -406,6 +427,7 @@ function PreviewBody({
 }
 
 export function FilePreview({
+  openGitHistory,readBlame,
   documents,
   path,
   project,
@@ -416,6 +438,8 @@ export function FilePreview({
   onNavigate,
   headerPortalTo,
 }: {
+  readBlame?:BlameReader;
+  openGitHistory?:(root:string,path:string,blame?:boolean,hash?:string)=>void;
   documents: DocumentsService;
   path: string;
   project: string;
@@ -645,6 +669,7 @@ export function FilePreview({
       )
     : path;
 
+  const [blameFile,toggleBlame]=useState<string>();
   const menuEntries = useMemo<ContextMenuEntry[]>(() => {
     const entries: ContextMenuEntry[] = [];
     if (canSwitchView && compactHeader) {
@@ -684,8 +709,10 @@ export function FilePreview({
         onSelect: () => void copyPath(relativePath),
       },
     );
+    if(openGitHistory)entries.push({type:"separator"},{id:"history",label:"文件历史",onSelect:()=>openGitHistory(project,relativePath)},{id:"blame",label:"逐行追溯",onSelect:()=>openGitHistory(project,relativePath,true)});
+    if(readBlame&&openGitHistory&&pureCode)entries.push({id:"inline-blame",label:"行内追溯",checked:blameFile===path,onSelect:()=>toggleBlame(blameFile===path?undefined:path)});
     return entries;
-  }, [canSwitchView, canToggleWrap, compactHeader, copyPath, mode, path, relativePath, wrap]);
+  }, [readBlame,pureCode,blameFile,project,openGitHistory,canSwitchView, canToggleWrap, compactHeader, copyPath, mode, path, relativePath, wrap]);
 
   // 头部内片段（面包屑视口 + 动作钮）：独占形态包 h-10 壳内联；portal 形态
   // 只传片段，壳（h-10/border-b/bg）由宿主头部行提供，避免双层壳。
@@ -815,6 +842,7 @@ export function FilePreview({
         </p>
       ) : effectiveData ? (
         <PreviewBody
+          readBlame={blameFile===path?readBlame:undefined} onCommit={id=>openGitHistory?.(project,relativePath,false,id)}
           documents={documents}
           openExternal={openExternal}
           toolbar={toolbar}

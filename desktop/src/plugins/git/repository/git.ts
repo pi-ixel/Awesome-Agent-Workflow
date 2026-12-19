@@ -9,6 +9,9 @@ export function createGitService(
   host: GitHost,
   storage: HostStorage,
 ): GitService & { dispose(): void } {
+  // Refreshes may reuse individual change objects. Include the owning snapshot.
+  type Pending={version:unknown,result:ReturnType<GitHost["diff"]>}
+  const pending=new WeakMap<Parameters<GitHost["diff"]>[1],Map<string,Pending>>()
   const queries = new Map<string, ReturnType<typeof createProjectGitQuery>>();
   const activeQueries = new Set<() => void>();
   let disposed = false;
@@ -40,13 +43,44 @@ export function createGitService(
       saveColumnWidth(storage, reviewRailStorageKey, railWidth);
     },
     status: (project) => read(() => host.status(project)),
-    diff: (project, change) => read(() => host.diff(project, change)),
+    diff(project,change){
+      if(disposed)return Promise.reject(new Error("Git service is disposed"))
+      const byProject=pending.get(change)??new Map<string,Pending>()
+      const current=byProject.get(project)
+      const version=queries.get(pathKey(project))?.view.getSnapshot().data
+      if(current&&current.version===version)return current.result
+      pending.set(change,byProject)
+      const result=read(()=>host.diff(project,change)).finally(()=>{if(byProject.get(project)?.result===result)byProject.delete(project)})
+      byProject.set(project,{version,result})
+      return result
+    },
     query(project) {
       assertOpen();
       const key = pathKey(project);
       let query = queries.get(key);
       if (!query) {
         query = createProjectGitQuery(project, host, lifecycle);
+        const prefix="git.worktree."+key;
+        const group=(name:string):string[]=>{
+          try{
+            const value:unknown=JSON.parse(storage.getItem("git.branches."+key+"."+name)??"[]")
+            return Array.isArray(value)?value.filter((v):v is string=>typeof v==="string"):[]
+          }catch{return []}
+        }
+        const update=(name:string,branch:string,add:boolean)=>{
+          const list=group(name).filter(v=>v!==branch)
+          if(add)list.unshift(branch)
+          storage.setItem("git.branches."+key+"."+name,JSON.stringify(name==="recent"?list.slice(0,10):list))
+        }
+        Object.assign(query.view,{
+          branchGroups:()=>({favorites:group("favorites"),recent:group("recent")}),
+          favoriteBranch:(branch:string,add:boolean)=>update("favorites",branch,add),
+          visitBranch:(branch:string)=>update("recent",branch,true),
+          treeSettings:()=>({root:storage.getItem(prefix+".root")??"",script:storage.getItem(prefix+".script")??""}),
+          saveTreeSettings:({root,script}:{root:string;script:string})=>{
+            storage.setItem(prefix+".root",root);storage.setItem(prefix+".script",script);
+          }
+        });
         queries.set(key, query);
         for (const [oldKey, old] of queries) {
           if (queries.size <= 50) break;

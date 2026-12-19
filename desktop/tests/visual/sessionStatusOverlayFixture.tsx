@@ -329,7 +329,8 @@ const gitState: ProjectGitState = gitScenario
         branch: gitScenario === "changed"
           ? "codex/session-status-and-repository-review"
           : "main",
-        changes:
+        operation:gitScenario==="merge"?"merge":null,
+        changes:gitScenario==="merge"?Array.from({length:500},(_,i)=>({path:"file"+i+".ts",oldPath:null,source:"conflict" as const,status:"UU"})):
           gitScenario === "changed"
             ? [
                 {
@@ -354,6 +355,20 @@ const gitState: ProjectGitState = gitScenario
     }
   : { loading: true };
 const queryGit = () => ({
+ history:params.has("history")?({offset=0,search}:{offset?:number;search?:string})=>Promise.resolve(search==="none"?{rows:[],more:false}:{
+ rows:Array.from({length:offset?1:200},(_,i)=>{
+ const n=201-offset-i;
+ const id=(v:number)=>v.toString(16).padStart(40,"a");
+ return {hash:id(n),parents:search?[id(n+500)]:n===201?[id(200),id(199)]:n>1?[id(n-1)]:[],subject:"提交记录 "+n,refs:n===201?"HEAD -> main":"",author:"Test",time:1700000000+n}
+ }),more:!offset}):undefined,
+ inspect:()=>Promise.resolve("更新文档\n\nREADME.md"),
+  execute: gitScenario==="merge"?()=>Promise.resolve({text:JSON.stringify({left:"local",right:"other",current:"<<<<<<< HEAD\nlocal\n=======\nother\n>>>>>>> topic\n"}),token:"v1",remoteOid:"",head:""}):params.has("git-actions") ? (action: {kind: string}) => Promise.resolve({
+    text: action.kind === "remotes" ? "origin\n" : "@@ -1 +1 @@\n-old\n+new\n", token: "preview", head: "a", remoteOid: "",
+  }) : undefined,
+  branches: () => Promise.resolve([
+    { name: "main", current: true, remote: false, upstream: "origin/main" },
+    { name: "origin/demo", current: false, remote: true, upstream: null },
+  ]),
   getSnapshot: () => gitState,
   subscribe: () => () => {},
   refresh: () => Promise.resolve(),
@@ -496,10 +511,19 @@ function ActivityRailSettingsFixture() {
 export function RightPanelFixture() {
   const { Wrapper, workbench, git, review } = createGitWorkbench();
   if (gitScenario) git.query = queryGit;
+  const params = new URLSearchParams(location.search);
+  if (params.has("git-actions")) {
+    git.diff = () =>
+      Promise.resolve({
+        patch: "@@ -1 +1 @@\n-old\n+new\n",
+        notice: null,
+        beforeContent: "old\n",
+        afterContent: "new\n",
+      });
+  }
   const session = gitScenario
     ? cloneElement(conversation, { openGitReview: review.navigation.open })
     : conversation;
-  const params = new URLSearchParams(location.search);
   const isProjectSetup = params.has("project-setup");
   const overviewProject = isProjectSetup ? null : path;
   const OverviewPage = isProjectSetup || params.has("project-overview")
@@ -693,7 +717,9 @@ const fileReferenceFixture = params.has("file-references")
     }
   : undefined;
 
+import {GitHistory} from "../../src/plugins/git/ui/GitHistory.tsx";
 createRoot(document.getElementById("root")!).render(
+ params.has("history-wide")?<div className="flex h-screen flex-col bg-base text-ink"><GitHistory query={queryGit()} revision={1}/></div>:
   <ProjectViewContext.Provider value={binding}>
     <ProjectPreferencesContext.Provider value={preferences}>
       {(params.has("model-brand-icons") || params.has("native-tasks")) && <HintTooltip />}

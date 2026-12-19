@@ -7,7 +7,7 @@ import { useSessionValue } from "../../ui/bindings/conversationView.ts";
 import { useWorkspaceValue } from "../../ui/bindings/workspaceView.ts";
 import { useProject } from "../../ui/bindings/projectView.tsx";
 import { useRegisteredSnapshot } from "../../../../shared/state/useRegisteredSnapshot.ts";
-import { useProjectGit, type GitService } from "../../../git/service.ts";
+import { GitEntry, useProjectGit, type GitService } from "../../../git/service.ts";
 import type { GitReviewNavigation } from "../../../git/types.ts";
 import type { ProjectWorkspace } from "../../service.ts";
 import type { ProjectActivity, ProjectExtension } from "../../ui/extension.ts";
@@ -401,12 +401,15 @@ export function SessionStatusOverlay({
                     (git.loading && !git.data)) && (
                     <section className="border-b border-line py-2 last:border-b-0">
                       {gitLabel ? (
-                        <NavigationRow
-                          onClick={openGit}
-                          className="session-git-entry tabular-nums"
+                        <GitEntry
+                          key={project}
+                          query={git.query}
+                          open={openGit}
+                          operate={(op,intent)=>project && openGitReview?.(project,op,undefined,undefined,undefined,intent)}
+                          openBranches={() => project && openGitReview?.(project, "branches")}
                         >
                           <span className="flex min-w-0 flex-1 flex-col gap-1">
-                            <span className="text-ink-faint">变更</span>
+                            <span className="text-ink-faint">变更{git.data?.operation&&<span className="ml-2 text-warn-ink">{{merge:"合并中",rebase:"变基中","cherry-pick":"拣选中",revert:"还原提交中"}[git.data.operation]}</span>}</span>
                             <span className="flex min-w-0 items-center gap-1.5">
                               <GitBranchIcon
                                 aria-hidden="true"
@@ -441,7 +444,7 @@ export function SessionStatusOverlay({
                             aria-hidden="true"
                             className="ui-icon-12 shrink-0 text-ink-faint"
                           />
-                        </NavigationRow>
+                        </GitEntry>
                       ) : (
                         <p className="px-2 py-1 text-ui-sm text-ink-faint">变更</p>
                       )}

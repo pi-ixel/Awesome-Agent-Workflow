@@ -49,6 +49,7 @@ it("共享基底、内嵌图形与品牌素材均有明确的实现入口", () =
     "plugins/documents/ui/FileDocumentTools.tsx#FileDocumentTools · 内嵌图形",
     "plugins/documents/ui/FileDocumentTools.tsx#FileDocumentTools · 内嵌图形",
     "plugins/documents/ui/FilePreview.tsx#FilePreview/headerInner · 内嵌图形",
+    "plugins/git/ui/GitHistory.tsx#GitHistory · <svg>",
     "plugins/project/conversation/ui/ChatInput.tsx#StopIcon · 内嵌图形",
     "plugins/project/conversation/ui/InputStatusBar.tsx#ContextRing · 内嵌图形",
     "plugins/project/conversation/ui/SessionPerformanceBadge.tsx#SessionPerformanceBadge · 内嵌图形",
