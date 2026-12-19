@@ -1,0 +1,352 @@
+import type { GitAction, GitReply } from "../../host/types.ts";
+import { ref, quote, file } from "./remoteReads.ts";
+type Run = (cmd: string, write?: boolean, raw?: boolean) => Promise<string>;
+function reply(text: string, token = ""): GitReply {
+  return { text, token, remoteOid: "", head: "" };
+}
+export async function remoteAction(a: GitAction, run: Run) {
+  const write = async (cmd: string) => {
+    await run(cmd, true);
+    return reply("远端操作完成");
+  };
+  const url = (value: string) => {
+    if (
+      !/^(?:https:\/\/[^/@\s]+\/|ssh:\/\/(?:[\w.-]+@)?[^/@\s]+\/|[\w.-]+@[\w.-]+:)[^\s]+$/.test(
+        value,
+      )
+    )
+      throw new Error("请使用 HTTPS 或 SSH 地址，勿嵌入凭据");
+    return quote(value);
+  };
+  switch (a.kind) {
+    case "init":
+      return write(
+        "if git rev-parse --git-dir >/dev/null 2>&1; then exit 1; fi; git init",
+      );
+    case "worktrees":
+      return reply(await run("git worktree list --porcelain -z", false, true));
+    case "worktreeAdd":
+    case "fromCommit": {
+      if (a.kind === "fromCommit" && a.mode !== "worktree") {
+        if (!/^[a-f0-9]{40,64}$/.test(a.target)) throw new Error("无效提交");
+        if (a.mode === "detach")
+          return write("git switch --detach " + a.target);
+        if (a.mode === "tag" || a.mode === "branch")
+          return write("git " + a.mode + " " + ref(a.name) + " " + a.target);
+        throw new Error("无效操作");
+      }
+      const name = a.kind === "fromCommit" ? a.name : a.branch;
+      if (
+        a.root &&
+        (!/^(?:\/|[A-Za-z]:\/)/.test(a.root) ||
+          a.root.split("/").includes(".."))
+      )
+        throw new Error("请选择远端绝对目录");
+      const path = await run(
+        `set -e
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+key=$(printf %s "$common"|git hash-object --stdin)
+target=${a.root ? quote(a.root) : '"$HOME/.aaw/worktrees"'}/"$key"/${quote(name.replace(/[^a-zA-Z0-9_-]/g, "_"))}
+test ! -e "$target" && test ! -L "$target" || exit 1
+git worktree add -b ${ref(name)} "$target" ${a.kind === "fromCommit" ? ref(a.target) : "HEAD"} >&2
+git -C "$target" rev-parse --show-toplevel`,
+        true,
+      );
+      return reply(path);
+    }
+    case "worktreeInfo":
+    case "worktreeRemove": {
+      const rows = (
+        await run("git worktree list --porcelain -z", false, true)
+      ).split("\0\0");
+      const index = rows.findIndex(
+        (row) => row.split("\0")[0] === "worktree " + a.path,
+      );
+      if (index < 0 || !a.path || a.path.startsWith("-"))
+        throw new Error("未找到工作树");
+      const path = quote(a.path);
+      if (a.kind === "worktreeInfo")
+        return reply(
+          await run(
+            "git -C " +
+              path +
+              " status --short --branch" +
+              (a.size ? " && du -sk " + path : ""),
+          ),
+        );
+      if (index === 0 || rows[index]!.includes("\0locked"))
+        throw new Error("不能移除主工作树或已锁定工作树");
+      return write(`set -e
+p=${path}
+test -f "$p/.git"
+test "$(git rev-parse --show-toplevel)" != "$p"
+dir=$(git -C "$p" rev-parse --absolute-git-dir)
+for f in "$dir"/*.lock "$dir"/MERGE_HEAD "$dir"/sequencer "$dir"/CHERRY_PICK_HEAD "$dir"/REVERT_HEAD "$dir"/rebase-*; do test ! -e "$f"; done
+dirty=$(git -C "$p" status --porcelain --ignored -uall)
+test -z "$dirty"
+git worktree remove -- "$p"`);
+    }
+    case "switch": {
+      if (a.carry === "safe") break;
+      const cmd = `set -e
+save=
+if test -n "$(git status --porcelain -uall)"; then
+ git stash push -u -m "AAW switch"
+ save=$(git rev-parse refs/stash)
+fi
+git switch ${ref(a.branch)}
+${a.carry === "smart" ? 'if test -n "$save"; then test "$(git rev-parse refs/stash)" = "$save"; git stash pop --index; fi' : ""}`;
+      return write(cmd);
+    }
+    case "fileChange": {
+      const path = file(a.path);
+      const diff = "git --literal-pathspecs diff --no-ext-diff --no-textconv ";
+      if (a.mode !== "discard")
+        return reply(
+          await run(
+            diff +
+              (a.mode === "head" ? "HEAD" : ref(a.reference)) +
+              " -- " +
+              path,
+          ),
+        );
+      const check = `set -e
+git --literal-pathspecs ls-files --error-unmatch -- ${path} >/dev/null
+idx=$(git write-tree)
+stamp="$idx:$(git hash-object --no-filters -- ${path})"
+`;
+      if (a.token)
+        return write(
+          check +
+            'test "$stamp" = ' +
+            quote(a.token) +
+            "; git --literal-pathspecs restore --worktree -- " +
+            path,
+        );
+      const [token, ...lines] = (
+        await run(check + 'echo "$stamp"; ' + diff + "-- " + path)
+      ).split("\n");
+      return reply(lines.join("\n"), lines.length ? token : "");
+    }
+    case "remotes":
+      return reply(await run("git remote"));
+    case "saveRemote":
+      return write(
+        "git remote " +
+          (a.edit ? "set-url " : "add ") +
+          ref(a.remote) +
+          " " +
+          url(a.url),
+      );
+    case "pushUrl":
+      return write(
+        "git remote set-url --push " + ref(a.remote) + " " + url(a.url),
+      );
+    case "removeRemote":
+      return write("git remote remove " + ref(a.remote));
+    case "remoteAddress": {
+      const flag = a.push ? "--push " : "";
+      const list = async () =>
+        run("git remote get-url " + flag + "--all " + ref(a.remote));
+      if (a.step === "list")
+        return reply(
+          (await list())
+            .replace(/(https?:\/\/)[^/\s]+@/gi, "$1***@")
+            .replace(/[?#].*/g, ""),
+        );
+      if (a.step === "test") {
+        await run(
+          "GIT_TERMINAL_PROMPT=0 git ls-remote " + ref(a.remote) + " HEAD",
+        );
+        return reply("连接成功");
+      }
+      if (a.step === "remove") {
+        const urls = (await list()).split("\n");
+        if (!urls.includes(a.url) || urls.length < 2)
+          throw new Error("需保留至少一个地址");
+        return write(
+          "git remote set-url " +
+            flag +
+            "--delete " +
+            ref(a.remote) +
+            " " +
+            quote("^" + a.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"),
+        );
+      }
+      return write(
+        "git remote set-url " +
+          flag +
+          "--add " +
+          ref(a.remote) +
+          " " +
+          url(a.url),
+      );
+    }
+    case "stashSave":
+      return write(
+        "git stash push " +
+          (a.untracked ? "-u " : "") +
+          "-m " +
+          quote(a.message),
+      );
+    case "stashes":
+      return reply(await run("git stash list --format='%H %s'"));
+    case "stash": {
+      if (!/^[a-f0-9]{40,64}$/.test(a.id)) throw new Error("无效搁置");
+      if (a.step === "preview")
+        return reply(await run("git stash show --no-ext-diff -p -u " + a.id));
+      if (!["drop", "pop", "apply"].includes(a.step))
+        throw new Error("无效搁置操作");
+      return write(`set -e
+slot=$(git stash list --format='%H %gd' | awk '$1 == "${a.id}" {print $2;exit}')
+test -n "$slot"
+test "$(git rev-parse --verify "$slot")" = ${a.id}
+git stash ${a.step} "$slot"`);
+    }
+    case "reset": {
+      if (!["soft", "mixed", "hard"].includes(a.mode))
+        throw new Error("无效回退");
+      const check = `set -e
+for f in MERGE_HEAD REVERT_HEAD CHERRY_PICK_HEAD rebase-merge rebase-apply sequencer index.lock; do test ! -e "$(git rev-parse --git-path "$f")"; done
+head=$(git rev-parse HEAD)
+branch=$(git symbolic-ref HEAD)
+dest=$(git rev-parse --verify ${ref(a.target)}^{commit})
+idx=$(git write-tree)
+diff=$(git diff --binary --no-ext-diff --no-textconv HEAD -- | git hash-object --stdin)
+status=$(git status --porcelain -uall)
+stamp="$branch:$head:$dest:$idx:$diff:${a.mode}:${a.backup}:$(printf %s "$status"|git hash-object --stdin)"
+`;
+      if (!a.token) {
+        const [token, ...rows] = (
+          await run(
+            check +
+              'echo "$stamp"; git log --oneline "$dest..$head" --; git diff --name-status "$dest" "$head" --; printf %s "$status"',
+          )
+        ).split("\n");
+        return reply(rows.join("\n"), token);
+      }
+      const backup =
+        a.mode === "hard" && a.backup
+          ? `name=aaw-backup/$(date +%s)-$$
+git branch "$name" "$head"
+if test -n "$status"; then git stash push -u -m "$name"; test -z "$(git status --porcelain -uall)"; fi
+echo "$name"`
+          : "";
+      const out = await run(
+        check +
+          'test "$stamp" = ' +
+          quote(a.token) +
+          "\n" +
+          backup +
+          "\ngit reset --" +
+          a.mode +
+          ' "$dest"',
+        true,
+      );
+      return reply(backup ? "备份分支 " + out.split("\n")[0] : "回退完成");
+    }
+    case "resume": {
+      if (
+        !["merge", "rebase", "cherry-pick", "revert"].includes(a.operation) ||
+        !["skip", "abort", "continue"].includes(a.step) ||
+        (a.operation === "merge" && a.step === "skip")
+      )
+        throw new Error("无效恢复操作");
+      return write("GIT_EDITOR=true git " + a.operation + " --" + a.step);
+    }
+    case "resolve":
+    case "conflict": {
+      const path = file(a.path);
+      const check = `set -e
+export GIT_LITERAL_PATHSPECS=1
+prefix=$(git rev-parse --show-prefix)
+cd "$(git rev-parse --show-toplevel)"
+p="$prefix"${path}
+test -f "$p" && test ! -L "$p" || exit 1
+test "$(cd -P "$(dirname -- "./$p")" && pwd -P)" = "$(dirname -- "$(pwd -P)/$p")"
+test ! -e "$(git rev-parse --git-path index.lock)"
+left=$(git rev-parse --verify ":2:$p")
+right=$(git rev-parse --verify ":3:$p")
+stamp="$left:$right:$(git hash-object --no-filters -- "$p")"
+`;
+      if (a.kind === "resolve") {
+        if (new TextEncoder().encode(a.content).length > 96000)
+          throw new Error("文件过大，请在远端解决");
+        return write(
+          check +
+            'test "$stamp" = ' +
+            quote(a.token) +
+            "\nprintf %s " +
+            quote(a.content) +
+            ' > "$p"\ngit add -- "$p"',
+        );
+      }
+      const raw = await run(
+        check +
+          'printf "%s\\0" "$stamp"; git cat-file blob "$left"; printf "\\0"; git cat-file blob "$right"; printf "\\0"; cat "./$p"',
+        false,
+        true,
+      );
+      const [token, left, right, current, ...rest] = raw.split("\0");
+      if (!token || current === undefined || rest.length)
+        throw new Error("仅支持完整的文本冲突");
+      return reply(JSON.stringify({ left, right, current }), token);
+    }
+    case "create":
+      return write("git branch " + ref(a.branch));
+    case "rename":
+      return write("git branch -m " + ref(a.branch) + " " + ref(a.name));
+    case "upstream":
+      return write(
+        "git branch --set-upstream-to=" + ref(a.upstream) + " " + ref(a.branch),
+      );
+    case "compare":
+      return reply(
+        await run(
+          "git diff --no-ext-diff --no-textconv --stat HEAD " +
+            ref(a.branch) +
+            " --",
+        ),
+      );
+    case "integrate": {
+      const mode = {
+        merge: "merge --no-edit",
+        rebase: "rebase",
+        "cherry-pick": "cherry-pick",
+        revert: "revert --no-edit",
+      }[a.mode];
+      return write("GIT_EDITOR=true git " + mode + " " + ref(a.target));
+    }
+    case "delete": {
+      const target = ref("refs/heads/" + a.branch);
+      const check =
+        "set -e; b=$(git symbolic-ref HEAD); h=$(git rev-parse HEAD); t=$(git rev-parse --verify " +
+        target +
+        '); stamp="$b:$h:$t"; ';
+      if (!a.token) {
+        const [token = "", ...body] = (
+          await run(
+            check +
+              'echo "$stamp"; git log --oneline --name-status "$h..$t" --',
+          )
+        ).split("\n");
+        return reply(
+          "删除 " +
+            a.branch +
+            " · " +
+            token.split(":").pop() +
+            "\n" +
+            (body.join("\n") || "无独有提交"),
+          token,
+        );
+      }
+      return write(
+        check +
+          'test "$stamp" = ' +
+          quote(a.token) +
+          "; git branch -d " +
+          ref(a.branch),
+      );
+    }
+  }
+}

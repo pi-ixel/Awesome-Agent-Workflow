@@ -1,12 +1,15 @@
+import { parseRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { useEffect, useRef, useState } from "react";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { settingsInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
 import type { CloneRepository } from "../../git/types.ts";
 export function CloneProject({
+  remoteParents = [],
   clone,
   pick,
   open,
 }: {
+  remoteParents?: readonly string[];
   clone: CloneRepository;
   pick: () => Promise<string | null>;
   open: (path: string) => void;
@@ -111,6 +114,16 @@ export function CloneProject({
           >
             选择父目录
           </ActionButton>
+          {remoteParents.map((path) => (
+            <ActionButton
+              key={path}
+              title={path}
+              tone="secondary"
+              onClick={() => setParent(path)}
+            >
+              SSH · {parseRemoteProjectPath(path)?.remotePath}
+            </ActionButton>
+          ))}
           <span className="break-all">{parent}</span>
           {error && <p role="alert">{error}</p>}
           <ActionButton

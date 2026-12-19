@@ -55,6 +55,9 @@ class Server(paramiko.ServerInterface):
                     ["git", "fetch", "team"], cwd=repo, check=False, capture_output=True
                 )
                 ch.send_exit_status(result.returncode)
+            elif cmd == b"cd '/repo' && (\ngit log -1 --format=%H%x00%s\n)":
+                ch.sendall(subprocess.check_output(["git","log","-1","--format=%H%x00%s"],cwd=repo))
+                ch.send_exit_status(0)
             else:
                 ch.send_exit_status(1)
             ch.close()
@@ -144,6 +147,7 @@ with tempfile.TemporaryDirectory() as base:
                 "hostKey": hostkey,
             },
         )
+        connection_id=data["connection"]["id"]
         data = call(
             "project/exec",
             {
@@ -158,6 +162,9 @@ with tempfile.TemporaryDirectory() as base:
             "-C", str(repo), "rev-parse", "team/topic"
         ) == git("rev-parse", "topic")
         print("PASS native sidecar SSH")
+        history=call("project/exec",{"connectionId":connection_id,"remoteRoot":"/repo","command":"git log -1 --format=%H%x00%s","timeoutSec":8})
+        assert history["exitCode"]==0 and history["stdout"].rstrip("\r\n")==git("rev-parse","HEAD").decode()+"\0base"
+        print("PASS native SSH history preserves NUL")
     finally:
         timer.cancel()
         if p.poll() is None:

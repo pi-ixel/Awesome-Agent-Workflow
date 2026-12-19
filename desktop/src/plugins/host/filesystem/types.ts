@@ -68,6 +68,8 @@ export interface GitBranch {
 }
 
 export interface RemoteGitProvider {
+ history?:GitHost["history"];
+ inspect?:GitHost["inspect"];
   action?: GitHost["action"];
   branches?(project: string): Promise<readonly GitBranch[]>;
   status(project: string): Promise<GitSnapshot>;
@@ -188,7 +190,8 @@ export type GitAction =
   | {kind:"cloneStatus";job:string;cancel:boolean}
   | {kind:"cloneRepo";job:string;url:string;branch:string;name:string}
   | {kind:"remoteAddress";remote:string;push:boolean;url:string;step:"list"|"add"|"remove"|"test"}
-  | {kind:"worktrees"}
+  | {kind:"worktreeOpen";path:string}
+ | {kind:"worktrees"}
   | {kind:"worktreeSetup";path:string;script:string;token:string}
   | {kind:"worktreeInfo";path:string;size:boolean}
   | {kind:"worktreeAdd";root:string;branch:string}
@@ -217,6 +220,7 @@ export type GitAction =
   | {kind:"commit";files:GitSelection[]; message:string; token:string; amend:boolean};
 
 export interface GitReply {
+  treeProjects?:Readonly<Record<string,string>>;
   commands?:readonly {command:string;ms:number;exitCode:number;detail:string}[];
   text:string;
   token:string;

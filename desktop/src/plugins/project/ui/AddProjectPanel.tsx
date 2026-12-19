@@ -85,8 +85,9 @@ function KnownProjectRow({
           )}
         </span>
       </NavigationRow>
-      {!remote && query && (
+      {query && (
         <WorktreePicker
+          remote={remote}
           sessions={sessions}
           busy={(tree) =>
             !projectService ||
@@ -339,13 +340,18 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
 
         {tab === "add-project" && clone && project && projectNav && (
           <CloneProject
+            remoteParents={knownProjects
+              .map((p) => p.path)
+              .filter(isRemoteProjectPath)}
             clone={clone}
             pick={() => project.projects.pickDirectory()}
             open={(path) => {
-              const id = project.projects.registerProject(path, {
-                name: "",
-                relatedPaths: [],
-              });
+              const id = isRemoteProjectPath(path)
+                ? path
+                : project.projects.registerProject(path, {
+                    name: "",
+                    relatedPaths: [],
+                  });
               projectNav.showOverview(id);
               void project.sessions.preloadSessionList(id);
               onClose();

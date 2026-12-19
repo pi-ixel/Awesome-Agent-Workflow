@@ -6,10 +6,12 @@ import { ActionButton } from "../../../shared/ui/controls.tsx";
 
 export function WorktreePicker({
   query,
+  remote = false,
   open,
   busy,
   sessions,
 }: {
+  remote?: boolean;
   busy?: (path: string) => boolean;
   sessions?: Readonly<
     Record<
@@ -28,6 +30,22 @@ export function WorktreePicker({
     token: string;
     text: string;
   }>();
+  async function openTree(path: string) {
+    if (!remote) {
+      open(path);
+      return;
+    }
+    if (!active?.execute) return;
+    setPending(true);
+    try {
+      const r = await active.execute({ kind: "worktreeOpen", path });
+      open(r.text);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setPending(false);
+    }
+  }
   async function initialize(path: string, token = "") {
     if (!active?.execute) return;
     setPending(true);
@@ -40,7 +58,7 @@ export function WorktreePicker({
         script: script.trim(),
         token,
       });
-      if (token) open(path);
+      if (token) await openTree(path);
       else setSetup({ path, token: reply.token, text: reply.text });
     } catch (e) {
       setError(String(e));
@@ -60,7 +78,7 @@ export function WorktreePicker({
         root: root.trim(),
       });
       if (script.trim()) await initialize(result.text);
-      else open(result.text);
+      else await openTree(result.text);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -88,7 +106,7 @@ export function WorktreePicker({
   }
   async function remove(path: string) {
     ask("");
-    if (!active?.execute || !busy || busy(path)) {
+    if (!active?.execute || !busy || busy(treeProject(path))) {
       setError("会话运行中或状态不可用，不能移除");
       return;
     }
@@ -103,6 +121,11 @@ export function WorktreePicker({
       setPending(false);
     }
   }
+  const [projects, setProjects] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
+  const treeProject = (path: string) =>
+    remote ? (projects[path] ?? "") : path;
   const [trees, setTrees] = useState<string[]>([]);
   async function load(q: ProjectGitQuery, trust = false) {
     if (!active) {
@@ -124,6 +147,7 @@ export function WorktreePicker({
         q.authorize?.();
       }
       const reply = await q.execute({ kind: "worktrees" });
+      setProjects(reply.treeProjects ?? {});
       setTrees(reply.text.split("\0\0").filter(Boolean));
     } catch (e) {
       setError(String(e));
@@ -152,7 +176,10 @@ export function WorktreePicker({
               {setup.token && (
                 <pre className="max-h-48 overflow-auto">{setup.text}</pre>
               )}
-              <ActionButton tone="secondary" onClick={() => open(setup.path)}>
+              <ActionButton
+                tone="secondary"
+                onClick={() => void openTree(setup.path)}
+              >
                 跳过并打开
               </ActionButton>
               <ActionButton
@@ -179,7 +206,9 @@ export function WorktreePicker({
 
               const related = Object.entries(sessions ?? {})
                 .filter(
-                  ([p]) => pathKey(projectFolderPath(p)) === pathKey(path),
+                  ([p]) =>
+                    pathKey(projectFolderPath(p)) ===
+                    pathKey(treeProject(path)),
                 )
                 .flatMap(([, rows]) => rows)
                 .sort((a, b) =>
@@ -190,7 +219,10 @@ export function WorktreePicker({
                   key={path}
                   className="flex min-w-0 flex-col gap-1 border-b border-line py-2"
                 >
-                  <ActionButton tone="ghost" onClick={() => open(path)}>
+                  <ActionButton
+                    tone="ghost"
+                    onClick={() => void openTree(path)}
+                  >
                     {(branch || "分离 HEAD") + " · " + path}
                   </ActionButton>
                   {related.length > 0 && (
@@ -245,7 +277,7 @@ export function WorktreePicker({
                         <ActionButton
                           tone="danger"
                           size="compact"
-                          disabled={busy(path)}
+                          disabled={busy(treeProject(path))}
                           onClick={() => ask(path)}
                         >
                           移除工作树

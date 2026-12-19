@@ -110,7 +110,7 @@ export function GitPanel({
           {projectSelector}
         </div>
       )}
-      {query.execute && result.data && (root || !isRemoteProjectPath(project)) && <GitActions assist={assist} stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={branchRequest??revealRequest} busy={busy} notify={notify}/>}
+      {query.execute && result.data && (root || !isRemoteProjectPath(project) || query.history) && <GitActions assist={assist} stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={branchRequest??revealRequest} busy={busy} notify={notify}/>}
       {!!result.log?.length&&<Disclosure summary="操作日志"><div className="max-h-32 overflow-auto p-2 text-ui-sm">{result.log.map((item,i)=><p key={i} className={item.ok?"text-ink-faint":"text-danger-ink"}>{item.command} · {item.ok?"成功":item.detail.includes("结果未知")?"待核对":"失败"} · {item.ms} ms · 退出码 {item.exitCode ?? "—"} · {item.detail}</p>)}</div></Disclosure>}
       {result.error && (
         <p role="alert" className="p-3 text-danger-ink">
@@ -126,7 +126,7 @@ export function GitPanel({
         </p>
       )}
       {section==="stash"&&query.execute?null:section==="history" && root && query.history ? <GitHistory onCommand={query.execute?send:undefined} key={JSON.stringify([project,revealRequest?.revision])} file={historyFile} blame={revealRequest?.blame} commit={revealRequest?.hash} query={query} revision={result.data}/> : section === "branches" && query.branches && result.data?.repoRoot ? (
-        <BranchList key={project} query={query} revision={result.data} onBranch={query.execute&&!isRemoteProjectPath(project)?intent=>requestBranch(prev=>({revision:(prev?.revision??0)-1,source:"branch",intent})):undefined}/>
+        <BranchList key={project} query={query} revision={result.data} onBranch={query.execute&&(!isRemoteProjectPath(project)||query.history)?intent=>requestBranch(prev=>({revision:(prev?.revision??0)-1,source:"branch",intent})):undefined}/>
       ) : result.data ? (
         <GitReview
           project={project}

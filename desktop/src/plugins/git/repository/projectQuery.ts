@@ -386,7 +386,7 @@ export function createProjectGitQuery(
         }
       }),
     inlineBlame:
-      !isRemoteProjectPath(project) && services.inspect
+      services.inspect
         ? async (file) => {
             if (disposed || lifecycle?.isActive() === false)
               throw new Error("Git service is disposed");
@@ -405,7 +405,7 @@ export function createProjectGitQuery(
           }
         : undefined,
     inspect:
-      !isRemoteProjectPath(project) && services.inspect
+      services.inspect
         ? async (request) => {
             if (disposed || lifecycle?.isActive() === false)
               throw new Error("Git service is disposed");
@@ -413,7 +413,7 @@ export function createProjectGitQuery(
           }
         : undefined,
     history:
-      !isRemoteProjectPath(project) && services.history
+      services.history
         ? (query) => {
             if (disposed || lifecycle?.isActive() === false)
               return Promise.reject(new Error("Git service is disposed"));

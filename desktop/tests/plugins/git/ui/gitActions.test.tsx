@@ -10,6 +10,17 @@ import { GitActions } from "../../../../src/plugins/git/ui/GitActions.tsx";
 import type { GitAction } from "../../../../src/plugins/host/types.ts";
 
 afterEach(cleanup);
+it("SSH 工作区开放完整入口并保留切换确认",()=>{
+const path=formatRemoteProjectPath("full","/repo")
+const execute=vi.fn().mockResolvedValue({text:"origin",token:"",head:"",remoteOid:""})
+render(<GitActions project={path} busy={()=>false} data={{repoRoot:path,changes:[],branch:"main",operation:"merge",watchPaths:[]}} query={{history:vi.fn(),execute,isTrusted:()=>true,refresh:()=>Promise.resolve(),subscribe:()=>()=>{},invalidate:()=>{},getSnapshot:()=>({loading:false})}}/>)
+for(const label of ["合并中","提交","搁置","回退","分支管理"])expect(screen.getByText(label)).toBeVisible()
+fireEvent.click(screen.getByText("分支管理"))
+fireEvent.change(screen.getByLabelText("目标分支"),{target:{value:"topic"}})
+fireEvent.click(screen.getByText("切换"))
+expect(screen.getByText("确认执行")).toBeVisible()
+expect(execute).not.toHaveBeenCalled()
+})
 function setup(
   assist?: (prompt: string, signal: AbortSignal) => Promise<string>,
   multi=false,

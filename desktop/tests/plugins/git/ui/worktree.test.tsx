@@ -1,6 +1,48 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
 import { WorktreePicker } from "../../../../src/plugins/project/ui/WorktreePicker.tsx";
+it("远端工作树使用注册后的项目打开，不传本地绝对路径", async () => {
+  const open = vi.fn();
+  const execute = vi
+    .fn()
+    .mockResolvedValueOnce({
+      treeProjects: { "/repo/topic": "//aaw-remote/linked/repo/topic" },
+      text: "worktree /repo/topic\0branch refs/heads/topic\0\0",
+    })
+    .mockResolvedValueOnce({ text: "//aaw-remote/linked/repo/topic" });
+  const ui = render(
+    <WorktreePicker
+      remote
+      sessions={{
+        "//aaw-remote/linked/repo/topic": [
+          { id: "1", title: "当前主机", updatedAt: null },
+        ],
+        "//aaw-remote/other/repo/topic": [
+          { id: "2", title: "其他主机", updatedAt: null },
+        ],
+      }}
+      open={open}
+      query={() => ({
+        execute,
+        isTrusted: () => true,
+        refresh: () => Promise.resolve(),
+        getSnapshot: () => ({ loading: false }),
+        subscribe: () => () => {},
+        invalidate: () => {},
+      })}
+    />,
+  );
+  fireEvent.click(screen.getByText("工作树"));
+  const topic = await screen.findByText("topic · /repo/topic");
+  expect(screen.getByLabelText(/初始化脚本/)).toBeTruthy();
+  expect(screen.getByText(/当前主机/)).toBeTruthy();
+  expect(screen.queryByText(/其他主机/)).toBeNull();
+  fireEvent.click(topic);
+  await waitFor(() =>
+    expect(open).toHaveBeenCalledWith("//aaw-remote/linked/repo/topic"),
+  );
+  ui.unmount();
+});
 it("只在选择工作树后打开会话，路径可含空格", async () => {
   const open = vi.fn();
   const execute = vi.fn(() =>

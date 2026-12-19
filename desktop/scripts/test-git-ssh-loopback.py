@@ -1,5 +1,7 @@
 """Run with Python + paramiko and Node 24+. No user SSH configuration needed."""
 
+import shlex
+import re
 import json
 import socket
 import subprocess
@@ -30,16 +32,19 @@ def execute(command):
     # Only fixture-owned commands, no shell.
     assert command in {
         "git rev-parse HEAD",
+        "git --literal-pathspecs log --date-order -201 --decorate=short --fixed-strings -i --format=%H%x00%P%x00%s%x00%an%x00%ct%x00%D --skip=0 --all --",
         "git ls-remote --refs team refs/heads/topic",
         "git remote get-url --push --all team",
         "git remote get-url --all team",
         "git ls-remote --refs team refs/heads/review",
         "git push team " + git(checkout, "rev-parse", "HEAD") + ":refs/heads/review",
-        "git pull --ff-only team topic",
+        "git pull --no-edit team topic",
         "git fetch team",
         "git switch topic",
         "git branch --show-current",
-    }, command
+        "git for-each-ref --format='%(upstream)' refs/heads/main",
+        "git for-each-ref --format='%(upstream)' refs/heads/topic",
+    } or re.fullmatch(r"git log --oneline --name-status (?:[0-9a-f]{40}\.\.)?[0-9a-f]{40} --",command), command
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -57,7 +62,7 @@ def execute(command):
             peer = server.accept(5)
             channel.exec_command(command)
             assert endpoint.request == command
-            output = git(checkout, *endpoint.request.split()[1:])
+            output = git(checkout, *shlex.split(endpoint.request)[1:])
             calls.append(command)
             if command == "git switch topic" or (command.startswith("git pull ") and drop_pull) or (
                 command.startswith("git push ") and drop_push
@@ -170,6 +175,13 @@ assert.match(status.watchWarning,/已切换到 topic/);
             "git branch --show-current",
         ]
         print("PASS SSH lost reply, reconnect without replay")
+        exercise("""
+const page = await provider.history(path,{});
+assert.equal(page.rows[0].subject,"first");
+const preview = await provider.action(path,{kind:"previewPush",remote:"team",branch:"review"});
+assert.match(preview.text,/first/);
+""")
+        print("PASS SSH history and push impact")
         git(base, "switch", "topic")
         git(
             base,
@@ -195,7 +207,7 @@ await assert.rejects(provider.action(path,{kind:"pull",remote:"team",branch:"top
 const status=await provider.status(path);
 assert.match(status.watchWarning,/HEAD 已与 .* 一致/);
 """)
-        assert calls.count("git pull --ff-only team topic")==1
+        assert calls.count("git pull --no-edit team topic")==1
         assert git(checkout,"rev-parse","HEAD")==git(base,"rev-parse","topic")
         print("PASS SSH interrupted pull verified without replay")
         exercise("""

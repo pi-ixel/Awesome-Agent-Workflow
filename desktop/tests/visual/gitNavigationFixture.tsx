@@ -69,6 +69,8 @@ const sshState = {
 const sshQuery = {
   ...query,
   getSnapshot: () => sshState,
+  branches: () => Promise.resolve([]),
+  history: () => Promise.resolve({ rows: [], more: false }),
   execute: () =>
     Promise.resolve({ text: "ok", token: "", head: "", remoteOid: "" }),
 };
@@ -85,12 +87,13 @@ export function GitNavigationFixture({
         query={{
           ...query,
           isTrusted: () => true,
-          execute: () => Promise.resolve({
-            text: "独有提交与文件 " + "src/long-file.ts ".repeat(200),
-            head: "main",
-            remoteOid: "",
-            token: "checked",
-          }),
+          execute: () =>
+            Promise.resolve({
+              text: "独有提交与文件 " + "src/long-file.ts ".repeat(200),
+              head: "main",
+              remoteOid: "",
+              token: "checked",
+            }),
         }}
         project={project}
         data={snapshot}

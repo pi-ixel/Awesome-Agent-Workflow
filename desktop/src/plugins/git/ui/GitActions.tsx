@@ -155,7 +155,8 @@ export function GitActions({
   const [intent, route] = useState<GitReviewReveal["intent"]>();
   const [activeOp, setOp] = useState<GitOperation>();
   const ssh = isRemoteProjectPath(project);
-  const op = ssh
+  const limited = ssh && !query.history;
+  const op = limited
     ? activeOp === "fetch" ||
       activeOp === "branch" ||
       activeOp === "pull" ||
@@ -372,7 +373,7 @@ export function GitActions({
       !execute ||
       !op ||
       !trusted ||
-      ssh ||
+      limited ||
       !["fetch", "pull", "push", "remote"].includes(op)
     )
       return;
@@ -391,7 +392,7 @@ export function GitActions({
     return () => {
       active = false;
     };
-  }, [execute, op, trusted, ssh]);
+  }, [execute, op, trusted, limited]);
   if (!execute) return null;
   async function run(action: GitAction, nextPush = false) {
     if (!execute || pending || !trusted) return;
@@ -494,7 +495,7 @@ export function GitActions({
       const recovery =
         conflicts.length && op !== "conflicts"
           ? { label: "前往解决冲突", button: conflictButton }
-          : !ssh &&
+          : !limited &&
               op !== "remote" &&
               /authentication|permission denied|publickey|credential|认证|凭据/i.test(
                 reason,
@@ -520,7 +521,7 @@ export function GitActions({
       setBlocked(
         action.kind === "switch" &&
           action.carry === "safe" &&
-          /overwritten|local changes|would be lost/i.test(reason),
+          /未提交|overwritten|local changes|would be lost/i.test(reason),
       );
       setConfirm(undefined);
     } finally {
@@ -538,7 +539,9 @@ export function GitActions({
         tone={danger ? "danger" : "secondary"}
         disabled={pending || disabled}
         onClick={() =>
-          danger && a.kind !== "delete" ? setConfirm(a) : void run(a)
+          (danger || (ssh && a.kind === "switch")) && a.kind !== "delete"
+            ? setConfirm(a)
+            : void run(a)
         }
       >
         {title}
@@ -558,7 +561,7 @@ export function GitActions({
       />
     </label>
   );
-  const ops: GitOperation[] = ssh
+  const ops: GitOperation[] = limited
     ? ["fetch", "pull", "push", "branch"]
     : data.repoRoot
       ? [
@@ -679,7 +682,7 @@ export function GitActions({
         </div>
       </>
     );
-  else if (ssh)
+  else if (limited)
     body =
       op === "branch" ? (
         <>
@@ -1567,7 +1570,7 @@ export function GitActions({
           ["delete", "rebase", "merge"].includes(mode),
           requiresName && !name.trim(),
         )}
-        {blocked && !ssh && (
+        {blocked && !limited && (
           <>
             {action("搁置后切换", { kind: "switch", branch, carry: "stash" })}
             {action("智能携带修改", { kind: "switch", branch, carry: "smart" })}
@@ -1694,7 +1697,7 @@ export function GitActions({
               <span>
                 请检查{ssh ? "远端" : "本机"} Git 凭据助手或 SSH 密钥。
               </span>
-              {!ssh && op !== "remote" && (
+              {!limited && op !== "remote" && (
                 <ActionButton
                   ref={authButton}
                   tone="secondary"
@@ -1731,7 +1734,7 @@ export function GitActions({
   return (
     <>
       <div className="flex shrink-0 flex-wrap gap-1 border-b border-line px-2 py-1">
-        {!ssh && data.operation && (
+        {!limited && data.operation && (
           <ActionButton
             tone="secondary"
             disabled={pending}
@@ -1747,7 +1750,7 @@ export function GitActions({
             }
           </ActionButton>
         )}
-        {!ssh && conflicts.length > 0 && (
+        {!limited && conflicts.length > 0 && (
           <ActionButton
             tone="primary"
             disabled={pending}

@@ -32,6 +32,11 @@ for (const theme of ["暖白", "暗夜"])
     await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&ssh");
     await page.getByRole("button", { name: theme, exact: true }).click();
     const panel = page.getByLabel("Git 文件导航示例");
+    await expect(
+      panel.getByRole("button", { name: "提交", exact: true }),
+    ).toBeVisible();
+    await expect(panel.getByText("历史", { exact: true })).toBeVisible();
+    await expect(panel.getByText("搁置", { exact: true })).toBeVisible();
     await panel
       .getByRole("button", { name: "分支管理", exact: true })
       .click({ timeout: 3500 });

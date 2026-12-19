@@ -1,6 +1,29 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
 import { CloneProject } from "../../../../src/plugins/project/ui/CloneProject.tsx";
+it("可选择已有 SSH 项目作为克隆父目录", async () => {
+  const clone = vi.fn().mockResolvedValue("//aaw-remote/new/repo/lib");
+  const open = vi.fn();
+  const ui = render(
+    <CloneProject
+      remoteParents={["//aaw-remote/id/repo"]}
+      clone={clone}
+      open={open}
+      pick={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByText("从 Git 克隆"));
+  fireEvent.change(screen.getByLabelText("仓库地址"), {
+    target: { value: "https://example.org/lib.git" },
+  });
+  fireEvent.click(screen.getByText("SSH · /repo"));
+  fireEvent.click(screen.getByText("克隆"));
+  await vi.waitFor(() =>
+    expect(open).toHaveBeenCalledWith("//aaw-remote/new/repo/lib"),
+  );
+  expect(clone.mock.calls[0]?.[0]).toBe("//aaw-remote/id/repo");
+  ui.unmount();
+});
 it("克隆失败不加入项目，重试成功才打开", async () => {
   const clone = vi
     .fn()
