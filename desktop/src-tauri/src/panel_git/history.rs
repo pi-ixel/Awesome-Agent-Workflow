@@ -83,8 +83,17 @@ pub async fn panel_git_history(project: String, query: Query) -> Result<Page, St
     if out.truncated {
         return Err("提交记录过长".into());
     }
+    graph_page(&out.text, query)
+}
+
+#[tauri::command]
+pub fn panel_ssh_git_graph(log: String, query: Query) -> Result<Page, String> {
+    graph_page(&log, query)
+}
+
+fn graph_page(log: &str, query: Query) -> Result<Page, String> {
     let mut rows = Vec::new();
-    for line in out.text.lines() {
+    for line in log.lines().take(201) {
         let mut fields = line.split('\0');
         let hash = fields.next().ok_or("提交缺少哈希")?.to_owned();
         let parents = fields
@@ -258,4 +267,23 @@ pub async fn panel_git_inspect(project: String, request: Inspect) -> Result<Stri
         return Err("内容过长，请缩小文件范围".into());
     }
     Ok(out.text)
+}
+
+#[test]
+fn ssh_graph_page_preserves_parallel_parent_across_pages() {
+    let left = "a".repeat(40);
+    let right = "b".repeat(40);
+    let log = format!("{left}\0{right}\0标题\0author\x00123\0HEAD\n");
+    let page = panel_ssh_git_graph(
+        log,
+        Query {
+            lanes: vec![("c".repeat(40), 2), (left, 4)],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(page.rows[0].graph.col, 1);
+    assert_eq!(page.rows[0].graph.color, 4);
+    assert_eq!(page.lanes, vec![("c".repeat(40), 2), (right, 4)]);
+    assert_eq!(page.rows[0].subject, "标题");
 }

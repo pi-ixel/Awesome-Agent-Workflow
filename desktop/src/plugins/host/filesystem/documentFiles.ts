@@ -21,7 +21,11 @@ import {
 
 export function createDocumentFileHost(
   isExiting: () => boolean,
-  panel = panelService,
+  panel: Pick<
+    typeof panelService,
+    "stat" | "directory" | "preview" | "saveMarkdown" | "watch"
+  > &
+    Partial<typeof panelService> = panelService,
   invoke: NativeInvoke = defaultInvoke,
   getRemoteProvider: () => RemoteDocumentFileProvider | undefined = () =>
     undefined,

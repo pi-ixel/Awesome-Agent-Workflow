@@ -31,6 +31,9 @@ class Sftp(paramiko.SFTPServerInterface):
         return self.stat(path)
 
 
+# 只响应本地测试程序已登记的命令，绝不执行网络对端传来的命令。
+fixture_responses = {}
+
 class Server(paramiko.ServerInterface):
     def check_auth_password(self, user, password):
         return (
@@ -57,6 +60,9 @@ class Server(paramiko.ServerInterface):
                 ch.send_exit_status(result.returncode)
             elif cmd == b"cd '/repo' && (\ngit log -1 --format=%H%x00%s\n)":
                 ch.sendall(subprocess.check_output(["git","log","-1","--format=%H%x00%s"],cwd=repo))
+                ch.send_exit_status(0)
+            elif cmd in fixture_responses:
+                ch.sendall(fixture_responses.pop(cmd))
                 ch.send_exit_status(0)
             else:
                 ch.send_exit_status(1)
@@ -117,7 +123,7 @@ with tempfile.TemporaryDirectory() as base:
         text=True,
         encoding="utf8",
     )
-    timer = threading.Timer(18, p.kill)
+    timer = threading.Timer(35, p.kill)
     timer.start()
 
     def call(method, params):
@@ -165,6 +171,51 @@ with tempfile.TemporaryDirectory() as base:
         history=call("project/exec",{"connectionId":connection_id,"remoteRoot":"/repo","command":"git log -1 --format=%H%x00%s","timeoutSec":8})
         assert history["exitCode"]==0 and history["stdout"].rstrip("\r\n")==git("rev-parse","HEAD").decode()+"\0base"
         print("PASS native SSH history preserves NUL")
+        (repo / "large.txt").write_bytes(("汉字" * 45000 + "\n").encode())
+        git("-C", str(repo), "add", "large.txt")
+        code = r"""
+import {createRemoteGitProvider} from './src/plugins/remoteProject/git/remoteGitProvider.ts';
+import {formatRemoteProjectPath} from './src/shared/panelPaths.ts';
+import {createInterface} from 'node:readline';
+import {execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+const input=createInterface({input:process.stdin})[Symbol.asyncIterator]();
+const provider=createRemoteGitProvider({
+ getById:()=>({remoteRoot:"/repo",connectionId:"fixture"}),
+ execCommand:async ({command})=>{
+   console.log(JSON.stringify(command));
+   const result=JSON.parse((await input.next()).value);
+   assert.equal(result.truncated,false);
+   return result;
+ }
+});
+const path=formatRemoteProjectPath("fixture","/repo");
+const change={source:"staged",status:"A",oldPath:null,path:"large.txt"};
+const a=await provider.diff(path,change);
+assert.ok(a.next);
+const b=await provider.diff(path,{...change,cursor:a.next});
+assert.ok(!b.next);
+const expected=execFileSync("git",["-C",process.argv[1],"diff","--cached","--no-color","--","large.txt"],{encoding:"utf8"});
+assert.ok(a.patch+b.patch===expected);
+input.return();
+process.exit(0);
+"""
+        with subprocess.Popen(
+            ["node", "--input-type=module", "-e", code, str(repo)],
+            cwd=pathlib.Path(__file__).resolve().parents[1],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf8"
+        ) as node:
+            for line in node.stdout:
+                command=json.loads(line)
+                shell = "sh"
+                if os.name == "nt":
+                    shell = pathlib.Path(git("--exec-path").decode()).parents[2] / "bin/bash.exe"
+                request = ("cd '/repo' && (\n" + command + "\n)").encode()
+                fixture_responses[request] = subprocess.check_output([shell, "-c", command],cwd=repo,timeout=8)
+                response=call("project/exec",{"connectionId":connection_id,"remoteRoot":"/repo","command":command,"timeoutSec":8})
+                print(json.dumps(response),file=node.stdin,flush=True)
+            assert node.wait(timeout=8)==0
+        print("PASS native SSH paged diff")
     finally:
         timer.cancel()
         if p.poll() is None:

@@ -32,7 +32,7 @@ def execute(command):
     # Only fixture-owned commands, no shell.
     assert command in {
         "git rev-parse HEAD",
-        "git --literal-pathspecs log --date-order -201 --decorate=short --fixed-strings -i --format=%H%x00%P%x00%s%x00%an%x00%ct%x00%D --skip=0 --all --",
+        "git --literal-pathspecs log --topo-order -201 --decorate=short --fixed-strings -i --format=%H%x00%P%x00%s%x00%an%x00%ct%x00%D --skip=0 --all --",
         "git ls-remote --refs team refs/heads/topic",
         "git remote get-url --push --all team",
         "git remote get-url --all team",
@@ -176,8 +176,8 @@ assert.match(status.watchWarning,/已切换到 topic/);
         ]
         print("PASS SSH lost reply, reconnect without replay")
         exercise("""
-const page = await provider.history(path,{});
-assert.equal(page.rows[0].subject,"first");
+const log = await provider.historyLog(path,{});
+assert.equal(log.split(String.fromCharCode(0))[2],"first");
 const preview = await provider.action(path,{kind:"previewPush",remote:"team",branch:"review"});
 assert.match(preview.text,/first/);
 """)

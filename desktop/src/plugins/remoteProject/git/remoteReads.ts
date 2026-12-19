@@ -1,4 +1,4 @@
-import type { RemoteGitProvider, GitHistoryPage } from "../../host/types.ts";
+import type { RemoteGitProvider } from "../../host/types.ts";
 export const quote = (s: string) => {
   if (s.includes("\0")) throw new Error("参数无效");
   return "'" + s.replaceAll("'", "'\\''") + "'";
@@ -32,7 +32,7 @@ function oid(s: string) {
 type Read = (project: string, command: string) => Promise<string>;
 export function remoteReads(
   read: Read,
-): Pick<RemoteGitProvider, "history" | "inspect" | "branches"> {
+): Pick<RemoteGitProvider, "historyLog" | "inspect" | "branches"> {
   return {
     async branches(project) {
       const raw = await read(
@@ -57,9 +57,9 @@ export function remoteReads(
               ];
         });
     },
-    async history(project, q) {
+    async historyLog(project, q) {
       const args = [
-        "git --literal-pathspecs log --date-order -201 --decorate=short --fixed-strings -i --format=%H%x00%P%x00%s%x00%an%x00%ct%x00%D",
+        "git --literal-pathspecs log --topo-order -201 --decorate=short --fixed-strings -i --format=%H%x00%P%x00%s%x00%an%x00%ct%x00%D",
         "--skip=" + Math.max(0, Math.trunc(q.offset ?? 0)),
       ];
       if (q.author) args.push("--author=" + quote(q.author));
@@ -69,53 +69,7 @@ export function remoteReads(
         args.push("--no-walk");
       args.push(q.branch ? ref(q.branch) : "--all", "--");
       if (q.path) args.push(file(q.path));
-      const lines = (await read(project, args.join(" ")))
-        .split(/\r?\n/)
-        .filter(Boolean);
-      const lanes = [...(q.lanes ?? [])];
-      const rows: GitHistoryPage["rows"] = lines.slice(0, 200).map((line) => {
-        const [
-          hash = "",
-          ps = "",
-          subject = "",
-          author = "",
-          time = "",
-          refs = "",
-        ] = line.split("\0");
-        const parents = ps.split(" ").filter(Boolean);
-        if (!lanes.some(([id]) => id === hash))
-          lanes.push([hash, lanes.length % 6]);
-        const col = lanes.findIndex(([id]) => id === hash),
-          color = lanes[col]![1],
-          before = [...lanes];
-        lanes.splice(col, 1);
-        parents.forEach((p, i) => {
-          if (!lanes.some(([id]) => id === p))
-            lanes.splice(col + i, 0, [p, (color + i) % 6]);
-        });
-        const edges: [number, number, number][] = [];
-        before.forEach(([id], from) => {
-          for (const dest of from === col ? parents : [id]) {
-            const to = lanes.findIndex(([v]) => v === dest);
-            if (to >= 0) edges.push([from, to, lanes[to]![1]]);
-          }
-        });
-        return {
-          hash: oid(hash),
-          parents,
-          subject,
-          author,
-          time: Number(time),
-          refs,
-          graph: {
-            col,
-            color,
-            width: Math.max(before.length, lanes.length),
-            edges,
-          },
-        };
-      });
-      return { rows, more: lines.length > 200, lanes };
+      return read(project, args.join(" "));
     },
     inspect(project, q) {
       const cmd =

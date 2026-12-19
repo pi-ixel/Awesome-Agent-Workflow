@@ -153,6 +153,32 @@ try {
   await git("-C", root, "worktree", "add", "-b", "other", tree);
   await git("clone", root, extra);
   await page.waitForLoadState("domcontentloaded");
+  if (!statusOnly) {
+    const { stdout: log } = await git(
+      "-C",
+      root,
+      "log",
+      "--topo-order",
+      "-201",
+      "--decorate=short",
+      "--format=%H%x00%P%x00%s%x00%an%x00%ct%x00%D",
+      "--all",
+      "--",
+    );
+    const [local, remote] = await page.evaluate(
+      async ({ project, log }) => {
+        const invoke = globalThis.__TAURI_INTERNALS__.invoke;
+        return Promise.all([
+          invoke("panel_git_history", { project, query: {} }),
+          invoke("panel_ssh_git_graph", { log, query: {} }),
+        ]);
+      },
+      { project: root, log },
+    );
+    assert.equal(local.rows[0].subject, "test");
+    assert.deepEqual(remote, local);
+    console.log("PASS native SSH graph matches local history");
+  }
   if (process.env.AAW_GIT_CHECK_DELETE === "1") {
     await git("-C", root, "branch", "to-review");
     const check = () =>

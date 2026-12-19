@@ -4,9 +4,9 @@ import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 
 export function createGitHost(
   isExiting: () => boolean,
-  panel: Omit<typeof panelService, "gitHistory" | "gitInspect"> &
+  panel: Omit<typeof panelService, "gitHistory" | "gitGraph" | "gitInspect"> &
     Partial<
-      Pick<typeof panelService, "gitHistory" | "gitInspect">
+      Pick<typeof panelService, "gitHistory" | "gitGraph" | "gitInspect">
     > = panelService,
   getRemoteProvider: () => RemoteGitProvider | undefined = () => undefined,
 ): GitHost {
@@ -21,12 +21,17 @@ export function createGitHost(
     history:
       panel.gitHistory &&
       ((project, query) =>
-        guardPanelRequest(isExiting, () =>
-          isRemoteProjectPath(project)
-            ? (requireRemote().history?.(project, query) ??
-              Promise.reject(new Error("远程历史暂不可用")))
-            : panel.gitHistory!(project, query),
-        )),
+        guardPanelRequest(isExiting, async () => {
+          if (!isRemoteProjectPath(project))
+            return panel.gitHistory!(project, query);
+          const provider = requireRemote();
+          if (!provider.historyLog || !panel.gitGraph)
+            throw new Error("远程历史暂不可用");
+          const log = await provider.historyLog(project, query);
+          return guardPanelRequest(isExiting, () =>
+            panel.gitGraph!(log, query),
+          );
+        })),
     inspect:
       panel.gitInspect &&
       ((project, request) =>

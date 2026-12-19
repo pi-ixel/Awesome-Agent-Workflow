@@ -70,6 +70,9 @@ export class NativePanelService {
     return this.call<FilePreview>("panel_preview", { path });
   }
 
+  gitGraph(log: string, query: GitHistoryQuery) {
+    return this.call<GitHistoryPage>("panel_ssh_git_graph", { log, query });
+  }
   gitHistory(project: string, query: GitHistoryQuery) {
     return this.call<GitHistoryPage>("panel_git_history", { project, query });
   }
@@ -146,6 +149,8 @@ export const panelService = {
   stat: (path: string) => standalone.stat(path),
   directory: (path: string) => standalone.directory(path),
   preview: (path: string) => standalone.preview(path),
+  gitGraph: (log: string, query: GitHistoryQuery) =>
+    standalone.gitGraph(log, query),
   gitHistory: (project: string, query: GitHistoryQuery) =>
     standalone.gitHistory(project, query),
   gitInspect: (project: string, request: GitInspect) =>

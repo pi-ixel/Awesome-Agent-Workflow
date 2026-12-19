@@ -68,7 +68,7 @@ export interface GitBranch {
 }
 
 export interface RemoteGitProvider {
-  history?: GitHost["history"];
+  historyLog?(project: string, query: GitHistoryQuery): Promise<string>;
   inspect?: GitHost["inspect"];
   action?: GitHost["action"];
   branches?(project: string): Promise<readonly GitBranch[]>;

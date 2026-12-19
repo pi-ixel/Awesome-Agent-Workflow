@@ -1,3 +1,4 @@
+import { readRemoteDiff } from "./remoteDiff.ts";
 import { remoteAction } from "./remoteActions.ts";
 import { remoteCommit } from "./remoteCommit.ts";
 import { file, quote, ref, remoteReads } from "./remoteReads.ts";
@@ -590,6 +591,23 @@ done`,
     },
     async diff(project: string, change: GitChange): Promise<GitDiff> {
       const record = resolveRemoteProject(backend, project);
+      if (
+        backend.execCommand &&
+        (change.source === "staged" ||
+          change.source === "unstaged" ||
+          change.source === "branch" ||
+          change.source === "untracked")
+      ) {
+        const result = await readRemoteDiff(change, (command) =>
+          backend.execCommand!({
+            command,
+            remoteRoot: record.remoteRoot,
+            connectionId: record.connectionId,
+            timeoutSec: 90,
+          }),
+        );
+        if (result) return result;
+      }
       return backend.gitDiff(record.connectionId, record.remoteRoot, change);
     },
   };

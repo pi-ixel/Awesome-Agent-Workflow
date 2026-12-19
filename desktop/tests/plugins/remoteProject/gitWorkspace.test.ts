@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
+import { panelService } from "../../../src/plugins/host/filesystem/panelService.ts";
 import { createGitHost } from "../../../src/plugins/host/filesystem/git.ts";
 import { createRemoteGitProvider } from "../../../src/plugins/remoteProject/git/remoteGitProvider.ts";
 import { formatRemoteProjectPath } from "../../../src/shared/panelPaths.ts";
@@ -104,18 +105,36 @@ function setup(subdir = "", empty = false) {
       });
       return Promise.resolve({
         opId: "test",
-        stdout: r.stdout,
+        stdout: r.stdout.slice(0, 262144),
         stderr: r.stderr,
         exitCode: r.status ?? -1,
         timedOut: false,
-        truncated: false,
+        truncated: Buffer.byteLength(r.stdout) > 262144,
         cancelled: false,
       });
     },
   });
+  const gitGraph = vi.fn((log: string) =>
+    Promise.resolve({
+      rows: [
+        {
+          hash: log.split("\0")[0]!,
+          subject: "initial",
+          author: "tester",
+          time: 123,
+          parents: [],
+          refs: "HEAD",
+          graph: { col: 0, width: 1, color: 4, edges: [] },
+        },
+      ],
+      more: false,
+      lanes: [],
+    }),
+  );
+  const panel = { ...panelService, gitGraph };
   const host = createGitHost(
     () => false,
-    undefined,
+    panel,
     () => provider,
   );
   return {
@@ -123,13 +142,19 @@ function setup(subdir = "", empty = false) {
     write,
     read,
     host,
+    gitGraph,
     act: (a: GitAction) => host.action!(project, a),
   };
 }
 it("SSH 历史、详情和行追溯使用同一个远端仓库", async () => {
-  const { git, host } = setup();
+  const { git, host, gitGraph } = setup();
   const hash = git("rev-parse", "HEAD");
-  const page = await host.history!(project, { search: "initial" });
+  const query = { search: "initial", lanes: [[hash, 4] as [string, number]] };
+  const page = await host.history!(project, query);
+  expect(gitGraph).toHaveBeenCalledWith(
+    expect.stringContaining(hash + "\0\0initial\0tester\0"),
+    query,
+  );
   expect(page.rows[0]).toMatchObject({
     hash,
     subject: "initial",
@@ -577,4 +602,84 @@ it("默认拉取遵守仓库配置的合并策略", async () => {
     branch: "feature",
   });
   expect(git("rev-parse", "HEAD^2")).toBe(git("rev-parse", "feature"));
+}, 30000);
+
+it("远端大差异在真实传输上限下逐页无损拼接中文长行", async () => {
+  const { host, write, git } = setup();
+  write("a.txt", "🙂中文".repeat(220000) + "\n");
+  const change = {
+    source: "unstaged" as const,
+    status: "M",
+    path: "a.txt",
+    oldPath: null,
+  };
+  const expected = execFileSync("git", ["diff", "--no-color", "--", "a.txt"], {
+    cwd: git("rev-parse", "--show-toplevel"),
+    encoding: "utf8",
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  let page = await host.diff(project, change);
+  expect(page?.next).toBeDefined();
+  let actual = page.patch;
+  for (let i = 0; page.next && i < 30; i++) {
+    page = await host.diff(project, { ...change, cursor: page.next });
+    actual += page.patch;
+  }
+  expect(page.next).toBeUndefined();
+  expect(actual.length).toBe(expected.length);
+  expect(actual === expected).toBe(true);
+}, 60000);
+
+it("远端暂存分页拒绝拼接同长度的新版本", async () => {
+  const { host, write, git } = setup();
+  write("a.txt", "a".repeat(220000));
+  git("add", "a.txt");
+  write("a.txt", "unstaged");
+  const change = {
+    source: "staged" as const,
+    status: "M",
+    path: "a.txt",
+    oldPath: null,
+  };
+  const first = await host.diff(project, change);
+  expect(first.next).toBeDefined();
+  write("a.txt", "b".repeat(220000));
+  git("add", "a.txt");
+  await expect(
+    host.diff(project, { ...change, cursor: first.next }),
+  ).rejects.toThrow(/已变化/);
+}, 30000);
+
+it("远端分支分页只对比共同祖先到 HEAD，排除工作区编辑", async () => {
+  const { host, git, write } = setup();
+  git("branch", "base");
+  git("branch", "--set-upstream-to=base");
+  write("a.txt", "committed".repeat(25000));
+  git("commit", "-qam", "ahead");
+  write("a.txt", "uncommitted");
+  const page = await host.diff(project, {
+    source: "branch",
+    status: "M",
+    path: "a.txt",
+    oldPath: null,
+  });
+  expect(page?.next).toBeDefined();
+  expect(page.patch.includes("+committed")).toBe(true);
+  expect(page.patch.includes("uncommitted")).toBe(false);
+}, 30000);
+
+it("远端新文件支持分页并保留带空格和单引号的文件名", async () => {
+  const { host, write } = setup();
+  const path = "a b'c.txt";
+  write(path, "Hello\n".repeat(40000));
+  const page = await host.diff(project, {
+    source: "untracked",
+    status: "?",
+    path,
+    oldPath: null,
+  });
+  expect(page?.next).toBeDefined();
+  expect(page.patch.includes("--- /dev/null")).toBe(true);
+  expect(page.patch.includes("+Hello")).toBe(true);
+  expect(page.untrackedLines).toBe(40000);
 }, 30000);
