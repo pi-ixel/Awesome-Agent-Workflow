@@ -45,6 +45,7 @@ export function createRightPanelStore(
       project: string,
       fn: (panel: ProjectPanel) => ProjectPanel,
       isCurrent: () => boolean = () => true,
+      onOpened?: () => void,
     ): void => {
       if (!active || !isCurrent()) return;
       const current = get().projects[pathKey(project)] ?? emptyPanel;
@@ -55,7 +56,7 @@ export function createRightPanelStore(
         current.tabs.some(
           (tab) => !next.tabs.some((item) => item.id === tab.id),
         );
-      if (leaving && !guard.guard(() => update(project, fn, isCurrent))) return;
+      if (leaving && !guard.guard(() => update(project, fn, isCurrent, onOpened))) return;
       set((state) => {
         const key = pathKey(project);
         const projects = {
@@ -65,13 +66,14 @@ export function createRightPanelStore(
         persistPanels(storage, projects, compatibility);
         return { projects };
       });
+      if (active && isCurrent()) onOpened?.();
     };
     /**
      * 通用开 tab：目标已存在→原位更新载荷并激活（占位保留）；
      * 目标不存在且激活 tab 是 new-tab 占位→原位替换（「+号打开占位、提交
      * 路径原位替换」）；否则追加到末尾。openedAt 记首次打开时间。
      */
-    const openTab: RightPanelState["openTab"] = (project, tab, isCurrent) =>
+    const openTab: RightPanelState["openTab"] = (project, tab, isCurrent, onOpened) =>
       update(project, (panel) => {
         const stamped: PanelTab = { ...tab, openedAt: Date.now() };
         if (panel.tabs.some((item) => item.id === tab.id)) {
@@ -100,7 +102,7 @@ export function createRightPanelStore(
           active: tab.id,
           tabs: [...panel.tabs, stamped],
         };
-      }, isCurrent);
+      }, isCurrent, onOpened);
     /** 关闭入栈（新→旧，cap 10）；new-tab 占位不入栈。 */
     const pushClosed = (
       panel: ProjectPanel,

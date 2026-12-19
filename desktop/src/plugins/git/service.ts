@@ -11,6 +11,7 @@ declare module "cordis" {
 }
 
 export interface GitService extends Pick<GitHost, "status" | "diff"> {
+  readonly cloneLocations?:GitReviewNavigation["cloneLocations"];
   readonly cloneRepository?: GitReviewNavigation["cloneRepository"];
   readonly reviewRailWidth: number;
   setReviewRailWidth(this: void, width: number): void;

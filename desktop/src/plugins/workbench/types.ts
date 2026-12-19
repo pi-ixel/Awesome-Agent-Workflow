@@ -100,13 +100,13 @@ export interface WorkbenchLayout {
 
 /** Startup inputs for reading and writing the historical flat panel format. */
 export interface PanelLayoutCompatibility {
-  readonly tabs: readonly (
+  readonly tabs: readonly ({readonly transient?: readonly string[]} & (
     | { readonly kind: string; readonly singleton: true }
     | {
         readonly kind: string;
         readonly validate: (fields: Readonly<Record<string, unknown>>) => boolean;
       }
-  )[];
+  ))[];
   readonly toolView?: {
     readonly id: string;
     readonly read: (panel: Readonly<Record<string, unknown>>) => string | undefined;
@@ -216,7 +216,7 @@ export interface WorkbenchContributions {
   panels: {
     id: string;
     View: ComponentType<PanelViewProps>;
-    keepMounted?: boolean;
+    keepMounted?: boolean | "while-open";
     key?(identity: Pick<PanelViewProps, "project" | "tab">): string;
     launcher?: PanelLauncher;
     present?(tab: PanelTab): PanelTabPresentation | undefined;

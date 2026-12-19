@@ -52,6 +52,7 @@ function setup(
       data={{
         repoRoot: "D:/repo",
         branch: "main",
+        upstream:"origin/main",
         watchPaths: [],
         changes: [
           ...(multi?[{source:"staged" as const,status:"M",path:"b.ts",oldPath:null}]:[]),
@@ -326,7 +327,7 @@ it("为已有远程单独设置推送地址", async () => {
 });
 
 import { formatRemoteProjectPath } from "../../../../src/shared/panelPaths.ts";
-it("SSH 获取面板默认勾选自动获取，允许手动关闭", () => {
+it("SSH 获取面板不展示自动获取设置", () => {
   const project = formatRemoteProjectPath("ssh1", "/repo");
   const setAutoFetch = vi.fn();
   render(
@@ -346,11 +347,8 @@ it("SSH 获取面板默认勾选自动获取，允许手动关闭", () => {
     />,
   );
   fireEvent.click(screen.getByText("获取"));
-  const toggle = screen.getByRole("checkbox", { name: /每 10 分钟自动获取/ });
-  expect(toggle).toBeChecked();
-  fireEvent.click(toggle);
-  expect(toggle).not.toBeChecked();
-  expect(setAutoFetch).toHaveBeenCalledWith(false);
+  expect(screen.queryByText(/每 10 分钟自动获取/)).toBeNull();
+  expect(setAutoFetch).not.toHaveBeenCalled();
 });
 
 it("SSH 仅展示支持的操作，确认目标后才切换", async () => {
@@ -596,6 +594,7 @@ it("超过两千行的预览也能跨页选择，保留原始行号",async()=>{
 
 it("获取认证失败后可检查远程配置，只有显式重试才会再次获取",async()=>{
  const execute=setup()
+ execute.mockResolvedValueOnce({text:"origin\nbackup",head:"",token:"",remoteOid:""})
  fireEvent.click(screen.getByText("获取"))
  await screen.findByText("获取远程更新")
  await waitFor(()=>expect(execute).toHaveBeenCalledWith({kind:"remotes"}))
@@ -639,6 +638,7 @@ it("提交中取消在安全点停止，不进入推送也不回滚提交",async
 it("获取错误详情可从通知重试，已关闭面板的旧通知不会发起请求",async()=>{
  const notify=vi.fn()
  const execute=setup(undefined,false,notify)
+ execute.mockResolvedValueOnce({text:"origin\nbackup",head:"",token:"",remoteOid:""})
  for(const name of ["获取"])fireEvent.click(screen.getByText(name))
  await screen.findByText("获取远程更新")
  execute.mockRejectedValueOnce(new Error("network failed"))
@@ -654,6 +654,7 @@ it("获取错误详情可从通知重试，已关闭面板的旧通知不会发�
 it("同一错误出现两次时，旧错误详情的重试不能触发新请求",async()=>{
  const notify=vi.fn()
  const execute=setup(undefined,false,notify)
+ execute.mockResolvedValueOnce({text:"origin\nbackup",head:"",token:"",remoteOid:""})
  for(const name of ["获取"])fireEvent.click(screen.getByText(name))
  await screen.findByText("获取远程更新")
  for(let i=0;i<2;i++){
@@ -664,4 +665,22 @@ it("同一错误出现两次时，旧错误详情的重试不能触发新请求"
  const retry=notify.mock.calls[0]![2] as {run:()=>void}
  retry.run()
  expect(execute.mock.calls.filter(([a])=>a.kind==="fetch")).toHaveLength(2)
+})
+
+it("拉取只能选当前远程的已知分支，策略随确认一起提交",async()=>{
+ const execute=vi.fn().mockResolvedValue({text:"origin",head:"",token:"",remoteOid:""})
+ render(<GitActions project="D:/repo" busy={()=>false} data={{repoRoot:"D:/repo",changes:[],branch:"main",watchPaths:[]}}
+ query={{branches:()=>Promise.resolve(["origin/feature/ui","another/topic"].map(name=>({name,current:false,remote:true,upstream:null}))),execute,refresh:()=>Promise.resolve(),subscribe:()=>()=>{},invalidate:()=>{},getSnapshot:()=>({loading:false})}}/>)
+ fireEvent.click(screen.getByText("拉取"))
+ await screen.findByText("origin")
+ expect(screen.getByRole("button",{name:"拉取更新"})).toBeDisabled()
+ expect(screen.queryByRole("textbox",{name:"拉取分支"})).toBeNull()
+ fireEvent.click(screen.getByRole("button",{name:"拉取分支"}))
+ fireEvent.click(await screen.findByText("feature/ui"))
+ expect(screen.queryByText("topic")).toBeNull()
+ expect(screen.getByText("origin/feature/ui → main")).toBeVisible()
+ fireEvent.click(screen.getByText("修改选项"))
+ fireEvent.click(screen.getByRole("checkbox",{name:"不自动提交"}))
+ fireEvent.click(screen.getByText("拉取更新"))
+ expect(execute).toHaveBeenCalledWith({kind:"pull",branch:"feature/ui",remote:"origin",strategy:"default",noCommit:true,noVerify:false})
 })

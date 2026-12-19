@@ -367,6 +367,7 @@
     },
     "targets": []
   },
+  "plugins/git/ui/PullForm.tsx": {"definitions":{"布局与操纵":["PullForm"]},"targets":[]},
   "plugins/git/ui/GitToolbar.tsx": {"definitions":{"布局与操纵":["GitToolbar","GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger","Toolbar"]},"targets":["GitToolbar/plugins/git/ui/GitBatch.tsx#GitBatch@trigger → (inline)"]},
   "plugins/git/ui/GitWorkspace.tsx": {"definitions":{"布局与操纵":["CommitForm","PickFiles"]},"targets":[]},
   "plugins/git/ui/GitEntry.tsx": {
@@ -2138,6 +2139,7 @@
     },
     "targets": []
   },
+  "shared/ui/BranchSelect.tsx": {"definitions":{"选择控件":["BranchSelect"]},"targets":[]},
   "shared/ui/ContextMenu.tsx": {
     "definitions": {
       "提示与确认": ["ContextMenu"]

@@ -18,6 +18,7 @@ export function createGitHost(
     return provider;
   };
   return {
+    cloneHost: project => getRemoteProvider()?.cloneHost?.(project),
     history:
       panel.gitHistory &&
       ((project, query) =>

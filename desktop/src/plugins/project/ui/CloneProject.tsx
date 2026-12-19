@@ -1,24 +1,85 @@
+import { ChevronDownIcon, FolderGlyph } from "../../../shared/ui/icons.tsx";
+import { BranchSelect } from "../../../shared/ui/BranchSelect.tsx";
 import { parseRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { useEffect, useRef, useState } from "react";
-import { ActionButton } from "../../../shared/ui/controls.tsx";
-import { settingsInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
-import type { CloneRepository } from "../../git/types.ts";
+import { ActionButton, Listbox } from "../../../shared/ui/controls.tsx";
+import { dialogInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
+import type { CloneLocations, CloneRepository } from "../../git/types.ts";
 export function CloneProject({
   remoteParents = [],
+  locations,
+  cancel,
   clone,
   pick,
   open,
 }: {
   remoteParents?: readonly string[];
+  locations?: CloneLocations;
+  cancel?: () => void;
   clone: CloneRepository;
   pick: () => Promise<string | null>;
   open: (path: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
   const [branch, setBranch] = useState("");
-  const [parent, setParent] = useState("");
+  const [parent, setParent] = useState(() => locations?.recall("local") ?? "");
+  const [names, setNames] = useState<string[]>();
+  const [loading, loadingSet] = useState(false);
+  const read = useRef(0);
+  const hostOf = (path: string) =>
+    parseRemoteProjectPath(path) ? locations?.host(path) : "local";
+  const hosts = new Map<string, string[]>();
+  for (const path of remoteParents) {
+    const host = hostOf(path);
+    if (host) hosts.set(host, [...(hosts.get(host) ?? []), path]);
+  }
+  const active = hostOf(parent);
+  function clear() {
+    read.current++;
+    loadingSet(false);
+    setBranch("");
+    setNames(undefined);
+    setError("");
+  }
+  function choose(path: string) {
+    clear();
+    setParent(path);
+    const host = hostOf(path);
+    if (host) locations?.remember(host, path);
+  }
+  const validUrl =
+    /^(?:https:\/\/[^/@\s]+\/|ssh:\/\/(?:[\w.-]+@)?[^/@\s]+\/|[\w.-]+@[\w.-]+:)[^\s]+$/.test(
+      url.trim(),
+    );
+  async function load() {
+    if (!locations || loading || !parent || !validUrl) return;
+    const current = ++read.current;
+    loadingSet(true);
+    setError("");
+    try {
+      const next = await locations.heads(parent, url.trim());
+      if (read.current !== current) return;
+      setNames(next);
+      if (!next.includes(branch)) setBranch("");
+    } catch {
+      if (read.current === current) {
+        setNames(undefined);
+        setBranch("");
+        setError(
+          "无法读取远程分支，请检查仓库地址、网络或访问权限。可重试或使用默认分支。",
+        );
+      }
+    } finally {
+      if (read.current === current) loadingSet(false);
+    }
+  }
+  const remote = parseRemoteProjectPath(parent);
+  const dest = remote?.remotePath ?? parent;
+  const validName =
+    !!name.trim() &&
+    !/[\\/:*?"<>|]/.test(name) &&
+    !/^[-]|[.]$/.test(name.trim());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [progress, report] = useState("");
@@ -27,6 +88,7 @@ export function CloneProject({
   useEffect(
     () => () => {
       generation.current++;
+      read.current++;
       controller.current?.abort();
     },
     [],
@@ -56,89 +118,167 @@ export function CloneProject({
     }
   }
   return (
-    <section className="mb-3 flex flex-col gap-2 text-ui-sm">
-      <ActionButton
-        tone="secondary"
-        disabled={pending}
-        onClick={() => setExpanded(!expanded)}
-      >
-        从 Git 克隆
-      </ActionButton>
-      {expanded && (
-        <fieldset disabled={pending} className="flex min-w-0 flex-col gap-2">
-          <label>
-            仓库地址
-            <input
-              className={settingsInputClass}
-              placeholder="HTTPS / SSH"
-              value={url}
-              onChange={(e) => {
-                setUrl(e.target.value);
-                setName(
-                  e.target.value
-                    .trim()
-                    .split(/[/:]/)
-                    .pop()
-                    ?.replace(/\.git$/, "") ?? "",
-                );
-              }}
-            />
-          </label>
-          <label>
+    <section className="flex flex-col gap-2 text-ui-sm">
+      <fieldset disabled={pending} className="flex min-w-0 flex-col gap-4">
+        <label className="grid min-w-0 gap-1.5">
+          仓库地址
+          <input
+            className={dialogInputClass}
+            placeholder="HTTPS / SSH"
+            value={url}
+            onChange={(e) => {
+              clear();
+              setUrl(e.target.value);
+              setName(
+                e.target.value
+                  .trim()
+                  .split(/[/:]/)
+                  .pop()
+                  ?.replace(/\.git$/, "") ?? "",
+              );
+            }}
+          />
+        </label>
+        <div>
+          <div className="mb-1.5">父目录</div>
+          <div className="grid min-w-0 gap-2">
+            {hosts.size > 0 && (
+              <Listbox
+                label="克隆位置"
+                value={active ?? "local"}
+                options={[
+                  { value: "local", label: "此电脑" },
+                  ...Array.from(hosts.keys(), (host) => ({
+                    value: host,
+                    label: "SSH · " + host,
+                  })),
+                ]}
+                onChange={(host) => {
+                  const last = locations?.recall(host) ?? "";
+                  const paths = hosts.get(host);
+                  choose(
+                    paths
+                      ? paths.includes(last)
+                        ? last
+                        : (paths[0] ?? "")
+                      : last,
+                  );
+                }}
+              />
+            )}
+            {remote && active && hosts.has(active) ? (
+              <Listbox
+                label="SSH 父目录"
+                value={parent}
+                options={(hosts.get(active) ?? []).map((p) => ({
+                  value: p,
+                  label: parseRemoteProjectPath(p)?.remotePath ?? p,
+                }))}
+                onChange={choose}
+              />
+            ) : (
+              <ActionButton
+                tone="secondary"
+                size="field"
+                aria-label="选择父目录"
+                align="start"
+                labelOverflow="truncate"
+                data-hint={dest || undefined}
+                leadingIcon={<FolderGlyph className="ui-icon-14" />}
+                trailingIcon={
+                  <ChevronDownIcon className="ml-auto ui-icon-12" />
+                }
+                onClick={() =>
+                  void pick().then(
+                    (dir) => {
+                      if (dir) choose(dir);
+                    },
+                    (e) => setError(String(e)),
+                  )
+                }
+              >
+                {dest || "选择父目录"}
+              </ActionButton>
+            )}
+            {!locations &&
+              remoteParents.map((path) => (
+                <ActionButton
+                  size="dialog"
+                  key={path}
+                  tone="secondary"
+                  onClick={() => choose(path)}
+                >
+                  SSH · {parseRemoteProjectPath(path)?.remotePath}
+                </ActionButton>
+              ))}
+          </div>
+        </div>
+        <div className="grid min-w-0 grid-cols-2 items-end gap-2.5">
+          <label className="grid min-w-0 gap-1.5">
             目录名
             <input
-              className={settingsInputClass}
+              className={dialogInputClass}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
           </label>
-          <label>
+          <div className="grid min-w-0 gap-1.5">
             分支
-            <input
-              className={settingsInputClass}
-              placeholder="默认分支"
+            <BranchSelect
+              key={parent + url}
+              label="克隆分支"
+              side="top"
+              placeholder="远程默认分支"
               value={branch}
-              onChange={(e) => setBranch(e.target.value)}
+              options={["", ...(names ?? [])]}
+              loading={loading}
+              onChange={setBranch}
+              disabled={!locations || !parent || !validUrl || pending}
+              load={() => void load()}
             />
-          </label>
-          <ActionButton
-            tone="secondary"
-            onClick={() =>
-              void pick().then(
-                (dir) => {
-                  if (dir) setParent(dir);
-                },
-                (e) => setError(String(e)),
-              )
-            }
-          >
-            选择父目录
-          </ActionButton>
-          {remoteParents.map((path) => (
-            <ActionButton
-              key={path}
-              title={path}
-              tone="secondary"
-              onClick={() => setParent(path)}
-            >
-              SSH · {parseRemoteProjectPath(path)?.remotePath}
+          </div>
+        </div>
+        {parent && validName && (
+          <div className="break-all rounded-popover bg-selected/60 p-3">
+            <div className="mb-1 text-ui-caption text-ink-mute">将克隆到</div>
+            {remote ? "SSH · " + active + " · " : ""}
+            {dest.replace(/[\\/]+$/, "")}
+            {dest.includes("\\") ? "\\" : "/"}
+            {name.trim()}
+          </div>
+        )}
+        {error && (
+          <p className="text-danger-ink" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="mt-1 flex justify-end gap-2">
+          {cancel && (
+            <ActionButton size="dialog" tone="secondary" onClick={cancel}>
+              取消
             </ActionButton>
-          ))}
-          <span className="break-all">{parent}</span>
-          {error && <p role="alert">{error}</p>}
+          )}
           <ActionButton
+            size="dialog"
             tone="primary"
-            disabled={!parent || !name.trim() || !url.trim()}
+            disabled={
+              !parent ||
+              !validName ||
+              !validUrl ||
+              loading ||
+              (!!branch && !names?.includes(branch))
+            }
             onClick={() => void submit()}
           >
-            {pending ? "正在克隆…" : "克隆"}
+            {pending ? "正在克隆…" : "克隆并打开"}
           </ActionButton>
-        </fieldset>
-      )}
+        </div>
+      </fieldset>
       {pending && (
         <div className="flex items-center justify-between">
           <span role="status">{progress}</span>
           <ActionButton
+            size="dialog"
             tone="secondary"
             onClick={() => {
               report("正在取消…");

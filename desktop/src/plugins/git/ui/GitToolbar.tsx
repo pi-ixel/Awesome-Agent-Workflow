@@ -40,6 +40,7 @@ type Props = {
   query: ProjectGitQuery;
   pending: boolean;
   busy?: (p: string) => boolean;
+  prune?: () => void;
   start: (op: GitOperation, intent?: BranchIntent) => void;
   drawer?: boolean;
   toggle: () => void;
@@ -64,6 +65,7 @@ function Toolbar({
   query,
   pending,
   start,
+  prune,
   drawer,
   toggle,
   batch,
@@ -162,6 +164,7 @@ function Toolbar({
     op("push", "推送", ArrowUpIcon);
     op("pull", "拉取", ArrowDownIcon);
     op("fetch", "获取远程更新", ArrowDownToLineIcon);
+    if(prune)entries.push({id:"prune",label:"获取并清理失效引用", onSelect:prune});
     sep();
     entries.push({
       id: "new",

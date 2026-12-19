@@ -17,6 +17,7 @@ const focusableSelector =
 
 const panelSizes = {
   default: "max-h-[85vh] max-w-lg overflow-y-auto",
+  dialog: "max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto",
   settings:
     "flex h-[min(800px,calc(100dvh-32px))] max-w-[960px] min-h-0 flex-col overflow-hidden",
   form: "flex max-h-[calc(100dvh-32px)] max-w-2xl min-h-0 flex-col overflow-hidden",
@@ -31,6 +32,7 @@ const panelSizes = {
 const centeredScrim = "items-center bg-scrim p-4";
 const backdropClasses = {
   default: "items-center bg-overlay-shade/60 p-4",
+  dialog: "items-center bg-overlay-shade/30 p-4",
   settings: centeredScrim,
   form: centeredScrim,
   preview: "items-center bg-overlay-shade/60 p-4 backdrop-blur-sm",

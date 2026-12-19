@@ -52,10 +52,7 @@ for (const theme of ["暖白", "暗夜"])
     await expect(dialog).toBeHidden();
     await panel.getByRole("button", { name: "更多", exact: true }).click();
     await page.getByRole("menuitem", { name: "获取远程更新" }).click();
-    const toggle = page.getByRole("checkbox", { name: /每 10 分钟自动获取/ });
-    await expect(toggle).toBeChecked();
-    await toggle.press("Space");
-    await expect(toggle).not.toBeChecked();
+    await expect(page.getByText(/每 10 分钟自动获取/)).toHaveCount(0);
   });
 
 for (const theme of ["暖白", "暗夜"])
@@ -64,16 +61,22 @@ for (const theme of ["暖白", "暗夜"])
     await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&trees");
     await page.getByRole("button", { name: theme, exact: true }).click();
     const panel = page.getByLabel("项目 Git 操作");
-    await panel.getByText("工作树", { exact: true }).click({ timeout: 4000 });
+    await panel
+      .getByRole("button", { name: "工作树", exact: true })
+      .click({ timeout: 4000 });
     await panel.getByText("统计大小").click();
     await expect(panel.getByText(/21 B/)).toBeVisible();
     await panel.getByLabel("新分支").fill("topic");
     await panel.getByText("创建并打开").click();
     await expect(panel.getByText("授权执行一次")).toBeVisible();
-    await panel.getByText("从 Git 克隆").click();
+
     await panel.getByLabel("仓库地址").fill("https://example.org/repo.git");
     await panel.getByText("选择父目录").click();
-    await panel.getByText("克隆", { exact: true }).click();
+    const selector = panel.getByRole("button", { name: "克隆分支" });
+    await selector.click();
+    await page.getByText("feature/example", { exact: true }).click();
+    await expect(selector).toContainText("feature/example");
+    await panel.getByText("克隆并打开", { exact: true }).click();
     await expect(panel.getByText("接收对象 42%")).toBeVisible();
     await panel.getByText("取消克隆").click();
     await expect(panel.getByText("已取消克隆")).toBeVisible();
@@ -81,3 +84,78 @@ for (const theme of ["暖白", "暗夜"])
       await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
   });
+
+for (const theme of ["暖白", "暗夜"])
+  test(
+    "从新建会话进入克隆，控件与分支菜单对齐 " + theme,
+    async ({ page, context }) => {
+      await page.goto("/tests/visual/uiScaleFixture.html");
+      await page.getByRole("button", { name: theme, exact: true }).click();
+      const scene = await context.newPage();
+      await scene.setViewportSize({ width: 940, height: 720 });
+      await scene.goto(
+        "/tests/visual/treeMotionFixture.html?sessions&empty&clone",
+      );
+      await scene
+        .getByRole("button", { name: "新建会话", exact: true })
+        .click();
+      const panel = scene.getByRole("dialog", { name: "新建会话面板" });
+      await panel.getByRole("tab", { name: "从 Git 克隆" }).click();
+      const url = panel.getByLabel("仓库地址");
+      await url.fill("https://github.com/pi-ixel/Awesome-Agent-Workflow.git");
+      const parent = panel.getByRole("button", { name: "选择父目录" });
+      const branch = panel.getByRole("button", { name: "克隆分支" });
+      const name = panel.getByLabel("目录名");
+      const submit = panel.getByRole("button", { name: "克隆并打开" });
+      const cancel = panel.getByRole("button", { name: "取消", exact: true });
+      await expect(parent).toContainText("D:\\program");
+      await expect(submit).toBeEnabled();
+      await expect(
+        panel.getByText("D:\\program\\Awesome-Agent-Workflow"),
+      ).toBeVisible();
+      await branch.click();
+      const option = scene.getByRole("option", { name: "远程默认分支" });
+      await expect(option.locator("svg")).toBeVisible();
+      const menu = scene.getByRole("dialog", { name: "克隆分支" });
+      await expect(menu).toBeVisible();
+      await expect
+        .poll(async () => {
+          const m = await menu.boundingBox();
+          const b = await branch.boundingBox();
+          return m && b
+            ? Math.abs(m.x - b.x) +
+                Math.abs(m.width - b.width) +
+                Math.abs(m.y + m.height + 4 - b.y)
+            : Infinity;
+        })
+        .toBeLessThan(3);
+      const rect = async (locator: typeof url) =>
+        (await locator.boundingBox())!;
+      const [u, p, n, b, ok, back] = await Promise.all([
+        rect(url),
+        rect(parent),
+        rect(name),
+        rect(branch),
+        rect(submit),
+        rect(cancel),
+      ]);
+      expect(u.width).toEqual(p.width);
+      expect(n.width).toEqual(b.width);
+      expect(n.y).toEqual(b.y);
+      expect(new Set([u.height, p.height, n.height, b.height]).size).toBe(1);
+      expect(b.height).toBeGreaterThanOrEqual(34);
+      expect(ok.height).toEqual(back.height);
+      expect(ok.height).toBeGreaterThanOrEqual(30);
+      expect(ok.width).toBeGreaterThanOrEqual(92);
+      await scene.getByRole("option", { name: "develop" }).click();
+      await expect(branch).toHaveText("develop");
+      await scene.setViewportSize({ width: 360, height: 500 });
+      await branch.click();
+      await expect(menu).toBeVisible();
+      for (const locator of [panel, menu]) {
+        await expect
+          .poll(() => locator.evaluate((el) => el.scrollWidth - el.clientWidth))
+          .toBeLessThanOrEqual(1);
+      }
+    },
+  );

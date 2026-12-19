@@ -17,6 +17,8 @@ export interface ProjectGitQuery {
  readonly branchGroups?:()=>{favorites:string[];recent:string[]}
  readonly favoriteBranch?:(branch:string,add:boolean)=>void
  readonly visitBranch?:(branch:string)=>void
+ readonly draft?:(branch:string)=>string;
+ readonly saveDraft?:(branch:string,value:string)=>void;
  readonly treeSettings?:()=>{root:string;script:string};
  readonly saveTreeSettings?:(settings:{root:string;script:string})=>void;
  readonly inlineBlame?:(path:string)=>Promise<{id:string;author:string;text:string}[]>;
@@ -35,9 +37,16 @@ export interface ProjectGitQuery {
 export type ReviewSource =
   "unstaged" | "staged" | "branch" | "last-turn" | "changes" | "untracked";
 
+export interface CloneLocations {
+  heads(parent:string,url:string):Promise<string[]>;
+  host(parent:string): string | undefined;
+  recall(host:string):string;
+  remember(host:string,parent:string):void;
+}
 export type CloneRepository=(parent:string,url:string,name:string,branch:string,signal:AbortSignal,progress:(value:string)=>void)=>Promise<string>;
 export interface GitReviewNavigation {
  readonly cloneRepository?:CloneRepository;
+ readonly cloneLocations?:CloneLocations;
   readonly query?: (project:string)=>ProjectGitQuery;
   readonly open: (project: string, source: "changes" | "untracked" | "branches" | "history" | GitOperation, file?:string,blame?:boolean,hash?:string,intent?:BranchIntent,fileAction?:"head"|"branch"|"commit"|"discard") => void;
   readonly annotationView?: (

@@ -40,6 +40,9 @@ pub enum Action {
         job: String,
         cancel: bool,
     },
+    CloneBranches {
+        url: String,
+    },
     CloneRepo {
         job: Option<String>,
         url: String,
@@ -118,6 +121,10 @@ pub enum Action {
         remote: String,
         branch: String,
         strategy: String,
+        #[serde(default, rename = "noCommit")]
+        no_commit: bool,
+        #[serde(default, rename = "noVerify")]
+        no_verify: bool,
     },
     PreviewPush {
         remote: String,
@@ -396,6 +403,41 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
         .await
 }
 
+async fn remote_heads(parent: &Path, url: &str) -> Result<String, String> {
+    let text = run(parent, &["ls-remote", "--heads", "--", url])
+        .await
+        .map_err(|_| "无法读取远程分支，请检查仓库地址、网络或访问权限".to_owned())?;
+    Ok(text
+        .lines()
+        .filter_map(|line| line.split_once("\trefs/heads/").map(|(_, name)| name))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+fn pull_flags(
+    strategy: &str,
+    no_commit: bool,
+    no_verify: bool,
+) -> Result<Vec<&'static str>, String> {
+    let mut args = vec!["--no-edit"];
+    match strategy {
+        "merge" => args.push("--no-rebase"),
+        "rebase" if !no_commit => args.push("--rebase"),
+        "ff-only" => args.push("--ff-only"),
+        "no-ff" => args.extend(["--no-rebase", "--no-ff"]),
+        "squash" => args.extend(["--no-rebase", "--squash"]),
+        "default" => {}
+        _ => return Err("无效的拉取选项".into()),
+    }
+    if no_commit {
+        args.push("--no-commit");
+    }
+    if no_verify {
+        args.push("--no-verify");
+    }
+    Ok(args)
+}
+
 async fn execute_action(project: String, action: Action) -> Result<Reply, String> {
     if let Action::AssistWorkspace { release } = action {
         static DIRS: std::sync::LazyLock<
@@ -419,6 +461,10 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
     }
     if let Action::CloneStatus { job, cancel } = action {
         return cloning::status(&project, job, cancel).await;
+    }
+    if let Action::CloneBranches { url } = action {
+        url_ok(&url)?;
+        return Ok(reply(remote_heads(&absolute(&project)?, &url).await?));
     }
     if let Action::CloneRepo {
         url,
@@ -578,7 +624,11 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             return Ok(reply("已撤销工作区修改"));
         }
         FromCommit { .. } => unreachable!(),
-        AssistWorkspace { .. } | CloneStatus { .. } | CloneRepo { .. } | Init => unreachable!(),
+        AssistWorkspace { .. }
+        | CloneBranches { .. }
+        | CloneStatus { .. }
+        | CloneRepo { .. }
+        | Init => unreachable!(),
         WorktreeInfo { path, size } => return trees::info(&root, &path, size).await,
         WorktreeSetup {
             path,
@@ -824,17 +874,14 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             remote,
             branch,
             strategy,
+            no_commit,
+            no_verify,
         } => {
             valid(&remote)?;
             valid(&branch)?;
             run(&root, &["remote", "get-url", &remote]).await?;
-            let mut args = vec!["pull", "--no-edit"];
-            match strategy.as_str() {
-                "merge" => args.push("--no-rebase"),
-                "rebase" => args.push("--rebase"),
-                "default" => {}
-                _ => return Err("无效的拉取策略".into()),
-            }
+            let mut args = vec!["pull"];
+            args.extend(pull_flags(&strategy, no_commit, no_verify)?);
             args.extend([remote.as_str(), branch.as_str()]);
             run(&root, &args).await?;
         }

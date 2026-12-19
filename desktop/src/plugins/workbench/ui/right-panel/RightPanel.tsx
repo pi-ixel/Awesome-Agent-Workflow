@@ -330,6 +330,12 @@ function ProjectPanel({
   );
   const panels = useWorkbenchEntries("panels");
   const activeTab = panel.tabs.find((tab) => tab.id === panel.active);
+  const panelState = panel;
+  // 恢复历史布局时只加载前台页签，访问后才保留，关闭即释放。
+  const [visited, setVisited] = useState<readonly string[]>([]);
+  const retainedIds = visited.filter(id => panel.tabs.some(item => item.kind===id))
+  if(visible && activeTab && !retainedIds.includes(activeTab.kind))retainedIds.push(activeTab.kind)
+  if(retainedIds.length!==visited.length||retainedIds.some((id,i)=>id!==visited[i]))setVisited(retainedIds)
   const activeView = panels.find(({ id }) => id === activeTab?.kind);
   // 完整视图对话面：中央 SessionView 由 FullViewHost fixed 铺满 slot，
   // 右栏各 pane 一并失活（ZCode contentActiveTabId="" 失活语义的 desktop 等价）。
@@ -354,15 +360,18 @@ function ProjectPanel({
         {panels.map((panel) => {
           const active =
             visible && !conversationFill && activeView === panel;
-          if (!active && !panel.keepMounted) return null;
+          // 页签存在期间保留视图，关闭时释放，不让后台插件误读其他页签的数据。
+          const retained = panel.keepMounted === "while-open";
+          const tab = retained ? panelState.tabs.find((item) => item.kind === panel.id) : activeTab;
+          if (!active && (!panel.keepMounted || (retained && (!tab || !retainedIds.includes(panel.id))))) return null;
           const key =
-            panel.key?.({ project, tab: activeTab }) ??
+            panel.key?.({ project, tab }) ??
             (panel.keepMounted ? "" : (activeTab?.id ?? ""));
           return (
             <div key={`${panel.id}:${key}`} hidden={!active} className="absolute inset-0">
               <panel.View
                 project={project}
-                tab={activeTab}
+                tab={tab}
                 visible={active}
                 openPath={openPath}
               />

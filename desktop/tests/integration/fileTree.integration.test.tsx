@@ -775,9 +775,13 @@ it("批注在文件工具内定位，连续跳转不新建文件页签", async (
     layout,
     documents,
     currentTarget: () => target,
-    openFileTree: (path: string) => layout.panels.getState().tool(path, "files"),
+    openFileTree: (path: string, onOpened?: () => void) =>
+      layout.panels.getState().openTab(path, { id: "files", kind: "files" }, undefined, onOpened),
     isCurrent: () => true,
   };
+  const before = documents.annotationNavigation.getState();
+  act(() => openAnnotation({...navigation, openFileTree: () => {}}, a, false));
+  expect(documents.annotationNavigation.getState()).toBe(before);
   act(() => openAnnotation(navigation, a, false));
   await waitFor(() =>
     expect(panelService.preview).toHaveBeenCalledWith(a.path),

@@ -72,7 +72,13 @@ export function createGitService(
           if(add)list.unshift(branch)
           storage.setItem("git.branches."+key+"."+name,JSON.stringify(name==="recent"?list.slice(0,10):list))
         }
+        const draftKey=(branch:string)=>"git.commit.draft."+JSON.stringify([key,branch])
         Object.assign(query.view,{
+          draft:(branch:string)=>storage.getItem(draftKey(branch))??"",
+          saveDraft:(branch:string,value:string)=>{
+            if(value) storage.setItem(draftKey(branch),value)
+            else if(storage.removeItem)storage.removeItem(draftKey(branch));else storage.setItem(draftKey(branch),"")
+          },
           branchGroups:()=>({favorites:group("favorites"),recent:group("recent")}),
           favoriteBranch:(branch:string,add:boolean)=>update("favorites",branch,add),
           visitBranch:(branch:string)=>update("recent",branch,true),

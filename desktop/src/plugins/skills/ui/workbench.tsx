@@ -1,3 +1,4 @@
+import {useNavigationOnce} from "../../../shared/state/navigationOnce.ts";
 import type { Context } from "cordis";
 import type { ComponentType } from "react";
 import { SessionInventory } from "../../../shared/ui/SessionInventory.tsx";
@@ -183,6 +184,8 @@ export function apply(ctx: Context): void {
             (state) => state.agentKey,
           );
           const adapter = agents.resolve(configuration.activeAgentId);
+          const destination=page==="mcp"?markets.mcp:markets.skill
+          const selected=useNavigationOnce(page!=="optimization"&&configuration.activeAgentId==="codeagent"?destination.selection:undefined)
           if (page === "optimization" && OptimizationPage)
             return <OptimizationPage />;
           const kind = page === "mcp" ? "mcp" : "skill";
@@ -242,7 +245,7 @@ export function apply(ctx: Context): void {
               <McpPage
                 key={filter?.revision}
                 marketplace={marketplace}
-                marketplaceSelection={filter?.name}
+                marketplaceSelection={selected?.name}
                 marketplaceSetup={
                   market.mcpConfiguration &&
                   configuration.activeAgentId === "codeagent"
@@ -287,7 +290,7 @@ export function apply(ctx: Context): void {
                 )
               }
               marketplace={marketplace}
-              marketplaceSelection={filter?.name}
+              marketplaceSelection={selected?.name}
               key={`${configuration.activeAgentId}:${filter?.revision ?? 0}`}
               provider={adapter.skillLibrary}
               knownProjects={knownProjects}

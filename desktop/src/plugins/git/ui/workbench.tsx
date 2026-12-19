@@ -1,3 +1,4 @@
+import { useLayoutEffect, useState } from "react";
 import { gitAssistant } from "../repository/assist.ts";
 import type { Context } from "cordis";
 import { createStore } from "zustand";
@@ -71,6 +72,7 @@ export function gitPanels(
   return [
     {
       id: "git",
+      keepMounted: "while-open",
       launcher: {
         label: "Git",
         description: "审查工作区更改",
@@ -80,7 +82,7 @@ export function gitPanels(
         order: 10,
       },
       key: ({ project }) => project,
-      View: function GitReviewPanel({ project }) {
+      View: function GitReviewPanel({ project, visible }) {
         const watchActivity = useRegisteredSnapshot(
           activity,
           (state) => state?.watch,
@@ -101,12 +103,23 @@ export function gitPanels(
         const busy = useRegisteredSnapshot(activity, (state) => state?.busy);
         const selection = useToolProject(project, scope);
         const target = selection.project ?? project;
-        const request = useRegisteredSnapshot(
-          requests,
-          (state) => state?.[pathKey(project)] ?? state?.[pathKey(target)],
-        );
+        const pending = useRegisteredSnapshot(requests, (state) => state?.[pathKey(project)]);
+        const [request, setRequest] = useState<GitReviewReveal>();
+        const select = selection.select;
+        const primary = projectFolderPath(project);
+        useLayoutEffect(() => {
+          if (!pending || !visible || (pending.take && !pending.take())) return;
+          select(primary);
+          setRequest(pending);
+        }, [pending, visible, select, primary]);
+        function selectDirectory(next: string) {
+          setRequest(undefined);
+          select(next);
+        }
         return (
           <GitPanel
+            key={target}
+            visible={visible}
             project={target}
             sessions={sessions}
             assist={assist}
@@ -122,7 +135,7 @@ export function gitPanels(
             }
             directories={{
               paths: selection.projects,
-              select: selection.select,
+              select: selectDirectory,
               query: git.query,
             }}
             projectSelector={
@@ -131,7 +144,7 @@ export function gitPanels(
                   label="Git 项目"
                   paths={selection.projects}
                   value={target}
-                  onChange={selection.select}
+                  onChange={selectDirectory}
                 />
               ) : undefined
             }

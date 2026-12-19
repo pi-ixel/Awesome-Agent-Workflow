@@ -32,7 +32,7 @@ export function SegmentedControl<T extends string | number>({
   readonly warnValue?: T;
   readonly tabs?: boolean;
   readonly fullWidth?: boolean;
-  readonly appearance?: "default" | "quiet" | "underline";
+  readonly appearance?: "default" | "quiet" | "underline" | "inset";
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -44,6 +44,7 @@ export function SegmentedControl<T extends string | number>({
 
   const selectedIndex = options.findIndex((option) => option.value === value);
   const isWarnSelected = selectedIndex >= 0 && value === warnValue;
+  const inset = appearance === "inset";
   const isUnderline = appearance === "underline";
 
   useLayoutEffect(() => {
@@ -104,7 +105,9 @@ export function SegmentedControl<T extends string | number>({
       className={`relative inline-flex ${fullWidth ? "w-full" : ""} max-w-full flex-wrap ${
         isUnderline
           ? "gap-5"
-          : `gap-0.5 rounded-pill p-0.5 ${appearance === "quiet" ? "bg-transparent" : "bg-base ring-1 ring-inset ring-line"}`
+          : inset
+            ? "rounded-control bg-selected p-[3px] gap-0.5"
+            : `gap-0.5 rounded-pill p-0.5 ${appearance === "quiet" ? "bg-transparent" : "bg-base ring-1 ring-inset ring-line"}`
       }`}
     >
       {!isUnderline && sliding && (
@@ -115,16 +118,18 @@ export function SegmentedControl<T extends string | number>({
             height: sliding.rect.height,
             transform: `translate3d(${sliding.rect.left}px, ${sliding.rect.top}px, 0)`,
           }}
-          className={`pointer-events-none absolute top-0 left-0 rounded-pill border ${
+          className={`pointer-events-none absolute top-0 left-0 ${inset ? "rounded-control" : "rounded-pill"} border ${
             sliding.animate
               ? "transition-[transform,width,height,background-color,border-color] duration-200 ease-out motion-reduce:transition-none"
               : ""
           } ${
             isWarnSelected
               ? "border-warn-line bg-warn-bg/70"
-              : appearance === "quiet"
-                ? "border-transparent bg-raised"
-                : "border-line-strong bg-surface"
+              : inset
+                ? "bg-surface border-transparent"
+                : appearance === "quiet"
+                  ? "border-transparent bg-raised"
+                  : "border-line-strong bg-surface"
           }`}
         />
       )}
@@ -171,16 +176,18 @@ export function SegmentedControl<T extends string | number>({
             className={`relative z-10 inline-flex ${fullWidth ? "flex-1 justify-center" : ""} shrink-0 items-center transition-colors ${keyboardFocusClass} ${
               isUnderline
                 ? `-mb-px min-h-10 border-b-2 px-1 text-ui-base ${selected ? "border-accent-ink font-semibold text-ink" : "border-transparent text-ink-mute hover:text-ink"}`
-                : `min-h-6 rounded-pill border px-3 text-ui-caption leading-none ${
+                : `${inset ? "min-h-[25px] rounded-control px-3.5 text-ui-sm" : "min-h-6 rounded-pill px-3 text-ui-caption"} border leading-none ${
                     selected && option.value === warnValue
                       ? showStaticSurface
                         ? "border-warn-line bg-warn-bg/70 font-medium text-warn-ink"
                         : "border-transparent bg-transparent font-medium text-warn-ink"
                       : selected
                         ? showStaticSurface
-                          ? appearance === "quiet"
-                            ? "border-transparent bg-raised font-medium text-ink"
-                            : "border-line-strong bg-surface font-medium text-ink"
+                          ? inset
+                            ? "border-transparent bg-surface font-semibold text-ink"
+                            : appearance === "quiet"
+                              ? "border-transparent bg-raised font-medium text-ink"
+                              : "border-line-strong bg-surface font-medium text-ink"
                           : "border-transparent bg-transparent font-medium text-ink"
                         : "border-transparent bg-transparent text-ink-mute hover:text-ink"
                   }`

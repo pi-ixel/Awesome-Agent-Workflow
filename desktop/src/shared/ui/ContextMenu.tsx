@@ -127,13 +127,14 @@ export function ContextMenu({
   readonly onDismiss: () => void;
   readonly portalContainer?: HTMLElement;
   readonly trigger?: HTMLElement;
-  readonly variant?: "menu" | "selection";
+  readonly variant?: "menu" | "selection" | "field";
   readonly header?: ReactNode;
   readonly search?: ContextMenuSearch;
   /** 仅供递归子菜单共享浮层边界与根关闭入口。 */
   readonly parentTree?: MenuTree;
   readonly id?: string;
 }) {
+  const isField = variant === "field";
   const isSelection = variant === "selection";
   const isSearchable = search !== undefined;
   const hasHeader = Boolean(header || search);
@@ -225,9 +226,13 @@ export function ContextMenu({
     const panel = panelRef.current;
     if (panel === null) return;
     const updatePosition = () => {
+      const anchor = trigger?.getBoundingClientRect();
+      if(isField && anchor){
+        panel.style.width = anchor.width + "px";
+        panel.style.maxHeight = Math.max(0,Math.min(240,Math.max(anchor.top,window.innerHeight-anchor.bottom)-12)) + "px";
+      }
       const width = panel.offsetWidth;
       const height = panel.offsetHeight;
-      const anchor = trigger?.getBoundingClientRect();
       const anchorX =
         (placement.align === "end" ? anchor?.right : anchor?.left) ??
         placement.x;
@@ -317,7 +322,7 @@ export function ContextMenu({
       window.removeEventListener("animationend", repositionAfterAnimation);
       window.removeEventListener("scroll", repositionAfterScroll, true);
     };
-  }, [isSelection, placement, trigger]);
+  }, [isSelection, isField, placement, trigger]);
 
   useLayoutEffect(() => {
     if (measured && !closing) {
@@ -590,11 +595,11 @@ export function ContextMenu({
           if (expanded && expanded.id !== entry.id) setExpanded(null);
         }}
         onClick={(event) => selectEntry(entry, event.currentTarget)}
-        className={`relative flex min-h-7 w-full shrink-0 cursor-default items-center gap-2 rounded-control text-left text-ui-base/relaxed text-ink outline-none select-none hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:text-ink disabled:pointer-events-none disabled:text-ink-subtlest [&_svg]:pointer-events-none [&_svg]:ui-icon-16 [&_svg]:shrink-0 ${
+        className={`relative flex ${isField ? "min-h-[30px] text-ui-sm aria-selected:font-semibold" : "min-h-7 text-ui-base/relaxed"} w-full shrink-0 cursor-default items-center gap-2 rounded-control text-left text-ink outline-none select-none hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:text-ink disabled:pointer-events-none disabled:text-ink-subtlest [&_svg]:pointer-events-none [&_svg]:ui-icon-16 [&_svg]:shrink-0 ${
           // radio 行对照 ZCode DropdownMenuRadioItem（dropdown-menu.tsx:149）：
           // py-1.5 pr-8 pl-2，右侧留出指示位；普通项维持 ContextMenuItem 的 px-2 py-1
           entry.radio || entry.checked !== undefined
-            ? "py-1.5 pr-8 pl-2"
+            ? isField ? "py-1 pr-8 pl-2" : "py-1.5 pr-8 pl-2"
             : "px-2 py-1"
         } ${
           entry.danger
@@ -604,7 +609,7 @@ export function ContextMenu({
             : entry.warning
               ? "text-warn-ink"
               : ""
-        } ${isSelection ? `min-h-8 focus-visible:keyboard-focus-marker ${entry.isLabelSingleLine ? "" : "items-start"}` : ""} ${search ? "data-[search-active=true]:bg-menu-hover data-[search-active=true]:keyboard-focus-marker" : ""}`}
+        } ${isSelection ? `min-h-8 focus-visible:keyboard-focus-marker ${entry.isLabelSingleLine ? "" : "items-start"}` : ""} ${search && isField ? "data-[search-active=true]:aria-[selected=false]:bg-menu-hover" : search ? "data-[search-active=true]:bg-menu-hover data-[search-active=true]:keyboard-focus-marker" : ""}`}
       >
         {entry.icon}
         {entry.description ? (
@@ -638,7 +643,7 @@ export function ContextMenu({
             className="pointer-events-none absolute right-2 flex items-center justify-center"
           >
             {(entry.checked ?? entry.selected) ? (
-              <CheckIcon className="ui-icon-16 text-ink-subtle" />
+              <CheckIcon className={isField ? "ui-icon-14 text-accent-ink" : "ui-icon-16 text-ink-subtle"} />
             ) : null}
           </span>
         ) : null}
@@ -665,7 +670,7 @@ export function ContextMenu({
             top: pos.y,
             visibility: measured ? "visible" : "hidden",
           }}
-          className={`z-[60] flex min-w-[min(11rem,calc(100vw-1rem))] ${parentTree ? "max-w-[min(24rem,calc(100vw-1rem))]" : "max-w-[calc(100vw-1rem)]"} flex-col gap-0.5 overscroll-contain rounded-popover border border-border bg-menu p-1 text-ink shadow-floating outline-none ${
+          className={`z-[60] flex ${isField ? "min-w-0" : "min-w-[min(11rem,calc(100vw-1rem))]"} ${parentTree ? "max-w-[min(24rem,calc(100vw-1rem))]" : "max-w-[calc(100vw-1rem)]"} flex-col gap-0.5 overscroll-contain rounded-popover border border-border bg-menu p-1 text-ink shadow-floating outline-none ${
             hasHeader ? "overflow-hidden" : "overflow-y-auto"
           } ${
             isSelection
@@ -682,12 +687,12 @@ export function ContextMenu({
           }`}
         >
           {hasHeader && (
-            <div className="shrink-0 border-b border-border">
+            <div className={isField ? "shrink-0 [&_input:focus]:border-focus-ring" : "shrink-0 border-b border-border"}>
               {search && (
                 <div className="flex items-center gap-1 p-1">
                   <PageFilterSearch
                     label={search.label}
-                    placeholder={`${search.label}…`}
+                    placeholder={isField ? search.label : `${search.label}…`}
                     value={query}
                     onChange={(value) => {
                       setQuery(value);

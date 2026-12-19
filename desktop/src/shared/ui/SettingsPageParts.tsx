@@ -3,7 +3,7 @@ export { SegmentedControl } from "./controls/SegmentedControl.tsx";
 
 import { settingsNumberInputClass } from "./inputStyles.ts";
 import { settingsLabelClass, settingsDescriptionClass } from "./settingsTypography.ts";
-export { fieldSurfaceClass, settingsInputClass, settingsNumberInputClass, settingsTextareaClass } from "./inputStyles.ts";
+export { dialogInputClass, fieldSurfaceClass, settingsInputClass, settingsNumberInputClass, settingsTextareaClass } from "./inputStyles.ts";
 
 /** 整数设置在失焦或回车时提交，取整与空值规则由设置项提供。 */
 export function IntegerSettingInput({

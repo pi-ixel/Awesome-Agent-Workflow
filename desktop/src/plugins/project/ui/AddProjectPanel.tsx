@@ -29,7 +29,7 @@ import {
 import { useProjectName, useWorkspaceValue } from "./bindings/workspaceView.ts";
 import { useProject, useProjectNavigation } from "./bindings/projectView.tsx";
 
-type AddPanelTab = "new-session" | "add-project";
+type AddPanelTab = "new-session" | "add-project" | "clone";
 
 const ADD_PANEL_LABEL = "新建会话面板";
 
@@ -62,14 +62,14 @@ function KnownProjectRow({
   const remote = isRemoteProjectPath(path);
   const displayName = useProjectName(path);
   return (
-    <li>
+    <li className="group/project relative">
       <NavigationRow
         data-hint={formatWorkspacePathLabel(path)}
         onClick={() => {
           void projectService?.sessions.startNewSession(path);
           onClose();
         }}
-        className="px-3 py-2"
+        className="pl-3 pr-10 py-2"
       >
         {remote ? (
           <GlobeIcon className="ui-icon-16 shrink-0 text-ink-mute" />
@@ -269,6 +269,7 @@ function RemovedProjects() {
  * 区分「在现有项目中新建会话」和「新建项目」。
  */
 export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
+  const locations = useRegisteredSnapshot(useProjectView()?.gitReview,(state)=>state?.cloneLocations);
   const clone = useRegisteredSnapshot(
     useProjectView()?.gitReview,
     (state) => state?.cloneRepository,
@@ -312,11 +313,11 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
   }
 
   return (
-    <ModalShell onDismiss={onClose} label={ADD_PANEL_LABEL} size="default">
+    <ModalShell onDismiss={onClose} label={ADD_PANEL_LABEL} size="dialog">
       {/* 顶部标题栏：与创建项目弹窗视觉一致 */}
-      <div className="flex items-center justify-between px-5 pt-4 pb-3">
+      <div className="flex items-center justify-between px-[22px] pt-5 pb-4">
         <h2 className="text-ui-lg font-semibold text-ink">
-          {tab === "new-session" ? "新建会话" : "新建项目"}
+          {tab === "new-session" ? "新建会话" : tab==="clone"?"从 Git 克隆":"新建项目"}
         </h2>
         <IconButton aria-label="关闭" onClick={onClose}>
           <XIcon className="ui-icon-16" />
@@ -324,25 +325,29 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
       </div>
 
       {/* 主体内容 */}
-      <div className="flex flex-col gap-4 px-5 pb-5">
-        <div ref={tabsContainerRef}>
+      <div className="flex flex-col gap-4 px-[22px] pb-5">
+        <div className="flex" ref={tabsContainerRef}>
           <SegmentedControl
             tabs
+            appearance="inset"
             groupLabel="面板视图"
             value={tab}
             onChange={setTab}
             options={[
               { value: "new-session", label: "新建会话" },
               { value: "add-project", label: "新建项目" },
+              ...(clone && project && projectNav?[{value:"clone" as const,label:"从 Git 克隆"}]:[]),
             ]}
           />
         </div>
 
-        {tab === "add-project" && clone && project && projectNav && (
+        {tab === "clone" && clone && project && projectNav && (
           <CloneProject
+            cancel={onClose}
             remoteParents={knownProjects
               .map((p) => p.path)
               .filter(isRemoteProjectPath)}
+            locations={locations}
             clone={clone}
             pick={() => project.projects.pickDirectory()}
             open={(path) => {
@@ -390,7 +395,7 @@ export function AddProjectPanel({ onClose }: AddProjectPanelProps) {
               </ul>
             )}
           </div>
-        ) : embeddedAddProjectNode !== null ? (
+        ) : tab==="clone"? null: embeddedAddProjectNode !== null ? (
           embeddedAddProjectNode
         ) : (
           <>

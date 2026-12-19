@@ -71,7 +71,7 @@ export interface RightPanelState {
   readonly resize: (project: string, ratio: number) => void;
   readonly activate: (project: string, id: string, isCurrent?: () => boolean) => void;
   readonly openNewTab: (project: string) => void;
-  readonly openTab: (project: string, tab: PanelTab, isCurrent?: () => boolean) => void;
+  readonly openTab: (project: string, tab: PanelTab, isCurrent?: () => boolean, onOpened?: () => void) => void;
   readonly closeTab: (project: string, id: string) => void;
   readonly closeOthers: (project: string, id: string) => void;
   readonly closeAll: (project: string) => void;

@@ -4,7 +4,7 @@ import {
 } from "../../../shared/ui/AnnotationPopover.tsx";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import type { MarkdownEditorApi } from "./MarkdownSourceEditor.tsx";
-import { useContext, useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { documentRevision, locateAnnotation } from "../annotations/anchors.ts";
 import { QUOTE_LIMIT } from "../config.ts";
 import type { DocumentAnnotation } from "../types.ts";
@@ -249,11 +249,18 @@ export function FileAnnotations({
     [editor],
   );
 
+  const lifetime=useRef(0);
   useEffect(() => {
     const nonce = request?.nonce;
     if (!requestAnnotation || nonce === undefined) return;
     const timer = setTimeout(() => documents.clearAnnotation(nonce), 3000);
-    return () => clearTimeout(timer);
+    const id=++lifetime.current
+    const clearReleased=()=>{if(lifetime.current===id)documents.clearAnnotation(nonce)}
+    return () => {
+      clearTimeout(timer);
+      // 严格模式重新建立同一高亮时不清除，真正离开后立即释放旧定位。
+      queueMicrotask(clearReleased)
+    };
   }, [documents, requestAnnotation, request?.nonce]);
 
   useEffect(() => {

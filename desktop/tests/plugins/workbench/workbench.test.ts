@@ -356,12 +356,13 @@ it("restores both feature references and generic layout from the old panel key",
   try {
     const { workbench } = await runtime.ready;
     const panel = workbench.panels.getState().projects["d:/legacy"];
+    expect(panel?.tabs[0]?.data?.line).toBeUndefined()
     expect(panel).toMatchObject({
       open: false,
       sizeRatio: undefined,
       active: "aaw",
       tabs: [
-        { id: file.id, data: { path: file.path, line: 7 } },
+        { id: file.id, data: { path: file.path } },
         { id: diff.id, data: { path: diff.path, change: diff.change } },
         { id: "aaw", kind: "aaw" },
       ],
@@ -373,7 +374,7 @@ it("restores both feature references and generic layout from the old panel key",
     expect(JSON.parse(localStorage.getItem(currentKey) ?? "null")).toMatchObject({
       version: 1,
       projects: {
-        "d:/legacy": { open: true, active: "aaw", tabs: [file, diff, { id: "aaw", kind: "aaw" }] },
+        "d:/legacy": { open: true, active: "aaw", tabs: [{id:file.id,kind:file.kind,path:file.path}, diff, { id: "aaw", kind: "aaw" }] },
       },
     });
   } finally {

@@ -142,15 +142,20 @@ function inspectButtons(file: string, text: string) {
           ) {
             report(open, "标签栏文字按钮与标签使用同一 text-ui-base 字号");
           }
+          const gitForm = file.startsWith("plugins/git/ui/") || file === "plugins/project/ui/CloneProject.tsx" || file === "shared/ui/BranchSelect.tsx";
+          if (gitForm && !/["'](?:compact|dialog|field)["']/.test(size) && !/\bp-\d|\bpx-\d.*\bpy-\d/.test(classes))
+            report(open, "Git 操作必须声明控件尺寸，避免按钮退化为裸文字");
+          if (file === "shared/ui/BranchSelect.tsx" && !/["']field["']/.test(size))
+            report(open, "分支选择器使用表单控件尺寸");
           if (undersizedCommandFont.test(classes))
             report(open, "普通命令按钮字号不得低于共享 text-ui-sm 刻度");
           if (
             changesAlignment.test(classes) ||
-            (/["']compact["']/.test(size) && changesCompactSize.test(classes))
+            (/["'](?:compact|field|dialog)["']/.test(size) && changesCompactSize.test(classes))
           ) {
             report(
               open,
-              "按钮排版由共享规格提供，不可覆盖行高、对齐、位移或紧凑内边距",
+              "按钮排版由共享规格提供，不可覆盖行高、对齐、位移或预设内边距",
             );
           }
           if (style && !/^\{\{\s*animationDelay:\s*[^\n]*\s*\}\}$/.test(style))
@@ -328,4 +333,12 @@ it("共享文字层设置相对字号下限，避免继承小字并保留较大�
     });
   });
   expect(fontSizes).toEqual(["max(var(--text-ui-sm), 1em)"]);
+});
+
+it("Git 弹窗防止遗漏按钮大小或用普通按钮替代表单控件",()=>{
+  const bare='<ActionButton tone="secondary">取消</ActionButton>';
+  expect(inspectButtons("plugins/git/ui/PullForm.tsx",bare).issues).toHaveLength(1);
+  expect(inspectButtons("plugins/project/ui/CloneProject.tsx",bare).issues).toHaveLength(1);
+  expect(inspectButtons("shared/ui/BranchSelect.tsx",bare.replace("tone=", 'size="compact" tone=')).issues).toHaveLength(1);
+  expect(inspectButtons("shared/ui/BranchSelect.tsx",bare.replace("tone=", 'size="field" tone=')).issues).toEqual([]);
 });

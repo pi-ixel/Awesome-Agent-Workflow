@@ -73,6 +73,7 @@ export function GitPanel({
   reveal,
   watchActivity,
   revealRequest,
+  visible=true,
   directories,
   projectSelector,
   annotations,
@@ -94,6 +95,7 @@ export function GitPanel({
   reveal?: GitRevealCursor;
   watchActivity?: ProjectWorkspace["subscribeWorkspaceActivity"];
   revealRequest?: GitReviewReveal;
+  visible?: boolean;
   directories?: GitDirectories;
   projectSelector?: ReactNode;
   annotations?: { project: string; editor: ProjectAnnotationEditor };
@@ -110,10 +112,10 @@ export function GitPanel({
       ? r.source
       : "changes";
   const [section, setSection] = useState<Section>(initial(revealRequest));
-  const [branchRequest, requestBranch] = useState<GitReviewReveal>();
+  const [current, requestBranch] = useState(revealRequest);
   const [seen, setSeen] = useState(revealRequest);
   if (seen !== revealRequest) {
-    requestBranch(undefined);
+    requestBranch(revealRequest);
     setSeen(revealRequest);
     setSection(initial(revealRequest));
   }
@@ -134,7 +136,7 @@ export function GitPanel({
     project,
     git,
     revealCursor: reveal ?? localReveal,
-    reveal: revealRequest?.source === "branches" ? undefined : revealRequest,
+    reveal: current?.source === "changes" || current?.source === "untracked" ? current : undefined,
     onRefresh: result.refresh,
     annotations,
   };
@@ -150,8 +152,8 @@ export function GitPanel({
           .slice(normalizePath(root).replace(/\/+$/, "").length)
           .replace(/^\/+|\/+$/g, "")
       : "";
-  const historyFile = revealRequest?.file
-    ? [relative, normalizePath(revealRequest.file)].filter(Boolean).join("/")
+  const historyFile = current?.source === "history" && current.file
+    ? [relative, normalizePath(current.file)].filter(Boolean).join("/")
     : undefined;
   return (
     <div className="flex h-full min-h-0 flex-col text-ui-base">
@@ -224,7 +226,8 @@ export function GitPanel({
               query={query}
               project={project}
               data={result.data}
-              request={branchRequest ?? revealRequest}
+              visible={visible}
+              request={current}
               busy={busy}
               notify={notify}
             />
@@ -255,10 +258,10 @@ export function GitPanel({
           query.history ? (
           <GitHistory
             onCommand={query.execute ? send : undefined}
-            key={JSON.stringify([project, revealRequest?.revision])}
+            key={JSON.stringify([project, current?.revision])}
             file={historyFile}
-            blame={revealRequest?.blame}
-            commit={revealRequest?.hash}
+            blame={current?.blame}
+            commit={current?.hash}
             query={query}
             revision={result.data}
           />
@@ -272,11 +275,11 @@ export function GitPanel({
             onBranch={
               query.execute && (!isRemoteProjectPath(project) || query.history)
                 ? (intent) =>
-                    requestBranch((prev) => ({
-                      revision: (prev?.revision ?? 0) - 1,
+                    requestBranch({
+                      revision: 0,
                       source: "branch",
                       intent,
-                    }))
+                    })
                 : undefined
             }
           />
@@ -551,7 +554,7 @@ function GitReview({
             {entry?.offsets && entry.data && (
               <div className="min-w-0 p-2">
                 {entry.error ? (
-                  <ActionButton
+                  <ActionButton size="compact"
                     tone="secondary"
                     onClick={() => cache.page(change, 0)}
                   >
@@ -559,7 +562,7 @@ function GitReview({
                   </ActionButton>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
-                    <ActionButton
+                    <ActionButton size="compact"
                       tone="ghost"
                       disabled={entry.loading || entry.offsets.length === 1}
                       onClick={() => cache.page(change, -1)}
@@ -567,7 +570,7 @@ function GitReview({
                       上一块
                     </ActionButton>
                     <span>第 {entry.offsets.length} 块</span>
-                    <ActionButton
+                    <ActionButton size="compact"
                       tone="ghost"
                       disabled={entry.loading || !entry.data.next}
                       onClick={() => cache.page(change, 1)}
