@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { DocumentAnnotation } from "../../shared/annotations/types.ts";
 
 export interface ProjectGitState {
- readonly log?:readonly {command:string;ok:boolean;ms:number;detail:string}[];
+ readonly log?:readonly {command:string;exitCode?:number|null;ok:boolean;ms:number;detail:string}[];
   readonly data?: GitSnapshot;
   readonly loading: boolean;
   readonly error?: string;

@@ -62,7 +62,7 @@ export function GitPanel({
 }: {
   assist?:GitAssist;
   busy?:(path:string)=>boolean;
-  notify?:(message:string,error:boolean)=>void;
+  notify?:(message:string,error:boolean,recovery?:{label:string;run:()=>void})=>void;
   project: string;
   git: GitService;
   reveal?: GitRevealCursor;
@@ -111,7 +111,7 @@ export function GitPanel({
         </div>
       )}
       {query.execute && result.data && (root || !isRemoteProjectPath(project)) && <GitActions assist={assist} stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={branchRequest??revealRequest} busy={busy} notify={notify}/>}
-      {!!result.log?.length&&<Disclosure summary="操作日志"><div className="max-h-32 overflow-auto p-2 text-ui-sm">{result.log.map((item,i)=><p key={i} className={item.ok?"text-ink-faint":"text-danger-ink"}>{item.command} · {item.ok?"成功":item.detail.includes("结果未知")?"待核对":"失败"} · {item.ms} ms · {item.detail}</p>)}</div></Disclosure>}
+      {!!result.log?.length&&<Disclosure summary="操作日志"><div className="max-h-32 overflow-auto p-2 text-ui-sm">{result.log.map((item,i)=><p key={i} className={item.ok?"text-ink-faint":"text-danger-ink"}>{item.command} · {item.ok?"成功":item.detail.includes("结果未知")?"待核对":"失败"} · {item.ms} ms · 退出码 {item.exitCode ?? "—"} · {item.detail}</p>)}</div></Disclosure>}
       {result.error && (
         <p role="alert" className="p-3 text-danger-ink">
           {result.error}

@@ -208,7 +208,8 @@ export type GitAction =
   | {kind:"pull"; remote:string; branch:string; strategy:"default"|"merge"|"rebase"}
   | {kind:"previewPush"; remote:string; branch:string}
   | {kind:"push"; remote:string; branch:string; token:string; force:boolean}
-  | {kind:"create"|"delete"|"compare"; branch:string}
+  | {kind:"create"|"compare"; branch:string}
+  | {kind:"delete";branch:string;token?:string}
   | {kind:"switch"; branch:string; carry:"safe"|"stash"|"smart"}
   | {kind:"rename"; branch:string; name:string}
   | {kind:"upstream"; branch:string; upstream:string}
@@ -216,6 +217,7 @@ export type GitAction =
   | {kind:"commit";files:GitSelection[]; message:string; token:string; amend:boolean};
 
 export interface GitReply {
+  commands?:readonly {command:string;ms:number;exitCode:number;detail:string}[];
   text:string;
   token:string;
   head:string;

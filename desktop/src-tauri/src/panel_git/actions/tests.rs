@@ -147,8 +147,19 @@ async fn push_lease() {
     };
     let first = preview().await.unwrap();
     assert!(first.remote_oid.is_empty());
-    push(first.token, false).await.unwrap();
+    let pushed = serde_json::to_value(push(first.token, false).await.unwrap()).unwrap();
+    assert_eq!(pushed["commands"][0]["command"], "git push");
+    assert_eq!(pushed["commands"][0]["exitCode"], 0);
+    assert!(pushed["commands"][0]["ms"].is_number());
+    assert!(!pushed["commands"]
+        .to_string()
+        .contains(remote.path().to_str().unwrap()));
+    fs::write(p.join("b.txt"), "remote only").unwrap();
+    run(p, &["commit", "-am", "published-only"]).await.unwrap();
+    push(preview().await.unwrap().token, false).await.unwrap();
+    run(p, &["reset", "--hard", "HEAD~1"]).await.unwrap();
     let old = preview().await.unwrap();
+    assert!(old.text.contains("published-only") && old.text.contains("b.txt"));
     run(remote.path(), &["update-ref", "-d", "refs/heads/main"])
         .await
         .unwrap();
@@ -1136,4 +1147,28 @@ async fn clean_tree_with_pending_merge_cannot_be_removed() {
         .await
         .unwrap();
     assert!(!work.exists());
+}
+
+#[tokio::test]
+async fn branch_removal_requires_current_impact() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    run(p, &["branch", "topic"]).await.unwrap();
+    let delete = |token: &str| {
+        serde_json::from_value(serde_json::json!({"kind":"delete","branch":"topic","token":token}))
+            .unwrap()
+    };
+    let preview = act(p, delete("")).await.unwrap();
+    assert!(preview.text.contains("topic") && !preview.token.is_empty());
+    fs::write(p.join("b.txt"), "next").unwrap();
+    run(p, &["commit", "-am", "next"]).await.unwrap();
+    assert!(act(p, delete(&preview.token)).await.is_err());
+    run(p, &["rev-parse", "--verify", "refs/heads/topic"])
+        .await
+        .unwrap();
+    let next = act(p, delete("")).await.unwrap();
+    act(p, delete(&next.token)).await.unwrap();
+    assert!(run(p, &["rev-parse", "--verify", "refs/heads/topic"])
+        .await
+        .is_err());
 }

@@ -5,7 +5,7 @@ import {
   isRemoteProjectPath,
 } from "../../../shared/panelPaths.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
-import type { GitHost } from "../../host/types.ts";
+import type { GitAction, GitHost, GitReply } from "../../host/types.ts";
 import type { ProjectGitQuery, ProjectGitState } from "../types.ts";
 
 function redact(value: string) {
@@ -15,6 +15,51 @@ function redact(value: string) {
       "[已隐藏]",
     )
     .slice(0, 600);
+}
+// Never log user content, URLs, patches or authorization tokens.
+function operationLabel(a: GitAction) {
+  switch (a.kind) {
+    case "fetch":
+      return "git fetch " + (a.prune ? "--prune " : "--no-prune ") + a.remote;
+    case "pull":
+      return (
+        "git pull --no-edit " +
+        (a.strategy === "default"
+          ? ""
+          : a.strategy === "merge"
+            ? "--no-rebase "
+            : "--rebase ") +
+        a.remote +
+        " " +
+        a.branch
+      );
+    case "push":
+      return (
+        "git push " +
+        (a.force ? "--force-with-lease " : "") +
+        a.remote +
+        " HEAD:refs/heads/" +
+        a.branch
+      );
+    case "switch":
+      return "git switch " + a.branch;
+    case "commit":
+      return a.amend ? "git commit --amend" : "git commit";
+    case "delete":
+      return a.token ? "git branch -d " + a.branch : "预览删除 " + a.branch;
+    case "reset":
+      return (
+        (a.token ? "" : "预览 ") + "git reset --" + a.mode + " " + a.target
+      );
+    case "integrate":
+      return "git " + a.mode + " " + a.target;
+    case "resume":
+      return "git " + a.operation + " --" + a.step;
+    case "stash":
+      return "git stash " + (a.step === "preview" ? "show" : a.step);
+    default:
+      return a.kind;
+  }
 }
 const closedSnapshot: ProjectGitState = { loading: false };
 
@@ -217,7 +262,14 @@ export function createProjectGitQuery(
     clearInterval(background);
     if (!started || !isTrusted() || !enabled || !view.execute) return;
     background = setInterval(() => {
-      if (writing || fetching || !isTrusted() || document.hidden || !view.execute) return;
+      if (
+        writing ||
+        fetching ||
+        !isTrusted() ||
+        document.hidden ||
+        !view.execute
+      )
+        return;
       const remote = state.data?.upstream?.split("/")[0] || "origin";
       fetching = true;
       void view
@@ -239,75 +291,100 @@ export function createProjectGitQuery(
       enabled = value;
       schedule();
     },
-    execute: services.action &&
-        (async (action) => {
-          if (disposed || lifecycle?.isActive() === false)
-            throw new Error("Git service is disposed");
-          if (!isTrusted() && action.kind !== "init")
-            throw new Error("请先信任此项目");
-          const write =
-            !(action.kind === "reset" && !action.token) &&
-            !(action.kind === "fileChange" && !action.token) &&
-            !(action.kind === "stash" && action.step === "preview") &&
-            ![
-              "cloneStatus",
-              "assistWorkspace",
-              "worktrees",
-              "worktreeInfo",
-              "stashes",
-              "conflict",
-              "preview",
-              "previewPush",
-              "compare",
-              "remotes",
-            ].includes(action.kind);
-          if (write && writing)
-            throw new Error("当前仓库正在执行 Git 操作，请稍后重试");
-          if (write) writing = true;
-          const started = performance.now();
-          const command =
-            action.kind === "integrate"
-              ? action.mode
-              : action.kind === "resume"
-                ? action.operation + " --" + action.step
-                : action.kind;
-          const record = (ok: boolean, detail: string) => {
-            if (!disposed && listeners.size)
-              publish({
-                ...state,
-                log: [
-                  {
-                    command,
-                    ok,
-                    ms: Math.round(performance.now() - started),
-                    detail,
-                  },
-                  ...(state.log ?? []),
-                ].slice(0, 30),
-              });
-          };
-          try {
-            const result = await services.action!(project, action);
-            // 只记录操作摘要，预览补丁、文件正文和模型上下文不进入日志。
-            const summary = ["fetch","pull","push","switch","commit","resolve","resume"].includes(action.kind)
-              ? redact(result.text) : "";
-            record(true, summary || "完成");
-            return result;
-          } catch (error) {
-            const message = redact(describeUnknownError(error));
-            record(false, message);
-            // The original error may contain credentials. Keep it out of the UI error chain.
-            return Promise.reject(new Error(message));
-          } finally {
-            if (write) {
-              try {
-                await refresh();
-              } finally {
-                writing = false;
-              }
+    execute:
+      services.action &&
+      (async (action) => {
+        if (disposed || lifecycle?.isActive() === false)
+          throw new Error("Git service is disposed");
+        if (!isTrusted() && action.kind !== "init")
+          throw new Error("请先信任此项目");
+        const write =
+          !(action.kind === "delete" && !action.token) &&
+          !(action.kind === "reset" && !action.token) &&
+          !(action.kind === "fileChange" && !action.token) &&
+          !(action.kind === "stash" && action.step === "preview") &&
+          ![
+            "cloneStatus",
+            "assistWorkspace",
+            "worktrees",
+            "worktreeInfo",
+            "stashes",
+            "conflict",
+            "preview",
+            "previewPush",
+            "compare",
+            "remotes",
+          ].includes(action.kind);
+        if (write && writing)
+          throw new Error("当前仓库正在执行 Git 操作，请稍后重试");
+        if (write) writing = true;
+        const started = performance.now();
+        const command = redact(operationLabel(action));
+        const record = (
+          ok: boolean,
+          detail: string,
+          trail?: GitReply["commands"],
+        ) => {
+          const code = /^Git [^ ]+ 失败（(-?\d+)）/.exec(detail);
+          if (!disposed && listeners.size)
+            publish({
+              ...state,
+              log: [
+                ...(trail?.length
+                  ? [...trail].reverse().map((row) => ({
+                      command:
+                        row.command === command.split(" ").slice(0, 2).join(" ")
+                          ? command
+                          : redact(row.command),
+                      ok: row.exitCode === 0,
+                      ms: row.ms,
+                      exitCode: row.exitCode,
+                      detail: redact(detail + " · " + row.detail),
+                    }))
+                  : [
+                      {
+                        command,
+                        exitCode: ok ? 0 : code ? Number(code[1]) : null,
+                        ok,
+                        ms: Math.round(performance.now() - started),
+                        detail,
+                      },
+                    ]),
+                ...(state.log ?? []),
+              ].slice(0, 30),
+            });
+        };
+        try {
+          const result = await services.action!(project, action);
+          // 只记录操作摘要，预览补丁、文件正文和模型上下文不进入日志。
+          const summary = [
+            "fetch",
+            "pull",
+            "push",
+            "switch",
+            "commit",
+            "resolve",
+            "resume",
+          ].includes(action.kind)
+            ? redact(result.text)
+            : "";
+          record(true, summary || "完成", result.commands);
+          return result;
+        } catch (error) {
+          const message = redact(describeUnknownError(error));
+          record(false, message);
+          // The original error may contain credentials. Keep it out of the UI error chain.
+          return Promise.reject(new Error(message));
+        } finally {
+          if (write) {
+            try {
+              await refresh();
+            } finally {
+              writing = false;
             }
           }
-        }),
+        }
+      }),
     inlineBlame:
       !isRemoteProjectPath(project) && services.inspect
         ? async (file) => {

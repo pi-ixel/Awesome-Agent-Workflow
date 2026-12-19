@@ -142,6 +142,8 @@ pub enum Action {
     },
     Delete {
         branch: String,
+        #[serde(default)]
+        token: String,
     },
     Upstream {
         branch: String,
@@ -168,9 +170,25 @@ pub struct Selection {
     lines: Option<Vec<usize>>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CommandRecord {
+    command: String,
+    ms: u64,
+    exit_code: i32,
+    detail: String,
+}
+
+// A request-local trail, never shared between projects or concurrent reads.
+tokio::task_local! {
+    static TRAIL: std::cell::RefCell<Vec<CommandRecord>>;
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Reply {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    commands: Vec<CommandRecord>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     paths: Vec<String>,
     text: String,
@@ -228,7 +246,49 @@ fn url_ok(url: &str) -> Result<(), String> {
     Ok(())
 }
 async fn invoke(root: &Path, args: &[&str], index: Option<&Path>) -> Result<String, String> {
+    let started = std::time::Instant::now();
     let out = operation(root, args, index).await?;
+    // Only mutation verbs, never argv, hook text, commit messages or patch content.
+    if matches!(
+        args[0],
+        "push"
+            | "pull"
+            | "fetch"
+            | "commit"
+            | "reset"
+            | "switch"
+            | "rebase"
+            | "merge"
+            | "revert"
+            | "cherry-pick"
+            | "restore"
+            | "add"
+            | "init"
+            | "tag"
+            | "update-ref"
+    ) || matches!(
+        args,
+        ["branch", "-d" | "-m", ..]
+            | ["stash", "push" | "apply" | "pop" | "drop", ..]
+            | ["remote", "add" | "remove" | "set-url", ..]
+            | ["worktree", "add" | "remove", ..]
+    ) {
+        let _ = TRAIL.try_with(|trail| {
+            let mut trail = trail.borrow_mut();
+            if trail.len() < 30 {
+                trail.push(CommandRecord {
+                    command: format!("git {}", args[0]),
+                    ms: started.elapsed().as_millis() as u64,
+                    exit_code: out.code,
+                    detail: format!(
+                        "标准输出 {} 行，诊断输出 {} 行",
+                        out.text.lines().count(),
+                        out.error.lines().count()
+                    ),
+                });
+            }
+        });
+    }
     if out.code != 0 {
         let detail = out
             .error
@@ -278,9 +338,21 @@ async fn push_preview(root: &Path, remote: &str, branch: &str) -> Result<Reply, 
     } else {
         format!("{remote_oid}..{}", oid.trim())
     };
-    let text = run(root, &["log", "--format=%h %s", &range, "--"])
-        .await
-        .map_err(|_| "无法读取远程基线，请先获取远程更新")?;
+    let mut text = run(
+        root,
+        &["log", "--format=%h %s", "--name-status", &range, "--"],
+    )
+    .await
+    .map_err(|_| "无法读取远程基线，请先获取远程更新")?;
+    if !remote_oid.is_empty() && remote_oid != oid.trim() {
+        let reverse = format!("{}..{remote_oid}", oid.trim());
+        let lost = run(root, &["log", "--oneline", "--name-status", &reverse, "--"]).await?;
+        if !lost.is_empty() {
+            text.push_str(&format!(
+                "\n强推将移除以下远端独有提交及其变更（原引用 {remote_oid}）\n{lost}"
+            ));
+        }
+    }
     Ok(Reply {
         text,
         token: digest(&[&local, &oid, remote, &url, &dest, remote_oid]),
@@ -307,6 +379,16 @@ async fn lock(root: &Path) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
 }
 #[tauri::command]
 pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, String> {
+    TRAIL
+        .scope(Default::default(), async move {
+            let mut result = execute_action(project, action).await?;
+            result.commands = TRAIL.with(|trail| trail.take());
+            Ok(result)
+        })
+        .await
+}
+
+async fn execute_action(project: String, action: Action) -> Result<Reply, String> {
     if let Action::AssistWorkspace { release } = action {
         static DIRS: std::sync::LazyLock<
             std::sync::Mutex<std::collections::HashMap<String, tempfile::TempDir>>,
@@ -834,8 +916,29 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
             }
             run(&root, &["branch", "-m", &branch, &name]).await?;
         }
-        Delete { branch } => {
+        Delete { branch, token } => {
             valid(&branch)?;
+            let reference = format!("refs/heads/{branch}");
+            let tip = run(&root, &["rev-parse", "--verify", &reference]).await?;
+            let current = run(&root, &["rev-parse", "--verify", "HEAD"]).await?;
+            let expected = digest(&[&reference, &tip, &current, &head(&root).await?]);
+            if token.is_empty() {
+                let range = format!("{}..{}", current.trim(), tip.trim());
+                let log = run(&root, &["log", "--oneline", "--name-status", &range, "--"]).await?;
+                let impact = if log.is_empty() {
+                    "无独有提交"
+                } else {
+                    &log
+                };
+                return Ok(Reply {
+                    token: expected,
+                    text: format!("删除分支 {branch} · {}\n相对 HEAD 的独有提交与文件\n{impact}\n恢复时可从上述提交重新创建分支", tip.trim()),
+                    ..Reply::default()
+                });
+            }
+            if token != expected {
+                return Err("分支预览已过期，请重新核对".into());
+            }
             run(&root, &["branch", "-d", &branch]).await?;
         }
         Upstream { branch, upstream } => {

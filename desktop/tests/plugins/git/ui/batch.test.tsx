@@ -352,3 +352,33 @@ it("操作记录保留安全的成功摘要，隐藏 URL、授权头和带引号
  expect(detail).not.toMatch(/words|user:pass|abc/)
  }finally{off()}
 })
+
+it("日志显示真实退出码、脱敏命令，未确认写入不伪造状态",async()=>{
+ const action=vi.fn().mockRejectedValueOnce(new Error("Git fetch 失败（128） Authorization: Basic confidential")).mockRejectedValueOnce(new Error("结果未知"))
+ const {view}=createProjectGitQuery("D:/repo",{action,status:vi.fn().mockResolvedValue({repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}),watch:vi.fn()})
+ const off=view.subscribe(()=>{})
+ try{
+ await vi.waitFor(()=>expect(view.getSnapshot().data?.branch).toBe("main"))
+ view.authorize!()
+ const fetch=()=>view.execute!({kind:"fetch",remote:"origin",prune:true})
+ await expect(fetch()).rejects.toThrow("128")
+ expect(view.getSnapshot().log?.[0]).toMatchObject({command:"git fetch --prune origin",exitCode:128})
+ expect(JSON.stringify(view.getSnapshot().log)).not.toContain("confidential")
+ await expect(fetch()).rejects.toThrow("结果未知")
+ expect(view.getSnapshot().log?.[0]?.exitCode).toBeNull()
+ }finally{off()}
+})
+
+it("保留原生命令退出码和耗时，过滤诊断信息",async()=>{
+ const action=vi.fn().mockResolvedValue({text:"Git 操作完成",token:"",remoteOid:"",head:"",commands:[{command:"git push",ms:124,exitCode:0,detail:"诊断输出 1 行 Authorization: Basic private"}]})
+ const {view}=createProjectGitQuery("D:/repo",{action,status:vi.fn().mockResolvedValue({repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}),watch:vi.fn()})
+ const off=view.subscribe(()=>{})
+ try{
+ await vi.waitFor(()=>expect(view.getSnapshot().data?.branch).toBe("main"))
+ view.authorize!()
+ await view.execute!({kind:"push",remote:"origin",branch:"main",force:false,token:"hidden"})
+ expect(view.getSnapshot().log?.[0]).toMatchObject({ms:124,exitCode:0})
+ expect(view.getSnapshot().log?.[0]?.detail).toContain("诊断输出")
+ expect(JSON.stringify(view.getSnapshot().log)).not.toMatch(/private|hidden/)
+ }finally{off()}
+})

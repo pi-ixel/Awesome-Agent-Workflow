@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../shared/ui/controls.tsx";
 import { Callout } from "../../../shared/ui/Callout.tsx";
 /**
  * Toast 宿主：右下角浮层栈（避开底部居中的输入区），每条自带定时退场。
@@ -89,6 +90,20 @@ function ToastEntry({
       role="status"
       tone={item.variant === "info" ? "neutral" : item.variant}
       title={item.message}
+      details={item.details}
+      actions={
+        item.action && (
+          <ActionButton
+            tone="secondary"
+            onClick={() => {
+              dismiss(item.id);
+              item.action?.run();
+            }}
+          >
+            {item.action.label}
+          </ActionButton>
+        )
+      }
       onDismiss={() => dismiss(item.id)}
       className="toast-in pointer-events-auto max-w-[min(100%,24rem)] shadow-floating"
     />

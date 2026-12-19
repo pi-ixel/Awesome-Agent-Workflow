@@ -48,19 +48,37 @@ describe("ToastHost", () => {
   });
 
   it("键盘阅读时暂停退场，离开后恢复剩余时间", () => {
-    render(<><button>消息输入</button><ToastHost /></>, { wrapper: fixture.Wrapper });
+    render(
+      <>
+        <button>消息输入</button>
+        <ToastHost />
+      </>,
+      { wrapper: fixture.Wrapper },
+    );
     act(() => {
       fixture.workbench.showToast({ message: "等待阅读", durationMs: 3000 });
       vi.advanceTimersByTime(0);
     });
-    act(() => { vi.advanceTimersByTime(1000); });
-    act(() => { screen.getByRole("button", { name: "关闭提示" }).focus(); });
-    act(() => { vi.advanceTimersByTime(5000); });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    act(() => {
+      screen.getByRole("button", { name: "关闭提示" }).focus();
+    });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
     expect(screen.getByText("等待阅读")).toBeVisible();
-    act(() => { screen.getByRole("button", { name: "消息输入" }).focus(); });
-    act(() => { vi.advanceTimersByTime(1999); });
+    act(() => {
+      screen.getByRole("button", { name: "消息输入" }).focus();
+    });
+    act(() => {
+      vi.advanceTimersByTime(1999);
+    });
     expect(screen.getByText("等待阅读")).toBeVisible();
-    act(() => { vi.advanceTimersByTime(1); });
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
     expect(screen.queryByText("等待阅读")).not.toBeInTheDocument();
   });
 
@@ -73,4 +91,23 @@ describe("ToastHost", () => {
     expect(screen.queryByText("第一")).not.toBeInTheDocument();
     expect(screen.getByText("第二")).toBeInTheDocument();
   });
+});
+
+it("错误详情与显式恢复入口共存，展示时不自动重试", () => {
+  const run = vi.fn();
+  render(<ToastHost />, { wrapper: fixture.Wrapper });
+  act(() =>
+    fixture.workbench.showToast({
+      message: "获取失败",
+      variant: "danger",
+      details: "Git fetch 失败（128）",
+      action: { label: "重试获取", run },
+    }),
+  );
+  fireEvent.click(screen.getByText("详情"));
+  expect(screen.getByText("Git fetch 失败（128）")).toBeInTheDocument();
+  expect(run).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("重试获取"));
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("获取失败")).toBeNull();
 });

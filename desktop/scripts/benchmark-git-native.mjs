@@ -153,6 +153,37 @@ try {
   await git("-C", root, "worktree", "add", "-b", "other", tree);
   await git("clone", root, extra);
   await page.waitForLoadState("domcontentloaded");
+  if (process.env.AAW_GIT_CHECK_DELETE === "1") {
+    await git("-C", root, "branch", "to-review");
+    const check = () =>
+      page.evaluate(
+        (project) =>
+          globalThis.__TAURI_INTERNALS__.invoke("panel_git_action", {
+            project,
+            action: { kind: "delete", branch: "to-review" },
+          }),
+        root,
+      );
+    const preview = await check();
+    assert.ok(
+      preview.token && preview.text.includes("to-review"),
+      "删除必须先返回影响预览",
+    );
+    await git("-C", root, "rev-parse", "--verify", "refs/heads/to-review");
+    await page.evaluate(
+      ({ project, token }) =>
+        globalThis.__TAURI_INTERNALS__.invoke("panel_git_action", {
+          project,
+          action: { kind: "delete", branch: "to-review", token },
+        }),
+      { project: root, token: preview.token },
+    );
+    assert.equal(
+      (await git("-C", root, "branch", "--list", "to-review")).stdout,
+      "",
+    );
+    console.log("PASS native delete preview and confirmation");
+  }
   await delay(25000);
   const before = await sampleTree();
   const t = Date.now();

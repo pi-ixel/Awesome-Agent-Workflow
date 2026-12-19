@@ -1,3 +1,4 @@
+import { GitActions } from "../../src/plugins/git/ui/GitActions.tsx";
 import { GitEntry } from "../../src/plugins/git/ui/GitEntry.tsx";
 import { useState } from "react";
 import { GitReviewDiff } from "../../src/plugins/git/ui/GitReviewDiff.tsx";
@@ -78,6 +79,24 @@ export function GitNavigationFixture({
   unified?: boolean;
 }) {
   const [visible, show] = useState(false);
+  if (new URLSearchParams(location.search).has("git-impact"))
+    return (
+      <GitActions
+        query={{
+          ...query,
+          isTrusted: () => true,
+          execute: () => Promise.resolve({
+            text: "独有提交与文件 " + "src/long-file.ts ".repeat(200),
+            head: "main",
+            remoteOid: "",
+            token: "checked",
+          }),
+        }}
+        project={project}
+        data={snapshot}
+        busy={() => false}
+      />
+    );
   if (new URLSearchParams(location.search).has("git-cache"))
     return (
       <>

@@ -140,7 +140,11 @@ export function GitActions({
   project: string;
   data: GitSnapshot;
   busy?: (path: string) => boolean;
-  notify?: (message: string, error: boolean) => void;
+  notify?: (
+    message: string,
+    error: boolean,
+    recovery?: { label: string; run: () => void },
+  ) => void;
   request?: GitReviewReveal;
   stashTab?: boolean;
   command?: HistoryCommand;
@@ -164,8 +168,20 @@ export function GitActions({
   const [seen, setSeen] = useState<number>();
   const [expanded, expand] = useState(false);
   const [pending, setPending] = useState(false);
+  const stopping = useRef(false);
+  const [progress, setProgress] = useState("");
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [pending]);
   const [retryFetch, setRetryFetch] =
     useState<Extract<GitAction, { kind: "fetch" }>>();
+  const generation = useRef(0);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const authButton = useRef<HTMLButtonElement>(null);
+  const conflictButton = useRef<HTMLButtonElement>(null);
   const [error, fail] = useState("");
   const [info, show] = useState("");
   const [preview, setPreview] = useState<GitReply>();
@@ -268,6 +284,7 @@ export function GitActions({
   }, []);
   const execute = query.execute;
   function reset() {
+    generation.current++;
     fail("");
     show("");
     setBlocked(false);
@@ -398,6 +415,10 @@ export function GitActions({
       fail("当前目录有运行中的会话或状态不可用，请稍后重试。");
       return;
     }
+    const requestId = ++generation.current;
+    stopping.current = false;
+    setSeconds(0);
+    setProgress(nextPush ? "提交并推送 · 1/2 正在提交" : "正在执行 Git 操作…");
     setPending(true);
     setRetryFetch(undefined);
     fail("");
@@ -405,6 +426,34 @@ export function GitActions({
     try {
       const result = await execute(action);
       if (!alive.current) return;
+      if (stopping.current) {
+        const readOnly =
+          ["compare", "preview", "previewPush", "remotes"].includes(
+            action.kind,
+          ) ||
+          ("token" in action && !action.token) ||
+          (action.kind === "stash" && action.step === "preview");
+        if (action.kind === "commit") {
+          setMessage("");
+          setGenerated(undefined);
+          setSelected([]);
+          setAmend(false);
+        }
+        reset();
+        const note = readOnly
+          ? "已取消预览"
+          : (result.text || "当前操作已完成") +
+            " · 已停止后续操作，已完成的修改保留";
+        show(note);
+        notify?.(note, false);
+        return;
+      }
+      if (action.kind === "delete" && !action.token) {
+        if (!result.token) throw new Error("未获取分支预览，请重新核对");
+        setPreview(result);
+        setConfirm({ ...action, token: result.token });
+        return;
+      }
       if (
         (action.kind === "reset" && !action.token) ||
         action.kind === "preview" ||
@@ -441,9 +490,33 @@ export function GitActions({
     } catch (e) {
       const reason = describeUnknownError(e);
       fail(reason);
-      notify?.(reason, true);
-      if (action.kind === "fetch" && !reason.includes("结果未知"))
-        setRetryFetch(action);
+      const retryable = action.kind === "fetch" && !reason.includes("结果未知");
+      const recovery =
+        conflicts.length && op !== "conflicts"
+          ? { label: "前往解决冲突", button: conflictButton }
+          : !ssh &&
+              op !== "remote" &&
+              /authentication|permission denied|publickey|credential|认证|凭据/i.test(
+                reason,
+              )
+            ? { label: "检查远程配置", button: authButton }
+            : retryable
+              ? { label: "重试获取", button: retryButton }
+              : undefined;
+      notify?.(
+        reason,
+        true,
+        recovery
+          ? {
+              label: recovery.label,
+              run: () => {
+                if (requestId === generation.current)
+                  recovery.button.current?.click();
+              },
+            }
+          : undefined,
+      );
+      if (retryable) setRetryFetch(action);
       setBlocked(
         action.kind === "switch" &&
           action.carry === "safe" &&
@@ -464,7 +537,9 @@ export function GitActions({
       <ActionButton
         tone={danger ? "danger" : "secondary"}
         disabled={pending || disabled}
-        onClick={() => (danger ? setConfirm(a) : void run(a))}
+        onClick={() =>
+          danger && a.kind !== "delete" ? setConfirm(a) : void run(a)
+        }
       >
         {title}
       </ActionButton>
@@ -589,6 +664,11 @@ export function GitActions({
             "确认修改仓库"
           )}
         </div>
+        {["delete", "reset", "push"].includes(confirm.kind) && preview && (
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all">
+            {preview.text}
+          </pre>
+        )}
         <div className="flex gap-2">
           <ActionButton tone="secondary" onClick={() => setConfirm(undefined)}>
             返回
@@ -1578,13 +1658,30 @@ export function GitActions({
       <fieldset disabled={pending} className="min-w-0 space-y-2">
         {body}
       </fieldset>
-      {pending && <p role="status">正在执行 Git 操作…</p>}
+      {pending && (
+        <div className="flex items-center gap-2">
+          <p role="status" className="min-w-0 flex-1">
+            {progress} · {seconds} s
+          </p>
+          <ActionButton
+            tone="secondary"
+            disabled={stopping.current}
+            onClick={() => {
+              stopping.current = true;
+              setProgress("等待当前 Git 操作到达安全点，随后核对状态");
+            }}
+          >
+            取消操作
+          </ActionButton>
+        </div>
+      )}
       {error && (
         <div className="flex flex-wrap items-center gap-2">
           {retryFetch && retryFetch.remote === remote && (
             <ActionButton
               tone="secondary"
               disabled={pending}
+              ref={retryButton}
               onClick={() => void run(retryFetch)}
             >
               重试获取
@@ -1598,14 +1695,22 @@ export function GitActions({
                 请检查{ssh ? "远端" : "本机"} Git 凭据助手或 SSH 密钥。
               </span>
               {!ssh && op !== "remote" && (
-                <ActionButton tone="secondary" onClick={() => start("remote")}>
+                <ActionButton
+                  ref={authButton}
+                  tone="secondary"
+                  onClick={() => start("remote")}
+                >
                   检查远程配置
                 </ActionButton>
               )}
             </>
           )}
           {!!conflicts.length && op !== "conflicts" && (
-            <ActionButton tone="secondary" onClick={() => start("conflicts")}>
+            <ActionButton
+              ref={conflictButton}
+              tone="secondary"
+              onClick={() => start("conflicts")}
+            >
               前往解决冲突
             </ActionButton>
           )}

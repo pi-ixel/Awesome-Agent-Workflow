@@ -55,7 +55,7 @@ export function gitPanels(
     readonly annotationEditor?: ProjectAnnotationEditor;
   }>,
   requests?: ReadonlySnapshot<Readonly<Record<string, GitReviewReveal>>>,
-  notify?: (message:string,error:boolean)=>void,
+  notify?: (message:string,error:boolean,recovery?:{label:string;run:()=>void})=>void,
 ): readonly WorkbenchContributions["panels"][] {
   const reveal = createGitRevealCursor();
   return [
@@ -241,6 +241,6 @@ export function apply(ctx: Context): void {
     });
     return () => binding.dispose();
   }, "git:workspace-activity");
-  for (const panel of gitPanels(git, activity, review.requests,(message,error)=>workbench.showToast({message,variant:error?"danger":"ok"})))
+  for (const panel of gitPanels(git, activity, review.requests,(message,error,action)=>workbench.showToast(error?{message:message.includes("结果未知")?"Git 操作结果待核对":"Git 操作失败",variant:"danger",details:message,action,durationMs:8000}:{message,variant:"ok"})))
     ctx.effect(() => workbench.register("panels", panel));
 }

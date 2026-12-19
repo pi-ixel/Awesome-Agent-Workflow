@@ -2,12 +2,16 @@ import type { FeedbackMessage } from "../../../shared/ui/feedback.ts";
 
 type ToastVariant = NonNullable<FeedbackMessage["variant"]>;
 
-export interface ToastInput extends FeedbackMessage {
+interface ToastOptions {
+  readonly details?: string;
+  readonly action?: { readonly label: string; readonly run: () => void };
+}
+export interface ToastInput extends FeedbackMessage, ToastOptions {
   /** Zero keeps the toast visible until dismissed. */
   readonly durationMs?: number;
 }
 
-export interface ToastItem {
+export interface ToastItem extends ToastOptions {
   readonly id: number;
   readonly message: string;
   readonly variant: ToastVariant;

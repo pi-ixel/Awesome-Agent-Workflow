@@ -13,6 +13,7 @@ afterEach(cleanup);
 function setup(
   assist?: (prompt: string, signal: AbortSignal) => Promise<string>,
   multi=false,
+  notify?: (message:string,error:boolean,action?:{label:string;run:()=>void})=>void,
 ) {
   const execute = vi.fn((a: GitAction) =>
     Promise.resolve({
@@ -32,6 +33,7 @@ function setup(
   };
   render(
     <GitActions
+      notify={notify}
       assist={assist}
       query={query}
       project="D:/repo"
@@ -577,4 +579,62 @@ it("获取认证失败后可检查远程配置，只有显式重试才会再次�
  expect(attempts()).toHaveLength(1)
  fireEvent.click(screen.getByText("重试获取"))
  await waitFor(()=>expect(attempts()).toHaveLength(2))
+})
+
+it("删除分支先显示影响，再用预览令牌确认", async()=>{
+ const {execute}=recovery()
+ fireEvent.click(screen.getByText("分支管理"))
+ fireEvent.change(screen.getByLabelText("目标分支"),{target:{value:"topic"}})
+ fireEvent.click(screen.getByText("删除"))
+ await screen.findByText("preview")
+ expect(execute).toHaveBeenCalledTimes(1)
+ fireEvent.click(screen.getByText("确认执行"))
+ await waitFor(()=>expect(execute).toHaveBeenLastCalledWith({kind:"delete",branch:"topic",token:"verified"}))
+})
+
+it("提交中取消在安全点停止，不进入推送也不回滚提交",async()=>{
+ const execute=setup()
+ for(const name of ["提交","信任此项目并继续","M · a.ts"])fireEvent.click(screen.getByText(name))
+ fireEvent.change(screen.getByLabelText("提交信息"),{target:{value:"keep"}})
+ fireEvent.click(screen.getByText("预览所选变更"))
+ await screen.findByText("+new")
+ let done!:()=>void
+ execute.mockImplementationOnce(()=>new Promise(resolve=>{done=()=>resolve({text:"本地已提交",head:"abc",remoteOid:"",token:""})}))
+ fireEvent.click(screen.getByText("提交并推送"))
+ fireEvent.click(screen.getByText("取消操作"))
+ expect(screen.getByRole("status").textContent).toContain("安全点")
+ done()
+ await screen.findByText(/本地已提交/)
+ expect(screen.queryByText("预览推送")).toBeNull()
+ expect(execute.mock.calls.map(([a])=>a.kind)).toEqual(["preview","commit"])
+})
+
+it("获取错误详情可从通知重试，已关闭面板的旧通知不会发起请求",async()=>{
+ const notify=vi.fn()
+ const execute=setup(undefined,false,notify)
+ for(const name of ["获取","信任此项目并继续"])fireEvent.click(screen.getByText(name))
+ await screen.findByText("获取远程更新")
+ execute.mockRejectedValueOnce(new Error("network failed"))
+ fireEvent.click(screen.getByText("获取远程更新"))
+ await screen.findByText("重试获取")
+ const action=notify.mock.calls[0]![2] as {label:string;run:()=>void}
+ expect(action?.label).toBe("重试获取")
+ fireEvent.click(screen.getByText("关闭"))
+ action.run()
+ expect(execute.mock.calls.filter(([a])=>a.kind==="fetch")).toHaveLength(1)
+})
+
+it("同一错误出现两次时，旧错误详情的重试不能触发新请求",async()=>{
+ const notify=vi.fn()
+ const execute=setup(undefined,false,notify)
+ for(const name of ["获取","信任此项目并继续"])fireEvent.click(screen.getByText(name))
+ await screen.findByText("获取远程更新")
+ for(let i=0;i<2;i++){
+ execute.mockRejectedValueOnce(new Error("network failed"))
+ fireEvent.click(screen.getByText("获取远程更新"))
+ await screen.findByText("重试获取")
+ }
+ const retry=notify.mock.calls[0]![2] as {run:()=>void}
+ retry.run()
+ expect(execute.mock.calls.filter(([a])=>a.kind==="fetch")).toHaveLength(2)
 })
