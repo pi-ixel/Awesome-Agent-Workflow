@@ -549,6 +549,7 @@ export function FilePreview({
           if (current && request === generation) {
             const message = describeUnknownError(error);
             documents.editor.fail(path, message);
+            if (nonce !== null) documents.clearAnnotation(nonce);
             setResult({ path, error: message });
           }
         });

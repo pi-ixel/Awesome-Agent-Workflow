@@ -18,6 +18,18 @@ export function apply(ctx: Context): void {
     status: (project) => git.status(project),
     diff: (project, change) => git.diff(project, change),
     query: git.query,
+    cloneLocations: {
+      async heads(parent,url){
+        if(!ctx.host.git.action)throw new Error("无法读取远程分支")
+        const reply=await ctx.host.git.action(parent,{kind:"cloneBranches",url})
+        return reply.text.split(/\r?\n/).filter(Boolean)
+      },
+      host(parent){
+        try{return ctx.host.git.cloneHost?.(parent)}catch{return undefined}
+      },
+      recall: host=>ctx.host.storage.getItem("git.clone.parent."+host)??"",
+      remember: (host,parent)=>ctx.host.storage.setItem("git.clone.parent."+host,parent),
+    },
     cloneRepository: ctx.host.git.action
       ? async (parent, url, name, branch, signal, progress) => {
           const job = crypto.randomUUID();

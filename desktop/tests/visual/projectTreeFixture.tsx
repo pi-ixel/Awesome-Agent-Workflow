@@ -280,6 +280,17 @@ export function renderProjectTree(
   } as unknown as ProjectService;
   const binding = {
     project,
+    ...(new URLSearchParams(location.search).has("clone") && {
+      gitReview: createStore(() => ({
+        cloneRepository: () => Promise.reject(new Error("预览环境不写入仓库")),
+        cloneLocations: {
+          recall: () => "D:\\program",
+          remember: () => {},
+          host: () => undefined,
+          heads: () => Promise.resolve(["main", "develop", "feature/command-menu", "fix/session-sync", "release/0.1.115"]),
+        },
+      })),
+    }),
     sidebar: sidebar.snapshot,
     isActive: () => true,
     navigation: {

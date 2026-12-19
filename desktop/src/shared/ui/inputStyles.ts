@@ -1,6 +1,8 @@
 export const fieldSurfaceClass =
   "min-w-0 rounded-control border border-line-strong bg-base text-ink placeholder:text-ink-ghost outline-none read-only:focus-visible:bg-surface-hover aria-invalid:border-danger-ink disabled:opacity-50";
 
+export const dialogInputClass = `${fieldSurfaceClass} min-h-[34px] w-full px-2.5 text-ui-base`;
+
 export const settingsInputClass = `${fieldSurfaceClass} min-h-8 w-full px-2.5 text-ui-base`;
 
 export const settingsNumberInputClass = `${settingsInputClass} max-w-20 text-center tabular-nums`;

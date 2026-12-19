@@ -5,6 +5,7 @@ const styles = new Set([
   "fieldSurfaceClass",
   "embeddedFieldClass",
   "composerFieldClass",
+  "dialogInputClass",
   "settingsInputClass",
   "settingsNumberInputClass",
   "settingsTextareaClass",

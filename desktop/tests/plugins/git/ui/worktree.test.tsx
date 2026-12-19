@@ -31,7 +31,7 @@ it("远端工作树使用注册后的项目打开，不传本地绝对路径", a
       })}
     />,
   );
-  fireEvent.click(screen.getByText("工作树"));
+  fireEvent.click(screen.getByRole("button",{name:"工作树"}));
   const topic = await screen.findByText("topic · /repo/topic");
   expect(screen.getByLabelText(/初始化脚本/)).toBeTruthy();
   expect(screen.getByText(/当前主机/)).toBeTruthy();
@@ -161,7 +161,7 @@ it("管理关联会话并按需统计大小，确认时复查活动", async () =
       }}
     />,
   );
-  fireEvent.click(screen.getByText("工作树"));
+  fireEvent.click(screen.getByRole("button",{name:"工作树"}));
   await screen.findByText(/编译任务/);
   expect(execute).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getAllByText("统计大小")[1]!);
@@ -222,7 +222,7 @@ it("创建工作树后展示脚本内容，必须本次授权才能执行并打�
     invalidate: () => {},
   });
   render(<WorktreePicker query={query} open={open} />);
-  fireEvent.click(screen.getByText("工作树"));
+  fireEvent.click(screen.getByRole("button",{name:"工作树"}));
   fireEvent.change(await screen.findByLabelText("新分支"), {
     target: { value: "topic" },
   });

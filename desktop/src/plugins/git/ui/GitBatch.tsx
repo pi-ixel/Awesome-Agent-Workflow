@@ -1,4 +1,4 @@
-import { settingsInputClass } from "../../../shared/ui/inputStyles.ts";
+import { dialogInputClass } from "../../../shared/ui/inputStyles.ts";
 import { type ReactNode, useState, useRef, useEffect } from "react";
 import { ActionButton, Checkbox } from "../../../shared/ui/controls.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
@@ -173,9 +173,9 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
         </ActionButton>
       )}
       {rows && (
-        <ModalShell label="批量 Git 操作" size="default" onDismiss={close}>
-          <div className="flex flex-col gap-3 p-4 text-ui-sm">
-            <h2>批量 Git 操作</h2>
+        <ModalShell label="批量 Git 操作" size="dialog" onDismiss={close}>
+          <div className="flex flex-col gap-3 p-5 text-ui-sm">
+            <h2 className="text-ui-lg font-semibold">批量 Git 操作</h2>
             {Object.keys(results).length > 0 && (
               <span role="status">
                 已处理{" "}
@@ -220,14 +220,14 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
                 </div>
               );
             })}
-            <div className="flex flex-wrap justify-end gap-2">
-              <ActionButton tone="secondary" onClick={close}>
+            <div className="flex flex-wrap items-end justify-end gap-2">
+              <ActionButton size="dialog" tone="secondary" onClick={close}>
                 {pending ? "取消后续操作" : "关闭"}
               </ActionButton>
-              <label>
+              <label className="grid min-w-0 gap-1.5">
                 目标分支
                 <input
-                  className={settingsInputClass}
+                  className={dialogInputClass}
                   disabled={pending}
                   value={branch}
                   onChange={(e) => {
@@ -237,7 +237,7 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
                 />
               </label>
               {confirm ? (
-                <ActionButton
+                <ActionButton size="dialog"
                   tone="primary"
                   onClick={() => void run(selected, confirm)}
                 >
@@ -246,21 +246,21 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
                 </ActionButton>
               ) : (
                 <>
-                  <ActionButton
+                  <ActionButton size="dialog"
                     tone="secondary"
                     disabled={pending || !selected.length || !branch.trim()}
                     onClick={() => plan("切换分支")}
                   >
                     切换分支
                   </ActionButton>
-                  <ActionButton
+                  <ActionButton size="dialog"
                     tone="secondary"
                     disabled={pending || !selected.length}
                     onClick={() => plan("Pull")}
                   >
                     Pull
                   </ActionButton>
-                  <ActionButton
+                  <ActionButton size="dialog"
                     tone="secondary"
                     disabled={pending || !selected.length}
                     onClick={() => void run(selected, "预览")}
@@ -268,7 +268,7 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
                     预览 Push
                   </ActionButton>
                   {failed.length > 0 && (
-                    <ActionButton
+                    <ActionButton size="dialog"
                       tone="secondary"
                       disabled={pending}
                       onClick={() =>
@@ -278,7 +278,7 @@ export function GitBatch({ paths, query, busy, trigger }: Props) {
                       重试失败项
                     </ActionButton>
                   )}
-                  <ActionButton
+                  <ActionButton size="dialog"
                     tone="primary"
                     disabled={pending || !selected.length}
                     onClick={() => void run(selected)}

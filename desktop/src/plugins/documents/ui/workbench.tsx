@@ -1,3 +1,4 @@
+import {useNavigationOnce} from "../../../shared/state/navigationOnce.ts";
 import type { Context } from "cordis";
 import { useCallback, useEffect, useSyncExternalStore, type ComponentProps } from "react";
 import { createStore, useStore } from "zustand";
@@ -176,26 +177,23 @@ export function documentPanels(
         order: -10,
       },
       key: ({ project }) => project,
-      View: ({ project, openPath, tab }) => (
-        <WorkbenchFileTree
-          documents={documents}
-          revealDirectory={typeof tab?.data?.directory === "string" ? tab : undefined}
-          root={project}
-          onOpen={(entry) => openPath(entry.path)}
-        />
-      ),
+      View: function FilesPanel({project,openPath,tab}){
+        const reveal=useNavigationOnce(typeof tab?.data?.directory==="string"?tab.data:undefined)
+        return <WorkbenchFileTree documents={documents} revealDirectory={reveal?tab:undefined} root={project} onOpen={entry=>openPath(entry.path)}/>
+      },
     },
     {
       id: "file",
       present: presentDocumentTab,
       key: ({ tab }) => `${tab?.id ?? "file"}:${readDocumentTab(tab, "file")?.line ?? 0}`,
-      View: ({ project, tab, openPath }) => {
+      View: function FilePanel({ project, tab, openPath }) {
         const entry = readDocumentTab(tab, "file");
+        const reveal=useNavigationOnce(entry?.line?tab?.data:undefined)
         return entry && (
           <WorkbenchFilePreview
             documents={documents}
             path={entry.path}
-            line={entry.line}
+            line={reveal?entry.line:undefined}
             project={project}
             onOpen={openPath}
           />
@@ -229,9 +227,9 @@ export function apply(ctx: Context): void {
   let active = true;
   const isActive = () => active && documents.isActive() && workbench.navigationGuard.isActive();
   const navigation: DocumentNavigation = {
-    openFileTree(project) {
+    openFileTree(project, onOpened) {
       if (!isActive()) return;
-      workbench.panels.getState().openTab(project, { id: fileTreeId, kind: fileTreeId }, isActive);
+      workbench.panels.getState().openTab(project, { id: fileTreeId, kind: fileTreeId }, isActive, onOpened);
     },
     openPath: (project, path, line, isCurrent) =>
       isActive()
@@ -239,6 +237,13 @@ export function apply(ctx: Context): void {
         : Promise.resolve(false),
   };
   ctx.provide("documentsUi", navigation);
+  // 请求可能仍在等待读文件，不能只依靠高亮组件卸载时清理。
+  ctx.effect(() => workbench.panels.subscribe(({projects}) => {
+    const request = documents.annotationNavigation.getState();
+    if (!request) return;
+    const panel = projects[pathKey(request.annotation.project)];
+    if (!panel?.open || panel.active !== fileTreeId) documents.clearAnnotation(request.nonce);
+  }), "documents:annotation-navigation");
   ctx.effect(() => () => { active = false; }, "documents:workbench-navigation");
   const gitStatus = createStore<GitTools>(() => ({}));
   const projectView = createStore<DocumentProjectView>(() => ({}));

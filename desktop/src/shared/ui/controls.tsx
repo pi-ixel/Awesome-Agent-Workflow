@@ -70,7 +70,7 @@ const actionTones = {
 };
 type ActionButtonProps = Omit<ComponentPropsWithoutRef<"button">, "dangerouslySetInnerHTML"> & {
   readonly tone: keyof typeof actionTones;
-  readonly size?: "compact";
+  readonly size?: "compact" | "dialog" | "field";
   readonly leadingIcon?: ReactNode;
   readonly trailingIcon?: ReactNode;
   readonly labelOverflow?: "truncate" | "wrap";
@@ -82,13 +82,18 @@ export const ActionButton = forwardRef<HTMLButtonElement, ActionButtonProps>(fun
   { tone, size, className = "", type = "button", children, leadingIcon, trailingIcon, labelOverflow, align, contentLayout, ...props },
   ref,
 ) {
+  const dimensions = size === "field"
+    ? "min-h-[34px] w-full min-w-0 px-2.5 text-ui-base aria-expanded:bg-surface-hover aria-expanded:border-focus-ring"
+    : size === "dialog"
+      ? "min-h-[30px] px-[17px] text-ui-caption whitespace-nowrap"
+      : size === "compact" ? btnSize : "";
   const standard = contentLayout !== "custom";
   return (
     <button
       {...props}
       ref={ref}
       type={type}
-      className={`${actionTones[tone]} ${size === "compact" ? btnSize : ""} ${className}`}
+      className={`${actionTones[tone]} ${dimensions} ${className}`}
       data-action-button={standard ? size ?? "regular" : undefined}
       data-action-align={align}
     >

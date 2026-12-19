@@ -1,9 +1,10 @@
 import { pathKey, projectFolderPath } from "../../../shared/panelPaths.ts";
-import { settingsInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
+import { dialogInputClass } from "../../../shared/ui/SettingsPageParts.tsx";
 import { useEffect, useState, useEffectEvent } from "react";
 import type { ProjectGitQuery } from "../types.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
-import { GitBranchIcon } from "../../../shared/ui/icons.tsx";
+import { IconButton } from "../../../shared/ui/IconButton.tsx";
+import { ForkArrowIcon,GitBranchIcon } from "../../../shared/ui/icons.tsx";
 import { ActionButton } from "../../../shared/ui/controls.tsx";
 
 export function WorktreePicker({
@@ -190,14 +191,12 @@ export function WorktreePicker({
           )}
         </div>
       ) : (
-        <ActionButton
-          size="compact"
-          tone="ghost"
+        <IconButton aria-label="工作树" data-hint="工作树" aria-expanded={!!active}
+          className={"absolute right-2 top-2 focus-visible:opacity-100 group-hover/project:opacity-100 group-focus-within/project:opacity-100 [@media(hover:none)]:opacity-100 "+(active?"":"opacity-0")}
           disabled={pending}
-          onClick={() => (active ? setActive(undefined) : void load(query()))}
-        >
-          工作树
-        </ActionButton>
+          onClick={() => (active ? setActive(undefined) : void load(query()))}>
+          <ForkArrowIcon className="ui-icon-16"/>
+        </IconButton>
       )}
       {pending && <span role="status">正在处理工作树…</span>}
       {active && !pending && (
@@ -210,13 +209,13 @@ export function WorktreePicker({
               {setup.token && (
                 <pre className="max-h-48 overflow-auto">{setup.text}</pre>
               )}
-              <ActionButton
+              <ActionButton size="dialog"
                 tone="secondary"
                 onClick={() => void openTree(setup.path)}
               >
                 跳过并打开
               </ActionButton>
-              <ActionButton
+              <ActionButton size="dialog"
                 tone="primary"
                 onClick={() => void initialize(setup.path, setup.token)}
               >
@@ -322,13 +321,13 @@ export function WorktreePicker({
                           <p className="break-all">
                             将删除目录 {path}，保留分支和会话记录。
                           </p>
-                          <ActionButton
+                          <ActionButton size="dialog"
                             tone="secondary"
                             onClick={() => ask("")}
                           >
                             取消
                           </ActionButton>
-                          <ActionButton
+                          <ActionButton size="dialog"
                             tone="danger"
                             onClick={() => void remove(path)}
                           >
@@ -352,33 +351,33 @@ export function WorktreePicker({
           )}
           {(!embedded || creating) && !setup && active.execute && (
             <>
-              <label>
+              <label className="grid min-w-0 gap-1.5">
                 初始化脚本（可选）
                 <input
-                  className={settingsInputClass}
+                  className={dialogInputClass}
                   value={script}
                   placeholder="工作树内的相对路径，如 scripts/setup.sh"
                   onChange={(e) => setScript(e.target.value)}
                 />
               </label>
-              <label>
+              <label className="grid min-w-0 gap-1.5">
                 新分支
                 <input
-                  className={settingsInputClass}
+                  className={dialogInputClass}
                   value={branch}
                   onChange={(e) => setBranch(e.target.value)}
                 />
               </label>
-              <label>
+              <label className="grid min-w-0 gap-1.5">
                 工作树根目录
                 <input
-                  className={settingsInputClass}
+                  className={dialogInputClass}
                   placeholder="默认使用 AAW 工作树目录"
                   value={root}
                   onChange={(e) => setRoot(e.target.value)}
                 />
               </label>
-              <ActionButton
+              <ActionButton size="dialog"
                 tone="primary"
                 disabled={!branch.trim()}
                 onClick={() => void create()}

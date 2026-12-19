@@ -425,6 +425,8 @@ it("SSH 克隆只在成功后登记远端目录，同名目录不能覆盖", asy
     "url." + dir.replaceAll("\\", "/") + ".insteadOf",
     "ssh://git@example.org/repo",
   );
+  expect((await act({kind:"cloneBranches",url:"ssh://git@example.org/repo"})).text).toBe("main")
+  await expect(act({kind:"cloneBranches",url:"--upload-pack=bad"})).rejects.toThrow()
   const clone = () =>
     act({
       kind: "cloneRepo",

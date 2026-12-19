@@ -11,10 +11,11 @@ function validLegacyPath(fields: Readonly<Record<string, unknown>>): boolean {
 
 export const documentPanelCompatibility: PanelLayoutCompatibility = {
   tabs: [
-    { kind: "files", singleton: true },
+    { kind: "files", singleton: true, transient:["root","directory"] },
     { kind: "directory", validate: validLegacyPath },
     {
       kind: "file",
+      transient:["line"],
       validate: (fields) => validLegacyPath(fields) && (
         fields.line === undefined ||
         (typeof fields.line === "number" && Number.isFinite(fields.line) && fields.line > 0)

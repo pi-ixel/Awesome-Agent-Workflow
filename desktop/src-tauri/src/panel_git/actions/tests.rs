@@ -1272,3 +1272,21 @@ async fn branch_removal_requires_current_impact() {
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn remote_heads_are_read_only_and_only_return_branches() {
+    let tmp = repo().await;
+    run(tmp.path(), &["tag", "not-a-branch"]).await.unwrap();
+    run(tmp.path(), &["branch", "feature/test"]).await.unwrap();
+    let names = remote_heads(tmp.path(), ".").await.unwrap();
+    assert_eq!(names, "feature/test\nmain");
+    assert!(act(tmp.path(), CloneBranches { url: "-bad".into() }).await.is_err());
+    assert!(run(tmp.path(), &["status", "--porcelain"]).await.unwrap().is_empty());
+}
+#[test]
+fn pull_options_only_allow_compatible_flags() {
+    assert_eq!(pull_flags("ff-only", false, true).unwrap(), ["--no-edit","--ff-only","--no-verify"]);
+    assert!(pull_flags("rebase", true, false).is_err());
+    assert!(pull_flags("--force", false, false).is_err());
+    assert!(pull_flags("squash", true, false).unwrap().contains(&"--squash"));
+}

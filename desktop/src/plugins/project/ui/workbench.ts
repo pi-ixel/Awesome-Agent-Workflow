@@ -44,6 +44,7 @@ export function apply(ctx: Context): void {
   const greetingProfile = createStore(() => ({ name: "" }));
   const gitReview = createStore<{
     query?: GitService["query"];
+    cloneLocations?: GitService["cloneLocations"];
     cloneRepository?: GitService["cloneRepository"];
     open?: GitReviewNavigation["open"];
     annotationView?: GitReviewNavigation["annotationView"];
@@ -154,7 +155,7 @@ export function apply(ctx: Context): void {
       const { query } = scoped.git;
       const { open, annotationView } = scoped.gitUi;
       scoped.effect(() => {
-        gitReview.setState({ query, open, annotationView, cloneRepository:scoped.git.cloneRepository });
+        gitReview.setState({ query, open, annotationView, cloneLocations:scoped.git.cloneLocations, cloneRepository:scoped.git.cloneRepository });
         return () => gitReview.setState({}, true);
       });
     });

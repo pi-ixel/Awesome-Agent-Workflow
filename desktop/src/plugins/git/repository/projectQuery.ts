@@ -1,3 +1,4 @@
+import { pullOptions } from "../../../shared/git/pullOptions.ts";
 import { blameRows } from "./blame.ts";
 import { normalizePath, insidePath } from "../../../shared/panelPaths.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
@@ -18,17 +19,7 @@ function operationLabel(a: GitAction) {
     case "fetch":
       return "git fetch " + (a.prune ? "--prune " : "--no-prune ") + a.remote;
     case "pull":
-      return (
-        "git pull --no-edit " +
-        (a.strategy === "default"
-          ? ""
-          : a.strategy === "merge"
-            ? "--no-rebase "
-            : "--rebase ") +
-        a.remote +
-        " " +
-        a.branch
-      );
+      return ["git pull",...pullOptions(a),a.remote,a.branch].join(" ");
     case "push":
       return (
         "git push " +
@@ -292,6 +283,7 @@ export function createProjectGitQuery(
           !(action.kind === "remoteAddress" && action.step === "list") &&
           ![
             "cloneStatus",
+            "cloneBranches",
             "assistWorkspace",
             "worktrees",
             "worktreeInfo",

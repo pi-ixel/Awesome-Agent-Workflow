@@ -39,6 +39,8 @@ export function openAnnotation(
     layout.navigation.getState().openView(projectOverviewPageId, annotation.project, isCurrent);
   const target = currentTarget(annotation.project);
   if (!target) return;
-  documents.requestAnnotation({ annotation, draft, target });
-  openFileTree(annotation.project);
+  openFileTree(annotation.project, () => {
+    if (isCurrent() && documents.isActive() && currentTarget(annotation.project) === target)
+      documents.requestAnnotation({ annotation, draft, target });
+  });
 }

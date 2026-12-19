@@ -1,3 +1,4 @@
+import { pullOptions } from "../../../shared/git/pullOptions.ts";
 import { readRemoteDiff } from "./remoteDiff.ts";
 import { remoteAction } from "./remoteActions.ts";
 import { remoteCommit } from "./remoteCommit.ts";
@@ -86,6 +87,9 @@ export function createRemoteGitProvider(
           );
         return result.stdout;
       })),
+    cloneHost(project) {
+      return resolveRemoteProject(backend,project).connectionId;
+    },
     async action(project, action) {
       const record = resolveRemoteProject(backend, project);
 
@@ -172,6 +176,12 @@ export function createRemoteGitProvider(
         return raw ? result.stdout : result.stdout.trim();
       }
       try {
+        if(action.kind==="cloneBranches"){
+          if(!/^(?:https:\/\/[^/@\s]+\/|ssh:\/\/(?:[\w.-]+@)?[^/@\s]+\/|[\w.-]+@[\w.-]+:)[^\s]+$/.test(action.url))throw new Error("请检查 HTTPS 或 SSH 地址")
+          const refs=await run("GIT_TERMINAL_PROMPT=0 git ls-remote --heads -- "+quote(action.url))
+          const text=refs.split(/\r?\n/).flatMap(line=>line.split("\trefs/heads/").slice(1)).join("\n")
+          return {text,token:"",remoteOid:"",head:""}
+        }
         if (action.kind === "cloneRepo") {
           if (
             !backend.addProject ||
@@ -341,17 +351,10 @@ stamp=$(git hash-object --no-filters "$d/init")
             "git fetch " + (action.prune ? "--prune " : "") + action.remote;
         else if (action.kind === "switch" && action.carry === "safe")
           command = "git switch " + action.branch;
-        else if (action.kind === "pull")
-          command =
-            "git pull " +
-            (action.strategy === "merge"
-              ? "--no-edit --no-rebase "
-              : action.strategy === "rebase"
-                ? "--rebase "
-                : "--no-edit ") +
-            action.remote +
-            " " +
-            action.branch;
+        else if (action.kind === "pull") {
+          const flags = pullOptions(action)
+          command = ["git pull", ...flags, action.remote, action.branch].join(" ");
+        }
         else if (action.kind === "previewPush" || action.kind === "push") {
           const dest = "refs/heads/" + action.branch;
           const remote = action.remote;

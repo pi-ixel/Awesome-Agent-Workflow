@@ -1,3 +1,5 @@
+import {takeNavigation} from "../../../shared/state/navigationOnce.ts";
+import { PullForm } from "./PullForm.tsx";
 import { useReviewCommit } from "./useReviewCommit.ts";
 import { IconButton } from "../../../shared/ui/IconButton.tsx";
 import { GitToolbar, type GitDirectories } from "./GitToolbar.tsx";
@@ -8,6 +10,7 @@ import { SparklesIcon, GitBranchIcon } from "../../../shared/ui/icons.tsx";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import {
+  useEffectEvent,
   useCallback,
   useEffect,
   useState,
@@ -32,7 +35,7 @@ import {
 } from "../../../shared/ui/controls.tsx";
 import { ModalShell } from "../../../shared/ui/ModalShell.tsx";
 import {
-  settingsInputClass,
+  dialogInputClass,
   settingsTextareaClass,
 } from "../../../shared/ui/inputStyles.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
@@ -167,6 +170,7 @@ function Suggest({
   );
 }
 export function GitActions({
+  visible=true,
   assist,
   query,
   project,
@@ -193,6 +197,7 @@ export function GitActions({
     recovery?: { label: string; run: () => void },
   ) => void;
   request?: GitReviewReveal;
+  visible?: boolean;
   stashTab?: boolean;
   workspace?: WorkspaceView;
   section?: string;
@@ -235,7 +240,7 @@ export function GitActions({
   const [epoch, reload] = useState(0);
   const [lastSection, remember] = useState(section);
 
-  const [seen, setSeen] = useState<number>();
+
   const [zoomed, zoom] = useState(false);
 
   const [expanded, expand] = useState(false);
@@ -265,9 +270,15 @@ export function GitActions({
   );
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  const [strategy, setStrategy] = useState("default");
+
   const [generated, setGenerated] = useState<string>();
-  const [message, setMessage] = useState("");
+  const [draft, saveDraft] = useState(()=>({branch:data.branch,text:query.draft?.(data.branch)??""}));
+  if (data.branch!==draft.branch) saveDraft({branch:data.branch,text:query.draft?.(data.branch)??""})
+  const message=draft.text
+  function setMessage(text:string){
+    saveDraft({branch:data.branch,text})
+    query.saveDraft?.(data.branch,text)
+  }
   const [selected, setSelected] = useState<GitSelection[]>([]);
   const [snapshot, rememberSnapshot] = useState(data);
   if (snapshot !== data) {
@@ -379,7 +390,9 @@ export function GitActions({
     setRemoteList(undefined);
   const remotes = remoteList?.names ?? [];
 
-  const [automatic, setAutomatic] = useState(query.autoFetch?.() ?? true);
+  const [prune,setPrune]=useState(false)
+  const directFetch=useRef(false)
+  const [chooseRemote,setChooseRemote]=useState(false)
   const [confirm, setConfirm] = useState<GitAction>();
   const alive = useRef(true);
   useEffect(() => {
@@ -393,16 +406,16 @@ export function GitActions({
     fail(""),
   );
   useEffect(() => {
-    if (!focusRequest || !embedded) return;
+    if (!visible || !focusRequest || !embedded) return;
     if (!drawer) {
       toggle(true);
       return;
     }
     commitInput.current?.focus();
     focus(0);
-  }, [focusRequest, embedded, toggle, drawer]);
+  }, [visible, focusRequest, embedded, toggle, drawer]);
   useEffect(() => {
-    if (!drawer || !toolbar.narrow || !embedded) return;
+    if (!visible || !drawer || !toolbar.narrow || !embedded) return;
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
         showOverlay(false);
@@ -411,7 +424,7 @@ export function GitActions({
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [drawer, toolbar.narrow, embedded]);
+  }, [visible, drawer, toolbar.narrow, embedded]);
 
   function reset() {
     generation.current++;
@@ -424,7 +437,11 @@ export function GitActions({
     setForce(false);
   }
   const start = useCallback(
-    (next?: GitOperation) => {
+    (next?: GitOperation, clean=false) => {
+      directFetch.current=next==="fetch"&&!limited
+      setChooseRemote(false)
+      setPrune(clean)
+      setRemoteList(undefined)
       reset();
       setRetryFetch(undefined);
       setFileTask(undefined);
@@ -455,7 +472,7 @@ export function GitActions({
           : data.upstream?.split("/").slice(1).join("/") || data.branch,
       );
     },
-    [data.branch, data.upstream, navigate, section],
+    [data.branch, data.upstream, navigate, section,limited],
   );
   useEffect(() => {
     if (command && !pending) {
@@ -489,8 +506,7 @@ export function GitActions({
       consumed?.(undefined);
       return;
     }
-    if (request && request.revision !== seen && !pending) {
-      setSeen(request.revision);
+    if (request && !pending && visible && takeNavigation(request)) {
       const source = request.source;
       if (source === "commit") focus(request.revision || 1);
       else if (source === "changes" || source === "untracked") {
@@ -511,7 +527,15 @@ export function GitActions({
         if (request.intent) setBranch(request.intent.branch);
       }
     }
-  }, [request, seen, pending, start, command, consumed]);
+  }, [request, visible, pending, start, command, consumed]);
+  // 仅用户发出的获取命令可发起一次写操作。后台刷新远程列表不能再次触发。
+  const onRemoteRead=useEffectEvent((names:string[])=>{
+    if(op!=="fetch"||!directFetch.current)return
+    directFetch.current=false
+    const only=names[0]
+    if(names.length===1&&only)void run({kind:"fetch",remote:only,prune})
+    else setChooseRemote(true)
+  })
   useEffect(() => {
     if (
       !execute ||
@@ -526,9 +550,11 @@ export function GitActions({
         if (!active) return;
         const list = result.text.split(/\r?\n/).filter(Boolean);
         setRemoteList({ op, epoch, execute, names: list });
+        onRemoteRead(list);
         setRemote((r) => (list.includes(r) ? r : list[0] || "origin"));
       },
       (e) => {
+        if(active)setChooseRemote(true);
         if (active)
           setRemoteList({
             op,
@@ -589,7 +615,11 @@ export function GitActions({
     show("");
     try {
       const result = await execute(action);
-      if (!alive.current) return;
+      if (!alive.current) {
+        if(action.kind==="commit"&&query.draft?.(data.branch)===message)query.saveDraft?.(data.branch,"");
+        if(["push","pull","commit","fetch"].includes(action.kind))notify?.(result.text||"Git 操作完成",false)
+        return;
+      }
       if (stopping.current) {
         const readOnly =
           ["compare", "preview", "previewPush", "remotes"].includes(
@@ -645,7 +675,7 @@ export function GitActions({
         show(result.text || "没有差异");
         return;
       }
-      notify?.(result.text, false);
+      notify?.(result.text || (action.kind==="fetch"?"已获取远程更新":"操作完成"), false);
       if (action.kind === "commit") {
         setMessage("");
         setGenerated(undefined);
@@ -657,6 +687,7 @@ export function GitActions({
       start(nextPush ? "push" : undefined);
     } catch (e) {
       const reason = describeUnknownError(e);
+      if(!alive.current){notify?.(reason,true);return}
       fail(reason);
       const retryable = action.kind === "fetch" && !reason.includes("结果未知");
       const recovery =
@@ -684,6 +715,7 @@ export function GitActions({
             }
           : undefined,
       );
+      if(action.kind==="fetch")setChooseRemote(true);
       if (retryable) setRetryFetch(action);
       setBlocked(
         action.kind === "switch" &&
@@ -717,10 +749,10 @@ export function GitActions({
     );
   }
   const input = (title: string, value: string, set: (v: string) => void) => (
-    <label className="block min-w-0 flex-1 text-ui-sm">
+    <label className="grid gap-1.5 min-w-0 flex-1 text-ui-sm">
       {title}
       <input
-        className={settingsInputClass}
+        className={dialogInputClass}
         value={value}
         onChange={(e) => {
           reset();
@@ -743,16 +775,6 @@ export function GitActions({
           "remote",
         ]
       : ["init"];
-  const autoFetchToggle = op === "fetch" && (
-    <Checkbox
-      label="此项目活跃时每 10 分钟自动获取"
-      checked={automatic}
-      onChange={(v) => {
-        setAutomatic(v);
-        query.setAutoFetch?.(v);
-      }}
-    />
-  );
   const remoteStatus = !remoteList ? (
     <span role="status" className="text-ink-mute">
       正在读取远程仓库…
@@ -888,12 +910,12 @@ export function GitActions({
       ) : (
         <>
           {input("远程名称", remote, setRemote)}
-          {autoFetchToggle}
-          {op !== "fetch" && input("目标分支", branch, setBranch)}
+          {op==="push"&&input("目标分支",branch,setBranch)}
+          {op==="pull"&&<span>{branch}</span>}
           {op === "pull" ? (
             action(
               "仅快进拉取",
-              { kind: "pull", remote, branch, strategy: "default" },
+              { kind: "pull", remote, branch, strategy: "ff-only" },
               true,
               !remote || !branch,
             )
@@ -1579,59 +1601,13 @@ export function GitActions({
         )}
       </>
     );
-  } else if (op === "pull")
-    body = (
-      <>
-        {remoteSelect}
-        {input("拉取分支", branch, setBranch)}
-        <p>合入当前分支 {data.branch}</p>
-        <Listbox
-          label="拉取策略"
-          value={strategy}
-          options={[
-            { value: "default", label: "仓库配置" },
-            { value: "merge", label: "合并" },
-            { value: "rebase", label: "变基" },
-          ]}
-          onChange={setStrategy}
-        />
-        {action(
-          "拉取更新",
-          {
-            kind: "pull",
-            branch,
-            remote,
-            strategy:
-              strategy === "merge"
-                ? "merge"
-                : strategy === "rebase"
-                  ? "rebase"
-                  : "default",
-          },
-          false,
-          !remotes.length,
-        )}
-      </>
-    );
-  else if (op === "fetch")
-    body = (
-      <>
-        {remoteSelect}
-        {autoFetchToggle}
-        {action(
-          "获取远程更新",
-          { kind: "fetch", remote, prune: false },
-          false,
-          !remotes.length,
-        )}
-        {action(
-          "获取并清理失效引用",
-          { kind: "fetch", remote, prune: true },
-          false,
-          !remotes.length,
-        )}
-      </>
-    );
+  } else if(op==="pull")
+    body=<PullForm key={remote} query={query} remote={remote} available={remotes.includes(remote)}
+    select={remoteSelect} current={data.branch} upstream={data.upstream}
+    cancel={()=>start()} submit={a=>void run(a)}/>
+  else if(op==="fetch")body=<>{remoteSelect}
+    {action(prune?"获取并清理失效引用":"获取远程更新",{kind:"fetch",remote,prune},false,!remotes.includes(remote))}
+  </>
   else if (op === "remote")
     body = (
       <>
@@ -1943,13 +1919,13 @@ export function GitActions({
       className={
         embedded
           ? "shrink-0 max-h-[70%] overflow-auto text-ui-sm"
-          : "flex min-h-0 flex-col gap-2 overflow-auto p-3 text-ui-sm"
+          : "flex min-h-0 flex-col gap-4 overflow-auto p-5 text-ui-sm"
       }
     >
       {!embedded && (
         <div className="flex items-center gap-2">
-          <b className="min-w-0 flex-1 truncate">
-            {labels[op]} · {data.branch || project}
+          <b className="min-w-0 flex-1 truncate text-ui-lg font-semibold">
+            {op==="pull"?"拉取到 ":labels[op]+" · "}{data.branch || project}
           </b>
           {op === "commit" && (
             <ActionButton
@@ -1973,7 +1949,7 @@ export function GitActions({
           )}
         </div>
       )}
-      <fieldset disabled={pending} className="min-w-0 space-y-2">
+      <fieldset disabled={pending} className={embedded ? "min-w-0 space-y-2" : "min-w-0 space-y-4"}>
         {body}
       </fieldset>
       {pending && (
@@ -2076,6 +2052,7 @@ export function GitActions({
             pending={pending}
             drawer={workspace ? drawer : undefined}
             toggle={() => toggle(!drawer)}
+            prune={()=>start("fetch",true)}
             start={(next, action) => {
               start(next);
               if (action) {
@@ -2127,7 +2104,7 @@ export function GitActions({
           </>
         )}
       </div>
-      {embedded && zoomed ? (
+      {visible && embedded && zoomed ? (
         <ModalShell
           label="放大提交工作区"
           size="preview"
@@ -2148,14 +2125,15 @@ export function GitActions({
       ) : (
         filesPanel
       )}
+      {op==="fetch"&&!limited&&!chooseRemote&&<p role="status" className="px-3 py-1 text-ui-sm text-ink-mute">{pending?"正在获取远程更新…":"正在读取远程仓库…"}</p>}
       {inline
         ? content
-        : op &&
+        : visible && op && (op!=="fetch"||limited||chooseRemote) &&
           !embedded &&
           (expanded || section ? (
             <ModalShell
               size={
-                op === "commit" || op === "conflicts" ? "preview" : "default"
+                op === "commit" || op === "conflicts" ? "preview" : "dialog"
               }
               label={labels[op]}
               onDismiss={() => {

@@ -69,6 +69,7 @@ export interface GitBranch {
 }
 
 export interface RemoteGitProvider {
+  cloneHost?(project:string):string | undefined;
   historyLog?(project: string, query: GitHistoryQuery): Promise<string>;
   inspect?: GitHost["inspect"];
   action?: GitHost["action"];
@@ -200,6 +201,7 @@ export type GitAction =
     }
   | { kind: "pushUrl"; remote: string; url: string }
   | { kind: "assistWorkspace"; release?: string }
+  | { kind: "cloneBranches"; url: string }
   | { kind: "cloneStatus"; job: string; cancel: boolean }
   | {
       kind: "cloneRepo";
@@ -247,7 +249,9 @@ export type GitAction =
       kind: "pull";
       remote: string;
       branch: string;
-      strategy: "default" | "merge" | "rebase";
+      strategy: "default" | "merge" | "rebase" | "ff-only" | "no-ff" | "squash";
+      noCommit?: boolean;
+      noVerify?: boolean;
     }
   | { kind: "previewPush"; remote: string; branch: string }
   | {
@@ -318,6 +322,7 @@ export type GitInspect =
   | { kind: "blame"; path: string; hash: string }
   | { kind: "compare"; base: string; target: string | null; path: string };
 export interface GitHost {
+  cloneHost?(project:string):string | undefined;
   inspect?(project: string, request: GitInspect): Promise<string>;
   history?(project: string, query: GitHistoryQuery): Promise<GitHistoryPage>;
   action?(project: string, action: GitAction): Promise<GitReply>;

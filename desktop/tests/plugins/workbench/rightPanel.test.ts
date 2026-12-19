@@ -30,7 +30,8 @@ describe("右栏路径与恢复", () => {
     const restored = restorePanels(
       localStorage.getItem("aaw-desktop/right-panel/zcode-v1"),
     );
-    expect(restored["d:/a"]?.tabs[0]).toMatchObject({ data: { line: 10 }, kind: "file" });
+    expect(restored["d:/a"]?.tabs[0]?.data?.path).toBeTruthy();
+    expect(restored["d:/a"]?.tabs[0]?.data?.line).toBeUndefined();
     expect(restorePanels('{"version":99}')).toEqual({});
     expect(
       restorePanels(
@@ -49,7 +50,8 @@ describe("右栏路径与恢复", () => {
     store.openTab("D:/a", documentTab("D:/a/file.ts", false, 7));
     store.openTab("D:/a", report);
     const raw = localStorage.getItem("aaw-desktop/right-panel/zcode-v1");
-    expect(raw).toContain('"path":"D:/a/file.ts","line":7');
+    expect(raw).toContain('"path":"D:/a/file.ts","id":');
+    expect(raw).not.toContain('"line":7');
     const panel = restorePanels(raw)["d:/a"];
     expect(panel?.active).toBe(report.id);
     expect(panel?.tabs[1]).toMatchObject(report);
