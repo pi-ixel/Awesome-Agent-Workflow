@@ -90,6 +90,8 @@ it("会话执行期间禁止拉取", async () => {
   const execute = setup();
   fireEvent.click(screen.getByText("拉取"));
   await screen.findByText("origin");
+  expect(screen.getByRole("button",{name:"拉取分支"})).toHaveTextContent("main");
+  expect(screen.getByText("拉取更新")).toBeEnabled();
   fireEvent.click(screen.getByText("拉取更新"));
   expect(screen.getByRole("alert").textContent).toContain("运行中的会话");
   expect(execute.mock.calls.map(([a]) => a.kind)).toEqual(["remotes"]);

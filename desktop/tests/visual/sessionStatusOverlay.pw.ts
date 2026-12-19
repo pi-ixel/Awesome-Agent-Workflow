@@ -809,7 +809,13 @@ test("Git 首次打开拉取弹窗直接显示远程仓库", async ({ page }) =>
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("origin", { exact: true })).toBeVisible();
   await expect(dialog.getByText(/信任此项目|未配置远程仓库/)).toHaveCount(0);
-  await expect(dialog.getByRole("button", { name: "拉取更新" })).toBeEnabled();
+  // 当前分支没有上游，也没有同名远程分支，必须显式选择拉取来源。
+  const pull = dialog.getByRole("button", { name: "拉取更新" });
+  await expect(pull).toBeDisabled();
+  await dialog.getByRole("button", { name: "拉取分支" }).click();
+  await page.getByRole("option", { name: "demo", exact: true }).click();
+  await expect(dialog.getByText("origin/demo → codex/session-status-and-repository-review")).toBeVisible();
+  await expect(pull).toBeEnabled();
 });
 
 test("Git 提交从悬浮菜单进入并按行预览", async ({ page }) => {
