@@ -155,10 +155,20 @@ pub(super) async fn prepare(
     if patch.is_empty() {
         return Err("没有可提交的净变更".into());
     }
+    let ordered = invoke(
+        root,
+        &["diff", "--cached", "--name-only", "-z", "--no-renames"],
+        Some(&temp),
+    )
+    .await?
+    .split_terminator(char::from(0))
+    .map(str::to_owned)
+    .collect::<Vec<_>>();
     let tree = invoke(root, &["write-tree"], Some(&temp)).await?;
     let token = digest(&[&branch, oid, &tree, &patch, &format!("{original:x?}")]);
     let Some((expected, message, amend)) = submit else {
         return Ok(Reply {
+            paths: ordered,
             text: patch,
             head: oid.to_owned(),
             token,
@@ -171,25 +181,57 @@ pub(super) async fn prepare(
     if message.trim().is_empty() {
         return Err("请填写提交信息".into());
     }
-    if let Some(selected) = files.iter().find_map(|f| f.lines.as_deref()) {
-        if files.len() != 1 {
-            return Err("部分提交时请只勾选一个文件".into());
+    if files.iter().any(|f| f.lines.is_some()) {
+        let mut starts = patch
+            .match_indices("diff --git ")
+            .filter_map(|(i, _)| (i == 0 || patch.as_bytes()[i - 1] == 10).then_some(i))
+            .collect::<Vec<_>>();
+        if starts.len() != ordered.len() || files.len() != ordered.len() {
+            return Err("文件列表已变化，请重新预览".into());
         }
-        let path = folder.path().join("selected.patch");
-        std::fs::write(&path, partial(&patch, selected)?).map_err(|e| e.to_string())?;
-        invoke(root, &["read-tree", read], Some(&temp)).await?;
-        invoke(
-            root,
-            &[
-                "apply",
-                "--cached",
-                "--recount",
-                "--whitespace=nowarn",
-                &crate::panel_files::display_path(&path),
-            ],
-            Some(&temp),
-        )
-        .await?;
+        starts.push(patch.len());
+        let mut chosen = String::new();
+        let mut offset = 0;
+        let mut reset = vec!["restore", "--staged", "--source", oid, "--"];
+        for (name, range) in ordered.iter().zip(starts.windows(2)) {
+            let section = &patch[range[0]..range[1]];
+            let f = files
+                .iter()
+                .find(|f| &f.path == name)
+                .ok_or("预览文件不匹配")?;
+            if let Some(indices) = &f.lines {
+                reset.push(name);
+                if !indices.is_empty() {
+                    let local = indices
+                        .iter()
+                        .map(|i| i.checked_sub(offset).ok_or("变更行不匹配"))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    chosen.push_str(&partial(section, &local)?);
+                }
+            }
+            offset += section.lines().count();
+        }
+        if oid.is_empty() || chosen.is_empty() && files.iter().all(|f| f.lines.is_some()) {
+            return Err("请选择有效变更行".into());
+        }
+        invoke(root, &reset, Some(&temp)).await?;
+        if !chosen.is_empty() {
+            let path = folder.path().join("selected.patch");
+            std::fs::write(&path, chosen).map_err(|e| e.to_string())?;
+
+            invoke(
+                root,
+                &[
+                    "apply",
+                    "--cached",
+                    "--recount",
+                    "--whitespace=nowarn",
+                    &crate::panel_files::display_path(&path),
+                ],
+                Some(&temp),
+            )
+            .await?;
+        }
     }
     let mut args = vec!["commit", "-m", message.trim()];
     if amend {

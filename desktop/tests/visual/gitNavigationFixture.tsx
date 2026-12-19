@@ -167,6 +167,7 @@ export function GitNavigationFixture({
         <>
           {new URLSearchParams(location.search).has("batch") && (
             <GitBatch
+              busy={() => false}
               paths={Array.from(
                 { length: 100 },
                 (_, i) => "/workspace/long-name-" + i,

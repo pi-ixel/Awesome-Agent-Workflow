@@ -12,10 +12,12 @@ import type { GitAction } from "../../../../src/plugins/host/types.ts";
 afterEach(cleanup);
 function setup(
   assist?: (prompt: string, signal: AbortSignal) => Promise<string>,
+  multi=false,
 ) {
   const execute = vi.fn((a: GitAction) =>
     Promise.resolve({
       text: a.kind === "remotes" ? "origin" : "@@ -1 +1 @@\n-old\n+new\n",
+      ...(multi?{paths:["a.ts","b.ts"],text:["a","b"].map(n=>"diff --git a/"+n+".ts b/"+n+".ts\n--- a/"+n+".ts\n+++ b/"+n+".ts\n@@ -1 +1 @@\n-old"+n+"\n+new"+n+"\n").join("")}:{}),
       head: "abc",
       token: "preview",
       remoteOid: "",
@@ -39,6 +41,7 @@ function setup(
         branch: "main",
         watchPaths: [],
         changes: [
+          ...(multi?[{source:"staged" as const,status:"M",path:"b.ts",oldPath:null}]:[]),
           { source: "unstaged", status: "M", path: "a.ts", oldPath: null },
         ],
       }}
@@ -534,4 +537,29 @@ it("文件撤销先展示差异",async()=>{
  fireEvent.click(await screen.findByText("预览撤销"))
  await screen.findByText("+draft")
  expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it("跨文件按行选择，放大还原保留草稿与每个文件的选择",async()=>{
+ const execute=setup(undefined,true)
+ for(const text of ["提交","信任此项目并继续","已暂存 · b.ts","M · a.ts","预览所选变更"])fireEvent.click(screen.getByText(text))
+ fireEvent.change(screen.getByLabelText("提交信息"),{target:{value:"two"}})
+ fireEvent.click(await screen.findByText("+newa"))
+ fireEvent.click(screen.getByText("-oldb"))
+ fireEvent.click(screen.getByText("放大"))
+ fireEvent.click(screen.getByText("还原"))
+ fireEvent.click(screen.getByText("提交并推送"))
+ await waitFor(()=>expect(execute).toHaveBeenCalledWith(expect.objectContaining({kind:"commit",message:"two",files:[{path:"b.ts",staged:true,lines:[11]},{path:"a.ts",staged:false,lines:[4]}]})))
+})
+
+it("超过两千行的预览也能跨页选择，保留原始行号",async()=>{
+ const execute=setup()
+ for(const text of ["提交","信任此项目并继续","M · a.ts"])fireEvent.click(screen.getByText(text))
+ execute.mockResolvedValueOnce({text:"@@ -1 +1,2101 @@\n-old\n"+Array.from({length:2101},(_,i)=>"+line"+i).join("\n"),head:"abc",token:"long",remoteOid:""})
+ fireEvent.change(screen.getByLabelText("提交信息"),{target:{value:"big"}})
+ fireEvent.click(screen.getByText("预览所选变更"))
+ fireEvent.click(await screen.findByText("@@ -1 +1,2101 @@"))
+ fireEvent.click(screen.getByText("末页"))
+ fireEvent.click(screen.getByText("+line2100"))
+ fireEvent.click(screen.getByText("提交并推送"))
+ await waitFor(()=>expect(execute).toHaveBeenCalledWith(expect.objectContaining({kind:"commit",files:[{path:"a.ts",staged:false,lines:[2102]}]})))
 })

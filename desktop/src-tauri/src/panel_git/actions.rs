@@ -171,6 +171,8 @@ pub struct Selection {
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Reply {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    paths: Vec<String>,
     text: String,
     token: String,
     head: String,
@@ -284,6 +286,7 @@ async fn push_preview(root: &Path, remote: &str, branch: &str) -> Result<Reply, 
         token: digest(&[&local, &oid, remote, &url, &dest, remote_oid]),
         head: local,
         remote_oid: remote_oid.to_owned(),
+        ..Reply::default()
     })
 }
 

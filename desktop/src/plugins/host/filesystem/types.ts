@@ -218,6 +218,7 @@ export interface GitReply {
   token:string;
   head:string;
   remoteOid:string;
+  paths?:string[];
 }
 
 export type GitHistoryQuery={lanes?:[string,number][];offset?:number;search?:string;path?:string;author?:string;since?:string;branch?:string};

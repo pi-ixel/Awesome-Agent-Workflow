@@ -977,3 +977,91 @@ async fn image_index_and_worktree_are_distinct() {
     assert_eq!(sides[0].1, sides[1].0);
     assert_ne!(sides[0].1, sides[1].1);
 }
+
+#[tokio::test]
+async fn multi_partial_preserves_staged_and_unstaged_remainders() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    fs::write(p.join("a.txt"), "one\ntwo\nthree\nalpha\nleft\n").unwrap();
+    fs::write(p.join("b.txt"), "old\nbeta\nremain\n").unwrap();
+    run(p, &["add", "b.txt"]).await.unwrap();
+    fs::write(p.join("b.txt"), "work\n").unwrap();
+    let mut files = file("b.txt", true, None);
+    files.extend(file("a.txt", false, None));
+    let pre = act(p, Preview { files }).await.unwrap();
+    let row = |s: &str| pre.text.lines().position(|l| l == s).unwrap();
+    let mut files = file("b.txt", true, Some(vec![row("+beta")]));
+    files.extend(file("a.txt", false, Some(vec![row("+alpha")])));
+    act(
+        p,
+        Commit {
+            files,
+            token: pre.token,
+            message: "two".into(),
+            amend: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        run(p, &["show", "HEAD:a.txt"]).await.unwrap(),
+        "one\ntwo\nthree\nalpha\n"
+    );
+    assert_eq!(
+        run(p, &["show", "HEAD:b.txt"]).await.unwrap(),
+        "old\nbeta\n"
+    );
+    assert_eq!(
+        run(p, &["show", ":b.txt"]).await.unwrap(),
+        "old\nbeta\nremain\n"
+    );
+    assert_eq!(fs::read_to_string(p.join("b.txt")).unwrap(), "work\n");
+    assert_eq!(
+        fs::read_to_string(p.join("a.txt")).unwrap(),
+        "one\ntwo\nthree\nalpha\nleft\n"
+    );
+}
+
+#[tokio::test]
+async fn rejected_hook_preserves_index_and_draft_for_retry() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    fs::write(p.join("a.txt"), "draft\n").unwrap();
+    fs::write(p.join("b.txt"), "staged\n").unwrap();
+    run(p, &["add", "b.txt"]).await.unwrap();
+    let hook = p.join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    run(p, &["config", "core.hooksPath", ".git/hooks"])
+        .await
+        .unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let preview = act(
+        p,
+        Preview {
+            files: file("a.txt", false, None),
+        },
+    )
+    .await
+    .unwrap();
+    let commit = || Commit {
+        files: file("a.txt", false, None),
+        token: preview.token.clone(),
+        message: "test".into(),
+        amend: false,
+    };
+    assert!(act(p, commit()).await.is_err());
+    assert_eq!(
+        run(p, &["show", "HEAD:a.txt"]).await.unwrap(),
+        "one\ntwo\nthree\n"
+    );
+    assert_eq!(run(p, &["show", ":b.txt"]).await.unwrap(), "staged\n");
+    assert_eq!(fs::read_to_string(p.join("a.txt")).unwrap(), "draft\n");
+    fs::remove_file(&hook).unwrap();
+    act(p, commit()).await.unwrap();
+    assert_eq!(run(p, &["show", "HEAD:a.txt"]).await.unwrap(), "draft\n");
+}

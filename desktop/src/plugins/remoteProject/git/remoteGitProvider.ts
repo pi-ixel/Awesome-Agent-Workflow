@@ -39,11 +39,17 @@ export function createRemoteGitProvider(
 ): RemoteGitProvider {
   type InFlight = {
     unknown: boolean;
+    workspace: string;
+    targetBranch?: string;
+    pull?: { remote: string; branch: string };
     push?: { remote: string; dest: string; head: string };
   };
   const pending = new Map<string, InFlight>();
-  const key = (record: RemoteProjectRecord) =>
-    JSON.stringify([record.connectionId, record.remoteRoot]);
+  const key = (record: RemoteProjectRecord) => {
+    for (const [id, entry] of pending)
+      if (entry.workspace === record.workspacePath) return id;
+    return JSON.stringify([record.connectionId, record.remoteRoot]);
+  };
   return {
     async action(project, action) {
       const record = resolveRemoteProject(backend, project);
@@ -63,7 +69,11 @@ export function createRemoteGitProvider(
             ? "上次操作结果未知，请先刷新核对"
             : "当前仓库正在执行 Git 操作",
         );
-      const entry: InFlight = { unknown: false };
+      const entry: InFlight = {
+        unknown: false,
+        workspace: record.workspacePath,
+        targetBranch: action.kind === "switch" ? action.branch : undefined,
+      };
       pending.set(id, entry);
       async function run(command: string, write = false) {
         const result = await Promise.resolve()
@@ -150,6 +160,8 @@ export function createRemoteGitProvider(
           entry.push = { remote, dest, head };
           command = "git push " + remote + " " + head + ":" + dest;
         } else throw unsupported;
+        if (action.kind === "pull")
+          entry.pull = { remote: action.remote, branch: action.branch };
         await run(command, true);
         return {
           text: command + " 已完成",
@@ -170,32 +182,62 @@ export function createRemoteGitProvider(
         record.remoteRoot,
       );
       let watchWarning = snapshot.watchWarning;
-      if (unknown?.push && snapshot.repoRoot && pending.get(id) === unknown) {
-        const { remote, dest, head } = unknown.push;
-        const result = await backend
-          .execCommand?.({
-            connectionId: record.connectionId,
-            remoteRoot: record.remoteRoot,
-            command: "git ls-remote --refs " + remote + " " + dest,
-            timeoutSec: 30,
-          })
-          .catch(() => null);
-        if (
-          !result ||
-          result.exitCode !== 0 ||
-          result.cancelled ||
-          result.timedOut ||
-          result.truncated
-        ) {
+      if (
+        unknown?.targetBranch &&
+        snapshot.repoRoot &&
+        pending.get(id) === unknown
+      ) {
+        watchWarning =
+          snapshot.branch === unknown.targetBranch
+            ? "已切换到 " + snapshot.branch
+            : "当前分支与目标不一致，请核对工作区";
+      }
+      const check = unknown?.push ?? unknown?.pull;
+      if (
+        unknown &&
+        check &&
+        snapshot.repoRoot &&
+        pending.get(id) === unknown
+      ) {
+        const read = async (command: string) => {
+          const result = await backend
+            .execCommand?.({
+              connectionId: record.connectionId,
+              remoteRoot: record.remoteRoot,
+              command,
+              timeoutSec: 30,
+            })
+            .catch(() => null);
+          if (
+            !result ||
+            result.exitCode !== 0 ||
+            result.cancelled ||
+            result.timedOut ||
+            result.truncated
+          )
+            return undefined;
+          return result.stdout.trim().split(/\s/)[0];
+        };
+        const dest =
+          "dest" in check ? check.dest : "refs/heads/" + check.branch;
+        const head =
+          "head" in check ? check.head : await read("git rev-parse HEAD");
+        const tip = await read(
+          "git ls-remote --refs " + check.remote + " " + dest,
+        );
+        if (!head || tip === undefined)
           return {
             ...snapshot,
             repoRoot: record.workspacePath,
             watchPaths: [],
-            watchWarning: "推送结果未知，请刷新核对远端分支",
+            watchWarning:
+              (unknown.push ? "推送" : "拉取") + "结果未知，请刷新核对远端分支",
           };
-        }
-        watchWarning =
-          result.stdout.trim().split(/\s/)[0] === head
+        watchWarning = unknown.pull
+          ? tip === head
+            ? "HEAD 已与 " + check.remote + "/" + unknown.pull.branch + " 一致"
+            : "HEAD 与远端分支不一致，请核对后再操作"
+          : tip === head
             ? "远端分支已指向预览提交"
             : "远端分支与预览提交不一致，请核对后重新预览";
       }

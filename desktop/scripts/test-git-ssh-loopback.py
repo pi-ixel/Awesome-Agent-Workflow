@@ -30,6 +30,7 @@ def execute(command):
     # Only fixture-owned commands, no shell.
     assert command in {
         "git rev-parse HEAD",
+        "git ls-remote --refs team refs/heads/topic",
         "git remote get-url --push --all team",
         "git remote get-url --all team",
         "git ls-remote --refs team refs/heads/review",
@@ -58,7 +59,7 @@ def execute(command):
             assert endpoint.request == command
             output = git(checkout, *endpoint.request.split()[1:])
             calls.append(command)
-            if command == "git switch topic" or (
+            if command == "git switch topic" or (command.startswith("git pull ") and drop_pull) or (
                 command.startswith("git push ") and drop_push
             ):
                 server.close()  # command completed but reply lost
@@ -90,12 +91,13 @@ import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
 const input=createInterface({input:process.stdin})[Symbol.asyncIterator]();
 const path=formatRemoteProjectPath("fixture","/repo");
+let connectionId="test";
 const backend={
- gitStatus:async()=>({repoRoot:"/repo",branch:(await backend.execCommand({remoteRoot:"/repo",connectionId:"test",command:"git branch --show-current"})).stdout,changes:[],watchPaths:[]}),
- getById:()=>({workspacePath:path,connectionId:"test",remoteRoot:"/repo"}),
+ gitStatus:async()=>({repoRoot:"/repo",branch:(await backend.execCommand({remoteRoot:"/repo",connectionId,command:"git branch --show-current"})).stdout,changes:[],watchPaths:[]}),
+ getById:()=>({workspacePath:path,connectionId,remoteRoot:"/repo"}),
  execCommand:async request=>{
   assert.equal(request.remoteRoot,"/repo");
-  assert.equal(request.connectionId,"test");
+  assert.equal(request.connectionId,connectionId);
   console.log(JSON.stringify(request.command));
   const result=JSON.parse((await input.next()).value);
   if(!result)throw new Error("offline");
@@ -130,6 +132,7 @@ if __name__ == "__main__":
     host_key = paramiko.RSAKey.generate(2048)
     calls = []
     drop_push = False
+    drop_pull = False
     with tempfile.TemporaryDirectory() as base:
         checkout = Path(base) / "checkout"
         git(base, "init", "-b", "main")
@@ -155,9 +158,11 @@ if __name__ == "__main__":
         print("PASS SSH Fetch team")
         exercise("""
 await assert.rejects(provider.action(path,{kind:"switch",branch:"topic",carry:"safe"}),/结果未知/);
+connectionId="reconnected";
 await assert.rejects(provider.action(path,{kind:"switch",branch:"topic",carry:"safe"}),/先刷新/);
 const status=await provider.status(path);
 assert.equal(status.branch,"topic");
+assert.match(status.watchWarning,/已切换到 topic/);
 """)
         assert calls == [
             "git fetch team",
@@ -182,6 +187,17 @@ assert.equal(status.branch,"topic");
         )
         assert git(checkout, "rev-parse", "HEAD") == git(base, "rev-parse", "topic")
         print("PASS SSH fast-forward pull")
+        git(base,"-c","user.name=fixture","-c","user.email=test@example.org","commit","--allow-empty","-m","third")
+        drop_pull = True
+        calls.clear()
+        exercise("""
+await assert.rejects(provider.action(path,{kind:"pull",remote:"team",branch:"topic",strategy:"default"}),/结果未知/);
+const status=await provider.status(path);
+assert.match(status.watchWarning,/HEAD 已与 .* 一致/);
+""")
+        assert calls.count("git pull --ff-only team topic")==1
+        assert git(checkout,"rev-parse","HEAD")==git(base,"rev-parse","topic")
+        print("PASS SSH interrupted pull verified without replay")
         exercise("""
 const target={remote:"team",branch:"review"};
 const preview=await provider.action(path,{kind:"previewPush",...target});

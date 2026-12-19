@@ -60,6 +60,7 @@ export function createProjectGitQuery(
   let state: ProjectGitState = { loading: true };
   const listeners = new Set<() => void>();
   let disposed = false;
+  let writing = false;
   let generation = 0,
     started = false,
     inFlight = false,
@@ -216,7 +217,7 @@ export function createProjectGitQuery(
     clearInterval(background);
     if (!started || !isTrusted() || !enabled || !view.execute) return;
     background = setInterval(() => {
-      if (fetching || !isTrusted() || document.hidden || !view.execute) return;
+      if (writing || fetching || !isTrusted() || document.hidden || !view.execute) return;
       const remote = state.data?.upstream?.split("/")[0] || "origin";
       fetching = true;
       void view
@@ -244,6 +245,25 @@ export function createProjectGitQuery(
             throw new Error("Git service is disposed");
           if (!isTrusted() && action.kind !== "init")
             throw new Error("请先信任此项目");
+          const write =
+            !(action.kind === "reset" && !action.token) &&
+            !(action.kind === "fileChange" && !action.token) &&
+            !(action.kind === "stash" && action.step === "preview") &&
+            ![
+              "cloneStatus",
+              "assistWorkspace",
+              "worktrees",
+              "worktreeInfo",
+              "stashes",
+              "conflict",
+              "preview",
+              "previewPush",
+              "compare",
+              "remotes",
+            ].includes(action.kind);
+          if (write && writing)
+            throw new Error("当前仓库正在执行 Git 操作，请稍后重试");
+          if (write) writing = true;
           const started = performance.now();
           const command =
             action.kind === "integrate"
@@ -276,21 +296,13 @@ export function createProjectGitQuery(
             // The original error may contain credentials. Keep it out of the UI error chain.
             return Promise.reject(new Error(message));
           } finally {
-            if (
-              !(action.kind === "reset" && !action.token) &&
-              !(action.kind==="fileChange"&&!action.token)&&
-              !(action.kind === "stash" && action.step === "preview") &&
-              ![
-                "worktrees","worktreeInfo",
-                "stashes",
-                "conflict",
-                "preview",
-                "previewPush",
-                "compare",
-                "remotes",
-              ].includes(action.kind)
-            )
-              await refresh();
+            if (write) {
+              try {
+                await refresh();
+              } finally {
+                writing = false;
+              }
+            }
           }
         }),
     inlineBlame:

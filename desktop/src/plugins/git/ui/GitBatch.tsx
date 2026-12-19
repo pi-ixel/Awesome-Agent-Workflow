@@ -18,7 +18,19 @@ export function GitBatch({ paths, query, busy }: Props) {
   const [last, setLast] = useState<Mode>("Fetch");
   const [branch, setBranch] = useState("");
   const leases = useRef(new Map<string, string>());
+  const targets = useRef(new Map<string, string>());
+  function targetKey(q: ProjectGitQuery) {
+    const d = q.getSnapshot().data;
+    return JSON.stringify([d?.repoRoot, d?.branch, d?.upstream]);
+  }
+  function plan(mode: Mode) {
+    targets.current = new Map(
+      selected.map((p) => [p, targetKey(rows!.get(p)!)]),
+    );
+    setConfirm(mode);
+  }
   function reset() {
+    targets.current.clear();
     leases.current.clear();
     setConfirm(undefined);
     update({});
@@ -42,23 +54,41 @@ export function GitBatch({ paths, query, busy }: Props) {
     setLast(mode);
     setConfirm(undefined);
     if (mode !== "Push" && paths === selected) leases.current.clear();
+    if ((mode === "预览" || mode === "Fetch") && paths === selected)
+      targets.current.clear();
     cancel.current = false;
+    update((old) => ({
+      ...old,
+      ...Object.fromEntries(paths.map((p) => [p, "等待中"])),
+    }));
     setPending(true);
     const report = (path: string, value: string) =>
       update((old) => ({ ...old, [path]: value }));
     for (const path of paths) {
-      if (cancel.current) break;
+      if (cancel.current) {
+        report(path, "已取消");
+        continue;
+      }
       const q = rows!.get(path)!;
       report(path, "执行中");
       try {
         await q.refresh();
         if (cancel.current) {
           report(path, "已取消");
-          break;
+          continue;
         }
         const { data, error } = q.getSnapshot();
         if (error || !data?.repoRoot || !q.execute)
           throw new Error(error || "仓库不可用");
+        if (
+          targets.current.has(path) &&
+          targets.current.get(path) !== targetKey(q)
+        ) {
+          leases.current.delete(path);
+          report(path, "仓库或目标已变化，请重新确认");
+          continue;
+        }
+        if (mode === "预览") targets.current.set(path, targetKey(q));
         if (!q.isTrusted?.()) throw new Error("请先在审查中信任此项目");
         const remote = data.upstream?.split("/")[0] || "origin";
         const target =
@@ -104,7 +134,8 @@ export function GitBatch({ paths, query, busy }: Props) {
         }
         report(path, "成功");
       } catch (e) {
-        report(path, "失败 · " + String(e));
+        const detail = e instanceof Error ? e.message : String(e);
+        report(path, detail.includes("结果未知") ? detail : "失败 · " + detail);
       }
     }
     if (
@@ -139,6 +170,18 @@ export function GitBatch({ paths, query, busy }: Props) {
         <ModalShell label="批量 Git 操作" size="default" onDismiss={close}>
           <div className="flex flex-col gap-3 p-4 text-ui-sm">
             <h2>批量 Git 操作</h2>
+            {Object.keys(results).length > 0 && (
+              <span role="status">
+                已处理{" "}
+                {
+                  selected.filter(
+                    (p) =>
+                      results[p] && !["执行中", "等待中"].includes(results[p]),
+                  ).length
+                }{" "}
+                / {selected.length}
+              </span>
+            )}
             {Array.from(rows, ([path, q]) => {
               const data = q.getSnapshot().data;
               return (
@@ -158,7 +201,12 @@ export function GitBatch({ paths, query, busy }: Props) {
                     }}
                   />
                   <span className="min-w-0 flex-1 break-all">
-                    {path} · {data?.branch} → {data?.upstream || "origin"}
+                    {path} · {data?.branch} →{" "}
+                    {selected.includes(path) &&
+                    (confirm === "切换分支" ||
+                      (!confirm && last === "切换分支" && results[path]))
+                      ? branch.trim()
+                      : data?.upstream || "origin/" + (data?.branch || "—")}
                   </span>
                   {data?.repoRoot && q.authorize && !q.isTrusted?.() && (
                     <ActionButton
@@ -172,7 +220,9 @@ export function GitBatch({ paths, query, busy }: Props) {
                       信任仓库
                     </ActionButton>
                   )}
-                  <span className="break-all">{results[path]}</span>
+                  <span className="min-w-0 max-w-[45%] break-all">
+                    {results[path]}
+                  </span>
                 </div>
               );
             })}
@@ -205,14 +255,14 @@ export function GitBatch({ paths, query, busy }: Props) {
                   <ActionButton
                     tone="secondary"
                     disabled={pending || !selected.length || !branch.trim()}
-                    onClick={() => setConfirm("切换分支")}
+                    onClick={() => plan("切换分支")}
                   >
                     切换分支
                   </ActionButton>
                   <ActionButton
                     tone="secondary"
                     disabled={pending || !selected.length}
-                    onClick={() => setConfirm("Pull")}
+                    onClick={() => plan("Pull")}
                   >
                     Pull
                   </ActionButton>
