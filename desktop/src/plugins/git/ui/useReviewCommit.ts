@@ -51,8 +51,7 @@ export function useReviewCommit(
       set(next);
     },
   };
-  const filesKey =
-    active && selected.length ? JSON.stringify(toFiles(selected)) : "";
+  const filesKey = selected.length ? JSON.stringify(toFiles(selected)) : "";
   const [attempt, retry] = useState(0);
   const [snapshot, save] = useState<{
     data: GitSnapshot;
@@ -61,28 +60,44 @@ export function useReviewCommit(
     reply?: GitReply;
     error?: string;
   }>();
+  const latest =
+    snapshot?.data === data &&
+    snapshot.filesKey === filesKey &&
+    snapshot.attempt === attempt
+      ? snapshot
+      : undefined;
+  // Visibility starts a request, but only a new selection or repository
+  // snapshot invalidates it. Switching tabs must not discard an in-flight reply.
+  if (!latest && active && filesKey && !pending && execute)
+    save({ data, filesKey, attempt });
+  else if (!latest && snapshot) save(undefined);
   // Native operations for the same repository share an exclusive lock.
   // Drop superseded reads before execution and never overlap two previews.
   const inFlight = useRef<Promise<void> | undefined>(undefined);
   useEffect(() => {
-    if (!filesKey || !execute || pending) return;
+    if (
+      !latest ||
+      latest.reply ||
+      latest.error !== undefined ||
+      !execute ||
+      pending
+    )
+      return;
     let current = true;
     const timer = setTimeout(() => {
       const read = async () => {
         if (!current) return;
         await execute({
           kind: "preview",
-          files: JSON.parse(filesKey) as ReturnType<typeof toFiles>,
+          files: JSON.parse(latest.filesKey) as ReturnType<typeof toFiles>,
         }).then(
           (reply) => {
-            if (current) save({ filesKey, data, attempt, reply });
+            if (current) save({ ...latest, reply });
           },
           (reason) => {
             if (current)
               save({
-                filesKey,
-                data,
-                attempt,
+                ...latest,
                 error: describeUnknownError(reason),
               });
           },
@@ -96,15 +111,7 @@ export function useReviewCommit(
       current = false;
       clearTimeout(timer);
     };
-  }, [filesKey, data, execute, attempt, pending]);
-  if (snapshot && (snapshot.data !== data || snapshot.filesKey !== filesKey))
-    save(undefined);
-  const latest =
-    snapshot?.data === data &&
-    snapshot.filesKey === filesKey &&
-    snapshot.attempt === attempt
-      ? snapshot
-      : undefined;
+  }, [execute, pending, latest]);
   const preview = latest?.reply;
   const bound = useMemo(() => {
     if (!preview) return;

@@ -117,13 +117,21 @@ function createWorkspace(): GitService {
       for (const listener of listeners) listener();
       return Promise.resolve();
     },
-    execute: () =>
-      Promise.resolve({
+    execute: async () => {
+      if (new URLSearchParams(location.search).has("pause-preview")) {
+        await new Promise<void>((resolve) =>
+          window.addEventListener("resume-preview", () => resolve(), {
+            once: true,
+          }),
+        );
+      }
+      return {
         text: "@@ -1 +1 @@\n-old\n+new\n",
         token: "preview",
         head: "abc",
         remoteOid: "",
-      }),
+      };
+    },
     branches: () =>
       Promise.resolve(
         [

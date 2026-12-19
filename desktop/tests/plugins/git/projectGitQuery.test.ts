@@ -450,3 +450,47 @@ it("没有仓库的项目不会触发后台获取", async () => {
     visible.mockRestore();
   }
 });
+
+it("正常监听的本地仓库短时回焦复用状态，文件事件、过期和监听失败仍核对", async () => {
+  vi.useFakeTimers();
+  let change!: () => void;
+  let fail!: (error: string) => void;
+  const status = vi.fn(() => Promise.resolve({ ...data }));
+  const { view } = createProjectGitQuery("D:/repo", {
+    status,
+    watch: (_, notify, error) => {
+      change = notify;
+      fail = error;
+      return Promise.resolve(() => {});
+    },
+  });
+  const stop = view.subscribe(() => {});
+  const focus = () => window.dispatchEvent(new Event("focus"));
+  try {
+    await flush();
+    await vi.advanceTimersByTimeAsync(350);
+    const current = view.getSnapshot().data;
+    status.mockClear();
+    focus();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(status).not.toHaveBeenCalled();
+    expect(view.getSnapshot().data).toBe(current);
+    change();
+    await vi.advanceTimersByTimeAsync(250);
+    focus();
+    await vi.advanceTimersByTimeAsync(55);
+    expect(status).toHaveBeenCalledOnce();
+    expect(view.getSnapshot().data).not.toBe(current);
+    await vi.advanceTimersByTimeAsync(31000);
+    focus();
+    await vi.advanceTimersByTimeAsync(350);
+    expect(status).toHaveBeenCalledTimes(2);
+    fail("监听已停止");
+    focus();
+    await vi.advanceTimersByTimeAsync(350);
+    expect(status).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+    await flush();
+  }
+});

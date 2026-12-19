@@ -1,6 +1,10 @@
 import { pullOptions } from "../../../shared/git/pullOptions.ts";
 import { blameRows } from "./blame.ts";
-import { normalizePath, insidePath } from "../../../shared/panelPaths.ts";
+import {
+  normalizePath,
+  insidePath,
+  isRemoteProjectPath,
+} from "../../../shared/panelPaths.ts";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { GitAction, GitHost, GitReply } from "../../host/types.ts";
 import type { ProjectGitQuery, ProjectGitState } from "../types.ts";
@@ -130,6 +134,21 @@ export function createProjectGitQuery(
       Math.min(300, Math.max(0, 2000 - (Date.now() - firstInvalidation))),
     );
   };
+  let lastStatusAt = 0;
+  const onFocus = (): void => {
+    // A healthy local watcher already invalidates on edits. Keep a fallback
+    // for missed notifications after a long absence or watcher failure.
+    if (
+      stopWatch &&
+      !state.watchError &&
+      !state.error &&
+      !state.data?.statsWarning &&
+      !isRemoteProjectPath(project) &&
+      performance.now() - lastStatusAt < 30_000
+    )
+      return;
+    invalidate();
+  };
   const watch = (paths: string[]): void => {
     const signature = JSON.stringify(paths);
     if (signature === watchKey) return;
@@ -195,6 +214,7 @@ export function createProjectGitQuery(
       .status(project)
       .then((data) => {
         if (!started || version !== generation) return;
+        lastStatusAt = performance.now();
         publish({ data, loading: false });
         watch(data.watchPaths);
       })
@@ -230,7 +250,7 @@ export function createProjectGitQuery(
     stopWatch?.();
     stopWatch = undefined;
     registrationError = undefined;
-    window.removeEventListener("focus", invalidate);
+    window.removeEventListener("focus", onFocus);
     state = { loading: !disposed };
   };
   function dispose() {
@@ -422,7 +442,7 @@ export function createProjectGitQuery(
         untrack = lifecycle?.track(dispose);
         generation++;
         queueMicrotask(() => void refresh());
-        window.addEventListener("focus", invalidate);
+        window.addEventListener("focus", onFocus);
       }
       return () => {
         listeners.delete(listener);

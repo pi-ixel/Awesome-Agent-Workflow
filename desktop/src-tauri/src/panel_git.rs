@@ -826,12 +826,14 @@ async fn panel_git_diff_inner(project: String, change: Change) -> Result<Diff, S
     } else {
         None
     };
-    let (before_content, after_content) = if notice.is_none() {
+    let (before_content, after_content) = if notice.is_some() {
+        (None, None)
+    } else if let Some((before, after)) = complete_file_patch(&result.text) {
+        (Some(before), Some(after))
+    } else {
         full_contents(&root, &change, base.as_deref())
             .await
             .unwrap_or((None, None))
-    } else {
-        (None, None)
     };
     Ok(Diff {
         patch: result.text,
@@ -842,34 +844,73 @@ async fn panel_git_diff_inner(project: String, change: Change) -> Result<Diff, S
     })
 }
 
-// 只有两侧读取都成功才提供全文，失败时保留原始 patch，不能把读取失败伪装成空文件。
+// For a regular file added or deleted in full, the patch already contains
+// the complete blob. Check the actual patch, never the earlier status snapshot.
+fn complete_file_patch(patch: &str) -> Option<(String, String)> {
+    let (meta, hunk) = patch.split_once("\n@@ ")?;
+    let deleted = meta.lines().any(|s| s.starts_with("deleted file mode 100"));
+    if !deleted && !meta.lines().any(|s| s.starts_with("new file mode 100")) {
+        return None;
+    }
+    let (range, body) = hunk.split_once(" @@\n")?;
+    let (suffix, prefix) = if deleted {
+        (range.strip_prefix("-1")?.strip_suffix(" +0,0")?, '-')
+    } else {
+        (range.strip_prefix("-0,0 +1")?, '+')
+    };
+    let count = if suffix.is_empty() {
+        1
+    } else {
+        suffix.strip_prefix(',')?.parse::<usize>().ok()?
+    };
+    if count == 0 || body.contains('\0') || !body.ends_with('\n') {
+        return None;
+    }
+    let mut lines = body.split_inclusive('\n');
+    let mut text = String::new();
+    for _ in 0..count {
+        text.push_str(lines.next()?.strip_prefix(prefix)?);
+        if text.len() > 1024 * 1024 {
+            return None;
+        }
+    }
+    if let Some(last) = lines.next() {
+        if last != "\\ No newline at end of file\n" || lines.next().is_some() {
+            return None;
+        }
+        text.pop();
+    }
+    Some(if deleted {
+        (text, String::new())
+    } else {
+        (String::new(), text)
+    })
+}
+
+// Read the usual (existing) blob in one command. Only probe for absence on
+// failure; an unreadable object must not be displayed as an empty file.
 async fn blob(root: &Path, revision: &str, path: &str) -> Result<String, String> {
-    let object = format!("{revision}:{path}");
-    let exists = git(root, &["ls-tree", "-z", revision, "--", path]).await?;
-    if exists.code == 0 && exists.text.is_empty() {
-        return Ok(String::new());
+    let result = git(root, &["show", &format!("{revision}:{path}")]).await?;
+    if result.code != 0 {
+        if revision == "HEAD" && git(root, &["rev-parse", "--verify", "HEAD"]).await?.code != 0 {
+            return Ok(String::new());
+        }
+        let entries = if revision.is_empty() {
+            checked(root, &["ls-files", "-s", "-z", "--", path]).await?
+        } else {
+            checked(root, &["ls-tree", "-z", revision, "--", path]).await?
+        };
+        if entries.text.is_empty() && !entries.truncated {
+            return Ok(String::new());
+        }
+        return Err(result.error);
     }
-    // 初始仓库没有 HEAD，暂存的新文件的旧内容确实为空。
-    if revision == "HEAD" && git(root, &["rev-parse", "--verify", "HEAD"]).await?.code != 0 {
-        return Ok(String::new());
-    }
-    let result = checked(root, &["show", &object]).await?;
     if result.truncated || result.text.len() > 1024 * 1024 || result.text.contains('\0') {
         return Err("全文超限或非文本".into());
     }
     Ok(result.text)
 }
-async fn index_blob(root: &Path, path: &str) -> Result<String, String> {
-    let entries = checked(root, &["ls-files", "-s", "-z", "--", path]).await?;
-    if entries.text.is_empty() {
-        return Ok(String::new());
-    }
-    let result = checked(root, &["show", &format!(":{path}")]).await?;
-    if result.truncated || result.text.len() > 1024 * 1024 || result.text.contains('\0') {
-        return Err("全文超限或非文本".into());
-    }
-    Ok(result.text)
-}
+
 async fn full_contents(
     root: &Path,
     change: &Change,
@@ -877,17 +918,12 @@ async fn full_contents(
 ) -> Result<(Option<String>, Option<String>), String> {
     let old = change.old_path.as_deref().unwrap_or(&change.path);
     let (before, after) = if change.source == "branch" {
-        (
-            blob(root, base.ok_or("缺少比较基线")?, old).await?,
-            blob(root, "HEAD", &change.path).await?,
-        )
+        let base = base.ok_or("缺少比较基线")?;
+        tokio::try_join!(blob(root, base, old), blob(root, "HEAD", &change.path))?
     } else if change.source == "staged" {
-        (
-            blob(root, "HEAD", old).await?,
-            index_blob(root, &change.path).await?,
-        )
+        tokio::try_join!(blob(root, "HEAD", old), blob(root, "", &change.path))?
     } else {
-        let before = index_blob(root, old).await?;
+        let before = blob(root, "", old).await?;
         let path = root.join(&change.path);
         let after = match tokio::fs::symlink_metadata(&path).await {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -918,6 +954,30 @@ async fn full_contents(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_patch_preserves_content_and_rejects_partial_or_ambiguous_hunks() {
+        let deleted = "diff --git a/f b/f\ndeleted file mode 100644\n--- a/f\n+++ /dev/null\n@@ -1,2 +0,0 @@\n";
+        let body = format!("{deleted}--- header\r\n-中文\n\\ No newline at end of file\n");
+        assert_eq!(
+            complete_file_patch(&body),
+            Some(("-- header\r\n中文".into(), String::new()))
+        );
+        assert_eq!(
+            complete_file_patch("new file mode 100755\n@@ -0,0 +1 @@\n++line\n"),
+            Some((String::new(), "+line\n".into()))
+        );
+        for patch in [
+            format!("{deleted}-short\n"),
+            format!("{deleted}-a\n-b\n-c\n"),
+            format!("{deleted}-a\n-b\n@@ -1 +2 @@\n"),
+            format!("{deleted}-a\n-b\0\n"),
+            format!("{deleted}-a\n-b"),
+            "diff --git a/f b/f\n@@ -1 +0,0 @@\n-del\n".into(),
+        ] {
+            assert!(complete_file_patch(&patch).is_none());
+        }
+    }
 
     #[tokio::test]
     async fn statistics_failure_preserves_status_and_diff_fails_independently() {
@@ -1151,6 +1211,17 @@ mod tests {
             .unwrap();
         assert_eq!(diff.before_content.as_deref(), Some("before\n"));
         assert_eq!(diff.after_content.as_deref(), Some("after\nadded\n"));
+        std::fs::remove_file(linked.join("app/中文.txt")).unwrap();
+        // The status used for the request still describes a modification.
+        let deletion = panel_git_diff(
+            display_path(&linked.join("app")),
+            snapshot.changes[0].clone(),
+        )
+        .await
+        .unwrap();
+        assert!(complete_file_patch(&deletion.patch).is_some());
+        assert_eq!(deletion.before_content.as_deref(), Some("before\n"));
+        assert_eq!(deletion.after_content.as_deref(), Some(""));
         let non_repo = base.join("not a repo");
         std::fs::create_dir_all(&non_repo).unwrap();
         assert!(panel_git_status(display_path(&non_repo))

@@ -844,6 +844,8 @@ it("变更默认全部收起且不获取差异，选择文件独立于勾选，�
   await user.click(screen.getByText("分支", { exact: true }));
   await user.click(screen.getByText("变更", { exact: true }));
   expect(screen.getByLabelText("提交信息")).toHaveValue("保留草稿");
+  expect(screen.getByRole("button", { name: "提交" })).toBeEnabled();
+  expect(action).toHaveBeenCalledTimes(1);
   expect(screen.queryByText("返回提交")).toBeNull();
   expect(await screen.findByLabelText("Git 文件导航")).toBeVisible();
 });
@@ -966,4 +968,65 @@ it("自动刷新期间只允许一个在途提交预览，跳过被替代的预�
   );
   expect(action).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("勾选文件、部分行及刷新时同步显示统计，后台预览未完成不能提交", async () => {
+  const user = userEvent.setup();
+  const file = { ...a, added: 12, removed: 28 };
+  vi.mocked(panelService.gitStatus).mockImplementation(() =>
+    Promise.resolve({ ...snapshot, changes: [{ ...file }] }),
+  );
+  const action = vi
+    .spyOn(panelService, "gitAction")
+    .mockImplementation(() => new Promise(() => {}));
+  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  const tree = await screen.findByLabelText("变更与提交");
+  const summary = () => screen.getByText("已选 1 个文件").parentElement!;
+  await user.click(
+    within(tree).getByRole("checkbox", { name: "选择 src/a.txt" }),
+  );
+  expect(summary()).toHaveTextContent("+12−28");
+  expect(action).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText("提交信息"), "test");
+  await waitFor(() => expect(action).toHaveBeenCalledOnce());
+  await act(() => fixture.git.query("D:/repo").refresh());
+  expect(summary()).toHaveTextContent("+12−28");
+  expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "展开 src/a.txt" }));
+  await user.click(
+    await screen.findByRole("checkbox", { name: "选择删除行 1" }),
+  );
+  expect(summary()).toHaveTextContent("+1−0");
+  await user.click(screen.getByRole("button", { name: "清空" }));
+  expect(screen.getByText("已选 0 个文件").parentElement).not.toHaveTextContent(
+    "−0",
+  );
+});
+
+it("切换页签不会丢弃或重复执行同一选择的在途预览", async () => {
+  const user = userEvent.setup();
+  let finish!: (r: GitReply) => void;
+  const slow = new Promise<GitReply>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(panelService.gitStatus).mockResolvedValue({
+    ...snapshot,
+    changes: [a],
+  });
+  const action = vi.spyOn(panelService, "gitAction").mockReturnValue(slow);
+  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  const rail = await screen.findByLabelText("变更与提交");
+  await user.click(
+    within(rail).getByRole("checkbox", { name: "选择 src/a.txt" }),
+  );
+  await user.type(screen.getByLabelText("提交信息"), "test");
+  await waitFor(() => expect(action).toHaveBeenCalledOnce());
+  await user.click(screen.getByText("分支", { exact: true }));
+  await act(async () => {
+    finish({ text: "patch", head: "main", token: "verified", remoteOid: "" });
+    await slow;
+  });
+  await user.click(screen.getByText("变更", { exact: true }));
+  expect(screen.getByRole("button", { name: "提交" })).toBeEnabled();
+  expect(action).toHaveBeenCalledOnce();
 });

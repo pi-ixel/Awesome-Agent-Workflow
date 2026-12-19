@@ -262,3 +262,44 @@ test("Git 分支预览能直接搜索完整列表，键盘展开后保持原页�
   await expect(remote).toBeVisible();
   await expect(panel.getByLabel("分支操作 develop")).toBeVisible();
 });
+
+test("Git 预览未返回时已选统计立即显示，刷新及切换页签不闪空", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(
+    "/tests/visual/uiScaleFixture.html?git-navigation&workspace&pause-preview",
+  );
+  const panel = page.getByLabel("工作区示例");
+  const checkbox = panel.getByLabel("变更与提交").getByRole("checkbox", {
+    name: "选择 docs/features/git.md",
+    exact: true,
+  });
+  await checkbox.locator("..").click();
+  const summary = panel.getByText("已选 1 个文件").locator("..");
+  await expect(summary).toContainText("+1−1");
+  await panel.getByLabel("提交信息").fill("test");
+  await expect(
+    panel.getByRole("button", { name: "提交", exact: true }),
+  ).toBeDisabled();
+  await summary.evaluate((node) => {
+    const obs = new MutationObserver(() => {
+      if (!node.isConnected || !node.textContent?.includes("+1−1"))
+        document.body.dataset.lostStats = "yes";
+    });
+    obs.observe(node, { childList: true, subtree: true, characterData: true });
+  });
+  await panel.getByRole("button", { name: "刷新", exact: true }).click();
+  await panel
+    .getByRole("button", { name: "展开 docs/features/git.md" })
+    .click();
+  await expect(
+    panel.getByRole("checkbox", { name: "选择新增行 1" }),
+  ).toBeEnabled();
+  await expect(summary).toContainText("+1−1");
+  expect(await page.locator("body").getAttribute("data-lost-stats")).toBeNull();
+  await panel.getByText("分支", { exact: true }).click();
+  await panel.getByText("变更", { exact: true }).click();
+  await expect(summary).toContainText("+1−1");
+  await expect(checkbox).toBeChecked();
+});
