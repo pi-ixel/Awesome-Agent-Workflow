@@ -247,6 +247,8 @@ export function GitEntry({
   const panel = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [visible, setVisible] = useState(false);
+  const snapshot =
+    visible && query?.execute ? query.getSnapshot().data : undefined;
   const id = useId();
   const cancel = useCallback(() => clearTimeout(timer.current), []);
   const close = useCallback(() => {
@@ -305,7 +307,7 @@ export function GitEntry({
         : undefined;
     observer?.observe(node);
     if (keyboard.current) {
-      node.querySelector("button")?.focus({preventScroll:true});
+      node.querySelector("button")?.focus({ preventScroll: true });
       keyboard.current = false;
     }
     const outside = (event: Event) => {
@@ -319,7 +321,12 @@ export function GitEntry({
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && node.contains(event.target)) return;
       const rect = trigger.getBoundingClientRect();
-      if (node.contains(document.activeElement) && rect.bottom > 0 && rect.top < window.innerHeight) place();
+      if (
+        node.contains(document.activeElement) &&
+        rect.bottom > 0 &&
+        rect.top < window.innerHeight
+      )
+        place();
       else outside(event);
     };
     const escape = (event: KeyboardEvent) => {
@@ -383,6 +390,34 @@ export function GitEntry({
             onMouseLeave={leave}
             className="fixed z-[60] flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-popover border border-border bg-menu p-1 text-ink shadow-floating"
           >
+            {operate && snapshot?.operation && (
+              <NavigationRow
+                onClick={() => {
+                  close();
+                  operate("resume");
+                }}
+              >
+                {
+                  {
+                    merge: "恢复合并",
+                    rebase: "恢复变基",
+                    "cherry-pick": "恢复拣选",
+                    revert: "恢复还原提交",
+                  }[snapshot.operation]
+                }
+              </NavigationRow>
+            )}
+            {operate &&
+              snapshot?.changes.some((c) => c.source === "conflict") && (
+                <NavigationRow
+                  onClick={() => {
+                    close();
+                    operate("conflicts");
+                  }}
+                >
+                  解决冲突
+                </NavigationRow>
+              )}
             <NavigationRow
               onClick={() => {
                 close();

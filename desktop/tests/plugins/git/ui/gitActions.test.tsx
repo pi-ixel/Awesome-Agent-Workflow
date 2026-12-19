@@ -563,3 +563,18 @@ it("超过两千行的预览也能跨页选择，保留原始行号",async()=>{
  fireEvent.click(screen.getByText("提交并推送"))
  await waitFor(()=>expect(execute).toHaveBeenCalledWith(expect.objectContaining({kind:"commit",files:[{path:"a.ts",staged:false,lines:[2102]}]})))
 })
+
+it("获取认证失败后可检查远程配置，只有显式重试才会再次获取",async()=>{
+ const execute=setup()
+ fireEvent.click(screen.getByText("获取"))
+ fireEvent.click(screen.getByText("信任此项目并继续"))
+ await screen.findByText("获取远程更新")
+ await waitFor(()=>expect(execute).toHaveBeenCalledWith({kind:"remotes"}))
+ execute.mockRejectedValueOnce(new Error("Authentication failed"))
+ fireEvent.click(screen.getByText("获取远程更新"))
+ await screen.findByText("检查远程配置")
+ const attempts=()=>execute.mock.calls.filter(([a])=>a.kind==="fetch")
+ expect(attempts()).toHaveLength(1)
+ fireEvent.click(screen.getByText("重试获取"))
+ await waitFor(()=>expect(attempts()).toHaveLength(2))
+})

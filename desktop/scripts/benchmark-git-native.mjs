@@ -12,6 +12,7 @@ assert.ok(
   executable && output,
   "需要隔离原生测试程序和输出目录，可选对照版本 desktop 目录",
 );
+const statusOnly = process.env.AAW_GIT_STATUS_ONLY === "1";
 const origin = "http://127.0.0.1:4198";
 const directory = path.resolve(output);
 await mkdir(directory, { recursive: true });
@@ -163,33 +164,57 @@ try {
       .split("\n")
       .filter((l) => l.includes('"event":"start"')).length;
   console.log("initial calls", await count());
+  const assertCleanStatus = (text) => {
+    const commands = text
+      .split("\n")
+      .filter((l) => l.includes('"event":"start"'))
+      .map((l) => JSON.parse(l).argv);
+    assert.ok(commands.some((argv) => argv.includes("status")));
+    assert.equal(
+      commands.filter((argv) => argv.includes("--numstat")).length,
+      0,
+      "干净仓库不需要计算变更行数",
+    );
+  };
   for (const paths of [[root], [root, tree], [root, extra], [root]]) {
     const initial = await count();
-    const stats = await page.evaluate(async (paths) => {
-      const results = [];
-      for (const op of ["panel_git_status", "panel_git_history"])
-        for (let i = 0; i < 2; i++) {
-          const start = performance.now();
-          const replies = await Promise.all(
-            paths.map((project) =>
-              globalThis.__TAURI_INTERNALS__.invoke(op, { project, query: {} }),
-            ),
-          );
-          results.push([
-            op,
-            i,
-            performance.now() - start,
-            replies.map((r) => (r.rows ?? r.changes).length),
-          ]);
-        }
-      return results;
-    }, paths);
+    const stats = await page.evaluate(
+      async ({ paths, statusOnly }) => {
+        const results = [];
+        for (const op of statusOnly
+          ? ["panel_git_status"]
+          : ["panel_git_status", "panel_git_history"])
+          for (let i = 0; i < 2; i++) {
+            const start = performance.now();
+            const replies = await Promise.all(
+              paths.map((project) =>
+                globalThis.__TAURI_INTERNALS__.invoke(op, {
+                  project,
+                  query: {},
+                }),
+              ),
+            );
+            results.push([
+              op,
+              i,
+              performance.now() - start,
+              replies.map((r) => (r.rows ?? r.changes).length),
+            ]);
+          }
+        return results;
+      },
+      { paths, statusOnly },
+    );
     console.log(
       paths.map((p) => path.basename(p)),
       JSON.stringify(stats),
       "calls",
       (await count()) - initial,
     );
+    if (!statusOnly && paths.length === 1 && initial === 0)
+      assertCleanStatus(
+        await readFile(path.join(profile, "trace.json"), "utf8"),
+      );
     if (paths.length === 2 && paths[1] === extra) {
       for (let i = 0; i < 2000; i++)
         await writeFile(path.join(root, "new" + i + ".txt"), "x");
@@ -197,20 +222,42 @@ try {
   }
   assert.ok((await count()) > 0, "Git Trace2 未产生进程记录");
   console.log("active", await sampleTree());
-  await page.goto(
-    origin + "/tests/visual/uiScaleFixture.html?git-navigation&large-diff",
-  );
-  const right = page.getByLabel("修改后", { exact: true });
-  await right.waitFor({ timeout: 20000 });
-  console.log(
-    "rendered",
-    await right.locator("code").count(),
-    await sampleTree(),
-  );
-  console.log(
-    "heap",
-    await page.evaluate(() => performance.memory.usedJSHeapSize),
-  );
+  if (!statusOnly) {
+    const payload = "汉字".repeat(370000) + "last\n";
+    await writeFile(path.join(extra, "test.txt"), payload);
+    const parts = await page.evaluate(async (project) => {
+      const invoke = globalThis.__TAURI_INTERNALS__.invoke;
+      const { changes } = await invoke("panel_git_status", { project });
+      const [change] = changes;
+      const a = await invoke("panel_git_diff", { project, change });
+      if (!a.next) throw new Error("缺少下一块");
+      const b = await invoke("panel_git_diff", {
+        project,
+        change: { ...change, cursor: a.next },
+      });
+      return [
+        a.next[0],
+        !!b.next,
+        (a.patch + b.patch).endsWith("+" + "汉字".repeat(370000) + "last\n"),
+      ];
+    }, extra);
+    assert.ok(parts[0] <= 2097152 && !parts[1] && parts[2]);
+    console.log("native diff chunks", parts);
+    await page.goto(
+      origin + "/tests/visual/uiScaleFixture.html?git-navigation&large-diff",
+    );
+    const right = page.getByLabel("修改后", { exact: true });
+    await right.waitFor({ timeout: 20000 });
+    console.log(
+      "rendered",
+      await right.locator("code").count(),
+      await sampleTree(),
+    );
+    console.log(
+      "heap",
+      await page.evaluate(() => performance.memory.usedJSHeapSize),
+    );
+  }
 } finally {
   try {
     await browser?.close();

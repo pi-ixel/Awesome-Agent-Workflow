@@ -1,3 +1,4 @@
+import { ActionButton } from "../../../shared/ui/controls.tsx";
 import type {HistoryCommand} from "../types.ts";
 import {Disclosure} from "../../../shared/ui/Disclosure.tsx";
 import { GitHistory } from "./GitHistory.tsx";
@@ -110,7 +111,7 @@ export function GitPanel({
         </div>
       )}
       {query.execute && result.data && (root || !isRemoteProjectPath(project)) && <GitActions assist={assist} stashTab={section==="stash"} command={command} consumed={send} key={JSON.stringify([project,result.data.repoRoot])} query={query} project={project} data={result.data} request={branchRequest??revealRequest} busy={busy} notify={notify}/>}
-      {!!result.log?.length&&<Disclosure summary="操作日志"><div className="max-h-32 overflow-auto p-2 text-ui-sm">{result.log.map((item,i)=><p key={i} className={item.ok?"text-ink-faint":"text-danger-ink"}>{item.command} · {item.ms} ms · {item.detail}</p>)}</div></Disclosure>}
+      {!!result.log?.length&&<Disclosure summary="操作日志"><div className="max-h-32 overflow-auto p-2 text-ui-sm">{result.log.map((item,i)=><p key={i} className={item.ok?"text-ink-faint":"text-danger-ink"}>{item.command} · {item.ok?"成功":item.detail.includes("结果未知")?"待核对":"失败"} · {item.ms} ms · {item.detail}</p>)}</div></Disclosure>}
       {result.error && (
         <p role="alert" className="p-3 text-danger-ink">
           {result.error}
@@ -348,6 +349,14 @@ function GitReview({
             {entry?.data?.notice && (
               <p className="p-3 text-warn-ink">{entry.data.notice}</p>
             )}
+            {entry?.offsets && entry.data && <div className="min-w-0 p-2">
+              {entry.error?<ActionButton tone="secondary" onClick={()=>cache.page(change,0)}>重新读取首块</ActionButton>:<div className="flex flex-wrap items-center gap-2">
+                <ActionButton tone="ghost" disabled={entry.loading||entry.offsets.length===1} onClick={()=>cache.page(change,-1)}>上一块</ActionButton>
+                <span>第 {entry.offsets.length} 块</span>
+                <ActionButton tone="ghost" disabled={entry.loading||!entry.data.next} onClick={()=>cache.page(change,1)}>下一块</ActionButton>
+              </div>}
+              <pre key={entry.offsets.length} className="max-h-96 overflow-auto font-mono">{entry.data.patch}</pre>
+            </div>}
             {entry?.data&&(entry.data.beforeImage||entry.data.afterImage)?(
               <div className="grid grid-cols-2 gap-2 p-3">
               {[entry.data.beforeImage,entry.data.afterImage].map((src,i)=>{

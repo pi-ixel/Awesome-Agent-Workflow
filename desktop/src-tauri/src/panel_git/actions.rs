@@ -546,6 +546,18 @@ pub async fn panel_git_action(project: String, action: Action) -> Result<Reply, 
         }
         WorktreeRemove { path } => {
             let tree = trees::registered(&root, &path).await?;
+            let git_dir = git_directory(
+                &tree,
+                &run(&tree, &["rev-parse", "--git-dir"]).await?,
+                "工作树 Git 目录",
+            )?;
+            if super::operation_at(&git_dir).is_some()
+                || ["index.lock", "sequencer", "rebase-apply"]
+                    .iter()
+                    .any(|name| git_dir.join(name).exists())
+            {
+                return Err("工作树中有未完成的 Git 操作，请先继续或中止".into());
+            }
             if tree == root
                 || !tree.join(".git").is_file()
                 || !run(

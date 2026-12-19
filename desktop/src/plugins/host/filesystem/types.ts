@@ -134,6 +134,7 @@ export type GitSource =
   "staged" | "unstaged" | "untracked" | "conflict" | "branch";
 
 export interface GitChange {
+  cursor?: [number,string];
   path: string;
   oldPath: string | null;
   source: GitSource;
@@ -158,6 +159,7 @@ export interface GitSnapshot {
 }
 
 export interface GitDiff {
+  next?: [number,string];
   untrackedLines?: number;
   patch: string;
   notice: string | null;

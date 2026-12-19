@@ -1,6 +1,6 @@
 # AAW Desktop Git 工作区规格
 
-2026-12-18 · Q1–Q57 决策已确认 · P1–P6 已实现主要功能，P6 验收进行中
+2026-12-18 · Q1–Q57 决策已确认 · P1–P9 交付范围与未验收项见 [P9 复核报告](git-workspace-p9-validation.md)
 基线为 origin/main e453adf4f。原型使用虚构仓库、时间、提交、AI 输出及操作结果。目标见第 6 节，[P6 阶段实测记录](git-workspace-p6-validation.md)单列测试环境和未覆盖项。
 
 ## 1. 产品边界与入口（Q1–Q7、Q10、Q54）

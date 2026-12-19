@@ -372,7 +372,7 @@ it("从提交右键拣选需要确认目标，写入后可以查看操作日志"
  await user.click(await screen.findByText("确认执行"));
  await waitFor(()=>expect(execute).toHaveBeenCalledWith("D:/repo",{kind:"integrate",mode:"cherry-pick",target:hash}));
  await user.click(await screen.findByText("操作日志"));
- await screen.findByText(/cherry-pick.*完成/);
+ await screen.findByText(/cherry-pick.*成功.*完成/);
 });
 
 it("搁置独立页签按需读取搁置记录",async()=>{
@@ -428,4 +428,29 @@ it("触屏分支页可直接打开分支操作",async()=>{
  await userEvent.click(await screen.findByLabelText("分支操作 topic"))
  await userEvent.click(screen.getByText("重命名"))
  await screen.findByText("信任此项目并继续")
+})
+
+it("分块原始补丁按需读取并可返回上一块",async()=>{
+ vi.spyOn(panelService,"gitStatus").mockResolvedValue({...snapshot,changes:[staged]})
+ const read=vi.spyOn(panelService,"gitDiff").mockImplementation((_,change)=>Promise.resolve(change.cursor?.[0]?{patch:"后半行",notice:"分块"}:{patch:"前半行",notice:"分块",next:[9,"rev"]}))
+ render(<GitPanel git={fixture.git} project="D:/repo"/>)
+ await userEvent.click((await screen.findAllByRole("button",{name:"展开 src/a.txt"}))[0]!)
+ await screen.findByText("前半行")
+ expect(read).toHaveBeenCalledOnce()
+ await userEvent.click(screen.getByText("下一块"))
+ await screen.findByText("后半行")
+ await userEvent.click(screen.getByText("上一块"))
+ await screen.findByText("前半行")
+ expect(read).toHaveBeenCalledTimes(3)
+})
+
+it("跨块期间内容变化，提示旧块过期并从最新首块恢复",async()=>{
+ vi.spyOn(panelService,"gitStatus").mockResolvedValue({...snapshot,changes:[staged]})
+ vi.spyOn(panelService,"gitDiff").mockResolvedValueOnce({patch:"old",notice:"分块",next:[3,"rev"]}).mockRejectedValueOnce(new Error("差异已变化")).mockResolvedValue(diff("最新内容"))
+ render(<GitPanel git={fixture.git} project="D:/repo"/>)
+ await userEvent.click((await screen.findAllByRole("button",{name:"展开 src/a.txt"}))[0]!)
+ await userEvent.click(await screen.findByText("下一块"))
+ await userEvent.click(await screen.findByText("重新读取首块"))
+ await screen.findAllByText("最新内容")
+ expect(screen.queryByText("下一块")).toBeNull()
 })

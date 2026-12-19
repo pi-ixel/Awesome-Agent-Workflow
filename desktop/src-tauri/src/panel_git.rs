@@ -13,6 +13,8 @@ use tokio::io::AsyncReadExt;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<(usize, String)>,
     pub path: String,
     pub old_path: Option<String>,
     pub source: String,
@@ -260,6 +262,7 @@ fn parse_numstat(text: &str, source: &str) -> Result<Vec<Change>, String> {
             added,
             removed,
             stats_unavailable: false,
+            cursor: None,
         });
     }
     Ok(changes)
@@ -422,13 +425,13 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
             stats_warning: None,
         });
     };
-    let (status, staged, unstaged) = tokio::join!(
+    let (status, branch, upstream) = tokio::join!(
         checked(
             &root,
             &["status", "--porcelain", "-z", "--untracked-files=all"]
         ),
-        line_stats(&root, "staged", None),
-        line_stats(&root, "unstaged", None)
+        checked(&root, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        upstream(&root)
     );
     let status = status?;
     if status.truncated {
@@ -436,6 +439,26 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     }
     let mut changes = parse_status(&status.text, &prefix)
         .map_err(|e| crate::panel_git_runtime::query_failure("status-parse", &root, e))?;
+    let branch = branch
+        .map(|r| r.text.trim().to_string())
+        .unwrap_or_else(|_| "尚无提交".into());
+    let stats_for = |source: &'static str| {
+        let changes = &changes;
+        let root = &root;
+        async move {
+            if changes.iter().any(|change| change.source == source) {
+                line_stats(root, source, None).await
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    };
+    let (staged, unstaged, git_dir, common_dir) = tokio::join!(
+        stats_for("staged"),
+        stats_for("unstaged"),
+        checked(&root, &["rev-parse", "--git-dir"]),
+        checked(&root, &["rev-parse", "--git-common-dir"])
+    );
     let stats_warning = apply_line_stats(&mut changes, staged, unstaged);
     if let Some(warning) = &stats_warning {
         crate::diagnostics::log(
@@ -445,11 +468,6 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
             serde_json::json!({"stage":"statistics", "cwd":display_path(&root), "error":warning}),
         );
     }
-    let branch = checked(&root, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .await
-        .map(|r| r.text.trim().to_string())
-        .unwrap_or_else(|_| "尚无提交".into());
-    let upstream = upstream(&root).await;
     let (branch_changes, branch_error) = if let Some(base) = &upstream {
         match line_stats(&root, "branch", Some(&format!("{base}...HEAD"))).await {
             Ok(changes) => (
@@ -467,10 +485,6 @@ pub async fn panel_git_status(project: String) -> Result<Snapshot, String> {
     } else {
         (vec![], None)
     };
-    let (git_dir, common_dir) = tokio::join!(
-        checked(&root, &["rev-parse", "--git-dir"]),
-        checked(&root, &["rev-parse", "--git-common-dir"]),
-    );
     let metadata_text = |result: Result<crate::panel_git_runtime::Output, String>| {
         result.and_then(|out| {
             if out.truncated {
@@ -601,6 +615,8 @@ fn safe_relative(path: &str) -> Result<(), String> {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diff {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<(usize, String)>,
     pub patch: String,
     pub notice: Option<String>,
     pub before_image: Option<String>,
@@ -733,10 +749,24 @@ async fn panel_git_diff_inner(project: String, change: Change) -> Result<Diff, S
     if let Some(old) = &change.old_path {
         args.push(old);
     }
-    let result = checked(&root, &args).await?;
-    let notice = if result.truncated {
-        Some("差异超过 2 MiB，以下仅显示截断内容".into())
-    } else if result.text.lines().any(|line| {
+    let offset = change.cursor.as_ref().map_or(0, |c| c.0);
+    let result = crate::panel_git_runtime::checked_page(&root, &args, Some(offset)).await?;
+    if let Some((_, expected)) = &change.cursor {
+        if expected != &result.fingerprint || result.text.is_empty() {
+            return Err("差异已变化，请刷新后重新查看".into());
+        }
+    }
+    if result.truncated || offset > 0 {
+        return Ok(Diff {
+            next: result
+                .truncated
+                .then(|| (offset + result.text.len(), result.fingerprint)),
+            patch: result.text,
+            notice: Some("差异超过 2 MiB，分块显示原始补丁".into()),
+            ..Default::default()
+        });
+    }
+    let notice = if result.text.lines().any(|line| {
         (line.starts_with("Binary files ") && line.ends_with(" differ"))
             || line == "GIT binary patch"
     }) {

@@ -11,7 +11,7 @@ import type { ProjectGitQuery, ProjectGitState } from "../types.ts";
 function redact(value: string) {
   return value
     .replace(
-      /(?:authorization|proxy-authorization)\s*:[^\r\n]*|[a-z]+:\/\/\S+|(?:bearer|token|password|secret|access_token)[=:\s]+\S+|(?:gh[pousr]_|github_pat_)\w+/gi,
+      /(?:authorization|proxy-authorization)\s*:[^\r\n]*|[a-z]+:\/\/\S+|(?:bearer|token|password|secret|access_token|private[-_]token|x-api-key)["']?[=:\s]+(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]+)|(?:gh[pousr]_|github_pat_)\w+/gi,
       "[已隐藏]",
     )
     .slice(0, 600);
@@ -288,7 +288,10 @@ export function createProjectGitQuery(
           };
           try {
             const result = await services.action!(project, action);
-            record(true, "完成");
+            // 只记录操作摘要，预览补丁、文件正文和模型上下文不进入日志。
+            const summary = ["fetch","pull","push","switch","commit","resolve","resume"].includes(action.kind)
+              ? redact(result.text) : "";
+            record(true, summary || "完成");
             return result;
           } catch (error) {
             const message = redact(describeUnknownError(error));

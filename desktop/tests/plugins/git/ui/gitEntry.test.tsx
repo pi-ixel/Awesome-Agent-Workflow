@@ -115,3 +115,15 @@ it("收藏与最近使用分组，已占用分支禁止切换",async()=>{
  fireEvent.click(screen.getByLabelText("分支操作 other"))
  expect(screen.getByText("切换").closest("button")).toBeDisabled()
 })
+
+it("重开会话可从仓库菜单恢复变基或解决冲突",async()=>{
+ const operate=vi.fn()
+ const query={getSnapshot:()=>({loading:false,data:{repoRoot:"D:/repo",operation:"rebase" as const,branch:"HEAD",changes:[{source:"conflict" as const,status:"UU",path:"f",oldPath:null}],watchPaths:[]}}),branches:()=>Promise.resolve([]),execute:vi.fn(),refresh:()=>Promise.resolve(),invalidate:vi.fn(),subscribe:()=>()=>{}}
+ render(<GitEntry query={query} operate={operate} open={vi.fn()} openBranches={vi.fn()}>恢复仓库</GitEntry>)
+ const row=screen.getByText("恢复仓库")
+ for(const [label,operation] of [["恢复变基","resume"],["解决冲突","conflicts"]]){
+ fireEvent.keyDown(row,{key:"ArrowDown"})
+ fireEvent.click(await screen.findByText(label!))
+ expect(operate).toHaveBeenLastCalledWith(operation)
+ }
+})

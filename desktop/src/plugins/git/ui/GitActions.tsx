@@ -164,6 +164,8 @@ export function GitActions({
   const [seen, setSeen] = useState<number>();
   const [expanded, expand] = useState(false);
   const [pending, setPending] = useState(false);
+  const [retryFetch, setRetryFetch] =
+    useState<Extract<GitAction, { kind: "fetch" }>>();
   const [error, fail] = useState("");
   const [info, show] = useState("");
   const [preview, setPreview] = useState<GitReply>();
@@ -277,6 +279,7 @@ export function GitActions({
   const start = useCallback(
     (next?: GitOperation) => {
       reset();
+      setRetryFetch(undefined);
       setFileTask(undefined);
       route(undefined);
       fromCommit(undefined);
@@ -396,6 +399,7 @@ export function GitActions({
       return;
     }
     setPending(true);
+    setRetryFetch(undefined);
     fail("");
     show("");
     try {
@@ -438,6 +442,8 @@ export function GitActions({
       const reason = describeUnknownError(e);
       fail(reason);
       notify?.(reason, true);
+      if (action.kind === "fetch" && !reason.includes("结果未知"))
+        setRetryFetch(action);
       setBlocked(
         action.kind === "switch" &&
           action.carry === "safe" &&
@@ -1573,6 +1579,38 @@ export function GitActions({
         {body}
       </fieldset>
       {pending && <p role="status">正在执行 Git 操作…</p>}
+      {error && (
+        <div className="flex flex-wrap items-center gap-2">
+          {retryFetch && retryFetch.remote === remote && (
+            <ActionButton
+              tone="secondary"
+              disabled={pending}
+              onClick={() => void run(retryFetch)}
+            >
+              重试获取
+            </ActionButton>
+          )}
+          {/authentication|permission denied|publickey|credential|认证|凭据/i.test(
+            error,
+          ) && (
+            <>
+              <span>
+                请检查{ssh ? "远端" : "本机"} Git 凭据助手或 SSH 密钥。
+              </span>
+              {!ssh && op !== "remote" && (
+                <ActionButton tone="secondary" onClick={() => start("remote")}>
+                  检查远程配置
+                </ActionButton>
+              )}
+            </>
+          )}
+          {!!conflicts.length && op !== "conflicts" && (
+            <ActionButton tone="secondary" onClick={() => start("conflicts")}>
+              前往解决冲突
+            </ActionButton>
+          )}
+        </div>
+      )}
       {info && <pre className="overflow-auto">{info}</pre>}
       {error && (
         <p

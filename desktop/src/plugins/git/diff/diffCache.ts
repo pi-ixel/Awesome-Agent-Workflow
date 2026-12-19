@@ -13,6 +13,8 @@ let clock = 0;
 
 export interface DiffEntry {
   data?: GitDiff;
+  offsets?: number[];
+  version?: string;
   model?: ReviewModel;
   error?: string;
   loading: boolean;
@@ -36,7 +38,9 @@ export function createGitDiffCache(
   const sizeOf = (entry: DiffEntry): number =>
     entry.data
       ? 2 *
-          (entry.data.patch.length + (entry.data.beforeImage?.length??0)+(entry.data.afterImage?.length??0)+
+          (entry.data.patch.length +
+            (entry.data.beforeImage?.length ?? 0) +
+            (entry.data.afterImage?.length ?? 0) +
             (entry.data.beforeContent?.length ?? 0) +
             (entry.data.afterContent?.length ?? 0)) +
         (entry.model?.rows.reduce(
@@ -93,9 +97,12 @@ export function createGitDiffCache(
           // 先估算行对象成本，防止大量空行在建立模型时就耗尽内存。
           const textSize =
             2 *
-            (data.patch.length + (data.beforeImage?.length??0)+(data.afterImage?.length??0)+
+            (data.patch.length +
+              (data.beforeImage?.length ?? 0) +
+              (data.afterImage?.length ?? 0) +
               (data.beforeContent?.length ?? 0) +
               (data.afterContent?.length ?? 0));
+          const chunk = !!(data.next || change.cursor);
           let estimatedRows = 1;
           for (const text of [
             data.patch,
@@ -105,7 +112,9 @@ export function createGitDiffCache(
             for (let i = 0; i < text.length; i++)
               if (text.charCodeAt(i) === 10) estimatedRows++;
           }
-          const incoming = textSize * 2 + estimatedRows * 128;
+          const incoming = chunk
+            ? textSize
+            : textSize * 2 + estimatedRows * 128;
           const peers = owners ? [...mounted] : [owner];
           let total = peers.reduce((sum, peer) => sum + peer.bytes(), 0);
           const fits = () => total - (sizes.get(key) ?? 0) + incoming <= budget;
@@ -131,6 +140,25 @@ export function createGitDiffCache(
             });
             return;
           }
+          if (chunk) {
+            const old = snapshot[key]?.offsets ?? [0];
+            const offset = change.cursor?.[0] ?? 0;
+            const offsets = !offset
+              ? [0]
+              : old.includes(offset)
+                ? old.slice(0, old.indexOf(offset) + 1)
+                : [...old, offset];
+            bytes += textSize - (sizes.get(key) ?? 0);
+            sizes.set(key, textSize);
+            validated.add(key);
+            publish(key, {
+              data,
+              offsets,
+              version: change.cursor?.[1] ?? data.next?.[1],
+              loading: false,
+            });
+            return;
+          }
           const model = reviewModel(data);
           const size =
             textSize +
@@ -144,6 +172,7 @@ export function createGitDiffCache(
           publish(key, { data, model, loading: false });
         })
         .catch((error: unknown) => {
+          if (disposed) return;
           validated.add(key);
           publish(key, {
             ...snapshot[key],
@@ -157,6 +186,19 @@ export function createGitDiffCache(
           pump();
         });
     }
+  };
+  const dispose = () => {
+    mounted.delete(owner);
+    disposed = true;
+    queue = [];
+    snapshot = {};
+    bytes = 0;
+    sizes.clear();
+    used.clear();
+    pending.clear();
+    wanted.clear();
+    validated.clear();
+    listeners.clear();
   };
   return {
     getSnapshot: () => snapshot,
@@ -175,12 +217,36 @@ export function createGitDiffCache(
         if (!owners) mounted.delete(owner);
         queueMicrotask(() => {
           if (owners === 0) {
-            disposed = true;
-            queue = [];
-            listeners.clear();
+            dispose();
           }
         });
       };
+    },
+    page(change: GitChange, direction: 1 | -1 | 0) {
+      const key = changeKey(change);
+      const entry = snapshot[key];
+      if (
+        !entry?.offsets ||
+        !entry.version ||
+        entry.loading ||
+        pending.has(key) ||
+        !wanted.has(key)
+      )
+        return;
+      const offset =
+        direction === 0
+          ? 0
+          : direction === 1
+            ? entry.data?.next?.[0]
+            : entry.offsets.at(-2);
+      if (offset === undefined) return;
+      validated.delete(key);
+      queue.unshift(
+        direction === 0
+          ? change
+          : { ...change, cursor: [offset, entry.version] },
+      );
+      pump();
     },
     request(changes: readonly GitChange[]) {
       wanted = new Set(changes.map(changeKey));
@@ -193,11 +259,6 @@ export function createGitDiffCache(
       );
       pump();
     },
-    dispose() {
-      mounted.delete(owner);
-      disposed = true;
-      queue = [];
-      listeners.clear();
-    },
+    dispose,
   };
 }

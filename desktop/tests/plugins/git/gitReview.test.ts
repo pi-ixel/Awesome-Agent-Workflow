@@ -142,3 +142,13 @@ it("同时挂载的两个审查面板共享预算，回收另一面板的非活�
  expect(Object.keys(a.getSnapshot())).toHaveLength(0)
  }finally{stopA();stopB()}
 })
+
+it("最后一个审查视图卸载后释放已加载的差异和图片",async()=>{
+ const cache=createGitDiffCache(()=>Promise.resolve({...changed,afterImage:"data:image/png;base64,AAAA"}))
+ const release=cache.retain()
+ cache.request([change(1)])
+ await vi.waitFor(()=>expect(cache.getSnapshot()[changeKey(change(1))]?.data).toBeDefined())
+ release()
+ await Promise.resolve()
+ expect(cache.getSnapshot()).toEqual({})
+})

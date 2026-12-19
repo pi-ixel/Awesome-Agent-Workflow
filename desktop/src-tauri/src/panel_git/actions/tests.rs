@@ -1065,3 +1065,75 @@ async fn rejected_hook_preserves_index_and_draft_for_retry() {
     act(p, commit()).await.unwrap();
     assert_eq!(run(p, &["show", "HEAD:a.txt"]).await.unwrap(), "draft\n");
 }
+
+#[tokio::test]
+async fn large_diff_continuation_is_lossless_and_bound_to_preview() {
+    use crate::panel_git::{panel_git_diff, panel_git_status};
+    let tmp = repo().await;
+    let p = tmp.path();
+    let project = p.to_string_lossy().to_string();
+    let path = p.join("a.txt");
+    fs::write(&path, format!("{}last\n", "汉字".repeat(370000))).unwrap();
+    let mut change = panel_git_status(project.clone())
+        .await
+        .unwrap()
+        .changes
+        .remove(0);
+    let first = panel_git_diff(project.clone(), change.clone())
+        .await
+        .unwrap();
+    assert!(first.patch.len() <= 2097152);
+    change.cursor = Some(first.next.unwrap());
+    let second = panel_git_diff(project.clone(), change.clone())
+        .await
+        .unwrap();
+    assert!(second.next.is_none());
+    assert!(format!("{}{}", first.patch, second.patch)
+        .contains(&format!("+{}last\n", "汉字".repeat(370000))));
+    fs::write(path, "changed\n").unwrap();
+    assert!(panel_git_diff(project, change).await.is_err());
+}
+
+#[tokio::test]
+async fn clean_tree_with_pending_merge_cannot_be_removed() {
+    let tmp = repo().await;
+    let base = tempfile::tempdir().unwrap();
+    let tree = act(
+        tmp.path(),
+        WorktreeAdd {
+            root: base.path().display().to_string(),
+            branch: "work".into(),
+        },
+    )
+    .await
+    .unwrap()
+    .text;
+    let work = Path::new(&tree);
+    run(tmp.path(), &["commit", "--allow-empty", "-m", "next"])
+        .await
+        .unwrap();
+    run(work, &["merge", "--no-ff", "--no-commit", "main"])
+        .await
+        .unwrap();
+    let snapshot = crate::panel_git::panel_git_status(tree.clone())
+        .await
+        .unwrap();
+    assert_eq!(snapshot.operation.as_deref(), Some("merge"));
+    assert!(snapshot.changes.is_empty());
+    assert!(act(tmp.path(), WorktreeRemove { path: tree.clone() })
+        .await
+        .is_err());
+    act(
+        work,
+        Resume {
+            operation: "merge".into(),
+            step: "abort".into(),
+        },
+    )
+    .await
+    .unwrap();
+    act(tmp.path(), WorktreeRemove { path: tree.clone() })
+        .await
+        .unwrap();
+    assert!(!work.exists());
+}

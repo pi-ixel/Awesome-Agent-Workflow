@@ -338,3 +338,17 @@ it("确认 Pull 后预检发现上游变化，不拉取未确认的目标", asyn
   expect(execute).not.toHaveBeenCalled();
   expect(screen.queryByText("重试失败项")).toBeNull();
 });
+
+it("操作记录保留安全的成功摘要，隐藏 URL、授权头和带引号的令牌",async()=>{
+ const action=vi.fn().mockResolvedValue({text:'已获取 https://user:pass@example.org/repo token="two words"\nAuthorization: Basic abc',head:"",remoteOid:"",token:""})
+ const {view}=createProjectGitQuery("D:/repo",{action,status:vi.fn().mockResolvedValue({repoRoot:"D:/repo",branch:"main",changes:[],watchPaths:[]}),watch:vi.fn()})
+ const off=view.subscribe(()=>{})
+ try{
+ await vi.waitFor(()=>expect(view.getSnapshot().data?.branch).toBe("main"))
+ view.authorize!()
+ await view.execute!({kind:"fetch",remote:"origin",prune:false})
+ const detail=view.getSnapshot().log?.[0]?.detail
+ expect(detail).toContain("已获取")
+ expect(detail).not.toMatch(/words|user:pass|abc/)
+ }finally{off()}
+})
