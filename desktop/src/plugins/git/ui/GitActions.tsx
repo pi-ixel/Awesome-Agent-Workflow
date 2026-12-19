@@ -1280,7 +1280,7 @@ export function GitActions({
         amend={amend}
         setAmend={setAmend}
         submit={(a, push) => void run(a, push)}
-        expired={!!generated && generated !== signature}
+        expired={!!generated && (!review.selected.length || !!review.ready) && generated !== signature}
         assist={
           assist && review.ready ? (
             <Suggest
@@ -1297,6 +1297,15 @@ export function GitActions({
                 setGenerated(signature);
               }}
             />
+          ) : assist && review.selected.length ? (
+            <IconButton
+              appearance="toolbar"
+              iconSize="compact"
+              aria-label={generated ? "重新生成" : "生成提交信息"}
+              disabled
+            >
+              <SparklesIcon className="ui-icon-16" />
+            </IconButton>
           ) : undefined
         }
       />

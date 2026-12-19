@@ -54,6 +54,9 @@ export function bindCommit(
   changes: GitChange[],
   picks: Picks,
 ) {
+  const files = toFiles(changes);
+  if (!changes.some((c) => picks.get(changeKey(c))))
+    return { files, prompt: preview.text };
   const paths = preview.paths ?? changes.map((c) => c.path);
   const parts = preview.text.split(/^(?=diff --git )/m);
   const sections = new Map<string, { offset: number; body: string }>();
@@ -63,18 +66,12 @@ export function bindCommit(
     if (path) sections.set(path, { offset, body: part });
     offset += part.split("\n").length - 1;
   }
-  const partial = changes.some((c) => picks.get(changeKey(c)));
   const prompt: string[] = [];
   const stale = "所选内容已变化，请刷新差异并重新勾选。";
-  if (
-    partial &&
-    (paths.length !== parts.length || sections.size !== changes.length)
-  )
+  if (paths.length !== parts.length || sections.size !== changes.length)
     throw new Error(stale);
-  const files = toFiles(changes);
   changes.forEach((c, i) => {
     const part = sections.get(c.path);
-    if (!partial) return;
     if (!part) throw new Error(stale);
     const pick = picks.get(changeKey(c));
     if (!pick) {
@@ -97,5 +94,5 @@ export function bindCommit(
     files[i]!.lines = lines.map((n) => n + part.offset);
     prompt.push(JSON.stringify(c.path), ...lines.map((n) => rows[n]!.text));
   });
-  return { files, prompt: partial ? prompt.join("\n") : preview.text };
+  return { files, prompt: prompt.join("\n") };
 }

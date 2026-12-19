@@ -131,17 +131,16 @@ export function CommitForm({
       push,
     );
   }
-  const stats = ready
-    ? ready.files.map((f, i) => {
-        const c = selected[i]!;
-        const lines = f.lines ? selection.picks.get(changeKey(c)) : undefined;
-        if (!lines) return c;
-        const added = [...lines.included].filter(
-          (k) => lines.rows[k]?.kind === "add",
-        ).length;
-        return { ...c, added, removed: lines.included.size - added };
-      })
-    : [];
+  // Selection counts are local. Only committing requires the host's validated preview.
+  const stats = selected.map((c) => {
+    const lines = selection.picks.get(changeKey(c));
+    if (!lines) return c;
+    let added = 0;
+    for (const k of lines.included) {
+      if (lines.rows[k]?.kind === "add") added++;
+    }
+    return { ...c, added, removed: lines.included.size - added };
+  });
   return (
     <div
       className="relative flex min-h-0 flex-col gap-2 border-t border-line px-3 pb-3 pt-2 text-ui-sm"
