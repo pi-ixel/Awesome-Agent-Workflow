@@ -4,10 +4,8 @@ import type { SubagentToolPresentation } from "../../../agentRuntime/types.ts";
 import { toolInputSummary } from "../sessionStore.ts";
 import { AssistantMessage } from "./AssistantMessage.tsx";
 import { ThoughtBlock } from "./ThoughtBlock.tsx";
-import {
-  OrdinaryToolCallCard,
-  formatPayload,
-} from "./OrdinaryToolCallCard.tsx";
+import { OrdinaryToolCallCard } from "./OrdinaryToolCallCard.tsx";
+import { formatPayload } from "./toolAction.ts";
 
 /** Reuse conversation renderers; child identities are scoped by the parent card. */
 export function SubagentDetails({

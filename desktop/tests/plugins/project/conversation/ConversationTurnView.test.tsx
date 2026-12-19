@@ -12,7 +12,7 @@ const tool = (id: string): ToolCallItem => ({
   title: `工具 ${id}`,
   toolKind: "read",
   status: "completed",
-  rawInput: null,
+  rawInput: { path: "file-" + id + ".ts" },
   rawOutput: null,
   inputSummary: "",
   resultSummary: "",
@@ -72,10 +72,10 @@ describe("ConversationTurnView", () => {
     expect(screen.getByText("已处理")).toBeVisible();
     expect(screen.queryByRole("button", { name: "已处理" })).toBeNull();
     const first = screen.getByRole("button", {
-      name: "工具 first step",
+      name: "读取了 file-first step.ts",
     });
     const second = screen.getByRole("button", {
-      name: "工具 second step",
+      name: "读取了 file-second step.ts",
     });
     expect(screen.getByText(/2 次工具调用/)).toBeVisible();
     expect(first).toHaveAttribute("aria-expanded", "false");

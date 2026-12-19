@@ -65,12 +65,12 @@ it("uses shared tool input, terminal output, failure styling and copy controls",
     />,
   );
   await userEvent.click(screen.getByRole("button", { name: /inspect/ }));
-  await userEvent.click(screen.getByRole("button", { name: /Bash/ }));
+  await userEvent.click(screen.getByRole("button", { name: /运行命令失败/ }));
   expect(screen.getByRole("region", { name: "工具输入" })).toHaveTextContent(
     '"command": "npm test"',
   );
   expect(screen.getByText("test failed")).toBeVisible();
-  expect(screen.getByText("执行失败")).toBeVisible();
+  expect(screen.getByText(/Bash · 执行失败/)).toBeVisible();
   expect(screen.getByRole("button", { name: "复制输入" })).toBeVisible();
   expect(screen.getByRole("button", { name: "复制输出" })).toBeVisible();
 });
@@ -103,7 +103,7 @@ it("renders standard child diff content instead of dumping its JSON", async () =
     />,
   );
   await userEvent.click(screen.getByRole("button", { name: /inspect/ }));
-  await userEvent.click(screen.getByRole("button", { name: /Edit/ }));
+  await userEvent.click(screen.getByRole("button", { name: /编辑/ }));
   expect(screen.getByText("src/example.ts")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: /修改片段/ }));
   expect(screen.getByRole("region", { name: "工具输出" })).toHaveTextContent(

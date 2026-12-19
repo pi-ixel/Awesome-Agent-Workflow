@@ -267,7 +267,10 @@ it("roundtrips standard locations and opens the file at the reported line", asyn
   void f.store.getState().restoreSessionLog(root);
   const item = f.store.getState().items[0]!;
   if (item.kind !== "tool") throw new Error("missing tool");
-  const workbench = createTestProjectWorkbench({});
+  const workbench = createTestProjectWorkbench({
+    projects: { workspace: useWorkspaceStore },
+  });
+  const tree = vi.spyOn(workbench.workbench.panels.getState(), "tool");
   workbench.workbench.navigation.getState().openView("project-overview", root);
   const open = vi.spyOn(workbench.workbench.panels.getState(), "openTab");
   const documents = createTestDocuments();
@@ -282,7 +285,17 @@ it("roundtrips standard locations and opens the file at the reported line", asyn
     </ConversationDocumentContext.Provider>,
     { wrapper: workbench.Wrapper },
   );
-  fireEvent.click(screen.getByRole("button", { name: /Read completed/ }));
+  const file = screen.getByRole("button", { name: "a.ts" });
+  fireEvent.contextMenu(file);
+  fireEvent.click(await screen.findByText("在文件树中定位"));
+  await waitFor(() => expect(tree).toHaveBeenCalledWith(root, "files"));
+  expect(open).toHaveBeenCalledTimes(1);
+  open.mockClear();
+  expect(screen.getByRole("button", { name: /读取了/ })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  fireEvent.click(screen.getByRole("button", { name: /读取了/ }));
   expect(
     screen.getByRole("button", { name: "../outside.ts:2" }),
   ).toBeDisabled();
@@ -513,4 +526,41 @@ vi.mock("../../../../../src/plugins/project/ui/bindings/conversationView.ts", as
 vi.mock(import("../../../../../src/plugins/workbench/ui/bindings/layoutView.ts"), async (original) => {
   const { layoutViewFixture } = await import("../../../../helpers/layout.ts");
   return { ...(await original()), ...layoutViewFixture() };
+});
+
+it("远程文件保留主机身份，右键只复制路径，不带行号或本机定位", async () => {
+  const remote = "//aaw-remote/test/home/work";
+  useWorkspaceStore.setState({ activePath: remote });
+  const openPath = vi.fn().mockResolvedValue(true);
+  const copy = vi.fn().mockResolvedValue(undefined);
+  const documents = createTestDocuments();
+  disposals.push(() => documents.dispose());
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
+  disposals.push(() => {
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    useWorkspaceStore.setState({ activePath: root });
+  });
+  render(
+    <ConversationDocumentContext.Provider value={{ openPath, fileReferences: documents }}>
+      <ToolCallCard item={{
+        id: "read", kind: "tool", toolCallId: "read", title: "Read", toolKind: "read",
+        status: "completed", rawInput: { file_path: "/home/work/src/a.ts" },
+        rawOutput: { file: { startLine: 12, numLines: 2 } },
+        inputSummary: "", resultSummary: "", startedAt: null, endedAt: null,
+      }} />
+    </ConversationDocumentContext.Provider>,
+  );
+  const file = screen.getByRole("button", { name: "a.ts" });
+  fireEvent.click(file);
+  expect(openPath).toHaveBeenCalledWith(remote, remote + "/src/a.ts", 12, expect.any(Function), expect.anything());
+  for (const [label, expected] of [
+    ["复制文件路径", "/home/work/src/a.ts"], ["复制相对路径", "src/a.ts"], ["复制文件名", "a.ts"],
+  ] as const) {
+    fireEvent.contextMenu(file);
+    fireEvent.click(await screen.findByText(label));
+    expect(screen.queryByText("在系统文件管理器中显示")).toBeNull();
+    expect(copy).toHaveBeenLastCalledWith(expected);
+  }
 });

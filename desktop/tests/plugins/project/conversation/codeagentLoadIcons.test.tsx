@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import wire from "../../../fixtures/codeagent-acp-issue799.jsonl?raw";
 import { standardAcpPeer } from "../../../helpers/standardAcpPeer.ts";
 import {
@@ -78,6 +78,23 @@ it("#799 无本地缓存时 session/load 恢复折叠行和展开明细的工具
   )!;
   expect(header.querySelector("svg")?.innerHTML).toBe(terminal);
   fireEvent.click(header);
+  expect(container).toHaveTextContent("sessionMessages.ts");
+  expect(container).toHaveTextContent("第 540–611 行");
+  expect(container).toHaveTextContent("写入了");
+  expect(container).toHaveTextContent("+118");
+  expect(container).toHaveTextContent("编辑了");
+  expect(container).toHaveTextContent("−1");
+  expect(container).toHaveTextContent("查找了 README*.md · 33 个文件");
+  expect(container).toHaveTextContent("在 conversation 中搜索了 toolKind");
+  expect(container).not.toHaveTextContent("调用完成");
+  const fileButton = container.querySelector(
+    '[data-item-kind="tool"] button[data-hint$="sessionMessages.ts"]',
+  );
+  expect(fileButton).toBeTruthy();
+  fireEvent.contextMenu(fileButton!);
+  expect(await screen.findByText("复制文件路径")).toBeVisible();
+  expect(header).toHaveAttribute("aria-expanded", "true");
+  expect(container.querySelector("button button")).toBeNull();
   const details = Array.from(
     container.querySelectorAll(".turn-work-details svg"),
     (svg) => svg.innerHTML,
@@ -85,4 +102,14 @@ it("#799 无本地缓存时 session/load 恢复折叠行和展开明细的工具
   expect(details.filter((icon) => icon === terminal)).toHaveLength(54);
   expect(details.filter((icon) => icon === search)).toHaveLength(14);
   expect(details.filter((icon) => icon === edit)).toHaveLength(2);
+  expect(container).toHaveTextContent("第 1–80 行");
+  fireEvent.click(screen.getByText("编辑了"));
+  expect(screen.getByLabelText("工具文件位置")).toHaveTextContent(
+    ".tmp_acp_load_capture.mjs:99",
+  );
+  fireEvent.click(screen.getByText("编辑了"));
+  fireEvent.click(screen.getByText(/查找了 README/));
+  expect(
+    screen.getByLabelText("工具文件位置").querySelectorAll("button"),
+  ).toHaveLength(33);
 });

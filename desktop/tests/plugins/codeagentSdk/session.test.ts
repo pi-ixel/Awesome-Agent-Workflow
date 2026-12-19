@@ -282,6 +282,7 @@ describe("CodeAgent SDK 会话", () => {
       {
         type: "tool_call",
         toolCallId: "c",
+        kind: "read",
         status: "in_progress",
         rawInput: state.input,
       },

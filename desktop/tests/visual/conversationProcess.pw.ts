@@ -83,7 +83,7 @@ for (const warm of [false, true]) {
       ]);
     }
     const tool = group.locator('[data-item-kind="tool"] > button').first();
-    await expect(tool.getByText("执行失败")).toHaveCSS("color", processColor);
+    await expect(tool.getByText(/执行失败/)).toHaveCSS("color", processColor);
     await tool.focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
@@ -99,3 +99,46 @@ for (const warm of [false, true]) {
     await expect(beam).toHaveCSS("-webkit-text-fill-color", processColor);
   });
 }
+
+test("窄窗口只压缩文件名，保留动作、增删数、末尾箭头及右键独立交互", async ({
+  page,
+}) => {
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?process-rows&file-row",
+  );
+  const row = page.locator("[data-work-group] > .turn-process-row").last();
+  await expect(row).toContainText("编辑了");
+  await row.evaluate((node) => (node.style.width = "297px"));
+  const file = row.locator("button[data-hint$='.ts']");
+  await expect(file).toBeVisible();
+  expect(
+    await row.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  expect(
+    await row
+      .getByText("编辑了")
+      .evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  expect(
+    await file
+      .locator("span")
+      .evaluate((node) => node.scrollWidth > node.clientWidth),
+  ).toBe(true);
+  const plus = row.getByText("+1");
+  await page.mouse.move(1, 1);
+  const gray = await plus.evaluate((node) => getComputedStyle(node).color);
+  await file.hover();
+  await expect(plus).not.toHaveCSS("color", gray);
+  await file.click({ button: "right" });
+  await expect(page.getByText("复制文件路径", { exact: true })).toBeVisible();
+  await expect(row.locator("button").first()).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await page.keyboard.press("Escape");
+  await row.locator("button").last().press("Enter");
+  await expect(row.locator("button").first()).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+});

@@ -232,8 +232,7 @@ it("joins out-of-order child progress only to a proven parent and renders text/t
     expect(screen.getByText("first second")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /思考/ }));
     expect(screen.getByText("considering")).toBeVisible();
-    expect(screen.getByText("Read")).toBeVisible();
-    expect(screen.getByText("执行失败")).toBeVisible();
+    expect(screen.getByText(/执行失败 · Read|读取.*失败/)).toBeVisible();
     f.update({
       sessionUpdate: "tool_call_update",
       toolCallId: "parent",
