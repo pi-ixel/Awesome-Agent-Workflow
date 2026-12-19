@@ -736,6 +736,12 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/ActionRow.tsx": {
+    "definitions": {
+      "布局与操纵": ["ActionRow"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/WorkGroupCard.tsx": {
     "definitions": {
       "布局与操纵": ["WorkGroupCard"]
@@ -751,6 +757,12 @@
   "plugins/project/conversation/ui/expansionState.tsx": {
     "definitions": {
       "布局与操纵": ["ExpansionScopeProvider"]
+    },
+    "targets": []
+  },
+  "plugins/project/conversation/ui/toolAction.ts": {
+    "definitions": {
+      "布局与操纵": ["FileLabels"]
     },
     "targets": []
   },

@@ -185,7 +185,11 @@ if (params.has("process-rows")) {
     rawInput: { description: "检查项目状态", command: "git status" } });
   send({ type: "agent_thought_chunk", sessionId: "sample", text: "核对结果" });
   send({ type: "agent_message_chunk", sessionId: "sample", text: "检查完成，继续核对文件。" });
-  send({ ...tool, toolCallId: "last", status: "in_progress",
+  if (params.has("file-row")) {
+    send({ ...tool, toolCallId: "file", kind: "edit", toolName: "Edit", status: "completed",
+      rawInput: { file_path: "src/a-long-file-name-for-testing-the-narrow-layout.ts" },
+      rawOutput: "@@ -96,4 +96,4 @@\n a\n b\n c\n-old\n+new" });
+  } else send({ ...tool, toolCallId: "last", status: "in_progress",
     rawInput: { description: "核对文件内容".repeat(30) } });
 }
 if (params.has("stream-playback")) {

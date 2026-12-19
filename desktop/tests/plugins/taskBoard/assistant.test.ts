@@ -1,4 +1,4 @@
-import { friendlyWorkflowTool } from "../../../src/plugins/project/conversation/ui/OrdinaryToolCallCard.tsx";
+import { friendlyWorkflowTool } from "../../../src/plugins/project/conversation/ui/workflowToolLabel.ts";
 import { expect, it, vi } from "vitest";
 import { pathKey } from "../../../src/shared/panelPaths.ts";
 import { createBoard } from "../../../src/plugins/taskBoard/board/state.ts";

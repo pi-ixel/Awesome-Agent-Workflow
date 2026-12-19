@@ -1409,6 +1409,12 @@ body::before {
 .turn-process-row {
   color: var(--color-conversation-process);
 }
+.turn-process-row:is(:hover, :focus-within) .action-plus {
+  color: var(--color-diff-added);
+}
+.turn-process-row:is(:hover, :focus-within) .action-minus {
+  color: var(--color-diff-removed);
+}
 .turn-process-row:is(:hover, :focus-visible) {
   color: var(--color-markdown-body);
 }

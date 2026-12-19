@@ -1,5 +1,5 @@
+import { action } from "./toolAction.ts";
 import type { SessionItem, ToolCallItem } from "../types.ts";
-import { asRecord } from "../../../../shared/valueGuards.ts";
 import {
   BotIcon,
   BrainIcon,
@@ -37,33 +37,6 @@ export function toolIconKey(item: ToolCallItem): keyof typeof workIcons {
   }
 }
 
-function line(value: unknown) {
-  return typeof value === "string"
-    ? value.trim().replace(/[\r\n]+/g, " ") || undefined
-    : undefined;
-}
-
-export function toolDescription(item: ToolCallItem) {
-  return line(asRecord(item.rawInput)?.description);
-}
-
-const taskStatuses = {
-  pending: "待处理",
-  in_progress: "进行中",
-  completed: "已完成",
-  interrupt: "已中断",
-};
-
-export function taskText(item: ToolCallItem) {
-  const task = item.taskSummary;
-  if (!task || item.status !== "completed") return;
-  return {
-    action: task.action === "create" ? "创建任务" : "更新任务",
-    subject: line(task.subject),
-    status: task.status && taskStatuses[task.status],
-  };
-}
-
 /** 有序更新优先于旧快照。均无顺序时按时间、条目位置依次决胜。 */
 function isLater(item: ToolCallItem, previous: ToolCallItem) {
   if (item.updateOrder !== undefined || previous.updateOrder !== undefined)
@@ -75,28 +48,21 @@ function isLater(item: ToolCallItem, previous: ToolCallItem) {
 }
 
 /** 一次选出当前动作，让标题和图标在乱序结果和思考切换时一起更新。 */
-export function workSummary(items: readonly SessionItem[]): {
-  title: string;
-  icon: keyof typeof workIcons;
-} {
+export function currentWork(items: readonly SessionItem[]) {
   const last = items.at(-1);
-  if (last?.kind === "thought" && last.isStreaming)
-    return { title: "正在思考…", icon: "thought" };
+  if (last?.kind === "thought" && last.isStreaming) return "正在思考…";
   let latest: ToolCallItem | undefined;
   for (const item of items) {
     if (item.kind === "tool" && (!latest || isLater(item, latest)))
       latest = item;
   }
-  if (!latest) return { title: "已思考", icon: "thought" };
-  const task = taskText(latest);
-  const title = task
-    ? `${task.action}\u3000${task.subject}`
-    : (toolDescription(latest) ??
-      line(latest.toolName) ??
-      (latest.title !== latest.toolCallId ? line(latest.title) : undefined) ??
-      latest.toolKind ??
-      "工具调用");
-  return { title, icon: toolIconKey(latest) };
+  return latest ?? "已思考";
+}
+export function workSummary(items: readonly SessionItem[]) {
+  const latest = currentWork(items);
+  return typeof latest === "string"
+    ? { title: latest, icon: "thought" as const }
+    : { title: action(latest).title, icon: toolIconKey(latest) };
 }
 
 export function toolStatistics(items: readonly SessionItem[]) {
