@@ -96,6 +96,28 @@ function tool(
   };
 }
 
+it("仅在 CodeAgent 缺省类型时按结构化工具名补齐，不猜测标题", () => {
+  const d = createCodeAgentDialect();
+  for (const [name, kind] of [
+    ["Bash", "execute"],
+    ["Read", "read"],
+    ["Glob", "search"],
+    ["Grep", "search"],
+    ["Edit", "edit"],
+    ["Write", "edit"],
+    ["MultiEdit", "edit"],
+    ["WebFetch", "fetch"],
+  ] as const) {
+    const event = { ...tool(name, name), kind: undefined };
+    expect(d.enhanceEvent!(event)).toMatchObject({ kind, toolName: name });
+  }
+  const unknown = { ...tool("x", "custom"), title: "Bash", kind: undefined };
+  expect(d.enhanceEvent!(unknown)).toMatchObject({ kind: undefined });
+  expect(
+    d.enhanceEvent!({ ...tool("e", "Bash"), kind: "other" }),
+  ).toMatchObject({ kind: "other" });
+});
+
 it.each(["Read", "Bash", "TodoWrite", "AskUserQuestion"])(
   "does not infer %s as a subagent from title or think kind",
   (name) => {
