@@ -8,16 +8,23 @@ import type {
   RemoteDocumentFileProvider,
 } from "../types.ts";
 import { isTauriEnv } from "../adapters/host.ts";
-import { invoke as defaultInvoke, type NativeInvoke } from "../adapters/invoke.ts";
+import {
+  invoke as defaultInvoke,
+  type NativeInvoke,
+} from "../adapters/invoke.ts";
 import { guardPanelRequest, panelService } from "./panelService.ts";
 import { devBridgePost } from "../dev/bridgeClient.ts";
-import { isRemoteProjectPath, projectFolderPath } from "../../../shared/panelPaths.ts";
+import {
+  isRemoteProjectPath,
+  projectFolderPath,
+} from "../../../shared/panelPaths.ts";
 
 export function createDocumentFileHost(
   isExiting: () => boolean,
   panel = panelService,
   invoke: NativeInvoke = defaultInvoke,
-  getRemoteProvider: () => RemoteDocumentFileProvider | undefined = () => undefined,
+  getRemoteProvider: () => RemoteDocumentFileProvider | undefined = () =>
+    undefined,
 ): DocumentFileHost {
   const requireRemote = (): RemoteDocumentFileProvider => {
     const provider = getRemoteProvider();
@@ -27,30 +34,48 @@ export function createDocumentFileHost(
     return provider;
   };
   const textWindow: DocumentFileHost["textWindow"] = isTauriEnv()
-    ? (path, action) => guardPanelRequest(isExiting, async () => {
-        const remote = isRemoteProjectPath(path) && (action.op === "read" || action.op === "begin")
-          ? await requireRemote().resolveBinarySource?.(path) : null;
-        if (isRemoteProjectPath(path) && remote === undefined)
-          throw new Error("远程文件服务不可用");
-        try {
-          return await invoke<TextChunk | null>("panel_window", { path, remote, action });
-        } catch (error) {
-          // 开发模式前端热更新时，旧进程可能还没有分段命令。仅初次探测可退回普通预览。
-          const message = error instanceof Error ? error.message : String(error);
-          if (action.op === "read" && action.offset === 0 && message === "Command panel_window not found")
-            return null;
-          throw error;
-        }
-      })
+    ? (path, action) =>
+        guardPanelRequest(isExiting, async () => {
+          const remote =
+            isRemoteProjectPath(path) &&
+            (action.op === "read" || action.op === "begin")
+              ? await requireRemote().resolveBinarySource?.(path)
+              : null;
+          if (isRemoteProjectPath(path) && remote === undefined)
+            throw new Error("远程文件服务不可用");
+          try {
+            return await invoke<TextChunk | null>("panel_window", {
+              path,
+              remote,
+              action,
+            });
+          } catch (error) {
+            // 开发模式前端热更新时，旧进程可能还没有分段命令。仅初次探测可退回普通预览。
+            const message =
+              error instanceof Error ? error.message : String(error);
+            if (
+              action.op === "read" &&
+              action.offset === 0 &&
+              message === "Command panel_window not found"
+            )
+              return null;
+            throw error;
+          }
+        })
     : undefined;
   return {
     textWindow,
-    saveWindowCopy: textWindow && (async (path) => {
-      const destination = await dialogHost.saveFile({ filters: [], defaultPath: path.split(/[\\/]/).at(-1) ?? "copy.txt" });
-      if (!destination) return false;
-      await textWindow(path, {op:"save",destination});
-      return true;
-    }),
+    saveWindowCopy:
+      textWindow &&
+      (async (path) => {
+        const destination = await dialogHost.saveFile({
+          filters: [],
+          defaultPath: path.split(/[\\/]/).at(-1) ?? "copy.txt",
+        });
+        if (!destination) return false;
+        await textWindow(path, { op: "save", destination });
+        return true;
+      }),
     fileClipboard: isTauriEnv()
       ? {
           read: () => invoke("read_file_clipboard"),
@@ -89,7 +114,9 @@ export function createDocumentFileHost(
       }),
     stat: (path) =>
       guardPanelRequest(isExiting, () =>
-        isRemoteProjectPath(path) ? requireRemote().stat(path) : panel.stat(path),
+        isRemoteProjectPath(path)
+          ? requireRemote().stat(path)
+          : panel.stat(path),
       ),
     directory: (path) =>
       guardPanelRequest(isExiting, () =>
@@ -100,12 +127,19 @@ export function createDocumentFileHost(
     openFileSearch: isTauriEnv()
       ? (path) =>
           guardPanelRequest(isExiting, async () => {
-            if (isRemoteProjectPath(path)) throw new Error("远端目录不能启动本地文件搜索");
-            const id = await invoke<number>("panel_file_search_start", { path: projectFolderPath(path) });
+            if (isRemoteProjectPath(path))
+              throw new Error("远端目录不能启动本地文件搜索");
+            const id = await invoke<number>("panel_file_search_start", {
+              path: projectFolderPath(path),
+            });
             return {
               page: (query, cursor) =>
                 guardPanelRequest(isExiting, () =>
-                  invoke<FileSearchPage>("panel_file_search_page", { id, query, cursor }),
+                  invoke<FileSearchPage>("panel_file_search_page", {
+                    id,
+                    query,
+                    cursor,
+                  }),
                 ),
               close: () => invoke<void>("panel_file_search_stop", { id }),
             };
@@ -122,7 +156,9 @@ export function createDocumentFileHost(
         if (isRemoteProjectPath(path)) {
           const remote = requireRemote();
           if (!remote.saveMarkdown) {
-            return Promise.reject(new Error("远端项目当前为只读浏览模式，暂不支持直接保存"));
+            return Promise.reject(
+              new Error("远端项目当前为只读浏览模式，暂不支持直接保存"),
+            );
           }
           return remote.saveMarkdown(path, expected, contents, force);
         }
