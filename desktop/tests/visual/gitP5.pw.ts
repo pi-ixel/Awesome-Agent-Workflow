@@ -33,9 +33,10 @@ for (const theme of ["暖白", "暗夜"])
     await page.getByRole("button", { name: theme, exact: true }).click();
     const panel = page.getByLabel("Git 文件导航示例");
     await expect(
-      panel.getByRole("button", { name: "提交", exact: true }),
+      panel.getByRole("button", { name: /文件与提交/ }),
     ).toBeVisible();
-    await expect(panel.getByText("历史", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "更多", exact: true }).click();
+    await expect(panel.getByText("提交历史", { exact: true })).toBeVisible();
     await expect(panel.getByText("搁置", { exact: true })).toBeVisible();
     await panel
       .getByRole("button", { name: "分支管理", exact: true })

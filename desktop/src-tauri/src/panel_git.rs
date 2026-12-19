@@ -353,6 +353,7 @@ fn apply_line_stats(
 #[derive(Debug, Serialize)]
 pub struct Branch {
     occupied: bool,
+    tracking: Option<[u64; 2]>,
     name: String,
     remote: bool,
     current: bool,
@@ -394,7 +395,20 @@ pub async fn panel_git_branches(project: String) -> Result<Vec<Branch>, String> 
         let current = fields.next().ok_or_else(invalid)? == "*";
         let upstream = fields.next().ok_or_else(invalid)?;
         if fields.next().ok_or_else(invalid)?.is_empty() {
+            // 只计算当前分支与本地上游引用的差距，不访问网络。
+            let tracking = if current && !upstream.is_empty() {
+                checked(&root, &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
+                    .await
+                    .ok()
+                    .and_then(|out| {
+                        let mut counts = out.text.split_whitespace();
+                        Some([counts.next()?.parse().ok()?, counts.next()?.parse().ok()?])
+                    })
+            } else {
+                None
+            };
             branches.push(Branch {
+                tracking,
                 occupied: !current && !fields.next().unwrap_or_default().is_empty(),
                 name: name.to_owned(),
                 remote,
@@ -994,9 +1008,14 @@ mod tests {
         assert_eq!(branches.iter().filter(|b| b.current).count(), 1);
         assert!(branches.iter().any(|b| b.remote && b.name == "origin/demo"));
         assert!(branches.iter().any(|b| !b.remote && b.name == "topic/登录"));
+        checked(&base, &["branch", "--set-upstream-to=topic/登录"])
+            .await
+            .unwrap();
         let between = (chrono::Utc::now() - chrono::Duration::milliseconds(500)).to_rfc3339();
         std::fs::write(base.join("b.ts"), "c").unwrap();
         checked(&base, &["commit", "-am", "再改 b"]).await.unwrap();
+        let tracked = panel_git_branches(project.clone()).await.unwrap();
+        assert_eq!(tracked.iter().find(|b| b.current).unwrap().tracking, Some([1, 0]));
         let commits = panel_git_commits_since(project.clone(), long_ago, 5)
             .await
             .unwrap();

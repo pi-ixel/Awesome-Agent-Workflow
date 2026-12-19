@@ -60,6 +60,7 @@ export interface RemoteDocumentFileProvider {
 }
 
 export interface GitBranch {
+  readonly tracking?: readonly [number, number] | null;
   readonly occupied?: boolean;
   readonly name: string;
   readonly current: boolean;

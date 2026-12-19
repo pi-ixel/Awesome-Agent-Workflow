@@ -361,12 +361,13 @@
   "plugins/git/ui/GitBatch.tsx": {"definitions":{"布局与操纵":["GitBatch"]},"targets":[]},
   "plugins/git/ui/GitActions.tsx": {
     "definitions": {
-      "布局与操纵": ["GitActions", "Suggest"],
+      "布局与操纵": ["GitActions", "Suggest", "RemoteRow"],
       "命令按钮": ["GitActions/action"],
       "编辑输入": ["GitActions/input"]
     },
-    "targets": []
+    "targets": ["GitActions/fetch → shared/ui/icons.tsx#ArrowDownToLineIcon","GitActions/pull → shared/ui/icons.tsx#ArrowDownIcon","GitActions/push → shared/ui/icons.tsx#ArrowUpIcon"]
   },
+  "plugins/git/ui/GitWorkspace.tsx": {"definitions":{"布局与操纵":["GitWorkspace"]},"targets":[]},
   "plugins/git/ui/GitEntry.tsx": {
     "definitions": {
       "导航与列表": ["BranchList", "GitEntry"]
@@ -376,10 +377,10 @@
   "plugins/git/ui/GitPanel.tsx": {
     "definitions": {
       "导航与列表": ["GitFileTree"],
-      "布局与操纵": ["GitPanel"],
+      "布局与操纵": ["GitPanel","GitPanel/render"],
       "内容与专用绘制": ["GitReview", "GitReview/renderChange"]
     },
-    "targets": []
+    "targets": ["GitPanel/render → (inline)"]
   },
   "plugins/git/ui/GitReviewDiff.tsx": {
     "definitions": {
@@ -818,7 +819,7 @@
     "targets": []
   },
   "plugins/project/ui/CloneProject.tsx": {"definitions":{"布局与操纵":["CloneProject"]},"targets":[]},
-  "plugins/project/ui/WorktreePicker.tsx": {"definitions":{"布局与操纵":["WorktreePicker"]},"targets":[]},
+  "plugins/git/ui/WorktreePicker.tsx": {"definitions":{"布局与操纵":["WorktreePicker"]},"targets":[]},
   "plugins/project/ui/AddProjectPanel.tsx": {
     "definitions": {
       "布局与操纵": ["AddProjectPanel"],

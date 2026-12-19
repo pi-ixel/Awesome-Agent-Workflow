@@ -39,6 +39,18 @@ export function remoteReads(
         project,
         "git for-each-ref --format='%(refname)%00%(HEAD)%00%(upstream:short)%00%(worktreepath)%00%(symref)' refs/heads refs/remotes",
       );
+      const counts = raw.split(/\r?\n/).some((line) => {
+        const [, mark, up] = line.split("\0");
+        return mark === "*" && !!up;
+      })
+        ? await read(
+            project,
+            "git rev-list --left-right --count 'HEAD...@{upstream}'",
+          ).catch(() => "")
+        : "";
+      const tracking = /^\d+\s+\d+$/.test(counts.trim())
+        ? counts.trim().split(/\s+/).map(Number)
+        : null;
       return raw
         .split(/\r?\n/)
         .filter(Boolean)
@@ -52,6 +64,9 @@ export function remoteReads(
                   current: mark === "*",
                   remote: full.startsWith("refs/remotes/"),
                   upstream: up || null,
+                  ...(mark === "*" && tracking
+                    ? { tracking: [tracking[0]!, tracking[1]!] as const }
+                    : {}),
                   occupied: !!tree && mark !== "*",
                 },
               ];

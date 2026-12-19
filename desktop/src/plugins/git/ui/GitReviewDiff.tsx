@@ -1,3 +1,4 @@
+import { useNarrowPanel } from "./useNarrowPanel.ts";
 import {
   useMemo,
   useLayoutEffect,
@@ -28,6 +29,7 @@ import {
 
 export function GitReviewDiff({
   model,
+  responsive = false,
   query = "",
   match,
   navigation = 0,
@@ -35,6 +37,7 @@ export function GitReviewDiff({
   annotations,
   location,
 }: {
+  responsive?: boolean;
   model: ReviewModel;
   query?: string;
   match?: ReviewMatch;
@@ -45,11 +48,13 @@ export function GitReviewDiff({
 }) {
   const large = model.rows.length > 20000;
   const [hasWrap, setWrap] = useState(!large);
+  const { ref, narrow } = useNarrowPanel(responsive ? 540 : 0);
   const virtual = large && !hasWrap;
   const viewport = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
   const pairs = useMemo(() => {
     if (!virtual) return [];
+    if (narrow) return model.rows.map((_, i): [number, number] => [i, i]);
     const rows = model.rows,
       result: Array<[number | undefined, number | undefined]> = [];
     for (let i = 0; i < rows.length;) {
@@ -69,7 +74,7 @@ export function GitReviewDiff({
         ]);
     }
     return result;
-  }, [model, virtual]);
+  }, [model, virtual, narrow]);
   const targetIndex = useMemo(
     () =>
       pairs.findIndex((pair) =>
@@ -129,14 +134,14 @@ export function GitReviewDiff({
     );
     return Math.max(0, row);
   });
-  const ref = useRef<HTMLDivElement>(null);
+
   const annotation = useDiffAnnotation(ref, annotations);
   const sides = useRef<(HTMLDivElement | null)[]>([null, null]);
   const contents = useRef<(HTMLDivElement | null)[]>([null, null]);
   const appliedOffsets = useRef([0, 0]);
   useEffect(() => {
     const container = ref.current;
-    if (!container || hasWrap) return;
+    if (!container || hasWrap || narrow) return;
     let frame = 0;
     const measure = () => {
       cancelAnimationFrame(frame);
@@ -177,7 +182,7 @@ export function GitReviewDiff({
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [model, query, match, navigation, page, expanded, hasWrap]);
+  }, [model, query, match, navigation, page, expanded, hasWrap, narrow, ref]);
   const synchronize = (side: number) => {
     const source = sides.current[side];
     const opposite = 1 - side;
@@ -207,13 +212,13 @@ export function GitReviewDiff({
       if (onLocate) onLocate(target);
       else target.scrollIntoView?.({ block: "center", inline: "nearest" });
     }
-  }, [match, navigation, pageStart, onLocate, hasWrap]);
+  }, [match, navigation, pageStart, onLocate, hasWrap, ref, narrow]);
   useEffect(() => {
     if (!location) return;
     ref.current
       ?.querySelector('[data-diff-annotation-location="true"]')
       ?.scrollIntoView?.({ block: "center", inline: "nearest" });
-  }, [location]);
+  }, [location, ref, narrow]);
   const rows = model.rows;
   const displayed: [ReactNode[], ReactNode[]] = [[], []];
   const pushPair = (old: ReactNode, next: ReactNode) => {
@@ -300,7 +305,7 @@ export function GitReviewDiff({
       parts.push(text.slice(from));
       return (
         <div
-          key={`row-${displayed[side === "old" ? 0 : 1].length}`}
+          key={`row-${narrow ? index : displayed[side === "old" ? 0 : 1].length}`}
           style={virtual ? { height: 28 } : undefined}
           className={`flex min-w-0 ${appearance.row}`}
         >
@@ -331,7 +336,9 @@ export function GitReviewDiff({
       );
     };
     // 相邻删除/新增块逐行配对，较短的一侧留空；查找仍保留原始行索引。
-    if (pair && row.kind !== "meta") {
+    if (narrow && row.kind !== "meta")
+      displayed[0].push(cell(i, row.kind === "del" ? "old" : "next"));
+    else if (pair && row.kind !== "meta") {
       pushPair(cell(pair[0], "old"), cell(pair[1], "next"));
     } else if (row.kind === "del" || row.kind === "add") {
       const old: number[] = [],
@@ -369,7 +376,7 @@ export function GitReviewDiff({
     <div
       ref={ref}
       {...annotation.handlers}
-      aria-label="Git 左右差异"
+      aria-label={narrow ? "Git 统一差异" : "Git 左右差异"}
       className={`overflow-x-auto text-ui-sm ${diffSurfaceClass}`}
     >
       <div className="flex justify-end border-b border-line px-2 py-1">
@@ -406,11 +413,19 @@ export function GitReviewDiff({
         }
         className={virtual ? "max-h-[65vh] overflow-y-auto" : undefined}
       >
-        <div className="grid grid-cols-2 divide-x divide-line">
-          {displayed.map((column, side) => (
+        <div
+          className={
+            narrow
+              ? "grid grid-cols-1"
+              : "grid grid-cols-2 divide-x divide-line"
+          }
+        >
+          {displayed.slice(0, narrow ? 1 : 2).map((column, side) => (
             <div
               key={side}
-              aria-label={side === 0 ? "修改前" : "修改后"}
+              aria-label={
+                narrow ? "统一差异" : side === 0 ? "修改前" : "修改后"
+              }
               data-annotation-column
               ref={(element) => {
                 sides.current[side] = element;

@@ -81,6 +81,34 @@ export function GitNavigationFixture({
   unified?: boolean;
 }) {
   const [visible, show] = useState(false);
+  if (new URLSearchParams(location.search).has("workspace")) {
+    const workspace = {
+      ...sshQuery,
+      getSnapshot: () => state,
+      isTrusted: () => true,
+      branches: () =>
+        Promise.resolve(
+          ["main", "develop", "topic"].map((name, i) => ({
+            name,
+            current: i === 0,
+            remote: false,
+            upstream: null,
+          })),
+        ),
+    };
+    return (
+      <section
+        aria-label="工作区示例"
+        style={{ width: 694, height: 650, maxWidth: "100%" }}
+      >
+        <GitPanel
+          project={project}
+          git={{ ...git, query: () => workspace }}
+          busy={() => false}
+        />
+      </section>
+    );
+  }
   if (new URLSearchParams(location.search).has("git-impact"))
     return (
       <GitActions

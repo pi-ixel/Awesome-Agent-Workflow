@@ -1,10 +1,14 @@
-import {gitAssistant} from "../repository/assist.ts";
-import {GitBatch} from "./GitBatch.tsx";
+import { gitAssistant } from "../repository/assist.ts";
+import { GitBatch } from "./GitBatch.tsx";
 import type { Context } from "cordis";
 import { createStore } from "zustand";
-import type { PanelTab, WorkbenchContributions } from "../../workbench/types.ts";
+import type {
+  PanelTab,
+  WorkbenchContributions,
+} from "../../workbench/types.ts";
 import { useRegisteredSnapshot } from "../../../shared/state/useRegisteredSnapshot.ts";
 import type {
+  ProjectService,
   ProjectAnnotationEditor,
   ProjectWorkspace,
 } from "../../project/service.ts";
@@ -42,20 +46,27 @@ import { includesDiffLine } from "../../../shared/annotations/diffSelection.ts";
 
 /** Diff tabs from existing layouts remain readable after review moved into its own panel. */
 function readDiffTab(tab: PanelTab | undefined) {
-  return tab?.kind === "diff" && tab.data ? readDiffReference(tab.data) : undefined;
+  return tab?.kind === "diff" && tab.data
+    ? readDiffReference(tab.data)
+    : undefined;
 }
 
 export function gitPanels(
   git: GitService,
   activity?: ReadonlySnapshot<{
-    readonly assist?:ReturnType<typeof gitAssistant>;
-    readonly busy?: (path:string)=>boolean;
+    readonly sessions?: ProjectService["sessions"];
+    readonly assist?: ReturnType<typeof gitAssistant>;
+    readonly busy?: (path: string) => boolean;
     readonly watch?: ProjectWorkspace["subscribeWorkspaceActivity"];
     readonly scope?: ToolProjectSource;
     readonly annotationEditor?: ProjectAnnotationEditor;
   }>,
   requests?: ReadonlySnapshot<Readonly<Record<string, GitReviewReveal>>>,
-  notify?: (message:string,error:boolean,recovery?:{label:string;run:()=>void})=>void,
+  notify?: (
+    message: string,
+    error: boolean,
+    recovery?: { label: string; run: () => void },
+  ) => void,
 ): readonly WorkbenchContributions["panels"][] {
   const reveal = createGitRevealCursor();
   return [
@@ -80,8 +91,15 @@ export function gitPanels(
           activity,
           (state) => state?.annotationEditor,
         );
-        const assist=useRegisteredSnapshot(activity,state=>state?.assist);
-        const busy=useRegisteredSnapshot(activity,state=>state?.busy);
+        const sessions = useRegisteredSnapshot(
+          activity,
+          (state) => state?.sessions,
+        );
+        const assist = useRegisteredSnapshot(
+          activity,
+          (state) => state?.assist,
+        );
+        const busy = useRegisteredSnapshot(activity, (state) => state?.busy);
         const selection = useToolProject(project, scope);
         const target = selection.project ?? project;
         const request = useRegisteredSnapshot(
@@ -91,7 +109,9 @@ export function gitPanels(
         return (
           <GitPanel
             project={target}
-            assist={assist} busy={busy}
+            sessions={sessions}
+            assist={assist}
+            busy={busy}
             notify={notify}
             git={git}
             reveal={reveal}
@@ -103,12 +123,19 @@ export function gitPanels(
             }
             projectSelector={
               selection.projects.length > 1 ? (
-                <><GitBatch paths={selection.projects} query={git.query} busy={busy}/><ToolProjectSelector
-                  label="Git 项目"
-                  paths={selection.projects}
-                  value={target}
-                  onChange={selection.select}
-                /></>
+                <>
+                  <GitBatch
+                    paths={selection.projects}
+                    query={git.query}
+                    busy={busy}
+                  />
+                  <ToolProjectSelector
+                    label="Git 项目"
+                    paths={selection.projects}
+                    value={target}
+                    onChange={selection.select}
+                  />
+                </>
               ) : undefined
             }
           />
@@ -129,22 +156,32 @@ export function gitPanels(
           typeLabel: "Diff",
           badge: "Diff",
           icon: change.path ? (
-            <FileDisplayIcon name={resolveIconName(change.path)} className="shrink-0" />
-          ) : <FileDiffIcon className="ui-icon-14 shrink-0" />,
+            <FileDisplayIcon
+              name={resolveIconName(change.path)}
+              className="shrink-0"
+            />
+          ) : (
+            <FileDiffIcon className="ui-icon-14 shrink-0" />
+          ),
         };
       },
       View: function GitPatchPanel({ project, tab, openPath }) {
-        const watchActivity = useRegisteredSnapshot(activity, (state) => state?.watch);
+        const watchActivity = useRegisteredSnapshot(
+          activity,
+          (state) => state?.watch,
+        );
         const entry = readDiffTab(tab);
-        return entry && (
-          <GitDiffView
-            project={project}
-            gitService={git}
-            repoRoot={entry.repoRoot}
-            change={entry.change}
-            onFile={openPath}
-            watchActivity={watchActivity}
-          />
+        return (
+          entry && (
+            <GitDiffView
+              project={project}
+              gitService={git}
+              repoRoot={entry.repoRoot}
+              change={entry.change}
+              onFile={openPath}
+              watchActivity={watchActivity}
+            />
+          )
         );
       },
     },
@@ -152,15 +189,16 @@ export function gitPanels(
 }
 
 export const name = "git-workbench";
-export const inject = ["git", "workbench","agents","agentRuntime","host"];
+export const inject = ["git", "workbench", "agents", "agentRuntime", "host"];
 
 export function apply(ctx: Context): void {
   const { git, workbench } = ctx;
   const review = createGitReviewNavigation(workbench);
   ctx.effect(() => () => review.dispose(), "git:review-navigation");
   const activity = createStore<{
-    assist?:ReturnType<typeof gitAssistant>;
-    busy?: (path:string)=>boolean;
+    sessions?: ProjectService["sessions"];
+    assist?: ReturnType<typeof gitAssistant>;
+    busy?: (path: string) => boolean;
     watch?: ProjectWorkspace["subscribeWorkspaceActivity"];
     scope?: ToolProjectSource;
     annotationEditor?: ProjectAnnotationEditor;
@@ -192,8 +230,10 @@ export function apply(ctx: Context): void {
     );
     if (!change) return null;
     const diff = await git.diff(anchor.target, change);
-    if ((await gitAnnotationRevision(change, diff)) !== annotation.revision ||
-      scope !== activity.getState().scope)
+    if (
+      (await gitAnnotationRevision(change, diff)) !== annotation.revision ||
+      scope !== activity.getState().scope
+    )
       return null;
     const model = reviewModel(diff);
     if (
@@ -226,21 +266,45 @@ export function apply(ctx: Context): void {
   };
   ctx.provide("gitUi", { ...review.navigation, annotationView });
   ctx.effect(() => {
-    const binding = ctx.inject(["project"], function gitWorkspaceActivity(scoped) {
+    function gitWorkspaceActivity(scoped: Context) {
       const { subscribeWorkspaceActivity } = scoped.project.projects;
       scoped.effect(() => {
         activity.setState({
-          assist:gitAssistant(scoped,()=>scoped.project.projects.workspace.getState().toolPaths),
-          busy:path=>scoped.project.sessions.busySessionIds(undefined,path).size>0,
+          sessions: scoped.project.sessions,
+          assist: gitAssistant(
+            scoped,
+            () => scoped.project.projects.workspace.getState().toolPaths,
+          ),
+          busy: (path) =>
+            scoped.project.sessions.busySessionIds(undefined, path).size > 0,
           watch: subscribeWorkspaceActivity,
           scope: scoped.project.projects.workspace,
           annotationEditor: scoped.project.drafts.annotationEditor,
         });
         return () => activity.setState({}, true);
       });
-    });
+    }
+    const binding = ctx.inject(["project"], gitWorkspaceActivity);
     return () => binding.dispose();
   }, "git:workspace-activity");
-  for (const panel of gitPanels(git, activity, review.requests,(message,error,action)=>workbench.showToast(error?{message:message.includes("结果未知")?"Git 操作结果待核对":"Git 操作失败",variant:"danger",details:message,action,durationMs:8000}:{message,variant:"ok"})))
+  for (const panel of gitPanels(
+    git,
+    activity,
+    review.requests,
+    (message, error, action) =>
+      workbench.showToast(
+        error
+          ? {
+              message: message.includes("结果未知")
+                ? "Git 操作结果待核对"
+                : "Git 操作失败",
+              variant: "danger",
+              details: message,
+              action,
+              durationMs: 8000,
+            }
+          : { message, variant: "ok" },
+      ),
+  ))
     ctx.effect(() => workbench.register("panels", panel));
 }

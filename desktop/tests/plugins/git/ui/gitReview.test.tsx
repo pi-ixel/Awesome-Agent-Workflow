@@ -1,4 +1,4 @@
-import {fireEvent} from "@testing-library/react";
+import { fireEvent } from "@testing-library/react";
 import type {
   GitChange,
   GitDiff,
@@ -51,13 +51,20 @@ beforeEach(() => {
   vi.spyOn(panelService, "watch").mockResolvedValue(() => {});
   vi.spyOn(panelService, "gitStatus").mockResolvedValue(snapshot);
   vi.spyOn(panelService, "gitDiff").mockImplementation((_project, change) =>
-    Promise.resolve(change.source === "untracked"
-      ? { ...diff("target B"), untrackedLines: 1 }
-      : diff("target A")),
+    Promise.resolve(
+      change.source === "untracked"
+        ? { ...diff("target B"), untrackedLines: 1 }
+        : diff("target A"),
+    ),
   );
 });
 
-describe("ZCode 风格 Git 审查", () => {
+describe("只读项目的 Git 审查", () => {
+  beforeEach(() => {
+    for (const project of ["D:/repo", "D:/repo-stats-failed"]) {
+      Object.assign(fixture.git.query(project), { execute: undefined });
+    }
+  });
   it("统计失败仍显示文件列表和独立差异，不把未知统计显示成零", async () => {
     vi.mocked(panelService.gitStatus).mockResolvedValue({
       ...snapshot,
@@ -107,11 +114,15 @@ describe("ZCode 风格 Git 审查", () => {
     const file = screen.getByRole("button", { name: "定位 b.txt" });
     expect(file).toHaveClass("text-danger-ink");
     expect(file).not.toHaveTextContent(/[+−]\d/);
-    expect(screen.getByRole("button", { name: "Unversioned Files" })).not.toHaveTextContent(/[+−]\d/);
+    expect(
+      screen.getByRole("button", { name: "Unversioned Files" }),
+    ).not.toHaveTextContent(/[+−]\d/);
     await userEvent.click(file);
     expect(await screen.findByText("target B")).toBeInTheDocument();
     expect(file).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("button", { name: "收起 b.txt" })).toHaveTextContent("+1");
+    expect(
+      screen.getByRole("button", { name: "收起 b.txt" }),
+    ).toHaveTextContent("+1");
     expect(screen.queryByLabelText("筛选文件")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("查找变更内容")).not.toBeInTheDocument();
     expect(screen.queryByText(/未暂存|已暂存/)).not.toBeInTheDocument();
@@ -279,178 +290,482 @@ vi.mock(
   },
 );
 
-it("进入历史才读取提交，选中后展示提交详情和文件",async()=>{
- const user=userEvent.setup();
- const hash="a".repeat(40);
- const history=vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[{hash,parents:[],author:"Test",time:1700000000,subject:"新增文档",refs:"HEAD -> main"}],more:false});
- const inspect=vi.spyOn(panelService,"gitInspect").mockResolvedValue("新增文档\n\nREADME.md\n");
- vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
- render(<GitPanel project="D:/repo" git={fixture.git}/>);
- await screen.findByLabelText("Git 文件导航");
- expect(history).not.toHaveBeenCalled();
- await user.click(screen.getByText("历史"));
- const row=await screen.findByText("新增文档");
- expect(inspect).not.toHaveBeenCalled();
- await user.click(row);
- await screen.findByText(/README.md/);
- expect(inspect).toHaveBeenCalledWith("D:/repo",{kind:"detail",hash});
+it("进入历史才读取提交，选中后展示提交详情和文件", async () => {
+  const user = userEvent.setup();
+  const hash = "a".repeat(40);
+  const history = vi.spyOn(panelService, "gitHistory").mockResolvedValue({
+    rows: [
+      {
+        hash,
+        parents: [],
+        author: "Test",
+        time: 1700000000,
+        subject: "新增文档",
+        refs: "HEAD -> main",
+      },
+    ],
+    more: false,
+  });
+  const inspect = vi
+    .spyOn(panelService, "gitInspect")
+    .mockResolvedValue("新增文档\n\nREADME.md\n");
+  vi.spyOn(panelService, "gitBranches").mockResolvedValue([]);
+  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  await screen.findByLabelText("变更与提交");
+  expect(history).not.toHaveBeenCalled();
+  await user.click(screen.getByText("提交历史"));
+  const row = await screen.findByText("新增文档");
+  expect(inspect).not.toHaveBeenCalled();
+  await user.click(row);
+  await screen.findByText(/README.md/);
+  expect(inspect).toHaveBeenCalledWith("D:/repo", { kind: "detail", hash });
 });
 
-it("历史按文件过滤后能逐行追溯并比较两条提交",async()=>{
- const user=userEvent.setup();
- const a="a".repeat(40),b="b".repeat(40);
- const history=vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[a,b].map((hash,i)=>({hash,parents:i?[]:[b],author:"Test",time:1700000000,subject:i?"创建":"修改文档",refs:""})),more:false});
- const inspect=vi.spyOn(panelService,"gitInspect").mockImplementation((_,r)=>Promise.resolve(r.kind==="blame"?b+" 1 1 1\nauthor Test\n\thello\n":r.kind==="compare"?"-old\n+new":"提交说明\n\na.md"));
- vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
- render(<GitPanel project="D:/repo" git={fixture.git}/>);
- await user.click(await screen.findByText("历史"));
- await user.type(screen.getByLabelText("文件路径"),"a.md");
- await user.click(screen.getByText("查询"));
- await waitFor(()=>expect(history).toHaveBeenCalledWith("D:/repo",expect.objectContaining({path:"a.md"})));
- await user.click(await screen.findByText("修改文档"));
- await user.click(screen.getByText("逐行追溯"));
- await user.click(await screen.findByText(/hello/));
- expect(inspect).toHaveBeenCalledWith("D:/repo",{kind:"detail",hash:b});
- await user.click(screen.getByText("设为比较起点"));
- await user.click(screen.getByText("修改文档"));
- await user.click(screen.getByText("比较到此提交"));
- await screen.findByText(/-old/);
- expect(inspect).toHaveBeenCalledWith("D:/repo",{kind:"compare",base:b,target:a,path:"a.md"});
+it("历史按文件过滤后能逐行追溯并比较两条提交", async () => {
+  const user = userEvent.setup();
+  const a = "a".repeat(40),
+    b = "b".repeat(40);
+  const history = vi.spyOn(panelService, "gitHistory").mockResolvedValue({
+    rows: [a, b].map((hash, i) => ({
+      hash,
+      parents: i ? [] : [b],
+      author: "Test",
+      time: 1700000000,
+      subject: i ? "创建" : "修改文档",
+      refs: "",
+    })),
+    more: false,
+  });
+  const inspect = vi
+    .spyOn(panelService, "gitInspect")
+    .mockImplementation((_, r) =>
+      Promise.resolve(
+        r.kind === "blame"
+          ? b + " 1 1 1\nauthor Test\n\thello\n"
+          : r.kind === "compare"
+            ? "-old\n+new"
+            : "提交说明\n\na.md",
+      ),
+    );
+  vi.spyOn(panelService, "gitBranches").mockResolvedValue([]);
+  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  await user.click(await screen.findByText("提交历史"));
+  await user.click(screen.getByText("高级筛选"));
+  await user.type(screen.getByLabelText("文件路径"), "a.md");
+  await user.click(screen.getByText("查询"));
+  await waitFor(() =>
+    expect(history).toHaveBeenCalledWith(
+      "D:/repo",
+      expect.objectContaining({ path: "a.md" }),
+    ),
+  );
+  await user.click(await screen.findByText("修改文档"));
+  await user.click(screen.getByText("逐行追溯"));
+  await user.click(await screen.findByText(/hello/));
+  expect(inspect).toHaveBeenCalledWith("D:/repo", { kind: "detail", hash: b });
+  await user.click(screen.getByText("设为比较起点"));
+  await user.click(screen.getByText("修改文档"));
+  await user.click(screen.getByText("比较到此提交"));
+  await screen.findByText(/-old/);
+  expect(inspect).toHaveBeenCalledWith("D:/repo", {
+    kind: "compare",
+    base: b,
+    target: a,
+    path: "a.md",
+  });
 });
 
-it("子目录项目从编辑器按仓库相对路径追溯，跳转显示原提交",async()=>{
- const hash="b".repeat(40);
- const history=vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[{hash,parents:[],author:"Test",time:1700000000,subject:"新增",refs:""}],more:false});
- const inspect=vi.spyOn(panelService,"gitInspect").mockResolvedValue(hash+" 1 1 1\nauthor Test\n\tline one");
- vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
- render(<GitPanel project="D:/repo/src" git={fixture.git} revealRequest={{source:"history",revision:1,file:"a.ts",blame:true}}/>);
- await screen.findByText(/line one/);
- expect(history).toHaveBeenCalledWith("D:/repo/src",expect.objectContaining({path:"src/a.ts",branch:"HEAD"}));
- expect(inspect).toHaveBeenCalledWith("D:/repo/src",{kind:"blame",path:"src/a.ts",hash});
+it("子目录项目从编辑器按仓库相对路径追溯，跳转显示原提交", async () => {
+  const hash = "b".repeat(40);
+  const history = vi.spyOn(panelService, "gitHistory").mockResolvedValue({
+    rows: [
+      {
+        hash,
+        parents: [],
+        author: "Test",
+        time: 1700000000,
+        subject: "新增",
+        refs: "",
+      },
+    ],
+    more: false,
+  });
+  const inspect = vi
+    .spyOn(panelService, "gitInspect")
+    .mockResolvedValue(hash + " 1 1 1\nauthor Test\n\tline one");
+  vi.spyOn(panelService, "gitBranches").mockResolvedValue([]);
+  render(
+    <GitPanel
+      project="D:/repo/src"
+      git={fixture.git}
+      revealRequest={{
+        source: "history",
+        revision: 1,
+        file: "a.ts",
+        blame: true,
+      }}
+    />,
+  );
+  await screen.findByText(/line one/);
+  expect(history).toHaveBeenCalledWith(
+    "D:/repo/src",
+    expect.objectContaining({ path: "src/a.ts", branch: "HEAD" }),
+  );
+  expect(inspect).toHaveBeenCalledWith("D:/repo/src", {
+    kind: "blame",
+    path: "src/a.ts",
+    hash,
+  });
 });
 
-it("仓库刷新后从第一页重新加载历史，不混合两个版本的分页",async()=>{
- const user=userEvent.setup();
- const row={hash:"a".repeat(40),parents:[],author:"Test",time:1700000000,subject:"第一页",refs:""};
- const history=vi.spyOn(panelService,"gitHistory").mockResolvedValueOnce({rows:[row],more:true}).mockResolvedValueOnce({rows:[{...row,hash:"b".repeat(40),subject:"第二页"}],more:false}).mockResolvedValue({rows:[{...row,subject:"刷新后"}],more:false});
- vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
- render(<GitPanel project="D:/repo" git={fixture.git}/>);
- await user.click(await screen.findByText("历史"));
- await screen.findByText("第一页");
- const list=screen.getByLabelText("提交记录列表");
- list.dispatchEvent(new Event("scroll"));
- await screen.findByText("第二页");
- vi.mocked(panelService.gitStatus).mockResolvedValue({...snapshot});
- await act(()=>fixture.git.query("D:/repo").refresh());
- await screen.findByText("刷新后");
- expect(history).toHaveBeenLastCalledWith("D:/repo",expect.objectContaining({offset:0}));
- expect(screen.queryByText("第一页")).toBeNull();
+it("仓库刷新后从第一页重新加载历史，不混合两个版本的分页", async () => {
+  const user = userEvent.setup();
+  const row = {
+    hash: "a".repeat(40),
+    parents: [],
+    author: "Test",
+    time: 1700000000,
+    subject: "第一页",
+    refs: "",
+  };
+  const history = vi
+    .spyOn(panelService, "gitHistory")
+    .mockResolvedValueOnce({ rows: [row], more: true })
+    .mockResolvedValueOnce({
+      rows: [{ ...row, hash: "b".repeat(40), subject: "第二页" }],
+      more: false,
+    })
+    .mockResolvedValue({ rows: [{ ...row, subject: "刷新后" }], more: false });
+  vi.spyOn(panelService, "gitBranches").mockResolvedValue([]);
+  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  await user.click(await screen.findByText("提交历史"));
+  await screen.findByText("第一页");
+  const list = screen.getByLabelText("提交记录列表");
+  list.dispatchEvent(new Event("scroll"));
+  await screen.findByText("第二页");
+  vi.mocked(panelService.gitStatus).mockResolvedValue({ ...snapshot });
+  await act(() => fixture.git.query("D:/repo").refresh());
+  await screen.findByText("刷新后");
+  expect(history).toHaveBeenLastCalledWith(
+    "D:/repo",
+    expect.objectContaining({ offset: 0 }),
+  );
+  expect(screen.queryByText("第一页")).toBeNull();
 });
 
-it("点击行内归属后直接展示该提交详情",async()=>{
- const hash="c".repeat(40);
- vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[],more:false});
- const inspect=vi.spyOn(panelService,"gitInspect").mockResolvedValue("修复行归属\n\nsrc/a.ts");
- vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
- render(<GitPanel project="D:/repo" git={fixture.git} revealRequest={{source:"history",revision:1,file:"src/a.ts",hash}}/>);
- await screen.findByText(/修复行归属/);
- expect(inspect).toHaveBeenCalledWith("D:/repo",{kind:"detail",hash});
+it("点击行内归属后直接展示该提交详情", async () => {
+  const hash = "c".repeat(40);
+  vi.spyOn(panelService, "gitHistory").mockResolvedValue({
+    rows: [],
+    more: false,
+  });
+  const inspect = vi
+    .spyOn(panelService, "gitInspect")
+    .mockResolvedValue("修复行归属\n\nsrc/a.ts");
+  vi.spyOn(panelService, "gitBranches").mockResolvedValue([]);
+  render(
+    <GitPanel
+      project="D:/repo"
+      git={fixture.git}
+      revealRequest={{ source: "history", revision: 1, file: "src/a.ts", hash }}
+    />,
+  );
+  await screen.findByText(/修复行归属/);
+  expect(inspect).toHaveBeenCalledWith("D:/repo", { kind: "detail", hash });
 });
 
-it("从提交右键拣选需要确认目标，写入后可以查看操作日志",async()=>{
- const user=userEvent.setup();
- const hash="c".repeat(40);
- vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[{hash,parents:[],subject:"修复A",author:"Test",time:1700000000,refs:""}],more:false});
- vi.spyOn(panelService,"gitInspect").mockResolvedValue("修复A");
- vi.spyOn(panelService,"gitBranches").mockResolvedValue([]);
- const execute=vi.spyOn(panelService,"gitAction").mockResolvedValue({text:"完成",token:"",remoteOid:"",head:""});
- render(<GitPanel project="D:/repo" git={fixture.git} busy={()=>false} revealRequest={{source:"history",revision:1}}/>);
- await user.click(await screen.findByLabelText("更多提交操作"));
- await user.click(await screen.findByText("拣选到当前分支"));
- await user.click(await screen.findByText("信任此项目并继续"));
- expect(execute).not.toHaveBeenCalled();
- await user.click(await screen.findByText("确认执行"));
- await waitFor(()=>expect(execute).toHaveBeenCalledWith("D:/repo",{kind:"integrate",mode:"cherry-pick",target:hash}));
- await user.click(await screen.findByText("操作日志"));
- await screen.findByText(/cherry-pick.*成功.*完成/);
+it("从提交右键拣选需要确认目标，写入后可以查看操作日志", async () => {
+  const user = userEvent.setup();
+  const hash = "c".repeat(40);
+  vi.spyOn(panelService, "gitHistory").mockResolvedValue({
+    rows: [
+      {
+        hash,
+        parents: [],
+        subject: "修复A",
+        author: "Test",
+        time: 1700000000,
+        refs: "",
+      },
+    ],
+    more: false,
+  });
+  vi.spyOn(panelService, "gitInspect").mockResolvedValue("修复A");
+  vi.spyOn(panelService, "gitBranches").mockResolvedValue([]);
+  const execute = vi
+    .spyOn(panelService, "gitAction")
+    .mockResolvedValue({ text: "完成", token: "", remoteOid: "", head: "" });
+  render(
+    <GitPanel
+      project="D:/repo"
+      git={fixture.git}
+      busy={() => false}
+      revealRequest={{ source: "history", revision: 1 }}
+    />,
+  );
+  await user.click(await screen.findByLabelText("更多提交操作"));
+  await user.click(await screen.findByText("拣选到当前分支"));
+  await user.click(await screen.findByText("信任此项目并继续"));
+  expect(execute).not.toHaveBeenCalled();
+  await user.click(await screen.findByText("确认执行"));
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith("D:/repo", {
+      kind: "integrate",
+      mode: "cherry-pick",
+      target: hash,
+    }),
+  );
+  await user.click(await screen.findByText("操作日志"));
+  await screen.findByText(/cherry-pick.*成功.*完成/);
 });
 
-it("搁置独立页签按需读取搁置记录",async()=>{
- const user=userEvent.setup();
- vi.spyOn(panelService,"gitAction").mockResolvedValue({text:"d".repeat(40)+" note",token:"",head:"",remoteOid:""});
- render(<GitPanel project="D:/repo" git={fixture.git} busy={()=>false}/>);
- const tabs=await screen.findByLabelText("Git 工作区");
- await user.click(within(tabs).getByText("搁置"));
- await user.click(await screen.findByText("信任此项目并继续"));
- await screen.findByText("note");
- expect(screen.queryByLabelText("Git 文件导航")).toBeNull();
+it("搁置独立页签按需读取搁置记录", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(panelService, "gitAction").mockResolvedValue({
+    text: "d".repeat(40) + " note",
+    token: "",
+    head: "",
+    remoteOid: "",
+  });
+  render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
+  const tabs = await screen.findByLabelText("Git 工作区");
+  await user.click(within(tabs).getByText("搁置"));
+  await user.click(await screen.findByText("信任此项目并继续"));
+  await screen.findByText("note");
+  expect(screen.queryByLabelText("Git 文件导航")).toBeNull();
 });
 
-it("超两万行的差异只渲染可视窗口，查找直接定位末行",()=>{
- const model=reviewModel({patch:"@@ -0,0 +1,20001 @@\n"+"+foo\n".repeat(20000)+"+last",notice:null,beforeContent:null,afterContent:null})
- const view=render(<GitReviewDiff model={model}/>)
- expect(screen.getAllByText("foo").length).toBeLessThan(150)
- view.rerender(<GitReviewDiff model={model} query="last" match={{key:"x",row:model.rows.length-1,start:0,length:4,side:"next"}}/>)
- expect(screen.getByText("last")).toBeInTheDocument()
-})
+it("超两万行的差异只渲染可视窗口，查找直接定位末行", () => {
+  const model = reviewModel({
+    patch: "@@ -0,0 +1,20001 @@\n" + "+foo\n".repeat(20000) + "+last",
+    notice: null,
+    beforeContent: null,
+    afterContent: null,
+  });
+  const view = render(<GitReviewDiff model={model} />);
+  expect(screen.getAllByText("foo").length).toBeLessThan(150);
+  view.rerender(
+    <GitReviewDiff
+      model={model}
+      query="last"
+      match={{
+        key: "x",
+        row: model.rows.length - 1,
+        start: 0,
+        length: 4,
+        side: "next",
+      }}
+    />,
+  );
+  expect(screen.getByText("last")).toBeInTheDocument();
+});
 
-it("少行大文件按字节分段，搜索仍展示命中段",()=>{
- const model=reviewModel({patch:"@@ -0,0 +1,3 @@\n+"+"a".repeat(1100000)+"\n+"+"b".repeat(1100000)+"\n+tail",beforeContent:null,afterContent:null,notice:null})
- render(<GitReviewDiff model={model}/>)
- expect(screen.queryByText("tail")).toBeNull()
- fireEvent.click(screen.getByText(/下一段/))
- expect(screen.getByText("tail")).toBeInTheDocument()
-})
+it("少行大文件按字节分段，搜索仍展示命中段", () => {
+  const model = reviewModel({
+    patch:
+      "@@ -0,0 +1,3 @@\n+" +
+      "a".repeat(1100000) +
+      "\n+" +
+      "b".repeat(1100000) +
+      "\n+tail",
+    beforeContent: null,
+    afterContent: null,
+    notice: null,
+  });
+  render(<GitReviewDiff model={model} />);
+  expect(screen.queryByText("tail")).toBeNull();
+  fireEvent.click(screen.getByText(/下一段/));
+  expect(screen.getByText("tail")).toBeInTheDocument();
+});
 
-it("拓扑使用后端跨页轨道与不同颜色",async()=>{
- const hash="a".repeat(40)
- vi.spyOn(panelService,"gitHistory").mockResolvedValue({rows:[{hash,parents:["b".repeat(40),"c".repeat(40)],author:"Test",time:1,subject:"合并",refs:"",graph:{col:0,color:0,width:2,edges:[[0,0,0],[0,1,1]]}}],more:true,lanes:[["b".repeat(40),0],["c".repeat(40),1]]})
- vi.spyOn(panelService,"gitBranches").mockResolvedValue([])
- render(<GitPanel project="D:/repo" git={fixture.git}/>)
- await userEvent.click(await screen.findByText("历史"))
- const edges=(await screen.findByLabelText("合并提交")).querySelectorAll("path")
- expect(edges.length).toBe(2)
- expect(edges[0]?.getAttribute("class")).not.toBe(edges[1]?.getAttribute("class"))
-})
+it("拓扑使用后端跨页轨道与不同颜色", async () => {
+  const hash = "a".repeat(40);
+  vi.spyOn(panelService, "gitHistory").mockResolvedValue({
+    rows: [
+      {
+        hash,
+        parents: ["b".repeat(40), "c".repeat(40)],
+        author: "Test",
+        time: 1,
+        subject: "合并",
+        refs: "",
+        graph: {
+          col: 0,
+          color: 0,
+          width: 2,
+          edges: [
+            [0, 0, 0],
+            [0, 1, 1],
+          ],
+        },
+      },
+    ],
+    more: true,
+    lanes: [
+      ["b".repeat(40), 0],
+      ["c".repeat(40), 1],
+    ],
+  });
+  vi.spyOn(panelService, "gitBranches").mockResolvedValue([]);
+  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  await userEvent.click(await screen.findByText("提交历史"));
+  const edges = (await screen.findByLabelText("合并提交")).querySelectorAll(
+    "path",
+  );
+  expect(edges.length).toBe(2);
+  expect(edges[0]?.getAttribute("class")).not.toBe(
+    edges[1]?.getAttribute("class"),
+  );
+});
 
-it("图片对比显示两个版本",async()=>{
- vi.spyOn(panelService,"gitStatus").mockResolvedValue({...snapshot,changes:[staged]})
- vi.spyOn(panelService,"gitDiff").mockResolvedValue({patch:"",notice:null,beforeImage:"data:image/png;base64,AAAA",afterImage:"data:image/png;base64,BBBB"})
- render(<GitPanel git={fixture.git} project="D:/repo"/>)
- await userEvent.click((await screen.findAllByRole("button",{name:"展开 src/a.txt"}))[0]!)
- expect(await screen.findByAltText("修改前")).toHaveAttribute("src","data:image/png;base64,AAAA")
- expect(screen.getByAltText("修改后")).toHaveAttribute("src","data:image/png;base64,BBBB")
-})
+it("图片对比显示两个版本", async () => {
+  vi.spyOn(panelService, "gitStatus").mockResolvedValue({
+    ...snapshot,
+    changes: [staged],
+  });
+  vi.spyOn(panelService, "gitDiff").mockResolvedValue({
+    patch: "",
+    notice: null,
+    beforeImage: "data:image/png;base64,AAAA",
+    afterImage: "data:image/png;base64,BBBB",
+  });
+  render(<GitPanel git={fixture.git} project="D:/repo" />);
+  await screen.findByLabelText("变更与提交");
+  expect(await screen.findByAltText("修改前")).toHaveAttribute(
+    "src",
+    "data:image/png;base64,AAAA",
+  );
+  expect(screen.getByAltText("修改后")).toHaveAttribute(
+    "src",
+    "data:image/png;base64,BBBB",
+  );
+});
 
-it("触屏分支页可直接打开分支操作",async()=>{
- vi.spyOn(panelService,"gitBranches").mockResolvedValue([{name:"topic",current:false,remote:false,upstream:null}])
- render(<GitPanel project="D:/repo" git={fixture.git} busy={()=>false} revealRequest={{source:"branches",revision:1}}/>)
- await userEvent.click(await screen.findByLabelText("分支操作 topic"))
- await userEvent.click(screen.getByText("重命名"))
- await screen.findByText("信任此项目并继续")
-})
+it("触屏分支页可直接打开分支操作", async () => {
+  vi.spyOn(panelService, "gitBranches").mockResolvedValue([
+    { name: "topic", current: false, remote: false, upstream: null },
+  ]);
+  render(
+    <GitPanel
+      project="D:/repo"
+      git={fixture.git}
+      busy={() => false}
+      revealRequest={{ source: "branches", revision: 1 }}
+    />,
+  );
+  await userEvent.click(await screen.findByLabelText("分支操作 topic"));
+  await userEvent.click(screen.getByText("重命名"));
+  await screen.findByText("信任此项目并继续");
+});
 
-it("分块原始补丁按需读取并可返回上一块",async()=>{
- vi.spyOn(panelService,"gitStatus").mockResolvedValue({...snapshot,changes:[staged]})
- const read=vi.spyOn(panelService,"gitDiff").mockImplementation((_,change)=>Promise.resolve(change.cursor?.[0]?{patch:"后半行",notice:"分块"}:{patch:"前半行",notice:"分块",next:[9,"rev"]}))
- render(<GitPanel git={fixture.git} project="D:/repo"/>)
- await userEvent.click((await screen.findAllByRole("button",{name:"展开 src/a.txt"}))[0]!)
- await screen.findByText("前半行")
- expect(read).toHaveBeenCalledOnce()
- await userEvent.click(screen.getByText("下一块"))
- await screen.findByText("后半行")
- await userEvent.click(screen.getByText("上一块"))
- await screen.findByText("前半行")
- expect(read).toHaveBeenCalledTimes(3)
-})
+it("分块原始补丁按需读取并可返回上一块", async () => {
+  vi.spyOn(panelService, "gitStatus").mockResolvedValue({
+    ...snapshot,
+    changes: [staged],
+  });
+  const read = vi
+    .spyOn(panelService, "gitDiff")
+    .mockImplementation((_, change) =>
+      Promise.resolve(
+        change.cursor?.[0]
+          ? { patch: "后半行", notice: "分块" }
+          : { patch: "前半行", notice: "分块", next: [9, "rev"] },
+      ),
+    );
+  render(<GitPanel git={fixture.git} project="D:/repo" />);
+  await screen.findByLabelText("变更与提交");
+  await screen.findByText("前半行");
+  expect(read).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByText("下一块"));
+  await screen.findByText("后半行");
+  await userEvent.click(screen.getByText("上一块"));
+  await screen.findByText("前半行");
+  expect(read).toHaveBeenCalledTimes(3);
+});
 
-it("跨块期间内容变化，提示旧块过期并从最新首块恢复",async()=>{
- vi.spyOn(panelService,"gitStatus").mockResolvedValue({...snapshot,changes:[staged]})
- vi.spyOn(panelService,"gitDiff").mockResolvedValueOnce({patch:"old",notice:"分块",next:[3,"rev"]}).mockRejectedValueOnce(new Error("差异已变化")).mockResolvedValue(diff("最新内容"))
- render(<GitPanel git={fixture.git} project="D:/repo"/>)
- await userEvent.click((await screen.findAllByRole("button",{name:"展开 src/a.txt"}))[0]!)
- await userEvent.click(await screen.findByText("下一块"))
- await userEvent.click(await screen.findByText("重新读取首块"))
- await screen.findAllByText("最新内容")
- expect(screen.queryByText("下一块")).toBeNull()
-})
+it("跨块期间内容变化，提示旧块过期并从最新首块恢复", async () => {
+  vi.spyOn(panelService, "gitStatus").mockResolvedValue({
+    ...snapshot,
+    changes: [staged],
+  });
+  vi.spyOn(panelService, "gitDiff")
+    .mockResolvedValueOnce({ patch: "old", notice: "分块", next: [3, "rev"] })
+    .mockRejectedValueOnce(new Error("差异已变化"))
+    .mockResolvedValue(diff("最新内容"));
+  render(<GitPanel git={fixture.git} project="D:/repo" />);
+  await screen.findByLabelText("变更与提交");
+  await userEvent.click(await screen.findByText("下一块"));
+  await userEvent.click(await screen.findByText("重新读取首块"));
+  await screen.findAllByText("最新内容");
+  expect(screen.queryByText("下一块")).toBeNull();
+});
+
+it("变更默认只浏览首个差异，选择文件独立于勾选，切换页签保留草稿", async () => {
+  const user = userEvent.setup();
+  const action = vi.spyOn(panelService, "gitAction").mockResolvedValue({
+    text: "@@ -1 +1 @@\n-old\n+new",
+    head: "main",
+    token: "ticket",
+    remoteOid: "",
+  });
+  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  const rail = await screen.findByLabelText("变更与提交");
+  await screen.findByText("target A");
+  expect(panelService.gitDiff).toHaveBeenCalledTimes(1);
+  await user.click(within(rail).getByRole("button", { name: /查看 未跟踪/ }));
+  await screen.findByText("target B");
+  expect(
+    within(rail)
+      .getAllByRole("checkbox")
+      .every((el) => !(el as HTMLInputElement).checked),
+  ).toBe(true);
+  expect(action).not.toHaveBeenCalled();
+  await user.click(screen.getByText("信任此项目并继续"));
+  await user.click(within(rail).getByRole("checkbox", { name: /未跟踪/ }));
+  await user.type(screen.getByLabelText("提交信息"), "保留草稿");
+  await user.click(screen.getByText("预览所选变更"));
+  await screen.findByText(/提交预览 · 1/);
+  expect(action).toHaveBeenCalledWith("D:/repo", {
+    kind: "preview",
+    files: [{ path: b.path, staged: false }],
+  });
+  await user.click(screen.getByText("分支", { exact: true }));
+  await user.click(screen.getByText("变更", { exact: true }));
+  expect(screen.getByLabelText("提交信息")).toHaveValue("保留草稿");
+  expect(screen.getByRole("button", { name: "提交并推送" })).toBeDisabled();
+  await user.click(screen.getByText("审查", { exact: true }));
+  expect(await screen.findByLabelText("Git 文件导航")).toBeVisible();
+  expect(screen.queryByLabelText("变更与提交")).toBeNull();
+});
+
+it("远程和搁置先展示记录，编辑与创建表单按需展开，切换页签不带走危险确认", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(panelService, "gitAction").mockImplementation((_project, action) =>
+    Promise.resolve({
+      text:
+        action.kind === "remotes"
+          ? "origin"
+          : action.kind === "stashes"
+            ? "a".repeat(40) + " 修复分支选择"
+            : "git@example.org:team/repo.git",
+      token: "",
+      head: "",
+      remoteOid: "",
+    }),
+  );
+  render(<GitPanel project="D:/repo" git={fixture.git} busy={() => false} />);
+  await user.click(await screen.findByText("远程", { exact: true }));
+  await user.click(await screen.findByText("信任此项目并继续"));
+  await screen.findByText("git@example.org:team/repo.git");
+  expect(screen.queryByLabelText("远程名称")).toBeNull();
+  await user.click(screen.getByText("编辑", { exact: true }));
+  expect(screen.getByLabelText("远程名称")).toHaveValue("origin");
+  await user.click(screen.getByText("移除", { exact: true }));
+  expect(screen.getByText("确认执行此操作？")).toBeVisible();
+  await user.click(screen.getByText("搁置", { exact: true }));
+  await screen.findByText("修复分支选择");
+  expect(screen.queryByText("确认执行此操作？")).toBeNull();
+  expect(screen.queryByLabelText("搁置备注")).toBeNull();
+  await user.click(screen.getByText("新建搁置"));
+  expect(screen.getByLabelText("搁置备注")).toBeVisible();
+});

@@ -11,7 +11,17 @@ import { createPortal } from "react-dom";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { PageFilterSearch } from "../../../shared/ui/PageFilterControls.tsx";
 import { CopyButton } from "../../../shared/ui/CopyButton.tsx";
-import { GitBranchIcon } from "../../../shared/ui/icons.tsx";
+import {
+  GitBranchIcon,
+  CheckIcon,
+  ClockIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ArrowDownToLineIcon,
+  PlusIcon,
+  ForkArrowIcon,
+  ChevronRightIcon,
+} from "../../../shared/ui/icons.tsx";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { BranchIntent, GitOperation, ProjectGitQuery } from "../types.ts";
 import type { GitBranch } from "../../host/types.ts";
@@ -20,8 +30,10 @@ export function BranchList({
   query,
   revision,
   choose,
+  onTracking,
   onBranch,
 }: {
+  onTracking?: (value: GitBranch["tracking"]) => void;
   onBranch?: (value: BranchIntent) => void;
   choose?: (name: string) => void;
   query: ProjectGitQuery;
@@ -38,6 +50,7 @@ export function BranchList({
       (list) => {
         if (active) {
           setRows(list);
+          onTracking?.(list.find((b) => b.current)?.tracking);
           setError("");
         }
       },
@@ -48,9 +61,70 @@ export function BranchList({
     return () => {
       active = false;
     };
-  }, [query, revision]);
+  }, [query, revision, onTracking]);
   const [active, select] = useState<GitBranch>();
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!active || !trigger.current || !menu.current) return;
+    const button = trigger.current,
+      node = menu.current;
+    const position = () => {
+      const r = button.getBoundingClientRect();
+      const container = button
+        .closest("section")
+        ?.parentElement?.getBoundingClientRect();
+      if (
+        !button.isConnected ||
+        (container && (r.bottom < container.top || r.top > container.bottom))
+      ) {
+        select(undefined);
+        return;
+      }
+      const region = button
+        .closest('[aria-label="Git 操作"]')
+        ?.getBoundingClientRect();
+      const x = region?.left ?? r.left;
+      node.style.left =
+        Math.max(
+          8,
+          x > node.offsetWidth + 12
+            ? x - node.offsetWidth - 4
+            : Math.min(
+                window.innerWidth - node.offsetWidth - 8,
+                (region?.right ?? r.right) + 4,
+              ),
+        ) + "px";
+      node.style.top =
+        Math.max(
+          8,
+          Math.min(window.innerHeight - node.offsetHeight - 8, r.top),
+        ) + "px";
+    };
+    position();
+    const outside = (e: Event) => {
+      if (
+        e.target instanceof Node &&
+        !node.contains(e.target) &&
+        !button.contains(e.target)
+      )
+        select(undefined);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
+    document.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    node
+      .querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ?.focus({ preventScroll: true });
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside, true);
+      document.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+    };
+  }, [active]);
+
   useEffect(() => {
     if (!active) return;
     const back = (e: KeyboardEvent) => {
@@ -121,7 +195,10 @@ export function BranchList({
             {group.map((row) => (
               <div
                 key={row.name}
-                className="flex flex-wrap min-w-0 items-center gap-2 rounded-control px-2 py-1 hover:bg-surface-hover"
+                className={
+                  "flex min-w-0 items-center gap-1 rounded-control px-2 py-1 hover:bg-surface-hover " +
+                  (row.current ? "bg-surface-hover font-medium" : "")
+                }
               >
                 <GitBranchIcon className="ui-icon-14 shrink-0" />
                 <div className="min-w-0 flex-1">
@@ -161,7 +238,12 @@ export function BranchList({
                     {favorites.includes(row.name) ? "★" : "☆"}
                   </NavigationRow>
                 )}
-                {row.current && <span className="text-success-ink">当前</span>}
+                {row.current && (
+                  <CheckIcon
+                    className="ui-icon-14 shrink-0 text-success-ink"
+                    aria-label="当前"
+                  />
+                )}
                 {onBranch && (
                   <NavigationRow
                     className="w-auto! shrink-0"
@@ -172,7 +254,7 @@ export function BranchList({
                       select(active === row ? undefined : row);
                     }}
                   >
-                    ›
+                    <ChevronRightIcon className="ui-icon-14" />
                   </NavigationRow>
                 )}
                 <CopyButton
@@ -181,7 +263,19 @@ export function BranchList({
                   getText={() => row.name}
                 />
                 {active === row && (
-                  <div className="w-full border-l border-line pl-2">
+                  <div
+                    ref={menu}
+                    role="group"
+                    aria-label={row.name + " 的分支操作"}
+                    data-glass-layer="floating"
+                    className="fixed z-[70] max-h-[85vh] w-60 max-w-[90vw] overflow-auto rounded-popover border border-border bg-menu p-1 text-ink shadow-floating"
+                  >
+                    <p
+                      className="truncate border-b border-line px-2 py-1 font-medium"
+                      data-hint={row.name}
+                    >
+                      {row.name}
+                    </p>
                     {(
                       [
                         ["switch", "切换"],
@@ -206,11 +300,26 @@ export function BranchList({
                               ))
                           }
                           onClick={() => {
+                            select(undefined);
                             query.visitBranch?.(row.name);
                             onBranch?.({ mode, branch: row.name });
                           }}
                         >
-                          {label}
+                          <span className="min-w-0 whitespace-normal break-all text-left">
+                            {mode === "merge"
+                              ? "将 " +
+                                row.name +
+                                " 合并到 " +
+                                (rows?.find((b) => b.current)?.name ??
+                                  "当前分支")
+                              : mode === "rebase"
+                                ? "将 " +
+                                  (rows?.find((b) => b.current)?.name ??
+                                    "当前分支") +
+                                  " 变基到 " +
+                                  row.name
+                                : label}
+                          </span>
                         </NavigationRow>
                       ),
                     )}
@@ -247,8 +356,10 @@ export function GitEntry({
   const panel = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [visible, setVisible] = useState(false);
+  const [tracking, showTracking] = useState<GitBranch["tracking"]>();
   const snapshot =
     visible && query?.execute ? query.getSnapshot().data : undefined;
+  if (!visible && tracking) showTracking(undefined);
   const id = useId();
   const cancel = useCallback(() => clearTimeout(timer.current), []);
   const close = useCallback(() => {
@@ -388,8 +499,31 @@ export function GitEntry({
             data-glass-layer="floating"
             onMouseEnter={cancel}
             onMouseLeave={leave}
-            className="fixed z-[60] flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-popover border border-border bg-menu p-1 text-ink shadow-floating"
+            className="fixed z-[60] flex w-72 overflow-y-auto max-w-[calc(100vw-1rem)] flex-col rounded-popover border border-border bg-menu p-1 text-ink shadow-floating"
           >
+            {snapshot?.repoRoot && (
+              <div className="mb-1 flex items-center gap-2 border-b border-line px-2 py-2 text-ui-sm">
+                <GitBranchIcon className="ui-icon-14 shrink-0" />
+                <span
+                  className="min-w-0 flex-1 truncate font-medium"
+                  data-hint={snapshot.repoRoot}
+                >
+                  {snapshot.repoRoot.split(/[\\/]/).at(-1)}
+                </span>
+                {tracking ? (
+                  <span
+                    className="shrink-0 tabular-nums text-ink-mute"
+                    aria-label={"领先 " + tracking[0] + "，落后 " + tracking[1]}
+                  >
+                    ↑ {tracking[0]} ↓ {tracking[1]}
+                  </span>
+                ) : (
+                  <span className="max-w-[48%] truncate text-ink-mute">
+                    {snapshot.branch}
+                  </span>
+                )}
+              </div>
+            )}
             {operate && snapshot?.operation && (
               <NavigationRow
                 onClick={() => {
@@ -418,44 +552,16 @@ export function GitEntry({
                   解决冲突
                 </NavigationRow>
               )}
-            <NavigationRow
-              onClick={() => {
-                close();
-                open();
-              }}
-            >
-              查看变更
-            </NavigationRow>
-            <NavigationRow
-              onClick={() => {
-                close();
-                openBranches();
-              }}
-            >
-              分支列表
-            </NavigationRow>
-            {query.history && operate && (
-              <NavigationRow
-                onClick={() => {
-                  setVisible(false);
-                  operate("history");
-                }}
-              >
-                历史
-              </NavigationRow>
-            )}
             {query.execute &&
               operate &&
               (
                 [
-                  ["commit", "提交"],
-                  ["push", "推送"],
-                  ["pull", "拉取"],
-                  ["fetch", "获取远程更新"],
-                  ["branch", "分支管理"],
-                  ["remote", "远程仓库"],
+                  ["commit", "提交", CheckIcon],
+                  ["push", "推送", ArrowUpIcon],
+                  ["pull", "拉取", ArrowDownIcon],
+                  ["fetch", "获取远程更新", ArrowDownToLineIcon],
                 ] as const
-              ).map(([op, label]) => (
+              ).map(([op, label, Icon]) => (
                 <NavigationRow
                   key={op}
                   onClick={() => {
@@ -463,38 +569,75 @@ export function GitEntry({
                     operate(op);
                   }}
                 >
+                  <Icon className="ui-icon-14" />
                   {label}
                 </NavigationRow>
               ))}
-            {operate && query.execute && (
-              <>
-                <NavigationRow
-                  onClick={() => {
-                    close();
-                    operate("branch", { mode: "create", branch: "" });
-                  }}
-                >
-                  新建分支
-                </NavigationRow>
-                {query.treeSettings && (
+            {operate && (
+              <div className="my-1 border-y border-line py-1">
+                {query.history && (
+                  <NavigationRow
+                    onClick={() => {
+                      close();
+                      operate("history");
+                    }}
+                  >
+                    <ClockIcon className="ui-icon-14" />
+                    提交历史
+                  </NavigationRow>
+                )}
+                {query.execute && (
+                  <NavigationRow
+                    onClick={() => {
+                      close();
+                      operate("branch", { mode: "create", branch: "" });
+                    }}
+                  >
+                    <PlusIcon className="ui-icon-14" />
+                    新建分支
+                  </NavigationRow>
+                )}
+                {query.execute && query.treeSettings && (
                   <NavigationRow
                     onClick={() => {
                       close();
                       operate("branch", { mode: "worktree", branch: "" });
                     }}
                   >
+                    <ForkArrowIcon className="ui-icon-14" />
                     创建工作树
                   </NavigationRow>
                 )}
-              </>
+              </div>
             )}
             <BranchList
+              onTracking={showTracking}
               query={query}
               onBranch={(intent) => {
                 close();
                 operate?.("branch", intent);
               }}
             />
+            <div className="flex shrink-0 border-t border-line pt-1 text-ui-sm">
+              <NavigationRow
+                onClick={() => {
+                  close();
+                  openBranches();
+                }}
+              >
+                分支列表
+              </NavigationRow>
+              {query.execute && operate && (
+                <NavigationRow
+                  onClick={() => {
+                    close();
+                    operate("remote");
+                  }}
+                >
+                  远程仓库
+                </NavigationRow>
+              )}
+            </div>
           </div>,
           document.body,
         )}

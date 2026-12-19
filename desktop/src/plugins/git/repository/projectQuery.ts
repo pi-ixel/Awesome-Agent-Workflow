@@ -303,6 +303,7 @@ export function createProjectGitQuery(
           !(action.kind === "reset" && !action.token) &&
           !(action.kind === "fileChange" && !action.token) &&
           !(action.kind === "stash" && action.step === "preview") &&
+          !(action.kind === "remoteAddress" && action.step === "list") &&
           ![
             "cloneStatus",
             "assistWorkspace",
@@ -385,52 +386,49 @@ export function createProjectGitQuery(
           }
         }
       }),
-    inlineBlame:
-      services.inspect
-        ? async (file) => {
-            if (disposed || lifecycle?.isActive() === false)
-              throw new Error("Git service is disposed");
-            const { repoRoot } = state.data ?? (await services.status(project));
-            if (
-              !repoRoot ||
-              !insidePath(repoRoot, file) ||
-              !insidePath(project, file)
-            )
-              throw new Error("文件不属于当前 Git 项目");
-            const path = normalizePath(file).slice(
-              normalizePath(repoRoot).replace(/\/$/, "").length + 1,
-            );
-            const raw = await view.inspect!({ kind: "blame", path, hash: "" });
-            return blameRows(raw);
-          }
-        : undefined,
-    inspect:
-      services.inspect
-        ? async (request) => {
-            if (disposed || lifecycle?.isActive() === false)
-              throw new Error("Git service is disposed");
-            return services.inspect!(project, request);
-          }
-        : undefined,
-    history:
-      services.history
-        ? (query) => {
-            if (disposed || lifecycle?.isActive() === false)
-              return Promise.reject(new Error("Git service is disposed"));
-            const key = JSON.stringify(query);
-            if (page?.key === key) return page.promise;
-            const version = epoch;
-            const promise = services.history!(project, query).then((result) => {
-              if (version !== epoch) throw new Error("历史查询已过期");
-              return result;
-            });
-            page = { key, promise };
-            void promise.catch(() => {
-              if (page?.promise === promise) page = undefined;
-            });
-            return promise;
-          }
-        : undefined,
+    inlineBlame: services.inspect
+      ? async (file) => {
+          if (disposed || lifecycle?.isActive() === false)
+            throw new Error("Git service is disposed");
+          const { repoRoot } = state.data ?? (await services.status(project));
+          if (
+            !repoRoot ||
+            !insidePath(repoRoot, file) ||
+            !insidePath(project, file)
+          )
+            throw new Error("文件不属于当前 Git 项目");
+          const path = normalizePath(file).slice(
+            normalizePath(repoRoot).replace(/\/$/, "").length + 1,
+          );
+          const raw = await view.inspect!({ kind: "blame", path, hash: "" });
+          return blameRows(raw);
+        }
+      : undefined,
+    inspect: services.inspect
+      ? async (request) => {
+          if (disposed || lifecycle?.isActive() === false)
+            throw new Error("Git service is disposed");
+          return services.inspect!(project, request);
+        }
+      : undefined,
+    history: services.history
+      ? (query) => {
+          if (disposed || lifecycle?.isActive() === false)
+            return Promise.reject(new Error("Git service is disposed"));
+          const key = JSON.stringify(query);
+          if (page?.key === key) return page.promise;
+          const version = epoch;
+          const promise = services.history!(project, query).then((result) => {
+            if (version !== epoch) throw new Error("历史查询已过期");
+            return result;
+          });
+          page = { key, promise };
+          void promise.catch(() => {
+            if (page?.promise === promise) page = undefined;
+          });
+          return promise;
+        }
+      : undefined,
     branches,
     getSnapshot: () =>
       lifecycle?.isActive() === false ? closedSnapshot : state,

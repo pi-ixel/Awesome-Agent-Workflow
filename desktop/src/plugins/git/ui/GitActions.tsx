@@ -1,3 +1,14 @@
+import { diffAppearance } from "../../../shared/ui/diffStyles.ts";
+import { useNarrowPanel } from "./useNarrowPanel.ts";
+import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
+import { GitWorkspace, type WorkspaceView } from "./GitWorkspace.tsx";
+import {
+  GitBranchIcon,
+  ArrowUpIcon,
+  ArrowDownIcon,
+  ArrowDownToLineIcon,
+  PlusIcon,
+} from "../../../shared/ui/icons.tsx";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import {
@@ -101,6 +112,7 @@ function Suggest({
           {proposal}
         </pre>
         <ActionButton
+          size="compact"
           tone="secondary"
           onClick={() => {
             apply(proposal);
@@ -109,14 +121,22 @@ function Suggest({
         >
           接受建议
         </ActionButton>
-        <ActionButton tone="ghost" onClick={() => propose(undefined)}>
+        <ActionButton
+          size="compact"
+          tone="ghost"
+          onClick={() => propose(undefined)}
+        >
           拒绝建议
         </ActionButton>
       </div>
     );
   return (
     <>
-      <ActionButton tone="secondary" onClick={() => void generate()}>
+      <ActionButton
+        size="compact"
+        tone="secondary"
+        onClick={() => void generate()}
+      >
         {running ? "取消生成" : label}
       </ActionButton>
       {error && <span role="alert">{error}</span>}
@@ -134,6 +154,10 @@ export function GitActions({
   command,
   consumed,
   stashTab,
+  workspace,
+  section,
+  navigate,
+  projectSelector,
 }: {
   assist?: GitAssist;
   query: ProjectGitQuery;
@@ -147,9 +171,14 @@ export function GitActions({
   ) => void;
   request?: GitReviewReveal;
   stashTab?: boolean;
+  workspace?: WorkspaceView;
+  section?: string;
+  navigate?: (tab: "changes" | "remote" | "branches") => void;
+  projectSelector?: ReactNode;
   command?: HistoryCommand;
   consumed?: (cmd: undefined) => void;
 }) {
+  const toolbar = useNarrowPanel(580);
   const [fileTask, setFileTask] = useState<GitReviewReveal>();
   const [origin, fromCommit] = useState<HistoryCommand>();
   const [intent, route] = useState<GitReviewReveal["intent"]>();
@@ -163,10 +192,25 @@ export function GitActions({
       activeOp === "push"
       ? activeOp
       : undefined
-    : stashTab
-      ? "stash"
-      : activeOp;
+    : (activeOp ??
+      (stashTab
+        ? "stash"
+        : section === "remote"
+          ? "remote"
+          : workspace
+            ? "commit"
+            : undefined));
+  const embedded = !!workspace && op === "commit";
+  const [creating, create] = useState(false);
+  const [editing, editRemote] = useState(false);
+  const [more, toggleMore] = useState(false);
+  const [showPatch, viewPatch] = useState(false);
+  const [epoch, reload] = useState(0);
+  const [lastSection, remember] = useState(section);
+
   const [seen, setSeen] = useState<number>();
+  const [zoomed, zoom] = useState(false);
+  const [focusedFile, focusFile] = useState<string>();
   const [expanded, expand] = useState(false);
   const [pending, setPending] = useState(false);
   const stopping = useRef(false);
@@ -198,11 +242,33 @@ export function GitActions({
   const [generated, setGenerated] = useState<string>();
   const [message, setMessage] = useState("");
   const [selected, setSelected] = useState<GitSelection[]>([]);
+  const [snapshot, rememberSnapshot] = useState(data);
+  if (snapshot !== data) {
+    rememberSnapshot(data);
+    if (selected.length) {
+      const available = new Set(
+        data.changes
+          .filter(
+            (c) =>
+              c.source !== "branch" && c.source !== "conflict" && !c.oldPath,
+          )
+          .map((c) => JSON.stringify([c.path, c.source === "staged"])),
+      );
+      const keep = selected.filter((f) =>
+        available.has(JSON.stringify([f.path, f.staged])),
+      );
+      if (keep.length !== selected.length) {
+        setSelected(keep);
+        if (op === "commit") setPreview(undefined);
+      }
+    }
+  }
   const [patchPage, setPatchPage] = useState(0);
   const [lines, setLines] = useState<Set<number>>();
   const [amend, setAmend] = useState(false);
   const [force, setForce] = useState(false);
-  const [trusted, trust] = useState(query.isTrusted?.() ?? false);
+  const [authorized, trust] = useState(false);
+  const trusted = authorized || !!query.isTrusted?.();
   const conflicts = data.changes.filter((c) => c.source === "conflict");
   const [attempt, retry] = useState(0);
   const [choice, choose] = useState("");
@@ -253,7 +319,7 @@ export function GitActions({
   const [mode, setMode] = useState<"mixed" | "soft" | "hard">("mixed");
   const [backup, protect] = useState(true);
   const [stashRows, loadStash] = useState<string[]>([]);
-  const [stashId, pick] = useState("");
+
   const [note, setNote] = useState("");
   const [untracked, include] = useState(false);
   useEffect(() => {
@@ -270,7 +336,7 @@ export function GitActions({
     return () => {
       live = false;
     };
-  }, [op, trusted, query, data]);
+  }, [op, trusted, query, data, epoch]);
   const [blocked, setBlocked] = useState(false);
   const [remotes, setRemotes] = useState<string[]>([]);
 
@@ -302,11 +368,21 @@ export function GitActions({
       route(undefined);
       fromCommit(undefined);
       edit(undefined);
-      setOp(stashTab ? undefined : next);
+      zoom(false);
+      toggleMore(false);
+      create(false);
+      editRemote(false);
+      setOp(
+        navigate && section && (next === "commit" || next === "remote")
+          ? undefined
+          : next,
+      );
+      if (section && navigate && (next === "remote" || next === "commit"))
+        navigate(next === "remote" ? "remote" : "changes");
       setMode("mixed");
       protect(true);
       setTarget("");
-      pick("");
+
       loadStash([]);
       expand(next !== "commit");
       setName("");
@@ -316,7 +392,7 @@ export function GitActions({
           : data.upstream?.split("/").slice(1).join("/") || data.branch,
       );
     },
-    [data.branch, data.upstream, stashTab],
+    [data.branch, data.upstream, navigate, section],
   );
   useEffect(() => {
     if (command && !pending) {
@@ -353,6 +429,7 @@ export function GitActions({
     if (request && request.revision !== seen && !pending) {
       setSeen(request.revision);
       const source = request.source;
+      if (source === "changes" || source === "untracked") focusFile(undefined);
       if (
         source === "changes" ||
         source === "untracked" ||
@@ -392,7 +469,20 @@ export function GitActions({
     return () => {
       active = false;
     };
-  }, [execute, op, trusted, limited]);
+  }, [execute, op, trusted, limited, epoch]);
+  if (lastSection !== section && !pending) {
+    zoom(false);
+    remember(section);
+    setConfirm(undefined);
+    create(false);
+    editRemote(false);
+    toggleMore(false);
+    fail("");
+    show("");
+    setRetryFetch(undefined);
+    setPreview(undefined);
+    setLines(undefined);
+  }
   if (!execute) return null;
   async function run(action: GitAction, nextPush = false) {
     if (!execute || pending || !trusted) return;
@@ -461,6 +551,7 @@ export function GitActions({
         action.kind === "previewPush"
       ) {
         setPreview(result);
+        viewPatch(true);
         setPatchPage(0);
         setLines(undefined);
         return;
@@ -487,6 +578,7 @@ export function GitActions({
         setSelected([]);
         setAmend(false);
       }
+      reload((n) => n + 1);
       start(nextPush ? "push" : undefined);
     } catch (e) {
       const reason = describeUnknownError(e);
@@ -536,6 +628,7 @@ export function GitActions({
   ) {
     return (
       <ActionButton
+        size="compact"
         tone={danger ? "danger" : "secondary"}
         disabled={pending || disabled}
         onClick={() =>
@@ -591,18 +684,20 @@ export function GitActions({
       ) : (
         <span>未配置远程仓库</span>
       )}
-      <ActionButton tone="ghost" onClick={() => start("remote")}>
+      <ActionButton size="compact" tone="ghost" onClick={() => start("remote")}>
         管理远程
       </ActionButton>
     </div>
   );
   let body: ReactNode;
+  let workspacePatch: ReactNode;
   if (!trusted)
     body = (
       <>
         <p>Git 操作可能运行仓库配置的脚本和 Hooks。仅在信任此项目时继续。</p>
         <p className="break-all text-ink-mute">{data.repoRoot || project}</p>
         <ActionButton
+          size="compact"
           tone="primary"
           onClick={() => {
             query.authorize?.();
@@ -673,10 +768,18 @@ export function GitActions({
           </pre>
         )}
         <div className="flex gap-2">
-          <ActionButton tone="secondary" onClick={() => setConfirm(undefined)}>
+          <ActionButton
+            size="compact"
+            tone="secondary"
+            onClick={() => setConfirm(undefined)}
+          >
             返回
           </ActionButton>
-          <ActionButton tone="danger" onClick={() => void run(confirm)}>
+          <ActionButton
+            size="compact"
+            tone="danger"
+            onClick={() => void run(confirm)}
+          >
             确认执行
           </ActionButton>
         </div>
@@ -751,6 +854,7 @@ export function GitActions({
         <div className="flex gap-2">
           {(["soft", "mixed", "hard"] as const).map((v) => (
             <ActionButton
+              size="compact"
               key={v}
               tone={mode === v ? "primary" : "secondary"}
               onClick={() => {
@@ -793,45 +897,55 @@ export function GitActions({
   } else if (op === "stash") {
     body = (
       <>
-        {input("搁置备注", note, setNote)}
-        <Checkbox
-          label="包含未跟踪文件"
-          checked={untracked}
-          onChange={include}
-        />
-        {action("搁置当前修改", {
-          kind: "stashSave",
-          message: note,
-          untracked,
-        })}
-        <div className="flex flex-col overflow-auto max-h-48">
-          {stashRows.map((row) => {
-            const id = row.split(" ")[0]!;
-            return (
-              <ActionButton
-                tone="ghost"
-                key={id}
-                onClick={() => {
-                  pick(id);
-                  void run({ kind: "stash", step: "preview", id });
-                }}
-              >
-                {row.slice(id.length + 1)}
-              </ActionButton>
-            );
-          })}
-        </div>
-        {stashId && (
-          <div className="flex gap-2">
-            {action("应用", { kind: "stash", id: stashId, step: "apply" })}
-            {action("弹出", { kind: "stash", id: stashId, step: "pop" }, true)}
-            {action(
-              "删除搁置",
-              { kind: "stash", id: stashId, step: "drop" },
-              true,
-            )}
+        <ActionButton
+          tone="secondary"
+          size="compact"
+          onClick={() => create(!creating)}
+        >
+          {creating ? "取消新建" : "新建搁置"}
+        </ActionButton>
+        {(creating || !section) && (
+          <div className="space-y-2 rounded-control border border-line p-3">
+            {input("搁置备注", note, setNote)}
+            <Checkbox
+              label="包含未跟踪文件"
+              checked={untracked}
+              onChange={include}
+            />
+            {action("搁置当前修改", {
+              kind: "stashSave",
+              message: note,
+              untracked,
+            })}
           </div>
         )}
+        {!stashRows.length && !error && (
+          <p className="py-4 text-ink-mute">暂无搁置记录</p>
+        )}
+        {stashRows.map((row, index) => {
+          const id = row.split(" ")[0]!;
+          const summary = row.slice(id.length + 1);
+          const inspect = () =>
+            void run({ kind: "stash", step: "preview", id });
+          return (
+            <div
+              key={id + index}
+              className="flex flex-wrap items-center gap-1 border-b border-line py-2"
+            >
+              <NavigationRow className="min-w-32 flex-1" onClick={inspect}>
+                <span className="truncate" data-hint={summary}>
+                  {summary || id}
+                </span>
+              </NavigationRow>
+              <ActionButton size="compact" tone="ghost" onClick={inspect}>
+                预览
+              </ActionButton>
+              {action("应用", { kind: "stash", id, step: "apply" })}
+              {action("弹出", { kind: "stash", id, step: "pop" }, true)}
+              {action("删除搁置", { kind: "stash", id, step: "drop" }, true)}
+            </div>
+          );
+        })}
       </>
     );
   } else if (op === "resume" && data.operation) {
@@ -894,6 +1008,7 @@ export function GitActions({
         />
         {error && (
           <ActionButton
+            size="compact"
             tone="secondary"
             onClick={() => {
               fail("");
@@ -941,6 +1056,7 @@ export function GitActions({
                 />
               )}
               <ActionButton
+                size="compact"
                 tone="ghost"
                 disabled={!at}
                 onClick={() => move(at - 1)}
@@ -948,6 +1064,7 @@ export function GitActions({
                 上一处
               </ActionButton>
               <ActionButton
+                size="compact"
                 tone="ghost"
                 disabled={at + 1 >= matches.length}
                 onClick={() => move(at + 1)}
@@ -955,6 +1072,7 @@ export function GitActions({
                 下一处
               </ActionButton>
               <ActionButton
+                size="compact"
                 tone="secondary"
                 disabled={!block}
                 onClick={() => accept(left)}
@@ -962,6 +1080,7 @@ export function GitActions({
                 接受左侧
               </ActionButton>
               <ActionButton
+                size="compact"
                 tone="secondary"
                 disabled={!block}
                 onClick={() => accept(right)}
@@ -969,6 +1088,7 @@ export function GitActions({
                 接受右侧
               </ActionButton>
               <ActionButton
+                size="compact"
                 tone="secondary"
                 disabled={!block}
                 onClick={() => accept(left + right)}
@@ -976,6 +1096,7 @@ export function GitActions({
                 接受双方
               </ActionButton>
               <ActionButton
+                size="compact"
                 tone="ghost"
                 disabled={!merge.undo.length}
                 onClick={() =>
@@ -1093,46 +1214,33 @@ export function GitActions({
       );
     const nothingSelected = files.every((f) => f.lines?.length === 0);
     const disabled = !message.trim() || !preview || nothingSelected;
-    body = (
-      <div className={expanded ? "flex min-h-0 flex-wrap gap-3" : "space-y-2"}>
-        <div className={expanded ? "min-w-0 flex-1 space-y-2" : "space-y-2"}>
-          <div className="max-h-44 overflow-auto">
-            {changes.length
-              ? changes.map((c) => {
-                  const staged = c.source === "staged",
-                    has = (s: GitSelection) =>
-                      s.path === c.path && s.staged === staged;
-                  return (
-                    <div key={c.source + c.path} className="py-1">
-                      <Checkbox
-                        checked={selected.some(has)}
-                        label={
-                          <span className="break-all">
-                            {staged ? "已暂存" : c.status} · {c.path}
-                          </span>
-                        }
-                        onChange={(v) => {
-                          reset();
-                          setSelected(
-                            v
-                              ? [...selected, { path: c.path, staged }]
-                              : selected.filter((s) => !has(s)),
-                          );
-                        }}
-                      />
-                    </div>
-                  );
-                })
-              : "没有可提交的文件"}
-          </div>
-          {data.changes.some((c) => c.oldPath || c.source === "conflict") && (
-            <p>重命名或冲突文件请先单独处理。</p>
-          )}
-          {action(
-            "预览所选变更",
-            { kind: "preview", files: selected },
-            false,
-            !selected.length,
+    const composer = (
+      <>
+        {" "}
+        {data.changes.some((c) => c.oldPath || c.source === "conflict") && (
+          <p>重命名或冲突文件请先单独处理。</p>
+        )}
+        {embedded && preview && indices.length > 0 && (
+          <p className="text-ink-mute tabular-nums">
+            已选 {lines?.size ?? indices.length} / {indices.length} 行可选变更
+          </p>
+        )}
+        <div className="flex flex-wrap gap-1">
+          {embedded && preview ? (
+            <ActionButton
+              size="compact"
+              tone="secondary"
+              onClick={() => viewPatch(!showPatch)}
+            >
+              {showPatch ? "查看文件差异" : "查看提交预览"}
+            </ActionButton>
+          ) : (
+            action(
+              "预览所选变更",
+              { kind: "preview", files: selected },
+              false,
+              !selected.length,
+            )
           )}
           {assist && preview && !nothingSelected && (
             <Suggest
@@ -1163,120 +1271,177 @@ export function GitActions({
               }}
             />
           )}
-          {generated && generated !== selection && (
-            <span role="status">提交信息已过期，请重新生成或编辑</span>
-          )}
-          <textarea
-            aria-label="提交信息"
-            placeholder="填写提交信息…"
-            className={settingsTextareaClass}
-            value={message}
-            onChange={(e) => {
-              setGenerated(undefined);
-              setMessage(e.target.value);
-            }}
-          />
-          <Checkbox
-            label={"修订上次提交 " + (preview?.head.slice(0, 8) ?? "")}
-            checked={amend}
-            onChange={setAmend}
-          />
-          <div className="flex flex-wrap gap-2">
-            <ActionButton
-              tone="primary"
-              disabled={disabled}
-              onClick={() => submit(false)}
-            >
-              提交
-            </ActionButton>
-            <ActionButton
-              tone="secondary"
-              disabled={disabled}
-              onClick={() => submit(true)}
-            >
-              提交并推送
-            </ActionButton>
-          </div>
         </div>
-        {preview && (
-          <div
-            className={
-              expanded
-                ? "max-h-[60vh] min-w-0 flex-[2] overflow-auto"
-                : "max-h-52 overflow-auto"
-            }
+        {generated && generated !== selection && (
+          <span role="status">提交信息已过期，请重新生成或编辑</span>
+        )}
+        <textarea
+          aria-label="提交信息"
+          placeholder="填写提交信息…"
+          className={settingsTextareaClass}
+          value={message}
+          onChange={(e) => {
+            setGenerated(undefined);
+            setMessage(e.target.value);
+          }}
+        />
+        <Checkbox
+          label={"修订上次提交 " + (preview?.head.slice(0, 8) ?? "")}
+          checked={amend}
+          onChange={setAmend}
+        />
+        <div className="flex flex-wrap gap-2">
+          <ActionButton
+            size="compact"
+            tone="primary"
+            disabled={disabled}
+            onClick={() => submit(false)}
           >
-            {lastPage > 0 && (
-              <div className="sticky top-0 flex flex-wrap items-center gap-1 bg-surface">
-                <ActionButton
-                  tone="ghost"
-                  disabled={!patchPage}
-                  onClick={() => setPatchPage(0)}
-                >
-                  首页
-                </ActionButton>
-                <ActionButton
-                  tone="ghost"
-                  disabled={!patchPage}
-                  onClick={() => setPatchPage(patchPage - 1)}
-                >
-                  上一页
-                </ActionButton>
-                <span className="tabular-nums">
-                  {patchPage + 1} / {lastPage + 1}
-                </span>
-                <ActionButton
-                  tone="ghost"
-                  disabled={patchPage >= lastPage}
-                  onClick={() => setPatchPage(patchPage + 1)}
-                >
-                  下一页
-                </ActionButton>
-                <ActionButton
-                  tone="ghost"
-                  disabled={patchPage >= lastPage}
-                  onClick={() => setPatchPage(lastPage)}
-                >
-                  末页
-                </ActionButton>
-              </div>
-            )}
-            {patch
-              .slice(patchPage * pageSize, (patchPage + 1) * pageSize)
-              .map((l, index) => {
-                const k = index + patchPage * pageSize;
-                const hunk = hunks.get(k);
-                const keys = hunk ?? [k];
-                const label = (
-                  <span className="whitespace-pre font-mono">{l}</span>
-                );
-                return (
-                  <div
-                    key={k}
-                    className={
-                      eligible(k)
-                        ? l.startsWith("+")
-                          ? "text-success-ink"
-                          : "text-danger-ink"
-                        : "text-ink-mute"
-                    }
-                  >
-                    {hunk || eligible(k) ? (
-                      <Checkbox
-                        label={label}
-                        checked={!lines || keys.every((j) => lines.has(j))}
-                        onChange={(v) => toggle(keys, v)}
-                      />
-                    ) : (
-                      label
-                    )}
-                  </div>
-                );
-              })}
+            提交
+          </ActionButton>
+          <ActionButton
+            size="compact"
+            tone="secondary"
+            disabled={disabled}
+            onClick={() => submit(true)}
+          >
+            提交并推送
+          </ActionButton>
+        </div>
+      </>
+    );
+    const patchView = preview && (
+      <div
+        className={
+          embedded
+            ? "flex-1 min-h-0 overflow-auto"
+            : expanded
+              ? "max-h-[60vh] min-w-0 flex-[2] overflow-auto"
+              : "max-h-52 overflow-auto"
+        }
+      >
+        {lastPage > 0 && (
+          <div className="sticky top-0 flex flex-wrap items-center gap-1 bg-surface">
+            <ActionButton
+              size="compact"
+              tone="ghost"
+              disabled={!patchPage}
+              onClick={() => setPatchPage(0)}
+            >
+              首页
+            </ActionButton>
+            <ActionButton
+              size="compact"
+              tone="ghost"
+              disabled={!patchPage}
+              onClick={() => setPatchPage(patchPage - 1)}
+            >
+              上一页
+            </ActionButton>
+            <span className="tabular-nums">
+              {patchPage + 1} / {lastPage + 1}
+            </span>
+            <ActionButton
+              size="compact"
+              tone="ghost"
+              disabled={patchPage >= lastPage}
+              onClick={() => setPatchPage(patchPage + 1)}
+            >
+              下一页
+            </ActionButton>
+            <ActionButton
+              size="compact"
+              tone="ghost"
+              disabled={patchPage >= lastPage}
+              onClick={() => setPatchPage(lastPage)}
+            >
+              末页
+            </ActionButton>
           </div>
         )}
+        {patch
+          .slice(patchPage * pageSize, (patchPage + 1) * pageSize)
+          .map((l, index) => {
+            const k = index + patchPage * pageSize;
+            const hunk = hunks.get(k);
+            const keys = hunk ?? [k];
+            const label = <span className="whitespace-pre font-mono">{l}</span>;
+            return (
+              <div
+                key={k}
+                className={
+                  embedded
+                    ? "flex min-w-max items-center gap-2 px-3 py-1 " +
+                      (eligible(k)
+                        ? diffAppearance[l.startsWith("+") ? "add" : "del"].row
+                        : hunk
+                          ? "bg-surface-hover text-ink"
+                          : "text-ink-mute")
+                    : eligible(k)
+                      ? l.startsWith("+")
+                        ? "text-success-ink"
+                        : "text-danger-ink"
+                      : "text-ink-mute"
+                }
+              >
+                {hunk || eligible(k) ? (
+                  <Checkbox
+                    disabled={pending}
+                    label={label}
+                    checked={!lines || keys.every((j) => lines.has(j))}
+                    onChange={(v) => toggle(keys, v)}
+                  />
+                ) : (
+                  label
+                )}
+              </div>
+            );
+          })}
       </div>
     );
+    if (embedded) {
+      body = composer;
+      workspacePatch = showPatch && patchView;
+    } else
+      body = (
+        <div
+          className={expanded ? "flex min-h-0 flex-wrap gap-3" : "space-y-2"}
+        >
+          <div className={expanded ? "min-w-0 flex-1 space-y-2" : "space-y-2"}>
+            <div className="max-h-44 overflow-auto">
+              {changes.length
+                ? changes.map((c) => {
+                    const staged = c.source === "staged",
+                      has = (s: GitSelection) =>
+                        s.path === c.path && s.staged === staged;
+                    return (
+                      <div key={c.source + c.path} className="py-1">
+                        <Checkbox
+                          checked={selected.some(has)}
+                          label={
+                            <span className="break-all">
+                              {staged ? "已暂存" : c.status} · {c.path}
+                            </span>
+                          }
+                          onChange={(v) => {
+                            reset();
+                            setSelected(
+                              v
+                                ? [...selected, { path: c.path, staged }]
+                                : selected.filter((s) => !has(s)),
+                            );
+                          }}
+                        />
+                      </div>
+                    );
+                  })
+                : "没有可提交的文件"}
+            </div>
+            {composer}
+          </div>
+          {patchView}
+        </div>
+      );
   } else if (op === "push") {
     const push: GitAction = {
       kind: "push",
@@ -1381,83 +1546,127 @@ export function GitActions({
     body = (
       <>
         <div className="flex flex-wrap gap-2">
-          {remotes.map((r) => (
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            onClick={() => {
+              reset();
+              setRemote("");
+              setUrl("");
+              editRemote(true);
+            }}
+          >
+            新增远程
+          </ActionButton>
+          {editing && (
             <ActionButton
-              key={r}
-              tone="secondary"
+              size="compact"
+              tone="ghost"
               onClick={() => {
-                setRemote(r);
-                setUrl("");
+                reset();
+                editRemote(false);
               }}
             >
-              {r}
+              收起编辑
             </ActionButton>
-          ))}
+          )}
         </div>
-        {input("远程名称", remote, setRemote)}
-        {input("HTTPS / SSH 地址", url, setUrl)}
-        {remotes.includes(remote) && (
-          <>
-            <div className="flex flex-wrap gap-2">
-              {action("测试连接", {
-                kind: "remoteAddress",
-                step: "test",
-                remote,
-                push: false,
-                url: "",
-              })}
-              {[false, true].map((push) => (
-                <div key={String(push)} className="flex flex-wrap gap-2">
-                  {action(push ? "查看推送地址" : "查看拉取地址", {
+        {remotes.map((r) => (
+          <RemoteRow
+            key={r}
+            query={query}
+            name={r}
+            epoch={epoch}
+            select={() => {
+              reset();
+              setRemote(r);
+              setUrl("");
+              editRemote(true);
+            }}
+          />
+        ))}
+        {!remotes.length && (
+          <p className="py-2 text-ink-mute">未配置远程仓库</p>
+        )}
+        {(editing || !section) && (
+          <div className="space-y-2 rounded-control border border-line p-3">
+            {input("远程名称", remote, setRemote)}
+            {input("HTTPS / SSH 地址", url, setUrl)}
+            {remotes.includes(remote) && (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  {action("测试连接", {
                     kind: "remoteAddress",
-                    step: "list",
+                    step: "test",
                     remote,
-                    push,
+                    push: false,
                     url: "",
                   })}
-                  {action(
-                    push ? "追加推送地址" : "追加拉取地址",
-                    { kind: "remoteAddress", step: "add", remote, push, url },
-                    false,
-                    !url.trim(),
-                  )}
-                  {action(
-                    push ? "移除推送地址" : "移除拉取地址",
-                    {
-                      kind: "remoteAddress",
-                      step: "remove",
-                      remote,
-                      push,
-                      url,
-                    },
-                    true,
-                    !url.trim(),
-                  )}
+                  {[false, true].map((push) => (
+                    <div key={String(push)} className="flex flex-wrap gap-2">
+                      {action(push ? "查看推送地址" : "查看拉取地址", {
+                        kind: "remoteAddress",
+                        step: "list",
+                        remote,
+                        push,
+                        url: "",
+                      })}
+                      {action(
+                        push ? "追加推送地址" : "追加拉取地址",
+                        {
+                          kind: "remoteAddress",
+                          step: "add",
+                          remote,
+                          push,
+                          url,
+                        },
+                        false,
+                        !url.trim(),
+                      )}
+                      {action(
+                        push ? "移除推送地址" : "移除拉取地址",
+                        {
+                          kind: "remoteAddress",
+                          step: "remove",
+                          remote,
+                          push,
+                          url,
+                        },
+                        true,
+                        !url.trim(),
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <p className="text-ui-sm text-ink-mute">
-              移除时请填写完整地址。多个推送地址需要先保留一个才能推送。
-            </p>
-          </>
-        )}
-        <div className="flex gap-2">
-          {action(
-            remotes.includes(remote) ? "更新地址" : "添加远程",
-            { kind: "saveRemote", remote, url, edit: remotes.includes(remote) },
-            false,
-            !url.trim(),
-          )}
-          {remotes.includes(remote) &&
-            action(
-              "仅更新推送地址",
-              { kind: "pushUrl", remote, url },
-              false,
-              !url.trim(),
+                <p className="text-ui-sm text-ink-mute">
+                  移除时请填写完整地址。多个推送地址需要先保留一个才能推送。
+                </p>
+              </>
             )}
-          {remotes.includes(remote) &&
-            action("移除", { kind: "removeRemote", remote }, true)}
-        </div>
+            <div className="flex flex-wrap gap-2">
+              {action(
+                remotes.includes(remote) ? "更新地址" : "添加远程",
+                {
+                  kind: "saveRemote",
+                  remote,
+                  url,
+                  edit: remotes.includes(remote),
+                },
+                false,
+                !url.trim(),
+              )}
+              {remotes.includes(remote) &&
+                action(
+                  "仅更新推送地址",
+                  { kind: "pushUrl", remote, url },
+                  false,
+                  !url.trim(),
+                )}
+              {remotes.includes(remote) &&
+                action("移除", { kind: "removeRemote", remote }, true)}
+            </div>
+          </div>
+        )}
       </>
     );
   else if (op === "branch" && fileTask?.fileAction && fileTask.file) {
@@ -1638,26 +1847,40 @@ export function GitActions({
       </>
     );
   const content = op && (
-    <div className="flex min-h-0 flex-col gap-2 overflow-auto p-3 text-ui-sm">
-      <div className="flex items-center gap-2">
-        <b className="min-w-0 flex-1 truncate">
-          {labels[op]} · {data.branch || project}
-        </b>
-        {op === "commit" && (
-          <ActionButton
-            tone="ghost"
-            disabled={pending}
-            onClick={() => expand(!expanded)}
-          >
-            {expanded ? "还原" : "放大"}
-          </ActionButton>
-        )}
-        {!stashTab && (
-          <ActionButton tone="ghost" disabled={pending} onClick={() => start()}>
-            关闭
-          </ActionButton>
-        )}
-      </div>
+    <div
+      className={
+        embedded
+          ? "flex flex-col gap-2"
+          : "flex min-h-0 flex-col gap-2 overflow-auto p-3 text-ui-sm"
+      }
+    >
+      {!embedded && (
+        <div className="flex items-center gap-2">
+          <b className="min-w-0 flex-1 truncate">
+            {labels[op]} · {data.branch || project}
+          </b>
+          {op === "commit" && (
+            <ActionButton
+              size="compact"
+              tone="ghost"
+              disabled={pending}
+              onClick={() => expand(!expanded)}
+            >
+              {expanded ? "还原" : "放大"}
+            </ActionButton>
+          )}
+          {activeOp && (
+            <ActionButton
+              size="compact"
+              tone="ghost"
+              disabled={pending}
+              onClick={() => start()}
+            >
+              关闭
+            </ActionButton>
+          )}
+        </div>
+      )}
       <fieldset disabled={pending} className="min-w-0 space-y-2">
         {body}
       </fieldset>
@@ -1667,6 +1890,7 @@ export function GitActions({
             {progress} · {seconds} s
           </p>
           <ActionButton
+            size="compact"
             tone="secondary"
             disabled={stopping.current}
             onClick={() => {
@@ -1682,6 +1906,7 @@ export function GitActions({
         <div className="flex flex-wrap items-center gap-2">
           {retryFetch && retryFetch.remote === remote && (
             <ActionButton
+              size="compact"
               tone="secondary"
               disabled={pending}
               ref={retryButton}
@@ -1699,6 +1924,7 @@ export function GitActions({
               </span>
               {!limited && op !== "remote" && (
                 <ActionButton
+                  size="compact"
                   ref={authButton}
                   tone="secondary"
                   onClick={() => start("remote")}
@@ -1710,6 +1936,7 @@ export function GitActions({
           )}
           {!!conflicts.length && op !== "conflicts" && (
             <ActionButton
+              size="compact"
               ref={conflictButton}
               tone="secondary"
               onClick={() => start("conflicts")}
@@ -1730,12 +1957,66 @@ export function GitActions({
       )}
     </div>
   );
-  if (stashTab) return content;
+  const filesPanel = workspace && (
+    <GitWorkspace
+      focused={focusedFile}
+      focusFile={focusFile}
+      zoom={() => zoom(true)}
+      expanded={zoomed}
+      view={workspace}
+      data={data}
+      selected={selected}
+      pending={pending}
+      update={(files) => {
+        reset();
+        setSelected(files);
+      }}
+      composer={embedded ? content : null}
+      preview={workspacePatch}
+      back={() => viewPatch(false)}
+    />
+  );
+  const inline = !activeOp && (stashTab || section === "remote");
+  const icons = {
+    push: ArrowUpIcon,
+    pull: ArrowDownIcon,
+    fetch: ArrowDownToLineIcon,
+  };
+  const visibleOps = section
+    ? ops.filter((o) => ["push", "pull", "fetch"].includes(o))
+    : ops;
+  if (!section && stashTab) return content;
   return (
     <>
-      <div className="flex shrink-0 flex-wrap gap-1 border-b border-line px-2 py-1">
+      <div
+        ref={toolbar.ref}
+        className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-2 py-1"
+      >
+        {section && (
+          <>
+            {projectSelector}
+            <ActionButton
+              size="compact"
+              tone="ghost"
+              labelOverflow="truncate"
+              className="mr-auto min-w-0 flex-1"
+              align="start"
+              data-hint={[data.branch, data.upstream]
+                .filter(Boolean)
+                .join(" → ")}
+              onClick={() => navigate?.("branches")}
+              leadingIcon={<GitBranchIcon className="ui-icon-14" />}
+            >
+              {[data.branch || "分离 HEAD", data.upstream]
+                .filter(Boolean)
+                .join(" → ")}
+            </ActionButton>
+          </>
+        )}
+
         {!limited && data.operation && (
           <ActionButton
+            size="compact"
             tone="secondary"
             disabled={pending}
             onClick={() => start("resume")}
@@ -1752,6 +2033,7 @@ export function GitActions({
         )}
         {!limited && conflicts.length > 0 && (
           <ActionButton
+            size="compact"
             tone="primary"
             disabled={pending}
             onClick={() => start("conflicts")}
@@ -1759,33 +2041,158 @@ export function GitActions({
             解决冲突
           </ActionButton>
         )}
-        {ops.map((o) => (
+        {toolbar.narrow && section && projectSelector && (
+          <div className="basis-full" />
+        )}
+        {visibleOps.map((o) => {
+          const Icon = icons[o as keyof typeof icons];
+          return (
+            <ActionButton
+              size="compact"
+              tone="ghost"
+              disabled={pending}
+              key={o}
+              leadingIcon={Icon ? <Icon className="ui-icon-14" /> : undefined}
+              onClick={() => start(o)}
+            >
+              {labels[o]}
+            </ActionButton>
+          );
+        })}
+        {section === "branches" && (
           <ActionButton
-            tone="ghost"
+            size="compact"
+            tone="secondary"
             disabled={pending}
-            key={o}
-            onClick={() => start(o)}
-          >
-            {labels[o]}
-          </ActionButton>
-        ))}
-      </div>
-      {op &&
-        (expanded ? (
-          <ModalShell
-            size={op === "commit" || op === "conflicts" ? "preview" : "default"}
-            label={labels[op]}
-            onDismiss={() => {
-              if (!pending) start();
+            leadingIcon={<PlusIcon className="ui-icon-14" />}
+            onClick={() => {
+              start("branch");
+              route({ mode: "create", branch: "" });
             }}
           >
-            {content}
-          </ModalShell>
-        ) : (
-          <div className="max-h-[65%] overflow-auto border-b border-line">
-            {content}
+            新建分支
+          </ActionButton>
+        )}
+        {section && (
+          <ActionButton
+            size="compact"
+            tone="ghost"
+            aria-expanded={more}
+            onClick={() => toggleMore(!more)}
+          >
+            更多
+          </ActionButton>
+        )}
+      </div>
+      {more && section && (
+        <div className="flex shrink-0 flex-wrap justify-end gap-1 border-b border-line p-1">
+          {(["reset", "branch"] as const).map((o) => (
+            <ActionButton
+              size="compact"
+              key={o}
+              disabled={pending}
+              tone="ghost"
+              onClick={() => start(o)}
+            >
+              {labels[o]}
+            </ActionButton>
+          ))}
+        </div>
+      )}
+      {embedded && zoomed ? (
+        <ModalShell
+          label="放大提交工作区"
+          size="preview"
+          onDismiss={() => zoom(false)}
+        >
+          <div className="flex shrink-0 items-center gap-2 border-b border-line p-2">
+            <b className="min-w-0 flex-1 truncate">变更 · {data.branch}</b>
+            <ActionButton
+              size="compact"
+              tone="secondary"
+              onClick={() => zoom(false)}
+            >
+              还原
+            </ActionButton>
           </div>
-        ))}
+          {filesPanel}
+        </ModalShell>
+      ) : (
+        filesPanel
+      )}
+      {inline
+        ? content
+        : op &&
+          !embedded &&
+          (expanded || section ? (
+            <ModalShell
+              size={
+                op === "commit" || op === "conflicts" ? "preview" : "default"
+              }
+              label={labels[op]}
+              onDismiss={() => {
+                if (!pending) start();
+              }}
+            >
+              {content}
+            </ModalShell>
+          ) : (
+            <div className="max-h-[65%] overflow-auto border-b border-line">
+              {content}
+            </div>
+          ))}
     </>
+  );
+}
+
+function RemoteRow({
+  query,
+  name,
+  select,
+  epoch,
+}: {
+  query: ProjectGitQuery;
+  name: string;
+  select: () => void;
+  epoch: number;
+}) {
+  const [address, show] = useState("");
+  useEffect(() => {
+    let live = true;
+    void query
+      .execute?.({
+        kind: "remoteAddress",
+        step: "list",
+        remote: name,
+        push: false,
+        url: "",
+      })
+      .then(
+        (r) => {
+          if (live) show(r.text.trim());
+        },
+        () => {
+          if (live) show("无法读取拉取地址");
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [query, name, epoch]);
+  return (
+    <NavigationRow
+      layout="compound"
+      className="w-full! gap-3 border-b border-line px-2 py-3"
+      onClick={select}
+    >
+      <GitBranchIcon className="ui-icon-16" />
+      <span className="min-w-0 flex-1">
+        <b>{name}</b>
+        <span className="block truncate text-ink-mute" data-hint={address}>
+          {address}
+        </span>
+      </span>
+      <span>编辑</span>
+    </NavigationRow>
   );
 }

@@ -43,6 +43,7 @@ export function GitHistory({
   const [height, resize] = useState(760);
   const root = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(48);
+  const [advanced, toggle] = useState(false);
   const [width, setWidth] = useState(0);
   const { menu, open, dismiss } = useMenuController();
   useEffect(() => {
@@ -177,20 +178,38 @@ export function GitHistory({
             ["since", "起始日期"],
             ["branch", "分支或提交 Hash"],
           ] as const
-        ).map(([k, label]) => (
-          <PageFilterSearch
-            className="min-w-0 flex-1 basis-32"
-            key={k}
-            label={label}
-            placeholder={label}
-            value={draft[k] ?? ""}
-            onChange={(v) => setDraft({ ...draft, [k]: v })}
-          />
-        ))}
-        <ActionButton tone="secondary" onClick={() => search(draft)}>
+        )
+          .filter(([k]) => advanced || k === "search")
+          .map(([k, label]) => (
+            <PageFilterSearch
+              className="min-w-0 flex-1 basis-32"
+              key={k}
+              label={label}
+              placeholder={label}
+              value={draft[k] ?? ""}
+              onChange={(v) => setDraft({ ...draft, [k]: v })}
+            />
+          ))}
+        <ActionButton
+          size="compact"
+          tone="ghost"
+          aria-expanded={advanced}
+          onClick={() => toggle(!advanced)}
+        >
+          {advanced ? "收起筛选" : "高级筛选"}
+          {!advanced &&
+          Object.entries(filters).some(([key, v]) => key !== "search" && v)
+            ? " · 已应用"
+            : ""}
+        </ActionButton>
+        <ActionButton
+          size="compact"
+          tone="secondary"
+          onClick={() => search(draft)}
+        >
           查询
         </ActionButton>
-        <ActionButton tone="ghost" onClick={() => search({})}>
+        <ActionButton size="compact" tone="ghost" onClick={() => search({})}>
           清除
         </ActionButton>
       </div>
@@ -198,7 +217,7 @@ export function GitHistory({
       {page && !page.rows.length && !error && (
         <p className="p-3 text-ink-faint">没有匹配的提交</p>
       )}
-      <div className={"flex min-h-0 flex-1 " + (width < 680 ? "flex-col" : "")}>
+      <div className={"flex min-h-0 flex-1 " + (width < 860 ? "flex-col" : "")}>
         {width >= 960 && (
           <>
             <aside
@@ -380,7 +399,7 @@ export function GitHistory({
             })}
           </div>
         </div>
-        {width >= 680 && hash && (
+        {width >= 860 && hash && (
           <ColumnResizer
             label="调整历史详情栏"
             rootRef={root}
@@ -395,22 +414,27 @@ export function GitHistory({
           <aside
             aria-label="提交详情"
             style={
-              width >= 680
+              width >= 860
                 ? { width: "var(--git-history-right,290px)" }
                 : undefined
             }
             className={
               "overflow-auto border-line p-3 " +
-              (width < 680 ? "max-h-[45%] border-t" : "shrink-0 border-l")
+              (width < 860 ? "max-h-[45%] border-t" : "shrink-0 border-l")
             }
           >
             <div className="flex flex-wrap items-center gap-1">
-              <code>{hash.slice(0, 8)}</code>
-              <ActionButton tone="ghost" onClick={() => select(hash)}>
+              <code className="mr-1 text-ink-mute">{hash.slice(0, 8)}</code>
+              <ActionButton
+                size="compact"
+                tone="ghost"
+                onClick={() => select(hash)}
+              >
                 详情
               </ActionButton>
               {filters.path && (
                 <ActionButton
+                  size="compact"
                   tone="ghost"
                   onClick={() =>
                     inspect({ kind: "blame", hash, path: filters.path! })
@@ -419,7 +443,11 @@ export function GitHistory({
                   逐行追溯
                 </ActionButton>
               )}
-              <ActionButton tone="ghost" onClick={() => setBase(hash)}>
+              <ActionButton
+                size="compact"
+                tone="ghost"
+                onClick={() => setBase(hash)}
+              >
                 设为比较起点
               </ActionButton>
               {base && base !== hash && (
@@ -428,6 +456,7 @@ export function GitHistory({
                     {base.slice(0, 8)} → {hash.slice(0, 8)}
                   </code>
                   <ActionButton
+                    size="compact"
                     tone="secondary"
                     onClick={() =>
                       inspect({
@@ -443,6 +472,7 @@ export function GitHistory({
                 </>
               )}
               <ActionButton
+                size="compact"
                 tone="ghost"
                 onClick={() =>
                   inspect({
@@ -466,7 +496,7 @@ export function GitHistory({
                 </NavigationRow>
               ))
             ) : (
-              <pre className="whitespace-pre-wrap break-all">{detail}</pre>
+              <pre className="mt-2 whitespace-pre-wrap break-all">{detail}</pre>
             )}
           </aside>
         )}
