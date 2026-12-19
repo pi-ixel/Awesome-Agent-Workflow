@@ -255,7 +255,7 @@ export function CommitForm({
             <IconButton
               appearance="toolbar"
               iconSize="compact"
-              className="flex items-center justify-center rounded-r-control border-l border-line-strong bg-ink text-foreground-inverse"
+              className="flex [block-size:auto]! self-stretch items-center justify-center rounded-l-flat! rounded-r-control border-l border-line-strong bg-ink text-foreground-inverse"
               aria-label="提交选项"
               aria-expanded={!!anchor}
               onClick={(e) => menu(anchor ? undefined : e.currentTarget)}

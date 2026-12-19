@@ -20,6 +20,7 @@ import {
   GlobeIcon,
   RefreshIcon,
   PanelRightOpenIcon,
+  PanelRightCloseIcon,
   WorkflowIcon,
   ArchiveRestoreIcon,
 } from "../../../shared/ui/icons.tsx";
@@ -235,7 +236,11 @@ function Toolbar({
           aria-expanded={drawer}
           onClick={toggle}
         >
-          <PanelRightOpenIcon className="ui-icon-16" />
+          {drawer ? (
+            <PanelRightCloseIcon className="ui-icon-16" />
+          ) : (
+            <PanelRightOpenIcon className="ui-icon-16" />
+          )}
         </IconButton>
       )}
       <IconButton

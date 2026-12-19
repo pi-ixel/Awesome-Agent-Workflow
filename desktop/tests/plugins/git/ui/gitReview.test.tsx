@@ -2,6 +2,7 @@ import { fireEvent } from "@testing-library/react";
 import type {
   GitChange,
   GitDiff,
+  GitReply,
   GitSnapshot,
 } from "../../../../src/plugins/host/types.ts";
 import { useRightPanelStore } from "../../../helpers/layout.ts";
@@ -444,7 +445,21 @@ it("仓库刷新后从第一页重新加载历史，不混合两个版本的分�
   list.dispatchEvent(new Event("scroll"));
   await screen.findByText("第二页");
   vi.mocked(panelService.gitStatus).mockResolvedValue({ ...snapshot });
+  let finish!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  history.mockImplementationOnce(async () => {
+    await delayed;
+    return { rows: [{ ...row, subject: "刷新后" }], more: false };
+  });
   await act(() => fixture.git.query("D:/repo").refresh());
+  expect(screen.getByText("第一页")).toBeVisible();
+  expect(screen.getByText("第二页")).toBeVisible();
+  await act(async () => {
+    finish();
+    await delayed;
+  });
   await screen.findByText("刷新后");
   expect(history).toHaveBeenLastCalledWith(
     "D:/repo",
@@ -908,4 +923,47 @@ it("远程和搁置先展示记录，编辑与创建表单按需展开，切换�
   expect(screen.queryByLabelText("搁置备注")).toBeNull();
   await user.click(screen.getByText("新建搁置"));
   expect(screen.getByLabelText("搁置备注")).toBeVisible();
+});
+
+it("自动刷新期间只允许一个在途提交预览，跳过被替代的预览并保留最新选择", async () => {
+  const user = userEvent.setup();
+  let finish!: (r: GitReply) => void;
+  const slow = new Promise<GitReply>((resolve) => {
+    finish = resolve;
+  });
+  const reply = {
+    text: "@@ -1 +1 @@\n-old\n+new",
+    head: "main",
+    token: "new",
+    remoteOid: "",
+  };
+  const action = vi
+    .spyOn(panelService, "gitAction")
+    .mockResolvedValue(reply)
+    .mockReturnValueOnce(slow);
+  vi.mocked(panelService.gitStatus).mockImplementation(asyncSnapshot);
+  function asyncSnapshot() {
+    return Promise.resolve({ ...snapshot, changes: [a] });
+  }
+  render(<GitPanel project="D:/repo" git={fixture.git} />);
+  const rail = await screen.findByLabelText("变更与提交");
+  await user.click(
+    within(rail).getByRole("checkbox", { name: "选择 src/a.txt" }),
+  );
+  await user.type(screen.getByLabelText("提交信息"), "test");
+  await waitFor(() => expect(action).toHaveBeenCalledOnce());
+  for (let i = 0; i < 2; i++) {
+    await act(() => fixture.git.query("D:/repo").refresh());
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 220)));
+  }
+  expect(action).toHaveBeenCalledOnce();
+  await act(async () => {
+    finish({ ...reply, token: "old" });
+    await slow;
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "提交" })).toBeEnabled(),
+  );
+  expect(action).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
 });

@@ -854,6 +854,7 @@ test("Git 历史三栏与窄屏布局，右键提交菜单",async({page})=>{
  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?git=clean&history&history-wide");
  const rail=page.getByLabel("历史分支导航");
  await expect(rail).toBeVisible({timeout:2000});
+ expect((await rail.boundingBox())!.x).toBeGreaterThan((await page.getByLabel("提交记录列表").boundingBox())!.x);
  await page.getByText("提交记录 201",{exact:true}).click({button:"right"});
  await expect(page.getByText("复制 Hash")).toBeVisible();
  await page.keyboard.press("Escape");

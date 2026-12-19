@@ -106,6 +106,26 @@ for (const warm of [true, false])
         .boundingBox();
       expect(pick!.x + pick!.width).toBeLessThanOrEqual(title!.x);
       await panel.getByLabel("提交信息").fill("保留草稿");
+      const toggle = panel.getByRole("button", { name: "文件与提交" });
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      const commitBox = (await panel
+        .getByRole("button", { name: "提交", exact: true })
+        .boundingBox())!;
+      const optionsBox = (await panel
+        .getByRole("button", { name: "提交选项" })
+        .boundingBox())!;
+      expect(optionsBox.y).toBeCloseTo(commitBox.y, 1);
+      expect(optionsBox.height).toBeCloseTo(commitBox.height, 1);
+      expect(optionsBox.x).toBeCloseTo(commitBox.x + commitBox.width, 1);
+      await toggle.click();
+      await expect(tree).toBeHidden();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(panel.getByLabel("调整差异视图与工作区更改栏")).toHaveCount(
+        0,
+      );
+      await toggle.click();
+      await expect(panel.getByLabel("提交信息")).toHaveValue("保留草稿");
+      await expect(group.getByRole("checkbox")).toBeChecked();
       await panel.getByRole("button", { name: "放大变更" }).click();
       const dialog = page.getByRole("dialog", { name: "放大提交工作区" });
       await expect(dialog.getByLabel("提交信息")).toHaveValue("保留草稿");

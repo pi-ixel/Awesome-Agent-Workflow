@@ -407,7 +407,8 @@ export function createProjectGitQuery(
           if (page?.key === key) return page.promise;
           const version = epoch;
           const promise = services.history!(project, query).then((result) => {
-            if (version !== epoch) throw new Error("历史查询已过期");
+            if (version !== epoch)
+              throw new DOMException("历史查询已过期", "AbortError");
             return result;
           });
           page = { key, promise };

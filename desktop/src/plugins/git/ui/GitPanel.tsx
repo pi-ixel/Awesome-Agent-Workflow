@@ -367,6 +367,7 @@ function GitReview({
   const narrow = controls?.narrow ?? measured,
     drawer = controls?.drawer ?? openTree,
     toggle = controls?.toggle ?? showTree;
+  const showRail = controls || narrow ? drawer : true;
   const selection = controls?.selection;
   const pendingLocation = useRef<string | null>(null);
   if (seenReveal !== reveal) {
@@ -710,7 +711,7 @@ function GitReview({
             ))
           )}
         </div>
-        {!narrow && (
+        {!narrow && showRail && (
           <ColumnResizer
             cssVarName="--git-review-rail-w"
             rootRef={railLayout}
@@ -728,7 +729,7 @@ function GitReview({
             onClick={() => toggle(false)}
           />
         )}
-        {(!narrow || drawer) && (
+        {showRail && (
           <aside
             ref={treeRef}
             aria-label="Git 文件导航"
@@ -863,7 +864,7 @@ function GitReview({
                               setOpenedUntracked(
                                 (old) => new Set([...old, key]),
                               );
-                            toggle(false);
+                            if (narrow) toggle(false);
                             setExpanded(key);
                             pendingLocation.current = key;
                             setNavigation((old) => old + 1);

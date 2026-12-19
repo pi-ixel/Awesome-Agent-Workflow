@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { describeUnknownError } from "../../../shared/errors.ts";
 import type { GitChange, GitSnapshot, GitReply } from "../../host/types.ts";
 import { changeKey } from "../review/review.ts";
@@ -61,33 +61,42 @@ export function useReviewCommit(
     reply?: GitReply;
     error?: string;
   }>();
+  // Native operations for the same repository share an exclusive lock.
+  // Drop superseded reads before execution and never overlap two previews.
+  const inFlight = useRef<Promise<void> | undefined>(undefined);
   useEffect(() => {
-    if (!filesKey || !execute) return;
+    if (!filesKey || !execute || pending) return;
     let current = true;
     const timer = setTimeout(() => {
-      void execute({
-        kind: "preview",
-        files: JSON.parse(filesKey) as ReturnType<typeof toFiles>,
-      }).then(
-        (reply) => {
-          if (current) save({ filesKey, data, attempt, reply });
-        },
-        (reason) => {
-          if (current)
-            save({
-              filesKey,
-              data,
-              attempt,
-              error: describeUnknownError(reason),
-            });
-        },
-      );
+      const read = async () => {
+        if (!current) return;
+        await execute({
+          kind: "preview",
+          files: JSON.parse(filesKey) as ReturnType<typeof toFiles>,
+        }).then(
+          (reply) => {
+            if (current) save({ filesKey, data, attempt, reply });
+          },
+          (reason) => {
+            if (current)
+              save({
+                filesKey,
+                data,
+                attempt,
+                error: describeUnknownError(reason),
+              });
+          },
+        );
+      };
+      inFlight.current = inFlight.current
+        ? inFlight.current.then(read, read)
+        : read();
     }, 160);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [filesKey, data, execute, attempt]);
+  }, [filesKey, data, execute, attempt, pending]);
   if (snapshot && (snapshot.data !== data || snapshot.filesKey !== filesKey))
     save(undefined);
   const latest =

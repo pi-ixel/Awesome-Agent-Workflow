@@ -102,6 +102,12 @@ test("Git 变更树在双主题与三档字号下保留当前文件、展开状�
     "/tests/visual/uiScaleFixture.html?git-navigation&secondary",
   );
   const tree = review.getByRole("complementary", { name: "Git 文件导航" });
+  await review.getByRole("button", { name: "文件树", exact: true }).click();
+  await expect(tree).toBeVisible();
+  // 窄屏抽屉定位后自动关闭，固定栏才保留文件行焦点。
+  await review.locator("main").evaluate((el) => { el.style.maxWidth = "none"; });
+  await review.setViewportSize({ width: 960, height: 860 });
+  await expect(review.getByRole("button", { name: "收起文件树" })).toBeHidden();
   const folder = tree.getByRole("button", { name: "src", exact: true });
   const leaf = tree.getByRole("button", { name: /^定位 src\// });
   const folderGlyph = folder.locator("svg");

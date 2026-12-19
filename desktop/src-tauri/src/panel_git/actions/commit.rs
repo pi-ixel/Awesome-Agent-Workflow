@@ -99,10 +99,40 @@ pub(super) async fn prepare(
         return Err("无法确认 HEAD".into());
     }
     let oid = base.text.trim();
-    let folder = tempfile::tempdir_in(&gitdir).map_err(|e| e.to_string())?;
+    // A preview must not feed its own workspace/metadata watcher. Both
+    // read-tree and add/write-tree write files even with optional locks off.
+    let preview = submit.is_none();
+    let folder = if preview {
+        tempfile::tempdir()
+    } else {
+        tempfile::tempdir_in(&gitdir)
+    }
+    .map_err(|e| e.to_string())?;
+    let objects = if preview {
+        let source = git_directory(
+            root,
+            &run(root, &["rev-parse", "--git-path", "objects"]).await?,
+            "对象库",
+        )?;
+        let objects = folder.path().join("objects");
+        let info = objects.join("info");
+        std::fs::create_dir_all(&info).map_err(|e| e.to_string())?;
+        let alternate = crate::panel_files::display_path(&source);
+        std::fs::write(info.join("alternates"), format!("{alternate}\n"))
+            .map_err(|e| e.to_string())?;
+        Some(objects)
+    } else {
+        None
+    };
+    let isolated = |path| {
+        Some(GitIndex {
+            path,
+            objects: objects.as_deref(),
+        })
+    };
     let temp = folder.path().join("index");
     let read = if oid.is_empty() { "--empty" } else { oid };
-    invoke(root, &["read-tree", read], Some(&temp)).await?;
+    invoke(root, &["read-tree", read], isolated(&temp)).await?;
     let mut paths = HashSet::new();
     let mut work = vec![];
     let mut staged = vec![];
@@ -120,14 +150,14 @@ pub(super) async fn prepare(
             work.push(f.path.as_str())
         }
     }
+    let copy = folder.path().join("staged");
     if !staged.is_empty() {
         // write-tree may update cache-tree extensions, even on a preview.
-        let copy = folder.path().join("staged");
         std::fs::copy(&index, &copy).map_err(|e| e.to_string())?;
-        let tree = invoke(root, &["write-tree"], Some(&copy)).await?;
+        let tree = invoke(root, &["write-tree"], isolated(&copy)).await?;
         let mut args = vec!["restore", "--staged", "--source", tree.trim(), "--"];
         args.extend(&staged);
-        invoke(root, &args, Some(&temp)).await?;
+        invoke(root, &args, isolated(&temp)).await?;
     }
     if !work.is_empty() {
         let mut diff = vec!["diff", "--cached", "--quiet", "--"];
@@ -137,7 +167,7 @@ pub(super) async fn prepare(
         }
         let mut add = vec!["add", "-A", "--"];
         add.extend(&work);
-        invoke(root, &add, Some(&temp)).await?;
+        invoke(root, &add, isolated(&temp)).await?;
     }
     let patch = invoke(
         root,
@@ -149,7 +179,7 @@ pub(super) async fn prepare(
             "--no-color",
             "--no-renames",
         ],
-        Some(&temp),
+        isolated(&temp),
     )
     .await?;
     if patch.is_empty() {
@@ -158,13 +188,13 @@ pub(super) async fn prepare(
     let ordered = invoke(
         root,
         &["diff", "--cached", "--name-only", "-z", "--no-renames"],
-        Some(&temp),
+        isolated(&temp),
     )
     .await?
     .split_terminator(char::from(0))
     .map(str::to_owned)
     .collect::<Vec<_>>();
-    let tree = invoke(root, &["write-tree"], Some(&temp)).await?;
+    let tree = invoke(root, &["write-tree"], isolated(&temp)).await?;
     let token = digest(&[&branch, oid, &tree, &patch, &format!("{original:x?}")]);
     let Some((expected, message, amend)) = submit else {
         return Ok(Reply {
@@ -214,7 +244,7 @@ pub(super) async fn prepare(
         if oid.is_empty() || chosen.is_empty() && files.iter().all(|f| f.lines.is_some()) {
             return Err("请选择有效变更行".into());
         }
-        invoke(root, &reset, Some(&temp)).await?;
+        invoke(root, &reset, isolated(&temp)).await?;
         if !chosen.is_empty() {
             let path = folder.path().join("selected.patch");
             std::fs::write(&path, chosen).map_err(|e| e.to_string())?;
@@ -228,7 +258,7 @@ pub(super) async fn prepare(
                     "--whitespace=nowarn",
                     &crate::panel_files::display_path(&path),
                 ],
-                Some(&temp),
+                isolated(&temp),
             )
             .await?;
         }
@@ -247,7 +277,7 @@ pub(super) async fn prepare(
     {
         return Err("提交基线已变化，请重新预览".into());
     }
-    invoke(root, &args, Some(&temp)).await?;
+    invoke(root, &args, isolated(&temp)).await?;
     // Preserve the original index for staged selections, including unselected lines.
     if !work.is_empty() {
         if stamp(&index)? != original {

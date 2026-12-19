@@ -29,6 +29,37 @@ async fn act(dir: &Path, action: Action) -> Result<Reply, String> {
     panel_git_action(dir.to_string_lossy().into(), action).await
 }
 #[tokio::test]
+async fn repeated_previews_do_not_write_the_watched_index_or_object_store() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    let index = p.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    fs::write(p.join("a.txt"), "preview-only blob\n").unwrap();
+    let oid = run(p, &["hash-object", "a.txt"]).await.unwrap();
+    let preview = || {
+        act(
+            p,
+            Preview {
+                files: file("a.txt", false, None),
+            },
+        )
+    };
+    let (first, other) = tokio::join!(preview(), preview());
+    let first = first.unwrap();
+    assert_eq!(first.token, other.unwrap().token);
+    assert!(first.text.contains("preview-only blob"));
+    assert_eq!(first.token, preview().await.unwrap().token);
+    assert_eq!(before, fs::read(index).unwrap());
+    assert_ne!(
+        operation(p, &["cat-file", "-e", oid.trim()], None)
+            .await
+            .unwrap()
+            .code,
+        0
+    );
+}
+
+#[tokio::test]
 async fn partial_and_stale() {
     let tmp = repo().await;
     let p = tmp.path();
@@ -191,7 +222,7 @@ async fn push_lease() {
     )
     .await
     .is_err());
-    let _guard = lock(p).await.unwrap();
+    let _guard = lock(p, false).await.unwrap();
     assert!(act(
         p,
         Create {

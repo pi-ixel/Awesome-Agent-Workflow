@@ -194,7 +194,11 @@ export function BranchList({
                 <GitBranchIcon className="ui-icon-14 shrink-0" />
                 <div className="min-w-0 flex-1">
                   {choose ? (
-                    <NavigationRow onClick={() => choose(row.name)}>
+                    <NavigationRow
+                      data-hint={row.name}
+                      className="min-w-0 px-0!"
+                      onClick={() => choose(row.name)}
+                    >
                       <span className="truncate">{row.name}</span>
                     </NavigationRow>
                   ) : (
@@ -208,7 +212,7 @@ export function BranchList({
                     </div>
                   )}
                 </div>
-                {row.current && row.tracking && (
+                {!choose && row.current && row.tracking && (
                   <span
                     className="shrink-0 tabular-nums text-ink-mute"
                     aria-label={
@@ -218,10 +222,10 @@ export function BranchList({
                     ↑ {row.tracking[0]} ↓ {row.tracking[1]}
                   </span>
                 )}
-                {row.occupied && (
+                {!choose && row.occupied && (
                   <span className="text-ink-faint">工作树占用</span>
                 )}
-                {query.favoriteBranch && (
+                {!choose && query.favoriteBranch && (
                   <NavigationRow
                     className="w-auto! shrink-0"
                     aria-label={
@@ -258,11 +262,13 @@ export function BranchList({
                     <ChevronRightIcon className="ui-icon-14" />
                   </NavigationRow>
                 )}
-                <CopyButton
-                  iconOnly
-                  label={"复制分支名称 " + row.name}
-                  getText={() => row.name}
-                />
+                {!choose && (
+                  <CopyButton
+                    iconOnly
+                    label={"复制分支名称 " + row.name}
+                    getText={() => row.name}
+                  />
+                )}
                 {active === row && (
                   <div
                     ref={menu}

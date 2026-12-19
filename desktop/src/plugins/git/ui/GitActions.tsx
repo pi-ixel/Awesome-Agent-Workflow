@@ -226,7 +226,10 @@ export function GitActions({
   const embedded = !!workspace && op === "commit";
   const [creating, create] = useState(false);
   const [editing, editRemote] = useState(false);
-  const [drawer, toggle] = useState(false);
+  const [overlayOpen, showOverlay] = useState(false);
+  const [railOpen, showRail] = useState(true);
+  const drawer = toolbar.narrow ? overlayOpen : railOpen;
+  const toggle = toolbar.narrow ? showOverlay : showRail;
   const commitInput = useRef<HTMLTextAreaElement>(null);
   const [focusRequest, focus] = useState(0);
   const [epoch, reload] = useState(0);
@@ -391,18 +394,18 @@ export function GitActions({
   );
   useEffect(() => {
     if (!focusRequest || !embedded) return;
-    if (toolbar.narrow && !drawer) {
+    if (!drawer) {
       toggle(true);
       return;
     }
     commitInput.current?.focus();
     focus(0);
-  }, [focusRequest, embedded, toolbar.narrow, drawer]);
+  }, [focusRequest, embedded, toggle, drawer]);
   useEffect(() => {
     if (!drawer || !toolbar.narrow || !embedded) return;
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
-        toggle(false);
+        showOverlay(false);
         e.preventDefault();
       }
     };
@@ -490,8 +493,10 @@ export function GitActions({
       setSeen(request.revision);
       const source = request.source;
       if (source === "commit") focus(request.revision || 1);
-      else if (source === "changes" || source === "untracked")
-        toggle(source === "untracked");
+      else if (source === "changes" || source === "untracked") {
+        showOverlay(source === "untracked");
+        showRail(true);
+      }
       if (
         source === "changes" ||
         source === "untracked" ||
@@ -2048,7 +2053,7 @@ export function GitActions({
     selection: review.selection,
     composer: embedded ? content : null,
     narrow: toolbar.narrow && !zoomed,
-    drawer,
+    drawer: zoomed || drawer,
     toggle,
     zoom: zoomed ? undefined : () => zoom(true),
   });
@@ -2069,7 +2074,7 @@ export function GitActions({
             query={query}
             busy={busy}
             pending={pending}
-            drawer={workspace && toolbar.narrow ? drawer : undefined}
+            drawer={workspace ? drawer : undefined}
             toggle={() => toggle(!drawer)}
             start={(next, action) => {
               start(next);

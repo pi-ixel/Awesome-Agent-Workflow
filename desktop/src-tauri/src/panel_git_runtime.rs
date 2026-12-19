@@ -175,10 +175,15 @@ async fn run(executable: &Path, cwd: &Path, args: &[&str]) -> Result<Output, Str
     run_inner(executable, cwd, args, None, false, false, None).await
 }
 
+pub(super) struct GitIndex<'a> {
+    pub path: &'a Path,
+    pub objects: Option<&'a Path>,
+}
+
 pub(super) async fn operation(
     cwd: &Path,
     args: &[&str],
-    index: Option<&Path>,
+    index: Option<GitIndex<'_>>,
 ) -> Result<Output, String> {
     run_inner(
         &runtime().await?.executable,
@@ -231,15 +236,19 @@ async fn run_inner(
     executable: &Path,
     cwd: &Path,
     args: &[&str],
-    index: Option<&Path>,
+    index: Option<GitIndex<'_>>,
     write: bool,
     image: bool,
     offset: Option<usize>,
 ) -> Result<Output, String> {
     let mut command = tokio::process::Command::new(executable);
     isolate_environment(&mut command);
-    if let Some(path) = index {
-        command.env("GIT_INDEX_FILE", display_path(path));
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", display_path(index.path));
+        if let Some(objects) = index.objects {
+            command.env("GIT_OBJECT_DIRECTORY", display_path(objects));
+            command.args(["-c", "core.splitIndex=false"]);
+        }
     }
     if write {
         command

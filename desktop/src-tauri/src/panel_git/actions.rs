@@ -1,5 +1,5 @@
 use super::{absolute, git_directory, resolve, safe_relative, within};
-use crate::panel_git_runtime::operation;
+use crate::panel_git_runtime::{GitIndex, operation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -245,7 +245,7 @@ fn url_ok(url: &str) -> Result<(), String> {
     }
     Ok(())
 }
-async fn invoke(root: &Path, args: &[&str], index: Option<&Path>) -> Result<String, String> {
+async fn invoke(root: &Path, args: &[&str], index: Option<GitIndex<'_>>) -> Result<String, String> {
     let started = std::time::Instant::now();
     let out = operation(root, args, index).await?;
     // Only mutation verbs, never argv, hook text, commit messages or patch content.
@@ -362,7 +362,7 @@ async fn push_preview(root: &Path, remote: &str, branch: &str) -> Result<Reply, 
     })
 }
 
-async fn lock(root: &Path) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+async fn lock(root: &Path, preview: bool) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
     type Locks = HashMap<PathBuf, Weak<Mutex<()>>>;
     static LOCKS: std::sync::LazyLock<Mutex<Locks>> = std::sync::LazyLock::new(Mutex::default);
     let dir = run(root, &["rev-parse", "--git-common-dir"]).await?;
@@ -373,6 +373,14 @@ async fn lock(root: &Path) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
     locks.retain(|_, v| v.strong_count() > 0);
     let guard = locks.get(&key).and_then(Weak::upgrade).unwrap_or_default();
     locks.insert(key, Arc::downgrade(&guard));
+    drop(locks);
+    // Separate panels and linked worktrees may request previews concurrently.
+    // Only automatic reads may wait. Never enqueue a user mutation for later.
+    if preview {
+        return tokio::time::timeout(std::time::Duration::from_secs(30), guard.lock_owned())
+            .await
+            .map_err(|_| "等待 Git 操作结束超时，请重新预览".into());
+    }
     guard
         .try_lock_owned()
         .map_err(|_| "仓库正在执行另一项 Git 操作，请稍后重试".into())
@@ -451,7 +459,7 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
         return Ok(reply("已初始化 Git 仓库"));
     }
     let (root, prefix) = resolve(&project).await?.ok_or("当前项目不是 Git 仓库")?;
-    let _guard = lock(&root).await?;
+    let _guard = lock(&root, matches!(&action, Action::Preview { .. })).await?;
     use Action::*;
     let mut start = String::from("HEAD");
     let action = if let FromCommit {
@@ -580,7 +588,7 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
         Worktrees => {
             return Ok(reply(
                 run(&root, &["worktree", "list", "--porcelain", "-z"]).await?,
-            ))
+            ));
         }
         WorktreeAdd { root: base, branch } => {
             valid(&branch)?;
@@ -757,7 +765,7 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
                             })
                             .collect::<Vec<_>>()
                             .join("\n"),
-                    ))
+                    ));
                 }
                 "add" => {
                     url_ok(&url)?;
@@ -932,7 +940,10 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
                 };
                 return Ok(Reply {
                     token: expected,
-                    text: format!("删除分支 {branch} · {}\n相对 HEAD 的独有提交与文件\n{impact}\n恢复时可从上述提交重新创建分支", tip.trim()),
+                    text: format!(
+                        "删除分支 {branch} · {}\n相对 HEAD 的独有提交与文件\n{impact}\n恢复时可从上述提交重新创建分支",
+                        tip.trim()
+                    ),
                     ..Reply::default()
                 });
             }

@@ -4,21 +4,23 @@ for (const glass of [false, true])
     test("窄屏分支操作与名称同行 " + theme + glass, async ({ page }) => {
       await page.setViewportSize({ width: 640, height: 720 });
       await page.goto(
-        "/tests/visual/uiScaleFixture.html?git-navigation&git-cache",
+        "/tests/visual/uiScaleFixture.html?git-navigation&workspace",
       );
       await page.getByRole("button", { name: theme, exact: true }).click();
       if (glass) {
         await page.getByRole("switch", { name: "玻璃效果" }).press("Space");
-        await expect(page.getByRole("switch",{name:"玻璃效果"})).toBeChecked();
+        await expect(
+          page.getByRole("switch", { name: "玻璃效果" }),
+        ).toBeChecked();
         const scale = page.getByRole("spinbutton", { name: "界面字号" });
         await scale.fill("18");
         await scale.press("Enter");
         await expect(scale).toHaveValue("18");
       }
-      await page.getByText("缓存仓库", { exact: true }).press("ArrowDown");
+      await page.getByText("分支", { exact: true }).click();
       const trigger = page.getByRole("button", { name: "分支操作 main" });
       await expect(trigger).toBeVisible();
-      const title = page.getByText("main", { exact: true }).first();
+      const title = trigger.locator("..").getByText("main", { exact: true });
       expect(
         Math.abs(
           (await title.boundingBox())!.y - (await trigger.boundingBox())!.y,

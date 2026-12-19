@@ -92,6 +92,7 @@ export function GitHistory({
     filter({ ...next });
     advance(0);
     setPage(undefined);
+    loaded.current = 0;
     scroll(0);
     setBase("");
     setHash("");
@@ -105,46 +106,56 @@ export function GitHistory({
   const [top, scroll] = useState(0);
 
   const list = useRef<HTMLDivElement>(null);
+  const loaded = useRef(0);
+  const publishedRevision = useRef(revision);
   const [seenRevision, setSeenRevision] = useState(revision);
   if (seenRevision !== revision) {
     setSeenRevision(revision);
-    setPage(undefined);
     advance(0);
-    scroll(0);
   }
   const continuation = useRef<GitHistoryPage["lanes"]>(undefined);
+  const [historyError, setHistoryError] = useState("");
   useEffect(() => {
     let live = true;
-    void query
-      .history?.({
-        ...filters,
-        offset,
-        ...(offset && continuation.current
-          ? { lanes: continuation.current }
-          : {}),
-      })
-      .then(
-        (p) => {
-          if (live && initialBlame.current && file && p.rows[0]) {
-            initialBlame.current = false;
-            setHash(p.rows[0].hash);
-            setRequest({ kind: "blame", path: file, hash: p.rows[0].hash });
-          }
-          if (live)
-            setPage((prev) =>
-              offset && prev
-                ? {
-                    rows: prev.rows.slice(0, offset).concat(p.rows),
-                    more: p.more,
-                    lanes: p.lanes,
-                  }
-                : p,
-            );
-        },
-        (e) => {
-          if (live) fail(String(e));
-        },
-      );
+    const history = query.history;
+    if (!history) return;
+    const read = async () => {
+      // Keep the visible generation mounted. Rebuild pages with fresh topology
+      // continuations and publish together so old and new lanes never mix.
+      const count = offset ? 0 : loaded.current;
+      let lanes = offset ? continuation.current : undefined;
+      const rows: GitHistoryPage["rows"] = [];
+      let more = false;
+      do {
+        const p = await history({
+          ...filters,
+          offset: offset + rows.length,
+          ...(lanes ? { lanes } : {}),
+        });
+        if (!live) return;
+        rows.push(...p.rows);
+        lanes = p.lanes;
+        more = p.more;
+        if (!p.rows.length) break;
+      } while (more && rows.length < count);
+      if (initialBlame.current && file && rows[0]) {
+        initialBlame.current = false;
+        setHash(rows[0].hash);
+        setRequest({ kind: "blame", path: file, hash: rows[0].hash });
+      }
+      loaded.current = offset + rows.length;
+      publishedRevision.current = revision;
+      setHistoryError("");
+      setPage((prev) => ({
+        rows: offset && prev ? prev.rows.slice(0, offset).concat(rows) : rows,
+        more,
+        lanes,
+      }));
+    };
+    void read().catch((e: unknown) => {
+      if (live && !(e instanceof DOMException && e.name === "AbortError"))
+        setHistoryError(String(e));
+    });
     return () => {
       live = false;
     };
@@ -213,37 +224,11 @@ export function GitHistory({
           清除
         </ActionButton>
       </div>
-      {error && <p role="alert">{error}</p>}
-      {page && !page.rows.length && !error && (
+      {(error || historyError) && <p role="alert">{error || historyError}</p>}
+      {page && !page.rows.length && !error && !historyError && (
         <p className="p-3 text-ink-faint">没有匹配的提交</p>
       )}
       <div className={"flex min-h-0 flex-1 " + (width < 860 ? "flex-col" : "")}>
-        {width >= 960 && (
-          <>
-            <aside
-              aria-label="历史分支导航"
-              style={{ width: "var(--git-history-left,200px)" }}
-              className="shrink-0 overflow-auto border-r border-line p-2"
-            >
-              <NavigationRow onClick={() => search({ ...draft, branch: "" })}>
-                全部分支
-              </NavigationRow>
-              <BranchList
-                query={query}
-                choose={(branch) => search({ ...draft, branch })}
-              />
-            </aside>
-            <ColumnResizer
-              label="调整历史分支栏"
-              rootRef={root}
-              cssVarName="--git-history-left"
-              minPx={145}
-              maxPx={280}
-              defaultWidthPx={200}
-              growDirection="end"
-            />
-          </>
-        )}
         <div
           ref={list}
           className="min-h-0 min-w-0 flex-1 overflow-auto"
@@ -253,6 +238,7 @@ export function GitHistory({
             scroll(el.scrollTop);
             resize(el.clientHeight);
             if (
+              publishedRevision.current === revision &&
               page?.more &&
               el.scrollTop + el.clientHeight >= el.scrollHeight - 120
             ) {
@@ -499,6 +485,33 @@ export function GitHistory({
               <pre className="mt-2 whitespace-pre-wrap break-all">{detail}</pre>
             )}
           </aside>
+        )}
+        {width >= 960 && (
+          <>
+            <ColumnResizer
+              label="调整历史分支栏"
+              rootRef={root}
+              cssVarName="--git-history-branches"
+              minPx={145}
+              maxPx={280}
+              defaultWidthPx={200}
+              growDirection="start"
+            />
+            <aside
+              aria-label="历史分支导航"
+              style={{ width: "var(--git-history-branches,200px)" }}
+              className="shrink-0 overflow-auto border-l border-line p-2"
+            >
+              <NavigationRow onClick={() => search({ ...draft, branch: "" })}>
+                全部分支
+              </NavigationRow>
+              <BranchList
+                query={query}
+                revision={revision}
+                choose={(branch) => search({ ...draft, branch })}
+              />
+            </aside>
+          </>
         )}
       </div>
     </div>
