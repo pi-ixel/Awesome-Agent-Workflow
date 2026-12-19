@@ -16,6 +16,18 @@ type ToolEvent = Extract<
   AcpSessionEvent,
   { type: "tool_call" | "tool_call_update" }
 >;
+// CodeAgent session/load 可省略 kind，标题常为命令或路径，只认结构化工具名。
+const toolKinds = new Map<string, NonNullable<ToolEvent["kind"]>>([
+  ["Bash", "execute"],
+  ["Read", "read"],
+  ["Glob", "search"],
+  ["Grep", "search"],
+  ["Edit", "edit"],
+  ["Write", "edit"],
+  ["MultiEdit", "edit"],
+  ["WebFetch", "fetch"],
+]);
+
 interface Task {
   id: string;
   parent?: string;
@@ -436,6 +448,7 @@ export function createCodeAgentDialect(): AcpDialect {
     const name = toolNameOf(merged);
     if (!name) return presented;
     if (!spawner.test(name)) {
+      const fallback = merged.kind == null ? toolKinds.get(name) : undefined;
       const change =
         merged.status === "completed" &&
         !owners.has(id) &&
@@ -446,6 +459,7 @@ export function createCodeAgentDialect(): AcpDialect {
       return {
         ...presented,
         toolName: name,
+        ...(fallback && { kind: fallback }),
         ...(change && { taskChange: change }),
       };
     }
