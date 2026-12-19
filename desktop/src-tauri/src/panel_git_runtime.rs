@@ -289,6 +289,19 @@ async fn run_inner(
     let mut child = command
         .spawn()
         .map_err(|e| format!("无法启动 Git（{}）：{e}", executable.display()))?;
+    // Git for Windows often launches the real git.exe through cmd/git.exe.
+    // Own its descendants too, including when a future is cancelled mid-command.
+    #[cfg(windows)]
+    let job = if write {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        child
+            .id()
+            .and_then(crate::acp_process::assign_kill_on_close_job)
+            // SAFETY: assignment transfers a newly created Job handle to this caller.
+            .map(|handle| unsafe { OwnedHandle::from_raw_handle(handle as *mut _) })
+    } else {
+        None
+    };
     let stdout = child.stdout.take().ok_or("Git stdout 不可用")?;
     let stderr = child.stderr.take().ok_or("Git stderr 不可用")?;
     let result = tokio::time::timeout(
@@ -324,6 +337,19 @@ async fn run_inner(
     match result {
         Ok(value) => value,
         Err(_) => {
+            #[cfg(windows)]
+            {
+                if job.is_none()
+                    && let Some(pid) = child.id()
+                {
+                    crate::acp_process::send_tree_signal(
+                        pid,
+                        crate::acp_process::SignalStage::Force,
+                    )
+                    .await;
+                }
+                drop(job);
+            }
             let _ = child.kill().await;
             let _ = child.wait().await;
             Err(if write {
@@ -368,6 +394,35 @@ pub(super) async fn git(cwd: &Path, args: &[&str]) -> Result<Output, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn cancelled_git_cannot_leave_a_writing_descendant() {
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        {
+            let child = operation(
+                tmp.path(),
+                &[
+                    "-c",
+                    "alias.aaw-test=!echo started > started && sleep 2 && echo late > late",
+                    "aaw-test",
+                ],
+                None,
+            );
+            tokio::pin!(child);
+            tokio::select! {
+                result = &mut child => panic!("child exited before cancellation: {:?}", result.err()),
+                _ = tokio::time::timeout(Duration::from_secs(15), async {
+                    while !tmp.path().join("started").exists() {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }) => assert!(tmp.path().join("started").exists()),
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(2300)).await;
+        assert!(!tmp.path().join("late").exists());
+    }
 
     #[tokio::test]
     async fn invalid_candidate_falls_back_to_working_git() {

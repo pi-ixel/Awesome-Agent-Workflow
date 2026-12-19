@@ -79,8 +79,10 @@ idx=$(git write-tree)
 test -z "$(git ls-files -u)"
 for state in MERGE_HEAD REVERT_HEAD CHERRY_PICK_HEAD rebase-merge rebase-apply; do test ! -e "$(git rev-parse --git-path "$state")"; done
 ${work ? "git diff --quiet --cached -- " + work : ""}
+src_index=$(git rev-parse --git-path index)
+if test -f "$src_index"; then cp "$src_index" "$d/i"; fi
 export GIT_INDEX_FILE="$d/i"
-base(){ if test "$head" = unborn; then git read-tree --empty; else git read-tree "$head"; fi; }
+base(){ if test "$head" = unborn; then git read-tree --empty; else git read-tree -i -m "$head"; fi; }
 base
 ${staged ? 'git restore --staged --source="$idx" -- ' + staged : ""}
 ${work ? "git add -A -- " + work : ""}

@@ -103,9 +103,7 @@ export function createProjectGitQuery(
   let disposed = false;
   let writing = false;
   let generation = 0,
-    started = false,
-    inFlight = false,
-    queued = false;
+    started = false;
   let watchKey = "",
     watchGeneration = 0;
   let stopWatch: (() => void) | undefined;
@@ -113,6 +111,7 @@ export function createProjectGitQuery(
   let firstInvalidation = 0;
   let registrationError: string | undefined;
   let activeTask: Promise<void> | undefined;
+  let queuedTask: Promise<void> | undefined;
   let untrack: (() => void) | undefined;
   const publish = (next: ProjectGitState): void => {
     state = {
@@ -189,12 +188,17 @@ export function createProjectGitQuery(
     page = undefined;
     refs = undefined;
     if (!started) return Promise.resolve();
-    if (inFlight) {
-      queued = true;
-      return activeTask ?? Promise.resolve();
-    }
     const version = generation;
-    inFlight = true;
+    // A caller waits only for the read it requested. New filesystem events
+    // must not extend an earlier operation's pending state indefinitely.
+    if (activeTask) {
+      queuedTask ??= activeTask.then(() => {
+        if (version !== generation) return;
+        queuedTask = undefined;
+        return refresh();
+      });
+      return queuedTask;
+    }
     publish({ ...state, loading: !state.data, error: undefined });
     activeTask = services
       .status(project)
@@ -212,12 +216,7 @@ export function createProjectGitQuery(
           });
       })
       .finally(() => {
-        if (version !== generation) return;
-        inFlight = false;
-        if (queued) {
-          queued = false;
-          return refresh();
-        }
+        if (version === generation) activeTask = undefined;
       });
     return activeTask;
   };
@@ -232,9 +231,8 @@ export function createProjectGitQuery(
     untrack = undefined;
     generation++;
     watchGeneration++;
-    inFlight = false;
     activeTask = undefined;
-    queued = false;
+    queuedTask = undefined;
     watchKey = "";
     firstInvalidation = 0;
     clearTimeout(timer);

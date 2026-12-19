@@ -63,6 +63,26 @@ fn stamp(path: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
+// A fresh read-tree discards every cached stat. Commit would then open and
+// hash even unchanged files. A one-tree merge keeps matching index entries
+// while resetting unrelated staged changes to HEAD in the private copy.
+pub(super) async fn seed_index(
+    root: &Path,
+    original: &Path,
+    index: GitIndex<'_>,
+    oid: &str,
+) -> Result<(), String> {
+    if oid.is_empty() {
+        invoke(root, &["read-tree", "--empty"], Some(index)).await?;
+    } else {
+        if original.try_exists().map_err(|e| e.to_string())? {
+            std::fs::copy(original, index.path).map_err(|e| e.to_string())?;
+        }
+        invoke(root, &["read-tree", "-i", "-m", oid], Some(index)).await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn prepare(
     root: &Path,
     prefix: &str,
@@ -71,6 +91,15 @@ pub(super) async fn prepare(
 ) -> Result<Reply, String> {
     if files.is_empty() {
         return Err("请选择要提交的文件".into());
+    }
+    if submit.is_some() {
+        for ident in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
+            if operation(root, &["var", ident], None).await?.code != 0 {
+                return Err(
+                    "无法确认 Git 提交身份，请检查此仓库的 user.name 和 user.email 后重试".into(),
+                );
+            }
+        }
     }
     let gitdir = git_directory(
         root,
@@ -131,8 +160,16 @@ pub(super) async fn prepare(
         })
     };
     let temp = folder.path().join("index");
-    let read = if oid.is_empty() { "--empty" } else { oid };
-    invoke(root, &["read-tree", read], isolated(&temp)).await?;
+    seed_index(
+        root,
+        &index,
+        GitIndex {
+            path: &temp,
+            objects: objects.as_deref(),
+        },
+        oid,
+    )
+    .await?;
     let mut paths = HashSet::new();
     let mut work = vec![];
     let mut staged = vec![];

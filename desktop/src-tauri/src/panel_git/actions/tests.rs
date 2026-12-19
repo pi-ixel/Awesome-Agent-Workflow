@@ -60,6 +60,75 @@ async fn repeated_previews_do_not_write_the_watched_index_or_object_store() {
 }
 
 #[tokio::test]
+async fn missing_identity_allows_preview_but_leaves_index_and_worktree_untouched() {
+    let tmp = repo().await;
+    let root = tmp.path();
+    run(root, &["config", "user.name", ""]).await.unwrap();
+    fs::write(root.join("a.txt"), "draft").unwrap();
+    let head = run(root, &["rev-parse", "HEAD"]).await.unwrap();
+    let before = fs::read(root.join(".git/index")).unwrap();
+    let preview = act(
+        root,
+        Preview {
+            files: file("a.txt", false, None),
+        },
+    )
+    .await
+    .unwrap();
+    let result = act(
+        root,
+        Commit {
+            files: file("a.txt", false, None),
+            token: preview.token,
+            message: "test".into(),
+            amend: false,
+        },
+    )
+    .await;
+    let error = result.err().expect("invalid identity must stop commit");
+    assert!(
+        error.contains("user.name") && error.contains("user.email"),
+        "{error}"
+    );
+    assert_eq!(head, run(root, &["rev-parse", "HEAD"]).await.unwrap());
+    assert_eq!(before, fs::read(root.join(".git/index")).unwrap());
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "draft");
+}
+
+#[tokio::test]
+async fn commit_index_keeps_unchanged_stats_but_not_unrelated_staged_edits() {
+    let tmp = repo().await;
+    let root = tmp.path();
+    fs::write(root.join("a.txt"), "unrelated\n").unwrap();
+    run(root, &["add", "a.txt"]).await.unwrap();
+    let path = tmp.path().join("test-index");
+    let index = || GitIndex {
+        path: &path,
+        objects: None,
+    };
+    commit::seed_index(root, &root.join(".git/index"), index(), "HEAD")
+        .await
+        .unwrap();
+    let args = &["ls-files", "--debug", "--", "b.txt"];
+    let cached = run(root, args).await.unwrap();
+    assert!(!cached.contains("ctime: 0:0"));
+    assert_eq!(invoke(root, args, Some(index())).await.unwrap(), cached);
+    assert!(
+        invoke(root, &["diff", "--cached", "--name-only"], Some(index()))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        run(root, &["diff", "--cached", "--name-only"])
+            .await
+            .unwrap()
+            .trim(),
+        "a.txt"
+    );
+}
+
+#[tokio::test]
 async fn partial_and_stale() {
     let tmp = repo().await;
     let p = tmp.path();

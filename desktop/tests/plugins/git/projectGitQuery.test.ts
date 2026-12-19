@@ -90,6 +90,45 @@ describe("项目 Git 共享查询", () => {
     await flush();
   });
 
+  it("持续刷新不会延长已结束的写操作，排队的读取继续执行", async () => {
+    const finishes: Array<(s: GitSnapshot) => void> = [];
+    const status = vi.fn(
+      () =>
+        new Promise<GitSnapshot>((resolve) => {
+          finishes.push(resolve);
+        }),
+    );
+    const action = vi.fn().mockResolvedValue({ text: "ok" });
+    const { view } = createProjectGitQuery("D:/repo", {
+      status,
+      watch: vi.fn(),
+      action,
+    });
+    const release = view.subscribe(vi.fn());
+    await flush();
+    const fresh = { ...data, watchPaths: [] };
+    finishes[0]!(fresh);
+    await flush();
+    let finished = false;
+    const write = view.execute!({
+      kind: "fetch",
+      remote: "origin",
+      prune: false,
+    }).then(() => {
+      finished = true;
+    });
+    await flush();
+    const following = view.refresh();
+    expect(finished).toBe(false);
+    finishes[1]!(fresh);
+    await flush();
+    expect(finished).toBe(true);
+    expect(status).toHaveBeenCalledTimes(3);
+    finishes[2]!(fresh);
+    await Promise.all([following, write]);
+    release();
+  });
+
   it("元数据监听降级不阻塞变更数据，注册成功后保留提示，刷新恢复后清除", async () => {
     const stop = vi.fn();
     const status = vi.fn().mockResolvedValue({
