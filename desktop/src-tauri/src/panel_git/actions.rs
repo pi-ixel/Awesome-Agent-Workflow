@@ -59,7 +59,13 @@ pub enum Action {
         path: String,
         size: bool,
     },
+    WorktreeTarget {
+        root: String,
+        branch: String,
+    },
     WorktreeAdd {
+        #[serde(default)]
+        start: String,
         root: String,
         branch: String,
     },
@@ -198,6 +204,8 @@ pub struct Reply {
     commands: Vec<CommandRecord>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     paths: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    partial_remotes: Vec<String>,
     text: String,
     token: String,
     head: String,
@@ -509,12 +517,12 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
     // Panel metadata is a snapshot, not a mutation or a commit preflight.
     // Automatic reads from one view must not take the shared repository write lock.
     let _guard = match &action {
-        Worktrees | WorktreeInfo { .. } | Stashes | Remotes => None,
+        Worktrees | WorktreeTarget { .. } | WorktreeInfo { .. } | Stashes | Remotes => None,
         RemoteAddress { step, .. } if step == "list" => None,
         Preview { .. } => Some(lock(&root, true).await?),
         _ => Some(lock(&root, false).await?),
     };
-    let mut start = String::from("HEAD");
+    let preview_tree = matches!(&action, WorktreeTarget { .. });
     let action = if let FromCommit {
         mode,
         target,
@@ -540,13 +548,11 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
                     "已创建分支"
                 }));
             }
-            "worktree" => {
-                start = target;
-                WorktreeAdd {
-                    root: base,
-                    branch: name,
-                }
-            }
+            "worktree" => WorktreeAdd {
+                start: target,
+                root: base,
+                branch: name,
+            },
             _ => return Err("不支持的提交操作".into()),
         }
     } else {
@@ -647,15 +653,34 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
                 run(&root, &["worktree", "list", "--porcelain", "-z"]).await?,
             ));
         }
-        WorktreeAdd { root: base, branch } => {
+        WorktreeAdd { .. } | WorktreeTarget { .. } => {
+            let (base, branch, start) = match action {
+                WorktreeAdd {
+                    root,
+                    branch,
+                    start,
+                } => (root, branch, start),
+                WorktreeTarget { root, branch } => (root, branch, String::new()),
+                _ => unreachable!(),
+            };
+            let start = if start.is_empty() {
+                "HEAD"
+            } else {
+                valid(&start)?;
+                &start
+            };
             valid(&branch)?;
             run(&root, &["check-ref-format", "--branch", &branch]).await?;
             let base = if base.is_empty() {
                 let path = dirs::data_local_dir()
                     .ok_or("找不到本地数据目录")?
                     .join("AAW/worktrees");
-                std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-                path.canonicalize().map_err(|e| e.to_string())?
+                if preview_tree && !path.exists() {
+                    path
+                } else {
+                    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+                    path.canonicalize().map_err(|e| e.to_string())?
+                }
             } else {
                 absolute(&base)?
             };
@@ -665,10 +690,12 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
                 "公共目录",
             )?;
             let group = base.join(&digest(&[&common.to_string_lossy()])[..16]);
-            if !group.exists() {
+            if !preview_tree && !group.exists() {
                 std::fs::create_dir(&group).map_err(|e| e.to_string())?;
             }
-            if group.canonicalize().map_err(|e| e.to_string())? != group {
+            if (group.exists() || !preview_tree)
+                && group.canonicalize().map_err(|e| e.to_string())? != group
+            {
                 return Err("工作树目录不可重定向".into());
             }
             let name: String = branch
@@ -684,9 +711,12 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
                 .to_str()
                 .ok_or("无效路径")?
                 .trim_start_matches(r"\\?\");
+            if preview_tree {
+                return Ok(reply(path));
+            }
             run(
                 &root,
-                &["worktree", "add", "-b", &branch, "--", path, &start],
+                &["worktree", "add", "-b", &branch, "--", path, start],
             )
             .await?;
             return Ok(reply(path));
@@ -853,7 +883,36 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
             }
             return Ok(reply("已更新远程地址"));
         }
-        Remotes => return Ok(reply(run(&root, &["remote"]).await?)),
+        Remotes => {
+            let list = run(&root, &["remote"]).await?;
+            if list.trim().is_empty() {
+                return Ok(reply(""));
+            }
+            // 仅有部分克隆规则的配置不是可拉取、推送的远程仓库。
+            let config = run(&root, &["config", "--name-only", "--null", "--list"]).await?;
+            let keys = config.split('\0').collect::<std::collections::HashSet<_>>();
+            let mut result = reply("");
+            let mut names = Vec::new();
+            for name in list.lines() {
+                let has = |key: &str| keys.contains(format!("remote.{name}.{key}").as_str());
+                if !has("url") && !has("pushurl") && (has("promisor") || has("partialclonefilter"))
+                {
+                    result.partial_remotes.push(
+                        if name.contains("://")
+                            && (url_ok(name).is_err() || name.contains(['?', '#']))
+                        {
+                            "地址已隐藏".into()
+                        } else {
+                            name.to_owned()
+                        },
+                    );
+                } else {
+                    names.push(name)
+                }
+            }
+            result.text = names.join("\n");
+            return Ok(result);
+        }
         SaveRemote { remote, url, edit } => {
             valid(&remote)?;
             url_ok(&url)?;

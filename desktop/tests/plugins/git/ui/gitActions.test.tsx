@@ -311,14 +311,29 @@ it("冲突读取失败可以留在窗口中重试，不提交旧内容", async (
   );
 });
 
+it("新增远程先保存仓库地址，再单独设置推送目标",async()=>{
+ const execute=setup();
+ fireEvent.click(screen.getByText("远程仓库"));
+ await screen.findByText("origin");
+ fireEvent.click(screen.getByText("新增远程"));
+ fireEvent.change(screen.getByLabelText("远程名称"),{target:{value:"fork"}});
+ fireEvent.change(screen.getByLabelText("仓库地址"),{target:{value:"https://example.org/repo"}});
+ fireEvent.click(screen.getByText("高级选项"));
+ fireEvent.change(screen.getByLabelText("独立推送地址"),{target:{value:"ssh://git@example.org/fork"}});
+ fireEvent.click(screen.getByText("添加远程"));
+ await waitFor(()=>expect(execute).toHaveBeenCalledWith({kind:"pushUrl",remote:"fork",url:"ssh://git@example.org/fork"}));
+ expect(execute.mock.calls.map(([a])=>a.kind).filter(k=>k==="saveRemote"||k==="pushUrl")).toEqual(["saveRemote","pushUrl"]);
+});
+
 it("为已有远程单独设置推送地址", async () => {
   const execute = setup();
   fireEvent.click(screen.getByText("远程仓库"));
-  fireEvent.click(await screen.findByText("origin"));
-  fireEvent.change(screen.getByLabelText("HTTPS / SSH 地址"), {
+  fireEvent.click(await screen.findByLabelText("编辑 origin"));
+  fireEvent.click(screen.getByText("高级选项"));
+  fireEvent.change(screen.getByLabelText("独立推送地址"), {
     target: { value: "ssh://git@example.org/fork" },
   });
-  fireEvent.click(screen.getByText("仅更新推送地址"));
+  fireEvent.click(screen.getByText("保存"));
   await waitFor(() =>
     expect(execute).toHaveBeenCalledWith({
       kind: "pushUrl",
@@ -431,7 +446,8 @@ it("SSH 只允许快进拉取和预览后普通推送", async () => {
 it("分别查看 Fetch、Push 地址和测试连接，删除需确认", async () => {
   const execute = setup();
   fireEvent.click(screen.getByText("远程仓库"));
-  fireEvent.click(await screen.findByText("origin"));
+  fireEvent.click(await screen.findByLabelText("编辑 origin"));
+  fireEvent.click(screen.getByText("高级选项"));
   execute.mockResolvedValue({
     text: "https://example.org/a",
     head: "",
@@ -457,11 +473,12 @@ it("分别查看 Fetch、Push 地址和测试连接，删除需确认", async ()
       url: "",
     }),
   );
-  fireEvent.change(screen.getByLabelText("HTTPS / SSH 地址"), {
+  fireEvent.change(screen.getByLabelText("其他地址"), {
     target: { value: "https://example.org/a" },
   });
+  await waitFor(()=>expect(screen.getByRole("button",{name:"移除拉取地址"})).toBeEnabled());
   fireEvent.click(screen.getByText("移除拉取地址"));
-  expect(screen.getByText("确认执行")).toBeVisible();
+  expect(screen.getByText("确认移除")).toBeVisible();
 });
 
 it("主动生成只发送勾选行，改选后标记过期", async () => {

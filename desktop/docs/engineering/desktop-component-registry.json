@@ -361,7 +361,7 @@
   "plugins/git/ui/GitBatch.tsx": {"definitions":{"布局与操纵":["GitBatch"]},"targets":[]},
   "plugins/git/ui/GitActions.tsx": {
     "definitions": {
-      "布局与操纵": ["GitActions", "Suggest", "RemoteRow"],
+      "布局与操纵": ["GitActions", "Suggest"],
       "命令按钮": ["GitActions/action"],
       "编辑输入": ["GitActions/input"]
     },
@@ -852,6 +852,9 @@
     "targets": []
   },
   "plugins/project/ui/CloneProject.tsx": {"definitions":{"布局与操纵":["CloneProject"]},"targets":[]},
+  "plugins/git/ui/GitRowMenu.tsx": {"definitions":{"布局与操纵":["GitRowMenu"]},"targets":[]},
+  "plugins/git/ui/RemotePanel.tsx": {"definitions":{"布局与操纵":["RemotePanel","RemoteLine","EditorDialog"]},"targets":[]},
+  "plugins/git/ui/WorktreeDialog.tsx": {"definitions":{"布局与操纵":["WorktreeDialog"]},"targets":[]},
   "plugins/git/ui/WorktreePicker.tsx": {"definitions":{"布局与操纵":["WorktreePicker"]},"targets":[]},
   "plugins/project/ui/AddProjectPanel.tsx": {
     "definitions": {

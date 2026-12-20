@@ -298,7 +298,13 @@ it("远程地址、上游、强推租约和拉取策略", async () => {
     url: "ssh://git@example.org/team",
     edit: false,
   });
-  expect((await act({ kind: "remotes" })).text).toContain("team");
+  const special = "ssh://git@example.org:443/demo";
+  git("config","remote.team.promisor","true");
+  git("config","remote."+special+".partialclonefilter","blob:none");
+  const list = await act({ kind:"remotes" });
+  expect(list.text).toContain("team");
+  expect(list.text).not.toContain(special);
+  expect(list.partialRemotes).toEqual([special]);
   await act({
     kind: "pushUrl",
     remote: "team",
@@ -390,11 +396,18 @@ it("远端文件比较及撤销只影响所选路径，切换可智能携带修�
 it("远端工作树按真实清单核对，禁止移除含未保存文件的目录", async () => {
   const { act, git } = setup();
   const root = git("rev-parse", "--show-toplevel") + "/managed";
+  git("branch","start");
+  git("commit","--allow-empty","-m","later");
+  const preview=await act({kind:"worktreeTarget",root,branch:"feature/demo"});
+  expect((await act({kind:"worktrees"})).text).not.toContain(preview.text);
   const { text: path } = await act({
     kind: "worktreeAdd",
     root,
     branch: "feature/demo",
+    start:"refs/heads/start",
   });
+  expect(path).toBe(preview.text);
+  expect(git("rev-parse","feature/demo")).toEqual(git("rev-parse","start"));
   expect((await act({ kind: "worktrees" })).text).toContain("worktree " + path);
   expect((await act({ kind: "worktreeOpen", path })).text).toBe(
     formatRemoteProjectPath("linked", path),

@@ -307,6 +307,7 @@ export function createProjectGitQuery(
             "assistWorkspace",
             "worktrees",
             "worktreeInfo",
+            "worktreeTarget",
             "stashes",
             "conflict",
             "preview",

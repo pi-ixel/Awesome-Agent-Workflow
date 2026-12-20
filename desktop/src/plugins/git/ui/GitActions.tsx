@@ -1,3 +1,4 @@
+import {WorktreeDialog} from "./WorktreeDialog.tsx";
 import {takeNavigation} from "../../../shared/state/navigationOnce.ts";
 import { PullForm } from "./PullForm.tsx";
 import { useReviewCommit } from "./useReviewCommit.ts";
@@ -6,7 +7,8 @@ import { GitToolbar, type GitDirectories } from "./GitToolbar.tsx";
 import { useNarrowPanel } from "./useNarrowPanel.ts";
 import { NavigationRow } from "../../../shared/ui/NavigationRow.tsx";
 import { CommitForm, type WorkspaceView } from "./GitWorkspace.tsx";
-import { SparklesIcon, GitBranchIcon } from "../../../shared/ui/icons.tsx";
+import {RemotePanel} from "./RemotePanel.tsx";
+import { SparklesIcon } from "../../../shared/ui/icons.tsx";
 import { isRemoteProjectPath } from "../../../shared/panelPaths.ts";
 import { Disclosure } from "../../../shared/ui/Disclosure.tsx";
 import {
@@ -171,6 +173,7 @@ function Suggest({
 }
 export function GitActions({
   visible=true,
+  onTreeCreated, openTree,
   assist,
   query,
   project,
@@ -201,6 +204,8 @@ export function GitActions({
   stashTab?: boolean;
   workspace?: WorkspaceView;
   section?: string;
+  onTreeCreated?:()=>void;
+  openTree?:(path:string)=>void;
   navigate?: (tab: "changes" | "remote" | "branches") => void;
   directories?: GitDirectories;
   command?: HistoryCommand;
@@ -230,7 +235,6 @@ export function GitActions({
             : undefined));
   const embedded = !!workspace && op === "commit";
   const [creating, create] = useState(false);
-  const [editing, editRemote] = useState(false);
   const [overlayOpen, showOverlay] = useState(false);
   const [railOpen, showRail] = useState(true);
   const drawer = toolbar.narrow ? overlayOpen : railOpen;
@@ -269,7 +273,6 @@ export function GitActions({
     data.upstream?.split("/").slice(1).join("/") || data.branch,
   );
   const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
 
   const [generated, setGenerated] = useState<string>();
   const [draft, saveDraft] = useState(()=>({branch:data.branch,text:query.draft?.(data.branch)??""}));
@@ -379,6 +382,7 @@ export function GitActions({
     epoch: number;
     execute: ProjectGitQuery["execute"];
     names: string[];
+    partial?: readonly string[];
     error?: string;
   }>();
   if (
@@ -451,7 +455,6 @@ export function GitActions({
       zoom(false);
 
       create(false);
-      editRemote(false);
       setOp(
         navigate && section && (next === "commit" || next === "remote")
           ? undefined
@@ -549,7 +552,7 @@ export function GitActions({
       (result) => {
         if (!active) return;
         const list = result.text.split(/\r?\n/).filter(Boolean);
-        setRemoteList({ op, epoch, execute, names: list });
+        setRemoteList({ op, epoch, execute, names: list, partial: result.partialRemotes });
         onRemoteRead(list);
         setRemote((r) => (list.includes(r) ? r : list[0] || "origin"));
       },
@@ -574,7 +577,6 @@ export function GitActions({
     remember(section);
     setConfirm(undefined);
     create(false);
-    editRemote(false);
 
     fail("");
     show("");
@@ -583,7 +585,7 @@ export function GitActions({
     setLines(undefined);
   }
   if (!execute) return null;
-  async function run(action: GitAction, nextPush = false) {
+  async function run(action: GitAction, nextPush = false, pushUrl?: string) {
     if (!execute || pending) return;
     if (
       ((action.kind === "fileChange" && !!action.token) ||
@@ -642,6 +644,14 @@ export function GitActions({
         show(note);
         notify?.(note, false);
         return;
+      }
+      if (action.kind === "saveRemote" && pushUrl) {
+        try {
+          await execute({ kind: "pushUrl", remote: action.remote, url: pushUrl });
+        } catch (e) {
+          reload((n) => n + 1);
+          throw new Error("仓库地址已保存，独立推送地址未能确认，请检查配置。" + describeUnknownError(e), { cause: e });
+        }
       }
       if (action.kind === "delete" && !action.token) {
         if (!result.token) throw new Error("未获取分支预览，请重新核对");
@@ -1618,133 +1628,20 @@ export function GitActions({
     {action(prune?"获取并清理失效引用":"获取远程更新",{kind:"fetch",remote,prune},false,!remotes.includes(remote))}
   </>
   else if (op === "remote")
-    body = (
-      <>
-        <div className="flex flex-wrap gap-2">
-          <ActionButton
-            tone="secondary"
-            size="compact"
-            onClick={() => {
-              reset();
-              setRemote("");
-              setUrl("");
-              editRemote(true);
-            }}
-          >
-            新增远程
-          </ActionButton>
-          {editing && (
-            <ActionButton
-              size="compact"
-              tone="ghost"
-              onClick={() => {
-                reset();
-                editRemote(false);
-              }}
-            >
-              收起编辑
-            </ActionButton>
-          )}
-        </div>
-        {remotes.map((r) => (
-          <RemoteRow
-            key={r}
-            query={query}
-            name={r}
-            epoch={epoch}
-            select={() => {
-              reset();
-              setRemote(r);
-              setUrl("");
-              editRemote(true);
-            }}
-          />
-        ))}
-        {!remotes.length && (
-          <div className="flex flex-wrap items-center gap-2 py-2">
-            {remoteStatus}
-          </div>
-        )}
-        {(editing || !section) && (
-          <div className="space-y-2 rounded-control border border-line p-3">
-            {input("远程名称", remote, setRemote)}
-            {input("HTTPS / SSH 地址", url, setUrl)}
-            {remotes.includes(remote) && (
-              <>
-                <div className="flex flex-wrap gap-2">
-                  {action("测试连接", {
-                    kind: "remoteAddress",
-                    step: "test",
-                    remote,
-                    push: false,
-                    url: "",
-                  })}
-                  {[false, true].map((push) => (
-                    <div key={String(push)} className="flex flex-wrap gap-2">
-                      {action(push ? "查看推送地址" : "查看拉取地址", {
-                        kind: "remoteAddress",
-                        step: "list",
-                        remote,
-                        push,
-                        url: "",
-                      })}
-                      {action(
-                        push ? "追加推送地址" : "追加拉取地址",
-                        {
-                          kind: "remoteAddress",
-                          step: "add",
-                          remote,
-                          push,
-                          url,
-                        },
-                        false,
-                        !url.trim(),
-                      )}
-                      {action(
-                        push ? "移除推送地址" : "移除拉取地址",
-                        {
-                          kind: "remoteAddress",
-                          step: "remove",
-                          remote,
-                          push,
-                          url,
-                        },
-                        true,
-                        !url.trim(),
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <p className="text-ui-sm text-ink-mute">
-                  移除时请填写完整地址。多个推送地址需要先保留一个才能推送。
-                </p>
-              </>
-            )}
-            <div className="flex flex-wrap gap-2">
-              {action(
-                remotes.includes(remote) ? "更新地址" : "添加远程",
-                {
-                  kind: "saveRemote",
-                  remote,
-                  url,
-                  edit: remotes.includes(remote),
-                },
-                false,
-                !url.trim(),
-              )}
-              {remotes.includes(remote) &&
-                action(
-                  "仅更新推送地址",
-                  { kind: "pushUrl", remote, url },
-                  false,
-                  !url.trim(),
-                )}
-              {remotes.includes(remote) &&
-                action("移除", { kind: "removeRemote", remote }, true)}
-            </div>
-          </div>
-        )}
-      </>
+    body = execute && (
+      <RemotePanel
+        key={epoch}
+        execute={execute}
+        names={remotes}
+        upstream={data.upstream}
+        partial={remoteList?.partial}
+        empty={remoteStatus}
+        run={(a, pushUrl) => void run(a, false, pushUrl)}
+        reset={reset}
+        error={error}
+        info={info}
+        pending={pending}
+      />
     );
   else if (op === "branch" && fileTask?.fileAction && fileTask.file) {
     const mode = fileTask.fileAction;
@@ -1775,15 +1672,9 @@ export function GitActions({
     op === "branch" &&
     origin &&
     (origin.mode === "tag" ||
-      origin.mode === "worktree" ||
       origin.mode === "branch")
   ) {
-    const label =
-      origin.mode === "tag"
-        ? "创建标签"
-        : origin.mode === "worktree"
-          ? "创建工作树"
-          : "新建分支";
+    const label = origin.mode === "tag" ? "创建标签" : "新建分支";
     body = (
       <>
         <p className="break-all">
@@ -1808,7 +1699,7 @@ export function GitActions({
         )}
       </>
     );
-  } else if (op === "branch" && intent) {
+  } else if (op === "branch" && intent && intent.mode !== "worktree") {
     const { mode } = intent;
     const title = {
       switch: "切换",
@@ -1818,7 +1709,6 @@ export function GitActions({
       delete: "删除",
       upstream: "设置上游",
       create: "新建分支",
-      worktree: "创建工作树",
       compare: "比较",
     }[mode];
     const operation: GitAction =
@@ -1832,14 +1722,8 @@ export function GitActions({
               ? { kind: "upstream", branch, upstream: name }
               : mode === "create"
                 ? { kind: "create", branch: name }
-                : mode === "worktree"
-                  ? {
-                      kind: "worktreeAdd",
-                      branch: name,
-                      root: query.treeSettings?.().root ?? "",
-                    }
-                  : { kind: mode, branch };
-    const requiresName = ["rename", "upstream", "create", "worktree"].includes(
+                : { kind: mode, branch };
+    const requiresName = ["rename", "upstream", "create"].includes(
       mode,
     );
     body = (
@@ -1923,15 +1807,19 @@ export function GitActions({
         </div>
       </>
     );
+  const treeDialog = op === "branch" &&
+    (origin?.mode === "worktree" || intent?.mode === "worktree");
   const content = op && (
     <div
       className={
         embedded
           ? "shrink-0 max-h-[70%] overflow-auto text-ui-sm"
-          : "flex min-h-0 flex-col gap-4 overflow-auto p-5 text-ui-sm"
+          : op === "remote" && !activeOp
+            ? "flex min-h-0 flex-1 flex-col overflow-auto px-4 text-ui-sm"
+            : "flex min-h-0 flex-col gap-4 overflow-auto p-5 text-ui-sm"
       }
     >
-      {!embedded && (
+      {!embedded && (op !== "remote" || activeOp) && (
         <div className="flex items-center gap-2">
           <b className="min-w-0 flex-1 truncate text-ui-lg font-semibold">
             {op==="pull"?"拉取到 ":labels[op]+" · "}{data.branch || project}
@@ -2023,8 +1911,8 @@ export function GitActions({
           )}
         </div>
       )}
-      {info && <pre className="overflow-auto">{info}</pre>}
-      {error && (
+      {op !== "remote" && info && <pre className="overflow-auto">{info}</pre>}
+      {op !== "remote" && error && (
         <p
           className="whitespace-pre-wrap break-all text-danger-ink"
           role="alert"
@@ -2135,7 +2023,18 @@ export function GitActions({
         filesPanel
       )}
       {op==="fetch"&&!limited&&!chooseRemote&&<p role="status" className="px-3 py-1 text-ui-sm text-ink-mute">{pending?"正在获取远程更新…":"正在读取远程仓库…"}</p>}
-      {inline
+      {treeDialog && visible ? (
+        <WorktreeDialog
+          active={query}
+          remote={ssh}
+          open={openTree}
+          commit={origin?.mode === "worktree" ? origin.target : undefined}
+          close={(changed) => {
+            start();
+            if (changed) onTreeCreated?.();
+          }}
+        />
+      ) : inline
         ? content
         : visible && op && (op!=="fetch"||limited||chooseRemote) &&
           !embedded &&
@@ -2157,57 +2056,5 @@ export function GitActions({
             </div>
           ))}
     </>
-  );
-}
-
-function RemoteRow({
-  query,
-  name,
-  select,
-  epoch,
-}: {
-  query: ProjectGitQuery;
-  name: string;
-  select: () => void;
-  epoch: number;
-}) {
-  const [address, show] = useState("");
-  useEffect(() => {
-    let live = true;
-    void query
-      .execute?.({
-        kind: "remoteAddress",
-        step: "list",
-        remote: name,
-        push: false,
-        url: "",
-      })
-      .then(
-        (r) => {
-          if (live) show(r.text.trim());
-        },
-        () => {
-          if (live) show("无法读取拉取地址");
-        },
-      );
-    return () => {
-      live = false;
-    };
-  }, [query, name, epoch]);
-  return (
-    <NavigationRow
-      layout="compound"
-      className="w-full! gap-3 border-b border-line px-2 py-3"
-      onClick={select}
-    >
-      <GitBranchIcon className="ui-icon-16" />
-      <span className="min-w-0 flex-1">
-        <b>{name}</b>
-        <span className="block truncate text-ink-mute" data-hint={address}>
-          {address}
-        </span>
-      </span>
-      <span>编辑</span>
-    </NavigationRow>
   );
 }

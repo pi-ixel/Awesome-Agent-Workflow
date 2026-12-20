@@ -387,3 +387,38 @@ test("Git 预览未返回时已选统计立即显示，刷新及切换页签不�
   await expect(summary).toContainText("+1−1");
   await expect(checkbox).toBeChecked();
 });
+
+for(const theme of ["暖白","暗夜"]){
+ test("远程与工作树 · 表格、弹窗和窄栏 "+theme,async({page},testInfo)=>{
+  await page.setViewportSize({width:1320,height:910});
+  await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
+  await page.getByRole("button",{name:theme,exact:true}).click();
+  const panel=page.getByLabel("工作区示例");
+  for(const name of ["远程","工作树"]){
+    await panel.getByText(name,{exact:true}).first().click();
+    await expect(panel.getByText(name==="远程"?"当前跟踪":"当前",{exact:true})).toBeVisible();
+    for(const width of [914,456,340]){
+      await panel.evaluate((el,w)=>{el.style.width=w+"px"},width);
+      const first=panel.getByText(name==="远程"?"origin":"main",{exact:true}).last();
+      await expect(first).toBeVisible();
+      if(name==="远程")expect(await first.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+      const action=panel.getByLabel(name==="远程"?"origin 更多操作":"main 更多操作");
+      await expect(action).toBeVisible();
+      expect(await panel.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+      const box=(await panel.boundingBox())!, end=(await action.boundingBox())!;
+      expect(end.x+end.width).toBeLessThanOrEqual(box.x+box.width+1);
+      await panel.screenshot({path:testInfo.outputPath(name+"-"+width+".png")});
+    }
+    if(name==="远程"){
+      await expect(panel.getByText("部分克隆配置")).toBeVisible();
+      await panel.getByLabel("编辑 origin").click();
+      await expect(page.getByLabel("仓库地址",{exact:true})).toHaveValue("https://github.com/pi-ixel/Awesome-Agent-Workflow.git");
+      await page.keyboard.press("Escape");
+    }else{
+      await panel.getByLabel("搜索分支或目录").fill("codex");
+      await expect(panel.getByText("feature/search",{exact:true})).toHaveCount(0);
+      await expect(panel.getByText("codex/git-worktree-read",{exact:true})).toBeVisible();
+    }
+  }
+ });
+}

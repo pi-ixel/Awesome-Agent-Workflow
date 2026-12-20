@@ -12,6 +12,7 @@ export interface GitReviewReveal {
   readonly source:
     "changes" | "untracked" | "branches" | "history" | GitOperation;
   readonly revision: number;
+  readonly worktree?: string;
   readonly take?: () => boolean;
   readonly file?: string;
   readonly blame?: boolean;
@@ -21,7 +22,8 @@ export interface GitReviewReveal {
 }
 
 export function createGitReviewNavigation(
-  layout: Pick<WorkbenchLayout, "panels">,
+  layout: Pick<WorkbenchLayout, "panels"> &
+    Partial<Pick<WorkbenchLayout, "navigation">>,
 ) {
   const requests = createStore<Readonly<Record<string, GitReviewReveal>>>(
     () => ({}),
@@ -36,37 +38,43 @@ export function createGitReviewNavigation(
   });
   let sequence = 0;
   let disposed = false;
+  function reveal(
+    project: string,
+    data: Omit<GitReviewReveal, "revision" | "take">,
+  ) {
+    if (disposed) return;
+    const key = pathKey(project);
+    const revision = ++sequence;
+    // 导航被取消时不发布。领取后立即移出队列，挂载和严格模式均不能重放。
+    layout.panels.getState().openTab(
+      project,
+      { id: "git", kind: "git" },
+      () => !disposed && sequence === revision,
+      () => {
+        const request: GitReviewReveal = {
+          ...data,
+          revision,
+          take() {
+            if (disposed || requests.getState()[key] !== request) return false;
+            const next = { ...requests.getState() };
+            delete next[key];
+            requests.setState(next, true);
+            return true;
+          },
+        };
+        requests.setState({ [key]: request });
+      },
+    );
+  }
   const navigation: GitReviewNavigation = {
     open(project, source, file, blame, hash, intent, fileAction) {
-      if (disposed) return;
-      const key = pathKey(project);
-      const revision = ++sequence;
-      // 导航被取消时不发布。领取后立即移出队列，挂载和严格模式均不能重放。
-      layout.panels.getState().openTab(
-        project,
-        { id: "git", kind: "git" },
-        () => !disposed && sequence === revision,
-        () => {
-          const request: GitReviewReveal = {
-            source,
-            revision,
-            intent,
-            file,
-            blame,
-            hash,
-            fileAction,
-            take() {
-              if (disposed || requests.getState()[key] !== request)
-                return false;
-              const next = { ...requests.getState() };
-              delete next[key];
-              requests.setState(next, true);
-              return true;
-            },
-          };
-          requests.setState({ [key]: request });
-        },
-      );
+      reveal(project, { source, file, blame, hash, intent, fileAction });
+    },
+    openWorktree(worktree) {
+      reveal(layout.navigation?.getState().contextPath || worktree, {
+        source: "changes",
+        worktree,
+      });
     },
   };
   return {

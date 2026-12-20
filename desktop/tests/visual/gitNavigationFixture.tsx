@@ -85,6 +85,7 @@ function createWorkspace(): GitService {
     log: [{ command: "git remote", ms: 1, ok: true, detail: "origin" }],
     data: {
       ...snapshot,
+      upstream:"origin/main",
       changes: [
         ...[
           "src/plugins/git/ui/GitEntry.tsx",
@@ -119,7 +120,11 @@ function createWorkspace(): GitService {
       for (const listener of listeners) listener();
       return Promise.resolve();
     },
-    execute: async () => {
+    execute: async (action:{kind:string;remote?:string}) => {
+      const reply={token:"",head:"",remoteOid:""};
+      if(action.kind==="remotes")return {...reply,text:"origin\nmyfork",partialRemotes:["ssh://git@ssh.github.com:443/pi-ixel/Awesome-Agent-Workflow.git"]};
+      if(action.kind==="remoteAddress")return {...reply,text:"https://github.com/"+(action.remote==="origin"?"pi-ixel":"Hok1")+"/Awesome-Agent-Workflow.git"};
+      if(action.kind==="worktrees")return {...reply,text:["main","codex/git-worktree-read","feature/search","docs/quick-start"].map((name,i)=>"worktree "+(i?"D:/worktrees/"+name+"/Awesome-Agent-Workflow":project)+"\0branch refs/heads/"+name+"\0"+(i===2?"locked\0":"")+"\0").join("")};
       if (new URLSearchParams(location.search).has("pause-preview")) {
         await new Promise<void>((resolve) =>
           window.addEventListener("resume-preview", () => resolve(), {
@@ -249,7 +254,7 @@ export function GitNavigationFixture({
                     ? "worktree D:/main\0branch refs/heads/main\0\0"
                     : a.kind === "worktreeInfo"
                       ? "工作区干净 · 未设置上游 · 21 B"
-                      : a.kind === "worktreeAdd"
+                      : a.kind === "worktreeAdd" || a.kind === "worktreeTarget"
                         ? "D:/topic"
                         : "npm ci",
                 token: "preview",

@@ -221,7 +221,8 @@ export type GitAction =
   | { kind: "worktrees" }
   | { kind: "worktreeSetup"; path: string; script: string; token: string }
   | { kind: "worktreeInfo"; path: string; size: boolean }
-  | { kind: "worktreeAdd"; root: string; branch: string }
+  | { kind: "worktreeTarget"; root: string; branch: string }
+  | { kind: "worktreeAdd"; root: string; branch: string; start?: string }
   | { kind: "worktreeRemove"; path: string }
   | { kind: "integrate"; mode: GitProgress; target: string }
   | {
@@ -276,6 +277,7 @@ export type GitAction =
     };
 
 export interface GitReply {
+  partialRemotes?: readonly string[];
   treeProjects?: Readonly<Record<string, string>>;
   commands?: readonly {
     command: string;

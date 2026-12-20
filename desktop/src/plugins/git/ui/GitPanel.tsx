@@ -81,7 +81,9 @@ export function GitPanel({
   busy,
   notify,
   sessions,
+  viewChanges,
 }: {
+  viewChanges?: (path:string)=>void;
   sessions?: ProjectService["sessions"];
   assist?: GitAssist;
   busy?: (path: string) => boolean;
@@ -100,6 +102,7 @@ export function GitPanel({
   projectSelector?: ReactNode;
   annotations?: { project: string; editor: ProjectAnnotationEditor };
 }) {
+  const [treeVersion, refreshTrees] = useState(0);
   const [command, send] = useState<HistoryCommand>();
   const [localReveal] = useState(() => createGitRevealCursor());
   type Section =
@@ -122,9 +125,14 @@ export function GitPanel({
   const result = useProjectGit(project, git.query, watchActivity);
   const query = result.query;
   const root = result.data?.repoRoot;
-  const catalog = useRegisteredSnapshot(
+  const sessionCatalog = useRegisteredSnapshot(
     section === "trees" ? sessions?.catalog : undefined,
-    (state) => state?.sessionsByPath,
+    (state) => state,
+  );
+  const catalog = sessionCatalog?.sessionsByPath;
+  const archived = useRegisteredSnapshot(
+    section === "trees" ? sessions?.archive : undefined,
+    (state) => state?.archivedSessions,
   );
   const full = !!(
     root &&
@@ -202,6 +210,8 @@ export function GitPanel({
           result.data &&
           (root || !isRemoteProjectPath(project) || query.history) && (
             <GitActions
+              onTreeCreated={()=>refreshTrees(n=>n+1)}
+              openTree={sessions ? path=>void sessions.startNewSession(path) : undefined}
               assist={assist}
               section={full ? section : undefined}
               navigate={tab}
@@ -234,10 +244,19 @@ export function GitPanel({
           )}
         {full && section === "trees" ? (
           <WorktreePicker
-            key={project}
+            key={JSON.stringify([project,treeVersion])}
             embedded
             query={() => query}
             remote={isRemoteProjectPath(project)}
+            viewChanges={viewChanges ? path=>{tab("changes");viewChanges(path)} : undefined}
+            current={isRemoteProjectPath(project) ? project : root || project}
+            resume={sessions ? (path, id) => {
+              // 和项目树共用历史会话入口。指定通知归属会限制为只能聚焦仍在运行的会话。
+              void sessions.openSessionFromEntry(path, id)
+                .catch((e:unknown) => notify?.(String(e), true));
+            } : undefined}
+            archived={archived}
+            agentKey={sessionCatalog?.agentKey}
             sessions={catalog}
             busy={(path) =>
               !path ||

@@ -51,13 +51,16 @@ function KnownProjectRow({
   readonly onClose: () => void;
 }) {
   const projectService = useProject();
-  const query = useRegisteredSnapshot(
-    useProjectView()?.gitReview,
-    (state) => state?.query,
-  );
-  const sessions = useRegisteredSnapshot(
+  const review = useRegisteredSnapshot(useProjectView()?.gitReview, state=>state);
+  const query=review?.query;
+  const catalog = useRegisteredSnapshot(
     projectService?.sessions.catalog,
-    (state) => state?.sessionsByPath,
+    (state) => state,
+  );
+  const sessions = catalog?.sessionsByPath;
+  const archived = useRegisteredSnapshot(
+    projectService?.sessions.archive,
+    (state) => state?.archivedSessions,
   );
   const remote = isRemoteProjectPath(path);
   const displayName = useProjectName(path);
@@ -87,7 +90,14 @@ function KnownProjectRow({
       </NavigationRow>
       {query && (
         <WorktreePicker
+          viewChanges={review?.openWorktree ? tree => {
+            onClose();
+            review.openWorktree?.(tree);
+          } : undefined}
+          current={projectFolderPath(path)}
           remote={remote}
+          archived={archived}
+          agentKey={catalog?.agentKey}
           sessions={sessions}
           busy={(tree) =>
             !projectService ||

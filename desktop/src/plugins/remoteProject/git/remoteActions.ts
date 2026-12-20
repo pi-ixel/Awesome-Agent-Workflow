@@ -25,6 +25,7 @@ export async function remoteAction(a: GitAction, run: Run) {
       );
     case "worktrees":
       return reply(await run("git worktree list --porcelain -z", false, true));
+    case "worktreeTarget":
     case "worktreeAdd":
     case "fromCommit": {
       if (a.kind === "fromCommit" && a.mode !== "worktree") {
@@ -42,15 +43,16 @@ export async function remoteAction(a: GitAction, run: Run) {
           a.root.split("/").includes(".."))
       )
         throw new Error("请选择远端绝对目录");
+      const start = a.kind==="fromCommit"?ref(a.target):a.kind==="worktreeAdd" && a.start?ref(a.start):"HEAD";
       const path = await run(
         `set -e
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 key=$(printf %s "$common"|git hash-object --stdin)
 target=${a.root ? quote(a.root) : '"$HOME/.aaw/worktrees"'}/"$key"/${quote(name.replace(/[^a-zA-Z0-9_-]/g, "_"))}
 test ! -e "$target" && test ! -L "$target" || exit 1
-git worktree add -b ${ref(name)} "$target" ${a.kind === "fromCommit" ? ref(a.target) : "HEAD"} >&2
-git -C "$target" rev-parse --show-toplevel`,
-        true,
+${a.kind==="worktreeTarget"?'printf %s "$target"':`git worktree add -b ${ref(name)} "$target" ${start} >&2
+git -C "$target" rev-parse --show-toplevel`}`,
+        a.kind!=="worktreeTarget",
       );
       return reply(path);
     }
@@ -128,8 +130,20 @@ stamp="$idx:$(git hash-object --no-filters -- ${path})"
       ).split("\n");
       return reply(lines.join("\n"), lines.length ? token : "");
     }
-    case "remotes":
-      return reply(await run("git remote"));
+    case "remotes": {
+      const text = await run("git remote");
+      if (!text) return reply("");
+      const keys = new Set((await run("git config --name-only --null --list",false,true)).split("\0"));
+      const partialRemotes:string[]=[];
+      const names=text.split(/\r?\n/).filter(name=>{
+        const prefix="remote."+name+".";
+        if (keys.has(prefix+"url") || keys.has(prefix+"pushurl") ||
+          !(keys.has(prefix+"promisor") || keys.has(prefix+"partialclonefilter"))) return true;
+        partialRemotes.push(name.replace(/(https?:\/\/)[^/\s]+@/gi,"$1***@").replace(/[?#].*/,""));
+        return false;
+      });
+      return {...reply(names.join("\n")), partialRemotes};
+    }
     case "saveRemote":
       return write(
         "git remote " +

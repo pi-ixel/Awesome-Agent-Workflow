@@ -1,3 +1,4 @@
+import { sessionArchiveKey } from "../../../../src/plugins/project/service.ts";
 import { StrictMode } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
@@ -10,6 +11,7 @@ it("远端工作树使用注册后的项目打开，不传本地绝对路径", a
       treeProjects: { "/repo/topic": "//aaw-remote/linked/repo/topic" },
       text: "worktree /repo/topic\0branch refs/heads/topic\0\0",
     })
+    .mockResolvedValueOnce({text:"目录干净"})
     .mockResolvedValueOnce({ text: "//aaw-remote/linked/repo/topic" });
   const ui = render(
     <WorktreePicker
@@ -33,8 +35,10 @@ it("远端工作树使用注册后的项目打开，不传本地绝对路径", a
     />,
   );
   fireEvent.click(screen.getByRole("button",{name:"工作树"}));
-  const topic = await screen.findByText("topic · /repo/topic");
-  expect(screen.getByLabelText(/初始化脚本/)).toBeTruthy();
+  const topic = await screen.findByText("topic");
+  fireEvent.click(screen.getByLabelText("topic 更多操作"));
+  fireEvent.click(await screen.findByText("查看详情"));
+  await screen.findByText("目录干净");
   expect(screen.getByText(/当前主机/)).toBeTruthy();
   expect(screen.queryByText(/其他主机/)).toBeNull();
   fireEvent.click(topic);
@@ -67,7 +71,7 @@ it("只在选择工作树后打开会话，路径可含空格", async () => {
   );
   expect(execute).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "工作树" }));
-  const row = await screen.findByText(/topic · D:/);
+  const row = await screen.findByText("topic");
   expect(open).not.toHaveBeenCalled();
   fireEvent.click(row);
   expect(open).toHaveBeenCalledWith("D:/my tree");
@@ -77,7 +81,7 @@ it("新建独立工作树后进入新目录，未授权时不执行初始化脚�
   const open = vi.fn();
   const execute = vi.fn((a: { kind: string }) =>
     Promise.resolve({
-      text: a.kind === "worktreeAdd" ? "D:/trees/feature" : "",
+      text: ["worktreeTarget","worktreeAdd"].includes(a.kind) ? "D:/trees/feature" : "",
       head: "",
       token: "",
       remoteOid: "",
@@ -96,13 +100,17 @@ it("新建独立工作树后进入新目录，未授权时不执行初始化脚�
     />,
   );
   fireEvent.click(screen.getAllByRole("button", { name: "工作树" }).at(-1)!);
+  await waitFor(()=>expect(screen.getByRole("button",{name:"创建工作树"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"创建工作树"}));
   fireEvent.change(await screen.findByLabelText("新分支"), {
     target: { value: "feature" },
   });
-  fireEvent.click(screen.getByText("创建并打开"));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"创建并打开"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"创建并打开"}));
   await vi.waitFor(() => expect(open).toHaveBeenCalledWith("D:/trees/feature"));
   expect(execute.mock.calls.map(([a]) => a.kind)).toEqual([
     "worktrees",
+    "worktreeTarget",
     "worktreeAdd",
   ]);
 });
@@ -128,7 +136,7 @@ it("从新会话直接打开工作树并读取分支", async () => {
   render(<WorktreePicker query={() => view} open={vi.fn()} />);
   fireEvent.click(screen.getAllByRole("button", { name: "工作树" }).at(-1)!);
   expect(screen.queryByText("信任此项目并查看工作树")).toBeNull();
-  expect(await screen.findByText(/main · D:/)).toBeVisible();
+  expect(await screen.findByText("main")).toBeVisible();
 });
 it("管理关联会话并按需统计大小，确认时复查活动", async () => {
   let busy = false;
@@ -163,11 +171,17 @@ it("管理关联会话并按需统计大小，确认时复查活动", async () =
     />,
   );
   fireEvent.click(screen.getByRole("button",{name:"工作树"}));
-  await screen.findByText(/编译任务/);
+  await screen.findByText("topic");
+  expect(screen.queryByText(/编译任务/)).toBeNull();
   expect(execute).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getAllByText("统计大小")[1]!);
+  fireEvent.click(screen.getByLabelText("topic 更多操作"));
+  fireEvent.click(await screen.findByText("查看详情"));
+  await screen.findByText("工作区干净");
+  expect(screen.getByText(/编译任务/)).toBeVisible();
+  fireEvent.click(screen.getByText("统计大小"));
   await screen.findByText(/21 B/);
-  fireEvent.click(screen.getByText("移除工作树"));
+  fireEvent.click(screen.getByLabelText("topic 更多操作"));
+  fireEvent.click(await screen.findByText("移除工作树"));
   busy = true;
   fireEvent.click(screen.getByText("确认移除"));
   await screen.findByText(/运行中/);
@@ -204,7 +218,7 @@ it("创建工作树后展示脚本内容，必须本次授权才能执行并打�
   const execute = vi.fn((a: { kind: string; token?: string }) =>
     Promise.resolve({
       text:
-        a.kind === "worktreeAdd"
+        ["worktreeTarget","worktreeAdd"].includes(a.kind)
           ? "D:/topic"
           : a.kind === "worktreeSetup"
             ? "npm ci"
@@ -224,10 +238,13 @@ it("创建工作树后展示脚本内容，必须本次授权才能执行并打�
   });
   render(<WorktreePicker query={query} open={open} />);
   fireEvent.click(screen.getByRole("button",{name:"工作树"}));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"创建工作树"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"创建工作树"}));
   fireEvent.change(await screen.findByLabelText("新分支"), {
     target: { value: "topic" },
   });
-  fireEvent.click(screen.getByText("创建并打开"));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"创建并打开"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"创建并打开"}));
   await screen.findByText("npm ci");
   expect(open).not.toHaveBeenCalled();
   expect(execute.mock.calls.at(-1)?.[0].token).toBe("");
@@ -258,4 +275,27 @@ it("开发模式嵌入工作树只发起一次读取，刷新后允许再次读�
   await screen.findByText("D:/topic");
   expect(execute).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("当前工作树优先，继续该目录最近的未归档会话，搜索和打开不额外读取状态", async()=>{
+ const execute=vi.fn().mockResolvedValue({text:"worktree D:/main\0branch refs/heads/main\0\0worktree D:/topic\0branch refs/heads/fix/login\0\0worktree D:/temp\0branch refs/heads/new\0\0"});
+ const viewChanges=vi.fn(), resume=vi.fn(), open=vi.fn();
+ render(<WorktreePicker embedded archived={new Set([sessionArchiveKey("D:/topic","archived","agent")])} agentKey="agent" current="D:/topic" query={()=>({execute,refresh:async()=>{},getSnapshot:()=>({loading:false}),subscribe:()=>()=>{},invalidate:()=>{}})} open={open} resume={resume} viewChanges={viewChanges} sessions={{"D:/topic":[
+ {id:"old",title:"上一次",updatedAt:"2025-01-02"},
+ {id:"new",title:"新会话",updatedAt:"2026-01-02"},
+ {id:"archived",title:"已归档",updatedAt:"2026-01-03"},
+ ]}}/>);
+ const current=await screen.findByText("fix/login");
+ expect(current.compareDocumentPosition(screen.getByText("main")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ fireEvent.click(screen.getByText("继续会话"));
+ expect(resume).toHaveBeenCalledWith("D:/topic","new");
+ fireEvent.change(screen.getByLabelText("搜索分支或目录"),{target:{value:"D:/temp"}});
+ expect(screen.queryByText("main")).toBeNull();
+ fireEvent.click(screen.getByLabelText("new 更多操作"));
+ fireEvent.click(await screen.findByText("查看 Git 变更"));
+ expect(viewChanges).toHaveBeenCalledWith("D:/temp");
+ expect(open).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:/new.*新建会话/}));
+ expect(open).toHaveBeenCalledWith("D:/temp");
+ expect(execute).toHaveBeenCalledTimes(1);
 });

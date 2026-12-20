@@ -48,6 +48,7 @@ export interface GitReviewNavigation {
  readonly cloneRepository?:CloneRepository;
  readonly cloneLocations?:CloneLocations;
   readonly query?: (project:string)=>ProjectGitQuery;
+  readonly openWorktree?: (path:string)=>void;
   readonly open: (project: string, source: "changes" | "untracked" | "branches" | "history" | GitOperation, file?:string,blame?:boolean,hash?:string,intent?:BranchIntent,fileAction?:"head"|"branch"|"commit"|"discard") => void;
   readonly annotationView?: (
     annotation: DocumentAnnotation,

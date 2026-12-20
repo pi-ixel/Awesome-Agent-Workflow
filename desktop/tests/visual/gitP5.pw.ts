@@ -64,11 +64,15 @@ for (const theme of ["暖白", "暗夜"])
     await panel
       .getByRole("button", { name: "工作树", exact: true })
       .click({ timeout: 4000 });
+    await panel.getByLabel("main 更多操作").click();
+    await page.getByRole("menuitem",{name:"查看详情"}).click();
     await panel.getByText("统计大小").click();
     await expect(panel.getByText(/21 B/)).toBeVisible();
-    await panel.getByLabel("新分支").fill("topic");
-    await panel.getByText("创建并打开").click();
-    await expect(panel.getByText("授权执行一次")).toBeVisible();
+    await panel.getByText("创建工作树").click();
+    await page.getByLabel("新分支").fill("topic");
+    await page.getByText("创建并打开").click();
+    await expect(page.getByText("授权执行一次")).toBeVisible();
+    await page.keyboard.press("Escape");
 
     await panel.getByLabel("仓库地址").fill("https://example.org/repo.git");
     await panel.getByText("选择父目录").click();
