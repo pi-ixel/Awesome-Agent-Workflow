@@ -18,6 +18,8 @@ export function parseToolKind(value: unknown): ToolKind | undefined {
 
 /** 常见内置工具名。仅供明确采用这套名称的适配器补齐缺失类别。 */
 export const builtinToolKinds: ReadonlyMap<string, ToolKind> = new Map([
+  ["PowerShell", "execute"],
+  ["WebSearch", "fetch"],
   ["Bash", "execute"],
   ["Read", "read"],
   ["Glob", "search"],

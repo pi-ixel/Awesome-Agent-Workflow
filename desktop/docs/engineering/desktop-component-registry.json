@@ -770,6 +770,12 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/WorkIcon.tsx": {
+    "definitions": {
+      "图标与内容标识": ["WorkIcon"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/documentView.ts": {
     "definitions": {
       "布局与操纵": ["ConversationDocumentContext"]
@@ -794,6 +800,12 @@
     },
     "targets": []
   },
+  "plugins/project/conversation/ui/workMotion.ts": {
+    "definitions": {
+      "图标与内容标识": ["liveWorkContext"]
+    },
+    "targets": []
+  },
   "plugins/project/conversation/ui/workSummary.ts": {
     "definitions": {},
     "targets": [
@@ -801,9 +813,10 @@
       "execute → shared/ui/icons.tsx#SquareTerminalIcon",
       "fetch → shared/ui/icons.tsx#GlobeIcon",
       "other → shared/ui/icons.tsx#WrenchIcon",
-      "read → shared/ui/icons.tsx#SearchIcon",
+      "read → shared/ui/icons.tsx#FileReadIcon",
       "search → shared/ui/icons.tsx#SearchIcon",
       "subagent → shared/ui/icons.tsx#BotIcon",
+      "task → shared/ui/icons.tsx#TaskListIcon",
       "thought → shared/ui/icons.tsx#BrainIcon"
     ]
   },
@@ -2510,6 +2523,7 @@
         "EllipsisIcon",
         "FileDiffIcon",
         "FileIcon",
+        "FileReadIcon",
         "FileTreeIcon",
         "FitIcon",
         "FolderGlyph",
@@ -2558,6 +2572,7 @@
         "StarFilledIcon",
         "StarOutlineIcon",
         "StethoscopeIcon",
+        "TaskListIcon",
         "TerminalIcon",
         "ToolboxIcon",
         "TrashIcon",

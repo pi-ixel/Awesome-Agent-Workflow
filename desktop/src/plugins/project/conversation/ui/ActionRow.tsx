@@ -1,26 +1,31 @@
+import { WorkIcon } from "./WorkIcon.tsx";
 import { useContext } from "react";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import type { ToolCallItem } from "../types.ts";
 import { action, leaf, FileLabels } from "./toolAction.ts";
-import { workIcons, toolIconKey } from "./workSummary.ts";
+import { toolIconKey } from "./workSummary.ts";
 import { FilePathButton } from "../../ui/FilePathButton.tsx";
 
 export function ActionRow({
   item,
   expanded,
   toggle,
+  suppressMotion = false,
+  streamingThought = false,
   shimmer = false,
 }: {
   item: ToolCallItem | string;
   expanded: boolean;
   toggle: () => void;
+  suppressMotion?: boolean;
+  streamingThought?: boolean;
   shimmer?: boolean;
 }) {
   const info = typeof item === "string" ? undefined : action(item);
   const title = typeof item === "string" ? item : action(item).title;
-  const Icon =
-    workIcons[typeof item === "string" ? "thought" : toolIconKey(item)];
+  const iconKey = typeof item === "string" ? "thought" : toolIconKey(item);
+
   const labels = useContext(FileLabels);
   const path = info?.path;
   const label = path ? (labels.get(path) ?? leaf(path)) : "";
@@ -40,7 +45,17 @@ export function ActionRow({
         .join(" ")}
       className={`${path ? "" : "turn-process-row"} flex min-w-0 items-center gap-2 text-left text-ui-base ${path ? "flex-none! pr-2" : "w-full"}`}
     >
-      <Icon className="ui-icon-16 shrink-0" />
+      <WorkIcon
+        name={iconKey}
+        active={
+          !suppressMotion &&
+          (typeof item === "string"
+            ? streamingThought
+            : item.status === "in_progress" &&
+              !item.cancelled &&
+              (!item.subagent?.phase || item.subagent.phase === "running"))
+        }
+      />
       <span
         data-hint={title}
         className={`min-w-0 truncate ${shimmer ? "turn-status-shimmer" : ""}`}

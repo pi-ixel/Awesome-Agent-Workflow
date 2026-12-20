@@ -1742,3 +1742,28 @@ html.theme-warm {
 [data-selection-sliding] {
   background-color: transparent !important;
 }
+
+@keyframes work-icon-strip {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-work-playing] {
+    contain: strict;
+    isolation: isolate;
+  }
+  [data-work-playing] > svg {
+    opacity: 0;
+  }
+  [data-work-playing]::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 10000%;
+    background: currentColor;
+    mask: var(--work-sheet) 0 0 / 100% 100% no-repeat;
+    transform: translate3d(0, 0, 0);
+    animation: work-icon-strip 1.666667s steps(100, end) infinite;
+  }
+}

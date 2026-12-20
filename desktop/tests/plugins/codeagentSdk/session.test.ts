@@ -250,6 +250,30 @@ describe("CodeAgent SDK 会话", () => {
     await f.session.closeSession();
   });
 
+  it("SDK 为 PowerShell 和网页搜索提供结构化类别", async () => {
+    const f = await ready();
+    const result = f.session.prompt("工具");
+    await f.sent();
+    f.busy();
+    for (const tool of ["powershell", "websearch"])
+      f.emit("message.part.updated", {
+        part: {
+          id: tool,
+          messageID: "m",
+          type: "tool",
+          callID: tool,
+          tool,
+          state: { status: "completed", input: {}, output: "ok" },
+        },
+      });
+    f.idle();
+    await result;
+    expect(f.events.filter((e) => e.type === "tool_call")).toMatchObject([
+      { kind: "execute" },
+      { kind: "fetch" },
+    ]);
+    await f.session.closeSession();
+  });
   it("同一工具的运行与结果更新复用调用标识，重放完整结果不重复展示", async () => {
     const f = await ready();
     const result = f.session.prompt("读取");
