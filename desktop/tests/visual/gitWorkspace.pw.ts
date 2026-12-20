@@ -161,6 +161,90 @@ for (const warm of [true, false])
     });
   }
 
+test("Git 页签共用一条随宽度滑动的墨色选中条，快速切换不中断位置", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
+  const panel = page.getByLabel("工作区示例");
+  const tabs = panel.getByRole("group", { name: "Git 工作区" });
+  const marker = tabs.locator("[data-selection-marker]");
+  await expect(marker).toBeVisible();
+  const positionError = () =>
+    marker.evaluate((line) => {
+      const selected = line.parentElement!.querySelector(
+        '[aria-pressed="true"]',
+      )!;
+      const a = selected.getBoundingClientRect();
+      const b = line.getBoundingClientRect();
+      return Math.max(
+        Math.abs(a.left - b.left),
+        Math.abs(a.width - b.width),
+        Math.abs(a.bottom - b.bottom),
+      );
+    });
+  await expect.poll(positionError).toBeLessThan(1);
+  const motion = await marker.evaluate(async (line) => {
+    const group = line.parentElement!;
+    const buttons = group.querySelectorAll("button");
+    const initial = line.getBoundingClientRect();
+    const target = buttons[1]!;
+    target.click();
+    await Promise.resolve();
+    const animation = line.getAnimations()[0]!;
+    animation.pause();
+    animation.currentTime = 70;
+    const mid = line.getBoundingClientRect();
+    const end = target.getBoundingClientRect();
+    buttons[4]!.click();
+    await Promise.resolve();
+    const next = line.getAnimations()[0]!;
+    next.pause();
+    next.currentTime = 0;
+    const restart = line.getBoundingClientRect();
+    next.finish();
+    return {
+      duration: animation.effect!.getTiming().duration,
+      moved: initial.left < mid.left && mid.left < end.left,
+      stretched: initial.width < mid.width && mid.width < end.width,
+      jump: Math.max(
+        Math.abs(restart.left - mid.left),
+        Math.abs(restart.width - mid.width),
+      ),
+    };
+  });
+  expect(motion.duration).toBe(140);
+  expect(motion.moved && motion.stretched).toBe(true);
+  expect(motion.jump).toBeLessThan(1);
+  await expect.poll(positionError).toBeLessThan(1);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await panel.evaluate((el) => {
+    el.style.width = "320px";
+  });
+  for (const warm of [true, false]) {
+    await page.evaluate((warm) => {
+      document.documentElement.classList.toggle("theme-warm", warm);
+      document.documentElement.style.setProperty(
+        "--ui-font-size",
+        warm ? "14px" : "18px",
+      );
+    }, warm);
+    await expect.poll(positionError).toBeLessThan(1);
+    await expect(marker).toHaveCSS(
+      "border-bottom-color",
+      warm ? "rgb(38, 38, 38)" : "rgb(212, 212, 212)",
+    );
+    for (const name of ["变更", "提交历史", "分支", "搁置", "工作树", "远程"]) {
+      const tab = tabs.getByRole("button", { name, exact: true });
+      await tab.click();
+      await expect(tab).toHaveAttribute("aria-pressed", "true");
+      expect(await marker.evaluate((el) => el.getAnimations().length)).toBe(0);
+      expect(await positionError()).toBeLessThan(1);
+    }
+  }
+});
+
 test("Git 六页签的操作日志固定在底栏，长内容独立滚动", async ({ page }) => {
   await page.goto("/tests/visual/uiScaleFixture.html?git-navigation&workspace");
   const panel = page.getByLabel("工作区示例");

@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
 import { WorktreePicker } from "../../../../src/plugins/project/ui/WorktreePicker.tsx";
@@ -233,4 +234,28 @@ it("创建工作树后展示脚本内容，必须本次授权才能执行并打�
   fireEvent.click(screen.getByText("授权执行一次"));
   await vi.waitFor(() => expect(open).toHaveBeenCalledWith("D:/topic"));
   expect(execute.mock.calls.at(-1)?.[0].token).toBe("approved");
+});
+
+it("开发模式嵌入工作树只发起一次读取，刷新后允许再次读取", async () => {
+  const execute = vi.fn()
+    .mockResolvedValueOnce({ text: "worktree D:/repo\0branch refs/heads/main\0\0" })
+    .mockResolvedValueOnce({ text: "worktree D:/topic\0branch refs/heads/topic\0\0" });
+  const view = {
+    execute,
+    refresh: async () => {},
+    getSnapshot: () => ({ loading: false }),
+    subscribe: () => () => {},
+    invalidate: () => {},
+  };
+  render(
+    <StrictMode>
+      <WorktreePicker embedded query={() => view} open={vi.fn()} />
+    </StrictMode>,
+  );
+  await waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+  await screen.findByText("D:/repo");
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  await screen.findByText("D:/topic");
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
 });

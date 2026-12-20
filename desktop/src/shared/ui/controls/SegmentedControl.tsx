@@ -32,7 +32,8 @@ export function SegmentedControl<T extends string | number>({
   readonly warnValue?: T;
   readonly tabs?: boolean;
   readonly fullWidth?: boolean;
-  readonly appearance?: "default" | "quiet" | "underline" | "inset";
+  readonly appearance?:
+    "default" | "quiet" | "underline" | "sliding-underline" | "inset";
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -45,7 +46,44 @@ export function SegmentedControl<T extends string | number>({
   const selectedIndex = options.findIndex((option) => option.value === value);
   const isWarnSelected = selectedIndex >= 0 && value === warnValue;
   const inset = appearance === "inset";
-  const isUnderline = appearance === "underline";
+  const movingLine = appearance === "sliding-underline";
+  const isUnderline = appearance === "underline" || movingLine;
+  const markerRef = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const marker = markerRef.current;
+    const active = buttonRefs.current[selectedIndex];
+    if (!movingLine || !marker || !active) return;
+
+    const place = (animate: boolean) => {
+      if (!active.offsetWidth) return;
+      const target = `translateX(${active.offsetLeft}px) scaleX(${active.offsetWidth})`;
+      if (marker.style.transform === target) return;
+      // 与 PPTX 功能区一致，连续切换时从当前画面接续，避免跳到上一次终点。
+      const before =
+        marker.style.transform && getComputedStyle(marker).transform;
+      for (const animation of marker.getAnimations?.() ?? [])
+        animation.cancel();
+      marker.style.transform = target;
+      if (
+        animate &&
+        before &&
+        !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      ) {
+        marker.animate?.([{ transform: before }, { transform: target }], {
+          duration: 140,
+          easing: "cubic-bezier(.2,.75,.25,1)",
+        });
+      }
+    };
+    place(true);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => place(false));
+    for (const button of buttonRefs.current) {
+      if (button) observer.observe(button);
+    }
+    return () => observer.disconnect();
+  }, [movingLine, selectedIndex, options.length]);
 
   useLayoutEffect(() => {
     if (isUnderline) return;
@@ -102,7 +140,7 @@ export function SegmentedControl<T extends string | number>({
       ref={containerRef}
       role={tabs ? "tablist" : "group"}
       aria-label={groupLabel}
-      className={`relative inline-flex ${fullWidth ? "w-full" : ""} max-w-full flex-wrap ${
+      className={`relative inline-flex ${fullWidth ? "w-full" : ""} ${movingLine ? "flex-nowrap" : "max-w-full flex-wrap"} ${
         isUnderline
           ? "gap-5"
           : inset
@@ -110,6 +148,14 @@ export function SegmentedControl<T extends string | number>({
             : `gap-0.5 rounded-pill p-0.5 ${appearance === "quiet" ? "bg-transparent" : "bg-base ring-1 ring-inset ring-line"}`
       }`}
     >
+      {movingLine && selectedIndex >= 0 && (
+        <span
+          ref={markerRef}
+          aria-hidden="true"
+          data-selection-marker=""
+          className="pointer-events-none absolute bottom-0 left-0 w-px origin-left border-b-2 border-ink"
+        />
+      )}
       {!isUnderline && sliding && (
         <span
           aria-hidden={true}
@@ -175,7 +221,7 @@ export function SegmentedControl<T extends string | number>({
             }
             className={`relative z-10 inline-flex ${fullWidth ? "flex-1 justify-center" : ""} shrink-0 items-center transition-colors ${keyboardFocusClass} ${
               isUnderline
-                ? `-mb-px min-h-10 border-b-2 px-1 text-ui-base ${selected ? "border-accent-ink font-semibold text-ink" : "border-transparent text-ink-mute hover:text-ink"}`
+                ? `min-h-10 px-1 text-ui-base ${movingLine ? "" : `-mb-px border-b-2 ${selected ? "border-accent-ink" : "border-transparent"}`} ${selected ? "font-semibold text-ink" : "text-ink-mute hover:text-ink"}`
                 : `${inset ? "min-h-[25px] rounded-control px-3.5 text-ui-sm" : "min-h-6 rounded-pill px-3 text-ui-caption"} border leading-none ${
                     selected && option.value === warnValue
                       ? showStaticSurface

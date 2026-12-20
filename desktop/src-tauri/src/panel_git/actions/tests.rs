@@ -29,6 +29,48 @@ async fn act(dir: &Path, action: Action) -> Result<Reply, String> {
     panel_git_action(dir.to_string_lossy().into(), action).await
 }
 #[tokio::test]
+async fn panel_lists_survive_a_busy_repo_while_concurrent_writes_are_rejected() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    run(
+        p,
+        &["remote", "add", "origin", "https://example.org/repo.git"],
+    )
+    .await
+    .unwrap();
+    let _guard = lock(p, false).await.unwrap();
+    let (first, second, remotes, stashes) = tokio::join!(
+        act(p, Worktrees),
+        act(p, Worktrees),
+        act(p, Remotes),
+        act(p, Stashes)
+    );
+    assert!(first.unwrap().text.contains("branch refs/heads/main"));
+    assert!(second.unwrap().text.contains("branch refs/heads/main"));
+    assert_eq!(remotes.unwrap().text.trim(), "origin");
+    let address = RemoteAddress {
+        remote: "origin".into(),
+        push: false,
+        step: "list".into(),
+        url: String::new(),
+    };
+    assert_eq!(
+        act(p, address).await.unwrap().text,
+        "https://example.org/repo.git"
+    );
+    let info = WorktreeInfo {
+        path: p.to_string_lossy().into_owned(),
+        size: false,
+    };
+    assert!(act(p, info).await.unwrap().text.contains("工作区干净"));
+    assert!(stashes.unwrap().text.is_empty());
+    assert!(matches!(
+        act(p, Create { branch: "must-not-run".into() }).await,
+        Err(message) if message.contains("另一项 Git 操作")
+    ));
+}
+
+#[tokio::test]
 async fn repeated_previews_do_not_write_the_watched_index_or_object_store() {
     let tmp = repo().await;
     let p = tmp.path();

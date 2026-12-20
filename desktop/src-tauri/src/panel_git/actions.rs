@@ -505,8 +505,15 @@ async fn execute_action(project: String, action: Action) -> Result<Reply, String
         return Ok(reply("已初始化 Git 仓库"));
     }
     let (root, prefix) = resolve(&project).await?.ok_or("当前项目不是 Git 仓库")?;
-    let _guard = lock(&root, matches!(&action, Action::Preview { .. })).await?;
     use Action::*;
+    // Panel metadata is a snapshot, not a mutation or a commit preflight.
+    // Automatic reads from one view must not take the shared repository write lock.
+    let _guard = match &action {
+        Worktrees | WorktreeInfo { .. } | Stashes | Remotes => None,
+        RemoteAddress { step, .. } if step == "list" => None,
+        Preview { .. } => Some(lock(&root, true).await?),
+        _ => Some(lock(&root, false).await?),
+    };
     let mut start = String::from("HEAD");
     let action = if let FromCommit {
         mode,
