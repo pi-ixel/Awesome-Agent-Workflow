@@ -486,7 +486,9 @@ async fn trace_line_to_change() {
     let detail = panel_git_inspect(project.clone(), Inspect::Detail { hash: hash.clone() })
         .await
         .unwrap();
-    assert!(detail.contains("a.txt"));
+    assert!(detail.starts_with(&format!("{hash}\0{old}\0")));
+    assert!(detail.contains(" M\0a.txt\0"));
+    assert!(detail.contains("\ta.txt\0"));
     let patch = panel_git_inspect(
         project,
         Inspect::Compare {

@@ -89,7 +89,7 @@ export function remoteReads(
     inspect(project, q) {
       const cmd =
         q.kind === "detail"
-          ? "show --no-ext-diff --no-textconv --format=%B --name-only --first-parent --no-renames " +
+          ? "show --no-ext-diff --no-textconv --no-color --format=%H%x00%P%x00%an%x00%ct%x00%s%x00%b --raw --numstat -z --first-parent --no-renames " +
             oid(q.hash) +
             " --"
           : q.kind === "blame"

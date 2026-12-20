@@ -349,7 +349,7 @@
     "targets": []
   },
   "plugins/git/ui/GitHistory.tsx": {
-    "definitions": { "内容与专用绘制": ["GitHistory"] },
+    "definitions": { "内容与专用绘制": ["GitHistory", "CommitSummary"] },
     "targets": []
   },
   "plugins/git/ui/GitLineStats.tsx": {
