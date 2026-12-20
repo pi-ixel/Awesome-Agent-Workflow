@@ -163,7 +163,7 @@ export function GitPanel({
             {query.branches && (
               <SegmentedControl
                 groupLabel="Git 工作区"
-                appearance="underline"
+                appearance="sliding-underline"
                 value={section}
                 onChange={tab}
                 options={[
