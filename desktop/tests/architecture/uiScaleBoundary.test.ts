@@ -5,7 +5,7 @@ import postcss from "postcss";
 import { expect, it } from "vitest";
 
 const rawSvg = new Map([
-  ["plugins/git/ui/GitHistory.tsx", "0 0 ${x(node.width)} 40"],
+  ["plugins/git/ui/GitHistory.tsx", "0 0 ${graphSize} ${size}"],
   ["shared/ui/UiIcon.tsx", "ui-icon"],
   ["plugins/diagnostics/ui/ResourceReport.tsx", "0 0 600 160"],
   ["plugins/diagnostics/ui/perf/MemoryChart.tsx", "0 0 ${WIDTH} ${HEIGHT}"],

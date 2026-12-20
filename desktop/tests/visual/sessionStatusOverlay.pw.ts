@@ -849,17 +849,20 @@ test("Git 历史从悬浮菜单打开，绘制合并节点并滚动至第 201 �
  const list=page.getByLabel("提交记录列表");
  await expect(list.getByLabel("合并提交")).toBeVisible();
  await list.getByText("提交记录 201",{exact:true}).click();
- await expect(page.getByLabel("提交详情")).toContainText("README.md");
+ await expect(page.getByLabel("提交详情", { exact: true })).toContainText("README.md");
  expect(await list.getByRole("button").count()).toBeLessThan(100);
  await list.evaluate(el=>el.scrollTop=el.scrollHeight);
  await expect(list.getByText("提交记录 1",{exact:true})).toBeAttached();
 });
 
-test("Git 历史三栏与窄屏布局，右键提交菜单",async({page})=>{
+test("Git 历史右栏在分支与详情之间切换，保留窄屏与右键菜单",async({page})=>{
  await page.setViewportSize({width:1260,height:720});
  await page.goto("/tests/visual/sessionStatusOverlayFixture.html?git=clean&history&history-wide");
  const rail=page.getByLabel("历史分支导航");
+ await expect(rail).toBeHidden();
+ await page.getByLabel("筛选分支").click();
  await expect(rail).toBeVisible({timeout:2000});
+ await expect(page.getByLabel("调整历史分支栏")).toBeAttached();
  expect((await rail.boundingBox())!.x).toBeGreaterThan((await page.getByLabel("提交记录列表").boundingBox())!.x);
  await page.getByText("提交记录 201",{exact:true}).click({button:"right"});
  await expect(page.getByText("复制 Hash")).toBeVisible();
@@ -868,17 +871,21 @@ test("Git 历史三栏与窄屏布局，右键提交菜单",async({page})=>{
  await expect(page.getByText("复制 Hash")).toBeVisible();
  await page.keyboard.press("Escape");
  const list=page.getByLabel("提交记录列表");
- const detail=page.getByLabel("提交详情");
+ const detail=page.getByLabel("提交详情", { exact: true });
  for(const dark of [false,true])for(const glass of [false,true]){
  await page.evaluate(({dark,glass})=>{
  document.documentElement.classList.toggle("theme-warm",!dark);
  document.documentElement.classList.toggle("theme-glass",glass);
  },{dark,glass});
- await expect(rail).toBeVisible();
+ await expect(rail).toBeHidden();
+ await expect(detail).toBeVisible();
  expect((await detail.boundingBox())!.x).toBeGreaterThan((await list.boundingBox())!.x);
- await expect(page.getByLabel("调整历史分支栏")).toBeAttached();
+ await expect(page.getByLabel("调整历史详情栏")).toBeAttached();
  await page.setViewportSize({width:420,height:700});
  await expect(rail).toBeHidden();
+ await expect(page.getByLabel("调整历史分支栏")).toHaveCount(0);
+ await expect(page.getByLabel("调整历史详情栏")).toHaveCount(0);
+ await expect(detail).toBeVisible();
  await expect(list).toBeVisible();
  expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(420);
  await page.setViewportSize({width:1260,height:720});

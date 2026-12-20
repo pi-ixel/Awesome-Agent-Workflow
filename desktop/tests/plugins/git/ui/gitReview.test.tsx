@@ -364,6 +364,7 @@ it("历史按文件过滤后能逐行追溯并比较两条提交", async () => {
   await user.click(screen.getByText("逐行追溯"));
   await user.click(await screen.findByText(/hello/));
   expect(inspect).toHaveBeenCalledWith("D:/repo", { kind: "detail", hash: b });
+  await user.click(screen.getByRole("button", { name: "提交操作" }));
   await user.click(screen.getByText("设为比较起点"));
   await user.click(screen.getByText("修改文档"));
   await user.click(screen.getByText("比较到此提交"));
@@ -1029,4 +1030,64 @@ it("切换页签不会丢弃或重复执行同一选择的在途预览", async (
   await user.click(screen.getByText("变更", { exact: true }));
   expect(screen.getByRole("button", { name: "提交" })).toBeEnabled();
   expect(action).toHaveBeenCalledOnce();
+});
+
+it("历史把分支和标签分开显示，按真实文件状态展示统计，详情支持切换与关闭", async () => {
+  const hash = "a".repeat(40),
+    parent = "b".repeat(40);
+  const user = userEvent.setup();
+  vi.spyOn(panelService, "gitHistory").mockResolvedValue({
+    rows: [
+      {
+        hash,
+        parents: [parent],
+        author: "林晓",
+        subject: "修复图形",
+        time: 1700000000,
+        refs: "HEAD -> main, origin/main, origin/HEAD, tag: v2",
+      },
+    ],
+    more: false,
+  });
+  vi.spyOn(panelService, "gitInspect").mockResolvedValue(
+    [
+      hash,
+      parent,
+      "林晓",
+      "1700000000",
+      "修复图形",
+      "保留说明\n\n第二段\n",
+      "\n:100644 100644 111 222 M",
+      "项目/a\tb.ts",
+      ":000000 100644 000 123 A",
+      "logo.png",
+      "14\t6\t项目/a\tb.ts",
+      "-\t-\tlogo.png",
+      "",
+    ].join("\0"),
+  );
+  render(
+    <GitPanel
+      project="D:/repo"
+      git={fixture.git}
+      revealRequest={{ source: "history", revision: 1 }}
+    />,
+  );
+  const list = await screen.findByLabelText("提交记录列表");
+  await user.click(await within(list).findByText("修复图形"));
+  expect(within(list).getByText("main")).toBeVisible();
+  expect(within(list).getByText("v2")).toBeVisible();
+  expect(list).not.toHaveTextContent("HEAD ->");
+  const panel = within(screen.getByLabelText("提交详情"));
+  expect(await panel.findByText("变更文件")).toBeVisible();
+  expect(panel.getByText("a b.ts").closest("li")).toHaveTextContent(
+    "M项目/a b.ts+14−6",
+  );
+  expect(panel.getByText("logo.png").closest("li")).toHaveTextContent(
+    "Alogo.png二进制",
+  );
+  expect(panel.getByText("bbbbbbb")).toBeVisible();
+  expect(panel.getByText(/第二段/)).toBeVisible();
+  await user.click(panel.getByRole("button", { name: "关闭提交详情" }));
+  expect(screen.queryByLabelText("提交详情")).toBeNull();
 });

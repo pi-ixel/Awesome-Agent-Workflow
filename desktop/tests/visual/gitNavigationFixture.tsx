@@ -1,3 +1,4 @@
+import { historyDesign } from "./gitHistoryData.ts";
 import { GitActions } from "../../src/plugins/git/ui/GitActions.tsx";
 import { GitEntry } from "../../src/plugins/git/ui/GitEntry.tsx";
 import { useState } from "react";
@@ -100,6 +101,7 @@ function createWorkspace(): GitService {
   let nextDiff: Promise<void> | undefined;
   const workspace = {
     ...sshQuery,
+    ...(new URLSearchParams(location.search).has("history-design") ? historyDesign : {}),
     getSnapshot: () => sample,
     subscribe(listener: () => void) {
       listeners.add(listener);
