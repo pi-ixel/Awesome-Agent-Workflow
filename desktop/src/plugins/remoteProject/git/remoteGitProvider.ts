@@ -116,7 +116,9 @@ export function createRemoteGitProvider(
         };
       }
       const previous = pending.get(id);
-      if (previous)
+      const readOnly = ["remotes","worktreeInfo","worktreeTarget","worktrees","stashes"].includes(action.kind) ||
+        (action.kind === "remoteAddress" && action.step === "list");
+      if (previous && !readOnly)
         throw new Error(
           previous.unknown
             ? "上次操作结果未知，请先刷新核对"
@@ -127,7 +129,7 @@ export function createRemoteGitProvider(
         workspace: record.workspacePath,
         targetBranch: action.kind === "switch" ? action.branch : undefined,
       };
-      pending.set(id, entry);
+      if (!readOnly) pending.set(id, entry);
       async function run(command: string, write = false, raw = false) {
         const result = await Promise.resolve()
           .then(() =>
@@ -451,7 +453,7 @@ stamp=$(git hash-object --no-filters "$d/init")
           token: "",
         };
       } finally {
-        if (!entry.unknown) pending.delete(id);
+        if (!entry.unknown && pending.get(id) === entry) pending.delete(id);
       }
     },
     async status(project: string): Promise<GitSnapshot> {

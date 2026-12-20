@@ -1,5 +1,6 @@
 {
-  "plugins/git/ui/WorktreePicker.tsx": ["WorktreePicker · <input>","WorktreePicker · <input>","WorktreePicker · <input>"],
+  "plugins/git/ui/WorktreeDialog.tsx": ["WorktreeDialog · <input>","WorktreeDialog · <input>","WorktreeDialog · <input>"],
+  "plugins/git/ui/RemotePanel.tsx": ["EditorDialog · <input>","EditorDialog · <input>","EditorDialog · <input>","EditorDialog · <input>"],
   "plugins/project/ui/CloneProject.tsx": ["CloneProject · <input>","CloneProject · <input>"],
   "plugins/git/ui/GitHistory.tsx": ["GitHistory · <svg>"],
   "plugins/git/ui/GitWorkspace.tsx": ["CommitForm · <textarea>"],

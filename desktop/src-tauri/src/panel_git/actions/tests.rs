@@ -762,6 +762,7 @@ async fn managed_tree_isolated_and_dirty_removal_refused() {
     let tmp = repo().await;
     let root = tempfile::tempdir().unwrap();
     let create = |branch: &str| WorktreeAdd {
+        start: String::new(),
         root: root.path().display().to_string(),
         branch: branch.into(),
     };
@@ -885,6 +886,7 @@ async fn tree_details_are_scoped_and_size_is_optional() {
     let path = act(
         tmp.path(),
         WorktreeAdd {
+            start: String::new(),
             root: base.path().display().to_string(),
             branch: "topic".into(),
         },
@@ -913,6 +915,7 @@ async fn worktree_setup_needs_exact_preview_and_explicit_consent() {
     let path = act(
         root,
         WorktreeAdd {
+            start: String::new(),
             root: base.path().display().to_string(),
             branch: "setup".into(),
         },
@@ -1007,6 +1010,7 @@ async fn linked_branch_is_occupied() {
     panel_git_action(
         project.clone(),
         WorktreeAdd {
+            start: String::new(),
             root: base.path().to_string_lossy().to_string(),
             branch: "linked".into(),
         },
@@ -1256,6 +1260,7 @@ async fn clean_tree_with_pending_merge_cannot_be_removed() {
     let tree = act(
         tmp.path(),
         WorktreeAdd {
+            start: String::new(),
             root: base.path().display().to_string(),
             branch: "work".into(),
         },
@@ -1333,4 +1338,65 @@ fn pull_options_only_allow_compatible_flags() {
     assert!(pull_flags("rebase", true, false).is_err());
     assert!(pull_flags("--force", false, false).is_err());
     assert!(pull_flags("squash", true, false).unwrap().contains(&"--squash"));
+}
+
+#[tokio::test]
+async fn remote_metadata_and_worktree_preview_are_read_only() {
+    let tmp = repo().await;
+    let p = tmp.path();
+    run(
+        p,
+        &["remote", "add", "origin", "https://example.org/demo.git"],
+    )
+    .await
+    .unwrap();
+    run(p, &["config", "remote.origin.promisor", "true"])
+        .await
+        .unwrap();
+    let special = "ssh://git@example.org:443/repo";
+    run(
+        p,
+        &[
+            "config",
+            &format!("remote.{special}.partialclonefilter"),
+            "blob:none",
+        ],
+    )
+    .await
+    .unwrap();
+    let list = act(p, Remotes).await.unwrap();
+    assert_eq!(list.text.trim(), "origin");
+    assert_eq!(list.partial_remotes, vec![special]);
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().display().to_string();
+    let branch = "feature/preview".to_string();
+    let preview = act(
+        p,
+        WorktreeTarget {
+            root: root.clone(),
+            branch: branch.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(base.path().read_dir().unwrap().count(), 0);
+    run(p, &["branch", "start"]).await.unwrap();
+    run(p, &["commit", "--allow-empty", "-m", "later"])
+        .await
+        .unwrap();
+    let made = act(
+        p,
+        WorktreeAdd {
+            root,
+            branch,
+            start: "refs/heads/start".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(made.text, preview.text);
+    assert_eq!(
+        run(p, &["rev-parse", "start"]).await.unwrap(),
+        run(p, &["rev-parse", "feature/preview"]).await.unwrap()
+    );
 }

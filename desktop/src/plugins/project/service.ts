@@ -19,6 +19,7 @@ import type {
   DeleteSessionTarget,
   SessionDeletionSnapshot,
 } from "./sessions/sessionDeletion.ts";
+export { sessionArchiveKey } from "./sessions/sessionArchiveStore.ts";
 export { projectConversationPageId, projectOverviewPageId } from "./workspace/pageIds.ts";
 export { isPrivateWorkspace, knownWorkspacePaths } from "./workspace/knownPaths.ts";
 export { prepareProjectLauncher } from "./workspace/launcherContext.ts";

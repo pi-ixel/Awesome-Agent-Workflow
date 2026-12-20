@@ -100,9 +100,10 @@ for (const [source, mode] of [
       </PanelWorkspace>,
       { wrapper: fixture.Wrapper },
     );
-    await screen.findByText("关闭");
-    const count = () => screen.queryAllByText("关闭").length;
-    fireEvent.click(screen.getByText("关闭"));
+    const close = mode === "worktree" ? "取消" : "关闭";
+    await screen.findByText(close);
+    const count = () => screen.queryAllByText(close).length;
+    fireEvent.click(screen.getByText(close));
     const closed = count();
     for (let i = 0; i < 2; i++) {
       act(() => {
@@ -120,6 +121,23 @@ for (const [source, mode] of [
     }
     view.unmount();
   });
+it("从工作树查看变更仅切换 Git 目录，下一次普通导航回到原仓库",async()=>{
+ const project="D:/repo";
+ const tree="D:/trees/feature";
+ fixture.workbench.navigation.getState().openView("project-overview",project);
+ vi.mocked(panelService.gitStatus).mockImplementation(path=>Promise.resolve({...snapshot,repoRoot:path}));
+ const view=render(<PanelWorkspace project={project} enabled>原会话</PanelWorkspace>,{wrapper:fixture.Wrapper});
+ act(()=>fixture.review.navigation.open(project,"changes"));
+ await screen.findByText("工作树",{exact:true});
+ act(()=>fixture.review.navigation.openWorktree?.(tree));
+ await waitFor(()=>expect(vi.mocked(panelService.gitStatus).mock.calls.some(([path])=>path===tree)).toBe(true));
+ await screen.findByLabelText("目录 feature");
+ expect(fixture.workbench.navigation.getState().contextPath).toBe(project);
+ act(()=>fixture.review.navigation.open(project,"changes"));
+ await screen.findByLabelText("目录 repo");
+ expect(screen.queryByLabelText("目录 feature")).toBeNull();
+ view.unmount();
+});
 for (const fromPull of [false, true])
   it("分支页重复操作不丢失也不唤回旧拉取 " + fromPull, async () => {
     const project = "D:/repo";

@@ -47,6 +47,7 @@ export function apply(ctx: Context): void {
     cloneLocations?: GitService["cloneLocations"];
     cloneRepository?: GitService["cloneRepository"];
     open?: GitReviewNavigation["open"];
+    openWorktree?: GitReviewNavigation["openWorktree"];
     annotationView?: GitReviewNavigation["annotationView"];
   }>(() => ({}));
   const skills = createStore<{
@@ -153,9 +154,9 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const binding = ctx.inject(["git", "gitUi"], function projectGitReview(scoped) {
       const { query } = scoped.git;
-      const { open, annotationView } = scoped.gitUi;
+      const { open, openWorktree, annotationView } = scoped.gitUi;
       scoped.effect(() => {
-        gitReview.setState({ query, open, annotationView, cloneLocations:scoped.git.cloneLocations, cloneRepository:scoped.git.cloneRepository });
+        gitReview.setState({ query, open, openWorktree, annotationView, cloneLocations:scoped.git.cloneLocations, cloneRepository:scoped.git.cloneRepository });
         return () => gitReview.setState({}, true);
       });
     });

@@ -901,6 +901,7 @@ it("远程和搁置先展示记录，编辑与创建表单按需展开，切换�
   const user = userEvent.setup();
   vi.spyOn(panelService, "gitAction").mockImplementation((_project, action) =>
     Promise.resolve({
+      partialRemotes:["ssh://git@example.org:443/demo.git"],
       text:
         action.kind === "remotes"
           ? "origin"
@@ -916,13 +917,18 @@ it("远程和搁置先展示记录，编辑与创建表单按需展开，切换�
   await user.click(await screen.findByText("远程", { exact: true }));
   await screen.findByText("git@example.org:team/repo.git");
   expect(screen.queryByLabelText("远程名称")).toBeNull();
-  await user.click(screen.getByText("编辑", { exact: true }));
+  expect(screen.getByText("部分克隆配置")).toBeVisible();
+  expect(screen.getAllByLabelText(/^编辑 origin$/)).toHaveLength(1);
+  await user.click(screen.getByLabelText("编辑 origin"));
   expect(screen.getByLabelText("远程名称")).toHaveValue("origin");
-  await user.click(screen.getByText("移除", { exact: true }));
-  expect(screen.getByText("确认执行此操作？")).toBeVisible();
+  expect(screen.getByLabelText("仓库地址")).toHaveValue("git@example.org:team/repo.git");
+  await user.click(screen.getByText("取消"));
+  await user.click(screen.getByLabelText("origin 更多操作"));
+  await user.click(await screen.findByText("移除远程"));
+  expect(screen.getByText("移除远程仓库？")).toBeVisible();
   await user.click(screen.getByText("搁置", { exact: true }));
   await screen.findByText("修复分支选择");
-  expect(screen.queryByText("确认执行此操作？")).toBeNull();
+  expect(screen.queryByText("移除远程仓库？")).toBeNull();
   expect(screen.queryByLabelText("搁置备注")).toBeNull();
   await user.click(screen.getByText("新建搁置"));
   expect(screen.getByLabelText("搁置备注")).toBeVisible();

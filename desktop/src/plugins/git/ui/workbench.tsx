@@ -102,7 +102,9 @@ export function gitPanels(
         );
         const busy = useRegisteredSnapshot(activity, (state) => state?.busy);
         const selection = useToolProject(project, scope);
-        const target = selection.project ?? project;
+        const [tree, showTree] = useState<string>();
+        const target = tree ?? selection.project ?? project;
+        const paths = tree && !selection.projects.includes(tree) ? [...selection.projects,tree] : selection.projects;
         const pending = useRegisteredSnapshot(requests, (state) => state?.[pathKey(project)]);
         const [request, setRequest] = useState<GitReviewReveal>();
         const select = selection.select;
@@ -110,10 +112,12 @@ export function gitPanels(
         useLayoutEffect(() => {
           if (!pending || !visible || (pending.take && !pending.take())) return;
           select(primary);
+          showTree(pending.worktree);
           setRequest(pending);
         }, [pending, visible, select, primary]);
         function selectDirectory(next: string) {
           setRequest(undefined);
+          showTree(undefined);
           select(next);
         }
         return (
@@ -121,6 +125,10 @@ export function gitPanels(
             key={target}
             visible={visible}
             project={target}
+            viewChanges={(path) => {
+              setRequest(undefined);
+              showTree(path);
+            }}
             sessions={sessions}
             assist={assist}
             busy={busy}
@@ -128,21 +136,21 @@ export function gitPanels(
             git={git}
             reveal={reveal}
             revealRequest={request}
-            annotations={editor ? { project, editor } : undefined}
+            annotations={!tree && editor ? { project, editor } : undefined}
             watchActivity={
               watchActivity &&
-              ((_, listener) => watchActivity(project, listener))
+              ((_, listener) => watchActivity(tree ?? project, listener))
             }
             directories={{
-              paths: selection.projects,
+              paths,
               select: selectDirectory,
               query: git.query,
             }}
             projectSelector={
-              selection.projects.length > 1 ? (
+              paths.length > 1 ? (
                 <ToolProjectSelector
                   label="Git 项目"
-                  paths={selection.projects}
+                  paths={paths}
                   value={target}
                   onChange={selectDirectory}
                 />
