@@ -1,8 +1,9 @@
+import { WorkIcon } from "./WorkIcon.tsx";
 import type { ToolCallItem } from "../types.ts";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { SubagentDetails } from "./SubagentDetails.tsx";
 import type { SubagentToolPresentation } from "../../../agentRuntime/types.ts";
-import { BotIcon, ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
+import { ChevronRightIcon } from "../../../../shared/ui/icons.tsx";
 import { SubagentProgressView } from "./SubagentProgressView.tsx";
 
 /** Render normalized child-tool evidence without assuming an agent protocol. */
@@ -65,7 +66,10 @@ export function SubagentToolRow({
   const headerContent = (
     <>
       <span className="inline-flex min-w-0 max-w-[45%] items-center gap-2">
-        <BotIcon className="ui-icon-16 shrink-0" />
+        <WorkIcon
+          name="subagent"
+          active={running && item.status === "in_progress" && !item.cancelled}
+        />
         {agent.name && (
           <span className="min-w-0 truncate font-mono text-ui-base font-medium leading-[1.5]">
             {agent.name}

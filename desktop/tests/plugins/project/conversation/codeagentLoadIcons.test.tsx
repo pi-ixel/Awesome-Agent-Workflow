@@ -100,7 +100,18 @@ it("#799 无本地缓存时 session/load 恢复折叠行和展开明细的工具
     (svg) => svg.innerHTML,
   );
   expect(details.filter((icon) => icon === terminal)).toHaveLength(54);
-  expect(details.filter((icon) => icon === search)).toHaveLength(14);
+  expect(details.filter((icon) => icon === search)).toHaveLength(2);
+  const reads = history.filter((t) => t.toolName === "Read");
+  expect(reads).toHaveLength(12);
+  for (const item of reads) {
+    expect(
+      container.querySelector('[data-item-id="' + item.id + '"] svg')
+        ?.innerHTML,
+    ).not.toBe(search);
+    expect(
+      container.querySelector('[data-item-id="' + item.id + '"] svg'),
+    ).toHaveAttribute("data-work-icon", "read");
+  }
   expect(details.filter((icon) => icon === edit)).toHaveLength(2);
   expect(container).toHaveTextContent("第 1–80 行");
   fireEvent.click(screen.getByText("编辑了"));

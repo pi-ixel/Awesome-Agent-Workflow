@@ -1,3 +1,4 @@
+import { liveWorkContext } from "./workMotion.ts";
 import { NavigationRow } from "../../../../shared/ui/NavigationRow.tsx";
 import { TurnChangesDock } from "../changes/TurnChangesDock.tsx";
 import { TurnUsageBadge } from "./TurnUsageBadge.tsx";
@@ -155,30 +156,32 @@ function ConversationTurnViewBase({
   const statusClass =
     "turn-process-row border-b border-line/50 pb-2 text-ui-base";
   const history = (units.length > 0 || turn.running) && (
-    <div className="space-y-4 pt-4">
-      {units.map((unit) =>
-        unit.kind === "item" ? (
-          <div key={unit.id}>{renderWorkItem(unit.item)}</div>
-        ) : (
-          <WorkGroup
-            key={unit.id}
-            unit={unit}
-            shimmer={
-              turn.running &&
-              !workGroupShimmerPaused &&
-              unit === latestWorkGroup
-            }
-            renderItem={renderItem}
+    <liveWorkContext.Provider value={turn.running && !workGroupShimmerPaused}>
+      <div className="space-y-4 pt-4">
+        {units.map((unit) =>
+          unit.kind === "item" ? (
+            <div key={unit.id}>{renderWorkItem(unit.item)}</div>
+          ) : (
+            <WorkGroup
+              key={unit.id}
+              unit={unit}
+              shimmer={
+                turn.running &&
+                !workGroupShimmerPaused &&
+                unit === latestWorkGroup
+              }
+              renderItem={renderItem}
+            />
+          ),
+        )}
+        {turn.running && (
+          <SessionRunningIndicator
+            surface="conversation"
+            paused={workGroupShimmerPaused}
           />
-        ),
-      )}
-      {turn.running && (
-        <SessionRunningIndicator
-          surface="conversation"
-          paused={workGroupShimmerPaused}
-        />
-      )}
-    </div>
+        )}
+      </div>
+    </liveWorkContext.Provider>
   );
   return (
     <div className="group/assistant-turn space-y-5">

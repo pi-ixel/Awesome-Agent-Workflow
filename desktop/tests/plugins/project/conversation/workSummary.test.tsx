@@ -1,3 +1,5 @@
+import { ToolCallCard } from "../../../../src/plugins/project/conversation/ui/ToolCallCard.tsx";
+import { ThoughtBlock } from "../../../../src/plugins/project/conversation/ui/ThoughtBlock.tsx";
 import { expect, it, vi } from "vitest";
 import { render, fireEvent, screen } from "@testing-library/react";
 import { standardAcpPeer } from "../../../helpers/standardAcpPeer.ts";
@@ -28,16 +30,14 @@ import { createConversationTurns } from "../../../../src/plugins/project/convers
 it("同名文件用最短父目录区分，多文件调用只列出首个和去重数量", () => {
   const store = createSessionStore();
   for (const path of ["src/a/index.ts", "src/b/index.ts"]) {
-    store
-      .getState()
-      .handleEvent({
-        ...call(path),
-        toolName: "Edit",
-        kind: "edit",
-        status: "completed",
-        rawInput: { file_path: path },
-        locations: [{ path }, { path: "src/c.ts" }],
-      });
+    store.getState().handleEvent({
+      ...call(path),
+      toolName: "Edit",
+      kind: "edit",
+      status: "completed",
+      rawInput: { file_path: path },
+      locations: [{ path }, { path: "src/c.ts" }],
+    });
   }
   render(
     <ConversationTurnView
@@ -163,6 +163,15 @@ for (const [id, rows] of [
       sealStreamingItems();
       const items = state().items,
         blocks = groups(items);
+      const icons = items
+        .filter((i) => i.kind === "tool")
+        .map((i) => workSummary([i]).icon);
+      expect(icons.filter((icon) => icon === "task")).toHaveLength(
+        id === "778" ? 8 : 9,
+      );
+      expect(icons.filter((icon) => icon === "execute")).toHaveLength(
+        id === "778" ? 0 : 6,
+      );
       if (id === "778") {
         expect(toolStatistics(items)).toBe("8 次工具调用");
         expect(blocks).toHaveLength(1);
@@ -234,7 +243,7 @@ it("标题与左侧图标按同一条有效更新切换，思考结束后一起�
   const summary = () => workSummary(store.getState().items);
   send(call("终端"));
   send({ ...call("任务"), kind: "other", toolName: "TaskCreate" });
-  expect(summary()).toEqual({ title: "等待创建任务", icon: "other" });
+  expect(summary()).toEqual({ title: "等待创建任务", icon: "task" });
   send({ ...call("终端"), status: "completed" });
   expect(summary()).toEqual({ title: "终端", icon: "execute" });
   send({ type: "agent_thought_chunk", sessionId: "s", text: "分析" });
@@ -523,4 +532,118 @@ it("切换结论、搜索定位和新消息不丢失组内手动展开状态", (
   view.rerender(draw(true));
   fireEvent.click(screen.getByRole("button", { name: /已处理/ }));
   expect(screen.getByText("B")).toBeVisible();
+});
+it("显式类别与可信专用工具决定图标，忽略标题和第三方同名操作", () => {
+  const store = createSessionStore();
+  const icon = (
+    name: string,
+    kind: ToolCallItem["toolKind"],
+    input: unknown = {},
+  ) => {
+    store.getState().handleEvent({
+      ...call(name),
+      kind: kind ?? undefined,
+      toolName: name,
+      title: "TaskCreate",
+      rawInput: input,
+    });
+    return workSummary(store.getState().items).icon;
+  };
+  expect(icon("todowrite", "other")).toBe("task");
+  expect(icon("Delete", "delete")).toBe("edit");
+  expect(icon("Move", "move")).toBe("edit");
+  expect(icon("Think", "think")).toBe("thought");
+  expect(icon("WebSearch", "search")).toBe("fetch");
+  expect(icon("Read", "execute")).toBe("execute");
+  expect(icon("mcp__aaw-task-board__board_move_task", "other")).toBe("task");
+  expect(
+    icon("mcp__plugin_aaw_session__call", "other", {
+      server: "aaw-task-board",
+      tool: "session_find",
+    }),
+  ).toBe("search");
+  expect(icon("session_read", "other")).toBe("read");
+  expect(icon("read_workflow_knowledge", "other")).toBe("read");
+  expect(icon("mcp__third__board_move_task", "other")).toBe("other");
+  expect(icon("mcp__third__TaskCreate", "other")).toBe("other");
+  expect(icon("mystery", null)).toBe("other");
+});
+it("九类动作在折叠与展开时一致，恢复历史、暂停和取消时不播放", () => {
+  const store = createSessionStore();
+  store.getState().handleEvent({ ...call("t"), status: "in_progress" });
+  const source = store.getState().items[0] as ToolCallItem;
+  const show = (item: SessionItem, running = true, paused = false) => (
+    <ConversationTurnView
+      turn={{ id: "turn", history: [item], running }}
+      workGroupShimmerPaused={paused}
+      renderItem={(i) =>
+        i.kind === "tool" ? (
+          <ToolCallCard item={i} />
+        ) : i.kind === "thought" ? (
+          <ThoughtBlock item={i} />
+        ) : null
+      }
+    />
+  );
+  const { container, rerender } = render(show(source, false));
+  const playing = () =>
+    Array.from(container.querySelectorAll("[data-motion-icon]"), (el) =>
+      el.getAttribute("data-motion-icon"),
+    );
+  expect(playing()).toEqual([]);
+  for (const [name, toolKind, toolName] of [
+    ["thought", "think", "Think"],
+    ["execute", "execute", "Bash"],
+    ["read", "read", "Read"],
+    ["search", "search", "Grep"],
+    ["fetch", "fetch", "WebFetch"],
+    ["edit", "move", "Move"],
+    ["task", "other", "TaskCreate"],
+    ["other", null, "Task"],
+    ["subagent", "other", "TaskCreate"],
+  ] as const) {
+    const item = {
+      ...source,
+      toolName,
+      toolKind,
+      subagent:
+        name === "subagent"
+          ? { name: "agent", task: "work", stats: null }
+          : null,
+    };
+    rerender(show(item));
+    expect(playing()).toEqual([name]);
+    const row = container.querySelector("[data-work-group] button")!;
+    fireEvent.click(row);
+    expect(playing()).toEqual([name]);
+    expect(
+      container.querySelector(".turn-work-details [data-work-icon]"),
+    ).toHaveAttribute("data-work-icon", name);
+    fireEvent.click(row);
+    rerender(show(item, true, true));
+    expect(playing()).toEqual([]);
+    store.getState().restoreItems([item]);
+    rerender(show(store.getState().items[0]!, false));
+    expect(playing()).toEqual([]);
+    expect(container.querySelector("[data-work-icon]")).toHaveAttribute(
+      "data-work-icon",
+      name,
+    );
+  }
+  for (const status of ["pending", null, "completed", "failed"] as const) {
+    rerender(show({ ...source, status }));
+    expect(playing()).toEqual([]);
+  }
+  rerender(show({ ...source, cancelled: true }));
+  expect(playing()).toEqual([]);
+  store.getState().handleEvent({
+    type: "agent_thought_chunk",
+    sessionId: "s",
+    text: "正在分析",
+  });
+  const thought = store.getState().items.at(-1)!;
+  rerender(show(thought));
+  expect(playing()).toEqual(["thought"]);
+  fireEvent.click(container.querySelector("[data-work-group] button")!);
+  expect(playing()).toEqual(["thought"]);
 });

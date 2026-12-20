@@ -24,7 +24,7 @@ for (const warm of [false, true]) {
     );
     for (const row of [rows.first(), rows.last()]) {
       await expect(row).toHaveCSS("color", processColor);
-      await expect(row.locator(":scope > svg")).toHaveCount(2);
+      await expect(row.locator("svg")).toHaveCount(2);
       const rects = await row.evaluate((node) =>
         Array.from(node.children, (element) => {
           const { left, right } = element.getBoundingClientRect();
@@ -141,4 +141,64 @@ test("窄窗口只压缩文件名，保留动作、增删数、末尾箭头及�
     "aria-expanded",
     "true",
   );
+});
+test("运行图标在摘要与明细间只播放一次", async ({ page }) => {
+  let requests = 0;
+  page.on("request", (req) => {
+    if (req.url().includes("/motion/terminal.webp")) requests++;
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?process-rows&stream-playback",
+  );
+  const group = page.locator("[data-work-group]").last();
+  const row = group.locator(":scope > button");
+  const playing = page.locator("[data-work-playing]");
+  await expect(playing).toHaveCount(1);
+  await expect(row.locator("[data-work-playing]")).toHaveCount(1);
+  await expect
+    .poll(() =>
+      playing.evaluate((el) => getComputedStyle(el, "::after").animationName),
+    )
+    .toBe("work-icon-strip");
+  await playing.evaluate((el) => {
+    el.style.transform = "translateY(-200vh)";
+  });
+  await expect(playing).toHaveCount(0);
+  await row.locator("[data-motion-icon]").evaluate((el) => {
+    el.style.transform = "";
+  });
+  await expect(playing).toHaveCount(1);
+  await row.press("Enter");
+  await expect(row.locator("[data-work-playing]")).toHaveCount(0);
+  await expect(playing).toHaveCount(1);
+  expect(requests).toBe(1);
+  for (const displayed of [false, true]) {
+    await page.evaluate((detail) => {
+      window.dispatchEvent(
+        new CustomEvent("fixture-window-displayed", { detail }),
+      );
+    }, displayed);
+    await expect(playing).toHaveCount(displayed ? 1 : 0);
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(playing).toHaveCount(0);
+});
+test("减少动态效果不请求长图，资源失败时保留原图标", async ({ page }) => {
+  let loads = 0;
+  await page.route("**/motion/*.webp*", (route) => {
+    loads++;
+    return route.abort();
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?process-rows",
+  );
+  const icon = page.locator('[data-motion-icon="execute"] svg');
+  await expect(icon).toBeVisible();
+  expect(loads).toBe(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect.poll(() => loads).toBe(1);
+  await expect(icon).toHaveCSS("opacity", "1");
+  await expect(page.locator("[data-work-playing]")).toHaveCount(0);
 });

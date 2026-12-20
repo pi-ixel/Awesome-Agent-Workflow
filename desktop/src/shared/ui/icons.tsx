@@ -531,6 +531,22 @@ export function BrainIcon(props: IconProps) {
 }
 
 /** 搜索 / 读文件（Lucide search）。ZCode read 与 search 工具行同款。 */
+export function TaskListIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 6l2 2 3-4 M3 16l2 2 3-4 M12 6h9 M12 16h9" />
+    </Svg>
+  );
+}
+
+export function FileReadIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4" />
+    </Svg>
+  );
+}
+
 export function SearchIcon(props: IconProps) {
   return (
     <Svg {...props}>

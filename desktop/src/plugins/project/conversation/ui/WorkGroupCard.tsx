@@ -20,6 +20,7 @@ export const WorkGroupCard = memo(function WorkGroupCard({
   readonly shimmer: boolean;
   readonly renderItem: (item: SessionItem) => ReactNode;
 }) {
+  const last = unit.items.at(-1);
   const latest = currentWork(unit.items);
   const needsLabels =
     expanded || (typeof latest !== "string" && !!action(latest).path);
@@ -32,6 +33,8 @@ export const WorkGroupCard = memo(function WorkGroupCard({
       <div data-work-group="">
         <ActionRow
           item={latest}
+          suppressMotion={expanded}
+          streamingThought={last?.kind === "thought" && last.isStreaming}
           expanded={expanded}
           toggle={onToggle}
           shimmer={shimmer}

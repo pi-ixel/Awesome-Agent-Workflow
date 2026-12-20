@@ -1,12 +1,15 @@
+import { asRecord } from "../../../../shared/valueGuards.ts";
 import { action } from "./toolAction.ts";
 import type { SessionItem, ToolCallItem } from "../types.ts";
 import {
   BotIcon,
   BrainIcon,
+  FileReadIcon,
   GlobeIcon,
   PencilIcon,
   SearchIcon,
   SquareTerminalIcon,
+  TaskListIcon,
   WrenchIcon,
 } from "../../../../shared/ui/icons.tsx";
 import { subagentTool } from "../subagentPresentation.ts";
@@ -15,17 +18,53 @@ import { subagentTool } from "../subagentPresentation.ts";
 export const workIcons = {
   thought: BrainIcon,
   subagent: BotIcon,
-  read: SearchIcon,
+  read: FileReadIcon,
   search: SearchIcon,
   edit: PencilIcon,
   execute: SquareTerminalIcon,
   fetch: GlobeIcon,
+  task: TaskListIcon,
   other: WrenchIcon,
 };
 
 export function toolIconKey(item: ToolCallItem): keyof typeof workIcons {
   if (subagentTool(item)) return "subagent";
+  if (
+    /^(?:Task(?:Create|Get|Update|List|Delete)|TodoWrite)$/i.test(
+      item.toolName ?? "",
+    )
+  )
+    return "task";
+  let name = item.toolName ?? "";
+  if (/^WebSearch$/i.test(name)) return "fetch";
+  if (name === "mcp__plugin_aaw_session__call") {
+    const args = asRecord(item.rawInput);
+    if (
+      typeof args?.tool === "string" &&
+      (args.server === "aaw-task-board" ||
+        args.server === "aaw-workflow-result")
+    )
+      name = "mcp__" + args.server + "__" + args.tool;
+  }
+  if (
+    /^(?:mcp__aaw-task-board__)?board_(?:list_tasks|get_task|list_projects|create_task|update_task|move_task|dispatch_task)$/.test(
+      name,
+    )
+  )
+    return "task";
+  if (/^(?:mcp__aaw-task-board__)?session_find$/.test(name)) return "search";
+  if (
+    /^(?:(?:mcp__aaw-task-board__)?session_read|(?:mcp__aaw-workflow-result__)?read_workflow_knowledge)$/.test(
+      name,
+    )
+  )
+    return "read";
   switch (item.toolKind) {
+    case "move":
+    case "delete":
+      return "edit";
+    case "think":
+      return "thought";
     case "read":
     case "search":
     case "edit":

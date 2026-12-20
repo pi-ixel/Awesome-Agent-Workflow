@@ -1759,7 +1759,7 @@ export function SessionView({
                             }
                             workGroupShimmerPaused={
                               turn.running &&
-                              (turnState !== "running" || isAwaitingUser)
+                              (turnState !== "running" || isAwaitingUser || !isWindowDisplayed || !!fullView?.messagesHidden)
                             }
                             renderItem={renderSessionItem}
                           />
