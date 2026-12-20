@@ -145,7 +145,7 @@ test("窄窗口只压缩文件名，保留动作、增删数、末尾箭头及�
 test("运行图标在摘要与明细间只播放一次", async ({ page }) => {
   let requests = 0;
   page.on("request", (req) => {
-    if (req.url().includes("/motion/terminal.webp")) requests++;
+    if (req.url().includes("/motion/terminal-32.webp")) requests++;
   });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(
@@ -160,7 +160,7 @@ test("运行图标在摘要与明细间只播放一次", async ({ page }) => {
     .poll(() =>
       playing.evaluate((el) => getComputedStyle(el, "::after").animationName),
     )
-    .toBe("work-icon-strip");
+    .toBe("work-execute");
   await playing.evaluate((el) => {
     el.style.transform = "translateY(-200vh)";
   });
@@ -201,4 +201,131 @@ test("减少动态效果不请求长图，资源失败时保留原图标", async
   await expect.poll(() => loads).toBe(1);
   await expect(icon).toHaveCSS("opacity", "1");
   await expect(page.locator("[data-work-playing]")).toHaveCount(0);
+});
+test("图标按实际像素换图，换图保持原有动画时间轴", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?process-rows",
+  );
+  const icon = page.locator("[data-work-playing]");
+  const mask = () =>
+    icon.evaluate((el) => getComputedStyle(el, "::after").maskImage);
+  await expect.poll(mask).toContain("terminal-32.webp");
+  const animation = await icon.evaluateHandle(
+    (el) => el.getAnimations({ subtree: true })[0]!,
+  );
+  await icon.evaluate((el) => {
+    (el as HTMLElement).style.setProperty("--ui-icon-unit", "1.25px");
+  });
+  await expect.poll(mask).toContain("terminal-32.webp");
+  await icon.evaluate((el) => {
+    (el as HTMLElement).style.setProperty("--ui-icon-unit", "1.5px");
+  });
+  await expect.poll(mask).toContain("terminal-64.webp");
+  expect(
+    await icon.evaluate(
+      (el, anim) => el.getAnimations({ subtree: true })[0] === anim,
+      animation,
+    ),
+  ).toBe(true);
+  await icon.evaluate((el) => {
+    (el as HTMLElement).style.removeProperty("--ui-icon-unit");
+  });
+  await expect.poll(mask).toContain("terminal-32.webp");
+});
+test("九类图标在两档分辨率逐帧匹配原始蒙版和时序", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(
+    "/tests/visual/sessionStatusOverlayFixture.html?process-rows&file-row",
+  );
+  const result = await page.evaluate(async () => {
+    const base = "/src/plugins/project/conversation/ui/motion/";
+    async function load(name: string) {
+      const img = new Image();
+      img.src = base + name + ".webp";
+      await img.decode();
+      return img;
+    }
+    const host = document.createElement("span");
+    host.style.cssText =
+      "width:16px;height:16px;position:relative;display:block;overflow:hidden";
+    host.dataset.workPlaying = "";
+    document.body.appendChild(host);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    const alpha = (
+      img: HTMLImageElement,
+      x: number,
+      y: number,
+      source: number,
+      size: number,
+    ) => {
+      ctx.clearRect(0, 0, 64, 64);
+      ctx.drawImage(
+        img,
+        x * source,
+        y * source,
+        source,
+        source,
+        0,
+        0,
+        size,
+        size,
+      );
+      return ctx.getImageData(0, 0, size, size).data;
+    };
+    let checked = 0;
+    for (const name of [
+      "thought",
+      "terminal",
+      "search",
+      "read",
+      "edit",
+      "task",
+      "network",
+      "subagent",
+      "tool",
+    ]) {
+      const original = await load(name);
+      host.dataset.motionIcon =
+        (
+          { terminal: "execute", network: "fetch", tool: "other" } as Record<
+            string,
+            string
+          >
+        )[name] ?? name;
+      for (const size of [32, 64]) {
+        const image = await load(name + "-" + size);
+        host.style.setProperty("--work-sheet", "url(" + image.src + ")");
+        const anim = host.getAnimations({ subtree: true })[0]!;
+        anim.pause();
+        const duration = Number(anim.effect!.getTiming().duration);
+        if (Math.abs(duration - 1666.667) > 0.01) throw Error("动画时长错误");
+        for (let f = 0; f < 100; f++) {
+          anim.currentTime = (duration * (f + 0.5)) / 100;
+          const style = getComputedStyle(host, "::after");
+          const m = new DOMMatrix(style.transform);
+          const x = -m.m41 / 16,
+            y = -m.m42 / 16;
+          if (
+            !Number.isInteger(x) ||
+            !Number.isInteger(y) ||
+            style.width !== "160px" ||
+            style.height !== "160px"
+          )
+            throw Error("图集未对齐");
+          const a = alpha(original, f, 0, 64, size),
+            b = alpha(image, x, y, size, size);
+          for (let i = 3; i < a.length; i += 4)
+            if (Math.abs(a[i]! - b[i]!) > (size === 64 ? 0 : 1))
+              throw Error([name, size, f, x, y, i, a[i], b[i]].join("/"));
+          checked++;
+        }
+      }
+    }
+    host.remove();
+    return checked;
+  });
+  expect(result).toBe(1800);
 });
